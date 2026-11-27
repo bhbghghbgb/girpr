@@ -15,7 +15,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T01 | `tasks/T01-line-reader-to-app.md` | completed | `refactor(line-reader): relocate the leaf into the app crate root` (scope `line-reader`) | Valid. Moved to `app/line-reader` with names unchanged; four consumers repointed; self-description corrected; metadata and tests clean. Proposed FU1, FU2. CP1: kept. |
 | T02 | `tasks/T02-test-http-to-app.md` | completed | `refactor(test-http): relocate the leaf into the app crate root` (scope `test-http`) | Valid. Moved to `app/test-http` with names and test-only role unchanged; sole root dev-dependency repointed; overstated consumer claims corrected in leaf, root manifest and `src/test_origin.rs`; lockfile unchanged. Proposed FU3, FU4. CP1: kept. |
 | T03 | `tasks/T03-cache-names-to-sync.md` | pending review | `refactor(cache-names): move and rename the leaf into the girsync tool root` (scope `cache-names`) | Valid. Moved to `tools/sync/cache-names`, renamed to `girsync-cache-names`, girsync-only edges, tempdir edge removed with filter moved to girsync test support, lockfile refreshed, `girpr-cache` reservation byte-identical. Proposed FU5, FU6. CP2: kept. |
-| T04 | `tasks/T04-ownership-docs-alignment.md` | pending review | `docs(ownership): align permanent inventories with the final crate layout` (scope `ownership-docs`) | Valid. README inventory rows repointed to final paths/names, four shared leaves added, capture spec shared-leaf row extended, `docs/03` invariant still accurate, no orchestration/report references added. FU1/FU3/FU5 resolved; proposed FU8. |
+| T04 | `tasks/T04-ownership-docs-alignment.md` | pending review | `docs(ownership): align permanent inventories with the final crate layout` (scope `ownership-docs`) | Valid. README inventory rows repointed to final paths/names, four shared leaves added, capture spec shared-leaf row extended, `docs/03` invariant still accurate, no orchestration/report references added. FU1/FU3/FU5 resolved; proposed FU8. CP3: kept. |
 
 ## Reviews
 
@@ -23,7 +23,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | --- | --- | --- | --- |
 | CP1 | T01–T02 | done | T01 kept, T02 kept; no fixes or reverts; no new follow-ups; metadata and nextest clean (550 passed, 6 unrelated skips). |
 | CP2 | T03 | done | T03 kept; no fixes or reverts; no mis-scoping; metadata, nextest and workspace check clean (609 passed, 0 skipped). Added FU7. |
-| CP3 | T04 | open | — |
+| CP3 | T04 | done | T04 kept; no fixes or reverts; no mis-scoping; documentation-only, stale-reference and inventory sweeps clean. No new follow-ups. |
 
 ## Follow-ups
 
