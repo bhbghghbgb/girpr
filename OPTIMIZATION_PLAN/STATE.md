@@ -18,8 +18,8 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T04 | `tasks/T04-girsync-cache-cold-load.md` | completed | `test(girsync-cache): fold cache-size parsing cases into one process` (tools/sync/cache/src/db/backend.rs) | Follow-up FU5 proposed. No concurrency override committed (wall regression). |
 | T05 | `tasks/T05-pure-clusters-capture.md` | completed | `test(capture): fold pure assertion clusters in gircap and gircap-http` (tools/capture/src/verify/tests.rs, tools/capture/src/emit/index.rs, tools/capture/src/verify/materialize.rs, tools/capture/http/src/tests.rs) | Follow-ups FU8, FU9, FU10, FU11 proposed. Symlink-skip cases kept separate. |
 | T06 | `tasks/T06-pure-clusters-girpr-sync.md` | completed | `test(repair): fold ceiling assertion cases into one process` (src/repair/scope/limits.rs); `test(fetch): fold pure HYP assertion cases into one process` (app/fetch/src/hyp.rs); `test(girsync): fold pure path and key cases into one process` (tools/sync/src/util.rs) | Follow-ups FU12, FU13, FU14 proposed. No nextest override touched; host-stamp and socket/deadline cases kept separate. |
-| T07 | `tasks/T07-bounded-window-dedup.md` | pending review | `test(capture-http): drop duplicate window/cancel proofs, keep one wiring smoke` (tools/capture/http/src/tasks.rs) | Follow-ups FU15, FU16 proposed. Only gircap-http had exact duplicates; distinct premises and authoritative leaf set kept. |
-| T08 | `tasks/T08-compare-fixture-opens.md` | pending review | `test(compare): seed fixture caches instead of running updates` (tools/sync/tests/compare.rs) | Follow-ups FU17, FU18 proposed. Ordering case still uses real read-write folder cache; both distinct remedy assertions kept. |
+| T07 | `tasks/T07-bounded-window-dedup.md` | completed | `test(capture-http): drop duplicate window/cancel proofs, keep one wiring smoke` (tools/capture/http/src/tasks.rs) | Follow-ups FU15, FU16, FU19 proposed. Only gircap-http had exact duplicates; distinct premises and authoritative leaf set kept. |
+| T08 | `tasks/T08-compare-fixture-opens.md` | completed | `test(compare): seed fixture caches instead of running updates` (tools/sync/tests/compare.rs) | Follow-ups FU17, FU18, FU20 proposed. Ordering case still uses real read-write folder cache; both distinct remedy assertions kept. |
 | T09 | `tasks/T09-artifact-manifest-cache.md` | todo | | |
 | T10 | `tasks/T10-property-payload-sizes.md` | todo | | |
 
@@ -30,7 +30,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | CP1 | T01–T04 | done | All four kept; no fixes or reverts. Gate and validation clean. |
 | CP2 | T05 | done | Kept; no fixes or reverts. 608/608 capture tests green; assertion and skip inventory audited. |
 | CP3 | T06 | done | Kept; no fixes or reverts. 459/459 girpr+fetch+girsync lib tests green; overrides and isolated cases audited. |
-| CP4 | T07–T08 | open | |
+| CP4 | T07–T08 | done | Both kept; no fixes or reverts. Premise inventory and real-cache ordering assertion audited; 28/28 and 14/14 green. |
 | CP5 | T09–T10 | open | |
 
 ## Follow-ups
@@ -59,6 +59,8 @@ table with a one-line reason in persistent context below.
 | FU16 | T07 | If CI confirms process overhead still dominates in `gircap-http`, fold the remaining `join_failure` wording and blocking-pool cases into the single smoke using labelled subcases, while keeping thread-pool and panic-payload premises explicitly asserted. Do not fold deadline-guard or log-capture cases. | proposed |
 | FU17 | T08 | Re-measure on CI/RAM-disk hardware before treating the wall/cumulative drop as portable; this host's per-case times ranged 0.69–1.16 s and 1.75–2.39 s between runs. | proposed |
 | FU18 | T08 | After verifying which fixtures assert on cache-file side effects, apply the same seeding/in-memory split to the remaining ~1.5 s compare cases (`run_update_then_compare_equal`, `run_compare_rejects_same_cache`, `compare_self_accepts_dry_run_with_a_warning`), keeping file/backups assertions real. | proposed |
+| FU19 | T07 | The retained `never_runs_more_than_jobs_tasks_at_once` smoke uses a uniform 10 ms sleep, so completion order tracks input order and its `values == 0..12` check does not exercise out-of-order restoration. If CI confirms process overhead still dominates, observe it inside the single smoke (e.g. reverse-finish delays as labelled subcases) rather than reintroducing a second process; extends FU16. | proposed |
+| FU20 | T08 | `seed_file_cache` duplicates record-construction logic (`metadata`/`mtime_ns_of`/`hash_file`/`put_rec`) that `cmd_update` uses; if the cache schema or hashing rule changes, update the helper in lockstep. Consider a shared test-only seeding helper when a second suite needs the same state. | proposed |
 
 ## Persistent context
 
