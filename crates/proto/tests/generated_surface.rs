@@ -112,7 +112,7 @@ fn dump_keys_chuncks_and_unknown_field6_are_frozen() {
 
 /// Every generated message contributes keys to the frozen full-decode
 /// dump. Compare *names only*, as an order-independent set: values, key
-/// order and JSON spacing are not contracts. The listing is deliberate ΓÇö
+/// order and JSON spacing are not contracts. The listing is deliberate —
 /// a message added to the vendored schema needs a row here.
 #[test]
 fn every_generated_message_has_a_frozen_serde_key_set() {
