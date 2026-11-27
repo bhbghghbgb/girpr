@@ -12,8 +12,8 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 
 | ID | Task file | Status | Commits | Notes |
 | --- | --- | --- | --- | --- |
-| T01 | `tasks/T01-line-reader-to-app.md` | pending review | `refactor(line-reader): relocate the leaf into the app crate root` (scope `line-reader`) | Valid. Moved to `app/line-reader` with names unchanged; four consumers repointed; self-description corrected; metadata and tests clean. Proposed FU1, FU2. |
-| T02 | `tasks/T02-test-http-to-app.md` | pending review | `refactor(test-http): relocate the leaf into the app crate root` (scope `test-http`) | Valid. Moved to `app/test-http` with names and test-only role unchanged; sole root dev-dependency repointed; overstated consumer claims corrected in leaf, root manifest and `src/test_origin.rs`; lockfile unchanged. Proposed FU3, FU4. |
+| T01 | `tasks/T01-line-reader-to-app.md` | completed | `refactor(line-reader): relocate the leaf into the app crate root` (scope `line-reader`) | Valid. Moved to `app/line-reader` with names unchanged; four consumers repointed; self-description corrected; metadata and tests clean. Proposed FU1, FU2. CP1: kept. |
+| T02 | `tasks/T02-test-http-to-app.md` | completed | `refactor(test-http): relocate the leaf into the app crate root` (scope `test-http`) | Valid. Moved to `app/test-http` with names and test-only role unchanged; sole root dev-dependency repointed; overstated consumer claims corrected in leaf, root manifest and `src/test_origin.rs`; lockfile unchanged. Proposed FU3, FU4. CP1: kept. |
 | T03 | `tasks/T03-cache-names-to-sync.md` | todo | — | — |
 | T04 | `tasks/T04-ownership-docs-alignment.md` | todo | — | — |
 
@@ -21,7 +21,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 
 | Checkpoint | Reviews | Status | Outcome |
 | --- | --- | --- | --- |
-| CP1 | T01–T02 | open | — |
+| CP1 | T01–T02 | done | T01 kept, T02 kept; no fixes or reverts; no new follow-ups; metadata and nextest clean (550 passed, 6 unrelated skips). |
 | CP2 | T03 | open | — |
 | CP3 | T04 | open | — |
 
