@@ -20,7 +20,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T06 | `tasks/T06-pure-clusters-girpr-sync.md` | completed | `test(repair): fold ceiling assertion cases into one process` (src/repair/scope/limits.rs); `test(fetch): fold pure HYP assertion cases into one process` (app/fetch/src/hyp.rs); `test(girsync): fold pure path and key cases into one process` (tools/sync/src/util.rs) | Follow-ups FU12, FU13, FU14 proposed. No nextest override touched; host-stamp and socket/deadline cases kept separate. |
 | T07 | `tasks/T07-bounded-window-dedup.md` | completed | `test(capture-http): drop duplicate window/cancel proofs, keep one wiring smoke` (tools/capture/http/src/tasks.rs) | Follow-ups FU15, FU16, FU19 proposed. Only gircap-http had exact duplicates; distinct premises and authoritative leaf set kept. |
 | T08 | `tasks/T08-compare-fixture-opens.md` | completed | `test(compare): seed fixture caches instead of running updates` (tools/sync/tests/compare.rs) | Follow-ups FU17, FU18, FU20 proposed. Ordering case still uses real read-write folder cache; both distinct remedy assertions kept. |
-| T09 | `tasks/T09-artifact-manifest-cache.md` | todo | | |
+| T09 | `tasks/T09-artifact-manifest-cache.md` | pending review | `test(artifact-server): publish manifest bytes for cross-process reuse` (Cargo.lock, app/test-fixtures/Cargo.toml, app/test-fixtures/src/artifact_server.rs) | Follow-ups FU21, FU22, FU23 proposed. No wall or read-byte win measured on this host; contracts and isolation held. |
 | T10 | `tasks/T10-property-payload-sizes.md` | todo | | |
 
 ## Reviews
@@ -61,6 +61,9 @@ table with a one-line reason in persistent context below.
 | FU18 | T08 | After verifying which fixtures assert on cache-file side effects, apply the same seeding/in-memory split to the remaining ~1.5 s compare cases (`run_update_then_compare_equal`, `run_compare_rejects_same_cache`, `compare_self_accepts_dry_run_with_a_warning`), keeping file/backups assertions real. | proposed |
 | FU19 | T07 | The retained `never_runs_more_than_jobs_tasks_at_once` smoke uses a uniform 10 ms sleep, so completion order tracks input order and its `values == 0..12` check does not exercise out-of-order restoration. If CI confirms process overhead still dominates, observe it inside the single smoke (e.g. reverse-finish delays as labelled subcases) rather than reintroducing a second process; extends FU16. | proposed |
 | FU20 | T08 | `seed_file_cache` duplicates record-construction logic (`metadata`/`mtime_ns_of`/`hash_file`/`put_rec`) that `cmd_update` uses; if the cache schema or hashing rule changes, update the helper in lockstep. Consider a shared test-only seeding helper when a second suite needs the same state. | proposed |
+| FU21 | T09 | Re-measure on CI/RAM-disk hardware before treating the cross-process manifest cache as a portable win; adopt only if a material wall/cumulative drop appears there, since this host showed ~0.2% wall and zero read-byte change. | proposed |
+| FU22 | T09 | If a read-byte counter reduction is actually required, evaluate zero-copy serving from a memory-mapped published archive behind `cfg(windows)` (the workspace denies `unsafe_code`, so a scoped policy change or portable crate would be needed) and measure wall time alongside the counter. | proposed |
+| FU23 | T09 | Consider bounded eviction of stale content-keyed entries in `target/tmp/girpr-artifact-manifests`, since regenerated bundles leave old keys behind. | proposed |
 
 ## Persistent context
 
