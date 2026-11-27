@@ -1,9 +1,9 @@
 //! A shared loopback origin for the repair phases' unit tests.
 //!
 //! The caller owns the routing and reply policy; axum owns the listener, HTTP
-//! parsing, keep-alive and response framing. The ephemeral bind, the stop
-//! signal and the in-flight gate are shared with the other axum test servers
-//! through `girpr-test-http`; this module keeps only the repair phases'
+//! parsing, keep-alive and response framing. This module is the only consumer
+//! of the ephemeral bind, stop signal and in-flight gate mechanics in
+//! `girpr-test-http`; it keeps only the repair phases'
 //! route→reply contract. Dropping the server tells every in-flight handler to
 //! stop and aborts the accept loop, so a route that never answers cannot outlive
 //! the test that started it.
@@ -18,7 +18,7 @@ use axum::response::{IntoResponse, Response};
 use tokio::sync::watch;
 
 // The gate and the server handle are mechanics with no reply policy: they live
-// in the shared leaf and are re-exported under the names the phase tests use.
+// in the girpr-only leaf and are re-exported under the names the phase tests use.
 pub(crate) use girpr_test_http::{InFlight, Server as TestServer};
 
 /// One reply a route can give. Variants that carry a counter or a gate let a

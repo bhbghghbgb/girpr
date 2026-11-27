@@ -1,10 +1,11 @@
-//! Shared socket/stop/gate mechanics for axum-backed test servers.
+//! Socket/stop/gate mechanics for girpr's test-only axum route origin.
 //!
-//! Every axum test server in the workspace repeats the same three mechanics:
-//! bind an ephemeral loopback port, keep a stop signal that a `Drop` can send
+//! girpr's route origin in `src/test_origin.rs` needs three mechanics: bind an
+//! ephemeral loopback port, keep a stop signal that a `Drop` can send
 //! from the test's thread, and (when a test needs to observe concurrency rather
 //! than time it) hold requests in an in-flight gate. This leaf owns exactly
-//! those mechanics and nothing else.
+//! those mechanics and nothing else. The capture mock and the artifact replay
+//! fixture use different mechanics and do not consume this crate.
 //!
 //! It deliberately knows no status, body, route table or journal assertion. The
 //! caller injects its own axum [`Router`] factory — which is where its canned

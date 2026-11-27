@@ -1,0 +1,27 @@
+[package]
+name = "girpr-test-http"
+version.workspace = true
+edition.workspace = true
+# Built with the stable Rust toolchain selected at the workspace root.
+description = "The ephemeral-bind, stop-signal and in-flight-gate mechanics used by girpr's test-only axum route origin"
+
+[lib]
+name = "girpr_test_http"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+# A test-only leaf whose only consumer is girpr's route origin in
+# `src/test_origin.rs`: that module keeps its own reply policy and contract at
+# its call site. The capture mock and the artifact replay fixture use different
+# mechanics and do not depend on this crate. This crate never scripts a status,
+# a body or a journal assertion. These are regular dependencies (not
+# dev-dependencies) because the leaf is consumed by the test targets of
+# libraries, where a dev-dependency would not be linked.
+[dependencies]
+axum = { workspace = true, default-features = false, features = ["http1", "tokio"] }
+tokio = { workspace = true, default-features = false, features = ["rt", "net", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { workspace = true, default-features = false, features = ["rt", "net", "sync", "time", "macros", "io-util"] }
