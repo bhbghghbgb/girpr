@@ -1521,6 +1521,8 @@ dependencies = [
 name = "girpr-test-fixtures"
 version = "0.1.0"
 dependencies = [
+ "fnv",
+ "fs2",
  "girpr-digest",
  "girpr-fetch",
  "girpr-lock",

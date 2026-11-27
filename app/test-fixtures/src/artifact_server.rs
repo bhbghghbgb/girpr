@@ -76,9 +76,11 @@
 #![allow(dead_code)]
 
 use std::collections::HashMap;
+use std::hash::Hasher;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
+use fs2::FileExt;
 use serde_json::Value;
 
 // The bundle fixture's JSON I/O lives once at the crate root; the bundle's
@@ -823,29 +825,84 @@ fn last_two(path: &str) -> Option<(String, String)> {
 /// ~19 MiB of the ~97.7 MiB bundle. The `manifests/` **directory** is ~41 MiB,
 /// but the rest of it is the `.manifest.json.gz` copies and the `.meta.json` /
 /// `.paths.tsv` sidecars, which the server never serves: the cache holds the
-/// archives and nothing else. So re-reading them is ≈228 MiB across the
-/// suite's twelve `girpr` runs — six cases, each a `--print-plan` pre-pass and
-/// a real run — for nothing.
+/// archives and nothing else. Re-reading them across the suite's `girpr` runs —
+/// six cases, each a `--print-plan` pre-pass and a real run — is pure cost.
 ///
-/// The cache is **outside the listeners and process-global within one test
-/// binary** — one static per binary, not per bridge and not per capture. Both
-/// `tests/artifact_repair_bridge.rs` and `tests/artifact_server.rs` compile this
-/// module, so each binary has its own static and the two never share one.
-/// Within the bridge binary, `cargo test` runs the six per-capture bridges in
-/// one process, so they share the cache; under `cargo nextest` every case gets
-/// a process of its own, so there the cache is per case. Sharing it is safe
-/// either way, because it holds bytes that are a function of the bundle alone:
-/// nothing about per-capture isolation (`docs/05` §6.2) is lost by sharing it.
+/// There are two cache layers:
 ///
-/// What the cache saves is the **read**, not the request: each of the four
-/// archives is read from disk once per process instead of once per request,
-/// and every run asks for all four.
+/// 1. `MANIFEST_CACHE` is a process-global `OnceLock`, outside the listeners
+///    and shared by every bridge in one binary. It turns the four reads a run
+///    asks for into one read per archive per process. Its lock is only held to
+///    look up or insert an `Arc`, never across the disk read, so concurrent
+///    first requests do not serialize their IO.
+/// 2. The **shared on-disk cache** reaches across processes, which the
+///    `OnceLock` cannot: `cargo nextest` runs each case in its own process, so
+///    each one used to read the archives again. A miss publishes the bytes
+///    once under an exclusive file lock, keyed by the archive's identity (its
+///    path, size and modification time — not by a test name and never by a
+///    capture id), and any later process reads that published copy instead of
+///    the bundle's. The key is content-derived, so two bundles can never share
+///    an entry, and the bytes are a function of the bundle alone: no mutable
+///    state leaks between captures, so per-capture isolation (`docs/05` §6.2)
+///    is unchanged.
 ///
-/// The lock is only ever held to look up or insert an `Arc`, never across the
-/// disk read itself. A read lock serves concurrent hits, and a miss reads the
-/// archive with no lock held before taking the write lock to insert — so
-/// concurrent first requests do not serialize their IO.
+/// The published files live under the Cargo target tree's ignored `tmp/`
+/// directory, next to the test binaries that use them — never in the bundle,
+/// which the bridge opens read-only and which must still pass `gircap verify`.
+/// A lock file is only a handle to lock; its bytes are never read or written.
+/// The publish is a write-to-temp-then-rename, so a process killed mid-write
+/// leaves no truncated entry that a later process could mistake for complete.
 static MANIFEST_CACHE: OnceLock<RwLock<HashMap<PathBuf, Arc<Vec<u8>>>>> = OnceLock::new();
+
+/// Archives below this size are read directly. The replay server's own tests
+/// use a synthetic mini-bundle whose archives are a handful of bytes; giving
+/// those a lock and an on-disk entry would only litter the target tree. Every
+/// real capture archive is over a megabyte.
+const SHARED_CACHE_MIN_BYTES: u64 = 1024 * 1024;
+
+/// The one directory published manifest bytes live in: `<target>/tmp/…` for a
+/// Cargo-launched test binary. Cargo exposes `CARGO_TARGET_TMPDIR` only to the
+/// test target, not to a library dependency, so walk up from this binary to
+/// the `target` directory and fall back to the shared scratch root when a
+/// custom target dir has no such component.
+fn shared_cache_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("CARGO_TARGET_TMPDIR") {
+        if !dir.is_empty() {
+            return PathBuf::from(dir).join("girpr-artifact-manifests");
+        }
+    }
+    let exe = std::env::current_exe().expect("current test executable");
+    let mut dir = exe.parent().expect("executable parent").to_path_buf();
+    loop {
+        if dir.file_name() == Some(std::ffi::OsStr::new("target")) {
+            return dir.join("tmp").join("girpr-artifact-manifests");
+        }
+        if !dir.pop() {
+            return girpr_tempdir::root().join("girpr-artifact-manifests");
+        }
+    }
+}
+
+/// A stable, content-derived key for one archive. The path identifies which
+/// bundle field this is, and the size and mtime invalidate the entry if the
+/// bundle is replaced at the same path. A small format tag lets a future
+/// layout change start from an empty cache rather than read a stale entry.
+fn content_key(path: &Path, size: u64, modified: Option<std::time::SystemTime>) -> String {
+    let mut key = fnv::FnvHasher::default();
+    key.write(b"girpr-manifest-v1\x00");
+    for component in path.components() {
+        key.write(component.as_os_str().to_string_lossy().as_bytes());
+        key.write(&[0]);
+    }
+    key.write(&size.to_le_bytes());
+    if let Some(modified) = modified {
+        if let Ok(secs) = modified.duration_since(std::time::UNIX_EPOCH) {
+            key.write(&secs.as_secs().to_le_bytes());
+            key.write(&secs.subsec_nanos().to_le_bytes());
+        }
+    }
+    format!("{:016x}", key.finish())
+}
 
 fn manifest_bytes(path: &Path) -> Arc<Vec<u8>> {
     let cache = MANIFEST_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
@@ -853,9 +910,9 @@ fn manifest_bytes(path: &Path) -> Arc<Vec<u8>> {
     if let Some(bytes) = cache.read().expect("manifest cache").get(path) {
         return bytes.clone();
     }
-    // A miss: read the archive with no lock held, so concurrent first
+    // A miss: read with no process-global lock held, so concurrent first
     // requests do not serialize their disk IO.
-    let bytes = Arc::new(std::fs::read(path).expect("read manifest archive"));
+    let bytes = Arc::new(read_shared_manifest(path));
     // Insert only if another thread has not already done so, and return
     // whichever `Arc` is in the map now.
     cache
@@ -864,6 +921,64 @@ fn manifest_bytes(path: &Path) -> Arc<Vec<u8>> {
         .entry(path.to_path_buf())
         .or_insert(bytes)
         .clone()
+}
+
+/// Read an archive's bytes, publishing them for other processes when the
+/// archive is big enough to be worth sharing.
+fn read_shared_manifest(path: &Path) -> Vec<u8> {
+    let meta = std::fs::metadata(path).expect("stat manifest archive");
+    if meta.len() < SHARED_CACHE_MIN_BYTES {
+        return std::fs::read(path).expect("read manifest archive");
+    }
+
+    let dir = shared_cache_dir();
+    std::fs::create_dir_all(&dir).expect("create shared manifest cache");
+    let key = content_key(path, meta.len(), meta.modified().ok());
+    let published = dir.join(&key);
+    let lock_path = dir.join(format!("{key}.lock"));
+    let guard = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock_path)
+        .unwrap_or_else(|e| panic!("open {}: {e}", lock_path.display()));
+    guard
+        .lock_exclusive()
+        .unwrap_or_else(|e| panic!("lock {}: {e}", lock_path.display()));
+
+    let result = if let Ok(bytes) = std::fs::read(&published) {
+        // The key already carries the source size; check the published bytes
+        // too, so a truncated file can never be served as a valid archive.
+        if bytes.len() as u64 == meta.len() {
+            bytes
+        } else {
+            publish_manifest(path, &published, meta.len())
+        }
+    } else {
+        publish_manifest(path, &published, meta.len())
+    };
+    guard
+        .unlock()
+        .unwrap_or_else(|e| panic!("unlock {}: {e}", lock_path.display()));
+    result
+}
+
+/// Read the source archive and publish it by rename while the caller holds
+/// the shared lock. The rename is atomic: a reader sees either no file or the
+/// complete one, never a half-written archive.
+fn publish_manifest(path: &Path, published: &Path, expected: u64) -> Vec<u8> {
+    let bytes = std::fs::read(path).expect("read manifest archive");
+    assert_eq!(
+        bytes.len() as u64,
+        expected,
+        "manifest archive changed while being read: {}",
+        path.display()
+    );
+    let staging = published.with_extension(format!("tmp.{}", std::process::id()));
+    std::fs::write(&staging, &bytes).unwrap_or_else(|e| panic!("stage {}: {e}", staging.display()));
+    std::fs::rename(&staging, published)
+        .unwrap_or_else(|e| panic!("publish {}: {e}", published.display()));
+    bytes
 }
 
 // ---------------------------------------------------------------------------
