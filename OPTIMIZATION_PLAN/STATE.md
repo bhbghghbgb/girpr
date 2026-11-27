@@ -12,10 +12,10 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 
 | ID | Task file | Status | Commits | Notes |
 | --- | --- | --- | --- | --- |
-| T01 | `tasks/T01-proto-build-script-rerun.md` | pending review | `build(proto): scope codegen rerun to the proto input` (crates/proto/build.rs) | Follow-up FU1 proposed. |
-| T02 | `tasks/T02-target-tree-hygiene.md` | pending review | `build: bound dev-profile debug info and document target cleanup` (Cargo.toml, README.md, tests/scripts/io-profile/README.md) | Follow-ups FU2, FU3 proposed. Debugger source-line resolution unverified here. |
-| T03 | `tasks/T03-all-features-gate.md` | pending review | `docs: narrow the canonical nextest gate to the workspace default` (README.md) | Follow-up FU4 proposed. |
-| T04 | `tasks/T04-girsync-cache-cold-load.md` | pending review | `test(girsync-cache): fold cache-size parsing cases into one process` (tools/sync/cache/src/db/backend.rs) | Follow-up FU5 proposed. No concurrency override committed (wall regression). |
+| T01 | `tasks/T01-proto-build-script-rerun.md` | completed | `build(proto): scope codegen rerun to the proto input` (crates/proto/build.rs) | Follow-up FU1 proposed. |
+| T02 | `tasks/T02-target-tree-hygiene.md` | completed | `build: bound dev-profile debug info and document target cleanup` (Cargo.toml, README.md, tests/scripts/io-profile/README.md) | Follow-ups FU2, FU3 proposed. Debugger source-line resolution unverified here. |
+| T03 | `tasks/T03-all-features-gate.md` | completed | `docs: narrow the canonical nextest gate to the workspace default` (README.md) | Follow-up FU4 proposed. |
+| T04 | `tasks/T04-girsync-cache-cold-load.md` | completed | `test(girsync-cache): fold cache-size parsing cases into one process` (tools/sync/cache/src/db/backend.rs) | Follow-up FU5 proposed. No concurrency override committed (wall regression). |
 | T05 | `tasks/T05-pure-clusters-capture.md` | todo | | |
 | T06 | `tasks/T06-pure-clusters-girpr-sync.md` | todo | | |
 | T07 | `tasks/T07-bounded-window-dedup.md` | todo | | |
@@ -27,7 +27,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 
 | Checkpoint | Reviews | Status | Outcome |
 | --- | --- | --- | --- |
-| CP1 | T01–T04 | open | |
+| CP1 | T01–T04 | done | All four kept; no fixes or reverts. Gate and validation clean. |
 | CP2 | T05 | open | |
 | CP3 | T06 | open | |
 | CP4 | T07–T08 | open | |
@@ -46,6 +46,8 @@ table with a one-line reason in persistent context below.
 | FU3 | T02 | Set `CARGO_TARGET_DIR` in `.cargo/config.toml` under `tests/scripts/io-profile/iotime/` and `iot-bench/` so commands launched inside those standalone workspaces also keep target trees out of `tests/`. | proposed |
 | FU4 | T03 | Harden structurally rather than by documentation: move the manually-gated `bundle_shapes` test target into a package that is not a workspace member so `--all-features` cannot reach it, and confirm the hand-run command still works from that package. A crate-level `cfg` alone is insufficient because Cargo would still link an empty binary. | proposed |
 | FU5 | T04 | A `threads-required` override pinning `girsync-cache` to two slots cuts cumulative time ~35% on a 4-core HDD host but costs ~30% wall (`-j 1` costs ~70% wall). Re-measure on CI hardware before adopting; adopt only if cumulative drops there without a wall-time regression on low-core runners. | proposed |
+| FU6 | T02 | Verify with an actual debugger on a host where one is available that dev-profile line tables still resolve source lines; the review could only confirm the compiler flag and gate health. | proposed |
+| FU7 | T03 | Execute the three ignored `bundle_shapes` cases by hand on a host with capture fixtures; the review verified build and selection via `nextest list`, not their execution. | proposed |
 
 ## Persistent context
 
@@ -83,3 +85,10 @@ section rather than relying on conversation history.
 - PC9 — Follow-ups are bounded. A batching review decides worth, grouping and
   removal before any follow-up is implemented; the orchestrator records those
   decisions here and does not research code itself.
+- PC10 — T01 was mis-scoped: its goal claims downstream rebuilds stay local to
+  the edited package, but Cargo still invalidates the girpr-proto lib target and
+  its dependents on a source-only touch. Only the codegen/build-script rerun is
+  avoided. Its done condition was met, so it was kept; FU1 records the split.
+- PC11 — CP1 kept T01–T04 with no fixes or reverts. Report line ranges and
+  commit subjects/scopes were validated by the reviewer; no follow-up was
+  implemented at the checkpoint.
