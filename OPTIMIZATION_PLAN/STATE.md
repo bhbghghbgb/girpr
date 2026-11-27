@@ -41,10 +41,10 @@ table with a one-line reason in persistent context below.
 
 | ID | Source | Recommendation | Status |
 | --- | --- | --- | --- |
-| FU1 | T01 | Batch A — Source-only touch still rechecks downstream crates because Cargo invalidates the girpr-proto lib target, not just its build script. Measure a structural split (generated re-exports vs Rust-only code) before adopting; do not assume a portable wall gain. Implemented: `test(proto): move wire regressions out of the generated lib target` (crates/proto/src/lib.rs, crates/proto/tests/generated_surface.rs). | accepted |
+| FU1 | T01 | Batch A — Source-only touch still rechecks downstream crates because Cargo invalidates the girpr-proto lib target, not just its build script. Measure a structural split (generated re-exports vs Rust-only code) before adopting; do not assume a portable wall gain. Implemented: `test(proto): move wire regressions out of the generated lib target` (crates/proto/src/lib.rs, crates/proto/tests/generated_surface.rs). | done |
 | FU2 | T02 | Batch B — Script the target-copy cleanup (workspace command or Cargo alias) and run it on a cadence so the HDD workflow benefits instead of relying on the documented manual step. | accepted |
 | FU3 | T02 | Batch B — Set `CARGO_TARGET_DIR` in `.cargo/config.toml` under `tests/scripts/io-profile/iotime/` and `iot-bench/` so commands launched inside those standalone workspaces also keep target trees out of `tests/`. | accepted |
-| FU4 | T03 | Batch A — Harden structurally rather than by documentation: move the manually-gated `bundle_shapes` test target into a package that is not a workspace member so `--all-features` cannot reach it, and confirm the hand-run command still works from that package. A crate-level `cfg` alone is insufficient because Cargo would still link an empty binary. Implemented: `test(capture): move hand-run bundle shapes outside the workspace` (.gitignore, root README.md, tools/capture/Cargo.toml, tools/capture/README.md, tools/capture/docs/02-plan.md, new tools/capture/manual-tests/ package). | accepted |
+| FU4 | T03 | Batch A — Harden structurally rather than by documentation: move the manually-gated `bundle_shapes` test target into a package that is not a workspace member so `--all-features` cannot reach it, and confirm the hand-run command still works from that package. A crate-level `cfg` alone is insufficient because Cargo would still link an empty binary. Implemented: `test(capture): move hand-run bundle shapes outside the workspace` (.gitignore, root README.md, tools/capture/Cargo.toml, tools/capture/README.md, tools/capture/docs/02-plan.md, new tools/capture/manual-tests/ package). | done |
 | FU5 | T04 | A `threads-required` override pinning `girsync-cache` to two slots cuts cumulative time ~35% on a 4-core HDD host but costs ~30% wall (`-j 1` costs ~70% wall). Re-measure on CI hardware before adopting; adopt only if cumulative drops there without a wall-time regression on low-core runners. | declined |
 | FU6 | T02 | Verify with an actual debugger on a host where one is available that dev-profile line tables still resolve source lines; the review could only confirm the compiler flag and gate health. | declined |
 | FU7 | T03 | Execute the three ignored `bundle_shapes` cases by hand on a host with capture fixtures; the review verified build and selection via `nextest list`, not their execution. | declined |
@@ -65,6 +65,7 @@ table with a one-line reason in persistent context below.
 | FU25 | T10 | The RFC 1321 million-a KAT still allocates and hashes 1 MiB in three consumers. If more allocation reduction is wanted, evaluate a shared precomputed static or a chunked-feed variant that preserves the published digest contract rather than changing the input. | declined |
 | FU26 | T10 | `tests.rs:561` still uses 100,000 B for the streaming-measurement agreement case, pinned to the documented "> 16 KiB read buffer" condition. Verify that condition with a smaller body before changing it. | declined |
 | FU27 | T09 | The on-disk key is FNV-1a over path + size + mtime, not a digest of the bytes. A same-size/same-mtime replacement or a 64-bit collision could serve a stale entry; a length check only catches truncation. If exact served-byte integrity is required, key by an actual archive digest or verify bytes on read. | declined |
+| FU28 | Batch A review | Consider a lightweight sync note or `--locked` check in the hand-run docs for the standalone manual-tests package's own lockfile so workspace dependency bumps do not silently leave it stale. Declined: self-heals on first run and is low value for a one-off hand-run package. | declined |
 
 ## Persistent context
 
@@ -129,3 +130,11 @@ section rather than relying on conversation history.
   FU14 (duplicate of the declined FU10), FU19 (subcase of the declined FU16),
   and FU20 (carried as a non-blocking note inside accepted Batch C). No new
   follow-ups were created.
+- PC15 — Batch A (FU1, FU4) was kept with one fix commit:
+  `fix(test): restore em dash and final newline in moved test files`
+  (crates/proto/tests/generated_surface.rs,
+  tools/capture/manual-tests/tests/bundle_shapes.rs). FU1's measured gain is
+  confirmed but applies only to edits of the moved Rust-only test file, not to
+  the generated re-export lib. FU7 is now moot: the review hand-executed all
+  three ignored bundle_shapes cases, 3/3 passed. FU28 was evaluated and
+  declined as low value for a one-off hand-run package.
