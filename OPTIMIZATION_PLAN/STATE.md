@@ -18,7 +18,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T04 | `tasks/T04-girsync-cache-cold-load.md` | completed | `test(girsync-cache): fold cache-size parsing cases into one process` (tools/sync/cache/src/db/backend.rs) | Follow-up FU5 proposed. No concurrency override committed (wall regression). |
 | T05 | `tasks/T05-pure-clusters-capture.md` | completed | `test(capture): fold pure assertion clusters in gircap and gircap-http` (tools/capture/src/verify/tests.rs, tools/capture/src/emit/index.rs, tools/capture/src/verify/materialize.rs, tools/capture/http/src/tests.rs) | Follow-ups FU8, FU9, FU10, FU11 proposed. Symlink-skip cases kept separate. |
 | T06 | `tasks/T06-pure-clusters-girpr-sync.md` | completed | `test(repair): fold ceiling assertion cases into one process` (src/repair/scope/limits.rs); `test(fetch): fold pure HYP assertion cases into one process` (app/fetch/src/hyp.rs); `test(girsync): fold pure path and key cases into one process` (tools/sync/src/util.rs) | Follow-ups FU12, FU13, FU14 proposed. No nextest override touched; host-stamp and socket/deadline cases kept separate. |
-| T07 | `tasks/T07-bounded-window-dedup.md` | todo | | |
+| T07 | `tasks/T07-bounded-window-dedup.md` | pending review | `test(capture-http): drop duplicate window/cancel proofs, keep one wiring smoke` (tools/capture/http/src/tasks.rs) | Follow-ups FU15, FU16 proposed. Only gircap-http had exact duplicates; distinct premises and authoritative leaf set kept. |
 | T08 | `tasks/T08-compare-fixture-opens.md` | todo | | |
 | T09 | `tasks/T09-artifact-manifest-cache.md` | todo | | |
 | T10 | `tasks/T10-property-payload-sizes.md` | todo | | |
@@ -55,6 +55,8 @@ table with a one-line reason in persistent context below.
 | FU12 | T06 | After CI hardware confirms process overhead still dominates, fold the next largest safe clusters: root `repair::phases::post::tests` (18) and `repair::file::temp::tests` (18, after log-capture triage), `girpr-fetch` `sophon::map::tests` (7), `girsync` `planner::pairs::tests` (13) / `planner::coverage::tests` (12). Keep symlink skips, log-capture users and host-stamp cases separate. | proposed |
 | FU13 | T06 | Re-measure on CI/RAM-disk hardware before treating the cumulative-time win as portable; this host's per-test overhead (~0.02–0.04 s) and full-suite variance (9.25–13.04 s) make absolute savings host-specific. | proposed |
 | FU14 | T06 | Extract one shared labelled-case runner into test support and reuse it in all folded modules rather than duplicating `check_case` in each (extends FU10 from T05). | proposed |
+| FU15 | T07 | Re-measure the two-process reduction on CI/RAM-disk hardware before treating it as a portable cumulative-time win; on a 4-core HDD host the removed cases were cheap and run-to-run variance dominated. | proposed |
+| FU16 | T07 | If CI confirms process overhead still dominates in `gircap-http`, fold the remaining `join_failure` wording and blocking-pool cases into the single smoke using labelled subcases, while keeping thread-pool and panic-payload premises explicitly asserted. Do not fold deadline-guard or log-capture cases. | proposed |
 
 ## Persistent context
 
