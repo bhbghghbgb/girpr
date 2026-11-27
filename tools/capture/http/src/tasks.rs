@@ -97,23 +97,9 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn results_keep_input_order_when_jobs_is_more_than_one() {
-        let items: std::sync::Arc<[usize]> = (0..8).collect::<Vec<_>>().into();
-        let got = join_ordered(&items, 3, "probe", |i, items| async move {
-            // Later items finish first, so completion order is the reverse of
-            // input order unless each result stays in its own slot.
-            tokio::time::sleep(std::time::Duration::from_millis((8 - items[i]) as u64)).await;
-            (i, Ok::<usize, String>(items[i] * 2))
-        })
-        .await;
-        let values: Vec<usize> = got
-            .into_iter()
-            .map(|r| r.unwrap_or_else(|_| panic!("no probe task was lost")))
-            .collect();
-        assert_eq!(values, (0..8).map(|i| i * 2).collect::<Vec<_>>());
-    }
-
+    // Consumer-level smoke: gircap's `join_ordered` wrapper must wire the
+    // indexed window and input-order restoration through to the leaf, which
+    // owns the detailed mechanics tests.
     #[tokio::test]
     async fn never_runs_more_than_jobs_tasks_at_once() {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -150,58 +136,6 @@ mod tests {
             peak.load(Ordering::SeqCst),
             jobs,
             "concurrency is capped at jobs, and the bound is actually reached"
-        );
-    }
-
-    #[tokio::test]
-    async fn dropping_the_join_cancels_in_flight_work() {
-        use futures::StreamExt;
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        struct CancelGuard(std::sync::Arc<AtomicUsize>);
-        impl Drop for CancelGuard {
-            fn drop(&mut self) {
-                self.0.fetch_add(1, Ordering::SeqCst);
-            }
-        }
-
-        let items: std::sync::Arc<[usize]> = (0..8).collect::<Vec<_>>().into();
-        let cancelled = std::sync::Arc::new(AtomicUsize::new(0));
-        let (started_tx, mut started_rx) = futures::channel::mpsc::channel(3);
-        let futures_started_tx = started_tx.clone();
-        let futures_cancelled = std::sync::Arc::clone(&cancelled);
-        let join = join_ordered(&items, 3, "probe", move |i, _items| {
-            let guard = CancelGuard(std::sync::Arc::clone(&futures_cancelled));
-            let mut started = futures_started_tx.clone();
-            async move {
-                let _guard = guard;
-                let _ = started.try_send(());
-                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-                (i, Ok::<usize, String>(0))
-            }
-        });
-        drop(started_tx);
-
-        // Let the runtime drive the join until all three in-flight futures have
-        // signalled that they started and are suspended on their long sleep.
-        // Dropping the block drops the join future itself (not just a pin of it),
-        // which must cancel every buffered future at its await point.
-        {
-            let mut join = std::pin::pin!(join);
-            tokio::select! {
-                _ = &mut join => panic!("the join should still be running"),
-                _ = async {
-                    for _ in 0..3 {
-                        started_rx.next().await.expect("a future started");
-                    }
-                } => {}
-            }
-        }
-
-        assert_eq!(
-            cancelled.load(Ordering::SeqCst),
-            3,
-            "each in-flight future is cancelled at its await point"
         );
     }
 
