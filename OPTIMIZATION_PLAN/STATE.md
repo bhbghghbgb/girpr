@@ -17,7 +17,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T03 | `tasks/T03-all-features-gate.md` | completed | `docs: narrow the canonical nextest gate to the workspace default` (README.md) | Follow-up FU4 proposed. |
 | T04 | `tasks/T04-girsync-cache-cold-load.md` | completed | `test(girsync-cache): fold cache-size parsing cases into one process` (tools/sync/cache/src/db/backend.rs) | Follow-up FU5 proposed. No concurrency override committed (wall regression). |
 | T05 | `tasks/T05-pure-clusters-capture.md` | completed | `test(capture): fold pure assertion clusters in gircap and gircap-http` (tools/capture/src/verify/tests.rs, tools/capture/src/emit/index.rs, tools/capture/src/verify/materialize.rs, tools/capture/http/src/tests.rs) | Follow-ups FU8, FU9, FU10, FU11 proposed. Symlink-skip cases kept separate. |
-| T06 | `tasks/T06-pure-clusters-girpr-sync.md` | todo | | |
+| T06 | `tasks/T06-pure-clusters-girpr-sync.md` | pending review | `test(repair): fold ceiling assertion cases into one process` (src/repair/scope/limits.rs); `test(fetch): fold pure HYP assertion cases into one process` (app/fetch/src/hyp.rs); `test(girsync): fold pure path and key cases into one process` (tools/sync/src/util.rs) | Follow-ups FU12, FU13, FU14 proposed. No nextest override touched; host-stamp and socket/deadline cases kept separate. |
 | T07 | `tasks/T07-bounded-window-dedup.md` | todo | | |
 | T08 | `tasks/T08-compare-fixture-opens.md` | todo | | |
 | T09 | `tasks/T09-artifact-manifest-cache.md` | todo | | |
@@ -52,6 +52,9 @@ table with a one-line reason in persistent context below.
 | FU9 | T05 | Re-measure on CI/RAM-disk hardware before treating the cumulative-time win as portable; post-change cumulative varied 89.7–93.8 s across two runs on this host. | proposed |
 | FU10 | T05 | If further clusters are folded, extract a shared labelled-case runner into test support rather than duplicating `check_case` in each module. | proposed |
 | FU11 | T05 | The 12 kept-separate gircap skip cases have no `success-output = "immediate"` override in the nextest config, so their skip lines are discarded for passing tests on hosts without symlink privilege. Pre-existing, not a T05 regression; if skip visibility is required, add narrowly package/binary-pinned overrides. | proposed |
+| FU12 | T06 | After CI hardware confirms process overhead still dominates, fold the next largest safe clusters: root `repair::phases::post::tests` (18) and `repair::file::temp::tests` (18, after log-capture triage), `girpr-fetch` `sophon::map::tests` (7), `girsync` `planner::pairs::tests` (13) / `planner::coverage::tests` (12). Keep symlink skips, log-capture users and host-stamp cases separate. | proposed |
+| FU13 | T06 | Re-measure on CI/RAM-disk hardware before treating the cumulative-time win as portable; this host's per-test overhead (~0.02–0.04 s) and full-suite variance (9.25–13.04 s) make absolute savings host-specific. | proposed |
+| FU14 | T06 | Extract one shared labelled-case runner into test support and reuse it in all folded modules rather than duplicating `check_case` in each (extends FU10 from T05). | proposed |
 
 ## Persistent context
 
