@@ -12,7 +12,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 
 | ID | Task file | Status | Commits | Notes |
 | --- | --- | --- | --- | --- |
-| T01 | `tasks/T01-proto-build-script-rerun.md` | todo | | |
+| T01 | `tasks/T01-proto-build-script-rerun.md` | pending review | `build(proto): scope codegen rerun to the proto input` (crates/proto/build.rs) | Follow-up FU1 proposed. |
 | T02 | `tasks/T02-target-tree-hygiene.md` | todo | | |
 | T03 | `tasks/T03-all-features-gate.md` | todo | | |
 | T04 | `tasks/T04-girsync-cache-cold-load.md` | todo | | |
@@ -41,7 +41,7 @@ table with a one-line reason in persistent context below.
 
 | ID | Source | Recommendation | Status |
 | --- | --- | --- | --- |
-| *(none)* | | | |
+| FU1 | T01 | Source-only touch still rechecks downstream crates because Cargo invalidates the girpr-proto lib target, not just its build script. Measure a structural split (generated re-exports vs Rust-only code) before adopting; do not assume a portable wall gain. | proposed |
 
 ## Persistent context
 
