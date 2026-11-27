@@ -34,13 +34,10 @@ table with a one-line reason in persistent context below.
 | ID | Source | Recommendation | Status |
 | --- | --- | --- | --- |
 | FU1 | T01 | `README.md:93` still lists `crates/line-reader/` and "shared text-reader line mechanics"; update in the docs sweep. | done |
-| FU2 | T01 | Findings report still cites the old `crates/line-reader/...` path at lines 60, 125, 135-136, 256-257; annotate only if it is meant to stay current rather than historical. | proposed |
+| FU2 | T01 | Findings report still cites the old `crates/line-reader/...` path at lines 60, 125, 135-136, 256-257; annotate only if it is meant to stay current rather than historical. | declined |
 | FU3 | T02 | `README.md:57` still lists the old `crates/test-http/` path and "shared axum test-server mechanics"; update in the docs sweep. | done |
-| FU4 | T02 | Findings report still cites `crates/test-http/...` historically; annotate only if it is meant to stay current (same class as FU2). | proposed |
 | FU5 | T03 | `README.md:53` still lists `crates/cache-names/` and `girpr-cache-names`; flip to `tools/sync/cache-names/` and `girsync-cache-names`, keeping the `girpr-cache` reservation wording. | done |
-| FU6 | T03 | Findings report cites the old path/name at lines 45, 51, 177, 192, 197, 202, 220, 251, 258-267, 279; annotate only if it is meant to stay current (same class as FU2/FU4). | proposed |
-| FU7 | CP2 | Findings report line 94 (F1 inventory row) still lists `crates/cache-names` with `girpr-tempdir` as a consumer; include in T04 alignment only if the report is maintained as current (FU6 class). | proposed |
-| FU8 | T04 | README has no `app/persistent-plan/` row although the crate exists and `docs/03` lists it; add one if the inventory is meant to be exhaustive. | proposed |
+| FU8 | T04 | README has no `app/persistent-plan/` row although the crate exists and `docs/03` lists it; add one if the inventory is meant to be exhaustive. | declined |
 
 ## Persistent context
 
@@ -60,3 +57,10 @@ section rather than relying on conversation history.
 - PC4 — `Cargo.lock` records package names and versions, not dependency paths:
   a location-only move leaves it unchanged, while a prefix rename (T03) must
   refresh it. Check this rather than assuming a lockfile diff.
+- PC5 — Stale citations in the findings report are declined as a class: the
+  report is a static historical reading deleted at finishing, so annotating
+  old paths or names there is wasted work. FU2 declined; FU4, FU6 and FU7
+  removed as duplicates of that decision.
+- PC6 — FU8 declined: the README crate table is a curated "Entry points" map,
+  not an exhaustive inventory; adding a girpr-owned leaf already correctly
+  placed under `app/` is work the follow-up bound excludes.
