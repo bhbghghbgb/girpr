@@ -426,17 +426,24 @@ the server never serves. Each case makes a pre-pass run and a real run, so the
 suite re-reads the same served archives repeatedly for nothing. They are
 immutable per bundle, so cache them.
 
-The cache is **outside the listeners and process-global within one test
-binary** — a static per binary, not per bridge and not per capture — keyed by
-the archive's own path — `<bundle>/manifests/<tag>/<field>.manifest.zst`, the
+The cache is **outside the listeners** and has two layers. A process-global
+`OnceLock` — a static per binary, not per bridge and not per capture — shares
+one `Arc` of each archive between every listener in that process, keyed by the
+archive's own path — `<bundle>/manifests/<tag>/<field>.manifest.zst`, the
 `(bundle, tag, field)` triple spelled as a path, so only the `.manifest.zst`
-archives are ever in it — and shared by every listener in that process: it
-holds bytes that are a function of the bundle alone, so nothing about
-per-capture isolation is lost by sharing it. The server module is compiled into
-both `tests/artifact_repair_bridge.rs` and `tests/artifact_server.rs`, so each binary
-has its own static and the two never share one. Under `cargo test` the bridge
-cases run in one process and share the cache; under `cargo nextest` each case
-gets a process of its own, so there the cache is per case.
+archives are ever in it. A second, on-disk layer reaches across processes,
+which a static cannot: on a miss it publishes the archive's bytes once under
+an exclusive file lock, keyed by a stable fingerprint of the archive's path,
+size and modification time rather than by a test or capture name, under the
+ignored `<target>/tmp/` tree. Later processes read that published copy instead
+of the bundle's. Both layers hold bytes that are a function of the bundle
+alone, so nothing about per-capture isolation is lost by sharing them: the
+publish is a write-to-temp-then-rename, so a killed process cannot leave a
+truncated entry, and a length check rejects a damaged one. The server module
+is compiled into both `tests/artifact_repair_bridge.rs` and
+`tests/artifact_server.rs`, so each binary has its own static, but the
+published files are shared across both binaries and across `cargo test` and
+`cargo nextest` processes.
 
 ### 4.7 The request log is not optional, and it is the primary source
 
@@ -579,9 +586,9 @@ So, **per capture:**
   server's own contract, tested against the mini-bundle in
   `tests/artifact_server.rs` (§1.2), not re-asserted by the bridge.
 
-**The served-bytes cache stays shared within a process** (§4.6) because it holds
-nothing capture-specific. Under `cargo test` the cases share one process and so
-one cache; under `cargo nextest` each case gets a process of its own.
+**The served-bytes cache stays shared** (§4.6): its process-global layer is per
+binary and its published on-disk layer is shared across processes. It holds
+nothing capture-specific, so neither layer adds capture state.
 
 ### 6.3 The bundle is the fixture; a copy is the working tree
 

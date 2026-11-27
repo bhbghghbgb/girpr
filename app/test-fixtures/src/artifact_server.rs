@@ -863,8 +863,8 @@ const SHARED_CACHE_MIN_BYTES: u64 = 1024 * 1024;
 /// The one directory published manifest bytes live in: `<target>/tmp/…` for a
 /// Cargo-launched test binary. Cargo exposes `CARGO_TARGET_TMPDIR` only to the
 /// test target, not to a library dependency, so walk up from this binary to
-/// the `target` directory and fall back to the shared scratch root when a
-/// custom target dir has no such component.
+/// the `target` directory and fall back to the workspace's own ignored target
+/// tree when a custom target dir has no such component.
 fn shared_cache_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("CARGO_TARGET_TMPDIR") {
         if !dir.is_empty() {
@@ -878,7 +878,12 @@ fn shared_cache_dir() -> PathBuf {
             return dir.join("tmp").join("girpr-artifact-manifests");
         }
         if !dir.pop() {
-            return girpr_tempdir::root().join("girpr-artifact-manifests");
+            return Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join("..")
+                .join("target")
+                .join("tmp")
+                .join("girpr-artifact-manifests");
         }
     }
 }
