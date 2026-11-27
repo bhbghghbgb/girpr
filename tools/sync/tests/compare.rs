@@ -6,13 +6,14 @@ use std::num::NonZeroUsize;
 
 use common::{
     TempDir, compare, compare_dry, compare_mem, compare_self_opts, has_backup_sibling, log,
-    recs_of, rfile, strip_algo, sync, sync_mtime, temp_root, update, update_dry, wfile,
+    recs_of, rfile, sync, sync_mtime, temp_root, update, update_dry, update_mem, wfile,
 };
-use girsync::cache::{CACHE_PREFIX, CacheDb, FileRec, TestCacheBackend};
+use girsync::cache::{CACHE_PREFIX, CacheDb, FileRec, TestCacheBackend, open_db, put_rec};
 use girsync::config::CommonOpts;
 use girsync::effective::{EffRec, ScanStats};
-use girsync::hash::{DigestSet, HashAlg};
+use girsync::hash::{AlgoSet, DigestSet, HashAlg, hash_file};
 use girsync::rw::RwLimits;
+use girsync::util::mtime_ns_of;
 use girsync::{cmd_compare, cmd_compare_self, cmd_sync, cmd_update};
 
 /// One digest per name, `byte` repeated to that algorithm's length.
@@ -518,23 +519,54 @@ fn compare_self_accepts_dry_run_with_a_warning() {
     );
 }
 
+/// Seed one fixture cache row through a single file-backed handle.
+///
+/// `cmd_update` would compute the same row — the file's stat plus md5 — but it
+/// opens the 1 MB redb file for a run of its own. This writes the row the
+/// fixture needs in one open and leaves the command's own open for the
+/// end-to-end assertion. `with_md5 = false` is the stat-only row a digest strip
+/// would leave, without a second open to undo the digest.
+fn seed_file_cache(dir: &std::path::Path, rel: &str, with_md5: bool) {
+    let db = open_db(&dir.join(CACHE_PREFIX), true, common::rw()).unwrap();
+    let path = dir.join(rel);
+    let meta = std::fs::metadata(&path).unwrap();
+    let hashes = if with_md5 {
+        hash_file(&path, &AlgoSet::one(HashAlg::Md5)).unwrap()
+    } else {
+        DigestSet::default()
+    };
+    put_rec(
+        &db,
+        rel,
+        &FileRec {
+            kind: "file".into(),
+            size: meta.len(),
+            mtime_ns: mtime_ns_of(&meta),
+            hashes,
+        },
+    )
+    .unwrap();
+}
+
 /// The coverage rule, end-to-end, through the same planner `compare-self` uses.
 ///
 /// The fixture is a record against a folder that started as a copy of it: same
-/// content, mtimes pinned, both caches warmed, then `md5` stripped from **both**
-/// rows.
+/// content, mtimes pinned, and both cache rows seeded stat-only — the state a
+/// digest strip would leave.
 ///
-/// Stripping it from the folder's row too is what makes this double as the ordering
-/// gate. With no digest on either side, a run that reached phase C would hash
-/// `a.txt` on the folder side and write the digest back - so the row *gaining* an
-/// `md5` is the observable, and its absence is the proof that phase C never ran.
+/// Leaving the folder's row without a digest too is what makes this double as the
+/// ordering gate. With no digest on either side, a run that reached phase C would
+/// hash `a.txt` on the folder side and write the digest back - so the row *gaining*
+/// an `md5` is the observable, and its absence is the proof that phase C never ran.
 ///
 /// **Rows, not bytes.** Byte-identity is the stronger claim and it is available
 /// under `--dry-run` - `compare_dry_run_writes_nothing_and_answers_the_same` relies
 /// on it - but this is a *real* run, whose folder cache is opened read-write, and
 /// redb may touch a file merely by being opened. Comparing bytes here would be a
 /// test of redb's open-time behaviour wearing the costume of a test of the
-/// coverage rule.
+/// coverage rule. Both rows are asserted from the handle the run left behind, so
+/// the ordering proof observes that real read-write folder cache without a second
+/// open of the same file.
 #[test]
 fn an_uncovered_record_fails_before_the_folder_side_is_resolved() {
     let t = temp_root("cmp_cover");
@@ -544,18 +576,23 @@ fn an_uncovered_record_fails_before_the_folder_side_is_resolved() {
         wfile(dir, "a.txt", b"hello");
     }
     sync_mtime(&rec_home.join("a.txt"), &folder.join("a.txt"));
-    cmd_update(update(rec_home.clone()), &log()).unwrap();
-    cmd_update(update(folder.clone()), &log()).unwrap();
-    strip_algo(&rec_home, "a.txt", "md5");
-    strip_algo(&folder, "a.txt", "md5");
+    common::with_observed_rows(|| {
+        seed_file_cache(&rec_home, "a.txt", false);
+        seed_file_cache(&folder, "a.txt", false);
+    });
     assert_eq!(
         recs_of(&folder)["a.txt"].hashes.len(),
         0,
         "the fixture starts with nothing for the folder side to reuse"
     );
 
-    let err = cmd_compare(compare(rec_home.join(CACHE_PREFIX), folder.clone()), &log())
-        .expect_err("an uncovered record cannot answer the question");
+    // Deliberately `compare`, not `compare_mem`: this proof needs the folder's
+    // real read-write cache. The observer takes its rows from that same handle
+    // as it closes, so the assertion below reads what the run actually left.
+    let err = common::with_observed_rows(|| {
+        cmd_compare(compare(rec_home.join(CACHE_PREFIX), folder.clone()), &log())
+    })
+    .expect_err("an uncovered record cannot answer the question");
     let msg = format!("{:#}", err);
     assert!(msg.contains("girpr-cache"), "names the record:\n{msg}");
     assert!(msg.contains("a.txt"), "and an example path:\n{msg}");
@@ -589,14 +626,16 @@ fn a_backup_record_is_offered_no_repopulation() {
         wfile(dir, "a.txt", b"hello");
     }
     sync_mtime(&rec_home.join("a.txt"), &folder.join("a.txt"));
-    cmd_update(update(rec_home.clone()), &log()).unwrap();
-    cmd_update(update(folder.clone()), &log()).unwrap();
-    strip_algo(&rec_home, "a.txt", "md5");
+    // Only the record is the subject here: one real file, seeded stat-only.
+    // The folder cache plays no part in the remedy wording, so it stays on the
+    // in-memory backend rather than paying for a file-backed open.
+    seed_file_cache(&rec_home, "a.txt", false);
+    cmd_update(update_mem(folder.clone()), &log()).unwrap();
     // The backup: the same bytes, under a name that is not a folder's cache.
     let backup = rec_home.join("girpr-cache-backup-1");
     std::fs::copy(rec_home.join(CACHE_PREFIX), &backup).unwrap();
 
-    let err = cmd_compare(compare(backup.clone(), folder.clone()), &log())
+    let err = cmd_compare(compare_mem(backup.clone(), folder.clone()), &log())
         .expect_err("a record without the digest cannot answer the question");
     let msg = format!("{err:#}");
     assert!(
@@ -618,8 +657,11 @@ fn a_backup_record_is_offered_no_repopulation() {
 
     // The same tree, pointed at the folder's own cache, does get the command —
     // so the difference is the record's name and nothing else.
-    let err = cmd_compare(compare(rec_home.join(CACHE_PREFIX), folder.clone()), &log())
-        .expect_err("the folder's own cache is short of the digest too");
+    let err = cmd_compare(
+        compare_mem(rec_home.join(CACHE_PREFIX), folder.clone()),
+        &log(),
+    )
+    .expect_err("the folder's own cache is short of the digest too");
     let msg = format!("{err:#}");
     assert!(
         msg.contains(&format!("girsync update --dir {}", rec_home.display())),
@@ -644,10 +686,13 @@ fn distrusting_a_record_does_not_make_it_uncovered() {
         wfile(dir, "a.txt", b"hello");
     }
     sync_mtime(&rec_home.join("a.txt"), &folder.join("a.txt"));
-    cmd_update(update(rec_home.clone()), &log()).unwrap();
-    cmd_update(update(folder.clone()), &log()).unwrap();
+    // The record is what distrust is aimed at, so it stays a real seeded file.
+    // The folder is only there to supply a matching side; its cache can be the
+    // shared in-memory one without changing the availability rule under test.
+    seed_file_cache(&rec_home, "a.txt", true);
+    cmd_update(update_mem(folder.clone()), &log()).unwrap();
 
-    let mut o = compare(rec_home.join(CACHE_PREFIX), folder.clone());
+    let mut o = compare_mem(rec_home.join(CACHE_PREFIX), folder.clone());
     o.trust.no_trust_src = true;
     o.trust.no_trust_dst = true;
     assert_eq!(
