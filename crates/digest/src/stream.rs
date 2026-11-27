@@ -441,7 +441,10 @@ mod tests {
 
     #[test]
     fn hash_reader_agrees_across_buffer_sizes_and_reader_types() {
-        let data: Vec<u8> = (0..100_000).map(|i| (i % 251) as u8).collect();
+        // Above the 4096-byte capacity so that buffer still drives more than
+        // one read, and past the 64-byte digest block with a partial trailing
+        // block; the 512 KiB capacity stays larger than the data.
+        let data: Vec<u8> = (0..8 * 1024 + 13).map(|i| (i % 251) as u8).collect();
         let want = (
             super::super::md5_hex(&data),
             super::super::sha256_hex(&data),

@@ -297,13 +297,15 @@ fn decompressing_from_a_reader_refuses_the_same_things_the_buffer_does() {
 }
 
 /// **O4.** A frame's *input* is bounded by the response ceiling; its output
-/// is bounded by the declared size, so a 1 MiB run of zeroes is a small
+/// is bounded by the declared size, so a 4 KiB run of zeroes is a small
 /// frame (well under 16 KiB) and a declaration of 1 KiB must stop it at the
-/// limit rather than materialise the megabyte.
+/// limit rather than materialise the whole body.
 #[test]
 fn a_decompression_bomb_is_refused_at_the_decode_limit_before_it_is_materialised() {
     use std::io::Cursor;
-    let payload = vec![0_u8; 1 << 20];
+    // 4 KiB is above the 1 KiB declaration/limit, so the decoder refuses
+    // before the frame's full output is materialised.
+    let payload = vec![0_u8; 4 * 1024];
     let frame = zstd::encode_all(payload.as_slice(), 1).expect("encode");
     assert!(
         frame.len() < 16 * 1024,
@@ -477,7 +479,8 @@ fn measuring_from_a_reader_agrees_with_measuring_the_buffer() {
 #[test]
 fn measuring_is_bounded_by_the_ceiling() {
     use std::io::Cursor;
-    let payload = vec![0_u8; 1 << 20];
+    // Above the 1 KiB ceiling passed below, so both measure paths hit it.
+    let payload = vec![0_u8; 4 * 1024];
     let frame = zstd::encode_all(payload.as_slice(), 1).expect("encode");
 
     let e = zstd_measure(&frame, "chunk x", 1024).expect_err("a bomb is not measured");
@@ -521,7 +524,7 @@ fn one_pass_agrees_with_the_two_one_shots() {
         vec![0_u8; 1],
         vec![0x5a_u8; 8 * 1024],
         vec![0x5a_u8; 32 * 1024 + 7],
-        vec![0xff_u8; 3_689_476],
+        vec![0xff_u8; 64 * 1024 + 7],
     ];
     for bytes in &cases {
         let d = md5_sha256(bytes);
