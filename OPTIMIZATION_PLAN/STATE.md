@@ -17,7 +17,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T03 | `tasks/T03-all-features-gate.md` | completed | `docs: narrow the canonical nextest gate to the workspace default` (README.md) | Follow-up FU4 proposed. |
 | T04 | `tasks/T04-girsync-cache-cold-load.md` | completed | `test(girsync-cache): fold cache-size parsing cases into one process` (tools/sync/cache/src/db/backend.rs) | Follow-up FU5 proposed. No concurrency override committed (wall regression). |
 | T05 | `tasks/T05-pure-clusters-capture.md` | completed | `test(capture): fold pure assertion clusters in gircap and gircap-http` (tools/capture/src/verify/tests.rs, tools/capture/src/emit/index.rs, tools/capture/src/verify/materialize.rs, tools/capture/http/src/tests.rs) | Follow-ups FU8, FU9, FU10, FU11 proposed. Symlink-skip cases kept separate. |
-| T06 | `tasks/T06-pure-clusters-girpr-sync.md` | pending review | `test(repair): fold ceiling assertion cases into one process` (src/repair/scope/limits.rs); `test(fetch): fold pure HYP assertion cases into one process` (app/fetch/src/hyp.rs); `test(girsync): fold pure path and key cases into one process` (tools/sync/src/util.rs) | Follow-ups FU12, FU13, FU14 proposed. No nextest override touched; host-stamp and socket/deadline cases kept separate. |
+| T06 | `tasks/T06-pure-clusters-girpr-sync.md` | completed | `test(repair): fold ceiling assertion cases into one process` (src/repair/scope/limits.rs); `test(fetch): fold pure HYP assertion cases into one process` (app/fetch/src/hyp.rs); `test(girsync): fold pure path and key cases into one process` (tools/sync/src/util.rs) | Follow-ups FU12, FU13, FU14 proposed. No nextest override touched; host-stamp and socket/deadline cases kept separate. |
 | T07 | `tasks/T07-bounded-window-dedup.md` | todo | | |
 | T08 | `tasks/T08-compare-fixture-opens.md` | todo | | |
 | T09 | `tasks/T09-artifact-manifest-cache.md` | todo | | |
@@ -29,7 +29,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | --- | --- | --- | --- |
 | CP1 | T01–T04 | done | All four kept; no fixes or reverts. Gate and validation clean. |
 | CP2 | T05 | done | Kept; no fixes or reverts. 608/608 capture tests green; assertion and skip inventory audited. |
-| CP3 | T06 | open | |
+| CP3 | T06 | done | Kept; no fixes or reverts. 459/459 girpr+fetch+girsync lib tests green; overrides and isolated cases audited. |
 | CP4 | T07–T08 | open | |
 | CP5 | T09–T10 | open | |
 
