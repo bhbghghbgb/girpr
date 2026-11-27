@@ -14,7 +14,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | --- | --- | --- | --- | --- |
 | T01 | `tasks/T01-line-reader-to-app.md` | completed | `refactor(line-reader): relocate the leaf into the app crate root` (scope `line-reader`) | Valid. Moved to `app/line-reader` with names unchanged; four consumers repointed; self-description corrected; metadata and tests clean. Proposed FU1, FU2. CP1: kept. |
 | T02 | `tasks/T02-test-http-to-app.md` | completed | `refactor(test-http): relocate the leaf into the app crate root` (scope `test-http`) | Valid. Moved to `app/test-http` with names and test-only role unchanged; sole root dev-dependency repointed; overstated consumer claims corrected in leaf, root manifest and `src/test_origin.rs`; lockfile unchanged. Proposed FU3, FU4. CP1: kept. |
-| T03 | `tasks/T03-cache-names-to-sync.md` | pending review | `refactor(cache-names): move and rename the leaf into the girsync tool root` (scope `cache-names`) | Valid. Moved to `tools/sync/cache-names`, renamed to `girsync-cache-names`, girsync-only edges, tempdir edge removed with filter moved to girsync test support, lockfile refreshed, `girpr-cache` reservation byte-identical. Proposed FU5, FU6. |
+| T03 | `tasks/T03-cache-names-to-sync.md` | pending review | `refactor(cache-names): move and rename the leaf into the girsync tool root` (scope `cache-names`) | Valid. Moved to `tools/sync/cache-names`, renamed to `girsync-cache-names`, girsync-only edges, tempdir edge removed with filter moved to girsync test support, lockfile refreshed, `girpr-cache` reservation byte-identical. Proposed FU5, FU6. CP2: kept. |
 | T04 | `tasks/T04-ownership-docs-alignment.md` | todo | — | — |
 
 ## Reviews
@@ -22,7 +22,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | Checkpoint | Reviews | Status | Outcome |
 | --- | --- | --- | --- |
 | CP1 | T01–T02 | done | T01 kept, T02 kept; no fixes or reverts; no new follow-ups; metadata and nextest clean (550 passed, 6 unrelated skips). |
-| CP2 | T03 | open | — |
+| CP2 | T03 | done | T03 kept; no fixes or reverts; no mis-scoping; metadata, nextest and workspace check clean (609 passed, 0 skipped). Added FU7. |
 | CP3 | T04 | open | — |
 
 ## Follow-ups
@@ -39,6 +39,7 @@ table with a one-line reason in persistent context below.
 | FU4 | T02 | Findings report still cites `crates/test-http/...` historically; annotate only if it is meant to stay current (same class as FU2). | proposed |
 | FU5 | T03 | `README.md:53` still lists `crates/cache-names/` and `girpr-cache-names`; flip to `tools/sync/cache-names/` and `girsync-cache-names`, keeping the `girpr-cache` reservation wording. | proposed |
 | FU6 | T03 | Findings report cites the old path/name at lines 45, 51, 177, 192, 197, 202, 220, 251, 258-267, 279; annotate only if it is meant to stay current (same class as FU2/FU4). | proposed |
+| FU7 | CP2 | Findings report line 94 (F1 inventory row) still lists `crates/cache-names` with `girpr-tempdir` as a consumer; include in T04 alignment only if the report is maintained as current (FU6 class). | proposed |
 
 ## Persistent context
 
