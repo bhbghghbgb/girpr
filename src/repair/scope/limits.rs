@@ -292,7 +292,6 @@ mod tests {
         }
     }
 
-    #[test]
     fn no_limits_means_nothing_is_active_and_nothing_trips() {
         let l = Limits::default();
         let p = plan(3_000);
@@ -301,7 +300,6 @@ mod tests {
         assert!(l.check_preflight(pf_full(&p, 1 << 30, &purge)).is_empty());
     }
 
-    #[test]
     fn the_boundary_does_not_trip() {
         // "> N" not ">= N": a run that exactly fits must be allowed.
         let l = Limits {
@@ -314,7 +312,6 @@ mod tests {
         assert_eq!(l.check_preflight(pf(&p9)).len(), 1);
     }
 
-    #[test]
     fn max_files_is_checked_against_the_plan_not_the_manifest() {
         let l = Limits {
             files: Some(0),
@@ -335,7 +332,6 @@ mod tests {
         );
     }
 
-    #[test]
     fn delete_bytes_is_zero_without_a_purge_plan() {
         // No purge flag → nothing is a delete candidate, so any ceiling holds.
         let l = Limits {
@@ -348,7 +344,6 @@ mod tests {
         assert!(l.check_preflight(pf_full(&p, 0, &purge(10))).is_empty());
     }
 
-    #[test]
     fn download_bytes_uses_the_estimate_it_was_given() {
         // The estimate arrives pre-computed from the local reuse map, so the
         // ceiling, the PLAN line and SUMMARY all quote one number.
@@ -370,7 +365,6 @@ mod tests {
         );
     }
 
-    #[test]
     fn every_tripped_ceiling_is_reported_not_just_the_first() {
         let l = Limits {
             files: Some(1),
@@ -396,7 +390,6 @@ mod tests {
         );
     }
 
-    #[test]
     fn check_delete_is_the_same_predicate_the_preflight_uses() {
         // The post-repair pass re-checks the ceiling against its own re-plan.
         // That re-plan can only shrink (a successful repair promotes every
@@ -425,7 +418,6 @@ mod tests {
         assert!(Limits::default().check_delete(&purge(1 << 30)).is_none());
     }
 
-    #[test]
     fn a_hit_describes_itself_in_the_words_a_user_acted_on() {
         let hit = LimitHit::Exceeded {
             what: "--max-files",
@@ -444,7 +436,6 @@ mod tests {
     /// N-19: a purge plan with walk/stat failures has a `total_bytes` that is
     /// only a lower bound. With a delete ceiling set, both checks refuse for
     /// that cause instead of comparing the short figure.
-    #[test]
     fn a_ceiling_refuses_an_incomplete_purge_plan_in_both_checks() {
         let l = Limits {
             delete_bytes: Some(10),
@@ -477,7 +468,6 @@ mod tests {
 
     /// Without a ceiling nothing changes: the plan stays diagnostic and the
     /// run warns-and-deletes exactly as before.
-    #[test]
     fn no_delete_ceiling_leaves_an_incomplete_purge_plan_alone() {
         let incomplete = PurgePlan {
             errors: 3,
@@ -502,7 +492,6 @@ mod tests {
     /// figures are zero for a legacy caller, so the old verdicts above are
     /// unchanged; under the flag each hit names the joined figure, never an
     /// addend on its own.
-    #[test]
     fn persistent_files_and_bytes_join_the_existing_ceilings() {
         let p = plan(1);
         let mut base_pf = pf(&p);
@@ -551,7 +540,6 @@ mod tests {
 
     /// Neither addend crosses a ceiling on its own — only their sum does.
     /// These are the two shapes a joined pre-flight check must catch.
-    #[test]
     fn a_ceiling_refuses_when_base_and_persistent_totals_join_past_it() {
         let p = plan(8);
         let files = Limits {
@@ -598,7 +586,6 @@ mod tests {
         );
     }
 
-    #[test]
     fn is_active_covers_every_flag() {
         for l in [
             Limits {
@@ -632,5 +619,63 @@ mod tests {
         ] {
             assert!(l.is_active(), "{l:?}");
         }
+    }
+
+    /// Every ceiling case is a pure assertion, so they share one process. Each
+    /// case still runs under its own label: a failure names the premise that
+    /// broke, and the original assertion message is unchanged.
+    #[test]
+    fn preflight_and_limit_cases() {
+        check_case(
+            "no_limits_means_nothing_is_active_and_nothing_trips",
+            no_limits_means_nothing_is_active_and_nothing_trips,
+        );
+        check_case("the_boundary_does_not_trip", the_boundary_does_not_trip);
+        check_case(
+            "max_files_is_checked_against_the_plan_not_the_manifest",
+            max_files_is_checked_against_the_plan_not_the_manifest,
+        );
+        check_case(
+            "delete_bytes_is_zero_without_a_purge_plan",
+            delete_bytes_is_zero_without_a_purge_plan,
+        );
+        check_case(
+            "download_bytes_uses_the_estimate_it_was_given",
+            download_bytes_uses_the_estimate_it_was_given,
+        );
+        check_case(
+            "every_tripped_ceiling_is_reported_not_just_the_first",
+            every_tripped_ceiling_is_reported_not_just_the_first,
+        );
+        check_case(
+            "check_delete_is_the_same_predicate_the_preflight_uses",
+            check_delete_is_the_same_predicate_the_preflight_uses,
+        );
+        check_case(
+            "a_hit_describes_itself_in_the_words_a_user_acted_on",
+            a_hit_describes_itself_in_the_words_a_user_acted_on,
+        );
+        check_case(
+            "a_ceiling_refuses_an_incomplete_purge_plan_in_both_checks",
+            a_ceiling_refuses_an_incomplete_purge_plan_in_both_checks,
+        );
+        check_case(
+            "no_delete_ceiling_leaves_an_incomplete_purge_plan_alone",
+            no_delete_ceiling_leaves_an_incomplete_purge_plan_alone,
+        );
+        check_case(
+            "persistent_files_and_bytes_join_the_existing_ceilings",
+            persistent_files_and_bytes_join_the_existing_ceilings,
+        );
+        check_case(
+            "a_ceiling_refuses_when_base_and_persistent_totals_join_past_it",
+            a_ceiling_refuses_when_base_and_persistent_totals_join_past_it,
+        );
+        check_case("is_active_covers_every_flag", is_active_covers_every_flag);
+    }
+
+    fn check_case(label: &str, case: fn()) {
+        println!("case: {label}");
+        case();
     }
 }
