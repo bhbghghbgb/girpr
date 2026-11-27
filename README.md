@@ -374,12 +374,23 @@ are workspace members but not default members, so a root command does not
 compile them; check them explicitly when working on them. `--workspace` is the
 everything command.
 
-The whole workspace is checked on stable, with all targets and all features:
+Compiler checks cover the whole workspace on stable with all targets and all
+features; the nextest gate runs every workspace test with the features the suite
+actually needs. Test-support shims are dev-dependencies, so a test build enables
+them without `--all-features` — that flag adds no runnable case here, only the
+`#[ignore]`d `gircap` `bundle_shapes` binary, which is gated behind
+`manual-tests` and built only when run by hand:
 
 ```powershell
 cargo check --workspace --all-targets --all-features
 cargo clippy --workspace --all-targets --all-features
-cargo nextest run --workspace --all-features
+cargo nextest run --workspace
+```
+
+The three hand-only `bundle_shapes` cases are run explicitly with:
+
+```powershell
+cargo nextest run -p gircap --features manual-tests --test bundle_shapes --run-ignored only
 ```
 
 **Cleaning up `target/`.** Every source edit leaves another hash-named
