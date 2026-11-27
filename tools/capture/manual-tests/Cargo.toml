@@ -1,0 +1,19 @@
+[package]
+name = "gircap-manual-tests"
+version = "0.1.0"
+edition = "2024"
+description = "Hand-run gircap bundle-shape checks, kept outside the workspace gate"
+
+[[test]]
+name = "bundle_shapes"
+path = "tests/bundle_shapes.rs"
+
+[dev-dependencies]
+gircap = { path = ".." }
+gircap-test-support = { path = "../test-support" }
+girpr-tempdir = { path = "../../../crates/tempdir" }
+serde_json = "1.0.154"
+
+# Standalone: a separate workspace root, so the repository's
+# `--all-features` gate cannot compile or link the hand-run test target.
+[workspace]

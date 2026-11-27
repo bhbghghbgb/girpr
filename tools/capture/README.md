@@ -64,12 +64,14 @@ The HTTP mechanics tests live with the mechanics in the `gircap-http` package
 (`cargo nextest run -p gircap-http`); the probe and negative cases, which depend
 on gircap's own contracts, remain in this package.
 
-The whole-capture shape checks in `tests/bundle_shapes.rs` are `#[ignore]`d
-and hand-run. Their test target is gated behind the empty `manual-tests`
-feature, so a normal run does not compile or link that binary:
+The whole-capture shape checks are `#[ignore]`d and hand-run. They live in the
+standalone package `tools/capture/manual-tests/`, which is not a workspace
+member, so the workspace's `--all-features` gate cannot compile or link that
+test target. Run them from the repository root with:
 
 ```powershell
-cargo nextest run -p gircap --features manual-tests --test bundle_shapes --run-ignored only
+cargo build -p gircap --bin gircap
+cargo nextest run --manifest-path tools/capture/manual-tests/Cargo.toml --run-ignored only
 ```
 
 Nextest runs **each test in its own process**, which is what makes the suite's

@@ -149,7 +149,6 @@ tools/capture/
 └── tests/
     ├── common/mod.rs     # thin shim over the gircap-only test-support library (mock, world builders, shared-bundle publisher); the mock borrows nothing from girpr
     ├── bundle_consistency.rs # the matrix, patchmaps and bundle discovery must describe each other
-    ├── bundle_shapes.rs  # expensive whole-capture shapes (ignored; gated behind `manual-tests`)
     ├── capture_layout.rs # end-to-end artifact shape + selfcheck green + document pins
     ├── case_coverage.rs  # gates tools/case_coverage.py against the bundle it measures
     ├── cli_contract.rs   # argv -> exit code, the process-level contract
@@ -159,6 +158,10 @@ tools/capture/
     ├── schema.rs         # JSON schema stability, gzip rule, checksums coverage
     └── bundle_diff.rs    # captures of one fixture must agree
 ```
+
+Beside `tests/` sits `manual-tests/`, a standalone package holding the three
+`#[ignore]`d whole-capture shape checks. It is not a workspace member, so the
+workspace's `--all-features` gate cannot compile or link that test target.
 
 The largest modules are `src/report/mod.rs`
 and `src/select/mod.rs`. `src/http/mod.rs` is only a thin re-export facade over
@@ -243,7 +246,7 @@ log chatter mixed in.
 | `tests/offline_bundle` | a bundle built by the crate's own writers, read back through its own readers | never |
 | `tests/schema` | `schema_version` present everywhere, the gzip decision recorded, `checksums.json` covers the tree, the patchmap arithmetic | never |
 | `tests/bundle_consistency` | the matrix, patchmaps and bundle discovery describe the same bundle | never |
-| `tests/bundle_shapes` | expensive whole-capture shapes (metadata-only, lying manifest, mis-served chunk); ignored and gated behind the empty `manual-tests` feature, run with `--features manual-tests --test bundle_shapes --run-ignored only` | never |
+| `manual-tests/tests/bundle_shapes` | expensive whole-capture shapes (metadata-only, lying manifest, mis-served chunk); ignored and kept in a standalone package outside the workspace, run with `--run-ignored only` from that package | never |
 | `tests/case_coverage` | gates `tools/case_coverage.py` against the bundle it measures | never |
 | `tests/bundle_diff` | captures of one fixture agree, once the never-deterministic fields are normalised | never |
 | live (manual) | a capture against the real API, and `girpr`'s `artifact_repair_bridge` against the result | yes, deliberately |
@@ -264,11 +267,12 @@ any change to it:
   included, is a loopback address the mock owns. "Touches no network" is proven,
   not asserted.
 - **no silently skipped checks** — the expensive whole-capture cases in
-  `tests/bundle_shapes.rs` are `#[ignore]`d and run by hand with
-  `cargo nextest run -p gircap --features manual-tests --test bundle_shapes
-  --run-ignored only`; an ignored case is named, not hidden in the default run.
-  The empty `manual-tests` feature gates the test target so a normal build or
-  test run does not compile or link that binary.
+  `manual-tests/tests/bundle_shapes.rs` are `#[ignore]`d and run by hand from
+  that standalone package with `cargo nextest run --manifest-path
+  tools/capture/manual-tests/Cargo.toml --run-ignored only`; an ignored case is
+  named, not hidden in the default run. Keeping the target outside the workspace
+  guarantees a normal build, test run or `--all-features` gate does not compile
+  or link that binary.
 - **no fixture files under `tests/`** — the directory holds only Rust sources,
   and every fixture is generated at test time.
 

@@ -1,5 +1,3 @@
-#![cfg(feature = "manual-tests")]
-
 //! The bundle shapes that `capture_layout` cannot state without a separate
 //! world: what a metadata-only run actually writes (H4), what a manifest that
 //! lies about its arithmetic produces (K1), and what happens to a chunk the CDN
@@ -14,9 +12,14 @@
 //! **Every test here is ignored.** Each spawns `gircap capture` against the full
 //! mock world; K2 also fetches the complete chunk store before the assembly
 //! failure. That is seconds per test, not milliseconds, and the default suite
-//! should not pay for it. Run them with:
+//! should not pay for it. This package is deliberately outside the workspace,
+//! so the workspace's `--all-features` gate cannot build this target. Run the
+//! three cases by hand from the repository root with:
 //!
-//! `cargo nextest run -p gircap --features manual-tests --test bundle_shapes --run-ignored only`
+//! ```powershell
+//! cargo build -p gircap --bin gircap
+//! cargo nextest run --manifest-path tools/capture/manual-tests/Cargo.toml --run-ignored only
+//! ```
 //!
 //! **H4 asks for two things the implementation does not do.** A
 //! `--no-chunk-blobs` run skips fixture assembly, so it writes no `expected/`
@@ -36,12 +39,18 @@ use gircap::report::percent_decode;
 use girpr_tempdir::TempDir;
 use serde_json::Value;
 
-/// The binary under test. Cargo points this at the built `gircap` executable
-/// for this package's integration tests, under both `cargo test` and
-/// `cargo nextest` (whose test binaries live in a build-script OUT_DIR, not in
-/// `deps/`, so locating the binary relative to `current_exe()` is unreliable).
+/// The binary under test. This package is standalone, so Cargo does not bind
+/// `CARGO_BIN_EXE_gircap` into its tests. The hand-run command builds gircap in
+/// the repository target directory first; resolve it from the manifest path (or
+/// an explicit `CARGO_TARGET_DIR`) rather than guessing from `current_exe()`.
 fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_gircap"))
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target"));
+    target
+        .join("debug")
+        .join(format!("gircap{}", std::env::consts::EXE_SUFFIX))
 }
 
 /// A scratch root that is removed when the test ends, whatever happens.

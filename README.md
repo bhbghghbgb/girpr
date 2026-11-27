@@ -377,9 +377,10 @@ everything command.
 Compiler checks cover the whole workspace on stable with all targets and all
 features; the nextest gate runs every workspace test with the features the suite
 actually needs. Test-support shims are dev-dependencies, so a test build enables
-them without `--all-features` — that flag adds no runnable case here, only the
-`#[ignore]`d `gircap` `bundle_shapes` binary, which is gated behind
-`manual-tests` and built only when run by hand:
+them without `--all-features`. The three `#[ignore]`d `bundle_shapes` cases live
+in `tools/capture/manual-tests/`, a standalone package that is not a workspace
+member: `--all-features` cannot reach that target, so the gate never compiles or
+links it.
 
 ```powershell
 cargo check --workspace --all-targets --all-features
@@ -387,10 +388,12 @@ cargo clippy --workspace --all-targets --all-features
 cargo nextest run --workspace
 ```
 
-The three hand-only `bundle_shapes` cases are run explicitly with:
+The three hand-only `bundle_shapes` cases are run explicitly from the repository
+root with:
 
 ```powershell
-cargo nextest run -p gircap --features manual-tests --test bundle_shapes --run-ignored only
+cargo build -p gircap --bin gircap
+cargo nextest run --manifest-path tools/capture/manual-tests/Cargo.toml --run-ignored only
 ```
 
 **Cleaning up `target/`.** Every source edit leaves another hash-named

@@ -1,5 +1,6 @@
 /target/
 tools/*/target/
+tools/capture/manual-tests/target/
 /artifacts/
 tools/*/artifacts/
 girpr-cache*
