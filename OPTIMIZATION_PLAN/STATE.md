@@ -16,7 +16,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T02 | `tasks/T02-target-tree-hygiene.md` | completed | `build: bound dev-profile debug info and document target cleanup` (Cargo.toml, README.md, tests/scripts/io-profile/README.md) | Follow-ups FU2, FU3 proposed. Debugger source-line resolution unverified here. |
 | T03 | `tasks/T03-all-features-gate.md` | completed | `docs: narrow the canonical nextest gate to the workspace default` (README.md) | Follow-up FU4 proposed. |
 | T04 | `tasks/T04-girsync-cache-cold-load.md` | completed | `test(girsync-cache): fold cache-size parsing cases into one process` (tools/sync/cache/src/db/backend.rs) | Follow-up FU5 proposed. No concurrency override committed (wall regression). |
-| T05 | `tasks/T05-pure-clusters-capture.md` | pending review | `test(capture): fold pure assertion clusters in gircap and gircap-http` (tools/capture/src/verify/tests.rs, tools/capture/src/emit/index.rs, tools/capture/src/verify/materialize.rs, tools/capture/http/src/tests.rs) | Follow-ups FU8, FU9, FU10 proposed. Symlink-skip cases kept separate. |
+| T05 | `tasks/T05-pure-clusters-capture.md` | completed | `test(capture): fold pure assertion clusters in gircap and gircap-http` (tools/capture/src/verify/tests.rs, tools/capture/src/emit/index.rs, tools/capture/src/verify/materialize.rs, tools/capture/http/src/tests.rs) | Follow-ups FU8, FU9, FU10, FU11 proposed. Symlink-skip cases kept separate. |
 | T06 | `tasks/T06-pure-clusters-girpr-sync.md` | todo | | |
 | T07 | `tasks/T07-bounded-window-dedup.md` | todo | | |
 | T08 | `tasks/T08-compare-fixture-opens.md` | todo | | |
@@ -28,7 +28,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | Checkpoint | Reviews | Status | Outcome |
 | --- | --- | --- | --- |
 | CP1 | T01–T04 | done | All four kept; no fixes or reverts. Gate and validation clean. |
-| CP2 | T05 | open | |
+| CP2 | T05 | done | Kept; no fixes or reverts. 608/608 capture tests green; assertion and skip inventory audited. |
 | CP3 | T06 | open | |
 | CP4 | T07–T08 | open | |
 | CP5 | T09–T10 | open | |
@@ -51,6 +51,7 @@ table with a one-line reason in persistent context below.
 | FU8 | T05 | Apply the labelled-runner fold to the next largest safe clusters (`gircap` `assemble::tests` 35, `blobs::tests` 28, `manifest::diff` 27; `gircap-http` `error_bodies::tests` and `tasks::tests`) only after CI hardware confirms process overhead dominates there too; keep symlink-skip and log-capture cases separate. | proposed |
 | FU9 | T05 | Re-measure on CI/RAM-disk hardware before treating the cumulative-time win as portable; post-change cumulative varied 89.7–93.8 s across two runs on this host. | proposed |
 | FU10 | T05 | If further clusters are folded, extract a shared labelled-case runner into test support rather than duplicating `check_case` in each module. | proposed |
+| FU11 | T05 | The 12 kept-separate gircap skip cases have no `success-output = "immediate"` override in the nextest config, so their skip lines are discarded for passing tests on hosts without symlink privilege. Pre-existing, not a T05 regression; if skip visibility is required, add narrowly package/binary-pinned overrides. | proposed |
 
 ## Persistent context
 
