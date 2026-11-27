@@ -763,7 +763,6 @@ mod tests {
         std::os::windows::fs::symlink_file(target, link).is_ok()
     }
 
-    #[test]
     fn digesting_a_file_matches_hashing_its_bytes() {
         let root = scratch("digest");
         let body = b"the quick brown fox ".repeat(500);
@@ -783,7 +782,6 @@ mod tests {
     /// two-sided check the old full-capture test made, expressed against the
     /// same functions the writer calls (`manifest::dump::write` decides with
     /// `should_gzip`; the checksum scan records it through `digest_file`).
-    #[test]
     fn the_gzip_decision_and_the_recorded_encoding_agree() {
         let root = scratch("gzipdecision");
         const THRESHOLD: u64 = 1000;
@@ -819,7 +817,6 @@ mod tests {
 
     /// The digest reads through a 64 KiB buffer, so a file that is an exact
     /// multiple of the buffer size has to come out the same as one that is not.
-    #[test]
     fn a_file_exactly_one_block_long_digests_correctly() {
         let root = scratch("block");
         let body = vec![7_u8; DIGEST_READ_CAPACITY];
@@ -834,7 +831,6 @@ mod tests {
     /// gzip digests agree with a direct hash of the intended bytes, both below
     /// and above the buffer boundary, and gzip still digests the decompressed
     /// body rather than the stored stream.
-    #[test]
     fn digest_buffer_size_does_not_change_identity_or_gzip_digests() {
         let root = scratch("digestbuf");
         for (name, body) in [
@@ -870,7 +866,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    #[test]
     fn the_walk_is_sorted_and_recursive() {
         let root = scratch("walk");
         std::fs::create_dir_all(root.join("game/sub")).unwrap();
@@ -889,7 +884,6 @@ mod tests {
     /// Containment is decided on canonical paths, so it can be checked without
     /// any symlink privilege: a real child is inside, a separate tree is not,
     /// and a path that does not resolve is not either.
-    #[test]
     fn canonical_under_root_accepts_inside_and_rejects_outside() {
         let root = scratch("contain-root");
         let outside = scratch("contain-outside");
@@ -995,7 +989,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&real);
     }
 
-    #[test]
     fn relative_paths_use_slashes_even_on_windows() {
         let root = scratch("slashes");
         let p = root.join("a").join("b").join("c.txt");
@@ -1006,7 +999,6 @@ mod tests {
     /// `components().map(to_string_lossy).join("/")` produced, on every shape
     /// the writer can hand it. Byte-for-byte, because these strings are written
     /// into `MANIFEST.json` and `checksums.json` and pin artifact bytes.
-    #[test]
     fn rel_matches_the_component_join_byte_for_byte() {
         let root = Path::new("/bundle");
         for path in [
@@ -1102,7 +1094,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    #[test]
     fn checksums_covers_every_file_except_itself() {
         let root = scratch("sums");
         std::fs::write(root.join("a.bin"), b"a").unwrap();
@@ -1122,7 +1113,6 @@ mod tests {
     }
 
     /// A16 is green on an untouched tree.
-    #[test]
     fn a16_is_green_on_an_untouched_tree() {
         let root = scratch("a16ok");
         std::fs::write(root.join("a.bin"), b"a").unwrap();
@@ -1139,7 +1129,6 @@ mod tests {
     /// Its detail is the same string the close-out writes into the A16 row
     /// before the published document exists, so a green check confirms the row
     /// rather than contradicting it.
-    #[test]
     fn a16_scoped_passes_a_clean_document_and_states_its_scope() {
         let root = scratch("scoped-ok");
         std::fs::create_dir_all(root.join("verify")).unwrap();
@@ -1165,7 +1154,6 @@ mod tests {
     /// One rewritten file drifting from its recorded entry is a scoped failure
     /// that names the path. The check re-hashes that file rather than trusting
     /// the digest the second `scan_reusing` wrote for it.
-    #[test]
     fn a16_scoped_fails_naming_the_rewritten_file_that_changed() {
         let root = scratch("scoped-rewrite");
         std::fs::create_dir_all(root.join("verify")).unwrap();
@@ -1188,7 +1176,6 @@ mod tests {
     /// A file that appeared after the document was written is caught by the
     /// membership half, even though it is not in `rewritten` and every recorded
     /// digest still matches.
-    #[test]
     fn a16_scoped_fails_naming_a_file_that_appeared_after_the_scan() {
         let root = scratch("scoped-member");
         std::fs::create_dir_all(root.join("verify")).unwrap();
@@ -1212,7 +1199,6 @@ mod tests {
     /// is carried rather than re-hashed. Its digest was proved by the first
     /// full pass and nothing wrote it between the passes, which is the saving
     /// this check exists to keep.
-    #[test]
     fn a16_scoped_carries_digests_outside_the_rewritten_list() {
         let root = scratch("scoped-carry");
         std::fs::create_dir_all(root.join("verify")).unwrap();
@@ -1237,7 +1223,6 @@ mod tests {
     /// if the caller names every file it rewrote. Three cases, because the ways
     /// it can go wrong are different: nothing changed, the named file changed,
     /// and a file appeared that the seed never saw.
-    #[test]
     fn reusing_digests_gives_the_same_document_as_hashing_everything() {
         let root = scratch("reuse");
         std::fs::create_dir_all(root.join("verify")).unwrap();
@@ -1277,7 +1262,6 @@ mod tests {
     /// This is the failure mode `scan_reusing` makes possible: a file changed
     /// and the caller forgot to name it, so the stale digest is published. It
     /// must still be caught, because A16 re-reads from disk.
-    #[test]
     fn a_stale_reuse_is_still_caught_by_a16() {
         let root = scratch("stalereuse");
         std::fs::write(root.join("a.bin"), b"aaaa").unwrap();
@@ -1296,7 +1280,6 @@ mod tests {
     /// A16's two halves. A file added after the scan is a gap; a file changed
     /// after the scan is a lie. Both have to be caught, and they are different
     /// failures with different fixes.
-    #[test]
     fn a16_catches_a_file_added_after_the_scan_and_a_file_changed_after_it() {
         let root = scratch("a16bad");
         std::fs::write(root.join("a.bin"), b"a").unwrap();
@@ -1326,7 +1309,6 @@ mod tests {
     /// list, even when several files have drifted. The early exit must not
     /// reorder or skip findings: entries are re-hashed in path order and the
     /// first mismatch still wins.
-    #[test]
     fn a16_reports_the_first_of_several_digest_mismatches() {
         let root = scratch("a16first");
         std::fs::write(root.join("a.bin"), b"a").unwrap();
@@ -1348,7 +1330,6 @@ mod tests {
     /// per-entry re-hash. An extra file is therefore reported ahead of a
     /// drifted digest even when the drifted file sorts first, and A16 takes
     /// that head rather than the re-hash finding.
-    #[test]
     fn findings_order_membership_before_rehash() {
         let root = scratch("a16order");
         std::fs::write(root.join("a.bin"), b"a").unwrap();
@@ -1365,7 +1346,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    #[test]
     fn a16_catches_a_ghost_entry_and_wrong_totals() {
         let root = scratch("a16ghost");
         std::fs::write(root.join("a.bin"), b"a").unwrap();
@@ -1404,7 +1384,6 @@ mod tests {
     /// and wraps in release; the wrap is the dangerous half, because the crafted
     /// `total_bytes` can then equal the wrapped figure and the disagreement is
     /// never reported.
-    #[test]
     fn a_crafted_checksums_total_cannot_overflow_or_certify_an_impossible_sum() {
         let root = scratch("a16overflow");
         let entry = |path: &str, bytes: u64| FileEntry {
@@ -1474,7 +1453,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    #[test]
     fn only_manifest_documents_are_recorded_as_gzip() {
         // The writer's exact output shape is gzip; every other name — including
         // a captured asset that merely ends in `.gz` — is plain bytes on disk.
@@ -1505,7 +1483,6 @@ mod tests {
     /// Fixture shape: a scratch root holding one plain-text file named `*.gz`.
     /// It is a captured asset, not a document this tool compressed, so the scan
     /// digests the bytes on disk and close-out's A16 sees a healthy tree.
-    #[test]
     fn a_plain_file_named_gz_is_digested_as_identity_bytes() {
         let root = scratch("notgzip");
         let body: &[u8] = b"plain bytes, not a gzip stream";
@@ -1536,7 +1513,6 @@ mod tests {
     /// path. `digest_file` still honours an explicit `Gzip` (the manifest writer's
     /// case), but the scan classifies this captured asset as `Identity` and
     /// digests the bytes on disk, not the decompressed body.
-    #[test]
     fn a_gzip_asset_is_digested_as_on_disk_bytes_unless_gzip_is_explicit() {
         let root = scratch("realgzip");
         let body: &[u8] = b"the decompressed document";
@@ -1687,7 +1663,6 @@ mod tests {
         }
     }
 
-    #[test]
     fn the_manifest_is_whole_when_build_manifest_returns_it() {
         // **The invariant that `files: Vec::new()` broke.** The assertion is
         // deliberately not "the caller filled it in". It is that the returned
@@ -1722,7 +1697,6 @@ mod tests {
         );
     }
 
-    #[test]
     fn a_non_default_decompression_ceiling_is_carried_into_the_manifest() {
         // The ceiling is a recorded input, not a derived value: the number every
         // decode in the bundle was bounded by. A raised ceiling must survive the
@@ -1736,7 +1710,6 @@ mod tests {
         assert_eq!(m.max_decompressed_bytes, 123_456);
     }
 
-    #[test]
     fn an_empty_listing_yields_a_zero_total_rather_than_an_unset_one() {
         // The other half of the same invariant. A run that admitted nothing still
         // produces a document; the question is whether "no files" reads as "zero
@@ -1755,7 +1728,6 @@ mod tests {
         );
     }
 
-    #[test]
     fn one_byte_of_the_listing_moves_the_total_by_exactly_one_byte() {
         // Pins that the total is a *sum* - not a constant, and not a count. If a
         // future edit sourced it from somewhere else, the chunk index or
@@ -1805,7 +1777,6 @@ mod tests {
             .collect()
     }
 
-    #[test]
     fn a17_accepts_a_complete_matrix() {
         // The positive half: a matrix with exactly the six required classes, each
         // once, is what every real capture writes.
@@ -1814,7 +1785,6 @@ mod tests {
         assert!(detail.contains("6 classes"), "{detail}");
     }
 
-    #[test]
     fn a17_rejects_a_five_row_matrix_naming_the_missing_class() {
         // **O2.** A17 iterated the rows it was given and never compared them
         // with `Class::ALL`, so deleting one row left a green A17 whose detail
@@ -1830,7 +1800,6 @@ mod tests {
         assert!(detail.contains("missing"), "{detail}");
     }
 
-    #[test]
     fn a17_rejects_an_unknown_class_even_beside_the_required_six() {
         // A row for a class that does not exist is not a substitute for the six:
         // it must be reported itself, not silently carried as an extra row.
@@ -1845,7 +1814,6 @@ mod tests {
         );
     }
 
-    #[test]
     fn a17_rejects_a_lone_unknown_class() {
         // The review's minimal reproducer: a matrix of one invented class used
         // to report "(1 classes, each present and in an acceptable state)".
@@ -1854,7 +1822,6 @@ mod tests {
         assert!(detail.contains("bogus"), "{detail}");
     }
 
-    #[test]
     fn a17_still_rejects_a_duplicate_class() {
         let mut rows = complete_rows();
         rows.push(("reuse_in_place", "captured"));
@@ -1862,6 +1829,149 @@ mod tests {
         assert!(!ok, "a duplicated class must not pass A17");
         assert!(detail.contains("reuse_in_place"), "{detail}");
         assert!(detail.contains("twice"), "{detail}");
+    }
+
+    #[test]
+    fn index_assertion_cases() {
+        // Each original case runs under its own label so a failure still names
+        // the premise it checked; one process replaces 33 spawns.
+        check_case(
+            "digesting_a_file_matches_hashing_its_bytes",
+            digesting_a_file_matches_hashing_its_bytes,
+        );
+        check_case(
+            "the_gzip_decision_and_the_recorded_encoding_agree",
+            the_gzip_decision_and_the_recorded_encoding_agree,
+        );
+        check_case(
+            "a_file_exactly_one_block_long_digests_correctly",
+            a_file_exactly_one_block_long_digests_correctly,
+        );
+        check_case(
+            "digest_buffer_size_does_not_change_identity_or_gzip_digests",
+            digest_buffer_size_does_not_change_identity_or_gzip_digests,
+        );
+        check_case(
+            "the_walk_is_sorted_and_recursive",
+            the_walk_is_sorted_and_recursive,
+        );
+        check_case(
+            "canonical_under_root_accepts_inside_and_rejects_outside",
+            canonical_under_root_accepts_inside_and_rejects_outside,
+        );
+        check_case(
+            "relative_paths_use_slashes_even_on_windows",
+            relative_paths_use_slashes_even_on_windows,
+        );
+        check_case(
+            "rel_matches_the_component_join_byte_for_byte",
+            rel_matches_the_component_join_byte_for_byte,
+        );
+        check_case(
+            "checksums_covers_every_file_except_itself",
+            checksums_covers_every_file_except_itself,
+        );
+        check_case(
+            "a16_is_green_on_an_untouched_tree",
+            a16_is_green_on_an_untouched_tree,
+        );
+        check_case(
+            "a16_scoped_passes_a_clean_document_and_states_its_scope",
+            a16_scoped_passes_a_clean_document_and_states_its_scope,
+        );
+        check_case(
+            "a16_scoped_fails_naming_the_rewritten_file_that_changed",
+            a16_scoped_fails_naming_the_rewritten_file_that_changed,
+        );
+        check_case(
+            "a16_scoped_fails_naming_a_file_that_appeared_after_the_scan",
+            a16_scoped_fails_naming_a_file_that_appeared_after_the_scan,
+        );
+        check_case(
+            "a16_scoped_carries_digests_outside_the_rewritten_list",
+            a16_scoped_carries_digests_outside_the_rewritten_list,
+        );
+        check_case(
+            "reusing_digests_gives_the_same_document_as_hashing_everything",
+            reusing_digests_gives_the_same_document_as_hashing_everything,
+        );
+        check_case(
+            "a_stale_reuse_is_still_caught_by_a16",
+            a_stale_reuse_is_still_caught_by_a16,
+        );
+        check_case(
+            "a16_catches_a_file_added_after_the_scan_and_a_file_changed_after_it",
+            a16_catches_a_file_added_after_the_scan_and_a_file_changed_after_it,
+        );
+        check_case(
+            "a16_reports_the_first_of_several_digest_mismatches",
+            a16_reports_the_first_of_several_digest_mismatches,
+        );
+        check_case(
+            "findings_order_membership_before_rehash",
+            findings_order_membership_before_rehash,
+        );
+        check_case(
+            "a16_catches_a_ghost_entry_and_wrong_totals",
+            a16_catches_a_ghost_entry_and_wrong_totals,
+        );
+        check_case(
+            "a_crafted_checksums_total_cannot_overflow_or_certify_an_impossible_sum",
+            a_crafted_checksums_total_cannot_overflow_or_certify_an_impossible_sum,
+        );
+        check_case(
+            "only_manifest_documents_are_recorded_as_gzip",
+            only_manifest_documents_are_recorded_as_gzip,
+        );
+        check_case(
+            "a_plain_file_named_gz_is_digested_as_identity_bytes",
+            a_plain_file_named_gz_is_digested_as_identity_bytes,
+        );
+        check_case(
+            "a_gzip_asset_is_digested_as_on_disk_bytes_unless_gzip_is_explicit",
+            a_gzip_asset_is_digested_as_on_disk_bytes_unless_gzip_is_explicit,
+        );
+        check_case(
+            "the_manifest_is_whole_when_build_manifest_returns_it",
+            the_manifest_is_whole_when_build_manifest_returns_it,
+        );
+        check_case(
+            "a_non_default_decompression_ceiling_is_carried_into_the_manifest",
+            a_non_default_decompression_ceiling_is_carried_into_the_manifest,
+        );
+        check_case(
+            "an_empty_listing_yields_a_zero_total_rather_than_an_unset_one",
+            an_empty_listing_yields_a_zero_total_rather_than_an_unset_one,
+        );
+        check_case(
+            "one_byte_of_the_listing_moves_the_total_by_exactly_one_byte",
+            one_byte_of_the_listing_moves_the_total_by_exactly_one_byte,
+        );
+        check_case(
+            "a17_accepts_a_complete_matrix",
+            a17_accepts_a_complete_matrix,
+        );
+        check_case(
+            "a17_rejects_a_five_row_matrix_naming_the_missing_class",
+            a17_rejects_a_five_row_matrix_naming_the_missing_class,
+        );
+        check_case(
+            "a17_rejects_an_unknown_class_even_beside_the_required_six",
+            a17_rejects_an_unknown_class_even_beside_the_required_six,
+        );
+        check_case(
+            "a17_rejects_a_lone_unknown_class",
+            a17_rejects_a_lone_unknown_class,
+        );
+        check_case(
+            "a17_still_rejects_a_duplicate_class",
+            a17_still_rejects_a_duplicate_class,
+        );
+    }
+
+    fn check_case(label: &str, case: fn()) {
+        println!("case: {label}");
+        case();
     }
 }
 

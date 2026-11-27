@@ -562,7 +562,6 @@ mod tests {
         }
     }
 
-    #[test]
     fn the_index_names_every_chunk_of_a_side_with_its_offset() {
         let f = Fixture::build("index");
         let by_file = f.by_file();
@@ -592,7 +591,6 @@ mod tests {
     /// is what every test in this module asks and the grouping is what
     /// production asks. They are the same code today; this is what stops that
     /// from quietly ceasing to be true.
-    #[test]
     fn the_one_file_wrapper_answers_what_the_grouped_index_answers() {
         let f = Fixture::build("agree");
         let by_file = f.by_file();
@@ -624,7 +622,6 @@ mod tests {
     /// Build the grouping once and answer a single file's question from it. The
     /// owned `(id, offset)` list is the same one the one-shot helper returned,
     /// in offset order.
-    #[test]
     fn one_build_answers_the_owned_chunk_list_for_one_file() {
         let f = Fixture::build("one-build");
         let id_at = |offset: i64| {
@@ -653,7 +650,6 @@ mod tests {
 
     /// The closure check: the blobs alone reproduce the file. Read from disk,
     /// through the same store a capture used, with no manifest consulted.
-    #[test]
     fn both_sides_rebuild_from_the_blobs_alone() {
         let f = Fixture::build("rebuild");
         let src = f.source();
@@ -691,7 +687,6 @@ mod tests {
     }
 
     /// The rebuilt bytes must be the bytes the bundle shipped, byte for byte.
-    #[test]
     fn a_rebuild_matches_the_tree_it_came_from() {
         let f = Fixture::build("match");
         let old = f.bodies("7.0.0");
@@ -728,7 +723,6 @@ mod tests {
     /// diagnosis — "not a frame at all" rather than "decodes to the wrong
     /// bytes". Both are checked, because a bundle can fail either way and a
     /// reader needs to be told which.
-    #[test]
     fn a_corrupted_blob_stops_the_rebuild_and_names_the_blob() {
         let f = Fixture::build("corrupt");
         let victim = f
@@ -781,7 +775,6 @@ mod tests {
         assert!(e.contains("no-zstd-magic"), "{e}");
     }
 
-    #[test]
     fn a_side_with_no_references_is_an_error_not_an_empty_file() {
         let f = Fixture::build("noside");
         let e = rebuild(
@@ -802,7 +795,6 @@ mod tests {
     /// blob is placed at both offsets. The live `resources.assets` has five
     /// chunk ids that appear two or three times each, so this is the ordinary
     /// case, not an edge one.
-    #[test]
     fn a_chunk_referenced_twice_for_one_file_is_placed_at_both_offsets() {
         let f = Fixture::build("twice");
         let mut index = f.index.clone();
@@ -823,7 +815,6 @@ mod tests {
 
     /// A bundle whose index lists a blob that is not on disk is not closed, and
     /// that is exactly what this command exists to find.
-    #[test]
     fn a_blob_missing_from_disk_stops_the_rebuild() {
         let f = Fixture::build("missing");
         let victim = f.index.blobs[0].props.stored_path.clone().unwrap();
@@ -845,7 +836,6 @@ mod tests {
     /// to be *on* for the rebuild walk and it has to actually avoid the second
     /// read. Deleting the blob out from under a source that has already decoded
     /// it is the only way to observe that from outside.
-    #[test]
     fn a_memoised_source_serves_a_blob_it_can_no_longer_read() {
         let f = Fixture::build("memo");
         let id = f.index.blobs[1].props.chunk_id.clone();
@@ -871,7 +861,6 @@ mod tests {
     /// Memoising must not become trusting: a blob whose bytes disagree with the
     /// index is refused on the decode that fills the cell, which is every blob
     /// the source ever returns.
-    #[test]
     fn a_memoised_source_still_refuses_a_blob_the_index_disagrees_with() {
         let f = Fixture::build("memobad");
         let id = f.index.blobs[0].props.chunk_id.clone();
@@ -891,7 +880,6 @@ mod tests {
         assert!(e.contains("decodes to md5"), "{e}");
     }
 
-    #[test]
     fn comparing_identical_bytes_is_quiet_and_names_the_first_difference_otherwise() {
         assert!(compare("x", b"abc", b"abc").is_ok());
         let e = compare("game/dll", b"abcd", b"abXd").unwrap_err();
@@ -935,7 +923,6 @@ mod tests {
         }
     }
 
-    #[test]
     fn a_capture_rebuilds_from_its_patchmap_and_the_counts_must_agree() {
         let f = Fixture::build("all");
         let mut maps = BTreeMap::new();
@@ -976,7 +963,6 @@ mod tests {
     /// chunks sum to 224 B. The patchmap declares 999 B with the right chunk
     /// count, so the rebuild must refuse the side rather than produce bytes
     /// that only the A7 size row later disagrees with.
-    #[test]
     fn a_wrong_patchmap_side_size_is_refused_by_the_rebuild() {
         let f = Fixture::build("wrong-size");
         let maps = BTreeMap::from([(
@@ -999,7 +985,6 @@ mod tests {
 
     /// A declared size above the chunk sum fails A11, and the message names
     /// both numbers so a reader can see which figure disagreed.
-    #[test]
     fn a_declared_size_above_the_chunk_sum_fails_a11_naming_both() {
         let f = Fixture::build("size-above");
         let e = rebuild(
@@ -1021,7 +1006,6 @@ mod tests {
 
     /// A declared size below the chunk sum fails A11 too: the check is
     /// symmetric, not a one-sided "at least this many bytes" guard.
-    #[test]
     fn a_declared_size_below_the_chunk_sum_fails_a11() {
         let f = Fixture::build("size-below");
         let e = rebuild(
@@ -1044,7 +1028,6 @@ mod tests {
     /// A side whose declared size matches its chunks still rebuilds cleanly,
     /// with the declared size recorded on the layout rather than the sum we
     /// could have derived ourselves.
-    #[test]
     fn a_matching_declared_size_still_rebuilds_and_passes() {
         let f = Fixture::build("size-match");
         let r = rebuild(
@@ -1065,7 +1048,6 @@ mod tests {
 
     /// A hostile declared size is a typed error naming the side, never a
     /// negative allocation or a panic in the layout check.
-    #[test]
     fn a_negative_declared_size_is_a_typed_error_naming_the_side() {
         let f = Fixture::build("size-negative");
         let e = rebuild(
@@ -1085,7 +1067,6 @@ mod tests {
 
     /// `added` and `removed` are one-sided and must rebuild the side they have,
     /// with the other reported as absent rather than as an error.
-    #[test]
     fn a_one_sided_capture_rebuilds_only_the_side_it_has() {
         let f = Fixture::build("onesided");
         let mut added = side_map(None, Some(("7.1.0", 224, 3)));
@@ -1108,7 +1089,6 @@ mod tests {
         assert!(e.contains("references no chunks"), "{e}");
     }
 
-    #[test]
     fn a_one_sided_capture_with_matching_references_rebuilds_its_one_side() {
         let f = Fixture::build("onesidedok");
         let mut maps = BTreeMap::new();
@@ -1126,7 +1106,6 @@ mod tests {
 
     /// The store's own path helper is the only place a blob's location is
     /// decided, so a fixture that hard-coded one would stop testing it.
-    #[test]
     fn the_blobs_live_where_the_store_puts_them() {
         let f = Fixture::build("paths");
         for b in &f.index.blobs {
@@ -1142,7 +1121,6 @@ mod tests {
     /// `Bundle::open`'s index validation, so it checks the offsets it was handed.
     /// A crafted `offset: i64::MAX` is a typed error naming the chunk and the
     /// arithmetic, not an abort in `Layout::of`.
-    #[test]
     fn a_crafted_index_offset_is_a_typed_error_not_a_layout_panic() {
         let mut f = Fixture::build("crafted-offset");
         for b in &mut f.index.blobs {
@@ -1173,7 +1151,6 @@ mod tests {
     /// **K1.** A decompressed size above `i64::MAX` becomes negative when the
     /// index's `u64` is cast for the layout; the rebuild names it rather than
     /// handing a negative length to the tiling check.
-    #[test]
     fn a_crafted_index_size_that_does_not_fit_i64_is_a_typed_error() {
         let mut f = Fixture::build("crafted-size");
         for b in &mut f.index.blobs {
@@ -1196,5 +1173,108 @@ mod tests {
             e.contains("length -1") && e.contains("does not fit i64"),
             "names the cast and the value: {e}"
         );
+    }
+
+    #[test]
+    fn materialize_cases() {
+        // Each original case runs under its own label so a failure still names
+        // the premise it checked; one process replaces 23 spawns.
+        check_case(
+            "the_index_names_every_chunk_of_a_side_with_its_offset",
+            the_index_names_every_chunk_of_a_side_with_its_offset,
+        );
+        check_case(
+            "the_one_file_wrapper_answers_what_the_grouped_index_answers",
+            the_one_file_wrapper_answers_what_the_grouped_index_answers,
+        );
+        check_case(
+            "one_build_answers_the_owned_chunk_list_for_one_file",
+            one_build_answers_the_owned_chunk_list_for_one_file,
+        );
+        check_case(
+            "both_sides_rebuild_from_the_blobs_alone",
+            both_sides_rebuild_from_the_blobs_alone,
+        );
+        check_case(
+            "a_rebuild_matches_the_tree_it_came_from",
+            a_rebuild_matches_the_tree_it_came_from,
+        );
+        check_case(
+            "a_corrupted_blob_stops_the_rebuild_and_names_the_blob",
+            a_corrupted_blob_stops_the_rebuild_and_names_the_blob,
+        );
+        check_case(
+            "a_side_with_no_references_is_an_error_not_an_empty_file",
+            a_side_with_no_references_is_an_error_not_an_empty_file,
+        );
+        check_case(
+            "a_chunk_referenced_twice_for_one_file_is_placed_at_both_offsets",
+            a_chunk_referenced_twice_for_one_file_is_placed_at_both_offsets,
+        );
+        check_case(
+            "a_blob_missing_from_disk_stops_the_rebuild",
+            a_blob_missing_from_disk_stops_the_rebuild,
+        );
+        check_case(
+            "a_memoised_source_serves_a_blob_it_can_no_longer_read",
+            a_memoised_source_serves_a_blob_it_can_no_longer_read,
+        );
+        check_case(
+            "a_memoised_source_still_refuses_a_blob_the_index_disagrees_with",
+            a_memoised_source_still_refuses_a_blob_the_index_disagrees_with,
+        );
+        check_case(
+            "comparing_identical_bytes_is_quiet_and_names_the_first_difference_otherwise",
+            comparing_identical_bytes_is_quiet_and_names_the_first_difference_otherwise,
+        );
+        check_case(
+            "a_capture_rebuilds_from_its_patchmap_and_the_counts_must_agree",
+            a_capture_rebuilds_from_its_patchmap_and_the_counts_must_agree,
+        );
+        check_case(
+            "a_wrong_patchmap_side_size_is_refused_by_the_rebuild",
+            a_wrong_patchmap_side_size_is_refused_by_the_rebuild,
+        );
+        check_case(
+            "a_declared_size_above_the_chunk_sum_fails_a11_naming_both",
+            a_declared_size_above_the_chunk_sum_fails_a11_naming_both,
+        );
+        check_case(
+            "a_declared_size_below_the_chunk_sum_fails_a11",
+            a_declared_size_below_the_chunk_sum_fails_a11,
+        );
+        check_case(
+            "a_matching_declared_size_still_rebuilds_and_passes",
+            a_matching_declared_size_still_rebuilds_and_passes,
+        );
+        check_case(
+            "a_negative_declared_size_is_a_typed_error_naming_the_side",
+            a_negative_declared_size_is_a_typed_error_naming_the_side,
+        );
+        check_case(
+            "a_one_sided_capture_rebuilds_only_the_side_it_has",
+            a_one_sided_capture_rebuilds_only_the_side_it_has,
+        );
+        check_case(
+            "a_one_sided_capture_with_matching_references_rebuilds_its_one_side",
+            a_one_sided_capture_with_matching_references_rebuilds_its_one_side,
+        );
+        check_case(
+            "the_blobs_live_where_the_store_puts_them",
+            the_blobs_live_where_the_store_puts_them,
+        );
+        check_case(
+            "a_crafted_index_offset_is_a_typed_error_not_a_layout_panic",
+            a_crafted_index_offset_is_a_typed_error_not_a_layout_panic,
+        );
+        check_case(
+            "a_crafted_index_size_that_does_not_fit_i64_is_a_typed_error",
+            a_crafted_index_size_that_does_not_fit_i64_is_a_typed_error,
+        );
+    }
+
+    fn check_case(label: &str, case: fn()) {
+        println!("case: {label}");
+        case();
     }
 }

@@ -23,7 +23,6 @@ fn link_file(target: &Path, link: &Path) -> bool {
     std::os::windows::fs::symlink_file(target, link).is_ok()
 }
 
-#[test]
 fn opening_a_path_that_is_not_a_directory_says_what_the_flag_takes() {
     let e = Bundle::open(Path::new("E:/definitely/not/here")).unwrap_err();
     assert!(e.contains("not a directory"), "{e}");
@@ -31,7 +30,6 @@ fn opening_a_path_that_is_not_a_directory_says_what_the_flag_takes() {
     assert!(e.contains("MANIFEST.json"), "{e}");
 }
 
-#[test]
 fn opening_a_directory_with_no_manifest_names_the_missing_document() {
     let d = girpr_tempdir::TempDir::new("gircap-m9-empty", "no_manifest");
     let e = Bundle::open(&d).unwrap_err();
@@ -50,7 +48,6 @@ fn opening_a_directory_with_no_manifest_names_the_missing_document() {
 /// The manifest here is a version-1 manifest with **nothing else in it**,
 /// which is the point: the version is read on its own, so the refusal
 /// names the version rather than a missing field the version caused.
-#[test]
 fn a_v1_bundle_is_refused_with_the_command_that_makes_a_current_one() {
     let d = girpr_tempdir::TempDir::new("gircap-v1", "v1_bundle");
     std::fs::write(d.join("MANIFEST.json"), br#"{"schema_version": 1}"#)
@@ -70,7 +67,6 @@ fn a_v1_bundle_is_refused_with_the_command_that_makes_a_current_one() {
 /// A directory that is not a bundle at all is stepped over — a half-written
 /// capture is a normal transient — but one that is a bundle this build
 /// refuses is named, with the reason.
-#[test]
 fn a_v1_bundle_is_named_by_list_rather_than_dropped() {
     let d = girpr_tempdir::TempDir::new("gircap-v1-list", "v1_list");
     let old = d.join("old");
@@ -93,7 +89,6 @@ fn a_v1_bundle_is_named_by_list_rather_than_dropped() {
 
 /// A directory that is not a bundle at all is stepped over silently: it is
 /// a half-written capture, not something the operator has to act on.
-#[test]
 fn a_directory_that_is_not_a_bundle_is_not_named_by_list() {
     let d = girpr_tempdir::TempDir::new("gircap-not-a-bundle", "not_a_bundle");
     let broken = d.join("broken");
@@ -114,7 +109,6 @@ fn a_directory_that_is_not_a_bundle_is_not_named_by_list() {
 /// answer that is short. The failure is injected at the pre-descent check —
 /// the point where a file passed where a directory is expected, or a share
 /// that denies the read, used to let the walk drop a subtree silently.
-#[test]
 fn a_walk_that_cannot_read_a_directory_names_it() {
     let d = girpr_tempdir::TempDir::new("gircap-list-unreadable", "unreadable");
     let file = d.join("not_a_directory");
@@ -135,7 +129,6 @@ fn a_walk_that_cannot_read_a_directory_names_it() {
 
 /// And the walk propagates it: `list` fails rather than returning the
 /// directories it managed to see before the unreadable one.
-#[test]
 fn a_list_walk_that_cannot_read_a_directory_fails_instead_of_answering() {
     let d = girpr_tempdir::TempDir::new("gircap-list-fails", "walk_fails");
     let e = list_with(
@@ -166,7 +159,6 @@ fn a_list_walk_that_cannot_read_a_directory_fails_instead_of_answering() {
 /// `list` exited `0`. The reader is injected because a share lock is
 /// platform-specific; the failure it simulates is the same `fs::read` arm
 /// the real lock takes.
-#[test]
 fn a_list_walk_that_cannot_read_a_manifest_fails_instead_of_dropping_the_bundle() {
     let d = girpr_tempdir::TempDir::new("gircap-list-manifest", "manifest_read");
     let bundle = d.join("hk4e_global").join("7.0.0__7.1.0").join("cap");
@@ -201,7 +193,6 @@ fn a_list_walk_that_cannot_read_a_manifest_fails_instead_of_dropping_the_bundle(
 /// stat'ed for a reason other than absence on either host; the walk itself
 /// only reaches this arm when a share or an ACL denies the stat, which a unit
 /// test cannot set up portably.
-#[test]
 fn a_manifest_that_cannot_be_stat_ed_fails_the_probe() {
     let bad = Path::new("bad\0name").join("MANIFEST.json");
     let e = probe_manifest(&bad, |_| {
@@ -214,7 +205,6 @@ fn a_manifest_that_cannot_be_stat_ed_fails_the_probe() {
 
 /// One failed entry is the whole walk's failure: a child that vanished
 /// between enumeration and the stat may be a bundle, so it cannot be dropped.
-#[test]
 fn a_walk_that_loses_one_entry_names_the_directory() {
     let d = girpr_tempdir::TempDir::new("gircap-list-entry", "entry_error");
     let e = list_with(
@@ -234,7 +224,6 @@ fn a_walk_that_loses_one_entry_names_the_directory() {
 
 /// An entry whose metadata cannot be read is an error too; treating a failed
 /// stat as "not a directory" is the same silent omission one level down.
-#[test]
 fn a_walk_that_cannot_stat_one_entry_names_it() {
     let d = girpr_tempdir::TempDir::new("gircap-list-stat", "stat_error");
     let vanished = d.join("vanished");
@@ -342,7 +331,6 @@ fn a_symlinked_root_is_listed_as_its_target() {
 /// under a different tree is not, and a path that does not resolve is not
 /// either. This is the decision the one-shot manifest read applies before it
 /// reads a byte.
-#[test]
 fn manifest_containment_accepts_inside_and_rejects_outside() {
     let d = girpr_tempdir::TempDir::new("gircap-manifest-contain", "contain");
     let root = d.join("root");
@@ -555,7 +543,6 @@ fn write_patchmap(root: &Path, map: &crate::assemble::PatchMap) {
 /// walk descends through it, so a bundle nested beneath a half-written one is
 /// still in the inventory. The child is a real, openable bundle to make the
 /// result unambiguous.
-#[test]
 fn a_non_bundle_directory_does_not_hide_a_nested_bundle_from_list() {
     let d = girpr_tempdir::TempDir::new("gircap-list-nested", "nested_found");
     let outer = d.join("outer");
@@ -585,7 +572,6 @@ fn a_non_bundle_directory_does_not_hide_a_nested_bundle_from_list() {
 /// A manifest that parses as JSON but declares no `schema_version` is
 /// `NotABundle` too, so the walk descends through it exactly as it does for
 /// unparseable JSON.
-#[test]
 fn a_manifest_without_a_schema_version_does_not_hide_a_nested_bundle() {
     let d = girpr_tempdir::TempDir::new("gircap-list-no-version", "nested_no_version");
     let outer = d.join("outer");
@@ -605,7 +591,6 @@ fn a_manifest_without_a_schema_version_does_not_hide_a_nested_bundle() {
 /// A directory that *is* a bundle is a real boundary: the walk lists it and
 /// does not descend, so a second valid bundle nested inside it is not listed
 /// again.
-#[test]
 fn a_valid_bundle_stops_descent_into_a_nested_bundle() {
     let d = girpr_tempdir::TempDir::new("gircap-list-boundary", "bundle_boundary");
     write_minimal_bundle(&d, "outer_capture");
@@ -625,7 +610,6 @@ fn a_valid_bundle_stops_descent_into_a_nested_bundle() {
 /// A manifest declaring a version this build refuses is a boundary even though
 /// `Bundle::open` fails: the directory is named as unreadable and the walk does
 /// not descend, so a bundle nested beneath it is not listed.
-#[test]
 fn a_bundle_that_fails_to_open_stops_descent_without_listing_the_nested_bundle() {
     let d = girpr_tempdir::TempDir::new("gircap-list-bad-boundary", "bad_boundary");
     let outer = d.join("outer");
@@ -654,7 +638,6 @@ fn a_bundle_that_fails_to_open_stops_descent_without_listing_the_nested_bundle()
 /// document is still read back through the type that wrote it. A malformed one
 /// is refused by name, which is how `list` comes to name the bundle as
 /// unreadable instead of listing it.
-#[test]
 fn currently_a_malformed_secondary_document_is_refused_at_open() {
     let d = girpr_tempdir::TempDir::new("gircap-malformed-doc", "bad_secondary");
     write_minimal_bundle(&d, "c");
@@ -677,7 +660,6 @@ fn currently_a_malformed_secondary_document_is_refused_at_open() {
 /// result that points outside the bundle is refused at the door: `verify` is
 /// where an operator learns a bundle has been edited, not after a rebuild has
 /// written bytes through the field.
-#[test]
 fn an_escaping_result_path_is_refused_at_open() {
     let d = girpr_tempdir::TempDir::new("gircap-result-path", "escape");
     write_minimal_bundle(&d, "c");
@@ -693,7 +675,6 @@ fn an_escaping_result_path_is_refused_at_open() {
 
 /// Every document this reader requires carries a schema version; a bundle
 /// written with all of them current still opens.
-#[test]
 fn a_bundle_with_all_current_document_versions_opens() {
     let d = girpr_tempdir::TempDir::new("gircap-current-docs", "current");
     write_minimal_bundle(&d, "c");
@@ -705,7 +686,6 @@ fn a_bundle_with_all_current_document_versions_opens() {
 /// version found and the version expected are all in the refusal. Only the
 /// version is edited here — no field the current type wants is missing — so
 /// the check has to read it before the full document.
-#[test]
 fn a_wrong_version_in_any_secondary_document_is_named_at_open() {
     for doc in [
         "chunks/index.json",
@@ -739,7 +719,6 @@ fn a_wrong_version_in_any_secondary_document_is_named_at_open() {
 /// A wrong version in one patchmap fails at that file, not at the directory.
 /// `Bundle::open` is the door every offline command passes through, so the
 /// refusal comes before any command rebuilds a result from the bad map.
-#[test]
 fn a_wrong_version_in_one_patchmap_names_that_file_before_any_rebuild() {
     let d = girpr_tempdir::TempDir::new("gircap-patchmap-version", "bad_patchmap");
     write_minimal_bundle(&d, "c");
@@ -759,7 +738,6 @@ fn a_wrong_version_in_one_patchmap_names_that_file_before_any_rebuild() {
 /// `result_path` carries the `expected/` tree over the game's own path, so it
 /// is checked with the logical rule: escapes, a drive prefix and a backslash
 /// are refused, while a normal file under `expected/` is accepted.
-#[test]
 fn result_path_variants_are_checked_at_the_door() {
     for (bad, want) in [
         ("../escape", "escapes the bundle root"),
@@ -796,7 +774,6 @@ fn result_path_variants_are_checked_at_the_door() {
 /// The tail of `result_path` is the game's own path, so a device component is
 /// legitimate there — it is escaped on disk — and must not be refused just
 /// because it names a device.
-#[test]
 fn a_device_component_in_a_result_path_is_accepted() {
     let d = girpr_tempdir::TempDir::new("gircap-result-path", "device");
     write_minimal_bundle(&d, "c");
@@ -808,7 +785,6 @@ fn a_device_component_in_a_result_path_is_accepted() {
 
 /// `REDERIVED` and the spec's own list must not overlap, or "re-derived"
 /// would be claiming an assertion this command never looked at.
-#[test]
 fn the_rederived_ids_are_ones_this_command_actually_checks() {
     for id in REDERIVED {
         assert!(
@@ -870,7 +846,6 @@ fn agrees(
 /// The indexed check must keep the old per-id semantics exactly: `all` over the
 /// rows for an id, which is true for an id with no rows at all. That default is
 /// why a missing recomputed row counts as agreement rather than a failure.
-#[test]
 fn agreement_green_green_and_green_false_keep_the_old_directions() {
     assert!(agrees(
         vec![agreement_row("A6", true)],
@@ -892,12 +867,10 @@ fn agreement_green_green_and_green_false_keep_the_old_directions() {
     ));
 }
 
-#[test]
 fn a_missing_recomputed_id_counts_as_agreement() {
     assert!(agrees(vec![agreement_row("A6", true)], vec![]));
 }
 
-#[test]
 fn one_red_row_among_several_for_one_id_disagrees() {
     assert!(agrees(
         vec![agreement_row("A6", true)],
@@ -915,7 +888,6 @@ fn one_red_row_among_several_for_one_id_disagrees() {
 
 /// A20 re-derives a patchmap's arithmetic from the patchmap, so it needs no
 /// API body - which is the whole reason it can live here.
-#[test]
 fn a20_is_derived_from_bundle_documents_alone() {
     assert!(DERIVED_UNRECORDED.contains(&A20_ID));
     assert_eq!(A20_ID, "A20");
@@ -975,7 +947,6 @@ fn arithmetic_map(costs: &[i64]) -> crate::assemble::PatchMap {
 /// **K1.** A negative `compressed_size` is not a small download: A20 must
 /// fail with the chunk and value rather than let a negative expectation
 /// agree with a negative sum.
-#[test]
 fn a_negative_fetch_cost_fails_a20_with_the_chunk_and_value() {
     let rows = check_patchmap_arithmetic(&arithmetic_map(&[-1]));
     assert_eq!(rows.len(), 1, "{rows:?}");
@@ -986,7 +957,6 @@ fn a_negative_fetch_cost_fails_a20_with_the_chunk_and_value() {
 
 /// **K1.** Two `i64::MAX` costs do not fit; A20 names the term and the
 /// running total instead of aborting in debug or wrapping in release.
-#[test]
 fn an_overflowing_fetch_cost_fails_a20_instead_of_aborting() {
     let rows = check_patchmap_arithmetic(&arithmetic_map(&[i64::MAX, i64::MAX]));
     assert_eq!(rows.len(), 1, "{rows:?}");
@@ -1001,7 +971,6 @@ fn an_overflowing_fetch_cost_fails_a20_instead_of_aborting() {
 /// A patchmap can be arithmetically sound on its own while describing a patch
 /// that the bundle's own index cannot produce. The arithmetic check cannot see
 /// that; the plan/index cross-check must, and name the chunk that disagrees.
-#[test]
 fn a_self_consistent_plan_fails_when_the_index_names_another_patch() {
     use crate::assemble::Side;
     use crate::blobs::IndexedBlob;
@@ -1226,7 +1195,6 @@ fn plan_index_fixture() -> (crate::assemble::PatchMap, ChunkIndex) {
     (map, index)
 }
 
-#[test]
 fn a_correct_plan_passes_the_index_cross_check() {
     let (map, index) = plan_index_fixture();
     let by_file = materialize::ChunksByFile::build(&index);
@@ -1235,7 +1203,6 @@ fn a_correct_plan_passes_the_index_cross_check() {
     assert!(rows[0].ok, "{rows:?}");
 }
 
-#[test]
 fn a_plan_chunk_id_that_disagrees_with_the_index_fails() {
     let (mut map, index) = plan_index_fixture();
     map.plan.as_mut().unwrap()[0].chunk_id = "a-different-chunk".into();
@@ -1249,7 +1216,6 @@ fn a_plan_chunk_id_that_disagrees_with_the_index_fails() {
     );
 }
 
-#[test]
 fn a_plan_target_offset_that_disagrees_with_the_index_fails() {
     use crate::assemble::ranges::Range;
     let (mut map, index) = plan_index_fixture();
@@ -1269,7 +1235,6 @@ fn a_plan_target_offset_that_disagrees_with_the_index_fails() {
     );
 }
 
-#[test]
 fn a_fetch_with_a_source_range_or_a_reuse_without_one_fails() {
     use crate::assemble::SourceRange;
     use crate::assemble::ranges::Range;
@@ -1312,7 +1277,6 @@ fn a_fetch_with_a_source_range_or_a_reuse_without_one_fails() {
     );
 }
 
-#[test]
 fn a_plan_that_omits_or_invents_a_chunk_fails() {
     let (mut map, index) = plan_index_fixture();
     let by_file = materialize::ChunksByFile::build(&index);
@@ -1343,7 +1307,6 @@ fn a_plan_that_omits_or_invents_a_chunk_fails() {
     );
 }
 
-#[test]
 fn two_plan_entries_with_one_target_offset_fail() {
     use crate::assemble::ranges::Range;
     let (mut map, index) = plan_index_fixture();
@@ -1361,7 +1324,6 @@ fn two_plan_entries_with_one_target_offset_fail() {
     );
 }
 
-#[test]
 fn a_plan_size_that_disagrees_with_the_index_blob_fails() {
     let (mut map, index) = plan_index_fixture();
     map.plan.as_mut().unwrap()[0].compressed_size += 1;
@@ -1375,7 +1337,6 @@ fn a_plan_size_that_disagrees_with_the_index_blob_fails() {
 }
 
 /// The set is deliberately smaller than the seventeen.
-#[test]
 fn assertions_needing_the_api_are_not_claimed_as_re_derived() {
     for id in [
         "A1", "A2", "A3", "A4", "A5", "A9", "A10", "A12", "A14", "A15",
@@ -1384,7 +1345,6 @@ fn assertions_needing_the_api_are_not_claimed_as_re_derived() {
     }
 }
 
-#[test]
 fn a_blob_indexed_but_not_stored_is_red_rather_than_skipped() {
     let index = ChunkIndex::build(vec![]);
     assert!(
@@ -1427,7 +1387,6 @@ fn a_blob_indexed_but_not_stored_is_red_rather_than_skipped() {
     );
 }
 
-#[test]
 fn a_blob_whose_bytes_were_altered_turns_its_row_red() {
     let d = girpr_tempdir::TempDir::new("gircap-m9-blob", "altered_bytes");
     std::fs::create_dir_all(d.join("chunks/ab")).unwrap();
@@ -1466,7 +1425,6 @@ fn a_blob_whose_bytes_were_altered_turns_its_row_red() {
     assert!(row.id == "A6", "and the assertion: {}", row.id);
 }
 
-#[test]
 fn a_status_the_reader_cannot_agree_with_is_not_counted_as_ok() {
     assert!(crate::emit::selfcheck::MatrixRow::ok_status("captured"));
     assert!(crate::emit::selfcheck::MatrixRow::ok_status("covered_by"));
@@ -1475,4 +1433,183 @@ fn a_status_the_reader_cannot_agree_with_is_not_counted_as_ok() {
     assert!(!crate::emit::selfcheck::MatrixRow::ok_status(
         "something else"
     ));
+}
+
+#[test]
+fn verify_bundle_and_list_cases() {
+    // Each original case runs under its own label so a failure still names
+    // the premise it checked; one process replaces 42 spawns.
+    check_case(
+        "opening_a_path_that_is_not_a_directory_says_what_the_flag_takes",
+        opening_a_path_that_is_not_a_directory_says_what_the_flag_takes,
+    );
+    check_case(
+        "opening_a_directory_with_no_manifest_names_the_missing_document",
+        opening_a_directory_with_no_manifest_names_the_missing_document,
+    );
+    check_case(
+        "a_v1_bundle_is_refused_with_the_command_that_makes_a_current_one",
+        a_v1_bundle_is_refused_with_the_command_that_makes_a_current_one,
+    );
+    check_case(
+        "a_v1_bundle_is_named_by_list_rather_than_dropped",
+        a_v1_bundle_is_named_by_list_rather_than_dropped,
+    );
+    check_case(
+        "a_directory_that_is_not_a_bundle_is_not_named_by_list",
+        a_directory_that_is_not_a_bundle_is_not_named_by_list,
+    );
+    check_case(
+        "a_walk_that_cannot_read_a_directory_names_it",
+        a_walk_that_cannot_read_a_directory_names_it,
+    );
+    check_case(
+        "a_list_walk_that_cannot_read_a_directory_fails_instead_of_answering",
+        a_list_walk_that_cannot_read_a_directory_fails_instead_of_answering,
+    );
+    check_case(
+        "a_list_walk_that_cannot_read_a_manifest_fails_instead_of_dropping_the_bundle",
+        a_list_walk_that_cannot_read_a_manifest_fails_instead_of_dropping_the_bundle,
+    );
+    check_case(
+        "a_manifest_that_cannot_be_stat_ed_fails_the_probe",
+        a_manifest_that_cannot_be_stat_ed_fails_the_probe,
+    );
+    check_case(
+        "a_walk_that_loses_one_entry_names_the_directory",
+        a_walk_that_loses_one_entry_names_the_directory,
+    );
+    check_case(
+        "a_walk_that_cannot_stat_one_entry_names_it",
+        a_walk_that_cannot_stat_one_entry_names_it,
+    );
+    check_case(
+        "manifest_containment_accepts_inside_and_rejects_outside",
+        manifest_containment_accepts_inside_and_rejects_outside,
+    );
+    check_case(
+        "a_non_bundle_directory_does_not_hide_a_nested_bundle_from_list",
+        a_non_bundle_directory_does_not_hide_a_nested_bundle_from_list,
+    );
+    check_case(
+        "a_manifest_without_a_schema_version_does_not_hide_a_nested_bundle",
+        a_manifest_without_a_schema_version_does_not_hide_a_nested_bundle,
+    );
+    check_case(
+        "a_valid_bundle_stops_descent_into_a_nested_bundle",
+        a_valid_bundle_stops_descent_into_a_nested_bundle,
+    );
+    check_case(
+        "a_bundle_that_fails_to_open_stops_descent_without_listing_the_nested_bundle",
+        a_bundle_that_fails_to_open_stops_descent_without_listing_the_nested_bundle,
+    );
+    check_case(
+        "currently_a_malformed_secondary_document_is_refused_at_open",
+        currently_a_malformed_secondary_document_is_refused_at_open,
+    );
+    check_case(
+        "an_escaping_result_path_is_refused_at_open",
+        an_escaping_result_path_is_refused_at_open,
+    );
+    check_case(
+        "a_bundle_with_all_current_document_versions_opens",
+        a_bundle_with_all_current_document_versions_opens,
+    );
+    check_case(
+        "a_wrong_version_in_any_secondary_document_is_named_at_open",
+        a_wrong_version_in_any_secondary_document_is_named_at_open,
+    );
+    check_case(
+        "a_wrong_version_in_one_patchmap_names_that_file_before_any_rebuild",
+        a_wrong_version_in_one_patchmap_names_that_file_before_any_rebuild,
+    );
+    check_case(
+        "result_path_variants_are_checked_at_the_door",
+        result_path_variants_are_checked_at_the_door,
+    );
+    check_case(
+        "a_device_component_in_a_result_path_is_accepted",
+        a_device_component_in_a_result_path_is_accepted,
+    );
+    check_case(
+        "the_rederived_ids_are_ones_this_command_actually_checks",
+        the_rederived_ids_are_ones_this_command_actually_checks,
+    );
+    check_case(
+        "agreement_green_green_and_green_false_keep_the_old_directions",
+        agreement_green_green_and_green_false_keep_the_old_directions,
+    );
+    check_case(
+        "a_missing_recomputed_id_counts_as_agreement",
+        a_missing_recomputed_id_counts_as_agreement,
+    );
+    check_case(
+        "one_red_row_among_several_for_one_id_disagrees",
+        one_red_row_among_several_for_one_id_disagrees,
+    );
+    check_case(
+        "a20_is_derived_from_bundle_documents_alone",
+        a20_is_derived_from_bundle_documents_alone,
+    );
+    check_case(
+        "a_negative_fetch_cost_fails_a20_with_the_chunk_and_value",
+        a_negative_fetch_cost_fails_a20_with_the_chunk_and_value,
+    );
+    check_case(
+        "an_overflowing_fetch_cost_fails_a20_instead_of_aborting",
+        an_overflowing_fetch_cost_fails_a20_instead_of_aborting,
+    );
+    check_case(
+        "a_self_consistent_plan_fails_when_the_index_names_another_patch",
+        a_self_consistent_plan_fails_when_the_index_names_another_patch,
+    );
+    check_case(
+        "a_correct_plan_passes_the_index_cross_check",
+        a_correct_plan_passes_the_index_cross_check,
+    );
+    check_case(
+        "a_plan_chunk_id_that_disagrees_with_the_index_fails",
+        a_plan_chunk_id_that_disagrees_with_the_index_fails,
+    );
+    check_case(
+        "a_plan_target_offset_that_disagrees_with_the_index_fails",
+        a_plan_target_offset_that_disagrees_with_the_index_fails,
+    );
+    check_case(
+        "a_fetch_with_a_source_range_or_a_reuse_without_one_fails",
+        a_fetch_with_a_source_range_or_a_reuse_without_one_fails,
+    );
+    check_case(
+        "a_plan_that_omits_or_invents_a_chunk_fails",
+        a_plan_that_omits_or_invents_a_chunk_fails,
+    );
+    check_case(
+        "two_plan_entries_with_one_target_offset_fail",
+        two_plan_entries_with_one_target_offset_fail,
+    );
+    check_case(
+        "a_plan_size_that_disagrees_with_the_index_blob_fails",
+        a_plan_size_that_disagrees_with_the_index_blob_fails,
+    );
+    check_case(
+        "assertions_needing_the_api_are_not_claimed_as_re_derived",
+        assertions_needing_the_api_are_not_claimed_as_re_derived,
+    );
+    check_case(
+        "a_blob_indexed_but_not_stored_is_red_rather_than_skipped",
+        a_blob_indexed_but_not_stored_is_red_rather_than_skipped,
+    );
+    check_case(
+        "a_blob_whose_bytes_were_altered_turns_its_row_red",
+        a_blob_whose_bytes_were_altered_turns_its_row_red,
+    );
+    check_case(
+        "a_status_the_reader_cannot_agree_with_is_not_counted_as_ok",
+        a_status_the_reader_cannot_agree_with_is_not_counted_as_ok,
+    );
+}
+
+fn check_case(label: &str, case: fn()) {
+    println!("case: {label}");
+    case();
 }

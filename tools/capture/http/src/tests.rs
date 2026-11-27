@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-#[test]
 fn the_record_claims_exactly_the_headers_the_client_is_configured_with() {
     // **The defect in one assertion.** A record that names headers the client
     // was not configured with makes a false claim about its own request, in
@@ -32,7 +31,6 @@ fn the_record_claims_exactly_the_headers_the_client_is_configured_with() {
     assert!(recorded.contains_key("user-agent"), "user-agent is sent");
 }
 
-#[test]
 fn the_record_does_not_claim_a_compression_it_cannot_decode() {
     // Naming `gzip` on the wire without reqwest's `gzip` feature is not a
     // no-op: the CDN would answer compressed and reqwest, unable to
@@ -47,7 +45,6 @@ fn the_record_does_not_claim_a_compression_it_cannot_decode() {
     assert_eq!(headers["accept-encoding"], "identity");
 }
 
-#[test]
 fn a_range_is_recorded_and_is_not_part_of_the_shared_set() {
     // `Range` is the one per-request header, so it is the one the shared
     // list must not carry — a client-wide `Range` would make every request a
@@ -60,7 +57,6 @@ fn a_range_is_recorded_and_is_not_part_of_the_shared_set() {
     assert_eq!(with["range"], "bytes=0-1023");
 }
 
-#[test]
 fn a_repeated_header_is_one_key_with_values_joined_by_newline() {
     let name: HeaderName = "set-cookie".parse().expect("header name");
     let mut h = HeaderMap::new();
@@ -77,7 +73,6 @@ fn a_repeated_header_is_one_key_with_values_joined_by_newline() {
     );
 }
 
-#[test]
 fn a_single_header_value_is_unchanged() {
     let mut h = HeaderMap::new();
     h.insert(
@@ -89,7 +84,6 @@ fn a_single_header_value_is_unchanged() {
     assert!(!map["etag"].contains('\n'), "no delimiter for one value");
 }
 
-#[test]
 fn a_non_utf8_header_value_is_still_recorded_as_hex() {
     let name = HeaderName::from_static("x-binary");
     let mut h = HeaderMap::new();
@@ -113,7 +107,6 @@ fn a_non_utf8_header_value_is_still_recorded_as_hex() {
 /// origin that repeats the header exposes the difference: the derived value is
 /// every value joined by `\n`. Pin it here so a future reader does not "fix" it
 /// back to first-value semantics.
-#[tokio::test]
 async fn content_type_is_the_joined_value_when_the_origin_repeats_it() {
     use girpr_loopback_mock::{Reply, ScriptedServer};
     let reply = Reply::new(200, b"body")
@@ -148,7 +141,6 @@ async fn content_type_is_the_joined_value_when_the_origin_repeats_it() {
 /// as lowercase hex, not dropped. The joined-map derivation is pinned end to end
 /// by [`content_type_is_the_joined_value_when_the_origin_repeats_it`]; this pins
 /// the encoding a non-UTF-8 value contributes to that joined map.
-#[test]
 fn content_type_from_non_utf8_bytes_is_hex_encoded_in_the_joined_value() {
     let name: HeaderName = "content-type".parse().expect("header name");
     let mut h = HeaderMap::new();
@@ -164,7 +156,6 @@ fn content_type_from_non_utf8_bytes_is_hex_encoded_in_the_joined_value() {
 
 // --------------------------------------------------------------- retry --
 
-#[test]
 fn the_backoff_is_exponential_from_the_second_attempt_and_capped() {
     // The schedule is the leaf's exponential one with jitter disabled, so the
     // delays are exact, not a range. The first call is the delay *before*
@@ -182,7 +173,6 @@ fn the_backoff_is_exponential_from_the_second_attempt_and_capped() {
     }
 }
 
-#[test]
 fn at_least_one_attempt_is_always_made() {
     assert_eq!(RetryPolicy::new(0).attempts, 1);
     assert_eq!(RetryPolicy::new(1).attempts, 1);
@@ -193,7 +183,6 @@ fn at_least_one_attempt_is_always_made() {
 /// is that it returns immediately no matter what delay it is handed. Asserting
 /// that with a timeout pins the contract in-process: if it ever starts waiting,
 /// the timeout fires and the retry test's speed guarantee is exposed.
-#[tokio::test]
 async fn zero_sleep_returns_immediately_even_for_a_long_delay() {
     let sleeper = ZeroSleep;
     tokio::time::timeout(
@@ -206,7 +195,6 @@ async fn zero_sleep_returns_immediately_even_for_a_long_delay() {
 
 /// The whole retry policy in one test: a `404` is not worth retrying, a
 /// `503` is, and a timeout is.
-#[test]
 fn only_overload_and_server_faults_are_retryable() {
     for s in [408, 429, 500, 502, 503, 504, 599] {
         assert!(RetryPolicy::should_retry_status(s), "{s} should retry");
@@ -218,7 +206,6 @@ fn only_overload_and_server_faults_are_retryable() {
 
 // ----------------------------------------------------------------- log --
 
-#[test]
 fn sequence_numbers_are_reserved_at_issue_time_and_stay_unique() {
     let log = RequestLog::new();
     let a = log.reserve();
@@ -263,7 +250,6 @@ fn sequence_numbers_are_reserved_at_issue_time_and_stay_unique() {
     assert!(!log.is_empty());
 }
 
-#[test]
 fn stored_as_is_filled_in_by_sequence_number() {
     let log = RequestLog::new();
     let seq = log.reserve();
@@ -301,7 +287,6 @@ fn stored_as_is_filled_in_by_sequence_number() {
 ///
 /// A linear scan that returned the *first* match rather than the one with
 /// the matching `seq` would pass the single-row test above and fail this.
-#[test]
 fn stored_as_finds_its_row_among_rows_that_landed_out_of_order() {
     let log = RequestLog::new();
     let mk = |seq: u64, url: &str| RequestRecord {
@@ -346,7 +331,6 @@ fn stored_as_finds_its_row_among_rows_that_landed_out_of_order() {
     }
 }
 
-#[test]
 fn the_log_renders_as_ndjson_with_every_field_present() {
     let log = RequestLog::new();
     let seq = log.reserve();
@@ -399,7 +383,6 @@ fn the_log_renders_as_ndjson_with_every_field_present() {
     assert!(text.ends_with('\n'), "ndjson must be newline-terminated");
 }
 
-#[test]
 fn a_repeated_header_round_trips_as_one_string_with_the_newline_delimiter() {
     let log = RequestLog::new();
     let seq = log.reserve();
@@ -484,7 +467,6 @@ impl std::io::Write for FailsAfter {
 /// count, so the run fails loudly — and the count it *would* have returned is
 /// exactly the number of records that made it to disk, which is why the error
 /// must not be swallowed.
-#[test]
 fn a_write_that_fails_mid_stream_is_an_error_not_a_short_log() {
     let log = RequestLog::new();
     for _ in 0..20 {
@@ -536,7 +518,6 @@ fn a_write_that_fails_mid_stream_is_an_error_not_a_short_log() {
 /// window, `try_lock` could not succeed while the writer waits. Correct code
 /// releases the lock before writing, so `try_lock` succeeds on the first
 /// attempt — and the rendezvous means that is observed, not assumed.
-#[test]
 fn the_write_happens_with_the_log_lock_released() {
     use std::sync::mpsc;
 
@@ -588,7 +569,6 @@ fn the_write_happens_with_the_log_lock_released() {
     );
 }
 
-#[test]
 fn an_empty_log_is_an_empty_file() {
     let log = RequestLog::new();
     assert!(log.is_empty());
@@ -610,7 +590,6 @@ fn an_empty_log_is_an_empty_file() {
 ///    the audit log this tool exists to produce. Three rows share `seq` 2, so
 ///    a length assertion alone is not enough — every row is matched by its
 ///    URL too.
-#[test]
 fn the_streaming_writer_orders_by_seq_and_drops_nothing() {
     let log = RequestLog::new();
     let mk = |seq: u64, url: &str| RequestRecord {
@@ -672,7 +651,6 @@ fn the_streaming_writer_orders_by_seq_and_drops_nothing() {
 /// `write_ndjson` goes through `BufWriter`, so its output has to equal
 /// `to_ndjson`'s — a buffer boundary inside the file would be the kind of
 /// thing only a byte comparison catches.
-#[test]
 fn the_buffered_file_write_equals_the_string() {
     let log = RequestLog::new();
     for _ in 0..300 {
@@ -949,7 +927,6 @@ fn recorded(f: &Fetcher) -> RequestRecord {
 /// only "a request task panicked" loses the one text that says why.
 /// The loop carries each future's index through the panic boundary and
 /// downcasts its payload, so the cause reaches this error with its slot.
-#[tokio::test]
 async fn a_panicking_request_task_keeps_its_index_and_cause() {
     let f = fetcher(1, Arc::new(RecordingSleep::default()));
     let items = [0usize, 1, 2];
@@ -982,7 +959,6 @@ async fn a_panicking_request_task_keeps_its_index_and_cause() {
 /// later writer panic too, so a single panic anywhere turned into a run that
 /// could not even record its own failure — while `Store::one` was explicitly
 /// built to tolerate a panicking fetch task and carry on.
-#[test]
 fn a_poisoned_request_log_still_takes_records() {
     let other = RequestLog::new();
     let log = RequestLog::new();
@@ -1027,7 +1003,6 @@ fn a_poisoned_request_log_still_takes_records() {
     // Poisoning is per-lock, not global: an unrelated log is unaffected.
     assert_eq!(other.len(), 0);
 }
-#[tokio::test]
 async fn waiting_for_a_retry_yields_the_runtime_rather_than_blocking_it() {
     // `#[tokio::test]` runs a current-thread runtime: one worker, and
     // everything on it. A *synchronous* sleep in the retry backoff would hold
@@ -1052,7 +1027,6 @@ async fn waiting_for_a_retry_yields_the_runtime_rather_than_blocking_it() {
     );
 }
 
-#[tokio::test]
 async fn a_first_attempt_success_records_attempts_one_and_no_waiting() {
     let mock = spawn(vec![(200, b"hello")], &[]).await;
     let sleeper = Arc::new(RecordingSleep::default());
@@ -1078,7 +1052,6 @@ async fn a_first_attempt_success_records_attempts_one_and_no_waiting() {
     assert_eq!(mock.hits().await, 1);
 }
 
-#[tokio::test]
 async fn a_server_fault_is_retried_and_the_recovered_record_says_so() {
     let mock = spawn(
         vec![(503, b"busy"), (503, b"busy"), (200, b"recovered")],
@@ -1120,7 +1093,6 @@ async fn a_server_fault_is_retried_and_the_recovered_record_says_so() {
     );
 }
 
-#[tokio::test]
 async fn exhausting_the_attempts_fails_and_logs_every_one() {
     let mock = spawn(vec![(503, b"a"), (503, b"b"), (503, b"c")], &[]).await;
     let sleeper = Arc::new(RecordingSleep::default());
@@ -1139,7 +1111,6 @@ async fn exhausting_the_attempts_fails_and_logs_every_one() {
     assert_eq!(f.log().len(), 3);
 }
 
-#[tokio::test]
 async fn a_transport_failure_is_retried_and_reported_as_transport() {
     // Port 0 is not connectable, so every attempt is refused immediately:
     // on Windows a closed high port would instead wait ~2 s for its SYN
@@ -1180,7 +1151,6 @@ fn big_body(n: usize) -> Vec<u8> {
     (0..n).map(|i| (i % 251) as u8).collect()
 }
 
-#[tokio::test]
 async fn a_body_over_the_ceiling_is_refused_rather_than_buffered() {
     // **The whole point of the ceiling.** Without one, a broken or hostile
     // origin that keeps sending fills RAM until the process dies. A timeout
@@ -1215,7 +1185,6 @@ async fn a_body_over_the_ceiling_is_refused_rather_than_buffered() {
     );
 }
 
-#[tokio::test]
 async fn a_body_under_the_ceiling_is_untouched() {
     // The other half, or the ceiling would be a tool that fetches nothing.
     // Byte-for-byte equality, so this also pins that routing the buffered path
@@ -1232,7 +1201,6 @@ async fn a_body_under_the_ceiling_is_untouched() {
     assert_eq!(got.body.len() as u64, body.len() as u64);
 }
 
-#[tokio::test]
 async fn a_declared_length_over_the_ceiling_is_refused_without_reading_it() {
     // The cheap half of the two checks: an origin that *says* it is sending
     // 10 GiB is refused before a byte is transferred, rather than after this
@@ -1260,7 +1228,6 @@ async fn a_declared_length_over_the_ceiling_is_refused_without_reading_it() {
     );
 }
 
-#[tokio::test]
 async fn a_declared_length_far_beyond_the_ceiling_is_a_typed_refusal_not_an_allocation() {
     // **O1.** The buffered path used the declared `Content-Length` as a
     // `Vec::with_capacity` size *before* `drain_capped` applied the ceiling.
@@ -1298,7 +1265,6 @@ async fn a_declared_length_far_beyond_the_ceiling_is_a_typed_refusal_not_an_allo
     }
 }
 
-#[tokio::test]
 async fn a_body_over_the_ceiling_is_stopped_even_with_no_content_length() {
     // **The second check, on its own.** Found by mutation: with an accurate
     // `Content-Length` the pre-check always fires first, so disabling the running
@@ -1328,7 +1294,6 @@ async fn a_body_over_the_ceiling_is_stopped_even_with_no_content_length() {
     );
 }
 
-#[tokio::test]
 async fn a_failed_request_counts_the_body_it_threw_away() {
     // `bytes_in` must price every request, not only the successful ones: a
     // `429` carrying a few KB of XML envelope is transferred, and the requests
@@ -1375,7 +1340,6 @@ async fn a_failed_request_counts_the_body_it_threw_away() {
     );
 }
 
-#[tokio::test]
 async fn a_body_over_the_run_budget_is_kept_in_part_and_marked_truncated() {
     // A throttled run can fail thousands of chunks; keeping every page would
     // make the evidence larger than the artifact. The row survives, the body
@@ -1399,7 +1363,6 @@ async fn a_body_over_the_run_budget_is_kept_in_part_and_marked_truncated() {
     assert_eq!(f.error_bodies().remaining(), 0);
 }
 
-#[tokio::test]
 async fn a_rejected_request_is_priced_at_every_attempt_it_cost() {
     // The shape the module doc promises: a run that was throttled and retried
     // paid for every response it received, and the summary's total has to say
@@ -1439,7 +1402,6 @@ async fn a_rejected_request_is_priced_at_every_attempt_it_cost() {
     );
 }
 
-#[tokio::test]
 async fn a_declared_oversized_error_body_is_not_read_at_all() {
     // A `503` that *says* it is sending 10 MiB is refused on the header, so
     // the failure costs the status line and nothing else. Before this, the
@@ -1478,7 +1440,6 @@ async fn a_declared_oversized_error_body_is_not_read_at_all() {
 /// when the origin hung up, and `Fetcher::attempt` discarded it and recorded
 /// `0`, so a retried 200 reported the first attempt as free in a log whose
 /// contract is "every body received".
-#[tokio::test]
 async fn a_truncated_success_body_is_priced_at_what_arrived() {
     let sent = b"\x28\xb5\x2f\xfdpartial frame that stops";
     let full = b"\x28\xb5\x2f\xfdthe whole frame on the retry";
@@ -1516,7 +1477,6 @@ async fn a_truncated_success_body_is_priced_at_what_arrived() {
     assert_eq!(rows[1].bytes_in, full.len() as u64);
 }
 
-#[tokio::test]
 async fn a_truncated_error_body_keeps_its_status_and_is_not_retried() {
     // The regression the reverted `f9352f7` patch introduced: routing the
     // error body through `drain_capped` turned a mid-read failure into a
@@ -1555,7 +1515,6 @@ async fn a_truncated_error_body_keeps_its_status_and_is_not_retried() {
     );
 }
 
-#[tokio::test]
 async fn an_oversized_error_body_is_counted_only_as_far_as_it_arrived() {
     // The second check, for an error body that omits `Content-Length`: the
     // running total has to stop it too, or the ceiling has a hole exactly
@@ -1596,7 +1555,6 @@ async fn an_oversized_error_body_is_counted_only_as_far_as_it_arrived() {
     );
 }
 
-#[tokio::test]
 async fn a_write_failure_is_not_retried_as_if_it_were_the_network() {
     // A disk that will not take the bytes must stop the run, not spend the
     // retry budget rediscovering that a full disk stays full. Reported as a
@@ -1635,7 +1593,6 @@ async fn a_write_failure_is_not_retried_as_if_it_were_the_network() {
     );
 }
 
-#[tokio::test]
 async fn a_range_request_sends_the_literal_header_and_records_it() {
     let mock = spawn(
         vec![(206, b"0123456789")],
@@ -1664,7 +1621,6 @@ async fn a_range_request_sends_the_literal_header_and_records_it() {
     );
 }
 
-#[tokio::test]
 async fn a_response_without_a_range_sends_no_range_header() {
     let mock = spawn(vec![(200, b"whole")], &[]).await;
     let f = fetcher(1, Arc::new(RecordingSleep::default()));
@@ -1680,7 +1636,6 @@ async fn a_response_without_a_range_sends_no_range_header() {
     );
 }
 
-#[tokio::test]
 async fn response_headers_are_lowercased_and_kept_verbatim() {
     let mock = spawn(vec![(200, b"x")], &[]).await;
     let f = fetcher(1, Arc::new(RecordingSleep::default()));
@@ -1700,7 +1655,6 @@ async fn response_headers_are_lowercased_and_kept_verbatim() {
     );
 }
 
-#[tokio::test]
 async fn repeated_response_headers_are_joined_in_the_recorded_evidence() {
     let mock = spawn(
         vec![(200, b"x")],
@@ -1723,7 +1677,6 @@ async fn repeated_response_headers_are_joined_in_the_recorded_evidence() {
 /// A response that is not a wrapper fails, and is **not** retried: a `200` that
 /// is an HTML error page is a wrong answer, and asking again makes it a
 /// slower wrong answer.
-#[tokio::test]
 async fn a_body_that_is_not_a_wrapper_is_an_error_not_a_silent_pass() {
     let mock = spawn(vec![(200, b"<html>404</html>")], &[]).await;
     let f = fetcher(1, Arc::new(RecordingSleep::default()));
@@ -1732,7 +1685,6 @@ async fn a_body_that_is_not_a_wrapper_is_an_error_not_a_silent_pass() {
     assert_eq!(mock.hits().await, 1);
 }
 
-#[tokio::test]
 async fn the_log_is_written_to_disk_as_ndjson() {
     let dir = girpr_tempdir::TempDir::new("gircap-http", "written_to_disk_as_ndjson");
     let path = dir.join("api").join("requests.ndjson");
@@ -1750,11 +1702,252 @@ async fn the_log_is_written_to_disk_as_ndjson() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[test]
 fn kinds_are_wire_spelled() {
     assert_eq!(Kind::Api.as_str(), "api");
     assert_eq!(Kind::Manifest.to_string(), "manifest");
     assert_eq!(Kind::Chunk.to_string(), "chunk");
     assert_eq!(Kind::Probe.to_string(), "probe");
     assert_eq!(serde_json::to_string(&Kind::Probe).unwrap(), "\"probe\"");
+}
+
+#[test]
+fn record_and_log_cases() {
+    // Each original case runs under its own label so a failure still names
+    // the premise it checked; one process replaces 22 spawns.
+    check_sync_case(
+        "the_record_claims_exactly_the_headers_the_client_is_configured_with",
+        the_record_claims_exactly_the_headers_the_client_is_configured_with,
+    );
+    check_sync_case(
+        "the_record_does_not_claim_a_compression_it_cannot_decode",
+        the_record_does_not_claim_a_compression_it_cannot_decode,
+    );
+    check_sync_case(
+        "a_range_is_recorded_and_is_not_part_of_the_shared_set",
+        a_range_is_recorded_and_is_not_part_of_the_shared_set,
+    );
+    check_sync_case(
+        "a_repeated_header_is_one_key_with_values_joined_by_newline",
+        a_repeated_header_is_one_key_with_values_joined_by_newline,
+    );
+    check_sync_case(
+        "a_single_header_value_is_unchanged",
+        a_single_header_value_is_unchanged,
+    );
+    check_sync_case(
+        "a_non_utf8_header_value_is_still_recorded_as_hex",
+        a_non_utf8_header_value_is_still_recorded_as_hex,
+    );
+    check_sync_case(
+        "content_type_from_non_utf8_bytes_is_hex_encoded_in_the_joined_value",
+        content_type_from_non_utf8_bytes_is_hex_encoded_in_the_joined_value,
+    );
+    check_sync_case(
+        "the_backoff_is_exponential_from_the_second_attempt_and_capped",
+        the_backoff_is_exponential_from_the_second_attempt_and_capped,
+    );
+    check_sync_case(
+        "at_least_one_attempt_is_always_made",
+        at_least_one_attempt_is_always_made,
+    );
+    check_sync_case(
+        "only_overload_and_server_faults_are_retryable",
+        only_overload_and_server_faults_are_retryable,
+    );
+    check_sync_case(
+        "sequence_numbers_are_reserved_at_issue_time_and_stay_unique",
+        sequence_numbers_are_reserved_at_issue_time_and_stay_unique,
+    );
+    check_sync_case(
+        "stored_as_is_filled_in_by_sequence_number",
+        stored_as_is_filled_in_by_sequence_number,
+    );
+    check_sync_case(
+        "stored_as_finds_its_row_among_rows_that_landed_out_of_order",
+        stored_as_finds_its_row_among_rows_that_landed_out_of_order,
+    );
+    check_sync_case(
+        "the_log_renders_as_ndjson_with_every_field_present",
+        the_log_renders_as_ndjson_with_every_field_present,
+    );
+    check_sync_case(
+        "a_repeated_header_round_trips_as_one_string_with_the_newline_delimiter",
+        a_repeated_header_round_trips_as_one_string_with_the_newline_delimiter,
+    );
+    check_sync_case(
+        "a_write_that_fails_mid_stream_is_an_error_not_a_short_log",
+        a_write_that_fails_mid_stream_is_an_error_not_a_short_log,
+    );
+    check_sync_case(
+        "the_write_happens_with_the_log_lock_released",
+        the_write_happens_with_the_log_lock_released,
+    );
+    check_sync_case(
+        "an_empty_log_is_an_empty_file",
+        an_empty_log_is_an_empty_file,
+    );
+    check_sync_case(
+        "the_streaming_writer_orders_by_seq_and_drops_nothing",
+        the_streaming_writer_orders_by_seq_and_drops_nothing,
+    );
+    check_sync_case(
+        "the_buffered_file_write_equals_the_string",
+        the_buffered_file_write_equals_the_string,
+    );
+    check_sync_case(
+        "a_poisoned_request_log_still_takes_records",
+        a_poisoned_request_log_still_takes_records,
+    );
+    check_sync_case("kinds_are_wire_spelled", kinds_are_wire_spelled);
+}
+
+fn check_sync_case(label: &str, case: fn()) {
+    println!("case: {label}");
+    case();
+}
+
+#[tokio::test]
+async fn fetch_and_body_cases() {
+    // Each original case runs under its own label so a failure still names
+    // the premise it checked; one process replaces 27 spawns.
+    check_async_case(
+        "content_type_is_the_joined_value_when_the_origin_repeats_it",
+        content_type_is_the_joined_value_when_the_origin_repeats_it(),
+    )
+    .await;
+    check_async_case(
+        "zero_sleep_returns_immediately_even_for_a_long_delay",
+        zero_sleep_returns_immediately_even_for_a_long_delay(),
+    )
+    .await;
+    check_async_case(
+        "a_panicking_request_task_keeps_its_index_and_cause",
+        a_panicking_request_task_keeps_its_index_and_cause(),
+    )
+    .await;
+    check_async_case(
+        "waiting_for_a_retry_yields_the_runtime_rather_than_blocking_it",
+        waiting_for_a_retry_yields_the_runtime_rather_than_blocking_it(),
+    )
+    .await;
+    check_async_case(
+        "a_first_attempt_success_records_attempts_one_and_no_waiting",
+        a_first_attempt_success_records_attempts_one_and_no_waiting(),
+    )
+    .await;
+    check_async_case(
+        "a_server_fault_is_retried_and_the_recovered_record_says_so",
+        a_server_fault_is_retried_and_the_recovered_record_says_so(),
+    )
+    .await;
+    check_async_case(
+        "exhausting_the_attempts_fails_and_logs_every_one",
+        exhausting_the_attempts_fails_and_logs_every_one(),
+    )
+    .await;
+    check_async_case(
+        "a_transport_failure_is_retried_and_reported_as_transport",
+        a_transport_failure_is_retried_and_reported_as_transport(),
+    )
+    .await;
+    check_async_case(
+        "a_body_over_the_ceiling_is_refused_rather_than_buffered",
+        a_body_over_the_ceiling_is_refused_rather_than_buffered(),
+    )
+    .await;
+    check_async_case(
+        "a_body_under_the_ceiling_is_untouched",
+        a_body_under_the_ceiling_is_untouched(),
+    )
+    .await;
+    check_async_case(
+        "a_declared_length_over_the_ceiling_is_refused_without_reading_it",
+        a_declared_length_over_the_ceiling_is_refused_without_reading_it(),
+    )
+    .await;
+    check_async_case(
+        "a_declared_length_far_beyond_the_ceiling_is_a_typed_refusal_not_an_allocation",
+        a_declared_length_far_beyond_the_ceiling_is_a_typed_refusal_not_an_allocation(),
+    )
+    .await;
+    check_async_case(
+        "a_body_over_the_ceiling_is_stopped_even_with_no_content_length",
+        a_body_over_the_ceiling_is_stopped_even_with_no_content_length(),
+    )
+    .await;
+    check_async_case(
+        "a_failed_request_counts_the_body_it_threw_away",
+        a_failed_request_counts_the_body_it_threw_away(),
+    )
+    .await;
+    check_async_case(
+        "a_body_over_the_run_budget_is_kept_in_part_and_marked_truncated",
+        a_body_over_the_run_budget_is_kept_in_part_and_marked_truncated(),
+    )
+    .await;
+    check_async_case(
+        "a_rejected_request_is_priced_at_every_attempt_it_cost",
+        a_rejected_request_is_priced_at_every_attempt_it_cost(),
+    )
+    .await;
+    check_async_case(
+        "a_declared_oversized_error_body_is_not_read_at_all",
+        a_declared_oversized_error_body_is_not_read_at_all(),
+    )
+    .await;
+    check_async_case(
+        "a_truncated_success_body_is_priced_at_what_arrived",
+        a_truncated_success_body_is_priced_at_what_arrived(),
+    )
+    .await;
+    check_async_case(
+        "a_truncated_error_body_keeps_its_status_and_is_not_retried",
+        a_truncated_error_body_keeps_its_status_and_is_not_retried(),
+    )
+    .await;
+    check_async_case(
+        "an_oversized_error_body_is_counted_only_as_far_as_it_arrived",
+        an_oversized_error_body_is_counted_only_as_far_as_it_arrived(),
+    )
+    .await;
+    check_async_case(
+        "a_write_failure_is_not_retried_as_if_it_were_the_network",
+        a_write_failure_is_not_retried_as_if_it_were_the_network(),
+    )
+    .await;
+    check_async_case(
+        "a_range_request_sends_the_literal_header_and_records_it",
+        a_range_request_sends_the_literal_header_and_records_it(),
+    )
+    .await;
+    check_async_case(
+        "a_response_without_a_range_sends_no_range_header",
+        a_response_without_a_range_sends_no_range_header(),
+    )
+    .await;
+    check_async_case(
+        "response_headers_are_lowercased_and_kept_verbatim",
+        response_headers_are_lowercased_and_kept_verbatim(),
+    )
+    .await;
+    check_async_case(
+        "repeated_response_headers_are_joined_in_the_recorded_evidence",
+        repeated_response_headers_are_joined_in_the_recorded_evidence(),
+    )
+    .await;
+    check_async_case(
+        "a_body_that_is_not_a_wrapper_is_an_error_not_a_silent_pass",
+        a_body_that_is_not_a_wrapper_is_an_error_not_a_silent_pass(),
+    )
+    .await;
+    check_async_case(
+        "the_log_is_written_to_disk_as_ndjson",
+        the_log_is_written_to_disk_as_ndjson(),
+    )
+    .await;
+}
+
+async fn check_async_case(label: &str, case: impl std::future::Future<Output = ()>) {
+    println!("case: {label}");
+    case.await;
 }
