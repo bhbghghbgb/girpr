@@ -10,6 +10,9 @@
 // the error fails the build with the same finality as a panic, without an
 // `expect` in a path no user can reach at runtime.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Codegen depends on the schema alone: a Rust-only edit here produces the
+    // same bytes, so it must not rerun prost and invalidate every dependent.
+    println!("cargo:rerun-if-changed=proto/Sophon.proto");
     let protoc = protoc_bin_vendored::protoc_bin_path()?;
 
     prost_build::Config::new()
