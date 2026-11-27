@@ -15,7 +15,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T01 | `tasks/T01-proto-build-script-rerun.md` | pending review | `build(proto): scope codegen rerun to the proto input` (crates/proto/build.rs) | Follow-up FU1 proposed. |
 | T02 | `tasks/T02-target-tree-hygiene.md` | pending review | `build: bound dev-profile debug info and document target cleanup` (Cargo.toml, README.md, tests/scripts/io-profile/README.md) | Follow-ups FU2, FU3 proposed. Debugger source-line resolution unverified here. |
 | T03 | `tasks/T03-all-features-gate.md` | pending review | `docs: narrow the canonical nextest gate to the workspace default` (README.md) | Follow-up FU4 proposed. |
-| T04 | `tasks/T04-girsync-cache-cold-load.md` | todo | | |
+| T04 | `tasks/T04-girsync-cache-cold-load.md` | pending review | `test(girsync-cache): fold cache-size parsing cases into one process` (tools/sync/cache/src/db/backend.rs) | Follow-up FU5 proposed. No concurrency override committed (wall regression). |
 | T05 | `tasks/T05-pure-clusters-capture.md` | todo | | |
 | T06 | `tasks/T06-pure-clusters-girpr-sync.md` | todo | | |
 | T07 | `tasks/T07-bounded-window-dedup.md` | todo | | |
@@ -45,6 +45,7 @@ table with a one-line reason in persistent context below.
 | FU2 | T02 | Script the target-copy cleanup (workspace command or Cargo alias) and run it on a cadence so the HDD workflow benefits instead of relying on the documented manual step. | proposed |
 | FU3 | T02 | Set `CARGO_TARGET_DIR` in `.cargo/config.toml` under `tests/scripts/io-profile/iotime/` and `iot-bench/` so commands launched inside those standalone workspaces also keep target trees out of `tests/`. | proposed |
 | FU4 | T03 | Harden structurally rather than by documentation: move the manually-gated `bundle_shapes` test target into a package that is not a workspace member so `--all-features` cannot reach it, and confirm the hand-run command still works from that package. A crate-level `cfg` alone is insufficient because Cargo would still link an empty binary. | proposed |
+| FU5 | T04 | A `threads-required` override pinning `girsync-cache` to two slots cuts cumulative time ~35% on a 4-core HDD host but costs ~30% wall (`-j 1` costs ~70% wall). Re-measure on CI hardware before adopting; adopt only if cumulative drops there without a wall-time regression on low-core runners. | proposed |
 
 ## Persistent context
 
