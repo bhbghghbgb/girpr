@@ -21,7 +21,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T07 | `tasks/T07-bounded-window-dedup.md` | completed | `test(capture-http): drop duplicate window/cancel proofs, keep one wiring smoke` (tools/capture/http/src/tasks.rs) | Follow-ups FU15, FU16, FU19 proposed. Only gircap-http had exact duplicates; distinct premises and authoritative leaf set kept. |
 | T08 | `tasks/T08-compare-fixture-opens.md` | completed | `test(compare): seed fixture caches instead of running updates` (tools/sync/tests/compare.rs) | Follow-ups FU17, FU18, FU20 proposed. Ordering case still uses real read-write folder cache; both distinct remedy assertions kept. |
 | T09 | `tasks/T09-artifact-manifest-cache.md` | pending review | `test(artifact-server): publish manifest bytes for cross-process reuse` (Cargo.lock, app/test-fixtures/Cargo.toml, app/test-fixtures/src/artifact_server.rs) | Follow-ups FU21, FU22, FU23 proposed. No wall or read-byte win measured on this host; contracts and isolation held. |
-| T10 | `tasks/T10-property-payload-sizes.md` | todo | | |
+| T10 | `tasks/T10-property-payload-sizes.md` | pending review | `test(digest,hash): shrink oversized pure property payloads` (crates/digest/src/stream.rs, tools/capture/hash/src/tests.rs) | Follow-ups FU24, FU25, FU26 proposed. RFC 1321 KAT, gzip threshold, 16 KiB-boundary case and ignored throughput cases deliberately untouched. |
 
 ## Reviews
 
@@ -64,6 +64,9 @@ table with a one-line reason in persistent context below.
 | FU21 | T09 | Re-measure on CI/RAM-disk hardware before treating the cross-process manifest cache as a portable win; adopt only if a material wall/cumulative drop appears there, since this host showed ~0.2% wall and zero read-byte change. | proposed |
 | FU22 | T09 | If a read-byte counter reduction is actually required, evaluate zero-copy serving from a memory-mapped published archive behind `cfg(windows)` (the workspace denies `unsafe_code`, so a scoped policy change or portable crate would be needed) and measure wall time alongside the counter. | proposed |
 | FU23 | T09 | Consider bounded eviction of stale content-keyed entries in `target/tmp/girpr-artifact-manifests`, since regenerated bundles leave old keys behind. | proposed |
+| FU24 | T10 | Re-measure this suite on CI/RAM-disk hardware before treating the ~90% `one_pass_agrees` drop as portable; on this host cumulative times overlap heavily and process startup dominates the smaller cases. | proposed |
+| FU25 | T10 | The RFC 1321 million-a KAT still allocates and hashes 1 MiB in three consumers. If more allocation reduction is wanted, evaluate a shared precomputed static or a chunked-feed variant that preserves the published digest contract rather than changing the input. | proposed |
+| FU26 | T10 | `tests.rs:561` still uses 100,000 B for the streaming-measurement agreement case, pinned to the documented "> 16 KiB read buffer" condition. Verify that condition with a smaller body before changing it. | proposed |
 
 ## Persistent context
 
