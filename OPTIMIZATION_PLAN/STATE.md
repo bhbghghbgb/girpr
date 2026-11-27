@@ -19,7 +19,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T05 | `tasks/T05-pure-clusters-capture.md` | completed | `test(capture): fold pure assertion clusters in gircap and gircap-http` (tools/capture/src/verify/tests.rs, tools/capture/src/emit/index.rs, tools/capture/src/verify/materialize.rs, tools/capture/http/src/tests.rs) | Follow-ups FU8, FU9, FU10, FU11 proposed. Symlink-skip cases kept separate. |
 | T06 | `tasks/T06-pure-clusters-girpr-sync.md` | completed | `test(repair): fold ceiling assertion cases into one process` (src/repair/scope/limits.rs); `test(fetch): fold pure HYP assertion cases into one process` (app/fetch/src/hyp.rs); `test(girsync): fold pure path and key cases into one process` (tools/sync/src/util.rs) | Follow-ups FU12, FU13, FU14 proposed. No nextest override touched; host-stamp and socket/deadline cases kept separate. |
 | T07 | `tasks/T07-bounded-window-dedup.md` | pending review | `test(capture-http): drop duplicate window/cancel proofs, keep one wiring smoke` (tools/capture/http/src/tasks.rs) | Follow-ups FU15, FU16 proposed. Only gircap-http had exact duplicates; distinct premises and authoritative leaf set kept. |
-| T08 | `tasks/T08-compare-fixture-opens.md` | todo | | |
+| T08 | `tasks/T08-compare-fixture-opens.md` | pending review | `test(compare): seed fixture caches instead of running updates` (tools/sync/tests/compare.rs) | Follow-ups FU17, FU18 proposed. Ordering case still uses real read-write folder cache; both distinct remedy assertions kept. |
 | T09 | `tasks/T09-artifact-manifest-cache.md` | todo | | |
 | T10 | `tasks/T10-property-payload-sizes.md` | todo | | |
 
@@ -57,6 +57,8 @@ table with a one-line reason in persistent context below.
 | FU14 | T06 | Extract one shared labelled-case runner into test support and reuse it in all folded modules rather than duplicating `check_case` in each (extends FU10 from T05). | proposed |
 | FU15 | T07 | Re-measure the two-process reduction on CI/RAM-disk hardware before treating it as a portable cumulative-time win; on a 4-core HDD host the removed cases were cheap and run-to-run variance dominated. | proposed |
 | FU16 | T07 | If CI confirms process overhead still dominates in `gircap-http`, fold the remaining `join_failure` wording and blocking-pool cases into the single smoke using labelled subcases, while keeping thread-pool and panic-payload premises explicitly asserted. Do not fold deadline-guard or log-capture cases. | proposed |
+| FU17 | T08 | Re-measure on CI/RAM-disk hardware before treating the wall/cumulative drop as portable; this host's per-case times ranged 0.69–1.16 s and 1.75–2.39 s between runs. | proposed |
+| FU18 | T08 | After verifying which fixtures assert on cache-file side effects, apply the same seeding/in-memory split to the remaining ~1.5 s compare cases (`run_update_then_compare_equal`, `run_compare_rejects_same_cache`, `compare_self_accepts_dry_run_with_a_warning`), keeping file/backups assertions real. | proposed |
 
 ## Persistent context
 
