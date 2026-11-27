@@ -382,6 +382,30 @@ cargo clippy --workspace --all-targets --all-features
 cargo nextest run --workspace --all-features
 ```
 
+**Cleaning up `target/`.** Every source edit leaves another hash-named
+directory under `target/debug/build/<package>/<hash>/out/` with a copy of the
+dev-profile binary and its PDB; neither Cargo nor nextest collects the older
+ones. On a disk-bound workflow those copies grow without bound, and a single
+full-debug PDB is hundreds of megabytes (the dev profile now emits line tables
+only, so new copies are much smaller). Reclaim the old ones periodically,
+between build sessions rather than while a build, test or debugger is using
+them:
+
+```powershell
+Get-ChildItem target/debug/build -Recurse -File -Filter *.pdb | ForEach-Object {
+    Remove-Item $_.FullName -Force
+    # The copy's executable shares the PDB's base name.
+    $exe = Join-Path $_.DirectoryName ($_.BaseName + '.exe')
+    if (Test-Path $exe) { Remove-Item $exe -Force }
+}
+```
+
+This removes only copied binaries and their debug files, not build-script
+outputs or the current link artifacts in `target/debug/`; the next build or
+test recreates any copy it needs. For a full reset use `cargo clean` (the whole
+workspace) or `cargo clean -p <package>` (one package) from the workspace root;
+both also drop fingerprints, so they cost a rebuild.
+
 **Tools.** `tools/capture/` (`gircap`) records real artifact bundles for the
 bridge tests; `tools/sync/` (`girsync`) mirrors an old install into a working
 copy; `tools/sync/cache-json/` (`cache-json`) converts a current-schema redb cache to

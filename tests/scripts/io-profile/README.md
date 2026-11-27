@@ -69,8 +69,14 @@ The bench is a standalone workspace, so ordinary builds do not compile it. It
 is checked on the same pinned stable toolchain as the rest of the workspace:
 
 ```powershell
-cargo check --locked --manifest-path tests/scripts/io-profile/iot-bench/Cargo.toml
+cargo check --locked `
+    --manifest-path tests/scripts/io-profile/iot-bench/Cargo.toml `
+    --target-dir target/io-profile/iot-bench-target
 ```
+
+The `--target-dir` keeps this check's output beside the microbenchmark build
+above, outside `tests/scripts/io-profile/`, so tools walking `tests/` do not
+have to descend into a generated target tree.
 
 Its `redb` requirement tracks the workspace's; there is no old-toolchain
 pin to keep buildable.

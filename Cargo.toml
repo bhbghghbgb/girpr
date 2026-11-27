@@ -360,13 +360,20 @@ zstd = { workspace = true }
 # open and relocate. Four units match a 4-core host. The test profile below
 # overrides this with a single unit, which measured even faster for its many
 # small test binaries.
+# Line tables keep file/line mappings for debugging without full MSVC type
+# information. Cargo copies binaries built under `dev` (notably the
+# `CARGO_BIN_EXE_*` binaries integration tests run) into
+# `target/debug/build/*/<hash>/out/`, one new copy per fingerprint; a full PDB
+# there is hundreds of megabytes and the copies are never collected. Line
+# tables keep each new copy small while source lines remain resolvable.
 [profile.dev]
 codegen-units = 4
+debug = "line-tables-only"
 
 # A workspace test run links dozens of binaries, each with the whole
 # dependency tree. With MSVC full debug info that means a 100-190 MB PDB per
 # binary; dropping it for tests cut the measured link time several-fold.
-# `dev` keeps full debug info for debugging the product binary; `release` is
+# `dev` keeps line tables for debugging the product binary; `release` is
 # unchanged.
 [profile.test]
 debug = 0
