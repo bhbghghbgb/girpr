@@ -12,7 +12,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 
 | ID | Task file | Status | Commits | Notes |
 | --- | --- | --- | --- | --- |
-| T01 | `tasks/T01-line-reader-to-app.md` | todo | — | — |
+| T01 | `tasks/T01-line-reader-to-app.md` | pending review | `refactor(line-reader): relocate the leaf into the app crate root` (scope `line-reader`) | Valid. Moved to `app/line-reader` with names unchanged; four consumers repointed; self-description corrected; metadata and tests clean. Proposed FU1, FU2. |
 | T02 | `tasks/T02-test-http-to-app.md` | todo | — | — |
 | T03 | `tasks/T03-cache-names-to-sync.md` | todo | — | — |
 | T04 | `tasks/T04-ownership-docs-alignment.md` | todo | — | — |
@@ -33,7 +33,8 @@ table with a one-line reason in persistent context below.
 
 | ID | Source | Recommendation | Status |
 | --- | --- | --- | --- |
-| — | — | none yet | — |
+| FU1 | T01 | `README.md:93` still lists `crates/line-reader/` and "shared text-reader line mechanics"; update in the docs sweep. | proposed |
+| FU2 | T01 | Findings report still cites the old `crates/line-reader/...` path at lines 60, 125, 135-136, 256-257; annotate only if it is meant to stay current rather than historical. | proposed |
 
 ## Persistent context
 
@@ -50,3 +51,6 @@ section rather than relying on conversation history.
   under A10 only `cache-names` changes prefix, not the two girpr-only leaves.
 - PC3 — The report is a static reading. A task that is stale, already done or
   blocked is skipped with a reason, never forced.
+- PC4 — `Cargo.lock` records package names and versions, not dependency paths:
+  a location-only move leaves it unchanged, while a prefix rename (T03) must
+  refresh it. Check this rather than assuming a lockfile diff.
