@@ -20,8 +20,8 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T06 | `tasks/T06-pure-clusters-girpr-sync.md` | completed | `test(repair): fold ceiling assertion cases into one process` (src/repair/scope/limits.rs); `test(fetch): fold pure HYP assertion cases into one process` (app/fetch/src/hyp.rs); `test(girsync): fold pure path and key cases into one process` (tools/sync/src/util.rs) | Follow-ups FU12, FU13, FU14 proposed. No nextest override touched; host-stamp and socket/deadline cases kept separate. |
 | T07 | `tasks/T07-bounded-window-dedup.md` | completed | `test(capture-http): drop duplicate window/cancel proofs, keep one wiring smoke` (tools/capture/http/src/tasks.rs) | Follow-ups FU15, FU16, FU19 proposed. Only gircap-http had exact duplicates; distinct premises and authoritative leaf set kept. |
 | T08 | `tasks/T08-compare-fixture-opens.md` | completed | `test(compare): seed fixture caches instead of running updates` (tools/sync/tests/compare.rs) | Follow-ups FU17, FU18, FU20 proposed. Ordering case still uses real read-write folder cache; both distinct remedy assertions kept. |
-| T09 | `tasks/T09-artifact-manifest-cache.md` | pending review | `test(artifact-server): publish manifest bytes for cross-process reuse` (Cargo.lock, app/test-fixtures/Cargo.toml, app/test-fixtures/src/artifact_server.rs) | Follow-ups FU21, FU22, FU23 proposed. No wall or read-byte win measured on this host; contracts and isolation held. |
-| T10 | `tasks/T10-property-payload-sizes.md` | pending review | `test(digest,hash): shrink oversized pure property payloads` (crates/digest/src/stream.rs, tools/capture/hash/src/tests.rs) | Follow-ups FU24, FU25, FU26 proposed. RFC 1321 KAT, gzip threshold, 16 KiB-boundary case and ignored throughput cases deliberately untouched. |
+| T09 | `tasks/T09-artifact-manifest-cache.md` | completed | `test(artifact-server): publish manifest bytes for cross-process reuse` (Cargo.lock, app/test-fixtures/Cargo.toml, app/test-fixtures/src/artifact_server.rs); `test(artifact-server): align cache spec and keep its fallback under target` (app/test-fixtures/src/artifact_server.rs, docs/05-artifact-bridge-spec.md) | Follow-ups FU21, FU22, FU23, FU27 proposed. No wall or read-byte win measured on this host; contracts and isolation held. |
+| T10 | `tasks/T10-property-payload-sizes.md` | completed | `test(digest,hash): shrink oversized pure property payloads` (crates/digest/src/stream.rs, tools/capture/hash/src/tests.rs) | Follow-ups FU24, FU25, FU26 proposed. RFC 1321 KAT, gzip threshold, 16 KiB-boundary case and ignored throughput cases deliberately untouched. |
 
 ## Reviews
 
@@ -31,7 +31,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | CP2 | T05 | done | Kept; no fixes or reverts. 608/608 capture tests green; assertion and skip inventory audited. |
 | CP3 | T06 | done | Kept; no fixes or reverts. 459/459 girpr+fetch+girsync lib tests green; overrides and isolated cases audited. |
 | CP4 | T07–T08 | done | Both kept; no fixes or reverts. Premise inventory and real-cache ordering assertion audited; 28/28 and 14/14 green. |
-| CP5 | T09–T10 | open | |
+| CP5 | T09–T10 | done | T09 fixed and kept (cache spec aligned, fallback kept under target); T10 kept. No reverts. Bridge 6/6, contract 4/4, digest/hash 44/44 green. |
 
 ## Follow-ups
 
@@ -67,6 +67,7 @@ table with a one-line reason in persistent context below.
 | FU24 | T10 | Re-measure this suite on CI/RAM-disk hardware before treating the ~90% `one_pass_agrees` drop as portable; on this host cumulative times overlap heavily and process startup dominates the smaller cases. | proposed |
 | FU25 | T10 | The RFC 1321 million-a KAT still allocates and hashes 1 MiB in three consumers. If more allocation reduction is wanted, evaluate a shared precomputed static or a chunked-feed variant that preserves the published digest contract rather than changing the input. | proposed |
 | FU26 | T10 | `tests.rs:561` still uses 100,000 B for the streaming-measurement agreement case, pinned to the documented "> 16 KiB read buffer" condition. Verify that condition with a smaller body before changing it. | proposed |
+| FU27 | T09 | The on-disk key is FNV-1a over path + size + mtime, not a digest of the bytes. A same-size/same-mtime replacement or a 64-bit collision could serve a stale entry; a length check only catches truncation. If exact served-byte integrity is required, key by an actual archive digest or verify bytes on read. | proposed |
 
 ## Persistent context
 
@@ -111,3 +112,13 @@ section rather than relying on conversation history.
 - PC11 — CP1 kept T01–T04 with no fixes or reverts. Report line ranges and
   commit subjects/scopes were validated by the reviewer; no follow-up was
   implemented at the checkpoint.
+- PC12 — T09's goal wording ("stop re-reading the served manifest archives once
+  per nextest process") overstates what was delivered: each process still issues
+  the same number of read() calls, against a published copy under target/tmp.
+  The done condition is met structurally and the report's proposed approach
+  allows each case to read the published file, so it was kept, not reverted as
+  speculative. Treat it as a re-measure candidate (FU21), not a proven win.
+- PC13 — CP5 fixed T09 in place: the permanent bridge spec described the cache
+  as process-global only and was updated; the cache-directory fallback could
+  land outside ignored target/ and now resolves under the workspace target/.
+  T10 was kept unchanged. All ten tasks are now terminal.
