@@ -16,7 +16,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T02 | `tasks/T02-target-tree-hygiene.md` | completed | `build: bound dev-profile debug info and document target cleanup` (Cargo.toml, README.md, tests/scripts/io-profile/README.md) | Follow-ups FU2, FU3 proposed. Debugger source-line resolution unverified here. |
 | T03 | `tasks/T03-all-features-gate.md` | completed | `docs: narrow the canonical nextest gate to the workspace default` (README.md) | Follow-up FU4 proposed. |
 | T04 | `tasks/T04-girsync-cache-cold-load.md` | completed | `test(girsync-cache): fold cache-size parsing cases into one process` (tools/sync/cache/src/db/backend.rs) | Follow-up FU5 proposed. No concurrency override committed (wall regression). |
-| T05 | `tasks/T05-pure-clusters-capture.md` | todo | | |
+| T05 | `tasks/T05-pure-clusters-capture.md` | pending review | `test(capture): fold pure assertion clusters in gircap and gircap-http` (tools/capture/src/verify/tests.rs, tools/capture/src/emit/index.rs, tools/capture/src/verify/materialize.rs, tools/capture/http/src/tests.rs) | Follow-ups FU8, FU9, FU10 proposed. Symlink-skip cases kept separate. |
 | T06 | `tasks/T06-pure-clusters-girpr-sync.md` | todo | | |
 | T07 | `tasks/T07-bounded-window-dedup.md` | todo | | |
 | T08 | `tasks/T08-compare-fixture-opens.md` | todo | | |
@@ -48,6 +48,9 @@ table with a one-line reason in persistent context below.
 | FU5 | T04 | A `threads-required` override pinning `girsync-cache` to two slots cuts cumulative time ~35% on a 4-core HDD host but costs ~30% wall (`-j 1` costs ~70% wall). Re-measure on CI hardware before adopting; adopt only if cumulative drops there without a wall-time regression on low-core runners. | proposed |
 | FU6 | T02 | Verify with an actual debugger on a host where one is available that dev-profile line tables still resolve source lines; the review could only confirm the compiler flag and gate health. | proposed |
 | FU7 | T03 | Execute the three ignored `bundle_shapes` cases by hand on a host with capture fixtures; the review verified build and selection via `nextest list`, not their execution. | proposed |
+| FU8 | T05 | Apply the labelled-runner fold to the next largest safe clusters (`gircap` `assemble::tests` 35, `blobs::tests` 28, `manifest::diff` 27; `gircap-http` `error_bodies::tests` and `tasks::tests`) only after CI hardware confirms process overhead dominates there too; keep symlink-skip and log-capture cases separate. | proposed |
+| FU9 | T05 | Re-measure on CI/RAM-disk hardware before treating the cumulative-time win as portable; post-change cumulative varied 89.7–93.8 s across two runs on this host. | proposed |
+| FU10 | T05 | If further clusters are folded, extract a shared labelled-case runner into test support rather than duplicating `check_case` in each module. | proposed |
 
 ## Persistent context
 
