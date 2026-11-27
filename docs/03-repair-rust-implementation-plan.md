@@ -57,7 +57,7 @@ app/audio/            # audio scan-file read/write + effective selection (acycli
 src/repair/phases/post.rs    # deprecated/stale delete, audio cache->res move, purge-after, persistent mirrors + markers, config.ini bump (step 7)
 tests/repair_offline.rs   # offline integration/e2e against a local mock server
 tests/cli_contract.rs     # binary-level argument handling and exit codes
-tests/artifact_repair_bridge.rs  # the bundle-backed end-to-end suite (docs/06)
+tests/artifact_repair_bridge.rs  # the bundle-backed end-to-end suite (docs/05)
 tests/common/mod.rs       # thin shims over the shared test libraries below
 app/test-fixtures/     # facade-free offline mock, artifact replay server and deterministic fixtures
 app/test-support/      # facade-coupled run glue (RunCtx construction, pipeline driver)
@@ -147,7 +147,7 @@ with fixed-size buffers. Manifest/chunk/file ops are retried with jittered expon
 - **Binary-level tests** (`tests/cli_contract.rs`): run the built binary
   (`CARGO_BIN_EXE_girpr`) to pin the process exit codes — every argument error is
   `1`, never clap's `2`, and `--help` is `0`. No game directory is touched.
-- **The bundle-backed suite** (`tests/artifact_repair_bridge.rs`, [`docs/06`](06-artifact-bridge-spec.md)):
+- **The bundle-backed suite** (`tests/artifact_repair_bridge.rs`, [`docs/05`](05-artifact-bridge-spec.md)):
   `#[ignore]`d, and it drives the real binary over a captured bundle — a `--print-plan`
   pre-pass plus one real run per capture, the repair captures asking for
   `--repair-mode inplace` explicitly. It asserts the patched bytes, the exact fetched-chunk

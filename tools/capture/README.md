@@ -203,7 +203,7 @@ runs none of them, and `cargo nextest list` needs `--run-ignored only` (or
 
 The harness lives on the `girpr` side and **must**: `gircap` does not depend on
 `girpr` and does not invoke it, so the check that `girpr` works does not couple
-the two tools. The spec is `girpr`'s `docs/06-artifact-bridge-spec.md`, and the
+the two tools. The spec is `girpr`'s `docs/05-artifact-bridge-spec.md`, and the
 consumer never regenerates or repairs a bundle — it reads `patchmaps/`,
 `expected/` and `game/`, and runs `gircap verify` as its precondition.
 

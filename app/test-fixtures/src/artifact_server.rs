@@ -1,6 +1,6 @@
 //! The loopback replay server.
 //!
-//! Spec: [`docs/06-artifact-bridge-spec.md`](../../../../docs/06-artifact-bridge-spec.md)
+//! Spec: [`docs/05-artifact-bridge-spec.md`](../../../../docs/05-artifact-bridge-spec.md)
 //! §4. This module is reached from `tests/artifact_repair_bridge.rs` (the cross-tool
 //! claim) and from `tests/artifact_server.rs` (the server's own tests), through
 //! thin `use girpr_test_fixtures::artifact_server as server;` shims, so the
@@ -16,7 +16,7 @@
 //!
 //! **Four listeners, one route family each.** The count that matters is that
 //! *manifests and chunks are on different ports*, which is what makes a crossed
-//! prefix impossible rather than merely unlikely (`docs/06` §4):
+//! prefix impossible rather than merely unlikely (`docs/05` §4):
 //!
 //! | listener | request | served from |
 //! |---|---|---|
@@ -25,7 +25,7 @@
 //! | manifest | `GET <manifest-prefix>/<manifest-id>` | `manifests/<tag>/<field>.manifest.zst` |
 //! | chunk | `GET <chunk-prefix>/<chunk-id>` | `chunks/blobs/<chunk-id>.zst` |
 //!
-//! **The rewrite (`docs/06` §4.1) is the whole trick.** `--hyp-base` and
+//! **The rewrite (`docs/05` §4.1) is the whole trick.** `--hyp-base` and
 //! `--sophon-base` redirect the metadata calls only; manifest and chunk URLs are
 //! built by `sophon::join_url` from a `url_prefix` read out of the *response
 //! body*, so a body served verbatim sends `girpr` to the production CDN no
@@ -42,10 +42,10 @@
 //! the run at metadata with exit `2`) and `manifest.id` (it is the URL path
 //! segment). `rewrite_changes_only_the_two_url_prefixes` pins that.
 //!
-//! **The `build_id` invariant (`docs/06` §4.1).** Every blob request carries
+//! **The `build_id` invariant (`docs/05` §4.1).** Every blob request carries
 //! `<build_id>` as the second-to-last path segment, and it must name the build
 //! that declared the id. That is enforced strictly for manifests: the index is
-//! keyed by `(build_id, id)` as it is built while rewriting (`docs/06` §4.2),
+//! keyed by `(build_id, id)` as it is built while rewriting (`docs/05` §4.2),
 //! so two builds declaring the same id keep separate entries and a request
 //! under a build that did not declare it is refused. For chunks it is enforced
 //! as "the
@@ -58,7 +58,7 @@
 //!
 //! **Nothing here invents a byte from a capture.** Every served body comes out
 //! of a file the bundle vouches for; the only synthesised content is the
-//! failure shapes (replayed from `api/error_shapes.json`, `docs/06` §4.4) and
+//! failure shapes (replayed from `api/error_shapes.json`, `docs/05` §4.4) and
 //! the **empty `getPatchBuild`** answer. Captured bundles carry no patch-build
 //! body, so the bridge deliberately answers an empty one: the always-on stale
 //! sweep then contributes no delete tags and every byte-stable artifact
@@ -86,7 +86,7 @@ use serde_json::Value;
 use crate::{read_json, str_field};
 
 // ---------------------------------------------------------------------------
-// request log (`docs/06` §4.7)
+// request log (`docs/05` §4.7)
 // ---------------------------------------------------------------------------
 
 /// Which route family a request arrived on.
@@ -151,7 +151,7 @@ impl std::fmt::Display for Hit {
 ///
 /// Nothing in this struct is a cache of a live server: every path points into
 /// the bundle, and every rule is derived from what the bundle recorded. The
-/// bridge never writes here — `docs/06` §6.3: the bundle is the *input*, a
+/// bridge never writes here — `docs/05` §6.3: the bundle is the *input*, a
 /// scratch copy is the working tree.
 #[derive(Clone, Debug)]
 pub struct Bundle {
@@ -242,7 +242,7 @@ pub struct Origins {
 
 /// One manifest id, and where the archive behind it lives.
 ///
-/// Built **while rewriting the `getBuild` body** (`docs/06` §4.2): the loop
+/// Built **while rewriting the `getBuild` body** (`docs/05` §4.2): the loop
 /// over `manifests[]` is where every id in the bundle passes through, and a
 /// filesystem scan over `manifests/*/*.meta.json` would answer a different
 /// question — "is this archive in the bundle" rather than "did *this build*
@@ -264,7 +264,7 @@ struct ManifestEntry {
     /// archives per run, the latest build's two and the local build's two.
     ///
     /// So this is `None` more often than not — and that is the `404` a
-    /// `--audio` widening would hit (`docs/06` §4.5).
+    /// `--audio` widening would hit (`docs/05` §4.5).
     archive: Option<PathBuf>,
 }
 
@@ -281,13 +281,13 @@ struct Served {
     shapes: Option<HashMap<String, Shape>>,
     /// `true` when the bundle predates the file and the not-found shapes are
     /// being synthesized rather than replayed. The bridge logs this rather than
-    /// passing the not-found assertions silently (`docs/06` §4.4).
+    /// passing the not-found assertions silently (`docs/05` §4.4).
     shapes_synthesized: bool,
     log: Mutex<Vec<Hit>>,
 }
 
 /// A measured failure shape, replayed verbatim except for the fields the
-/// document marks volatile (`docs/06` §4.4).
+/// document marks volatile (`docs/05` §4.4).
 struct Shape {
     status: u16,
     content_type: String,
@@ -412,7 +412,7 @@ impl Bridge {
     }
 
     /// The `<build_id>` each chunk request carried, paired with its id. The
-    /// `build_id` invariant (`docs/06` §4.1) is assertable from this.
+    /// `build_id` invariant (`docs/05` §4.1) is assertable from this.
     pub fn chunk_requests(&self) -> Vec<(String, String)> {
         Self::chunk_requests_from(self.hits())
     }
@@ -460,7 +460,7 @@ impl Bridge {
     /// build it is asking under (it is the second-to-last URL segment), so
     /// callers key by both.
     ///
-    /// The last element is the `docs/06` §4.5 fact stated as data: a `getBuild`
+    /// The last element is the `docs/05` §4.5 fact stated as data: a `getBuild`
     /// body declares five manifest entries and the bundle stores two of them,
     /// so three of that body's five ids resolve to an archive that does not
     /// exist — and that is exactly what a widened `--audio` would ask for.
@@ -529,7 +529,7 @@ impl Served {
                 .as_array_mut()
                 .unwrap_or_else(|| panic!("api/getBuild.{tag}.json declares no manifests"));
 
-            // The same loop does both jobs `docs/06` §4.2 asks for: rewrite the
+            // The same loop does both jobs `docs/05` §4.2 asks for: rewrite the
             // prefix, and index the id under the build that declared it. Two
             // builds may declare the same id, so the key is (build_id, id) —
             // keying by id alone would lose the earlier build's declaration.
@@ -572,7 +572,7 @@ impl Served {
                         // and the bundle stores the two the capture kept
                         // (`game` and `en-us`), so `archive` is `None` for
                         // three of the five. That is the `404` a widened
-                        // `--audio` hits (`docs/06` §4.5).
+                        // `--audio` hits (`docs/05` §4.5).
                         archive: bundle.manifest_archive(tag, &field),
                         field,
                         tag: tag.to_string(),
@@ -631,10 +631,10 @@ impl Served {
     /// bundle does not carry.
     ///
     /// A tagless request serves `versions.new.tag`. Getting this wrong is the
-    /// worst failure mode in `docs/06` §4.3, because it is **green**: the run
+    /// worst failure mode in `docs/05` §4.3, because it is **green**: the run
     /// falls back to an empty reuse map, downloads everything, and still exits
     /// `0`. That is why the driver asserts both the byte figure and
-    /// `local_manifest` (`docs/06` §7).
+    /// `local_manifest` (`docs/05` §7).
     fn build_response(&self, tag: Option<&str>) -> Response {
         let tag = tag.unwrap_or(&self.bundle.new_tag);
         let Some(body) = self.builds.get(tag) else {
@@ -654,7 +654,7 @@ impl Served {
                 None => self.error_shape("blob_missing", path),
             },
             None => {
-                // `docs/06` §4.1: the id is declared by some build, but not by
+                // `docs/05` §4.1: the id is declared by some build, but not by
                 // *this* one. The same id under the other build's prefix is a
                 // 404 in production — never that other build's bytes. An id
                 // no build declared is simply missing.
@@ -692,7 +692,7 @@ impl Served {
     }
 
     /// Replay a recorded failure shape, synthesizing only the fields
-    /// `docs/06` §4.4 marks volatile: `RequestId`, `HostId` and `Key` (and
+    /// `docs/05` §4.4 marks volatile: `RequestId`, `HostId` and `Key` (and
     /// the body length that follows from `Key`). `girpr` calls
     /// `.error_for_status()` and never reads the body, so **status and
     /// content-type are the contract** and the body is fidelity, for a human
@@ -744,7 +744,7 @@ fn replace_element(body: &str, tag: &str, value: &str) -> String {
 }
 
 /// The AliyunOSS `NoSuchKey` body, used only when the bundle has no recorded
-/// shape to replay. `docs/06` §4.4 measured it; nothing here is invented.
+/// shape to replay. `docs/05` §4.4 measured it; nothing here is invented.
 fn no_such_key_body(key: &str) -> Vec<u8> {
     let mut b = String::new();
     b.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error>\n  <Code>NoSuchKey</Code>\n");
@@ -769,7 +769,7 @@ fn xml_escape(s: &str) -> String {
 /// given request replays identically on every run.
 ///
 /// The length matters as much as the alphabet: the recorded ids are 24
-/// characters (`6AD16DF4…`), and `docs/06` §4.4 says the *body length* is
+/// characters (`6AD16DF4…`), and `docs/05` §4.4 says the *body length* is
 /// volatile only "as follows from `Key`". A longer synthetic id would make the
 /// replayed body's length differ for a second, undocumented reason — and the
 /// length is one of the two things the not-found assertions compare.
@@ -786,7 +786,7 @@ fn synthetic_request_id(key: &str) -> String {
 /// Replacing the whole prefix with one origin would collapse the manifest and
 /// chunk namespaces into a single root and stop them being distinguishable;
 /// keeping the path is what lets a blob route be "take the last two segments
-/// and ignore the rest", exactly as production's is (`docs/06` §4.1).
+/// and ignore the rest", exactly as production's is (`docs/05` §4.1).
 fn swap_authority(prefix: &str, origin: &str) -> Result<String, String> {
     let Some((_scheme, rest)) = prefix.split_once("://") else {
         return Err(format!("{prefix:?} has no scheme://authority"));
@@ -815,7 +815,7 @@ fn last_two(path: &str) -> Option<(String, String)> {
 }
 
 // ---------------------------------------------------------------------------
-// served-manifest bytes cache (`docs/06` §4.6)
+// served-manifest bytes cache (`docs/05` §4.6)
 // ---------------------------------------------------------------------------
 
 /// Manifest archives are immutable per bundle, and the four a run fetches —
@@ -835,7 +835,7 @@ fn last_two(path: &str) -> Option<(String, String)> {
 /// one process, so they share the cache; under `cargo nextest` every case gets
 /// a process of its own, so there the cache is per case. Sharing it is safe
 /// either way, because it holds bytes that are a function of the bundle alone:
-/// nothing about per-capture isolation (`docs/06` §6.2) is lost by sharing it.
+/// nothing about per-capture isolation (`docs/05` §6.2) is lost by sharing it.
 ///
 /// What the cache saves is the **read**, not the request: each of the four
 /// archives is read from disk once per process instead of once per request,
@@ -889,7 +889,7 @@ struct Response {
     status: u16,
     content_type: String,
     /// `Arc` so a manifest served from the shared cache is not memcpy'd on
-    /// every request (`docs/06` §4.6).
+    /// every request (`docs/05` §4.6).
     body: Arc<Vec<u8>>,
 }
 

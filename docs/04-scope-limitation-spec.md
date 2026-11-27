@@ -494,7 +494,7 @@ manifest and chunk fetch wherever the mock's own body says.
 Consequently a consumer needs a thin **artifact-serving shim**: serve
 `api/*.json`, `manifests/*` and `chunks/blobs/*` with each body's `url_prefix`
 rewritten to the shim's own origin. That shim is consumer-side work, and it is
-what `docs/06` designs.
+what `docs/05` designs.
 
 ### E1 · `--fail-fast` — **P1**
 

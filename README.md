@@ -13,7 +13,7 @@ gate) **+ Collapse's extra-file purge** as a pre/post phase.
 |---|---|---|
 | **repair spec** (shipped, describes the whole-install patcher) | [`docs/01-repair-findings-and-verdict.md`](docs/01-repair-findings-and-verdict.md) · [`docs/02-repair-chunk-spec.md`](docs/02-repair-chunk-spec.md) · [`docs/03-repair-rust-implementation-plan.md`](docs/03-repair-rust-implementation-plan.md) | findings → spec → Rust module plan for `docs/02` |
 | **scope limitations** (shipped) | [`docs/04-scope-limitation-spec.md`](docs/04-scope-limitation-spec.md) | `--include`/`--exclude`, byte/file ceilings, `--print-plan`, endpoint override |
-| **artifact bridge** (shipped) | [`docs/06-artifact-bridge-spec.md`](docs/06-artifact-bridge-spec.md) | the `#[ignore]`d end-to-end test against a real bundle, and what it claims |
+| **artifact bridge** (shipped) | [`docs/05-artifact-bridge-spec.md`](docs/05-artifact-bridge-spec.md) | the `#[ignore]`d end-to-end test against a real bundle, and what it claims |
 
 The repair-spec series describes the whole-install patcher and is unaffected by
 the scope-limitations tier: a flag list and a byte ceiling are not a change to
@@ -100,7 +100,7 @@ machine rather than the code.
 | `tests/cli_contract.rs` | binary-level arg handling + exit codes | the usage-error classes |
 | `tests/common/mod.rs` | thin shims over the shared test libraries | re-exports of `MockServer`, `FixtureSpec`, `ctx_for`, `run`, … |
 | `tests/repair_machinery.rs` | the repair's own decisions, on crafted fixtures | the per-file decisions |
-| `tests/artifact_repair_bridge.rs` | `#[ignore]`d e2e against a real `gircap` bundle (docs/06) | `drive_capture` and the capture cases |
+| `tests/artifact_repair_bridge.rs` | `#[ignore]`d e2e against a real `gircap` bundle (docs/05) | `drive_capture` and the capture cases |
 | `tests/artifact_repair_bridge/bundle.rs` | the bundle's records: the matrix and the patchmaps | `Patchmaps`, `Capture`, `MatrixClass` |
 | `app/test-fixtures/src/artifact_server.rs` | the loopback replay server, a module distinct from the offline mock and reached through one-line `use` shims | `Bridge`, `Bundle`, `Hit` |
 | `tests/artifact_server.rs` | the replay server's own tests, against a synthetic mini-bundle | the route families |
@@ -687,7 +687,7 @@ cargo clippy -p girsync -p gircap -p girsync-cache-json --all-targets -- -D warn
 # need a run to be covered.
 cargo nextest run --release -p girpr-log
 
-# the artifact bridge: #[ignore]d, needs a bundle (docs/06); a pre-release run
+# the artifact bridge: #[ignore]d, needs a bundle (docs/05); a pre-release run
 # builds gircap first so the `gircap verify` precondition executes
 # the same commands, explained in "Real bytes, real flags — and expensive" below
 # optional: GIRPR_ARTIFACT_BUNDLE names one bundle explicitly
@@ -872,7 +872,7 @@ cargo nextest run --release -p girpr --lib --run-ignored only -E 'test(scan_thro
   search root (`artifacts/`, or `GIRPR_ARTIFACT_ROOT` when set; an explicit
   `GIRPR_ARTIFACT_BUNDLE` outranks both) fails the run with the command that
   would produce one, rather than passing quietly having checked nothing.
-  - The spec is [`docs/06-artifact-bridge-spec.md`](docs/06-artifact-bridge-spec.md).
+  - The spec is [`docs/05-artifact-bridge-spec.md`](docs/05-artifact-bridge-spec.md).
   - The server rewrites only the **scheme and authority** of the `url_prefix`
     inside each `getBuild` body, because manifest and chunk URLs are built from
     that body rather than from the flags. It never writes to the bundle; the

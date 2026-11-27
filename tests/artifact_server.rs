@@ -1,6 +1,6 @@
 //! The replay server's own tests, against a **synthetic** mini-bundle.
 //!
-//! Spec: [`docs/06-artifact-bridge-spec.md`](../docs/06-artifact-bridge-spec.md)
+//! Spec: [`docs/05-artifact-bridge-spec.md`](../docs/05-artifact-bridge-spec.md)
 //! §4. The server is what makes the real bundle replayable, and it has its own
 //! contract: four listeners, the surgical `url_prefix` rewrite, the
 //! `build_id` invariant, the request log, and the recorded failure shapes.
@@ -612,7 +612,7 @@ async fn a_shaped_bundle_serves_the_rewrite_origins_index_and_failure_shapes() {
 
     // ---- build_id: a blob under the other build prefix is refused --------
     {
-        // The invariant `docs/06` §4.1 buys: **every blob request's `<build_id>` must
+        // The invariant `docs/05` §4.1 buys: **every blob request's `<build_id>` must
         // equal the build whose manifest declared that id.** The same id under the
         // other build's prefix is a 404 — which is what makes a shim with the two blob
         // prefixes crossed impossible to mistake for a working bridge.
@@ -671,7 +671,7 @@ async fn a_shaped_bundle_serves_the_rewrite_origins_index_and_failure_shapes() {
     {
         // The two route families answer failure **differently**, and both answers are
         // replayed from what the bundle recorded rather than chosen here. Measured on
-        // 2026-10-16 and tabulated in `docs/06` §4.4:
+        // 2026-10-16 and tabulated in `docs/05` §4.4:
         //
         // | family | request | answer |
         // |---|---|---|
@@ -816,7 +816,7 @@ async fn a_game_id_shared_by_both_builds_resolves_and_serves_per_build() {
 /// A tag the bundle does not carry answers with the recorded `retcode -202`
 /// body — **not** one the shim made up. This is the call that populates the
 /// chunk-reuse map, so getting it wrong degrades to an empty reuse map, every
-/// chunk downloading, and a run that still exits `0` (`docs/06` §4.3).
+/// chunk downloading, and a run that still exits `0` (`docs/05` §4.3).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unserved_getbuild_tag_replays_the_recorded_not_found() {
     let mini = MiniBundle::with_one_shape();
@@ -883,7 +883,7 @@ async fn an_unserved_getbuild_tag_replays_the_recorded_not_found() {
     );
 }
 
-/// Blank out the fields `docs/06` §4.4 marks volatile, so two bodies can be
+/// Blank out the fields `docs/05` §4.4 marks volatile, so two bodies can be
 /// compared for everything else.
 fn without_volatile(body: &str) -> String {
     let mut out = body.to_string();
@@ -954,7 +954,7 @@ async fn assert_replays(bridge: &Bridge, shape_id: &str, url: &str) {
 /// A bundle that **predates** `api/error_shapes.json` has no evidence to
 /// replay. The shim then answers with the measured live shape — `404` +
 /// `application/xml` — and **says so**, rather than letting a not-found
-/// assertion pass on an invented status. `docs/06` §4.4 makes this the honest
+/// assertion pass on an invented status. `docs/05` §4.4 makes this the honest
 /// branch: inventing the statuses would make the document's claim about the API
 /// unfounded.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

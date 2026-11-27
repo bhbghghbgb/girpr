@@ -1,6 +1,6 @@
 //! The REPAIR-ONLY cross-tool claim, against the real bundle.
 //!
-//! Spec: [`docs/06-artifact-bridge-spec.md`](../docs/06-artifact-bridge-spec.md).
+//! Spec: [`docs/05-artifact-bridge-spec.md`](../docs/05-artifact-bridge-spec.md).
 //!
 //! **What this file proves, and nothing else.** `girpr`'s output is identical
 //! to what another repair tool computes, whatever `girpr`'s internal
@@ -161,7 +161,7 @@ fn scan_for_bundles(root: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// `gircap list --root <root>` — the discovery primitive `docs/06` §3 names.
+/// `gircap list --root <root>` — the discovery primitive `docs/05` §3 names.
 ///
 /// Returns `None` when `gircap` is not built or the call fails, so the caller
 /// can fall back to a plain directory scan. Discovery only has to *name* a
@@ -253,7 +253,7 @@ fn patchmaps(bundle: &Bundle) -> Patchmaps {
 }
 
 /// `gircap verify --artifact <dir>`, exit `0`. **The precondition** of every
-/// run (`docs/06` §3): it makes a failing check rule the bundle out as the
+/// run (`docs/05` §3): it makes a failing check rule the bundle out as the
 /// cause instead of leaving it as the first suspect.
 ///
 /// Deliberately **not** re-implemented here — `gircap` owns that verdict, and
@@ -438,7 +438,7 @@ async fn suite_run() -> SuiteRun {
 /// "every path outside the scope is untouched" is `girpr`'s own claim, tested
 /// on a crafted multi-file fixture in `tests/repair_machinery.rs`.
 ///
-/// `docs/06` §6.3 — the bundle is the input, a copy is the working tree.
+/// `docs/05` §6.3 — the bundle is the input, a copy is the working tree.
 /// Pointing `--game-path` at the bundle in place is what turns a cleanup flag
 /// into a way to destroy the evidence.
 struct Scratch {
@@ -567,7 +567,7 @@ async fn girpr(args: &[String]) -> Run {
     }
 }
 
-/// The flags every run carries (`docs/06` §5).
+/// The flags every run carries (`docs/05` §5).
 ///
 /// `--audio` is omitted **deliberately**: an explicit audio selection under an
 /// active path scope is refused when the scan file falls outside that scope,
@@ -637,7 +637,7 @@ async fn drive_capture(handle: &SuiteRun, capture: &Capture) {
     let bundle = bridge.bundle().clone();
     let scratch = Scratch::new(&bundle, capture);
 
-    // ---- the free pre-pass (docs/06 §6.1) --------------------------------
+    // ---- the free pre-pass (docs/05 §6.1) --------------------------------
     //
     // `--print-plan` returns before `create_dir_all`, so it costs no disk and
     // separates the two failure modes that otherwise arrive tangled in one red
