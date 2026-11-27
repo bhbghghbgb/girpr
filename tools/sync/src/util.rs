@@ -526,7 +526,6 @@ mod tests {
 
     /// Containment is component-wise, not a string prefix: `C:\AB` is not
     /// inside `C:\A`, and the root itself counts as within itself.
-    #[test]
     fn containment_is_component_wise() {
         let a = Path::new("C:/A");
         assert!(path_within(Path::new("C:/A"), a), "a path contains itself");
@@ -539,7 +538,6 @@ mod tests {
     /// On POSIX a backslash is part of a name — leading or in the middle — and
     /// must survive unchanged, or a relative path becomes absolute or names a
     /// file that is not on disk. Windows keeps the old rewrite.
-    #[test]
     fn slash_rel_follows_the_host_separator() {
         let expected = if cfg!(windows) { "a/b.txt" } else { "a\\b.txt" };
         assert_eq!(slash_rel("a\\b.txt"), expected);
@@ -549,7 +547,6 @@ mod tests {
     /// backslash is a literal character and the relative path stays relative.
     /// A leading one must never become `/lead.txt`, which would replace the
     /// root it is joined onto. Windows still rewrites its own separator.
-    #[test]
     fn slash_rel_leaves_posix_relative_paths_untouched() {
         for rel in ["a\\b.txt", "dir\\sub\\f.txt", "\\lead.txt"] {
             assert_eq!(slash_rel_for(rel, false), rel);
@@ -560,7 +557,6 @@ mod tests {
     /// A cache belongs to the root it sits in, so the reservation is per
     /// component rather than per path: a nested root's cache and a cache seen
     /// through a followed link are just as much tool state as the top-level one.
-    #[test]
     fn cache_paths_are_reserved_at_any_depth() {
         for rel in [
             "girpr-cache",
@@ -587,7 +583,6 @@ mod tests {
     /// filesystem is. On Windows a case-only rename of `girpr-cache` is the
     /// same live DB, so `GIRPR-CACHE` and its backups must be tool state too;
     /// on POSIX they are distinct entries and genuine content.
-    #[test]
     fn the_cache_prefix_folds_case_on_windows_only() {
         for rel in [
             "girpr-cache",
@@ -634,7 +629,6 @@ mod tests {
     ///
     /// The spelling rule is the record rule's: case is folded on Windows only,
     /// where the filesystem cannot tell the two spellings apart.
-    #[test]
     fn the_cache_name_is_the_exact_name_not_the_prefix() {
         assert!(is_cache_name(Path::new("x/girpr-cache")));
         assert!(is_cache_name(Path::new("girpr-cache")));
@@ -663,7 +657,6 @@ mod tests {
     /// On Windows the same tree can be spelled with different case, so an
     /// identity check that compared bytes would miss the collision.
     #[cfg(windows)]
-    #[test]
     fn path_identity_ignores_case_on_windows() {
         assert!(same_path(
             Path::new("C:/Users/ACER"),
@@ -676,7 +669,6 @@ mod tests {
     /// The fast path covers ASCII spelling differences, and names outside
     /// ASCII still fold exactly as before: the filesystem treats both as one.
     #[cfg(windows)]
-    #[test]
     fn component_equality_folds_ascii_and_non_ascii_case() {
         assert!(same_path(
             Path::new("C:/Users/ACER/Readme.TXT"),
@@ -691,7 +683,6 @@ mod tests {
 
     /// The path key folds ASCII case only. A Unicode fold would map the Kelvin
     /// sign onto `k` and pair two paths the filesystem keeps apart.
-    #[test]
     fn path_key_folds_ascii_case_only() {
         assert_eq!(path_key("Game/Readme.TXT"), "game/readme.txt");
         assert_eq!(path_key("Ärger"), "Ärger");
@@ -706,7 +697,6 @@ mod tests {
     /// byte is itself. The boundaries are the ones a reader would get wrong —
     /// `@` and `[` are ASCII but not letters, and a byte outside ASCII is not
     /// a letter either.
-    #[test]
     fn the_ascii_case_comparison_folds_ascii_letters_and_nothing_else() {
         assert_eq!(ascii_lower(b'A'), b'a', "the first letter");
         assert_eq!(ascii_lower(b'Z'), b'z', "the last one");
@@ -737,7 +727,6 @@ mod tests {
     /// The borrowed folded key is the path key's rule, so two paths are one key
     /// under one exactly when they are under the other: the ASCII pair is one,
     /// the non-ASCII pair is two, and the Kelvin sign stays apart from `k`.
-    #[test]
     fn the_borrowed_folded_key_is_the_path_key_s_rule() {
         let spellings = [
             "a.txt",
@@ -761,7 +750,6 @@ mod tests {
     /// A borrowed key is only usable as a key if it hashes the way it compares,
     /// so an index built from one finds the spelling it holds under any
     /// spelling of the same path.
-    #[test]
     fn a_borrowed_folded_key_is_found_under_another_spelling() {
         let mut index: HashMap<FoldedKey<'_>, &str> = HashMap::new();
         index.insert(FoldedKey("Readme.TXT"), "Readme.TXT");
@@ -782,7 +770,6 @@ mod tests {
     /// holds under it — the two things a caller needs to go on to pair, sort or
     /// report, and the reason the index is not a map of folded keys to values
     /// alone.
-    #[test]
     fn the_folded_key_index_holds_every_key_under_its_folded_spelling() {
         let map: HashMap<String, u32> = [
             ("Readme.TXT".to_string(), 1),
@@ -816,7 +803,6 @@ mod tests {
     /// map the mixed-case guard has already refused, so which spelling survives
     /// the fold is not this index's business — it pairs nothing — and the count
     /// is what is pinned here.
-    #[test]
     fn the_folded_key_index_merges_exactly_what_the_path_key_merges() {
         let map: HashMap<String, u32> = [
             ("a.txt".to_string(), 1),
@@ -854,7 +840,6 @@ mod tests {
     /// The mixed-case guard groups by the same key, so its verdict for a
     /// non-ASCII pair is "two distinct paths" rather than a collision. The ASCII
     /// spelling difference still collides, and an exact repeat still does not.
-    #[test]
     fn mixed_case_check_groups_by_the_ascii_only_key() {
         let err = check_mixed_case_keys(["Readme.TXT", "readme.txt"], "", "src").unwrap_err();
         assert_eq!(
@@ -875,7 +860,6 @@ mod tests {
     /// as one file and so does `same_path`. Unifying the two rules would
     /// change one of them without anything saying so, so the boundary is
     /// pinned here.
-    #[test]
     fn the_path_key_and_the_identity_rule_disagree_deliberately() {
         assert_ne!(
             path_key("Ärger"),
@@ -899,7 +883,6 @@ mod tests {
     /// valid UTF-16 storage but not valid UTF-8, which is the only way an
     /// `OsStr` component reaches that branch on Windows.
     #[cfg(windows)]
-    #[test]
     fn a_non_utf8_component_still_compares_through_the_lossy_fold() {
         use std::ffi::OsString;
         use std::os::windows::ffi::OsStringExt;
@@ -926,5 +909,92 @@ mod tests {
             !same_path(&lower, &other),
             "and it still tells two different tails apart"
         );
+    }
+
+    /// The path, cache-name and key rules are pure assertions, so their cases
+    /// share one process. Each still runs under its own label: a failure names
+    /// the premise that broke, and the original assertion message survives.
+    /// The Windows-only identity cases are gated here as well as at their
+    /// definitions, so the runner exists on every host with the right cases.
+    /// The two mtime cases stay separate: their premise needs a real file
+    /// stamp on the host filesystem.
+    #[test]
+    fn pure_path_and_key_cases() {
+        check_case(
+            "containment_is_component_wise",
+            containment_is_component_wise,
+        );
+        check_case(
+            "slash_rel_follows_the_host_separator",
+            slash_rel_follows_the_host_separator,
+        );
+        check_case(
+            "slash_rel_leaves_posix_relative_paths_untouched",
+            slash_rel_leaves_posix_relative_paths_untouched,
+        );
+        check_case(
+            "cache_paths_are_reserved_at_any_depth",
+            cache_paths_are_reserved_at_any_depth,
+        );
+        check_case(
+            "the_cache_prefix_folds_case_on_windows_only",
+            the_cache_prefix_folds_case_on_windows_only,
+        );
+        check_case(
+            "the_cache_name_is_the_exact_name_not_the_prefix",
+            the_cache_name_is_the_exact_name_not_the_prefix,
+        );
+        #[cfg(windows)]
+        check_case(
+            "path_identity_ignores_case_on_windows",
+            path_identity_ignores_case_on_windows,
+        );
+        #[cfg(windows)]
+        check_case(
+            "component_equality_folds_ascii_and_non_ascii_case",
+            component_equality_folds_ascii_and_non_ascii_case,
+        );
+        check_case(
+            "path_key_folds_ascii_case_only",
+            path_key_folds_ascii_case_only,
+        );
+        check_case(
+            "the_ascii_case_comparison_folds_ascii_letters_and_nothing_else",
+            the_ascii_case_comparison_folds_ascii_letters_and_nothing_else,
+        );
+        check_case(
+            "the_borrowed_folded_key_is_the_path_key_s_rule",
+            the_borrowed_folded_key_is_the_path_key_s_rule,
+        );
+        check_case(
+            "a_borrowed_folded_key_is_found_under_another_spelling",
+            a_borrowed_folded_key_is_found_under_another_spelling,
+        );
+        check_case(
+            "the_folded_key_index_holds_every_key_under_its_folded_spelling",
+            the_folded_key_index_holds_every_key_under_its_folded_spelling,
+        );
+        check_case(
+            "the_folded_key_index_merges_exactly_what_the_path_key_merges",
+            the_folded_key_index_merges_exactly_what_the_path_key_merges,
+        );
+        check_case(
+            "mixed_case_check_groups_by_the_ascii_only_key",
+            mixed_case_check_groups_by_the_ascii_only_key,
+        );
+        check_case(
+            "the_path_key_and_the_identity_rule_disagree_deliberately",
+            the_path_key_and_the_identity_rule_disagree_deliberately,
+        );
+        #[cfg(windows)]
+        check_case(
+            "a_non_utf8_component_still_compares_through_the_lossy_fold",
+            a_non_utf8_component_still_compares_through_the_lossy_fold,
+        );
+    }
+
+    fn check_case(label: &str, case: fn()) {
+        println!("case: {label}");
+        case();
     }
 }
