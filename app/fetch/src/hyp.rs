@@ -664,7 +664,6 @@ mod tests {
     /// important negative: it is a *success*, and `getGameBranches` returns it
     /// with an empty node for a game id it does not know, which is a real answer
     /// the caller handles rather than a failure to retry.
-    #[test]
     fn the_measured_terminal_retcodes_are_terminal_and_nothing_else_is() {
         for r in [-202, -201, -1001] {
             assert!(terminal_retcode(r), "{r} is invalid-params/not-found");
@@ -674,7 +673,6 @@ mod tests {
         }
     }
 
-    #[test]
     fn wrapper_node_parse() {
         let body = r#"{"retcode":0,"message":"OK","data":{"game_branches":[{"main":{"package_id":"p","branch":"main","password":"","tag":"5.0.0","diff_tags":[]}}]}}"#;
         let w: NodeWrapper = serde_json::from_slice(body.as_bytes()).unwrap();
@@ -693,7 +691,6 @@ mod tests {
         serde_json::from_str(json)
     }
 
-    #[test]
     fn number_or_string_sizes_keep_the_full_i64_range() {
         let a = parse(r#"{"n":12}"#).unwrap();
         let b = parse(r#"{"n":"34"}"#).unwrap();
@@ -715,7 +712,6 @@ mod tests {
 
     /// A negative size is accepted rather than rejected: it is a hint, and the
     /// consumers clamp it to zero where they use it.
-    #[test]
     fn negative_sizes_are_kept_for_the_consumer_to_clamp() {
         let num = parse(r#"{"n":-1}"#).unwrap();
         let string = parse(r#"{"n":"-1"}"#).unwrap();
@@ -1054,7 +1050,6 @@ mod tests {
 
     /// The channel query is per-launcher (`LauncherConfig.Channel/SubChannel`),
     /// not a fixed pair: bilibili must not be sent the global `1/0`.
-    #[test]
     fn hyp_url_carries_the_per_launcher_channel() {
         for (biz, launcher, game, ch, sub) in [
             (Biz::Hk4eCn, "jGHBHlcOq1", "1Z8W5NHUQb", "1", "1"),
@@ -1077,7 +1072,6 @@ mod tests {
         }
     }
 
-    #[test]
     fn sophon_build_url_joins_branch_and_omits_tag_for_latest() {
         let pkg = GameBranchPackage {
             package_id: "pkg id".into(),
@@ -1100,7 +1094,6 @@ mod tests {
     /// `getPatchBuild` takes branch/package/password in the query and no tag.
     /// The server ignores `tag` here, so the client must not send one —
     /// including a `pkg.tag` that happens to be populated.
-    #[test]
     fn patch_build_url_is_query_only_and_has_no_tag() {
         let pkg = GameBranchPackage {
             package_id: "pkg id".into(),
@@ -1120,7 +1113,6 @@ mod tests {
     /// Patch-manifest sizes arrive as JSON strings as well as numbers; the
     /// download descriptors' unused keys and the per-tag `stats` object are
     /// unknown to the DTO and must not fail the parse.
-    #[test]
     fn patch_build_deserialises_string_sizes_and_ignores_unused_keys() {
         let body = r#"{
             "build_id":"b","patch_id":"p","tag":"5.1.0",
@@ -1185,7 +1177,6 @@ mod tests {
     /// Only a present, non-empty identity that names something else is a
     /// mismatch; absence and an empty value carry nothing to check, and an
     /// empty request has no identity to compare against.
-    #[test]
     fn identity_mismatch_checks_only_a_present_different_value() {
         assert_eq!(identity_mismatch(None, "5.1.0"), None);
         assert_eq!(identity_mismatch(Some(""), "5.1.0"), None);
@@ -1208,7 +1199,6 @@ mod tests {
         }
     }
 
-    #[test]
     fn game_config_biz_mismatch_is_reported_only_when_declared() {
         let absent = config_with_game(None);
         assert_eq!(absent.biz_mismatch("hk4e_global"), None);
@@ -1236,7 +1226,6 @@ mod tests {
         );
     }
 
-    #[test]
     fn chunk_build_tag_mismatch_is_reported_only_when_declared() {
         let build = |tag: &str| ChunkBuild {
             build_id: "b".into(),
@@ -1247,5 +1236,59 @@ mod tests {
         assert_eq!(build("5.1.0").tag_mismatch("5.1.0"), None);
         assert_eq!(build("5.0.0").tag_mismatch("5.1.0"), Some("5.0.0"));
         assert_eq!(build("5.0.0").tag_mismatch(""), None);
+    }
+
+    /// Pure HYP parsing, URL and identity cases share one process. The loopback
+    /// server cases stay separate: their premise needs a socket and a deadline.
+    /// Each case here still runs under its own label, so a failure names the
+    /// premise that broke and keeps the original assertion message.
+    #[test]
+    fn pure_hyp_parsing_and_url_cases() {
+        check_case(
+            "the_measured_terminal_retcodes_are_terminal_and_nothing_else_is",
+            the_measured_terminal_retcodes_are_terminal_and_nothing_else_is,
+        );
+        check_case("wrapper_node_parse", wrapper_node_parse);
+        check_case(
+            "number_or_string_sizes_keep_the_full_i64_range",
+            number_or_string_sizes_keep_the_full_i64_range,
+        );
+        check_case(
+            "negative_sizes_are_kept_for_the_consumer_to_clamp",
+            negative_sizes_are_kept_for_the_consumer_to_clamp,
+        );
+        check_case(
+            "hyp_url_carries_the_per_launcher_channel",
+            hyp_url_carries_the_per_launcher_channel,
+        );
+        check_case(
+            "sophon_build_url_joins_branch_and_omits_tag_for_latest",
+            sophon_build_url_joins_branch_and_omits_tag_for_latest,
+        );
+        check_case(
+            "patch_build_url_is_query_only_and_has_no_tag",
+            patch_build_url_is_query_only_and_has_no_tag,
+        );
+        check_case(
+            "patch_build_deserialises_string_sizes_and_ignores_unused_keys",
+            patch_build_deserialises_string_sizes_and_ignores_unused_keys,
+        );
+        check_case(
+            "identity_mismatch_checks_only_a_present_different_value",
+            identity_mismatch_checks_only_a_present_different_value,
+        );
+        check_case(
+            "game_config_biz_mismatch_is_reported_only_when_declared",
+            game_config_biz_mismatch_is_reported_only_when_declared,
+        );
+        check_case(
+            "chunk_build_tag_mismatch_is_reported_only_when_declared",
+            chunk_build_tag_mismatch_is_reported_only_when_declared,
+        );
+    }
+
+    fn check_case(label: &str, case: fn()) {
+        println!("case: {label}");
+        case();
     }
 }
