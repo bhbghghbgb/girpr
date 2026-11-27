@@ -3,7 +3,7 @@ name = "girpr-line-reader"
 version.workspace = true
 edition.workspace = true
 # Built with the stable Rust toolchain selected at the workspace root.
-description = "The shared BOM-stripping, 1-based, blank-skipping line iterator"
+description = "The BOM-stripping, 1-based, blank-skipping line iterator used by girpr's readers"
 
 [lib]
 name = "girpr_line_reader"

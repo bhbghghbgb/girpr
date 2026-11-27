@@ -26,7 +26,7 @@ girpr-audio-language = { path = "../../crates/audio-language" }
 # launcher-list, manifest and descriptor readers. The BOM-only refusal stays
 # here, on the raw text, because this program's meaning is the opposite of the
 # config-list reader's.
-girpr-line-reader = { path = "../../crates/line-reader" }
+girpr-line-reader = { path = "../line-reader" }
 # Server-controlled path containment and the atomic temp-then-rename publish.
 # These are low-level mechanics with no product policy, so an edit to the
 # config writer, the hash or the counter leaves the whole audio boundary

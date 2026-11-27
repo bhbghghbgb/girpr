@@ -26,7 +26,7 @@ tracing = { workspace = true }
 # The BOM-stripping, 1-based, blank-skipping line iterator shared with the
 # audio, manifest and descriptor readers. A BOM-only file is blank here, while
 # the audio reader refuses it — that decision stays at each call site.
-girpr-line-reader = { path = "../../crates/line-reader" }
+girpr-line-reader = { path = "../line-reader" }
 # The containment check and the atomic publish the config writer bumps through.
 # Keeping the config writer in its own crate means an edit here leaves the
 # path, hash and counter crates (and their consumers) cached.

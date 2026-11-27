@@ -1,5 +1,6 @@
-//! The line mechanics the workspace's text readers share: one optional leading
-//! UTF-8 BOM, 1-based physical line accounting, and blank-line skipping.
+//! The line mechanics girpr's audio, config, descriptor and manifest readers
+//! use: one optional leading UTF-8 BOM, 1-based physical line accounting, and
+//! blank-line skipping.
 //!
 //! This is a mechanics-only leaf. It deliberately decides **none** of the
 //! policies the callers disagree about: what a BOM-only file means, which key
