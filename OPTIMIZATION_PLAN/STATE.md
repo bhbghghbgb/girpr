@@ -1,0 +1,81 @@
+# Optimization checklist state
+
+Single source of truth for orchestration. Updated by the orchestrator in commits
+separate from implementation commits. See `ORCHESTRATION.md` for the protocol
+and `README.md` for ordering, checkpoints and coverage.
+
+Initial state: no task started, no reviews done, no follow-ups.
+
+## Tasks
+
+Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`, `skipped`.
+
+| ID | Task file | Status | Commits | Notes |
+| --- | --- | --- | --- | --- |
+| T01 | `tasks/T01-proto-build-script-rerun.md` | todo | | |
+| T02 | `tasks/T02-target-tree-hygiene.md` | todo | | |
+| T03 | `tasks/T03-all-features-gate.md` | todo | | |
+| T04 | `tasks/T04-girsync-cache-cold-load.md` | todo | | |
+| T05 | `tasks/T05-pure-clusters-capture.md` | todo | | |
+| T06 | `tasks/T06-pure-clusters-girpr-sync.md` | todo | | |
+| T07 | `tasks/T07-bounded-window-dedup.md` | todo | | |
+| T08 | `tasks/T08-compare-fixture-opens.md` | todo | | |
+| T09 | `tasks/T09-artifact-manifest-cache.md` | todo | | |
+| T10 | `tasks/T10-property-payload-sizes.md` | todo | | |
+
+## Reviews
+
+| Checkpoint | Reviews | Status | Outcome |
+| --- | --- | --- | --- |
+| CP1 | T01–T04 | open | |
+| CP2 | T05 | open | |
+| CP3 | T06 | open | |
+| CP4 | T07–T08 | open | |
+| CP5 | T09–T10 | open | |
+
+## Follow-ups
+
+Status values: `proposed`, `accepted`, `declined`, `done`. Accepted items are
+grouped into batches when treatment starts; a removed item is deleted from this
+table with a one-line reason in persistent context below.
+
+| ID | Source | Recommendation | Status |
+| --- | --- | --- | --- |
+| *(none)* | | | |
+
+## Persistent context
+
+Initial standing context, carried forward as decisions are made. Update this
+section rather than relying on conversation history.
+
+- PC1 — The findings report is a static reading on one host. Every task is a
+  hypothesis to validate against the current tree. A task that is stale,
+  already done, or blocked is skipped with a reason, never forced.
+- PC2 — A measured win is not portable. Report both wall and cumulative time
+  where relevant; lowering concurrency can trade one for the other. No finding
+  is treated as proven on another host without a fresh measurement.
+- PC3 — Already-landed optimizations are facts, not candidates: no-fsync hooks,
+  shared tempdir/test-support crates, leaf extraction, `profile.test` tuning,
+  gated `bundle_shapes`, merged gircap `config`/`select`/`measured_fixture`
+  clusters, pinned toolchain and `rust-lld`. Do not re-recommend them.
+- PC4 — Program policy is a contract: published bytes, `--help` text, exit
+  codes, report/golden output, NDJSON/bundle schemas, file-name reservations and
+  host-dependent skip visibility do not change silently.
+- PC5 — The nextest process model (A1/A2) drives the test-merging tasks: a
+  process-wide `OnceLock` cannot be shared across tests, merging functions
+  removes spawns, and parameterized macros add them. Do not re-add sleeps or
+  "without fail-fast"/"without terminal 404" control runs (A6).
+- PC6 — Explicit non-candidates (report lines 255-273): further fixture
+  scaling, lowering `GIRSYNC_CACHE_SIZE_MIB`, removing wiremock from
+  `crates/loopback-mock` as build hygiene (A9), and touching any test named in
+  `.config/nextest.toml` without updating its filter in the same change.
+- PC7 — Checkpoint sizing follows amount of work, not task count. Each large
+  cluster fold is reviewed alone; the small hygiene tasks are reviewed as a
+  batch. An early checkpoint is allowed when state shows unusual work or a
+  runaway follow-up list.
+- PC8 — This package and `docs/07-test-run-optimization-research.md` are
+  deleted at finishing. No code or permanent documentation may reference them;
+  rationale that must survive is written self-contained at its call site.
+- PC9 — Follow-ups are bounded. A batching review decides worth, grouping and
+  removal before any follow-up is implemented; the orchestrator records those
+  decisions here and does not research code itself.
