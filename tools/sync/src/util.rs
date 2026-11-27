@@ -21,7 +21,7 @@
 //! The comparisons those rules are written in stay inside the crate: the
 //! component equality, the Unicode lowercase mapping and the ASCII-case
 //! comparison. The cache prefix is the exception — it and the two name
-//! predicates live in `girpr-cache-names`, shared with the fixtures that
+//! predicates live in `girsync-cache-names`, shared with the fixtures that
 //! filter the same names.
 
 use anyhow::{Result, bail};
@@ -32,7 +32,7 @@ use std::path::{Component, Path, PathBuf};
 #[cfg(windows)]
 use std::ffi::OsStr;
 
-use girpr_cache_names::has_cache_prefix;
+use girsync_cache_names::has_cache_prefix;
 
 /// Seconds since `t0`, for `elapsed_s` span fields.
 pub fn elapsed_s(t0: std::time::Instant) -> f64 {
@@ -89,7 +89,7 @@ fn slash_rel_for(rel: &str, windows: bool) -> String {
 /// platform, because a key is a key everywhere. The hash module's fold is
 /// checked against it, so the crate's answer to "do these two spellings fold
 /// alike" is written once and two sites cannot drift apart over it. The cache
-/// reservation's Windows-only fold lives in `girpr-cache-names`.
+/// reservation's Windows-only fold lives in `girsync-cache-names`.
 pub(crate) const fn ascii_case_eq(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     if a.len() != b.len() {
@@ -145,7 +145,7 @@ pub fn is_record_path(p: &Path) -> bool {
 /// the filesystem cannot tell `GIRPR-CACHE` from `girpr-cache`, and the two are
 /// different names elsewhere. The prefix helper `has_cache_prefix` states the
 /// same comparison, so the two halves of the vocabulary cannot drift apart;
-/// both name rules are shared with `girpr-cache-names`.
+/// both name rules are shared with `girsync-cache-names`.
 ///
 /// **Public, and published with its counterpart.** The two rules are one
 /// vocabulary, and the crate publishes both halves of it: the answer this rule
@@ -161,7 +161,7 @@ pub fn is_record_path(p: &Path) -> bool {
 pub fn is_cache_name(p: &Path) -> bool {
     p.file_name()
         .and_then(|s| s.to_str())
-        .is_some_and(girpr_cache_names::is_cache_name)
+        .is_some_and(girsync_cache_names::is_cache_name)
 }
 
 /// True for any relative path with a `girpr-cache*` component: the live DB,

@@ -1,0 +1,17 @@
+[package]
+name = "girsync-cache-names"
+version.workspace = true
+edition.workspace = true
+# Built with the stable Rust toolchain selected at the workspace root.
+description = "The girpr-cache name reservation girsync owns: one prefix and the predicates that recognise it, used by its production code and its test fixtures"
+
+[lib]
+name = "girsync_cache_names"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+# Deliberately std-only. This leaf sits below girsync's lib and cache crate so
+# the fixtures that filter the same names can read the one spelling of the
+# reservation without pulling in `girsync-cache` and its redb tree.

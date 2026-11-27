@@ -1,11 +1,11 @@
-//! The one `girpr-cache*` name reservation, as a std-only leaf.
+//! The one `girpr-cache*` name reservation, as a std-only girsync-owned leaf.
 //!
 //! `girsync` reserves the whole `girpr-cache*` prefix for its own state — the
 //! live database, its backups and its `old-*` snapshots — and never mirrors it
-//! as ordinary content. Its path predicates and the fixtures' name filter ask
-//! the same question; `girpr-tempdir` cannot depend on `girsync-cache`, so this
-//! crate is the tiny home for the prefix and the two predicates shared by both,
-//! and the reservation is stated in one place.
+//! as ordinary content. Its path predicates and the girsync fixtures' name
+//! filter ask the same question; this crate is the tiny std-only home for the
+//! prefix and the two predicates, so the fixtures can read the same spelling
+//! without depending on `girsync-cache` and its redb tree.
 //!
 //! The spelling rule is deliberate and is the one production uses: the comparison
 //! folds ASCII case **on Windows only**, where the filesystem cannot tell

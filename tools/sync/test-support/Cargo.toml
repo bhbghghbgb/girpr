@@ -26,6 +26,9 @@ all = "warn"
 # out of girsync's rebuild cascade. Only girsync takes this crate as a
 # dev-dependency.
 girsync = { path = ".." }
+# The `girpr-cache*` reservation is girsync's own tool state, so the fixture
+# that filters it lives here rather than in the girsync-free scratch-dir crate.
+girsync-cache-names = { path = "../cache-names" }
 serde_json = { workspace = true }
 # The in-process CLI runner glue parses argv through clap's `Parser` trait, and
 # the full-argv spelling it hands the parser is the shared `argv_with_program`

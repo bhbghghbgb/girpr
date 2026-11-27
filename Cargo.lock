@@ -1220,10 +1220,6 @@ name = "girpr-audio-language"
 version = "0.1.0"
 
 [[package]]
-name = "girpr-cache-names"
-version = "0.1.0"
-
-[[package]]
 name = "girpr-chunk-cost"
 version = "0.1.0"
 
@@ -1515,7 +1511,6 @@ dependencies = [
 name = "girpr-tempdir"
 version = "0.1.0"
 dependencies = [
- "girpr-cache-names",
  "girpr-fs-names",
  "junction",
  "strip-ansi-escapes",
@@ -1627,7 +1622,6 @@ dependencies = [
  "criterion",
  "dunce",
  "filetime",
- "girpr-cache-names",
  "girpr-cli",
  "girpr-filter",
  "girpr-fs-names",
@@ -1637,6 +1631,7 @@ dependencies = [
  "girpr-util-path",
  "girpr-value-ranges",
  "girsync-cache",
+ "girsync-cache-names",
  "girsync-leaves",
  "girsync-test-support",
  "md-5",
@@ -1657,12 +1652,12 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bitflags",
- "girpr-cache-names",
  "girpr-digest",
  "girpr-fs-identity",
  "girpr-tempdir",
  "girpr-time",
  "girpr-util-path",
+ "girsync-cache-names",
  "postcard",
  "redb",
  "serde",
@@ -1684,6 +1679,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "girsync-cache-names"
+version = "0.1.0"
 
 [[package]]
 name = "girsync-leaves"
@@ -1708,6 +1707,7 @@ dependencies = [
  "girpr-log",
  "girpr-tempdir",
  "girsync",
+ "girsync-cache-names",
  "serde_json",
  "tracing",
  "tracing-subscriber",

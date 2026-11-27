@@ -157,7 +157,7 @@ ordinary content.
 helper `util::has_cache_prefix` reserves the whole `girpr-cache*` prefix, and
 its exact-name counterpart `util::is_cache_name` asks whether the component is
 the cache's own name, `girpr-cache`, rather than one of its copies. The prefix
-and both name rules live in `girpr-cache-names`, which spells the fold on
+and both name rules live in `girsync-cache-names`, which spells the fold on
 Windows and the exact match elsewhere; `util` keeps the two call sites, so a
 reader who follows one finds the other.
 

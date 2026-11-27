@@ -12,7 +12,9 @@
 //! mechanics) stay in `girpr-tempdir::test_support` and are re-exported here, so
 //! a test that does `use common::*` sees exactly the same surface as before.
 //! Scratch trees are still made through `girpr_tempdir::TempDir`, so the naming
-//! and cleanup policy is unchanged.
+//! and cleanup policy is unchanged. The one exception is `entry_names`: the
+//! `girpr-cache*` filter is girsync's own state and lives in this crate, so the
+//! scratch-directory leaf stays free of girsync.
 
 #![allow(dead_code)]
 // each test binary used only a subset of these helpers
@@ -46,6 +48,17 @@ use serde_json::Value;
 pub use girpr_tempdir::TempDir;
 pub use girpr_tempdir::test_support::*;
 pub use girpr_tempdir::{skip_if_case_insensitive, skip_if_no_link};
+
+/// Actual directory entry names, excluding `girpr-cache*` tool state.
+///
+/// The filter is girsync-owned, so it lives here rather than in
+/// `girpr-tempdir`: that crate stays girsync-free and its other
+/// `entry_names_with` callers keep their `|_| true`. The predicate from
+/// `girsync-cache-names` spells the reservation the same way production does
+/// (ASCII case folded on Windows only).
+pub fn entry_names(dir: &Path) -> Vec<String> {
+    entry_names_with(dir, |n| !girsync_cache_names::has_cache_prefix(n))
+}
 
 /// The plain read/write open most tests want: no rebuild, no backup.
 pub fn rw() -> CacheOpen {

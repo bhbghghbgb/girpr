@@ -54,7 +54,7 @@ girpr-digest = { path = "../../../crates/digest" }
 tracing = { workspace = true }
 # The one `girpr-cache*` reservation: this crate re-exports its prefix and the
 # product's predicates use its name rules, so fixtures and product cannot drift.
-girpr-cache-names = { path = "../../../crates/cache-names" }
+girsync-cache-names = { path = "../cache-names" }
 
 [dev-dependencies]
 # The cache's unit tests build fixture trees with the workspace's one scratch
