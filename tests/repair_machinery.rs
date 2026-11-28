@@ -274,6 +274,10 @@ impl Rig {
             match flag {
                 "--scan" => ctx.scan = true,
                 "--fail-fast" => ctx.fail_fast = true,
+                "--chunk-window" => {
+                    ctx.chunk_window = flag_value(flags, i).parse().expect("chunk window");
+                    i += 1;
+                }
                 "--repair-mode" => {
                     ctx.repair_mode = match flag_value(flags, i) {
                         "auto" => RepairMode::Auto,
@@ -578,6 +582,28 @@ async fn a_disjoint_file_is_repaired_byte_exactly_through_the_fetch_window() {
         want,
         "the windowed writes land at the same offsets as the sequential path"
     );
+}
+
+/// A raised window is an explicit opt-in and must not change the bytes. The
+/// handles are pooled per slot, so a wider window means more reusable handles,
+/// not more writes to the same range.
+#[tokio::test]
+async fn a_raised_chunk_window_writes_the_same_bytes() {
+    let chunks = run_of("wide_", 12, 2048, 0x51);
+    let spec = FixtureSpec::new(vec![FileSpec::new("game/wide.dat", chunks.clone())]);
+    let rig = Rig::start(&spec).await;
+    let want = lay_out(&chunks);
+
+    let run = rig
+        .run_lib(&["--repair-mode", "inplace", "--chunk-window", "8"])
+        .await;
+    assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
+    assert_eq!(run.num("summary", "repaired"), 1);
+    assert_eq!(
+        rig.mock.chunk_hits().into_iter().collect::<BTreeSet<_>>(),
+        chunks.iter().map(|c| c.id.clone()).collect::<BTreeSet<_>>(),
+    );
+    assert_eq!(rig.read("game/wide.dat"), want);
 }
 
 /// Whether a fixture's mtime carries the age the reuse guard needs.

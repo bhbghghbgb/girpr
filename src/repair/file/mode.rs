@@ -98,6 +98,7 @@ mod tests {
             summary: Arc::new(Summary::new()),
             dry_run: false,
             repair_mode: RepairMode::Inplace,
+            chunk_window: crate::repair::file::CHUNK_FETCH_WINDOW,
             backoff: BackoffPolicy::none(),
         }
     }

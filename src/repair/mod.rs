@@ -50,7 +50,7 @@
 // consumers can link it without this facade.
 use girpr_audio as audio;
 pub(crate) mod diagnostics;
-mod file;
+pub(crate) mod file;
 pub(crate) mod persistent;
 pub(crate) mod persistent_exec;
 pub mod phases;
@@ -1201,6 +1201,7 @@ async fn execute_phase(
             scan,
             summary,
             jobs: ctx.jobs,
+            chunk_window: ctx.chunk_window,
             dry_run: ctx.dry_run,
             output: ctx.output,
             repair_mode: ctx.repair_mode,

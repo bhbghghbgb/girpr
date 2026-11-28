@@ -154,6 +154,11 @@ pub struct RunCtx {
     /// count; `--jobs` is the primary spelling and `--io-threads` is a
     /// deprecated alias.
     pub jobs: usize,
+    /// `--chunk-window`: concurrent chunk writes inside one file, bounded to
+    /// `1..=16` and defaulting to `4`. Independent of `--jobs`: changing the
+    /// file window never silently widens the per-file chunk window, so HDD
+    /// hosts keep the historical width until they opt in.
+    pub chunk_window: usize,
     /// `--with-persistent`: the one master switch for the dispatcher →
     /// manifests → `Persistent/` tier. Off (the default) every persistent call
     /// site is a no-op and the run's published bytes and exit codes stay as

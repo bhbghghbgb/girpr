@@ -28,6 +28,11 @@ Options:
           
           [alias: --io-threads]
 
+      --chunk-window <CHUNK_WINDOW>
+          Max concurrent chunk WRITES inside one file (default 4, max 16). Keep 4 on HDD: overlapping writes contend for the same disk. Wider windows overlap more decode and network work on SSD. Values above 16 are a usage error.
+          
+          [default: 4]
+
       --purge-after
           Delete files not in the live manifest after patching (Collapse files-cleanup parity). Same cleanup as `--purge-before`, only the timing differs
 

@@ -15,6 +15,7 @@ use girpr_audio_language::{CaseFold, normalize_audio_token};
 
 use crate::Biz;
 use crate::config::RunCtx;
+use crate::repair::file::CHUNK_FETCH_WINDOW;
 use crate::repair::scope::Limits;
 use crate::retry::BackoffPolicy;
 use girpr_repair_plan::PathScope;
@@ -52,6 +53,28 @@ fn jobs_help() -> String {
 /// is absent so the run does not mistake the default for a deliberate value.
 fn jobs_long_help() -> String {
     format!("{}\n\n[default: {DEFAULT_JOBS}]", jobs_help())
+}
+
+/// Largest accepted `--chunk-window` value.
+///
+/// The window is the number of chunk writes one file may overlap. The ceiling
+/// is a typo guard and a bounded-concurrency contract: it keeps a single flag
+/// from multiplying `--jobs` into an unbounded number of in-flight writes.
+pub const MAX_CHUNK_WINDOW: usize = 16;
+
+/// The one-paragraph `--chunk-window` help, generated from the applied
+/// constants so the published text cannot drift from the validation.
+fn chunk_window_help() -> String {
+    format!(
+        "Max concurrent chunk WRITES inside one file (default {CHUNK_FETCH_WINDOW}, \
+         max {MAX_CHUNK_WINDOW}). Keep {CHUNK_FETCH_WINDOW} on HDD: overlapping \
+         writes contend for the same disk. Wider windows overlap more decode and \
+         network work on SSD. Values above {MAX_CHUNK_WINDOW} are a usage error."
+    )
+}
+
+fn chunk_window_long_help() -> String {
+    format!("{}\n\n[default: {CHUNK_FETCH_WINDOW}]", chunk_window_help())
 }
 
 // The five global flags are declared once in `girpr-cli`. They are flattened
@@ -103,6 +126,13 @@ pub struct Args {
         long_help = jobs_long_help()
     )]
     pub jobs: Option<usize>,
+
+    #[arg(
+        long = "chunk-window",
+        help = chunk_window_help(),
+        long_help = chunk_window_long_help()
+    )]
+    pub chunk_window: Option<usize>,
 
     /// Delete files not in the live manifest after patching (Collapse files-cleanup parity).
     /// Same cleanup as `--purge-before`, only the timing differs.
@@ -295,6 +325,21 @@ impl Args {
         if let Some(warning) = excessive_jobs_warning(requested_jobs, available) {
             tracing::warn!("{warning}");
         }
+        let chunk_window = self.chunk_window.unwrap_or(CHUNK_FETCH_WINDOW);
+        // Bounded independently of `--jobs`: the window multiplies the number
+        // of in-flight chunk writes *inside* a file, so an unbounded flag would
+        // defeat the per-file doctor that keeps HDD writes sequential-ish.
+        match check_in_range(chunk_window, 1, Some(MAX_CHUNK_WINDOW)) {
+            RangeFact::OutOfRange {
+                bound: RangeBound::Minimum,
+                ..
+            } => bail!("--chunk-window must be >= 1"),
+            RangeFact::OutOfRange {
+                bound: RangeBound::Maximum,
+                ..
+            } => bail!("--chunk-window must be <= {MAX_CHUNK_WINDOW}"),
+            RangeFact::InRange => {}
+        }
         let (audio, _saw_none) = parse_audio_selection(&self.audio)?;
         // A bad glob is a usage error (exit 1) and says which one it was.
         let path_scope = PathScope::new(&self.include, &self.exclude)?;
@@ -322,6 +367,7 @@ impl Args {
             // must not grow a key.
             repair_mode_explicit: self.repair_mode.is_some(),
             jobs,
+            chunk_window,
             with_persistent: self.with_persistent,
             persistent_dispatch_override: None,
             check_only: self.check_only,

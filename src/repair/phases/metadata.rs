@@ -64,7 +64,7 @@ fn hyp_client_for(ctx: &RunCtx) -> Result<HypClient> {
     let backoff = ctx.backoff.clone();
     // One client serves the API routes and every file's chunk fetches. Keep
     // enough idle sockets for the peak window without changing that window.
-    let idle = super::super::file::chunk_host_idle_cap(ctx.jobs);
+    let idle = super::super::file::chunk_host_idle_cap(ctx.jobs, ctx.chunk_window);
     match (hyp, sophon) {
         (Some(h), Some(s)) => {
             HypClient::new_with_bases_and_idle(ctx.biz, h, s, backoff.clone(), idle)

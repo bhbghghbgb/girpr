@@ -288,6 +288,7 @@ fn every_documented_flag_is_registered_with_clap() {
         "--biz",
         "--audio",
         "--jobs",
+        "--chunk-window",
         "--purge-after",
         "--purge-before",
         "--check-only",
@@ -377,6 +378,52 @@ fn an_oversized_jobs_is_exit_one_instead_of_a_runtime_failure() {
     .stderr(
         predicate::str::contains("usage error: --jobs must be <= 1024")
             .and(predicate::str::contains("failed to start runtime").not()),
+    );
+}
+
+/// The chunk window defaults to the HDD-friendly width, accepts a raised
+/// bounded value, and refuses both ends of the range as usage errors.
+#[test]
+fn chunk_window_defaults_to_four_and_is_bounded() {
+    let base = ["--game-path", ".", "--biz", "hk4e_global"];
+    let default = Args::parse_from(["girpr"].into_iter().chain(base))
+        .into_ctx()
+        .expect("the defaults are valid");
+    assert_eq!(default.chunk_window, 4);
+
+    let raised = Args::parse_from(
+        ["girpr"]
+            .into_iter()
+            .chain(base)
+            .chain(["--chunk-window", "8"]),
+    )
+    .into_ctx()
+    .expect("eight is in range");
+    assert_eq!(raised.chunk_window, 8);
+
+    let zero = base
+        .iter()
+        .copied()
+        .chain(["--chunk-window", "0"])
+        .collect::<Vec<_>>();
+    assert_eq!(
+        usage_rejection(&zero).as_deref(),
+        Some("--chunk-window must be >= 1")
+    );
+    let huge = base
+        .iter()
+        .copied()
+        .chain(["--chunk-window", "17"])
+        .collect::<Vec<_>>();
+    assert_eq!(
+        usage_rejection(&huge).as_deref(),
+        Some("--chunk-window must be <= 16")
+    );
+
+    let help = argument_help(&Args::command(), "chunk-window");
+    assert!(
+        help.contains("[default: 4]") && help.contains("max 16"),
+        "the chunk-window help must show the applied default and ceiling:\n{help}"
     );
 }
 

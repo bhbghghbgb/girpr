@@ -185,6 +185,7 @@ pub mod test_support {
             repair_mode: girpr_repair_policy::RepairMode::Auto,
             repair_mode_explicit: false,
             jobs: 1,
+            chunk_window: crate::repair::file::CHUNK_FETCH_WINDOW,
             with_persistent: false,
             persistent_dispatch_override: None,
             check_only: false,

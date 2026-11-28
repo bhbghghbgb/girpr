@@ -60,9 +60,10 @@
 //! Files run in parallel, bounded to `jobs` in flight. Inside one file, the
 //! salvage (ordered) tier and any overlapping layout stay strictly sequential;
 //! the staged tier of a disjoint layout overlaps the fetch and zstd decode of
-//! up to `CHUNK_FETCH_WINDOW` download chunks, each written at its own offset
-//! through its own handle so concurrent writes never reach the same range.
-//! The temp path keeps its own sequential, resume-by-length write order.
+//! up to `chunk_window` download chunks (default `CHUNK_FETCH_WINDOW`), each
+//! written at its own offset through its own checked-out handle from a pool so
+//! concurrent writes never reach the same range or share a cursor. The temp
+//! path keeps its own sequential, resume-by-length write order.
 //!
 //! The bound is a `buffer_unordered` over spawned file tasks, owned by the
 //! driver, as in the scan/check/manifest phases. Dropping that driver drops
@@ -107,7 +108,9 @@ use self::inplace::trim_is_free;
 /// Max attempts per file before it is counted as failed.
 const MAX_ATTEMPTS: u32 = 5;
 
-/// How many downloaded chunks one file may fetch and decode at once.
+/// Default concurrent downloaded chunks per file, and the `--chunk-window`
+/// default. The flag may raise this (bounded to 16) on hosts where overlapping
+/// decode and network pay off; leaving it alone keeps HDD behaviour unchanged.
 ///
 /// The bound is per in-flight chunk, not per staged byte: each window task
 /// streams straight into its own file handle at the chunk's offset, so no
@@ -115,17 +118,18 @@ const MAX_ATTEMPTS: u32 = 5;
 /// per task. Ordering-sensitive layouts (an overlap or the salvage tier) and
 /// the temp path never use this window — they keep the single-handle,
 /// single-chunk write order their correctness depends on.
-pub(super) const CHUNK_FETCH_WINDOW: usize = 4;
+pub(crate) const CHUNK_FETCH_WINDOW: usize = 4;
 
 /// Idle connections to keep for a host shared by all file tasks.
 ///
-/// Peak in-flight chunk fetches are `jobs × CHUNK_FETCH_WINDOW`; the client
-/// also serves the API and manifest routes on the same pool. Sizing the idle
-/// cap to that peak keeps surplus sockets available instead of closing them
-/// after each burst. It does not open connections by itself: the active window
-/// above is the only thing that decides how many requests are in flight.
-pub(super) fn chunk_host_idle_cap(jobs: usize) -> usize {
-    CHUNK_FETCH_WINDOW
+/// Peak in-flight chunk fetches are `jobs × chunk_window`; the client also
+/// serves the API and manifest routes on the same pool. Sizing the idle cap to
+/// that peak keeps surplus sockets available instead of closing them after
+/// each burst, including when `--chunk-window` raises the per-file width. It
+/// does not open connections by itself: the active window is the only thing
+/// that decides how many requests are in flight.
+pub(super) fn chunk_host_idle_cap(jobs: usize, window: usize) -> usize {
+    window
         .saturating_mul(jobs)
         .max(girpr_fetch::hyp::DEFAULT_MAX_IDLE_PER_HOST)
 }
@@ -333,7 +337,7 @@ struct FileWrites {
 
 /// Everything the repair loop needs, grouped so the signature names one phase
 /// rather than twelve inputs.
-pub(super) struct RepairInputs {
+pub(crate) struct RepairInputs {
     pub(super) http: reqwest::Client,
     pub(super) game_dir: PathBuf,
     pub(super) root: Option<util::PathRoot>,
@@ -342,6 +346,8 @@ pub(super) struct RepairInputs {
     pub(super) scan: Option<Arc<ScanReport>>,
     pub(super) summary: Summary,
     pub(super) jobs: usize,
+    /// Concurrent chunk writes inside one file, validated by the CLI.
+    pub(super) chunk_window: usize,
     pub(super) dry_run: bool,
     pub(super) output: crate::report::OutputFormat,
     pub(super) repair_mode: RepairMode,
@@ -366,6 +372,7 @@ pub async fn repair_all(inputs: RepairInputs) -> Summary {
         scan,
         summary,
         jobs,
+        chunk_window,
         dry_run,
         output,
         repair_mode,
@@ -388,6 +395,7 @@ pub async fn repair_all(inputs: RepairInputs) -> Summary {
         dry_run,
         repair_mode,
         backoff,
+        chunk_window,
     });
     let progress = crate::report::ProgressGuard::start(Arc::clone(&summary), output);
 
@@ -667,6 +675,8 @@ struct FileCtx {
     dry_run: bool,
     /// How each file is repaired.
     repair_mode: RepairMode,
+    /// Concurrent chunk writes inside this file. Independent of `jobs`.
+    chunk_window: usize,
     /// Retry wait policy: production uses exponential backoff with jitter,
     /// tests use [`BackoffPolicy::none`] so retries are instant.
     backoff: BackoffPolicy,
@@ -1033,12 +1043,20 @@ mod tests {
     #[test]
     fn the_idle_pool_cap_tracks_peak_chunk_concurrency_without_changing_it() {
         assert_eq!(
-            chunk_host_idle_cap(4),
+            chunk_host_idle_cap(4, CHUNK_FETCH_WINDOW),
             girpr_fetch::hyp::DEFAULT_MAX_IDLE_PER_HOST,
             "the default job count keeps the historical cap"
         );
-        assert_eq!(chunk_host_idle_cap(64), 64 * CHUNK_FETCH_WINDOW);
-        assert_eq!(chunk_host_idle_cap(usize::MAX), usize::MAX);
+        assert_eq!(
+            chunk_host_idle_cap(64, CHUNK_FETCH_WINDOW),
+            64 * CHUNK_FETCH_WINDOW
+        );
+        assert_eq!(
+            chunk_host_idle_cap(64, 16),
+            64 * 16,
+            "a raised window raises the idle cap with it"
+        );
+        assert_eq!(chunk_host_idle_cap(usize::MAX, usize::MAX), usize::MAX);
     }
 
     /// The resolution table, as a table.
@@ -1181,6 +1199,7 @@ mod tests {
             scan: None,
             summary: Summary::new(),
             jobs: 1,
+            chunk_window: CHUNK_FETCH_WINDOW,
             dry_run: false,
             output: crate::report::OutputFormat::Text,
             repair_mode: RepairMode::Inplace,

@@ -9,14 +9,15 @@
 //! and `FileId`.
 
 use std::io::Write;
+use std::sync::Mutex;
 
 use futures_util::StreamExt;
 
 use super::mode::{open_inplace, open_rw};
 use super::temp::{DownloadedChunk, write_downloaded_chunk};
 use super::{
-    CHUNK_FETCH_WINDOW, ChunkStats, FileCtx, FileWrites, Inplace, PlannedFile, copy_within,
-    reusable_verdict, write_at, zero_fill,
+    ChunkStats, FileCtx, FileWrites, Inplace, PlannedFile, copy_within, reusable_verdict, write_at,
+    zero_fill,
 };
 use crate::repair::diagnostics;
 use crate::repair::reuse;
@@ -610,15 +611,108 @@ async fn patch_chunks(
     Ok(())
 }
 
+/// Open one read+write handle for the chunk window.
+///
+/// The error wording is the one the per-chunk open used: the target was opened
+/// (and possibly created) before the patch began, so a failure here means it
+/// became unwritable in between. The test build counts opens so the pool tests
+/// can prove the number of opens is the window, not the chunk count.
+fn open_window_handle(path: &std::path::Path, id: &str) -> Result<std::fs::File> {
+    #[cfg(test)]
+    OPEN_COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .with_context(|| format!("open {} for chunk {}", path.display(), id))
+}
+
+#[cfg(test)]
+static OPEN_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Reusable handles for the bounded download window.
+///
+/// One handle per window slot is opened before the window starts and checked
+/// out by a future for one chunk. `buffered(window)` keeps at most `window`
+/// futures alive, so a free handle is always available and no two writers
+/// share a cursor. The chunk sink seeks the checked-out handle to the chunk's
+/// offset before the first piece, so a reused handle starts at exactly the
+/// position a fresh one would.
+struct WindowHandles {
+    slots: Mutex<Vec<Option<std::fs::File>>>,
+}
+
+impl WindowHandles {
+    fn open(path: &std::path::Path, window: usize, first_id: &str) -> Result<Self> {
+        let slots = (0..window.max(1))
+            .map(|_| open_window_handle(path, first_id).map(Some))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self {
+            slots: Mutex::new(slots),
+        })
+    }
+
+    /// Check out a free handle. The returned guard gives it back on every
+    /// exit — success, error, or a dropped future — so the pool never runs
+    /// dry while the window is bounded.
+    fn take(&self) -> WindowHandle<'_> {
+        let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+        let file = slots
+            .iter_mut()
+            .find_map(Option::take)
+            .expect("the bounded window cannot outgrow its handle pool");
+        WindowHandle {
+            pool: self,
+            file: Some(file),
+        }
+    }
+}
+
+/// One checked-out window handle. Independent because it owns a distinct
+/// `File` (and therefore a distinct cursor) until it is returned to the pool.
+struct WindowHandle<'a> {
+    pool: &'a WindowHandles,
+    file: Option<std::fs::File>,
+}
+
+impl std::ops::Deref for WindowHandle<'_> {
+    type Target = std::fs::File;
+
+    fn deref(&self) -> &Self::Target {
+        self.file.as_ref().expect("a checked-out handle")
+    }
+}
+
+impl std::ops::DerefMut for WindowHandle<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.file.as_mut().expect("a checked-out handle")
+    }
+}
+
+impl Drop for WindowHandle<'_> {
+    fn drop(&mut self) {
+        if let Some(file) = self.file.take() {
+            self.pool
+                .slots
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(Some(file));
+        }
+    }
+}
+
 /// Fetch+decode+write the download chunks of a disjoint staged layout in a
 /// bounded window.
 ///
-/// Each task opens its own read+write handle on the target and drives the
-/// existing [`write_downloaded_chunk`] path into it. The layout has already
-/// proved the chunks' ranges are disjoint, so the concurrent writes cannot
-/// reach the same bytes; the per-chunk reservation and digest checks are the
-/// same ones the sequential path uses, and the shared meter is atomic, so
-/// settlement is exact regardless of completion order.
+/// The window reuses a pool of handles instead of opening the target once per
+/// chunk. Each checked-out handle is a separate `File`, so its cursor cannot
+/// move another slot's; the sink seeks it to the chunk's own offset before the
+/// first piece, which makes a reused handle behave exactly like a fresh one.
+/// The layout has already proved the chunks' ranges are disjoint, so the
+/// concurrent writes cannot reach the same bytes; the per-chunk reservation
+/// and digest checks are the same ones the sequential path uses, and the
+/// shared meter is atomic, so settlement is exact regardless of completion
+/// order.
 ///
 /// Results are collected in input order and folded only after every task has
 /// finished. That keeps the recorded figures and the reported error
@@ -634,17 +728,21 @@ async fn window_download_chunks(
     stats: &mut ChunkStats,
     writes: &mut FileWrites,
 ) -> Result<()> {
+    if idxs.is_empty() {
+        return Ok(());
+    }
+    let window = ctx.chunk_window;
+    let pool = WindowHandles::open(final_path, window.min(idxs.len()), &file.chunks[idxs[0]].id)?;
+    // The futures share the pool by reference: each one checks out its own
+    // handle, so no future owns the pool itself.
+    let pool = &pool;
     let futures = idxs.iter().copied().map(|i| {
         let c = &file.chunks[i];
         async move {
-            // A fresh handle has its own cursor, so this task's seek and
-            // streamed writes cannot move another task's cursor. The file was
-            // opened (and possibly created) before the patch began.
-            let mut out = std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(final_path)
-                .with_context(|| format!("open {} for chunk {}", final_path.display(), c.id))?;
+            // A checked-out handle has its own cursor, so this task's seek and
+            // streamed writes cannot move another slot's cursor. It is
+            // returned to the pool when this future completes (or drops).
+            let mut out = pool.take();
             // Per-task accumulators: the shared `stats`/`writes` are borrowed
             // mutably by the caller and cannot be captured by a window task.
             // Their settled bytes are folded below once all tasks are done.
@@ -654,7 +752,7 @@ async fn window_download_chunks(
                 ctx,
                 base,
                 c,
-                out: &mut out,
+                out: &mut *out,
                 stats: &mut local_stats,
                 writes: &mut local_writes,
             })
@@ -663,7 +761,7 @@ async fn window_download_chunks(
         }
     });
 
-    let results = bounded_window(CHUNK_FETCH_WINDOW, futures).await;
+    let results = bounded_window(window, futures).await;
     let mut first_error = None;
     for result in results {
         match result {
@@ -2055,6 +2153,7 @@ mod tests {
             summary: Arc::new(Summary::new()),
             dry_run: true,
             repair_mode: RepairMode::Inplace,
+            chunk_window: crate::repair::file::CHUNK_FETCH_WINDOW,
             backoff: BackoffPolicy::none(),
         }
     }
@@ -2264,5 +2363,79 @@ mod tests {
             6,
             "no task was dropped with an unsettled reservation"
         );
+    }
+
+    /// The pool opens once per window slot and reuses those handles for every
+    /// chunk. Each checked-out handle owns its own cursor, so slots can write
+    /// different offsets at the same time; a returned handle is repositioned by
+    /// its next chunk's sink, so reuse lands at the chunk's offset rather than
+    /// at the previous chunk's cursor.
+    #[tokio::test]
+    async fn the_window_pool_reuses_independently_cursored_handles() {
+        use std::io::{Seek, SeekFrom, Write};
+        use std::sync::atomic::Ordering;
+
+        let dir = girpr_tempdir::TempDir::new("girpr_test_inplace", "window_pool");
+        let path = dir.join("pool.dat");
+        std::fs::write(&path, vec![0u8; 64]).unwrap();
+
+        let before = OPEN_COUNT.load(Ordering::SeqCst);
+        let pool = WindowHandles::open(&path, 3, "first").unwrap();
+        assert_eq!(
+            OPEN_COUNT.load(Ordering::SeqCst) - before,
+            3,
+            "a pool of three opens three handles, not one per chunk"
+        );
+
+        // Three slots live at once, each with its own cursor.
+        let mut a = pool.take();
+        let mut b = pool.take();
+        let mut c = pool.take();
+        a.seek(SeekFrom::Start(0)).unwrap();
+        a.write_all(b"aaa").unwrap();
+        b.seek(SeekFrom::Start(10)).unwrap();
+        b.write_all(b"bbb").unwrap();
+        c.seek(SeekFrom::Start(20)).unwrap();
+        c.write_all(b"ccc").unwrap();
+
+        // Returning and checking out again reuses the same handle; the sink's
+        // seek gives it a fresh cursor position.
+        drop(a);
+        let mut a = pool.take();
+        assert_eq!(
+            OPEN_COUNT.load(Ordering::SeqCst) - before,
+            3,
+            "checkout after a return must not open another handle"
+        );
+        a.seek(SeekFrom::Start(30)).unwrap();
+        a.write_all(b"ddd").unwrap();
+        a.flush().unwrap();
+        b.flush().unwrap();
+        c.flush().unwrap();
+        drop((a, b, c));
+
+        // Twelve more chunk writes through the same three handles: the pool
+        // never opens again, and each reused handle is repositioned by its
+        // next chunk before the write.
+        for n in 0..12u8 {
+            let mut out = pool.take();
+            out.seek(SeekFrom::Start(40 + n as u64)).unwrap();
+            out.write_all(&[n]).unwrap();
+        }
+
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(&bytes[0..3], b"aaa");
+        assert_eq!(&bytes[10..13], b"bbb");
+        assert_eq!(&bytes[20..23], b"ccc");
+        assert_eq!(&bytes[30..33], b"ddd");
+        assert_eq!(
+            OPEN_COUNT.load(Ordering::SeqCst) - before,
+            3,
+            "sixteen chunk writes used three opens"
+        );
+
+        // Every handle is back: another three checkouts still open nothing.
+        let _again = (pool.take(), pool.take(), pool.take());
+        assert_eq!(OPEN_COUNT.load(Ordering::SeqCst) - before, 3);
     }
 }

@@ -717,8 +717,9 @@ persistent_files, persistent_repaired, persistent_failed, persistent_base_hash`.
 `src/repair/file/mod.rs:327` (`repair_all`) → `join_file_tasks` → `file_task` →
 `repair_one_file` (`mod.rs:642`). At most `jobs` files in flight via `girpr_async_join::join_iter`
 (`mod.rs:560`). Chunks are sequential in the temp and ordered-in-place tiers; the disjoint
-staged tier fetches up to `CHUNK_FETCH_WINDOW = 4` ahead (`inplace.rs:547-555`). Each whole
-task runs with `Handle::block_on` on Tokio's blocking pool.
+staged tier fetches up to `CHUNK_FETCH_WINDOW = 4` chunks ahead by default, overridable with
+`--chunk-window`, through a pool of reusable independently-cursored handles
+(`inplace.rs`). Each whole task runs with `Handle::block_on` on Tokio's blocking pool.
 
 ```mermaid
 flowchart TD
@@ -792,7 +793,7 @@ flowchart TD
     TRIM --> TIER{"choose_tier: moving payload vs --max-ram-bytes"}
     TIER -->|"fits (or size 0: corruption repair)"| STAGED["Tier::Staged<br/>stage_sources re-hashes each captured slice (TOCTOU guard)<br/>RAM payload, extra disk 0, write ASCENDING"]
     TIER -->|"does not fit, or budget 0"| ORDERED["Tier::Ordered<br/>salvage_order_refs: source survives iff<br/>ascending r >= o, descending r <= o<br/>ties go ascending; extra disk 0, RAM 0"]
-    STAGED --> PATCH["patch_chunks<br/>staged → write_at<br/>disjoint downloads → window_download_chunks (window 4)<br/>otherwise write_downloaded_chunk<br/>copy_within for ordered salvage<br/>zero_fill gaps, then set_len(file.size)"]
+    STAGED --> PATCH["patch_chunks<br/>staged → write_at<br/>disjoint downloads → window_download_chunks (--chunk-window, default 4, pooled handles)<br/>otherwise write_downloaded_chunk<br/>copy_within for ordered salvage<br/>zero_fill gaps, then set_len(file.size)"]
     ORDERED --> PATCH
     PATCH --> VERIFY["verify_and_retry → girpr_chunk_verify::verify_in_place<br/>fresh full read"]
     VERIFY --> VM{"md5 matches?"}
