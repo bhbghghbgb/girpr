@@ -26,10 +26,10 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T11 | `tasks/T11-metadata-reuse.md` | completed | perf(lock): share one metadata read and fold the FNV key once; perf(leaves): resolve hard-link info from one open handle | One metadata source in lock/hardlink paths, identity owned instead of duplicated, FNV key folded in one write with no second UTF-8 check; identity facts, pinning, lock scope and key bytes pinned by tests. F26 one-write fold measured ~17% slower with one extra allocation on this host; flagged as reversal candidate. Reviewed and kept at CP5. |
 | T12 | `tasks/T12-temp-and-atomic-syscalls.md` | completed | perf(repair): reuse one metadata read in the temp gates and scan; perf(path): skip redundant create_dir_all for a known parent | Temp skip/promote and scan mtime gates take length/mtime and digest from one handle; atomic publish skips `create_dir_all` for a known parent via `is_dir()`; fsync/rename ordering, temp naming and TOCTOU narrowing verified. Reviewed and kept at CP5. |
 | T13 | `tasks/T13-placement-folded-index.md` | completed | perf(persistent-plan): fold the base index once instead of per row | `BaseIndex` folds every base rel once with Windows-style `fold_ascii_case(rel, true)` on all hosts; first folded match wins via `or_insert` in the original iteration order; O(N+M) instead of O(N×M). Reviewed and kept at CP6. |
-| T14 | `tasks/T14-persistent-plan-plumbing.md` | pending review | perf(persistent-plan): consume manifest inputs into the plan; perf(persistent-plan): render the marker block once; perf(persistent-plan): share the expected rel set as an Arc; perf(repair): skip republishing unchanged mirrors and markers | Manifest bodies/rows moved into plan, markers rendered once and carried in `PersistentPlan.markers`, expected rels shared via Arc, unchanged mirrors/markers skipped after byte compare; post-repair render and marker-block-last ordering preserved. |
-| T15 | `tasks/T15-girsync-dry-run-snapshot.md` | pending review | perf(cache): serve many reads from one entries snapshot; perf(girsync): read dry-run phase A from one cache snapshot | Deviated from proposed get_many_borrowed map: held `EntriesSnapshot` read transaction serves exact/alternate/key lookups (201→1 or 401→1 transactions); CACHE_READS seam, alt-case behaviour and sidecar lock/backup protocol unchanged. |
-| T16 | `tasks/T16-girsync-memory-hygiene.md` | pending review | perf(cache): borrow digest pairs straight into the row on decode; perf(girsync): bound plan debug lists and drop per-file algo Vec | Borrowing serde visitor removes two allocations per known digest with byte-identical postcard output; plan debug lines capped at 32 entries with omitted totals; per-file algo Vec replaced by a Debug adapter preserving trace spelling. |
-| T17 | `tasks/T17-materialize-rebuild-only.md` | todo | — | — |
+| T14 | `tasks/T14-persistent-plan-plumbing.md` | completed | perf(persistent-plan): consume manifest inputs into the plan; perf(persistent-plan): render the marker block once; perf(persistent-plan): share the expected rel set as an Arc; perf(repair): skip republishing unchanged mirrors and markers | Manifest bodies/rows moved into plan, markers rendered once and carried in `PersistentPlan.markers`, expected rels shared via Arc, unchanged mirrors/markers skipped after byte compare; post-repair render and marker-block-last ordering preserved. Reviewed and kept at CP7. |
+| T15 | `tasks/T15-girsync-dry-run-snapshot.md` | completed | perf(cache): serve many reads from one entries snapshot; perf(girsync): read dry-run phase A from one cache snapshot | Deviated from proposed get_many_borrowed map: held `EntriesSnapshot` read transaction serves exact/alternate/key lookups (201→1 or 401→1 transactions); CACHE_READS seam, alt-case behaviour and sidecar lock/backup protocol unchanged. Reviewed and kept at CP7. |
+| T16 | `tasks/T16-girsync-memory-hygiene.md` | completed | perf(cache): borrow digest pairs straight into the row on decode; perf(girsync): bound plan debug lists and drop per-file algo Vec; fix(girsync): keep the Result spelling in the hashed trace field | Borrowing serde visitor removes two allocations per known digest with byte-identical postcard output; plan debug lines capped at 32 entries with omitted totals; per-file algo Vec replaced by an allocation-free Debug adapter. Reviewed and fixed at CP7 (trace field spelling restored to `Ok(...)`/`Err(...)`). |
+| T17 | `tasks/T17-materialize-rebuild-only.md` | in progress | — | — |
 | T18 | `tasks/T18-a6-decode-digests.md` | todo | — | — |
 | T19 | `tasks/T19-bundle-parse-render.md` | todo | — | — |
 | T20 | `tasks/T20-streaming-sidecars.md` | todo | — | — |
@@ -49,7 +49,7 @@ Status values: `open`, `done`.
 | CP4 | T08–T10 | done | All three kept; no fixes or reverts; digest/verdict, buffer-ownership and overlap/durability contracts verified. |
 | CP5 | T11–T12 | done | Both kept; no fixes or reverts; identity pinning, FNV byte identity, TOCTOU narrowing and publish ordering verified. |
 | CP6 | T13 | done | T13 kept; no fixes or reverts; fold rule, collision order and published plan output verified. |
-| CP7 | T14–T16 | open | — |
+| CP7 | T14–T16 | done | T14 and T15 kept; T16 fixed (hashed trace `Result` spelling restored); no reverts; byte contracts and diagnostic spelling verified. |
 | CP8 | T17 | open | — |
 | CP9 | T18–T19 | open | — |
 | CP10 | T20–T23 | open | — |
@@ -116,6 +116,10 @@ table with a one-line reason in persistent context below.
 | FU55 | T16 | Re-measure on a second host with a production-sized (~200k file) cache before quoting the allocation ratios as portable. | proposed |
 | FU56 | T16 | Audit any future debug sites that collect whole plan lists and reuse the 32-entry preview policy; a shared helper needs a contract review of every field name. | proposed |
 | FU57 | T16 | If operators need the full plan list, expose the preview limit as a `RunCtx`/CLI knob with `--help` and golden updates rather than restoring the unbounded line. | proposed |
+| FU58 | CP7 review | T14 hoisted `mirror_rel` validation changes which error wins when several manifests are malformed at once; restore original precedence only if a production diagnostic needs it. | proposed |
+| FU59 | CP7 review | T14 compare-before-write now keeps a symlinked target's symlink when bytes match instead of replacing it with a regular file; add a contract note if that case matters. | proposed |
+| FU60 | CP7 review | Phase A's `None => cache.get(...)` / `cache.load_keys()` fallback branches are now unreachable in dry runs; collapse them in a maintenance sweep. | proposed |
+| FU61 | CP7 review | T16's serde visitor has a different `expecting` message than the old `Vec` deserializer; nothing pins that inner message and postcard truncation errors are unchanged. | proposed |
 
 ## Maintenance
 
