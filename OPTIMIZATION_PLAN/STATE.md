@@ -17,8 +17,8 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T02 | `tasks/T02-failure-classification.md` | completed | perf(fetch): stop retrying checksum-verified protobuf failures; perf(fetch): retry transient JSON statuses within the existing attempt cap | Verified decode failures map to Fatal after MD5 check (1 request); JSON 408/429/5xx use shared classifier within existing five-attempt cap; error text and hit-count tests updated in same commits. A separate JSON sleep budget was deliberately declined as speculative. Reviewed and kept at CP2. |
 | T03 | `tasks/T03-retry-after-deadlines.md` | completed | perf(retry): parse bounded Retry-After in the shared driver; perf(fetch): honor Retry-After on JSON, manifest and blob retries; perf(dispatch): bound the synchronous dispatcher GET with a deadline | Bounded delta-seconds Retry-After (30 s cap) overrides one wait via `Step::RetryAfter`; T01 budget still caps header-derived waits. Dispatcher GETs bounded at the `HttpTransport` seam (30 s) without changing the synchronous `BytesFetcher` shape. Reviewed and kept at CP2. |
 | T04 | `tasks/T04-manifest-fanout-budget.md` | completed | perf(repair): split the manifest budget into reserved required and best-effort slots; perf(fetch): overlap persistent descriptor fetches with first-error ordering; perf(fetch): overlap patch-build manifest fetches in selection order; perf(dispatch): prefetch the stamp GET beside the master key GET; docs: describe the split manifest budget and overlapped fetches; style: collapse the stamp prefetch guard | `ManifestBudget` moved into girpr-fetch with reserved required/best-effort pools; persistent descriptors, patch manifests and dispatcher master/stamp fetches overlap under bounded slots; first-error and first-seen ordering preserved via `FuturesOrdered`. Reviewed and kept at CP2. |
-| T05 | `tasks/T05-current-install-fast-path.md` | in progress | — | — |
-| T06 | `tasks/T06-chunk-fetch-hot-path.md` | todo | — | — |
+| T05 | `tasks/T05-current-install-fast-path.md` | pending review | refactor(fetch): share the reuse-map fold for already-decoded manifests; perf(repair): skip the local manifest fan-out on an up-to-date install | Gate placed at the network fan-out seam, not metadata.rs: on `local == latest`, reuse map is rebuilt from already-fetched latest manifests (2→1 manifest requests) because the scan assumption was false; tag check, `local_manifest` flag, misplaced-file repair and --print-plan estimates preserved. |
+| T06 | `tasks/T06-chunk-fetch-hot-path.md` | in progress | — | — |
 | T07 | `tasks/T07-chunk-window-handles.md` | todo | — | — |
 | T08 | `tasks/T08-hash-reserve-unknown-ranges.md` | todo | — | — |
 | T09 | `tasks/T09-per-file-hash-buffers.md` | todo | — | — |
@@ -77,6 +77,10 @@ table with a one-line reason in persistent context below.
 | FU13 | T04 | If latest-only runs regress from the 4→2 per-pool cap, expose the `with_permits` split as a `RunCtx`/CLI knob with `--help` and golden updates, or evaluate a 3+1 split with fresh measurements. | proposed |
 | FU14 | T04 | Apply the prefetch wrapper to gircap's dispatcher path if it wants one 429/metadata policy across both tools. | proposed |
 | FU15 | T04 | Re-measure wall and cumulative CPU/syscall counts on a second host before treating the fan-out ratios as portable. | proposed |
+| FU16 | T05 | The `getBuild(local)` JSON request still runs on an up-to-date install; removing it would change the published `local_manifest=ok` diagnostic and skip the local tag check, so it needs a contract review. | proposed |
+| FU17 | T05 | Re-measure on a second host and with a multi-manifest production-sized fixture; decoded-memory savings scale with manifest count. | proposed |
+| FU18 | T05 | If production servers return a different manifest under the same tag (hotfix rebuilds), key the gate on build id rather than tag, retaining the local lookup. | proposed |
+| FU19 | T05 | Optionally record whether reuse came from latest or local manifests in structured diagnostics if operators need that visibility. | proposed |
 
 ## Maintenance
 
