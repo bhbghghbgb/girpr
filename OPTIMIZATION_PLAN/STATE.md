@@ -34,8 +34,8 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T19 | `tasks/T19-bundle-parse-render.md` | completed | perf(capture): read and parse each bundle document once; perf(capture): render close-out documents once per capture; test(capture): pin incremental selfcheck rows against a full rebuild | Narrow version probe + one typed parse per document; close-out drafts A16 row before writing so four documents render once (7→4 writes); document bytes, diagnosis order, A16 digest calls (16) and two-pass convergence unchanged. Reviewed and kept at CP9; `documents_written` diagnostic drop of 3 is the deliberate A3-permitted shrink. |
 | T20 | `tasks/T20-streaming-sidecars.md` | pending review | perf(capture): stream candidates and TSV sidecars straight to disk | Typed borrowed `CandidatesDocument` and `emit::write_streamed` write JSON/TSV sidecars token-by-token; zero full-document copies, byte-identical outputs with key order and row sorts pinned; 11.3×/192×/5.4× peak allocations on fixture; F42 temp-file path untouched. |
 | T21 | `tasks/T21-tree-walk-reuse.md` | pending review | perf(capture): carry one tree listing through close-out scans | One `WalkedPaths` listing serves close-out scan, A16 membership and published scan (6→4 traversals); verify-side chunk-index walk no longer exists and verify's fresh A16 walk was correctly left alone; `a16_scoped` late-file re-walk and digest proof intact. |
-| T22 | `tasks/T22-micro-allocations.md` | in progress | — | — |
-| T23 | `tasks/T23-loopback-shared-runtime.md` | todo | — | — |
+| T22 | `tasks/T22-micro-allocations.md` | pending review | perf(digest): fold hex normalization in one in-place pass; perf(http): keep request timestamps inline instead of allocating per attempt; perf(capture): render the list selfcheck slug without a serializer | In-place hex fold, inline `RequestStamp` with byte writer pinned to RFC 3339 spelling, and direct slug `as_str`; 381k→100k allocations on 100k-iteration probe. Header clones already Arc-shared; url/final_url/range clone removal dropped as unproductive complexity. |
+| T23 | `tasks/T23-loopback-shared-runtime.md` | in progress | — | — |
 
 ## Reviews
 
@@ -141,6 +141,10 @@ table with a one-line reason in persistent context below.
 | FU80 | T21 | Re-measure walk counts, wall and cumulative time on a production-sized bundle with many directories and on a second host before quoting ratios. | proposed |
 | FU81 | T21 | Consider carrying the listing into the cold failure/republish pass too, after a fresh review of its late-file contract. | proposed |
 | FU82 | T21 | Consider deriving A14's `game/` strays from the same listing; changes assertion ownership and needs an A14 contract review. | proposed |
+| FU83 | T22 | Re-measure allocation counts and wall/cumulative time on a second host with a production-sized (~113k request) capture before treating ratios as portable. | proposed |
+| FU84 | T22 | If profiling shows them dominant, consider inline/interned storage for `url`, `final_url` and `range`; needs a contract review of public field types and log JSON. | proposed |
+| FU85 | T22 | Consider deprecating `now_rfc3339()` in a maintenance sweep; no in-repo caller remains outside its public re-export. | proposed |
+| FU86 | T22 | If a second caller needs allocation-free timestamp rendering, promote the byte-writer seam with a README contract-table update. | proposed |
 
 ## Maintenance
 
