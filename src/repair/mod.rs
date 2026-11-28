@@ -389,6 +389,7 @@ async fn fetch_plan_network(
     // unless the query above ran.
     let persistent_dispatch = meta.dispatch.as_ref();
     let persistent_budget = budget.clone();
+    let patch_budget = budget.clone();
 
     let (per_manifest, local_map, deprecated, patch_deletes, persistent_fetched) = tokio::try_join!(
         manifest::fetch_latest(
@@ -430,6 +431,7 @@ async fn fetch_plan_network(
                     &meta.branch,
                     &meta.audio,
                     &meta.ignore,
+                    &patch_budget,
                 )
                 .await
                 {

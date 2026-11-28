@@ -20,9 +20,12 @@
 use std::collections::HashSet;
 
 use anyhow::{Context, Result};
+use futures_util::StreamExt;
+use futures_util::stream::FuturesOrdered;
 use girpr_proto::SophonPatchManifest;
 use prost::Message;
 
+use crate::budget::{ManifestBudget, ManifestPriority};
 use crate::hyp::{GameBranchPackage, HypClient};
 use crate::retry::BackoffPolicy;
 use crate::sophon::filter::select_patch_manifests;
@@ -48,27 +51,53 @@ pub async fn fetch_patch_deletes(
     pkg: &GameBranchPackage,
     audio_langs: &HashSet<String>,
     ignore: &HashSet<String>,
+    budget: &ManifestBudget,
 ) -> Result<Vec<String>> {
     let build = hyp.get_patch_build(pkg).await?;
     let client = hyp.http();
+    let selected = select_patch_manifests(&build, audio_langs, ignore);
+    // Each blob charges a best-effort slot in the run-wide budget. The pool is
+    // reserved away from the required branches, so a large patch build can
+    // never hold up the latest or persistent manifests.
+    let mut results = selected
+        .iter()
+        .map(|meta| {
+            let budget = budget.clone();
+            let client = client.clone();
+            let bytes = meta.manifest.uncompressed_size.clamp(0, 64 << 20) as usize;
+            Box::pin(async move {
+                let _slot = budget.acquire(ManifestPriority::BestEffort, bytes).await;
+                // Only `manifest_download` is a source of blobs. `diff_download`
+                // names the patch bundle, which is empty of chunk/manifest URLs
+                // in live patch builds — joining the id there would 404 every
+                // time.
+                fetch_verified_blob(
+                    &client,
+                    backoff,
+                    meta.manifest_download.url_prefix.as_str(),
+                    meta.manifest.id.as_str(),
+                    meta.manifest.checksum.as_str(),
+                    meta.manifest.uncompressed_size,
+                    |bytes, _attempt| {
+                        SophonPatchManifest::decode(bytes).context("protobuf decode patch manifest")
+                    },
+                )
+                .await
+            })
+        })
+        .collect::<FuturesOrdered<_>>();
+
     let mut out: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    for meta in select_patch_manifests(&build, audio_langs, ignore) {
-        // Only `manifest_download` is a source of blobs. `diff_download` names
-        // the patch bundle, which is empty of chunk/manifest URLs in live patch
-        // builds — joining the id there would 404 every time.
-        let parsed = fetch_verified_blob(
-            &client,
-            backoff,
-            meta.manifest_download.url_prefix.as_str(),
-            meta.manifest.id.as_str(),
-            meta.manifest.checksum.as_str(),
-            meta.manifest.uncompressed_size,
-            |bytes, _attempt| {
-                SophonPatchManifest::decode(bytes).context("protobuf decode patch manifest")
-            },
-        )
-        .await?;
+    let mut next = 0;
+    // `FuturesOrdered` restores selection order even though the GETs overlap:
+    // the union, its first-seen dedup and every warning are emitted in exactly
+    // the order the sequential loop emitted them. Returning on the first
+    // failure cancels the fetches that have not settled yet.
+    while let Some(parsed) = results.next().await {
+        let meta = selected[next];
+        next += 1;
+        let parsed = parsed?;
         for tag in &parsed.delete_tags {
             let Some(collection) = &tag.delete_collection else {
                 continue;
@@ -108,6 +137,7 @@ mod tests {
     use girpr_loopback_mock::{Reply, ScriptedServer};
     use girpr_model::region::Region as Biz;
     use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
 
     /// A zstd patch-manifest blob, its descriptor checksum (MD5 of the
     /// **decompressed** bytes) and the decompressed length for the size hint.
@@ -260,8 +290,12 @@ mod tests {
             &["en-us/old.dat", "../escape.dat", "a//b"],
         )]);
         // The blob server is started first so its URI can go into the build
-        // reply. Its script walks the two blobs in selection order.
-        let blobs = server(vec![Reply::new(200, game), Reply::new(200, audio)]);
+        // reply. Routes, not reply order, select the bodies: the fetches now
+        // overlap, so arrival order is the network's business.
+        let blobs = ScriptedServer::start_routed(vec![
+            ("/manifests/m_game", Reply::new(200, game)),
+            ("/manifests/m_en", Reply::new(200, audio)),
+        ]);
         let diffs = server(vec![Reply::new(500, "diff bundle trap")]);
         let prefix = format!("{}/manifests", blobs.uri());
         let diff_prefix = format!("{}/diffs", diffs.uri());
@@ -298,6 +332,7 @@ mod tests {
             &pkg(),
             &["en-us".to_string()].into_iter().collect(),
             &["10302".to_string()].into_iter().collect(),
+            &ManifestBudget::new(),
         )
         .await
         .expect("the build and both manifests are served");
@@ -329,8 +364,16 @@ mod tests {
         assert!(build.requests()[0].target.starts_with("/getPatchBuild?"));
         let requests = blobs.requests();
         assert_eq!(requests.len(), 2, "only the two selected blobs are fetched");
-        assert_eq!(requests[0].target, "/manifests/m_game");
-        assert_eq!(requests[1].target, "/manifests/m_en");
+        let mut targets = requests
+            .iter()
+            .map(|r| r.target.as_str())
+            .collect::<Vec<_>>();
+        targets.sort_unstable();
+        assert_eq!(
+            targets,
+            ["/manifests/m_en", "/manifests/m_game"],
+            "both selected manifests are fetched, whichever arrives first"
+        );
         assert_eq!(
             diffs.requests().len(),
             0,
@@ -358,6 +401,7 @@ mod tests {
             &pkg(),
             &HashSet::new(),
             &HashSet::new(),
+            &ManifestBudget::new(),
         )
         .await
         .expect_err("a wrong checksum must never yield deletes");
@@ -407,6 +451,7 @@ mod tests {
                 &pkg(),
                 &HashSet::new(),
                 &HashSet::new(),
+                &ManifestBudget::new(),
             )
             .await
             .expect_err("a bad blob cannot be decoded");
@@ -438,6 +483,7 @@ mod tests {
             &pkg(),
             &HashSet::new(),
             &HashSet::new(),
+            &ManifestBudget::new(),
         )
         .await
         .expect("an empty build is a success");
@@ -460,11 +506,60 @@ mod tests {
             &pkg(),
             &HashSet::new(),
             &HashSet::new(),
+            &ManifestBudget::new(),
         )
         .await
         .expect("no delete tags is a success");
         assert!(empty.is_empty());
         assert_eq!(blobs.requests().len(), 1);
+    }
+
+    /// Two delayed manifests overlap in the best-effort pool, and the union
+    /// still follows selection order even though the replies race.
+    #[tokio::test]
+    async fn patch_manifests_overlap_and_keep_first_seen_order() {
+        let delay = Duration::from_millis(250);
+        let (game, game_md5, game_len) = blob(vec![tag("7.1.0", &["game/old.dat", "shared.dat"])]);
+        let (audio, audio_md5, audio_len) =
+            blob(vec![tag("7.1.0", &["en-us/old.dat", "shared.dat"])]);
+        let blobs = ScriptedServer::start_routed(vec![
+            ("/manifests/m_game", Reply::delayed(200, game, delay)),
+            ("/manifests/m_en", Reply::delayed(200, audio, delay)),
+        ]);
+        let prefix = format!("{}/manifests", blobs.uri());
+        let build = build_server(serde_json::json!([
+            descriptor("game", "m_game", &game_md5, game_len, &prefix, ""),
+            descriptor("en-us", "m_en", &audio_md5, audio_len, &prefix, ""),
+        ]));
+        let budget = ManifestBudget::new();
+        let start = Instant::now();
+        let got = fetch_patch_deletes(
+            &client_for(&build.uri()),
+            &BackoffPolicy::none(),
+            &pkg(),
+            &["en-us".to_string()].into_iter().collect(),
+            &HashSet::new(),
+            &budget,
+        )
+        .await
+        .expect("both delayed manifests verify");
+        let wall = start.elapsed();
+        assert_eq!(
+            got,
+            ["game/old.dat", "shared.dat", "en-us/old.dat"],
+            "the first sighting of a duplicate still wins"
+        );
+        assert!(
+            wall < Duration::from_millis(450),
+            "two 250 ms bodies should overlap: {wall:?}"
+        );
+        assert_eq!(blobs.requests().len(), 2);
+        assert_eq!(budget.in_flight_bytes(), 0);
+        assert!(
+            budget.peak_bytes() <= game_len + audio_len,
+            "at most two bodies in flight: {}",
+            budget.peak_bytes()
+        );
     }
 
     /// The pure URL policy: a production-shaped prefix keeps its build segment
