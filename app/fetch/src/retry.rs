@@ -17,7 +17,9 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use girpr_retry::{BudgetedSleep, DelaySequence, RealSleep, Schedule, SleepBudget, ZeroSleep};
+use girpr_retry::{
+    BudgetedSleep, DelaySequence, RealSleep, Schedule, SleepBudget, ZeroSleep, retry_after_delay,
+};
 use girpr_retry_driver::{Driver, Failure, Step};
 
 /// What waits between attempts.
@@ -58,6 +60,17 @@ impl BackoffPolicy {
         }
     }
 
+    /// A policy built from explicit parts. Test-only: lets a caller put a real
+    /// sleeper under a zero schedule so an injected `Retry-After` wait is the
+    /// only delay a request can spend.
+    #[cfg(test)]
+    pub(crate) fn with_parts(schedule: Schedule, sleeper: Arc<dyn girpr_retry::Sleep>) -> Self {
+        Self {
+            schedule,
+            sleeper: Arc::new(BudgetedSleep::new(sleeper, None)),
+        }
+    }
+
     /// A copy of this policy whose waits share a fresh `total` budget.
     ///
     /// Clones of the returned policy share *one* allowance, so an outer retry
@@ -90,8 +103,12 @@ pub enum Retry<T> {
     Done(T),
     /// The answer is final; an identical retry will be answered identically.
     Fatal(anyhow::Error),
-    /// The attempt failed transiently. Worth another try.
+    /// The attempt failed transiently. Worth another try after the normal
+    /// backoff.
     Retry(anyhow::Error),
+    /// The attempt failed transiently and the responder asked for a specific
+    /// next wait. The delay is already parsed and bounded by the shared leaf.
+    RetryAfter(Duration, anyhow::Error),
 }
 
 /// One attempt's answer, with the state the next attempt should start from.
@@ -105,6 +122,43 @@ pub enum RetryState<T, S> {
     Fatal(anyhow::Error),
     /// The attempt failed transiently; `state` is where the next one starts.
     Retry(S, anyhow::Error),
+    /// A transient failure carrying state and the responder's bounded next
+    /// wait.
+    RetryAfter(S, Duration, anyhow::Error),
+}
+
+/// Read the responder's bounded `Retry-After` from a response, if any.
+///
+/// The parse and the ceiling live in `girpr-retry`; this site only names the
+/// header. An absent, malformed or excessive value yields `None`, which leaves
+/// the local backoff in charge.
+pub fn retry_after(resp: &reqwest::Response) -> Option<Duration> {
+    retry_after_delay(
+        resp.headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok()),
+        girpr_retry::RETRY_AFTER_MAX,
+    )
+}
+
+/// Build a transient answer, attaching the server's wait when it has one.
+pub fn retry_with<T>(error: anyhow::Error, delay: Option<Duration>) -> Retry<T> {
+    match delay {
+        Some(delay) => Retry::RetryAfter(delay, error),
+        None => Retry::Retry(error),
+    }
+}
+
+/// Build a state-carrying transient answer with the same delay rule.
+pub fn retry_state_with<T, S>(
+    state: S,
+    error: anyhow::Error,
+    delay: Option<Duration>,
+) -> RetryState<T, S> {
+    match delay {
+        Some(delay) => RetryState::RetryAfter(state, delay, error),
+        None => RetryState::Retry(state, error),
+    }
 }
 
 /// Run `attempt` up to `attempts` times.
@@ -139,6 +193,7 @@ where
                         Retry::Done(v) => Step::Done(v),
                         Retry::Fatal(e) => Step::Fatal(e),
                         Retry::Retry(e) => Step::Retry((), e),
+                        Retry::RetryAfter(d, e) => Step::RetryAfter((), d, e),
                     }
                 }
             },
@@ -182,6 +237,7 @@ where
                         RetryState::Done(v) => Step::Done(v),
                         RetryState::Fatal(e) => Step::Fatal(e),
                         RetryState::Retry(next, e) => Step::Retry(next, e),
+                        RetryState::RetryAfter(next, d, e) => Step::RetryAfter(next, d, e),
                     }
                 }
             },
@@ -398,5 +454,55 @@ mod tests {
         );
         assert_eq!(after, Duration::from_secs(5), "the whole budget is spent");
         println!("nested sleep: before={before:?} after={after:?}");
+    }
+
+    /// A server-supplied wait reaches the driver through the product adapter,
+    /// and the shared sleep budget still caps it: a header can extend or
+    /// shorten one wait but can never make a run sleep past its allowance.
+    #[tokio::test]
+    async fn a_retry_after_answer_reaches_the_driver_and_stays_budgeted() {
+        assert!(matches!(
+            retry_with::<()>(anyhow::anyhow!("throttled"), Some(Duration::from_millis(7))),
+            Retry::RetryAfter(d, _) if d == Duration::from_millis(7)
+        ));
+        assert!(matches!(
+            retry_with::<()>(anyhow::anyhow!("throttled"), None),
+            Retry::Retry(_)
+        ));
+        assert!(matches!(
+            retry_state_with::<(), u32>(1, anyhow::anyhow!("throttled"), None),
+            RetryState::Retry(1, _)
+        ));
+
+        let recorder = Arc::new(RecordingSleep::default());
+        let backoff = BackoffPolicy {
+            schedule: Schedule::zero(),
+            sleeper: Arc::new(BudgetedSleep::new(
+                recorder.clone() as Arc<dyn Sleep>,
+                Some(SleepBudget::new(Duration::from_secs(2))),
+            )),
+        };
+        let mut attempts = 0;
+        let error = retry(5, &backoff, |_| {
+            attempts += 1;
+            async { retry_with::<()>(anyhow::anyhow!("throttled"), Some(Duration::from_secs(9))) }
+        })
+        .await
+        .expect_err("every attempt is throttled");
+        assert_eq!(attempts, 5, "attempt counts are unchanged");
+        assert!(
+            format!("{error:#}").contains("after 5 attempts"),
+            "the published error text is unchanged: {error:#}"
+        );
+        assert_eq!(
+            recorder.delays(),
+            vec![
+                Duration::from_secs(2),
+                Duration::ZERO,
+                Duration::ZERO,
+                Duration::ZERO
+            ],
+            "the header delay is clamped by the caller's budget, never slept whole"
+        );
     }
 }

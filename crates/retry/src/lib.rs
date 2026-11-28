@@ -42,6 +42,33 @@ pub fn should_retry_status(status: u16) -> bool {
     matches!(status, 408 | 429) || (500..=599).contains(&status)
 }
 
+/// The largest `Retry-After` delta a caller may honour.
+///
+/// Equal to girpr's production backoff ceiling. A server cannot make a run
+/// sleep longer by asking for more than the local policy would ever spend; a
+/// larger value is treated as unparseable and the local schedule decides.
+pub const RETRY_AFTER_MAX: Duration = Duration::from_secs(30);
+
+/// Read a bounded `Retry-After` delta-seconds header.
+///
+/// `None` means the header is absent, unparseable, or larger than `max`, and
+/// the caller must use its normal backoff. A value in range is returned
+/// verbatim, so the next wait is exactly what the server asked for: no retry
+/// before the stated delay and no overlong sleep after it. The HTTP-date
+/// spelling is deliberately not parsed — treating it as unparseable falls back
+/// to the local policy rather than guessing a clock the caller does not own.
+pub fn retry_after_delay(header: Option<&str>, max: Duration) -> Option<Duration> {
+    let raw = header?.trim();
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let secs: u64 = raw.parse().ok()?;
+    if secs > max.as_secs() {
+        return None;
+    }
+    Some(Duration::from_secs(secs))
+}
+
 /// A caller-parameterised schedule for the waits between attempts.
 ///
 /// A fresh [`DelaySequence`] is built per loop: a `backoff` policy is stateful,
@@ -276,6 +303,57 @@ impl Sleep for BudgetedSleep {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One folded test for all `Retry-After` shapes: bounded values are honoured
+    /// verbatim (so a 429 is never retried early), while absent, malformed and
+    /// excessive values fall back to the caller's schedule.
+    #[test]
+    fn retry_after_contracts() {
+        let max = RETRY_AFTER_MAX;
+        for (raw, expected) in [
+            ("0", Duration::ZERO),
+            ("1", Duration::from_secs(1)),
+            ("5", Duration::from_secs(5)),
+            (" 12 ", Duration::from_secs(12)),
+            ("30", max),
+        ] {
+            assert_eq!(
+                retry_after_delay(Some(raw), max),
+                Some(expected),
+                "a bounded delta-seconds value is honoured verbatim: {raw:?}"
+            );
+        }
+        for raw in [
+            "",
+            " ",
+            "abc",
+            "-1",
+            "+5",
+            "1.5",
+            "5s",
+            "Wed, 21 Oct 2015 07:28:00 GMT",
+            "18446744073709551616",
+        ] {
+            assert_eq!(
+                retry_after_delay(Some(raw), max),
+                None,
+                "an unparseable value falls back to the schedule: {raw:?}"
+            );
+        }
+        for raw in ["31", "120", "18446744073709551615"] {
+            assert_eq!(
+                retry_after_delay(Some(raw), max),
+                None,
+                "an excessive value is clamped to the policy, never slept on: {raw:?}"
+            );
+        }
+        assert_eq!(retry_after_delay(None, max), None, "no header uses backoff");
+        // The ceiling is a parameter: a caller with a smaller allowance gets a
+        // smaller usable window, and the boundary is inclusive at its own cap.
+        let tiny = Duration::from_secs(2);
+        assert_eq!(retry_after_delay(Some("2"), tiny), Some(tiny));
+        assert_eq!(retry_after_delay(Some("3"), tiny), None);
+    }
 
     /// The retryable-status rule at its boundaries: `408`/`429` and the whole
     /// `5xx` band retry; `407`, the rest of `4xx`, `600` and values outside the

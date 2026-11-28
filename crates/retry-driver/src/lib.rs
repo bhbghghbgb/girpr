@@ -29,8 +29,15 @@ pub enum Step<T, S, E> {
     /// The answer is final; the loop stops without another attempt or wait.
     Fatal(E),
     /// The answer is transient; `S` is carried forward and, when attempts
-    /// remain, the loop waits before the next attempt.
+    /// remain, the loop waits before the next attempt using the next delay
+    /// from the schedule.
     Retry(S, E),
+    /// The answer is transient and the responder supplied a bounded next wait
+    /// (a parsed `Retry-After`). The delay sequence still advances, so a later
+    /// retry sees the following backoff step; only this one wait is replaced.
+    /// The injected sleeper still runs, so a caller's sleep budget continues
+    /// to cap the real time spent even when the server asks for a long delay.
+    RetryAfter(S, Duration, E),
 }
 
 /// Why the loop ended without a success.
@@ -77,8 +84,12 @@ impl<'a> Driver<'a> {
     ///   costs neither another attempt nor a wait.
     /// - [`Step::Retry`] carries its state forward. When attempts remain, the
     ///   next delay is taken from the sequence, reported through `on_wait`, and
-    ///   awaited through the injected sleeper. On the last attempt there is no
-    ///   wait: the last error is returned as [`Failure::Exhausted`].
+    ///   awaited through the injected sleeper.
+    /// - [`Step::RetryAfter`] does the same but waits the supplied bounded delay
+    ///   instead of the sequence's next one. The sequence is still advanced so
+    ///   later attempts keep their place in the backoff.
+    /// - On the last attempt there is no wait: the last error is returned as
+    ///   [`Failure::Exhausted`].
     ///
     /// The attempt function takes the carried state and the one-based attempt
     /// number. `on_wait` receives the number of the attempt that follows the
@@ -116,6 +127,18 @@ impl<'a> Driver<'a> {
                         on_wait(attempt_no + 1, wait);
                         self.sleeper.sleep(wait).await;
                     }
+                }
+                Step::RetryAfter(next, retry_after, error) => {
+                    slot = Some(next);
+                    if attempt_no >= self.attempts {
+                        return Err(Failure::Exhausted(error));
+                    }
+                    // Keep the schedule in step with a plain retry: the next
+                    // attempt must see the following backoff, not this one
+                    // again. Only the wait actually taken is overridden.
+                    let _ = self.delays.next_delay();
+                    on_wait(attempt_no + 1, retry_after);
+                    self.sleeper.sleep(retry_after).await;
                 }
             }
         }
@@ -297,6 +320,80 @@ mod tests {
             sleeper.delays(),
             vec![Duration::from_millis(500), Duration::from_millis(1000)],
             "the sleeper sees the same delays, and none before the first attempt"
+        );
+    }
+
+    /// A server-supplied `Retry-After` replaces exactly one wait: it can be
+    /// shorter than the schedule, it advances the schedule so the next retry
+    /// still gets the following backoff step, and it is skipped on the last
+    /// attempt like any other retry.
+    #[tokio::test]
+    async fn retry_after_replaces_one_wait_and_keeps_the_schedule_in_step() {
+        let sleeper = RecordingSleep::default();
+        let mut delays = Schedule::exponential(
+            Duration::from_millis(500),
+            2.0,
+            0.0,
+            Duration::from_secs(10),
+        )
+        .build();
+        let mut answers = [
+            Step::RetryAfter((), Duration::from_millis(100), "first"),
+            Step::Retry((), "second"),
+            Step::Done(3),
+        ]
+        .into_iter();
+        let mut waits = Vec::new();
+        let value = Driver::new(3, &mut delays, &sleeper)
+            .drive(
+                (),
+                |next, wait| waits.push((next, wait)),
+                move |(), _| {
+                    let answer = answers.next().expect("an answer per attempt");
+                    async move { answer }
+                },
+            )
+            .await
+            .expect("the third attempt succeeds");
+        assert_eq!(value, 3);
+        assert_eq!(
+            waits,
+            vec![
+                (2, Duration::from_millis(100)),
+                (3, Duration::from_millis(1000)),
+            ],
+            "the server delay is used once, then the schedule resumes at its next step"
+        );
+        assert_eq!(
+            sleeper.delays(),
+            vec![Duration::from_millis(100), Duration::from_millis(1000)],
+            "the sleeper sees the honored delay, not the replaced schedule step"
+        );
+
+        // A last-attempt Retry-After is not waited out: exhaustion still
+        // returns the last error immediately.
+        let last_sleeper = RecordingSleep::default();
+        let mut last_delays = Schedule::zero().build();
+        let mut last = [Step::<(), (), &str>::RetryAfter(
+            (),
+            Duration::from_secs(9),
+            "last",
+        )]
+        .into_iter();
+        let result = Driver::new(1, &mut last_delays, &last_sleeper)
+            .drive(
+                (),
+                |_, _| (),
+                move |(), _| {
+                    let answer = last.next().expect("one answer");
+                    async move { answer }
+                },
+            )
+            .await;
+        assert_eq!(result, Err(Failure::Exhausted("last")));
+        assert!(
+            last_sleeper.delays().is_empty(),
+            "no wait follows the last attempt"
         );
     }
 }
