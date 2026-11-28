@@ -138,3 +138,10 @@ section rather than relying on conversation history.
   the generated re-export lib. FU7 is now moot: the review hand-executed all
   three ignored bundle_shapes cases, 3/3 passed. FU28 was evaluated and
   declined as low value for a one-off hand-run package.
+- PC16 — Orchestration paused with Batch B (FU2, FU3) and Batch C (FU18) still
+  accepted but unimplemented: repeated inference-provider free-usage failures
+  prevented any further session from running. The checkout was verified clean,
+  so no partial work needs recovery. A future orchestrator should resume Batch
+  B first, review it, then implement and review Batch C, and only then run the
+  finishing step in ORCHESTRATION.md section 9. Follow-up status values for
+  these three items remain `accepted`, not `done`.
