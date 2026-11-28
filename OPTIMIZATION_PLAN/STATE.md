@@ -23,8 +23,8 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T08 | `tasks/T08-hash-reserve-unknown-ranges.md` | completed | perf(hash): reserve the full spare capacity the bounded read needs; perf(hash): skip unknown-digest ranges and pre-size the scan state | Fixed shared `reserve_exact` arithmetic (want spare, not shortfall); unknown-digest tuples get false verdict slots but no `RangeState`/absorption; containers pre-sized; digest bytes, verdicts and first-match order pinned by tests. Reviewed and kept at CP4. |
 | T09 | `tasks/T09-per-file-hash-buffers.md` | completed | perf(copy): verify the destination through the worker's existing buffer; perf(fetch): verify persistent files through the pooled hash buffer | Sync verify reuses the worker's 512 KiB buffer; persistent verify borrows the 512 KiB thread-local scratch pool; zero fresh per-file buffers, ~half the reads on persistent path, digests/verdicts unchanged. Reviewed and kept at CP4. |
 | T10 | `tasks/T10-redundant-seeks.md` | completed | perf(io): seek once for a contiguous zero-fill | `zero_bounded` now seeks once before the loop (2048→1 seeks for 1 GiB); copy path unchanged: two-fd sequential variant measured 6–8 ms slower on this host and was deferred with a follow-up; overlap and durability contracts pinned by new tests. Reviewed and kept at CP4. |
-| T11 | `tasks/T11-metadata-reuse.md` | in progress | — | — |
-| T12 | `tasks/T12-temp-and-atomic-syscalls.md` | todo | — | — |
+| T11 | `tasks/T11-metadata-reuse.md` | pending review | perf(lock): share one metadata read and fold the FNV key once; perf(leaves): resolve hard-link info from one open handle | One metadata source in lock/hardlink paths, identity owned instead of duplicated, FNV key folded in one write with no second UTF-8 check; identity facts, pinning, lock scope and key bytes pinned by tests. F26 one-write fold measured ~17% slower with one extra allocation on this host; flagged as reversal candidate. |
+| T12 | `tasks/T12-temp-and-atomic-syscalls.md` | in progress | — | — |
 | T13 | `tasks/T13-placement-folded-index.md` | todo | — | — |
 | T14 | `tasks/T14-persistent-plan-plumbing.md` | todo | — | — |
 | T15 | `tasks/T15-girsync-dry-run-snapshot.md` | todo | — | — |
@@ -95,6 +95,10 @@ table with a one-line reason in persistent context below.
 | FU34 | T09 | If more callers need multi-algorithm hashing through the pool, re-export `with_hash_scratch` at the `girpr_util_hash` crate root as a documented shared helper. | proposed |
 | FU35 | T10 | Revisit the two-fd in-file copy only on a workload where seek syscalls are genuinely expensive relative to I/O (many small overlapping copies, or a host with higher `lseek`/`SetFilePointerEx` cost), re-measuring before paying for the extra open and seam change. | proposed |
 | FU36 | T10 | Consider documenting/strengthening the in-file copy overlap guarantee: it is per-piece read-before-write, not full-range forward-overlap safety; any change needs a contract review with salvage order. | proposed |
+| FU37 | T11 | Reconsider the F26 one-write FNV fold: it measured slower with one extra allocation here; either retain byte-at-a-time folding with the `Cow` check, or fold UTF-16 units into a stack buffer to remove the allocation. | proposed |
+| FU38 | T11 | Re-measure wall, cumulative time and OS-level syscall counts on a second host with a production-sized fixture before treating the ratios as portable. | proposed |
+| FU39 | T11 | Audit other sites reading link count and identity separately (e.g. cache record-lock helpers) for `handle_facts` consolidation, with a contract review of pinning requirements. | proposed |
+| FU40 | T11 | Clean the pre-existing `unused dependency junction` warning in `app/util-path/Cargo.toml` during a maintenance sweep (file untouched by tasks). | proposed |
 
 ## Maintenance
 
@@ -106,6 +110,7 @@ Sweeps are periodic and one at the end; add rows as they happen.
 | Clippy/build-warning sweep | periodic, after CP4 | Three `clippy::expect_used` errors in T07's window-handle pool fixed with justified `#[allow]` annotations; `cargo check`, `cargo fmt --check` and re-run clippy clean; no behaviour change. | chore: clear clippy and build warnings |
 | Clippy/build-warning sweep | final | not run | — |
 | Flaky-test investigation | as observed | none observed | — |
+| Build-warning observation | T11 validation | Pre-existing `unused dependency junction` warning in `app/util-path/Cargo.toml`; file untouched by tasks, deferred to the final sweep. | — |
 
 ## Persistent context
 
