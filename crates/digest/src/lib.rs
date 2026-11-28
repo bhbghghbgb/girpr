@@ -110,17 +110,19 @@ pub fn decode_hex(text: &str) -> std::result::Result<Vec<u8>, hex::FromHexError>
 /// A digest is an identity, not a spelling: two manifests that spell one
 /// digest in different cases would make their programs disagree about the
 /// same bytes. Normalising once where a document enters a program makes every
-/// later key agree instead of relying on each comparison to remember. Live
-/// manifests already spell digests in lowercase, so a string with no uppercase
-/// byte is left completely untouched — no allocation on the common path.
+/// later key agree instead of relying on each comparison to remember.
+///
+/// The fold walks the bytes once and rewrites them in the string's own buffer:
+/// lowercase input (the common case in live manifests) is left byte-for-byte
+/// untouched and neither path allocates. A separate "does it need folding?"
+/// pass followed by `to_ascii_lowercase` used to scan twice and allocate a
+/// second `String` whenever an uppercase byte *was* present.
 ///
 /// Re-exported by `girpr-chunk-identity` for callers that already depend on
 /// that crate. *When* to normalise stays with the caller: the wire leaf does
 /// not fold fields, since renaming or normalising one there changes dump bytes.
-pub fn normalize_hex(s: &mut String) {
-    if s.bytes().any(|b| b.is_ascii_uppercase()) {
-        *s = s.to_ascii_lowercase();
-    }
+pub fn normalize_hex(s: &mut str) {
+    s.make_ascii_lowercase();
 }
 
 /// One-shot lowercase-hex MD5 of `bytes`.
