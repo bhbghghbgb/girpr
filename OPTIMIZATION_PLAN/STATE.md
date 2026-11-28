@@ -57,7 +57,7 @@ table with a one-line reason in persistent context below.
 | FU15 | T07 | Re-measure the two-process reduction on CI/RAM-disk hardware before treating it as a portable cumulative-time win; on a 4-core HDD host the removed cases were cheap and run-to-run variance dominated. | declined |
 | FU16 | T07 | If CI confirms process overhead still dominates in `gircap-http`, fold the remaining `join_failure` wording and blocking-pool cases into the single smoke using labelled subcases, while keeping thread-pool and panic-payload premises explicitly asserted. Do not fold deadline-guard or log-capture cases. | declined |
 | FU17 | T08 | Re-measure on CI/RAM-disk hardware before treating the wall/cumulative drop as portable; this host's per-case times ranged 0.69–1.16 s and 1.75–2.39 s between runs. | declined |
-| FU18 | T08 | Batch C — After verifying which fixtures assert on cache-file side effects, apply the same seeding/in-memory split to the remaining ~1.5 s compare cases (`run_update_then_compare_equal`, `run_compare_rejects_same_cache`, `compare_self_accepts_dry_run_with_a_warning`), keeping file/backups assertions real. Carry FU20's shared-seeding-helper note as a non-blocking recommendation. Implemented: `test(compare): drop remaining file-backed fixture opens` (tools/sync/tests/compare.rs). | accepted |
+| FU18 | T08 | Batch C — After verifying which fixtures assert on cache-file side effects, apply the same seeding/in-memory split to the remaining ~1.5 s compare cases (`run_update_then_compare_equal`, `run_compare_rejects_same_cache`, `compare_self_accepts_dry_run_with_a_warning`), keeping file/backups assertions real. Carry FU20's shared-seeding-helper note as a non-blocking recommendation. Implemented: `test(compare): drop remaining file-backed fixture opens` (tools/sync/tests/compare.rs). | done |
 | FU21 | T09 | Re-measure on CI/RAM-disk hardware before treating the cross-process manifest cache as a portable win; adopt only if a material wall/cumulative drop appears there, since this host showed ~0.2% wall and zero read-byte change. | declined |
 | FU22 | T09 | If a read-byte counter reduction is actually required, evaluate zero-copy serving from a memory-mapped published archive behind `cfg(windows)` (the workspace denies `unsafe_code`, so a scoped policy change or portable crate would be needed) and measure wall time alongside the counter. | declined |
 | FU23 | T09 | Consider bounded eviction of stale content-keyed entries in `target/tmp/girpr-artifact-manifests`, since regenerated bundles leave old keys behind. | declined |
@@ -140,10 +140,14 @@ section rather than relying on conversation history.
   the generated re-export lib. FU7 is now moot: the review hand-executed all
   three ignored bundle_shapes cases, 3/3 passed. FU28 was evaluated and
   declined as low value for a one-off hand-run package.
-- PC16 — Batch B (FU2, FU3) was resumed after the provider pause, implemented
-  and reviewed; both are `done`. Batch C (FU18) is still accepted and
-  unimplemented and must be implemented and reviewed before the finishing step
-  in ORCHESTRATION.md section 9.
+- PC16 — All three accepted batches are implemented, reviewed and `done`:
+  A (FU1, FU4), B (FU2, FU3), C (FU18). All tasks and all follow-ups are
+  terminal, so the finishing step in ORCHESTRATION.md section 9 is next.
+- PC18 — Batch C was kept unchanged: `test(compare): drop remaining
+  file-backed fixture opens` (tools/sync/tests/compare.rs). File-side-effect
+  assertions were preserved, the path-based same-cache rule and byte-identity
+  checks still run against real files, and the already-converted ordering case
+  is untouched. No new follow-ups were recommended.
 - PC17 — Batch B was kept with one safety fix:
   `fix(build): keep newest binary copy pair in target cleanup`
   (README.md, tests/scripts/clean-target-copies.ps1). FU2's literal wording
