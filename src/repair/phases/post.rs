@@ -204,9 +204,9 @@ fn publish_persistent(
             tracing::info!("dry run: would write mirror {rel}");
         }
     } else {
-        // The full block is written on every clean run, even when no
-        // persistent file needed repair this time. Mirror values are the
-        // verified raw manifests; marker values are the freshly re-read block.
+        // Mirror values are the verified raw manifests; marker values are the
+        // freshly re-read block. Unchanged bodies are not rewritten: the
+        // mirrors still precede the marker block, which stays last.
         for (rel, bytes) in &state.plan.mirrors {
             publish_bytes(game_dir, rel, bytes, "mirror")?;
         }
@@ -228,6 +228,17 @@ fn publish_bytes(game_dir: &Path, rel: &str, bytes: &[u8], kind: &str) -> Result
     let target = util::contained_join(game_dir, rel)
         .with_context(|| format!("resolve persistent {kind} {rel}"))
         .map_err(RunFailure::write)?;
+    // Keep the publisher's refusal for a skipped publish too: a byte-identical
+    // file must not be accepted under a spelling a real publish would reject.
+    util::atomic::check_atomic_target(&target)
+        .with_context(|| format!("publish persistent {kind} {rel}"))
+        .map_err(RunFailure::write)?;
+    // A clean run would otherwise create a temp, write, flush and rename every
+    // mirror and marker even though its bytes are already correct. Read first;
+    // a missing or unreadable target takes the same atomic publish as before.
+    if std::fs::read(&target).is_ok_and(|on_disk| on_disk.as_slice() == bytes) {
+        return Ok(());
+    }
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("create {}", parent.display()))
@@ -858,6 +869,7 @@ fn move_audio_cache_with_mkdir(
 mod tests {
     use super::*;
     use std::sync::atomic::Ordering;
+    use std::time::{Duration, SystemTime};
 
     use crate::hyp::GameConfig;
     use crate::repair::test_support::logs_of;
@@ -1682,6 +1694,69 @@ mod tests {
         assert!(
             failure.source.to_string().contains("post-repair cleanup"),
             "the failure names the pass: {failure}"
+        );
+    }
+
+    /// A clean second publish leaves the file's timestamp alone. A rewrite
+    /// would refresh it even though the bytes are identical, so this catches
+    /// write amplification without relying on timestamp granularity.
+    #[test]
+    fn an_unchanged_persistent_file_is_not_rewritten() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_persistent_publish", "unchanged");
+        let game_dir = &*dir;
+        let rel = "GenshinImpact_Data/Persistent/res_versions_persist";
+        let bytes = b"verified manifest bytes";
+        let target = game_dir.join(rel);
+
+        publish_bytes(game_dir, rel, bytes, "mirror").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), bytes);
+
+        let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&target)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        assert_eq!(std::fs::metadata(&target).unwrap().modified().unwrap(), old);
+
+        publish_bytes(game_dir, rel, bytes, "mirror").unwrap();
+        assert_eq!(
+            std::fs::metadata(&target).unwrap().modified().unwrap(),
+            old,
+            "an unchanged body must not be republished"
+        );
+        assert_eq!(std::fs::read(&target).unwrap(), bytes);
+        assert_eq!(
+            entries(&game_dir.join("GenshinImpact_Data/Persistent")),
+            ["res_versions_persist"],
+            "a skipped publish leaves no temp behind"
+        );
+    }
+
+    /// A body that differs by one byte is republished, so a stale mirror or
+    /// marker can never be kept just because a file of that name exists.
+    #[test]
+    fn changed_persistent_bytes_are_republished() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_persistent_publish", "changed");
+        let game_dir = &*dir;
+        let rel = "GenshinImpact_Data/Persistent/PatchDone";
+        let target = game_dir.join(rel);
+
+        publish_bytes(game_dir, rel, b"9012", "marker").unwrap();
+        let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&target)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+
+        publish_bytes(game_dir, rel, b"9013", "marker").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"9013");
+        assert!(
+            std::fs::metadata(&target).unwrap().modified().unwrap() > old,
+            "a changed marker must reach the publisher"
         );
     }
 }

@@ -100,6 +100,31 @@ pub fn claim_temp_dir(parent: &Path, prefix: &str) -> io::Result<PathBuf> {
     Ok(builder.tempdir_in(parent)?.keep())
 }
 
+/// Refuse a target the atomic publisher cannot replace, before any read or
+/// write. Callers that compare existing bytes before publishing share this
+/// guard, so a skipped publish keeps the same refusal and error text as a real
+/// one. The sync and rename policy below is untouched.
+pub fn check_atomic_target(path: &Path) -> Result<()> {
+    // A target that does not end in a file name cannot be replaced by one.
+    // `file_name()` alone is not enough: it ignores a trailing `.`, so `dir/.`
+    // reports `Some("dir")` even though the spelling names the directory.
+    if !ends_in_a_file_name(path) {
+        anyhow::bail!("publish target has no file name: {}", path.display());
+    }
+    // Windows strips a trailing dot or space when it resolves a name, so
+    // `config.` and `config ` would publish over `config`. The same holds for
+    // every directory component. The rule is shared with `contained_rel` and
+    // lexical, so it applies on every host. Prefixes, roots and `..` parents
+    // are not checked: none of them names a file.
+    if any_component_has_windows_trailing_dot_or_space(path) {
+        anyhow::bail!(
+            "publish target has a Windows-trailing dot or space: {}",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
 /// Publish `bytes` to `path` through a temp file in the target's directory.
 ///
 /// `durable` syncs the temp file before the publish; see [`write_atomic_with`].
@@ -140,24 +165,8 @@ pub fn write_atomic_with(
     durable: bool,
     write: impl FnOnce(&mut dyn Write) -> Result<()>,
 ) -> Result<()> {
-    // A target that does not end in a file name cannot be replaced by one.
-    // `file_name()` alone is not enough: it ignores a trailing `.`, so `dir/.`
-    // reports `Some("dir")` even though the spelling names the directory.
     // Refuse up front, before the parent is created or a temp is written.
-    if !ends_in_a_file_name(path) {
-        anyhow::bail!("publish target has no file name: {}", path.display());
-    }
-    // Windows strips a trailing dot or space when it resolves a name, so
-    // `config.` and `config ` would publish over `config`. The same holds for
-    // every directory component. The rule is shared with `contained_rel` and
-    // lexical, so it applies on every host. Prefixes, roots and `..` parents
-    // are not checked: none of them names a file.
-    if any_component_has_windows_trailing_dot_or_space(path) {
-        anyhow::bail!(
-            "publish target has a Windows-trailing dot or space: {}",
-            path.display()
-        );
-    }
+    check_atomic_target(path)?;
     // `persist` does not create the parent. A bare name has no directory
     // component, so the temp is created in the current directory instead.
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
@@ -586,6 +595,29 @@ mod tests {
             write_atomic(&path, b"[General]\n", durable).unwrap();
             assert_eq!(std::fs::read(&path).unwrap(), b"[General]\n");
             assert_eq!(entries(&d), ["config.ini"], "durable={durable}");
+        }
+    }
+
+    /// A caller that compares bytes first uses the same guard as the real
+    /// publish, so skipping a write cannot accept a target spelling the
+    /// publisher would have refused.
+    #[test]
+    fn the_shared_target_guard_reports_the_same_refusals() {
+        let d = dir("shared_guard");
+        for (path, expected) in [
+            (
+                d.join("missing").join(".."),
+                "publish target has no file name",
+            ),
+            (
+                d.join("config."),
+                "publish target has a Windows-trailing dot or space",
+            ),
+        ] {
+            let checked = format!("{:#}", check_atomic_target(&path).unwrap_err());
+            let published = format!("{:#}", write_atomic(&path, b"{}", false).unwrap_err());
+            assert!(checked.contains(expected), "{checked}");
+            assert_eq!(checked, published, "a skipped write keeps the same refusal");
         }
     }
 }
