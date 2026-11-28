@@ -176,15 +176,16 @@ where
     }
     charge(len)?;
     let zeros = zeros();
+    // `write_all` advances the cursor by exactly the bytes it wrote, so one
+    // positioning up front makes every following piece contiguous. Re-seeking
+    // per piece would only re-state the position the previous write left.
+    out.seek(SeekFrom::Start(offset))?;
     let mut left = len;
-    let mut pos = offset;
     while left > 0 {
         let n = (left as usize).min(zeros.len());
-        out.seek(SeekFrom::Start(pos))?;
         out.write_all(&zeros[..n])?;
         settle(n as u64)?;
         left -= n as u64;
-        pos += n as u64;
     }
     Ok(())
 }
@@ -286,6 +287,31 @@ mod tests {
         assert_eq!(rw.into_inner(), want);
         assert_eq!(charged.into_inner(), vec![4]);
         assert_eq!(settled.into_inner(), vec![4]);
+    }
+
+    #[test]
+    fn a_bounded_copy_preserves_exact_and_source_after_destination_overlaps() {
+        let original: Vec<u8> = (0..24).map(|i| (i as u8) * 7 + 1).collect();
+
+        // Exact overlap, several pieces: source and destination are the same
+        // range, so each read-before-write piece lands back where it came from.
+        {
+            let mut rw = Cursor::new(original.clone());
+            let mut piece = [0u8; 8];
+            copy_within_bounded(&mut rw, 0, 0, 24, &mut piece, noop, noop).unwrap();
+            assert_eq!(rw.into_inner(), original);
+        }
+
+        // Source after destination: the write lands on an earlier range and
+        // cannot clobber a source piece that has not been read yet.
+        {
+            let mut rw = Cursor::new(original.clone());
+            let mut piece = [0u8; 8];
+            copy_within_bounded(&mut rw, 8, 2, 16, &mut piece, noop, noop).unwrap();
+            let mut want = original.clone();
+            want[2..18].copy_from_slice(&original[8..24]);
+            assert_eq!(rw.into_inner(), want);
+        }
     }
 
     #[test]
@@ -424,6 +450,52 @@ mod tests {
             source[..4],
             "the charged piece landed; the refused one did not"
         );
+    }
+
+    /// A writer that records each seek target and discards the bytes, so a
+    /// test can count positioning calls without materialising a large hole.
+    #[derive(Default)]
+    struct SeekRecorder {
+        seeks: Vec<u64>,
+        pos: u64,
+        written: u64,
+    }
+
+    impl Write for SeekRecorder {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.written += buf.len() as u64;
+            self.pos += buf.len() as u64;
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Seek for SeekRecorder {
+        fn seek(&mut self, from: SeekFrom) -> std::io::Result<u64> {
+            self.pos = match from {
+                SeekFrom::Start(n) => n,
+                SeekFrom::End(n) => (self.pos as i64 + n) as u64,
+                SeekFrom::Current(n) => (self.pos as i64 + n) as u64,
+            };
+            self.seeks.push(self.pos);
+            Ok(self.pos)
+        }
+    }
+
+    #[test]
+    fn a_zero_fill_seeks_once_then_writes_contiguous_pieces() {
+        let mut out = SeekRecorder::default();
+        let len = 3 * PIECE as u64 - 7; // several whole pieces plus a short tail
+        zero_bounded(&mut out, 11, len, noop, noop).unwrap();
+        assert_eq!(
+            out.seeks,
+            vec![11],
+            "one seek positions the whole contiguous run"
+        );
+        assert_eq!(out.written, len);
+        assert_eq!(out.pos, 11 + len);
     }
 
     #[test]
