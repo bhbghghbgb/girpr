@@ -364,8 +364,11 @@ sequenceDiagram
 ## 7. L2 — `fetch_plan_network`: five-way fan-out
 
 `src/repair/mod.rs:369-471`. One `reqwest::Client` and one `ManifestBudget`
-(`src/repair/phases/manifest.rs:62`, tokio `Semaphore` at `:32`), so joined fan-outs
-cannot double the peak decoded-manifest memory.
+(owned by `girpr-fetch`, re-exported at `src/repair/phases/manifest.rs`), so joined
+fan-outs cannot double the peak decoded-manifest memory. The budget keeps the
+four-slot peak but reserves two slots each for required branches (latest,
+persistent) and best-effort branches (local reuse, patch build), so a patch burst
+cannot starve a required manifest.
 
 ```mermaid
 flowchart TD
@@ -373,12 +376,12 @@ flowchart TD
     classDef data fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef exit fill:#ffebee,stroke:#c62828,color:#b71c1c
 
-    START["fetch_plan_network — PhaseTimer manifest"] --> J["tokio::try_join! — one ManifestBudget<br/>fatal future failure cancels the rest"]
-    J --> A["1. manifest::fetch_latest<br/>sophon::select_manifests → fetch + zstd + MD5 + protobuf<br/>MAX_MANIFEST_CONCURRENCY = clamp(jobs,1,4)<br/>FuturesOrdered in ManifestFetches restores order (manifest.rs:109-116)"]
+    START["fetch_plan_network — PhaseTimer manifest"] --> J["tokio::try_join! — one ManifestBudget, two reserved pools<br/>fatal future failure cancels the rest"]
+    J --> A["1. manifest::fetch_latest<br/>sophon::select_manifests → fetch + zstd + MD5 + protobuf<br/>required pool: clamp(jobs,1,2) by default<br/>FuturesOrdered in ManifestFetches restores order"]
     J --> B["2. manifest::local_reuse_map<br/>local build's manifests, best effort<br/>→ sophon::build_local_chunk_map(path → FileReuse)"]
     J --> C["3. load_deprecated → HypClient::deprecated_files<br/>best effort, per-launcher channel/sub_channel"]
-    J --> D["4. sophon::fetch_patch_deletes<br/>best effort, POST patch_build → patch manifests<br/>union ALL delete tags, manifest_download only"]
-    J --> E["5. persistent::fetch_manifests<br/>only under --with-persistent<br/>fetch_all_manifests + parse_manifest — fatal on failure"]
+    J --> D["4. sophon::fetch_patch_deletes<br/>best effort, POST patch_build → best-effort pool overlap<br/>union ALL delete tags, manifest_download only"]
+    J --> E["5. persistent::fetch_manifests<br/>only under --with-persistent<br/>required-pool descriptor overlap, first failure in input order<br/>parse_manifest — fatal on failure"]
 
     A --> ERR{"first failure in selection order?"}
     ERR -->|yes| X2["RunFailure::metadata → exit 2"]
