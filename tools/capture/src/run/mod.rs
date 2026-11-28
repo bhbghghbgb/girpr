@@ -453,8 +453,9 @@ pub async fn capture_with_http(
     //     Four documents and a fixpoint. `close` owns the order because no single
     //     one of the writes can say when it is allowed: `checksums.json` must
     //     cover `selfcheck.json`, and A16 - which asks whether it does - cannot be
-    //     answered until `checksums.json` exists. So the two are written twice and
-    //     the second pass is what lands. See `emit::closeout`.
+    //     answered until `checksums.json` exists. A16's row is drafted before any
+    //     document is written, so all four are rendered once; only a failed check
+    //     rewrites the two documents the row describes. See `emit::closeout`.
     let closed = emit::closeout::close(emit::closeout::CloseoutInput {
         dir: &dir,
         rows,

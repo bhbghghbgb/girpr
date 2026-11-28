@@ -443,7 +443,7 @@ fn declared_version_at(path: &Path, raw: &[u8]) -> Result<Option<u64>, String> {
 
 /// Read one JSON document whose schema version must match this build's.
 ///
-/// The version is read **on its own, first**, exactly as [`schema_version_of`]
+/// The version is read **on its own, first**, exactly as [`Bundle::open`]
 /// does for `MANIFEST.json`: it is the diagnosis, and a field the current type
 /// expects but the document does not have is only a symptom of a version
 /// mismatch. Parsing the full type first would report the missing field and say
