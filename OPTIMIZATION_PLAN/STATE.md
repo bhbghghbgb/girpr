@@ -25,8 +25,8 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T10 | `tasks/T10-redundant-seeks.md` | completed | perf(io): seek once for a contiguous zero-fill | `zero_bounded` now seeks once before the loop (2048→1 seeks for 1 GiB); copy path unchanged: two-fd sequential variant measured 6–8 ms slower on this host and was deferred with a follow-up; overlap and durability contracts pinned by new tests. Reviewed and kept at CP4. |
 | T11 | `tasks/T11-metadata-reuse.md` | completed | perf(lock): share one metadata read and fold the FNV key once; perf(leaves): resolve hard-link info from one open handle | One metadata source in lock/hardlink paths, identity owned instead of duplicated, FNV key folded in one write with no second UTF-8 check; identity facts, pinning, lock scope and key bytes pinned by tests. F26 one-write fold measured ~17% slower with one extra allocation on this host; flagged as reversal candidate. Reviewed and kept at CP5. |
 | T12 | `tasks/T12-temp-and-atomic-syscalls.md` | completed | perf(repair): reuse one metadata read in the temp gates and scan; perf(path): skip redundant create_dir_all for a known parent | Temp skip/promote and scan mtime gates take length/mtime and digest from one handle; atomic publish skips `create_dir_all` for a known parent via `is_dir()`; fsync/rename ordering, temp naming and TOCTOU narrowing verified. Reviewed and kept at CP5. |
-| T13 | `tasks/T13-placement-folded-index.md` | pending review | perf(persistent-plan): fold the base index once instead of per row | `BaseIndex` folds every base rel once with Windows-style `fold_ascii_case(rel, true)` on all hosts; first folded match wins via `or_insert` in the original iteration order; O(N+M) instead of O(N×M). |
-| T14 | `tasks/T14-persistent-plan-plumbing.md` | todo | — | — |
+| T13 | `tasks/T13-placement-folded-index.md` | completed | perf(persistent-plan): fold the base index once instead of per row | `BaseIndex` folds every base rel once with Windows-style `fold_ascii_case(rel, true)` on all hosts; first folded match wins via `or_insert` in the original iteration order; O(N+M) instead of O(N×M). Reviewed and kept at CP6. |
+| T14 | `tasks/T14-persistent-plan-plumbing.md` | in progress | — | — |
 | T15 | `tasks/T15-girsync-dry-run-snapshot.md` | todo | — | — |
 | T16 | `tasks/T16-girsync-memory-hygiene.md` | todo | — | — |
 | T17 | `tasks/T17-materialize-rebuild-only.md` | todo | — | — |
@@ -48,7 +48,7 @@ Status values: `open`, `done`.
 | CP3 | T05–T07 | done | T05 fixed (comment-only report reference removed), T06 and T07 kept; no reverts; published contracts and durability/lock scope verified. |
 | CP4 | T08–T10 | done | All three kept; no fixes or reverts; digest/verdict, buffer-ownership and overlap/durability contracts verified. |
 | CP5 | T11–T12 | done | Both kept; no fixes or reverts; identity pinning, FNV byte identity, TOCTOU narrowing and publish ordering verified. |
-| CP6 | T13 | open | — |
+| CP6 | T13 | done | T13 kept; no fixes or reverts; fold rule, collision order and published plan output verified. |
 | CP7 | T14–T16 | open | — |
 | CP8 | T17 | open | — |
 | CP9 | T18–T19 | open | — |
