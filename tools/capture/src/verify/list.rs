@@ -255,10 +255,7 @@ fn listed_of(root: &Path, b: &Bundle) -> Listed {
             .iter()
             .filter(|x| x.props.stored_path.is_some())
             .count(),
-        selfcheck: serde_json::to_string(&b.recorded.result)
-            .unwrap_or_else(|_| "?".into())
-            .trim_matches('"')
-            .to_string(),
+        selfcheck: b.recorded.result.as_str().to_string(),
         complete: b.manifest.capture.complete,
     }
 }
