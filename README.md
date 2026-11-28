@@ -401,24 +401,24 @@ directory under `target/debug/build/<package>/<hash>/out/` with a copy of the
 dev-profile binary and its PDB; neither Cargo nor nextest collects the older
 ones. On a disk-bound workflow those copies grow without bound, and a single
 full-debug PDB is hundreds of megabytes (the dev profile now emits line tables
-only, so new copies are much smaller). Reclaim the old ones periodically,
-between build sessions rather than while a build, test or debugger is using
-them:
+only, so new copies are much smaller). Run the cleanup periodically, between
+build sessions rather than while a build, test or debugger is using the
+copies:
 
 ```powershell
-Get-ChildItem target/debug/build -Recurse -File -Filter *.pdb | ForEach-Object {
-    Remove-Item $_.FullName -Force
-    # The copy's executable shares the PDB's base name.
-    $exe = Join-Path $_.DirectoryName ($_.BaseName + '.exe')
-    if (Test-Path $exe) { Remove-Item $exe -Force }
-}
+pwsh -File tests/scripts/clean-target-copies.ps1
+# Preview without deleting anything:
+pwsh -File tests/scripts/clean-target-copies.ps1 -DryRun
 ```
 
-This removes only copied binaries and their debug files, not build-script
-outputs or the current link artifacts in `target/debug/`; the next build or
-test recreates any copy it needs. For a full reset use `cargo clean` (the whole
-workspace) or `cargo clean -p <package>` (one package) from the workspace root;
-both also drop fingerprints, so they cost a rebuild.
+The script keeps the newest copy set for each package — the one a current
+build or test could still reference — and removes only older hash-named
+`.exe`/`.pdb` pairs under `target/debug/build/`. It never touches the live
+artifacts in `target/debug/`, build-script outputs, or generated files outside
+those fingerprint directories; the next build or test recreates any copy it
+needs. For a full reset use `cargo clean` (the whole workspace) or
+`cargo clean -p <package>` (one package) from the workspace root; both also
+drop fingerprints, so they cost a rebuild.
 
 **Tools.** `tools/capture/` (`gircap`) records real artifact bundles for the
 bridge tests; `tools/sync/` (`girsync`) mirrors an old install into a working

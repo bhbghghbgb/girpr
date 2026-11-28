@@ -1,0 +1,5 @@
+# Standalone workspace: when cargo is launched here, keep its generated target
+# tree under the repository's target/ instead of creating one under tests/.
+# The sweep script passes the same location explicitly with --target-dir.
+[build]
+target-dir = "../../../../target/io-profile/iotime-target"

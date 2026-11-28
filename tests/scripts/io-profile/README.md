@@ -76,7 +76,11 @@ cargo check --locked `
 
 The `--target-dir` keeps this check's output beside the microbenchmark build
 above, outside `tests/scripts/io-profile/`, so tools walking `tests/` do not
-have to descend into a generated target tree.
+have to descend into a generated target tree. Both standalone tools also carry
+a `.cargo/config.toml` pointing `build.target-dir` at the matching
+`target/io-profile/<tool>-target` directory, so a cargo command launched from
+inside `iotime/` or `iot-bench/` lands there too; commands launched from the
+repository root keep the explicit `--target-dir` shown above.
 
 Its `redb` requirement tracks the workspace's; there is no old-toolchain
 pin to keep buildable.
