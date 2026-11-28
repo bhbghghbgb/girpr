@@ -501,6 +501,7 @@ fn verify_and_materialize_resolve_their_own_arguments() {
     let m = materialize_plan(&MaterializeArgs {
         artifact: PathBuf::from("a"),
         out: None,
+        verify: false,
         common: CommonArgs {
             log_level: crate::logging::Level::Info,
             log_file_level: None,
@@ -511,10 +512,12 @@ fn verify_and_materialize_resolve_their_own_arguments() {
     })
     .unwrap();
     assert_eq!(m.out, None);
+    assert!(!m.verify, "the rebuild-only path is the default");
 
     let bad = materialize_plan(&MaterializeArgs {
         artifact: PathBuf::from("a"),
         out: Some(PathBuf::from("a")),
+        verify: false,
         common: CommonArgs {
             log_level: crate::logging::Level::Info,
             log_file_level: None,

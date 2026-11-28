@@ -661,6 +661,108 @@ fn materialize_rebuilds_both_files_byte_for_byte() {
     );
 }
 
+/// The default materialize path is explicit that it only rebuilt: the reduced
+/// summary keeps a verdict (`result`, `exit_code`, check counts) and names every
+/// check the full verifier would have run, rather than silently reporting a
+/// complete verification it did not do.
+#[test]
+fn materialize_default_summary_names_the_skipped_checks() {
+    let b = Bundle::build("rebuild-only-summary");
+    let plan = gircap::config::MaterializePlan {
+        artifact: b.root.clone(),
+        out: Some(b.scratch.join("out")),
+        verify: false,
+    };
+    let (summary, code) = block_on(gircap::run::materialize(plan)).expect("materialize runs");
+    assert_eq!(code, gircap::exit::ExitCode::Ok);
+    let text = |key: &str| match summary.get(key) {
+        Some(gircap::report::Val::Str(s)) => s.clone(),
+        other => panic!("{key} should be a string: {other:?}"),
+    };
+    let num = |key: &str| match summary.get(key) {
+        Some(gircap::report::Val::Int(n)) => *n,
+        other => panic!("{key} should be an integer: {other:?}"),
+    };
+    assert_eq!(text("verification"), "rebuild_only");
+    assert_eq!(text("checks_derived"), "A11");
+    assert_eq!(text("checks_skipped"), "A16,A6,A7,A8,A13,A17,A18,A20");
+    assert_eq!(text("agrees_with_recording"), "not_checked");
+    assert_eq!(text("result"), "pass");
+    assert_eq!(num("checks_total"), 1);
+    assert_eq!(num("checks_passed"), 1);
+    assert_eq!(num("checks_failed"), 0);
+    assert_eq!(num("files_written"), 2);
+}
+
+/// `--verify` keeps the original verifier-backed path and its full verdict:
+/// `agrees_with_recording` is a bool again and the check count comes from the
+/// full report, not the one closure check the default path derives.
+#[test]
+fn materialize_verify_flag_restores_the_full_verdict() {
+    let b = Bundle::build("full-verify-summary");
+    let plan = gircap::config::MaterializePlan {
+        artifact: b.root.clone(),
+        out: Some(b.scratch.join("out")),
+        verify: true,
+    };
+    let (summary, code) = block_on(gircap::run::materialize(plan)).expect("materialize runs");
+    assert_eq!(code, gircap::exit::ExitCode::Ok);
+    assert_eq!(
+        summary.get("verification"),
+        Some(&gircap::report::Val::Str("full".into()))
+    );
+    assert_eq!(
+        summary.get("agrees_with_recording"),
+        Some(&gircap::report::Val::Bool(true))
+    );
+    assert!(summary.get("checks_skipped").is_none());
+    let total = match summary.get("checks_total") {
+        Some(gircap::report::Val::Int(n)) => *n,
+        other => panic!("checks_total should be an integer: {other:?}"),
+    };
+    assert!(
+        total > 1,
+        "the full path derives more than the closure: {total}"
+    );
+}
+
+/// Two-pass convergence: the rebuild-only default and the verifier-backed path
+/// write the same relative paths with the same bytes. The full verifier is not
+/// allowed to be a different writer.
+#[test]
+fn materialize_both_paths_write_identical_bytes() {
+    fn files(root: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+        for e in std::fs::read_dir(root).expect("read_dir") {
+            let e = e.expect("entry");
+            let p = e.path();
+            if p.is_dir() {
+                files(&p, out);
+            } else if p.is_file() {
+                let rel = p.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+                out.push((rel.replace('\\', "/"), std::fs::read(&p).expect("read")));
+            }
+        }
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+
+    let b = Bundle::build("two-pass");
+    for verify in [false, true] {
+        let out = b.scratch.join(if verify { "full" } else { "rebuild-only" });
+        let plan = gircap::config::MaterializePlan {
+            artifact: b.root.clone(),
+            out: Some(out.clone()),
+            verify,
+        };
+        let (_, code) = block_on(gircap::run::materialize(plan)).expect("materialize runs");
+        assert_eq!(code, gircap::exit::ExitCode::Ok, "verify={verify}");
+    }
+    let mut fast = Vec::new();
+    let mut full = Vec::new();
+    files(&b.scratch.join("rebuild-only"), &mut fast);
+    files(&b.scratch.join("full"), &mut full);
+    assert_eq!(fast, full, "the two paths wrote the same paths and bytes");
+}
+
 /// An under-declared blob surfaces the distinct declared-size-mismatch text
 /// through the whole `materialize` command, not just at the hash leaf. The
 /// bundle's selfcheck is left claiming A6 passes (A6 re-derives with the ceiling
@@ -675,6 +777,7 @@ fn materialize_surfaces_the_declared_size_mismatch_for_an_under_declared_blob() 
     let plan = gircap::config::MaterializePlan {
         artifact: b.root.clone(),
         out: Some(b.scratch.join("materialized")),
+        verify: false,
     };
     let (summary, code) = block_on(gircap::run::materialize(plan))
         .expect("materialize reaches a verdict rather than refusing the bundle");
@@ -696,6 +799,25 @@ fn materialize_surfaces_the_declared_size_mismatch_for_an_under_declared_blob() 
         "a lying index is not a decompression bomb: {detail}"
     );
     assert!(detail.contains("chunk "), "names the chunk: {detail}");
+    // A failed closure is still an explicit reduced verdict, not a silent drop.
+    assert_eq!(
+        summary.get("checks_skipped"),
+        Some(&gircap::report::Val::Str(
+            "A16,A6,A7,A8,A13,A17,A18,A20".into()
+        ))
+    );
+    assert_eq!(
+        summary.get("agrees_with_recording"),
+        Some(&gircap::report::Val::Str("not_checked".into()))
+    );
+    assert_eq!(
+        summary.get("checks_failed"),
+        Some(&gircap::report::Val::Int(1))
+    );
+    assert_eq!(
+        summary.get("files_written"),
+        Some(&gircap::report::Val::Int(0))
+    );
 }
 
 /// `materialize` writes beside the bundle by default, and writing inside it is
@@ -713,6 +835,7 @@ fn materialize_defaults_beside_the_bundle() {
     let plan = gircap::config::MaterializePlan {
         artifact: b.root.to_path_buf(),
         out: None,
+        verify: false,
     };
     let (summary, code) = block_on(gircap::run::materialize(plan)).expect("materialize runs");
     assert_eq!(code, gircap::exit::ExitCode::Ok, "{:?}", summary);
@@ -819,6 +942,7 @@ fn materialize_refuses_a_patchmap_path_that_leaves_the_output() {
     let plan = gircap::config::MaterializePlan {
         artifact: b.root.clone(),
         out: Some(out.clone()),
+        verify: false,
     };
     let failure =
         block_on(gircap::run::materialize(plan)).expect_err("materialize refuses the bundle");

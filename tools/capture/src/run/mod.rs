@@ -744,13 +744,154 @@ pub async fn verify(plan: VerifyPlan) -> Result<Outcome, Failure> {
     Ok((summary, verdict.exit_code()))
 }
 
+/// Every id the full bundle verifier derives that the rebuild-only path does not.
+///
+/// Named in materialize's summary so a reduced verdict can never be mistaken for
+/// a complete one. A11 is deliberately absent: the rebuild refuses a non-tiling
+/// layout before it places a byte, so that fact *is* derived here. A18 is present
+/// because its byte-for-byte comparison against the shipped trees needs the
+/// shipped-tree reads this path deliberately skips, even though "both sides
+/// rebuild" holds.
+const REBUILD_ONLY_SKIPPED: &str = "A16,A6,A7,A8,A13,A17,A18,A20";
+
+/// Write one rebuild to `out`, returning the escaped relative paths and the
+/// total byte count. Shared by both materialize paths so the bytes they write
+/// are the output of one function, not two that could drift apart.
+fn write_rebuilt(
+    out: &std::path::Path,
+    artifact: &std::path::Path,
+    rebuilt: &[crate::verify::materialize::Pair],
+) -> Result<(Vec<String>, u64), Failure> {
+    let mut written: Vec<String> = Vec::new();
+    let mut bytes: u64 = 0;
+    for pair in rebuilt {
+        for (side, tree) in [(&pair.old, "game"), (&pair.new, "expected")] {
+            let Some(s) = side else { continue };
+            let rel = format!("{tree}/{}", s.path);
+            // `Bundle::open` refuses a patchmap path that leaves the bundle, so
+            // this is defence in depth for a caller that builds a report itself.
+            // The check belongs at the join: `out.join("game/../../x")` is the
+            // write, and `out.starts_with(&plan.artifact)` above tests the chosen
+            // directory, not this destination.
+            //
+            // A device component is legal in the *logical* path and is escaped
+            // for the write, exactly as the capture wrote it: the rebuild must
+            // reproduce the bundle's own tree, not the game's unescaped one.
+            if let Some(problem) = crate::paths::logical_path_problem(&rel) {
+                return Err(Failure::usage(format!(
+                    "materialize: the rebuilt path {problem}"
+                )));
+            }
+            let on_disk = crate::paths::escape_path(&rel);
+            let dest = out.join(&on_disk);
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| write_err(artifact, e))?;
+            }
+            std::fs::write(&dest, &s.bytes).map_err(|e| write_err(&dest, e))?;
+            written.push(on_disk);
+            bytes += s.bytes.len() as u64;
+        }
+    }
+    written.sort();
+    tracing::info!(
+        artifact = %artifact.display(),
+        out = %out.display(),
+        files = written.len(),
+        bytes,
+        "rebuilt both files from chunks/"
+    );
+    Ok((written, bytes))
+}
+
+/// The summary for the default, rebuild-only path.
+///
+/// The verdict stays explicit — `result`, `exit_code`, a check count and the
+/// `agrees_with_recording` field all remain — but the fields say what was and
+/// was not done instead of implying a full verification. `agrees_with_recording`
+/// is the string `not_checked` rather than a bool that could be read as `false`
+/// ("the recording disagreed"), and `checks_skipped` names every id the full
+/// verifier reports that this path does not. A11 counts as the one derived check
+/// because the rebuild refuses a non-tiling layout before it writes anything.
+fn rebuild_only_summary(
+    artifact: &std::path::Path,
+    out: &std::path::Path,
+    captures_rebuilt: usize,
+    written: &[String],
+    bytes: u64,
+    ok: bool,
+    detail: Option<&str>,
+) -> Record {
+    let code = if ok {
+        ExitCode::Ok
+    } else {
+        ExitCode::AssertionFailed
+    };
+    let mut summary = Record::summary("materialize")
+        .set("result", if ok { "pass" } else { "fail" })
+        .set("artifact", artifact)
+        .set("out", out)
+        .set("verification", "rebuild_only")
+        .set("captures_rebuilt", captures_rebuilt as u64)
+        .set("files_written", written.len() as u64)
+        .set("bytes_written", bytes)
+        .set("first_file", written.first().cloned().unwrap_or_default())
+        .set("last_file", written.last().cloned().unwrap_or_default())
+        .set("checks_derived", "A11")
+        .set("checks_skipped", REBUILD_ONLY_SKIPPED)
+        .set("checks_total", 1u64)
+        .set("checks_passed", if ok { 1u64 } else { 0u64 })
+        .set("checks_failed", if ok { 0u64 } else { 1u64 })
+        .set("agrees_with_recording", "not_checked")
+        .set("exit_code", code.code());
+    if let Some(d) = detail {
+        summary = summary.set("detail", d);
+    }
+    summary
+}
+
+/// `materialize --verify`: the original, verifier-backed path, kept byte-for-byte
+/// in what it writes and in what it reports. The A16 proof, the full check counts
+/// and the `agrees_with_recording` verdict belong to this path.
+fn materialize_verified(
+    bundle: crate::verify::Bundle,
+    plan: MaterializePlan,
+    out: PathBuf,
+) -> Result<Outcome, Failure> {
+    let report = crate::verify::reverify(bundle);
+    let (written, bytes) = write_rebuilt(&out, &plan.artifact, &report.rebuilt)?;
+    let verdict = Verdict::of(&report);
+    let summary = Record::summary("materialize")
+        .set("result", if verdict.ok() { "pass" } else { "fail" })
+        .set("artifact", plan.artifact.as_path())
+        .set("out", out.as_path())
+        .set("verification", "full")
+        .set("captures_rebuilt", report.rebuilt.len() as u64)
+        .set("files_written", written.len() as u64)
+        .set("bytes_written", bytes)
+        .set("first_file", written.first().cloned().unwrap_or_default())
+        .set("last_file", written.last().cloned().unwrap_or_default())
+        .set("checks_total", verdict.total)
+        .set("checks_passed", verdict.passed)
+        .set("checks_failed", verdict.failed)
+        .set("agrees_with_recording", verdict.agrees)
+        .set("exit_code", verdict.recorded_exit_code().code());
+    if let Some(h) = &verdict.headline {
+        return Ok((summary.set("detail", h.clone()), verdict.exit_code()));
+    }
+    Ok((summary, verdict.exit_code()))
+}
+
 /// `gircap materialize` — rebuild both files from `chunks/`, no network.
 ///
-/// The same rebuild `verify` performs, written out rather than only compared.
-/// It is a separate command because the two answer different questions:
-/// `verify` asks *is the bundle closed*, `materialize` hands a consumer the bytes
-/// and lets *it* do the comparing — which is the only way to answer "does a
+/// It is a separate command because it answers a different question from `verify`:
+/// `verify` asks *is the bundle closed*, while `materialize` hands a consumer the
+/// bytes and lets *it* do the comparing — which is the only way to answer "does a
 /// downstream tool accept these bytes" without `gircap` guessing what it does.
+///
+/// Writing files needs only the rebuild, so the default path does not pay for the
+/// full verifier's rehash, blob re-read and shipped-tree reads. `--verify` opts
+/// back into the verifier-backed path, and `gircap verify` remains the command
+/// that checks a bundle without writing anything.
 pub async fn materialize(plan: MaterializePlan) -> Result<Outcome, Failure> {
     let bundle = crate::verify::Bundle::open(&plan.artifact).map_err(|e| {
         Failure::usage(format!(
@@ -789,64 +930,30 @@ pub async fn materialize(plan: MaterializePlan) -> Result<Outcome, Failure> {
              next verify until checksums.json is regenerated"
         );
     }
-    let report = crate::verify::reverify(bundle);
-    let mut written: Vec<String> = Vec::new();
-    let mut bytes: u64 = 0;
-    for pair in &report.rebuilt {
-        for (side, tree) in [(&pair.old, "game"), (&pair.new, "expected")] {
-            let Some(s) = side else { continue };
-            let rel = format!("{tree}/{}", s.path);
-            // `Bundle::open` refuses a patchmap path that leaves the bundle, so
-            // this is defence in depth for a caller that builds a report itself.
-            // The check belongs at the join: `out.join("game/../../x")` is the
-            // write, and `out.starts_with(&plan.artifact)` above tests the chosen
-            // directory, not this destination.
-            //
-            // A device component is legal in the *logical* path and is escaped
-            // for the write, exactly as the capture wrote it: the rebuild must
-            // reproduce the bundle's own tree, not the game's unescaped one.
-            if let Some(problem) = crate::paths::logical_path_problem(&rel) {
-                return Err(Failure::usage(format!(
-                    "materialize: the rebuilt path {problem}"
-                )));
-            }
-            let on_disk = crate::paths::escape_path(&rel);
-            let dest = out.join(&on_disk);
-            if let Some(parent) = dest.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| write_err(&plan.artifact, e))?;
-            }
-            std::fs::write(&dest, &s.bytes).map_err(|e| write_err(&dest, e))?;
-            written.push(on_disk);
-            bytes += s.bytes.len() as u64;
+
+    if plan.verify {
+        return materialize_verified(bundle, plan, out);
+    }
+
+    let rebuilt = match crate::verify::materialize::rebuild_from_bundle(&bundle) {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::error!(subject = "closure", error = %e, "the retained blobs cannot rebuild the bundle");
+            let summary = rebuild_only_summary(&plan.artifact, &out, 0, &[], 0, false, Some(&e));
+            return Ok((summary, ExitCode::AssertionFailed));
         }
-    }
-    written.sort();
-    tracing::info!(
-        artifact = %plan.artifact.display(),
-        out = %out.display(),
-        files = written.len(),
+    };
+    let (written, bytes) = write_rebuilt(&out, &plan.artifact, &rebuilt)?;
+    let summary = rebuild_only_summary(
+        &plan.artifact,
+        &out,
+        rebuilt.len(),
+        &written,
         bytes,
-        "rebuilt both files from chunks/"
+        true,
+        None,
     );
-    let verdict = Verdict::of(&report);
-    let summary = Record::summary("materialize")
-        .set("result", if verdict.ok() { "pass" } else { "fail" })
-        .set("artifact", plan.artifact.as_path())
-        .set("out", out.as_path())
-        .set("captures_rebuilt", report.rebuilt.len() as u64)
-        .set("files_written", written.len() as u64)
-        .set("bytes_written", bytes)
-        .set("first_file", written.first().cloned().unwrap_or_default())
-        .set("last_file", written.last().cloned().unwrap_or_default())
-        .set("checks_total", verdict.total)
-        .set("checks_passed", verdict.passed)
-        .set("checks_failed", verdict.failed)
-        .set("agrees_with_recording", verdict.agrees)
-        .set("exit_code", verdict.recorded_exit_code().code());
-    if let Some(h) = &verdict.headline {
-        return Ok((summary.set("detail", h.clone()), verdict.exit_code()));
-    }
-    Ok((summary, verdict.exit_code()))
+    Ok((summary, ExitCode::Ok))
 }
 
 /// `gircap list` — index every capture under a root.

@@ -226,6 +226,18 @@ pub struct MaterializeArgs {
     #[arg(long, value_name = "DIR")]
     pub out: Option<PathBuf>,
 
+    /// Run the full bundle verifier before writing.
+    ///
+    /// By default `materialize` only rebuilds from `chunks/` and writes the two
+    /// trees: it does not re-hash the listed files, re-read and measure every
+    /// blob, compare against the shipped `game/`/`expected/` bytes or cross-check
+    /// the recording. Its summary says `verification=rebuild_only` and names the
+    /// checks it skipped. This flag runs the full verifier as well and keeps the
+    /// complete `checks_*` / `agrees_with_recording` verdict. Use `gircap verify`
+    /// when no files should be written at all.
+    #[arg(long)]
+    pub verify: bool,
+
     #[command(flatten)]
     pub common: CommonArgs,
 }
@@ -822,6 +834,11 @@ mod tests {
         assert_eq!(m.artifact, PathBuf::from("a"));
         assert_eq!(m.out, Some(PathBuf::from("b")));
         assert_eq!(m.common.log_level, Level::Trace);
+
+        let Cmd::Materialize(m) = parse(&["materialize", "--artifact", "a", "--verify"]).cmd else {
+            panic!("expected materialize")
+        };
+        assert!(m.verify, "--verify opts back into the full verifier");
 
         let Cmd::List(l) = parse(&["list", "--root", "artifacts"]).cmd else {
             panic!("expected list")

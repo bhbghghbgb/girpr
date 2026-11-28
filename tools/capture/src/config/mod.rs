@@ -761,6 +761,9 @@ pub struct MaterializePlan {
     pub artifact: PathBuf,
     /// Where to write, if not beside the bundle.
     pub out: Option<PathBuf>,
+    /// Whether to run the full verifier before writing instead of only
+    /// rebuilding from `chunks/`.
+    pub verify: bool,
 }
 
 /// Resolve `gircap verify`'s arguments.
@@ -785,6 +788,7 @@ pub fn materialize_plan(args: &MaterializeArgs) -> Result<MaterializePlan> {
     Ok(MaterializePlan {
         artifact: args.artifact.clone(),
         out,
+        verify: args.verify,
     })
 }
 

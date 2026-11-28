@@ -297,6 +297,29 @@ pub fn rebuild_all(
     )
 }
 
+/// Rebuild a bundle's two trees without running the full verifier.
+///
+/// This is the seam `gircap materialize` uses when the caller only wants bytes
+/// on disk: the index grouping is built once and each retained blob is read and
+/// decoded once through the memoizing [`ChunkSource`] inside
+/// [`rebuild_all_with`]. The full verifier ([`super::report::reverify`]) layers
+/// the other checks on top of the same rebuild — re-hashing every file listed
+/// in `checksums.json` (A16), re-reading and measuring every blob (A6),
+/// comparing the rebuilt bytes against the shipped `game/`/`expected/` trees
+/// (A18), the per-pair A7/A8/A11/A13 checks, the document checks (A17 and
+/// coverage) and the cross-check against the capture's recording. None of that
+/// is needed to write files, so callers that need those verdicts must use
+/// `reverify` explicitly.
+pub fn rebuild_from_bundle(bundle: &super::bundle::Bundle) -> Result<Vec<Pair>, String> {
+    rebuild_all_with(
+        &ChunksByFile::build(&bundle.index),
+        &bundle.root,
+        &bundle.index,
+        &bundle.patchmaps,
+        bundle.manifest.max_decompressed_bytes,
+    )
+}
+
 /// [`rebuild_all`] with the index grouping supplied by its caller.
 ///
 /// `verify` cross-checks each patchmap's plan against the same index references

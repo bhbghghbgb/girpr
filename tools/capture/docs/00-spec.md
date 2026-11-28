@@ -827,9 +827,18 @@ gircap capture
   [--no-log-file] [--output text|json]
 
 gircap verify      --artifact <DIR>            # re-derive A6,A7,A8,A11,A13,A16,A17,A18,A20, no network
-gircap materialize --artifact <DIR> [--out DIR] # rebuild old/new files from chunks/, no network
+gircap materialize --artifact <DIR> [--out DIR] [--verify] # rebuild old/new files from chunks/, no network; --verify adds the full verifier
 gircap list        --root <DIR>               # index every capture under a root
 ```
+
+`materialize` writes files, so its default path only rebuilds from `chunks/`:
+the summary carries `verification=rebuild_only`, `checks_derived=A11` (the
+tiling the rebuild enforces) and `checks_skipped=` naming every id the full
+verifier would have reported, with `agrees_with_recording=not_checked`. The
+verdict (`result`, `checks_*`, `exit_code`) is still explicit. `--verify` runs
+the full verifier as well and reports `verification=full` with the complete
+`checks_*` counts and the boolean `agrees_with_recording`; `gircap verify` is
+the command for checking a bundle without writing anything.
 
 ### Exit codes
 
