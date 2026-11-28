@@ -23,27 +23,29 @@ use crate::util::elapsed_s;
 use super::entry::{EffRec, ScanStats, SideEntry, SideScan, merge_row};
 use super::side::{OpenSide, Side};
 
-/// Diagnostic view of a row's known algorithm names.
+/// Diagnostic view of a hash result's known algorithm names.
 ///
 /// `trace!` is lazy, but when it is on this ran once per hashed file. The old
-/// field collected a `Vec<HashAlg>` first; this writes the names straight into
-/// the record. The spelling is the one `HashAlg`'s `Debug` already pins — quoted
-/// command-line names inside `Some([...])` — so a log grep cannot tell the
-/// difference.
-struct AlgoNames<'a>(Option<&'a DigestSet>);
+/// field collected a `Vec<HashAlg>` inside `Result::map`; this writes the names
+/// straight into the record instead. The spelling stays exactly the one the
+/// `Result` had — `Ok(["md5", ...])` or `Err(...)` — so a log grep cannot tell
+/// the difference.
+struct AlgoNames<'a, E>(std::result::Result<&'a DigestSet, &'a E>);
 
-impl std::fmt::Debug for AlgoNames<'_> {
+impl<E: std::fmt::Debug> std::fmt::Debug for AlgoNames<'_, E> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Some(set) = self.0 else {
-            return f.write_str("None");
-        };
-        f.write_str("Some(")?;
-        let mut list = f.debug_list();
-        for (algo, _) in set.iter() {
-            list.entry(&algo);
+        match self.0 {
+            Ok(set) => {
+                f.write_str("Ok(")?;
+                let mut list = f.debug_list();
+                for (algo, _) in set.iter() {
+                    list.entry(&algo);
+                }
+                list.finish()?;
+                f.write_str(")")
+            }
+            Err(e) => f.debug_tuple("Err").field(&e).finish(),
         }
-        list.finish()?;
-        f.write_str(")")
     }
 }
 
@@ -179,7 +181,7 @@ pub fn resolve_folder(
                         .with_context(|| format!("hash {}", path.display()));
                     trace!(
                         rel = %rel,
-                        algos = ?AlgoNames(r.as_ref().ok()),
+                        algos = ?AlgoNames(r.as_ref()),
                         "hashed"
                     );
                     r?
@@ -373,17 +375,17 @@ pub fn resolve_side(
 mod tests {
     use super::*;
 
-    /// The field is still rendered as `Some(["md5", ...])` / `None`, so a grep
-    /// of the existing "hashed" records keeps working after the Vec is removed.
+    /// The field is still rendered as `Ok(["md5", ...])` / `Err(...)`, the two
+    /// spellings the `Result` had before the Vec was removed, so a grep of the
+    /// existing "hashed" records keeps working.
     #[test]
     fn algo_names_debug_keeps_the_pinned_log_spelling() {
         let mut set = DigestSet::default();
         set.insert_named("md5", &[1u8; 16]);
         set.insert_named("sha256", &[2u8; 32]);
-        assert_eq!(
-            format!("{:?}", AlgoNames(Some(&set))),
-            "Some([\"md5\", \"sha256\"])"
-        );
-        assert_eq!(format!("{:?}", AlgoNames(None)), "None");
+        let ok: std::result::Result<&DigestSet, &anyhow::Error> = Ok(&set);
+        assert_eq!(format!("{:?}", AlgoNames(ok)), "Ok([\"md5\", \"sha256\"])");
+        let err = anyhow::anyhow!("hash failed");
+        assert_eq!(format!("{:?}", AlgoNames(Err(&err))), "Err(hash failed)");
     }
 }
