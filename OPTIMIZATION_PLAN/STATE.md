@@ -25,7 +25,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T10 | `tasks/T10-redundant-seeks.md` | completed | perf(io): seek once for a contiguous zero-fill | `zero_bounded` now seeks once before the loop (2048→1 seeks for 1 GiB); copy path unchanged: two-fd sequential variant measured 6–8 ms slower on this host and was deferred with a follow-up; overlap and durability contracts pinned by new tests. Reviewed and kept at CP4. |
 | T11 | `tasks/T11-metadata-reuse.md` | completed | perf(lock): share one metadata read and fold the FNV key once; perf(leaves): resolve hard-link info from one open handle | One metadata source in lock/hardlink paths, identity owned instead of duplicated, FNV key folded in one write with no second UTF-8 check; identity facts, pinning, lock scope and key bytes pinned by tests. F26 one-write fold measured ~17% slower with one extra allocation on this host; flagged as reversal candidate. Reviewed and kept at CP5. |
 | T12 | `tasks/T12-temp-and-atomic-syscalls.md` | completed | perf(repair): reuse one metadata read in the temp gates and scan; perf(path): skip redundant create_dir_all for a known parent | Temp skip/promote and scan mtime gates take length/mtime and digest from one handle; atomic publish skips `create_dir_all` for a known parent via `is_dir()`; fsync/rename ordering, temp naming and TOCTOU narrowing verified. Reviewed and kept at CP5. |
-| T13 | `tasks/T13-placement-folded-index.md` | in progress | — | — |
+| T13 | `tasks/T13-placement-folded-index.md` | pending review | perf(persistent-plan): fold the base index once instead of per row | `BaseIndex` folds every base rel once with Windows-style `fold_ascii_case(rel, true)` on all hosts; first folded match wins via `or_insert` in the original iteration order; O(N+M) instead of O(N×M). |
 | T14 | `tasks/T14-persistent-plan-plumbing.md` | todo | — | — |
 | T15 | `tasks/T15-girsync-dry-run-snapshot.md` | todo | — | — |
 | T16 | `tasks/T16-girsync-memory-hygiene.md` | todo | — | — |
@@ -103,6 +103,9 @@ table with a one-line reason in persistent context below.
 | FU42 | T12 | If a shared `scan_file`-with-metadata helper gains more callers, factor the duplicated absence/error spelling in `scan_one` into util-hash. | proposed |
 | FU43 | T12 | Consider a caller-owned parent set only if profiling shows `parent.is_dir()` is hot at very large publish fan-out; the local check avoids API churn and T14 coordination. | proposed |
 | FU44 | CP5 review | On Windows `handle_facts` now propagates a `GetFileInformationByHandle` failure as an error where the old code silently left the lock body alone; both are fail-closed, so no contract change. Optionally document this or make the result `Option`-based in a maintenance sweep. | proposed |
+| FU45 | T13 | Re-measure on a non-Windows host with a production-sized base map before treating the wall ratios as portable; the fold rule is host-independent by construction. | proposed |
+| FU46 | T13 | If a future caller needs the same lookup outside `build_plan`, produce the folded index at the `base_md5_map` seam while keeping the Windows-fold policy in the placement leaf. | proposed |
+| FU47 | T13 | Add structured diagnostics for lookup/index size only if an operator need appears; would require a diagnostic-contract update. | proposed |
 
 ## Maintenance
 
