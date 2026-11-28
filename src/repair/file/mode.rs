@@ -91,6 +91,7 @@ mod tests {
             game_dir: std::path::PathBuf::new(),
             root: None,
             http: reqwest::Client::new(),
+            decoders: Arc::new(girpr_fetch::sophon::DecodePool::new()),
             plan: Arc::new(RepairPlan::from_files("", Vec::new())),
             local_map: Arc::new(LocalChunkMap::new()),
             scan: None,

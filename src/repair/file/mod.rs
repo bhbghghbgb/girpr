@@ -380,6 +380,7 @@ pub async fn repair_all(inputs: RepairInputs) -> Summary {
         game_dir,
         root,
         http,
+        decoders: Arc::new(girpr_fetch::sophon::DecodePool::new()),
         plan: Arc::clone(&plan),
         local_map,
         scan,
@@ -655,6 +656,9 @@ struct FileCtx {
     /// its message.
     root: Option<util::PathRoot>,
     http: reqwest::Client,
+    /// Decode contexts reused across this run's chunk fetches. The pool grows
+    /// to the number of chunks in flight and then stops allocating.
+    decoders: Arc<girpr_fetch::sophon::DecodePool>,
     plan: Arc<RepairPlan>,
     local_map: Arc<LocalChunkMap>,
     /// The plan-phase scan, when `--scan` ran. Shared by every file task.

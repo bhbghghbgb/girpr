@@ -3,7 +3,8 @@ use futures_util::{StreamExt, stream::Stream};
 use girpr_chunk_verify::digest_matches;
 use girpr_digest::{Algorithms, Md5, Sink};
 use prost::Message;
-use std::io::Write;
+use std::io::{self, Write};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use crate::hyp::ChunkManifestMeta;
@@ -375,6 +376,69 @@ enum StreamError {
     Content(anyhow::Error),
 }
 
+/// Reusable zstd decompression contexts, shared by the chunk fetches of one
+/// repair run.
+///
+/// `zstd::stream::write::Decoder` has no reset of its own, but its
+/// `with_context` constructor resets the borrowed context's *session* and keeps
+/// its parameters and dictionary. Chunks all use the default window and no
+/// dictionary, so handing a context from one chunk to the next is safe: no
+/// frame state, pledged size or dictionary leaks across the reuse. Only the
+/// cheap writer wrapper is rebuilt per chunk; the expensive context is not.
+///
+/// A context is checked out for one attempt and handed back after the stream
+/// ends, on both the success and the failure path. The pool never holds a lock
+/// across an await: the lock is taken only to pop or push a context.
+pub struct DecodePool {
+    contexts: Mutex<Vec<zstd::zstd_safe::DCtx<'static>>>,
+}
+
+impl Default for DecodePool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DecodePool {
+    /// An empty pool: contexts are created on first demand and then reused, so
+    /// creation cannot fail for a file that never downloads a chunk.
+    pub fn new() -> Self {
+        Self {
+            contexts: Mutex::new(Vec::new()),
+        }
+    }
+
+    #[cfg(test)]
+    fn pooled(&self) -> usize {
+        self.contexts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len()
+    }
+
+    /// Pop a context or create one when the pool is empty.
+    fn acquire(&self) -> io::Result<zstd::zstd_safe::DCtx<'static>> {
+        match self
+            .contexts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop()
+        {
+            Some(context) => Ok(context),
+            None => zstd::zstd_safe::DCtx::try_create()
+                .ok_or_else(|| io::Error::from(io::ErrorKind::OutOfMemory)),
+        }
+    }
+
+    /// Hand a context back for the next attempt or chunk.
+    fn release(&self, context: zstd::zstd_safe::DCtx<'static>) {
+        self.contexts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(context);
+    }
+}
+
 /// The inputs of one streamed chunk fetch.
 ///
 /// The URL prefix and chunk id name the object; `expected` and
@@ -392,6 +456,8 @@ pub struct ChunkFetch<'a, S: ChunkSink> {
     pub base: &'a reqwest::Url,
     /// The chunk id appended to the prefix.
     pub id: &'a str,
+    /// Reusable decode contexts, shared across the run's chunk fetches.
+    pub decoders: &'a DecodePool,
     /// The expected decompressed size, enforced as the bytes go.
     pub expected: u64,
     /// The compressed bytes reserved for the body.
@@ -449,6 +515,7 @@ pub async fn stream_chunk_to<S: ChunkSink>(fetch: ChunkFetch<'_, S>) -> Result<C
         backoff,
         base,
         id,
+        decoders,
         expected,
         max_compressed,
         consumed,
@@ -471,6 +538,7 @@ pub async fn stream_chunk_to<S: ChunkSink>(fetch: ChunkFetch<'_, S>) -> Result<C
                     backoff,
                     base,
                     id,
+                    decoders,
                     expected,
                     max_compressed,
                     consumed: &mut *consumed,
@@ -537,14 +605,23 @@ async fn try_stream_chunk<S: ChunkSink>(
     if let Err(e) = fetch.sink.restart() {
         return Retry::Fatal(anyhow::anyhow!("reset the chunk sink: {e}"));
     }
-    let digest = match stream_body(
+    // The context is checked out for this attempt only. `with_context` resets
+    // its session before use (dictionary and parameters are kept), so a retry
+    // or the next chunk starts a fresh frame without a fresh allocation.
+    let mut context = match fetch.decoders.acquire() {
+        Ok(context) => context,
+        Err(e) => return Retry::Fatal(anyhow::anyhow!("zstd decoder: {e}")),
+    };
+    let streamed = stream_body_with_context(
         resp.bytes_stream(),
         Some(fetch.expected),
         Some(fetch.max_compressed),
         &mut *fetch.sink,
+        &mut context,
     )
-    .await
-    {
+    .await;
+    fetch.decoders.release(context);
+    let digest = match streamed {
         Ok(v) => {
             let total = fetch.consumed.saturating_add(v.compressed_bytes);
             *fetch.consumed = total;
@@ -596,7 +673,7 @@ struct StreamFailure {
 /// file, the caller must poll from a blocking context — see the contract on
 /// [`stream_chunk_to`].
 async fn stream_body<S, B, E>(
-    mut body: S,
+    body: S,
     expected: Option<u64>,
     max_compressed: Option<u64>,
     sink: &mut impl ChunkSink,
@@ -606,12 +683,38 @@ where
     B: AsRef<[u8]>,
     E: std::fmt::Display,
 {
+    // The manifest path and the direct tests fetch one blob at a time; they
+    // still pay for a decoder of their own. Chunk fetches share a pooled
+    // context through `stream_body_with_context` instead.
+    let mut context = zstd::zstd_safe::DCtx::try_create()
+        .ok_or_else(|| io::Error::from(io::ErrorKind::OutOfMemory))
+        .map_err(|e| StreamFailure {
+            error: StreamError::Content(anyhow::anyhow!("zstd decoder: {e}")),
+            compressed_bytes: 0,
+        })?;
+    stream_body_with_context(body, expected, max_compressed, sink, &mut context).await
+}
+
+/// [`stream_body`] with a caller-owned decode context.
+///
+/// `with_context` resets only the session: no dictionary is loaded and no
+/// window parameter is changed here, so the borrowed context is equivalent to
+/// a freshly constructed one at this seam.
+async fn stream_body_with_context<S, B, E>(
+    mut body: S,
+    expected: Option<u64>,
+    max_compressed: Option<u64>,
+    sink: &mut impl ChunkSink,
+    context: &mut zstd::zstd_safe::DCtx<'static>,
+) -> Result<ChunkDigest, StreamFailure>
+where
+    S: Stream<Item = Result<B, E>> + Unpin,
+    B: AsRef<[u8]>,
+    E: std::fmt::Display,
+{
     let hashing = HashingWriter::new(&mut *sink, expected);
     let mut compressed = 0u64;
-    let mut dec = zstd::stream::write::Decoder::new(hashing).map_err(|e| StreamFailure {
-        error: StreamError::Content(anyhow::anyhow!("zstd decoder: {e}")),
-        compressed_bytes: compressed,
-    })?;
+    let mut dec = zstd::stream::write::Decoder::with_context(hashing, context);
     while let Some(piece) = body.next().await {
         let bytes = match piece {
             Ok(b) => b,
@@ -839,6 +942,55 @@ mod tests {
             compressed.len() as u64,
             "the compressed count is what came off the wire"
         );
+    }
+
+    /// A context returned to the pool after a *failed* frame is still safe for
+    /// a different frame. `with_context` resets the session on checkout, so a
+    /// torn body cannot leak window or dictionary state into the next chunk.
+    #[tokio::test]
+    async fn a_pooled_decoder_resets_after_a_torn_frame() {
+        let pool = DecodePool::new();
+        let first = frame(&vec![0x11; 2_048]);
+        let second_bytes = vec![0x22; 4_096];
+        let second = frame(&second_bytes);
+
+        {
+            let mut context = pool.acquire().expect("a decode context");
+            let mut sink = Vec::new();
+            let body = futures_util::stream::iter(pieces(&first[..first.len() - 2], 512));
+            assert!(
+                stream_body_with_context(
+                    body,
+                    Some(2_048),
+                    Some(first.len() as u64),
+                    &mut sink,
+                    &mut context,
+                )
+                .await
+                .is_err(),
+                "a truncated frame must fail"
+            );
+            pool.release(context);
+        }
+        assert_eq!(pool.pooled(), 1, "the failed context is back in the pool");
+
+        {
+            let mut context = pool.acquire().expect("the same decode context");
+            let mut sink = Vec::new();
+            let body = futures_util::stream::iter(pieces(&second, 512));
+            stream_body_with_context(
+                body,
+                Some(second_bytes.len() as u64),
+                Some(second.len() as u64),
+                &mut sink,
+                &mut context,
+            )
+            .await
+            .expect("the next frame decodes");
+            pool.release(context);
+            assert_eq!(sink, second_bytes, "no frame state leaked across reuse");
+        }
+        assert_eq!(pool.pooled(), 1, "no extra context was allocated");
     }
 
     /// A sink that records the length of each `write` call instead of keeping
