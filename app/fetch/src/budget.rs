@@ -13,6 +13,8 @@
 //! records the largest in-flight body total seen by the budget. That figure is
 //! observability for tests and diagnostics: the count pools are the bound.
 
+use std::fmt;
+use std::ops::Deref;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -94,7 +96,7 @@ impl ManifestBudget {
         self.peak_bytes
             .fetch_max(previous.saturating_add(body_bytes), Ordering::Relaxed);
         Some(ManifestPermit {
-            _permit: permit,
+            slot: Some(permit),
             body_bytes,
             in_flight_bytes: Arc::clone(&self.in_flight_bytes),
         })
@@ -120,16 +122,73 @@ impl Default for ManifestBudget {
 /// One charged slot. Dropping it releases both the semaphore permit and the
 /// byte accounting, including on cancellation.
 pub struct ManifestPermit {
-    _permit: OwnedSemaphorePermit,
+    slot: Option<OwnedSemaphorePermit>,
     body_bytes: usize,
     in_flight_bytes: Arc<AtomicUsize>,
+}
+
+impl ManifestPermit {
+    /// Release the concurrency slot now that the fetch is done, while keeping
+    /// the byte charge alive. The charge stays with the fetched value until it
+    /// is consumed, so a decoded body buffered in a `FuturesOrdered` remains
+    /// charged to the budget without holding a slot a sibling still needs.
+    pub fn release_slot(&mut self) {
+        // Dropping the owned permit returns this slot to the reserved pool.
+        self.slot = None;
+    }
 }
 
 impl Drop for ManifestPermit {
     fn drop(&mut self) {
         self.in_flight_bytes
             .fetch_sub(self.body_bytes, Ordering::Relaxed);
-        // The semaphore permit field drops with `self`.
+        // The semaphore slot field drops with `self`.
+    }
+}
+
+/// A fetched manifest-sized value that carries its budget permit until it is
+/// consumed. Bytes retained in a `FuturesOrdered` result buffer stay charged;
+/// the concurrency slot is freed as soon as the fetch completes so a waiting
+/// sibling can start.
+pub struct Budgeted<T> {
+    pub value: T,
+    permit: Option<ManifestPermit>,
+}
+
+impl<T> Budgeted<T> {
+    /// Pair a fetched value with the permit charged for its body. `None` means
+    /// the budget's semaphore was closed and the fetch ran uncharged, as before.
+    pub fn new(value: T, permit: Option<ManifestPermit>) -> Self {
+        Self { value, permit }
+    }
+
+    /// Free the concurrency slot without dropping the byte charge.
+    pub fn release_slot(&mut self) {
+        if let Some(permit) = self.permit.as_mut() {
+            permit.release_slot();
+        }
+    }
+
+    /// Consume the value, dropping the permit and returning its bytes to the
+    /// budget.
+    pub fn into_inner(self) -> T {
+        self.value
+    }
+}
+
+impl<T: fmt::Debug> fmt::Debug for Budgeted<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Budgeted")
+            .field("value", &self.value)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<T> Deref for Budgeted<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.value
     }
 }
 
@@ -181,5 +240,39 @@ mod tests {
             .await
             .is_err()
         );
+    }
+
+    /// A buffered result keeps its byte charge after its concurrency slot is
+    /// freed, so a waiting fetch of the same class can start while the retained
+    /// body is still charged. Consuming the value returns the bytes.
+    #[tokio::test]
+    async fn releasing_the_slot_keeps_the_buffered_body_charged() {
+        let budget = ManifestBudget::new();
+        let first = budget
+            .acquire(ManifestPriority::Required, 1024)
+            .await
+            .expect("a required slot");
+        let second = budget
+            .acquire(ManifestPriority::Required, 2048)
+            .await
+            .expect("the other required slot");
+        // The first fetch finished: its body stays buffered with its charge,
+        // but its slot is freed so the next descriptor can start.
+        let mut buffered = Budgeted::new((), Some(first));
+        buffered.release_slot();
+
+        let third = budget
+            .acquire(ManifestPriority::Required, 4096)
+            .await
+            .expect("the slot released by the buffered fetch");
+        assert_eq!(budget.in_flight_bytes(), 1024 + 2048 + 4096);
+        assert_eq!(budget.peak_bytes(), 1024 + 2048 + 4096);
+
+        // Consuming the buffered value drops only its own charge.
+        buffered.into_inner();
+        assert_eq!(budget.in_flight_bytes(), 2048 + 4096);
+        drop(second);
+        drop(third);
+        assert_eq!(budget.in_flight_bytes(), 0);
     }
 }

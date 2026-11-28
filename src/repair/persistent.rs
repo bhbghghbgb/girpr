@@ -217,8 +217,11 @@ pub async fn fetch_manifests(
     fetched
         .into_iter()
         .map(|f| {
+            // The body stayed charged while it was buffered and through parse;
+            // only now that the rows are owned is the charge returned.
             let rows = parse_manifest(&f.descriptor, &f.raw)
                 .map_err(|e| RunFailure::metadata(e.context("persistent manifest")))?;
+            let f = f.into_inner();
             Ok(ManifestInput {
                 descriptor: f.descriptor,
                 raw: f.raw,

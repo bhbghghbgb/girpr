@@ -32,7 +32,7 @@ use girpr_chunk_verify::{WholeFileVerdict, verify_whole_file};
 use girpr_digest::{Algorithms, DigestBytes, Md5, hash_reader};
 use girpr_dispatch::ManifestDescriptor;
 
-use crate::budget::{ManifestBudget, ManifestPriority};
+use crate::budget::{Budgeted, ManifestBudget, ManifestPriority};
 use girpr_persistent_plan::{ObservedDigest, PersistentRow, parse_rows, verify_observed};
 use girpr_util_path::atomic::write_atomic_with;
 use girpr_util_path::readonly::{ReadOnlyOutcome, clear_readonly};
@@ -186,12 +186,18 @@ pub async fn fetch_manifest(
 /// run concurrently, so the error returned is the first failure in input
 /// order, not the first one to finish. Returning on that error drops the
 /// remaining futures instead of waiting out a slow sibling.
+///
+/// Each fetched body keeps its byte charge until it is consumed, so bytes
+/// buffered in the ordered results stay charged through parse. The concurrency
+/// slot is released as soon as the fetch finishes, exactly when it was before,
+/// letting a waiting descriptor start without losing the charge on the body
+/// already in hand.
 pub async fn fetch_all_manifests(
     client: &reqwest::Client,
     backoff: &BackoffPolicy,
     descriptors: &[ManifestDescriptor; 3],
     budget: &ManifestBudget,
-) -> Result<Vec<FetchedManifest>> {
+) -> Result<Vec<Budgeted<FetchedManifest>>> {
     let mut results = descriptors
         .iter()
         .map(|descriptor| {
@@ -200,8 +206,13 @@ pub async fn fetch_all_manifests(
                 .unwrap_or(MAX_MANIFEST_BYTES)
                 .min(MAX_MANIFEST_BYTES);
             Box::pin(async move {
-                let _slot = budget.acquire(ManifestPriority::Required, bytes).await;
-                fetch_manifest(client, backoff, descriptor).await
+                let permit = budget.acquire(ManifestPriority::Required, bytes).await;
+                let manifest = fetch_manifest(client, backoff, descriptor).await?;
+                let mut fetched = Budgeted::new(manifest, permit);
+                // The fetch is done: free its slot for a waiting descriptor,
+                // but keep the byte charge on the body until parse consumes it.
+                fetched.release_slot();
+                Ok::<_, anyhow::Error>(fetched)
             })
         })
         .collect::<FuturesOrdered<_>>();
@@ -675,8 +686,9 @@ mod tests {
     }
 
     /// Three delayed descriptors overlap under the two required slots. The
-    /// wall time is the slow pair, not the sum of all three bodies; the byte
-    /// counter proves no third body was resident at the peak.
+    /// wall time is the slow pair, not the sum of all three bodies. Every
+    /// returned body keeps its byte charge until consumed, so the budget sees
+    /// all three resident bodies even though only two slots are ever held.
     #[tokio::test]
     async fn three_descriptors_overlap_under_the_shared_budget() {
         let delay = Duration::from_millis(250);
@@ -706,12 +718,24 @@ mod tests {
             wall < Duration::from_millis(700),
             "two slots should overlap three 250 ms bodies: {wall:?}"
         );
-        assert!(
-            budget.peak_bytes() <= RES.len() + DATA.len(),
-            "at most two bodies in flight: {}",
+        let all = RES.len() + DATA.len() + SILENCE.len();
+        assert_eq!(
+            budget.peak_bytes(),
+            all,
+            "all three retained bodies stay charged: {}",
             budget.peak_bytes()
         );
-        assert_eq!(budget.in_flight_bytes(), 0, "every slot was released");
+        assert_eq!(
+            budget.in_flight_bytes(),
+            all,
+            "the returned bodies still carry their byte charge"
+        );
+        drop(got);
+        assert_eq!(
+            budget.in_flight_bytes(),
+            0,
+            "consuming the results returns every byte charge"
+        );
     }
 
     /// The first descriptor fails slowly with a body gate; the second fails
