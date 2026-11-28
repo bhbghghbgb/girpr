@@ -285,12 +285,17 @@ fn run_update_then_compare_equal() {
         sync_mtime(&dir.join(rel), &mirror.join(rel));
     }
 
-    let code = cmd_compare(compare(dir.clone(), mirror.clone()), &log()).unwrap();
+    // Neither compare asserts on a cache file or a backup — only the exit code.
+    // The first compares two folders, so both sides take the shared in-memory
+    // backend and no 1 MB redb file is opened. The second still reads the record
+    // from its real file (a record is always a real file); only its folder side
+    // stays in memory.
+    let code = cmd_compare(compare_mem(dir.clone(), mirror.clone()), &log()).unwrap();
     assert_eq!(code, 0);
 
     // Record vs folder is equal without touching anything else.
     let record = dir.join(girsync::cache::CACHE_PREFIX);
-    let code = cmd_compare(compare(record, mirror), &log()).unwrap();
+    let code = cmd_compare(compare_mem(record, mirror), &log()).unwrap();
     assert_eq!(code, 0);
 }
 
@@ -308,34 +313,39 @@ fn run_compare_rejects_same_cache() {
     let t = temp_root("cmp_self");
     let dir = t.subdir("a");
     wfile(&dir, "a.txt", b"hello");
-    cmd_update(update(dir.clone()), &log()).unwrap();
+    // The collision rule compares canonical cache paths and runs before either
+    // side opens, so no assertion here is about a cache file or a backup. Seed
+    // the record once to keep a real cache at the named path; every comparison
+    // then uses the in-memory backend — the refusals never reach an open, and
+    // the one successful pair needs no 1 MB redb file.
+    seed_file_cache(&dir, "a.txt", true);
     let record = dir.join(girsync::cache::CACHE_PREFIX);
 
     // The same folder on both sides.
-    assert!(cmd_compare(compare(dir.clone(), dir.clone()), &log()).is_err());
+    assert!(cmd_compare(compare_mem(dir.clone(), dir.clone()), &log()).is_err());
     // The same record on both sides.
     assert!(
-        cmd_compare(compare(record.clone(), record.clone()), &log()).is_err(),
+        cmd_compare(compare_mem(record.clone(), record.clone()), &log()).is_err(),
         "one record cannot be compared against itself"
     );
     // A folder and the record inside it, in either order.
     assert!(
-        cmd_compare(compare(dir.clone(), record.clone()), &log()).is_err(),
+        cmd_compare(compare_mem(dir.clone(), record.clone()), &log()).is_err(),
         "the record is the dst folder's own cache"
     );
     assert!(
-        cmd_compare(compare(record.clone(), dir.clone()), &log()).is_err(),
+        cmd_compare(compare_mem(record.clone(), dir.clone()), &log()).is_err(),
         "the record is the src folder's own cache"
     );
     // Two spellings of one folder are one target, not two.
     std::fs::create_dir_all(dir.join("sub")).unwrap();
     let spelled = dir.join("sub").join("..");
-    assert!(cmd_compare(compare(dir.clone(), spelled), &log()).is_err());
+    assert!(cmd_compare(compare_mem(dir.clone(), spelled), &log()).is_err());
 
     // A genuinely different folder on the other side still works.
     let other = t.subdir("b");
     wfile(&other, "a.txt", b"hello");
-    assert!(cmd_compare(compare(dir.clone(), other), &log()).is_ok());
+    assert!(cmd_compare(compare_mem(dir.clone(), other), &log()).is_ok());
 }
 
 #[test]
@@ -504,7 +514,10 @@ fn compare_self_accepts_dry_run_with_a_warning() {
     let t = temp_root("cs_dry");
     let dir = t.subdir("a");
     wfile(&dir, "a.txt", b"hello");
-    cmd_update(update(dir.clone()), &log()).unwrap();
+    // The byte-identity assertion below is the subject, so the cache stays a
+    // real file. Seeding one row gives compare-self a real record to open
+    // read-only without paying for a full `update` rebuild to create it.
+    seed_file_cache(&dir, "a.txt", true);
     let cache = dir.join(CACHE_PREFIX);
     let before = bytes(&cache);
 
