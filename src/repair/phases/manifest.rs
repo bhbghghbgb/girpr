@@ -14,9 +14,9 @@
 //! bounded: one decoded manifest can be tens of MiB, so opening every fetch at
 //! once would trade latency for peak memory. The bound is a small dedicated
 //! cap, not the file-worker count, and is shared by every fan-out of a run via
-//! [`ManifestBudget`]: the latest and local phases run together without doubling
-//! the number of decoded manifests held at once. Results are put back in
-//! selection order as they arrive, so the plan's per-manifest order and the
+//! [`ManifestBudget`]. Its two reserved pools keep best-effort local and patch
+//! fetches from taking the slots required manifests need. Results are put back
+//! in selection order as they arrive, so the plan's per-manifest order and the
 //! error `fetch_latest` reports do not depend on completion order. Once the
 //! first failure in selection order is settled, the remaining fetches are
 //! dropped instead of waited out.
@@ -38,47 +38,15 @@ use crate::sophon::{self, SophonChunkFile, WantedManifest};
 
 use crate::config::RunFailure;
 
-/// The most manifests fetched at once.
-///
-/// One decoded manifest can be tens of MiB, so this is deliberately much
-/// smaller than the file-worker count: the point is to overlap the network
-/// latency of a handful of blobs, not to hold every manifest in memory at
-/// its peak decode size.
-const MAX_MANIFEST_CONCURRENCY: usize = 4;
+// The budget is owned by the fetch crate so the patch and persistent fetches
+// charge the same four slots as these two fan-outs; the old path is re-exported
+// unchanged for the product caller and the tests here.
+pub use girpr_fetch::budget::{ManifestBudget, ManifestPriority};
 
-/// The manifest fan-out for a run, bounded by [`MAX_MANIFEST_CONCURRENCY`].
-fn manifest_concurrency(jobs: usize) -> usize {
-    jobs.clamp(1, MAX_MANIFEST_CONCURRENCY)
-}
-
-/// A run-wide fetch budget shared by every manifest fan-out.
-///
-/// The latest-manifest and local-reuse fan-outs are fetched together, so a
-/// per-phase cap would allow twice as many decoded manifests in memory at once.
-/// One semaphore keeps the total in flight at [`MAX_MANIFEST_CONCURRENCY`] — the
-/// same peak a single phase had before they overlapped — while still letting a
-/// fetch start as soon as a slot frees rather than waiting for a phase barrier.
-#[derive(Clone)]
-pub struct ManifestBudget(Arc<Semaphore>);
-
-impl ManifestBudget {
-    /// A fresh budget with [`MAX_MANIFEST_CONCURRENCY`] permits.
-    pub fn new() -> Self {
-        Self(Arc::new(Semaphore::new(MAX_MANIFEST_CONCURRENCY)))
-    }
-
-    /// Hold a slot until the fetch (and its decode) finishes. The owned
-    /// semaphore is never closed; a closed one would only mean no cap, so an
-    /// error is treated as "no permit" rather than a panic.
-    async fn acquire(&self) -> Option<tokio::sync::SemaphorePermit<'_>> {
-        self.0.acquire().await.ok()
-    }
-}
-
-impl Default for ManifestBudget {
-    fn default() -> Self {
-        Self::new()
-    }
+/// The manifest fan-out for one branch, bounded by that branch's share of the
+/// run-wide budget (two required + two best-effort slots by default).
+fn manifest_concurrency(jobs: usize, capacity: usize) -> usize {
+    jobs.clamp(1, capacity)
 }
 
 /// Which build's manifests a fan-out belongs to, for the log line.
@@ -94,6 +62,14 @@ impl BuildKind {
         match self {
             Self::Latest => "manifest",
             Self::Local => "local manifest",
+        }
+    }
+
+    /// The reserved pool this fan-out charges.
+    const fn priority(self) -> ManifestPriority {
+        match self {
+            Self::Latest => ManifestPriority::Required,
+            Self::Local => ManifestPriority::BestEffort,
         }
     }
 }
@@ -116,9 +92,9 @@ struct ManifestFetches<'a> {
 }
 
 impl<'a> ManifestFetches<'a> {
-    /// Start fetching `build`'s selected manifests. The per-phase buffer is
-    /// `manifest_concurrency(jobs)`; the run-wide [`ManifestBudget`] is what
-    /// bounds the total across the concurrently running fan-outs.
+    /// Start fetching `build`'s selected manifests. The per-fan-out buffer is
+    /// `manifest_concurrency(jobs, pool capacity)`; the run-wide [`ManifestBudget`]
+    /// is what bounds the total across the concurrently running fan-outs.
     #[allow(clippy::too_many_arguments)] // one borrow per selection input plus the shared budget
     fn start(
         http: &'a Client,
@@ -131,12 +107,13 @@ impl<'a> ManifestFetches<'a> {
         budget: ManifestBudget,
     ) -> Self {
         let manifests = sophon::select_manifests(build, audio_langs, ignore);
-        let limit = manifest_concurrency(jobs);
+        let priority = kind.priority();
+        let limit = manifest_concurrency(jobs, budget.capacity(priority));
         tracing::info!("{} concurrency={limit}", kind.log_prefix());
         // `FuturesOrdered` polls every fetch, so it does not bound concurrency
         // on its own. Two semaphores preserve the old peaks: a per-fan-out cap
-        // of `limit` and the run-wide budget shared with the other fan-out.
-        // Each permit is held until the fetch and its decode finish, so two
+        // of `limit` and the run-wide budget's reserved pool for this class.
+        // Each permit is held until the fetch and its decode finish, so the
         // joined fan-outs cannot double the decoded manifests resident at once.
         let local = Arc::new(Semaphore::new(limit));
         let results = manifests
@@ -145,9 +122,10 @@ impl<'a> ManifestFetches<'a> {
             .map(|m| {
                 let budget = budget.clone();
                 let local = Arc::clone(&local);
+                let hint = m.manifest.uncompressed_size.clamp(0, 64 << 20) as usize;
                 Box::pin(async move {
                     let _local = local.acquire().await.ok();
-                    let _budget = budget.acquire().await;
+                    let _slot = budget.acquire(priority, hint).await;
                     sophon::fetch_manifest(http, backoff, m).await
                 }) as ManifestFuture<'a>
             })
@@ -284,6 +262,7 @@ mod tests {
     use crate::hyp::{ChunkManifestMeta, ManifestFile, ManifestUrl};
     use crate::test_origin::{InFlight, Reply, TestServer};
     use crate::util::md5::md5_digest;
+    use girpr_fetch::budget::MAX_MANIFEST_CONCURRENCY;
     use std::collections::HashSet;
     use std::sync::Arc;
     use std::sync::Mutex;
@@ -573,7 +552,8 @@ mod tests {
     #[tokio::test]
     async fn fetch_latest_bounds_live_http_fetches_to_manifest_concurrency() {
         for jobs in [1, 2, usize::MAX] {
-            let bound = manifest_concurrency(jobs);
+            let budget = ManifestBudget::new();
+            let bound = manifest_concurrency(jobs, budget.capacity(ManifestPriority::Required));
             let (body, checksum) = (OK_BODY.to_vec(), OK_CHECKSUM.to_owned());
             let gate = Arc::new(InFlight::new());
             let ids = ["m0", "m1", "m2", "m3", "m4", "m5"];

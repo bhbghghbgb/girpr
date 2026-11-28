@@ -20,10 +20,11 @@
 
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use wiremock::http::HeaderMap;
 use wiremock::matchers::any;
-use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+use wiremock::{Match, Mock, MockServer, Request, Respond, ResponseTemplate};
 
 /// One scripted reply: a status, a body and the response headers to send with
 /// it. Header names are lowercased when they are added, so every caller spells
@@ -34,6 +35,10 @@ pub struct Reply {
     pub status: u16,
     pub body: Vec<u8>,
     pub headers: Vec<(String, String)>,
+    /// An async delay applied by the mock before the response is written. It
+    /// models an origin that is slow to answer, so a caller's overlap is
+    /// observable without a guard or a sleep in the responder itself.
+    pub delay: Option<Duration>,
 }
 
 impl Reply {
@@ -43,6 +48,16 @@ impl Reply {
             status,
             body: body.as_ref().to_vec(),
             headers: Vec::new(),
+            delay: None,
+        }
+    }
+
+    /// The same reply, answered only after `delay`. The wait happens in the
+    /// mock's async response path, so several delayed replies still overlap.
+    pub fn delayed(status: u16, body: impl AsRef<[u8]>, delay: Duration) -> Self {
+        Self {
+            delay: Some(delay),
+            ..Self::new(status, body)
         }
     }
 
@@ -97,10 +112,34 @@ impl Reply {
     /// caller's own `content-type` headers (if any) untouched.
     fn into_template(self) -> ResponseTemplate {
         let mut template = ResponseTemplate::new(self.status);
+        if let Some(delay) = self.delay {
+            template = template.set_delay(delay);
+        }
         for (name, value) in self.headers {
             template = template.append_header(name, value);
         }
         template.set_body_raw(self.body, "")
+    }
+}
+
+/// Match one recorded target, including its query string. Unlike the scripted
+/// replies, a routed reply does not depend on which request arrives first: two
+/// concurrent fetches can be answered by distinct bodies.
+#[derive(Clone)]
+struct TargetMatcher(String);
+
+impl Match for TargetMatcher {
+    fn matches(&self, request: &Request) -> bool {
+        let target = format!(
+            "{}{}",
+            request.url.path(),
+            request
+                .url
+                .query()
+                .map(|query| format!("?{query}"))
+                .unwrap_or_default()
+        );
+        target == self.0
     }
 }
 
@@ -130,6 +169,65 @@ impl ScriptedServer {
     /// exact number of requests the test was supposed to make.
     pub fn start_expecting(replies: Vec<Reply>, expected: u64) -> Self {
         Self::start_inner(replies, Some(expected))
+    }
+
+    /// Start a server that answers each exact target with its own reply,
+    /// regardless of arrival order. Each route repeats for every hit, so a
+    /// retried request sees the same answer; unrouted targets get a recorded
+    /// 404. This is the form a concurrent fan-out needs: body selection must
+    /// not depend on which request the origin happens to see first.
+    pub fn start_routed(routes: Vec<(&str, Reply)>) -> Self {
+        assert!(
+            !routes.is_empty(),
+            "a routed server needs at least one reply"
+        );
+        let journal = Arc::new(Mutex::new(Vec::new()));
+        let mounted: Vec<(String, ResponseTemplate)> = routes
+            .into_iter()
+            .map(|(target, reply)| (target.to_owned(), reply.into_template()))
+            .collect();
+
+        // The same short-lived runtime thread as `start_inner`: the leaf's API
+        // is synchronous and is often called from inside a Tokio runtime.
+        let thread_journal = Arc::clone(&journal);
+        let server = thread::scope(|scope| {
+            scope
+                .spawn(move || {
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .expect("build tokio runtime");
+                    runtime.block_on(async {
+                        let server = MockServer::start().await;
+                        for (target, template) in mounted {
+                            Mock::given(TargetMatcher(target))
+                                .respond_with(RecordingRespond {
+                                    template,
+                                    journal: Arc::clone(&thread_journal),
+                                })
+                                .mount(&server)
+                                .await;
+                        }
+                        Mock::given(any())
+                            .respond_with(RecordingRespond {
+                                template: ResponseTemplate::new(404),
+                                journal: Arc::clone(&thread_journal),
+                            })
+                            .mount(&server)
+                            .await;
+                        server
+                    })
+                })
+                .join()
+                .expect("mock server start thread panicked")
+        });
+
+        Self {
+            base: server.uri(),
+            _server: server,
+            journal,
+            expected: None,
+        }
     }
 
     fn start_inner(replies: Vec<Reply>, expected: Option<u64>) -> Self {

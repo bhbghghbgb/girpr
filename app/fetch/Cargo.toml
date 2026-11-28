@@ -32,8 +32,9 @@ reqwest = { workspace = true, features = ["json", "stream"] }
 # language, unencoded ids) and its request policy at its own call sites.
 girpr-request-url = { path = "../../crates/request-url" }
 # The idle window on the two buffered JSON body reads uses the timer directly;
-# a client-wide total timeout would abort large streamed bodies instead.
-tokio = { workspace = true, default-features = false, features = ["time"] }
+# a client-wide total timeout would abort large streamed bodies instead. `sync`
+# is the run-wide manifest budget's reserved permit pools.
+tokio = { workspace = true, default-features = false, features = ["time", "sync"] }
 prost = { workspace = true }
 zstd = { workspace = true }
 # `StreamExt` combinators and the `Stream` trait the chunk sink is driven with.
