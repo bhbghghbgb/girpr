@@ -18,10 +18,10 @@
 //! other fixture helpers applies to this crate too.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::sync::{Arc, Mutex};
-use std::thread;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use tokio::runtime::Handle;
 use wiremock::http::HeaderMap;
 use wiremock::matchers::any;
 use wiremock::{Match, Mock, MockServer, Request, Respond, ResponseTemplate};
@@ -143,6 +143,53 @@ impl Match for TargetMatcher {
     }
 }
 
+/// The one Tokio runtime this process uses to drive wiremock's async
+/// constructors. wiremock runs each listener on its own thread, so this
+/// runtime only has to drive `start`/`mount` futures; keeping it alive for the
+/// process means every server shares a single setup and dropping a server
+/// never has to wait for a runtime to wind down. The runtime is held in a
+/// static, so it is never shut down while a server is still being dropped, and
+/// process exit does not join it.
+fn runtime_handle() -> &'static Handle {
+    static HANDLE: OnceLock<Handle> = OnceLock::new();
+    HANDLE.get_or_init(|| {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("girpr-loopback-mock".to_owned())
+            .spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("build loopback mock runtime");
+                sender
+                    .send(runtime.handle().clone())
+                    .expect("publish loopback mock runtime handle");
+                runtime.block_on(std::future::pending::<()>());
+            })
+            .expect("spawn loopback mock runtime thread");
+        receiver.recv().expect("start loopback mock runtime")
+    })
+}
+
+/// Run `build` on the shared runtime and wait here for its result. The leaf's
+/// callers are frequently already inside another Tokio runtime, where
+/// `Handle::block_on` would panic; a synchronous channel keeps the API usable
+/// from both async and synchronous tests, and blocks the caller for exactly as
+/// long as the old per-server helper-thread join did.
+fn drive<F, T>(build: F) -> T
+where
+    F: std::future::Future<Output = T> + Send + 'static,
+    T: Send + 'static,
+{
+    let (sender, receiver) = std::sync::mpsc::channel();
+    runtime_handle().spawn(async move {
+        let _ = sender.send(build.await);
+    });
+    receiver
+        .recv()
+        .expect("loopback mock constructor did not finish")
+}
+
 /// A canned server on its own ephemeral loopback port.
 ///
 /// Dropping it stops the underlying wiremock server before returning: no
@@ -187,39 +234,26 @@ impl ScriptedServer {
             .map(|(target, reply)| (target.to_owned(), reply.into_template()))
             .collect();
 
-        // The same short-lived runtime thread as `start_inner`: the leaf's API
-        // is synchronous and is often called from inside a Tokio runtime.
-        let thread_journal = Arc::clone(&journal);
-        let server = thread::scope(|scope| {
-            scope
-                .spawn(move || {
-                    let runtime = tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                        .expect("build tokio runtime");
-                    runtime.block_on(async {
-                        let server = MockServer::start().await;
-                        for (target, template) in mounted {
-                            Mock::given(TargetMatcher(target))
-                                .respond_with(RecordingRespond {
-                                    template,
-                                    journal: Arc::clone(&thread_journal),
-                                })
-                                .mount(&server)
-                                .await;
-                        }
-                        Mock::given(any())
-                            .respond_with(RecordingRespond {
-                                template: ResponseTemplate::new(404),
-                                journal: Arc::clone(&thread_journal),
-                            })
-                            .mount(&server)
-                            .await;
-                        server
+        let mock_journal = Arc::clone(&journal);
+        let server = drive(async move {
+            let server = MockServer::start().await;
+            for (target, template) in mounted {
+                Mock::given(TargetMatcher(target))
+                    .respond_with(RecordingRespond {
+                        template,
+                        journal: Arc::clone(&mock_journal),
                     })
+                    .mount(&server)
+                    .await;
+            }
+            Mock::given(any())
+                .respond_with(RecordingRespond {
+                    template: ResponseTemplate::new(404),
+                    journal: Arc::clone(&mock_journal),
                 })
-                .join()
-                .expect("mock server start thread panicked")
+                .mount(&server)
+                .await;
+            server
         });
 
         Self {
@@ -240,38 +274,27 @@ impl ScriptedServer {
         let templates: Vec<ResponseTemplate> =
             replies.into_iter().map(Reply::into_template).collect();
 
-        // wiremock's constructors are async and need a Tokio reactor. The
-        // leaf's API is synchronous and is frequently called from inside an
-        // existing runtime, so drive a fresh runtime on a short-lived helper
-        // thread instead of nesting a `Runtime::block_on`.
-        let thread_journal = Arc::clone(&journal);
-        let server = thread::scope(|scope| {
-            scope
-                .spawn(move || {
-                    let runtime = tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                        .expect("build tokio runtime");
-                    runtime.block_on(async {
-                        let server = MockServer::start().await;
-                        for (index, template) in templates.into_iter().enumerate() {
-                            let mut mock = Mock::given(any()).respond_with(RecordingRespond {
-                                template,
-                                journal: Arc::clone(&thread_journal),
-                            });
-                            // Equal-priority mocks are tried in registration
-                            // order. Every reply answers once except the last,
-                            // which has no cap — that is "last reply repeats".
-                            if index != last {
-                                mock = mock.up_to_n_times(1);
-                            }
-                            mock.mount(&server).await;
-                        }
-                        server
-                    })
-                })
-                .join()
-                .expect("mock server start thread panicked")
+        // wiremock's constructors are async and need a Tokio reactor, but they
+        // only register mocks: wiremock runs each listener on a thread it owns.
+        // Drive them on the process-wide runtime so they can be called from
+        // synchronous and async tests alike.
+        let mock_journal = Arc::clone(&journal);
+        let server = drive(async move {
+            let server = MockServer::start().await;
+            for (index, template) in templates.into_iter().enumerate() {
+                let mut mock = Mock::given(any()).respond_with(RecordingRespond {
+                    template,
+                    journal: Arc::clone(&mock_journal),
+                });
+                // Equal-priority mocks are tried in registration
+                // order. Every reply answers once except the last,
+                // which has no cap — that is "last reply repeats".
+                if index != last {
+                    mock = mock.up_to_n_times(1);
+                }
+                mock.mount(&server).await;
+            }
+            server
         });
 
         Self {
