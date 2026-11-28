@@ -13,7 +13,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 
 | ID | Task file | Status | Commits | Notes |
 | --- | --- | --- | --- | --- |
-| T01 | `tasks/T01-retry-deadline.md` | pending review | perf(retry): bound nested retry sleep with a per-file budget; docs: correct backoff descriptions and the fail-fast help contract | Shared cumulative sleep budget (5 s per file) via `SleepBudget`/`BudgetedSleep` in retry crate; attempt counts, error order and exit codes unchanged; stale backoff docs and fail-fast help golden corrected. |
+| T01 | `tasks/T01-retry-deadline.md` | completed | perf(retry): bound nested retry sleep with a per-file budget; docs: correct backoff descriptions and the fail-fast help contract | Shared cumulative sleep budget (5 s per file) via `SleepBudget`/`BudgetedSleep` in retry crate; attempt counts, error order and exit codes unchanged; stale backoff docs and fail-fast help golden corrected. Reviewed and kept at CP1. |
 | T02 | `tasks/T02-failure-classification.md` | todo | — | — |
 | T03 | `tasks/T03-retry-after-deadlines.md` | todo | — | — |
 | T04 | `tasks/T04-manifest-fanout-budget.md` | todo | — | — |
@@ -43,7 +43,7 @@ Status values: `open`, `done`.
 
 | Checkpoint | Reviews | Status | Outcome |
 | --- | --- | --- | --- |
-| CP1 | T01 | open | — |
+| CP1 | T01 | done | T01 kept; no fixes or reverts; contracts and hit counts verified. |
 | CP2 | T02–T04 | open | — |
 | CP3 | T05–T07 | open | — |
 | CP4 | T08–T10 | open | — |
@@ -65,6 +65,7 @@ table with a one-line reason in persistent context below.
 | FU1 | T01 | Expose the per-file retry budget as a `RunCtx`/CLI knob if production shows 5 s is too tight or too loose; `--help` and golden updates in the same change. | proposed |
 | FU2 | T01 | Consider a true wall-clock `Instant` deadline if slow-but-non-sleeping requests dominate a failing file; different policy requiring contract review of attempt counts and first-error ordering. | proposed |
 | FU3 | T01 | Record budget exhaustion in structured diagnostics if operators need visibility; diagnostic contracts and tests would need updating. | proposed |
+| FU4 | CP1 review | `Driver::drive`'s `on_wait` callback reports the pre-budget schedule delay, not the granted sleep; no production caller logs it today. Document or adjust this seam if wait logging is added later. | proposed |
 
 ## Maintenance
 
