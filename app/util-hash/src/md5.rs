@@ -212,8 +212,18 @@ pub fn scan_reader_with_buf(
     buf: &mut [u8],
 ) -> Result<Scan> {
     f.seek(SeekFrom::Start(0))?;
-    let mut ranges: Vec<RangeState> = Vec::new();
-    let mut index: HashMap<(u64, u64, Option<Md5>), usize> = HashMap::new();
+    // Only a 32-hex-digit string can parse as a digest, so a tuple with any
+    // other length (an empty MD5 included) is known-unknown: it gets a `false`
+    // verdict slot but no digest state and no absorbed bytes. Size both
+    // containers at that upper bound so interning never reallocates, and so an
+    // all-unknown manifest reserves nothing at all.
+    let known = dest
+        .iter()
+        .chain(source.iter())
+        .filter(|(_, _, md5)| md5.len() == EMPTY_MD5.len())
+        .count();
+    let mut ranges: Vec<RangeState> = Vec::with_capacity(known);
+    let mut index: HashMap<(u64, u64, Option<Md5>), usize> = HashMap::with_capacity(known);
     let mut dest_idx = Vec::with_capacity(dest.len());
     let mut source_idx = Vec::with_capacity(source.len());
     // The two lists are interned separately, so a range that appears in both
@@ -288,8 +298,16 @@ pub fn scan_reader_with_buf(
     Ok(Scan {
         file_md5: Md5::from(whole.finalize()),
         file_len: total,
-        dest_ok: dest_idx.iter().map(|&i| ranges[i].is_ok()).collect(),
-        source_ok: source_idx.iter().map(|&i| ranges[i].is_ok()).collect(),
+        // An unknown expectation has no state (`None`) and is never correct,
+        // whatever bytes were read. Slots stay in the caller's range order.
+        dest_ok: dest_idx
+            .iter()
+            .map(|&i| i.is_some_and(|i| ranges[i].is_ok()))
+            .collect(),
+        source_ok: source_idx
+            .iter()
+            .map(|&i| i.is_some_and(|i| ranges[i].is_ok()))
+            .collect(),
     })
 }
 
@@ -298,30 +316,32 @@ pub fn scan_reader_with_buf(
 /// Two ranges are the same range when they cover the same bytes **and** expect
 /// the same digest; the same bytes with a different expectation are
 /// two different questions, so they get two digests. An expectation that is
-/// not a digest is "unknown", and every unknown is the same question.
+/// not a digest is "unknown": its verdict can never be true, so it creates no
+/// state and absorbs no bytes — the caller records a `false` verdict in its
+/// own slot instead.
 fn intern(
     ranges: &mut Vec<RangeState>,
     index: &mut HashMap<(u64, u64, Option<Md5>), usize>,
     offset: u64,
     len: u64,
     md5: &str,
-) -> usize {
-    let expect = Md5::try_parse_hex(md5);
-    let key = (offset, len, expect);
+) -> Option<usize> {
+    let expect = Md5::try_parse_hex(md5)?;
+    let key = (offset, len, Some(expect));
     if let Some(&i) = index.get(&key) {
-        return i;
+        return Some(i);
     }
     let i = ranges.len();
     ranges.push(RangeState {
         offset,
         len,
-        expect,
+        expect: Some(expect),
         ctx: md5::Md5::new(),
         seen: 0,
         digest: None,
     });
     index.insert(key, i);
-    i
+    Some(i)
 }
 
 /// Read `len` bytes at `offset` into a buffer.
@@ -642,6 +662,61 @@ mod tests {
         let dest = Ranges::of(&[(0, 3, String::new())]);
         let scan = scan_file(&dir.join("f.dat"), &dest.view(), &[]).unwrap();
         assert_eq!(scan.dest_ok, vec![false]);
+    }
+
+    #[test]
+    fn unknown_expectations_create_no_range_state() {
+        let mut ranges: Vec<RangeState> = Vec::new();
+        let mut index: HashMap<(u64, u64, Option<Md5>), usize> = HashMap::new();
+        let good = hex(b"abc");
+        // A real digest gets one state; repeats of the same key reuse it.
+        assert_eq!(intern(&mut ranges, &mut index, 0, 3, &good), Some(0));
+        assert_eq!(intern(&mut ranges, &mut index, 0, 3, &good), Some(0));
+        assert_eq!(ranges.len(), 1);
+        assert_eq!(index.len(), 1);
+        // Empty, short and non-hex labels are unknown: no state and no index
+        // entry, even at offsets and lengths never seen before.
+        let not_hex = "g".repeat(32);
+        for md5 in ["", "md5-a", not_hex.as_str()] {
+            assert_eq!(intern(&mut ranges, &mut index, 0, 3, md5), None, "{md5:?}");
+            assert_eq!(intern(&mut ranges, &mut index, 64, 3, md5), None, "{md5:?}");
+        }
+        assert_eq!(ranges.len(), 1, "unknown ranges create no digest state");
+        assert_eq!(index.len(), 1);
+    }
+
+    #[test]
+    fn unknown_ranges_report_false_without_affecting_known_verdicts() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_scan", "mixed_expect");
+        let data = four_blocks();
+        let path = dir.join("f.dat");
+        std::fs::write(&path, &data).unwrap();
+        let good0 = hex(&data[0..64]);
+        let good1 = hex(&data[64..129]);
+        // Unknown slots (empty, short, non-hex) interleaved with real ones;
+        // verdicts must come back in exactly the caller's order.
+        let dest = Ranges::of(&[
+            (0, 64, String::new()),
+            (0, 64, good0.clone()),
+            (0, 64, "md5-a".to_string()),
+            (0, 64, "g".repeat(32)),
+            (64, 65, good0.clone()), // real digest over the wrong bytes
+            (64, 65, good1.clone()),
+            (64, 65, String::new()),
+        ]);
+        let source = Ranges::of(&[
+            (0, 64, String::new()),
+            (0, 64, good0.clone()),
+            (64, 65, good1),
+        ]);
+        let scan = scan_file(&path, &dest.view(), &source.view()).unwrap();
+        assert_eq!(
+            scan.dest_ok,
+            vec![false, true, false, false, false, true, false]
+        );
+        assert_eq!(scan.source_ok, vec![false, true, true]);
+        assert_eq!(scan.file_md5, md5_digest(&data));
+        assert_eq!(scan.file_len, data.len() as u64);
     }
 
     #[test]
