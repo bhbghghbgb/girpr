@@ -5,6 +5,10 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use girpr_hyp_wire::{USER_AGENT, deserialize_number_from_string};
+// The same 408/429/5xx rule the blob and persistent paths already use. JSON
+// routes keep their own call-site policy for what it means to retry one: the
+// existing five-attempt loop is the whole budget.
+use girpr_retry::should_retry_status;
 // Kept public at this path: the repair facade and its fixtures import the
 // classifier from `hyp`, even though the definition lives in the wire leaf.
 pub use girpr_hyp_wire::terminal_retcode;
@@ -356,16 +360,21 @@ impl HypClient {
                 Ok(resp) => {
                     let status = resp.status();
                     // These JSON routes answer 200 and put failures in `retcode`;
-                    // a non-2xx is a broken endpoint, not a usable wrapper. Refuse
-                    // it before touching the body (the same check the blob path
-                    // makes) so a 503 with `{"retcode":0}` cannot be mistaken for
-                    // success. It is final: an identical request cannot fix a
-                    // status the server has already decided.
+                    // a non-2xx is not a usable wrapper. Refuse it before
+                    // touching the body (the same check the blob path makes) so
+                    // a 503 with `{"retcode":0}` cannot be mistaken for success.
+                    // A status the shared classifier calls transient is retried
+                    // inside the existing five-attempt loop — that is the whole
+                    // budget, no second knob. Other 4xx are decided and stop
+                    // here, with the same error text as before.
                     if let Err(e) = resp.error_for_status_ref() {
-                        return Retry::Fatal(
-                            anyhow::Error::new(e)
-                                .context(format!("hyp api status {status} url={url}")),
-                        );
+                        let e = anyhow::Error::new(e)
+                            .context(format!("hyp api status {status} url={url}"));
+                        return if should_retry_status(status.as_u16()) {
+                            Retry::Retry(e)
+                        } else {
+                            Retry::Fatal(e)
+                        };
                     }
                     // A stalled body read must feed the retry loop. The bound is
                     // a deadline on these small buffered bodies (see
@@ -459,13 +468,18 @@ impl HypClient {
                 match self.client.request(method, url).send().await {
                     Ok(r) => {
                         let status = r.status();
-                        // Same route-family rule as `get_node` and the blob path: a
-                        // non-2xx here is a broken endpoint, not a wrapper to trust.
+                        // Same route-family rule as `get_node` and the blob path:
+                        // the body is not a wrapper to trust on a non-2xx, and the
+                        // shared classifier decides whether the status is transient.
+                        // No new budget: the five attempts below bound the waits.
                         if let Err(e) = r.error_for_status_ref() {
-                            return Retry::Fatal(
-                                anyhow::Error::new(e)
-                                    .context(format!("sophon api status {status} url={url}")),
-                            );
+                            let e = anyhow::Error::new(e)
+                                .context(format!("sophon api status {status} url={url}"));
+                            return if should_retry_status(status.as_u16()) {
+                                Retry::Retry(e)
+                            } else {
+                                Retry::Fatal(e)
+                            };
                         }
                         let body = match tokio::time::timeout(deadline, r.bytes()).await {
                             Ok(Ok(body)) => body,
@@ -990,27 +1004,90 @@ mod tests {
         );
     }
 
-    /// A non-2xx status is decided before the body: a `503` carrying a wrapper
-    /// that used to look like success must not be accepted, in either JSON path.
+    /// A decided non-2xx status is refused before the body: a `404` carrying a
+    /// wrapper that looks like success must not be accepted, in either JSON
+    /// path, and must not spend a retry. The status text is unchanged.
     #[tokio::test]
-    async fn both_json_paths_refuse_a_non_2xx_before_reading_the_body() {
+    async fn both_json_paths_refuse_a_decided_status_before_reading_the_body() {
+        let ok_node = r#"{"retcode":0,"message":"OK","data":{"launch_configs":[{"exe_file_name":"GenshinImpact.exe"}]}}"#;
+        let node_server = serve_with_status(404, vec![ok_node]).await;
+        let node_err = client_for(Biz::Hk4eGlobal)
+            .get_node::<Vec<GameConfig>>(&node_server.uri(), "launch_configs")
+            .await
+            .expect_err("a 404 is not a successful wrapper");
+        assert_eq!(node_server.hits().await, 1, "a decided status is final");
+        assert!(format!("{node_err:#}").contains("404"), "{node_err:#}");
+        assert!(
+            !format!("{node_err:#}").contains("after 5 attempts"),
+            "a fatal answer must not be dressed up as exhaustion"
+        );
+
+        let ok_build = r#"{"retcode":0,"message":"OK","data":{"build_id":"build_test"}}"#;
+        let direct_server = serve_with_status(404, vec![ok_build]).await;
+        let direct_err = client_for(Biz::Hk4eGlobal)
+            .get_direct::<ChunkBuild>(&direct_server.uri())
+            .await
+            .expect_err("a 404 is not a successful wrapper");
+        assert_eq!(direct_server.hits().await, 1, "a decided status is final");
+        assert!(format!("{direct_err:#}").contains("404"), "{direct_err:#}");
+    }
+
+    /// A `503` is transient in both JSON paths: the same classifier the blob
+    /// routes use makes it retryable, and the existing five-attempt loop is the
+    /// bound. The body still carries a success-looking wrapper, so success
+    /// would mean the status gate was bypassed rather than the retry working.
+    #[tokio::test]
+    async fn a_transient_json_status_is_retried_to_the_cap_and_then_reported() {
         let ok_node = r#"{"retcode":0,"message":"OK","data":{"launch_configs":[{"exe_file_name":"GenshinImpact.exe"}]}}"#;
         let node_server = serve_with_status(503, vec![ok_node]).await;
         let node_err = client_for(Biz::Hk4eGlobal)
             .get_node::<Vec<GameConfig>>(&node_server.uri(), "launch_configs")
             .await
-            .expect_err("a 503 is not a successful wrapper");
-        assert_eq!(node_server.hits().await, 1, "a decided status is final");
-        assert!(format!("{node_err:#}").contains("503"), "{node_err:#}");
+            .expect_err("a permanent 503 eventually fails");
+        assert_eq!(node_server.hits().await, 5, "bounded to five attempts");
+        let chain = format!("{node_err:#}");
+        assert!(chain.contains("503"), "{chain}");
+        assert!(chain.contains("after 5 attempts"), "{chain}");
 
         let ok_build = r#"{"retcode":0,"message":"OK","data":{"build_id":"build_test"}}"#;
         let direct_server = serve_with_status(503, vec![ok_build]).await;
         let direct_err = client_for(Biz::Hk4eGlobal)
             .get_direct::<ChunkBuild>(&direct_server.uri())
             .await
-            .expect_err("a 503 is not a successful wrapper");
-        assert_eq!(direct_server.hits().await, 1, "a decided status is final");
-        assert!(format!("{direct_err:#}").contains("503"), "{direct_err:#}");
+            .expect_err("a permanent 503 eventually fails");
+        assert_eq!(direct_server.hits().await, 5, "bounded to five attempts");
+        let chain = format!("{direct_err:#}");
+        assert!(chain.contains("503"), "{chain}");
+        assert!(chain.contains("after 5 attempts"), "{chain}");
+    }
+
+    /// The availability case: a single transient status followed by a good
+    /// answer must be recovered in both JSON paths, with only those two
+    /// requests sent. `get_direct` is the `getBuild` route; `get_patch_build`
+    /// goes through the same wrapper with POST (pinned in its own test).
+    #[tokio::test]
+    async fn a_single_transient_json_status_is_recovered_on_the_next_attempt() {
+        use girpr_loopback_mock::{Reply, ScriptedServer};
+
+        let ok_node = r#"{"retcode":0,"message":"OK","data":{"launch_configs":[{"exe_file_name":"GenshinImpact.exe"}]}}"#;
+        let node_server =
+            ScriptedServer::start(vec![Reply::new(503, "busy"), Reply::new(200, ok_node)]);
+        let list: Vec<GameConfig> = client_for(Biz::Hk4eGlobal)
+            .get_node(&node_server.uri(), "launch_configs")
+            .await
+            .expect("the second attempt answers");
+        assert_eq!(node_server.hits(), 2);
+        assert_eq!(list[0].exe_file_name, "GenshinImpact.exe");
+
+        let ok_build = r#"{"retcode":0,"message":"OK","data":{"build_id":"build_test"}}"#;
+        let direct_server =
+            ScriptedServer::start(vec![Reply::new(503, "busy"), Reply::new(200, ok_build)]);
+        let build: ChunkBuild = client_for(Biz::Hk4eGlobal)
+            .get_direct(&direct_server.uri())
+            .await
+            .expect("the second attempt answers");
+        assert_eq!(direct_server.hits(), 2);
+        assert_eq!(build.build_id, "build_test");
     }
 
     /// Malformed wrapper bytes are deterministic, so `get_direct` must report

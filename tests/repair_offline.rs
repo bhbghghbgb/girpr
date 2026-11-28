@@ -533,9 +533,9 @@ async fn non_chunk_mode_wins_over_a_failed_branch_call() {
     // turn the authoritative mode refusal into a metadata error: the mode
     // check runs after the config answer but before the branch result is used,
     // and a failed branch call is dropped, so exit 1 wins over exit 2. This
-    // holds for both a non-JSON body (fatal parse on the first attempt) and a
-    // terminal retcode (final on the first attempt); only the failure body
-    // varies across the cases below.
+    // holds for both a `500` (transient, retried to the cap; its non-JSON body
+    // is never parsed) and a terminal retcode (final on the first attempt);
+    // only the failure answer varies across the cases below.
     //
     // Holding the config answer until the branch answer is chosen pins the
     // branch as issued and failed, rather than leaving that to which request
@@ -616,10 +616,12 @@ async fn non_chunk_mode_wins_over_a_failed_branch_call() {
 
 #[tokio::test]
 async fn a_non_json_branch_body_is_metadata_under_chunk_mode() {
-    // Under the mode this tool implements, a branch answer whose body is not
-    // JSON fails to parse on the first attempt, and that fatal parse error is a
-    // metadata failure that names the branch call. The run must stop before any
-    // build or write.
+    // Under the mode this tool implements, a failing branch answer is a
+    // metadata failure that names the branch call. The fixture answers `500`:
+    // the status gate reads it before the body, and the shared classifier calls
+    // it transient, so the call is retried to the five-attempt cap and the
+    // non-JSON body is never parsed. The run must still stop before any build
+    // or write.
     let fx = build_fixture();
     let mock = MockServer::start(
         fx.clone(),
@@ -661,8 +663,12 @@ async fn a_non_json_branch_body_is_metadata_under_chunk_mode() {
         .filter(|target| target.contains("getGameBranches"))
         .count();
     assert_eq!(
-        branch_requests, 1,
-        "a non-JSON failure is fatal, so the call is not retried"
+        branch_requests, 5,
+        "a 500 is transient, so the call is bounded by the five-attempt cap"
+    );
+    assert!(
+        text.contains("after 5 attempts"),
+        "the exhausted retries are reported, not hidden: {text}"
     );
 
     mock.stop();

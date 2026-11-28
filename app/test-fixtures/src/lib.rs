@@ -824,17 +824,19 @@ pub async fn logs_of<F: std::future::Future>(f: F) -> (F::Output, String) {
 
 /// How `getGameBranches` fails.
 ///
-/// The retry classifier reads the body, not the HTTP status: a JSON wrapper
-/// with a retryable `retcode` is retried, a terminal one ends the call, and a
-/// body that is not JSON fails to parse on the first attempt. These variants
-/// are the three bodies a test can ask the mock to serve.
+/// The status gate runs before the body: a JSON wrapper with a retryable
+/// `retcode` is retried, a terminal one ends the call, and a non-2xx is
+/// classified by the shared status rule (so a `500` is retried and its body is
+/// never parsed). These variants are the bodies a test can ask the mock to
+/// serve.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BranchFailure {
     /// Answer normally.
     #[default]
     None,
-    /// Answer every request with a non-JSON `500` body. The wrapper parse
-    /// fails, which the client classifies as fatal: one attempt, no retry.
+    /// Answer every request with a non-JSON `500` body. The `500` is transient
+    /// under the shared status rule, so the call is retried to the attempt cap
+    /// and the body is never parsed.
     NonJson,
     /// Answer the first `calls` requests with a JSON wrapper carrying a
     /// retryable `retcode`, then the normal branch answer. Use a value at or
