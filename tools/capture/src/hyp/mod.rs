@@ -533,7 +533,7 @@ mod attach_seq_tests {
         for (i, u) in urls.iter().enumerate() {
             log.push(RequestRecord {
                 seq: i as u64 + 1,
-                ts: "2026-01-02T03:04:05.000Z".to_string(),
+                ts: "2026-01-02T03:04:05.000Z".into(),
                 kind: crate::http::Kind::Api,
                 method: "GET",
                 url: (*u).to_string(),
@@ -1086,7 +1086,7 @@ mod tests {
             let seq = log.reserve();
             log.push(crate::http::RequestRecord {
                 seq,
-                ts: crate::http::now_rfc3339(),
+                ts: crate::http::RequestStamp::now(),
                 kind: Kind::Api,
                 method: "GET",
                 url: url.to_string(),

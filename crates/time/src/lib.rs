@@ -15,7 +15,13 @@
 // Unit tests assert with `unwrap`/`expect`; the lint is for code a user runs.
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use std::fmt;
+
+use chrono::{DateTime, Datelike, SecondsFormat, Timelike, Utc};
+
+/// Scratch room for the millisecond spelling: 24 bytes for a four-digit year,
+/// 26 for chrono's signed five-digit rendering of an out-of-range one.
+const MILLIS_STAMP_BYTES: usize = 32;
 
 /// The compact, sortable stamp: `20261014T101500.000000Z`.
 ///
@@ -32,13 +38,112 @@ pub fn compact_stamp_now() -> String {
 }
 
 /// RFC 3339 in UTC, millisecond precision, with a `Z` suffix.
+///
+/// Spelled by [`write_rfc3339_millis_z`] so the owned `String` and the
+/// allocation-free caller-owned sink cannot drift apart.
+#[allow(clippy::expect_used)]
 pub fn rfc3339_millis_z(now: &DateTime<Utc>) -> String {
-    now.to_rfc3339_opts(SecondsFormat::Millis, true)
+    let mut buf = [0u8; MILLIS_STAMP_BYTES];
+    let len = millis_stamp_bytes(now, &mut buf);
+    // Every byte written is ASCII; the only failure is a caller passing a
+    // non-UTF-8 slice, which this fixed scratch buffer cannot produce.
+    let text = std::str::from_utf8(&buf[..len]).expect("a stamp is ASCII");
+    let mut out = String::with_capacity(len);
+    out.push_str(text);
+    out
 }
 
 /// The millisecond RFC 3339 spelling for the current instant.
 pub fn rfc3339_millis_z_now() -> String {
     rfc3339_millis_z(&Utc::now())
+}
+
+/// Write the two decimal digits of a 0..=99 value at `i`, advancing it.
+fn two_digits(out: &mut [u8; MILLIS_STAMP_BYTES], i: &mut usize, v: u32) {
+    out[*i] = b'0' + (v / 10) as u8;
+    out[*i + 1] = b'0' + (v % 10) as u8;
+    *i += 2;
+}
+
+/// Write the same bytes chrono's `to_rfc3339_opts(SecondsFormat::Millis,
+/// true)` publishes for a UTC datetime into `out`, returning the used length.
+///
+/// The byte rules are fixed-width and mirror chrono's own writer: a four-digit
+/// year (or its explicit sign for an out-of-range one), `-MM-DDTHH:MM:SS`,
+/// three fractional digits truncated from the nanosecond field, and `Z`.
+/// Writing bytes directly keeps the hot path free of both an allocation and
+/// the formatting machinery a `write!` per field would pull in.
+fn millis_stamp_bytes(now: &DateTime<Utc>, out: &mut [u8; MILLIS_STAMP_BYTES]) -> usize {
+    let mut i = 0;
+    let year = now.year();
+    if (0..=9999).contains(&year) {
+        two_digits(out, &mut i, (year / 100) as u32);
+        two_digits(out, &mut i, (year % 100) as u32);
+    } else {
+        // One rare branch uses chrono's own spelling so the signed form can
+        // never drift from it; `Utc::now()` never takes this path.
+        let signed = format!("{year:+05}");
+        out[i..i + signed.len()].copy_from_slice(signed.as_bytes());
+        i += signed.len();
+    }
+    out[i] = b'-';
+    i += 1;
+    two_digits(out, &mut i, now.month());
+    out[i] = b'-';
+    i += 1;
+    two_digits(out, &mut i, now.day());
+    out[i] = b'T';
+    i += 1;
+    let mut sec = now.second();
+    let mut nano = now.nanosecond();
+    if nano >= 1_000_000_000 {
+        sec += 1;
+        nano -= 1_000_000_000;
+    }
+    two_digits(out, &mut i, now.hour());
+    out[i] = b':';
+    i += 1;
+    two_digits(out, &mut i, now.minute());
+    out[i] = b':';
+    i += 1;
+    two_digits(out, &mut i, sec);
+    out[i] = b'.';
+    i += 1;
+    let ms = nano / 1_000_000;
+    out[i] = b'0' + (ms / 100) as u8;
+    out[i + 1] = b'0' + ((ms / 10) % 10) as u8;
+    out[i + 2] = b'0' + (ms % 10) as u8;
+    i += 3;
+    out[i] = b'Z';
+    i += 1;
+    i
+}
+
+/// Write the same spelling as [`rfc3339_millis_z`] into a caller-owned sink.
+///
+/// A request log records one stamp per attempt; at ~113 k requests that is
+/// one owned `String` per row. Writing into the record's own inline storage
+/// removes that allocation without changing a byte of the published spelling.
+pub fn write_rfc3339_millis_z<W: fmt::Write + ?Sized>(
+    now: &DateTime<Utc>,
+    out: &mut W,
+) -> fmt::Result {
+    let mut buf = [0u8; MILLIS_STAMP_BYTES];
+    let len = millis_stamp_bytes(now, &mut buf);
+    let text = std::str::from_utf8(&buf[..len]).map_err(|_| fmt::Error)?;
+    out.write_str(text)
+}
+
+/// [`write_rfc3339_millis_z`] for the current instant.
+pub fn write_rfc3339_millis_z_now<W: fmt::Write + ?Sized>(out: &mut W) -> fmt::Result {
+    write_rfc3339_millis_z(&Utc::now(), out)
+}
+
+/// Write the current instant's millisecond spelling straight into `out`,
+/// returning the number of bytes used. This is the allocation-free seam the
+/// request record uses to fill its own inline storage.
+pub fn write_rfc3339_millis_z_now_bytes(out: &mut [u8; MILLIS_STAMP_BYTES]) -> usize {
+    millis_stamp_bytes(&Utc::now(), out)
 }
 
 /// RFC 3339 in UTC, whole-second precision, with a `Z` suffix.
@@ -96,6 +201,32 @@ mod tests {
             t.to_rfc3339_opts(SecondsFormat::Secs, true)
         );
         assert_eq!(rfc3339(&t), t.to_rfc3339());
+    }
+
+    /// The allocation-free writer is byte-identical to the owned spelling for
+    /// zero, fractional and out-of-range years - the request log's `ts` is the
+    /// same string whichever seam renders it.
+    #[test]
+    fn the_millis_writer_matches_the_owned_spelling() {
+        let base = instant();
+        let mut instants = vec![
+            base,
+            base + chrono::Duration::milliseconds(1),
+            base + chrono::Duration::milliseconds(999),
+            base + chrono::Duration::seconds(1),
+        ];
+        instants.push(base.with_year(12345).expect("year 12345 is in range"));
+        instants.push(base.with_year(-1234).expect("year -1234 is in range"));
+        for t in instants {
+            let mut written = String::new();
+            write_rfc3339_millis_z(&t, &mut written).expect("a String sink cannot fail");
+            assert_eq!(written, rfc3339_millis_z(&t), "{t}");
+            assert_eq!(
+                written,
+                t.to_rfc3339_opts(SecondsFormat::Millis, true),
+                "{t}"
+            );
+        }
     }
 
     /// The compact stamp keeps the shape its old home pinned.

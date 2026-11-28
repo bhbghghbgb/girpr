@@ -5,8 +5,8 @@ use std::time::Instant;
 
 use super::{
     ACCEPT, ACCEPT_ENCODING, ApiError, BodyFile, ErrorBodies, ErrorBody, HttpRequest, HttpResponse,
-    HttpTransport, Kind, RealSleep, RequestLog, RequestRecord, ReqwestTransport, RetryPolicy,
-    Sleep, Transport, header_map, now_rfc3339, user_agent,
+    HttpTransport, Kind, RealSleep, RequestLog, RequestRecord, RequestStamp, ReqwestTransport,
+    RetryPolicy, Sleep, Transport, header_map, user_agent,
 };
 
 use girpr_retry_driver::{Driver, Failure, Step};
@@ -1142,7 +1142,7 @@ impl Fetcher {
     ) -> RequestRecord {
         RequestRecord {
             seq,
-            ts: now_rfc3339(),
+            ts: RequestStamp::now(),
             kind,
             method: "GET",
             url: url.to_string(),

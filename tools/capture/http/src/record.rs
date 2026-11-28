@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 
 use girpr_digest::encode_hex as hex_bytes;
 
@@ -67,6 +67,68 @@ impl fmt::Display for Kind {
     }
 }
 
+/// The request log's RFC 3339 millisecond stamp, held in the record itself.
+///
+/// A full capture records ~113 k requests and every one needs a `ts`. The old
+/// field was an owned `String` built by chrono's `to_rfc3339_opts`, which
+/// allocated once per request. The stamp is the same fixed-width ASCII bytes
+/// (`YYYY-MM-DDTHH:MM:SS.mmmZ`), so it now lives inline: `girpr-time` writes
+/// the current instant straight into these bytes with no heap allocation and
+/// serde still emits the identical JSON string. The buffer leaves room for
+/// chrono's rare signed-year spelling even though `now()` never produces it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct RequestStamp {
+    bytes: [u8; 32],
+    len: u8,
+}
+
+impl RequestStamp {
+    /// The current instant, spelled exactly as `girpr_time::rfc3339_millis_z_now`.
+    pub fn now() -> Self {
+        let mut bytes = [0u8; 32];
+        let len = girpr_time::write_rfc3339_millis_z_now_bytes(&mut bytes);
+        Self {
+            bytes,
+            len: len as u8,
+        }
+    }
+
+    /// The stamp's bytes as the JSON string the log publishes.
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..self.len as usize]).expect("a stamp is ASCII")
+    }
+}
+
+impl From<&str> for RequestStamp {
+    /// Used by fixtures that pin a literal stamp byte for byte.
+    fn from(s: &str) -> Self {
+        let mut bytes = [0u8; 32];
+        bytes[..s.len()].copy_from_slice(s.as_bytes());
+        Self {
+            bytes,
+            len: s.len() as u8,
+        }
+    }
+}
+
+impl From<String> for RequestStamp {
+    fn from(s: String) -> Self {
+        Self::from(s.as_str())
+    }
+}
+
+impl fmt::Debug for RequestStamp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_str(), f)
+    }
+}
+
+impl Serialize for RequestStamp {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
 /// One row of `api/requests.ndjson`.
 #[derive(Debug, Clone, Serialize)]
 pub struct RequestRecord {
@@ -75,7 +137,7 @@ pub struct RequestRecord {
     /// their completion order.
     pub seq: u64,
     /// RFC 3339, UTC, millisecond precision.
-    pub ts: String,
+    pub ts: RequestStamp,
     /// What the request was for.
     pub kind: Kind,
     /// Always `GET`; recorded so a future method is a visible schema change.

@@ -215,7 +215,7 @@ fn sequence_numbers_are_reserved_at_issue_time_and_stay_unique() {
     // order; the log stays sorted even if records arrive out of order.
     let mk = |seq, url: &str| RequestRecord {
         seq,
-        ts: now_rfc3339(),
+        ts: RequestStamp::now(),
         kind: Kind::Chunk,
         method: "GET",
         url: url.to_string(),
@@ -255,7 +255,7 @@ fn stored_as_is_filled_in_by_sequence_number() {
     let seq = log.reserve();
     log.push(RequestRecord {
         seq,
-        ts: now_rfc3339(),
+        ts: RequestStamp::now(),
         kind: Kind::Manifest,
         method: "GET",
         url: "https://x/m".into(),
@@ -291,7 +291,7 @@ fn stored_as_finds_its_row_among_rows_that_landed_out_of_order() {
     let log = RequestLog::new();
     let mk = |seq: u64, url: &str| RequestRecord {
         seq,
-        ts: now_rfc3339(),
+        ts: RequestStamp::now(),
         kind: Kind::Chunk,
         method: "GET",
         url: url.to_string(),
@@ -473,7 +473,7 @@ fn a_write_that_fails_mid_stream_is_an_error_not_a_short_log() {
         let seq = log.reserve();
         log.push(RequestRecord {
             seq,
-            ts: now_rfc3339(),
+            ts: RequestStamp::now(),
             kind: Kind::Chunk,
             method: "GET",
             url: "/x".into(),
@@ -526,7 +526,7 @@ fn the_write_happens_with_the_log_lock_released() {
         let seq = log.reserve();
         log.push(RequestRecord {
             seq,
-            ts: now_rfc3339(),
+            ts: RequestStamp::now(),
             kind: Kind::Chunk,
             method: "GET",
             url: "/x".into(),
@@ -594,7 +594,7 @@ fn the_streaming_writer_orders_by_seq_and_drops_nothing() {
     let log = RequestLog::new();
     let mk = |seq: u64, url: &str| RequestRecord {
         seq,
-        ts: now_rfc3339(),
+        ts: RequestStamp::now(),
         kind: Kind::Chunk,
         method: "GET",
         url: url.to_string(),
@@ -657,7 +657,7 @@ fn the_buffered_file_write_equals_the_string() {
         let seq = log.reserve();
         log.push(RequestRecord {
             seq,
-            ts: now_rfc3339(),
+            ts: RequestStamp::now(),
             kind: Kind::Chunk,
             method: "GET",
             url: format!("/chunk/{seq}/{}", "x".repeat(900)),
@@ -1799,6 +1799,25 @@ fn record_and_log_cases() {
         a_poisoned_request_log_still_takes_records,
     );
     check_sync_case("kinds_are_wire_spelled", kinds_are_wire_spelled);
+}
+
+/// The inline stamp must render exactly the JSON string the owned `String`
+/// field rendered, and `now()` must keep the pinned 24-byte spelling.
+#[test]
+fn request_stamp_keeps_the_owned_string_spelling() {
+    let stamp: RequestStamp = "2026-10-14T10:15:02.117Z".into();
+    assert_eq!(stamp.as_str(), "2026-10-14T10:15:02.117Z");
+    assert_eq!(
+        serde_json::to_string(&stamp).expect("the stamp renders"),
+        "\"2026-10-14T10:15:02.117Z\""
+    );
+    assert_eq!(format!("{stamp:?}"), "\"2026-10-14T10:15:02.117Z\"");
+
+    let now = RequestStamp::now();
+    assert_eq!(now.as_str().len(), 24, "{}", now.as_str());
+    assert_eq!(now.as_str().as_bytes()[19], b'.');
+    assert!(now.as_str().ends_with('Z'));
+    assert!(now.as_str().bytes().all(|b| b.is_ascii()));
 }
 
 fn check_sync_case(label: &str, case: fn()) {
