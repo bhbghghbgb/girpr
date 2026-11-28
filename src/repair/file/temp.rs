@@ -22,6 +22,37 @@ use crate::repair::scope::ledger::StoppedBy;
 use crate::sophon::{self, FileReuse, SophonChunk};
 use crate::util;
 
+/// What one open of the final path tells the temp skip gate.
+///
+/// The length and the bytes that are hashed come from the same handle, so a
+/// replacement between the probe and the read cannot pair one file's length
+/// with another file's digest. "Stats but cannot be opened" stays distinct
+/// from absence: an ACL failure is never reported as a missing file.
+enum FinalCheck {
+    Absent,
+    Unreadable(std::io::Error),
+    /// The handle and its fstat length.
+    Opened(File, u64),
+    /// A path stat succeeded but the open did not; the digest source fails.
+    NotOpenable(u64, std::io::Error),
+}
+
+/// Open once for the skip gate and read the length from that handle.
+fn open_final_for_check(path: &std::path::Path) -> FinalCheck {
+    match File::open(path) {
+        Ok(handle) => match handle.metadata() {
+            Ok(meta) => FinalCheck::Opened(handle, meta.len()),
+            Err(e) => FinalCheck::Unreadable(e),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => FinalCheck::Absent,
+        Err(open_error) => match util::file_len(path) {
+            util::FileLen::Present(len) => FinalCheck::NotOpenable(len, open_error),
+            util::FileLen::Absent => FinalCheck::Absent,
+            util::FileLen::Unreadable(e) => FinalCheck::Unreadable(e),
+        },
+    }
+}
+
 /// The temp path: the original size + MD5 check, then the attempt.
 ///
 /// The repair is assembled in `{path}_tmp` and swapped over the target with
@@ -47,7 +78,13 @@ pub(super) async fn attempt_temp(
     // A file written earlier in this run has an mtime at or after the scan
     // start and is refused by the guard, so it is read again rather than
     // skipped from a stale verdict.
-    if let Some(verdict) = reusable_verdict(ctx, file_id, file, std::fs::metadata(final_path)) {
+    //
+    // The stat is only paid when a scan report exists. Without one the guard
+    // cannot produce a verdict, so the common repair case goes straight to the
+    // single-handle gate below instead of paying a wasted stat first.
+    if ctx.scan.is_some()
+        && let Some(verdict) = reusable_verdict(ctx, file_id, file, std::fs::metadata(final_path))
+    {
         if digest_matches(&file.md5, &verdict.file_md5.to_hex()) {
             tracing::debug!(actual_md5 = %verdict.file_md5, "check: md5 match -> skip");
             diagnostics::record_plan_scan_reused();
@@ -55,14 +92,17 @@ pub(super) async fn attempt_temp(
         }
         tracing::debug!(actual_md5 = %verdict.file_md5, "check: md5 mismatch -> needs repair");
     } else {
-        // An unreadable stat is neither "there" nor "not there" and already has
-        // its own warning; it is not handed to a gate that has no place for it.
-        let observed_size = match util::file_len(final_path) {
-            util::FileLen::Absent => {
+        // One open supplies both the presence/length probe and the bytes that
+        // are hashed. Taking the length from this handle's fstat rather than a
+        // second path stat keeps the gate's two answers on the same inode, so
+        // it narrows rather than widens the replacement window.
+        let check = open_final_for_check(final_path);
+        let observed_size = match &check {
+            FinalCheck::Absent => {
                 tracing::debug!(path = %final_path.display(), "check: missing local file");
                 None
             }
-            util::FileLen::Unreadable(e) => {
+            FinalCheck::Unreadable(e) => {
                 tracing::warn!(
                     path = %final_path.display(),
                     error = %e,
@@ -70,10 +110,24 @@ pub(super) async fn attempt_temp(
                 );
                 None
             }
-            util::FileLen::Present(n) => Some(n),
+            FinalCheck::Opened(_, len) | FinalCheck::NotOpenable(len, _) => Some(*len),
         };
         let verdict = verify_whole_file(file.size as u64, &file.md5, observed_size, || {
-            util::md5::md5_file_digest(final_path).map(|h| h.to_hex())
+            match check {
+                FinalCheck::Opened(mut handle, _) => util::md5::with_hash_scratch(|buf| {
+                    util::md5::md5_reader_digest_with_buf(&mut handle, buf).map(|h| h.to_hex())
+                }),
+                // Stats but cannot be opened: keep the old "unreadable" arm —
+                // the gate reports the original open error at debug level.
+                FinalCheck::NotOpenable(_, e) => {
+                    Err(e).context(format!("open {}", final_path.display()))
+                }
+                // Both "not there" shapes were decided above; the shared gate
+                // never asks for a digest once presence or length failed.
+                FinalCheck::Absent | FinalCheck::Unreadable(_) => {
+                    unreachable!("the presence gate ruled this out")
+                }
+            }
         });
         match verdict {
             WholeFileVerdict::Match { observed } => {
@@ -871,11 +925,19 @@ fn promote_tmp(
 ) -> Result<ChunkStats> {
     // A stat failure is an I/O error, not absence. The shared gate only has a
     // present/absent answer, so keep this call site's own "stat tmp" cause.
-    let len = std::fs::metadata(tmp_path)
+    // The length and the hashed bytes come from one handle: a tmp replaced
+    // between the two cannot be promoted on the strength of a different
+    // file's digest.
+    let mut handle =
+        File::open(tmp_path).with_context(|| format!("stat tmp {}", tmp_path.display()))?;
+    let len = handle
+        .metadata()
         .with_context(|| format!("stat tmp {}", tmp_path.display()))?
         .len();
     let verdict = verify_whole_file(file.size as u64, &file.md5, Some(len), || {
-        let h = util::md5::md5_file_digest(tmp_path)?;
+        let h = util::md5::with_hash_scratch(|buf| {
+            util::md5::md5_reader_digest_with_buf(&mut handle, buf)
+        })?;
         tracing::debug!(tmp_size = len, tmp_md5 = %h, "after: tmp ready for promote");
         Ok(h.to_hex())
     });
@@ -2085,6 +2147,87 @@ mod tests {
         assert!(
             !matches!(outcome, Ok(Inplace::Skipped)),
             "a post-scan write must be repaired, not skipped from the stale verdict"
+        );
+    }
+
+    /// With no plan verdict to reuse, a target of the right length whose bytes
+    /// differ must be repaired, not skipped. This is the race contract: a
+    /// replacement between the length probe and the hash cannot be silently
+    /// accepted just because the length still matches.
+    #[tokio::test]
+    async fn a_same_length_wrong_digest_target_is_not_skipped() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "same_length_race");
+        let path = dir.join("f.dat");
+        let tmp = dir.join("f.dat_tmp");
+        let good = b"abcdef";
+        std::fs::write(&path, b"ABCDEF").unwrap(); // same length, wrong bytes
+
+        let file = PlannedFile {
+            rel: "f.dat".into(),
+            size: good.len() as i64,
+            md5: util::md5::md5_digest(good).to_hex(),
+            url_prefix: Arc::from(""),
+            chunks: Vec::new(),
+        };
+        let mut ctx = test_ctx();
+        ctx.dry_run = true;
+
+        let base = crate::sophon::stream::url_base("http://chunk.test/build").expect("base url");
+        let outcome = attempt_temp(
+            &ctx,
+            FileId::new(0),
+            &file,
+            &base,
+            &tmp,
+            &path,
+            &mut FileWrites::default(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            matches!(outcome, Inplace::DryRun),
+            "a same-length wrong-digest target must go to repair, not skip"
+        );
+        assert!(!tmp.exists(), "dry run never opens a temp file");
+    }
+
+    /// The gate's length probe and its hash read the same handle. A file
+    /// overwritten between the two is seen by the hash, so a same-length
+    /// replacement cannot be accepted on the strength of the earlier length:
+    /// its new bytes produce a new digest and the gate refuses the skip.
+    #[test]
+    fn an_overwrite_after_the_length_probe_is_seen_by_the_hash() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "race_handle");
+        let path = dir.join("f.dat");
+        let good = b"abcdef";
+        let bad = b"ABCDEF"; // same length, different bytes
+        std::fs::write(&path, good).unwrap();
+
+        let FinalCheck::Opened(mut handle, len) = open_final_for_check(&path) else {
+            panic!("an intact file must open for the gate");
+        };
+        assert_eq!(len, good.len() as u64);
+
+        // Overwrite the file while the gate still holds its handle.
+        std::fs::write(&path, bad).unwrap();
+        assert!(
+            matches!(util::file_len(&path), util::FileLen::Present(n) if n == bad.len() as u64),
+            "the path still has the probed length but different bytes"
+        );
+
+        let digest = util::md5::with_hash_scratch(|buf| {
+            util::md5::md5_reader_digest_with_buf(&mut handle, buf)
+        })
+        .unwrap();
+        assert_eq!(
+            digest,
+            util::md5::md5_digest(bad),
+            "the hash must read the handle's current bytes, not a cached copy"
+        );
+        assert_ne!(
+            digest,
+            util::md5::md5_digest(good),
+            "a same-length replacement must fail the digest gate"
         );
     }
 

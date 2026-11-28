@@ -422,15 +422,37 @@ fn scan_one(
             };
         }
     };
-    // The guard the writer can use later: the modification time from one stat
-    // taken before the read, plus the length the read itself observes. A
-    // failed stat leaves the time absent, so the verdict is never reusable.
-    let modified = std::fs::metadata(&path)
+    // The guard the writer can use later: the modification time from one stat,
+    // plus the length the read itself observes. A failed stat leaves the time
+    // absent, so the verdict is never reusable. The time comes from the handle
+    // the scan reads, so a replacement between the two cannot pair one file's
+    // timestamp with another file's digest. A path stat is the fallback only
+    // when the handle could not supply a time — the old answer is preserved for
+    // an unreadable file, which is reported conservatively below.
+    let mut opened = std::fs::File::open(&path);
+    let modified = opened
+        .as_ref()
         .ok()
-        .and_then(|m| m.modified().ok());
+        .and_then(|handle| handle.metadata().ok())
+        .and_then(|m| m.modified().ok())
+        .or_else(|| {
+            std::fs::metadata(&path)
+                .ok()
+                .and_then(|m| m.modified().ok())
+        });
     let sources = reuse::sources_for(&file.chunks, local_map.get(&file.rel));
     let (dest_ranges, source_ranges, source_owner) = scan_ranges(&file.chunks, &sources);
-    let (scan, failure) = match util::scan_file(&path, &dest_ranges, &source_ranges) {
+    // `scan_file`'s absence and error spelling are kept here so the verdict and
+    // the report reason are unchanged: a missing file is an absent scan, and a
+    // failed open is an unreadable one with "open {path}" in its context.
+    let scanned = match opened {
+        Ok(ref mut handle) => util::scan_reader(handle, &dest_ranges, &source_ranges),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Ok(util::Scan::absent(dest_ranges.len(), source_ranges.len()))
+        }
+        Err(e) => Err(anyhow::Error::new(e).context(format!("open {}", path.display()))),
+    };
+    let (scan, failure) = match scanned {
         Ok(scan) => (scan, None),
         Err(e) => {
             // An unreadable file still gets the conservative "nothing is
