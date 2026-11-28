@@ -832,6 +832,49 @@ async fn a_run_without_a_local_version_issues_only_the_latest_build() {
 }
 
 #[tokio::test]
+async fn an_up_to_date_install_fetches_the_manifest_only_once() {
+    // config.ini at `latest` means the local version already equals the
+    // requested tag. The local build would describe that same build, so its
+    // manifest is redundant: one fan-out must serve both the plan and the
+    // reuse map. The estimate still has to be exact (an up-to-date plan needs
+    // no download), which is why the reuse information is rebuilt from the
+    // already-fetched latest manifests instead of dropped.
+    let fx = build_fixture();
+    let mock = MockServer::start(fx.clone(), MockOpts::default()).await;
+    let dir = temp_dir("current_install_manifest_once");
+    for f in &fx.files {
+        write_game_file(&dir, &f.rel, &f.data);
+    }
+    std::fs::write(
+        dir.join("config.ini"),
+        format!("[General]\ngame_version={LATEST_TAG}\n"),
+    )
+    .unwrap();
+    let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
+    ctx.print_plan = true;
+    ctx.limits.download_bytes = Some(1);
+    let (summary, code) = run(ctx).await.expect("print-plan runs");
+    assert_eq!(code, RunExit::Success);
+    let manifests = mock
+        .request_targets()
+        .into_iter()
+        .filter(|t| t.contains("/manifests/"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        manifests.len(),
+        1,
+        "only the latest manifest fan-out is issued: {manifests:?}"
+    );
+    assert_eq!(
+        summary.flags.plan_download_bytes,
+        Some(0),
+        "the reuse map is still complete, so the estimate stays exact"
+    );
+
+    mock.stop();
+}
+
+#[tokio::test]
 async fn several_latest_manifests_are_selected_in_build_order() {
     // The build advertises four manifests: the primary `game`, an unselected
     // audio field, and two ordinary fields that describe the same path. Every

@@ -352,6 +352,44 @@ async fn the_ram_tier_keeps_every_source_when_the_content_moved() {
 }
 
 #[tokio::test]
+async fn a_same_version_misplaced_file_is_still_repaired() {
+    // The installed version equals `latest`, but the bytes on disk still hold
+    // the old layout. Skipping the local manifest fan-out must not skip the
+    // repair: whatever the rebuilt map cannot reuse is downloaded, and the
+    // target bytes land exactly as they do through the cross-version path.
+    let fx = build_moved_fixture();
+    let mock = MockServer::start(fx.clone(), MockOpts::default()).await;
+    let dir = temp_dir("moved_current_version");
+    let (old_rel, old_bytes) = fx.old_data.clone().expect("the old file");
+    std::fs::write(
+        dir.join("config.ini"),
+        format!("[General]\ngame_version={LATEST_TAG}\n"),
+    )
+    .unwrap();
+    write_game_file(&dir, &old_rel, &old_bytes);
+
+    let (summary, code) = run(ctx_for(dir.to_path_buf(), &mock, 1))
+        .await
+        .expect("moved run");
+    assert_eq!(code, RunExit::Success);
+    let (_, repaired, failed, _, _) = load_counters(&summary);
+    assert_eq!((repaired, failed), (1, 0));
+    assert_eq!(read_game_file(&dir, &old_rel).unwrap(), fx.files[0].data);
+    let manifests = mock
+        .request_targets()
+        .into_iter()
+        .filter(|t| t.contains("/manifests/"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        manifests.len(),
+        1,
+        "one manifest fan-out even with a misplaced same-version file: {manifests:?}"
+    );
+
+    mock.stop();
+}
+
+#[tokio::test]
 async fn the_ordered_tier_keeps_one_direction_and_produces_the_same_file() {
     // The same file, repaired by the ordered tier: no staging, so the
     // sources are read from the file at write time and only the ones that

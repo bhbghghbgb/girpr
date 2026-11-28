@@ -391,7 +391,14 @@ async fn fetch_plan_network(
     let persistent_budget = budget.clone();
     let patch_budget = budget.clone();
 
-    let (per_manifest, local_map, deprecated, patch_deletes, persistent_fetched) = tokio::try_join!(
+    // An installed version that already equals `latest` describes the same
+    // build the plan was fetched from. Its local manifest fan-out would
+    // re-download and re-decode those exact bytes, so skip it and rebuild the
+    // reuse map from the latest file lists below. The `getBuild(local)` lookup
+    // still runs above, so its tag check, failure text and the published
+    // `local_manifest` flag are unchanged.
+    let current_install = meta.local_version.as_deref() == Some(meta.latest.as_str());
+    let (per_manifest, fetched_local_map, deprecated, patch_deletes, persistent_fetched) = tokio::try_join!(
         manifest::fetch_latest(
             http,
             backoff,
@@ -402,7 +409,9 @@ async fn fetch_plan_network(
             budget.clone(),
         ),
         async {
-            Ok::<_, RunFailure>(
+            Ok::<_, RunFailure>(if current_install {
+                LocalChunkMap::new()
+            } else {
                 manifest::local_reuse_map(
                     http,
                     backoff,
@@ -412,8 +421,8 @@ async fn fetch_plan_network(
                     ctx.jobs,
                     budget.clone(),
                 )
-                .await,
-            )
+                .await
+            })
         },
         async { Ok::<_, RunFailure>(load_deprecated(ctx, meta).await) },
         async {
@@ -456,7 +465,12 @@ async fn fetch_plan_network(
     // from the patch manifest's own patch list. Both inputs were normalised at
     // their fetch boundaries, so the exemption is one exact string comparison.
     let stale = build_stale_list(deprecated, patch_deletes, &per_manifest);
-    let local_map = Arc::new(local_map);
+    let reuse_map = if current_install {
+        manifest::reuse_map_from_latest(&per_manifest)
+    } else {
+        fetched_local_map
+    };
+    let local_map = Arc::new(reuse_map);
     timer.finish();
     // The local manifest loading is the one degradation that changes the
     // reported numbers while leaving the exit code at `0`: with no local build

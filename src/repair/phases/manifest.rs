@@ -256,6 +256,19 @@ pub async fn local_reuse_map(
     sophon::build_local_chunk_map(&wanted)
 }
 
+/// Rebuild the reuse map from the latest manifests the plan already fetched.
+///
+/// When the installed version equals `latest`, the local build describes that
+/// same build: fetching and decoding its manifests again would only duplicate
+/// bytes the plan already holds. The map is rebuilt rather than dropped
+/// because the unscanned estimate asks it about chunk membership and the write
+/// paths ask it about offsets; both must stay exactly what they were.
+/// Selection order is the caller's, so first-occurrence dedup keeps its
+/// published behaviour.
+pub fn reuse_map_from_latest(per_manifest: &[(String, Vec<SophonChunkFile>)]) -> LocalChunkMap {
+    sophon::reuse_map_from_files(per_manifest.iter().flat_map(|(_, files)| files.iter()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
