@@ -19,7 +19,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T04 | `tasks/T04-manifest-fanout-budget.md` | completed | perf(repair): split the manifest budget into reserved required and best-effort slots; perf(fetch): overlap persistent descriptor fetches with first-error ordering; perf(fetch): overlap patch-build manifest fetches in selection order; perf(dispatch): prefetch the stamp GET beside the master key GET; docs: describe the split manifest budget and overlapped fetches; style: collapse the stamp prefetch guard | `ManifestBudget` moved into girpr-fetch with reserved required/best-effort pools; persistent descriptors, patch manifests and dispatcher master/stamp fetches overlap under bounded slots; first-error and first-seen ordering preserved via `FuturesOrdered`. Reviewed and kept at CP2. |
 | T05 | `tasks/T05-current-install-fast-path.md` | pending review | refactor(fetch): share the reuse-map fold for already-decoded manifests; perf(repair): skip the local manifest fan-out on an up-to-date install | Gate placed at the network fan-out seam, not metadata.rs: on `local == latest`, reuse map is rebuilt from already-fetched latest manifests (2→1 manifest requests) because the scan assumption was false; tag check, `local_manifest` flag, misplaced-file repair and --print-plan estimates preserved. |
 | T06 | `tasks/T06-chunk-fetch-hot-path.md` | pending review | perf(fetch): resolve chunk URLs once per file and per id; perf(repair): size the HTTP idle pool from --jobs; perf(fetch): reuse zstd decode contexts across chunk attempts | URL base parsed once per file via explicit `&Url`; blob-id validation once per id, unchanged error text; idle cap derived as max(16, jobs × window) with active window unchanged; pooled zstd DCtx via safe `with_context` reset, no unsafe. |
-| T07 | `tasks/T07-chunk-window-handles.md` | in progress | — | — |
+| T07 | `tasks/T07-chunk-window-handles.md` | pending review | perf(repair): pool chunk-window handles and expose --chunk-window | Per-file handle pool replaces per-chunk opens (128→4 on fixture), independent cursors preserved; `--chunk-window` default 4, bounded 1..=16, help/README/golden updated in same commit; durability and lock scope untouched. |
 | T08 | `tasks/T08-hash-reserve-unknown-ranges.md` | todo | — | — |
 | T09 | `tasks/T09-per-file-hash-buffers.md` | todo | — | — |
 | T10 | `tasks/T10-redundant-seeks.md` | todo | — | — |
@@ -86,6 +86,10 @@ table with a one-line reason in persistent context below.
 | FU22 | T06 | Apply the pooled decoder to manifest/patch blob fetches if a run fetches many manifests. | proposed |
 | FU23 | T06 | Consider structured diagnostics for peak in-flight sockets if operators need visibility; diagnostic contract update required. | proposed |
 | FU24 | T06 | Record the failed-attempt decoder context on cancellation as well as normal completion if cancellation becomes frequent; today a dropped future lets that context be recreated. | proposed |
+| FU25 | T07 | Re-measure wall and cumulative time on a second host and a production-sized (~10⁵-chunk) fixture before treating the open-count ratios as portable. | proposed |
+| FU26 | T07 | Add structured diagnostics for peak pooled handles / open count if operators want visibility; needs a diagnostic-contract and test update. | proposed |
+| FU27 | T07 | Reconsider raising `MAX_CHUNK_WINDOW` above 16 only with SSD-specific measurements; this host showed no meaningful gain at 16. | proposed |
+| FU28 | T07 | Consider a `RunCtx`-only seam for embedders that want a non-CLI chunk-window knob, if that use case appears. | proposed |
 
 ## Maintenance
 
