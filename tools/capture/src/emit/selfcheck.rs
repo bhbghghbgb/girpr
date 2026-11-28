@@ -1012,6 +1012,29 @@ mod tests {
         assert_eq!(s.failures().len(), 1);
     }
 
+    /// The close-out adds A16 by folding one row in place instead of rebuilding
+    /// the document from every row. Both ways of arriving at a document must be
+    /// byte-for-byte the same, including `result` when rows are skipped and when
+    /// the drafted A16 later turns red.
+    #[test]
+    fn incremental_rows_produce_the_same_document_as_a_full_build() {
+        for skipped in [&[][..], &["A9"][..]] {
+            let rows = vec![row("A6", true), row("A7", true)];
+            let mut folded = Selfcheck::build(rows.clone(), Vec::new(), skipped);
+            let green = row("A16", true);
+            folded.push_assertion(green.clone(), skipped);
+            let mut rebuilt_rows = rows.clone();
+            rebuilt_rows.push(green.clone());
+            assert_eq!(folded, Selfcheck::build(rebuilt_rows, Vec::new(), skipped));
+
+            let red = row("A16", false);
+            folded.replace_last_assertion(red.clone(), skipped);
+            let mut rebuilt_rows = rows;
+            rebuilt_rows.push(red);
+            assert_eq!(folded, Selfcheck::build(rebuilt_rows, Vec::new(), skipped));
+        }
+    }
+
     #[test]
     fn an_all_green_run_passes_and_a_skipped_assertion_is_incomplete_not_failed() {
         let s = Selfcheck::build(vec![row("A6", true), row("A7", true)], Vec::new(), &[]);
