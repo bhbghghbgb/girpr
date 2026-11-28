@@ -18,6 +18,8 @@
 //! other fixture helpers applies to this crate too.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -143,6 +145,10 @@ impl Match for TargetMatcher {
     }
 }
 
+/// Counts runtime setups so a test can pin that many servers share one.
+#[cfg(test)]
+static RUNTIME_BUILDS: AtomicUsize = AtomicUsize::new(0);
+
 /// The one Tokio runtime this process uses to drive wiremock's async
 /// constructors. wiremock runs each listener on its own thread, so this
 /// runtime only has to drive `start`/`mount` futures; keeping it alive for the
@@ -153,6 +159,8 @@ impl Match for TargetMatcher {
 fn runtime_handle() -> &'static Handle {
     static HANDLE: OnceLock<Handle> = OnceLock::new();
     HANDLE.get_or_init(|| {
+        #[cfg(test)]
+        RUNTIME_BUILDS.fetch_add(1, Ordering::Relaxed);
         let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::Builder::new()
             .name("girpr-loopback-mock".to_owned())
@@ -345,6 +353,7 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpStream;
+    use std::time::Instant;
 
     fn port_of(server: &ScriptedServer) -> u16 {
         server
@@ -399,6 +408,27 @@ mod tests {
         );
         assert_eq!(server.hits(), 4);
         assert_eq!(server.requests().len(), 4);
+    }
+
+    /// One runtime answers every server in the process, and dropping the last
+    /// server returns without waiting for that runtime to shut down.
+    #[test]
+    fn many_servers_share_one_runtime_and_drop_returns_promptly() {
+        let servers: Vec<_> = (0..8)
+            .map(|_| ScriptedServer::start(vec![Reply::new(200, "ok")]))
+            .collect();
+        assert_eq!(RUNTIME_BUILDS.load(Ordering::Relaxed), 1);
+        for server in &servers {
+            assert_eq!(get(port_of(server)), (200, "ok".to_owned()));
+            assert_eq!(server.hits(), 1);
+            assert_eq!(server.requests().len(), 1);
+        }
+        let started = Instant::now();
+        drop(servers);
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "dropping the last server must stay synchronous"
+        );
     }
 
     /// A scripted answer that was never consumed fails the pinned count on drop.
