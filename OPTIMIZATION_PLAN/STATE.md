@@ -15,8 +15,8 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | --- | --- | --- | --- | --- |
 | T01 | `tasks/T01-retry-deadline.md` | completed | perf(retry): bound nested retry sleep with a per-file budget; docs: correct backoff descriptions and the fail-fast help contract | Shared cumulative sleep budget (5 s per file) via `SleepBudget`/`BudgetedSleep` in retry crate; attempt counts, error order and exit codes unchanged; stale backoff docs and fail-fast help golden corrected. Reviewed and kept at CP1. |
 | T02 | `tasks/T02-failure-classification.md` | pending review | perf(fetch): stop retrying checksum-verified protobuf failures; perf(fetch): retry transient JSON statuses within the existing attempt cap | Verified decode failures map to Fatal after MD5 check (1 request); JSON 408/429/5xx use shared classifier within existing five-attempt cap; error text and hit-count tests updated in same commits. A separate JSON sleep budget was deliberately declined as speculative. |
-| T03 | `tasks/T03-retry-after-deadlines.md` | in progress | — | — |
-| T04 | `tasks/T04-manifest-fanout-budget.md` | todo | — | — |
+| T03 | `tasks/T03-retry-after-deadlines.md` | pending review | perf(retry): parse bounded Retry-After in the shared driver; perf(fetch): honor Retry-After on JSON, manifest and blob retries; perf(dispatch): bound the synchronous dispatcher GET with a deadline | Bounded delta-seconds Retry-After (30 s cap) overrides one wait via `Step::RetryAfter`; T01 budget still caps header-derived waits. Dispatcher GETs bounded at the `HttpTransport` seam (30 s) without changing the synchronous `BytesFetcher` shape. |
+| T04 | `tasks/T04-manifest-fanout-budget.md` | in progress | — | — |
 | T05 | `tasks/T05-current-install-fast-path.md` | todo | — | — |
 | T06 | `tasks/T06-chunk-fetch-hot-path.md` | todo | — | — |
 | T07 | `tasks/T07-chunk-window-handles.md` | todo | — | — |
@@ -65,10 +65,14 @@ table with a one-line reason in persistent context below.
 | FU1 | T01 | Expose the per-file retry budget as a `RunCtx`/CLI knob if production shows 5 s is too tight or too loose; `--help` and golden updates in the same change. | proposed |
 | FU2 | T01 | Consider a true wall-clock `Instant` deadline if slow-but-non-sleeping requests dominate a failing file; different policy requiring contract review of attempt counts and first-error ordering. | proposed |
 | FU3 | T01 | Record budget exhaustion in structured diagnostics if operators need visibility; diagnostic contracts and tests would need updating. | proposed |
-| FU4 | CP1 review | `Driver::drive`'s `on_wait` callback reports the pre-budget schedule delay, not the granted sleep; no production caller logs it today. Document or adjust this seam if wait logging is added later. | proposed |
+| FU4 | CP1 review, T03 | `Driver::drive`'s `on_wait` callback reports the scheduled/honored delay, not the granted post-budget sleep; no production caller logs it today. Document or adjust this seam if wait logging is added later. | proposed |
 | FU5 | T02 | If persistent 5xx on JSON metadata routes costs measurable backoff, add a small dedicated sleep budget scoped to the JSON client, reusing `BackoffPolicy::with_budget`, with attempt/error-text tests updated in the same change. | proposed |
 | FU6 | T02 | Decide whether `--fail-fast` should also bound JSON metadata retries; today it caps per-file attempts only, so a persistent API 503 still costs four backoffs before the run fails. | proposed |
 | FU7 | T02 | Add a fixture variant returning `200` with a genuinely non-JSON body so first-attempt parse-fatal behaviour stays directly testable after `BranchFailure::NonJson` was re-documented as a transient 500. | proposed |
+| FU8 | T03 | Wire `Step::RetryAfter` into gircap's fetcher (it already has a client-level timeout and records response headers) if one 429 policy is wanted across both tools. | proposed |
+| FU9 | T03 | Support the HTTP-date spelling of `Retry-After` behind an explicit clock injection if field servers send it. | proposed |
+| FU10 | T03 | Consider a CLI/`RunCtx` knob for `DISPATCH_GET_DEADLINE` (with `--help` and golden updates) if 30 s proves too tight or too loose. | proposed |
+| FU11 | T03 | Add fixed deadlines to streamed blob/hotfix body reads (`sophon/stream.rs`, `persistent::fetch_to_temp`), which have byte caps but no time bound; large downloads must not be aborted casually. | proposed |
 
 ## Maintenance
 
