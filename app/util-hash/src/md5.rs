@@ -40,10 +40,15 @@ fn with_md5_scratch<R>(f: impl FnOnce(&mut [u8]) -> R) -> R {
 /// nothing: only the shortfall over the existing spare capacity is claimed.
 /// The fallible reservation is what lets a corrupt, server-supplied length
 /// become an error instead of an abort.
+///
+/// `try_reserve_exact` counts from `len`, not from the existing spare capacity,
+/// so its argument is the spare capacity *wanted* after the call. Passing the
+/// shortfall instead would grow to `len + (want - have)` and leave the buffer
+/// short of `want` spare bytes whenever `have > 0`, forcing `read_to_end` to
+/// reallocate mid-read.
 pub fn reserve_exact(buf: &mut Vec<u8>, want: usize) -> Result<()> {
-    let have = buf.capacity() - buf.len();
-    if have < want {
-        buf.try_reserve_exact(want - have)
+    if buf.capacity() - buf.len() < want {
+        buf.try_reserve_exact(want)
             .with_context(|| format!("reserve {want} bytes for a file read"))?;
     }
     Ok(())
@@ -722,6 +727,33 @@ mod tests {
         std::fs::write(dir.join("f.dat"), b"abc").unwrap();
         let mut f = File::open(dir.join("f.dat")).unwrap();
         assert!(read_range(&mut f, 0, u64::MAX).is_err());
+    }
+
+    /// A reused buffer with partial spare capacity must end up with `want`
+    /// spare bytes, so the bounded read never reallocates mid-piece.
+    #[test]
+    fn reserve_exact_claims_the_full_spare_capacity_need() {
+        // The case that used to skip the reservation altogether: spare > 0 but
+        // less than `want`, so claiming only the shortfall left no growth.
+        let mut buf = Vec::with_capacity(1024);
+        reserve_exact(&mut buf, 1500).unwrap();
+        assert!(
+            buf.capacity() - buf.len() >= 1500,
+            "reserve_exact must leave `want` spare bytes, not `want - have`"
+        );
+
+        // With spare > 0 but < `want`, reading `want` bytes must not grow the
+        // buffer: the reservation is what makes the bounded read allocation-free.
+        let mut buf = Vec::with_capacity(64);
+        buf.extend_from_slice(b"abc");
+        reserve_exact(&mut buf, 128).unwrap();
+        assert!(buf.capacity() - buf.len() >= 128);
+        let cap = buf.capacity();
+        let source = vec![0x5Au8; 128];
+        let n = read_up_to(&mut std::io::Cursor::new(&source), &mut buf, 128).unwrap();
+        assert_eq!(n, 128);
+        assert_eq!(buf.capacity(), cap, "the reserved read must not reallocate");
+        assert_eq!(&buf[3..], source.as_slice());
     }
 
     /// The spare-capacity read returns exactly the bytes the zero-filling
