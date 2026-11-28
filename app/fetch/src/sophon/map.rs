@@ -306,7 +306,7 @@ mod tests {
     }
 
     /// The already-decoded fold must be indistinguishable from the fetched
-    /// one, including first-occurrence dedup and folder skipping (A7).
+    /// one, including first-occurrence dedup and folder skipping.
     #[test]
     fn reuse_map_from_files_agrees_with_build_local_chunk_map() {
         let wm = vec![
