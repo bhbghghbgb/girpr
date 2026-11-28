@@ -16,7 +16,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T01 | `tasks/T01-retry-deadline.md` | completed | perf(retry): bound nested retry sleep with a per-file budget; docs: correct backoff descriptions and the fail-fast help contract | Shared cumulative sleep budget (5 s per file) via `SleepBudget`/`BudgetedSleep` in retry crate; attempt counts, error order and exit codes unchanged; stale backoff docs and fail-fast help golden corrected. Reviewed and kept at CP1. |
 | T02 | `tasks/T02-failure-classification.md` | pending review | perf(fetch): stop retrying checksum-verified protobuf failures; perf(fetch): retry transient JSON statuses within the existing attempt cap | Verified decode failures map to Fatal after MD5 check (1 request); JSON 408/429/5xx use shared classifier within existing five-attempt cap; error text and hit-count tests updated in same commits. A separate JSON sleep budget was deliberately declined as speculative. |
 | T03 | `tasks/T03-retry-after-deadlines.md` | pending review | perf(retry): parse bounded Retry-After in the shared driver; perf(fetch): honor Retry-After on JSON, manifest and blob retries; perf(dispatch): bound the synchronous dispatcher GET with a deadline | Bounded delta-seconds Retry-After (30 s cap) overrides one wait via `Step::RetryAfter`; T01 budget still caps header-derived waits. Dispatcher GETs bounded at the `HttpTransport` seam (30 s) without changing the synchronous `BytesFetcher` shape. |
-| T04 | `tasks/T04-manifest-fanout-budget.md` | in progress | — | — |
+| T04 | `tasks/T04-manifest-fanout-budget.md` | pending review | perf(repair): split the manifest budget into reserved required and best-effort slots; perf(fetch): overlap persistent descriptor fetches with first-error ordering; perf(fetch): overlap patch-build manifest fetches in selection order; perf(dispatch): prefetch the stamp GET beside the master key GET; docs: describe the split manifest budget and overlapped fetches; style: collapse the stamp prefetch guard | `ManifestBudget` moved into girpr-fetch with reserved required/best-effort pools; persistent descriptors, patch manifests and dispatcher master/stamp fetches overlap under bounded slots; first-error and first-seen ordering preserved via `FuturesOrdered`. |
 | T05 | `tasks/T05-current-install-fast-path.md` | todo | — | — |
 | T06 | `tasks/T06-chunk-fetch-hot-path.md` | todo | — | — |
 | T07 | `tasks/T07-chunk-window-handles.md` | todo | — | — |
@@ -73,6 +73,10 @@ table with a one-line reason in persistent context below.
 | FU9 | T03 | Support the HTTP-date spelling of `Retry-After` behind an explicit clock injection if field servers send it. | proposed |
 | FU10 | T03 | Consider a CLI/`RunCtx` knob for `DISPATCH_GET_DEADLINE` (with `--help` and golden updates) if 30 s proves too tight or too loose. | proposed |
 | FU11 | T03 | Add fixed deadlines to streamed blob/hotfix body reads (`sophon/stream.rs`, `persistent::fetch_to_temp`), which have byte caps but no time bound; large downloads must not be aborted casually. | proposed |
+| FU12 | T04 | Attach the budget permit to the fetched manifest so bytes retained in the `FuturesOrdered` result buffer stay charged through parse; today retained bytes are bounded by three descriptors × 16 MiB. | proposed |
+| FU13 | T04 | If latest-only runs regress from the 4→2 per-pool cap, expose the `with_permits` split as a `RunCtx`/CLI knob with `--help` and golden updates, or evaluate a 3+1 split with fresh measurements. | proposed |
+| FU14 | T04 | Apply the prefetch wrapper to gircap's dispatcher path if it wants one 429/metadata policy across both tools. | proposed |
+| FU15 | T04 | Re-measure wall and cumulative CPU/syscall counts on a second host before treating the fan-out ratios as portable. | proposed |
 
 ## Maintenance
 
