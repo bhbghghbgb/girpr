@@ -1,0 +1,111 @@
+# Optimization checklist state
+
+Single source of truth for orchestration. Updated by the orchestrator in commits
+separate from implementation commits. See `ORCHESTRATION.md` for the protocol
+and `README.md` for ordering, checkpoints and coverage.
+
+Initial state: no task started, no reviews done, no follow-ups, no maintenance
+runs recorded.
+
+## Tasks
+
+Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`, `skipped`.
+
+| ID | Task file | Status | Commits | Notes |
+| --- | --- | --- | --- | --- |
+| T01 | `tasks/T01-retry-deadline.md` | todo | — | — |
+| T02 | `tasks/T02-failure-classification.md` | todo | — | — |
+| T03 | `tasks/T03-retry-after-deadlines.md` | todo | — | — |
+| T04 | `tasks/T04-manifest-fanout-budget.md` | todo | — | — |
+| T05 | `tasks/T05-current-install-fast-path.md` | todo | — | — |
+| T06 | `tasks/T06-chunk-fetch-hot-path.md` | todo | — | — |
+| T07 | `tasks/T07-chunk-window-handles.md` | todo | — | — |
+| T08 | `tasks/T08-hash-reserve-unknown-ranges.md` | todo | — | — |
+| T09 | `tasks/T09-per-file-hash-buffers.md` | todo | — | — |
+| T10 | `tasks/T10-redundant-seeks.md` | todo | — | — |
+| T11 | `tasks/T11-metadata-reuse.md` | todo | — | — |
+| T12 | `tasks/T12-temp-and-atomic-syscalls.md` | todo | — | — |
+| T13 | `tasks/T13-placement-folded-index.md` | todo | — | — |
+| T14 | `tasks/T14-persistent-plan-plumbing.md` | todo | — | — |
+| T15 | `tasks/T15-girsync-dry-run-snapshot.md` | todo | — | — |
+| T16 | `tasks/T16-girsync-memory-hygiene.md` | todo | — | — |
+| T17 | `tasks/T17-materialize-rebuild-only.md` | todo | — | — |
+| T18 | `tasks/T18-a6-decode-digests.md` | todo | — | — |
+| T19 | `tasks/T19-bundle-parse-render.md` | todo | — | — |
+| T20 | `tasks/T20-streaming-sidecars.md` | todo | — | — |
+| T21 | `tasks/T21-tree-walk-reuse.md` | todo | — | — |
+| T22 | `tasks/T22-micro-allocations.md` | todo | — | — |
+| T23 | `tasks/T23-loopback-shared-runtime.md` | todo | — | — |
+
+## Reviews
+
+Status values: `open`, `done`.
+
+| Checkpoint | Reviews | Status | Outcome |
+| --- | --- | --- | --- |
+| CP1 | T01 | open | — |
+| CP2 | T02–T04 | open | — |
+| CP3 | T05–T07 | open | — |
+| CP4 | T08–T10 | open | — |
+| CP5 | T11–T12 | open | — |
+| CP6 | T13 | open | — |
+| CP7 | T14–T16 | open | — |
+| CP8 | T17 | open | — |
+| CP9 | T18–T19 | open | — |
+| CP10 | T20–T23 | open | — |
+
+## Follow-ups
+
+Status values: `proposed`, `accepted`, `declined`, `done`. Accepted items are
+grouped into batches when treatment starts; a removed item is deleted from this
+table with a one-line reason in persistent context below.
+
+| ID | Source | Recommendation | Status |
+| --- | --- | --- | --- |
+| — | — | None recorded. | — |
+
+## Maintenance
+
+Record each clippy/build-warning sweep and each independent flaky-test fix.
+Sweeps are periodic and one at the end; add rows as they happen.
+
+| Item | Trigger | Result | Commits |
+| --- | --- | --- | --- |
+| Clippy/build-warning sweep | periodic + final | not run | — |
+| Flaky-test investigation | as observed | none observed | — |
+
+## Persistent context
+
+Initial standing context, carried forward as decisions are made. Update this
+section rather than relying on conversation history.
+
+- PC1 — The findings report is a static reading on one host. Every task is a
+  hypothesis to validate against the current tree. A task that is stale,
+  already done, or blocked is skipped with a reason, never forced.
+- PC2 — Byte contracts are pinned (A3): stdout record stream and key order,
+  manifest/protobuf wire bytes, JSON key order, timestamp spellings, warning
+  and error text, and gircap's A16 proof. Behaviour changes are allowed, but a
+  contract change updates its tests and contract table in the same change.
+  Diagnostic output may shrink only where the report explicitly permits it.
+- PC3 — Host dependence (A2): wall-clock gains are hypotheses elsewhere. Report
+  wall and cumulative time where relevant; syscall and allocation counts are
+  more portable. Lower concurrency can trade one for the other.
+- PC4 — Already-landed optimizations (A4) and the negative findings (F48–F57)
+  are facts, not candidates. F33 lock scope, F42 temp-file trade-off and F46
+  log-sink backpressure are excluded; see `README.md`.
+- PC5 — Durability syncs, lock scope (A8, F55), the Windows-style case folding
+  rule (F27) and `unsafe_code = "deny"` (A9) are contracts. Narrowing them
+  requires a revised contract and a measured justification, not a side effect.
+- PC6 — Checkpoint sizing follows amount of work, not task count. Each
+  contract-heavy or algorithmic task is reviewed alone; small mechanical tasks
+  are reviewed as a batch. The orchestrator may insert an early checkpoint
+  from state alone and never researches code to make that decision.
+- PC7 — Flaky tests are investigated and fixed independently even when they
+  predate this orchestration. Clippy and build-warning sweeps run periodically
+  and at the end, in their own commits. Both are recorded above.
+- PC8 — This package and `docs/07-workspace-optimization-research.md` are
+  deleted at finishing. No code or permanent documentation may reference them;
+  rationale that must survive is written self-contained at its call site.
+- PC9 — Follow-ups are bounded. A batching review decides worth, grouping and
+  removal before any follow-up is implemented; the orchestrator records those
+  decisions here and does not research code itself.
