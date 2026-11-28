@@ -411,14 +411,15 @@ pwsh -File tests/scripts/clean-target-copies.ps1
 pwsh -File tests/scripts/clean-target-copies.ps1 -DryRun
 ```
 
-The script keeps the newest copy set for each package — the one a current
-build or test could still reference — and removes only older hash-named
-`.exe`/`.pdb` pairs under `target/debug/build/`. It never touches the live
-artifacts in `target/debug/`, build-script outputs, or generated files outside
-those fingerprint directories; the next build or test recreates any copy it
-needs. For a full reset use `cargo clean` (the whole workspace) or
-`cargo clean -p <package>` (one package) from the workspace root; both also
-drop fingerprints, so they cost a rebuild.
+The script keeps the newest `.exe`/`.pdb` pair for each binary name within a
+package — the one a current build or test could still reference — and removes
+only older hash-named pairs under `target/debug/build/`. Build-script
+executables and proc-macro DLL debug files are live build outputs, not copies,
+and are left alone. It never touches the live artifacts in `target/debug/` or
+generated files outside those fingerprint directories; the next build or test
+recreates any copy it needs. For a full reset use `cargo clean` (the whole
+workspace) or `cargo clean -p <package>` (one package) from the workspace root;
+both also drop fingerprints, so they cost a rebuild.
 
 **Tools.** `tools/capture/` (`gircap`) records real artifact bundles for the
 bridge tests; `tools/sync/` (`girsync`) mirrors an old install into a working
