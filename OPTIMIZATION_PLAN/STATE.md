@@ -31,7 +31,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T16 | `tasks/T16-girsync-memory-hygiene.md` | completed | perf(cache): borrow digest pairs straight into the row on decode; perf(girsync): bound plan debug lists and drop per-file algo Vec; fix(girsync): keep the Result spelling in the hashed trace field | Borrowing serde visitor removes two allocations per known digest with byte-identical postcard output; plan debug lines capped at 32 entries with omitted totals; per-file algo Vec replaced by an allocation-free Debug adapter. Reviewed and fixed at CP7 (trace field spelling restored to `Ok(...)`/`Err(...)`). |
 | T17 | `tasks/T17-materialize-rebuild-only.md` | completed | perf(capture): make materialize rebuild-only by default | New `rebuild_from_bundle` seam builds chunks and decodes once; `materialize` uses it by default with `materialize --verify` opting into the untouched verifier path; both share `write_rebuilt`. Reduced summary names skipped checks and reports `agrees_with_recording=not_checked`. Reviewed and kept at CP8. |
 | T18 | `tasks/T18-a6-decode-digests.md` | pending review | perf(capture): record stored-byte digests in the memoized decode; perf(capture): derive A6 from the rebuild's one blob read; perf(capture): hash stored bytes only when A6 asks for digests | One memoized decode records stored-byte digests for A6 (8→4 reads/decodes on fixture); A6 falls back to the original read for blobs the rebuild never decoded; output strings/order, A16 proof and full-verify path unchanged; peak RSS flat. FU64 resolved. |
-| T19 | `tasks/T19-bundle-parse-render.md` | in progress | — | — |
+| T19 | `tasks/T19-bundle-parse-render.md` | pending review | perf(capture): read and parse each bundle document once; perf(capture): render close-out documents once per capture; test(capture): pin incremental selfcheck rows against a full rebuild | Narrow version probe + one typed parse per document; close-out drafts A16 row before writing so four documents render once (7→4 writes); document bytes, diagnosis order, A16 digest calls (16) and two-pass convergence unchanged. |
 | T20 | `tasks/T20-streaming-sidecars.md` | todo | — | — |
 | T21 | `tasks/T21-tree-walk-reuse.md` | todo | — | — |
 | T22 | `tasks/T22-micro-allocations.md` | todo | — | — |
@@ -128,6 +128,10 @@ table with a one-line reason in persistent context below.
 | FU67 | T18 | Re-measure blob read counts and peak RSS on a production-sized bundle and a second host before treating these ratios as portable. | proposed |
 | FU68 | T18 | If the A6 fallback on damaged blobs should also stream its measurement, review the buffered-vs-streamed error-text contract first. | proposed |
 | FU69 | T18 | Consider exposing the digest recorder to other offline commands if a second consumer of stored-byte observations appears. | proposed |
+| FU70 | T19 | Re-measure parse, write-count and RSS ratios on a second host with a production-sized bundle (~10 MB manifest, hundreds of files) before treating wall figures as portable. | proposed |
+| FU71 | T19 | Audit other JSON double-parse sites for the narrow-version-probe seam, updating their error-text contracts in the same change. | proposed |
+| FU72 | T19 | Consider avoiding the second tree walk in close-out by carrying the three documents' in-memory digests into the first pass; needs a fresh review of the A16 proof contract. | proposed |
+| FU73 | T19 | Expose close-out write counts as structured diagnostics only if an operator need appears; requires a diagnostic-contract update. | proposed |
 
 ## Maintenance
 
