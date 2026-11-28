@@ -42,8 +42,8 @@ table with a one-line reason in persistent context below.
 | ID | Source | Recommendation | Status |
 | --- | --- | --- | --- |
 | FU1 | T01 | Batch A — Source-only touch still rechecks downstream crates because Cargo invalidates the girpr-proto lib target, not just its build script. Measure a structural split (generated re-exports vs Rust-only code) before adopting; do not assume a portable wall gain. Implemented: `test(proto): move wire regressions out of the generated lib target` (crates/proto/src/lib.rs, crates/proto/tests/generated_surface.rs). | done |
-| FU2 | T02 | Batch B — Script the target-copy cleanup (workspace command or Cargo alias) and run it on a cadence so the HDD workflow benefits instead of relying on the documented manual step. Implemented: `build: script stale target-copy cleanup and pin profiler target dirs` (README.md, tests/scripts/clean-target-copies.ps1, tests/scripts/io-profile/README.md, two new standalone .cargo/config.toml files). | accepted |
-| FU3 | T02 | Batch B — Set `CARGO_TARGET_DIR` in `.cargo/config.toml` under `tests/scripts/io-profile/iotime/` and `iot-bench/` so commands launched inside those standalone workspaces also keep target trees out of `tests/`. Implemented by the Batch B commit above. | accepted |
+| FU2 | T02 | Batch B — Script the target-copy cleanup (workspace command or Cargo alias) and run it on a cadence so the HDD workflow benefits instead of relying on the documented manual step. Implemented: `build: script stale target-copy cleanup and pin profiler target dirs` (README.md, tests/scripts/clean-target-copies.ps1, tests/scripts/io-profile/README.md, two new standalone .cargo/config.toml files); fixed: `fix(build): keep newest binary copy pair in target cleanup` (README.md, tests/scripts/clean-target-copies.ps1). | done |
+| FU3 | T02 | Batch B — Set `CARGO_TARGET_DIR` in `.cargo/config.toml` under `tests/scripts/io-profile/iotime/` and `iot-bench/` so commands launched inside those standalone workspaces also keep target trees out of `tests/`. Implemented by the Batch B commit above. | done |
 | FU4 | T03 | Batch A — Harden structurally rather than by documentation: move the manually-gated `bundle_shapes` test target into a package that is not a workspace member so `--all-features` cannot reach it, and confirm the hand-run command still works from that package. A crate-level `cfg` alone is insufficient because Cargo would still link an empty binary. Implemented: `test(capture): move hand-run bundle shapes outside the workspace` (.gitignore, root README.md, tools/capture/Cargo.toml, tools/capture/README.md, tools/capture/docs/02-plan.md, new tools/capture/manual-tests/ package). | done |
 | FU5 | T04 | A `threads-required` override pinning `girsync-cache` to two slots cuts cumulative time ~35% on a 4-core HDD host but costs ~30% wall (`-j 1` costs ~70% wall). Re-measure on CI hardware before adopting; adopt only if cumulative drops there without a wall-time regression on low-core runners. | declined |
 | FU6 | T02 | Verify with an actual debugger on a host where one is available that dev-profile line tables still resolve source lines; the review could only confirm the compiler flag and gate health. | declined |
@@ -66,6 +66,8 @@ table with a one-line reason in persistent context below.
 | FU26 | T10 | `tests.rs:561` still uses 100,000 B for the streaming-measurement agreement case, pinned to the documented "> 16 KiB read buffer" condition. Verify that condition with a smaller body before changing it. | declined |
 | FU27 | T09 | The on-disk key is FNV-1a over path + size + mtime, not a digest of the bytes. A same-size/same-mtime replacement or a 64-bit collision could serve a stale entry; a length check only catches truncation. If exact served-byte integrity is required, key by an actual archive digest or verify bytes on read. | declined |
 | FU28 | Batch A review | Consider a lightweight sync note or `--locked` check in the hand-run docs for the standalone manual-tests package's own lockfile so workspace dependency bumps do not silently leave it stale. Declined: self-heals on first run and is low value for a one-off hand-run package. | declined |
+| FU29 | Batch B review | Consider a workspace Cargo alias or scheduled invocation if periodic manual running proves unreliable. Declined: the alias route is unsupported by current Cargo, the repeatable script is already delivered, and host-side cadence is outside this work. | declined |
+| FU30 | Batch B review | Consider deriving profiler `--target-dir` values from a shared variable so they cannot drift from the standalone configs. Declined: speculative, no confirmed drift, and the values are already validated in both launch modes. | declined |
 
 ## Persistent context
 
@@ -138,10 +140,15 @@ section rather than relying on conversation history.
   the generated re-export lib. FU7 is now moot: the review hand-executed all
   three ignored bundle_shapes cases, 3/3 passed. FU28 was evaluated and
   declined as low value for a one-off hand-run package.
-- PC16 — Orchestration paused with Batch B (FU2, FU3) and Batch C (FU18) still
-  accepted but unimplemented: repeated inference-provider free-usage failures
-  prevented any further session from running. The checkout was verified clean,
-  so no partial work needs recovery. A future orchestrator should resume Batch
-  B first, review it, then implement and review Batch C, and only then run the
-  finishing step in ORCHESTRATION.md section 9. Follow-up status values for
-  these three items remain `accepted`, not `done`.
+- PC16 — Batch B (FU2, FU3) was resumed after the provider pause, implemented
+  and reviewed; both are `done`. Batch C (FU18) is still accepted and
+  unimplemented and must be implemented and reviewed before the finishing step
+  in ORCHESTRATION.md section 9.
+- PC17 — Batch B was kept with one safety fix:
+  `fix(build): keep newest binary copy pair in target cleanup`
+  (README.md, tests/scripts/clean-target-copies.ps1). FU2's literal wording
+  ("newest copy set per package") is unsafe: grouping by package would delete
+  unrelated binaries' only copies and could drop live build outputs. The safe
+  interpretation pairs by (package, binary name) and skips build-script and
+  orphan PDBs; that is the boundary that was implemented and reviewed. FU29
+  and FU30 were evaluated and declined as speculative or already covered.
