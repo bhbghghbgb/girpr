@@ -224,11 +224,11 @@ pub struct Args {
     pub purge_only: bool,
 
     /// Stop the run as soon as one file exhausts its retries: no further files
-    /// are started, and a file gets one attempt instead of five. Without it one
-    /// failing file costs ~125 s of pure retry sleeping (5 file attempts ×
-    /// linear backoff, each with its own 5× chunk retry), so a plan of a few
-    /// thousand files can hang for hours before reaching its SUMMARY. Counters
-    /// stay honest: the file that failed still counts as failed, exit `3`.
+    /// are started, and a file gets one attempt instead of five. Without it a
+    /// failing file spends a bounded retry-sleep budget (5 s shared by its file
+    /// and chunk retries), so a plan of a few thousand failing files can still
+    /// hang for hours before reaching its SUMMARY. Counters stay honest: the
+    /// file that failed still counts as failed, exit `3`.
     #[arg(long, default_value_t = false)]
     pub fail_fast: bool,
 

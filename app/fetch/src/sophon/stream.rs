@@ -643,13 +643,15 @@ where
     })
 }
 
-/// Attempts per blob fetch, and the backoff is `attempt` seconds: 1+2+3+4 s.
+/// Attempts per blob fetch. The waits between them come from `BackoffPolicy`:
+/// jittered exponential, base 1 s, multiplier 2, ±50 % spread, capped at 30 s.
 const ATTEMPTS: u32 = 5;
 
 /// Split an error by whether the status says it can change.
 ///
 /// The three-way split is the retry policy. Collapsing `Fatal` into `Retry` is
-/// what makes a run spend ~15 s of sleep to learn something it already knew.
+/// what makes a standalone loop spend ~15 s of sleep to learn something it
+/// already knew (the repair path caps nested loops with a shared budget).
 fn verdict<T>(e: anyhow::Error, retryable_status: bool) -> Retry<T> {
     if retryable_status {
         Retry::Retry(e)

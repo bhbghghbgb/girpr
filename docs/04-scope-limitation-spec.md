@@ -500,11 +500,11 @@ what `docs/05` designs.
 
 The single most valuable thing for a mock-server test.
 
-`repair_one_file` retries a file several times with a linear backoff,
-**and** each attempt's chunk fetches retry internally with their own short
-sleeps. One failing file costs **a long stretch of pure sleeping** before any
-connection timeout is counted. Across a real plan that is hours of wall clock,
-and every failure reports the same thing.
+`repair_one_file` retries a file several times with jittered exponential
+backoff, **and** each attempt's chunk fetches retry internally with their own
+schedules. A shared per-file budget bounds the total of those sleeps, but an
+unflagged plan still pays that bound for every failing file — hours of wall
+clock across a large plan — and every failure reports the same thing.
 
 `--fail-fast` caps every file at **one** attempt from the outset and, once one
 file fails, stops starting new file tasks and aborts the in-flight retries.

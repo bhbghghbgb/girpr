@@ -14,9 +14,9 @@ use girpr::{OutputFormat, RunExit};
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 
-/// How many times `stream_chunk_to` asks a *retryable* origin — the linear
-/// 1+2+3+4 s backoff, five attempts. Kept next to the test that depends on it so
-/// the two cannot drift.
+/// How many times `stream_chunk_to` asks a *retryable* origin — five attempts
+/// on the jittered exponential schedule. Kept next to the test that depends on
+/// it so the two cannot drift.
 const ATTEMPTS: usize = 5;
 
 // ---------------------------------------------------------------------------
@@ -542,16 +542,15 @@ async fn the_summary_growth_keys_appear_only_when_their_flag_is_active() {
 
 #[tokio::test]
 async fn fail_fast_reaches_its_summary_in_seconds_against_a_500_origin() {
-    // Without `--fail-fast` each failing file costs `MAX_ATTEMPTS` × (the
-    // 5× retry with 1-5 s sleeps inside `stream_chunk_to` + 1-4 s of
-    // file-level backoff) ≈ **125 s of pure sleeping**, measured — and that is
-    // before `HypClient::new_with_bases` is even given a connect timeout. With
-    // it, a file gets one attempt and the abort spares every file behind it.
+    // Without `--fail-fast` each failing file uses all `MAX_ATTEMPTS` × 5 chunk
+    // attempts; their sleeps now share one per-file budget, so the run is no
+    // longer dominated by backoff but the file is still attempted five times.
+    // With the flag, a file gets one attempt and the abort spares every file
+    // behind it.
     //
-    // There is deliberately no "without the flag" control here: proving that
-    // case means paying those 125 s, and it is already covered structurally —
-    // `repairs_missing_and_corrupt_files_end_to_end` shows every planned file is
-    // attempted when nothing is flagged.
+    // There is deliberately no "without the flag" control here: the structural
+    // case is already covered by `repairs_missing_and_corrupt_files_end_to_end`,
+    // which shows every planned file is attempted when nothing is flagged.
     let fx = build_fixture();
     let mock = MockServer::start(
         fx,
@@ -623,7 +622,7 @@ async fn a_404_is_asked_once_where_a_500_is_asked_five_times() {
     // build's own `getBuild` body, and the live blob routes answer a missing
     // object with 404 + `application/xml`, never 200-with-a-code. So the
     // request is made once and the run moves on. A 500 is a server that may
-    // come back, so it is retried on the linear backoff.
+    // come back, so it is retried on the jittered exponential backoff.
     //
     // `fail_fast` gives a file one attempt, so the two branches are directly
     // comparable: the 500 spends the chunk fetch's 5 retries on that one attempt,
