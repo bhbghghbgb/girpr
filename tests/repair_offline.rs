@@ -675,6 +675,68 @@ async fn a_non_json_branch_body_is_metadata_under_chunk_mode() {
 }
 
 #[tokio::test]
+async fn a_200_non_json_branch_body_is_parse_fatal_on_the_first_attempt() {
+    // `BranchFailure::NonJson` is a transient `500` whose non-JSON body the
+    // status gate discards before parsing. Its complement answers `200` with a
+    // genuinely non-JSON body: the status gate passes, the body is parsed, and
+    // a parse failure is fatal on the first attempt. This keeps that behaviour
+    // directly testable. The run must still stop before any build or write.
+    let fx = build_fixture();
+    let mock = MockServer::start(
+        fx.clone(),
+        MockOpts {
+            branch_failure: BranchFailure::NonJson200,
+            ..Default::default()
+        },
+    )
+    .await;
+    let dir = temp_dir("branch_parse_fatal");
+    for f in &fx.files {
+        write_game_file(&dir, &f.rel, &f.data);
+    }
+
+    let err = run(ctx_for(dir.to_path_buf(), &mock, 1))
+        .await
+        .expect_err("a parse-fatal branch body must stop the run");
+    assert_eq!(
+        err.exit_code,
+        RunExit::Metadata,
+        "a refused branch call is metadata: {err:#}"
+    );
+    let text = format!("{:#}", err);
+    assert!(
+        text.contains("getGameBranches") && text.contains("parse hyp wrapper"),
+        "the parse error must name the branch call: {text}"
+    );
+    assert!(
+        !text.contains("getGameConfigs"),
+        "the config call succeeded, so it must not be blamed: {text}"
+    );
+    assert_metadata_phase_stopped(
+        &mock,
+        &dir,
+        Some("the branch call was issued"),
+        Some("no build call may follow a failed branch call"),
+        Some("the version must not be bumped for a failed metadata phase"),
+    );
+    let branch_requests = mock
+        .request_targets()
+        .iter()
+        .filter(|target| target.contains("getGameBranches"))
+        .count();
+    assert_eq!(
+        branch_requests, 1,
+        "a parse failure is fatal on the first attempt, not retried"
+    );
+    assert!(
+        !text.contains("after 5 attempts"),
+        "no retry budget is spent on a deterministic parse failure: {text}"
+    );
+
+    mock.stop();
+}
+
+#[tokio::test]
 async fn a_retryable_branch_failure_is_retried_then_succeeds() {
     // A JSON wrapper with a non-terminal retcode is transient: the client
     // retries it and takes the next (successful) answer, so the run proceeds.

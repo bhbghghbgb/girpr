@@ -838,6 +838,11 @@ pub enum BranchFailure {
     /// under the shared status rule, so the call is retried to the attempt cap
     /// and the body is never parsed.
     NonJson,
+    /// Answer every request with `200 OK` and a genuinely non-JSON body. The
+    /// status gate passes, so the client parses the body and a parse failure is
+    /// fatal on the first attempt. This is the contrast with [`Self::NonJson`]
+    /// that keeps first-attempt parse-fatal behaviour directly testable.
+    NonJson200,
     /// Answer the first `calls` requests with a JSON wrapper carrying a
     /// retryable `retcode`, then the normal branch answer. Use a value at or
     /// above the client's attempt count (five) to exercise exhaustion.
@@ -1404,6 +1409,11 @@ async fn serve_one(
         match r.branch_failure {
             BranchFailure::NonJson => (
                 "500 Internal Server Error",
+                "text/plain",
+                b"branch endpoint unavailable".to_vec(),
+            ),
+            BranchFailure::NonJson200 => (
+                "200 OK",
                 "text/plain",
                 b"branch endpoint unavailable".to_vec(),
             ),
