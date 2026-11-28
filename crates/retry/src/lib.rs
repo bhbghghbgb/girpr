@@ -1,5 +1,5 @@
-//! The two mechanical parts of a retry loop: how to compute the next delay, and
-//! how to wait for it.
+//! The mechanical parts of a retry loop: how to compute the next delay, how to
+//! wait for it, and how to cap the total wait across a family of nested loops.
 //!
 //! Everything that makes a retry loop *someone's own* stays with the caller:
 //! which answers are transient, which are final, what work is carried between
@@ -16,7 +16,9 @@
 //! honest.
 
 use std::fmt;
+use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -188,6 +190,89 @@ impl Sleep for RecordingSleep {
     }
 }
 
+/// A cap on the *total* time a family of retry loops may spend sleeping.
+///
+/// Nested retries multiply their waits: an outer loop's attempt can contain an
+/// inner loop with a full schedule of its own. One budget handed to every loop
+/// in that tree bounds the sum of their waits regardless of how deeply the
+/// loops nest. It is claimed atomically, so concurrent loops cannot each spend
+/// the whole amount. Clones share the remaining time.
+#[derive(Clone, Debug)]
+pub struct SleepBudget {
+    remaining_ns: Arc<AtomicU64>,
+}
+
+impl SleepBudget {
+    /// A budget of `total` sleeping time.
+    pub fn new(total: Duration) -> Self {
+        Self {
+            remaining_ns: Arc::new(AtomicU64::new(as_nanos(total))),
+        }
+    }
+
+    /// Claim up to `requested`, returning what is actually left to spend.
+    ///
+    /// A claim never waits and never exceeds the request: a loop that asked for
+    /// a long backoff simply gets a shorter one once the budget is nearly
+    /// spent. No further sleep is granted after it reaches zero.
+    fn take(&self, requested: Duration) -> Duration {
+        let want = as_nanos(requested);
+        let mut left = self.remaining_ns.load(Ordering::Relaxed);
+        loop {
+            let grant = left.min(want);
+            match self.remaining_ns.compare_exchange_weak(
+                left,
+                left - grant,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return Duration::from_nanos(grant),
+                Err(actual) => left = actual,
+            }
+        }
+    }
+}
+
+fn as_nanos(d: Duration) -> u64 {
+    u64::try_from(d.as_nanos()).unwrap_or(u64::MAX)
+}
+
+/// A [`Sleep`] that grants at most the remainder of a shared [`SleepBudget`].
+///
+/// The inner sleeper is unchanged: a budgeted `RealSleep` still yields the
+/// worker, and a budgeted `RecordingSleep` still records the granted delays
+/// without waiting. `None` means unbounded, the default for loops that are not
+/// part of a nested retry tree.
+#[derive(Debug)]
+pub struct BudgetedSleep {
+    inner: Arc<dyn Sleep>,
+    budget: Option<SleepBudget>,
+}
+
+impl BudgetedSleep {
+    /// Wrap `inner`, optionally capping every wait against `budget`.
+    pub fn new(inner: Arc<dyn Sleep>, budget: Option<SleepBudget>) -> Self {
+        Self { inner, budget }
+    }
+
+    /// The same inner sleeper with a fresh budget. The budget is *not* shared
+    /// with the original: a new logical operation starts with a full allowance.
+    pub fn with_budget(&self, budget: SleepBudget) -> Self {
+        Self {
+            inner: Arc::clone(&self.inner),
+            budget: Some(budget),
+        }
+    }
+}
+
+#[async_trait]
+impl Sleep for BudgetedSleep {
+    async fn sleep(&self, d: Duration) {
+        let granted = self.budget.as_ref().map_or(d, |b| b.take(d));
+        self.inner.sleep(granted).await;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -312,5 +397,39 @@ mod tests {
         .await
         .expect("RecordingSleep must never wait");
         assert_eq!(recorder.delays(), vec![Duration::from_secs(60)]);
+    }
+
+    #[tokio::test]
+    async fn a_budget_is_shared_and_never_grants_more_than_remains() {
+        let recorder = Arc::new(RecordingSleep::default());
+        let budget = SleepBudget::new(Duration::from_secs(5));
+        // Two loops in the same tree share one allowance, just as an outer
+        // file retry and the chunk retries beneath it do.
+        let first = BudgetedSleep::new(
+            Arc::clone(&recorder) as Arc<dyn Sleep>,
+            Some(budget.clone()),
+        );
+        let second = BudgetedSleep::new(Arc::clone(&recorder) as Arc<dyn Sleep>, Some(budget));
+        first.sleep(Duration::from_secs(3)).await;
+        second.sleep(Duration::from_secs(4)).await;
+        first.sleep(Duration::from_secs(1)).await;
+        assert_eq!(
+            recorder.delays(),
+            vec![
+                Duration::from_secs(3),
+                Duration::from_secs(2),
+                Duration::ZERO
+            ]
+        );
+
+        // A fresh operation gets a fresh budget, not the spent one.
+        let fresh = first.with_budget(SleepBudget::new(Duration::from_secs(1)));
+        fresh.sleep(Duration::from_secs(2)).await;
+        assert_eq!(recorder.delays()[3], Duration::from_secs(1));
+
+        // Without a budget the request is passed through untouched.
+        let unbounded = BudgetedSleep::new(recorder.clone(), None);
+        unbounded.sleep(Duration::from_secs(60)).await;
+        assert_eq!(recorder.delays()[4], Duration::from_secs(60));
     }
 }

@@ -107,6 +107,15 @@ use self::inplace::trim_is_free;
 /// Max attempts per file before it is counted as failed.
 const MAX_ATTEMPTS: u32 = 5;
 
+/// Total backoff a single file may spend across its whole retry tree.
+///
+/// Every file attempt can start a fresh five-attempt retry per chunk, so the
+/// two loops multiply. One shared allowance, scoped to one file, keeps a
+/// permanently failing file in seconds without changing how many attempts it
+/// makes or which error survives them. Files run in parallel, so the budget is
+/// built per file rather than once for the run.
+const FILE_RETRY_SLEEP_BUDGET: Duration = Duration::from_secs(5);
+
 /// The piece size and the reusable scratch/zero block are owned by the shared
 /// I/O leaf; both repair writers and their tests name `COPY_BUF` here.
 pub(crate) use girpr_util_io::PIECE as COPY_BUF;
@@ -609,6 +618,11 @@ where
 }
 
 /// Read-only inputs shared by every file task.
+///
+/// Clone is cheap: the large inputs are already `Arc`s. It exists so one file
+/// can give itself a private retry budget without handing every other file a
+/// spend allowance that has already been used.
+#[derive(Clone)]
 struct FileCtx {
     game_dir: PathBuf,
     /// The install root resolved once for the whole repair loop.
@@ -648,6 +662,15 @@ async fn repair_one_file(ctx: &FileCtx, idx: usize) -> Result<Repaired> {
     if ctx.summary.stopped_by() != StoppedBy::None || ctx.summary.aborted() {
         return Ok(Repaired::Stopped);
     }
+    // The file's outer retry loop and every chunk retry beneath it share one
+    // budget. The per-file clone keeps concurrent files independent, and the
+    // shared sleeper still honours `--fail-fast`'s one-attempt cap: with one
+    // attempt there is no wait at all to spend.
+    let file_ctx = FileCtx {
+        backoff: ctx.backoff.with_budget(FILE_RETRY_SLEEP_BUDGET),
+        ..(*ctx).clone()
+    };
+    let ctx = &file_ctx;
     let file = &ctx.plan.files()[idx];
     // A test-only seam for the wiring, not the helper: the unit test on
     // `join_file_tasks` proves the join loop counts a `JoinError`, but only a

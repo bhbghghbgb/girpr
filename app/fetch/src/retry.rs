@@ -17,7 +17,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use girpr_retry::{DelaySequence, RealSleep, Schedule, Sleep, ZeroSleep};
+use girpr_retry::{BudgetedSleep, DelaySequence, RealSleep, Schedule, SleepBudget, ZeroSleep};
 use girpr_retry_driver::{Driver, Failure, Step};
 
 /// What waits between attempts.
@@ -31,7 +31,7 @@ use girpr_retry_driver::{Driver, Failure, Step};
 #[derive(Clone, Debug)]
 pub struct BackoffPolicy {
     schedule: Schedule,
-    sleeper: Arc<dyn Sleep>,
+    sleeper: Arc<BudgetedSleep>,
 }
 
 impl BackoffPolicy {
@@ -45,7 +45,7 @@ impl BackoffPolicy {
                 0.5,
                 Duration::from_secs(30),
             ),
-            sleeper: Arc::new(RealSleep),
+            sleeper: Arc::new(BudgetedSleep::new(Arc::new(RealSleep), None)),
         }
     }
 
@@ -54,7 +54,21 @@ impl BackoffPolicy {
     pub fn none() -> Self {
         Self {
             schedule: Schedule::zero(),
-            sleeper: Arc::new(ZeroSleep),
+            sleeper: Arc::new(BudgetedSleep::new(Arc::new(ZeroSleep), None)),
+        }
+    }
+
+    /// A copy of this policy whose waits share a fresh `total` budget.
+    ///
+    /// Clones of the returned policy share *one* allowance, so an outer retry
+    /// loop and every inner loop it starts draw from the same cap instead of
+    /// each paying for a full schedule. Attempt counts and the decision to skip
+    /// the wait after the last attempt are untouched: only the granted sleeps
+    /// shrink. The caller scopes the copy to one logical operation.
+    pub fn with_budget(&self, total: Duration) -> Self {
+        Self {
+            schedule: self.schedule.clone(),
+            sleeper: Arc::new(self.sleeper.with_budget(SleepBudget::new(total))),
         }
     }
 
@@ -183,6 +197,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use girpr_retry::{RecordingSleep, Sleep};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// The six retry-driver cases, folded into one process so nextest spawns one
     /// test instead of six. Every original assertion and message is kept; a
@@ -303,5 +319,84 @@ mod tests {
                 _ => unreachable!("unhandled subcase: {label}"),
             }
         }
+    }
+
+    /// The nested file/chunk pattern: five outer attempts, each with a full
+    /// five-attempt inner loop. The sleep hook records durations instead of
+    /// waiting, so the two shapes can be compared without spending minutes.
+    #[tokio::test]
+    async fn nested_retries_share_one_sleep_budget() {
+        fn policy(sleeper: Arc<dyn Sleep>) -> BackoffPolicy {
+            BackoffPolicy {
+                schedule: BackoffPolicy::real().schedule,
+                sleeper: Arc::new(BudgetedSleep::new(sleeper, None)),
+            }
+        }
+
+        async fn nested(backoff: &BackoffPolicy, outer: &AtomicUsize, inner: &AtomicUsize) {
+            retry_state(5, backoff, (), |_, n| {
+                outer.fetch_add(1, Ordering::Relaxed);
+                async move {
+                    let failed = retry(5, backoff, |_| {
+                        inner.fetch_add(1, Ordering::Relaxed);
+                        async { Retry::<()>::Retry(anyhow::anyhow!("down")) }
+                    })
+                    .await
+                    .is_err();
+                    assert!(failed, "every inner attempt fails");
+                    RetryState::<(), ()>::Retry((), anyhow::anyhow!("outer {n}"))
+                }
+            })
+            .await
+            .expect_err("every outer attempt fails");
+        }
+
+        // Without a budget the two schedules multiply: 20 inner waits plus 4
+        // outer waits, roughly two minutes of pure sleep for one bad file.
+        let recorder = Arc::new(RecordingSleep::default());
+        let unbounded = policy(recorder.clone() as Arc<dyn Sleep>);
+        let outer = AtomicUsize::new(0);
+        let inner = AtomicUsize::new(0);
+        nested(&unbounded, &outer, &inner).await;
+        let sum = |r: &RecordingSleep| r.delays().into_iter().fold(Duration::ZERO, |a, b| a + b);
+        let before = sum(&recorder);
+        assert_eq!(outer.load(Ordering::Relaxed), 5);
+        assert_eq!(inner.load(Ordering::Relaxed), 25);
+        assert_eq!(
+            recorder.delays().len(),
+            24,
+            "no wait after the last attempt"
+        );
+        assert!(
+            before > Duration::from_secs(60),
+            "unbounded nested sleep: {before:?}"
+        );
+
+        // With a budget the same 25 attempts still happen, but the total sleep
+        // is capped no matter how deep the nesting goes.
+        let recorder = Arc::new(RecordingSleep::default());
+        let bounded =
+            policy(recorder.clone() as Arc<dyn Sleep>).with_budget(Duration::from_secs(5));
+        let outer = AtomicUsize::new(0);
+        let inner = AtomicUsize::new(0);
+        nested(&bounded, &outer, &inner).await;
+        let after = sum(&recorder);
+        assert_eq!(
+            outer.load(Ordering::Relaxed),
+            5,
+            "attempt counts are unchanged"
+        );
+        assert_eq!(
+            inner.load(Ordering::Relaxed),
+            25,
+            "hit counts are unchanged"
+        );
+        assert_eq!(
+            recorder.delays().len(),
+            24,
+            "no wait after the last attempt"
+        );
+        assert_eq!(after, Duration::from_secs(5), "the whole budget is spent");
+        println!("nested sleep: before={before:?} after={after:?}");
     }
 }
