@@ -318,39 +318,64 @@ impl<'i> ChunkSource<'i> {
                 // tiny false declaration is refused rather than materialised.
                 let file = std::fs::File::open(&path)
                     .map_err(|io| format!("open {}: {io}", path.display()))?;
-                // Hash the compressed bytes as the decoder pulls them. The
-                // decoder can stop at the end of a frame, so drain the rest of
-                // the file afterwards: A6's compressed digests describe every
-                // stored byte, not only the frame the rebuild needed.
-                let mut hashed = HashingReader::new(file);
-                let out = {
-                    let reader = std::io::BufReader::with_capacity(64 * 1024, &mut hashed);
-                    hash::zstd_decompress_from(
-                        reader,
-                        &format!("chunk {chunk_id}"),
-                        Some(b.props.uncompressed_size),
-                        *ceiling,
-                    )?
+                // Hash the compressed bytes only when somebody asked for the
+                // digests. Capture and `materialize` keep the old decode with
+                // no digest pass over their compressed bodies.
+                //
+                // The decoder can stop at the end of a frame without pulling
+                // trailing bytes, so drain the reader afterwards: A6's
+                // compressed digests describe every stored byte, not only the
+                // frame the rebuild needed.
+                let (out, compressed) = if digests.is_some() {
+                    let mut hashed = HashingReader::new(file);
+                    let out = {
+                        let reader = std::io::BufReader::with_capacity(64 * 1024, &mut hashed);
+                        hash::zstd_decompress_from(
+                            reader,
+                            &format!("chunk {chunk_id}"),
+                            Some(b.props.uncompressed_size),
+                            *ceiling,
+                        )?
+                    };
+                    std::io::copy(&mut hashed, &mut std::io::sink())
+                        .map_err(|io| format!("chunk {chunk_id}: {rel}: read failed: {io}"))?;
+                    (out, Some(hashed.finish().0))
+                } else {
+                    (
+                        hash::zstd_decompress_from(
+                            std::io::BufReader::with_capacity(64 * 1024, file),
+                            &format!("chunk {chunk_id}"),
+                            Some(b.props.uncompressed_size),
+                            *ceiling,
+                        )?,
+                        None,
+                    )
                 };
-                std::io::copy(&mut hashed, &mut std::io::sink())
-                    .map_err(|io| format!("chunk {chunk_id}: {rel}: read failed: {io}"))?;
-                let (compressed, _) = hashed.finish();
-                let got = hash::md5_hex(&out);
-                if !b.props.md5_decompressed.is_empty() && got != b.props.md5_decompressed {
+                let got = if !b.props.md5_decompressed.is_empty() || compressed.is_some() {
+                    Some(hash::md5_hex(&out))
+                } else {
+                    None
+                };
+                if let Some(got) = got.as_deref()
+                    && !b.props.md5_decompressed.is_empty()
+                    && got != b.props.md5_decompressed
+                {
                     return Err(format!(
                         "chunk {chunk_id}: {rel} decodes to md5 {got}, the index says {}",
                         b.props.md5_decompressed
                     ));
                 }
-                if let Some(recorder) = digests {
+                if let (Some(recorder), Some(compressed), Some(got)) =
+                    (digests, compressed.as_ref(), got.as_deref())
+                {
                     recorder.record(
                         chunk_id,
                         BlobDigests {
                             bytes: compressed.bytes,
-                            md5: compressed.md5,
-                            sha256: compressed.sha256,
+                            md5: compressed.md5.clone(),
+                            sha256: compressed.sha256.clone(),
                             decoded_len: out.len() as u64,
-                            decoded_md5: got.clone(),
+                            decoded_md5: got.to_string(),
                         },
                     );
                 }
