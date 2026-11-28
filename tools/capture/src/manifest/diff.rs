@@ -684,7 +684,7 @@ struct DiffRow<'a> {
 /// Both now go through `csv` with a tab delimiter, so a path containing a tab
 /// is quoted and stays one field. Real manifests carry none, so shipped bytes
 /// are unchanged.
-pub fn paths_tsv(diffs: &[FieldDiff]) -> String {
+pub fn write_paths_tsv<W: std::io::Write>(sink: W, diffs: &[FieldDiff]) -> std::io::Result<()> {
     const HEADER: [&str; 9] = [
         "field",
         "path",
@@ -702,12 +702,12 @@ pub fn paths_tsv(diffs: &[FieldDiff]) -> String {
         .has_headers(true)
         // Pin LF explicitly: this is the file a reader greps, on every platform.
         .terminator(csv::Terminator::Any(b'\n'))
-        .from_writer(Vec::new());
+        .from_writer(sink);
     if row_count == 0 {
         // `serialize` writes headers only on the first row; an empty diff must
         // still publish its pinned header.
         w.write_record(HEADER)
-            .expect("writing a header into a Vec cannot fail");
+            .map_err(|e| std::io::Error::other(format!("write diff sidecar header: {e}")))?;
     }
     for f in diffs {
         for row in &f.rows {
@@ -733,10 +733,17 @@ pub fn paths_tsv(diffs: &[FieldDiff]) -> String {
                 patch_bytes,
                 total_cost,
             })
-            .expect("serialising a diff row into a Vec cannot fail");
+            .map_err(|e| std::io::Error::other(format!("serialise diff sidecar row: {e}")))?;
         }
     }
-    let bytes = w.into_inner().expect("flushing a Vec cannot fail");
+    w.flush()
+}
+
+/// The buffered form of [`write_paths_tsv`], kept for callers that need the
+/// body as a string (tests, and the byte-contract assertions).
+pub fn paths_tsv(diffs: &[FieldDiff]) -> String {
+    let mut bytes = Vec::new();
+    write_paths_tsv(&mut bytes, diffs).expect("writing a diff sidecar into a Vec cannot fail");
     String::from_utf8(bytes).expect("csv writes UTF-8")
 }
 
@@ -752,20 +759,34 @@ pub fn paths_tsv(diffs: &[FieldDiff]) -> String {
 /// fixture whose `game/` is meant to be a game install. `game` is therefore
 /// ranked ahead explicitly and the name is only a tie-break within a rank, which
 /// keeps the order total and reproducible.
-pub fn by_cost(diffs: &[FieldDiff]) -> Vec<(String, PathScore)> {
-    let mut out: Vec<(String, PathScore)> = diffs
+fn cmp_by_cost(a: (&str, &PathScore), b: (&str, &PathScore)) -> std::cmp::Ordering {
+    a.1.total_cost
+        .cmp(&b.1.total_cost)
+        .then_with(|| field_rank(a.0).cmp(&field_rank(b.0)))
+        .then_with(|| b.1.moved.cmp(&a.1.moved))
+        .then_with(|| b.1.reused.cmp(&a.1.reused))
+        .then_with(|| a.1.path.cmp(&b.1.path))
+}
+
+/// [`by_cost`] as borrowed references, for the streaming sidecar writer.
+///
+/// One comparator backs both forms, so a tie-break changed for one cannot
+/// silently reorder the other. This form borrows the field name and score from
+/// the diff instead of cloning them per row.
+pub fn by_cost_borrowed(diffs: &[FieldDiff]) -> Vec<(&str, &PathScore)> {
+    let mut out: Vec<(&str, &PathScore)> = diffs
         .iter()
-        .flat_map(|f| f.scores.iter().map(|s| (f.field.clone(), s.clone())))
+        .flat_map(|f| f.scores.iter().map(|s| (f.field.as_str(), s)))
         .collect();
-    out.sort_by(|a, b| {
-        a.1.total_cost
-            .cmp(&b.1.total_cost)
-            .then_with(|| field_rank(&a.0).cmp(&field_rank(&b.0)))
-            .then_with(|| b.1.moved.cmp(&a.1.moved))
-            .then_with(|| b.1.reused.cmp(&a.1.reused))
-            .then_with(|| a.1.path.cmp(&b.1.path))
-    });
+    out.sort_by(|a, b| cmp_by_cost(*a, *b));
     out
+}
+
+pub fn by_cost(diffs: &[FieldDiff]) -> Vec<(String, PathScore)> {
+    by_cost_borrowed(diffs)
+        .into_iter()
+        .map(|(field, score)| (field.to_string(), score.clone()))
+        .collect()
 }
 
 /// `game` first, then the audio fields alphabetically.
@@ -1490,6 +1511,21 @@ mod tests {
             "and then by name"
         );
         assert_eq!(field_rank("en-us"), (1, "en-us"));
+    }
+
+    #[test]
+    fn the_streamed_diff_sidecar_matches_the_buffered_bytes() {
+        let root = girpr_tempdir::TempDir::absent("gircap-diff", "sidecar-bytes");
+        let diffs = [three_state_pair()];
+        let (rel, len) =
+            crate::emit::write_streamed(&root, "side.tsv", |w| write_paths_tsv(w, &diffs))
+                .expect("streamed sidecar");
+        let expected = paths_tsv(&diffs);
+        assert_eq!(
+            std::fs::read(root.join(rel)).expect("read back"),
+            expected.as_bytes()
+        );
+        assert_eq!(len, expected.len() as u64);
     }
 
     #[test]

@@ -147,12 +147,16 @@ pub fn write(
     // 3. The sidecar. Always plain, always tab-separated, always with a header:
     //    it is the thing a reader greps when the decode beside it is `.gz`, and
     //    under `paths-only` it is the *only* per-path document there is.
-    let tsv = paths_tsv(&captured.entries);
-    crate::emit::write_rel(root, &paths_rel(&tag, &field), tsv.as_bytes())?;
+    // The sidecar is streamed straight into its file. Its recorded length is
+    // counted on the way through, so no full `String` is built just to measure
+    // the body that was written.
+    let (rel, len) = crate::emit::write_streamed(root, &paths_rel(&tag, &field), |w| {
+        write_paths_tsv(w, &captured.entries)
+    })?;
     out.push(StoredAs {
-        path: paths_rel(&tag, &field),
+        path: rel,
         encoding: Encoding::Identity,
-        uncompressed_bytes: tsv.len() as u64,
+        uncompressed_bytes: len,
     });
 
     // 4. The meta document, written last so it can carry the archive's path and
@@ -229,7 +233,10 @@ struct SidecarRow<'a> {
 ///
 /// `csv` writes the rows with a tab delimiter and quotes a path containing a
 /// tab so it stays one field instead of becoming extra columns.
-pub fn paths_tsv(entries: &[SophonChunkFile]) -> String {
+pub fn write_paths_tsv<W: std::io::Write>(
+    sink: W,
+    entries: &[SophonChunkFile],
+) -> std::io::Result<()> {
     const HEADER: [&str; 5] = ["path", "size", "md5", "nchunks", "is_folder"];
     // One reference per entry, paired with its original index. Sorting by
     // (path, index) keeps the path-sorted order for clean diffs while giving
@@ -244,12 +251,12 @@ pub fn paths_tsv(entries: &[SophonChunkFile]) -> String {
         // Pin LF explicitly: the sidecar is always plain and greppable, on
         // every platform, regardless of csv's own default terminator.
         .terminator(csv::Terminator::Any(b'\n'))
-        .from_writer(Vec::new());
+        .from_writer(sink);
     if ordered.is_empty() {
         // `serialize` writes headers only when it sees the first row, so an
         // empty sidecar would otherwise lose its pinned header entirely.
         w.write_record(HEADER)
-            .expect("writing a header into a Vec cannot fail");
+            .map_err(|e| std::io::Error::other(format!("write manifest sidecar header: {e}")))?;
     }
     for (_, e) in ordered {
         w.serialize(SidecarRow {
@@ -259,9 +266,17 @@ pub fn paths_tsv(entries: &[SophonChunkFile]) -> String {
             nchunks: e.chunks.len(),
             is_folder: e.is_folder,
         })
-        .expect("serialising a sidecar row into a Vec cannot fail");
+        .map_err(|e| std::io::Error::other(format!("serialise manifest sidecar row: {e}")))?;
     }
-    let bytes = w.into_inner().expect("flushing a Vec cannot fail");
+    w.flush()
+}
+
+/// The buffered form of [`write_paths_tsv`], kept for callers that need the
+/// body as a string (tests, and the byte-contract assertions).
+pub fn paths_tsv(entries: &[SophonChunkFile]) -> String {
+    let mut bytes = Vec::new();
+    write_paths_tsv(&mut bytes, entries)
+        .expect("writing a manifest sidecar into a Vec cannot fail");
     String::from_utf8(bytes).expect("csv writes UTF-8")
 }
 
@@ -586,6 +601,21 @@ mod tests {
         );
         assert!(!text.contains('\r'), "LF endings only");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_streamed_sidecar_matches_the_buffered_bytes() {
+        let root = tmp("sidecar-bytes");
+        let entries = captured().entries;
+        let (rel, len) =
+            crate::emit::write_streamed(&root, "side.tsv", |w| write_paths_tsv(w, &entries))
+                .expect("streamed sidecar");
+        let expected = paths_tsv(&entries);
+        assert_eq!(
+            std::fs::read(root.join(rel)).expect("read back"),
+            expected.as_bytes()
+        );
+        assert_eq!(len, expected.len() as u64);
     }
 
     #[test]

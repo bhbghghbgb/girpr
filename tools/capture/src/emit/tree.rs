@@ -116,7 +116,7 @@ pub fn write(i: TreeInput<'_>) -> Result<Tree, Failure> {
     written.extend(
         super::write_selection(
             i.dir,
-            &crate::select::candidates_document(i.diffs),
+            &crate::select::CandidatesDocument::new(i.diffs),
             i.selection,
             i.per_class,
         )

@@ -191,9 +191,10 @@ pub fn write_diff(
     let mut out = Vec::with_capacity(3);
     out.push(write_doc(root, "diff/paths.diff.json", diff)?);
     out.push(write_doc(root, "diff/reuse_pool.json", pool)?);
-    let tsv = manifest::diff::paths_tsv(diffs);
-    write_bytes(root, "diff/paths.tsv", tsv.as_bytes())?;
-    out.push("diff/paths.tsv".to_string());
+    let (rel, _) = write_streamed(root, "diff/paths.tsv", |w| {
+        manifest::diff::write_paths_tsv(w, diffs)
+    })?;
+    out.push(rel);
     Ok(out)
 }
 
@@ -312,12 +313,16 @@ pub fn write_chunk_index(root: &Path, index: &crate::blobs::ChunkIndex) -> std::
 /// someone go looking for it.
 pub fn write_selection(
     root: &Path,
-    candidates: &serde_json::Value,
+    candidates: &impl serde::Serialize,
     selection: &crate::select::Selection,
     per_class: usize,
 ) -> std::io::Result<Vec<String>> {
     let mut out = Vec::with_capacity(2);
-    out.push(write_doc(root, "diff/candidates.json", candidates)?);
+    out.push(write_doc_streaming(
+        root,
+        "diff/candidates.json",
+        candidates,
+    )?);
     let matrix = serde_json::json!({
         "schema_version": crate::SCHEMA_VERSION,
         "per_class": per_class,
@@ -412,6 +417,77 @@ fn write_parts(root: &Path, rel: &str, parts: &[&[u8]]) -> std::io::Result<PathB
         std::io::Write::write_all(&mut f, p)?;
     }
     Ok(path)
+}
+
+/// A sink that forwards every write and counts the bytes handed to it.
+///
+/// The sidecar writers need to report an uncompressed length to
+/// `MANIFEST.json` without first holding the whole body to measure it. The
+/// count is taken at this seam, before the `BufWriter` below it, so it is the
+/// logical body length regardless of how the buffer coalesces writes.
+struct CountingWriter<W> {
+    inner: W,
+    written: u64,
+}
+
+impl<W: std::io::Write> std::io::Write for CountingWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let n = self.inner.write(buf)?;
+        self.written += n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// Write a document assembled by `assemble` straight into its file through a
+/// `BufWriter`, returning its artifact-relative name and byte length.
+///
+/// The sidecars are the two documents whose bodies grow with every path in a
+/// capture. Building them as a `String`/`Vec<u8>` first, only to hand the bytes
+/// to `write_rel` and drop them, held a second full copy of the entire sidecar
+/// alive for the duration of the write. Here the producer writes into the file
+/// a token at a time; the caller still learns the exact length it must publish.
+pub(crate) fn write_streamed<F>(
+    root: &Path,
+    rel: &str,
+    assemble: F,
+) -> std::io::Result<(String, u64)>
+where
+    F: FnOnce(&mut dyn std::io::Write) -> std::io::Result<()>,
+{
+    let path = root.join(rel);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let file = std::fs::File::create(&path)?;
+    let mut sink = CountingWriter {
+        inner: std::io::BufWriter::new(file),
+        written: 0,
+    };
+    assemble(&mut sink)?;
+    std::io::Write::flush(&mut sink)?;
+    Ok((rel.to_string(), sink.written))
+}
+
+/// [`write_doc`] for a document that should be streamed rather than buffered.
+///
+/// The trailing newline is written here rather than by the producer: it is the
+/// same rule [`write_newline_doc`] applies, and every consumer of a bundle
+/// document relies on it. `to_writer_pretty` emits exactly the bytes
+/// `to_string_pretty` would, so this changes only peak memory, not a byte.
+fn write_doc_streaming(
+    root: &Path,
+    rel: &str,
+    value: &impl serde::Serialize,
+) -> std::io::Result<String> {
+    write_streamed(root, rel, |w| {
+        serialize_pretty_to(&mut *w, value, rel)?;
+        std::io::Write::write_all(w, b"\n")
+    })
+    .map(|(rel, _)| rel)
 }
 
 /// A `Write` that counts what passes through it and keeps none of it.
@@ -888,6 +964,40 @@ mod tests {
 
         assert_eq!(streamed, buffered.as_bytes());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn write_doc_streaming_writes_the_bytes_write_doc_wrote() {
+        // The candidates table goes through this writer rather than the
+        // buffered one. Same formatter and the same trailing newline, so the
+        // only thing that may differ is how much memory was held on the way.
+        let root = tmp("doc-streaming-identical");
+        let d = decode_fixture();
+        let streamed_rel = write_doc_streaming(&root, "doc.json", &d).expect("streamed write");
+        assert_eq!(streamed_rel, "doc.json");
+        let buffered_rel = write_doc(&root, "buffered.json", &d).expect("buffered write");
+        assert_eq!(buffered_rel, "buffered.json");
+        assert_eq!(
+            std::fs::read(root.join("doc.json")).expect("read streamed"),
+            std::fs::read(root.join("buffered.json")).expect("read buffered")
+        );
+    }
+
+    #[test]
+    fn write_streamed_counts_the_bytes_it_hands_to_the_file() {
+        // The manifest sidecar publishes this count in `files[]`, so it must be
+        // the body's length even though a BufWriter has not flushed it yet.
+        let root = tmp("streamed-count");
+        let (rel, len) = write_streamed(&root, "sidecar.tsv", |w| {
+            std::io::Write::write_all(w, b"path\tsize\n")
+        })
+        .expect("streamed write");
+        assert_eq!(rel, "sidecar.tsv");
+        assert_eq!(len, 10);
+        assert_eq!(
+            std::fs::read(root.join(rel)).expect("read back"),
+            b"path\tsize\n"
+        );
     }
 
     #[test]

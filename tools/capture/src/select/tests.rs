@@ -921,6 +921,53 @@ fn candidates_document_carries_the_columns_and_a_one_based_rank() {
     assert_eq!(rows[0]["classes"][0], Class::ReuseInPlace.id());
 }
 
+fn streaming_candidates_document_writes_the_buffered_bytes() {
+    // The streamed view is the production path; this old buffered construction
+    // is the contract it must match byte for byte, including object key order
+    // and the `null` admission rank of a path outside the pool.
+    let diffs = [
+        field(
+            "game",
+            vec![
+                row(
+                    "a",
+                    State::Changed,
+                    Some(scored("a", 40, (20, 20), (1, 0, 0), false)),
+                    20,
+                ),
+                row(
+                    "b",
+                    State::Changed,
+                    Some(scored("b", 40, (20, 20), (1, 0, 1), false)),
+                    20,
+                ),
+                folder_row("dir", State::Added, 0),
+            ],
+        ),
+        field(
+            "en-us",
+            vec![row(
+                "voice",
+                State::Changed,
+                Some(scored("voice", 10, (5, 5), (2, 1, 0), true)),
+                5,
+            )],
+        ),
+    ];
+    let buffered =
+        serde_json::to_string_pretty(&candidates_document(&diffs)).expect("buffered document");
+    let streamed =
+        serde_json::to_string_pretty(&CandidatesDocument::new(&diffs)).expect("streamed document");
+    assert_eq!(streamed, buffered);
+
+    let empty: [FieldDiff; 0] = [];
+    let buffered = serde_json::to_string_pretty(&candidates_document(&empty))
+        .expect("buffered empty document");
+    let streamed = serde_json::to_string_pretty(&CandidatesDocument::new(&empty))
+        .expect("streamed empty document");
+    assert_eq!(streamed, buffered);
+}
+
 fn cost_tie_scoring_rank_and_admission_rank_can_differ() {
     // Equal total_cost and field, so `by_cost` breaks the tie by `moved` desc
     // (`b` first) while `candidates` breaks it by path (`a` first). The two
@@ -1237,6 +1284,10 @@ fn select_decision_cases() {
     check_case(
         "candidates_document_carries_the_columns_and_a_one_based_rank",
         candidates_document_carries_the_columns_and_a_one_based_rank,
+    );
+    check_case(
+        "streaming_candidates_document_writes_the_buffered_bytes",
+        streaming_candidates_document_writes_the_buffered_bytes,
     );
     check_case(
         "cost_tie_scoring_rank_and_admission_rank_can_differ",

@@ -34,7 +34,7 @@ use serde::Serialize;
 
 use std::collections::BTreeMap;
 
-use crate::manifest::diff::{FieldDiff, State, by_cost, field_rank};
+use crate::manifest::diff::{FieldDiff, PathScore, State, by_cost, field_rank};
 
 pub use budget::{Budget, Fate};
 pub use classes::{Class, Shape};
@@ -1028,6 +1028,28 @@ fn unavailable_reason(class: Class, considered: u64) -> String {
 /// to point at and the note is about the reader's next move instead.
 const REPOOL_NOTE: &str = "widen --audio, or check the version pair";
 
+/// The published column header of `diff/candidates.json`, in order.
+const CANDIDATE_COLUMNS: [&str; 18] = [
+    "path",
+    "matching_field",
+    "old_size",
+    "new_size",
+    "nchunks",
+    "reused",
+    "moved",
+    "moved_later",
+    "moved_earlier",
+    "old_max_end",
+    "same_md5",
+    "old_bytes",
+    "new_bytes",
+    "patch_bytes",
+    "total_cost",
+    "classes",
+    "rank",
+    "admission_rank",
+];
+
 /// `diff/candidates.json` — the scoring table, for every common path.
 ///
 /// Column-oriented so a reader can sort without re-parsing objects. Two ranks
@@ -1046,6 +1068,121 @@ const REPOOL_NOTE: &str = "widen --audio, or check the version pair";
 /// row in this table. A path that a [`candidates`] filter excludes (a folder) is
 /// absent from the pool; such a row keeps its scoring `rank` and carries a `null`
 /// `admission_rank` rather than being given a position it does not have.
+///
+/// The old form built a `Vec<serde_json::Value>` of rows, nested it in another
+/// `Value`, and then rendered that tree to a pretty `String`: two whole-document
+/// copies of the table, both scaling with every scored path. This walks the
+/// rows once per serialiser token instead. Field order is the alphabetical order
+/// `json!` produced with `serde_json`'s `BTreeMap`-backed object, so the bytes
+/// are unchanged; `write_doc_streaming` pins that against the buffered path.
+pub struct CandidatesDocument<'a> {
+    diffs: &'a [FieldDiff],
+}
+
+impl<'a> CandidatesDocument<'a> {
+    pub fn new(diffs: &'a [FieldDiff]) -> Self {
+        Self { diffs }
+    }
+}
+
+/// One row, emitted field by field in the published key order.
+struct CandidateRow<'d> {
+    field: &'d str,
+    score: &'d PathScore,
+    rank: usize,
+    admission_rank: Option<usize>,
+}
+
+impl serde::Serialize for CandidateRow<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut m = s.serialize_map(Some(18))?;
+        m.serialize_entry("admission_rank", &self.admission_rank)?;
+        let all = Class::all_satisfied_by(Shape::from_row(
+            if self.score.same_md5 {
+                State::Identical
+            } else {
+                State::Changed
+            },
+            self.score,
+        ));
+        m.serialize_entry("classes", &all.iter().map(|c| c.id()).collect::<Vec<_>>())?;
+        m.serialize_entry("matching_field", self.field)?;
+        m.serialize_entry("moved", &self.score.moved)?;
+        m.serialize_entry("moved_earlier", &self.score.moved_earlier)?;
+        m.serialize_entry("moved_later", &self.score.moved_later)?;
+        m.serialize_entry("nchunks", &self.score.nchunks)?;
+        m.serialize_entry("new_bytes", &self.score.new_bytes)?;
+        m.serialize_entry("new_size", &self.score.new_size)?;
+        m.serialize_entry("old_bytes", &self.score.old_bytes)?;
+        m.serialize_entry("old_max_end", &self.score.old_max_end)?;
+        m.serialize_entry("old_size", &self.score.old_size)?;
+        m.serialize_entry("patch_bytes", &self.score.patch_bytes)?;
+        m.serialize_entry("path", &self.score.path)?;
+        m.serialize_entry("rank", &self.rank)?;
+        m.serialize_entry("reused", &self.score.reused)?;
+        m.serialize_entry("same_md5", &self.score.same_md5)?;
+        m.serialize_entry("total_cost", &self.score.total_cost)?;
+        m.end()
+    }
+}
+
+/// The `rows` array, emitted from a borrowed sorted view.
+struct CandidateRows<'r, 'd, 'p> {
+    rows: &'r [(&'d str, &'d PathScore)],
+    admission: &'r BTreeMap<&'p str, usize>,
+}
+
+impl serde::Serialize for CandidateRows<'_, '_, '_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let mut seq = s.serialize_seq(Some(self.rows.len()))?;
+        for (rank, (field, score)) in self.rows.iter().enumerate() {
+            seq.serialize_element(&CandidateRow {
+                field,
+                score,
+                rank: rank + 1,
+                admission_rank: self
+                    .admission
+                    .get(score.path.as_str())
+                    .map(|position| position + 1),
+            })?;
+        }
+        seq.end()
+    }
+}
+
+impl serde::Serialize for CandidatesDocument<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        // The pool and the map are temporary: the map's keys borrow the pool's
+        // owned paths, so neither a `String` per key nor a self-referential
+        // field is needed. First occurrence still wins on a repeated path.
+        let pool = candidates(self.diffs);
+        let mut admission: BTreeMap<&str, usize> = BTreeMap::new();
+        for (position, sized) in pool.iter().enumerate() {
+            admission
+                .entry(sized.candidate.path.as_str())
+                .or_insert(position);
+        }
+        let rows = crate::manifest::diff::by_cost_borrowed(self.diffs);
+
+        let mut m = s.serialize_map(Some(3))?;
+        m.serialize_entry("columns", &CANDIDATE_COLUMNS)?;
+        m.serialize_entry(
+            "rows",
+            &CandidateRows {
+                rows: &rows,
+                admission: &admission,
+            },
+        )?;
+        m.serialize_entry("schema_version", &crate::SCHEMA_VERSION)?;
+        m.end()
+    }
+}
+
+/// The buffered form of [`CandidatesDocument`], retained for byte-contract
+/// assertions and readers that want an in-memory `Value`.
 pub fn candidates_document(diffs: &[FieldDiff]) -> serde_json::Value {
     // One walk of the pool, keyed by path. First occurrence wins if a malformed
     // diff repeats a path; either way this is 0-based and becomes 1-based below.
@@ -1096,12 +1233,7 @@ pub fn candidates_document(diffs: &[FieldDiff]) -> serde_json::Value {
         .collect();
     serde_json::json!({
         "schema_version": crate::SCHEMA_VERSION,
-        "columns": [
-            "path", "matching_field", "old_size", "new_size", "nchunks", "reused",
-            "moved", "moved_later", "moved_earlier", "old_max_end", "same_md5",
-            "old_bytes", "new_bytes", "patch_bytes", "total_cost", "classes", "rank",
-            "admission_rank",
-        ],
+        "columns": CANDIDATE_COLUMNS,
         "rows": rows,
     })
 }
