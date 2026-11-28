@@ -53,7 +53,6 @@ const MAX_MANIFEST_BYTES: usize = 16 << 20;
 /// Both algorithms in one pass: the row decides which one gates, but the
 /// downloader always has the other one available for the re-read report.
 const DIGEST_ALGOS: Algorithms = Algorithms::new(true, false, true);
-const READ_BUF: usize = 256 << 10;
 
 // ---------------------------------------------------------------------------
 // Manifests: fetch -> verify -> parse, bytes never written
@@ -439,14 +438,18 @@ fn observed_from(bytes: DigestBytes) -> ObservedDigest {
     )
 }
 
-/// Re-read a file and observe its size and both digests. One read buffer per
-/// call; full-file bodies are never resident as a whole.
+/// Re-read a file and observe its size and both digests. The read buffer is the
+/// per-thread hash pool's 512 KiB block, borrowed only for this synchronous read:
+/// a run of verifications allocates it once per worker, not once per file, and
+/// full-file bodies are never resident as a whole.
 fn observe_file(path: &Path) -> Result<ObservedDigest> {
-    let file = File::open(path).with_context(|| format!("open {} for verify", path.display()))?;
-    let mut buf = vec![0u8; READ_BUF];
-    let bytes = hash_reader(file, DIGEST_ALGOS, &mut buf)
-        .with_context(|| format!("read {} for verify", path.display()))?;
-    Ok(observed_from(bytes))
+    let mut file =
+        File::open(path).with_context(|| format!("open {} for verify", path.display()))?;
+    girpr_util_hash::md5::with_hash_scratch(|buf| {
+        let bytes = hash_reader(&mut file, DIGEST_ALGOS, buf)
+            .with_context(|| format!("read {} for verify", path.display()))?;
+        Ok(observed_from(bytes))
+    })
 }
 
 /// `Ok(true)` means the file at `path` already satisfies the row.

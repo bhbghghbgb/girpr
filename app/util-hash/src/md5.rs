@@ -23,8 +23,10 @@ std::thread_local! {
 /// later call reuses those bytes and returns them to this pool, so there is no
 /// per-call allocation or zero-fill. The `_with_buf` helpers only ever read the
 /// first `n` bytes returned by `read`, so the untouched tail stays initialized
-/// and unobserved.
-fn with_md5_scratch<R>(f: impl FnOnce(&mut [u8]) -> R) -> R {
+/// and unobserved. A caller hashing more than MD5 in one pass still gets one
+/// buffer per worker: hand the slice to `girpr_digest::hash_reader` with whatever
+/// algorithm set it needs.
+pub fn with_hash_scratch<R>(f: impl FnOnce(&mut [u8]) -> R) -> R {
     MD5_SCRATCH.with(|cell| {
         let mut buf = cell.borrow_mut();
         if buf.len() < MD5_BUF {
@@ -196,7 +198,7 @@ pub fn scan_file(path: &Path, dest: &[ScanRange<'_>], source: &[ScanRange<'_>]) 
 /// position is whatever the caller's last read or write left it at, and a
 /// scan that started there would hash half a file.
 pub fn scan_reader(f: &mut File, dest: &[ScanRange<'_>], source: &[ScanRange<'_>]) -> Result<Scan> {
-    with_md5_scratch(|buf| scan_reader_with_buf(f, dest, source, buf))
+    with_hash_scratch(|buf| scan_reader_with_buf(f, dest, source, buf))
 }
 
 /// [`scan_reader`] with a caller-supplied read buffer.
@@ -398,7 +400,7 @@ pub fn md5_file_digest(path: &Path) -> Result<Md5> {
 /// rule [`scan_reader`] follows. This is the verify gate that only needs the
 /// whole-file answer: it does not build a digest per range.
 pub(crate) fn md5_reader_digest(f: &mut File) -> Result<Md5> {
-    with_md5_scratch(|buf| md5_reader_digest_with_buf(f, buf))
+    with_hash_scratch(|buf| md5_reader_digest_with_buf(f, buf))
 }
 
 /// `md5_reader_digest` with a caller-supplied read buffer.
