@@ -386,6 +386,18 @@ pub fn scan_stat_only(
     } else {
         Some(cache.begin_write()?)
     };
+    // A dry run has no write handle to read through, so it would otherwise open
+    // one read transaction per file. Hold a single snapshot for the whole scan
+    // instead: every exact lookup, every alternate-case lookup, the index's
+    // keys and the prune's keys come from the same committed state, at the cost
+    // of one counted read. A real run keeps its write handle — its reads stay in
+    // that handle's transaction and are deliberately not counted (see the
+    // `entries_read_count` seam).
+    let snapshot = if dry_run {
+        Some(cache.entries_snapshot()?)
+    } else {
+        None
+    };
     // The phase's cadence is its own: every hundredth file, or five seconds
     // since the last event when the files come slowly. The shared heartbeat
     // owns the gap clock and its reset; this closure is the policy.
@@ -418,7 +430,10 @@ pub fn scan_stat_only(
             // disk-cased key must be (re)written even when no digest is computed.
             let (cached, adopted): (Option<FileRec>, bool) = match match batch.as_mut() {
                 Some(w) => w.get(&e.rel)?,
-                None => cache.get(&e.rel)?,
+                None => match snapshot.as_ref() {
+                    Some(s) => s.get(&e.rel)?,
+                    None => cache.get(&e.rel)?,
+                },
             } {
                 Some(c) => (Some(c), false),
                 // Exact-case miss in insensitive mode: adopt the single stale
@@ -427,7 +442,15 @@ pub fn scan_stat_only(
                     // The index is read here, on the first miss: a scan that
                     // never misses never pays for it.
                     if alt_index.is_none() {
-                        alt_index = Some(AltIndex::new(cache.load_keys()?));
+                        // The keys are the committed ones in both modes. A dry
+                        // run takes them from the snapshot it already opened;
+                        // a real run reads them through the cache handle, so
+                        // its batch's pending writes cannot change the groups.
+                        let keys = match snapshot.as_ref() {
+                            Some(s) => s.keys()?,
+                            None => cache.load_keys()?,
+                        };
+                        alt_index = Some(AltIndex::new(keys));
                     }
                     // The one stale spelling this group offers, if it offers
                     // exactly one: the group is adopted only when a single
@@ -441,7 +464,10 @@ pub fn scan_stat_only(
                         Some(old) => {
                             let rec = match batch.as_mut() {
                                 Some(w) => w.get(old)?,
-                                None => cache.get(old)?,
+                                None => match snapshot.as_ref() {
+                                    Some(s) => s.get(old)?,
+                                    None => cache.get(old)?,
+                                },
                             };
                             if let Some(w) = batch.as_mut() {
                                 w.remove(old)?; // old casing dropped; new one upserted below
@@ -626,20 +652,25 @@ pub fn scan_stat_only(
                     }
                 }
             }
-            None => match batch.as_mut() {
-                Some(w) => w.visit_keys(|rel| {
+            None => {
+                // One key visitor, whichever handle serves it: the batch in a
+                // real run, the snapshot in a dry run. The visitor is the same
+                // because the decision is the same in both modes — the count
+                // of pruned rows is part of the answer a dry run reports.
+                let mut visit = |rel: &str| -> Result<()> {
                     if is_stale(rel) {
                         stale.push(rel.to_string());
                     }
                     Ok(())
-                })?,
-                None => cache.visit_keys(|rel| {
-                    if is_stale(rel) {
-                        stale.push(rel.to_string());
-                    }
-                    Ok(())
-                })?,
-            },
+                };
+                match batch.as_mut() {
+                    Some(w) => w.visit_keys(&mut visit)?,
+                    None => match snapshot.as_ref() {
+                        Some(s) => s.visit_keys(&mut visit)?,
+                        None => cache.visit_keys(&mut visit)?,
+                    },
+                }
+            }
         }
     }
     let pruned = stale.len();
@@ -1289,5 +1320,121 @@ mod tests {
                 "the adopted row's digest is carried under the disk's spelling: {disk}"
             );
         }
+    }
+
+    /// A dry run's phase A reads the cache once, whatever the tree size — and
+    /// once whether the lookups are exact or go through an alternate casing.
+    ///
+    /// The count is the point: a loop of single-row reads moves it once per
+    /// file, and the answer alone cannot tell the two shapes apart. Both are
+    /// here, so a snapshot that served only one of them cannot pass.
+    #[test]
+    fn a_dry_run_reads_the_cache_from_one_snapshot() {
+        let root = girpr_tempdir::TempDir::new("girsync_phase_a", "dry_snapshot");
+        let files: Vec<(String, Vec<u8>)> = (0..64)
+            .map(|i| (format!("f{i:03}.txt"), vec![b'x'; 16]))
+            .collect();
+        let refs: Vec<(&str, &[u8])> = files
+            .iter()
+            .map(|(rel, bytes)| (rel.as_str(), bytes.as_slice()))
+            .collect();
+        tree(&root, &refs);
+        let rec_for = |rel: &str, db: &CacheDb| {
+            let meta = std::fs::metadata(root.join(rel)).unwrap();
+            db.put(
+                rel,
+                &FileRec {
+                    kind: "file".into(),
+                    size: meta.len(),
+                    mtime_ns: crate::util::mtime_ns_of(&meta),
+                    hashes: DigestSet::default(),
+                },
+            )
+            .unwrap();
+        };
+
+        let exact = CacheDb::open_temp(true).unwrap();
+        for (rel, _) in &files {
+            rec_for(rel, &exact);
+        }
+        let before = exact.entries_read_count();
+        let scan =
+            scan_stat_only(&root, &exact, &opts(&[], &[]), ScanMode::new(false, true)).unwrap();
+        assert_eq!(scan.stats.files, files.len());
+        assert_eq!(
+            exact.entries_read_count() - before,
+            1,
+            "64 exact lookups and the prune share one read"
+        );
+
+        let alt = CacheDb::open_temp(false).unwrap();
+        for (rel, _) in &files {
+            let mut upper = rel.clone();
+            upper.make_ascii_uppercase();
+            rec_for(&upper, &alt);
+        }
+        let before = alt.entries_read_count();
+        let scan = scan_stat_only(
+            &root,
+            &alt,
+            &insensitive(opts(&[], &[])),
+            ScanMode::new(false, true),
+        )
+        .unwrap();
+        assert_eq!(scan.stats.alt_lookups, files.len());
+        assert_eq!(
+            alt.entries_read_count() - before,
+            1,
+            "64 misses, 64 adoptions and the prune share one read"
+        );
+    }
+
+    /// A snapshot serves an adopted stale spelling exactly as the per-row read
+    /// did, and a dry run still leaves the row where it found it.
+    ///
+    /// The same fixture is scanned twice: once as a dry run, once for real.
+    /// Their maps must agree, because the contract is that only the writes
+    /// differ — not the answer. The row's survival is what says no write
+    /// happened.
+    #[test]
+    fn a_dry_run_adopts_a_stale_alternate_from_the_snapshot() {
+        let root = girpr_tempdir::TempDir::new("girsync_phase_a", "dry_adopt");
+        tree(&root, &[("a.txt", b"a")]);
+        let common = insensitive(opts(&[], &[]));
+        let meta = std::fs::metadata(root.join("a.txt")).unwrap();
+        let mut hashes = DigestSet::default();
+        hashes.insert_named("md5", &[7u8; 16]);
+        let row = FileRec {
+            kind: "file".into(),
+            size: meta.len(),
+            mtime_ns: crate::util::mtime_ns_of(&meta),
+            hashes,
+        };
+        let dry_db = CacheDb::open_temp(false).unwrap();
+        let real_db = CacheDb::open_temp(false).unwrap();
+        dry_db.put("A.txt", &row).unwrap();
+        real_db.put("A.txt", &row).unwrap();
+
+        let dry = scan_stat_only(&root, &dry_db, &common, ScanMode::new(false, true)).unwrap();
+        let real = scan_stat_only(&root, &real_db, &common, ScanMode::new(false, false)).unwrap();
+        assert_eq!(dry.map, real.map, "the dry run answers the same question");
+        assert_eq!(
+            dry.map["a.txt"].cached.get_named("md5"),
+            Some(&[7u8; 16][..]),
+            "the adopted row's digest is carried under the disk's spelling"
+        );
+        assert!(
+            dry.map["a.txt"].fresh,
+            "and the stat still matches, so the row was carried whole"
+        );
+        assert_eq!(dry.stats.alt_lookups, 1);
+        assert!(
+            dry_db.load_all().unwrap().contains_key("A.txt"),
+            "a dry run leaves the stale row in place"
+        );
+        assert!(
+            !real_db.load_all().unwrap().contains_key("A.txt"),
+            "a real run retires it"
+        );
     }
 }
