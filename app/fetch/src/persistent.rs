@@ -36,7 +36,7 @@ use girpr_util_path::atomic::write_atomic_with;
 use girpr_util_path::readonly::{ReadOnlyOutcome, clear_readonly};
 use tempfile::NamedTempFile;
 
-use crate::retry::{BackoffPolicy, Retry, retry};
+use crate::retry::{BackoffPolicy, Retry, retry, retry_after, retry_with};
 use crate::sophon::stream::retryable;
 
 /// Attempts per HTTP request. Kept injectable on the download request for
@@ -133,23 +133,29 @@ pub async fn fetch_manifest(
             Err(e) => return Retry::Retry(anyhow!("GET manifest {url}: {e}")),
         };
         let status = resp.status();
+        let delay = retry_after(&resp);
         if !status.is_success() {
             let e = anyhow!("manifest status {status} url={url}");
             // A required branch: a retryable status is worth another try, a
             // decided status (including 404) is a final manifest failure.
             return if retryable(status.as_u16()) {
-                Retry::Retry(e)
+                retry_with(e, delay)
             } else {
                 Retry::Fatal(e)
             };
         }
         let body = match tokio::time::timeout(MANIFEST_BODY_DEADLINE, resp.bytes()).await {
             Ok(Ok(body)) => body,
-            Ok(Err(e)) => return Retry::Retry(anyhow!("read manifest body {url}: {e}")),
+            Ok(Err(e)) => {
+                return retry_with(anyhow!("read manifest body {url}: {e}"), delay);
+            }
             Err(_) => {
-                return Retry::Retry(anyhow!(
-                    "read manifest body timed out after {MANIFEST_BODY_DEADLINE:?} url={url}"
-                ));
+                return retry_with(
+                    anyhow!(
+                        "read manifest body timed out after {MANIFEST_BODY_DEADLINE:?} url={url}"
+                    ),
+                    delay,
+                );
             }
         };
         if body.len() > MAX_MANIFEST_BYTES {
@@ -340,13 +346,14 @@ async fn fetch_to_temp(
             Err(e) => return Retry::Retry(anyhow!("GET hotfix {url}: {e}")),
         };
         let status = resp.status();
+        let delay = retry_after(&resp);
         if status.as_u16() == 404 {
             return Retry::Fatal(NotFound(url.to_owned()).into());
         }
         if !status.is_success() {
             let e = anyhow!("hotfix status {status} url={url}");
             return if retryable(status.as_u16()) {
-                Retry::Retry(e)
+                retry_with(e, delay)
             } else {
                 Retry::Fatal(e)
             };

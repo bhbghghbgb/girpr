@@ -13,7 +13,7 @@ use girpr_retry::should_retry_status;
 // classifier from `hyp`, even though the definition lives in the wire leaf.
 pub use girpr_hyp_wire::terminal_retcode;
 
-use crate::retry::{BackoffPolicy, Retry, retry};
+use crate::retry::{BackoffPolicy, Retry, retry, retry_after, retry_with};
 use girpr_model::region::Region as Biz;
 use girpr_model::region::{CHANNEL_ENDPOINT, Host};
 use girpr_request_url::build_query_url;
@@ -359,6 +359,10 @@ impl HypClient {
             match self.client.get(url).send().await {
                 Ok(resp) => {
                     let status = resp.status();
+                    // Read the bounded server wait before the body is consumed.
+                    // It replaces only this attempt's backoff when the answer
+                    // turns out to be transient.
+                    let delay = retry_after(&resp);
                     // These JSON routes answer 200 and put failures in `retcode`;
                     // a non-2xx is not a usable wrapper. Refuse it before
                     // touching the body (the same check the blob path makes) so
@@ -371,7 +375,7 @@ impl HypClient {
                         let e = anyhow::Error::new(e)
                             .context(format!("hyp api status {status} url={url}"));
                         return if should_retry_status(status.as_u16()) {
-                            Retry::Retry(e)
+                            retry_with(e, delay)
                         } else {
                             Retry::Fatal(e)
                         };
@@ -383,14 +387,18 @@ impl HypClient {
                     let body = match tokio::time::timeout(deadline, resp.bytes()).await {
                         Ok(Ok(body)) => body,
                         Ok(Err(e)) => {
-                            return Retry::Retry(
+                            return retry_with(
                                 anyhow::Error::from(e).context("read body"),
+                                delay,
                             );
                         }
                         Err(_) => {
-                            return Retry::Retry(anyhow::anyhow!(
-                                "read body timed out after {deadline:?} url={url}"
-                            ));
+                            return retry_with(
+                                anyhow::anyhow!(
+                                    "read body timed out after {deadline:?} url={url}"
+                                ),
+                                delay,
+                            );
                         }
                     };
                     // `%` fields take their value by value, so the full-body
@@ -418,7 +426,7 @@ impl HypClient {
                         if terminal_retcode(w.retcode) {
                             return Retry::Fatal(err);
                         }
-                        Retry::Retry(err)
+                        retry_with(err, delay)
                     } else {
                         // Consume the node out of the owned wrapper: cloning a
                         // potentially large node just to deserialize it costs a
@@ -468,6 +476,7 @@ impl HypClient {
                 match self.client.request(method, url).send().await {
                     Ok(r) => {
                         let status = r.status();
+                        let delay = retry_after(&r);
                         // Same route-family rule as `get_node` and the blob path:
                         // the body is not a wrapper to trust on a non-2xx, and the
                         // shared classifier decides whether the status is transient.
@@ -476,7 +485,7 @@ impl HypClient {
                             let e = anyhow::Error::new(e)
                                 .context(format!("sophon api status {status} url={url}"));
                             return if should_retry_status(status.as_u16()) {
-                                Retry::Retry(e)
+                                retry_with(e, delay)
                             } else {
                                 Retry::Fatal(e)
                             };
@@ -484,12 +493,18 @@ impl HypClient {
                         let body = match tokio::time::timeout(deadline, r.bytes()).await {
                             Ok(Ok(body)) => body,
                             Ok(Err(e)) => {
-                                return Retry::Retry(anyhow::Error::from(e).context("read body"));
+                                return retry_with(
+                                    anyhow::Error::from(e).context("read body"),
+                                    delay,
+                                );
                             }
                             Err(_) => {
-                                return Retry::Retry(anyhow::anyhow!(
-                                    "read body timed out after {deadline:?} url={url}"
-                                ));
+                                return retry_with(
+                                    anyhow::anyhow!(
+                                        "read body timed out after {deadline:?} url={url}"
+                                    ),
+                                    delay,
+                                );
                             }
                         };
                         // Same lazy-body rule as the HYP response line above.
@@ -525,7 +540,7 @@ impl HypClient {
                             if terminal_retcode(w.retcode) {
                                 return Retry::Fatal(err);
                             }
-                            Retry::Retry(err)
+                            retry_with(err, delay)
                         } else if let Some(d) = w.data {
                             tracing::debug!(api = "sophon", url = %url, attempt, "ok");
                             Retry::Done(d)
@@ -1088,6 +1103,63 @@ mod tests {
             .expect("the second attempt answers");
         assert_eq!(direct_server.hits(), 2);
         assert_eq!(build.build_id, "build_test");
+    }
+
+    /// A 429 with a parseable `Retry-After` must not be retried before the
+    /// stated delay; a malformed header falls back to the local schedule. The
+    /// zero schedule makes the second case immediate, so the two are tellable
+    /// apart on one host without a long test.
+    #[tokio::test]
+    async fn a_429_retry_after_sets_the_next_wait_and_a_bad_header_uses_backoff() {
+        use girpr_loopback_mock::{Reply, ScriptedServer};
+        use girpr_retry::{RealSleep, Schedule};
+        use std::time::Instant;
+
+        let ok_node = r#"{"retcode":0,"message":"OK","data":{"launch_configs":[{"exe_file_name":"GenshinImpact.exe"}]}}"#;
+        let mut client = client_for(Biz::Hk4eGlobal);
+        client.backoff = BackoffPolicy::with_parts(Schedule::zero(), Arc::new(RealSleep));
+
+        let honored = ScriptedServer::start(vec![
+            Reply::new(429, "slow down").header("retry-after", "1"),
+            Reply::new(200, ok_node),
+        ]);
+        let started = Instant::now();
+        let list: Vec<GameConfig> = tokio::time::timeout(
+            Duration::from_secs(5),
+            client.get_node(&honored.uri(), "launch_configs"),
+        )
+        .await
+        .expect("the retry must finish inside the harness guard")
+        .expect("the second attempt answers");
+        let honored_elapsed = started.elapsed();
+        assert_eq!(honored.hits(), 2, "the 429 was retried exactly once");
+        assert_eq!(list[0].exe_file_name, "GenshinImpact.exe");
+        assert!(
+            honored_elapsed >= Duration::from_secs(1),
+            "the 429 was retried before Retry-After elapsed: {honored_elapsed:?}"
+        );
+        println!("429 Retry-After=1s: elapsed={honored_elapsed:?}");
+
+        let fallback = ScriptedServer::start(vec![
+            Reply::new(429, "slow down").header("retry-after", "not-a-number"),
+            Reply::new(200, ok_node),
+        ]);
+        let started = Instant::now();
+        let list: Vec<GameConfig> = tokio::time::timeout(
+            Duration::from_secs(5),
+            client.get_node(&fallback.uri(), "launch_configs"),
+        )
+        .await
+        .expect("the retry must finish inside the harness guard")
+        .expect("the second attempt answers");
+        let fallback_elapsed = started.elapsed();
+        assert_eq!(fallback.hits(), 2);
+        assert_eq!(list[0].exe_file_name, "GenshinImpact.exe");
+        assert!(
+            fallback_elapsed < Duration::from_millis(750),
+            "a malformed header must use the zero schedule: {fallback_elapsed:?}"
+        );
+        println!("429 malformed Retry-After: elapsed={fallback_elapsed:?}");
     }
 
     /// Malformed wrapper bytes are deterministic, so `get_direct` must report

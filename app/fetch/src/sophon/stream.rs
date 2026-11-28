@@ -4,9 +4,12 @@ use girpr_chunk_verify::digest_matches;
 use girpr_digest::{Algorithms, Md5, Sink};
 use prost::Message;
 use std::io::Write;
+use std::time::Duration;
 
 use crate::hyp::ChunkManifestMeta;
-use crate::retry::{BackoffPolicy, Retry, RetryState, retry_state};
+use crate::retry::{
+    BackoffPolicy, Retry, RetryState, retry_after, retry_state, retry_state_with, retry_with,
+};
 use crate::sophon::proto::{SophonChunkFile, SophonChunkManifest};
 
 /// Download + zstd-decompress + MD5-verify + protobuf-parse one manifest.
@@ -110,7 +113,11 @@ where
                 }
                 Retry::Retry(e) => {
                     tracing::debug!(blob = %id, attempt, "manifest fetch failed: {e:#}");
-                    RetryState::Retry(decoded, e)
+                    retry_state_with(decoded, e, None)
+                }
+                Retry::RetryAfter(delay, e) => {
+                    tracing::debug!(blob = %id, attempt, "manifest fetch failed: {e:#}");
+                    retry_state_with(decoded, e, Some(delay))
                 }
             }
         },
@@ -173,11 +180,12 @@ where
         }
     };
     let status = resp.status();
+    let delay = retry_after(&resp);
     // reqwest's canonical status error, carrying the status and the URL. The
     // `_ref` form leaves the body usable, which the streaming path needs once
     // the status is known to be good.
     if let Err(e) = resp.error_for_status_ref() {
-        return verdict(anyhow::Error::new(e), retryable(status.as_u16()));
+        return verdict(anyhow::Error::new(e), retryable(status.as_u16()), delay);
     }
     // A retry starts the manifest over: the decoded bytes of the failed
     // attempt are in the buffer, and they are about to be replaced.
@@ -476,7 +484,11 @@ pub async fn stream_chunk_to<S: ChunkSink>(fetch: ChunkFetch<'_, S>) -> Result<C
                     }
                     Retry::Retry(e) => {
                         tracing::debug!(chunk = %id, attempt, "chunk fetch failed: {e:#}");
-                        RetryState::Retry((consumed, sink), e)
+                        retry_state_with((consumed, sink), e, None)
+                    }
+                    Retry::RetryAfter(delay, e) => {
+                        tracing::debug!(chunk = %id, attempt, "chunk fetch failed: {e:#}");
+                        retry_state_with((consumed, sink), e, Some(delay))
                     }
                 }
             }
@@ -511,8 +523,9 @@ async fn try_stream_chunk<S: ChunkSink>(
         Err(e) => return Retry::Retry(anyhow::anyhow!("GET chunk: {}", e)),
     };
     let status = resp.status();
+    let delay = retry_after(&resp);
     if let Err(e) = resp.error_for_status_ref() {
-        return verdict(anyhow::Error::new(e), retryable(status.as_u16()));
+        return verdict(anyhow::Error::new(e), retryable(status.as_u16()), delay);
     }
     // NOTE: the bridge parses this line to work out what was *downloaded*
     // rather than reused, so it has to say which chunk it was about.
@@ -659,9 +672,9 @@ const ATTEMPTS: u32 = 5;
 /// The three-way split is the retry policy. Collapsing `Fatal` into `Retry` is
 /// what makes a standalone loop spend ~15 s of sleep to learn something it
 /// already knew (the repair path caps nested loops with a shared budget).
-fn verdict<T>(e: anyhow::Error, retryable_status: bool) -> Retry<T> {
+fn verdict<T>(e: anyhow::Error, retryable_status: bool, retry_after: Option<Duration>) -> Retry<T> {
     if retryable_status {
-        Retry::Retry(e)
+        retry_with(e, retry_after)
     } else {
         Retry::Fatal(e)
     }
@@ -1196,7 +1209,7 @@ mod tests {
                     for status in [408, 429, 500, 503] {
                         assert!(
                             matches!(
-                                verdict::<()>(anyhow::anyhow!("{status}"), retryable(status)),
+                                verdict::<()>(anyhow::anyhow!("{status}"), retryable(status), None),
                                 Retry::Retry(_)
                             ),
                             "{status} must be retried"
@@ -1205,7 +1218,7 @@ mod tests {
                     for status in [400, 403, 404] {
                         assert!(
                             matches!(
-                                verdict::<()>(anyhow::anyhow!("{status}"), retryable(status)),
+                                verdict::<()>(anyhow::anyhow!("{status}"), retryable(status), None),
                                 Retry::Fatal(_)
                             ),
                             "{status} must stop the fetch"
