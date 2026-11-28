@@ -159,6 +159,67 @@ pub(crate) fn visit_entry_keys(
     Ok(())
 }
 
+/// One read transaction over the entries table, held open by its caller.
+///
+/// Every answer a snapshot gives comes from the same committed state. The
+/// transaction opens through the same counted path as
+/// [`CacheDb::entries_read_count`], so opening one costs exactly one counted
+/// read and every read served from it is free of further transactions. A caller
+/// that asks about a tree therefore gets one consistent view and a count that
+/// says so, where a loop of [`CacheDb::get`] would cost one transaction per key.
+///
+/// A missing entries table is a fresh cache, not a corrupt one: it answers
+/// "no row" and "no keys" exactly as the single-read methods do.
+pub struct EntriesSnapshot {
+    txn: ReadTransaction,
+}
+
+impl EntriesSnapshot {
+    /// The entries table in this snapshot, or `None` for a fresh cache.
+    fn table(&self) -> Result<Option<ReadOnlyTable<&'static str, &'static [u8]>>> {
+        match self.txn.open_table(ENTRIES) {
+            Ok(t) => Ok(Some(t)),
+            Err(e) if is_table_missing(&e) => Ok(None),
+            Err(e) => bail!("open entries table: {e:#}"),
+        }
+    }
+
+    /// Read one entry from this snapshot, exactly as [`CacheDb::get`] would.
+    pub fn get(&self, rel: &str) -> Result<Option<FileRec>> {
+        match self.table()? {
+            Some(tbl) => read_row(&tbl, rel),
+            None => Ok(None),
+        }
+    }
+
+    /// Every cached key in this snapshot, decoding nothing.
+    ///
+    /// The snapshot counterpart of [`CacheDb::load_keys`]: the same key set,
+    /// from the same one transaction, in the same owned form.
+    pub fn keys(&self) -> Result<Vec<String>> {
+        let Some(tbl) = self.table()? else {
+            return Ok(Vec::new());
+        };
+        let mut keys = Vec::new();
+        for kv in tbl.iter().context("iterate cache")? {
+            let (k, _v) = kv.context("read cache entry")?;
+            keys.push(k.value().to_string());
+        }
+        Ok(keys)
+    }
+
+    /// Every cached key in this snapshot, one at a time, decoding nothing.
+    ///
+    /// The snapshot counterpart of [`CacheDb::visit_keys`]: the same borrowed
+    /// keys from the same one transaction.
+    pub fn visit_keys(&self, f: impl FnMut(&str) -> Result<()>) -> Result<()> {
+        let Some(tbl) = self.table()? else {
+            return Ok(());
+        };
+        visit_entry_keys(&tbl, f)
+    }
+}
+
 /// An open redb cache file, read/write or read-only.
 ///
 /// The cache's own lock is a sidecar this crate takes,
@@ -590,6 +651,25 @@ impl CacheDb {
     /// leaves it where it was.
     pub fn entries_read_count(&self) -> u64 {
         self.reads.load(Ordering::Relaxed)
+    }
+
+    /// Open one read transaction over the entries table and keep it open for
+    /// the caller to serve many reads from.
+    ///
+    /// This is the one-transaction answer to a caller that asks about a whole
+    /// tree: a loop of [`get`](Self::get) opens a transaction per key, and every
+    /// one of those answers comes from a different snapshot. Opening a snapshot
+    /// costs **one** counted read, whatever the number of rows read through it
+    /// afterwards.
+    ///
+    /// The snapshot sees the committed state at the moment it opened. A
+    /// read-only cache cannot change while the handle lives, and a writable one
+    /// excludes every other handle, so nothing the caller reads here can move
+    /// underneath it. The guarantee is worth stating, but it is not what this
+    /// exists for: the count is.
+    pub fn entries_snapshot(&self) -> Result<EntriesSnapshot> {
+        let txn = self.begin_entries_read()?;
+        Ok(EntriesSnapshot { txn })
     }
 
     /// Read one entry. Missing tables (fresh temp DBs) read as empty.
@@ -1284,6 +1364,77 @@ mod tests {
             1,
             "an entries read is counted"
         );
+    }
+
+    /// A snapshot costs one counted read however many rows are served from
+    /// it, and answers exactly what the single-row and key-only methods do.
+    ///
+    /// The rows and the keys are both asked of the same snapshot here, so a
+    /// snapshot that opened a transaction per answer — or that decoded rows
+    /// for a key-only question — would move the count or change the answer.
+    #[test]
+    fn one_snapshot_serves_rows_and_keys_from_one_read() {
+        let c = CacheDb::open_temp(true).unwrap();
+        for key in ["a.txt", "dir", "sub/b.bin"] {
+            let rec = if key == "dir" {
+                FileRec::dir()
+            } else {
+                file_rec()
+            };
+            c.put(key, &rec).unwrap();
+        }
+
+        // The reference answers are taken before the snapshot opens, so the
+        // count below measures the snapshot alone.
+        let asked = ["a.txt", "absent.txt", "dir"];
+        let expected_rows: Vec<Option<FileRec>> = asked.iter().map(|k| c.get(k).unwrap()).collect();
+        let mut expected_keys = c.load_keys().unwrap();
+        expected_keys.sort();
+
+        let before = c.entries_read_count();
+        let snapshot = c.entries_snapshot().unwrap();
+        assert_eq!(c.entries_read_count() - before, 1);
+        for (key, want) in asked.iter().zip(expected_rows) {
+            assert_eq!(snapshot.get(key).unwrap(), want);
+        }
+        let mut seen = Vec::new();
+        snapshot
+            .visit_keys(|k| {
+                seen.push(k.to_string());
+                Ok(())
+            })
+            .unwrap();
+        seen.sort();
+        assert_eq!(seen, expected_keys);
+        assert_eq!(seen, ["a.txt", "dir", "sub/b.bin"]);
+        assert_eq!(
+            c.entries_read_count() - before,
+            1,
+            "no read after the snapshot opens opens another transaction"
+        );
+    }
+
+    /// A fresh cache has no entries table: the snapshot answers empty, as the
+    /// single-row and key-only methods do, and still costs just one read.
+    #[test]
+    fn one_snapshot_reads_a_missing_table_as_empty() {
+        let db = redb_builder()
+            .create_with_backend(InMemoryBackend::new())
+            .unwrap();
+        let bare = CacheDb::open_writable_locked(db, None);
+        let before = bare.entries_read_count();
+        let snapshot = bare.entries_snapshot().unwrap();
+        assert_eq!(snapshot.get("a.txt").unwrap(), None);
+        assert!(snapshot.keys().unwrap().is_empty());
+        let mut seen = 0;
+        snapshot
+            .visit_keys(|_| {
+                seen += 1;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(seen, 0);
+        assert_eq!(bare.entries_read_count() - before, 1);
     }
 
     // -- read-only opens ---------------------------------------------------
