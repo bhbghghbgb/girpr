@@ -716,6 +716,32 @@ fn a_wrong_version_in_any_secondary_document_is_named_at_open() {
     }
 }
 
+/// A secondary document that is nothing but an old version is refused at the
+/// version, not at a field the current type would have wanted. Reading the
+/// whole document into its type first would report the missing field and say
+/// nothing about the version that caused it, so this pins the order on the
+/// narrow version reader as well.
+fn a_wrong_version_in_a_secondary_document_beats_a_missing_field() {
+    for doc in [
+        "chunks/index.json",
+        "verify/selfcheck.json",
+        "api/error_shapes.json",
+    ] {
+        let d = girpr_tempdir::TempDir::new("gircap-version-first", "missing_field");
+        write_minimal_bundle(&d, "c");
+        std::fs::write(d.join(doc), br#"{"schema_version": 1}"#).expect("writes version only");
+
+        let e = Bundle::open(&d).unwrap_err();
+        assert!(e.contains(doc), "{doc}: {e}");
+        assert!(e.contains("schema version 1"), "{doc}: {e}");
+        assert!(
+            e.contains(&format!("current {}", crate::SCHEMA_VERSION)),
+            "{doc}: {e}"
+        );
+        assert!(!e.contains("missing field"), "{doc}: {e}");
+    }
+}
+
 /// A wrong version in one patchmap fails at that file, not at the directory.
 /// `Bundle::open` is the door every offline command passes through, so the
 /// refusal comes before any command rebuilds a result from the bad map.
@@ -1518,6 +1544,10 @@ fn verify_bundle_and_list_cases() {
     check_case(
         "a_wrong_version_in_any_secondary_document_is_named_at_open",
         a_wrong_version_in_any_secondary_document_is_named_at_open,
+    );
+    check_case(
+        "a_wrong_version_in_a_secondary_document_beats_a_missing_field",
+        a_wrong_version_in_a_secondary_document_beats_a_missing_field,
     );
     check_case(
         "a_wrong_version_in_one_patchmap_names_that_file_before_any_rebuild",

@@ -96,7 +96,23 @@ impl Bundle {
         // reader wants, so a reader that parsed the document first would fail
         // on a *missing field* and say nothing about the version that caused
         // it. The version is the diagnosis; the missing field is a symptom.
-        let version = schema_version_of(&manifest_path)?;
+        // One read, two narrow parses: the version on its own first (the
+        // diagnosis), then the typed document from the bytes already held. The
+        // old reader read `MANIFEST.json` twice and built a whole `Value` tree
+        // for each of those reads; the version probe skips every other field
+        // without materialising it, so neither the second read nor the second
+        // full parse is needed.
+        let (probe, manifest_raw) = probe_manifest_with(&manifest_path, |p| std::fs::read(p))?;
+        let version = match probe {
+            ManifestProbe::Version(v) => v,
+            ManifestProbe::Missing => {
+                return Err(format!(
+                    "{}: not found; a bundle root holds a MANIFEST.json",
+                    manifest_path.display()
+                ));
+            }
+            ManifestProbe::NotABundle(why) => return Err(why),
+        };
         if version != crate::SCHEMA_VERSION {
             return Err(format!(
                 "{}: schema version {} is not the current {}; this bundle was written \
@@ -109,7 +125,10 @@ impl Bundle {
             ));
         }
         // The manifest's version was checked above with its tailored refusal.
-        let manifest: Manifest = read_json(&manifest_path)?;
+        // The typed parse still reads the original bytes, so a shape error
+        // carries serde's line and column exactly as it always did.
+        let manifest: Manifest = serde_json::from_slice(&manifest_raw)
+            .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
         // Every other document carries its own version, checked before its full
         // shape: a document written to another schema is refused at the file
         // that caused it, not reported as a missing field at some consumer.
@@ -341,28 +360,85 @@ fn validate_document_paths(
     Ok(())
 }
 
-/// Read one JSON document, naming the file and the reason on failure.
+/// Read one JSON document's `schema_version` without building a `Value` for
+/// every other field in it.
 ///
-/// serde's error already carries the line and column; prefixing it with the path
-/// makes a failure inside a 95-file bundle findable without a second pass to
-/// work out which file the tool was reading.
-fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
-    let raw = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    serde_json::from_slice(&raw).map_err(|e| format!("{}: {e}", path.display()))
+/// Exactly the same answer as `from_slice::<Value>` followed by
+/// `value.get("schema_version").and_then(Value::as_u64)`: a repeated key keeps
+/// the last value, a non-object document has no version, and a version that is
+/// not an unsigned integer is unusable. Other fields are skipped as tokens, so
+/// a 10 MB manifest costs one pass over its bytes rather than a full `Value`
+/// tree that is dropped before the typed parse. The typed parse is still
+/// `from_slice`, so its errors keep serde's line and column.
+fn declared_version(raw: &[u8]) -> Result<Option<u64>, serde_json::Error> {
+    use serde::Deserializer;
+    use serde::de::{IgnoredAny, MapAccess, Visitor};
+    struct OnlyVersion;
+    impl<'de> Visitor<'de> for OnlyVersion {
+        type Value = Option<u64>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a JSON value")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut found = None;
+            while let Some(key) = map.next_key::<String>()? {
+                if key == "schema_version" {
+                    found = map.next_value::<serde_json::Value>()?.as_u64();
+                } else {
+                    let _: IgnoredAny = map.next_value()?;
+                }
+            }
+            Ok(found)
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> Result<Self::Value, A::Error> {
+            while seq.next_element::<IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+        fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_string<E: serde::de::Error>(self, _: String) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_none<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_char<E: serde::de::Error>(self, _: char) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_bytes<E: serde::de::Error>(self, _: &[u8]) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_byte_buf<E: serde::de::Error>(self, _: Vec<u8>) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+    }
+    serde_json::Deserializer::from_slice(raw).deserialize_any(OnlyVersion)
 }
 
-/// The `schema_version` a JSON value declares, read on its own.
-///
-/// Both version-aware readers need the declaration before they parse a
-/// document into its current type: a field the type expects but the document
-/// lacks is a symptom, not the diagnosis. This only extracts the number — what
-/// a missing or unusable value *means* stays with each caller, because the
-/// directory probe calls that "not a bundle" while the strict reader refuses
-/// the document with a different message.
-fn declared_schema_version(value: &serde_json::Value) -> Option<u64> {
-    value
-        .get("schema_version")
-        .and_then(serde_json::Value::as_u64)
+/// [`declared_version`], with the path prefixed on a syntax error so a failure
+/// inside a 95-file bundle is findable without a second pass to work out which
+/// file the tool was reading.
+fn declared_version_at(path: &Path, raw: &[u8]) -> Result<Option<u64>, String> {
+    declared_version(raw).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Read one JSON document whose schema version must match this build's.
@@ -380,9 +456,7 @@ fn declared_schema_version(value: &serde_json::Value) -> Option<u64> {
 /// no safe default to fall back to.
 fn read_versioned_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
     let raw = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let value: serde_json::Value =
-        serde_json::from_slice(&raw).map_err(|e| format!("{}: {e}", path.display()))?;
-    match declared_schema_version(&value) {
+    match declared_version_at(path, &raw)? {
         Some(v) if v == u64::from(crate::SCHEMA_VERSION) => {}
         Some(v) => {
             return Err(format!(
@@ -456,7 +530,8 @@ pub(super) fn manifest_under_root(root: &Path, manifest: &Path) -> bool {
 /// link out of the root is refused rather than surfacing bytes the root does
 /// not own — the same rule the recursive walkers apply to the files beneath a
 /// bundle. In `list` such a directory is simply stepped over; in
-/// [`Bundle::open`] the refusal is named by [`schema_version_of`].
+/// [`Bundle::open`] the refusal is named from the same probe, which also hands
+/// the caller the bytes it read so the typed document need not be read again.
 ///
 /// The reader is a parameter so [`list_with`] can inject a failing one; the
 /// only other caller passes [`std::fs::read`].
@@ -464,14 +539,25 @@ pub fn probe_manifest(
     path: &Path,
     read: impl FnOnce(&Path) -> std::io::Result<Vec<u8>>,
 ) -> Result<ManifestProbe, String> {
+    Ok(probe_manifest_with(path, read)?.0)
+}
+
+/// [`probe_manifest`] plus the bytes it read, for the one caller that goes on
+/// to parse the typed document.
+fn probe_manifest_with(
+    path: &Path,
+    read: impl FnOnce(&Path) -> std::io::Result<Vec<u8>>,
+) -> Result<(ManifestProbe, Vec<u8>), String> {
     match std::fs::metadata(path) {
         Ok(m) if m.is_file() => {}
         // A `MANIFEST.json` that is not a file is not a manifest: the directory
         // is not a bundle, and the walk keeps descending.
-        Ok(_) => return Ok(ManifestProbe::Missing),
+        Ok(_) => return Ok((ManifestProbe::Missing, Vec::new())),
         // Nothing there means no bundle. Anything else is a directory the walk
         // could not see, which is not the same as an empty one.
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(ManifestProbe::Missing),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((ManifestProbe::Missing, Vec::new()));
+        }
         Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
     }
     // `metadata` followed the link; check containment before reading the bytes.
@@ -480,41 +566,27 @@ pub fn probe_manifest(
         .parent()
         .is_some_and(|root| manifest_under_root(root, path));
     if !contained {
-        return Ok(ManifestProbe::NotABundle(format!(
-            "{}: MANIFEST.json resolves outside the bundle root; refused",
-            path.display()
-        )));
+        return Ok((
+            ManifestProbe::NotABundle(format!(
+                "{}: MANIFEST.json resolves outside the bundle root; refused",
+                path.display()
+            )),
+            Vec::new(),
+        ));
     }
     let raw = read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    let value: serde_json::Value = match serde_json::from_slice(&raw) {
-        Ok(value) => value,
-        Err(e) => {
-            return Ok(ManifestProbe::NotABundle(format!(
-                "{}: {e}",
-                path.display()
-            )));
+    let probe = match declared_version_at(path, &raw) {
+        Ok(Some(v)) => ManifestProbe::Version(v as u32),
+        Ok(None) => {
+            return Ok((
+                ManifestProbe::NotABundle(format!(
+                    "{}: no schema_version; this is not a bundle gircap wrote",
+                    path.display()
+                )),
+                raw,
+            ));
         }
+        Err(e) => return Ok((ManifestProbe::NotABundle(e), raw)),
     };
-    match declared_schema_version(&value) {
-        Some(v) => Ok(ManifestProbe::Version(v as u32)),
-        None => Ok(ManifestProbe::NotABundle(format!(
-            "{}: no schema_version; this is not a bundle gircap wrote",
-            path.display()
-        ))),
-    }
-}
-
-/// The schema version a bundle declares, read on its own.
-///
-/// The single-caller wrapper around [`probe_manifest`] for [`Bundle::open`],
-/// which wants a version or a reason and has no "step over" arm.
-fn schema_version_of(path: &Path) -> Result<u32, String> {
-    match probe_manifest(path, |p| std::fs::read(p))? {
-        ManifestProbe::Version(v) => Ok(v),
-        ManifestProbe::Missing => Err(format!(
-            "{}: not found; a bundle root holds a MANIFEST.json",
-            path.display()
-        )),
-        ManifestProbe::NotABundle(why) => Err(why),
-    }
+    Ok((probe, raw))
 }
