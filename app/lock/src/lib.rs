@@ -138,31 +138,55 @@ pub fn lock_path_for_canonical(game_dir: &Path) -> PathBuf {
 /// raw encoding is mixed in after a separator: apart from ASCII case it is
 /// injective, so the keys differ, while valid UTF-8 paths keep their old key.
 fn key_for(path: &Path) -> u64 {
+    use std::borrow::Cow;
     use std::hash::Hasher;
 
-    // `FnvHasher` is 64-bit FNV-1a with the standard offset and prime, fed one
-    // byte at a time — exactly the sequence this key has always used, so a
-    // valid UTF-8 path keeps its existing lock filename. Which bytes are fed,
-    // and ASCII case folding on Windows, stay local policy: the hasher only
-    // mixes the bytes it is given.
+    // `FnvHasher` is 64-bit FNV-1a with the standard offset and prime, fed the
+    // bytes in the order this key has always used, so a valid UTF-8 path keeps
+    // its existing lock filename. FNV-1a folds a slice byte by byte, so one
+    // `write` over the whole spelling gives exactly the old per-byte sequence
+    // without a virtual call and slice construction for each byte. Which bytes
+    // are fed, and ASCII case folding on Windows, stay local policy: the
+    // hasher only mixes the bytes it is given.
+    let lossy = path.as_os_str().to_string_lossy();
     let mut hasher = fnv::FnvHasher::default();
-    for byte in path.as_os_str().to_string_lossy().bytes() {
-        #[cfg(windows)]
-        let byte = byte.to_ascii_lowercase();
-        hasher.write(&[byte]);
+
+    #[cfg(windows)]
+    {
+        // Fold the whole spelling before the single write. A stack buffer
+        // covers ordinary paths, so this adds no allocation for them; only a
+        // path longer than the buffer takes the owned fallback.
+        let mut folded = [0u8; 512];
+        let long;
+        let bytes = if lossy.len() <= folded.len() {
+            for (dst, byte) in folded[..lossy.len()].iter_mut().zip(lossy.bytes()) {
+                *dst = byte.to_ascii_lowercase();
+            }
+            &folded[..lossy.len()]
+        } else {
+            long = lossy.to_ascii_lowercase().into_bytes();
+            &long
+        };
+        hasher.write(bytes);
     }
-    if path.to_str().is_none() {
+    #[cfg(not(windows))]
+    hasher.write(lossy.as_bytes());
+
+    // `to_string_lossy` already said whether the spelling was lossy; a second
+    // `to_str` pass would revalidate the same bytes for no new answer.
+    if matches!(lossy, Cow::Owned(_)) {
         hasher.write(&[0xff]);
         #[cfg(unix)]
         {
             use std::os::unix::ffi::OsStrExt;
-            for &byte in path.as_os_str().as_bytes() {
-                hasher.write(&[byte]);
-            }
+            hasher.write(path.as_os_str().as_bytes());
         }
         #[cfg(windows)]
         {
             use std::os::windows::ffi::OsStrExt;
+            // Unpaired UTF-16 units are rare, so this one allocation is only
+            // paid by paths that actually needed the raw bytes mixed in.
+            let mut units: Vec<u8> = Vec::new();
             for unit in path.as_os_str().encode_wide() {
                 // Fold a whole ASCII code unit, not each byte of the UTF-16
                 // encoding: folding bytes would merge non-ASCII units whose
@@ -172,8 +196,9 @@ fn key_for(path: &Path) -> u64 {
                 } else {
                     unit
                 };
-                hasher.write(&[(unit & 0xff) as u8, (unit >> 8) as u8]);
+                units.extend_from_slice(&[(unit & 0xff) as u8, (unit >> 8) as u8]);
             }
+            hasher.write(&units);
         }
     }
     hasher.finish()
@@ -247,10 +272,12 @@ fn may_write_body(path: &Path, file: &mut File, created: bool) -> Result<bool> {
     if created {
         return Ok(true);
     }
-    let open = file
-        .metadata()
+    // One read of the open handle supplies the file type, the link count and
+    // the identity. Reading them together keeps the three answers from one
+    // instant, and a later path read cannot make the handle answer twice.
+    let open = girpr_fs_identity::handle_facts(file)
         .with_context(|| format!("inspect open lock file {}", path.display()))?;
-    if !open.is_file() {
+    if !open.regular_file {
         return Ok(false);
     }
     // Read the body through the handle before deciding anything about the
@@ -266,29 +293,29 @@ fn may_write_body(path: &Path, file: &mut File, created: bool) -> Result<bool> {
     if read != 0 && !head[..read].starts_with(b"pid=") {
         return Ok(false);
     }
-    match girpr_fs_identity::link_count_of(file) {
+    match open.links {
         Some(1) => {}
         Some(names) => return Err(unexpected_names(path, names)),
         // The platform cannot tell us whether another name exists: leave the
         // body alone rather than truncate a file that may be shared.
         None => return Ok(false),
     }
-    let path_meta = match std::fs::symlink_metadata(path) {
-        Ok(meta) => meta,
-        Err(_) => return Ok(false),
+    let other = match path_facts(path) {
+        Some(facts) => facts,
+        None => return Ok(false),
     };
-    if !path_meta.file_type().is_file() {
+    if !other.regular_file {
         return Ok(false);
     }
-    match same_file(file, path) {
-        Some(true) => {}
-        Some(false) => bail!(
+    match (open.identity, other.identity) {
+        (Some(open), Some(other)) if open == other => {}
+        (Some(_), Some(_)) => bail!(
             "lock file {} no longer names the file that was opened; refusing to \
              overwrite a file the path check was meant to protect",
             path.display()
         ),
         // Same platform limitation as the link count: keep the body as it is.
-        None => return Ok(false),
+        _ => return Ok(false),
     }
     Ok(true)
 }
@@ -314,44 +341,50 @@ fn unexpected_names(path: &Path, names: u64) -> anyhow::Error {
     }
 }
 
-/// Whether the open file and the path describe the same file, when the
-/// platform can say.
+/// The path-side facts the body guard compares with the open handle.
 ///
-/// The raw facts come from the shared leaf; how the path is read stays here.
-/// A path swapped for a symlink after `open` must not be read as its target, so
-/// the path side is deliberately read without following a reparse point.
-/// `None` from either side means the platform cannot compare them, so the
+/// The path is read once and that one read answers both questions: is it a
+/// regular file, and which file is it? A path swapped for a symlink after
+/// `open` must not be read as its target, so the read does not follow a
+/// reparse point. `None` means the platform cannot answer at all, so the
 /// caller must not treat the unknown as a match.
-fn same_file(file: &File, path: &Path) -> Option<bool> {
-    let open = girpr_fs_identity::facts_of(file)?;
-    let other = facts_at_path(path)?;
-    Some(open == other)
+struct PathFacts {
+    regular_file: bool,
+    identity: Option<girpr_fs_identity::IdentityFacts>,
 }
 
 /// The identity facts of the path itself, not of anything it points at.
 #[cfg(unix)]
-fn facts_at_path(path: &Path) -> Option<girpr_fs_identity::IdentityFacts> {
+fn path_facts(path: &Path) -> Option<PathFacts> {
     let meta = std::fs::symlink_metadata(path).ok()?;
-    girpr_fs_identity::facts_of_metadata(&meta)
+    Some(PathFacts {
+        regular_file: meta.file_type().is_file(),
+        identity: girpr_fs_identity::facts_of_metadata(&meta),
+    })
 }
 
 #[cfg(windows)]
-fn facts_at_path(path: &Path) -> Option<girpr_fs_identity::IdentityFacts> {
+fn path_facts(path: &Path) -> Option<PathFacts> {
     use std::os::windows::fs::OpenOptionsExt;
 
     // Ask for the reparse point itself, not what it points at: if the path was
     // swapped for a symlink after `open`, the two identities must not match.
+    // The handle's metadata answers the regular-file question from the same
+    // read, so there is no separate `symlink_metadata` call to repeat.
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
     let other = OpenOptions::new()
         .read(true)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
         .ok()?;
-    girpr_fs_identity::facts_of(&other)
+    Some(PathFacts {
+        regular_file: other.metadata().ok()?.is_file(),
+        identity: girpr_fs_identity::facts_of(&other),
+    })
 }
 
 #[cfg(not(any(unix, windows)))]
-fn facts_at_path(_path: &Path) -> Option<girpr_fs_identity::IdentityFacts> {
+fn path_facts(_path: &Path) -> Option<PathFacts> {
     None
 }
 
@@ -808,6 +841,99 @@ mod tests {
             hasher.write(&[byte]);
         }
         hasher.finish()
+    }
+
+    /// The full key, folded one byte at a time exactly as it was before the
+    /// single-write change. Keeping this reference byte-for-byte makes a
+    /// regression in either the lossy spelling or the mixed-in raw bytes fail
+    /// the test rather than quietly renaming a lock file.
+    fn byte_at_a_time_key(path: &Path) -> u64 {
+        use std::hash::Hasher;
+        let mut hasher = fnv::FnvHasher::default();
+        for byte in path.as_os_str().to_string_lossy().bytes() {
+            #[cfg(windows)]
+            let byte = byte.to_ascii_lowercase();
+            hasher.write(&[byte]);
+        }
+        if path.to_str().is_none() {
+            hasher.write(&[0xff]);
+            #[cfg(unix)]
+            {
+                use std::os::unix::ffi::OsStrExt;
+                for &byte in path.as_os_str().as_bytes() {
+                    hasher.write(&[byte]);
+                }
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::ffi::OsStrExt;
+                for unit in path.as_os_str().encode_wide() {
+                    let unit = if (u16::from(b'A')..=u16::from(b'Z')).contains(&unit) {
+                        unit + (b'a' - b'A') as u16
+                    } else {
+                        unit
+                    };
+                    hasher.write(&[(unit & 0xff) as u8, (unit >> 8) as u8]);
+                }
+            }
+        }
+        hasher.finish()
+    }
+
+    /// Folding the bytes in one write must give the same key on ordinary,
+    /// non-Unicode and long spellings alike.
+    #[test]
+    fn the_key_bytes_survive_the_single_write_fold() {
+        #[cfg(windows)]
+        {
+            use std::ffi::OsString;
+            use std::os::windows::ffi::OsStringExt;
+            let mut wide: Vec<u16> = r"C:\Games\A very long path that exceeds a short buffer"
+                .encode_utf16()
+                .collect();
+            while wide.len() < 900 {
+                wide.push(b'x' as u16);
+            }
+            wide.push(0xd841); // unpaired surrogate: lossy spelling + raw bytes
+            let mut cases = vec![
+                PathBuf::from(r"C:\Games\A Short Path"),
+                PathBuf::from(OsString::from_wide(&wide)),
+            ];
+            let mut lossy: Vec<u16> = r"C:\Games\lossy".encode_utf16().collect();
+            lossy.push(0xd800);
+            cases.push(PathBuf::from(OsString::from_wide(&lossy)));
+            for path in &cases {
+                assert_eq!(
+                    key_for(path),
+                    byte_at_a_time_key(path),
+                    "{}",
+                    path.display()
+                );
+            }
+        }
+        #[cfg(unix)]
+        {
+            use std::ffi::OsStr;
+            use std::os::unix::ffi::OsStrExt;
+            let long = format!("/tmp/{}", "a-very-long-component/".repeat(80));
+            for path in [
+                PathBuf::from("/tmp/girpr game"),
+                PathBuf::from(long),
+                PathBuf::from(OsStr::from_bytes(b"/tmp/game-\x80")),
+            ] {
+                assert_eq!(
+                    key_for(&path),
+                    byte_at_a_time_key(&path),
+                    "{}",
+                    path.display()
+                );
+            }
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let path = Path::new("/tmp/girpr game");
+            assert_eq!(key_for(path), byte_at_a_time_key(path));
+        }
     }
 
     #[test]

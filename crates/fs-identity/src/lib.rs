@@ -165,6 +165,114 @@ pub fn facts_of(_file: &File) -> Option<IdentityFacts> {
     None
 }
 
+/// Every fact one read of an open handle can supply at once.
+///
+/// Callers that guard a write need the link count, the regular-file type and
+/// the identity of the *same* handle. Reading them together keeps the three
+/// answers from one instant instead of letting a later call re-open the
+/// question; `None` for a count or identity still means the platform cannot
+/// report it, so a fail-closed caller can stay fail-closed.
+#[derive(Debug)]
+pub struct HandleFacts {
+    /// The number of names the handle's file has, or `None` when the
+    /// platform cannot report one.
+    pub links: Option<u64>,
+    /// Whether the handle names a regular file.
+    pub regular_file: bool,
+    /// The raw identity pair, or `None` when the platform cannot report it.
+    pub identity: Option<IdentityFacts>,
+}
+
+/// Read all of [`HandleFacts`] from one open handle.
+#[cfg(unix)]
+pub fn handle_facts(file: &File) -> io::Result<HandleFacts> {
+    use std::os::unix::fs::MetadataExt;
+
+    let meta = file.metadata()?;
+    Ok(HandleFacts {
+        links: Some(meta.nlink()),
+        regular_file: meta.is_file(),
+        identity: Some(IdentityFacts {
+            dev: meta.dev(),
+            ino: meta.ino(),
+        }),
+    })
+}
+
+/// Read all of [`HandleFacts`] from one open handle.
+///
+/// std's Windows metadata cannot report a link count or a stable identity, so
+/// the link count and volume/index come from the same
+/// `GetFileInformationByHandle` record; the file type comes from the handle's
+/// metadata.
+#[cfg(windows)]
+pub fn handle_facts(file: &File) -> io::Result<HandleFacts> {
+    let regular_file = file.metadata()?.is_file();
+    let info = winapi_util::file::information(file)?;
+    Ok(HandleFacts {
+        links: Some(info.number_of_links()),
+        regular_file,
+        identity: Some(IdentityFacts {
+            volume: info.volume_serial_number(),
+            index: info.file_index(),
+        }),
+    })
+}
+
+/// Read all of [`HandleFacts`] from one open handle on a platform with no
+/// link count or identity primitive.
+#[cfg(not(any(unix, windows)))]
+pub fn handle_facts(file: &File) -> io::Result<HandleFacts> {
+    Ok(HandleFacts {
+        links: None,
+        regular_file: file.metadata()?.is_file(),
+        identity: None,
+    })
+}
+
+/// Open `path` once and return both the pinned identity and the facts read
+/// from that one handle.
+///
+/// A caller that must compare a path with a handle it already holds keeps the
+/// handle-backed [`Identity`] (it pins the inode for as long as it is held),
+/// while the count and the type come from the same open. On a platform with no
+/// identity primitive the count is inert and the type comes from a stat.
+#[cfg(any(unix, windows))]
+pub fn identity_and_facts(path: &Path) -> io::Result<(Identity, HandleFacts)> {
+    let id = identity_at(path)?;
+    let facts = handle_facts(id.as_file())?;
+    Ok((id, facts))
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn identity_and_facts(path: &Path) -> io::Result<(Identity, HandleFacts)> {
+    let meta = std::fs::metadata(path)?;
+    Ok((
+        Identity,
+        HandleFacts {
+            links: Some(1),
+            regular_file: meta.is_file(),
+            identity: None,
+        },
+    ))
+}
+
+/// Take ownership of `file` as a pinned [`Identity`] without duplicating its
+/// handle.
+///
+/// [`identity_of`] is for callers that must keep using their own `File`, so it
+/// duplicates the handle. A caller that only needs the identity can hand its
+/// handle over instead and keep the one open handle that pins the file.
+#[cfg(any(unix, windows))]
+pub fn identity_owned(file: File) -> io::Result<Identity> {
+    Identity::from_file(file)
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn identity_owned(_file: File) -> io::Result<Identity> {
+    Ok(Identity)
+}
+
 /// The raw identity facts of metadata already read from a path or handle, or
 /// `None` when the platform cannot report them.
 ///
@@ -260,5 +368,31 @@ mod tests {
         let t = Scratch::new("missing");
         let err = link_count_at(&t.join("gone")).expect_err("there is no count to take");
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    }
+
+    /// One handle read answers every question the separate leaf calls answer.
+    #[test]
+    fn handle_facts_agree_with_the_separate_calls() {
+        let t = Scratch::new("facts");
+        let a = t.join("a.txt");
+        let b = t.join("b.txt");
+        let c = t.join("c.txt");
+        std::fs::write(&a, b"shared").unwrap();
+        std::fs::hard_link(&a, &b).unwrap();
+        std::fs::write(&c, b"other").unwrap();
+
+        for p in [&a, &b, &c] {
+            let file = File::open(p).unwrap();
+            let facts = handle_facts(&file).unwrap();
+            assert_eq!(facts.links, link_count_of(&file));
+            assert_eq!(facts.regular_file, file.metadata().unwrap().is_file());
+            assert_eq!(facts.identity, facts_of(&file));
+        }
+
+        let (id, facts) = identity_and_facts(&a).unwrap();
+        assert_eq!(id, identity_at(&a).unwrap());
+        assert_eq!(facts.links, Some(2));
+        assert!(facts.regular_file);
+        assert_eq!(facts.identity, facts_of(id.as_file()));
     }
 }
