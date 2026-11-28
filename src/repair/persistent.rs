@@ -203,8 +203,9 @@ pub async fn fetch_manifests(
     http: &Client,
     backoff: &BackoffPolicy,
     dispatch: &DispatchInfo,
+    budget: &girpr_fetch::budget::ManifestBudget,
 ) -> std::result::Result<Vec<ManifestInput>, RunFailure> {
-    let fetched = fetch_all_manifests(http, backoff, &dispatch.manifest_digests)
+    let fetched = fetch_all_manifests(http, backoff, &dispatch.manifest_digests, budget)
         .await
         .map_err(|e| RunFailure::metadata(e.context("persistent manifest")))?;
     fetched

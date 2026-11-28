@@ -384,8 +384,11 @@ async fn fetch_plan_network(
     let backoff = &ctx.backoff;
     let budget = ManifestBudget::new();
     // The persistent branch is required, not best-effort: a failed manifest
-    // fails the run with exit 2. It is absent unless the query above ran.
+    // fails the run with exit 2. It charges the same reserved pool as the
+    // latest fan-out, so a patch burst cannot take its slots. It is absent
+    // unless the query above ran.
     let persistent_dispatch = meta.dispatch.as_ref();
+    let persistent_budget = budget.clone();
 
     let (per_manifest, local_map, deprecated, patch_deletes, persistent_fetched) = tokio::try_join!(
         manifest::fetch_latest(
@@ -406,7 +409,7 @@ async fn fetch_plan_network(
                     &meta.audio,
                     &meta.ignore,
                     ctx.jobs,
-                    budget,
+                    budget.clone(),
                 )
                 .await,
             )
@@ -440,7 +443,9 @@ async fn fetch_plan_network(
         },
         async {
             match persistent_dispatch {
-                Some(dispatch) => persistent::fetch_manifests(http, backoff, dispatch).await,
+                Some(dispatch) => {
+                    persistent::fetch_manifests(http, backoff, dispatch, &persistent_budget).await
+                }
                 None => Ok(Vec::new()),
             }
         },

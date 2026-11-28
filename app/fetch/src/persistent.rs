@@ -27,10 +27,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
-use futures_util::{Stream, StreamExt};
+use futures_util::{Stream, StreamExt, stream::FuturesOrdered};
 use girpr_chunk_verify::{WholeFileVerdict, verify_whole_file};
 use girpr_digest::{Algorithms, DigestBytes, Md5, hash_reader};
 use girpr_dispatch::ManifestDescriptor;
+
+use crate::budget::{ManifestBudget, ManifestPriority};
 use girpr_persistent_plan::{ObservedDigest, PersistentRow, parse_rows, verify_observed};
 use girpr_util_path::atomic::write_atomic_with;
 use girpr_util_path::readonly::{ReadOnlyOutcome, clear_readonly};
@@ -118,9 +120,9 @@ pub fn verify_manifest_bytes(
     }
 }
 
-/// Fetch one manifest. The caller owns concurrency: this function uses the
-/// supplied shared client, so a later phase can run the three descriptors
-/// under the existing `ManifestBudget`; here it is one request at a time.
+/// Fetch one manifest. The caller owns concurrency: the fan-out below charges
+/// the shared [`ManifestBudget`] before calling here, so the request, its body
+/// deadline and its verification stay exactly as they were.
 pub async fn fetch_manifest(
     client: &reqwest::Client,
     backoff: &BackoffPolicy,
@@ -177,16 +179,36 @@ pub async fn fetch_manifest(
     .await
 }
 
-/// Fetch all three descriptors in order. The caller supplies the three from
-/// `DispatchInfo::manifest_digests`; no URL is hardcoded here.
+/// Fetch all three descriptors, overlapping their GETs under the shared
+/// budget. The caller supplies the three from `DispatchInfo::manifest_digests`;
+/// no URL is hardcoded here.
+///
+/// `FuturesOrdered` yields results in descriptor order even though the fetches
+/// run concurrently, so the error returned is the first failure in input
+/// order, not the first one to finish. Returning on that error drops the
+/// remaining futures instead of waiting out a slow sibling.
 pub async fn fetch_all_manifests(
     client: &reqwest::Client,
     backoff: &BackoffPolicy,
     descriptors: &[ManifestDescriptor; 3],
+    budget: &ManifestBudget,
 ) -> Result<Vec<FetchedManifest>> {
+    let mut results = descriptors
+        .iter()
+        .map(|descriptor| {
+            let budget = budget.clone();
+            let bytes = usize::try_from(descriptor.expected_size)
+                .unwrap_or(MAX_MANIFEST_BYTES)
+                .min(MAX_MANIFEST_BYTES);
+            Box::pin(async move {
+                let _slot = budget.acquire(ManifestPriority::Required, bytes).await;
+                fetch_manifest(client, backoff, descriptor).await
+            })
+        })
+        .collect::<FuturesOrdered<_>>();
     let mut out = Vec::with_capacity(descriptors.len());
-    for descriptor in descriptors {
-        out.push(fetch_manifest(client, backoff, descriptor).await?);
+    while let Some(result) = results.next().await {
+        out.push(result?);
     }
     Ok(out)
 }
@@ -579,11 +601,14 @@ mod tests {
     use girpr_dispatch::ManifestKind;
     use girpr_loopback_mock::{Reply, ScriptedServer};
     use girpr_tempdir::TempDir;
+    use std::time::Instant;
 
     const RES: &[u8] =
         include_bytes!("../../../tests/fixtures/persistent_inputs/samples/fixtures/res.ndjson");
     const DATA: &[u8] =
         include_bytes!("../../../tests/fixtures/persistent_inputs/samples/fixtures/data.ndjson");
+    const SILENCE: &[u8] =
+        include_bytes!("../../../tests/fixtures/persistent_inputs/samples/fixtures/silence.ndjson");
     const HOTFIX_A: &[u8] =
         include_bytes!("../../../tests/fixtures/persistent_inputs/samples/fixtures/hotfix_a.blk");
 
@@ -644,6 +669,87 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(parse_manifest(&d, &fetched.raw).unwrap().len(), 2);
+    }
+
+    /// Three delayed descriptors overlap under the two required slots. The
+    /// wall time is the slow pair, not the sum of all three bodies; the byte
+    /// counter proves no third body was resident at the peak.
+    #[tokio::test]
+    async fn three_descriptors_overlap_under_the_shared_budget() {
+        let delay = Duration::from_millis(250);
+        let server = ScriptedServer::start_routed(vec![
+            ("/res.ndjson", Reply::delayed(200, RES, delay)),
+            ("/data.ndjson", Reply::delayed(200, DATA, delay)),
+            ("/silence.ndjson", Reply::delayed(200, SILENCE, delay)),
+        ]);
+        let base = server.base().to_owned();
+        let descriptors = [
+            descriptor(format!("{base}/res.ndjson"), RES),
+            descriptor(format!("{base}/data.ndjson"), DATA),
+            descriptor(format!("{base}/silence.ndjson"), SILENCE),
+        ];
+        let budget = ManifestBudget::new();
+        let client = client();
+        let start = Instant::now();
+        let got = fetch_all_manifests(&client, &BackoffPolicy::none(), &descriptors, &budget)
+            .await
+            .expect("all three descriptors verify");
+        let wall = start.elapsed();
+        assert_eq!(
+            got.iter().map(|f| f.raw.len()).collect::<Vec<_>>(),
+            vec![RES.len(), DATA.len(), SILENCE.len()]
+        );
+        assert!(
+            wall < Duration::from_millis(700),
+            "two slots should overlap three 250 ms bodies: {wall:?}"
+        );
+        assert!(
+            budget.peak_bytes() <= RES.len() + DATA.len(),
+            "at most two bodies in flight: {}",
+            budget.peak_bytes()
+        );
+        assert_eq!(budget.in_flight_bytes(), 0, "every slot was released");
+    }
+
+    /// The first descriptor fails slowly with a body gate; the second fails
+    /// immediately with a 404. Completion order is the reverse of input order,
+    /// but the reported error is still the first descriptor's.
+    #[tokio::test]
+    async fn concurrent_descriptors_report_the_first_failure_in_input_order() {
+        let mut first = descriptor("http://mock/first.ndjson".into(), RES);
+        first.expected_md5 = "00000000000000000000000000000000".into();
+        let second = descriptor("http://mock/second.ndjson".into(), DATA);
+        let server = ScriptedServer::start_routed(vec![
+            (
+                "/first.ndjson",
+                Reply::delayed(200, RES, Duration::from_millis(200)),
+            ),
+            ("/second.ndjson", Reply::new(404, "gone")),
+            ("/third.ndjson", Reply::new(200, SILENCE)),
+        ]);
+        let base = server.base().to_owned();
+        first.url = format!("{base}/first.ndjson");
+        let second_url = format!("{base}/second.ndjson");
+        let mut second = second;
+        second.url = second_url.clone();
+        let third = descriptor(format!("{base}/third.ndjson"), SILENCE);
+        let descriptors = [first, second, third];
+
+        let err = fetch_all_manifests(
+            &client(),
+            &BackoffPolicy::none(),
+            &descriptors,
+            &ManifestBudget::new(),
+        )
+        .await
+        .expect_err("the first descriptor's body fails its gate");
+        let chain = format!("{err:#}");
+        assert!(
+            chain.contains("/first.ndjson") && chain.contains("manifest MD5 mismatch"),
+            "{chain}"
+        );
+        assert!(!chain.contains("/second.ndjson"), "{chain}");
+        assert!(!chain.contains("/third.ndjson"), "{chain}");
     }
 
     #[tokio::test]
