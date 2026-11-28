@@ -18,8 +18,8 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T03 | `tasks/T03-retry-after-deadlines.md` | completed | perf(retry): parse bounded Retry-After in the shared driver; perf(fetch): honor Retry-After on JSON, manifest and blob retries; perf(dispatch): bound the synchronous dispatcher GET with a deadline | Bounded delta-seconds Retry-After (30 s cap) overrides one wait via `Step::RetryAfter`; T01 budget still caps header-derived waits. Dispatcher GETs bounded at the `HttpTransport` seam (30 s) without changing the synchronous `BytesFetcher` shape. Reviewed and kept at CP2. |
 | T04 | `tasks/T04-manifest-fanout-budget.md` | completed | perf(repair): split the manifest budget into reserved required and best-effort slots; perf(fetch): overlap persistent descriptor fetches with first-error ordering; perf(fetch): overlap patch-build manifest fetches in selection order; perf(dispatch): prefetch the stamp GET beside the master key GET; docs: describe the split manifest budget and overlapped fetches; style: collapse the stamp prefetch guard | `ManifestBudget` moved into girpr-fetch with reserved required/best-effort pools; persistent descriptors, patch manifests and dispatcher master/stamp fetches overlap under bounded slots; first-error and first-seen ordering preserved via `FuturesOrdered`. Reviewed and kept at CP2. |
 | T05 | `tasks/T05-current-install-fast-path.md` | pending review | refactor(fetch): share the reuse-map fold for already-decoded manifests; perf(repair): skip the local manifest fan-out on an up-to-date install | Gate placed at the network fan-out seam, not metadata.rs: on `local == latest`, reuse map is rebuilt from already-fetched latest manifests (2→1 manifest requests) because the scan assumption was false; tag check, `local_manifest` flag, misplaced-file repair and --print-plan estimates preserved. |
-| T06 | `tasks/T06-chunk-fetch-hot-path.md` | in progress | — | — |
-| T07 | `tasks/T07-chunk-window-handles.md` | todo | — | — |
+| T06 | `tasks/T06-chunk-fetch-hot-path.md` | pending review | perf(fetch): resolve chunk URLs once per file and per id; perf(repair): size the HTTP idle pool from --jobs; perf(fetch): reuse zstd decode contexts across chunk attempts | URL base parsed once per file via explicit `&Url`; blob-id validation once per id, unchanged error text; idle cap derived as max(16, jobs × window) with active window unchanged; pooled zstd DCtx via safe `with_context` reset, no unsafe. |
+| T07 | `tasks/T07-chunk-window-handles.md` | in progress | — | — |
 | T08 | `tasks/T08-hash-reserve-unknown-ranges.md` | todo | — | — |
 | T09 | `tasks/T09-per-file-hash-buffers.md` | todo | — | — |
 | T10 | `tasks/T10-redundant-seeks.md` | todo | — | — |
@@ -81,6 +81,11 @@ table with a one-line reason in persistent context below.
 | FU17 | T05 | Re-measure on a second host and with a multi-manifest production-sized fixture; decoded-memory savings scale with manifest count. | proposed |
 | FU18 | T05 | If production servers return a different manifest under the same tag (hotfix rebuilds), key the gate on build id rather than tag, retaining the local lookup. | proposed |
 | FU19 | T05 | Optionally record whether reuse came from latest or local manifests in structured diagnostics if operators need that visibility. | proposed |
+| FU20 | T06 | Expose the HTTP idle-pool cap as a CLI/`RunCtx` knob if high `--jobs` keep-alive counts worry operators; `--help` and goldens need updating in the same change. | proposed |
+| FU21 | T06 | Re-measure on a second host and a production-sized (~10⁵ chunk) fixture before treating the wall figures as portable. | proposed |
+| FU22 | T06 | Apply the pooled decoder to manifest/patch blob fetches if a run fetches many manifests. | proposed |
+| FU23 | T06 | Consider structured diagnostics for peak in-flight sockets if operators need visibility; diagnostic contract update required. | proposed |
+| FU24 | T06 | Record the failed-attempt decoder context on cancellation as well as normal completion if cancellation becomes frequent; today a dropped future lets that context be recreated. | proposed |
 
 ## Maintenance
 
