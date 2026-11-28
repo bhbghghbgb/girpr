@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, anyhow};
 use girpr_dispatch::{
@@ -81,32 +82,60 @@ pub fn dispatch_failure(e: impl fmt::Display) -> RunFailure {
 /// `base_revision` GET. The decoder leaf is synchronous by design; the product
 /// drives these futures on the runtime handle captured before the blocking
 /// task is spawned, so no nested runtime is ever built.
+///
+/// The bound covers the whole exchange — connect, status and body — because
+/// the synchronous caller cannot impose one of its own: a host that accepts a
+/// socket and then stays quiet used to hang the run forever. Every dispatcher
+/// GET (the three metadata reads and the base-revision read) shares this one
+/// transport, so bounding it bounds all of them without changing the
+/// synchronous `BytesFetcher`/`BaseRevisionFetcher` seam.
+const DISPATCH_GET_DEADLINE: Duration = Duration::from_secs(30);
+
 struct HttpTransport {
     client: Client,
     handle: Handle,
+    deadline: Duration,
 }
 
 impl HttpTransport {
+    /// The product transport: one bounded window per dispatcher GET.
+    fn new(client: Client, handle: Handle) -> Self {
+        Self {
+            client,
+            handle,
+            deadline: DISPATCH_GET_DEADLINE,
+        }
+    }
+
     fn bytes(&self, url: &str) -> std::result::Result<Vec<u8>, DispatchError> {
         let client = self.client.clone();
         let url = url.to_owned();
+        let deadline = self.deadline;
         self.handle.block_on(async move {
-            let response = client
-                .get(&url)
-                .send()
-                .await
-                .map_err(|e| DispatchError::Transport(format!("GET {url}: {e}")))?;
-            let status = response.status();
-            if !status.is_success() {
-                return Err(DispatchError::Transport(format!(
-                    "GET {url}: status {status}"
-                )));
+            let exchange = async {
+                let response = client
+                    .get(&url)
+                    .send()
+                    .await
+                    .map_err(|e| DispatchError::Transport(format!("GET {url}: {e}")))?;
+                let status = response.status();
+                if !status.is_success() {
+                    return Err(DispatchError::Transport(format!(
+                        "GET {url}: status {status}"
+                    )));
+                }
+                response
+                    .bytes()
+                    .await
+                    .map(|b| b.to_vec())
+                    .map_err(|e| DispatchError::Transport(format!("read body {url}: {e}")))
+            };
+            match tokio::time::timeout(deadline, exchange).await {
+                Ok(result) => result,
+                Err(_) => Err(DispatchError::Transport(format!(
+                    "GET {url}: timed out after {deadline:?}"
+                ))),
             }
-            response
-                .bytes()
-                .await
-                .map(|b| b.to_vec())
-                .map_err(|e| DispatchError::Transport(format!("read body {url}: {e}")))
         })
     }
 }
@@ -146,7 +175,7 @@ pub async fn query(
     }
     let client = http.clone();
     let query = spawn_blocking_traced(move || {
-        let transport = HttpTransport { client, handle };
+        let transport = HttpTransport::new(client, handle);
         query_dispatch(
             DispatchQuery {
                 biz,
@@ -460,12 +489,61 @@ mod tests {
         let client = Client::new();
         let url = format!("{}/StandaloneWindows64/base_revision", server.base());
         let body = spawn_blocking_traced(move || {
-            let transport = HttpTransport { client, handle };
+            let transport = HttpTransport::new(client, handle);
             <HttpTransport as BaseRevisionFetcher>::get(&transport, &url)
         })
         .await
         .expect("the blocking task joins");
         assert_eq!(body.expect("the GET succeeds"), "99000004 aabbccdd\n");
+    }
+
+    /// A host that accepts the socket and then stays quiet must hit the
+    /// transport's bounded deadline instead of hanging the synchronous
+    /// dispatcher. The outer guard is only a harness backstop; the short
+    /// injected deadline is what the GET itself obeys.
+    #[tokio::test]
+    async fn a_stalled_host_hits_the_transport_deadline() {
+        use std::time::Instant;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind a loopback listener");
+        let url = format!("http://{}/never", listener.local_addr().expect("addr"));
+        let hold = tokio::spawn(async move {
+            if let Ok((socket, _)) = listener.accept().await {
+                // Hold the connection open well past the injected deadline.
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                drop(socket);
+            }
+        });
+        let handle = Handle::current();
+        let client = Client::new();
+        let started = Instant::now();
+        let result = tokio::time::timeout(Duration::from_secs(2), async {
+            spawn_blocking_traced(move || {
+                let mut transport = HttpTransport::new(client, handle);
+                transport.deadline = Duration::from_millis(50);
+                <HttpTransport as BytesFetcher>::get(&transport, &url)
+            })
+            .await
+            .expect("blocking task joins")
+        })
+        .await
+        .expect("the stalled host must hit the injected deadline")
+        .expect_err("a host that never answers cannot succeed");
+        let elapsed = started.elapsed();
+        match result {
+            DispatchError::Transport(text) => assert!(
+                text.contains("timed out after 50ms"),
+                "the deadline must be the reported cause: {text}"
+            ),
+            other => panic!("a transport timeout stays a transport error: {other}"),
+        }
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "the GET must finish near its deadline, not hang: {elapsed:?}"
+        );
+        println!("stalled dispatcher host: deadline=50ms elapsed={elapsed:?}");
+        hold.abort();
     }
 
     /// One source of truth for the audio list. The path comes from the
