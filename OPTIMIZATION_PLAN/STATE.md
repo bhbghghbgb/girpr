@@ -29,8 +29,8 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T14 | `tasks/T14-persistent-plan-plumbing.md` | completed | perf(persistent-plan): consume manifest inputs into the plan; perf(persistent-plan): render the marker block once; perf(persistent-plan): share the expected rel set as an Arc; perf(repair): skip republishing unchanged mirrors and markers | Manifest bodies/rows moved into plan, markers rendered once and carried in `PersistentPlan.markers`, expected rels shared via Arc, unchanged mirrors/markers skipped after byte compare; post-repair render and marker-block-last ordering preserved. Reviewed and kept at CP7. |
 | T15 | `tasks/T15-girsync-dry-run-snapshot.md` | completed | perf(cache): serve many reads from one entries snapshot; perf(girsync): read dry-run phase A from one cache snapshot | Deviated from proposed get_many_borrowed map: held `EntriesSnapshot` read transaction serves exact/alternate/key lookups (201→1 or 401→1 transactions); CACHE_READS seam, alt-case behaviour and sidecar lock/backup protocol unchanged. Reviewed and kept at CP7. |
 | T16 | `tasks/T16-girsync-memory-hygiene.md` | completed | perf(cache): borrow digest pairs straight into the row on decode; perf(girsync): bound plan debug lists and drop per-file algo Vec; fix(girsync): keep the Result spelling in the hashed trace field | Borrowing serde visitor removes two allocations per known digest with byte-identical postcard output; plan debug lines capped at 32 entries with omitted totals; per-file algo Vec replaced by an allocation-free Debug adapter. Reviewed and fixed at CP7 (trace field spelling restored to `Ok(...)`/`Err(...)`). |
-| T17 | `tasks/T17-materialize-rebuild-only.md` | pending review | perf(capture): make materialize rebuild-only by default | New `rebuild_from_bundle` seam builds chunks and decodes once; `materialize` uses it by default with `materialize --verify` opting into the untouched verifier path; both share `write_rebuilt`. Reduced summary names skipped checks and reports `agrees_with_recording=not_checked`. |
-| T18 | `tasks/T18-a6-decode-digests.md` | todo | — | — |
+| T17 | `tasks/T17-materialize-rebuild-only.md` | completed | perf(capture): make materialize rebuild-only by default | New `rebuild_from_bundle` seam builds chunks and decodes once; `materialize` uses it by default with `materialize --verify` opting into the untouched verifier path; both share `write_rebuilt`. Reduced summary names skipped checks and reports `agrees_with_recording=not_checked`. Reviewed and kept at CP8. |
+| T18 | `tasks/T18-a6-decode-digests.md` | in progress | — | — |
 | T19 | `tasks/T19-bundle-parse-render.md` | todo | — | — |
 | T20 | `tasks/T20-streaming-sidecars.md` | todo | — | — |
 | T21 | `tasks/T21-tree-walk-reuse.md` | todo | — | — |
@@ -50,7 +50,7 @@ Status values: `open`, `done`.
 | CP5 | T11–T12 | done | Both kept; no fixes or reverts; identity pinning, FNV byte identity, TOCTOU narrowing and publish ordering verified. |
 | CP6 | T13 | done | T13 kept; no fixes or reverts; fold rule, collision order and published plan output verified. |
 | CP7 | T14–T16 | done | T14 and T15 kept; T16 fixed (hashed trace `Result` spelling restored); no reverts; byte contracts and diagnostic spelling verified. |
-| CP8 | T17 | open | — |
+| CP8 | T17 | done | T17 kept; no fixes or reverts; written bytes, A16 proof, reduced summary and full-verify path verified. |
 | CP9 | T18–T19 | open | — |
 | CP10 | T20–T23 | open | — |
 
@@ -124,6 +124,7 @@ table with a one-line reason in persistent context below.
 | FU63 | T17 | Consider streaming each rebuilt side straight to disk to lower peak RSS; both paths currently retain the whole rebuilt fixture. | proposed |
 | FU64 | T17 | When T18 lands, share the memoized `ChunkSource` from this seam so A6 digests are recorded during the one decode rather than reintroducing a second blob read. | proposed |
 | FU65 | T17 | Decide whether operators need a structured diagnostic for skipped checks beyond the summary fields; needs a diagnostic-contract update. | proposed |
+| FU66 | CP8 review | `REBUILD_ONLY_SKIPPED` is a hand-maintained mirror of `derived_ids()` minus A11; derive it programmatically or add a contract test so a future verifier check cannot silently fall out of the skipped list. | proposed |
 
 ## Maintenance
 
