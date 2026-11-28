@@ -75,14 +75,14 @@ where
             drop(pending);
             return self.inner.get(MASTER_URL);
         }
-        if url == STAMP_URL {
-            if let Some(handle) = self.take_pending() {
-                return handle.join().unwrap_or_else(|_| {
-                    Err(DispatchError::Transport(
-                        "stamp prefetch thread panicked".to_owned(),
-                    ))
-                });
-            }
+        if url == STAMP_URL
+            && let Some(handle) = self.take_pending()
+        {
+            return handle.join().unwrap_or_else(|_| {
+                Err(DispatchError::Transport(
+                    "stamp prefetch thread panicked".to_owned(),
+                ))
+            });
         }
         self.inner.get(url)
     }
