@@ -35,7 +35,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T20 | `tasks/T20-streaming-sidecars.md` | pending review | perf(capture): stream candidates and TSV sidecars straight to disk | Typed borrowed `CandidatesDocument` and `emit::write_streamed` write JSON/TSV sidecars token-by-token; zero full-document copies, byte-identical outputs with key order and row sorts pinned; 11.3×/192×/5.4× peak allocations on fixture; F42 temp-file path untouched. |
 | T21 | `tasks/T21-tree-walk-reuse.md` | pending review | perf(capture): carry one tree listing through close-out scans | One `WalkedPaths` listing serves close-out scan, A16 membership and published scan (6→4 traversals); verify-side chunk-index walk no longer exists and verify's fresh A16 walk was correctly left alone; `a16_scoped` late-file re-walk and digest proof intact. |
 | T22 | `tasks/T22-micro-allocations.md` | pending review | perf(digest): fold hex normalization in one in-place pass; perf(http): keep request timestamps inline instead of allocating per attempt; perf(capture): render the list selfcheck slug without a serializer | In-place hex fold, inline `RequestStamp` with byte writer pinned to RFC 3339 spelling, and direct slug `as_str`; 381k→100k allocations on 100k-iteration probe. Header clones already Arc-shared; url/final_url/range clone removal dropped as unproductive complexity. |
-| T23 | `tasks/T23-loopback-shared-runtime.md` | in progress | — | — |
+| T23 | `tasks/T23-loopback-shared-runtime.md` | pending review | perf(loopback-mock): share one runtime across servers in a process; test(loopback-mock): pin one runtime per process and synchronous drop | Process-wide `OnceLock<Handle>` runtime and synchronous `drive` channel replace per-server runtime/thread (8→1 each); Drop contract, routing, hit counts and process teardown unchanged. |
 
 ## Reviews
 
@@ -145,6 +145,9 @@ table with a one-line reason in persistent context below.
 | FU84 | T22 | If profiling shows them dominant, consider inline/interned storage for `url`, `final_url` and `range`; needs a contract review of public field types and log JSON. | proposed |
 | FU85 | T22 | Consider deprecating `now_rfc3339()` in a maintenance sweep; no in-repo caller remains outside its public re-export. | proposed |
 | FU86 | T22 | If a second caller needs allocation-free timestamp rendering, promote the byte-writer seam with a README contract-table update. | proposed |
+| FU87 | T23 | Re-measure the wall ratio and runtime/thread counts on a second host and a production-sized fixture before treating the ~1.4× figure as portable. | proposed |
+| FU88 | T23 | If a future caller needs parallel construction, evaluate a static multi-thread runtime (adds `rt-multi-thread` feature and needs re-validation of the async-context path). | proposed |
+| FU89 | T23 | Audit other test fixtures that create a runtime per fixture (axum/`test-http` helpers) for the same pattern before adding another process-wide runtime. | proposed |
 
 ## Maintenance
 
