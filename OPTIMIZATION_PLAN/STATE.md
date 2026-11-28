@@ -26,8 +26,8 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T11 | `tasks/T11-metadata-reuse.md` | completed | perf(lock): share one metadata read and fold the FNV key once; perf(leaves): resolve hard-link info from one open handle | One metadata source in lock/hardlink paths, identity owned instead of duplicated, FNV key folded in one write with no second UTF-8 check; identity facts, pinning, lock scope and key bytes pinned by tests. F26 one-write fold measured ~17% slower with one extra allocation on this host; flagged as reversal candidate. Reviewed and kept at CP5. |
 | T12 | `tasks/T12-temp-and-atomic-syscalls.md` | completed | perf(repair): reuse one metadata read in the temp gates and scan; perf(path): skip redundant create_dir_all for a known parent | Temp skip/promote and scan mtime gates take length/mtime and digest from one handle; atomic publish skips `create_dir_all` for a known parent via `is_dir()`; fsync/rename ordering, temp naming and TOCTOU narrowing verified. Reviewed and kept at CP5. |
 | T13 | `tasks/T13-placement-folded-index.md` | completed | perf(persistent-plan): fold the base index once instead of per row | `BaseIndex` folds every base rel once with Windows-style `fold_ascii_case(rel, true)` on all hosts; first folded match wins via `or_insert` in the original iteration order; O(N+M) instead of O(N×M). Reviewed and kept at CP6. |
-| T14 | `tasks/T14-persistent-plan-plumbing.md` | in progress | — | — |
-| T15 | `tasks/T15-girsync-dry-run-snapshot.md` | todo | — | — |
+| T14 | `tasks/T14-persistent-plan-plumbing.md` | pending review | perf(persistent-plan): consume manifest inputs into the plan; perf(persistent-plan): render the marker block once; perf(persistent-plan): share the expected rel set as an Arc; perf(repair): skip republishing unchanged mirrors and markers | Manifest bodies/rows moved into plan, markers rendered once and carried in `PersistentPlan.markers`, expected rels shared via Arc, unchanged mirrors/markers skipped after byte compare; post-repair render and marker-block-last ordering preserved. |
+| T15 | `tasks/T15-girsync-dry-run-snapshot.md` | in progress | — | — |
 | T16 | `tasks/T16-girsync-memory-hygiene.md` | todo | — | — |
 | T17 | `tasks/T17-materialize-rebuild-only.md` | todo | — | — |
 | T18 | `tasks/T18-a6-decode-digests.md` | todo | — | — |
@@ -106,6 +106,10 @@ table with a one-line reason in persistent context below.
 | FU45 | T13 | Re-measure on a non-Windows host with a production-sized base map before treating the wall ratios as portable; the fold rule is host-independent by construction. | proposed |
 | FU46 | T13 | If a future caller needs the same lookup outside `build_plan`, produce the folded index at the `base_md5_map` seam while keeping the Windows-fold policy in the placement leaf. | proposed |
 | FU47 | T13 | Add structured diagnostics for lookup/index size only if an operator need appears; would require a diagnostic-contract update. | proposed |
+| FU48 | T14 | Re-measure the publish ratio on a second host with production-sized manifest bodies before treating it as portable. | proposed |
+| FU49 | T14 | Consider a streaming/chunked compare for very large mirrors to avoid allocating a full-body Vec on the read side; needs measurement. | proposed |
+| FU50 | T14 | Review the remaining `create_dir_all` in `publish_bytes` (the atomic helper already ensures the parent); removing it changes a diagnostic spelling and needs a contract update. | proposed |
+| FU51 | T14 | The report-total path still clones marker/asset/mirror paths unconditionally; consider building those only when printing, with the report contract pinned in the same change. | proposed |
 
 ## Maintenance
 
