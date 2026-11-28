@@ -655,6 +655,7 @@ impl WindowHandles {
     /// Check out a free handle. The returned guard gives it back on every
     /// exit — success, error, or a dropped future — so the pool never runs
     /// dry while the window is bounded.
+    #[allow(clippy::expect_used)] // the bounded window never checks out more handles than the pool holds
     fn take(&self) -> WindowHandle<'_> {
         let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
         let file = slots
@@ -678,12 +679,14 @@ struct WindowHandle<'a> {
 impl std::ops::Deref for WindowHandle<'_> {
     type Target = std::fs::File;
 
+    #[allow(clippy::expect_used)] // the file is Some for the whole life of a checked-out handle
     fn deref(&self) -> &Self::Target {
         self.file.as_ref().expect("a checked-out handle")
     }
 }
 
 impl std::ops::DerefMut for WindowHandle<'_> {
+    #[allow(clippy::expect_used)] // the file is Some for the whole life of a checked-out handle
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.file.as_mut().expect("a checked-out handle")
     }
