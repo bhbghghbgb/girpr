@@ -23,7 +23,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T08 | `tasks/T08-hash-reserve-unknown-ranges.md` | completed | perf(hash): reserve the full spare capacity the bounded read needs; perf(hash): skip unknown-digest ranges and pre-size the scan state | Fixed shared `reserve_exact` arithmetic (want spare, not shortfall); unknown-digest tuples get false verdict slots but no `RangeState`/absorption; containers pre-sized; digest bytes, verdicts and first-match order pinned by tests. Reviewed and kept at CP4. |
 | T09 | `tasks/T09-per-file-hash-buffers.md` | completed | perf(copy): verify the destination through the worker's existing buffer; perf(fetch): verify persistent files through the pooled hash buffer | Sync verify reuses the worker's 512 KiB buffer; persistent verify borrows the 512 KiB thread-local scratch pool; zero fresh per-file buffers, ~half the reads on persistent path, digests/verdicts unchanged. Reviewed and kept at CP4. |
 | T10 | `tasks/T10-redundant-seeks.md` | completed | perf(io): seek once for a contiguous zero-fill | `zero_bounded` now seeks once before the loop (2048→1 seeks for 1 GiB); copy path unchanged: two-fd sequential variant measured 6–8 ms slower on this host and was deferred with a follow-up; overlap and durability contracts pinned by new tests. Reviewed and kept at CP4. |
-| T11 | `tasks/T11-metadata-reuse.md` | todo | — | — |
+| T11 | `tasks/T11-metadata-reuse.md` | in progress | — | — |
 | T12 | `tasks/T12-temp-and-atomic-syscalls.md` | todo | — | — |
 | T13 | `tasks/T13-placement-folded-index.md` | todo | — | — |
 | T14 | `tasks/T14-persistent-plan-plumbing.md` | todo | — | — |
@@ -103,7 +103,8 @@ Sweeps are periodic and one at the end; add rows as they happen.
 
 | Item | Trigger | Result | Commits |
 | --- | --- | --- | --- |
-| Clippy/build-warning sweep | periodic + final | not run | — |
+| Clippy/build-warning sweep | periodic, after CP4 | Three `clippy::expect_used` errors in T07's window-handle pool fixed with justified `#[allow]` annotations; `cargo check`, `cargo fmt --check` and re-run clippy clean; no behaviour change. | chore: clear clippy and build warnings |
+| Clippy/build-warning sweep | final | not run | — |
 | Flaky-test investigation | as observed | none observed | — |
 
 ## Persistent context
