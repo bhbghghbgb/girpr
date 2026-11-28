@@ -2,9 +2,11 @@
 
 From **process launch** to **process exit**, in 22 diagrams across five zoom levels.
 Every node name is a real function/type in this repository; `path:line` anchors point at
-the current checkout. The binary is a thin shim — `src/main.rs` — and all behavior lives
-in the library, coordinated by `repair::run` in `src/repair/mod.rs`, which owns **only**
-phase order and the exit-code contract.
+the current checkout. The binary is a thin shim — `src/main.rs` — that owns CLI parsing,
+logging bootstrap, the single `SUMMARY` emission and the exit mapping, and consumes the
+report plane directly (`src/main.rs:11-13`). All repair behavior lives in the library,
+coordinated by `repair::run` in `src/repair/mod.rs`, which owns **only** phase order and
+the exit-code contract.
 
 > **How to read this atlas**
 > - **L0** — the operating-system view (process, runtime, exit status).
@@ -60,6 +62,7 @@ Colour legend used in flowcharts:
 ## 1. L0 — Process lifecycle: launch to exit
 
 `src/main.rs:15` (`main`) is the shim: parse → tracing → config → runtime → `run` → `SUMMARY` → flush → exit code.
+It owns the report-plane call sites directly (`src/main.rs:11-13`, `130`), not through the repair coordinator.
 
 ```mermaid
 flowchart TD
@@ -68,17 +71,17 @@ flowchart TD
     classDef exit fill:#ffebee,stroke:#c62828,color:#b71c1c
     classDef data fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
 
-    START(["OS launches girpr.exe"]) --> PARSE["parse_args() — src/main.rs:154<br/>Args::try_parse — clap, one flat struct, no subcommands"]
+    START(["OS launches girpr.exe"]) --> PARSE["parse_args() — src/main.rs:153<br/>girpr_cli::parse_or_report_error → Args::try_parse<br/>one flat struct, no subcommands"]
     PARSE --> PC{"clap result"}
     PC -->|"help or version"| H0["print help or version<br/>girpr_cli::clap_error_code → 0"]
     PC -->|any other parse error| E1A["e.print() + process::exit(1)<br/>NO log file, NO SUMMARY"]
-    PC -->|Ok Args| LOG["init_tracing(...) — src/logging.rs:102<br/>LogPlan::resolve → stderr layer + optional file layer<br/>try_init + install_guard"]
+    PC -->|Ok Args| LOG["init_tracing(...) — src/logging.rs:96<br/>girpr_log::LogPlan → install::subscriber_for<br/>stderr layer + optional file layer, try_init + guard"]
     LOG --> ANN["log_file_announcement → eprintln if caller named a file"]
-    ANN --> CTX{"args.into_ctx() — src/cli.rs:302<br/>jobs 1..=1024, audio aliases and none, glob compile,<br/>ceilings, repair mode, backoff"}
+    ANN --> CTX{"args.into_ctx() — src/cli.rs:276<br/>girpr_value_ranges checks jobs, audio aliases and none,<br/>glob compile, ceilings, repair mode, backoff"}
     CTX -->|Err| E1B["ERROR ... + flush_log() → exit 1"]
     CTX -->|Ok RunCtx| RT["worker_threads(max(2,avail)+1)<br/>tokio multi-thread runtime build"]
     RT -->|build Err| E1C["exit 1"]
-    RT -->|Ok| MRUN["runtime.block_on(main::run(ctx)) — src/main.rs:106"]
+    RT -->|Ok| MRUN["runtime.block_on(run(ctx)) — src/main.rs:77<br/>run() at :106 → repair_run at :124"]
     MRUN --> PIPE["girpr::run = repair::run(ctx) — src/repair/mod.rs:104<br/>PhaseTimer('run') + Summary::default()"]
     PIPE --> PLAN["plan_phase — read-only<br/>see diagram 5"]
     PLAN --> EXEC["execute_phase — write-capable<br/>see diagram 9"]
@@ -86,7 +89,7 @@ flowchart TD
     PIPE --> RES{"repair::run result"}
     EARLY --> RES
     EXEC --> RES
-    RES -->|Ok (summary, code)| SUM["emit(summary_record(summary, code.code()))<br/>THE ONLY SUMMARY call site — stdout + log"]
+    RES -->|"Ok (summary, code)"| SUM["summary_record → emit(record, output) — main.rs:130<br/>THE ONLY SUMMARY call site — stdout + log, format via --output"]
     RES -->|Err RunFailure| FATAL["tracing::error + eprintln FATAL<br/>NO SUMMARY on fatal error"]
     SUM --> FLUSH["flush_log() — drop WorkerGuard, drain queue"]
     FATAL --> FLUSH
@@ -104,11 +107,13 @@ flowchart TD
 ```
 
 **Contracts pinned here**
-- Clap errors are remapped: `DisplayHelp`/`DisplayVersion` → `0`, everything else → `1`
-  (`crates/cli/src/lib.rs:16`, `clap_error_code`). Parse errors happen *before* `init_tracing`,
-  so they create no log file.
-- Logging is infallible: an unopenable log file is a `WARN`, never a failed run.
-  `RUST_LOG` *adds* to the console filter; it cannot lower `girpr`'s own level.
+- Clap errors are remapped by `girpr_cli::clap_error_code` (`crates/cli/src/shims.rs:19`,
+  re-exported at `lib.rs:24`): `DisplayHelp`/`DisplayVersion` → `0`, everything else → the
+  caller's usage code (`RunExit::Usage.process_status()` = `1` here, `src/main.rs:154`).
+  Parse errors happen *before* `init_tracing`, so they create no log file.
+- Logging is infallible, on the shared `girpr_log` subscriber stack (`crates/log/src/lib.rs:64`):
+  an unopenable log file is a `WARN`, never a failed run. `RUST_LOG` *adds* to the console
+  filter; it cannot lower `girpr`'s own level (`crates/log/src/filter.rs:57`).
 - `SUMMARY` is emitted exactly once, by `main`, for every non-fatal return. A fatal
   `Err(RunFailure)` prints `FATAL` instead and has **no** `SUMMARY`.
 
@@ -116,8 +121,8 @@ flowchart TD
 
 ## 2. L0 — Exit-code decision map
 
-The table is `define_exit_table!` in `src/config.rs:28` using the shared macro in
-`crates/exit/src/lib.rs`. Codes are contiguous from zero and compile-time pinned.
+The table is `girpr_exit::define_exit_table!` in `src/config.rs:28`; the shared macro and
+its compile-time contiguous codes live in `crates/exit/src/lib.rs:27,60-74`.
 
 ```mermaid
 flowchart TD
@@ -153,8 +158,9 @@ flowchart TD
 **Subtleties**
 - `5` is deliberately not `1`: the API has to be fetched first, so whether a limit trips
   depends on the server's answer.
-- A failed file **outranks** a limit: `failed_file_outranks_outcome` (`mod.rs:1554`)
-  converts `Limit` to `Write` (3) and skips the post phase.
+- A failed file **outranks** a limit: `failed_file_outranks_limit` (`mod.rs:1558`)
+  returns `Write` (3) whenever `files_failed > 0`, even with no limit active; the caller
+  (`mod.rs:1193-1198`) then skips the post phase.
 - Pre-flight refusal writes nothing at all; a runtime hard stop leaves the completed
   prefix in place and `SUMMARY stopped=<flag>` says which ceiling bound.
 
@@ -181,12 +187,12 @@ flowchart TD
     D --> PP{"--print-plan?"}
     PP -->|yes| X0["emit PLAN + --plan-out JSON<br/>exit 0 — install untouched"]
     PP -->|no| E1["5. create_dir_all + acquire single-writer lock<br/>+ explicit audio scan file"]
-    E1 --> E2["stale-file sweep → --purge-before cleanup<br/>frees room for the repair"]
+    E1 --> E2["stale-file sweep → relocate_stranded_av<br/>→ --purge-before cleanup, frees room for the repair"]
     E2 --> E3{"--check-only?"}
     E3 -->|yes| X4["verify_plan: presence, length, MD5<br/>exit 0 clean or 4 damaged — writes nothing"]
     E3 -->|no| E4{"--purge-only?"}
-    E4 -->|yes| X6["post-phase only, no repair loop<br/>exit 0 — config.ini not bumped"]
-    E4 -->|no| E5["6a. persistent full-file repair, if --with-persistent"]
+    E4 -->|yes| X6["no repair loop: stale sweep + purge-before<br/>then post-phase, exit 0 — config.ini not bumped"]
+    E4 -->|no| E5["6a. install_run_limits → persistent full-file repair<br/>if --with-persistent"]
     E5 --> E6["6. repair loop — at most jobs files in parallel,<br/>chunks sequential per file"]
     E6 --> F{"any failed file?"}
     F -->|yes| X3["exit 3 — SUMMARY failed greater than 0<br/>post-phase skipped so config.ini cannot advance"]
@@ -212,11 +218,14 @@ The same seven stages, as a compact linear spine (for a quick mental model):
 launch ─ parse ─ trace ─ ctx ─ runtime ─┐
                                        ├─ PLAN:  root → metadata → REPORT → manifest ─┐
                                        │                                             ├─ plan → scan → ceilings → PLAN
-                                       ├─ EXEC:  mkdir → lock → audio → stale → purge-before ─┐
-                                       │                                                     ├─ check | purge-only | persistent
-                                       │                                                     ├─ repair loop → failed? → 3
-                                       └─ finish ─ post → config.ini → SUMMARY ─ flush ─ exit ─┘
+                                       ├─ EXEC:  mkdir → lock → audio → stale → relocate AV → purge-before ─┐
+                                       │                                                                  ├─ check | purge-only | limits + persistent
+                                       │                                                                  ├─ repair loop → failed? → 3
+                                       └─ finish ─ post → config.ini → SUMMARY ─ flush ─ exit ────────────┘
 ```
+
+The `config.ini` bump is gated further by dry run (`post.rs:126`) and an active path scope
+(`post.rs:139`); `--purge-only` skips it (`post.rs:145`).
 
 ---
 
@@ -237,13 +246,13 @@ flowchart LR
     PP --> META["Meta<br/>hyp, config, branch, latest,<br/>latest_build, local_build, ignore,<br/>blacklist, audio, dispatch"]
     PP --> NET["per_manifest, LocalChunkMap,<br/>stale list, patch deletes,<br/>persistent manifests"]
     PP --> PW["PlanWork<br/>plan, purge_plan, purge_keys,<br/>stale, scan, estimate, disk, persistent"]
-    PW --> POP["PlanPhase<br/>mod.rs:135<br/>the immutable hand-off bag"]
+    PW --> POP["PlanPhase<br/>mod.rs:135 — game_dir, http,<br/>meta, plan_work: immutable hand-off bag"]
     POP --> EX["execute_phase"]
     META --> EX
     SUM --> EX
     EX --> RP[("Arc&lt;RepairPlan&gt;<br/>PlannedFile rel,size,md5,<br/>url_prefix,chunks")]
     EX --> SR[("Arc&lt;ScanReport&gt;<br/>Verdict per file,<br/>plan fingerprint")]
-    EX --> PS[("Arc&lt;PersistentState&gt;<br/>dispatch, plan, markers,<br/>suppression, status")]
+    EX --> PS[("Arc&lt;PersistentState&gt;<br/>dispatch, plan, markers,<br/>suppression, status, base_hash_omitted")]
     EX --> PK[("PurgeKeys + PurgePlan")]
     RP --> FILE["file::repair_all"]
     SR --> FILE
@@ -252,14 +261,14 @@ flowchart LR
     FILE --> SUM
     PEX --> SUM
     POST --> SUM
-    SUM --> MAIN["main::run emits exactly one SUMMARY"]
+    SUM --> MAIN["main emits exactly one SUMMARY<br/>via girpr_report + girpr_report_core"]
 
     class CTX,META,NET,PW,POP data
     class PP,RP,SR,PS,PK plan
     class EX,FILE,PEX,POST,MAIN exec
 ```
 
-**The one shared counter object** (`app/report/src/summary.rs:48`): `files_total`,
+**The one shared counter object** (`app/report/src/summary.rs:49`): `files_total`,
 `files_skipped`, `files_repaired`, `files_failed`, `download: Meter`,
 `deleted_extra_bytes`, `write: Meter`, `flags`, `stopped_by`, fail-fast/abort flags,
 RAM reservation, `files_inplace`, `files_temp`, `kept_bytes`, check damage tally.
@@ -269,7 +278,7 @@ Every phase writes into the same `Summary`; only `main` renders it.
 
 ## 5. L2 — `plan_phase` in full
 
-`src/repair/mod.rs:199-292`. Steps P0–P5. Timed phases: `metadata`, `manifest`,
+`src/repair/mod.rs:199-292`. Steps P0, 1+2, 3, 4, 4.7 (`mod.rs:228/231/239/263`). Timed phases: `metadata`, `manifest`,
 `plan`, `scan`, `publish` (`app/report/src/phase.rs:11`).
 
 ```mermaid
@@ -293,7 +302,7 @@ flowchart TD
     STALE --> P3["P3 build_and_assert_plan (mod.rs:500)<br/>PhaseTimer plan — see diagram 8"]
     P3 --> LIM{"within_limits → check_preflight hits?"}
     LIM -->|hit| X5["PlanOutcome::Finished(Limit)<br/>exit 5, NOTHING written"]
-    LIM -->|none| P4["P4 publish_plan (mod.rs:988)<br/>emit PLAN + write --plan-out JSON atomically"]
+    LIM -->|none| P4["P4 publish_plan (mod.rs:988)<br/>emit PLAN only if --print-plan;<br/>--plan-out JSON written atomically whenever set"]
     P4 --> PO{"ctx.print_plan?"}
     PO -->|yes| X0["PlanOutcome::Finished(Success)<br/>exit 0, install untouched"]
     PO -->|no| READY["PlanOutcome::Ready(Box&lt;PlanPhase&gt;)<br/>mod.rs:135 → execute_phase"]
@@ -308,7 +317,7 @@ flowchart TD
 
 ## 6. L2 — `metadata::fetch`: two HYP waves plus local reads
 
-`src/repair/phases/metadata.rs:240`. Produces `Meta` (`metadata.rs:31`). Read-only.
+`src/repair/phases/metadata.rs:237`. Produces `Meta` (`metadata.rs:32`). Read-only.
 The deprecated list is **not** fetched here (it belongs to the plan-phase fan-out).
 
 ```mermaid
@@ -322,7 +331,7 @@ sequenceDiagram
     PP->>MD: fetch(ctx, game_dir)
     MD->>H: hyp_client_for(ctx) — flag > GIRPR_*_BASE > production
     MD->>BLK: util::read_game_version(config.ini)
-    Note over BLK: absent = fresh install; unreadable = RunFailure::usage (1)
+    Note over BLK: absent = fresh install, unreadable = RunFailure::usage (1)
 
     rect rgb(243,229,245)
     Note over MD,H: WAVE 1 — settle_primary(config, branch)
@@ -335,13 +344,13 @@ sequenceDiagram
     end
 
     MD->>BLK: read_ignore_categories + read_blacklist + resolve_effective_audio
-    Note over BLK: explicit --audio wins; invalid audio under active scope that hides scan file → usage (1)
+    Note over BLK: explicit --audio wins, invalid audio under active scope that hides scan file → usage (1)
 
     rect rgb(243,229,245)
     Note over MD,H: WAVE 2 — settle_primary(latest build, local build)
     MD->>H: chunk_build(branch, None) → getBuild latest
     MD->>H: chunk_build(branch, Some(local_version)) → getBuild local (best effort)
-    H-->>MD: ChunkBuild(latest) + Option&lt;ChunkBuild(local)&gt;
+    H-->>MD: ChunkBuild(latest) + Option of ChunkBuild(local)
     MD->>MD: latest tag_mismatch → metadata error (2)
     MD->>MD: local tag mismatch or failure → None, warn, "full-fetch fallback"
     end
@@ -354,9 +363,9 @@ sequenceDiagram
 
 ## 7. L2 — `fetch_plan_network`: five-way fan-out
 
-`src/repair/mod.rs:369-447`. One `reqwest::Client` and one `ManifestBudget`
-(`crates` semaphore, `app/fetch/src/sophon/mod.rs`), so joined fan-outs cannot double
-the peak decoded-manifest memory.
+`src/repair/mod.rs:369-471`. One `reqwest::Client` and one `ManifestBudget`
+(`src/repair/phases/manifest.rs:62`, tokio `Semaphore` at `:32`), so joined fan-outs
+cannot double the peak decoded-manifest memory.
 
 ```mermaid
 flowchart TD
@@ -365,7 +374,7 @@ flowchart TD
     classDef exit fill:#ffebee,stroke:#c62828,color:#b71c1c
 
     START["fetch_plan_network — PhaseTimer manifest"] --> J["tokio::try_join! — one ManifestBudget<br/>fatal future failure cancels the rest"]
-    J --> A["1. manifest::fetch_latest<br/>sophon::select_manifests → fetch + zstd + MD5 + protobuf<br/>MAX_MANIFEST_CONCURRENCY = clamp(jobs,1,4)<br/>OrderedResults restores selection order"]
+    J --> A["1. manifest::fetch_latest<br/>sophon::select_manifests → fetch + zstd + MD5 + protobuf<br/>MAX_MANIFEST_CONCURRENCY = clamp(jobs,1,4)<br/>FuturesOrdered in ManifestFetches restores order (manifest.rs:109-116)"]
     J --> B["2. manifest::local_reuse_map<br/>local build's manifests, best effort<br/>→ sophon::build_local_chunk_map(path → FileReuse)"]
     J --> C["3. load_deprecated → HypClient::deprecated_files<br/>best effort, per-launcher channel/sub_channel"]
     J --> D["4. sophon::fetch_patch_deletes<br/>best effort, POST patch_build → patch manifests<br/>union ALL delete tags, manifest_download only"]
@@ -374,7 +383,7 @@ flowchart TD
     A --> ERR{"first failure in selection order?"}
     ERR -->|yes| X2["RunFailure::metadata → exit 2"]
     ERR -->|no| ST["build_stale_list — deprecated union patch-deletes<br/>minus live manifest paths"]
-    B --> LM["LocalChunkMap in Arc — empty means<br/>SUMMARY local_manifest=unavailable<br/>run still correct, all chunks downloaded"]
+    B --> LM["LocalChunkMap in Arc — SUMMARY local_manifest key<br/>only when local_version exists (mod.rs:463-469),<br/>value ok or unavailable from local_build presence"]
     C --> ST
     D --> ST
     E --> PS["Option&lt;PersistentState&gt; plan input"]
@@ -397,7 +406,7 @@ never "fix" it (`crates/proto/src/lib.rs`).
 
 ## 8. L2 — `build_and_assert_plan`: plan, scope, scan, ceilings
 
-`src/repair/mod.rs:500-698`. Nothing is written here.
+`src/repair/mod.rs:500-687`. Nothing is written here.
 
 ```mermaid
 flowchart TD
@@ -408,12 +417,12 @@ flowchart TD
     IN["PlanInputs: per_manifest, meta, blacklist, scope,<br/>purge flags, limits, scan, persistent"] --> PS["persistent::build + base_md5_map + read_base_hash_source<br/>scope_decision → Proceed or Suppressed<br/>collect persistent expected_rels"]
     PS --> PW["plan_work_and_purge (mod.rs:698)<br/>PhaseTimer plan"]
     PW --> BP["girpr_repair_plan::build_plan<br/>drop folders, clean_rel, blacklist, scope filter,<br/>dedup first-manifest-wins, sort chunks by offset,<br/>validate_chunk_ranges (exit 2), drop empty chunks,<br/>warn on gaps/overlaps, sort by rel, fingerprint"]
-    BP --> SCOPE1["check_scope_selection for unpurged runs<br/>an --include matching nothing → usage exit 1"]
+    BP --> SCOPE1["check_scope_selection for unpurged runs<br/>unless persistent_selected (mod.rs:721-726)<br/>an --include matching nothing → usage exit 1"]
     SCOPE1 --> WALK["one spawn_blocking:<br/>PurgeKeys::new(plan, keep_set, blacklist)<br/>keys.extend_expected(persistent expected)<br/>purge::plan_purge — see diagram 10"]
     WALK --> SCOPE2["post-walk check_scope_selection for purge-enabled runs"]
     SCOPE2 --> DISK["if --print-plan or --plan-out:<br/>spawn DiskPlan::new (one symlink_metadata per file)<br/>est_extra_bytes = peak × jobs"]
     DISK --> SCAN{"--scan?"}
-    SCAN -->|yes| SC["scan::scan_plan — one read per planned file<br/>buffer_unordered(jobs), whole-file MD5 + dest_ok<br/>+ source_ok, damaged_chunks, plan fingerprint<br/>see diagram 15 step 1"]
+    SCAN -->|yes| SC["scan::scan_plan — one read per planned file<br/>girpr_async_join::join_iter (scan.rs:307), whole-file MD5 + dest_ok<br/>+ source_ok, damaged_chunks, plan fingerprint<br/>see diagram 15 step 1"]
     SCAN -->|no| EST["estimate_download: conservative all-chunks upper bound"]
     SC --> EST["DownloadEstimate { by_file, bytes }<br/>+ PlanSummaryValues"]
     EST --> LIM["within_limits → Limits::check_preflight<br/>see diagram 11"]
@@ -480,7 +489,7 @@ flowchart TD
     classDef plan fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
     classDef data fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
 
-    START["plan_purge(game_dir, PurgeKeys, PathScope)<br/>purge.rs:132"] --> WALK["walk_and_classify — WalkDir follow_links(false)<br/>parallel stat of candidates on rayon workers<br/>collect files, all_dirs, kept_dirs, hidden, errors"]
+    START["plan_purge(game_dir, PurgeKeys, PathScope)<br/>purge.rs:63"] --> WALK["walk_and_classify — WalkDir follow_links(false)<br/>parallel stat of candidates on rayon workers<br/>collect files, all_dirs, kept_dirs, hidden, errors"]
     WALK --> RULES{"classify_purge_path_visible — ordered rules"}
     RULES -->|"0. out of path scope"| KEEP["KEEP — out-of-scope paths do not exist"]
     RULES -->|"1. in live manifest expected set"| KEEP
@@ -511,15 +520,17 @@ run it lists only candidates the before pass did not name.
 
 ## 11. L2 — Resource ceilings: refusal vs hard stop
 
-`src/repair/scope/{mod,limits,ledger}.rs`. Two separate tiers: **path scope** answers
-*which paths exist*; **resource ceilings** answer *how much work*.
+`src/repair/scope/{mod,limits}.rs` plus `src/repair/scope/report.rs`; `ledger.rs` is now a
+re-export of `girpr_report::{Meter, StoppedBy}` (`scope/ledger.rs:10`). Two separate tiers:
+**path scope** (`app/repair-plan/src/path_scope.rs`) answers *which paths exist*;
+**resource ceilings** answer *how much work*.
 
 ```mermaid
 stateDiagram-v2
     classDef exit fill:#ffebee,stroke:#c62828,color:#b71c1c
     [*] --> Parsed: --max-* flags parsed into Limits
     Parsed --> Filtered: build_plan applies --include / --exclude first
-    Filtered --> Preflight: Limits::check_preflight(Preflight)
+    Filtered --> Preflight: Limits.check_preflight(Preflight)
     Preflight --> Refused: Exceeded or IncompletePurge
     note right of Refused
         exit 5, SUMMARY limited=1
@@ -578,7 +589,7 @@ flowchart TD
     STATE --> EXEC
 
     EXEC["execute: relocate stranded AV before purge-before"] --> PREREQ["prerequisites: create Persistent and StreamingAssets,<br/>remove stale ctable.dat and DXSETUP,<br/>copy ctable.dat → ctable_streaming.dat if different"]
-    PREREQ --> DL["persistent_exec::repair — per asset, buffer_unordered(jobs)<br/>hotfix_is_intact → skip;<br/>else download_hotfix: primary URL, alternate only on 404,<br/>stream to NamedTempFile, XXH64 or MD5 gate,<br/>atomic publish, re-read to verify"]
+    PREREQ --> DL["persistent_exec::repair — join_indices window up to jobs assets<br/>(persistent_exec.rs:83-100), hotfix_is_intact → skip;<br/>else download_hotfix: primary URL, alternate only on 404,<br/>stream to NamedTempFile, XXH64 or MD5 gate,<br/>atomic publish, re-read to verify"]
     DL --> FAIL{"asset failed?"}
     FAIL -->|yes| X3["files_failed → exit 3, skip post,<br/>publish NO marker block"]
     FAIL -->|no| POST["post::publish_persistent: mirrors FIRST,<br/>markers LAST, atomic writes"]
@@ -700,9 +711,11 @@ persistent_files, persistent_repaired, persistent_failed, persistent_base_hash`.
 
 ## 15. L3 — Per-file repair: complete decision flow
 
-`src/repair/file/mod.rs:344` (`repair_all`) → `join_file_tasks` → `file_task` →
-`repair_one_file` (`mod.rs:641`). At most `jobs` files in flight; chunks strictly
-sequential per file. Each whole task runs with `Handle::block_on` on Tokio's blocking pool.
+`src/repair/file/mod.rs:327` (`repair_all`) → `join_file_tasks` → `file_task` →
+`repair_one_file` (`mod.rs:642`). At most `jobs` files in flight via `girpr_async_join::join_iter`
+(`mod.rs:560`). Chunks are sequential in the temp and ordered-in-place tiers; the disjoint
+staged tier fetches up to `CHUNK_FETCH_WINDOW = 4` ahead (`inplace.rs:547-555`). Each whole
+task runs with `Handle::block_on` on Tokio's blocking pool.
 
 ```mermaid
 flowchart TD
@@ -730,8 +743,7 @@ flowchart TD
     TMP --> TOUT{"Temp outcome"}
     TOUT -->|Skipped or DryRun| RSKIP
     TOUT -->|Repaired ChunkStats| ROK
-    TOUT -->|FinalDigestMismatch| FATALTRY
-    TOUT -->|other error| RETRY
+    TOUT -->|digest or other error| RETRY
     FLIP --> ATTEMPT
     RETRY --> TRIES
     RSTOP --> FOLD["file_task folds Repaired into Summary<br/>JoinError or panic also increments files_failed"]
@@ -739,7 +751,7 @@ flowchart TD
     RDRY --> FOLD
     ROK --> FOLD
     FATALTRY --> FOLD
-    FOLD --> NEXT["next file — buffer_unordered window"]
+    FOLD --> NEXT["next file — join_iter window (mod.rs:560)"]
 
     class VALID,PATH,MODE plan
     class INP,TMP,RETRY,FLIP exec
@@ -755,7 +767,7 @@ downloaded chunk cannot be hash-gated before it lands, so the gate is structural
 
 ## 16. L3 — In-place path internals and the two tiers
 
-`src/repair/file/inplace.rs:90`. No `_tmp` is created; peak extra disk is the file's
+`src/repair/file/inplace.rs:92`. No `_tmp` is created; peak extra disk is the file's
 **growth**. Two tiers produce the same file with different reuse/direction.
 
 ```mermaid
@@ -766,8 +778,8 @@ flowchart TD
 
     START["attempt_inplace_inner"] --> SRC["reuse::sources_for → Source offsets in the SAME file<br/>scan_ranges → dest_ranges, source_ranges, source_owner"]
     SRC --> OPEN["mode::open_inplace — open_rw(read+write, no truncate),<br/>clear_readonly on failure; still failing → Unavailable"]
-    OPEN --> SCAN["open_and_scan — ONE read via util::scan_reader<br/>whole-file MD5 + dest_ok + source_ok"]
-    SCAN --> SKIP{"len == size and md5 == planned md5?"}
+    OPEN --> SCAN["open_and_scan — ONE read via util::scan_reader<br/>unless a length/mtime-guarded --scan verdict is reused (inplace.rs:248-270)<br/>whole-file MD5 + dest_ok + source_ok"]
+    SCAN --> SKIP{"md5 == planned md5?"}
     SKIP -->|yes| DONE["Inplace::Skipped — count as verified"]
     SKIP -->|no| DISCARD{"--repair-mode discard?"}
     DISCARD -->|yes| DIS["discard_target: delete and recreate the target,<br/>use Scan::absent — AFTER the skip check"]
@@ -782,7 +794,7 @@ flowchart TD
     PATCH --> VERIFY["verify_and_retry → girpr_chunk_verify::verify_in_place<br/>fresh full read"]
     VERIFY --> VM{"md5 matches?"}
     VM -->|yes| REPAIRED["repaired_inplace — log chunks_total, kept, reused,<br/>downloaded, download_bytes, final_md5"]
-    VM -->|no| REDO["run_still_bad_chunks: re-read to name culprit,<br/>redo ONLY those chunks, then read_after_redo"]
+    VM -->|no| REDO["inline in verify_and_retry (inplace.rs:720):<br/>re-read to name culprit, redo ONLY those chunks,<br/>then read_after_redo (inplace.rs:810)"]
     REDO --> RM{"still mismatched?"}
     RM -->|yes| FAIL["FinalDigestMismatch — counted as failed, continue run"]
     RM -->|no| REPAIRED
@@ -801,7 +813,7 @@ cannot inherit a corrupt prefix. No rollback is needed.
 
 ## 17. L3 — Temp path internals and resume-by-length
 
-`src/repair/file/temp.rs:28` (`attempt_temp`). The target is **never modified** until the
+`src/repair/file/temp.rs:32` (`attempt_temp`). The target is **never modified** until the
 final atomic rename. Peak extra disk is the whole file.
 
 ```mermaid
@@ -827,7 +839,7 @@ flowchart TD
     REUSED --> LOOP
     NEXTCH --> LOOP
     ROLL --> ABORT["abandon this attempt, retry whole file"]
-    LOOP -->|all chunks done| PROMOTE["promote_tmp: stat len == file.size,<br/>md5_file_digest must match,<br/>else delete _tmp and bail"]
+    LOOP -->|all chunks done| PROMOTE["promote_tmp: stat len == file.size,<br/>md5_file_digest must match;<br/>digest mismatch deletes _tmp, length mismatch just bails"]
     PROMOTE --> RENAME["std::fs::rename(tmp → final) — ATOMIC overwrite"]
     RENAME --> OK["Repaired — whole-file MD5 gate passed"]
 
@@ -846,9 +858,10 @@ is honest. A target that cannot be opened in place is written this way, loudly
 
 ## 18. L3 — Streamed chunk fetch, decode and digest gate
 
-`app/fetch/src/sophon/stream.rs:443` (`stream_chunk_to`). Only the network receive is
+`app/fetch/src/sophon/stream.rs:430` (`stream_chunk_to`). Only the network receive is
 async; zstd decode and sink writes are synchronous, so the caller polls from a blocking
-context. The chunk is never resident as a whole.
+context. The chunk is never resident as a whole. The size/MD5 gate lives in the writer
+(`write_downloaded_chunk`, `temp.rs:784-795`), not in the stream.
 
 ```mermaid
 sequenceDiagram
@@ -860,9 +873,9 @@ sequenceDiagram
     participant Z as zstd Decoder (streaming)
     participant N as CDN URL prefix / chunk id
 
-    W->>SF: ChunkFetch { url_prefix, id, expected size, consumed, sink }
-    SF->>SF: validate id, join_url(prefix, id), reserve compressed_size
-    loop retry on 408 / 429 / 5xx only; 404 is final
+    W->>SF: ChunkFetch { client, url_prefix, id, expected size, consumed, max_compressed, backoff, sink }
+    SF->>SF: validate id, url_base(prefix) + join_blob(id), reserve compressed_size
+    loop retry on 408 / 429 / 5xx only, 404 is final
         T->>N: GET {chunk_prefix}/{id}
         N-->>T: response body (zstd-compressed chunk)
         T->>H: wrap sink
@@ -876,15 +889,15 @@ sequenceDiagram
         end
         T->>Z: dec.finish() — require a complete zstd frame
         T->>T: consumed += compressed bytes across ALL attempts
-        alt digest.bytes == expected and digest.md5 matches uncompressed_md5
-            T-->>SF: ChunkDigest ok
-        else content mismatch
-            T-->>SF: StreamError::Content → Fatal
+        alt decode or ceiling failure
+            T-->>SF: Retry::Fatal (StreamError::Content)
+        else frame complete
+            T-->>SF: Retry::Done(digest)
         end
     end
-    SF->>W: settle_reservation(real consumed) — not the reserved upper bound
-    W->>W: note_write — settle the settled counter
-    Note over W: digest known only after the LAST byte landed;<br/>the whole-file MD5 is the real gate
+    SF-->>W: ChunkDigest — size and MD5 gate in write_downloaded_chunk (temp.rs:784-795)
+    W->>W: settle_reservation(real consumed), then note_write — both in the writer (temp.rs:771,796)
+    Note over W: digest known only after the LAST byte landed,<br/>the whole-file MD5 is the real gate
 ```
 
 **Retry policy** (`app/fetch/src/retry.rs`): jittered exponential backoff, 5 attempts.
@@ -895,8 +908,10 @@ from `getBuild` and are published atomically.
 
 ## 19. L4 — Write-mode resolution
 
-`app/repair-policy/src/lib.rs:81` (`resolve_mode`) — one rule, shared by the writer, the
-disk estimate and the download estimate so they cannot disagree.
+`app/repair-policy/src/lib.rs:109` (`resolve_mode`, pure) and `:81`
+(`resolve_mode_from_target`, injected into the disk estimate). The writer, disk estimate
+and download estimate share this policy so they cannot disagree; the unopenable-target
+flip is a writer decision (`src/repair/file/mod.rs:762-766`), not a policy rule.
 
 ```mermaid
 flowchart TD
@@ -908,18 +923,18 @@ flowchart TD
     Q -->|yes| T["Mode::Temp — assemble in {path}_tmp,<br/>atomic rename, target never modified"]
     Q -->|no| META{"symlink_metadata(path)"}
     META -->|Ok and is_file| I["Mode::Inplace — write only wrong bytes,<br/>no _tmp, peak extra disk = file growth"]
-    META -->|Err (missing)| I
+    META -->|"Err (missing)"| I
     META -->|Ok but dir or symlink| T
-    I --> D{"requested == Discard?"}
-    D -->|yes| DISC["resolve to Inplace, but discard_if_requested<br/>deletes and recreates the target first:<br/>0 extra disk when already full size, full download"]
+    I --> UNAVAIL["writer tries open_inplace — may flip<br/>Inplace::Unavailable → Mode::Temp (file/mod.rs:762-766)"]
+    UNAVAIL -->|open failed| T2["permanent Mode::Temp, loudly, no attempt spent"]
+    T2 --> T
+    UNAVAIL -->|open ok| D{"requested == Discard?"}
+    D -->|yes| DISC["discard_if_requested deletes and recreates the target first<br/>inplace.rs:125-132,298-317:<br/>0 extra disk when already full size, full download"]
     D -->|no| I2["normal in-place: corruption repair writes 0 bytes moved;<br/>version upgrade uses Staged or Ordered tier"]
-    T --> OPEN{"open_inplace actually succeeds?"}
-    OPEN -->|no| T2["Inplace::Unavailable → permanent Mode::Temp<br/>loudly, no attempt spent"]
-    OPEN -->|yes| I
 
     class START,Q,META,D plan
     class T,DISC,I2,T2 exec
-    class I data
+    class I,UNAVAIL data
 ```
 
 `src/repair/file/mode.rs` holds only the **open helpers** (`open_inplace`, `open_rw`,
@@ -932,8 +947,12 @@ conditional `repair_mode=`, `inplace=`, `temp=`, `kept_bytes=` group only when
 ## 20. L4 — Module / crate dependency map
 
 The binary depends on acyclic leaves; no report key or exit code is shared between
-programs. `girpr` is the only default workspace member; `gircap`, `girsync`
-and `girsync-cache-json` are dev tools.
+programs. The workspace has 53 members (`Cargo.toml:41`) and `girpr` is the sole default
+member (`:44`). Forty-two are product/test leaves under `app/` and `crates/`; the ten dev
+tools live under `tools/sync/*` (`girsync`, `girsync-cache`, `girsync-cache-json`,
+`girsync-cache-names`, `girsync-leaves`, `girsync-test-support`) and `tools/capture/*`
+(`gircap`, `gircap-hash`, `gircap-http`, `gircap-test-support`). The map shows production
+edges only.
 
 ```mermaid
 flowchart TB
@@ -942,7 +961,7 @@ flowchart TB
     classDef leaf fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef shared fill:#f3e5f5,stroke:#6a1b9a,color:#4a148c
 
-    MAIN["src/main.rs — thin shim"] --> LIB["src/lib.rs — facade"]
+    MAIN["src/main.rs — thin shim"] --> LIB["src/lib.rs — facade<br/>aliases girpr_report, girpr_fetch, girpr_util_*"]
     LIB --> CLI["src/cli.rs + config.rs + logging.rs + biz.rs"]
     LIB --> REPAIR["src/repair/mod.rs — coordinator only"]
     REPAIR --> PH["phases: metadata, manifest, check, post"]
@@ -953,6 +972,8 @@ flowchart TB
     REPAIR --> SCOPE["scope: limits, ledger, report"]
 
     CLI --> POL["app/repair-policy"]
+    CLI --> CCLI["crates/cli + log + exit + value-ranges + time"]
+    CLI --> RCORE["crates/report-core (OutputFormat)"]
     FILE --> POL
     SCAN --> POL
     PH --> PLAN["app/repair-plan"]
@@ -963,6 +984,7 @@ flowchart TB
     SCAN --> VERIFY
     PH --> FETCH["app/fetch (hyp + sophon)"]
     PERS --> FETCH
+    PLAN --> FETCH
     PH --> AUDIO["app/audio"]
     REPAIR --> AUDIO
     FILE --> UPATH["app/util-path"]
@@ -971,17 +993,30 @@ flowchart TB
     REPAIR --> LOCK["app/lock"]
     SCOPE --> REPORT["app/report"]
 
-    PLAN --> ID["crates/chunk-identity + chunk-cost"]
+    PLAN --> ID["crates/chunk-cost + chunk-layout + filter<br/>+ path-shape"]
+    PLAN --> UPATH
     FETCH --> PROTO["crates/proto"]
-    FETCH --> DIGEST["crates/digest + retry"]
-    PLAN --> FILTER["crates/filter + path-shape"]
-    CLI --> CCLI["crates/cli + exit + log + time"]
-    REPORT --> RCORE["crates/report-core"]
+    FETCH --> DIGEST["crates/digest + retry + retry-driver"]
+    FETCH --> WIRE["crates/hyp-wire + request-url + model<br/>+ crates/chunk-identity"]
+    FETCH --> DISPATCH["app/dispatch"]
+    FETCH --> PPLAN
+    FETCH --> VERIFY
+    FETCH --> UHASH["app/util-hash"]
+    FETCH --> UPATH
+    LOCK --> LT["crates/time + fs-identity"]
+    AUDIO --> LR["app/line-reader"]
+    INI --> LR
+    REPORT --> RCORE
+    REPORT --> COUNTER["app/util-counter"]
+    FILE --> ASJOIN["crates/async-join (join_iter)"]
+    PH --> ASJOIN
+    VERIFY --> UHASH
+    UPATH --> FS["crates/fs-names + path-shape"]
 
     class MAIN,LIB bin
     class REPAIR,PH,FILE,SCAN,PURGE,PERS,SCOPE facade
-    class CLI,POL,PLAN,PPLAN,VERIFY,FETCH,AUDIO,UPATH,INI,LOCK,REPORT leaf
-    class ID,PROTO,DIGEST,FILTER,CCLI,RCORE shared
+    class CLI,POL,PLAN,PPLAN,VERIFY,FETCH,AUDIO,UPATH,INI,LOCK,REPORT,DISPATCH,UHASH,COUNTER,LR leaf
+    class ID,PROTO,DIGEST,WIRE,LT,RCORE,CCLI,FS,ASJOIN shared
 ```
 
 ---
@@ -1007,7 +1042,7 @@ stateDiagram-v2
     DigestFailT --> RollbackT: set_len(chunk.offset), reset tmp_len
     RollbackT --> ResumeT
     ResumeT --> PromoteT: len == size and md5(tmp) == planned md5
-    PromoteT --> AtomicRenameT: std::fs::rename tmp to final
+    PromoteT --> AtomicRenameT: std fs rename tmp to final (atomic overwrite)
     AtomicRenameT --> ConfigBump
 
     ConfigBump --> [*]: config.ini advanced only if EVERY planned file verified
@@ -1031,7 +1066,7 @@ report such a file intact.
 
 ## 22. L3 — `--check-only` verification detail
 
-`src/repair/phases/check.rs:60` (`verify_plan`) and `check.rs:278` (`verify_persistent`).
+`src/repair/phases/check.rs:60` (`verify_plan`) and `check.rs:291` (`verify_persistent`).
 The check phase is an early return in the execute half, before any download or write.
 
 ```mermaid
@@ -1040,8 +1075,8 @@ flowchart TD
     classDef data fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef exit fill:#ffebee,stroke:#c62828,color:#b71c1c
 
-    START["run_check_only (mod.rs:1411)"] --> TIMER["PhaseTimer check + ProgressGuard ticker"]
-    TIMER --> LOOP["for each planned file, spawn_blocking,<br/>buffer_unordered(jobs) — resolve root.join_validated"]
+    START["run_check_only (mod.rs:1415)"] --> TIMER["PhaseTimer check + ProgressGuard ticker"]
+    TIMER --> LOOP["for each planned file, spawn_blocking,<br/>girpr_async_join::join_iter (check.rs:111) — resolve root.join_validated"]
     LOOP --> SRC{"--scan verdict available<br/>and plan fingerprint matches?"}
     SRC -->|yes| USEV["DigestSource::Scanned — reuse the plan-phase MD5,<br/>but re-stat presence and length"]
     SRC -->|no| USER["DigestSource::Read — util::md5::md5_file_digest on current bytes"]
@@ -1079,11 +1114,21 @@ must omit `--scan`.
 
 ```
 main shim → run() → [PLAN: metadata → REPORT → 5-way manifest fan-out → build_plan
-→ scan → ceilings → PLAN] → [EXECUTE: mkdir → lock → audio → stale sweep → purge-before
-→ check | purge-only | persistent → per-file repair (in-place tiers or temp resume)
+→ scan → ceilings → PLAN] → [EXECUTE: mkdir → lock → audio → stale sweep → relocate AV
+→ purge-before → check or purge-only early return, else limits + additive persistent repair
+→ per-file repair (in-place tiers or temp resume)
 → post: audio → purge-after → mirrors → markers → config.ini LAST] → SUMMARY → flush → exit code
 ```
 
 Sources: `README.md` (action graph and machine contracts), `docs/02-repair-chunk-spec.md`,
 `docs/03-repair-rust-implementation-plan.md`, and the Rust sources under `src/`,
 `app/`, and `crates/` at the paths and line numbers named in each diagram.
+
+Shared leaves behind the facade aliases (`src/lib.rs:67-84`) that several diagrams rely on:
+`crates/report-core` (ordered record/emit sink, `OutputFormat`),
+`crates/async-join` (`spawn_blocking_with`, `join_iter`, `join_indices`),
+`crates/chunk-identity`, `crates/chunk-layout`, `crates/chunk-cost`, `crates/hyp-wire`,
+`crates/request-url`, `crates/value-ranges`, `crates/log`, `crates/cli`, `crates/exit`,
+`app/chunk-verify` (`Verdict`, `verify_whole_file`), `app/audio`
+(`resolve_effective_audio`, `write_scan_file`), `app/dispatch`, `app/util-ini`,
+`app/util-counter`, and `app/repair-plan/src/path_scope.rs`.
