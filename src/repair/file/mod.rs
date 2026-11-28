@@ -666,12 +666,20 @@ async fn repair_one_file(ctx: &FileCtx, idx: usize) -> Result<Repaired> {
     // budget. The per-file clone keeps concurrent files independent, and the
     // shared sleeper still honours `--fail-fast`'s one-attempt cap: with one
     // attempt there is no wait at all to spend.
+    let file = &ctx.plan.files()[idx];
+    // Every chunk of a `PlannedFile` carries the same `url_prefix` (the plan
+    // assigns one prefix to all files from a manifest), so resolve it once for
+    // the file rather than once per chunk and per retry. The id's security
+    // checks still run for each chunk in `stream_chunk_to`.
+    let base = crate::sophon::stream::url_base(file.url_prefix.as_ref())?;
+    // A shared reference is `Copy`, so each file attempt can capture it in an
+    // `async move` future without moving the Url itself out of the loop.
+    let base = &base;
     let file_ctx = FileCtx {
         backoff: ctx.backoff.with_budget(FILE_RETRY_SLEEP_BUDGET),
         ..(*ctx).clone()
     };
     let ctx = &file_ctx;
-    let file = &ctx.plan.files()[idx];
     // A test-only seam for the wiring, not the helper: the unit test on
     // `join_file_tasks` proves the join loop counts a `JoinError`, but only a
     // panic raised *inside* a real `repair_all` task proves that `repair_all`
@@ -699,7 +707,6 @@ async fn repair_one_file(ctx: &FileCtx, idx: usize) -> Result<Repaired> {
         std::fs::create_dir_all(parent)?;
     }
     tracing::debug!(expect_size = file.size, expect_md5 = %file.md5, chunks = file.chunks.len(), "check start");
-    let prefix = file.url_prefix.as_ref();
     // NOTE(starward-parity): temp-then-atomic-promote. Starward writes
     // `FullPath + "_tmp"` (OpenOrCreate), verifies MD5, then `Move(tmp, final,
     // true)` and `Delete(tmp)` on mismatch — same contract here, including the
@@ -753,7 +760,7 @@ async fn repair_one_file(ctx: &FileCtx, idx: usize) -> Result<Repaired> {
                         ctx,
                         FileId::new(idx),
                         file,
-                        prefix,
+                        base,
                         final_path,
                         &mut state.writes,
                     )
@@ -763,7 +770,7 @@ async fn repair_one_file(ctx: &FileCtx, idx: usize) -> Result<Repaired> {
                         ctx,
                         FileId::new(idx),
                         file,
-                        prefix,
+                        base,
                         tmp_path,
                         final_path,
                         &mut state.writes,

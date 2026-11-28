@@ -387,8 +387,9 @@ pub struct ChunkFetch<'a, S: ChunkSink> {
     pub client: &'a reqwest::Client,
     /// The retry wait policy.
     pub backoff: &'a BackoffPolicy,
-    /// The chunk's URL prefix.
-    pub url_prefix: &'a str,
+    /// The chunk host's base URL, resolved once by the caller for the whole
+    /// file. Every chunk in the file shares it (see `PlannedFile::url_prefix`).
+    pub base: &'a reqwest::Url,
     /// The chunk id appended to the prefix.
     pub id: &'a str,
     /// The expected decompressed size, enforced as the bytes go.
@@ -446,36 +447,37 @@ pub async fn stream_chunk_to<S: ChunkSink>(fetch: ChunkFetch<'_, S>) -> Result<C
     let ChunkFetch {
         client,
         backoff,
-        url_prefix,
+        base,
         id,
         expected,
         max_compressed,
         consumed,
         sink,
     } = fetch;
-    // Resolve the prefix once here, at the chunk-fetch boundary; the retry
-    // closure only appends ids to this base.
-    let base = url_base(url_prefix)?;
+    // The caller resolved the file's prefix once. Resolve the id once too:
+    // the security checks and the join are a property of the id and the base,
+    // neither of which changes between attempts. Retries reuse this URL rather
+    // than re-validating and re-joining the same id.
+    let joined = join_blob(base, id)?;
+    let url = joined.as_str();
     retry_state(
         ATTEMPTS,
         backoff,
         (consumed, sink),
-        |(consumed, sink), attempt| {
-            let base = base.clone();
-            async move {
-                let result = {
-                    let mut fetch = ChunkFetch {
-                        client,
-                        backoff,
-                        url_prefix,
-                        id,
-                        expected,
-                        max_compressed,
-                        consumed: &mut *consumed,
-                        sink: &mut *sink,
-                    };
-                    try_stream_chunk(&mut fetch, &base, attempt).await
+        |(consumed, sink), attempt| async move {
+            let result = {
+                let mut fetch = ChunkFetch {
+                    client,
+                    backoff,
+                    base,
+                    id,
+                    expected,
+                    max_compressed,
+                    consumed: &mut *consumed,
+                    sink: &mut *sink,
                 };
+                try_stream_chunk(&mut fetch, url, attempt).await
+            };
                 match result {
                     Retry::Done(d) => RetryState::Done(d),
                     Retry::Fatal(e) => {
@@ -491,8 +493,7 @@ pub async fn stream_chunk_to<S: ChunkSink>(fetch: ChunkFetch<'_, S>) -> Result<C
                         retry_state_with((consumed, sink), e, Some(delay))
                     }
                 }
-            }
-        },
+            },
     )
     .await
 }
@@ -509,15 +510,10 @@ pub async fn stream_chunk_to<S: ChunkSink>(fetch: ChunkFetch<'_, S>) -> Result<C
 /// of an attempt that did not finish.
 async fn try_stream_chunk<S: ChunkSink>(
     fetch: &mut ChunkFetch<'_, S>,
-    base: &reqwest::Url,
+    url: &str,
     attempt: u32,
 ) -> Retry<ChunkDigest> {
     let id = fetch.id;
-    let url = match join_blob(base, id) {
-        Ok(url) => url,
-        Err(e) => return Retry::Fatal(e),
-    };
-    let url = url.as_str();
     let resp = match fetch.client.get(url).send().await {
         Ok(r) => r,
         Err(e) => return Retry::Retry(anyhow::anyhow!("GET chunk: {}", e)),
@@ -680,13 +676,16 @@ fn verdict<T>(e: anyhow::Error, retryable_status: bool, retry_after: Option<Dura
     }
 }
 
-/// Resolve a manifest's URL prefix into a directory-style base URL.
+/// Resolve a URL prefix into a directory-style base URL.
 ///
 /// The API's prefixes end in the build id (`…/chunks/<build>`), so joining an
 /// id straight onto them would replace that last segment. Give the base a
 /// trailing slash once, here, so every `base.join(id)` appends the blob below
 /// the prefix — the same URL the old `{prefix}/{id}` join produced.
-pub(crate) fn url_base(prefix: &str) -> Result<reqwest::Url> {
+///
+/// Callers that fetch many blobs under one prefix (a file's chunks) resolve it
+/// once and pass the result to each fetch; [`join_blob`] is the per-blob step.
+pub fn url_base(prefix: &str) -> Result<reqwest::Url> {
     let mut base =
         reqwest::Url::parse(prefix).with_context(|| format!("parse blob url prefix {prefix:?}"))?;
     if !base.path().ends_with('/') {

@@ -72,7 +72,7 @@ pub(super) async fn attempt_inplace(
     ctx: &FileCtx,
     id: FileId,
     file: &PlannedFile,
-    prefix: &str,
+    base: &reqwest::Url,
     final_path: &std::path::Path,
     writes: &mut FileWrites,
 ) -> Result<Inplace> {
@@ -85,7 +85,7 @@ pub(super) async fn attempt_inplace(
     // reported `download_bytes` — "the bytes of the files that were actually
     // repaired" — does not count them. The settle happens where the file is
     // promoted, in `repair_all`.
-    attempt_inplace_inner(ctx, id, file, prefix, final_path, &mut stats, writes).await
+    attempt_inplace_inner(ctx, id, file, base, final_path, &mut stats, writes).await
 }
 
 /// The body of the in-place repair — see [`attempt_inplace`].
@@ -93,7 +93,7 @@ async fn attempt_inplace_inner(
     ctx: &FileCtx,
     id: FileId,
     file: &PlannedFile,
-    prefix: &str,
+    base: &reqwest::Url,
     final_path: &std::path::Path,
     stats: &mut ChunkStats,
     writes: &mut FileWrites,
@@ -163,7 +163,7 @@ async fn attempt_inplace_inner(
         &mut handle,
         Patch {
             file,
-            prefix,
+            base,
             final_path,
             sources: &sources,
             source_ok: &scan.source_ok,
@@ -184,7 +184,7 @@ async fn attempt_inplace_inner(
         &dest_ranges,
         &layout,
         file,
-        prefix,
+        base,
         stats,
     )
     .await
@@ -476,7 +476,7 @@ fn stage_sources(
 /// come from, and the write tier the patch runs in.
 struct Patch<'a> {
     file: &'a PlannedFile,
-    prefix: &'a str,
+    base: &'a reqwest::Url,
     final_path: &'a std::path::Path,
     sources: &'a [Option<u64>],
     source_ok: &'a [bool],
@@ -496,7 +496,7 @@ async fn patch_chunks(
 ) -> Result<()> {
     let Patch {
         file,
-        prefix,
+        base,
         final_path,
         sources,
         source_ok,
@@ -551,7 +551,7 @@ async fn patch_chunks(
             .filter(|&i| captured[i].is_none())
             .collect();
         if !idxs.is_empty() {
-            window_download_chunks(ctx, file, prefix, final_path, &idxs, stats, writes).await?;
+            window_download_chunks(ctx, file, base, final_path, &idxs, stats, writes).await?;
         }
     }
 
@@ -596,7 +596,7 @@ async fn patch_chunks(
         } else {
             write_downloaded_chunk(DownloadedChunk {
                 ctx,
-                prefix,
+                base,
                 c,
                 out: &mut *handle,
                 stats: &mut *stats,
@@ -638,7 +638,7 @@ async fn patch_chunks(
 async fn window_download_chunks(
     ctx: &FileCtx,
     file: &PlannedFile,
-    prefix: &str,
+    base: &reqwest::Url,
     final_path: &std::path::Path,
     idxs: &[usize],
     stats: &mut ChunkStats,
@@ -662,7 +662,7 @@ async fn window_download_chunks(
             let mut local_writes = FileWrites::default();
             write_downloaded_chunk(DownloadedChunk {
                 ctx,
-                prefix,
+                base,
                 c,
                 out: &mut out,
                 stats: &mut local_stats,
@@ -724,7 +724,7 @@ async fn verify_and_retry(
     dest_ranges: &[util::ScanRange<'_>],
     layout: &girpr_repair_plan::Layout,
     file: &PlannedFile,
-    prefix: &str,
+    base: &reqwest::Url,
     stats: &mut ChunkStats,
 ) -> Result<Inplace> {
     // One pass is the gate: the whole-file digest. The per-chunk verdicts are
@@ -761,7 +761,7 @@ async fn verify_and_retry(
         let c = &file.chunks[i];
         write_downloaded_chunk(DownloadedChunk {
             ctx,
-            prefix,
+            base,
             c,
             out: &mut *handle,
             stats: &mut *stats,
@@ -1364,6 +1364,7 @@ mod tests {
         let mut writes = FileWrites::default();
         let mut stats = ChunkStats::default();
 
+        let base = crate::sophon::stream::url_base("http://chunk.test/build").expect("base url");
         let err = verify_and_retry(
             &ctx,
             &mut writes,
@@ -1371,7 +1372,7 @@ mod tests {
             &[],
             &file.layout(),
             &file,
-            "",
+            &base,
             &mut stats,
         )
         .await

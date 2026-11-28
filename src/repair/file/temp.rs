@@ -33,7 +33,7 @@ pub(super) async fn attempt_temp(
     ctx: &FileCtx,
     file_id: FileId,
     file: &PlannedFile,
-    prefix: &str,
+    base: &reqwest::Url,
     tmp_path: &std::path::Path,
     final_path: &std::path::Path,
     writes: &mut FileWrites,
@@ -97,7 +97,7 @@ pub(super) async fn attempt_temp(
         tracing::info!("would repair");
         return Ok(Inplace::DryRun);
     }
-    let stats = repair_attempt(ctx, file, prefix, tmp_path, final_path, writes).await?;
+    let stats = repair_attempt(ctx, file, base, tmp_path, final_path, writes).await?;
     Ok(Inplace::Repaired(stats))
 }
 
@@ -105,7 +105,7 @@ pub(super) async fn attempt_temp(
 async fn repair_attempt(
     ctx: &FileCtx,
     file: &PlannedFile,
-    prefix: &str,
+    base: &reqwest::Url,
     tmp_path: &std::path::Path,
     final_path: &std::path::Path,
     writes: &mut FileWrites,
@@ -119,7 +119,7 @@ async fn repair_attempt(
     // not part of the install, so the reported `download_bytes` — "the bytes
     // of the files that were actually repaired" — does not count them. The
     // settle happens where the file is promoted, in `repair_all`.
-    repair_attempt_inner(ctx, file, prefix, tmp_path, final_path, &mut stats, writes).await
+    repair_attempt_inner(ctx, file, base, tmp_path, final_path, &mut stats, writes).await
 }
 
 /// One full pass over a file's chunks, then verify + promote. The caller
@@ -127,7 +127,7 @@ async fn repair_attempt(
 async fn repair_attempt_inner(
     ctx: &FileCtx,
     file: &PlannedFile,
-    prefix: &str,
+    base: &reqwest::Url,
     tmp_path: &std::path::Path,
     final_path: &std::path::Path,
     stats: &mut ChunkStats,
@@ -193,7 +193,7 @@ async fn repair_attempt_inner(
             ChunkOutcome::Download => {
                 if let Err(e) = write_downloaded_chunk(DownloadedChunk {
                     ctx,
-                    prefix,
+                    base,
                     c,
                     out: &mut f,
                     stats: &mut *stats,
@@ -673,7 +673,8 @@ impl<W: Write + Seek> sophon::ChunkSink for ChunkFileSink<'_, W> {
 /// bytes land, and the per-file counters the write updates.
 pub(super) struct DownloadedChunk<'a, W: Write + Seek> {
     pub(super) ctx: &'a FileCtx,
-    pub(super) prefix: &'a str,
+    /// The file's base URL, resolved once for the whole file.
+    pub(super) base: &'a reqwest::Url,
     pub(super) c: &'a SophonChunk,
     pub(super) out: &'a mut W,
     pub(super) stats: &'a mut ChunkStats,
@@ -707,7 +708,7 @@ pub(super) async fn write_downloaded_chunk<W: Write + Seek>(
 ) -> Result<()> {
     let DownloadedChunk {
         ctx,
-        prefix,
+        base,
         c,
         out,
         stats,
@@ -750,7 +751,7 @@ pub(super) async fn write_downloaded_chunk<W: Write + Seek>(
     let digest = match sophon::stream_chunk_to(sophon::ChunkFetch {
         client: &ctx.http,
         backoff: &ctx.backoff,
-        url_prefix: prefix,
+        base,
         id: &c.id,
         expected,
         max_compressed: reserved,
@@ -1915,9 +1916,10 @@ mod tests {
         let mut stats = ChunkStats::default();
         let mut writes = FileWrites::default();
 
+        let base = crate::sophon::stream::url_base("http://chunk.test/build").expect("base url");
         let err = write_downloaded_chunk(DownloadedChunk {
             ctx: &ctx,
-            prefix: "",
+            base: &base,
             c: &c,
             out: &mut out,
             stats: &mut stats,
@@ -1998,11 +2000,12 @@ mod tests {
         ctx.plan = Arc::new(plan);
         ctx.scan = Some(Arc::new(report));
 
+        let base = crate::sophon::stream::url_base("http://chunk.test/build").expect("base url");
         let outcome = attempt_temp(
             &ctx,
             FileId::new(0),
             &file,
-            "",
+            &base,
             &tmp,
             &path,
             &mut FileWrites::default(),
@@ -2065,11 +2068,12 @@ mod tests {
         changed[1] ^= 0xff;
         std::fs::write(&path, changed).unwrap();
 
+        let base = crate::sophon::stream::url_base("http://chunk.test/build").expect("base url");
         let outcome = attempt_temp(
             &ctx,
             FileId::new(0),
             &file,
-            "",
+            &base,
             &tmp,
             &path,
             &mut FileWrites::default(),
