@@ -9,7 +9,7 @@ use tracing::{error, trace};
 
 use crate::cache::FileRec;
 use crate::config::TestHooks;
-use crate::hash::{AlgoSet, CHUNK, DigestSet, Digests, hash_file};
+use crate::hash::{AlgoSet, CHUNK, DigestSet, Digests, hash_file_with_buf};
 use crate::util::{mtime_ns_of, path_within};
 
 /// Copy `src` over `dst`, digesting the bytes as they pass, and return the
@@ -398,7 +398,11 @@ pub(super) fn copy_one(
             hashes: DigestSet::default(),
         });
     }
-    let dh = hash_file(&d, &algos).with_context(|| format!("hash {}", d.display()))?;
+    // The worker's buffer was resized to `CHUNK` by `copy_and_stamp` and is idle
+    // now: re-read the destination through it rather than allocating a second
+    // scratch buffer for the verify.
+    let dh =
+        hash_file_with_buf(&d, &algos, buf).with_context(|| format!("hash {}", d.display()))?;
     verify_digests(&d, &algos, &inputs.src_digests, &dh)?;
     tracing::Span::current().record("bytes", inputs.size);
     trace!(bytes = inputs.size, "copy_one done");
@@ -413,7 +417,7 @@ pub(super) fn copy_one(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hash::HashAlg;
+    use crate::hash::{HashAlg, hash_file};
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
     use tracing_subscriber::prelude::*;
