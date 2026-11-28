@@ -376,14 +376,19 @@ mod tests {
         let bad_frame = b"not a zstd frame".to_vec();
         let bad_message = b"\x0f".to_vec(); // invalid wire type 7
         let framed_message = zstd::encode_all(bad_message.as_slice(), 1).expect("zstd");
-        // The served body, the bytes the descriptor checksums, and the cause
-        // each case must report.
-        for (body, raw, cause) in [
-            (bad_frame.clone(), bad_frame, "zstd"),
+        // The served body, the bytes the descriptor checksums, the cause each
+        // case must report, the requests it takes, and whether the retry loop
+        // adds its exhaustion tail. Bad zstd is a failure of an unverified
+        // body and may be transient; a checksum-correct body with a bad
+        // protobuf is deterministic and stops at the first request.
+        for (body, raw, cause, hits, exhausted) in [
+            (bad_frame.clone(), bad_frame, "zstd", 5, true),
             (
                 framed_message,
                 bad_message,
                 "protobuf decode patch manifest",
+                1,
+                false,
             ),
         ] {
             let checksum = girpr_util_hash::md5::md5_digest(&raw).to_hex();
@@ -410,8 +415,15 @@ mod tests {
                 chain.contains(cause),
                 "the decode is the reported cause: {chain}"
             );
-            assert!(chain.contains("after 5 attempts"), "{chain}");
-            assert_eq!(blobs.requests().len(), 5);
+            if exhausted {
+                assert!(chain.contains("after 5 attempts"), "{chain}");
+            } else {
+                assert!(
+                    !chain.contains("after 5 attempts"),
+                    "a fatal answer must not be dressed up as exhaustion: {chain}"
+                );
+            }
+            assert_eq!(blobs.requests().len(), hits);
         }
     }
 

@@ -61,8 +61,10 @@ pub async fn fetch_manifest(
 ///
 /// Both manifest families go through here so the URL policy, the size hint,
 /// the retry classification and the case-insensitive checksum match cannot
-/// drift. `parse` runs inside the attempt, so a bad protobuf is a retry just as
-/// it is on the chunk-manifest path.
+/// drift. `parse` runs inside the attempt: after the checksum has verified the
+/// decoded bytes, a protobuf failure is final — the next request would fetch
+/// the same bytes. An unverified body is still worth another try, because the
+/// origin may have served a torn one.
 pub(crate) async fn fetch_verified_blob<T, F>(
     client: &reqwest::Client,
     backoff: &BackoffPolicy,
@@ -218,7 +220,12 @@ where
     }
     match parse(decoded.as_slice(), attempt) {
         Ok(v) => Retry::Done(v),
-        Err(e) => Retry::Retry(e),
+        // The bytes have passed the checksum above, so this parse is
+        // deterministic for them: a fresh request cannot make a malformed
+        // message well-formed. Report it once instead of spending four more
+        // backoffs to learn the same thing (the JSON and persistent paths
+        // already treat a verified decode failure as final).
+        Err(e) => Retry::Fatal(e),
     }
 }
 
@@ -757,10 +764,16 @@ mod tests {
     use super::super::proto::{SophonChunk, SophonChunkFile, SophonChunkManifest};
     use super::*;
     use crate::test_http::serve_status;
+    use girpr_loopback_mock::{Reply, ScriptedServer};
 
     /// A frame the differential runs over.
     fn frame(payload: &[u8]) -> Vec<u8> {
         zstd::encode_all(payload, 3).expect("encode")
+    }
+
+    /// A canned origin that gives every attempt the same compressed frame.
+    fn serve_frame(compressed: Vec<u8>) -> ScriptedServer {
+        ScriptedServer::start(vec![Reply::new(200, compressed)])
     }
 
     /// The body as the transport delivers it: pieces, not one buffer.
@@ -1273,6 +1286,53 @@ mod tests {
                 ..Default::default()
             },
         }
+    }
+
+    /// A checksum-correct body whose protobuf does not parse is the case the
+    /// old rule spent a full retry budget on. Identical bytes cannot parse
+    /// better on attempt two, so the failure is final at the first request and
+    /// keeps its decode context instead of gaining an "after 5 attempts" tail.
+    #[tokio::test]
+    async fn a_malformed_verified_manifest_is_fatal_on_the_first_attempt() {
+        let malformed = b"\x0f".to_vec(); // invalid wire type 7
+        let server = serve_frame(frame(&malformed));
+        let mut meta = manifest_meta(&server.uri());
+        meta.manifest.checksum = girpr_util_hash::md5::md5_digest(&malformed).to_hex();
+        let err = fetch_manifest(&reqwest::Client::new(), &BackoffPolicy::none(), &meta)
+            .await
+            .expect_err("undecodable protobuf is a final answer");
+        assert_eq!(
+            server.hits(),
+            1,
+            "verified bytes cannot be fixed by re-requesting them"
+        );
+        let chain = format!("{err:#}");
+        assert!(chain.contains("protobuf decode manifest"), "{chain}");
+        assert!(
+            !chain.contains("after 5 attempts"),
+            "a fatal answer must not be dressed up as exhaustion: {chain}"
+        );
+    }
+
+    /// The other half of the ordering: bytes that fail the checksum never
+    /// reach the parser, and an incomplete body from the origin may be complete
+    /// on the next try. A checksum mismatch keeps the full retry budget.
+    #[tokio::test]
+    async fn an_unverified_manifest_is_still_retried_to_the_cap() {
+        let server = serve_frame(frame(b"not protobuf"));
+        let mut meta = manifest_meta(&server.uri());
+        meta.manifest.checksum = "00000000000000000000000000000000".into();
+        let err = fetch_manifest(&reqwest::Client::new(), &BackoffPolicy::none(), &meta)
+            .await
+            .expect_err("an unverified body cannot be published");
+        assert_eq!(
+            server.hits(),
+            ATTEMPTS as usize,
+            "a torn body may arrive whole on a later attempt"
+        );
+        let chain = format!("{err:#}");
+        assert!(chain.contains("manifest checksum mismatch"), "{chain}");
+        assert!(chain.contains("after 5 attempts"), "{chain}");
     }
 
     #[tokio::test]
