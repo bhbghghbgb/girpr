@@ -303,7 +303,7 @@ mod tests {
                 "GenshinImpact_Data/Persistent/res_versions_persist".into(),
                 b"raw manifest".to_vec(),
             )],
-            marker_paths: markers.iter().map(|m| m.path.clone()).collect(),
+            markers: markers.clone(),
             expected_rels: vec![],
             total_bytes: 2,
         };

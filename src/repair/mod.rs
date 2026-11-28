@@ -1028,7 +1028,7 @@ async fn publish_plan(ctx: &RunCtx, work: &PlanWork) -> Result<(), RunFailure> {
                 scan_excludes_persistent: ctx.scan,
                 status: p.status,
                 assets: p.plan.assets.iter().map(|a| a.rel.clone()).collect(),
-                markers: p.plan.marker_paths.clone(),
+                markers: p.plan.marker_paths().map(str::to_owned).collect(),
                 mirrors: p.plan.mirrors.iter().map(|(rel, _)| rel.clone()).collect(),
             });
     if ctx.print_plan {

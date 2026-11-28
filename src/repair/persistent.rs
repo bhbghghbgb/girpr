@@ -26,7 +26,7 @@ use girpr_fetch::persistent::{fetch_all_manifests, parse_manifest};
 use girpr_model::Region;
 use girpr_persistent_plan::{
     BaseTree, Folder, ManifestInput, MarkerSet, PersistentPlan, ScopeDecision, asset_rel,
-    base_res_version_hash_marker, build_plan, render_markers, scope_decision,
+    base_res_version_hash_marker, build_plan, scope_decision,
 };
 use reqwest::Client;
 use tokio::runtime::Handle;
@@ -241,17 +241,14 @@ pub enum Suppression {
 }
 
 /// Everything the execute and post halves read about the persistent tier.
-/// The dispatcher values and rendered marker bytes are carried here so the
-/// later halves publish from the same decisions the plan made; the plan half
-/// itself only lists them.
+/// The dispatcher values are carried here so the later halves publish from the
+/// same decisions the plan made; the rendered marker block lives in the plan
+/// itself, so no second render can disagree with the scope guard.
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct PersistentState {
     pub dispatch: DispatchInfo,
     pub plan: PersistentPlan,
-    /// The exact marker bytes, rendered once here so the path-scope guard and
-    /// the later publish cannot disagree about which paths are install-wide.
-    pub markers: Vec<MarkerSet>,
     pub suppression: Suppression,
     /// The `SUMMARY persistent=` word: read-only modes only list, purge-only
     /// does no work, and a suppressed scope withholds the revision claim.
@@ -328,6 +325,7 @@ pub fn refresh_markers_after_repair(
     )
     .map_err(|e| RunFailure::metadata(anyhow!("persistent plan: {e}")))?;
     let mut markers: Vec<MarkerSet> = state
+        .plan
         .markers
         .iter()
         .filter(|m| m.path != base_path)
@@ -362,10 +360,10 @@ pub fn audio_scan_is_persistent(exe_file_name: &str, scan_dir: &str) -> bool {
 
 /// Build the plan and apply the two path-scope guards.
 ///
-/// The byte for `base_res_version_hash` is read once here and reused for the
-/// marker render, so the guard sees exactly the marker the post phase would
-/// publish. `meta.audio` is reused as-is: this tier never writes a second
-/// `audio_lang_14`.
+/// The byte for `base_res_version_hash` is read once by the caller and reused
+/// for the plan's single marker render, so the guard sees exactly the marker
+/// the post phase would publish. `meta.audio` is reused as-is: this tier never
+/// writes a second `audio_lang_14`.
 #[allow(clippy::too_many_arguments)]
 pub fn build(
     ctx: &RunCtx,
@@ -389,8 +387,6 @@ pub fn build(
 
     let mut plan = build_plan(exe_file_name, dispatch, base_md5, fetched, base_hash_source)
         .map_err(|e| RunFailure::metadata(anyhow!("persistent plan: {e}")))?;
-    let markers = render_markers(exe_file_name, dispatch, base_hash_source)
-        .map_err(|e| RunFailure::metadata(anyhow!("persistent plan: {e}")))?;
 
     // The path-scope guards inspect the **unfiltered** dispatcher set: a hotfix the
     // scope hides still makes a revision claim false even though the work list
@@ -398,7 +394,7 @@ pub fn build(
     // from the work list ("filtered-out paths do not exist").
     let scope = &ctx.path_scope;
     let suppression = if scope.is_active() {
-        match scope_decision(&plan, &markers, |rel| scope.is_visible(rel)) {
+        match scope_decision(&plan, &plan.markers, |rel| scope.is_visible(rel)) {
             ScopeDecision::Proceed => Suppression::Proceed,
             ScopeDecision::MarkersOutOfScope(path) => {
                 return Err(RunFailure::usage(anyhow!(
@@ -455,7 +451,6 @@ pub fn build(
     Ok(PersistentState {
         dispatch: dispatch.clone(),
         plan,
-        markers,
         suppression,
         status,
         base_hash_omitted: base_hash_source.is_none(),
@@ -466,6 +461,7 @@ pub fn build(
 mod tests {
     use super::*;
     use crate::config::RunExit;
+    use girpr_persistent_plan::render_markers;
 
     #[test]
     fn dispatcher_failures_keep_the_metadata_code_and_the_pinned_prefix() {
@@ -589,11 +585,10 @@ mod tests {
             plan: PersistentPlan {
                 assets: vec![],
                 mirrors: vec![],
-                marker_paths: markers.iter().map(|m| m.path.clone()).collect(),
+                markers,
                 expected_rels: vec![],
                 total_bytes: 0,
             },
-            markers,
             suppression: Suppression::Proceed,
             status: "published",
             base_hash_omitted: source.is_none(),
@@ -623,8 +618,8 @@ mod tests {
             refresh_markers_after_repair(&dir, "GenshinImpact.exe", &state).unwrap();
 
         assert!(!omitted, "a source on disk is never an omission");
-        assert_eq!(markers.len(), state.markers.len());
-        assert_eq!(markers[0].path, state.markers[0].path);
+        assert_eq!(markers.len(), state.plan.markers.len());
+        assert_eq!(markers[0].path, state.plan.markers[0].path);
         assert_eq!(markers[0].value, girpr_digest::md5_hex(fresh));
         assert_ne!(
             markers[0].value,
@@ -633,7 +628,7 @@ mod tests {
         );
         assert_eq!(
             &markers[1..],
-            &state.markers[1..],
+            &state.plan.markers[1..],
             "the rest of the block is unchanged"
         );
     }
@@ -651,11 +646,11 @@ mod tests {
             refresh_markers_after_repair(&dir, "GenshinImpact.exe", &state).unwrap();
 
         assert!(!omitted, "the omit status must flip back");
-        assert_eq!(markers.len(), state.markers.len() + 1);
+        assert_eq!(markers.len(), state.plan.markers.len() + 1);
         assert_eq!(markers[0].value, girpr_digest::md5_hex(fresh));
         assert_eq!(
             &markers[1..],
-            &state.markers[..],
+            &state.plan.markers[..],
             "the other markers stay put"
         );
     }
@@ -671,7 +666,7 @@ mod tests {
             refresh_markers_after_repair(&dir, "GenshinImpact.exe", &state).unwrap();
 
         assert!(omitted);
-        assert_eq!(markers.len(), state.markers.len() - 1);
+        assert_eq!(markers.len(), state.plan.markers.len() - 1);
         assert!(
             markers
                 .iter()

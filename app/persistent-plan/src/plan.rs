@@ -121,14 +121,16 @@ pub fn build_plan(
 
     mirrors.sort_by(|a, b| a.0.cmp(&b.0));
 
+    // Render the block once. The caller publishes these exact bytes after the
+    // base repair, rather than rendering the same dispatcher values again; the
+    // post-repair hash replacement is the only intentional difference.
     let markers = render_markers(exe_file_name, dispatch, res_versions_streaming)?;
-    let marker_paths: Vec<String> = markers.iter().map(|m| m.path.clone()).collect();
 
     let mut expected: Vec<String> = assets
         .iter()
         .map(|a| a.rel.clone())
         .chain(mirrors.iter().map(|(rel, _)| rel.clone()))
-        .chain(marker_paths.iter().cloned())
+        .chain(markers.iter().map(|m| m.path.clone()))
         .collect();
     expected.sort();
     let mut seen_rels = std::collections::HashSet::new();
@@ -137,7 +139,7 @@ pub fn build_plan(
     Ok(PersistentPlan {
         assets,
         mirrors,
-        marker_paths,
+        markers,
         expected_rels: expected,
         total_bytes,
     })
@@ -241,7 +243,8 @@ mod tests {
                 .1,
             SILENCE
         );
-        assert_eq!(plan.marker_paths.len(), 8);
+        assert_eq!(plan.markers.len(), 8);
+        assert_eq!(plan.marker_paths().count(), 8);
         assert_eq!(plan.expected_rels.len(), 5 + 3 + 8);
         assert!(
             plan.rels()
@@ -272,6 +275,28 @@ mod tests {
             .find(|(rel, _)| rel.contains("data_versions_persist"))
             .unwrap();
         assert_eq!(data_mirror.1, DATA);
+    }
+
+    #[test]
+    fn the_plan_carries_the_single_marker_render() {
+        let source = b"res_versions_streaming bytes";
+        let dispatch = dispatch();
+        let plan = build_plan(
+            "GenshinImpact.exe",
+            &dispatch,
+            &HashMap::new(),
+            inputs(),
+            Some(source),
+        )
+        .unwrap();
+        // One render feeds both the expected set and the post publish: the
+        // bytes and their pinned order must be exactly the marker render's.
+        assert_eq!(
+            plan.markers,
+            render_markers("GenshinImpact.exe", &dispatch, Some(source)).unwrap()
+        );
+        assert_eq!(plan.markers[0].value, girpr_digest::md5_hex(source));
+        assert!(plan.rels().any(|rel| rel == plan.markers[0].path.as_str()));
     }
 
     #[test]

@@ -95,8 +95,10 @@ pub struct PersistentPlan {
     /// Raw, already-verified manifest bytes paired with their mirror rel.
     /// Sorted by rel. The plan half never writes them.
     pub mirrors: Vec<(String, Vec<u8>)>,
-    /// Cleaned rels of every marker file the post phase writes.
-    pub marker_paths: Vec<String>,
+    /// The marker block, rendered once by the plan and published by the post
+    /// phase. The deliberately different post-repair hash render replaces only
+    /// the first entry after the base repair has run.
+    pub markers: Vec<MarkerSet>,
     /// Assets + mirrors + marker paths, for the purge keep-set. Sorted, deduped.
     pub expected_rels: Vec<String>,
     /// Sum of the deduplicated asset sizes. Mirrors and markers are not counted:
@@ -105,6 +107,11 @@ pub struct PersistentPlan {
 }
 
 impl PersistentPlan {
+    /// Cleaned rels of the marker block, in the pinned render order.
+    pub fn marker_paths(&self) -> impl Iterator<Item = &str> {
+        self.markers.iter().map(|m| m.path.as_str())
+    }
+
     /// Cleaned rels currently expected to exist under the game directory.
     pub fn rels(&self) -> impl Iterator<Item = &str> {
         self.expected_rels.iter().map(String::as_str)
