@@ -62,11 +62,22 @@ fn hyp_client_for(ctx: &RunCtx) -> Result<HypClient> {
     let (hyp, sophon) = ctx.api_bases();
     let (default_hyp, default_sophon) = production_bases(ctx.biz.endpoints().0);
     let backoff = ctx.backoff.clone();
+    // One client serves the API routes and every file's chunk fetches. Keep
+    // enough idle sockets for the peak window without changing that window.
+    let idle = super::super::file::chunk_host_idle_cap(ctx.jobs);
     match (hyp, sophon) {
-        (Some(h), Some(s)) => HypClient::new_with_bases(ctx.biz, h, s, backoff.clone()),
-        (Some(h), None) => HypClient::new_with_bases(ctx.biz, h, default_sophon, backoff.clone()),
-        (None, Some(s)) => HypClient::new_with_bases(ctx.biz, default_hyp, s, backoff.clone()),
-        (None, None) => HypClient::new_with_bases(ctx.biz, default_hyp, default_sophon, backoff),
+        (Some(h), Some(s)) => {
+            HypClient::new_with_bases_and_idle(ctx.biz, h, s, backoff.clone(), idle)
+        }
+        (Some(h), None) => {
+            HypClient::new_with_bases_and_idle(ctx.biz, h, default_sophon, backoff.clone(), idle)
+        }
+        (None, Some(s)) => {
+            HypClient::new_with_bases_and_idle(ctx.biz, default_hyp, s, backoff.clone(), idle)
+        }
+        (None, None) => {
+            HypClient::new_with_bases_and_idle(ctx.biz, default_hyp, default_sophon, backoff, idle)
+        }
     }
 }
 

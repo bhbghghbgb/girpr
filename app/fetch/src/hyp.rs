@@ -38,6 +38,11 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// the bound is a fixed window from the start of the read.
 const JSON_BODY_IDLE: Duration = Duration::from_secs(30);
 
+/// Kept-alive connections per host when the caller has no concurrency to size
+/// against. One client serves the API, the manifests and the chunk host; a
+/// caller with many files in flight passes its own cap instead.
+pub const DEFAULT_MAX_IDLE_PER_HOST: usize = 16;
+
 /// Minimal HYP client (Starward parity): getGameConfigs / getGameBranches /
 /// getBuild (latest + local) / getPatchBuild / getGameDeprecatedFileConfigs.
 /// Endpoint shapes follow `HoYoPlayClient` (hyp vs sophon bases, `launcher_id` +
@@ -292,11 +297,32 @@ impl HypClient {
         sophon_base: String,
         backoff: BackoffPolicy,
     ) -> Result<Self> {
+        Self::new_with_bases_and_idle(
+            biz,
+            hyp_base,
+            sophon_base,
+            backoff,
+            DEFAULT_MAX_IDLE_PER_HOST,
+        )
+    }
+
+    /// Same endpoints, with an explicit idle-pool cap. The repair pipeline
+    /// derives the cap from its file concurrency so a surplus connection is
+    /// returned to the pool instead of closed at high `--jobs`. This changes
+    /// only the *idle* pool: the number of in-flight requests is still bounded
+    /// by the caller's file/chunk windows.
+    pub fn new_with_bases_and_idle(
+        biz: Biz,
+        hyp_base: String,
+        sophon_base: String,
+        backoff: BackoffPolicy,
+        max_idle_per_host: usize,
+    ) -> Result<Self> {
         let (_, launcher_id, game_id) = biz.endpoints();
         let (channel, sub_channel, _) = biz.channel_tuple();
         let client = reqwest::Client::builder()
             .user_agent(USER_AGENT)
-            .pool_max_idle_per_host(16)
+            .pool_max_idle_per_host(max_idle_per_host)
             .connect_timeout(CONNECT_TIMEOUT)
             .build()
             .context("build http client")?;

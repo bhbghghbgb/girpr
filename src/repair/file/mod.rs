@@ -107,6 +107,29 @@ use self::inplace::trim_is_free;
 /// Max attempts per file before it is counted as failed.
 const MAX_ATTEMPTS: u32 = 5;
 
+/// How many downloaded chunks one file may fetch and decode at once.
+///
+/// The bound is per in-flight chunk, not per staged byte: each window task
+/// streams straight into its own file handle at the chunk's offset, so no
+/// decoded chunk is held in RAM and the extra memory is one decoder's worth
+/// per task. Ordering-sensitive layouts (an overlap or the salvage tier) and
+/// the temp path never use this window — they keep the single-handle,
+/// single-chunk write order their correctness depends on.
+pub(super) const CHUNK_FETCH_WINDOW: usize = 4;
+
+/// Idle connections to keep for a host shared by all file tasks.
+///
+/// Peak in-flight chunk fetches are `jobs × CHUNK_FETCH_WINDOW`; the client
+/// also serves the API and manifest routes on the same pool. Sizing the idle
+/// cap to that peak keeps surplus sockets available instead of closing them
+/// after each burst. It does not open connections by itself: the active window
+/// above is the only thing that decides how many requests are in flight.
+pub(super) fn chunk_host_idle_cap(jobs: usize) -> usize {
+    CHUNK_FETCH_WINDOW
+        .saturating_mul(jobs)
+        .max(girpr_fetch::hyp::DEFAULT_MAX_IDLE_PER_HOST)
+}
+
 /// Total backoff a single file may spend across its whole retry tree.
 ///
 /// Every file attempt can start a fresh five-attempt retry per chunk, so the
@@ -1002,6 +1025,17 @@ mod tests {
     use crate::util::symlink_support::{
         require_symlink, symlink_fixture_decision, try_symlink_dir,
     };
+
+    #[test]
+    fn the_idle_pool_cap_tracks_peak_chunk_concurrency_without_changing_it() {
+        assert_eq!(
+            chunk_host_idle_cap(4),
+            girpr_fetch::hyp::DEFAULT_MAX_IDLE_PER_HOST,
+            "the default job count keeps the historical cap"
+        );
+        assert_eq!(chunk_host_idle_cap(64), 64 * CHUNK_FETCH_WINDOW);
+        assert_eq!(chunk_host_idle_cap(usize::MAX), usize::MAX);
+    }
 
     /// The resolution table, as a table.
     ///

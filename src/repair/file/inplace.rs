@@ -15,8 +15,8 @@ use futures_util::StreamExt;
 use super::mode::{open_inplace, open_rw};
 use super::temp::{DownloadedChunk, write_downloaded_chunk};
 use super::{
-    ChunkStats, FileCtx, FileWrites, Inplace, PlannedFile, copy_within, reusable_verdict, write_at,
-    zero_fill,
+    CHUNK_FETCH_WINDOW, ChunkStats, FileCtx, FileWrites, Inplace, PlannedFile, copy_within,
+    reusable_verdict, write_at, zero_fill,
 };
 use crate::repair::diagnostics;
 use crate::repair::reuse;
@@ -30,16 +30,6 @@ use girpr_chunk_verify::{
 };
 use girpr_repair_plan::FileId;
 use girpr_repair_policy::RepairMode;
-
-/// How many downloaded chunks one file may fetch and decode at once.
-///
-/// The bound is per in-flight chunk, not per staged byte: each window task
-/// streams straight into its own file handle at the chunk's offset, so no
-/// decoded chunk is held in RAM and the extra memory is one decoder's worth
-/// per task. Ordering-sensitive layouts (an overlap or the salvage tier) and
-/// the temp path never use this window — they keep the single-handle,
-/// single-chunk write order their correctness depends on.
-const CHUNK_FETCH_WINDOW: usize = 4;
 
 /// Repair one file **in place**.
 ///
