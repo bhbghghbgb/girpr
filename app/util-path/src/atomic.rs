@@ -162,8 +162,17 @@ pub fn write_atomic_with(
     // component, so the temp is created in the current directory instead.
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
     if let Some(parent) = parent {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("create dir {}", parent.display()))?;
+        // `create_dir_all` on an existing directory only fails `mkdir` with
+        // EEXIST and then stats it again. One stat here is enough to prove the
+        // parent is there, so repeated publishes into a known directory skip
+        // that redundant mkdir. A missing parent still takes `create_dir_all`,
+        // so first writes keep their recursive creation; a parent removed
+        // afterwards fails at the temp claim exactly as it did before. The
+        // temp naming, persist and sync ordering below are untouched.
+        if !parent.is_dir() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("create dir {}", parent.display()))?;
+        }
     }
     let dir = parent.unwrap_or_else(|| Path::new("."));
     let mut tmp = ClaimedTemp::claim(dir, DEFAULT_TEMP_PREFIX, "")
@@ -359,6 +368,27 @@ mod tests {
             ["plan.json"],
             "the temp is renamed away, not left beside the target"
         );
+    }
+
+    /// Repeated publishes into a parent that already exists keep the whole
+    /// protocol: the known-parent check skips only the redundant mkdir, not the
+    /// temp claim, the persist, or the caller's durable choice.
+    #[test]
+    fn repeated_publishes_into_an_existing_parent_keep_the_full_protocol() {
+        let d = dir("repeat_publish");
+        let nested = d.join("nested");
+        let path = nested.join("config.ini");
+        for (i, durable) in [false, true, false].into_iter().enumerate() {
+            let bytes = format!("[General]\nversion={i}\n");
+            write_atomic(&path, bytes.as_bytes(), durable).unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), bytes.as_bytes());
+            assert!(nested.is_dir(), "the parent stays a directory");
+            assert_eq!(
+                entries(&nested),
+                ["config.ini"],
+                "no temp is left beside the published file"
+            );
+        }
     }
 
     /// A failure while the bytes are being written removes the temp and leaves
