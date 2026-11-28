@@ -30,9 +30,9 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T15 | `tasks/T15-girsync-dry-run-snapshot.md` | completed | perf(cache): serve many reads from one entries snapshot; perf(girsync): read dry-run phase A from one cache snapshot | Deviated from proposed get_many_borrowed map: held `EntriesSnapshot` read transaction serves exact/alternate/key lookups (201→1 or 401→1 transactions); CACHE_READS seam, alt-case behaviour and sidecar lock/backup protocol unchanged. Reviewed and kept at CP7. |
 | T16 | `tasks/T16-girsync-memory-hygiene.md` | completed | perf(cache): borrow digest pairs straight into the row on decode; perf(girsync): bound plan debug lists and drop per-file algo Vec; fix(girsync): keep the Result spelling in the hashed trace field | Borrowing serde visitor removes two allocations per known digest with byte-identical postcard output; plan debug lines capped at 32 entries with omitted totals; per-file algo Vec replaced by an allocation-free Debug adapter. Reviewed and fixed at CP7 (trace field spelling restored to `Ok(...)`/`Err(...)`). |
 | T17 | `tasks/T17-materialize-rebuild-only.md` | completed | perf(capture): make materialize rebuild-only by default | New `rebuild_from_bundle` seam builds chunks and decodes once; `materialize` uses it by default with `materialize --verify` opting into the untouched verifier path; both share `write_rebuilt`. Reduced summary names skipped checks and reports `agrees_with_recording=not_checked`. Reviewed and kept at CP8. |
-| T18 | `tasks/T18-a6-decode-digests.md` | pending review | perf(capture): record stored-byte digests in the memoized decode; perf(capture): derive A6 from the rebuild's one blob read; perf(capture): hash stored bytes only when A6 asks for digests | One memoized decode records stored-byte digests for A6 (8→4 reads/decodes on fixture); A6 falls back to the original read for blobs the rebuild never decoded; output strings/order, A16 proof and full-verify path unchanged; peak RSS flat. FU64 resolved. |
-| T19 | `tasks/T19-bundle-parse-render.md` | pending review | perf(capture): read and parse each bundle document once; perf(capture): render close-out documents once per capture; test(capture): pin incremental selfcheck rows against a full rebuild | Narrow version probe + one typed parse per document; close-out drafts A16 row before writing so four documents render once (7→4 writes); document bytes, diagnosis order, A16 digest calls (16) and two-pass convergence unchanged. |
-| T20 | `tasks/T20-streaming-sidecars.md` | todo | — | — |
+| T18 | `tasks/T18-a6-decode-digests.md` | completed | perf(capture): record stored-byte digests in the memoized decode; perf(capture): derive A6 from the rebuild's one blob read; perf(capture): hash stored bytes only when A6 asks for digests | One memoized decode records stored-byte digests for A6 (8→4 reads/decodes on fixture); A6 falls back to the original read for blobs the rebuild never decoded; output strings/order, A16 proof and full-verify path unchanged; peak RSS flat. FU64 resolved. Reviewed and kept at CP9. |
+| T19 | `tasks/T19-bundle-parse-render.md` | completed | perf(capture): read and parse each bundle document once; perf(capture): render close-out documents once per capture; test(capture): pin incremental selfcheck rows against a full rebuild | Narrow version probe + one typed parse per document; close-out drafts A16 row before writing so four documents render once (7→4 writes); document bytes, diagnosis order, A16 digest calls (16) and two-pass convergence unchanged. Reviewed and kept at CP9; `documents_written` diagnostic drop of 3 is the deliberate A3-permitted shrink. |
+| T20 | `tasks/T20-streaming-sidecars.md` | in progress | — | — |
 | T21 | `tasks/T21-tree-walk-reuse.md` | todo | — | — |
 | T22 | `tasks/T22-micro-allocations.md` | todo | — | — |
 | T23 | `tasks/T23-loopback-shared-runtime.md` | todo | — | — |
@@ -51,7 +51,7 @@ Status values: `open`, `done`.
 | CP6 | T13 | done | T13 kept; no fixes or reverts; fold rule, collision order and published plan output verified. |
 | CP7 | T14–T16 | done | T14 and T15 kept; T16 fixed (hashed trace `Result` spelling restored); no reverts; byte contracts and diagnostic spelling verified. |
 | CP8 | T17 | done | T17 kept; no fixes or reverts; written bytes, A16 proof, reduced summary and full-verify path verified. |
-| CP9 | T18–T19 | open | — |
+| CP9 | T18–T19 | done | Both kept; no fixes or reverts; A6 independence, document bytes, diagnosis order, A16 proof and baseline summary verified. |
 | CP10 | T20–T23 | open | — |
 
 ## Follow-ups
@@ -132,6 +132,8 @@ table with a one-line reason in persistent context below.
 | FU71 | T19 | Audit other JSON double-parse sites for the narrow-version-probe seam, updating their error-text contracts in the same change. | proposed |
 | FU72 | T19 | Consider avoiding the second tree walk in close-out by carrying the three documents' in-memory digests into the first pass; needs a fresh review of the A16 proof contract. | proposed |
 | FU73 | T19 | Expose close-out write counts as structured diagnostics only if an operator need appears; requires a diagnostic-contract update. | proposed |
+| FU74 | CP9 review | Stale intra-doc link to `schema_version_of` in `tools/capture/src/verify/bundle.rs` (function removed by T19); point it at `probe_manifest`/`Bundle::open`. | proposed |
+| FU75 | CP9 review | Stale internal comment in `tools/capture/src/run/mod.rs` saying the two close-out documents are written twice; T19 writes each once. Update in a maintenance sweep. | proposed |
 
 ## Maintenance
 
