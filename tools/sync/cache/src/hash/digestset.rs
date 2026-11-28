@@ -16,6 +16,7 @@
 //! rule rather than borrowing one of theirs.
 
 use super::algo::HashAlg;
+use serde::de::{SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, ser::SerializeSeq};
 
 /// Whether two names are the same name.
@@ -420,18 +421,25 @@ impl std::fmt::Debug for DigestSet {
 /// cannot be spelled a second way.
 impl Serialize for DigestSet {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // Foreign names are sorted so two rows carrying the same entries encode
-        // to the same bytes regardless of the order they were inserted in — the
-        // same determinism the old wire format had.
-        let mut foreign: Vec<(&str, &[u8])> = self.foreign_iter().collect();
-        foreign.sort_by_key(|(name, _)| *name);
-
         let mut seq = serializer.serialize_seq(Some(self.len()))?;
         for (algo, digest) in self.iter() {
             seq.serialize_element(&(algo.as_str(), digest))?;
         }
-        for (name, digest) in foreign {
-            seq.serialize_element(&(name, digest))?;
+        // Foreign names are sorted so two rows carrying the same entries encode
+        // to the same bytes regardless of the order they were inserted in — the
+        // same determinism the old wire format had. Zero or one entry is already
+        // in that order, so those shapes write straight from the arm and need no
+        // scratch vector.
+        match self.foreign.as_slice() {
+            [] => {}
+            [(name, digest)] => seq.serialize_element(&(&**name, digest.as_slice()))?,
+            _ => {
+                let mut foreign: Vec<(&str, &[u8])> = self.foreign_iter().collect();
+                foreign.sort_by_key(|(name, _)| *name);
+                for (name, digest) in foreign {
+                    seq.serialize_element(&(name, digest))?;
+                }
+            }
         }
         seq.end()
     }
@@ -439,22 +447,41 @@ impl Serialize for DigestSet {
 
 impl<'de> Deserialize<'de> for DigestSet {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let pairs = Vec::<(String, Vec<u8>)>::deserialize(deserializer)?;
-        let mut set = DigestSet::default();
-        for (name, digest) in pairs {
-            // **Never reject an algorithm name.** This is the whole forward-compat
-            // guarantee: a row written by a build that knows `blake3` has to stay
-            // readable here, so an unrecognised name is carried under the exact
-            // spelling it was written with. `insert_named` also routes a known
-            // name with an unexpected digest length into `foreign`, which is what
-            // a map did and what keeps a corrupt row a reported difference rather
-            // than a hard failure.
-            set.insert_named(&name, &digest);
+        struct Pairs;
+
+        impl<'de> Visitor<'de> for Pairs {
+            type Value = DigestSet;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a sequence of (name, digest) pairs")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut set = DigestSet::default();
+                // Each pair is borrowed straight out of the input. A known name
+                // reaches its fixed slot with no `String` and no `Vec<u8>` built
+                // and thrown away; only a foreign entry allocates, and it then
+                // allocates exactly the buffers the row keeps. Feeding the pairs
+                // one at a time also avoids the intermediate vector of pairs.
+                while let Some((name, digest)) = seq.next_element::<(&'de str, &'de [u8])>()? {
+                    // **Never reject an algorithm name.** This is the whole
+                    // forward-compat guarantee: a row written by a build that
+                    // knows `blake3` has to stay readable here, so an unrecognised
+                    // name is carried under the exact spelling it was written with.
+                    // `insert_named` also routes a known name with an unexpected
+                    // digest length into `foreign`, which is what a map did and
+                    // what keeps a corrupt row a reported difference rather than
+                    // a hard failure.
+                    set.insert_named(name, digest);
+                }
+                // The row is finished here, so the arm gives back the room it
+                // grew into: a vector grows in steps, and a row that carries one
+                // unknown name would otherwise hold room for four.
+                set.shrink_to_fit();
+                Ok(set)
+            }
         }
-        // The row is finished here, so the arm gives back the room it grew into:
-        // a vector grows in steps, and a row that carries one unknown name would
-        // otherwise hold room for four.
-        set.shrink_to_fit();
-        Ok(set)
+
+        deserializer.deserialize_seq(Pairs)
     }
 }

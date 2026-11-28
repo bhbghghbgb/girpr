@@ -139,6 +139,36 @@ mod tests {
         assert_eq!(encode_rec(&file_rec()).unwrap(), want);
     }
 
+    /// A row with exactly one foreign name writes straight from the arm rather
+    /// than through the sorted scratch vector. The bytes must still be the ones
+    /// the collect-and-sort path produced: known entries in canonical order,
+    /// then the single foreign entry, all counted by the same varint.
+    #[test]
+    fn a_single_foreign_name_is_wire_identical_to_a_sorted_vec() {
+        let md5 = [1u8; 16];
+        let sha256 = [2u8; 32];
+        let blake3 = [7u8; 32];
+        let mut rec = file_rec();
+        rec.hashes.insert_named("blake3", &blake3);
+
+        let mut want = vec![FMT_V2];
+        want = postcard::to_extend(
+            &(
+                "file",
+                42u64,
+                123_456_789i64,
+                vec![
+                    ("md5", &md5[..]),
+                    ("sha256", &sha256[..]),
+                    ("blake3", &blake3[..]),
+                ],
+            ),
+            want,
+        )
+        .unwrap();
+        assert_eq!(encode_rec(&rec).unwrap(), want);
+    }
+
     /// An unknown name is carried, and it lands **after** the known ones rather
     /// than interleaving them — the one place this layout reorders entries. The
     /// meaning does not change, the bytes stay deterministic, and nothing
