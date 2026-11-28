@@ -62,36 +62,33 @@ table with a one-line reason in persistent context below.
 
 | ID | Source | Recommendation | Status |
 | --- | --- | --- | --- |
-| FU1 | T01 | Expose the per-file retry budget as a `RunCtx`/CLI knob if production shows 5 s is too tight or too loose; `--help` and golden updates in the same change. | proposed |
-| FU2 | T01 | Consider a true wall-clock `Instant` deadline if slow-but-non-sleeping requests dominate a failing file; different policy requiring contract review of attempt counts and first-error ordering. | proposed |
-| FU3 | T01 | Record budget exhaustion in structured diagnostics if operators need visibility; diagnostic contracts and tests would need updating. | proposed |
-| FU4 | CP1 review, T03 | `Driver::drive`'s `on_wait` callback reports the scheduled/honored delay, not the granted post-budget sleep; no production caller logs it today. Document or adjust this seam if wait logging is added later. | proposed |
-| FU5 | T02 | If persistent 5xx on JSON metadata routes costs measurable backoff, add a small dedicated sleep budget scoped to the JSON client, reusing `BackoffPolicy::with_budget`, with attempt/error-text tests updated in the same change. | proposed |
-| FU6 | T02 | Decide whether `--fail-fast` should also bound JSON metadata retries; today it caps per-file attempts only, so a persistent API 503 still costs four backoffs before the run fails. | proposed |
-| FU7 | T02 | Add a fixture variant returning `200` with a genuinely non-JSON body so first-attempt parse-fatal behaviour stays directly testable after `BranchFailure::NonJson` was re-documented as a transient 500. | proposed |
-| FU8 | T03 | Wire `Step::RetryAfter` into gircap's fetcher (it already has a client-level timeout and records response headers) if one 429 policy is wanted across both tools. | proposed |
-| FU9 | T03 | Support the HTTP-date spelling of `Retry-After` behind an explicit clock injection if field servers send it. | proposed |
-| FU10 | T03 | Consider a CLI/`RunCtx` knob for `DISPATCH_GET_DEADLINE` (with `--help` and golden updates) if 30 s proves too tight or too loose. | proposed |
-| FU11 | T03 | Add fixed deadlines to streamed blob/hotfix body reads (`sophon/stream.rs`, `persistent::fetch_to_temp`), which have byte caps but no time bound; large downloads must not be aborted casually. | proposed |
-| FU12 | T04 | Attach the budget permit to the fetched manifest so bytes retained in the `FuturesOrdered` result buffer stay charged through parse; today retained bytes are bounded by three descriptors × 16 MiB. | proposed |
-| FU13 | T04 | If latest-only runs regress from the 4→2 per-pool cap, expose the `with_permits` split as a `RunCtx`/CLI knob with `--help` and golden updates, or evaluate a 3+1 split with fresh measurements. | proposed |
-| FU14 | T04 | Apply the prefetch wrapper to gircap's dispatcher path if it wants one 429/metadata policy across both tools. | proposed |
-| FU15 | T04 | Re-measure wall and cumulative CPU/syscall counts on a second host before treating the fan-out ratios as portable. | proposed |
-| FU16 | T05 | The `getBuild(local)` JSON request still runs on an up-to-date install; removing it would change the published `local_manifest=ok` diagnostic and skip the local tag check, so it needs a contract review. | proposed |
-| FU17 | T05 | Re-measure on a second host and with a multi-manifest production-sized fixture; decoded-memory savings scale with manifest count. | proposed |
-| FU18 | T05 | If production servers return a different manifest under the same tag (hotfix rebuilds), key the gate on build id rather than tag, retaining the local lookup. | proposed |
-| FU19 | T05 | Optionally record whether reuse came from latest or local manifests in structured diagnostics if operators need that visibility. | proposed |
-| FU20 | T06 | Expose the HTTP idle-pool cap as a CLI/`RunCtx` knob if high `--jobs` keep-alive counts worry operators; `--help` and goldens need updating in the same change. | proposed |
-| FU21 | T06 | Re-measure on a second host and a production-sized (~10⁵ chunk) fixture before treating the wall figures as portable. | proposed |
-| FU22 | T06 | Apply the pooled decoder to manifest/patch blob fetches if a run fetches many manifests. | proposed |
-| FU23 | T06 | Consider structured diagnostics for peak in-flight sockets if operators need visibility; diagnostic contract update required. | proposed |
-| FU24 | T06 | Record the failed-attempt decoder context on cancellation as well as normal completion if cancellation becomes frequent; today a dropped future lets that context be recreated. | proposed |
-| FU25 | T07 | Re-measure wall and cumulative time on a second host and a production-sized (~10⁵-chunk) fixture before treating the open-count ratios as portable. | proposed |
-| FU26 | T07 | Add structured diagnostics for peak pooled handles / open count if operators want visibility; needs a diagnostic-contract and test update. | proposed |
-| FU27 | T07 | Reconsider raising `MAX_CHUNK_WINDOW` above 16 only with SSD-specific measurements; this host showed no meaningful gain at 16. | proposed |
-| FU28 | T07 | Consider a `RunCtx`-only seam for embedders that want a non-CLI chunk-window knob, if that use case appears. | proposed |
-| FU29 | CP3 review | When `local_version == latest` but `local_build` is `None`, the T05 gate still builds a full reuse map from latest manifests while reporting `local_manifest=unavailable` and "full-fetch fallback" text; consider gating also on `local_build.is_some()` or reconciling the documented meaning. | proposed |
-| FU30 | CP3 review | T07's `open_window_handle` error text now names the first chunk id rather than the chunk whose open actually failed; restore the specific id or document the pooled-open wording. | proposed |
+| FU1 | T01 | Expose the per-file retry budget as a `RunCtx`/CLI knob if production shows 5 s is too tight or too loose; `--help` and golden updates in the same change. | declined |
+| FU2 | T01 | Consider a true wall-clock `Instant` deadline if slow-but-non-sleeping requests dominate a failing file; different policy requiring contract review of attempt counts and first-error ordering. | declined |
+| FU3 | T01 | Record budget exhaustion in structured diagnostics if operators need visibility; diagnostic contracts and tests would need updating. | declined |
+| FU4 | CP1 review, T03 | `Driver::drive`'s `on_wait` callback reports the scheduled/honored delay, not the granted post-budget sleep; no production caller logs it today. Document or adjust this seam if wait logging is added later. | declined |
+| FU6 | T02 | Decide whether `--fail-fast` should also bound JSON metadata retries; today it caps per-file attempts only, so a persistent API 503 still costs four backoffs before the run fails. | declined |
+| FU7 | T02 | Add a fixture variant returning `200` with a genuinely non-JSON body so first-attempt parse-fatal behaviour stays directly testable after `BranchFailure::NonJson` was re-documented as a transient 500. | accepted — Batch B |
+| FU8 | T03 | Wire `Step::RetryAfter` into gircap's fetcher (it already has a client-level timeout and records response headers) if one 429 policy is wanted across both tools. | declined |
+| FU9 | T03 | Support the HTTP-date spelling of `Retry-After` behind an explicit clock injection if field servers send it. | declined |
+| FU10 | T03 | Consider a CLI/`RunCtx` knob for `DISPATCH_GET_DEADLINE` (with `--help` and golden updates) if 30 s proves too tight or too loose. | declined |
+| FU11 | T03 | Add fixed deadlines to streamed blob/hotfix body reads (`sophon/stream.rs`, `persistent::fetch_to_temp`), which have byte caps but no time bound; large downloads must not be aborted casually. | declined |
+| FU12 | T04 | Attach the budget permit to the fetched manifest so bytes retained in the `FuturesOrdered` result buffer stay charged through parse; today retained bytes are bounded by three descriptors × 16 MiB. | accepted — Batch B |
+| FU13 | T04 | If latest-only runs regress from the 4→2 per-pool cap, expose the `with_permits` split as a `RunCtx`/CLI knob with `--help` and golden updates, or evaluate a 3+1 split with fresh measurements. | declined |
+| FU15 | T04 | Re-measure wall and cumulative CPU/syscall counts on a second host before treating the fan-out ratios as portable. | declined |
+| FU16 | T05 | The `getBuild(local)` JSON request still runs on an up-to-date install; removing it would change the published `local_manifest=ok` diagnostic and skip the local tag check, so it needs a contract review. | declined |
+| FU17 | T05 | Re-measure on a second host and with a multi-manifest production-sized fixture; decoded-memory savings scale with manifest count. | declined |
+| FU18 | T05 | If production servers return a different manifest under the same tag (hotfix rebuilds), key the gate on build id rather than tag, retaining the local lookup. | declined |
+| FU19 | T05 | Optionally record whether reuse came from latest or local manifests in structured diagnostics if operators need that visibility. | declined |
+| FU20 | T06 | Expose the HTTP idle-pool cap as a CLI/`RunCtx` knob if high `--jobs` keep-alive counts worry operators; `--help` and goldens need updating in the same change. | declined |
+| FU21 | T06 | Re-measure on a second host and a production-sized (~10⁵ chunk) fixture before treating the wall figures as portable. | declined |
+| FU22 | T06 | Apply the pooled decoder to manifest/patch blob fetches if a run fetches many manifests. | declined |
+| FU23 | T06 | Consider structured diagnostics for peak in-flight sockets if operators need visibility; diagnostic contract update required. | declined |
+| FU24 | T06 | Record the failed-attempt decoder context on cancellation as well as normal completion if cancellation becomes frequent; today a dropped future lets that context be recreated. | declined |
+| FU25 | T07 | Re-measure wall and cumulative time on a second host and a production-sized (~10⁵-chunk) fixture before treating the open-count ratios as portable. | declined |
+| FU27 | T07 | Reconsider raising `MAX_CHUNK_WINDOW` above 16 only with SSD-specific measurements; this host showed no meaningful gain at 16. | declined |
+| FU28 | T07 | Consider a `RunCtx`-only seam for embedders that want a non-CLI chunk-window knob, if that use case appears. | declined |
+| FU29 | CP3 review | When `local_version == latest` but `local_build` is `None`, the T05 gate still builds a full reuse map from latest manifests while reporting `local_manifest=unavailable` and "full-fetch fallback" text; consider gating also on `local_build.is_some()` or reconciling the documented meaning. | accepted — Batch A |
+| FU30 | CP3 review | T07's `open_window_handle` error text now names the first chunk id rather than the chunk whose open actually failed; restore the specific id or document the pooled-open wording. | accepted — Batch A |
 
 ## Maintenance
 
@@ -138,3 +135,15 @@ section rather than relying on conversation history.
 - PC9 — Follow-ups are bounded. A batching review decides worth, grouping and
   removal before any follow-up is implemented; the orchestrator records those
   decisions here and does not research code itself.
+- PC10 — After CP3 a batching review reduced 30 follow-ups to four accepted
+  items: Batch A = FU29 + FU30 (T05 local_build `None` gate vs diagnostic, and
+  T07 pooled-open error text naming the right chunk); Batch B = FU7 + FU12
+  (200/non-JSON fixture for first-attempt parse-fatal, and charging manifest
+  bytes through parse). Accepted batches are implemented only after all tasks
+  are terminal. Removed: FU5 (restates the dedicated JSON sleep budget T02
+  already declined), FU14 (duplicate of FU8), FU26 (duplicate of FU23).
+  Declined: speculative knobs or policy changes with no evidence (FU1, FU2,
+  FU6, FU8–FU11, FU13, FU18, FU20, FU22, FU24, FU27, FU28), diagnostics with
+  no operator need (FU3, FU19, FU23), a purely documentary seam (FU4), the
+  contract-risky removal of `getBuild(local)` (FU16), and re-measurements
+  already covered by PC3 (FU15, FU17, FU21, FU25).
