@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use super::materialize::Pair;
-use crate::assemble::PatchShape;
+use crate::assemble::{ChunkSource, DigestRecorder, PatchShape};
 use crate::emit::selfcheck::{Assertion, coverage, wording};
 
 use super::bundle::Bundle;
@@ -167,31 +167,41 @@ pub fn reverify(bundle: Bundle) -> Report {
         )
     });
 
-    // 2. A6, one row per stored blob.
-    rows.extend(super::checks::check_blobs(
-        &root,
-        &bundle.index,
-        bundle.manifest.max_decompressed_bytes,
-    ));
-
-    // 3. The closure check. A bundle whose blobs cannot rebuild both files is not
-    // closed, and that is the single most important thing this command reports -
-    // so it short-circuits: every row after this point would be about bytes that
-    // do not exist.
+    // 2/3. The rebuild and A6 now share one read and decode per blob.
+    //
     // Group the index once. The rebuild needs it for both sides of every
     // capture, and the plan/index cross-check below asks the same questions of
-    // the same references.
+    // the same references. The source records the digests of the stored bytes
+    // while it decodes them for the rebuild; A6 reads those observations rather
+    // than opening and decompressing the same blobs again. The rows are emitted
+    // in the same A16, A6, closure order as before even though they are derived
+    // after the rebuild: the closure check still short-circuits everything that
+    // would be about bytes that do not exist.
     let by_file = super::materialize::ChunksByFile::build(&bundle.index);
-    let rebuilt = match super::materialize::rebuild_all_with(
-        &by_file,
-        &root,
-        &bundle.index,
-        &bundle.patchmaps,
-        bundle.manifest.max_decompressed_bytes,
-    ) {
+    let ceiling = bundle.manifest.max_decompressed_bytes;
+    let recorded = DigestRecorder::new(&bundle.index);
+    let src = ChunkSource::from_index(&root, &bundle.index, ceiling)
+        .memoizing()
+        .recording(recorded.clone());
+    // Release the memoized decoded blobs as soon as the rebuild is done. A6
+    // needs only the small digest records, and the remaining checks have their
+    // own byte buffers; keeping the decode memo alive through them would raise
+    // peak residency without buying anything.
+    let rebuilt = {
+        let result = super::materialize::rebuild_pairs_from(&by_file, &src, &bundle.patchmaps);
+        drop(src);
+        result
+    };
+    let rebuilt = match rebuilt {
         Ok(p) => p,
         Err(e) => {
             tracing::error!(subject = "closure", error = %e, "the retained blobs cannot rebuild the bundle");
+            rows.extend(super::checks::check_blobs_with(
+                &root,
+                &bundle.index,
+                ceiling,
+                &recorded,
+            ));
             findings.push(e.clone());
             rows.push(Assertion::fail(
                 "A11",
@@ -217,6 +227,16 @@ pub fn reverify(bundle: Bundle) -> Report {
             };
         }
     };
+    rows.extend(super::checks::check_blobs_with(
+        &root,
+        &bundle.index,
+        ceiling,
+        &recorded,
+    ));
+
+    // The closure check above. A bundle whose blobs cannot rebuild both files is
+    // not closed, and that is the single most important thing this command
+    // reports; the error branch returned before any pair rows were added.
     for p in &rebuilt {
         let Some(map) = bundle.patchmaps.get(&p.capture_id) else {
             continue;

@@ -5,7 +5,7 @@ use std::path::Path;
 
 use rayon::prelude::*;
 
-use crate::assemble::{Decision, PatchMap};
+use crate::assemble::{BlobDigests, Decision, DigestRecorder, PatchMap};
 use crate::blobs::chunks::Set;
 use crate::blobs::props::BlobProps;
 use crate::blobs::{ChunkIndex, IndexedBlob};
@@ -29,6 +29,7 @@ use super::report::{A18, A18_ID, REDERIVED};
 /// A blob the index lists with no path is red, not skipped. `--no-chunk-blobs`
 /// produces exactly those, and `verify` reporting them as failures is what tells
 /// an operator that the bundle they are holding cannot be materialized.
+#[cfg(test)]
 pub fn check_blobs(root: &Path, index: &ChunkIndex, ceiling: u64) -> Vec<Assertion> {
     // Every blob is independent: A6 re-derives one row from one stored file, with
     // no shared state and no dependence on any other blob. The MD5 + SHA-256 +
@@ -50,8 +51,45 @@ pub fn check_blobs(root: &Path, index: &ChunkIndex, ceiling: u64) -> Vec<Asserti
     rows.into_iter().map(|(_, row)| row).collect()
 }
 
-/// A6 for one indexed blob: the single row the serial loop used to push inline.
-fn check_one_blob(root: &Path, b: &IndexedBlob, ceiling: u64) -> Assertion {
+/// A6 in `verify`, using the observations made during the rebuild's decode.
+///
+/// A blob the rebuild read has a record of the *stored file's* bytes; a blob it
+/// never decoded (no path, unusable, damaged, unreadable, or outside the
+/// patchmaps' closure) falls back to the same independent read `check_blobs`
+/// does. Nothing from the rebuilt files or the index is used to describe what
+/// is on disk, so A6 still checks the bundle against its own index.
+///
+/// Row order and wording are exactly those of the standalone `check_blobs`:
+/// the same sort by id, the same `describe_indexed` on the left, and a
+/// right-hand sentence built
+/// from the same four fields in the same order.
+pub(crate) fn check_blobs_with(
+    root: &Path,
+    index: &ChunkIndex,
+    ceiling: u64,
+    digests: &DigestRecorder,
+) -> Vec<Assertion> {
+    let mut rows: Vec<(&str, Assertion)> = index
+        .blobs
+        .par_iter()
+        .map(|b| {
+            let id = b.props.chunk_id.as_str();
+            (id, check_one_blob_with(root, b, ceiling, digests.get(id)))
+        })
+        .collect();
+    rows.sort_by(|a, b| a.0.cmp(b.0));
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
+/// The outcome of the branches that need no read: either the path to read, or
+/// the failure row that already says why there is nothing to read.
+enum Precheck<'a> {
+    Stored(&'a str),
+    Failed(Assertion),
+}
+
+/// The A6 branches that need no read, shared by both A6 walks.
+fn precheck(b: &IndexedBlob) -> Precheck<'_> {
     let id = b.props.chunk_id.as_str();
     let Some(rel) = b.props.stored_path.as_deref() else {
         let why = match b.props.why_unusable() {
@@ -60,25 +98,25 @@ fn check_one_blob(root: &Path, b: &IndexedBlob, ceiling: u64) -> Assertion {
             }
             None => "no path: the index lists it but nothing was stored".into(),
         };
-        return Assertion::fail(
+        return Precheck::Failed(Assertion::fail(
             "A6",
             crate::emit::selfcheck::wording("A6"),
             id,
             "a stored blob at a path",
             &why,
-        );
+        ));
     };
     // Defence in depth: `Bundle::open` refuses this shape before a reader
     // gets here, but A6 is also callable through `reverify` on an index a
     // caller built itself. The join must never be the first check.
     if let Some(problem) = crate::paths::relative_path_problem(rel) {
-        return Assertion::fail(
+        return Precheck::Failed(Assertion::fail(
             "A6",
             crate::emit::selfcheck::wording("A6"),
             rel,
             "a stored blob at a path inside the bundle",
             &format!("unsafe path: {problem}"),
-        );
+        ));
     }
     // **Bytes at a path are not a usable blob.** Version 3 keeps a partial
     // fetch and a blob whose measurement did not return, both with
@@ -86,14 +124,23 @@ fn check_one_blob(root: &Path, b: &IndexedBlob, ceiling: u64) -> Assertion {
     // it asks the same predicate assembly does rather than only whether the
     // file exists.
     if let Some(why) = b.props.why_unusable() {
-        return Assertion::fail(
+        return Precheck::Failed(Assertion::fail(
             "A6",
             crate::emit::selfcheck::wording("A6"),
             rel,
             "a complete, measured blob with a valid fetch",
             &why,
-        );
+        ));
     }
+    Precheck::Stored(rel)
+}
+
+/// A6 for one indexed blob: the single row the serial loop used to push inline.
+fn check_one_blob(root: &Path, b: &IndexedBlob, ceiling: u64) -> Assertion {
+    let rel = match precheck(b) {
+        Precheck::Stored(rel) => rel,
+        Precheck::Failed(row) => return row,
+    };
     let path = root.join(rel);
     match std::fs::read(&path) {
         Err(e) => Assertion::fail(
@@ -111,6 +158,38 @@ fn check_one_blob(root: &Path, b: &IndexedBlob, ceiling: u64) -> Assertion {
             &describe_bytes(&raw, ceiling),
         ),
     }
+}
+
+/// The same row from a digest recorded while the stored blob was decoded.
+fn check_one_blob_with(
+    root: &Path,
+    b: &IndexedBlob,
+    ceiling: u64,
+    recorded: Option<&BlobDigests>,
+) -> Assertion {
+    let rel = match precheck(b) {
+        Precheck::Stored(rel) => rel,
+        Precheck::Failed(row) => return row,
+    };
+    match recorded {
+        Some(d) => Assertion::check(
+            "A6",
+            crate::emit::selfcheck::wording("A6"),
+            rel,
+            &describe_indexed(&b.props),
+            &describe_recorded(d),
+        ),
+        None => check_one_blob(root, b, ceiling),
+    }
+}
+
+/// The recorded observation, in the exact shape [`describe_bytes`] writes for
+/// a frame that measured cleanly - one sentence, four fields, same order.
+fn describe_recorded(d: &BlobDigests) -> String {
+    format!(
+        "{} B md5 {} sha256 {} -> {} B md5 {}",
+        d.bytes, d.md5, d.sha256, d.decoded_len, d.decoded_md5
+    )
 }
 
 /// How `chunks/index.json` describes a stored blob, in one comparable string.
@@ -792,6 +871,7 @@ pub fn check_agreement(b: &Bundle, rows: &[Assertion]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assemble::{ChunkSource, DigestRecorder};
     use crate::blobs::props::BlobProps;
     use crate::manifest::proto::SophonChunk;
 
@@ -879,6 +959,62 @@ mod tests {
         assert!(!parallel[1].ok, "the unreadable blob fails");
         assert!(!parallel[2].ok, "the no-path blob fails");
         assert!(!parallel[3].ok, "the unsafe-path blob fails");
+    }
+
+    /// The rows A6 emits from the rebuild's recorded digests must be the rows
+    /// its own read would have emitted, across the green and every red branch.
+    /// A blob the rebuild never decoded has no record, so it takes the same
+    /// independent read here as it always did.
+    #[test]
+    fn recorded_a6_rows_match_direct_observation() {
+        let root = girpr_tempdir::TempDir::new("gircap-a6-shared", "equal");
+        let blobs = vec![
+            stored(&root, "aa", "chunks/aa/01", &[1u8; 64]),
+            stored(&root, "bb", "chunks/bb/02", &[2u8; 64]),
+            no_path("cc"),
+            unsafe_path("dd"),
+        ];
+        // No record for this one, so A6 must still call `std::fs::read` and
+        // produce the same "unreadable" sentence.
+        std::fs::remove_file(root.join("chunks/bb/02")).unwrap();
+        let index = ChunkIndex::build(blobs);
+        let ceiling = crate::config::DEFAULT_MAX_DECOMPRESSED_BYTES;
+        let recorded = DigestRecorder::new(&index);
+        let src = ChunkSource::from_index(&root, &index, ceiling).recording(recorded.clone());
+        for b in &index.blobs {
+            let _ = src.decoded(&b.props.chunk_id);
+        }
+        assert_eq!(
+            check_blobs_with(&root, &index, ceiling, &recorded),
+            check_blobs(&root, &index, ceiling),
+            "sharing the decode changed an A6 row"
+        );
+    }
+
+    /// A recorded row comes from the bytes read during the rebuild, not from a
+    /// later read: after the blob is gone, A6 still describes the bytes it saw.
+    #[test]
+    fn recorded_a6_row_does_not_re_read_the_blob() {
+        let root = girpr_tempdir::TempDir::new("gircap-a6-shared", "one-read");
+        let blob = stored(&root, "aa", "chunks/aa/01", &[9u8; 128]);
+        let path = root.join("chunks/aa/01");
+        let ceiling = crate::config::DEFAULT_MAX_DECOMPRESSED_BYTES;
+        let expected = describe_bytes(&std::fs::read(&path).unwrap(), ceiling);
+        let index = ChunkIndex::build(vec![blob]);
+        let recorded = DigestRecorder::new(&index);
+        let src = ChunkSource::from_index(&root, &index, ceiling).recording(recorded.clone());
+        src.decoded("aa").expect("the decode records the digests");
+        std::fs::remove_file(&path).unwrap();
+
+        let rows = check_blobs_with(&root, &index, ceiling, &recorded);
+        assert_eq!(rows.len(), 1);
+        assert!(
+            rows[0].ok,
+            "the stored bytes still check out: {:?}",
+            rows[0]
+        );
+        assert_eq!(rows[0].actual, expected, "the same four-field sentence");
+        assert_eq!(rows[0].expected, describe_indexed(&index.blobs[0].props));
     }
 
     /// The collection must remain correct under repeated runs with a genuinely

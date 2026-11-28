@@ -334,6 +334,20 @@ pub fn rebuild_all_with(
     max_decompressed_bytes: u64,
 ) -> Result<Vec<Pair>, String> {
     let src = ChunkSource::from_index(root, index, max_decompressed_bytes).memoizing();
+    rebuild_pairs_from(by_file, &src, patchmaps)
+}
+
+/// [`rebuild_all_with`] with the caller's [`ChunkSource`].
+///
+/// The verifier supplies a source that also records the digests of the stored
+/// bytes while they are decoded, so A6 can read those observations instead of
+/// reading and decompressing the same blobs a second time. Every other caller
+/// keeps the simple constructor above.
+pub fn rebuild_pairs_from(
+    by_file: &ChunksByFile<'_>,
+    src: &ChunkSource<'_>,
+    patchmaps: &BTreeMap<String, crate::assemble::PatchMap>,
+) -> Result<Vec<Pair>, String> {
     let mut names: Vec<&String> = patchmaps.keys().collect();
     names.sort();
     let mut out = Vec::new();
@@ -341,7 +355,7 @@ pub fn rebuild_all_with(
         let map = &patchmaps[name];
         let old = rebuild_side(
             by_file,
-            &src,
+            src,
             name,
             map.path.as_str(),
             map.old.as_ref(),
@@ -349,7 +363,7 @@ pub fn rebuild_all_with(
         )?;
         let new = rebuild_side(
             by_file,
-            &src,
+            src,
             name,
             map.path.as_str(),
             map.new.as_ref(),
