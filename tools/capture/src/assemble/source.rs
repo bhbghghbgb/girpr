@@ -7,11 +7,107 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::io::Write as _;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use crate::blobs::ChunkIndex;
 use crate::hash;
+
+/// What the stored bytes of one blob said when the rebuild decoded it.
+///
+/// Every field is re-derived from the file itself: the compressed pair from a
+/// digest of the bytes read off disk, the decompressed pair from the decoded
+/// buffer. Nothing here is copied from the index, which is why a verifier can
+/// still use these numbers as an independent A6 observation of the stored
+/// bytes even though the rebuild produced them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlobDigests {
+    /// `len(raw file bytes)`.
+    pub bytes: u64,
+    /// Lowercase hex `md5(raw)`.
+    pub md5: String,
+    /// Lowercase hex `sha256(raw)`.
+    pub sha256: String,
+    /// `len(decoded)`.
+    pub decoded_len: u64,
+    /// Lowercase hex `md5(decoded)`.
+    pub decoded_md5: String,
+}
+
+/// One cell per stored blob, filled on the decode that reads the blob.
+///
+/// `OnceLock` rather than a `Mutex`: the rebuild is serial, but the verifier's
+/// A6 walk is parallel and only *reads* these cells, so no lock is taken on
+/// that side. A blob nobody decodes has an empty cell, and a caller that wants
+/// its own observation simply re-reads it.
+#[derive(Debug, Clone, Default)]
+pub struct DigestRecorder {
+    cells: Arc<BTreeMap<String, OnceLock<BlobDigests>>>,
+}
+
+impl DigestRecorder {
+    /// Size the cells from the index; a blob that is never decoded costs one
+    /// empty cell, not a read.
+    pub fn new(index: &ChunkIndex) -> Self {
+        let cells = index
+            .blobs
+            .iter()
+            .filter(|b| b.props.stored_path.is_some())
+            .map(|b| (b.props.chunk_id.clone(), OnceLock::new()))
+            .collect();
+        Self {
+            cells: Arc::new(cells),
+        }
+    }
+
+    fn record(&self, chunk_id: &str, digests: BlobDigests) {
+        if let Some(cell) = self.cells.get(chunk_id) {
+            // A repeated decode would find the first observation already here;
+            // A6 must see one read of the stored bytes, not the last of many.
+            let _ = cell.set(digests);
+        }
+    }
+
+    /// The observation for one blob, if the rebuild decoded it.
+    pub fn get(&self, chunk_id: &str) -> Option<&BlobDigests> {
+        self.cells.get(chunk_id).and_then(OnceLock::get)
+    }
+}
+
+/// Hash every byte pulled from the reader on the way past.
+///
+/// The zstd decoder may stop at the end of a frame without pulling trailing
+/// bytes, so the caller drains the reader after the decode: the compressed
+/// digests describe the whole stored file, not just the part the frame needed.
+struct HashingReader<R> {
+    inner: R,
+    digests: hash::DualDigest,
+}
+
+impl<R> HashingReader<R> {
+    fn new(inner: R) -> Self {
+        Self {
+            inner,
+            digests: hash::DualDigest::new(),
+        }
+    }
+
+    fn finish(self) -> (hash::Digests, R) {
+        (self.digests.finish(), self.inner)
+    }
+}
+
+impl<R: std::io::Read> std::io::Read for HashingReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        if n != 0 {
+            // An in-memory digest sink cannot fail.
+            let _ = self.digests.write_all(&buf[..n]);
+        }
+        Ok(n)
+    }
+}
 
 /// Where decoded chunk bytes come from.
 ///
@@ -39,6 +135,11 @@ enum Inner<'i> {
         /// One cell per stored blob, filled on first decode, when
         /// [`ChunkSource::memoizing`] asked for it.
         cache: Option<BTreeMap<String, OnceLock<Vec<u8>>>>,
+        /// Optional record of the digests of the stored bytes, made during the
+        /// same decode. The verifier uses it for A6 so the blob is read and
+        /// decompressed once, not once for the rebuild and once again for the
+        /// check.
+        digests: Option<DigestRecorder>,
     },
     /// Already-decoded bytes, keyed by chunk id.
     Memory(BTreeMap<String, Vec<u8>>),
@@ -61,8 +162,22 @@ impl<'i> ChunkSource<'i> {
                 index,
                 ceiling,
                 cache: None,
+                digests: None,
             },
         }
+    }
+
+    /// Record each blob's compressed and decompressed digests as it is decoded.
+    ///
+    /// Only the bytes already being read are hashed, so this adds no second
+    /// read and no second decode. The values are observations of the stored
+    /// file, not of the index or of the rebuilt file, which is what lets a
+    /// verifier consume them for A6 without weakening that check.
+    pub fn recording(mut self, recorder: DigestRecorder) -> Self {
+        if let Inner::Disk { digests, .. } = &mut self.inner {
+            *digests = Some(recorder);
+        }
+        self
     }
 
     /// Keep every chunk this source decodes, so one referenced N times is read
@@ -109,6 +224,7 @@ impl<'i> ChunkSource<'i> {
                 root,
                 index,
                 ceiling,
+                digests,
                 ..
             } = std::mem::replace(&mut self.inner, Inner::Memory(BTreeMap::new()))
             else {
@@ -119,6 +235,7 @@ impl<'i> ChunkSource<'i> {
                 index,
                 ceiling,
                 cache: Some(cells),
+                digests,
             };
         }
         self
@@ -155,6 +272,7 @@ impl<'i> ChunkSource<'i> {
                 index,
                 ceiling,
                 cache,
+                digests,
             } => {
                 let cell = cache.as_ref().and_then(|c| c.get(chunk_id));
                 if let Some(held) = cell.and_then(OnceLock::get) {
@@ -200,20 +318,41 @@ impl<'i> ChunkSource<'i> {
                 // tiny false declaration is refused rather than materialised.
                 let file = std::fs::File::open(&path)
                     .map_err(|io| format!("open {}: {io}", path.display()))?;
-                let out = hash::zstd_decompress_from(
-                    std::io::BufReader::with_capacity(64 * 1024, file),
-                    &format!("chunk {chunk_id}"),
-                    Some(b.props.uncompressed_size),
-                    *ceiling,
-                )?;
-                if !b.props.md5_decompressed.is_empty() {
-                    let got = hash::md5_hex(&out);
-                    if got != b.props.md5_decompressed {
-                        return Err(format!(
-                            "chunk {chunk_id}: {rel} decodes to md5 {got}, the index says {}",
-                            b.props.md5_decompressed
-                        ));
-                    }
+                // Hash the compressed bytes as the decoder pulls them. The
+                // decoder can stop at the end of a frame, so drain the rest of
+                // the file afterwards: A6's compressed digests describe every
+                // stored byte, not only the frame the rebuild needed.
+                let mut hashed = HashingReader::new(file);
+                let out = {
+                    let reader = std::io::BufReader::with_capacity(64 * 1024, &mut hashed);
+                    hash::zstd_decompress_from(
+                        reader,
+                        &format!("chunk {chunk_id}"),
+                        Some(b.props.uncompressed_size),
+                        *ceiling,
+                    )?
+                };
+                std::io::copy(&mut hashed, &mut std::io::sink())
+                    .map_err(|io| format!("chunk {chunk_id}: {rel}: read failed: {io}"))?;
+                let (compressed, _) = hashed.finish();
+                let got = hash::md5_hex(&out);
+                if !b.props.md5_decompressed.is_empty() && got != b.props.md5_decompressed {
+                    return Err(format!(
+                        "chunk {chunk_id}: {rel} decodes to md5 {got}, the index says {}",
+                        b.props.md5_decompressed
+                    ));
+                }
+                if let Some(recorder) = digests {
+                    recorder.record(
+                        chunk_id,
+                        BlobDigests {
+                            bytes: compressed.bytes,
+                            md5: compressed.md5,
+                            sha256: compressed.sha256,
+                            decoded_len: out.len() as u64,
+                            decoded_md5: got.clone(),
+                        },
+                    );
                 }
                 match cell {
                     // `set` either stores the value or finds the cell already

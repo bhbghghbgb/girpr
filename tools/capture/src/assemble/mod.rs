@@ -15,7 +15,7 @@ mod types;
 
 // Preserve the module's existing public paths.
 pub use assembly::{AssemblyInput, MAX_ASSEMBLY_BYTES, assemble, patch_shape, tile};
-pub use source::ChunkSource;
+pub use source::{BlobDigests, ChunkSource, DigestRecorder};
 pub use types::{
     Assembled, Decision, Expectations, FileResult, PatchMap, PatchOutcome, PatchShape, PlanCounts,
     PlanEntry, Side, SourceRange, Totals,
