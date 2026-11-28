@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use girpr_dispatch::{DispatchInfo, ManifestDescriptor};
 
 use crate::marker::render_markers;
-use crate::placement::{asset_rel, asset_urls, folder_for, placement_for, rel_key};
+use crate::placement::{BaseIndex, asset_rel, asset_urls, folder_for, rel_key};
 use crate::value::{BaseTree, PersistentAsset, PersistentPlan, PersistentRow};
 use crate::{PlanError, Result};
 
@@ -38,6 +38,9 @@ pub fn build_plan(
     // Validate the exe parameter once, before any decision uses it.
     crate::placement::data_dir_name(exe_file_name)?;
 
+    // Fold every base rel once for the whole plan instead of once per row.
+    let base_index = BaseIndex::new(base_md5_by_rel);
+
     let mut assets: Vec<PersistentAsset> = Vec::new();
     for input in manifests {
         if input.descriptor.mirror_rel.is_empty() {
@@ -55,7 +58,7 @@ pub fn build_plan(
             // The base map is keyed by the *default* rel: Collapse compares the
             // dispatcher row's path (base tree included) before forcing it to
             // Persistent.
-            let placement = match placement_for(&rel, &row.md5, base_md5_by_rel) {
+            let placement = match base_index.placement_for(&rel, &row.md5) {
                 crate::placement::PlacementDecision::Omit => continue,
                 crate::placement::PlacementDecision::Keep(base) => base,
             };
@@ -289,6 +292,35 @@ mod tests {
         // A hotfix res row swaps the two res prefixes.
         assert!(forced.primary_url.contains("output_1_aabbccddeeff"));
         assert!(forced.alternate_url.contains("output_4_001122334455"));
+    }
+
+    #[test]
+    fn build_plan_picks_the_same_folded_base_winner_as_the_linear_scan() {
+        let rel = "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/11111111.blk";
+        let row_md5 = "b2d3f56bc197fd985d5965079b5e7148";
+        // Fresh maps vary the iteration order of the two colliding keys.
+        for _ in 0..64 {
+            let mut base = HashMap::new();
+            base.insert(
+                rel.to_owned(),
+                "00000000000000000000000000000000".to_owned(),
+            );
+            base.insert(rel.to_uppercase(), row_md5.to_owned());
+            let plan =
+                build_plan("GenshinImpact.exe", &dispatch(), &base, &inputs(), None).unwrap();
+            let winner = base
+                .iter()
+                .find(|(k, _)| rel_key(k) == rel_key(rel))
+                .map(|(_, md5)| md5.as_str())
+                .unwrap();
+            let blk = plan.assets.iter().find(|a| a.rel.contains("11111111.blk"));
+            if winner.eq_ignore_ascii_case(row_md5) {
+                assert!(blk.is_none(), "an equal-MD5 winner omits the row");
+            } else {
+                let blk = blk.expect("a different-MD5 winner forces the row");
+                assert_eq!(blk.placement, BaseTree::Persistent);
+            }
+        }
     }
 
     #[test]

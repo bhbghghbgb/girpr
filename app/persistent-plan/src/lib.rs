@@ -35,8 +35,8 @@ pub use marker::{
     first_out_of_scope_marker, first_out_of_scope_mirror, render_markers, scope_decision,
 };
 pub use placement::{
-    BaseTree, Folder, asset_rel, asset_urls, data_dir_name, folder_for, force_persistent_decision,
-    placement_for,
+    BaseIndex, BaseTree, Folder, asset_rel, asset_urls, data_dir_name, folder_for,
+    force_persistent_decision, placement_for,
 };
 pub use plan::{ManifestInput, build_plan};
 
