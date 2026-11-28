@@ -23,9 +23,9 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T08 | `tasks/T08-hash-reserve-unknown-ranges.md` | completed | perf(hash): reserve the full spare capacity the bounded read needs; perf(hash): skip unknown-digest ranges and pre-size the scan state | Fixed shared `reserve_exact` arithmetic (want spare, not shortfall); unknown-digest tuples get false verdict slots but no `RangeState`/absorption; containers pre-sized; digest bytes, verdicts and first-match order pinned by tests. Reviewed and kept at CP4. |
 | T09 | `tasks/T09-per-file-hash-buffers.md` | completed | perf(copy): verify the destination through the worker's existing buffer; perf(fetch): verify persistent files through the pooled hash buffer | Sync verify reuses the worker's 512 KiB buffer; persistent verify borrows the 512 KiB thread-local scratch pool; zero fresh per-file buffers, ~half the reads on persistent path, digests/verdicts unchanged. Reviewed and kept at CP4. |
 | T10 | `tasks/T10-redundant-seeks.md` | completed | perf(io): seek once for a contiguous zero-fill | `zero_bounded` now seeks once before the loop (2048→1 seeks for 1 GiB); copy path unchanged: two-fd sequential variant measured 6–8 ms slower on this host and was deferred with a follow-up; overlap and durability contracts pinned by new tests. Reviewed and kept at CP4. |
-| T11 | `tasks/T11-metadata-reuse.md` | pending review | perf(lock): share one metadata read and fold the FNV key once; perf(leaves): resolve hard-link info from one open handle | One metadata source in lock/hardlink paths, identity owned instead of duplicated, FNV key folded in one write with no second UTF-8 check; identity facts, pinning, lock scope and key bytes pinned by tests. F26 one-write fold measured ~17% slower with one extra allocation on this host; flagged as reversal candidate. |
-| T12 | `tasks/T12-temp-and-atomic-syscalls.md` | pending review | perf(repair): reuse one metadata read in the temp gates and scan; perf(path): skip redundant create_dir_all for a known parent | Temp skip/promote and scan mtime gates take length/mtime and digest from one handle; atomic publish skips `create_dir_all` for a known parent via `is_dir()`; fsync/rename ordering, temp naming and TOCTOU narrowing verified. |
-| T13 | `tasks/T13-placement-folded-index.md` | todo | — | — |
+| T11 | `tasks/T11-metadata-reuse.md` | completed | perf(lock): share one metadata read and fold the FNV key once; perf(leaves): resolve hard-link info from one open handle | One metadata source in lock/hardlink paths, identity owned instead of duplicated, FNV key folded in one write with no second UTF-8 check; identity facts, pinning, lock scope and key bytes pinned by tests. F26 one-write fold measured ~17% slower with one extra allocation on this host; flagged as reversal candidate. Reviewed and kept at CP5. |
+| T12 | `tasks/T12-temp-and-atomic-syscalls.md` | completed | perf(repair): reuse one metadata read in the temp gates and scan; perf(path): skip redundant create_dir_all for a known parent | Temp skip/promote and scan mtime gates take length/mtime and digest from one handle; atomic publish skips `create_dir_all` for a known parent via `is_dir()`; fsync/rename ordering, temp naming and TOCTOU narrowing verified. Reviewed and kept at CP5. |
+| T13 | `tasks/T13-placement-folded-index.md` | in progress | — | — |
 | T14 | `tasks/T14-persistent-plan-plumbing.md` | todo | — | — |
 | T15 | `tasks/T15-girsync-dry-run-snapshot.md` | todo | — | — |
 | T16 | `tasks/T16-girsync-memory-hygiene.md` | todo | — | — |
@@ -47,7 +47,7 @@ Status values: `open`, `done`.
 | CP2 | T02–T04 | done | All three kept; no fixes or reverts; hit-count, Retry-After budget, ordering and diagnostic contracts verified. |
 | CP3 | T05–T07 | done | T05 fixed (comment-only report reference removed), T06 and T07 kept; no reverts; published contracts and durability/lock scope verified. |
 | CP4 | T08–T10 | done | All three kept; no fixes or reverts; digest/verdict, buffer-ownership and overlap/durability contracts verified. |
-| CP5 | T11–T12 | open | — |
+| CP5 | T11–T12 | done | Both kept; no fixes or reverts; identity pinning, FNV byte identity, TOCTOU narrowing and publish ordering verified. |
 | CP6 | T13 | open | — |
 | CP7 | T14–T16 | open | — |
 | CP8 | T17 | open | — |
@@ -102,6 +102,7 @@ table with a one-line reason in persistent context below.
 | FU41 | T12 | Re-measure OS-level stat/open/mkdir counts and wall/cumulative time with `strace` on Linux and a second host before treating the ratios as portable. | proposed |
 | FU42 | T12 | If a shared `scan_file`-with-metadata helper gains more callers, factor the duplicated absence/error spelling in `scan_one` into util-hash. | proposed |
 | FU43 | T12 | Consider a caller-owned parent set only if profiling shows `parent.is_dir()` is hot at very large publish fan-out; the local check avoids API churn and T14 coordination. | proposed |
+| FU44 | CP5 review | On Windows `handle_facts` now propagates a `GetFileInformationByHandle` failure as an error where the old code silently left the lock body alone; both are fail-closed, so no contract change. Optionally document this or make the result `Option`-based in a maintenance sweep. | proposed |
 
 ## Maintenance
 
