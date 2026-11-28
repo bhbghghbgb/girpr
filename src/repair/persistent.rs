@@ -19,7 +19,8 @@ use std::time::Duration;
 
 use anyhow::{Context, anyhow};
 use girpr_dispatch::{
-    BaseRevisionFetcher, BytesFetcher, DispatchError, DispatchInfo, DispatchQuery, query_dispatch,
+    BaseRevisionFetcher, BytesFetcher, DispatchError, DispatchInfo, DispatchQuery,
+    PrefetchingFetcher, query_dispatch,
 };
 use girpr_fetch::persistent::{fetch_all_manifests, parse_manifest};
 use girpr_model::Region;
@@ -175,14 +176,19 @@ pub async fn query(
     }
     let client = http.clone();
     let query = spawn_blocking_traced(move || {
-        let transport = HttpTransport::new(client, handle);
+        // The master and stamp GETs are independent; the wrapper starts the
+        // stamp read while the synchronous master read is in flight. The
+        // base_revision GET still uses the bare transport — it needs the
+        // dispatcher answer first and is not a metadata read.
+        let transport = Arc::new(HttpTransport::new(client, handle));
+        let prefetch = PrefetchingFetcher::new(Arc::clone(&transport));
         query_dispatch(
             DispatchQuery {
                 biz,
                 latest: &latest,
             },
-            &transport,
-            &transport,
+            &prefetch,
+            &*transport,
         )
         .map_err(dispatch_failure)
     })

@@ -16,7 +16,7 @@ use crate::url::{
     DEFAULT_URL_TEMPLATES, build_dispatcher_url, channel_prefix, dispatch_host, query_version,
     region_id, template_for, validate_dispatcher_url,
 };
-use crate::{DispatchError, ManifestKind};
+use crate::{DispatchError, ManifestKind, PrefetchingFetcher};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use girpr_digest::{decode_hex, md5_hex, sha256_hex};
@@ -29,6 +29,8 @@ use rsa::{
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::Write;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 const SAMPLES: &str = "../../../tests/fixtures/persistent_inputs/samples/";
 const FIXTURES: &str = "../../../tests/fixtures/persistent_inputs/samples/fixtures/";
@@ -731,4 +733,105 @@ fn no_network_constants_are_referenced_by_path_only() {
     assert!(FIXTURES.ends_with("fixtures/"));
     assert_eq!(DEFAULT_URL_TEMPLATES.len(), 3);
     assert!(pinned_seed(Region::Hk4eGlobal, "8.1.0").is_err());
+}
+
+/// A fetcher whose GETs take a known time and can fail per URL. It records the
+/// URLs it saw, including the ones the prefetch helper requested.
+struct SlowFetcher {
+    delay: Duration,
+    failures: HashMap<String, String>,
+    calls: Mutex<Vec<String>>,
+}
+
+impl SlowFetcher {
+    fn new(delay: Duration) -> Self {
+        Self {
+            delay,
+            failures: HashMap::new(),
+            calls: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().expect("call journal").clone()
+    }
+}
+
+impl BytesFetcher for SlowFetcher {
+    fn get(&self, url: &str) -> std::result::Result<Vec<u8>, DispatchError> {
+        self.calls
+            .lock()
+            .expect("call journal")
+            .push(url.to_owned());
+        std::thread::sleep(self.delay);
+        if let Some(message) = self.failures.get(url) {
+            return Err(DispatchError::Transport(message.clone()));
+        }
+        Ok(url.as_bytes().to_vec())
+    }
+}
+
+const MASTER: &str = crate::metadata::MASTER_URL;
+const STAMP: &str = crate::metadata::STAMP_URL;
+
+#[test]
+fn prefetching_fetcher_overlaps_master_and_stamp() {
+    let inner = Arc::new(SlowFetcher::new(Duration::from_millis(200)));
+    let fetcher = PrefetchingFetcher::new(Arc::clone(&inner));
+    let start = Instant::now();
+    let master = fetcher.get(MASTER).expect("master bytes");
+    let stamp = fetcher.get(STAMP).expect("stamp bytes");
+    let wall = start.elapsed();
+    assert_eq!(master, MASTER.as_bytes());
+    assert_eq!(stamp, STAMP.as_bytes());
+    assert!(
+        wall < Duration::from_millis(350),
+        "two 200 ms GETs should overlap: {wall:?}"
+    );
+    let mut calls = inner.calls();
+    calls.sort_unstable();
+    assert_eq!(calls, [MASTER.to_owned(), STAMP.to_owned()]);
+}
+
+#[test]
+fn prefetching_fetcher_keeps_master_error_ahead_of_stamp_error() {
+    let mut inner = SlowFetcher::new(Duration::from_millis(20));
+    inner
+        .failures
+        .insert(MASTER.to_owned(), "master down".to_owned());
+    inner
+        .failures
+        .insert(STAMP.to_owned(), "stamp down".to_owned());
+    let inner = Arc::new(inner);
+    let fetcher = PrefetchingFetcher::new(Arc::clone(&inner));
+    let master_error = fetcher.get(MASTER).expect_err("master fails");
+    let stamp_error = fetcher.get(STAMP).expect_err("stamp fails");
+    assert!(format!("{master_error}").contains("master down"));
+    assert!(format!("{stamp_error}").contains("stamp down"));
+    let mut calls = inner.calls();
+    calls.sort_unstable();
+    assert_eq!(calls, [MASTER.to_owned(), STAMP.to_owned()]);
+}
+
+#[test]
+fn load_dispatch_keys_reports_the_master_error_first_through_the_wrapper() {
+    // No URL is served, so both metadata GETs fail. The wrapper must not turn
+    // the stamp's failure into the reported cause.
+    let fetcher = PrefetchingFetcher::new(Arc::new(MemoryFetcher(HashMap::new())));
+    let err = load_dispatch_keys(Region::Hk4eGlobal, "7.2.0", &fetcher)
+        .err()
+        .expect("the master key cannot be read");
+    let chain = format!("{err}");
+    assert!(chain.contains("config_master.json"), "{chain}");
+    assert!(!chain.contains("stamp.json"), "{chain}");
+}
+
+#[test]
+fn prefetching_fetcher_only_prefetches_the_stamp_url() {
+    let inner = Arc::new(SlowFetcher::new(Duration::ZERO));
+    let fetcher = PrefetchingFetcher::new(Arc::clone(&inner));
+    let other = "https://example.test/dispatcher";
+    let body = fetcher.get(other).expect("other URL delegates");
+    assert_eq!(body, other.as_bytes());
+    assert_eq!(inner.calls(), [other.to_owned()]);
 }

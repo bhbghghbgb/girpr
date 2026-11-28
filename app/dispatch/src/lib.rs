@@ -15,7 +15,9 @@
 //! leaf has no `reqwest`/`girpr-fetch` edge and every test is offline. The
 //! metadata fetch is also digest-pinned: the raw `config_master.json` key blob
 //! must hash to [`MASTER_KEY_BLOB_SHA256`], so an upstream format change fails
-//! loudly instead of silently changing the key.
+//! loudly instead of silently changing the key. [`PrefetchingFetcher`] wraps a
+//! fetcher to overlap the two independent metadata GETs without changing the
+//! trait.
 //!
 //! ## Fail-closed version policy
 //!
@@ -27,6 +29,7 @@
 mod crypto;
 mod dispatch;
 mod metadata;
+mod prefetch;
 mod proto;
 mod url;
 
@@ -44,6 +47,7 @@ pub use metadata::{
     config_file_from_stamp, load_dispatch_keys, load_dispatch_keys_with_pin, master_key_from_json,
     pinned_seed, rsa_key_from_xml, unwrap_magic_blob, unwrap_metadata_field,
 };
+pub use prefetch::PrefetchingFetcher;
 pub use proto::{
     DescriptorRow, GatewayProperties, OpaqueFields, RepoResVersionProperties, WireValue,
     parse_base_revision, parse_descriptor, parse_dispatch_protobuf, walk_fields,
