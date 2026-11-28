@@ -14,8 +14,8 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | ID | Task file | Status | Commits | Notes |
 | --- | --- | --- | --- | --- |
 | T01 | `tasks/T01-retry-deadline.md` | completed | perf(retry): bound nested retry sleep with a per-file budget; docs: correct backoff descriptions and the fail-fast help contract | Shared cumulative sleep budget (5 s per file) via `SleepBudget`/`BudgetedSleep` in retry crate; attempt counts, error order and exit codes unchanged; stale backoff docs and fail-fast help golden corrected. Reviewed and kept at CP1. |
-| T02 | `tasks/T02-failure-classification.md` | in progress | — | — |
-| T03 | `tasks/T03-retry-after-deadlines.md` | todo | — | — |
+| T02 | `tasks/T02-failure-classification.md` | pending review | perf(fetch): stop retrying checksum-verified protobuf failures; perf(fetch): retry transient JSON statuses within the existing attempt cap | Verified decode failures map to Fatal after MD5 check (1 request); JSON 408/429/5xx use shared classifier within existing five-attempt cap; error text and hit-count tests updated in same commits. A separate JSON sleep budget was deliberately declined as speculative. |
+| T03 | `tasks/T03-retry-after-deadlines.md` | in progress | — | — |
 | T04 | `tasks/T04-manifest-fanout-budget.md` | todo | — | — |
 | T05 | `tasks/T05-current-install-fast-path.md` | todo | — | — |
 | T06 | `tasks/T06-chunk-fetch-hot-path.md` | todo | — | — |
@@ -66,6 +66,9 @@ table with a one-line reason in persistent context below.
 | FU2 | T01 | Consider a true wall-clock `Instant` deadline if slow-but-non-sleeping requests dominate a failing file; different policy requiring contract review of attempt counts and first-error ordering. | proposed |
 | FU3 | T01 | Record budget exhaustion in structured diagnostics if operators need visibility; diagnostic contracts and tests would need updating. | proposed |
 | FU4 | CP1 review | `Driver::drive`'s `on_wait` callback reports the pre-budget schedule delay, not the granted sleep; no production caller logs it today. Document or adjust this seam if wait logging is added later. | proposed |
+| FU5 | T02 | If persistent 5xx on JSON metadata routes costs measurable backoff, add a small dedicated sleep budget scoped to the JSON client, reusing `BackoffPolicy::with_budget`, with attempt/error-text tests updated in the same change. | proposed |
+| FU6 | T02 | Decide whether `--fail-fast` should also bound JSON metadata retries; today it caps per-file attempts only, so a persistent API 503 still costs four backoffs before the run fails. | proposed |
+| FU7 | T02 | Add a fixture variant returning `200` with a genuinely non-JSON body so first-attempt parse-fatal behaviour stays directly testable after `BranchFailure::NonJson` was re-documented as a transient 500. | proposed |
 
 ## Maintenance
 
