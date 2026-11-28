@@ -746,13 +746,22 @@ pub async fn verify(plan: VerifyPlan) -> Result<Outcome, Failure> {
 
 /// Every id the full bundle verifier derives that the rebuild-only path does not.
 ///
-/// Named in materialize's summary so a reduced verdict can never be mistaken for
-/// a complete one. A11 is deliberately absent: the rebuild refuses a non-tiling
-/// layout before it places a byte, so that fact *is* derived here. A18 is present
-/// because its byte-for-byte comparison against the shipped trees needs the
-/// shipped-tree reads this path deliberately skips, even though "both sides
-/// rebuild" holds.
-const REBUILD_ONLY_SKIPPED: &str = "A16,A6,A7,A8,A13,A17,A18,A20";
+/// Derived from [`crate::verify::derived_ids`] instead of written out by hand so
+/// a check added to the verifier cannot silently fall out of this list: the
+/// rebuild-only path derives exactly A11, so every other id the full verifier
+/// derives is skipped here. Named in materialize's summary so a reduced verdict
+/// can never be mistaken for a complete one. A11 is deliberately absent: the
+/// rebuild refuses a non-tiling layout before it places a byte, so that fact *is*
+/// derived here. A18 is present because its byte-for-byte comparison against the
+/// shipped trees needs the shipped-tree reads this path deliberately skips, even
+/// though "both sides rebuild" holds.
+fn rebuild_only_skipped() -> String {
+    crate::verify::derived_ids()
+        .into_iter()
+        .filter(|id| *id != "A11")
+        .collect::<Vec<_>>()
+        .join(",")
+}
 
 /// Write one rebuild to `out`, returning the escaped relative paths and the
 /// total byte count. Shared by both materialize paths so the bytes they write
@@ -837,7 +846,7 @@ fn rebuild_only_summary(
         .set("first_file", written.first().cloned().unwrap_or_default())
         .set("last_file", written.last().cloned().unwrap_or_default())
         .set("checks_derived", "A11")
-        .set("checks_skipped", REBUILD_ONLY_SKIPPED)
+        .set("checks_skipped", rebuild_only_skipped())
         .set("checks_total", 1u64)
         .set("checks_passed", if ok { 1u64 } else { 0u64 })
         .set("checks_failed", if ok { 0u64 } else { 1u64 })
@@ -1085,6 +1094,25 @@ mod tests {
     use super::*;
     use crate::http::ApiError;
     use crate::report::Val;
+
+    /// The skipped list is derived from the verifier's own id set rather than a
+    /// hand-written mirror, so a check added to the verifier cannot silently fall
+    /// out of the reduced summary. Pin both the spelling the summary publishes
+    /// and the link to `derived_ids()` minus A11, the one fact this path derives.
+    #[test]
+    fn the_rebuild_only_skipped_list_is_derived_ids_minus_a11() {
+        let derived = crate::verify::derived_ids();
+        assert!(derived.contains(&"A11"), "A11 must be a derived id");
+        let expected = derived
+            .iter()
+            .copied()
+            .filter(|id| *id != "A11")
+            .collect::<Vec<_>>()
+            .join(",");
+        assert_eq!(rebuild_only_skipped(), expected);
+        assert_eq!(rebuild_only_skipped(), "A16,A6,A7,A8,A13,A17,A18,A20");
+        assert!(!rebuild_only_skipped().split(',').any(|id| id == "A11"));
+    }
 
     /// The test-only zero-backoff hook is default-off: only the exact string
     /// `"1"` selects the silent sleeper. Unset and every other spelling leave
