@@ -140,7 +140,7 @@ Sweeps are periodic and one at the end; add rows as they happen.
 | Item | Trigger | Result | Commits |
 | --- | --- | --- | --- |
 | Clippy/build-warning sweep | periodic, after CP4 | Three `clippy::expect_used` errors in T07's window-handle pool fixed with justified `#[allow]` annotations; `cargo check`, `cargo fmt --check` and re-run clippy clean; no behaviour change. | chore: clear clippy and build warnings |
-| Clippy/build-warning sweep | final | not run | — |
+| Clippy/build-warning sweep | final | All three checks clean; two stale doc comments fixed; `junction` warning investigated and kept (genuinely used under `cfg(test)`/`test-support`); phase A unreachable fallbacks left unchanged (no observable benefit, panic arms needed). Full suite: 2253 passed, 8 skipped. | docs(capture): fix stale schema-version link and close-out comment |
 | Flaky-test investigation | as observed | none observed | — |
 | Build-warning observation | T11 validation | Pre-existing `unused dependency junction` warning in `app/util-path/Cargo.toml`; file untouched by tasks, deferred to the final sweep. | — |
 | Test-failure observation | T18 validation | One-off `bundle_consistency` failure traced to a shared `CARGO_TARGET_DIR` with a temporary baseline worktree; cleared with `cargo clean -p gircap-test-support` and a full rerun. No code change. | — |
