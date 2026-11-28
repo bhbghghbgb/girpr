@@ -454,10 +454,12 @@ impl Checksums {
     /// Digest everything under `root`, except `checksums.json`, **reusing**
     /// `known`'s digests for the paths it already covers.
     ///
-    /// This is how a capture close-out goes from four full-tree digest passes to
-    /// two. It walks the tree every time — that is a `read_dir`, not a hash —
-    /// and only reads and digests a file when it is not in `known`, or when it
-    /// is named in `rewritten`.
+    /// This is how a capture close-out keeps to one full-tree hash pass: the
+    /// scan for `MANIFEST.json` supplies `known`, and each later pass walks the
+    /// tree again — a `read_dir`, not a hash — reading and digesting a file only
+    /// when it is not in `known`, or when it is named in `rewritten`. The
+    /// independent full re-read in `a16` remains the proof that the carried
+    /// digests were right.
     ///
     /// ## The contract, and why it is safe
     ///
@@ -541,11 +543,11 @@ impl Checksums {
     /// A16 for the document a close-out actually publishes: membership plus a
     /// re-hash of the paths rewritten since the first pass.
     ///
-    /// `close` writes `checksums.json` twice. The first document is checked by
-    /// [`Checksums::a16`], which re-hashes every file. Between the two writes
-    /// only `rewritten` is written again, and nothing else appears or vanishes —
-    /// the second pass is a `scan_reusing` of the same tree. So the exact check
-    /// of the published document has two halves:
+    /// `close` makes two digest passes and publishes the second one. The first
+    /// scan is kept in memory and checked by [`Checksums::a16`], which re-hashes
+    /// every file; the published pass reuses its digests. Between the two scans
+    /// nothing appears or vanishes, and only `rewritten` is re-hashed. So the
+    /// exact check of the published document has two halves:
     ///
     /// - membership: walk the tree and compare the path set with `entries`,
     ///   excluding `checksums.json` itself, and check `file_count` and

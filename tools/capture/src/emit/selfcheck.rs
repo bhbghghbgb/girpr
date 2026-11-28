@@ -827,6 +827,17 @@ impl MatrixRow {
     }
 }
 
+/// The single definition of `result` shared by a full build and a one-row fold.
+fn derive_result(failed: u64, skipped: &[&str]) -> Result_ {
+    if failed > 0 {
+        Result_::Fail
+    } else if !skipped.is_empty() {
+        Result_::Incomplete
+    } else {
+        Result_::Pass
+    }
+}
+
 impl Selfcheck {
     /// Build the document, deriving `counts` and `result` from the rows.
     ///
@@ -839,16 +850,9 @@ impl Selfcheck {
     ) -> Selfcheck {
         let failed = assertions.iter().filter(|a| !a.ok).count() as u64;
         let total = assertions.len() as u64;
-        let result = if failed > 0 {
-            Result_::Fail
-        } else if !skipped.is_empty() {
-            Result_::Incomplete
-        } else {
-            Result_::Pass
-        };
         Selfcheck {
             schema_version: crate::SCHEMA_VERSION,
-            result,
+            result: derive_result(failed, skipped),
             counts: Counts {
                 total,
                 passed: total - failed,
@@ -857,6 +861,44 @@ impl Selfcheck {
             assertions,
             matrix,
         }
+    }
+
+    /// Append one row, folding it into `counts` and `result` in place.
+    ///
+    /// Rebuilding the document from every row to add the one row A16 contributes
+    /// would walk every assertion a second time. A row only changes the tally by
+    /// one, so the fold is all that is needed, and the derived fields cannot
+    /// disagree with the rows because each write goes through here.
+    pub fn push_assertion(&mut self, row: Assertion, skipped: &[&str]) {
+        if row.ok {
+            self.counts.passed += 1;
+        } else {
+            self.counts.failed += 1;
+        }
+        self.counts.total += 1;
+        self.assertions.push(row);
+        self.result = derive_result(self.counts.failed, skipped);
+    }
+
+    /// Replace the final row (the close-out's A16) in place, re-folding the
+    /// tally for the one row that changed.
+    pub fn replace_last_assertion(&mut self, row: Assertion, skipped: &[&str]) -> Assertion {
+        let old = self
+            .assertions
+            .pop()
+            .expect("the A16 row was pushed before the scoped check");
+        if old.ok != row.ok {
+            if row.ok {
+                self.counts.failed -= 1;
+                self.counts.passed += 1;
+            } else {
+                self.counts.passed -= 1;
+                self.counts.failed += 1;
+            }
+        }
+        self.assertions.push(row.clone());
+        self.result = derive_result(self.counts.failed, skipped);
+        old
     }
 
     /// Whether every assertion held and none was skipped.

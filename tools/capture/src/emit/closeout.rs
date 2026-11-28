@@ -24,11 +24,15 @@
 //! callers it would be four `emit::` calls in the right order, which is the same
 //! thing said more weakly.
 //!
-//! The published `checksums.json` is then checked by
-//! [`index::Checksums::a16_scoped`]: membership plus a re-hash of the two
-//! documents the loop rewrote. The first pass's full [`index::Checksums::a16`]
-//! proves the digests carried across, so the published document is checked
-//! without a second full re-hash.
+//! The row is drafted from the file count the published document will carry,
+//! so all four documents are rendered once. Two **digest passes** settle A16:
+//! the first reuses the digests already taken for `MANIFEST.json` and is proved
+//! by a full [`index::Checksums::a16`] re-read; the second publishes
+//! `checksums.json`, reusing those digests and re-hashing the two documents
+//! A16's row describes.
+//! [`index::Checksums::a16_scoped`] checks the published document by membership
+//! plus those two re-hashes, so no second full re-hash is needed. A disagreement
+//! rewrites only the A16 row and its two dependent documents.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -39,9 +43,11 @@ use crate::http::ApiError;
 use super::index;
 use super::selfcheck::{Assertion, Selfcheck};
 
-/// The two documents rewritten after A16 is recorded. Named once so the reuse
+/// The two documents whose bytes A16's row depends on. Named once so the reuse
 /// pass and the scoped check of the published document cannot name different
 /// files — and so the A16 row can state the same scope it was checked under.
+/// On the ordinary path they are written once, before the draft row is proved;
+/// only a failed check rewrites them.
 const REWRITTEN_AFTER_A16: &[&str] = &["verify/selfcheck.json", "README.md"];
 
 /// Everything the close-out needs from the orchestrator.
@@ -125,20 +131,20 @@ pub struct Closed {
 ///
 /// **A16 is the one that cannot be settled in that order.** It asks whether
 /// `checksums.json` covers everything, and `checksums.json` does not exist yet.
-/// So it is checked after the first write and its row appended, which means
-/// `selfcheck.json`, `README.md` and `checksums.json` are each written twice.
-/// Two passes converge exactly: the second `checksums.json` is scanned after the
-/// final `selfcheck.json` and `README.md`, so what it records is what is on
-/// disk. A third pass would find nothing new, which is the proof it converged —
-/// and `two_passes_converge` is that proof, as a test. A third write happens only
-/// when the scoped check of the published document finds a late discrepancy and
-/// the failing A16 row has to replace the one written before the second pass.
+/// Its row is therefore drafted before the writes, from the count the published
+/// document will carry, and proved by two passes *over the bytes*: a reusing
+/// scan in memory whose every digest is then independently re-hashed, and the
+/// published scan that reuses them. Both passes converge exactly — the second
+/// records what is on disk, so a third full pass would find nothing new, which
+/// is what `two_passes_converge` proves as a test. A further write happens only
+/// when the scoped check finds a late discrepancy and the drafted row must be
+/// replaced; on the ordinary path each document is written once.
 ///
-/// The second pass is **unconditional.** A guard such as
-/// `if !selfcheck.by_id().contains_key("A16")` could never be false:
-/// `selfcheck` is built from `rows`, and A16 is pushed inside it. A conditional
-/// that always fires is worse than none — it reads as "this might converge in
-/// one pass", and the comment above the pair is what actually guarantees it.
+/// Both passes are **unconditional.** A guard such as
+/// `if !selfcheck.by_id().contains_key("A16")` could never be false: A16 is
+/// pushed into `rows` before the first build. A conditional that always fires is
+/// worse than none — it reads as "this might converge in one pass", and the
+/// comments above the pair are what actually guarantee it.
 pub fn close(mut i: CloseoutInput<'_>) -> Result<Closed, Failure> {
     let mut written = std::mem::take(&mut i.written);
     // A13-A15: about the tree that just exists. A16 and A17 are added below,
@@ -212,56 +218,59 @@ pub fn close(mut i: CloseoutInput<'_>) -> Result<Closed, Failure> {
     // and actual string.
     let assembly_rows = i.rows.len() as u64;
 
+    // A16's row is drafted before any close-out document is written. Its scope
+    // is the *published* document's, not the first scan's "every digest
+    // re-hashed", and the only number in it is the file count: `listed` was
+    // taken before these three documents existed, so adding the ones that are
+    // new gives the count the published checksums will carry. The row's verdict
+    // is drafted green and proved below; a failure rewrites just this row.
+    let closeout_docs = ["MANIFEST.json", "README.md", "verify/selfcheck.json"];
+    let predicted_files = listed.len() as u64
+        + closeout_docs
+            .iter()
+            .filter(|p| !listed.iter().any(|e| e.path == **p))
+            .count() as u64;
+    let written_detail = index::scoped_pass_detail(predicted_files, REWRITTEN_AFTER_A16);
+    i.rows.push(Assertion::row(
+        "A16",
+        "verify/checksums.json",
+        "covers every file under the artifact root, and re-hashing matches",
+        true,
+        &written_detail,
+    ));
+    // One render of each document on the ordinary path. Previously the row was
+    // appended after the first write, so every assertion in `selfcheck.json`
+    // and every line of `README.md` was rendered and written a second time
+    // just to move one row and its tally.
     let mut selfcheck = Selfcheck::build(i.rows, matrix_rows, &skipped);
     super::write_selfcheck(i.dir, &selfcheck).map_err(|e| write_err(i.dir, e))?;
     written.push(super::write_manifest(i.dir, &manifest).map_err(|e| write_err(i.dir, e))?);
     written
         .push(super::write_readme(i.dir, &manifest, &selfcheck).map_err(|e| write_err(i.dir, e))?);
-    let (_, first_checksums) =
-        super::write_checksums_reusing(i.dir, &listed, &[]).map_err(|e| write_err(i.dir, e))?;
-    // The independent half of A16: re-reads every listed file from disk and
-    // compares. This is deliberately **not** folded into the scan above — a
-    // re-hash that reuses the digests it is checking would be a tautology. It
-    // also establishes the transitive coverage the scoped check below relies
-    // on: every non-rewritten digest is proved here, once, not carried unchecked.
-    let (first_ok, first_detail) = first_checksums.a16(i.dir);
-    written.push("verify/checksums.json".to_string());
 
-    // Second pass: record A16, then re-write the two documents it changed — and
-    // **only** those two, because they are the only two the A16 row moves.
-    //
-    // `README.md` is one of them because it renders the selfcheck's own counts,
-    // and writing it before the A16 row exists put "115 of 115" in a bundle whose
-    // `selfcheck.json` said 116. Its final size does not depend on anything the
-    // second scan measures — the counts are a row tally, not a byte total — so
-    // the fixpoint below is still exact rather than converging in practice.
-    //
-    // The row's detail is the scope the *published* document will be checked
-    // under, not the first pass's "every digest re-hashed": the digests it did
-    // not rehash are carried from the first pass, which proved them above.
-    let written_ok = first_ok;
-    let written_detail = if first_ok {
-        index::scoped_pass_detail(first_checksums.file_count, REWRITTEN_AFTER_A16)
-    } else {
-        first_detail.clone()
-    };
-    selfcheck.assertions.push(Assertion::row(
-        "A16",
-        "verify/checksums.json",
-        "covers every file under the artifact root, and re-hashing matches",
-        written_ok,
-        &written_detail,
-    ));
-    selfcheck = Selfcheck::build(selfcheck.assertions, selfcheck.matrix, &skipped);
-    super::write_selfcheck(i.dir, &selfcheck).map_err(|e| write_err(i.dir, e))?;
-    super::write_readme(i.dir, &manifest, &selfcheck).map_err(|e| write_err(i.dir, e))?;
+    // First pass, in memory rather than written. The digest scan taken above
+    // for `MANIFEST.json` already covered every file that has not changed since;
+    // `scan_reusing` walks the tree again for membership but hashes only the
+    // documents just written. The independent half of A16 then re-reads every
+    // listed file from disk and compares; folding that re-hash into the scan
+    // would be a tautology. It establishes the transitive coverage the scoped
+    // check below relies on: every non-rewritten digest is proved here, once,
+    // not carried unchecked. Publishing this document was never part of the
+    // proof, so it is no longer a write.
+    let first_checksums =
+        index::Checksums::scan_reusing(i.dir, &listed, &[]).map_err(|e| write_err(i.dir, e))?;
+    let (first_ok, first_detail) = first_checksums.a16(i.dir);
+
+    // Second pass: reuse those digests for everything but the two documents
+    // A16's row moves, and publish the result once.
     let (_, mut checksums) =
         super::write_checksums_reusing(i.dir, &first_checksums.entries, REWRITTEN_AFTER_A16)
             .map_err(|e| write_err(i.dir, e))?;
+    written.push("verify/checksums.json".to_string());
 
-    // Check the document actually published, not the one the A16 row was first
-    // drafted against. Membership and the two rewritten paths are checked here;
-    // everything else was re-hashed by the first pass and not written since.
+    // Check the document actually published. Membership and the two rewritten
+    // paths are checked here; everything else was re-hashed by the first pass
+    // and not written since.
     let (scoped_ok, scoped_detail) = checksums.a16_scoped(i.dir, REWRITTEN_AFTER_A16);
     let a16_ok = first_ok && scoped_ok;
     let a16_detail = if first_ok {
@@ -270,21 +279,21 @@ pub fn close(mut i: CloseoutInput<'_>) -> Result<Closed, Failure> {
         first_detail
     };
 
-    // If what we wrote before the second pass differs from what the scoped
-    // check found, the selfcheck on disk cannot stand: it would claim a pass
-    // for a document that failed, or a stale finding. Rewrite the A16 row and
-    // republish the three documents once. On the ordinary path the detail is
-    // identical and nothing is written again — no third full pass.
-    if a16_ok != written_ok || a16_detail != written_detail {
-        selfcheck.assertions.pop();
-        selfcheck.assertions.push(Assertion::row(
-            "A16",
-            "verify/checksums.json",
-            "covers every file under the artifact root, and re-hashing matches",
-            a16_ok,
-            &a16_detail,
-        ));
-        selfcheck = Selfcheck::build(selfcheck.assertions, selfcheck.matrix, &skipped);
+    // If the draft differs from what the scoped check found — a concurrent
+    // write, or an A16 that genuinely failed — the selfcheck on disk cannot
+    // stand. Mutate only the A16 row and republish the three documents once;
+    // the ordinary path writes nothing again and there is no third pass.
+    if !a16_ok || a16_detail != written_detail {
+        selfcheck.replace_last_assertion(
+            Assertion::row(
+                "A16",
+                "verify/checksums.json",
+                "covers every file under the artifact root, and re-hashing matches",
+                a16_ok,
+                &a16_detail,
+            ),
+            &skipped,
+        );
         super::write_selfcheck(i.dir, &selfcheck).map_err(|e| write_err(i.dir, e))?;
         super::write_readme(i.dir, &manifest, &selfcheck).map_err(|e| write_err(i.dir, e))?;
         checksums = super::write_checksums_reusing(i.dir, &checksums.entries, REWRITTEN_AFTER_A16)
