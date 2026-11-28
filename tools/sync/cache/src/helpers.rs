@@ -39,14 +39,14 @@ pub fn identity_at(path: &Path) -> io::Result<FileId> {
     girpr_fs_identity::identity_at(path)
 }
 
-/// The identity of the file a handle names.
+/// The identity of a file whose handle the caller hands over.
 ///
-/// A handle names the file it was opened on even after the name has gone, so
-/// this is what lets a claim ask "is the thing at this path still the file this
-/// handle was opened on?". The leaf duplicates the `File` for the identity,
-/// leaving the caller's own handle usable.
-pub fn identity_of(file: &File) -> io::Result<FileId> {
-    girpr_fs_identity::identity_of(file)
+/// A publish claim needs one handle to pin the file it created, not two: the
+/// identity itself owns the handle, so a duplicate (and a second open handle)
+/// is unnecessary. The identity still names the file after its name is gone,
+/// which is the property the claim relies on.
+pub fn identity_owned(file: File) -> io::Result<FileId> {
+    girpr_fs_identity::identity_owned(file)
 }
 
 /// One ASCII-case comparison, used by the hash vocabulary's own tests to

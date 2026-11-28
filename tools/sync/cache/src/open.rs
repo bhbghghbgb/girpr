@@ -1741,8 +1741,7 @@ mod tests {
         std::fs::write(&cand, b"").unwrap();
         let file = std::fs::File::open(&cand).unwrap();
         let claim = NameClaim {
-            id: helpers::identity_of(&file).expect("the claim can be named"),
-            _file: file,
+            id: helpers::identity_owned(file).expect("the claim can be named"),
         };
 
         // Another run takes the name and publishes its copy there.

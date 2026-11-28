@@ -62,10 +62,16 @@ pub struct LinkInfo {
 /// must test [`LinkInfo::regular_file`] first: a directory's `nlink` counts
 /// subdirectories, not additional names for one file.
 pub fn info(path: &Path) -> io::Result<LinkInfo> {
+    // One open supplies the pinned identity and every fact read from the
+    // handle. The old form resolved the same path three times (a stat for the
+    // count, a second stat for the type and an open for the identity); here a
+    // single open answers all three, and the identity still owns a handle so
+    // the plan-time credit map keeps its inode pinned.
+    let (id, facts) = girpr_fs_identity::identity_and_facts(path)?;
     Ok(LinkInfo {
-        links: girpr_fs_identity::link_count_at(path)?,
-        regular_file: std::fs::metadata(path)?.is_file(),
-        id: girpr_fs_identity::identity_at(path)?,
+        links: facts.links.unwrap_or(1),
+        regular_file: facts.regular_file,
+        id,
     })
 }
 

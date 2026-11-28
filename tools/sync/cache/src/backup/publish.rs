@@ -310,8 +310,8 @@ fn publish_file(work: &Path, cand: &Path) -> Result<(), PublishError> {
             // handle names the claim this run created even if the name has
             // been taken away since, so the answer cannot be another run's
             // file.
-            let claim = match helpers::identity_of(&file) {
-                Ok(id) => NameClaim { id, _file: file },
+            let claim = match helpers::identity_owned(file) {
+                Ok(id) => NameClaim { id },
                 Err(e) => return Err(PublishError::Io(e)),
             };
             // The publish is held still for a moment, so a test can look at
@@ -478,14 +478,12 @@ fn claim_name(path: &Path) -> std::io::Result<File> {
 /// another run can take the name and publish there.
 pub(crate) struct NameClaim {
     /// The identity of the file the claim created.
-    pub(crate) id: FileId,
-    /// The handle on the claim, kept open while the publish is in flight.
     ///
-    /// It names the file even after the name has gone, so the identity cannot
-    /// be freed and reused for another file while the publish decides whether
-    /// the claim is still in place. A file claim always has a handle: it is the
-    /// one the exclusive create returned.
-    pub(crate) _file: File,
+    /// It owns the handle the exclusive create returned, so it names the file
+    /// even after the name has gone and cannot be freed and reused for another
+    /// file while the publish decides whether the claim is still in place. The
+    /// one handle does both jobs; a second, duplicated handle is unnecessary.
+    pub(crate) id: FileId,
 }
 
 /// Whether the claim on a published name is still this run's.
