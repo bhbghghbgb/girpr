@@ -33,8 +33,8 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T18 | `tasks/T18-a6-decode-digests.md` | completed | perf(capture): record stored-byte digests in the memoized decode; perf(capture): derive A6 from the rebuild's one blob read; perf(capture): hash stored bytes only when A6 asks for digests | One memoized decode records stored-byte digests for A6 (8→4 reads/decodes on fixture); A6 falls back to the original read for blobs the rebuild never decoded; output strings/order, A16 proof and full-verify path unchanged; peak RSS flat. FU64 resolved. Reviewed and kept at CP9. |
 | T19 | `tasks/T19-bundle-parse-render.md` | completed | perf(capture): read and parse each bundle document once; perf(capture): render close-out documents once per capture; test(capture): pin incremental selfcheck rows against a full rebuild | Narrow version probe + one typed parse per document; close-out drafts A16 row before writing so four documents render once (7→4 writes); document bytes, diagnosis order, A16 digest calls (16) and two-pass convergence unchanged. Reviewed and kept at CP9; `documents_written` diagnostic drop of 3 is the deliberate A3-permitted shrink. |
 | T20 | `tasks/T20-streaming-sidecars.md` | pending review | perf(capture): stream candidates and TSV sidecars straight to disk | Typed borrowed `CandidatesDocument` and `emit::write_streamed` write JSON/TSV sidecars token-by-token; zero full-document copies, byte-identical outputs with key order and row sorts pinned; 11.3×/192×/5.4× peak allocations on fixture; F42 temp-file path untouched. |
-| T21 | `tasks/T21-tree-walk-reuse.md` | in progress | — | — |
-| T22 | `tasks/T22-micro-allocations.md` | todo | — | — |
+| T21 | `tasks/T21-tree-walk-reuse.md` | pending review | perf(capture): carry one tree listing through close-out scans | One `WalkedPaths` listing serves close-out scan, A16 membership and published scan (6→4 traversals); verify-side chunk-index walk no longer exists and verify's fresh A16 walk was correctly left alone; `a16_scoped` late-file re-walk and digest proof intact. |
+| T22 | `tasks/T22-micro-allocations.md` | in progress | — | — |
 | T23 | `tasks/T23-loopback-shared-runtime.md` | todo | — | — |
 
 ## Reviews
@@ -138,6 +138,9 @@ table with a one-line reason in persistent context below.
 | FU77 | T20 | Stream the per-row `classes` array via `serialize_seq` to remove the remaining per-row `Vec<&str>` allocation. | proposed |
 | FU78 | T20 | Avoid the remaining `candidates()` pool clone when only ranks are needed (borrowed pool view) to lower residual peak. | proposed |
 | FU79 | T20 | Generalize `write_streamed` to other JSON documents only if profiling shows their buffered copies matter. | proposed |
+| FU80 | T21 | Re-measure walk counts, wall and cumulative time on a production-sized bundle with many directories and on a second host before quoting ratios. | proposed |
+| FU81 | T21 | Consider carrying the listing into the cold failure/republish pass too, after a fresh review of its late-file contract. | proposed |
+| FU82 | T21 | Consider deriving A14's `game/` strays from the same listing; changes assertion ownership and needs an A14 contract review. | proposed |
 
 ## Maintenance
 
