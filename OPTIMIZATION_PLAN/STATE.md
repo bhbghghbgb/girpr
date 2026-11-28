@@ -14,7 +14,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | ID | Task file | Status | Commits | Notes |
 | --- | --- | --- | --- | --- |
 | T01 | `tasks/T01-retry-deadline.md` | completed | perf(retry): bound nested retry sleep with a per-file budget; docs: correct backoff descriptions and the fail-fast help contract | Shared cumulative sleep budget (5 s per file) via `SleepBudget`/`BudgetedSleep` in retry crate; attempt counts, error order and exit codes unchanged; stale backoff docs and fail-fast help golden corrected. Reviewed and kept at CP1. |
-| T02 | `tasks/T02-failure-classification.md` | todo | — | — |
+| T02 | `tasks/T02-failure-classification.md` | in progress | — | — |
 | T03 | `tasks/T03-retry-after-deadlines.md` | todo | — | — |
 | T04 | `tasks/T04-manifest-fanout-budget.md` | todo | — | — |
 | T05 | `tasks/T05-current-install-fast-path.md` | todo | — | — |
