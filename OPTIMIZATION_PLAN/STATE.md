@@ -22,7 +22,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T07 | `tasks/T07-chunk-window-handles.md` | completed | perf(repair): pool chunk-window handles and expose --chunk-window | Per-file handle pool replaces per-chunk opens (128→4 on fixture), independent cursors preserved; `--chunk-window` default 4, bounded 1..=16, help/README/golden updated in same commit; durability and lock scope untouched. Reviewed and kept at CP3. |
 | T08 | `tasks/T08-hash-reserve-unknown-ranges.md` | pending review | perf(hash): reserve the full spare capacity the bounded read needs; perf(hash): skip unknown-digest ranges and pre-size the scan state | Fixed shared `reserve_exact` arithmetic (want spare, not shortfall); unknown-digest tuples get false verdict slots but no `RangeState`/absorption; containers pre-sized; digest bytes, verdicts and first-match order pinned by tests. |
 | T09 | `tasks/T09-per-file-hash-buffers.md` | pending review | perf(copy): verify the destination through the worker's existing buffer; perf(fetch): verify persistent files through the pooled hash buffer | Sync verify reuses the worker's 512 KiB buffer; persistent verify borrows the 512 KiB thread-local scratch pool; zero fresh per-file buffers, ~half the reads on persistent path, digests/verdicts unchanged. |
-| T10 | `tasks/T10-redundant-seeks.md` | in progress | — | — |
+| T10 | `tasks/T10-redundant-seeks.md` | pending review | perf(io): seek once for a contiguous zero-fill | `zero_bounded` now seeks once before the loop (2048→1 seeks for 1 GiB); copy path unchanged: two-fd sequential variant measured 6–8 ms slower on this host and was deferred with a follow-up; overlap and durability contracts pinned by new tests. |
 | T11 | `tasks/T11-metadata-reuse.md` | todo | — | — |
 | T12 | `tasks/T12-temp-and-atomic-syscalls.md` | todo | — | — |
 | T13 | `tasks/T13-placement-folded-index.md` | todo | — | — |
@@ -93,6 +93,8 @@ table with a one-line reason in persistent context below.
 | FU32 | T08 | Later mechanical cleanup: `RangeState.expect` is now always `Some`; it could become a plain `Md5` with a simplified `is_ok()`, kept stable here to limit change scope. | proposed |
 | FU33 | T09 | Re-measure wall/cumulative time and OS-level syscall counts on a second host and a production-sized fixture before treating the read ratio or wall figures as portable. | proposed |
 | FU34 | T09 | If more callers need multi-algorithm hashing through the pool, re-export `with_hash_scratch` at the `girpr_util_hash` crate root as a documented shared helper. | proposed |
+| FU35 | T10 | Revisit the two-fd in-file copy only on a workload where seek syscalls are genuinely expensive relative to I/O (many small overlapping copies, or a host with higher `lseek`/`SetFilePointerEx` cost), re-measuring before paying for the extra open and seam change. | proposed |
+| FU36 | T10 | Consider documenting/strengthening the in-file copy overlap guarantee: it is per-piece read-before-write, not full-range forward-overlap safety; any change needs a contract review with salvage order. | proposed |
 
 ## Maintenance
 
