@@ -347,6 +347,15 @@ async fn fetch_and_report(ctx: &RunCtx, game_dir: &Path) -> Result<Meta, RunFail
     Ok(meta)
 }
 
+/// Whether the up-to-date-install shortcut may rebuild the reuse map from the
+/// latest manifests. Both tag equality and a usable local build are required:
+/// when the local lookup failed or its tag mismatched, the run has already
+/// published `local_manifest=unavailable` and a "full-fetch fallback", so no
+/// latest-derived map may be built — the announced full fetch must happen.
+fn reuse_from_latest(local_version: Option<&str>, latest: &str, local_build: bool) -> bool {
+    local_version == Some(latest) && local_build
+}
+
 /// Step 3: the latest manifests (with each manifest's chunk URL prefix kept),
 /// the local chunk-reuse map, and the two advisory stale inputs.
 ///
@@ -396,8 +405,14 @@ async fn fetch_plan_network(
     // re-download and re-decode those exact bytes, so skip it and rebuild the
     // reuse map from the latest file lists below. The `getBuild(local)` lookup
     // still runs above, so its tag check, failure text and the published
-    // `local_manifest` flag are unchanged.
-    let current_install = meta.local_version.as_deref() == Some(meta.latest.as_str());
+    // `local_manifest` flag are unchanged. A missing or mismatched local build
+    // keeps the documented full-fetch fallback honest instead of silently
+    // reusing chunks from the latest manifests.
+    let current_install = reuse_from_latest(
+        meta.local_version.as_deref(),
+        &meta.latest,
+        meta.local_build.is_some(),
+    );
     let (per_manifest, fetched_local_map, deprecated, patch_deletes, persistent_fetched) = tokio::try_join!(
         manifest::fetch_latest(
             http,
@@ -1738,7 +1753,8 @@ fn normalize_deprecated(list: &mut Vec<String>) {
 mod tests {
     use super::{
         RunExit, Summary, build_stale_list, failed_file_outranks_limit, fetch_deprecated, finish,
-        normalize_deprecated, note_stopped, phases, prepare_install, spawn_blocking_traced,
+        normalize_deprecated, note_stopped, phases, prepare_install, reuse_from_latest,
+        spawn_blocking_traced,
     };
     use crate::Biz;
     use crate::hyp::HypClient;
@@ -1789,6 +1805,18 @@ mod tests {
         note_stopped(&mut summary, "--max-write-bytes");
         note_stopped(&mut summary, "--max-delete-bytes");
         assert_eq!(summary.flags.stopped, Some("--max-write-bytes"));
+    }
+
+    /// The latest-manifest shortcut needs a usable local build as well as tag
+    /// equality. Without it the published `local_manifest=unavailable` and
+    /// "full-fetch fallback" must stay truthful: no latest-derived reuse map,
+    /// so every chunk downloads as the run announced.
+    #[test]
+    fn the_latest_reuse_shortcut_requires_a_local_build() {
+        assert!(reuse_from_latest(Some("5.0.0"), "5.0.0", true));
+        assert!(!reuse_from_latest(Some("5.0.0"), "5.0.0", false));
+        assert!(!reuse_from_latest(Some("4.9.0"), "5.0.0", true));
+        assert!(!reuse_from_latest(None, "5.0.0", true));
     }
 
     /// A failed file is exit 3 even when a ceiling also stopped the run; the
