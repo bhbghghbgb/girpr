@@ -27,8 +27,8 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T12 | `tasks/T12-temp-and-atomic-syscalls.md` | completed | perf(repair): reuse one metadata read in the temp gates and scan; perf(path): skip redundant create_dir_all for a known parent | Temp skip/promote and scan mtime gates take length/mtime and digest from one handle; atomic publish skips `create_dir_all` for a known parent via `is_dir()`; fsync/rename ordering, temp naming and TOCTOU narrowing verified. Reviewed and kept at CP5. |
 | T13 | `tasks/T13-placement-folded-index.md` | completed | perf(persistent-plan): fold the base index once instead of per row | `BaseIndex` folds every base rel once with Windows-style `fold_ascii_case(rel, true)` on all hosts; first folded match wins via `or_insert` in the original iteration order; O(N+M) instead of O(N×M). Reviewed and kept at CP6. |
 | T14 | `tasks/T14-persistent-plan-plumbing.md` | pending review | perf(persistent-plan): consume manifest inputs into the plan; perf(persistent-plan): render the marker block once; perf(persistent-plan): share the expected rel set as an Arc; perf(repair): skip republishing unchanged mirrors and markers | Manifest bodies/rows moved into plan, markers rendered once and carried in `PersistentPlan.markers`, expected rels shared via Arc, unchanged mirrors/markers skipped after byte compare; post-repair render and marker-block-last ordering preserved. |
-| T15 | `tasks/T15-girsync-dry-run-snapshot.md` | in progress | — | — |
-| T16 | `tasks/T16-girsync-memory-hygiene.md` | todo | — | — |
+| T15 | `tasks/T15-girsync-dry-run-snapshot.md` | pending review | perf(cache): serve many reads from one entries snapshot; perf(girsync): read dry-run phase A from one cache snapshot | Deviated from proposed get_many_borrowed map: held `EntriesSnapshot` read transaction serves exact/alternate/key lookups (201→1 or 401→1 transactions); CACHE_READS seam, alt-case behaviour and sidecar lock/backup protocol unchanged. |
+| T16 | `tasks/T16-girsync-memory-hygiene.md` | in progress | — | — |
 | T17 | `tasks/T17-materialize-rebuild-only.md` | todo | — | — |
 | T18 | `tasks/T18-a6-decode-digests.md` | todo | — | — |
 | T19 | `tasks/T19-bundle-parse-render.md` | todo | — | — |
@@ -110,6 +110,9 @@ table with a one-line reason in persistent context below.
 | FU49 | T14 | Consider a streaming/chunked compare for very large mirrors to avoid allocating a full-body Vec on the read side; needs measurement. | proposed |
 | FU50 | T14 | Review the remaining `create_dir_all` in `publish_bytes` (the atomic helper already ensures the parent); removing it changes a diagnostic spelling and needs a contract update. | proposed |
 | FU51 | T14 | The report-total path still clones marker/asset/mirror paths unconditionally; consider building those only when printing, with the report contract pinned in the same change. | proposed |
+| FU52 | T15 | Re-measure with a file-backed read-only cache and a production-sized (~200k file) fixture on a second host before treating the wall figures as portable. | proposed |
+| FU53 | T15 | Audit other dry-run read sites (e.g. phase C) for remaining per-key transactions, then decide whether `EntriesSnapshot` should become their shared seam; count-contract changes need their tests updated in the same change. | proposed |
+| FU54 | T15 | Consider exposing the snapshot seam to record-side tree loads if a second whole-tree caller appears; needs a contract review of `load_all` semantics. | proposed |
 
 ## Maintenance
 
