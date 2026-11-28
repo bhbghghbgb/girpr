@@ -21,8 +21,8 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T06 | `tasks/T06-chunk-fetch-hot-path.md` | completed | perf(fetch): resolve chunk URLs once per file and per id; perf(repair): size the HTTP idle pool from --jobs; perf(fetch): reuse zstd decode contexts across chunk attempts | URL base parsed once per file via explicit `&Url`; blob-id validation once per id, unchanged error text; idle cap derived as max(16, jobs × window) with active window unchanged; pooled zstd DCtx via safe `with_context` reset, no unsafe. Reviewed and kept at CP3. |
 | T07 | `tasks/T07-chunk-window-handles.md` | completed | perf(repair): pool chunk-window handles and expose --chunk-window | Per-file handle pool replaces per-chunk opens (128→4 on fixture), independent cursors preserved; `--chunk-window` default 4, bounded 1..=16, help/README/golden updated in same commit; durability and lock scope untouched. Reviewed and kept at CP3. |
 | T08 | `tasks/T08-hash-reserve-unknown-ranges.md` | pending review | perf(hash): reserve the full spare capacity the bounded read needs; perf(hash): skip unknown-digest ranges and pre-size the scan state | Fixed shared `reserve_exact` arithmetic (want spare, not shortfall); unknown-digest tuples get false verdict slots but no `RangeState`/absorption; containers pre-sized; digest bytes, verdicts and first-match order pinned by tests. |
-| T09 | `tasks/T09-per-file-hash-buffers.md` | in progress | — | — |
-| T10 | `tasks/T10-redundant-seeks.md` | todo | — | — |
+| T09 | `tasks/T09-per-file-hash-buffers.md` | pending review | perf(copy): verify the destination through the worker's existing buffer; perf(fetch): verify persistent files through the pooled hash buffer | Sync verify reuses the worker's 512 KiB buffer; persistent verify borrows the 512 KiB thread-local scratch pool; zero fresh per-file buffers, ~half the reads on persistent path, digests/verdicts unchanged. |
+| T10 | `tasks/T10-redundant-seeks.md` | in progress | — | — |
 | T11 | `tasks/T11-metadata-reuse.md` | todo | — | — |
 | T12 | `tasks/T12-temp-and-atomic-syscalls.md` | todo | — | — |
 | T13 | `tasks/T13-placement-folded-index.md` | todo | — | — |
@@ -91,6 +91,8 @@ table with a one-line reason in persistent context below.
 | FU30 | CP3 review | T07's `open_window_handle` error text now names the first chunk id rather than the chunk whose open actually failed; restore the specific id or document the pooled-open wording. | accepted — Batch A |
 | FU31 | T08 | Re-measure wall/cumulative time and syscall counts on a second host and a production-sized (~10⁵-range) fixture before treating the ratios as portable. | proposed |
 | FU32 | T08 | Later mechanical cleanup: `RangeState.expect` is now always `Some`; it could become a plain `Md5` with a simplified `is_ok()`, kept stable here to limit change scope. | proposed |
+| FU33 | T09 | Re-measure wall/cumulative time and OS-level syscall counts on a second host and a production-sized fixture before treating the read ratio or wall figures as portable. | proposed |
+| FU34 | T09 | If more callers need multi-algorithm hashing through the pool, re-export `with_hash_scratch` at the `girpr_util_hash` crate root as a documented shared helper. | proposed |
 
 ## Maintenance
 
