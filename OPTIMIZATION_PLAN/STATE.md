@@ -13,7 +13,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 
 | ID | Task file | Status | Commits | Notes |
 | --- | --- | --- | --- | --- |
-| T01 | `tasks/T01-retry-deadline.md` | todo | — | — |
+| T01 | `tasks/T01-retry-deadline.md` | in progress | — | — |
 | T02 | `tasks/T02-failure-classification.md` | todo | — | — |
 | T03 | `tasks/T03-retry-after-deadlines.md` | todo | — | — |
 | T04 | `tasks/T04-manifest-fanout-budget.md` | todo | — | — |
