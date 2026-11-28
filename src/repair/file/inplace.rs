@@ -611,12 +611,14 @@ async fn patch_chunks(
     Ok(())
 }
 
-/// Open one read+write handle for the chunk window.
+/// Open one read+write handle for a window slot.
 ///
-/// The error wording is the one the per-chunk open used: the target was opened
-/// (and possibly created) before the patch began, so a failure here means it
-/// became unwritable in between. The test build counts opens so the pool tests
-/// can prove the number of opens is the window, not the chunk count.
+/// `id` names the chunk that first checks this slot out, so an open failure
+/// reports the specific chunk whose handle could not be opened rather than one
+/// representative id shared by every slot. The target was opened (and possibly
+/// created) before the patch began, so a failure here means it became unwritable
+/// in between. The test build counts opens so the pool tests can prove the
+/// number of opens is the window, not the chunk count.
 fn open_window_handle(path: &std::path::Path, id: &str) -> Result<std::fs::File> {
     #[cfg(test)]
     OPEN_COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -643,9 +645,17 @@ struct WindowHandles {
 }
 
 impl WindowHandles {
-    fn open(path: &std::path::Path, window: usize, first_id: &str) -> Result<Self> {
-        let slots = (0..window.max(1))
-            .map(|_| open_window_handle(path, first_id).map(Some))
+    /// `chunk_ids` holds the ids of the window's chunks in order. Slot `k` is
+    /// labelled with chunk `k`, the first chunk that checks it out under
+    /// `buffered(window)`, so a failed open names the chunk whose slot failed
+    /// rather than the window's first chunk for every slot.
+    fn open(path: &std::path::Path, window: usize, chunk_ids: &[&str]) -> Result<Self> {
+        debug_assert!(
+            !chunk_ids.is_empty(),
+            "a window needs at least one chunk id to label its slots"
+        );
+        let slots = (0..window.max(1).min(chunk_ids.len()))
+            .map(|k| open_window_handle(path, chunk_ids[k]).map(Some))
             .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             slots: Mutex::new(slots),
@@ -735,7 +745,11 @@ async fn window_download_chunks(
         return Ok(());
     }
     let window = ctx.chunk_window;
-    let pool = WindowHandles::open(final_path, window.min(idxs.len()), &file.chunks[idxs[0]].id)?;
+    let chunk_ids = idxs
+        .iter()
+        .map(|&i| file.chunks[i].id.as_str())
+        .collect::<Vec<_>>();
+    let pool = WindowHandles::open(final_path, window, &chunk_ids)?;
     // The futures share the pool by reference: each one checks out its own
     // handle, so no future owns the pool itself.
     let pool = &pool;
@@ -2368,6 +2382,21 @@ mod tests {
         );
     }
 
+    /// A pooled open failure names the chunk whose slot failed, not one
+    /// representative id shared by every slot. The `open <path> for chunk
+    /// <id>` wording is an error contract, so both the given id and the
+    /// absence of a different chunk label are pinned here.
+    #[test]
+    fn a_window_open_error_names_the_given_chunk() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_inplace", "window_open_error");
+        let path = dir.join("missing-parent").join("pool.dat");
+        let err = open_window_handle(&path, "third").expect_err("a missing parent cannot open");
+        let text = format!("{err:#}");
+        assert!(text.contains("for chunk third"), "{text}");
+        assert!(!text.contains("for chunk first"), "{text}");
+        assert!(!text.contains("for chunk second"), "{text}");
+    }
+
     /// The pool opens once per window slot and reuses those handles for every
     /// chunk. Each checked-out handle owns its own cursor, so slots can write
     /// different offsets at the same time; a returned handle is repositioned by
@@ -2383,7 +2412,7 @@ mod tests {
         std::fs::write(&path, vec![0u8; 64]).unwrap();
 
         let before = OPEN_COUNT.load(Ordering::SeqCst);
-        let pool = WindowHandles::open(&path, 3, "first").unwrap();
+        let pool = WindowHandles::open(&path, 3, &["first", "second", "third"]).unwrap();
         assert_eq!(
             OPEN_COUNT.load(Ordering::SeqCst) - before,
             3,
