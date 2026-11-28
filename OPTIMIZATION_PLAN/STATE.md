@@ -67,12 +67,12 @@ table with a one-line reason in persistent context below.
 | FU3 | T01 | Record budget exhaustion in structured diagnostics if operators need visibility; diagnostic contracts and tests would need updating. | declined |
 | FU4 | CP1 review, T03 | `Driver::drive`'s `on_wait` callback reports the scheduled/honored delay, not the granted post-budget sleep; no production caller logs it today. Document or adjust this seam if wait logging is added later. | declined |
 | FU6 | T02 | Decide whether `--fail-fast` should also bound JSON metadata retries; today it caps per-file attempts only, so a persistent API 503 still costs four backoffs before the run fails. | declined |
-| FU7 | T02 | Add a fixture variant returning `200` with a genuinely non-JSON body so first-attempt parse-fatal behaviour stays directly testable after `BranchFailure::NonJson` was re-documented as a transient 500. | accepted — Batch B |
+| FU7 | T02 | Add a fixture variant returning `200` with a genuinely non-JSON body so first-attempt parse-fatal behaviour stays directly testable after `BranchFailure::NonJson` was re-documented as a transient 500. | accepted - Batch B |
 | FU8 | T03 | Wire `Step::RetryAfter` into gircap's fetcher (it already has a client-level timeout and records response headers) if one 429 policy is wanted across both tools. | declined |
 | FU9 | T03 | Support the HTTP-date spelling of `Retry-After` behind an explicit clock injection if field servers send it. | declined |
 | FU10 | T03 | Consider a CLI/`RunCtx` knob for `DISPATCH_GET_DEADLINE` (with `--help` and golden updates) if 30 s proves too tight or too loose. | declined |
 | FU11 | T03 | Add fixed deadlines to streamed blob/hotfix body reads (`sophon/stream.rs`, `persistent::fetch_to_temp`), which have byte caps but no time bound; large downloads must not be aborted casually. | declined |
-| FU12 | T04 | Attach the budget permit to the fetched manifest so bytes retained in the `FuturesOrdered` result buffer stay charged through parse; today retained bytes are bounded by three descriptors × 16 MiB. | accepted — Batch B |
+| FU12 | T04 | Attach the budget permit to the fetched manifest so bytes retained in the `FuturesOrdered` result buffer stay charged through parse; today retained bytes are bounded by three descriptors × 16 MiB. | accepted - Batch B |
 | FU13 | T04 | If latest-only runs regress from the 4→2 per-pool cap, expose the `with_permits` split as a `RunCtx`/CLI knob with `--help` and golden updates, or evaluate a 3+1 split with fresh measurements. | declined |
 | FU15 | T04 | Re-measure wall and cumulative CPU/syscall counts on a second host before treating the fan-out ratios as portable. | declined |
 | FU16 | T05 | The `getBuild(local)` JSON request still runs on an up-to-date install; removing it would change the published `local_manifest=ok` diagnostic and skip the local tag check, so it needs a contract review. | declined |
@@ -87,71 +87,44 @@ table with a one-line reason in persistent context below.
 | FU25 | T07 | Re-measure wall and cumulative time on a second host and a production-sized (~10⁵-chunk) fixture before treating the open-count ratios as portable. | declined |
 | FU27 | T07 | Reconsider raising `MAX_CHUNK_WINDOW` above 16 only with SSD-specific measurements; this host showed no meaningful gain at 16. | declined |
 | FU28 | T07 | Consider a `RunCtx`-only seam for embedders that want a non-CLI chunk-window knob, if that use case appears. | declined |
-| FU29 | CP3 review | When `local_version == latest` but `local_build` is `None`, the T05 gate still builds a full reuse map from latest manifests while reporting `local_manifest=unavailable` and "full-fetch fallback" text; consider gating also on `local_build.is_some()` or reconciling the documented meaning. | accepted — Batch A |
-| FU30 | CP3 review | T07's `open_window_handle` error text now names the first chunk id rather than the chunk whose open actually failed; restore the specific id or document the pooled-open wording. | accepted — Batch A |
-| FU31 | T08 | Re-measure wall/cumulative time and syscall counts on a second host and a production-sized (~10⁵-range) fixture before treating the ratios as portable. | proposed |
-| FU32 | T08 | Later mechanical cleanup: `RangeState.expect` is now always `Some`; it could become a plain `Md5` with a simplified `is_ok()`, kept stable here to limit change scope. | proposed |
-| FU33 | T09 | Re-measure wall/cumulative time and OS-level syscall counts on a second host and a production-sized fixture before treating the read ratio or wall figures as portable. | proposed |
-| FU34 | T09 | If more callers need multi-algorithm hashing through the pool, re-export `with_hash_scratch` at the `girpr_util_hash` crate root as a documented shared helper. | proposed |
-| FU35 | T10 | Revisit the two-fd in-file copy only on a workload where seek syscalls are genuinely expensive relative to I/O (many small overlapping copies, or a host with higher `lseek`/`SetFilePointerEx` cost), re-measuring before paying for the extra open and seam change. | proposed |
-| FU36 | T10 | Consider documenting/strengthening the in-file copy overlap guarantee: it is per-piece read-before-write, not full-range forward-overlap safety; any change needs a contract review with salvage order. | proposed |
-| FU37 | T11 | Reconsider the F26 one-write FNV fold: it measured slower with one extra allocation here; either retain byte-at-a-time folding with the `Cow` check, or fold UTF-16 units into a stack buffer to remove the allocation. | proposed |
-| FU38 | T11 | Re-measure wall, cumulative time and OS-level syscall counts on a second host with a production-sized fixture before treating the ratios as portable. | proposed |
-| FU39 | T11 | Audit other sites reading link count and identity separately (e.g. cache record-lock helpers) for `handle_facts` consolidation, with a contract review of pinning requirements. | proposed |
-| FU40 | T11 | Clean the pre-existing `unused dependency junction` warning in `app/util-path/Cargo.toml` during a maintenance sweep (file untouched by tasks). | proposed |
-| FU41 | T12 | Re-measure OS-level stat/open/mkdir counts and wall/cumulative time with `strace` on Linux and a second host before treating the ratios as portable. | proposed |
-| FU42 | T12 | If a shared `scan_file`-with-metadata helper gains more callers, factor the duplicated absence/error spelling in `scan_one` into util-hash. | proposed |
-| FU43 | T12 | Consider a caller-owned parent set only if profiling shows `parent.is_dir()` is hot at very large publish fan-out; the local check avoids API churn and T14 coordination. | proposed |
-| FU44 | CP5 review | On Windows `handle_facts` now propagates a `GetFileInformationByHandle` failure as an error where the old code silently left the lock body alone; both are fail-closed, so no contract change. Optionally document this or make the result `Option`-based in a maintenance sweep. | proposed |
-| FU45 | T13 | Re-measure on a non-Windows host with a production-sized base map before treating the wall ratios as portable; the fold rule is host-independent by construction. | proposed |
-| FU46 | T13 | If a future caller needs the same lookup outside `build_plan`, produce the folded index at the `base_md5_map` seam while keeping the Windows-fold policy in the placement leaf. | proposed |
-| FU47 | T13 | Add structured diagnostics for lookup/index size only if an operator need appears; would require a diagnostic-contract update. | proposed |
-| FU48 | T14 | Re-measure the publish ratio on a second host with production-sized manifest bodies before treating it as portable. | proposed |
-| FU49 | T14 | Consider a streaming/chunked compare for very large mirrors to avoid allocating a full-body Vec on the read side; needs measurement. | proposed |
-| FU50 | T14 | Review the remaining `create_dir_all` in `publish_bytes` (the atomic helper already ensures the parent); removing it changes a diagnostic spelling and needs a contract update. | proposed |
-| FU51 | T14 | The report-total path still clones marker/asset/mirror paths unconditionally; consider building those only when printing, with the report contract pinned in the same change. | proposed |
-| FU52 | T15 | Re-measure with a file-backed read-only cache and a production-sized (~200k file) fixture on a second host before treating the wall figures as portable. | proposed |
-| FU53 | T15 | Audit other dry-run read sites (e.g. phase C) for remaining per-key transactions, then decide whether `EntriesSnapshot` should become their shared seam; count-contract changes need their tests updated in the same change. | proposed |
-| FU54 | T15 | Consider exposing the snapshot seam to record-side tree loads if a second whole-tree caller appears; needs a contract review of `load_all` semantics. | proposed |
-| FU55 | T16 | Re-measure on a second host with a production-sized (~200k file) cache before quoting the allocation ratios as portable. | proposed |
-| FU56 | T16 | Audit any future debug sites that collect whole plan lists and reuse the 32-entry preview policy; a shared helper needs a contract review of every field name. | proposed |
-| FU57 | T16 | If operators need the full plan list, expose the preview limit as a `RunCtx`/CLI knob with `--help` and golden updates rather than restoring the unbounded line. | proposed |
-| FU58 | CP7 review | T14 hoisted `mirror_rel` validation changes which error wins when several manifests are malformed at once; restore original precedence only if a production diagnostic needs it. | proposed |
-| FU59 | CP7 review | T14 compare-before-write now keeps a symlinked target's symlink when bytes match instead of replacing it with a regular file; add a contract note if that case matters. | proposed |
-| FU60 | CP7 review | Phase A's `None => cache.get(...)` / `cache.load_keys()` fallback branches are now unreachable in dry runs; collapse them in a maintenance sweep. | proposed |
-| FU61 | CP7 review | T16's serde visitor has a different `expecting` message than the old `Vec` deserializer; nothing pins that inner message and postcard truncation errors are unchanged. | proposed |
-| FU62 | T17 | Re-measure wall, cumulative time and peak RSS on a production-sized bundle and a second host before treating the ratios as portable. | proposed |
-| FU63 | T17 | Consider streaming each rebuilt side straight to disk to lower peak RSS; both paths currently retain the whole rebuilt fixture. | proposed |
+| FU29 | CP3 review | When `local_version == latest` but `local_build` is `None`, the T05 gate still builds a full reuse map from latest manifests while reporting `local_manifest=unavailable` and "full-fetch fallback" text; consider gating also on `local_build.is_some()` or reconciling the documented meaning. | accepted - Batch A |
+| FU30 | CP3 review | T07's `open_window_handle` error text now names the first chunk id rather than the chunk whose open actually failed; restore the specific id or document the pooled-open wording. | accepted - Batch A |
+| FU34 | T09 | If more callers need multi-algorithm hashing through the pool, re-export `with_hash_scratch` at the `girpr_util_hash` crate root as a documented shared helper. | declined |
+| FU35 | T10 | Revisit the two-fd in-file copy only on a workload where seek syscalls are genuinely expensive relative to I/O (many small overlapping copies, or a host with higher `lseek`/`SetFilePointerEx` cost), re-measuring before paying for the extra open and seam change. | declined |
+| FU37 | T11 | Reconsider the F26 one-write FNV fold: it measured slower with one extra allocation here; either retain byte-at-a-time folding with the `Cow` check, or fold UTF-16 units into a stack buffer to remove the allocation. | declined |
+| FU39 | T11 | Audit other sites reading link count and identity separately (e.g. cache record-lock helpers) for `handle_facts` consolidation, with a contract review of pinning requirements. | declined |
+| FU42 | T12 | If a shared `scan_file`-with-metadata helper gains more callers, factor the duplicated absence/error spelling in `scan_one` into util-hash. | declined |
+| FU43 | T12 | Consider a caller-owned parent set only if profiling shows `parent.is_dir()` is hot at very large publish fan-out; the local check avoids API churn and T14 coordination. | declined |
+| FU46 | T13 | If a future caller needs the same lookup outside `build_plan`, produce the folded index at the `base_md5_map` seam while keeping the Windows-fold policy in the placement leaf. | declined |
+| FU47 | T13 | Add structured diagnostics for lookup/index size only if an operator need appears; would require a diagnostic-contract update. | declined |
+| FU49 | T14 | Consider a streaming/chunked compare for very large mirrors to avoid allocating a full-body Vec on the read side; needs measurement. | declined |
+| FU50 | T14 | Review the remaining `create_dir_all` in `publish_bytes` (the atomic helper already ensures the parent); removing it changes a diagnostic spelling and needs a contract update. | declined |
+| FU51 | T14 | The report-total path still clones marker/asset/mirror paths unconditionally; consider building those only when printing, with the report contract pinned in the same change. | declined |
+| FU53 | T15 | Audit other dry-run read sites (e.g. phase C) for remaining per-key transactions, then decide whether `EntriesSnapshot` should become their shared seam; count-contract changes need their tests updated in the same change. | declined |
+| FU54 | T15 | Consider exposing the snapshot seam to record-side tree loads if a second whole-tree caller appears; needs a contract review of `load_all` semantics. | declined |
+| FU56 | T16 | Audit any future debug sites that collect whole plan lists and reuse the 32-entry preview policy; a shared helper needs a contract review of every field name. | declined |
+| FU57 | T16 | If operators need the full plan list, expose the preview limit as a `RunCtx`/CLI knob with `--help` and golden updates rather than restoring the unbounded line. | declined |
+| FU58 | CP7 review | T14 hoisted `mirror_rel` validation changes which error wins when several manifests are malformed at once; restore original precedence only if a production diagnostic needs it. | declined |
+| FU63 | T17 | Consider streaming each rebuilt side straight to disk to lower peak RSS; both paths currently retain the whole rebuilt fixture. | declined |
 | FU64 | T17 | Resolved by T18: A6 digests are now recorded during the memoized decode rather than re-reading blobs. | done |
-| FU65 | T17 | Decide whether operators need a structured diagnostic for skipped checks beyond the summary fields; needs a diagnostic-contract update. | proposed |
-| FU66 | CP8 review | `REBUILD_ONLY_SKIPPED` is a hand-maintained mirror of `derived_ids()` minus A11; derive it programmatically or add a contract test so a future verifier check cannot silently fall out of the skipped list. | proposed |
-| FU67 | T18 | Re-measure blob read counts and peak RSS on a production-sized bundle and a second host before treating these ratios as portable. | proposed |
-| FU68 | T18 | If the A6 fallback on damaged blobs should also stream its measurement, review the buffered-vs-streamed error-text contract first. | proposed |
-| FU69 | T18 | Consider exposing the digest recorder to other offline commands if a second consumer of stored-byte observations appears. | proposed |
-| FU70 | T19 | Re-measure parse, write-count and RSS ratios on a second host with a production-sized bundle (~10 MB manifest, hundreds of files) before treating wall figures as portable. | proposed |
-| FU71 | T19 | Audit other JSON double-parse sites for the narrow-version-probe seam, updating their error-text contracts in the same change. | proposed |
-| FU72 | T19 | Consider avoiding the second tree walk in close-out by carrying the three documents' in-memory digests into the first pass; needs a fresh review of the A16 proof contract. | proposed |
-| FU73 | T19 | Expose close-out write counts as structured diagnostics only if an operator need appears; requires a diagnostic-contract update. | proposed |
-| FU74 | CP9 review | Stale intra-doc link to `schema_version_of` in `tools/capture/src/verify/bundle.rs` (function removed by T19); point it at `probe_manifest`/`Bundle::open`. | proposed |
-| FU75 | CP9 review | Stale internal comment in `tools/capture/src/run/mod.rs` saying the two close-out documents are written twice; T19 writes each once. Update in a maintenance sweep. | proposed |
-| FU76 | T20 | Re-measure on a second host and a production-sized bundle (~113k rows) before quoting wall/peak ratios as portable. | proposed |
-| FU77 | T20 | Stream the per-row `classes` array via `serialize_seq` to remove the remaining per-row `Vec<&str>` allocation. | proposed |
-| FU78 | T20 | Avoid the remaining `candidates()` pool clone when only ranks are needed (borrowed pool view) to lower residual peak. | proposed |
-| FU79 | T20 | Generalize `write_streamed` to other JSON documents only if profiling shows their buffered copies matter. | proposed |
-| FU80 | T21 | Re-measure walk counts, wall and cumulative time on a production-sized bundle with many directories and on a second host before quoting ratios. | proposed |
-| FU81 | T21 | Consider carrying the listing into the cold failure/republish pass too, after a fresh review of its late-file contract. | proposed |
-| FU82 | T21 | Consider deriving A14's `game/` strays from the same listing; changes assertion ownership and needs an A14 contract review. | proposed |
-| FU83 | T22 | Re-measure allocation counts and wall/cumulative time on a second host with a production-sized (~113k request) capture before treating ratios as portable. | proposed |
-| FU84 | T22 | If profiling shows them dominant, consider inline/interned storage for `url`, `final_url` and `range`; needs a contract review of public field types and log JSON. | proposed |
-| FU85 | T22 | Consider deprecating `now_rfc3339()` in a maintenance sweep; no in-repo caller remains outside its public re-export. | proposed |
-| FU86 | T22 | If a second caller needs allocation-free timestamp rendering, promote the byte-writer seam with a README contract-table update. | proposed |
-| FU87 | T23 | Re-measure the wall ratio and runtime/thread counts on a second host and a production-sized fixture before treating the ~1.4× figure as portable. | proposed |
-| FU88 | T23 | If a future caller needs parallel construction, evaluate a static multi-thread runtime (adds `rt-multi-thread` feature and needs re-validation of the async-context path). | proposed |
-| FU89 | T23 | Audit other test fixtures that create a runtime per fixture (axum/`test-http` helpers) for the same pattern before adding another process-wide runtime. | proposed |
-| FU90 | CP10 review | A file disappearing between T21's carried listing and the second pass is caught only by `a16_scoped`'s fresh walk, which can select `scoped_detail` rather than `first_detail`; note the contract if exact failure wording under concurrent mutation matters. | proposed |
-| FU91 | CP10 review | `RequestStamp`'s `From<&str>`/`From<String>` panic for inputs longer than 32 bytes; add a `debug_assert` or document the cap to harden the public seam. | proposed |
-| FU92 | CP10 review | Add a leap-second instant (`nanosecond >= 1e9`) to the timestamp writer's pinned test to protect chrono-equivalence. | proposed |
-| FU93 | CP10 review | T23's constructors serialize on one current-thread runtime; note this if parallel construction is ever expected. | proposed |
+| FU65 | T17 | Decide whether operators need a structured diagnostic for skipped checks beyond the summary fields; needs a diagnostic-contract update. | declined |
+| FU66 | CP8 review | `REBUILD_ONLY_SKIPPED` is a hand-maintained mirror of `derived_ids()` minus A11; derive it programmatically or add a contract test so a future verifier check cannot silently fall out of the skipped list. | accepted - Batch C |
+| FU68 | T18 | If the A6 fallback on damaged blobs should also stream its measurement, review the buffered-vs-streamed error-text contract first. | declined |
+| FU69 | T18 | Consider exposing the digest recorder to other offline commands if a second consumer of stored-byte observations appears. | declined |
+| FU71 | T19 | Audit other JSON double-parse sites for the narrow-version-probe seam, updating their error-text contracts in the same change. | declined |
+| FU72 | T19 | Consider avoiding the second tree walk in close-out by carrying the three documents' in-memory digests into the first pass; needs a fresh review of the A16 proof contract. | declined |
+| FU73 | T19 | Expose close-out write counts as structured diagnostics only if an operator need appears; requires a diagnostic-contract update. | declined |
+| FU77 | T20 | Stream the per-row `classes` array via `serialize_seq` to remove the remaining per-row `Vec<&str>` allocation. | declined |
+| FU78 | T20 | Avoid the remaining `candidates()` pool clone when only ranks are needed (borrowed pool view) to lower residual peak. | declined |
+| FU79 | T20 | Generalize `write_streamed` to other JSON documents only if profiling shows their buffered copies matter. | declined |
+| FU81 | T21 | Consider carrying the listing into the cold failure/republish pass too, after a fresh review of its late-file contract. | declined |
+| FU82 | T21 | Consider deriving A14's `game/` strays from the same listing; changes assertion ownership and needs an A14 contract review. | declined |
+| FU84 | T22 | If profiling shows them dominant, consider inline/interned storage for `url`, `final_url` and `range`; needs a contract review of public field types and log JSON. | declined |
+| FU86 | T22 | If a second caller needs allocation-free timestamp rendering, promote the byte-writer seam with a README contract-table update. | declined |
+| FU88 | T23 | If a future caller needs parallel construction, evaluate a static multi-thread runtime (adds `rt-multi-thread` feature and needs re-validation of the async-context path). | declined |
+| FU89 | T23 | Audit other test fixtures that create a runtime per fixture (axum/`test-http` helpers) for the same pattern before adding another process-wide runtime. | declined |
+| FU91 | CP10 review | `RequestStamp`'s `From<&str>`/`From<String>` panic for inputs longer than 32 bytes; add a `debug_assert` or document the cap to harden the public seam. | declined |
+| FU92 | CP10 review | Add a leap-second instant (`nanosecond >= 1e9`) to the timestamp writer's pinned test to protect chrono-equivalence. | declined |
 
 ## Maintenance
 
@@ -213,3 +186,15 @@ section rather than relying on conversation history.
   no operator need (FU3, FU19, FU23), a purely documentary seam (FU4), the
   contract-risky removal of `getBuild(local)` (FU16), and re-measurements
   already covered by PC3 (FU15, FU17, FU21, FU25).
+- PC11 — Final batching review after CP10 kept five accepted items in three
+  batches: A = FU29 + FU30, B = FU7 + FU12 (retained from PC10), C = FU66
+  (derive or contract-test `REBUILD_ONLY_SKIPPED` against `derived_ids()` minus
+  A11). FU64 is done. Removed: FU31, FU33, FU41, FU45, FU48, FU52, FU55, FU62,
+  FU67, FU70, FU76, FU80, FU83, FU87 (PC3-covered re-measurement, no code
+  change); FU40, FU44, FU60, FU74, FU75, FU85 (maintenance-sweep cleanup or no
+  in-repo benefit); FU32, FU36, FU59, FU61, FU90, FU93 (unpinned contract notes
+  or internal cleanup with no driver). Declined as conditional, unmeasured or
+  contract-risky: FU34, FU35, FU37, FU39, FU42, FU43, FU46, FU47, FU49, FU50,
+  FU51, FU53, FU54, FU56, FU57, FU58, FU63, FU65, FU68, FU69, FU71, FU72,
+  FU73, FU77, FU78, FU79, FU81, FU82, FU84, FU86, FU88, FU89, FU91, FU92.
+  No new follow-ups created.
