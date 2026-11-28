@@ -30,8 +30,8 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T15 | `tasks/T15-girsync-dry-run-snapshot.md` | completed | perf(cache): serve many reads from one entries snapshot; perf(girsync): read dry-run phase A from one cache snapshot | Deviated from proposed get_many_borrowed map: held `EntriesSnapshot` read transaction serves exact/alternate/key lookups (201→1 or 401→1 transactions); CACHE_READS seam, alt-case behaviour and sidecar lock/backup protocol unchanged. Reviewed and kept at CP7. |
 | T16 | `tasks/T16-girsync-memory-hygiene.md` | completed | perf(cache): borrow digest pairs straight into the row on decode; perf(girsync): bound plan debug lists and drop per-file algo Vec; fix(girsync): keep the Result spelling in the hashed trace field | Borrowing serde visitor removes two allocations per known digest with byte-identical postcard output; plan debug lines capped at 32 entries with omitted totals; per-file algo Vec replaced by an allocation-free Debug adapter. Reviewed and fixed at CP7 (trace field spelling restored to `Ok(...)`/`Err(...)`). |
 | T17 | `tasks/T17-materialize-rebuild-only.md` | completed | perf(capture): make materialize rebuild-only by default | New `rebuild_from_bundle` seam builds chunks and decodes once; `materialize` uses it by default with `materialize --verify` opting into the untouched verifier path; both share `write_rebuilt`. Reduced summary names skipped checks and reports `agrees_with_recording=not_checked`. Reviewed and kept at CP8. |
-| T18 | `tasks/T18-a6-decode-digests.md` | in progress | — | — |
-| T19 | `tasks/T19-bundle-parse-render.md` | todo | — | — |
+| T18 | `tasks/T18-a6-decode-digests.md` | pending review | perf(capture): record stored-byte digests in the memoized decode; perf(capture): derive A6 from the rebuild's one blob read; perf(capture): hash stored bytes only when A6 asks for digests | One memoized decode records stored-byte digests for A6 (8→4 reads/decodes on fixture); A6 falls back to the original read for blobs the rebuild never decoded; output strings/order, A16 proof and full-verify path unchanged; peak RSS flat. FU64 resolved. |
+| T19 | `tasks/T19-bundle-parse-render.md` | in progress | — | — |
 | T20 | `tasks/T20-streaming-sidecars.md` | todo | — | — |
 | T21 | `tasks/T21-tree-walk-reuse.md` | todo | — | — |
 | T22 | `tasks/T22-micro-allocations.md` | todo | — | — |
@@ -122,9 +122,12 @@ table with a one-line reason in persistent context below.
 | FU61 | CP7 review | T16's serde visitor has a different `expecting` message than the old `Vec` deserializer; nothing pins that inner message and postcard truncation errors are unchanged. | proposed |
 | FU62 | T17 | Re-measure wall, cumulative time and peak RSS on a production-sized bundle and a second host before treating the ratios as portable. | proposed |
 | FU63 | T17 | Consider streaming each rebuilt side straight to disk to lower peak RSS; both paths currently retain the whole rebuilt fixture. | proposed |
-| FU64 | T17 | When T18 lands, share the memoized `ChunkSource` from this seam so A6 digests are recorded during the one decode rather than reintroducing a second blob read. | proposed |
+| FU64 | T17 | Resolved by T18: A6 digests are now recorded during the memoized decode rather than re-reading blobs. | done |
 | FU65 | T17 | Decide whether operators need a structured diagnostic for skipped checks beyond the summary fields; needs a diagnostic-contract update. | proposed |
 | FU66 | CP8 review | `REBUILD_ONLY_SKIPPED` is a hand-maintained mirror of `derived_ids()` minus A11; derive it programmatically or add a contract test so a future verifier check cannot silently fall out of the skipped list. | proposed |
+| FU67 | T18 | Re-measure blob read counts and peak RSS on a production-sized bundle and a second host before treating these ratios as portable. | proposed |
+| FU68 | T18 | If the A6 fallback on damaged blobs should also stream its measurement, review the buffered-vs-streamed error-text contract first. | proposed |
+| FU69 | T18 | Consider exposing the digest recorder to other offline commands if a second consumer of stored-byte observations appears. | proposed |
 
 ## Maintenance
 
@@ -137,6 +140,7 @@ Sweeps are periodic and one at the end; add rows as they happen.
 | Clippy/build-warning sweep | final | not run | — |
 | Flaky-test investigation | as observed | none observed | — |
 | Build-warning observation | T11 validation | Pre-existing `unused dependency junction` warning in `app/util-path/Cargo.toml`; file untouched by tasks, deferred to the final sweep. | — |
+| Test-failure observation | T18 validation | One-off `bundle_consistency` failure traced to a shared `CARGO_TARGET_DIR` with a temporary baseline worktree; cleared with `cargo clean -p gircap-test-support` and a full rerun. No code change. | — |
 
 ## Persistent context
 
