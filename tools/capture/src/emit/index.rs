@@ -259,6 +259,26 @@ pub fn digest_file(path: &Path, encoding: crate::hash::Encoding) -> std::io::Res
     })
 }
 
+/// Test-only tally of directory traversals. `walk` is the single entry point
+/// for every tree sweep this module makes, so counting there counts them all.
+/// A test can reset it around an operation and assert how many sweeps that
+/// operation needed.
+#[cfg(test)]
+pub(crate) mod walk_counter {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static WALKS: AtomicUsize = AtomicUsize::new(0);
+
+    pub(crate) fn bump() {
+        WALKS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Reset the tally and return what it was.
+    pub(crate) fn take() -> usize {
+        WALKS.swap(0, Ordering::Relaxed)
+    }
+}
+
 /// Every regular file under `root`, recursively, as artifact-relative paths.
 ///
 /// Sorted, because a list that depends on the filesystem's enumeration order
@@ -284,6 +304,8 @@ pub fn digest_file(path: &Path, encoding: crate::hash::Encoding) -> std::io::Res
 /// so a symlinked root (whose canonical form is its target) still yields an
 /// ordinary artifact-relative listing.
 pub fn walk(root: &Path) -> std::io::Result<Vec<PathBuf>> {
+    #[cfg(test)]
+    walk_counter::bump();
     // Resolve the root once. A root that cannot be resolved fails here, just
     // as it would fail at the first directory read. The canonical root is in
     // the visited set from the start so a link back to it is not walked again.
@@ -374,6 +396,31 @@ pub fn walk(root: &Path) -> std::io::Result<Vec<PathBuf>> {
     Ok(out)
 }
 
+/// The relative paths one directory walk found, carried forward so a later pass
+/// over an unchanged tree does not have to walk it again.
+///
+/// [`walk`] already yields artifact-relative paths in a deterministic order. The
+/// close-out takes one listing after its documents land and uses it for the
+/// first scan, A16's membership check and the published scan — three passes over
+/// a tree nothing writes between. A pass that must notice files appearing
+/// mid-run takes a fresh listing instead: that is [`Checksums::a16_scoped`],
+/// whose fresh walk is the late-file contract and is deliberately not replaced
+/// by a carried one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WalkedPaths(Vec<PathBuf>);
+
+impl WalkedPaths {
+    /// Take one listing of `root`. This is the traversal that gets carried.
+    pub fn walk(root: &Path) -> std::io::Result<Self> {
+        Ok(Self(walk(root)?))
+    }
+
+    /// The artifact-relative paths, in [`walk`]'s order.
+    pub fn as_paths(&self) -> &[PathBuf] {
+        &self.0
+    }
+}
+
 /// Whether a `WalkDir` failure is a dangling symlink: its path still names a
 /// link even though the target cannot be stat'ed. Those are skipped like any
 /// other entry that resolves outside the artifact.
@@ -455,11 +502,11 @@ impl Checksums {
     /// `known`'s digests for the paths it already covers.
     ///
     /// This is how a capture close-out keeps to one full-tree hash pass: the
-    /// scan for `MANIFEST.json` supplies `known`, and each later pass walks the
-    /// tree again — a `read_dir`, not a hash — reading and digesting a file only
-    /// when it is not in `known`, or when it is named in `rewritten`. The
-    /// independent full re-read in `a16` remains the proof that the carried
-    /// digests were right.
+    /// scan for `MANIFEST.json` supplies `known`, and the later passes take one
+    /// membership listing and reuse it — see [`WalkedPaths`] — reading and
+    /// digesting a file only when it is not in `known`, or when it is named in
+    /// `rewritten`. The independent full re-read in `a16` remains the proof that
+    /// the carried digests were right.
     ///
     /// ## The contract, and why it is safe
     ///
@@ -482,12 +529,28 @@ impl Checksums {
         known: &[FileEntry],
         rewritten: &[&str],
     ) -> std::io::Result<Checksums> {
+        let paths = walk(root)?;
+        Self::scan_from(root, known, rewritten, &paths)
+    }
+
+    /// [`Checksums::scan_reusing`] over a listing the caller already took.
+    ///
+    /// Membership comes from `paths`, so the tree is not walked again — but a
+    /// digest that is not reused is still read and hashed from disk. The caller
+    /// must pass a listing it knows describes the current tree; the close-out
+    /// does, because nothing writes between taking the listing and these scans.
+    pub(crate) fn scan_from(
+        root: &Path,
+        known: &[FileEntry],
+        rewritten: &[&str],
+        paths: &[PathBuf],
+    ) -> std::io::Result<Checksums> {
         const SELF: &str = "verify/checksums.json";
         let known: std::collections::BTreeMap<&str, &FileEntry> =
             known.iter().map(|e| (e.path.as_str(), e)).collect();
         let mut entries = Vec::new();
-        for p in walk(root)? {
-            let r = rel(root, &p);
+        for p in paths {
+            let r = rel(root, p);
             if r == SELF {
                 continue;
             }
@@ -497,7 +560,7 @@ impl Checksums {
                 entries.push((*e).clone());
                 continue;
             }
-            let mut e = digest_file(&root.join(&p), encoding_of(&r))?;
+            let mut e = digest_file(&root.join(p), encoding_of(&r))?;
             e.path = r;
             entries.push(e);
         }
@@ -528,14 +591,38 @@ impl Checksums {
     /// between the two passes; a byte count is not. The total is one field read
     /// away in the document it describes.
     pub fn a16(&self, root: &Path) -> (bool, String) {
-        match self.findings_up_to(root, 1).into_iter().next() {
+        Self::a16_result(
+            self.findings_up_to(root, 1, None).into_iter().next(),
+            self.file_count,
+        )
+    }
+
+    /// [`Checksums::a16`] with membership taken from a listing the caller just
+    /// made, instead of a fresh walk.
+    ///
+    /// Only the membership half is carried. Every listed file is still re-read
+    /// and re-hashed from disk, so the digest proof is exactly the same and the
+    /// detail is byte-identical to `a16`'s. The close-out uses this because it
+    /// has just walked the tree for the first scan and nothing writes in between;
+    /// a caller that needs to catch files appearing mid-run must use
+    /// [`Checksums::a16_scoped`], which deliberately walks afresh.
+    pub fn a16_with(&self, root: &Path, paths: &WalkedPaths) -> (bool, String) {
+        Self::a16_result(
+            self.findings_up_to(root, 1, Some(paths.as_paths()))
+                .into_iter()
+                .next(),
+            self.file_count,
+        )
+    }
+
+    /// The one A16 verdict, shared so the carried and fresh paths produce the
+    /// same words.
+    fn a16_result(first: Option<String>, file_count: u64) -> (bool, String) {
+        match first {
             Some(f) => (false, f),
             None => (
                 true,
-                format!(
-                    "{} files, every digest re-hashed and matched",
-                    self.file_count
-                ),
+                format!("{file_count} files, every digest re-hashed and matched"),
             ),
         }
     }
@@ -593,7 +680,7 @@ impl Checksums {
     /// once per round trip, and the second finding is usually in the same
     /// directory as the first.
     pub fn findings(&self, root: &Path) -> Vec<String> {
-        self.findings_up_to(root, usize::MAX)
+        self.findings_up_to(root, usize::MAX, None)
     }
 
     /// The first `limit` A16 failures, in the same stable order as
@@ -605,8 +692,15 @@ impl Checksums {
     /// of the tree. Passing `usize::MAX` keeps the exhaustive behavior, and the
     /// order is unchanged: the first item here is the first item the full list
     /// would produce.
-    fn findings_up_to(&self, root: &Path, limit: usize) -> Vec<String> {
-        let (mut out, on_disk) = self.membership_findings(root);
+    ///
+    /// `paths`, when given, supplies membership from a listing the caller just
+    /// took; `None` walks. The re-hash half is identical either way — it always
+    /// reads the files from disk.
+    fn findings_up_to(&self, root: &Path, limit: usize, paths: Option<&[PathBuf]>) -> Vec<String> {
+        let (mut out, on_disk) = match paths {
+            Some(p) => self.membership_from(root, p),
+            None => self.membership_findings(root),
+        };
         if out.len() >= limit {
             out.truncate(limit);
             return out;
@@ -641,18 +735,30 @@ impl Checksums {
         &self,
         root: &Path,
     ) -> (Vec<String>, std::collections::BTreeSet<String>) {
-        let mut out = Vec::new();
-        let on_disk: std::collections::BTreeSet<String> = match walk(root) {
-            Ok(v) => v
-                .into_iter()
-                .map(|p| rel(root, &p))
-                .filter(|r| r != "verify/checksums.json")
-                .collect(),
+        let paths = match walk(root) {
+            Ok(v) => v,
             Err(e) => {
-                out.push(format!("walk {}: {e}", root.display()));
-                return (out, std::collections::BTreeSet::new());
+                return (
+                    vec![format!("walk {}: {e}", root.display())],
+                    std::collections::BTreeSet::new(),
+                );
             }
         };
+        self.membership_from(root, &paths)
+    }
+
+    /// The membership half over a listing the caller already took.
+    fn membership_from(
+        &self,
+        root: &Path,
+        paths: &[PathBuf],
+    ) -> (Vec<String>, std::collections::BTreeSet<String>) {
+        let mut out = Vec::new();
+        let on_disk: std::collections::BTreeSet<String> = paths
+            .iter()
+            .map(|p| rel(root, p))
+            .filter(|r| r != "verify/checksums.json")
+            .collect();
         let listed: std::collections::BTreeSet<String> =
             self.entries.iter().map(|e| e.path.clone()).collect();
         for extra in on_disk.difference(&listed) {
@@ -1279,6 +1385,60 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// A carried listing must give the same document and the same findings as
+    /// a fresh walk — byte for byte, because both are published artifacts.
+    ///
+    /// The close-out now walks once after its documents land and passes that
+    /// listing to the first scan, A16 and the published scan. If any of those
+    /// derived a different path set or digest, the bytes on disk would move.
+    fn a_carried_listing_produces_the_same_bytes_as_a_fresh_walk() {
+        let root = scratch("carried-equal");
+        std::fs::create_dir_all(root.join("verify")).unwrap();
+        std::fs::write(root.join("a.bin"), b"aaaa").unwrap();
+        std::fs::write(root.join("b.bin"), b"b").unwrap();
+        let seed = Checksums::scan(&root).unwrap();
+        let paths = WalkedPaths::walk(&root).unwrap();
+
+        let carried = Checksums::scan_from(&root, &seed.entries, &[], paths.as_paths()).unwrap();
+        let fresh = Checksums::scan_reusing(&root, &seed.entries, &[]).unwrap();
+        assert_eq!(carried, fresh, "the carried listing changed the document");
+        assert_eq!(
+            carried.a16_with(&root, &paths),
+            fresh.a16(&root),
+            "the carried membership changed A16's verdict or its detail bytes"
+        );
+
+        // A red finding too, not just the green detail: a crafted total must be
+        // reported in exactly the same words by both halves.
+        let mut red = carried.clone();
+        red.total_bytes += 1;
+        assert_eq!(red.a16_with(&root, &paths), red.a16(&root));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Carrying a listing removes a walk from A16, but it must not remove late-
+    /// file detection. A file that appears after the listing is still caught by
+    /// `a16_scoped`, which deliberately walks afresh.
+    fn a_carried_listing_still_lets_a16_scoped_catch_a_late_file() {
+        let root = scratch("carried-late");
+        std::fs::create_dir_all(root.join("verify")).unwrap();
+        std::fs::write(root.join("a.bin"), b"a").unwrap();
+        let seed = Checksums::scan(&root).unwrap();
+
+        let paths = WalkedPaths::walk(&root).unwrap();
+        let published = Checksums::scan_from(&root, &seed.entries, &[], paths.as_paths()).unwrap();
+        assert!(published.a16_with(&root, &paths).0, "listing agrees first");
+
+        std::fs::write(root.join("surprise.bin"), b"s").unwrap();
+        let (ok, detail) = published.a16_scoped(&root, &[]);
+        assert!(!ok, "a file added after the listing must not pass silently");
+        assert!(
+            detail.contains("surprise.bin") && detail.contains("not in"),
+            "{detail}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// A16's two halves. A file added after the scan is a gap; a file changed
     /// after the scan is a lie. Both have to be caught, and they are different
     /// failures with different fixes.
@@ -1900,6 +2060,14 @@ mod tests {
         check_case(
             "a_stale_reuse_is_still_caught_by_a16",
             a_stale_reuse_is_still_caught_by_a16,
+        );
+        check_case(
+            "a_carried_listing_produces_the_same_bytes_as_a_fresh_walk",
+            a_carried_listing_produces_the_same_bytes_as_a_fresh_walk,
+        );
+        check_case(
+            "a_carried_listing_still_lets_a16_scoped_catch_a_late_file",
+            a_carried_listing_still_lets_a16_scoped_catch_a_late_file,
         );
         check_case(
             "a16_catches_a_file_added_after_the_scan_and_a_file_changed_after_it",

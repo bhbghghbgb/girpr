@@ -263,6 +263,25 @@ pub fn write_checksums_reusing(
     rewritten: &[&str],
 ) -> std::io::Result<(String, index::Checksums)> {
     let c = index::Checksums::scan_reusing(root, known, rewritten)?;
+    write_checksums_doc(root, c)
+}
+
+/// [`write_checksums_reusing`] over a listing the caller already took, so the
+/// pass re-hashes only `rewritten` without walking the tree again.
+pub fn write_checksums_reusing_with(
+    root: &Path,
+    known: &[index::FileEntry],
+    rewritten: &[&str],
+    paths: &index::WalkedPaths,
+) -> std::io::Result<(String, index::Checksums)> {
+    let c = index::Checksums::scan_from(root, known, rewritten, paths.as_paths())?;
+    write_checksums_doc(root, c)
+}
+
+fn write_checksums_doc(
+    root: &Path,
+    c: index::Checksums,
+) -> std::io::Result<(String, index::Checksums)> {
     write_doc(root, "verify/checksums.json", &c)?;
     Ok(("verify/checksums.json".to_string(), c))
 }

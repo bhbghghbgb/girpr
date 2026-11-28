@@ -248,24 +248,36 @@ pub fn close(mut i: CloseoutInput<'_>) -> Result<Closed, Failure> {
     written
         .push(super::write_readme(i.dir, &manifest, &selfcheck).map_err(|e| write_err(i.dir, e))?);
 
+    // One listing of the tree after the three documents land, carried into the
+    // scans below. Nothing writes between here and the published checksums, so
+    // the first scan, A16's membership check and the second scan can all use it
+    // instead of re-walking an unchanged tree. The digests are still read from
+    // disk: carrying the listing skips a `read_dir`, not a hash.
+    let paths = index::WalkedPaths::walk(i.dir).map_err(|e| write_err(i.dir, e))?;
+
     // First pass, in memory rather than written. The digest scan taken above
     // for `MANIFEST.json` already covered every file that has not changed since;
-    // `scan_reusing` walks the tree again for membership but hashes only the
-    // documents just written. The independent half of A16 then re-reads every
-    // listed file from disk and compares; folding that re-hash into the scan
-    // would be a tautology. It establishes the transitive coverage the scoped
-    // check below relies on: every non-rewritten digest is proved here, once,
-    // not carried unchecked. Publishing this document was never part of the
-    // proof, so it is no longer a write.
-    let first_checksums =
-        index::Checksums::scan_reusing(i.dir, &listed, &[]).map_err(|e| write_err(i.dir, e))?;
-    let (first_ok, first_detail) = first_checksums.a16(i.dir);
+    // this scan reuses those digests and hashes only the documents just written.
+    // The independent half of A16 then re-reads every listed file from disk and
+    // compares; folding that re-hash into the scan would be a tautology. It
+    // establishes the transitive coverage the scoped check below relies on:
+    // every non-rewritten digest is proved here, once, not carried unchecked.
+    // Publishing this document was never part of the proof, so it is no longer
+    // a write. `a16_with` uses the carried listing for membership only — the
+    // re-read is still a full, independent proof.
+    let first_checksums = index::Checksums::scan_from(i.dir, &listed, &[], paths.as_paths())
+        .map_err(|e| write_err(i.dir, e))?;
+    let (first_ok, first_detail) = first_checksums.a16_with(i.dir, &paths);
 
     // Second pass: reuse those digests for everything but the two documents
     // A16's row moves, and publish the result once.
-    let (_, mut checksums) =
-        super::write_checksums_reusing(i.dir, &first_checksums.entries, REWRITTEN_AFTER_A16)
-            .map_err(|e| write_err(i.dir, e))?;
+    let (_, mut checksums) = super::write_checksums_reusing_with(
+        i.dir,
+        &first_checksums.entries,
+        REWRITTEN_AFTER_A16,
+        &paths,
+    )
+    .map_err(|e| write_err(i.dir, e))?;
     written.push("verify/checksums.json".to_string());
 
     // Check the document actually published. Membership and the two rewritten
@@ -497,6 +509,28 @@ mod tests {
             fields: vec!["game".to_string()],
             argv: crate::cli::recorded_argv(["gircap".into(), "capture".into()]),
         }
+    }
+
+    /// The number of whole/sub-tree traversals the close-out performs.
+    ///
+    /// A14 walks `game/` for strays, the manifest scan walks the whole tree, and
+    /// each A16 pass used to re-walk it. The carried-listing change removes two
+    /// of those re-walks while keeping `a16_scoped`'s fresh walk for late files.
+    #[test]
+    fn close_out_walks_the_tree_only_as_many_times_as_it_must() {
+        let root = scratch("walk-count");
+        seed(&root);
+        super::index::walk_counter::take();
+        let closed = run(&root);
+        let walks = super::index::walk_counter::take();
+        eprintln!("close-out directory walks: {walks}");
+        assert_eq!(
+            walks, 4,
+            "A14's game/ sweep, the manifest scan, one carried listing and \
+             a16_scoped's fresh late-file sweep: no redundant re-walk"
+        );
+        assert_eq!(closed.checksums.file_count, 6, "fixture shape unchanged");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Run the close-out over a freshly seeded tree.
