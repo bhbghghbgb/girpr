@@ -53,6 +53,7 @@ Status values: `open`, `done`.
 | CP8 | T17 | done | T17 kept; no fixes or reverts; written bytes, A16 proof, reduced summary and full-verify path verified. |
 | CP9 | T18–T19 | done | Both kept; no fixes or reverts; A6 independence, document bytes, diagnosis order, A16 proof and baseline summary verified. |
 | CP10 | T20–T23 | done | All four kept; no fixes or reverts; sidecar bytes, late-file detection, timestamp/log schema and synchronous Drop verified. |
+| FU-A | FU29, FU30 | done | Batch A kept; no fixes or reverts; pinned diagnostic/error text verified. |
 
 ## Follow-ups
 
@@ -87,8 +88,8 @@ table with a one-line reason in persistent context below.
 | FU25 | T07 | Re-measure wall and cumulative time on a second host and a production-sized (~10⁵-chunk) fixture before treating the open-count ratios as portable. | declined |
 | FU27 | T07 | Reconsider raising `MAX_CHUNK_WINDOW` above 16 only with SSD-specific measurements; this host showed no meaningful gain at 16. | declined |
 | FU28 | T07 | Consider a `RunCtx`-only seam for embedders that want a non-CLI chunk-window knob, if that use case appears. | declined |
-| FU29 | CP3 review | When `local_version == latest` but `local_build` is `None`, the T05 gate still builds a full reuse map from latest manifests while reporting `local_manifest=unavailable` and "full-fetch fallback" text; consider gating also on `local_build.is_some()` or reconciling the documented meaning. | accepted - Batch A |
-| FU30 | CP3 review | T07's `open_window_handle` error text now names the first chunk id rather than the chunk whose open actually failed; restore the specific id or document the pooled-open wording. | accepted - Batch A |
+| FU29 | CP3 review | When `local_version == latest` but `local_build` is `None`, the T05 gate still builds a full reuse map from latest manifests while reporting `local_manifest=unavailable` and "full-fetch fallback" text; consider gating also on `local_build.is_some()` or reconciling the documented meaning. | done |
+| FU30 | CP3 review | T07's `open_window_handle` error text now names the first chunk id rather than the chunk whose open actually failed; restore the specific id or document the pooled-open wording. | done |
 | FU34 | T09 | If more callers need multi-algorithm hashing through the pool, re-export `with_hash_scratch` at the `girpr_util_hash` crate root as a documented shared helper. | declined |
 | FU35 | T10 | Revisit the two-fd in-file copy only on a workload where seek syscalls are genuinely expensive relative to I/O (many small overlapping copies, or a host with higher `lseek`/`SetFilePointerEx` cost), re-measuring before paying for the extra open and seam change. | declined |
 | FU37 | T11 | Reconsider the F26 one-write FNV fold: it measured slower with one extra allocation here; either retain byte-at-a-time folding with the `Cow` check, or fold UTF-16 units into a stack buffer to remove the allocation. | declined |
