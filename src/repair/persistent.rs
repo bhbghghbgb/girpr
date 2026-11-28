@@ -586,7 +586,7 @@ mod tests {
                 assets: vec![],
                 mirrors: vec![],
                 markers,
-                expected_rels: vec![],
+                expected_rels: Arc::from(Vec::new()),
                 total_bytes: 0,
             },
             suppression: Suppression::Proceed,

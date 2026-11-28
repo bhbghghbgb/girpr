@@ -1,6 +1,8 @@
 //! The value types of a persistent plan. No behaviour beyond the spellings
 //! the other modules need; docs/03 §7 pins the shapes.
 
+use std::sync::Arc;
+
 use girpr_dispatch::ManifestKind;
 
 /// Which base tree a row lands in.
@@ -100,7 +102,8 @@ pub struct PersistentPlan {
     /// the first entry after the base repair has run.
     pub markers: Vec<MarkerSet>,
     /// Assets + mirrors + marker paths, for the purge keep-set. Sorted, deduped.
-    pub expected_rels: Vec<String>,
+    /// Shared with the caller so the purge keep-set need not copy it.
+    pub expected_rels: Arc<[String]>,
     /// Sum of the deduplicated asset sizes. Mirrors and markers are not counted:
     /// they are fetched/verified separately from the download ceilings.
     pub total_bytes: u64,

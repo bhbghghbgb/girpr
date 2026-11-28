@@ -140,7 +140,7 @@ pub fn build_plan(
         assets,
         mirrors,
         markers,
-        expected_rels: expected,
+        expected_rels: expected.into(),
         total_bytes,
     })
 }

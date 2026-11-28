@@ -304,7 +304,7 @@ mod tests {
                 b"raw manifest".to_vec(),
             )],
             markers: markers.clone(),
-            expected_rels: vec![],
+            expected_rels: std::sync::Arc::from(Vec::new()),
             total_bytes: 2,
         };
         let all = |_: &str| true;

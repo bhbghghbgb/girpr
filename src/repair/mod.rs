@@ -555,10 +555,12 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
     // Every key with a `*` glob needs this; the persistent paths join the
     // expected set so a cleanup cannot delete a hotfix or a marker it was told
     // to keep.
-    let persistent_expected: Vec<String> = persistent
+    // The plan already owns this sorted, deduped set. Share its allocation
+    // instead of copying every rel; the purge task below takes the Arc by value.
+    let persistent_expected: Arc<[String]> = persistent
         .as_ref()
-        .map(|p| p.plan.expected_rels.to_vec())
-        .unwrap_or_default();
+        .map(|p| Arc::clone(&p.plan.expected_rels))
+        .unwrap_or_else(|| Arc::from(Vec::new()));
 
     // A scoped run whose *only* selected files are persistent ones is not an
     // `--include` typo: the base plan is empty by design but there is work to
@@ -579,7 +581,7 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
         meta,
         per_manifest,
         purge_wanted,
-        &persistent_expected,
+        persistent_expected,
         persistent_selected,
     )
     .await?;
@@ -723,7 +725,7 @@ async fn plan_work_and_purge(
     meta: &Meta,
     per_manifest: Vec<(String, Vec<SophonChunkFile>)>,
     purge_wanted: bool,
-    persistent_expected: &[String],
+    persistent_expected: Arc<[String]>,
     persistent_selected: bool,
 ) -> Result<(Arc<RepairPlan>, Option<Arc<PurgeKeys>>, Option<PurgePlan>), RunFailure> {
     let scope = &ctx.path_scope;
@@ -785,7 +787,7 @@ async fn plan_work_and_purge(
         let keys_plan = Arc::clone(&plan);
         let blacklist = meta.blacklist.clone();
         let purge_scope = ctx.path_scope.clone();
-        let persistent_expected = persistent_expected.to_vec();
+
         // Raw `spawn_blocking`: the walk emits only best-effort diagnostics
         // (a path it could not read, a candidate it could not stat), which
         // nothing asserts through a scoped subscriber. A test that needed them
