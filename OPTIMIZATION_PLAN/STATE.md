@@ -24,7 +24,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T09 | `tasks/T09-per-file-hash-buffers.md` | completed | perf(copy): verify the destination through the worker's existing buffer; perf(fetch): verify persistent files through the pooled hash buffer | Sync verify reuses the worker's 512 KiB buffer; persistent verify borrows the 512 KiB thread-local scratch pool; zero fresh per-file buffers, ~half the reads on persistent path, digests/verdicts unchanged. Reviewed and kept at CP4. |
 | T10 | `tasks/T10-redundant-seeks.md` | completed | perf(io): seek once for a contiguous zero-fill | `zero_bounded` now seeks once before the loop (2048→1 seeks for 1 GiB); copy path unchanged: two-fd sequential variant measured 6–8 ms slower on this host and was deferred with a follow-up; overlap and durability contracts pinned by new tests. Reviewed and kept at CP4. |
 | T11 | `tasks/T11-metadata-reuse.md` | pending review | perf(lock): share one metadata read and fold the FNV key once; perf(leaves): resolve hard-link info from one open handle | One metadata source in lock/hardlink paths, identity owned instead of duplicated, FNV key folded in one write with no second UTF-8 check; identity facts, pinning, lock scope and key bytes pinned by tests. F26 one-write fold measured ~17% slower with one extra allocation on this host; flagged as reversal candidate. |
-| T12 | `tasks/T12-temp-and-atomic-syscalls.md` | in progress | — | — |
+| T12 | `tasks/T12-temp-and-atomic-syscalls.md` | pending review | perf(repair): reuse one metadata read in the temp gates and scan; perf(path): skip redundant create_dir_all for a known parent | Temp skip/promote and scan mtime gates take length/mtime and digest from one handle; atomic publish skips `create_dir_all` for a known parent via `is_dir()`; fsync/rename ordering, temp naming and TOCTOU narrowing verified. |
 | T13 | `tasks/T13-placement-folded-index.md` | todo | — | — |
 | T14 | `tasks/T14-persistent-plan-plumbing.md` | todo | — | — |
 | T15 | `tasks/T15-girsync-dry-run-snapshot.md` | todo | — | — |
@@ -99,6 +99,9 @@ table with a one-line reason in persistent context below.
 | FU38 | T11 | Re-measure wall, cumulative time and OS-level syscall counts on a second host with a production-sized fixture before treating the ratios as portable. | proposed |
 | FU39 | T11 | Audit other sites reading link count and identity separately (e.g. cache record-lock helpers) for `handle_facts` consolidation, with a contract review of pinning requirements. | proposed |
 | FU40 | T11 | Clean the pre-existing `unused dependency junction` warning in `app/util-path/Cargo.toml` during a maintenance sweep (file untouched by tasks). | proposed |
+| FU41 | T12 | Re-measure OS-level stat/open/mkdir counts and wall/cumulative time with `strace` on Linux and a second host before treating the ratios as portable. | proposed |
+| FU42 | T12 | If a shared `scan_file`-with-metadata helper gains more callers, factor the duplicated absence/error spelling in `scan_one` into util-hash. | proposed |
+| FU43 | T12 | Consider a caller-owned parent set only if profiling shows `parent.is_dir()` is hot at very large publish fan-out; the local check avoids API churn and T14 coordination. | proposed |
 
 ## Maintenance
 
