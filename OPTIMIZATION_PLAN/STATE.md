@@ -54,6 +54,7 @@ Status values: `open`, `done`.
 | CP9 | T18–T19 | done | Both kept; no fixes or reverts; A6 independence, document bytes, diagnosis order, A16 proof and baseline summary verified. |
 | CP10 | T20–T23 | done | All four kept; no fixes or reverts; sidecar bytes, late-file detection, timestamp/log schema and synchronous Drop verified. |
 | FU-A | FU29, FU30 | done | Batch A kept; no fixes or reverts; pinned diagnostic/error text verified. |
+| FU-B | FU7, FU12 | done | Batch B kept; no fixes or reverts; parse-fatal fixture and charge-through-parse verified. |
 
 ## Follow-ups
 
@@ -68,12 +69,12 @@ table with a one-line reason in persistent context below.
 | FU3 | T01 | Record budget exhaustion in structured diagnostics if operators need visibility; diagnostic contracts and tests would need updating. | declined |
 | FU4 | CP1 review, T03 | `Driver::drive`'s `on_wait` callback reports the scheduled/honored delay, not the granted post-budget sleep; no production caller logs it today. Document or adjust this seam if wait logging is added later. | declined |
 | FU6 | T02 | Decide whether `--fail-fast` should also bound JSON metadata retries; today it caps per-file attempts only, so a persistent API 503 still costs four backoffs before the run fails. | declined |
-| FU7 | T02 | Add a fixture variant returning `200` with a genuinely non-JSON body so first-attempt parse-fatal behaviour stays directly testable after `BranchFailure::NonJson` was re-documented as a transient 500. | accepted - Batch B |
+| FU7 | T02 | Add a fixture variant returning `200` with a genuinely non-JSON body so first-attempt parse-fatal behaviour stays directly testable after `BranchFailure::NonJson` was re-documented as a transient 500. | done |
 | FU8 | T03 | Wire `Step::RetryAfter` into gircap's fetcher (it already has a client-level timeout and records response headers) if one 429 policy is wanted across both tools. | declined |
 | FU9 | T03 | Support the HTTP-date spelling of `Retry-After` behind an explicit clock injection if field servers send it. | declined |
 | FU10 | T03 | Consider a CLI/`RunCtx` knob for `DISPATCH_GET_DEADLINE` (with `--help` and golden updates) if 30 s proves too tight or too loose. | declined |
 | FU11 | T03 | Add fixed deadlines to streamed blob/hotfix body reads (`sophon/stream.rs`, `persistent::fetch_to_temp`), which have byte caps but no time bound; large downloads must not be aborted casually. | declined |
-| FU12 | T04 | Attach the budget permit to the fetched manifest so bytes retained in the `FuturesOrdered` result buffer stay charged through parse; today retained bytes are bounded by three descriptors × 16 MiB. | accepted - Batch B |
+| FU12 | T04 | Attach the budget permit to the fetched manifest so bytes retained in the `FuturesOrdered` result buffer stay charged through parse; today retained bytes are bounded by three descriptors × 16 MiB. | done |
 | FU13 | T04 | If latest-only runs regress from the 4→2 per-pool cap, expose the `with_permits` split as a `RunCtx`/CLI knob with `--help` and golden updates, or evaluate a 3+1 split with fresh measurements. | declined |
 | FU15 | T04 | Re-measure wall and cumulative CPU/syscall counts on a second host before treating the fan-out ratios as portable. | declined |
 | FU16 | T05 | The `getBuild(local)` JSON request still runs on an up-to-date install; removing it would change the published `local_manifest=ok` diagnostic and skip the local tag check, so it needs a contract review. | declined |
@@ -126,6 +127,9 @@ table with a one-line reason in persistent context below.
 | FU89 | T23 | Audit other test fixtures that create a runtime per fixture (axum/`test-http` helpers) for the same pattern before adding another process-wide runtime. | declined |
 | FU91 | CP10 review | `RequestStamp`'s `From<&str>`/`From<String>` panic for inputs longer than 32 bytes; add a `debug_assert` or document the cap to harden the public seam. | declined |
 | FU92 | CP10 review | Add a leap-second instant (`nanosecond >= 1e9`) to the timestamp writer's pinned test to protect chrono-equivalence. | declined |
+| FU94 | Batch B review | Re-word the `girpr-fetch::budget` module doc, which says a permit is held for fetch and decode; after FU12 only the byte charge survives through parse. | declined |
+| FU95 | Batch B review | Extend `Budgeted` byte charging to the latest/local and patch manifest fan-outs so `peak_bytes()` is consistent across manifest classes. | declined |
+| FU96 | Batch B review | Make `Budgeted`'s `value` field private behind an accessor so a caller cannot move the charged body without returning its byte charge. | declined |
 
 ## Maintenance
 
@@ -199,3 +203,8 @@ section rather than relying on conversation history.
   FU51, FU53, FU54, FU56, FU57, FU58, FU63, FU65, FU68, FU69, FU71, FU72,
   FU73, FU77, FU78, FU79, FU81, FU82, FU84, FU86, FU88, FU89, FU91, FU92.
   No new follow-ups created.
+- PC12 — Batch A and Batch B were implemented and each kept by its own
+  review; their items are done. Three minor suggestions from the Batch B
+  reviewer were declined under the established bar: FU94 (module doc wording),
+  FU95 (extend byte charging to other fan-outs, outside the accepted scope and
+  unmeasured) and FU96 (API hygiene behind an accessor, no driver).
