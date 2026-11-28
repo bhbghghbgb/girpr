@@ -2,4 +2,4 @@
 # There is no MSRV floor: if a feature or a library needs a newer stable
 # release, bump this deliberately rather than holding the workspace back.
 [toolchain]
-channel = "1.100.0"
+channel = "1.100.1"

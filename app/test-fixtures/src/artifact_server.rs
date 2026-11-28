@@ -866,10 +866,10 @@ const SHARED_CACHE_MIN_BYTES: u64 = 1024 * 1024;
 /// the `target` directory and fall back to the workspace's own ignored target
 /// tree when a custom target dir has no such component.
 fn shared_cache_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("CARGO_TARGET_TMPDIR") {
-        if !dir.is_empty() {
-            return PathBuf::from(dir).join("girpr-artifact-manifests");
-        }
+    if let Some(dir) = std::env::var_os("CARGO_TARGET_TMPDIR")
+        && !dir.is_empty()
+    {
+        return PathBuf::from(dir).join("girpr-artifact-manifests");
     }
     let exe = std::env::current_exe().expect("current test executable");
     let mut dir = exe.parent().expect("executable parent").to_path_buf();
@@ -900,11 +900,11 @@ fn content_key(path: &Path, size: u64, modified: Option<std::time::SystemTime>) 
         key.write(&[0]);
     }
     key.write(&size.to_le_bytes());
-    if let Some(modified) = modified {
-        if let Ok(secs) = modified.duration_since(std::time::UNIX_EPOCH) {
-            key.write(&secs.as_secs().to_le_bytes());
-            key.write(&secs.subsec_nanos().to_le_bytes());
-        }
+    if let Some(modified) = modified
+        && let Ok(secs) = modified.duration_since(std::time::UNIX_EPOCH)
+    {
+        key.write(&secs.as_secs().to_le_bytes());
+        key.write(&secs.subsec_nanos().to_le_bytes());
     }
     format!("{:016x}", key.finish())
 }
