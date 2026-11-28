@@ -32,7 +32,7 @@ pub fn build_plan(
     exe_file_name: &str,
     dispatch: &DispatchInfo,
     base_md5_by_rel: &HashMap<String, String>,
-    manifests: &[ManifestInput],
+    manifests: Vec<ManifestInput>,
     res_versions_streaming: Option<&[u8]>,
 ) -> Result<PersistentPlan> {
     // Validate the exe parameter once, before any decision uses it.
@@ -41,51 +41,73 @@ pub fn build_plan(
     // Fold every base rel once for the whole plan instead of once per row.
     let base_index = BaseIndex::new(base_md5_by_rel);
 
-    let mut assets: Vec<PersistentAsset> = Vec::new();
-    for input in manifests {
+    // Keep the descriptor check ahead of every row, as it was when the plan
+    // borrowed its inputs: a missing mirror rel is reported before any row
+    // path error, whichever manifest carries it.
+    for input in &manifests {
         if input.descriptor.mirror_rel.is_empty() {
             return Err(PlanError::MissingValue("descriptor mirror_rel"));
         }
-        for row in &input.rows {
+    }
+
+    let mut assets: Vec<PersistentAsset> = Vec::new();
+    let mut mirrors: Vec<(String, Vec<u8>)> = Vec::with_capacity(manifests.len());
+    for input in manifests {
+        let ManifestInput {
+            descriptor,
+            raw,
+            rows,
+        } = input;
+        for row in rows {
+            let PersistentRow {
+                remote_name,
+                md5,
+                hash,
+                file_size,
+            } = row;
+            // The folder is derived from the original remote name; the rel is
+            // cleaned only once, inside `asset_rel`.
+            let folder = folder_for(&remote_name);
             let rel = asset_rel(
                 exe_file_name,
-                // The folder is derived from the original remote name; the
-                // rel is cleaned only once, inside `asset_rel`.
                 BaseTree::StreamingAssets,
-                folder_for(&row.remote_name),
-                &row.remote_name,
+                folder,
+                &remote_name,
             )?;
             // The base map is keyed by the *default* rel: Collapse compares the
             // dispatcher row's path (base tree included) before forcing it to
             // Persistent.
-            let placement = match base_index.placement_for(&rel, &row.md5) {
+            let placement = match base_index.placement_for(&rel, &md5) {
                 crate::placement::PlacementDecision::Omit => continue,
                 crate::placement::PlacementDecision::Keep(base) => base,
             };
-            let rel = asset_rel(
-                exe_file_name,
-                placement,
-                folder_for(&row.remote_name),
-                &row.remote_name,
-            )?;
+            let rel = asset_rel(exe_file_name, placement, folder, &remote_name)?;
             let (primary_url, alternate_url) = asset_urls(
                 dispatch,
-                input.descriptor.kind,
-                folder_for(&row.remote_name),
-                &row.remote_name,
+                descriptor.kind,
+                folder,
+                &remote_name,
                 placement == BaseTree::Persistent,
             )?;
             assets.push(PersistentAsset {
                 rel,
                 placement,
-                size: row.file_size,
-                md5: row.md5.clone(),
-                hash: row.hash,
+                size: file_size,
+                md5,
+                hash,
                 primary_url,
                 alternate_url,
-                source: input.descriptor.kind,
+                source: descriptor.kind,
             });
         }
+        // The caller's verified body is moved, not copied: the plan is its new
+        // owner and the post phase publishes these exact bytes.
+        let mirror_rel = descriptor.mirror_rel;
+        let rel = girpr_util_path::clean_rel(&mirror_rel).map_err(|e| PlanError::Rel {
+            value: mirror_rel,
+            reason: e.to_string(),
+        })?;
+        mirrors.push((rel, raw));
     }
 
     // First row for a rel wins; the sort makes the winner deterministic when
@@ -97,18 +119,6 @@ pub fn build_plan(
         .iter()
         .fold(0u64, |sum, a| sum.saturating_add(a.size));
 
-    let mut mirrors: Vec<(String, Vec<u8>)> = manifests
-        .iter()
-        .map(|input| {
-            let rel = girpr_util_path::clean_rel(&input.descriptor.mirror_rel).map_err(|e| {
-                PlanError::Rel {
-                    value: input.descriptor.mirror_rel.clone(),
-                    reason: e.to_string(),
-                }
-            })?;
-            Ok((rel, input.raw.clone()))
-        })
-        .collect::<Result<Vec<_>>>()?;
     mirrors.sort_by(|a, b| a.0.cmp(&b.0));
 
     let markers = render_markers(exe_file_name, dispatch, res_versions_streaming)?;
@@ -211,7 +221,7 @@ mod tests {
     #[test]
     fn fixtures_fold_into_a_sorted_deduped_plan() {
         let base = HashMap::new();
-        let plan = build_plan("GenshinImpact.exe", &dispatch(), &base, &inputs(), None).unwrap();
+        let plan = build_plan("GenshinImpact.exe", &dispatch(), &base, inputs(), None).unwrap();
         // Five fixture rows, all new paths: StreamingAssets, suffix folders.
         assert_eq!(plan.assets.len(), 5);
         assert!(plan.assets.windows(2).all(|w| w[0].rel <= w[1].rel));
@@ -277,7 +287,7 @@ mod tests {
             "genshinimpact_data/streamingassets/audioassets/english(us)/vo_test.pck".into(),
             "5117F4269CA5456F8DD0E47DDD3E0832".into(),
         );
-        let plan = build_plan("GenshinImpact.exe", &dispatch(), &base, &inputs(), None).unwrap();
+        let plan = build_plan("GenshinImpact.exe", &dispatch(), &base, inputs(), None).unwrap();
         // One equal-MD5 row is omitted; the different-MD5 row stays as a
         // forced hotfix; the three new paths stay in StreamingAssets.
         assert_eq!(plan.assets.len(), 4);
@@ -306,8 +316,7 @@ mod tests {
                 "00000000000000000000000000000000".to_owned(),
             );
             base.insert(rel.to_uppercase(), row_md5.to_owned());
-            let plan =
-                build_plan("GenshinImpact.exe", &dispatch(), &base, &inputs(), None).unwrap();
+            let plan = build_plan("GenshinImpact.exe", &dispatch(), &base, inputs(), None).unwrap();
             let winner = base
                 .iter()
                 .find(|(k, _)| rel_key(k) == rel_key(rel))
@@ -332,12 +341,12 @@ mod tests {
                 "GenshinImpact.exe",
                 &dispatch(),
                 &HashMap::new(),
-                &inputs,
+                inputs.clone(),
                 None
             )
             .unwrap_err(),
             PlanError::MissingValue("descriptor mirror_rel")
         );
-        assert!(build_plan("", &dispatch(), &HashMap::new(), &inputs, None).is_err());
+        assert!(build_plan("", &dispatch(), &HashMap::new(), inputs, None).is_err());
     }
 }

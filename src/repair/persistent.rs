@@ -387,14 +387,8 @@ pub fn build(
         );
     }
 
-    let mut plan = build_plan(
-        exe_file_name,
-        dispatch,
-        base_md5,
-        &fetched,
-        base_hash_source,
-    )
-    .map_err(|e| RunFailure::metadata(anyhow!("persistent plan: {e}")))?;
+    let mut plan = build_plan(exe_file_name, dispatch, base_md5, fetched, base_hash_source)
+        .map_err(|e| RunFailure::metadata(anyhow!("persistent plan: {e}")))?;
     let markers = render_markers(exe_file_name, dispatch, base_hash_source)
         .map_err(|e| RunFailure::metadata(anyhow!("persistent plan: {e}")))?;
 
