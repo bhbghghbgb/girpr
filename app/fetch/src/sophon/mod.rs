@@ -8,7 +8,7 @@
 //! - [`stream`] — fetching and streaming blobs: `fetch_manifest`,
 //!   `stream_chunk_to`, the digesting sink, and the retry policy.
 //! - [`patch`] — `fetch_patch_deletes`: the patch-build delete-list union.
-//! - [`map`] — `build_local_chunk_map`: the local chunk-reuse map.
+//! - [`map`] — `build_local_chunk_map` / `reuse_map_from_files`: the local chunk-reuse map.
 //!
 //! Every public name that lived in `crate::sophon` before this split still
 //! resolves here; this module only moves code into focused files.
@@ -25,7 +25,7 @@ pub use self::filter::{select_manifests, select_patch_manifests};
 // that seam instead, so the shipped crate does not expose this extra alias.
 #[cfg(feature = "test-support")]
 pub use self::map::ReuseEntry;
-pub use self::map::{FileReuse, build_local_chunk_map};
+pub use self::map::{FileReuse, build_local_chunk_map, reuse_map_from_files};
 pub use self::patch::fetch_patch_deletes;
 pub use self::proto::{SophonChunk, SophonChunkFile, SophonChunkManifest, WantedManifest};
 pub use self::stream::{ChunkFetch, ChunkSink, fetch_manifest, stream_chunk_to};

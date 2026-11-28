@@ -13,7 +13,7 @@
 //! run, because this map only ever saves downloads.
 use std::collections::HashMap;
 
-use crate::sophon::proto::{SophonChunk, WantedManifest};
+use crate::sophon::proto::{SophonChunk, SophonChunkFile, WantedManifest};
 use girpr_chunk_identity::{ChunkIdentity, IdentityKey};
 use girpr_chunk_layout::check_range;
 use girpr_util_hash::Md5;
@@ -152,58 +152,71 @@ impl FileReuse {
 
 /// Build local-chunk reuse map: path -> indexed reuse entries.
 pub fn build_local_chunk_map(manifests: &[WantedManifest]) -> HashMap<String, FileReuse> {
+    reuse_map_from_files(manifests.iter().flat_map(|m| m.files.iter()))
+}
+
+/// Fold already-decoded manifest file lists into the same path-keyed reuse map
+/// [`build_local_chunk_map`] builds.
+///
+/// A run whose installed version already equals `latest` has the right reuse
+/// information in the latest manifests it just fetched. Folding those lists
+/// gives it the same map without a second manifest request or decode. The file
+/// order is the caller's: first occurrence per chunk identity, the same
+/// cleaning and range checks, so membership, offsets and warnings agree with
+/// the fetched-local path.
+pub fn reuse_map_from_files<'a>(
+    files: impl IntoIterator<Item = &'a SophonChunkFile>,
+) -> HashMap<String, FileReuse> {
     let mut map: HashMap<String, FileReuse> = HashMap::new();
-    for m in manifests {
-        for f in &m.files {
-            if f.is_folder {
+    for f in files {
+        if f.is_folder {
+            continue;
+        }
+        let key = match path_util::clean_rel(&f.file) {
+            Ok(key) => key,
+            Err(e) => {
+                tracing::warn!(
+                    file = %f.file,
+                    error = %format!("{e:#}"),
+                    "local reuse map: skipping a non-contained path"
+                );
                 continue;
             }
-            let key = match path_util::clean_rel(&f.file) {
-                Ok(key) => key,
-                Err(e) => {
-                    tracing::warn!(
-                        file = %f.file,
-                        error = %format!("{e:#}"),
-                        "local reuse map: skipping a non-contained path"
-                    );
-                    continue;
-                }
+        };
+        let e = map.entry(key).or_default();
+        for c in &f.chunks {
+            // Keep first occurrence per chunk: parsing the digest here
+            // makes two spellings the same value, so they cannot both
+            // survive. A string that is not a digest is not a reuse
+            // candidate at all — the chunk degrades to a download.
+            let Some(md5) = Md5::try_parse_hex(&c.uncompressed_md5) else {
+                continue;
             };
-            let e = map.entry(key).or_default();
-            for c in &f.chunks {
-                // Keep first occurrence per chunk: parsing the digest here
-                // makes two spellings the same value, so they cannot both
-                // survive. A string that is not a digest is not a reuse
-                // candidate at all — the chunk degrades to a download.
-                let Some(md5) = Md5::try_parse_hex(&c.uncompressed_md5) else {
-                    continue;
-                };
-                // The local manifest is best effort, so a nonsensical range is
-                // skipped with a warning instead of reaching the consumers as
-                // a plausible-looking reuse source. These bounds use the
-                // length the manifest declares for the local file; consumers
-                // still re-check against the file's real length and verify the
-                // bytes before copying. This is an early diagnostic shortcut,
-                // not the only guard — a lying `size` is caught downstream.
-                let range_ok = check_range(c.offset, c.uncompressed_size)
-                    .is_ok_and(|end| (end as i64) <= f.size);
-                if !range_ok {
-                    tracing::warn!(
-                        file = %f.file,
-                        chunk = %c.id,
-                        offset = c.offset,
-                        size = c.uncompressed_size,
-                        file_size = f.size,
-                        "local reuse map: skipping a chunk with an invalid range"
-                    );
-                    continue;
-                }
-                e.insert(ReuseEntry {
-                    md5,
-                    size: c.uncompressed_size,
-                    offset: c.offset,
-                });
+            // The local manifest is best effort, so a nonsensical range is
+            // skipped with a warning instead of reaching the consumers as
+            // a plausible-looking reuse source. These bounds use the
+            // length the manifest declares for the local file; consumers
+            // still re-check against the file's real length and verify the
+            // bytes before copying. This is an early diagnostic shortcut,
+            // not the only guard — a lying `size` is caught downstream.
+            let range_ok =
+                check_range(c.offset, c.uncompressed_size).is_ok_and(|end| (end as i64) <= f.size);
+            if !range_ok {
+                tracing::warn!(
+                    file = %f.file,
+                    chunk = %c.id,
+                    offset = c.offset,
+                    size = c.uncompressed_size,
+                    file_size = f.size,
+                    "local reuse map: skipping a chunk with an invalid range"
+                );
+                continue;
             }
+            e.insert(ReuseEntry {
+                md5,
+                size: c.uncompressed_size,
+                offset: c.offset,
+            });
         }
     }
     map
@@ -290,6 +303,51 @@ mod tests {
         );
         // folders never enter the reuse map
         assert!(!map.contains_key("dir/"));
+    }
+
+    /// The already-decoded fold must be indistinguishable from the fetched
+    /// one, including first-occurrence dedup and folder skipping (A7).
+    #[test]
+    fn reuse_map_from_files_agrees_with_build_local_chunk_map() {
+        let wm = vec![
+            WantedManifest {
+                meta: meta("first"),
+                files: vec![SophonChunkFile {
+                    file: "game/a.dat".into(),
+                    chunks: vec![
+                        chunk("c1", "d41d8cd98f00b204e9800998ecf8427e", 0, 20),
+                        chunk("c1dup", "D41D8CD98F00B204E9800998ECF8427E", 99, 20),
+                        chunk("c2", "0cc175b9c0f1b6a831c399e269772661", 20, 20),
+                    ],
+                    is_folder: false,
+                    size: 40,
+                    md5: "m1".into(),
+                }],
+            },
+            WantedManifest {
+                meta: meta("second"),
+                files: vec![
+                    SophonChunkFile {
+                        file: "./game/a.dat".into(),
+                        chunks: vec![chunk("c3", "0cc175b9c0f1b6a831c399e269772661", 21, 19)],
+                        is_folder: false,
+                        size: 40,
+                        md5: "m2".into(),
+                    },
+                    SophonChunkFile {
+                        file: "game/dir/".into(),
+                        chunks: vec![chunk("cf", "d41d8cd98f00b204e9800998ecf8427e", 0, 5)],
+                        is_folder: true,
+                        size: 0,
+                        md5: String::new(),
+                    },
+                ],
+            },
+        ];
+        let fetched = build_local_chunk_map(&wm);
+        let folded = reuse_map_from_files(wm.iter().flat_map(|m| m.files.iter()));
+        assert_eq!(folded, fetched);
+        assert_eq!(folded["game/a.dat"].entries().len(), 3);
     }
 
     /// A2: the hot key must be spelling-insensitive and keep size distinct
