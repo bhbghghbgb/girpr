@@ -55,6 +55,7 @@ Status values: `open`, `done`.
 | CP10 | T20–T23 | done | All four kept; no fixes or reverts; sidecar bytes, late-file detection, timestamp/log schema and synchronous Drop verified. |
 | FU-A | FU29, FU30 | done | Batch A kept; no fixes or reverts; pinned diagnostic/error text verified. |
 | FU-B | FU7, FU12 | done | Batch B kept; no fixes or reverts; parse-fatal fixture and charge-through-parse verified. |
+| FU-C | FU66 | done | Batch C kept; no fixes or reverts; derived skipped set byte-identical to the pinned spelling. |
 
 ## Follow-ups
 
@@ -110,7 +111,7 @@ table with a one-line reason in persistent context below.
 | FU63 | T17 | Consider streaming each rebuilt side straight to disk to lower peak RSS; both paths currently retain the whole rebuilt fixture. | declined |
 | FU64 | T17 | Resolved by T18: A6 digests are now recorded during the memoized decode rather than re-reading blobs. | done |
 | FU65 | T17 | Decide whether operators need a structured diagnostic for skipped checks beyond the summary fields; needs a diagnostic-contract update. | declined |
-| FU66 | CP8 review | `REBUILD_ONLY_SKIPPED` is a hand-maintained mirror of `derived_ids()` minus A11; derive it programmatically or add a contract test so a future verifier check cannot silently fall out of the skipped list. | accepted - Batch C |
+| FU66 | CP8 review | `REBUILD_ONLY_SKIPPED` is a hand-maintained mirror of `derived_ids()` minus A11; derive it programmatically or add a contract test so a future verifier check cannot silently fall out of the skipped list. | done |
 | FU68 | T18 | If the A6 fallback on damaged blobs should also stream its measurement, review the buffered-vs-streamed error-text contract first. | declined |
 | FU69 | T18 | Consider exposing the digest recorder to other offline commands if a second consumer of stored-byte observations appears. | declined |
 | FU71 | T19 | Audit other JSON double-parse sites for the narrow-version-probe seam, updating their error-text contracts in the same change. | declined |
@@ -208,3 +209,7 @@ section rather than relying on conversation history.
   reviewer were declined under the established bar: FU94 (module doc wording),
   FU95 (extend byte charging to other fan-outs, outside the accepted scope and
   unmeasured) and FU96 (API hygiene behind an accessor, no driver).
+- PC13 — Batch C was implemented and kept by its own review; FU66 is done. Its
+  two optional notes (a shared A11 token constant and moving `checks_derived`
+  with the filter if another check is derived) are adequately pinned by the new
+  unit test plus the integration tests, so no follow-up was created.
