@@ -13,7 +13,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 
 | ID | Task file | Status | Commits | Notes |
 | --- | --- | --- | --- | --- |
-| T01 | `tasks/T01-retry-deadline.md` | in progress | — | — |
+| T01 | `tasks/T01-retry-deadline.md` | pending review | perf(retry): bound nested retry sleep with a per-file budget; docs: correct backoff descriptions and the fail-fast help contract | Shared cumulative sleep budget (5 s per file) via `SleepBudget`/`BudgetedSleep` in retry crate; attempt counts, error order and exit codes unchanged; stale backoff docs and fail-fast help golden corrected. |
 | T02 | `tasks/T02-failure-classification.md` | todo | — | — |
 | T03 | `tasks/T03-retry-after-deadlines.md` | todo | — | — |
 | T04 | `tasks/T04-manifest-fanout-budget.md` | todo | — | — |
@@ -62,7 +62,9 @@ table with a one-line reason in persistent context below.
 
 | ID | Source | Recommendation | Status |
 | --- | --- | --- | --- |
-| — | — | None recorded. | — |
+| FU1 | T01 | Expose the per-file retry budget as a `RunCtx`/CLI knob if production shows 5 s is too tight or too loose; `--help` and golden updates in the same change. | proposed |
+| FU2 | T01 | Consider a true wall-clock `Instant` deadline if slow-but-non-sleeping requests dominate a failing file; different policy requiring contract review of attempt counts and first-error ordering. | proposed |
+| FU3 | T01 | Record budget exhaustion in structured diagnostics if operators need visibility; diagnostic contracts and tests would need updating. | proposed |
 
 ## Maintenance
 
