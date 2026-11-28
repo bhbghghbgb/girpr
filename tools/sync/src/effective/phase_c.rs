@@ -15,13 +15,37 @@ use girsync_leaves::heartbeat::Heartbeat;
 
 use crate::cache::{CacheDb, CacheWrite};
 use crate::config::ScanMode;
-use crate::hash::{CHUNK, hash_file_with_buf};
+use crate::hash::{CHUNK, DigestSet, hash_file_with_buf};
 use crate::planner::HashPlan;
 use crate::rw::{RwRuntime, RwSide};
 use crate::util::elapsed_s;
 
 use super::entry::{EffRec, ScanStats, SideEntry, SideScan, merge_row};
 use super::side::{OpenSide, Side};
+
+/// Diagnostic view of a row's known algorithm names.
+///
+/// `trace!` is lazy, but when it is on this ran once per hashed file. The old
+/// field collected a `Vec<HashAlg>` first; this writes the names straight into
+/// the record. The spelling is the one `HashAlg`'s `Debug` already pins — quoted
+/// command-line names inside `Some([...])` — so a log grep cannot tell the
+/// difference.
+struct AlgoNames<'a>(Option<&'a DigestSet>);
+
+impl std::fmt::Debug for AlgoNames<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Some(set) = self.0 else {
+            return f.write_str("None");
+        };
+        f.write_str("Some(")?;
+        let mut list = f.debug_list();
+        for (algo, _) in set.iter() {
+            list.entry(&algo);
+        }
+        list.finish()?;
+        f.write_str(")")
+    }
+}
 
 /// **Phase C.** Hash what the plan asked for, and finalize each path's map entry.
 ///
@@ -155,7 +179,7 @@ pub fn resolve_folder(
                         .with_context(|| format!("hash {}", path.display()));
                     trace!(
                         rel = %rel,
-                        algos = ?r.as_ref().map(|h| h.iter().map(|(a, _)| a).collect::<Vec<_>>()),
+                        algos = ?AlgoNames(r.as_ref().ok()),
                         "hashed"
                     );
                     r?
@@ -342,5 +366,24 @@ pub fn resolve_side(
             resolve_folder(&root, opened.cache(), mode, &opened.phase_a, plan, side, rw)
         }
         Side::Record(_) => Ok(resolve_record(&opened.phase_a)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The field is still rendered as `Some(["md5", ...])` / `None`, so a grep
+    /// of the existing "hashed" records keeps working after the Vec is removed.
+    #[test]
+    fn algo_names_debug_keeps_the_pinned_log_spelling() {
+        let mut set = DigestSet::default();
+        set.insert_named("md5", &[1u8; 16]);
+        set.insert_named("sha256", &[2u8; 32]);
+        assert_eq!(
+            format!("{:?}", AlgoNames(Some(&set))),
+            "Some([\"md5\", \"sha256\"])"
+        );
+        assert_eq!(format!("{:?}", AlgoNames(None)), "None");
     }
 }

@@ -120,6 +120,60 @@ fn events_with<'a>(logged: &'a [Value], message: &str) -> Vec<&'a Value> {
         .collect()
 }
 
+/// The two plan debug lines show a bounded prefix and keep an omitted count.
+/// A 40-file plan used to render all 40 paths into a single log record; the file
+/// log now carries 32 and says how many were left out. The event name and the
+/// `copy` field are unchanged, so a reader looking for the plan still finds it.
+#[test]
+fn the_plan_debug_lines_are_bounded_and_count_what_they_omit() {
+    let t = temp_root("out_plan_debug_bound");
+    let src = t.subdir("src");
+    let dst = t.subdir("dst");
+    for i in 0..40 {
+        wfile(&src, &format!("f{i:03}.txt"), b"payload");
+        std::fs::create_dir_all(src.join(format!("d{i:03}"))).expect("make a src dir");
+    }
+    let logfile = t.subdir("logs").join("run.json");
+    let args: Vec<String> = vec![
+        "sync".into(),
+        "--src".into(),
+        src.display().to_string(),
+        "--dst".into(),
+        dst.display().to_string(),
+        "--output".into(),
+        "json".into(),
+        "--log-file".into(),
+        logfile.display().to_string(),
+        "--log-file-level".into(),
+        "debug".into(),
+    ];
+
+    let r = run(&args);
+    assert_eq!(r.code, 0, "sync failed: {}", r.stderr);
+
+    let logged = parse_ndjson(&std::fs::read(&logfile).expect("the run wrote its log"));
+    let copy = events_with(&logged, "plan copy list");
+    assert_eq!(copy.len(), 1, "exactly one plan copy line");
+    // `?` renders the list through Debug, so the file layer stores its text.
+    let text = copy[0]["fields"]["copy"]
+        .as_str()
+        .expect("the list is rendered as text");
+    let shown: Vec<String> = serde_json::from_str(text).expect("the text is a JSON list");
+    assert_eq!(shown.len(), 32, "the preview is capped");
+    assert_eq!(copy[0]["fields"]["copy_total"], 40);
+    assert_eq!(copy[0]["fields"]["copy_omitted"], 8);
+
+    let mkdir = events_with(&logged, "plan mkdir list");
+    assert_eq!(mkdir.len(), 1, "exactly one plan mkdir line");
+    let text = mkdir[0]["fields"]["mkdir"]
+        .as_str()
+        .expect("the list is rendered as text");
+    let shown: Vec<String> = serde_json::from_str(text).expect("the text is a JSON list");
+    assert_eq!(shown.len(), 32, "the mkdir preview is capped too");
+    assert_eq!(mkdir[0]["fields"]["mkdir_total"], 40);
+    assert_eq!(mkdir[0]["fields"]["mkdir_omitted"], 8);
+}
+
 #[test]
 fn compare_json_is_one_object_per_line_with_a_single_summary() {
     let t = temp_root("out_cmp");

@@ -102,7 +102,8 @@ mod rename;
 use anyhow::{Context, Result, bail};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use tracing::info;
+use tracing::level_filters::STATIC_MAX_LEVEL;
+use tracing::{Level, info};
 
 use crate::cache::{CACHE_PREFIX, backup_db, remove_cache_path, snapshot_old};
 use crate::config::{LogCtx, ScanMode, SyncOpts, TestHooks};
@@ -124,6 +125,12 @@ use plan::{
 use rename::{RenameOutcome, rename_to_src_casing};
 
 use super::side_label;
+
+/// How many entries the two plan debug lines show. The rest are counted rather
+/// than rendered: a 200k-file plan used to format every path into one log record.
+/// This is the diagnostic area where output may shrink when it skips work, so
+/// the omitted count is kept beside the bounded list.
+const PLAN_DEBUG_PREVIEW: usize = 32;
 
 /// Mirror `src` onto `dst`. Returns the process exit code.
 ///
@@ -485,8 +492,41 @@ pub fn cmd_sync_with_hooks(opts: SyncOpts, log: &LogCtx, hooks: &TestHooks) -> R
         dry_run,
         "plan"
     );
-    tracing::debug!(copy = ?plan.copy.iter().map(|i| &i.rel).collect::<Vec<_>>(), "plan copy list");
-    tracing::debug!(mkdir = ?plan.mkdir, "plan mkdir list");
+    // The two plan lines used to render every path in the plan. Show a bounded
+    // prefix and keep the omitted count, so the log still says how large the plan
+    // was. This gate follows the report emitter's model: `STATIC_MAX_LEVEL`
+    // folds the whole branch away in a build with debug compiled out, and
+    // `enabled!` asks the installed subscriber — including a file layer — rather
+    // than the console level. With debug off the tracing macros were already
+    // lazy, so there is no claimed win in that case.
+    if Level::DEBUG <= STATIC_MAX_LEVEL && tracing::enabled!(Level::DEBUG) {
+        let copy_total = plan.copy.len();
+        let copy = plan
+            .copy
+            .iter()
+            .take(PLAN_DEBUG_PREVIEW)
+            .map(|item| &item.rel)
+            .collect::<Vec<_>>();
+        tracing::debug!(
+            copy = ?copy,
+            copy_total,
+            copy_omitted = copy_total - copy.len(),
+            "plan copy list"
+        );
+
+        let mkdir_total = plan.mkdir.len();
+        let mkdir = plan
+            .mkdir
+            .iter()
+            .take(PLAN_DEBUG_PREVIEW)
+            .collect::<Vec<_>>();
+        tracing::debug!(
+            mkdir = ?mkdir,
+            mkdir_total,
+            mkdir_omitted = mkdir_total - mkdir.len(),
+            "plan mkdir list"
+        );
+    }
 
     // 8. The dry-run records, or the apply.
     if dry_run {
