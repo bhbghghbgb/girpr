@@ -14,6 +14,8 @@ gate) **+ Collapse's extra-file purge** as a pre/post phase.
 | **repair spec** (shipped, describes the whole-install patcher) | [`docs/01-repair-findings-and-verdict.md`](docs/01-repair-findings-and-verdict.md) · [`docs/02-repair-chunk-spec.md`](docs/02-repair-chunk-spec.md) · [`docs/03-repair-rust-implementation-plan.md`](docs/03-repair-rust-implementation-plan.md) | findings → spec → Rust module plan for `docs/02` |
 | **scope limitations** (shipped) | [`docs/04-scope-limitation-spec.md`](docs/04-scope-limitation-spec.md) | `--include`/`--exclude`, byte/file ceilings, `--print-plan`, endpoint override |
 | **artifact bridge** (shipped) | [`docs/05-artifact-bridge-spec.md`](docs/05-artifact-bridge-spec.md) | the `#[ignore]`d end-to-end test against a real bundle, and what it claims |
+| **repair flow atlas** (standalone) | [`REPAIR_FLOW.md`](REPAIR_FLOW.md) | visual flow from process launch to exit, one diagram per stage; a derived index, with README the contract authority |
+| **panic audit** (standalone) | [`docs/06-panic-audit.md`](docs/06-panic-audit.md) | server-derived panic-capable sites and their dispositions |
 
 The repair-spec series describes the whole-install patcher and is unaffected by
 the scope-limitations tier: a flag list and a byte ceiling are not a change to
@@ -472,7 +474,7 @@ cargo build --release
 | `--log-file <FILE>` | `logs/girpr_<timestamp>.log` beside the executable (release builds only) | Where the log file goes. `GIRPR_LOG_FILE` names one when this flag does not; the flag wins. Missing parents are created. An unopenable file is a stderr warning, never a failure |
 | `--no-log-file` | off | Write no log file at all. Turns the default off in a release build, and says so explicitly in a debug build. Cannot be combined with `--log-file`: the two say opposite things about the same file. The console is unaffected |
 | `--hyp-base <URL>` | production | Point the HYP API at another base (overrides `GIRPR_HYP_BASE`) |
-| `--sophon-base <URL>` | production | Point Sophon `getBuild` at another base (overrides `GIRPR_SOPHON_BASE`) |
+| `--sophon-base <URL>` | production | Point the Sophon `getBuild` and the best-effort `getPatchBuild` stale-sweep call at another base (overrides `GIRPR_SOPHON_BASE`) |
 
 `--hyp-base` / `--sophon-base` redirect the **metadata calls only**. Manifest
 and chunk URLs come from the `url_prefix` inside the response *bodies*, not from
