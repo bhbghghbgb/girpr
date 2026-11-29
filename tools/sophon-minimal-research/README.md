@@ -137,42 +137,50 @@ that is exactly what `base_res_version_hash` is defined against.
 
 ### 3.4 Starward as the minimal-launcher reference
 
-`reference-projects/Starward/src` contains **zero** occurrences of `Persistent`,
-`res_versions*`, `data_versions*`, `PatchDone`, `ScriptVersion`, `ChannelName`,
-`hotfix`, `ctable` or `base_res_version_hash` (case-insensitive grep). docs/01 §6.2.5 is confirmed. Concrete writes/requires:
+`reference-projects/Starward/src` at the pinned checkout recorded in `.gitmodules`
+contains **zero** occurrences of `Persistent`, `res_versions*`, `data_versions*`,
+`PatchDone`, `ScriptVersion`, `ChannelName`, `hotfix`, `ctable` or
+`base_res_version_hash` (case-insensitive grep; command in `PROCESS.md`). docs/01
+§6.2.5 is confirmed. Every cited symbol below lives under that checkout's
+`src/Starward.RPC/GameInstall/` layout (upstream head renames the tree to
+`src/Starward.GameInstall`, so these are pinned-checkout claims, not head claims).
+Writes and requires, named by symbol so they survive edits:
 
-* **`config.ini`** — `GameInstallService.cs:788-850` (`SetGameConfigIniAsync`):
-  writes `[General]` with `game_version` (latest, or local for predownload),
-  `channel`, `sub_channel`, `cps` (`hyp_hoyoverse` global), `sdk_version`,
-  `game_biz`, `wpf_version` (when a WPF package exists). Read for version detection
-  at `GamePackageService.cs:47-65` and `GameLauncherService.cs:144-160`.
-* **Audio selection** — `GamePackageService.cs:83-98` (`SetAudioLanguageAsync`)
-  writes the selected languages to `GameConfig.AudioPackageScanDir`. The live HYP
+* **`config.ini`** — `SetGameConfigIniAsync` in `GameInstallService.cs`: writes
+  `[General]` with `game_version` (latest, or local for predownload), `channel`,
+  `sub_channel`, `cps` (`hyp_hoyoverse` global), `sdk_version`, `game_biz`,
+  `wpf_version` (when a WPF package exists). Read for version detection in
+  `GetLocalGameVersionAsync` (`GamePackageService.cs`) and `GameLauncherService.cs`;
+  find both with `rg -n 'GameVersionRegex' reference-projects/Starward/src`.
+* **Audio selection** — `SetAudioLanguageAsync` in `GamePackageService.cs` writes
+  the selected languages to `GameConfig.AudioPackageScanDir`. The live HYP
   config (`samples/probe_summary.json`) sets that to
   `GenshinImpact_Data/Persistent/audio_lang_14`. **Refinement of §2.5:** Starward
   does create one file under `Persistent/`, but only via this config-driven path —
   there is no literal `Persistent` string in its source. File is created with
   `Directory.CreateDirectory` first.
 * **`pkg_version` — read, never written.** Two read sites: (a) legacy
-  `SingleFile` fallback when `ResListUrl` is present
-  (`GamePackageService.cs:561-572` → `GetPkgVersionItemsAsync` `:868-896` →
-  `DownloadAndParsePkgVersionAsync` `:900`); (b) SDK re-extraction gate
-  (`GameInstallHelper.cs:938-960`, using `GameChannelSDK.PkgVersionFileName`).
+  `SingleFile` fallback when `ResListUrl` is present, via `GetPkgVersionItemsAsync`
+  → `DownloadAndParsePkgVersionAsync` in `GamePackageService.cs`; (b) SDK
+  re-extraction gate in `GameInstallHelper.cs`, using
+  `GameChannelSDK.PkgVersionFileName`. Find both with
+  `rg -n 'PkgVersionFileName|DownloadAndParsePkgVersionAsync' reference-projects/Starward/src`.
   It is not synthesized like Collapse's fake `pkg_version`; for 7.2.0 it simply
   arrives as an ordinary Sophon-tracked file (§3.3).
 * **`*_streaming` files — no code at all.** They are downloaded like any other
   base file from the Sophon chunk manifests; no special generation or verification.
-* **SDK / WPF** — `GameInstallHelper.cs:922-976` (`DownloadGameChannelSDKAsync`,
-  7z extract to install root, gated by `config.ini sdk_version` + `pkg_version`
-  integrity check) and `:1003+` (`DownloadWPFPackageAsync`, gated by
-  `wpf_version`). Called from `GameInstallService.cs:332-334` / `460-461` / `682-683`.
-* **Audio cache→res move** — `GameInstallService.cs:425-445` (`File.Move` from
-  `AudioPackageCacheDir` to `AudioPackageResDir` if they differ; live config names
-  `Persistent/AudioAssets` → `StreamingAssets/AudioAssets`).
-* **Pre-task read-only strip** — `GameInstallService.cs:232-236` tree-wide
-  `File.SetAttributes(Normal)`.
-* **Transient cleanup** — `GameInstallService.cs:722-777` (`ClearDeprecatedFiles`,
-  post-task only, skipped for predownload): compressed packages, the HYP deprecated
+* **SDK / WPF** — `DownloadGameChannelSDKAsync` in `GameInstallHelper.cs` (7z
+  extract to install root, gated by `config.ini sdk_version` + `pkg_version`
+  integrity check) and `DownloadWPFPackageAsync` (gated by `wpf_version`). Both
+  are called from `GameInstallService.cs`; find the sites with
+  `rg -n 'DownloadWPFPackageAsync|DownloadGameChannelSDKAsync' reference-projects/Starward/src/Starward.RPC/GameInstall`.
+* **Audio cache→res move** — the `File.Move` block in `GameInstallService.cs`
+  from `AudioPackageCacheDir` to `AudioPackageResDir` if they differ; live config
+  names `Persistent/AudioAssets` → `StreamingAssets/AudioAssets`.
+* **Pre-task read-only strip** — the tree-wide `File.SetAttributes(..., Normal)`
+  block in `GameInstallService.cs`.
+* **Transient cleanup** — `ClearDeprecatedFiles` in `GameInstallService.cs`
+  (post-task only, skipped for predownload): compressed packages, the HYP deprecated
   list, and (when no predownload) `*_tmp`, `*.hdiff`, dirs `chunk/`, `ldiff/`,
   `staging/`.
 * `GameConfig` has `enable_write_verify_result` / `write_verify_result_path`
