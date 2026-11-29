@@ -96,14 +96,13 @@ machine rather than the code.
 | `app/util-ini/` | `config.ini`, ignore/blacklist files and the pure `game_version` line scan whose selection and section rule the caller passes in | `read_game_version`, `write_config_ini`, `read_ignore_categories`, `read_blacklist`, `game_version_from_text`, `Selection`, `SectionRequirement` |
 | `app/line-reader/` | the line mechanics girpr's audio, config, descriptor and manifest readers use: one optional leading BOM, 1-based physical line numbers and blank-line skipping; BOM-only meaning, key shape, malformed-line handling and error wording stay at each caller | `BomPolicy`, `NonBlankLines`, `non_blank_lines` |
 | `app/util-counter/` | the saturating atomic byte-counter mechanics: plain add, ceiling-bound charge and saturation-aware refund | `add_saturating`, `try_charge`, `try_refund` |
-| `tests/repair_offline.rs` | offline integration/e2e (mock API) | the repair behaviors |
-| `tests/cli_contract.rs` | binary-level arg handling + exit codes | the usage-error classes |
-| `tests/common/mod.rs` | thin shims over the shared test libraries | re-exports of `MockServer`, `FixtureSpec`, `ctx_for`, `run`, … |
-| `tests/repair_machinery.rs` | the repair's own decisions, on crafted fixtures | the per-file decisions |
-| `tests/artifact_repair_bridge.rs` | `#[ignore]`d e2e against a real `gircap` bundle (docs/05) | `drive_capture` and the capture cases |
+| `tests/repair.rs` | the repair `[[test]]` root. `Cargo.toml` sets `autotests = false`, so the sibling files are `#[path]` modules of this root, not separate binaries: `repair_machinery` (per-file decisions on crafted fixtures), `repair_offline` (offline e2e on the mock API), `repair_plan`, `repair_scan`, `repair_scope`, `repair_limits`, `repair_purge`, `repair_writer`, `repair_persistent`, plus `common` | the per-file decisions and offline e2e cases |
+| `tests/contracts.rs` | the process-contract `[[test]]` root; modules `cli_contract` (arg handling + exit codes), `process`, `run_lock`, `artifact_server` (the replay server's route families, against a synthetic mini-bundle), plus `common` | the usage-error classes, the live lock and the replay cases |
+| `tests/repair_post.rs` | the post-phase `[[test]]` root (module `common`) | the post-phase gates and audio-cache cases |
+| `tests/artifact_repair_bridge.rs` | `#[ignore]`d e2e `[[test]]` root against a real `gircap` bundle (docs/05); modules `bundle` and `common` | `drive_capture` and the capture cases |
 | `tests/artifact_repair_bridge/bundle.rs` | the bundle's records: the matrix and the patchmaps | `Patchmaps`, `Capture`, `MatrixClass` |
 | `app/test-fixtures/src/artifact_server.rs` | the loopback replay server, a module distinct from the offline mock and reached through one-line `use` shims | `Bridge`, `Bundle`, `Hit` |
-| `tests/artifact_server.rs` | the replay server's own tests, against a synthetic mini-bundle | the route families |
+| `tests/common/mod.rs` | thin shims over the shared test libraries, declared by every root | re-exports of `MockServer`, `FixtureSpec`, `ctx_for`, `run`, … |
 
 **Action graph** — what one `repair::run(ctx)` does:
 
@@ -351,11 +350,8 @@ legacy in-install `girpr.lock` (`purge::keep_set`); the cleaned blacklist is a s
 (`purge::plan_purge`). Version parse is last-match-wins
 (`util::read_game_version`, Starward parity).
 
-**Resume.** The two write modes resume differently, and each in the way that suits it:
-the in-place path resumes by **verification** — the scan finds the chunks that are already
-correct where they belong, and the next run rewrites only the rest, which cannot inherit a
-corrupt prefix and needs no artefact at all; the temp mode resumes by **length**, keeping
-the completed `*_tmp` prefix and continuing it.
+**Resume.** Each write mode resumes in the way that suits its write direction — see
+**The write modes — and how each spends disk** below for the one statement of it.
 
 ## Requirements / build / usage
 
@@ -497,9 +493,8 @@ cleanup, while no marker, mirror or version claim is published. Under the flag, 
 block, so a byte-intact install with stale or missing markers is not clean.
 The existing byte/file ceilings also bound persistent bytes — they cannot be
 bypassed by that download path. The markers and root `pkg_version` are kept by
-the purge on every run, flag or no flag. The two delivery paths are described in
-[`docs/01`](docs/01-repair-findings-and-verdict.md) §6 and the implementation
-design in [`docs/03`](docs/03-repair-rust-implementation-plan.md) §7.
+the purge on every run, flag or no flag. The two delivery paths and their design are
+linked from the `--with-persistent` row of the flag table above; they are stated once there.
 
 **Manual verification (operator step, not a repository test).** With a real
 install, run `--with-persistent`, copy the game directory to a second machine and
@@ -735,16 +730,16 @@ cargo build -p gircap
 cargo nextest run -p girpr --run-ignored only -E 'binary(artifact_repair_bridge)'
 
 # the hash and scan throughput measurements: #[ignore]d, print MiB/s
-cargo nextest run --release -p girpr --lib --run-ignored only -E 'test(md5_throughput)' --no-capture
-cargo nextest run --release -p girpr --lib --run-ignored only -E 'test(scan_throughput)' --no-capture
+cargo nextest run --release -p girpr-util-hash --lib --run-ignored only -E 'test(md5_throughput)' --no-capture
+cargo nextest run --release -p girpr-util-hash --lib --run-ignored only -E 'test(scan_throughput)' --no-capture
 ```
 
 - **Hash and scan throughput is measured by hand, not asserted.** The ignored
-  `util::md5::tests::md5_throughput` hashes a generated file through the same
-  whole-file path the repair gate uses (`md5_file` → `md5_reader_digest`). The
-  ignored `util::md5::tests::scan_throughput` reads destination ranges and a
-  source range for every chunk through `scan_file` and `scan_reader`, the path a
-  repair scan takes. Both print MiB/s; run them with
+  `md5::tests::md5_throughput` in `girpr-util-hash` (`app/util-hash/`) hashes a
+  generated file through the same whole-file path the repair gate uses (`md5_file`
+  → `md5_reader_digest`). The ignored `md5::tests::scan_throughput` in the same
+  crate reads destination ranges and a source range for every chunk through
+  `scan_file` and `scan_reader`, the path a repair scan takes. Both print MiB/s; run them with
   `--release`, because the debug profile measures the compiler, not the
   hasher. `GIRPR_MD5_BENCH_MIB`/`GIRPR_SCAN_BENCH_MIB` size the
   files and `GIRPR_MD5_BENCH_RUNS`/`GIRPR_SCAN_BENCH_RUNS` the
