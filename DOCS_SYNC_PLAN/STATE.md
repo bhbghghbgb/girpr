@@ -16,7 +16,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | --- | --- | --- | --- | --- |
 | T01 | `tasks/T01-root-orientation-docs.md` | completed | `docs: deduplicate the root README and complete its entry-point map`; `docs: replace REPAIR_FLOW line anchors with stable lookups`; `docs: align the two root docs on shared terminology`; `docs: drop the residual fan-out count from the flow atlas` (CP1 fix) | Findings partly stale: four real `[[test]]` roots (`autotests = false`), not twelve; `binary(cli_contract)` filter matched 0 tests, so validation used `binary(contracts)` (44/44) plus the trycmd help case. No contract drift. |
 | T02 | `tasks/T02-repair-design-and-spec-docs.md` | pending review | `docs(repair): revalidate the reference-project findings`; `docs(repair): sync the chunk spec with the shipped concurrency and modes`; `docs(repair): align the Rust implementation plan and persistent design` | Revalidated all four pinned clones (gitlink == checked-out HEAD); confirmed Starward upstream rename, no link retargeted; four HYP/Sophon endpoints fetched live. Fixed stale sequential-chunks claim and dispatcher-host/GI-Live-role attribution. Workspace nextest 2253 passed, 8 skipped. |
-| T03 | `tasks/T03-contract-and-audit-docs.md` | todo | — | — |
+| T03 | `tasks/T03-contract-and-audit-docs.md` | pending review | `docs(scope): resolve the delete-ceiling wording and revalidate the contract tables`; `docs(panic): verify the site and test tables` | B4 converged on the recorded authority (pre-flight union plus post-repair re-check); D05 verified already correct, left untouched; D06 fixed two stale symbol homes without adding line numbers. Workspace nextest 2253 passed, 8 skipped; trycmd help 1 passed. |
 | T04 | `tasks/T04-gircap-prose-docs.md` | todo | — | — |
 | T05 | `tasks/T05-gircap-codedocs.md` | todo | — | — |
 | T06 | `tasks/T06-girsync-prose-docs.md` | todo | — | — |
@@ -48,11 +48,13 @@ table with a one-line reason in persistent context below.
 | ID | Source | Recommendation | Status |
 | --- | --- | --- | --- |
 | F01 | T01 | Fix `app/util-hash/src/md5.rs` doc comments for the throughput tests: they still give `-p girpr --lib`, but the tests live in `girpr-util-hash` (T09 scope; README is already correct). | proposed |
-| F02 | T01 | Converge `docs/04` B4 wording (around the delete-ceiling section) on the authority recorded in persistent context; the "once over the union, not per pass" sentence is the outlier (T03 scope). | proposed |
+| F02 | T01 | Converge `docs/04` B4 wording (around the delete-ceiling section) on the authority recorded in persistent context; the "once over the union, not per pass" sentence is the outlier (T03 scope). | done |
 | F03 | T01 | The validation recipe `cargo nextest run -E 'binary(cli_contract)'` matches 0 tests; use `binary(contracts)` for contract checks (T10/plan scope). | proposed |
 | F04 | T02 | README `--jobs` row still says chunks per file are sequential ("HDD-friendly"), contradicting `--chunk-window` and `src/repair/file/mod.rs`; the README CLI authority should carry the current staged-disjoint-window rule (T01-owned doc; route for correction). | proposed |
 | F05 | T02 | The three `HoYoPlayClient.cs` SHA line-range links cited in D01 are stale even at their pin, and the other Starward links carry the old SHA; T09 owns these code comments and should use symbol lookups or pinned-and-rederived ranges. | proposed |
 | F06 | T02 | Verify and fix the missing `Properties/` segment in the Collapse `launchSettings.json` citation in the Sophon research tree (§8.4; T10 scope). | proposed |
+| F07 | T03 | README's `--sophon-base` row names only `getBuild`; the code also routes the best-effort `getPatchBuild` stale-sweep call through that base. Consider naming it for completeness (T01-owned doc). | proposed |
+| F08 | T03 | D04 still restates exit codes and SUMMARY keys in full tables rather than pointing only to README. Likely declinable because they are contracts, not inventory counts; flagged for review. | proposed |
 
 ## Final sweep
 
