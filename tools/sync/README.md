@@ -7,7 +7,7 @@
 
 Workspace member (`tools/sync`, binary `girsync`) for testing version upgrades/downgrades:
 snapshot a game folder's state, diff two folders/records, and restore `dst` to `src` content.
-Separate from the `girpr` binary; shares no flags, no exit-code contract and no program logic. The shared crates are logic-free leaves: `girpr-log` (log policy), `girpr-report-core` (ordered-JSON/line-writing mechanics — this tool keeps its own alphabetical key order, `serde_json::Value` fields and record layouts), `girpr-filter` (the shared `--include`/`--exclude` glob rules — one glob version and one set of matching rules for both tools), `girpr-fs-names` (Windows path-name and canonical-path mechanics — device names, trailing dot/space, ASCII case fold, forward slash and verbatim-free canonicalization — parameterised by this tool's own host policy for folding and backslash rewriting), and, for tests, `girpr-tempdir` (the scratch-directory names and cleanup) and `girsync-test-support` (the girsync-coupled option/cache/planner fixtures, kept in that crate so the scratch-directory policy stays girsync-free). Its cache lives in the separate `girsync-cache` crate (with `redb`, `postcard` and `tempfile`), which this tool consumes directly so an edit to a planner, command or other subsystem here leaves the whole cache cached; that crate also owns the hash vocabulary the wire format pins. Its acyclic leaves — the rw limiter, the include/exclude filter, the link classifier and the hardlink facts — live in `girsync-leaves`, which this tool depends on directly and whose own integration tests reach without the facade, so a high-level edit here leaves them cached too. It does not share the digest mechanics: its cache keeps raw bytes and verbatim foreign algorithm names, nor the device-name predicate rule that the repair binary and `gircap` parameterise with their own reserved sets, nor the retry schedule and sleep driver that those two parameterise with their own delay and jitter policies, nor `girpr-exit`, the exit-table generation mechanism shared by the repair binary and `gircap` (each supplies its own codes and meanings; this tool keeps its own literals), nor `girpr-audio-language`, the audio-token and display-name mechanics shared by the repair binary and `gircap` (each keeps its own alias map, sentinel and validation; this tool has no audio selection), nor `girpr-proto`, the Sophon protobuf wire types shared by the repair binary and `gircap` (this tool never decodes a chunk manifest), nor `girpr-model`, the region identity, ids, channel tuples and base URLs shared by the repair binary and `gircap` (this tool has no region selector), nor `girpr-cli`, the clap-error to usage-code mapping shared by the repair binary and `gircap` (each passes its own usage code; this tool keeps clap's default exit status).
+Separate from the `girpr` binary; shares no flags, no exit-code contract and no program logic. It consumes the same logic-free shared leaves as the other binaries — log policy, report mechanics, filters, path-name and canonical-path mechanics, CLI error mapping and the rest. The workspace-wide ownership rule for those crates is the authority in the [root README](../../README.md) (the shared-leaf map in its "Logging" section, or search for `logic-free leaf` there): no shared crate carries a program's flags, exit codes, report key order or policy, and each caller passes its own rules. girsync's own concerns live in two crates it depends on directly: its redb cache and hash vocabulary in `girsync-cache` (`tools/sync/cache/`, with `redb`, `postcard` and `tempfile`), and its acyclic leaves — the rw limiter, include/exclude filter, link classifier and hardlink facts — in `girsync-leaves` (`tools/sync/leaves/`). Both are consumed directly so a high-level edit here leaves them cached, and their own integration tests reach them without this facade; the cache crate also owns the raw bytes and verbatim foreign algorithm names the wire format pins. What girsync deliberately does not share — its own exit literals, and the audio, proto, model and device-name policies that belong to the repair binary and `gircap` — follows from that boundary; the root map is the authority for the shared half.
 
 ## Source layout
 
@@ -351,12 +351,11 @@ copy including the verify. So `Split{s,d}` admits `min(s,d)` concurrent copies.
 Releasing around the halves would buy nothing — the file is not finished until it
 verifies.
 
-**An independent re-read, and the check needs both.** A copied file is read from
-src once (the stream), written, `sync_all`'d, and then **re-read from dst and
-hashed again** — that is what is compared against src's digest, and the
-comparison is the verify. src's own digest is taken from the copy's read rather
-than from a separate pass over the file, so the copy costs a stream, a write and
-an independent re-read instead of another full pass over src.
+A copy is read from src once (the stream), written, `sync_all`'d, and then
+**re-read from dst and hashed again** — that re-read is the verify; src's own
+digest comes from the copy's read rather than a second pass over src. Why two
+independent reads are required, and why they must not be folded into one pass,
+is in `DESIGN-NOTES.md` under "The verify needs two independent reads".
 
 **A failed flush is a failed copy.** A `sync_all` error aborts the copy, so the
 run exits `3` and writes no cache row for that file. Ignoring it would let the
@@ -868,16 +867,13 @@ not that internal order.
    completed stay on disk, but a rerun re-stats, and may re-hash, that tail before
    converging). Neither ever resumes mid-file.
 
-**The plan in (3) runs before the rename in (3), and that ordering is load-bearing.**
-The planner pairs the two sides as they are *on disk* — by the ASCII-case fold in
-insensitive mode — and the rename then collapses exactly those pairs onto exact
-keys, which is what the diff compares. Pairing by exact key instead would make a
-case-only pair look one-sided, skip the digest it needs, and leave the diff
-comparing two entries where one has no digest; `hashes_differ` is silent on a
-missing digest, size+mtime agree, and the run reports success having copied
-nothing. The case-only difference-in-content coverage in `tests/sync.rs` and
-`tests/sync_plan/` exists for exactly that; a case-only fixture with identical
-bytes would pass either way.
+**The plan in (3) runs before the rename in (3), and that ordering is
+load-bearing.** The planner pairs the two sides as they are *on disk* — by the
+ASCII-case fold in insensitive mode — and the rename then collapses exactly
+those pairs onto the exact keys the diff compares. Why the two pairings must
+differ, and what silently breaks if they do not, is in `DESIGN-NOTES.md` under
+"The plan must precede the rename"; the case-only fixtures that pin it are
+named there too.
 
 **Laziness moves work between runs rather than only removing it, so the honest
 summary is a trade.** With cold caches:
@@ -1245,10 +1241,11 @@ fixture is guarded so neither equality can pass vacuously by hashing nothing.
   rather than content. The prefix match
   folds case on Windows only, where a case-only rename of the cache is the same
   file; POSIX spellings stay exact. A converter's temporary is one of them
-  (`girpr-cache-convert-<pid>-<ts>.redb`, or the numbered spellings of the
-  same name when that one is taken), so a conversion that was killed
+  (`girpr-cache-json-<random>.redb`); its exact name, its single-rename publish
+  and its drop-cleanup are owned by the
+  [`cache-json` README](cache-json/README.md). A conversion that was killed
   leaves the tool's own residue behind rather than a file that looks like
-  content. The family of those spellings is bounded by a generous limit.
+  content.
   Unsupported cache versions are rejected; rebuild with `--ignore-cache`.
   Algorithm names are stored **inline, as text** — deliberately, so a cache written
   by a newer build with an algorithm this one has never heard of stays readable: the
@@ -1381,12 +1378,11 @@ fixture is guarded so neither equality can pass vacuously by hashing nothing.
   NTFS fold, so the approximation is kept rather than guessed at.
 
   **The fatal conflict is what makes the rename pass an index rather than a scan.**
-  Both sides are keyed by that fold and every src key is a hash lookup, which is
-  only equivalent to the naive "scan all of dst" because a folded key maps to
-  exactly one path *per side* — `check_mixed_case` has already made the collision
-  fatal, and the pass runs only in the mode that check guards. Without that
-  invariant the two forms could disagree on which of two colliding keys they pick,
-  so relaxing the check would silently change which file gets renamed.
+  Both sides are keyed by that fold, so every src key is a hash lookup; that is
+  equivalent to scanning dst only because a folded key maps to one path *per
+  side*, which the mixed-case guard makes fatal. The rule, its two questions and
+  its enforcement are in `DESIGN-NOTES.md` under "The fold sites"; the cost of
+  the index is in "Cost model" below.
 - **Filters.** `glob`-crate patterns on relpaths; `--include` narrows, `--exclude`
   wins over include. Excluded paths are treated as nonexistent on **both** sides
   (skipped in walks, filtered from records, pruned from DBs, kept untouched in
@@ -1656,9 +1652,9 @@ them; `--dry-run` costs the same again.
 
 - Deletes extras **by default**; in-place truncate means a killed run leaves
   truncated files (entries were pre-dropped, so rerun re-copies — verify with `compare`).
-- Backups/olds accumulate by default (`keep-all`, suffixed `_2…` on timestamp
-  collision); `--backup-retain N` bounds it, or clean them manually. They are
-  `girpr-cache*` (case-insensitively on Windows) so never sync.
+- Backups/olds accumulate by default; `--backup-retain N` bounds them, or clean
+  them by hand. They are `girpr-cache*` names, so a scan never treats them as
+  content — see "Backups and failures" and "Core semantics".
 - `--max-depth 10` silently skips deeper files — set higher for real game trees.
 - **A record that cannot digest an undecided pair exits `3`.** The easiest way to
   hit this: a lazy `sync` (or any run that decided a pair by presence) leaves a
@@ -1672,25 +1668,21 @@ them; `--dry-run` costs the same again.
   copy, say) has nothing that would rebuild it, so the error says so and offers no
   repopulation; the ways out that need no rebuild are still named — `--hash-all-of
   none` always, and the other request the error offers where there is one.
-- **A stat-only row can get stuck.** A row whose stat changed arrives with its digests
-  dropped (a stale row's are all suspect), and while a stat difference settles the pair
-  for free — a size difference, or an mtime one — no comparison rehashes it, so the
-  row stays stat-only, describing content it cannot verify. The repairs are: the flag
-  that distrusts the field doing the settling — `--no-trust-size` for a size
-  difference, `--no-trust-mtime` for an mtime one, and either acts only when the
-  distrusted field is the *only* difference — and `girsync update --dir D:\game-old`,
-  which rehashes every file and writes the digest back into the row. Worth knowing
-  because the row looks healthy — it has the right size and mtime.
-- **`hashes_differ` is silent, and silence is not the same claim as "equal".** An empty
-  result means *"no difference detected"*, which is not the same claim as
-  *"identical"* — it is safe only while every pair reaching it has a digest to compare,
-  which `Required` guarantees for an undecided pair. A run that requested **no**
-  algorithm has no entry, so the silence would be the whole of the answer and a changed
-  pair would come back clean. `pair_verdict` distinguishes the two: with no digest
-  consulted at all, a difference that was distrusted makes the pair `CHANGED` (*cannot
-  confirm*, tagged `unverifiable:<fields>`) rather than equal. Worth knowing because
-  nothing else surfaces it — the row looks fine, the counters look fine, and only the
-  verdict is wrong.
+- **A stat-only row can get stuck.** A row whose stat changed arrives with its
+  digests dropped, and a stat difference settles the pair for free, so no
+  comparison rehashes it. The repairs are `--no-trust-size` / `--no-trust-mtime`
+  (when the distrusted field is the only difference) and `girsync update --dir
+  D:\game-old`, which rehashes every file and writes the digest back. The full
+  reasoning is in `DESIGN-NOTES.md` under "Known limits".
+- **`hashes_differ` is silent, and silence is not the same claim as "equal".** An
+  empty result means *no difference detected*, which is safe only while every
+  pair reaching it has a digest — which `Required` guarantees for an undecided
+  pair. A run that requested no algorithm has nothing to compare, so a changed
+  pair could come back clean; `pair_verdict` closes that gap by reporting a
+  distrusted, unconfirmed difference as `CHANGED` (`unverifiable:<fields>`).
+  The invariant and why it is the worst failure this tool can produce are in
+  `DESIGN-NOTES.md` under "Not on the table" ("Do not weaken `plan_pairs`' coverage
+  check").
 - **Concurrency defaults to one rw operation.** `--rw-threads` defaults to `1`, so an
   unflagged `sync` runs one copy at a time. That is the right default for a single
   disk and a slowdown for anyone who never passed the flag. Pass `--rw-threads 4` to
