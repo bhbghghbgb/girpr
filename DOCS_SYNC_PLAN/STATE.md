@@ -49,25 +49,24 @@ table with a one-line reason in persistent context below.
 | --- | --- | --- | --- |
 | F01 | T01 | Fix `app/util-hash/src/md5.rs` doc comments for the throughput tests: they still give `-p girpr --lib`, but the tests live in `girpr-util-hash` (T09 scope; README is already correct). | done |
 | F02 | T01 | Converge `docs/04` B4 wording (around the delete-ceiling section) on the authority recorded in persistent context; the "once over the union, not per pass" sentence is the outlier (T03 scope). | done |
-| F03 | T01 | The validation recipe `cargo nextest run -E 'binary(cli_contract)'` matches 0 tests; use `binary(contracts)` for contract checks (T10/plan scope). | proposed |
 | F04 | T02 | README `--jobs` row still says chunks per file are sequential ("HDD-friendly"), contradicting `--chunk-window` and `src/repair/file/mod.rs`; the README CLI authority should carry the current staged-disjoint-window rule (T01-owned doc; route for correction). | done |
 | F05 | T02 | The three `HoYoPlayClient.cs` SHA line-range links cited in D01 are stale even at their pin, and the other Starward links carry the old SHA; T09 owns these code comments and should use symbol lookups or pinned-and-rederived ranges. | done |
 | F06 | T02 | Verify and fix the missing `Properties/` segment in the Collapse `launchSettings.json` citation in the Sophon research tree (§8.4; T10 scope). | done |
-| F07 | T03 | README's `--sophon-base` row names only `getBuild`; the code also routes the best-effort `getPatchBuild` stale-sweep call through that base. Consider naming it for completeness (T01-owned doc). | proposed |
-| F08 | T03 | D04 still restates exit codes and SUMMARY keys in full tables rather than pointing only to README. Likely declinable because they are contracts, not inventory counts; flagged for review. | proposed |
+| F07 | T03 | README's `--sophon-base` row names only `getBuild`; the code also routes the best-effort `getPatchBuild` stale-sweep call through that base. Consider naming it for completeness (T01-owned doc). | accepted |
+| F08 | T03 | D04 still restates exit codes and SUMMARY keys in full tables rather than pointing only to README. Likely declinable because they are contracts, not inventory counts; flagged for review. | declined |
 | F09 | T04 | `tools/capture/src/emit/selfcheck.rs` header still says "The A1–A17 assertion log" and a comment says the spec exits non-zero only for A1–A14, while the module emits A19/A21–A23 and the spec makes every recorded id fatal (T05 scope; code comments outside T04). | done |
 | F10 | T04 | `02-plan.md` still carries a full module-tree and dependency-feature inventory; consider a pointer to the `src/lib.rs` module map plus targeted searches if the checkpoint treats inventories as volatile (T10/review). | declined |
 | F11 | T06 | `tools/sync/cache-json/src/ndjson.rs` module-doc example hardcodes `"version":4`; name `CACHE_VERSION` there so a version bump cannot leave a stale example (T07 scope). | done |
 | F12 | T06 | `tools/sync/src/main.rs` header says "Exit codes are 0, 3 and 4" while the body pins clap's 2; complete it or point to README's exit-code authority (T07 scope). | done |
 | F13 | T06 | `tools/sync/tests/sync.rs` conversion-temporary fixture names still spell `girpr-cache-convert-…`; valid reserved `girpr-cache*` names but no longer match the converter prefix — retarget or label illustrative (T07/fixtures scope). | done |
-| F14 | T07 | Remaining "used to live in …" migration headers in girsync comments (test-support/src/lib.rs, tests/common/mod.rs, tests/lazy/*, tests/output.rs) could be converged to current fact plus reason; left in place because they already carry the rationale for the split. Decide in the final sweep. | proposed |
+| F14 | T07 | Remaining "used to live in …" migration headers in girsync comments (test-support/src/lib.rs, cache/src/helpers.rs, src/commands/sync/plan/mod.rs) could be converged to current fact plus reason; left in place because they already carry the rationale for the split. Accepted as batch 2. | accepted |
 | F15 | CP4 | Root README's shared-leaf map names `gircap` and `cache-json` as `crates/cli/` consumers but omits girsync, although `tools/sync/Cargo.toml` depends on `girpr-cli` and `src/main.rs` calls `parse_or_report_error(..., 2, ...)`; the girsync README is code-correct, the root authority is stale (T01-owned doc / final sweep). | done |
 | F16 | T08 | Six research-doc pointers cite docs/01 §6.4.x/§6.2.x and docs/03 §7.x.y subsection numbers that no longer exist in the core docs; converge to §6/§7 or named anchors once the core-doc owners confirm the replacement content. | done |
-| F17 | T08 | If the tracker-Evidence label should live inside the generated file, regenerate `notes-short/torrent-summary.md` from its gitignored source dump; generated extracts must not be hand-edited (authority README is already labelled). | proposed |
-| F18 | T08 | Issue #19's body concerns silent manifest updates causing redownload, not literally a `res_revision_eternal` dual-write rule; the stronger original claim was softened in notes/04 — review only if it must be preserved verbatim elsewhere. | proposed |
+| F17 | T08 | If the tracker-Evidence label should live inside the generated file, regenerate `notes-short/torrent-summary.md` from its gitignored source dump; generated extracts must not be hand-edited (authority README is already labelled). | declined |
+| F18 | T08 | Issue #19's body concerns silent manifest updates causing redownload, not literally a `res_revision_eternal` dual-write rule; the stronger original claim was softened in notes/04 — review only if it must be preserved verbatim elsewhere. | declined |
 | F19 | T08 | The four `.gitmodules` clone URLs (§8.2) were not re-fetched over HTTP (outside T08's boundary); submodules are present at recorded gitlinks. Route the availability check to T10. | done |
 | F20 | T09 | README lines around 516–517 say the log policy is shared with gircap, girsync and girsync-cache-json, but cache-json has no direct `girpr-log` dependency; consider narrowing to the two direct consumers (T01-owned prose). | done |
-| F21 | T10 | No permanent doc links to `REPAIR_FLOW.md` or `docs/06-panic-audit.md`; these are standalone root docs, not fold orphans, so this is discoverability only — consider adding them to the root README doc map. | proposed |
+| F21 | T10 | No permanent doc links to `REPAIR_FLOW.md` or `docs/06-panic-audit.md`; these are standalone root docs, not fold orphans, so this is discoverability only — consider adding them to the root README doc map. | accepted |
 
 ## Final sweep
 
@@ -181,9 +180,17 @@ decisions and reasons. No dates, session ids, commit hashes or machine paths.
   heads are 5 ahead of the local pins; bare HYP/Sophon roots 404 but documented
   full endpoint paths return 200; the tracker URL returns 403 and is labelled
   historical. Workspace-wide check found 44 Markdown files / 73 relative links
-  with 0 broken. F17 stays proposed: the generated `notes-short/torrent-summary.md`
-  must not be hand-edited and its gitignored source was unavailable, while the
-  authority README is already labelled. F18 stays proposed: the issue title is
-  now recorded and the dual-write observation survives locally as research
-  evidence; T10 recommended declining both. `DOCS_SYNC_PLAN` appears only inside
-  the plan package itself; no permanent doc or code references it.
+  with 0 broken. `DOCS_SYNC_PLAN` appears only inside the plan package itself;
+  no permanent doc or code references it.
+- Batching-review decisions: F03 REMOVED — its only subject is the plan package,
+  and the `binary(contracts)` correction is already in persistent context; no
+  permanent doc uses the stale filter. F08 declined — exit codes and SUMMARY keys
+  are contracts, and D04 already points to README's "Machine contracts" as the
+  authority. F17 declined — the gitignored source was unavailable, generated
+  extracts must not be hand-edited, and the authority README is already labelled.
+  F18 declined — the issue title/URL is recorded and the softened observation
+  survives as local research evidence. F07 and F21 accepted as batch 1 (root
+  README accuracy and discoverability, `README.md` only); F14 accepted as batch 2
+  (girsync migration-header convergence, comment-only in
+  `test-support/src/lib.rs`, `cache/src/helpers.rs`,
+  `src/commands/sync/plan/mod.rs`). No new follow-ups were created.
