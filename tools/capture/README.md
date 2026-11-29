@@ -28,7 +28,7 @@ assert, offline and by hash, that it produced `expected/` and fetched exactly
 the chunks the artifact says it must fetch.
 
 ```powershell
-# Capture a version pair (defaults: new = main.tag, old = diff_tags[0])
+# Capture a version pair
 .\target\release\gircap.exe capture --biz hk4e_global --out artifacts
 
 # Re-check the bundle from stored bytes, no network
@@ -37,6 +37,9 @@ the chunks the artifact says it must fetch.
 # Rebuild old + new files from the retained chunks, no network
 .\target\release\gircap.exe materialize --artifact <same dir>
 ```
+
+Every flag and its default, and what each exit code means, are in
+[the spec's CLI section](docs/00-spec.md#7-cli); this page is orientation only.
 
 ## Docs
 
@@ -92,12 +95,12 @@ makes a bundle a **cache of the live world** rather than a build output.
 
 **Where they live.** `--out` defaults to `./artifacts`, laid out as
 `artifacts/<biz>/<old_tag>__<new_tag>/<capture_id>/`. The directory is gitignored:
-bundles are large (for a captured pair the retained manifests are the largest
-contributor on disk) and regenerable, so they belong on disk, not
-in history. Of `manifests/`, only the served `*.manifest.zst` archives are ever
-fetched — a fraction of the total — while the rest is the `.manifest.json.gz`
-copies and the `.meta.json` / `.paths.tsv` sidecars. **This is the project
-location**: anything a test or another tool is expected to rely on lives here.
+bundles are large and regenerable, so they belong on disk, not in history.
+The full tree and the role of each file are in
+[the artifact schema](docs/01-artifact-schema.md); the served `*.manifest.zst`
+archives are the only manifests fetched, alongside their decoded copies and
+`.meta.json` / `.paths.tsv` sidecars. **This is the project location**: anything a
+test or another tool is expected to rely on lives here.
 
 **When to re-capture.** A bundle is out of date when the world moved or when
 this tool moved:
@@ -125,61 +128,48 @@ difference between a quick loop and a slow one.
 - **Check before you promote.** `gircap verify --artifact <dir>` must exit `0`.
   It is the cheapest possible answer to "is this usable", and it is what stops a
   later commit from discovering the problem.
-- **Keep the pair in mind.** `--new-tag` defaults to `main.tag` and `--old-tag`
-  to `diff_tags[0]`, so an unpinned capture follows whatever upstream has moved
-  to. Pin both when you want a specific pair, especially when the result is going
-  to be kept.
+- **Keep the pair in mind.** The default tags follow the branch head, so an
+  unpinned capture tracks whatever upstream has moved to. Pin both when you want
+  a specific pair, especially when the result is going to be kept; the
+  resolution rule is in [the spec's "Version pair" section](docs/00-spec.md#34-version-pair-measured).
 
-**Compatibility.** Every document carries `"schema_version": 3`, and a reader
-should reject an unknown one rather than guess. Backwards compatibility is not a
-requirement: version 3 makes the evidence fields and documents that earlier
-versions omitted **required**, so a version-2 bundle is re-captured rather than
-read with a default substituted for what nobody recorded. `verify` reports what
-it cannot re-derive instead of refusing, so a bundle whose `selfcheck` disagrees
-is a finding rather than an unreadable tree; a bundle *missing a required
-document* is refused, because a fixture that half-answers a question is worse
-than one that does not answer it. A bundle written by schema version `1` or `2`
-is refused outright — `gircap verify` names the command that produces a current
-one — and a bundle whose selfcheck does not pass is not a fixture: re-capture it.
+**Compatibility.** Every document carries a `schema_version`; the current value,
+the fields it makes required and the pointer to the code constant that owns the
+value are in [the artifact schema](docs/01-artifact-schema.md). A reader should
+reject an unknown value rather than guess, and an older bundle is re-captured
+rather than read with a default substituted for what nobody recorded. `verify`
+reports what it cannot re-derive instead of refusing, so a bundle whose
+`selfcheck` disagrees is a finding rather than an unreadable tree; a bundle
+*missing a required document* is refused, because a fixture that half-answers a
+question is worse than one that does not answer it. An older bundle is refused
+outright — `gircap verify` names the command that produces a current one — and a
+bundle whose selfcheck does not pass is not a fixture: re-capture it.
 
 ## Status
 
-Complete. A live `capture` writes the `api/` documents byte-exact — including
-`api/tag_probe.json`, `api/error_shapes.json` and `api/error_responses.json`, the
-generated measurements — fetches and verifies the `game` manifests for the
-pair, diffs them, and assembles a **complete artifact**:
+Complete. A live `capture` fetches and verifies the `game` manifests for the
+pair, diffs them, writes the API responses and generated measurements, and
+assembles a complete artifact. What each directory holds, and every field in it,
+are in [the artifact schema](docs/01-artifact-schema.md); what the capture
+asserts and why are in [the spec](docs/00-spec.md). The commands are `capture`,
+`verify`, `materialize` and `list`.
 
-| | shipped |
-|---|---|
-| `api/` | the response bodies, byte-exact, + `tag_probe.json` + `error_shapes.json` + `error_responses.json` and retained `error_bodies/` + `requests.ndjson` |
-| `diagnostics/` | `rejections.json` (refused values) and `path_map.json` (escaped device names) |
-| `diff/` | `paths.diff.json`, `paths.tsv`, `candidates.json`, `reuse_pool.json`, `matrix.json` |
-| `chunks/` | the retention sets, every blob, `index.json` with `build_id` on each reference |
-| `game/` / `expected/` | the fixture and the ground truth, per capture |
-| `patchmaps/` | one per capture: where every chunk's bytes come from |
-| `verify/` | `checksums.json` (A16) and `selfcheck.json` |
-| commands | `capture`, `verify`, `materialize`, `list` |
-| extras | gzip above the threshold, and assertions A18/A19/A20 |
+A current reference bundle under `artifacts/<biz>/<old>__<new>/` verifies with
+every check green (exit `0`, selfcheck `pass`); find the local bundle with
+`gircap list --root artifacts`. The class set is a partition on the content, so
+a file answers exactly one patch shape — the shapes and the assertions that
+cover them are in
+[the spec's invariants section](docs/00-spec.md#6-invariants-asserted-in-verifyselfcheckjson).
+A class the budget refused is recorded as `over_budget` rather than dropped;
+`--require-class` is the lever that makes an unmet class fatal.
 
-A current reference bundle under `artifacts/<biz>/<old>__<new>/` — the
-directory named `<UTC timestamp>Z`, the one the tool writes today — **verifies
-with every check green, exit `0`**, and its own selfcheck is **`pass`**. Find the
-local bundle with `gircap list --root artifacts`.
-
-It covers the patch shapes: the class set is a partition on the
-content, so a file answers exactly one shape.
-
-**A class the budget refused is recorded, not dropped.** `--max-download-bytes`
-refuses a class it cannot pay for and the matrix row says `over_budget` with
-the reason; A17 accepts that row, because a matrix that records it is more
-honest than one that fails, and `--require-class` is the lever that turns an
-unmet class into exit `4`. The reference bundle is captured without a ceiling,
-so every class is funded.
-
-The end-to-end check is **automated but expensive**: the bundle is replayed over
-loopback and the real `girpr` binary is run against it, once per capture, by
-`girpr`'s `tests/artifact_repair_bridge.rs`. It needs exactly one bundle and is
-`#[ignore]`d for cost, so it is run by hand:
+The end-to-end check — replaying a bundle over loopback and running the real
+`girpr` against a copy of `game/` — is automated but `#[ignore]`d for cost and
+run by hand. It needs exactly one bundle. The procedure, its preconditions and
+the per-capture assertions are in
+[the spec's bridge section](docs/00-spec.md#8-consuming-the-bundle-with-girpr);
+the harness is `girpr`'s `tests/artifact_repair_bridge.rs`, specified in
+`girpr`'s `docs/05-artifact-bridge-spec.md`. From the repository root:
 
 ```powershell
 # in the girpr package. Needs exactly one bundle and FAILS without one.
@@ -188,31 +178,18 @@ cargo build -p gircap   # so `gircap verify` runs instead of printing a skip
 cargo nextest run -p girpr --run-ignored only -E 'binary(artifact_repair_bridge)'
 ```
 
-The cases run in parallel — each with its own scratch tree, sharing the
-process's listener set — so no `--test-threads=1` is needed; `girpr`'s
-`.config/nextest.toml` shows each case's output through a per-case
-`success-output` override, so no `--no-capture` is needed either. Narrow a run
-to one failure by putting the case in the filter of the same command:
-
-```powershell
-cargo nextest run -p girpr --run-ignored only -E 'test(the_reuse_in_place_capture_fetches_only_what_it_must)'
-```
-
-The `-E` expression narrows the set nextest has already selected; it does not
-add `#[ignore]`d cases to it. A command without `--run-ignored only` (or `all`)
-runs none of them, and `cargo nextest list` needs `--run-ignored only` (or
-`all`) to list them at all.
-
 The harness lives on the `girpr` side and **must**: `gircap` does not depend on
 `girpr` and does not invoke it, so the check that `girpr` works does not couple
-the two tools. The spec is `girpr`'s `docs/05-artifact-bridge-spec.md`, and the
-consumer never regenerates or repairs a bundle — it reads `patchmaps/`,
-`expected/` and `game/`, and runs `gircap verify` as its precondition.
+the two tools. The consumer never regenerates or repairs a bundle — it reads
+`patchmaps/`, `expected/` and `game/`, and runs `gircap verify` as its
+precondition.
 
-The crate's shape, its test strategy and its risks are in `docs/02-plan.md`;
-`docs/03-design-notes.md` holds the reasoning behind the parts that look
-surprising, and `docs/04-bundle-differ.md` is the instrument for comparing two
-commits' bundles.
+The crate's shape, its test strategy and its risks are in
+[`docs/02-plan.md`](docs/02-plan.md);
+[`docs/03-design-notes.md`](docs/03-design-notes.md) holds the reasoning behind
+the parts that look surprising, and
+[`docs/04-bundle-differ.md`](docs/04-bundle-differ.md) is the instrument for
+comparing two commits' bundles.
 
 ```powershell
 # artifacts/hk4e_global/<old>__<new>/<id>/{api,manifests,diff,chunks,game,expected,patchmaps,verify}/
