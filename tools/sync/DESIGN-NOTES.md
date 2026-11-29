@@ -816,19 +816,16 @@ digest back into the row. The row looks healthy — right size, right mtime — 
 is what makes it worth stating.
 
 **A converter's temporary left by a killed run stays in the folder.** A
-converter writes the new cache into a temporary beside the destination and
-moves it onto the destination only once it is whole, so a killed run leaves
-that temporary behind — `girpr-cache-convert-<pid>-<ts>.redb`, or the numbered
-spellings of that name when the plain one is taken. That family of names is
-bounded as well: the plain name and its numbered variants up to a generous
-limit, and a converter that finds every one of them taken fails rather than
-trying forever. Nothing reclaims any of them: the retention bound
-ranges over a cache's published copies and not over these names, so a leftover
+converter writes the new cache into a random sibling of the destination and
+publishes it in one rename, so a killed run leaves that temporary behind; its
+exact name, the publish and the drop-cleanup are owned by
+`tools/sync/cache-json/README.md`. Nothing reclaims it: the retention bound
+ranges over a cache's published copies and not over this name, so a leftover
 stays in the folder until it is removed by hand.
 That is the same trade as the working copy a killed backup leaves, and for the
 same reason: a temporary is the file a live run is writing, and a sweep that
-could not tell a live one from a dead one would take the copy a running
-converter is making. Stated in `README.md`, where a user meets it.
+could not tell a live one from a dead one would take the file a running
+converter is writing. Stated in `README.md`, where a user meets it.
 
 **Host coverage of the link cases.** Some end-to-end cases need primitives a
 regular user cannot always create: Windows without developer mode refuses
