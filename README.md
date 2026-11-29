@@ -149,7 +149,9 @@ flowchart TD
     M --> N["SUMMARY to stdout+log<br/>exit 0"]
 ```
 
-**Machine contracts (do not break without updating tests + this table).**
+**Machine contracts (do not break without updating tests + this table).** This section
+is the authority for CLI flags, defaults, exit codes, `SUMMARY` keys and operator gates;
+other documents point here rather than restate the values.
 
 - stdout is a **record stream: one record per event**, and the order is fixed —
   `REPORT …` once after metadata, then `PLAN …` when `--print-plan` asked for it,
