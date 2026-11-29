@@ -58,6 +58,7 @@ pub mod purge;
 pub mod reuse;
 pub mod scan;
 pub mod scope;
+pub(crate) mod session;
 #[cfg(test)]
 pub(crate) mod test_support;
 
@@ -108,14 +109,18 @@ pub async fn run(ctx: RunCtx) -> Result<(Summary, RunExit), RunFailure> {
     // The counters accumulate across both halves and an early plan return still
     // has to hand them back, so `run` owns the `Summary` and lends it out.
     let mut summary = Summary::default();
-    let phase = match plan_phase(&ctx, &mut summary).await? {
+    // The record is opened/discarded here, after argument validation and before
+    // any plan work. A bad CLI invocation cannot destroy evidence, and every
+    // plan-half return leaves whatever prepare decided untouched.
+    let mut session = session::prepare(&ctx)?;
+    let phase = match plan_phase(&ctx, &mut summary, &mut session).await? {
         PlanOutcome::Finished(code) => {
             run_timer.finish();
             return Ok((summary, code));
         }
         PlanOutcome::Ready(phase) => *phase,
     };
-    match execute_phase(&ctx, phase, summary).await {
+    match execute_phase(&ctx, phase, summary, &mut session).await {
         Ok(result) => {
             run_timer.finish();
             Ok(result)
@@ -196,7 +201,11 @@ enum PlanOutcome {
 /// `--plan-out` is the one write this half performs. It is the requested
 /// artifact, and it lands before the execute half so a write failure is exit `3`
 /// with nothing in the install mutated.
-async fn plan_phase(ctx: &RunCtx, summary: &mut Summary) -> Result<PlanOutcome, RunFailure> {
+async fn plan_phase(
+    ctx: &RunCtx,
+    summary: &mut Summary,
+    session: &mut session::Session,
+) -> Result<PlanOutcome, RunFailure> {
     // Read-only modes must not write anything: `--dry-run` logs actions only,
     // `--check-only` verifies only.
     // NOTE: `game_dir` is NOT created here. `create_dir_all` lives in the
@@ -226,7 +235,7 @@ async fn plan_phase(ctx: &RunCtx, summary: &mut Summary) -> Result<PlanOutcome, 
     // timing differs.
 
     // 1 + 2 + 2.5. local state, server metadata, and the begin report.
-    let meta = fetch_and_report(ctx, &game_dir).await?;
+    let meta = fetch_and_report(ctx, &game_dir, session).await?;
 
     // 3. manifests (latest, per-manifest prefix kept), local chunk map and both
     // best-effort stale lists — four independent network phases under one
@@ -315,7 +324,11 @@ struct PlanWork {
 /// Steps 1 + 2 of the plan half: local state and server metadata, then the
 /// begin report to stdout (mirrored to log), so a stdout parser sees what is on
 /// disk and what it will become before any repair starts.
-async fn fetch_and_report(ctx: &RunCtx, game_dir: &Path) -> Result<Meta, RunFailure> {
+async fn fetch_and_report(
+    ctx: &RunCtx,
+    game_dir: &Path,
+    session: &mut session::Session,
+) -> Result<Meta, RunFailure> {
     let timer = PhaseTimer::start("metadata");
     let mut meta = metadata::fetch(ctx, game_dir).await?;
     // The persistent query is part of the plan half: it touches nothing. It
@@ -344,6 +357,24 @@ async fn fetch_and_report(ctx: &RunCtx, game_dir: &Path) -> Result<Meta, RunFail
         }),
         ctx.output,
     );
+
+    // The fresh APIs have returned, so this is the first point where a live
+    // roll can be judged. A metadata/network failure returned above never
+    // reaches here and therefore never touches the record. Under `--resume`
+    // the config already loaded from the record stays in `ctx`: a roll means
+    // the run continues with that config for this invocation only, and the
+    // next one must be re-issued as a normal flagged run.
+    if let Some(differences) = session
+        .recorded_target()
+        .map(|recorded| session::target_identity_of(&meta).differences(recorded))
+        && !differences.is_empty()
+    {
+        tracing::warn!(
+            fields = %differences.join(", "),
+            "fast-resume record discarded: the live target rolled"
+        );
+        session.note_target_roll();
+    }
     Ok(meta)
 }
 
@@ -1108,6 +1139,9 @@ async fn execute_phase(
     ctx: &RunCtx,
     phase: PlanPhase,
     mut summary: Summary,
+    // The store moves inside this phase in a later commit, while the
+    // single-writer lock `_lock` below is held.
+    _session: &mut session::Session,
 ) -> Result<(Summary, RunExit), RunFailure> {
     let PlanPhase {
         game_dir,
