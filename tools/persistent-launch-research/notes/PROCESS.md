@@ -100,7 +100,9 @@ Those are exactly the block docs/03 §7 specifies. `DownloadPref`
 and the stale `.blk` files are *not* required for the skip; girpr should only
 keep them out of the purge. No `*versions_remote*` or `VideoAssets/*.tmp` files
 appear on a clean run, but they must stay purge candidates per GenshinSlimmer
-issue #19.
+issue #19 (<https://github.com/dnullptr/GenshinSlimmer/issues/19>, "Nov 12
+Silent manifest update requires redownload"): a silent manifest change can force
+a full redownload.
 
 ## Marker ablation — completed
 

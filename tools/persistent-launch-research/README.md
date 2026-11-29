@@ -17,6 +17,12 @@ Goal (see docs/01 §6 and docs/03 §7): determine empirically, on real game copi
 | `F:\...rutracker...html` | installation page incl. the launcher's `config.ini` template | full file stays on F:; short summary in `notes-short/torrent-summary.md` |
 | `F:\...rutracker....torrent` | 8068 files / 144.53 GiB | full file stays on F:; short summary in `notes-short/torrent-summary.md` |
 
+The `announce` value recorded in `notes-short/torrent-summary.md`,
+`http://bt.t-ru.org/ann`, is metadata copied from the `.torrent` file, not a live
+endpoint this research calls; it answers HTTP 403 from CI. It is kept there as
+historical evidence of the torrent's origin. The `*-short/` extracts are
+generated derivatives and are not hand-edited.
+
 Both disks are HDD: never run parallel hashes on the same disk; E: and F: may be
 worked at the same time (different spindles). If F: disappears, stop and wait for
 the user to reconnect it.
@@ -26,7 +32,9 @@ the user to reconnect it.
 **Committed:** `notes/*.md` (findings + `PROCESS.md`), `notes-short/`,
 `logs-short/`, `snapshots-short/` (compact, self-explaining summaries), and
 `scripts/`. The `*-short/` dirs contain only the relevant extracts, never full
-dumps or raw logs.
+dumps or raw logs. `notes/*.md` own the findings and `notes/PROCESS.md` owns the
+procedure; this README is an index, and each `*-short/` file is a generated
+derivative of a gitignored dump (regenerate with `scripts/`; do not hand-edit it).
 
 **Gitignored but left in place where the scripts write them:**
 `snapshots/` (full inventories and marker-file copies),

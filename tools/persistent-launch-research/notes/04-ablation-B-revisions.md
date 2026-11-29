@@ -30,7 +30,8 @@ files and still skips verification. This does not contradict docs/03 §7 (writin
 them is still correct and avoids the freeze / extra network round trip), but it
 shows they are *not* the master switch. The master switch is
 `base_res_version_hash` (ablation A). `res_revision_eternal` is regenerated
-alongside `res_revision` from the same live value, which corroborates the
-dual-write requirement in GenshinSlimmer issue #19.
+alongside `res_revision` from the same live value, consistent with keeping both
+mirrors rather than purging them, as in GenshinSlimmer issue #19
+(<https://github.com/dnullptr/GenshinSlimmer/issues/19>).
 
 State restored from the E: backup.
