@@ -13,10 +13,21 @@ imports them. Each one covers a different part of the GI update/repair mechanism
   the version-agnostic repair core this tool ports (§1, §4).
 - `reference-projects/Collapse` — reference for the extra-file purge and the dispatcher/persistent
   manifest handling that Starward lacks (§1, §3; see also §6).
-- `reference-projects/GenshinSlimmer` — reference for the persistent files the game client
-  writes (§6).
-- `reference-projects/GI-Live-Hotfix-Downloader` — reference for querying the dispatcher for
-  hotfix versions and downloading persistent hotfix files (§6).
+- `reference-projects/GenshinSlimmer` — reference for the persistent files and revision markers the
+  game client writes (§6).
+- `reference-projects/GI-Live-Hotfix-Downloader` — reference for fetching the persistent hotfix file
+  set from a configured CDN by live version/revision; the revisions it uses come from query-region
+  information obtained elsewhere, so this checkout does not query the dispatcher itself (§6).
+
+**Citation convention for this series.** A reference-project claim names the checkout pinned by the
+gitlink in `.gitmodules` and identifies code by symbol plus a targeted lookup, never by a line number:
+for example `rg -n 'GetLocalGameVersionAsync|EnsureSophonManifestFileAsync'
+reference-projects/Starward/src/Starward.RPC/GameInstall/GamePackageService.cs`, or
+`rg -n 'GetUnusedFileInfoList' reference-projects/Collapse/CollapseLauncher/Classes/InstallManagement/Genshin/GenshinInstall.cs`.
+The submodules are not updated here, so a path such as `src/Starward.RPC/GameInstall/` describes the
+pinned checkout only: upstream head has renamed that tree to `src/Starward.GameInstall/`, and no claim
+in this series should be read as an upstream-head claim. Exact CLI defaults, caps, exit codes and
+report keys are owned by README's "Machine contracts"; the other documents point there.
 
 ## 1. How each launcher discovers the file list
 
@@ -46,7 +57,9 @@ imports them. Each one covers a different part of the GI update/repair mechanism
   else re-download `GET {UrlPrefix}/{id}`. Parse protobuf per `src/Starward.RPC/GameInstall/Sophon.proto`:
   `SophonChunkManifest{chunks: SophonChunkFile{file,chunks,is_folder,size,md5}}`,
   `SophonChunk{id,uncompressed_md5,offset,compressed_size,uncompressed_size,unknown_field6:int64=6,compressed_md5=7}`
-  (field 6 is opaque and its meaning unknown; keep tag 7 for `compressed_md5` or protobuf misparses).
+  (the pinned upstream proto calls tag 6 `unknown`; the local wire type freezes that name as
+  `unknown_field6` — see the pinned `Sophon.proto` and `crates/proto/src/lib.rs`. Keep tag 7 for
+  `compressed_md5` or protobuf misparses).
   Chunk bytes URL = `ChunkDownload.UrlPrefix/{chunk.id}`.
 - Manifest filtering: skip `matching_field` listed in `res_category_dir` file
   (`{"category":"...","is_delete":true}` lines), skip all `*-??` audio fields then re-add only selected
@@ -54,6 +67,7 @@ imports them. Each one covers a different part of the GI update/repair mechanism
   `GetAvaliableGameSophonPatchManifests`).
 - Legacy fallback (`res_list_url` + `pkg_version` / `Audio_*_pkg_version` NDJSON
   `{remoteName,md5,fileSize}`) only if download mode is `FILE` or `getBuild` returns -202.
+  This is the launcher's behaviour; `girpr` has no legacy path (docs/02 §5).
 
 ### Collapse (`reference-projects/Collapse`)
 
@@ -202,7 +216,9 @@ The resulting tool:
   dry-run lists bytes. Expected set per §3: `config.ini`, a legacy in-install
   `girpr.lock`, manifest membership, blacklisted paths, verification-state names
   and root `pkg_version`, and the `audio_lang_*` / `Audio_*_pkg_version` pattern.
-- Bounds file parallelism (`--jobs`; chunks sequential within a file) for HDD vs SSD.
+- Bounds file parallelism (`--jobs`); inside a file the ordered and overlapping tiers stay
+  sequential while the disjoint staged tier overlaps up to `--chunk-window` chunk fetches
+  (docs/02 §Step 6; the flag default is README's "Machine contracts").
 - Does not download SDK/WPF/plugin content. Dispatcher persistent files are an opt-in
   tier (`--with-persistent`, §6). Audio cache→res moves run whenever the game config
   names distinct dirs (Starward parity).
@@ -253,34 +269,15 @@ hotfixes. Hotfix bytes are served as full files over HTTP; they are not in any
 Sophon chunk manifest, so the chunk repair path cannot repair them. Collapse
 writes both halves in its repair routine; Starward writes neither.
 
-`girpr` maintains this state under `--with-persistent` (flag contract in
-`README.md`, implementation design in [`docs/03`](03-repair-rust-implementation-plan.md)
-§7). The default repair makes no dispatcher or persistent request and writes no
-markers. With the flag:
-
-- The dispatcher is queried with `meta.latest` for the selected `--biz`; every
-  supported region is handled. Key and seed come from Collapse's release
-  metadata and are checked against a pinned versioned seed; a mismatch is a
-  metadata failure (exit `2`).
-- The dispatcher descriptors' manifests are fetched, verified by
-  size and MD5, and mirrored in the post phase.
-- Rows are placed under `StreamingAssets/` or `Persistent/` by suffix and by
-  comparison with the base manifest's MD5; the comparison decides which
-  hotfixes are forced into `Persistent/`. Each hotfix is downloaded as a full
-  file (primary URL, alternate on 404), gated by size and XXH64/MD5, and
-  published atomically after a second verification read.
-- Before repair, both base trees are created, stale `Persistent/ctable.dat` and
-  `DXSETUP/` are removed, and `ctable.dat` is copied to `ctable_streaming.dat`
-  when the source exists and the target differs. Stranded non-patch
-  `.pck`/`.usm`/`.cuepoint` files are moved from `Persistent/` back to
-  `StreamingAssets/` before `--purge-before`.
-- The marker block and all mirrors are published in the post phase,
-  before the final `config.ini` bump. A failed persistent file (or a ceiling
-  stop) suppresses the whole block; a byte-intact install still gets the full
-  block refreshed. `--check-only` verifies persistent files, mirrors and
-  markers, and read-only modes list the work without writing it.
-- Persistent paths are part of the path scope and all byte/file ceilings. The
-  verification-state files are kept by the purge on every run, flag or no flag.
-
-The repair core, exit codes and record stream stay as described above. `PLAN`
-and `SUMMARY` gain flag-only persistent keys; no new exit code is introduced.
+`girpr` maintains this state under `--with-persistent`. The default repair makes no
+dispatcher or persistent request and writes no markers. The reference evidence above —
+which launcher writes both halves, the marker names, and the key/seed source — is what the
+design is built on; the implementation design, phase order and flag-only report keys are
+owned by [`docs/03`](03-repair-rust-implementation-plan.md) §7, and the flag contract by
+README's "Machine contracts". In short, with the flag the dispatcher is queried with
+`meta.latest` for the selected `--biz`, its descriptors' manifests are mirrored after a
+size+MD5 gate, and rows are placed by suffix and base-manifest MD5 comparison before a
+full-file, gated, atomic publish. The prerequisites, stranded-AV relocation, scope and
+ceiling rules, and the marker publication order are specified in docs/03 §7.3; the
+verification-state files are kept by the purge on every run, flag or no flag. The repair
+core, exit codes and record stream stay as described above; the flag adds no new exit code.
