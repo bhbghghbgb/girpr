@@ -6,7 +6,7 @@
 //! import can write a row at a time without holding the whole cache in memory.
 //!
 //! ```text
-//! {"type":"meta","version":4,"case_sensitive":true}
+//! {"type":"meta","version":<CACHE_VERSION>,"case_sensitive":true}
 //! {"type":"entry","path":"a.txt","kind":"file","size":42,"mtime_ns":123,"hashes":[["md5","d41d8cd98f00b204e9800998ecf8427e"]]}
 //! ```
 //!

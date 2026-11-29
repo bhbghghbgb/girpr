@@ -20,10 +20,10 @@ pub use girsync_cache_names::CACHE_PREFIX;
 /// Bumped when the row's schema changes — either the positional `postcard`
 /// layout (`postcard` writes fields in declaration order, with no field names),
 /// or the set of algorithms with a typed slot in [`crate::hash::DigestSet`].
-/// Version 4 adds the eight-byte xxhash64 slot to the two the earlier versions
-/// carried. The version gate is what refuses an older cache cleanly and points
-/// at the rebuild instead of letting a decoder misread its rows under the old
-/// vocabulary.
+/// The current layout adds the eight-byte xxhash64 slot to the two earlier
+/// versions carried. The version gate is what refuses an older cache cleanly
+/// and points at the rebuild instead of letting a decoder misread its rows
+/// under the old vocabulary.
 pub const CACHE_VERSION: u32 = 4;
 
 /// The `meta` row: the schema, and the case mode the cache was written under.
