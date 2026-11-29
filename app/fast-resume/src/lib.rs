@@ -38,7 +38,7 @@ mod write;
 use std::error::Error;
 use std::fmt;
 
-pub use db::{StateDb, lock_sidecar_path, state_path};
+pub use db::{StateDb, lock_sidecar_path, sidecar_is_free, state_path};
 pub use schema::{
     CONFIG_REVISION, DispatchIdentity, Fingerprint, ManifestDigestIdentity, STATE_VERSION,
     TargetIdentity, VerifiedRec,

@@ -1221,15 +1221,17 @@ stateDiagram-v2
     state "RepairPlan::filter → scan::scan_plan → file::repair_all" as Filtered
     state "note_outcome → SessionRecorder::note (Skipped or Repaired)" as Record
     state "session::store via finish_with_store (StateWrite, Durability::Immediate)" as Store
-    state "StoreOutcome — written, reused or updated" as Outcome
+    state "StoreOutcome — written, reused, updated or discarded" as Outcome
+    state "resume_state=discarded resume_skipped=0" as Reported
+    state "session::fresh_after_roll → fresh record for the new target" as FreshRecord
     state "RunFailure::write → exit 3 (record commit)" as WriteFail
     state "exit 1 usage — mismatch or unusable record" as Usage1
     state "exit 0, per-file 3 or runtime 5 with the record kept" as Finish
 
     prepare --> Plain: ctx.fast_resume and ctx.resume both false
     Plain --> PlainMode: no record
-    Plain --> Discard: state_path or lock sidecar exists
-    Discard --> PlainMode: unflagged SUMMARY byte-identical
+    Plain --> Discard: state_path or lock sidecar exists (pending_discard)
+    Discard --> PlainMode: unflagged SUMMARY byte-identical; delete on Ok only
 
     prepare --> Load: --fast-resume or --resume
     Load --> Fresh: no record, or STATE_VERSION / CONFIG_REVISION rolled (warn)
@@ -1246,8 +1248,11 @@ stateDiagram-v2
     Record --> Store: finish_with_store while the install lock is held
     Store --> Outcome: resume_state and resume_skipped appended to SUMMARY
     Store --> WriteFail: open or commit failure
+    Discarded --> Reported: resume_state=discarded resume_skipped=0 on the SUMMARY
+    Reported --> FreshRecord: --fast-resume re-records the NEW target under the lock
+    Reported --> Finish: --resume wrote no record; CLI flags required again
+    FreshRecord --> Finish
     Outcome --> Finish
-    Discarded --> Finish: normal fresh run (CLI flags required again under --resume)
     PlainMode --> Finish
     Usage1 --> [*]: record kept for inspection
 

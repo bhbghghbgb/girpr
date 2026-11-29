@@ -106,6 +106,19 @@ pub fn lock_sidecar_path(state_path: &Path) -> PathBuf {
     state_path.with_file_name(name)
 }
 
+/// Whether the state sidecar can be taken exclusively right now.
+///
+/// The facade's deferred discard asks this before removing a record: a sidecar
+/// held by another run means that run still owns the state, so the delete must
+/// be skipped (with a warning) rather than forced. An I/O error on the probe is
+/// also answered `false` — absence of evidence is not a licence to delete.
+pub fn sidecar_is_free(state_path: &Path) -> bool {
+    matches!(
+        try_lock_sidecar(state_path, false),
+        Ok(SidecarLock::Held(_)) | Ok(SidecarLock::Unsupported)
+    )
+}
+
 /// Try to take the sidecar lock without waiting. The file is created if
 /// absent; an empty sidecar leaves nothing in it that could go stale. The OS
 /// drops the lock when the process ends, including when it is killed.

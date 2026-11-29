@@ -278,11 +278,16 @@ other documents point here rather than restate the values.
   `--include` glob, non-numeric `--max-files`) is `1` — clap's default `2` is
   remapped so it cannot collide with "metadata/network". `--help` is `0`.
 - fast resume is an opt-in layer (see **Fast resume — session record** below).
-  `resume_state=written|reused|updated` and `resume_skipped=<N>` are appended to
-  `SUMMARY` only for a run that passed `--fast-resume` or `--resume` **and**
-  committed its record; a plain run has neither key. A plain run that finds a
-  record deletes it best-effort and warns on stderr ("discarded the fast-resume
-  record") — no `SUMMARY` key and a byte-identical `SUMMARY` line. Usage class
+  `resume_state=written|reused|updated|discarded` and `resume_skipped=<N>` are
+  appended to `SUMMARY` only for a run that passed `--fast-resume` or `--resume`
+  **and** either committed its record or rolled the live target (`discarded`,
+  with `resume_skipped=0`); a plain run has neither key. A rolled `--fast-resume`
+  run reports `discarded` even though it then writes a fresh record for the new
+  target; a rolled `--resume` run writes none. A plain run that finds a record
+  warns on stderr ("discarded the fast-resume record") at prepare time and
+  deletes it best-effort only once the invocation succeeds — a fatal `Err`
+  leaves it untouched, and a sidecar held by another run is skipped with a
+  warning. No `SUMMARY` key and a byte-identical `SUMMARY` line. Usage class
   `1` covers a config mismatch under `--fast-resume`, a missing/corrupt/
   incompatible record under `--resume`, and combining `--resume` with any
   output-affecting flag or with `--fast-resume`; a record write/commit failure
@@ -538,9 +543,9 @@ rises. That figure is reported only after a successful record commit.
 | `--fast-resume`, record compatible | Load verified rows, apply the stat guard, skip survivors, update rows |
 | `--fast-resume`, config mismatch | Exit `1`, name the differing fields, **keep** the record |
 | `--fast-resume`, `STATE_VERSION` / `CONFIG_REVISION` mismatch or corrupt database | Warn, discard, fresh run |
-| `--fast-resume`, live target identity rolled | Warn, discard, fresh run against the new target |
+| `--fast-resume`, live target identity rolled | Warn, discard, then write a fresh record for the new target under the install lock; `SUMMARY` reports `resume_state=discarded` |
 | `--resume`, valid record | Use recorded config; still query live APIs; apply target comparison and stat guard; skip survivors |
-| `--resume`, live target identity rolled | Warn, discard, fresh run with CLI flags now required |
+| `--resume`, live target identity rolled | Warn, discard, no record written, `SUMMARY` reports `resume_state=discarded`; CLI flags are required again |
 | `--resume`, missing / corrupt / incompatible record | Exit `1` with the reason; keep a corrupt file for inspection |
 | Verified row's size or mtime changed | Remove that row in a transaction; the file is no longer skipped |
 | Record write / commit fails | Exit `3`, report the path; the install is already patched, so this is a write-class failure |
@@ -548,9 +553,12 @@ rises. That figure is reported only after a successful record commit.
 | Exit `3` from per-file failures, or exit `5` from a limit | Keep the partial verified rows, so a later resume can finish the remaining files |
 | `--check-only` / `--dry-run` / `--print-plan` | Never write a record; a read-only run still applies the "neither flag" discard rule |
 
-Deletion and validation happen in `session::prepare`, called from `run()`
-after argument validation and before `plan_phase`, so a bad CLI invocation
-cannot destroy evidence. A failed delete is a warning, never a run failure.
+Validation happens in `session::prepare`, called from `run()` after argument
+validation and before `plan_phase`, so a bad CLI invocation cannot destroy
+evidence. The plain-run delete is deferred to an `Ok` return of `run()` (both
+the plan-half exit and the successful execute-half return): a fatal `Err`
+leaves the record untouched, and a record whose sidecar is held by another run
+is skipped with a warning. A failed delete is a warning, never a run failure.
 
 **Where the store happens.** `session::store` is called by `finish_with_store`
 on every normal `execute_phase` return, while the single-writer install lock is

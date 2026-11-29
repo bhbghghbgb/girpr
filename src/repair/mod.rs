@@ -113,22 +113,19 @@ pub async fn run(ctx: RunCtx) -> Result<(Summary, RunExit), RunFailure> {
     // any plan work. A bad CLI invocation cannot destroy evidence, and every
     // plan-half return leaves whatever prepare decided untouched.
     let mut session = session::prepare(&ctx)?;
-    let phase = match plan_phase(&ctx, &mut summary, &mut session).await? {
-        PlanOutcome::Finished(code) => {
-            run_timer.finish();
-            return Ok((summary, code));
-        }
-        PlanOutcome::Ready(phase) => *phase,
-    };
-    match execute_phase(&ctx, phase, summary, &mut session).await {
-        Ok(result) => {
-            run_timer.finish();
-            Ok(result)
-        }
-        // The error path leaves the timer to its drop, which reports the run as
-        // incomplete rather than a completed run.
+    // Both halves are captured so the one `Ok` gate can own the plain run's
+    // deferred discard. A fatal `Err` from either half leaves the record
+    // untouched, and the timer's drop reports the run as incomplete.
+    let outcome = match plan_phase(&ctx, &mut summary, &mut session).await {
+        Ok(PlanOutcome::Finished(code)) => Ok((summary, code)),
+        Ok(PlanOutcome::Ready(phase)) => execute_phase(&ctx, *phase, summary, &mut session).await,
         Err(e) => Err(e),
+    };
+    if outcome.is_ok() {
+        session::finish_pending_discard(&session);
+        run_timer.finish();
     }
+    outcome
 }
 
 /// Everything the plan half decided, handed to the execute half unchanged.
@@ -269,6 +266,19 @@ async fn plan_phase(
                 "fast-resume record discarded: the live target rolled"
             );
             session.note_target_roll();
+            // The roll is a flag-only `SUMMARY` key on an opted-in run. Set it
+            // here as well as in `finish_with_store` so a plan-half exit (a
+            // ceiling, or `--print-plan`) reports the discard too.
+            if ctx.fast_resume || ctx.resume {
+                summary.flags.resume_state = Some("discarded");
+                summary.flags.resume_skipped = Some(0);
+            }
+            // `--fast-resume` records the new target; its CLI config is still
+            // current. `--resume` must stay discarded: its config came from
+            // the record just deleted and has to be re-supplied next time.
+            if ctx.fast_resume {
+                session.fresh_after_roll();
+            }
         }
     }
 
@@ -1469,7 +1479,14 @@ fn finish_with_store(
     mut summary: Summary,
     code: RunExit,
 ) -> Result<(Summary, RunExit), RunFailure> {
-    if let Some(outcome) = session::store(ctx, session, recorder, meta, observations, game_dir)? {
+    let outcome = session::store(ctx, session, recorder, meta, observations, game_dir)?;
+    if session.rolled && (ctx.fast_resume || ctx.resume) {
+        // A roll reports `discarded` even where `--fast-resume` has just
+        // written a fresh record for the new target: the record that described
+        // the old one is gone, and that is the state change worth reporting.
+        summary.flags.resume_state = Some("discarded");
+        summary.flags.resume_skipped = Some(0);
+    } else if let Some(outcome) = outcome {
         summary.flags.resume_state = Some(outcome.state);
         summary.flags.resume_skipped = Some(outcome.skipped);
     }

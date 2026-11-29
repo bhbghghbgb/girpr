@@ -20,7 +20,8 @@ use futures_util::StreamExt;
 
 use girpr_fast_resume::{
     CONFIG_REVISION, DispatchIdentity, Fingerprint, ManifestDigestIdentity, MetaRows,
-    STATE_VERSION, StateDb, StateError, TargetIdentity, VerifiedRec, lock_sidecar_path, state_path,
+    STATE_VERSION, StateDb, StateError, TargetIdentity, VerifiedRec, lock_sidecar_path,
+    sidecar_is_free, state_path,
 };
 
 use crate::config::{RunCtx, RunFailure};
@@ -167,6 +168,14 @@ pub struct Session {
     /// phase from the full plan minus the filtered view, not from the ordinary
     /// `files_skipped` counter, and reported only after a successful store.
     pub resume_skipped: u64,
+    /// A live target rolled this run. Set even when `--fast-resume` immediately
+    /// starts a fresh record, so the `SUMMARY` can report the discard instead
+    /// of the fresh write that follows it.
+    pub rolled: bool,
+    /// A plain run found a record at prepare time. The actual delete is
+    /// deferred until `run()` knows the invocation succeeded; a fatal `Err`
+    /// leaves the record untouched.
+    pub pending_discard: bool,
 }
 
 impl Session {
@@ -178,6 +187,8 @@ impl Session {
             state_path,
             target: None,
             resume_skipped: 0,
+            rolled: false,
+            pending_discard: false,
         }
     }
 
@@ -206,6 +217,21 @@ impl Session {
         );
         discard_best_effort(&self.state_path);
         self.mode = SessionMode::Discarded;
+        self.target = None;
+        self.rolled = true;
+    }
+
+    /// `--fast-resume` starts a fresh record for the *new* target after a roll.
+    ///
+    /// The old record is already gone; the verified rows, the stat-guard drop
+    /// queue and the recorded identity all describe the old target and must be
+    /// dropped. The fingerprint stays: the CLI flags still describe this run,
+    /// so the fresh record is written with the same fingerprint at the store.
+    /// `--resume` does not call this — its CLI config came from the discarded
+    /// record and must be re-supplied by the next invocation.
+    pub fn fresh_after_roll(&mut self) {
+        self.mode = SessionMode::Fresh;
+        self.dropped_rows.clear();
         self.target = None;
     }
 
@@ -527,6 +553,38 @@ fn present_and_different(fresh: &str, recorded: &str) -> bool {
         && fresh != recorded
 }
 
+/// Carry the recorded value into every observation this run could not make.
+///
+/// A skipped or failed fetch is absence of evidence, so writing its sentinel /
+/// `None` over a recorded real value would destroy the ability to notice a
+/// later roll. Only the four observation-backed fields are merged; every other
+/// field is freshly derived from the live APIs. On a fresh run there is no
+/// recorded identity, so the sentinels stay exactly as `target_identity_of`
+/// produced them.
+fn carried_identity(
+    mut fresh: TargetIdentity,
+    recorded: Option<&TargetIdentity>,
+) -> TargetIdentity {
+    let Some(recorded) = recorded else {
+        return fresh;
+    };
+    if fresh.deprecated_list_hash == DEPRECATED_HASH_UNAVAILABLE
+        && recorded.deprecated_list_hash != DEPRECATED_HASH_UNAVAILABLE
+    {
+        fresh.deprecated_list_hash = recorded.deprecated_list_hash.clone();
+    }
+    if fresh.patch_build_id.is_none() {
+        fresh.patch_build_id = recorded.patch_build_id.clone();
+    }
+    if fresh.patch_id.is_none() {
+        fresh.patch_id = recorded.patch_id.clone();
+    }
+    if fresh.patch_tag.is_none() {
+        fresh.patch_tag = recorded.patch_tag.clone();
+    }
+    fresh
+}
+
 fn dispatch_identity(dispatch: &girpr_dispatch::DispatchInfo) -> DispatchIdentity {
     DispatchIdentity {
         game_version: dispatch.game_version.clone(),
@@ -557,13 +615,15 @@ fn dispatch_identity(dispatch: &girpr_dispatch::DispatchInfo) -> DispatchIdentit
 /// one snapshot of its rows, and leave the handle closed so a later store can
 /// take the exclusive sidecar under the install lock.
 pub fn prepare(ctx: &RunCtx) -> Result<Session, RunFailure> {
-    let session = Session::new(state_path(&ctx.game_dir));
+    let mut session = Session::new(state_path(&ctx.game_dir));
 
-    // Unflagged: self-cleaning, best-effort, warning only. A delete failure is
-    // not a run failure and the warning is stderr only — no SUMMARY key.
+    // Unflagged: self-cleaning, best-effort, warning only. The delete is
+    // deferred until `run()` knows the invocation succeeded: a fatal `Err`
+    // leaves the record untouched. The warning stays here so a plain run's
+    // stderr contract does not depend on which phase later fails.
     if !ctx.fast_resume && !ctx.resume {
         if session.state_path.exists() || lock_sidecar_path(&session.state_path).exists() {
-            discard_best_effort(&session.state_path);
+            session.pending_discard = true;
             tracing::warn!(
                 path = %session.state_path.display(),
                 "discarded the fast-resume record: an unflagged run does not reuse it"
@@ -728,6 +788,27 @@ fn discard_best_effort(path: &Path) {
     }
 }
 
+/// Perform the plain run's deferred discard, once the run is known to have
+/// succeeded. Called by `run()` only on its `Ok` return; a fatal `Err` skips it
+/// so the record stays available for inspection.
+///
+/// A sidecar held by another run is never forced: the other run still owns the
+/// state, so this run warns and leaves both files in place. A real delete
+/// failure is a warning too — discarding is best-effort and cannot fail a run.
+pub fn finish_pending_discard(session: &Session) {
+    if !session.pending_discard {
+        return;
+    }
+    if !sidecar_is_free(&session.state_path) {
+        tracing::warn!(
+            path = %session.state_path.display(),
+            "did not discard the fast-resume record: its sidecar is held by another run"
+        );
+        return;
+    }
+    discard_best_effort(&session.state_path);
+}
+
 /// Commit the session record. Called only from `execute_phase`, while the
 /// single-writer lock is held, immediately before each successful return.
 ///
@@ -801,7 +882,12 @@ pub fn store(
         w.put_meta_schema(STATE_VERSION)?;
         w.put_meta_config_revision(CONFIG_REVISION)?;
         w.put_meta_fingerprint(&fingerprint_of(ctx))?;
-        w.put_meta_target(&target_identity_of(ctx, meta, observations))?;
+        // A failed best-effort fetch must not overwrite recorded identity with
+        // a sentinel: the next run needs that value to notice a real roll.
+        w.put_meta_target(&carried_identity(
+            target_identity_of(ctx, meta, observations),
+            session.recorded_target(),
+        ))?;
         w.put_meta_session_end_ns(now_ns())?;
         for rel in &session.dropped_rows {
             w.remove_file(rel)?;
@@ -1062,6 +1148,24 @@ mod tests {
         }
     }
 
+    /// All four observation-backed fields at once, so a test can carry and
+    /// roll each of them independently.
+    fn full_observations(
+        hash: &str,
+        build_id: &str,
+        patch_id: &str,
+        patch_tag: &str,
+    ) -> TargetObservations {
+        TargetObservations {
+            deprecated_list_hash: Some(hash.to_owned()),
+            patch_build: Some(PatchBuildIdentity {
+                build_id: build_id.to_owned(),
+                patch_id: patch_id.to_owned(),
+                tag: patch_tag.to_owned(),
+            }),
+        }
+    }
+
     #[test]
     fn target_identity_uses_api_values_and_compares_versions_by_minor() {
         let ctx = ctx_default(PathBuf::from("game"));
@@ -1162,6 +1266,98 @@ mod tests {
         assert!(identity_differences(&empty, &recorded).is_empty());
     }
 
+    /// A run whose best-effort fetches all failed must keep every recorded
+    /// observation-backed identity field; otherwise a later run with a real
+    /// (but different) value has nothing to compare against and silently
+    /// reuses verdicts for a different target.
+    #[test]
+    fn store_carries_recorded_identity_when_a_fetch_was_unavailable() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_session", "carry_identity");
+        let game_dir = scratch.as_ref().to_path_buf();
+        let ctx = ctx_default(game_dir.clone());
+        let m = meta(None);
+        let recorded = target_identity_of(
+            &ctx,
+            &m,
+            &full_observations("hash-a", "build-a", "patch-a", "7.2.0"),
+        );
+
+        let mut reuse = Session::new(state_path(&game_dir));
+        reuse.mode = SessionMode::Reuse {
+            files: Vec::new(),
+            session_end_ns: 1,
+        };
+        reuse.fingerprint = Some(fingerprint_of(&ctx));
+        reuse.target = Some(recorded);
+        // Every fetch failed this run: no hash, no patch-build identity.
+        store(
+            &ctx,
+            &reuse,
+            None,
+            &m,
+            &TargetObservations::default(),
+            &game_dir,
+        )
+        .unwrap()
+        .expect("a reused session stores");
+
+        let stored = StateDb::open_existing(&game_dir)
+            .unwrap()
+            .read_meta()
+            .unwrap()
+            .target;
+        assert_eq!(stored.deprecated_list_hash, "hash-a");
+        assert_eq!(stored.patch_build_id.as_deref(), Some("build-a"));
+        assert_eq!(stored.patch_id.as_deref(), Some("patch-a"));
+        assert_eq!(stored.patch_tag.as_deref(), Some("7.2.0"));
+
+        // A later run with two different real observations rolls on both.
+        let later = target_identity_of(
+            &ctx,
+            &m,
+            &full_observations("hash-b", "build-b", "patch-b", "7.3.0"),
+        );
+        assert_eq!(
+            identity_differences(&later, &stored),
+            vec![
+                "deprecated_list_hash",
+                "patch_build_id",
+                "patch_id",
+                "patch_tag"
+            ]
+        );
+    }
+
+    #[test]
+    fn fresh_store_keeps_the_unavailable_sentinels() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_session", "fresh_sentinel");
+        let game_dir = scratch.as_ref().to_path_buf();
+        let ctx = ctx_default(game_dir.clone());
+        let mut fresh = Session::new(state_path(&game_dir));
+        fresh.mode = SessionMode::Fresh;
+        fresh.fingerprint = Some(fingerprint_of(&ctx));
+        store(
+            &ctx,
+            &fresh,
+            None,
+            &meta(None),
+            &TargetObservations::default(),
+            &game_dir,
+        )
+        .unwrap()
+        .expect("a fresh session stores");
+
+        let stored = StateDb::open_existing(&game_dir)
+            .unwrap()
+            .read_meta()
+            .unwrap()
+            .target;
+        assert_eq!(stored.deprecated_list_hash, DEPRECATED_HASH_UNAVAILABLE);
+        assert!(stored.patch_build_id.is_none());
+        assert!(stored.patch_id.is_none());
+        assert!(stored.patch_tag.is_none());
+    }
+
     #[test]
     fn session_helpers_track_reuse_and_roll() {
         let scratch = girpr_tempdir::TempDir::new("girpr_session", "helpers");
@@ -1186,9 +1382,65 @@ mod tests {
         assert_eq!(session.verified()[0].rel, "a.dat");
 
         session.note_target_roll();
+        assert!(
+            session.rolled,
+            "a roll is reported even after a fresh reset"
+        );
         assert!(!session.should_store());
         assert!(session.verified().is_empty());
         assert!(!path.exists());
+
+        // `--fast-resume` starts over with the still-current fingerprint; the
+        // old rows and target must not leak into the fresh record.
+        let fingerprint = session.fingerprint.clone();
+        session.fresh_after_roll();
+        assert!(session.rolled, "the SUMMARY still reports the discard");
+        assert!(session.should_store());
+        assert!(
+            !path.exists(),
+            "the reset does not resurrect the old record"
+        );
+        assert_eq!(session.fingerprint, fingerprint);
+        assert!(session.recorded_target().is_none());
+        assert!(session.dropped_rows.is_empty());
+    }
+
+    #[test]
+    fn deferred_discard_deletes_only_a_pending_record() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_session", "deferred_discard");
+        let path = state_path(&scratch);
+        std::fs::write(&path, b"fake").unwrap();
+        let mut session = Session::new(path.clone());
+
+        // No pending flag: a plain run that found nothing, and a fatal Err the
+        // moment one was found, both leave the file alone.
+        finish_pending_discard(&session);
+        assert!(path.exists());
+
+        session.pending_discard = true;
+        finish_pending_discard(&session);
+        assert!(!path.exists());
+        assert!(!lock_sidecar_path(&path).exists());
+    }
+
+    #[test]
+    fn deferred_discard_skips_a_record_whose_sidecar_is_held() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_session", "deferred_held");
+        let game_dir = scratch.as_ref().to_path_buf();
+        let db = StateDb::open_create(&game_dir).unwrap();
+        let mut session = Session::new(state_path(&game_dir));
+        session.pending_discard = true;
+
+        // A live reader owns the sidecar: the deferred discard must leave the
+        // record for it instead of forcing a delete.
+        finish_pending_discard(&session);
+        assert!(state_path(&game_dir).exists());
+        assert!(lock_sidecar_path(&state_path(&game_dir)).exists());
+        drop(db);
+
+        finish_pending_discard(&session);
+        assert!(!state_path(&game_dir).exists());
+        assert!(!lock_sidecar_path(&state_path(&game_dir)).exists());
     }
 
     #[test]

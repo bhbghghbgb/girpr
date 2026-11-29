@@ -749,14 +749,15 @@ question a budget asks.
 | `local_manifest=ok\|unavailable` | a local `config.ini` version was known and `getBuild(local)` was therefore attempted. `unavailable` means the reuse map was empty, so every chunk downloaded — the one degradation that moves `download_bytes` and the plan's estimate while still exiting `0` |
 | `purge_errors=<N>` | the purge walk or a candidate stat failed `N` times, so the delete total is only a lower bound. Emitted only when non-zero, independent of any ceiling — a failed stat is reportable even on an unflagged-cleanup run. Taken from the finished plan on the caller thread, never from a rayon worker |
 | `purge_hidden=<N>` | `N` on-disk paths the active scope hid from the purge walk (a count of paths, not bytes). Emitted only when non-zero |
-| `resume_state=written\|reused\|updated` | a run that passed `--fast-resume` or `--resume` **and** committed its session record. Absent on a plain run and on any run that did not commit |
-| `resume_skipped=<N>` | same condition: files whose recorded verification still held, skipped without being read. Absent on a plain run |
+| `resume_state=written\|reused\|updated\|discarded` | a run that passed `--fast-resume` or `--resume` **and** either committed its session record or rolled the live target. `discarded` means the recorded target no longer describes the bytes: on `--resume` no record is written; on `--fast-resume` a fresh one is written for the new target. Absent on a plain run and on any run that neither committed nor rolled |
+| `resume_skipped=<N>` | same condition: files whose recorded verification still held, skipped without being read (`0` when the target rolled). Absent on a plain run |
 
 The two fast-resume keys follow the same flag-driven discipline as every key
 above; README's "Machine contracts" section and **Fast resume — session record**
 there are the authority for their exact contract. The unflagged discard of a
 record is a stderr warning only and adds no `SUMMARY` key, so a plain run's line
-stays byte-identical.
+stays byte-identical; the delete itself waits for a successful return, and a
+fatal error leaves the record in place.
 
 `download_bytes` is **not** in this table: it is one of the fixed keys, and it is
 the **settled** download figure — the bytes of the files that were actually

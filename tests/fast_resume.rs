@@ -21,7 +21,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime};
 
 use common::{
-    LATEST_TAG, Lies, MockOpts, MockServer, PLAN_SCAN_BYTES_KEY, build_fixture,
+    BranchFailure, LATEST_TAG, Lies, MockOpts, MockServer, PLAN_SCAN_BYTES_KEY, build_fixture,
     build_fixture_with_lies, field, logs_of, read_game_file, run, run_binary, set_mtime, stamp_ago,
     temp_dir, write_game_file,
 };
@@ -305,6 +305,58 @@ async fn an_unflagged_run_discards_the_record_and_keeps_the_summary_line() {
 }
 
 // ---------------------------------------------------------------------------
+// §1.2 / §7 — a plain run discards only after it succeeds
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_plain_run_keeps_the_record_on_a_fatal_error_and_deletes_it_on_success() {
+    let fx = build_fixture();
+    let dir = temp_dir("fr_plain_deferred");
+
+    let seed_mock = MockServer::start(fx.clone(), MockOpts::default()).await;
+    for f in &fx.files {
+        write_old(&dir, &f.rel, &f.data);
+    }
+    let mut seed = common::ctx_for(dir.to_path_buf(), &seed_mock, 1);
+    seed.fast_resume = true;
+    let (_, code) = run(seed).await.expect("the seed run records");
+    assert_eq!(code, RunExit::Success);
+    let before = std::fs::read(state(&dir)).expect("record bytes");
+    seed_mock.stop();
+
+    // A terminal metadata failure is a fatal Err. Prepare may warn, but the
+    // deferred delete must not run: the record stays for inspection.
+    let failing = MockServer::start(
+        fx.clone(),
+        MockOpts {
+            branch_failure: BranchFailure::NonJson200,
+            ..Default::default()
+        },
+    )
+    .await;
+    let err = run(common::ctx_for(dir.to_path_buf(), &failing, 1))
+        .await
+        .expect_err("a failed metadata phase is fatal");
+    assert_eq!(err.exit_code, RunExit::Metadata);
+    assert_eq!(
+        std::fs::read(state(&dir)).unwrap(),
+        before,
+        "a fatal Err leaves the record byte for byte intact"
+    );
+    failing.stop();
+
+    // A successful plain run performs the pending discard and warns.
+    let ok_mock = MockServer::start(fx.clone(), MockOpts::default()).await;
+    let (result, logs) = logs_of(run(common::ctx_for(dir.to_path_buf(), &ok_mock, 1))).await;
+    let (_, code) = result.expect("a plain run still succeeds");
+    assert_eq!(code, RunExit::Success);
+    assert!(logs.contains("discarded the fast-resume record"), "{logs}");
+    assert!(!state(&dir).exists(), "the .redb is gone on success");
+    assert!(!sidecar(&dir).exists(), "and so is the sidecar");
+    ok_mock.stop();
+}
+
+// ---------------------------------------------------------------------------
 // §11.4 — mismatches and rolled targets
 // ---------------------------------------------------------------------------
 
@@ -468,13 +520,15 @@ async fn a_rolled_live_target_discards_and_repatches_under_both_opt_ins() {
                 logs.contains("live target rolled"),
                 "{tag}: the warning is emitted: {logs}"
             );
-            assert!(
-                summary.flags.resume_skipped.unwrap_or(0) == 0,
-                "{tag}: no verified row was reused"
+            assert_eq!(
+                summary.flags.resume_state,
+                Some("discarded"),
+                "{tag}: a roll is reported even though the run patched normally"
             );
-            assert!(
-                !state(&dir).exists(),
-                "{tag}: the stale record is discarded and not rewritten"
+            assert_eq!(
+                summary.flags.resume_skipped,
+                Some(0),
+                "{tag}: no verified row was reused"
             );
             assert!(
                 !mock2.chunk_hits().is_empty(),
@@ -482,6 +536,63 @@ async fn a_rolled_live_target_discards_and_repatches_under_both_opt_ins() {
             );
             for f in &base.files {
                 assert_eq!(read_game_file(&dir, &f.rel).unwrap(), f.data, "{tag}");
+            }
+
+            match mode {
+                OptIn::Fast => {
+                    // The roll deletes the old record but `--fast-resume` then
+                    // writes a fresh one for the NEW target under the lock.
+                    assert!(state(&dir).is_file(), "{tag}: a fresh record is written");
+                    let rolled = match roll {
+                        Roll::Tag => "9.9.10-rolled",
+                        Roll::BuildId => LATEST_TAG,
+                    };
+                    let target = StateDb::open_existing(&dir)
+                        .unwrap()
+                        .read_meta()
+                        .unwrap()
+                        .target;
+                    assert_eq!(
+                        target.latest_tag, rolled,
+                        "{tag}: the new target is recorded"
+                    );
+                    age_session(&dir);
+                    let mut again = common::ctx_for(dir.to_path_buf(), &mock2, 1);
+                    again.fast_resume = true;
+                    let (summary, code) = run(again).await.expect("the fresh record is reusable");
+                    assert_eq!(code, RunExit::Success, "{tag}");
+                    assert!(
+                        matches!(summary.flags.resume_state, Some("reused") | Some("updated")),
+                        "{tag}: the next run reuses the fresh record: {:?}",
+                        summary.flags.resume_state
+                    );
+                    assert!(
+                        summary.flags.resume_skipped.unwrap_or(0) > 0,
+                        "{tag}: verified files were skipped on the next run"
+                    );
+                }
+                OptIn::Resume => {
+                    // `--resume` loses the record along with its config, so a
+                    // later invocation has to re-supply the config flags.
+                    assert!(
+                        !state(&dir).exists(),
+                        "{tag}: no record is written after a --resume roll"
+                    );
+                    let game = dir.to_string_lossy().into_owned();
+                    let args = vec![
+                        "--game-path",
+                        &game,
+                        "--resume",
+                        "--jobs",
+                        "1",
+                        "--hyp-base",
+                        &mock2.hyp_base,
+                        "--sophon-base",
+                        &mock2.sophon_base,
+                    ];
+                    let (code, _, err) = run_binary(&args, &[]).await;
+                    assert_eq!(code, 1, "{tag}: --resume needs a record: {err}");
+                }
             }
             mock2.stop();
         }
