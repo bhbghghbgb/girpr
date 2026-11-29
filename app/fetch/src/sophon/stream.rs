@@ -788,7 +788,7 @@ fn verdict<T>(e: anyhow::Error, retryable_status: bool, retry_after: Option<Dura
 /// the prefix — the same URL the old `{prefix}/{id}` join produced.
 ///
 /// Callers that fetch many blobs under one prefix (a file's chunks) resolve it
-/// once and pass the result to each fetch; [`join_blob`] is the per-blob step.
+/// once and pass the result to each fetch; `join_blob` is the per-blob step.
 pub fn url_base(prefix: &str) -> Result<reqwest::Url> {
     let mut base =
         reqwest::Url::parse(prefix).with_context(|| format!("parse blob url prefix {prefix:?}"))?;

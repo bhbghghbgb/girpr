@@ -20,7 +20,7 @@ use crate::StateError;
 use crate::schema;
 
 /// The row format marker, bumped when any `postcard` layout changes. It is
-/// distinct from [`schema::STATE_VERSION`], which guards the database as a
+/// distinct from [`crate::STATE_VERSION`], which guards the database as a
 /// whole; a mismatched marker is a corrupt row, not a schema roll.
 pub const FMT_V2: u8 = 2;
 

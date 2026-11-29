@@ -285,7 +285,7 @@ impl RepairPlan {
     /// A view of this plan holding only the files whose `rel` is in `keep`.
     ///
     /// Plan order and the latest tag are preserved; the file-list fingerprint
-    /// is recomputed through [`Self::new`], so a scan taken from the returned
+    /// is recomputed through `Self::new`, so a scan taken from the returned
     /// plan validates against it and not against the original. The original is
     /// left untouched: the full work list still answers `SUMMARY total`, purge
     /// keep-sets and plan publishing, while the filtered view is what a scan
