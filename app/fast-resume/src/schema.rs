@@ -152,8 +152,8 @@ pub struct ManifestDigestIdentity {
 ///
 /// URLs, channel names and server names are left out on purpose: they route a
 /// request but do not describe the bytes already verified. `game_version` is
-/// stored raw and compared by minor version, the way the dispatcher already
-/// compares a query's version to its response.
+/// stored raw and compared for exact equality: any change to the string rolls
+/// the target, including a spelling-only change such as `7.2.0` → `7.2_live`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DispatchIdentity {
     pub game_version: String,
@@ -208,8 +208,8 @@ pub struct TargetIdentity {
 impl TargetIdentity {
     /// Every field that differs, in declaration order. A missing dispatch on
     /// one side is a difference of `dispatch`; two present dispatches name
-    /// their individual fields. `game_version` is compared by minor version,
-    /// matching `dispatch::check_minor_version`.
+    /// their individual fields. `game_version` is compared as a raw string,
+    /// so any change to the version spelling rolls the target.
     pub fn differences(&self, other: &Self) -> Vec<&'static str> {
         let mut out = Vec::new();
         differing!(
@@ -238,18 +238,12 @@ impl TargetIdentity {
         );
         match (self.dispatch.as_ref(), other.dispatch.as_ref()) {
             (Some(left), Some(right)) => {
-                // The server spells the same version `7.2_live` where the query
-                // said `7.2.0`; only the numeric `<major>.<minor>` part is an
-                // identity. An unparseable version cannot be compared and is
-                // therefore a difference.
-                if minor_version(&left.game_version) != minor_version(&right.game_version) {
-                    out.push("dispatch.game_version");
-                }
                 differing_prefixed!(
                     left,
                     right,
                     out,
                     "dispatch",
+                    game_version,
                     codename,
                     res_revision,
                     data_revision,
@@ -267,23 +261,6 @@ impl TargetIdentity {
         }
         out
     }
-}
-
-/// Split off the numeric `<major>.<minor>` part of a version string.
-///
-/// A mirror of `app/dispatch/src/dispatch.rs::minor_version` kept local so this
-/// leaf does not depend on a product crate. The leading digits of the second
-/// field are the minor number, so `7.2_live` and `7.2.0` agree.
-fn minor_version(version: &str) -> Option<(u64, u64)> {
-    let mut parts = version.split('.');
-    let major = parts.next()?.parse::<u64>().ok()?;
-    let minor_field = parts.next()?;
-    let leading: String = minor_field
-        .chars()
-        .take_while(|c| c.is_ascii_digit())
-        .collect();
-    let minor = leading.parse::<u64>().ok()?;
-    Some((major, minor))
 }
 
 #[cfg(test)]
@@ -385,17 +362,18 @@ mod tests {
     }
 
     #[test]
-    fn target_differences_name_fields_and_compare_versions_by_minor() {
+    fn target_differences_name_fields_and_compare_versions_exactly() {
         let base = target();
         assert!(base.differences(&target()).is_empty());
 
-        let mut same_minor = target();
-        if let Some(d) = same_minor.dispatch.as_mut() {
+        let mut respelled = target();
+        if let Some(d) = respelled.dispatch.as_mut() {
             d.game_version = "7.2_live".into();
         }
-        assert!(
-            same_minor.differences(&base).is_empty(),
-            "raw version spellings that share a minor version do not roll the target"
+        assert_eq!(
+            respelled.differences(&base),
+            vec!["dispatch.game_version"],
+            "any change to the version string rolls the target, even a spelling change"
         );
 
         let mut rolled = target();

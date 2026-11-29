@@ -1167,7 +1167,7 @@ mod tests {
     }
 
     #[test]
-    fn target_identity_uses_api_values_and_compares_versions_by_minor() {
+    fn target_identity_uses_api_values_and_compares_versions_exactly() {
         let ctx = ctx_default(PathBuf::from("game"));
         let none = TargetObservations::default();
         let base = meta(None);
@@ -1191,12 +1191,12 @@ mod tests {
 
         let with_dispatch = meta(Some(dispatch("7.2.0")));
         let recorded = target_identity_of(&ctx, &with_dispatch, &none);
-        let mut same_minor = meta(Some(dispatch("7.2_live")));
-        same_minor.latest = "7.2.1".into(); // latest_tag is a real roll on its own
-        let same_minor = target_identity_of(&ctx, &same_minor, &none);
+        let mut respelled = meta(Some(dispatch("7.2_live")));
+        respelled.latest = "7.2.1".into(); // latest_tag is a roll on its own, too
+        let respelled = target_identity_of(&ctx, &respelled, &none);
         assert_eq!(
-            identity_differences(&same_minor, &recorded),
-            vec!["latest_tag"]
+            identity_differences(&respelled, &recorded),
+            vec!["latest_tag", "dispatch.game_version"]
         );
 
         let mut rolled = meta(Some(dispatch("7.3.0")));

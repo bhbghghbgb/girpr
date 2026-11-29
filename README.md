@@ -484,8 +484,8 @@ only the API-derived values that can invalidate the verified set: `biz`,
 set, `ignore` / `blacklist`, a content hash of the deprecated-name list
 (`deprecated_list_hash`; that response has no version field), the patch-build
 `patch_build_id` / `patch_id` / `patch_tag`, and — under `--with-persistent` —
-`DispatchIdentity`: `game_version` compared by minor version (as
-`dispatch::check_minor_version` does), `codename`, the four revision fields,
+`DispatchIdentity`: `game_version` compared as an exact string — any change
+rolls the target, even `7.2.0` → `7.2_live` — `codename`, the four revision fields,
 the four hash fields, and `manifest_digests[].expected_md5` /
 `expected_size` / `mirror_rel`. Not stored: full API responses, `GameConfig`,
 `ChunkBuild` manifest lists, manifest file lists, URL prefixes, deprecated-file
