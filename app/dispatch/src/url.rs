@@ -31,8 +31,11 @@ pub const DEFAULT_URL_TEMPLATES: [(Region, &str); 3] = [
     ),
 ];
 
-/// Collapse `PresetConfig.cs:815-823` + `DispatchHelper.cs:173-194`: global's
-/// region id is the registry default (USA = 0), CN is 4 and Bilibili is 5.
+/// Collapse parity (pinned checkout): `PresetConfig.GetRegServerNameID` in
+/// `reference-projects/Collapse/CollapseLauncher/Classes/Helper/Metadata/PresetConfig.cs`
+/// and `DispatchHelper.GetSubdomainByRegionID` in
+/// `reference-projects/Collapse/Hi3Helper.EncTool/Parser/YSDispatchHelper/DispatchHelper.cs`:
+/// global's region id is the registry default (USA = 0), CN is 4 and Bilibili is 5.
 pub const fn region_id(biz: Region) -> u8 {
     match biz {
         Region::Hk4eGlobal => 0,
@@ -41,7 +44,10 @@ pub const fn region_id(biz: Region) -> u8 {
     }
 }
 
-/// `DispatchHelper.cs:43-46`: `CNRELWin` from region 4 upward.
+/// Collapse parity (pinned checkout): the `regionID >= 4` branch of the
+/// `DispatchHelper` constructor in
+/// `reference-projects/Collapse/Hi3Helper.EncTool/Parser/YSDispatchHelper/DispatchHelper.cs`:
+/// `CNRELWin` from region 4 upward.
 pub const fn channel_prefix(biz: Region) -> &'static str {
     match biz {
         Region::Hk4eGlobal => "OSRELWin",

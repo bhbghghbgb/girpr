@@ -153,9 +153,10 @@ girpr-report = { path = "app/report", features = ["clap"] }
 # owns only the enum/`ALL`/code/pin pattern; this binary supplies its own codes,
 # meanings and helper methods, so no exit-code value is shared.
 girpr-exit = { path = "crates/exit" }
-# The clap-error to usage-code mapping mechanics, shared with the two dev
-# tools. The leaf only decides "help/version -> 0, otherwise the supplied
-# usage code"; this binary keeps its own `RunExit` process-status boundary.
+# The clap-error to usage-code mapping mechanics, shared with the dev tools
+# (gircap, girsync and cache-json). The leaf only decides "help/version -> 0,
+# otherwise the supplied usage code"; this binary keeps its own `RunExit`
+# process-status boundary.
 girpr-cli = { path = "crates/cli" }
 # Pure inclusive-range facts for the numeric flags this binary and the two dev
 # tools validate. The leaf answers only "below min / above max / in range" and

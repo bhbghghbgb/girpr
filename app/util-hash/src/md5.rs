@@ -954,7 +954,7 @@ mod tests {
     /// times (default 5), and prints the throughput. Run it by hand:
     ///
     /// ```text
-    /// cargo nextest run --release -p girpr --lib --run-ignored only -E 'test(md5_throughput)' --no-capture
+    /// cargo nextest run --release -p girpr-util-hash --lib --run-ignored only -E 'test(md5_throughput)' --no-capture
     /// ```
     #[test]
     #[ignore = "throughput measurement, run by hand"]
@@ -1009,7 +1009,7 @@ mod tests {
     /// Run it by hand:
     ///
     /// ```text
-    /// cargo nextest run --release -p girpr --lib --run-ignored only -E 'test(scan_throughput)' --no-capture
+    /// cargo nextest run --release -p girpr-util-hash --lib --run-ignored only -E 'test(scan_throughput)' --no-capture
     /// ```
     #[test]
     #[ignore = "throughput measurement, run by hand"]
