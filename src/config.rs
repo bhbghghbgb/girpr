@@ -198,6 +198,14 @@ pub struct RunCtx {
     /// binary-level e2e runs; explicit `Some` wins over env).
     pub hyp_base_override: Option<String>,
     pub sophon_base_override: Option<String>,
+    /// `--fast-resume`: record this run's config and verified files, reusing
+    /// compatible rows from an earlier session. The config still comes from
+    /// the flags; this recorder mode composes with every output flag.
+    pub fast_resume: bool,
+    /// `--resume`: take the output-affecting config from the recorded session.
+    /// Mutually exclusive with `--fast-resume` and with every output-affecting
+    /// flag; environmental flags remain settable.
+    pub resume: bool,
     /// Retry wait policy: production uses exponential backoff with jitter;
     /// tests use [`BackoffPolicy::none`] so retries are instant.
     pub backoff: BackoffPolicy,

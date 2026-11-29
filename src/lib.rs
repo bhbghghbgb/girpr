@@ -200,6 +200,8 @@ pub mod test_support {
             output: crate::report::OutputFormat::Text,
             hyp_base_override: None,
             sophon_base_override: None,
+            fast_resume: false,
+            resume: false,
             backoff: BackoffPolicy::none(),
         }
     }

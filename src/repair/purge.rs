@@ -403,10 +403,11 @@ fn remove_emptied_dirs(dirs: &[PathBuf]) {
 /// so it is built once and shared rather than allocated per call.
 ///
 /// The match is against the **whole rel path**, so these rules are root-only:
-/// `config.ini`, `girpr.lock` and `pkg_version` are kept at the game dir's
-/// root, while `sub/pkg_version` and `sub/config.ini` are ordinary orphans
-/// and are purged. That is deliberate — these files only ever lived at the
-/// root — and is pinned by `the_root_keep_rules_are_root_only`.
+/// `config.ini`, `girpr.lock`, `pkg_version`, the fast-resume state file and
+/// its lock sidecar are kept at the game dir's root, while `sub/pkg_version`
+/// and `sub/config.ini` are ordinary orphans and are purged. That is
+/// deliberate — these files only ever lived at the root — and is pinned by
+/// `the_root_keep_rules_are_root_only`.
 pub fn keep_set() -> &'static HashSet<String> {
     static KEEP: OnceLock<HashSet<String>> = OnceLock::new();
     KEEP.get_or_init(|| {
@@ -420,6 +421,14 @@ pub fn keep_set() -> &'static HashSet<String> {
             // The launcher's verification list. Kept at the root only: a
             // nested file with the same name is not that list (docs/01 §6).
             "pkg_version".to_string(),
+            // The fast-resume record and its sidecar are internal metadata,
+            // never manifest entries. A cleanup must not eat either one: the
+            // record survives `--purge-before` / `--purge-after` /
+            // `--purge-only` and is discarded, when appropriate, by the
+            // resume layer itself. Both names come from the leaf so the keep
+            // rule cannot drift from the writer.
+            girpr_fast_resume::STATE_FILE.to_string(),
+            girpr_fast_resume::STATE_LOCK_FILE.to_string(),
         ])
     })
 }
@@ -465,8 +474,8 @@ pub fn classify_purge_path(
 ///    here would leave the cleanup with a *narrower* keep set than an
 ///    unfiltered run, and the fixture `gircap` hands us would be eaten.
 /// 1. Manifest membership (Collapse expected set).
-/// 2. `config.ini` and the single-writer lock ([`keep_set`] — the metadata
-///    keeps the tool itself owns).
+/// 2. `config.ini`, the single-writer lock and the fast-resume record plus
+///    its sidecar ([`keep_set`] — the metadata keeps the tool itself owns).
 /// 3. Blacklist membership (the launcher's `blacklist_dir`): a blacklisted
 ///    path is excluded from the work list but is still part of the expected
 ///    install, so the cleanup must never delete it (docs/01).
@@ -1368,16 +1377,20 @@ mod tests {
     }
 
     #[test]
-    fn the_keep_set_is_config_the_lock_and_root_pkg_version() {
+    fn the_keep_set_is_config_locks_pkg_version_and_the_resume_record() {
         // The legacy lock file lives at the game dir's root and is not in the
         // manifest: the cleanup must not eat a leftover. This run's own lock is
         // outside the install. `pkg_version` is the launcher's verification
-        // list and is kept for every run, not only persistent ones.
+        // list and is kept for every run, not only persistent ones. The
+        // fast-resume record and its sidecar are internal metadata: a cleanup
+        // pass never removes them; the resume layer discards them itself.
         let keep = keep_set();
         assert!(keep.contains("config.ini"));
         assert!(keep.contains(girpr_lock::LOCK_FILE));
         assert!(keep.contains("pkg_version"));
-        assert_eq!(keep.len(), 3);
+        assert!(keep.contains(girpr_fast_resume::STATE_FILE));
+        assert!(keep.contains(girpr_fast_resume::STATE_LOCK_FILE));
+        assert_eq!(keep.len(), 5);
     }
 
     /// The metadata keeps are keyed by the full rel path, so they match only at
@@ -1389,7 +1402,13 @@ mod tests {
     fn the_root_keep_rules_are_root_only() {
         let plan = plan_of("game.dat");
         let keys = keys_for(&plan, &no_blacklist());
-        for rel in ["config.ini", girpr_lock::LOCK_FILE, "pkg_version"] {
+        for rel in [
+            "config.ini",
+            girpr_lock::LOCK_FILE,
+            "pkg_version",
+            girpr_fast_resume::STATE_FILE,
+            girpr_fast_resume::STATE_LOCK_FILE,
+        ] {
             assert_eq!(
                 classify_purge_path_visible(
                     rel,

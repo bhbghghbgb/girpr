@@ -271,6 +271,8 @@ fn every_conditional_key_has_a_known_name_and_typed_rendering() {
         persistent_repaired: Some(0),
         persistent_failed: Some(0),
         persistent_base_hash: None,
+        resume_state: Some("reused"),
+        resume_skipped: Some(12),
     };
     let rec = summary_record(&s, 5);
     assert_eq!(
@@ -279,7 +281,8 @@ fn every_conditional_key_has_a_known_name_and_typed_rendering() {
              exit=5 limited=1 scoped=1 config_bumped=0 plan_files=3 plan_download_bytes=4242 \
              download_bytes_spent=4300 write_bytes=77 write_bytes_spent=96 \
              repair_mode=inplace inplace=3 temp=1 kept_bytes=900 ram_bytes=4096 \
-             damaged_chunks=7 stopped=--max-write-bytes local_manifest=unavailable persistent=published persistent_files=5 persistent_repaired=0 persistent_failed=0"
+             damaged_chunks=7 stopped=--max-write-bytes local_manifest=unavailable persistent=published persistent_files=5 persistent_repaired=0 persistent_failed=0 \
+             resume_state=reused resume_skipped=12"
     );
     // `stopped` and `local_manifest` are words, not numbers: the JSON plane
     // must say so.
@@ -300,6 +303,8 @@ fn every_conditional_key_has_a_known_name_and_typed_rendering() {
     assert_eq!(v["persistent_files"], 5);
     assert_eq!(v["persistent_repaired"], 0);
     assert_eq!(v["persistent_failed"], 0);
+    assert_eq!(v["resume_state"], "reused");
+    assert_eq!(v["resume_skipped"], 12);
     // Key order is fixed, so two runs' lines diff cleanly.
     let keys: Vec<&str> = conditional_extras(&s).iter().map(Extra::key).collect();
     assert_eq!(
@@ -324,7 +329,9 @@ fn every_conditional_key_has_a_known_name_and_typed_rendering() {
             "persistent",
             "persistent_files",
             "persistent_repaired",
-            "persistent_failed"
+            "persistent_failed",
+            "resume_state",
+            "resume_skipped"
         ]
     );
 }
@@ -367,6 +374,45 @@ fn persistent_keys_are_flag_only_and_follow_local_manifest() {
     );
     let keys: Vec<&str> = conditional_extras(&s).iter().map(Extra::key).collect();
     assert_eq!(keys.last(), Some(&"persistent_base_hash"));
+}
+
+/// The resume keys are flag-only too: absent keys leave both the text line and
+/// the JSON object untouched, and present keys follow the persistent group.
+#[test]
+fn resume_keys_are_flag_only_and_follow_the_persistent_group() {
+    let clean = Summary::default();
+    let rec = summary_record(&clean, 0);
+    assert!(!rec.text().contains("resume_state"), "{}", rec.text());
+    assert!(!rec.text().contains("resume_skipped"), "{}", rec.text());
+    let v: serde_json::Value = serde_json::from_str(&rec.json()).unwrap();
+    assert!(v.get("resume_state").is_none());
+    assert!(v.get("resume_skipped").is_none());
+
+    let mut s = Summary {
+        files_total: 2,
+        ..Summary::default()
+    };
+    s.flags.persistent = Some("published");
+    s.flags.persistent_base_hash = Some("omitted");
+    s.flags.resume_state = Some("updated");
+    s.flags.resume_skipped = Some(3);
+    let text = summary_record(&s, 0).text();
+    assert!(
+        text.ends_with(
+            "persistent=published persistent_base_hash=omitted resume_state=updated resume_skipped=3"
+        ),
+        "{text}"
+    );
+    let keys: Vec<&str> = conditional_extras(&s).iter().map(Extra::key).collect();
+    assert_eq!(
+        &keys[keys.len() - 4..],
+        &[
+            "persistent",
+            "persistent_base_hash",
+            "resume_state",
+            "resume_skipped"
+        ]
+    );
 }
 
 /// `local_manifest` is about the run, not a verdict on it, so it must not
