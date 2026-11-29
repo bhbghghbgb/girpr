@@ -5,15 +5,20 @@
 //! questions the phases have to ask: *is this record usable for this run?* and
 //! *did the target roll while the live APIs were queried?*
 //!
-//! Nothing here writes a row or skips a file. Those hooks arrive in later
-//! commits; this one only prepares the session, warns, and discards a record
-//! when there is positive evidence that its verdicts no longer describe the
-//! target. A failed fetch or a record I/O error never deletes evidence.
+//! Nothing here writes a row or skips a file by itself: the stat guard returns
+//! the rels that still pass, and the plan phase applies them as a filter. The
+//! recorder and the store hooks arrive in later commits. This module still only
+//! prepares the session, warns, and discards a record when there is positive
+//! evidence that its verdicts no longer describe the target. A failed fetch or
+//! a record I/O error never deletes evidence.
 
+use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::anyhow;
+use futures_util::StreamExt;
 
 use girpr_fast_resume::{
     DispatchIdentity, Fingerprint, ManifestDigestIdentity, MetaRows, StateDb, StateError,
@@ -23,6 +28,13 @@ use girpr_fast_resume::{
 use crate::config::{RunCtx, RunFailure};
 use crate::hyp::PatchBuildIdentity;
 use crate::repair::Meta;
+use crate::util;
+
+/// The widest filesystem timestamp tick the resume guard accounts for, in
+/// nanoseconds. FAT/exFAT record 2 s ticks; HFS+ and some SMB/NFS servers are
+/// at 1–2 s. This is the same margin `file::mtime_predates_scan` uses for a
+/// plan-scan verdict, expressed in the unit the stored row carries.
+const COARSE_MTIME_TICK_NS: i128 = 2_000_000_000;
 
 /// Sentinel for `TargetIdentity::deprecated_list_hash` when the list was not
 /// fetched (read-only mode) or the fetch failed.
@@ -81,9 +93,9 @@ pub enum SessionMode {
 pub struct Session {
     pub mode: SessionMode,
     pub fingerprint: Option<Fingerprint>,
-    /// Rows the later stat guard drops; kept here so recorder and store share
-    /// the same session value.
-    #[allow(dead_code)]
+    /// Rows the stat guard drops; kept here so recorder and store share
+    /// the same session value. Filled only in writable modes: a read-only run
+    /// must not queue a delete it will never commit.
     pub dropped_rows: Vec<String>,
     /// The record's path, kept so a roll can discard it without reopening redb.
     state_path: PathBuf,
@@ -103,7 +115,6 @@ impl Session {
     }
 
     /// The verified rows this run may skip, empty unless a record was reused.
-    #[allow(dead_code)] // consumed by the scan/store hooks in a later commit
     pub fn verified(&self) -> &[VerifiedFile] {
         match &self.mode {
             SessionMode::Reuse { files, .. } => files,
@@ -137,6 +148,141 @@ impl Session {
     pub fn should_store(&self) -> bool {
         matches!(self.mode, SessionMode::Fresh | SessionMode::Reuse { .. })
     }
+}
+
+/// Modification time as nanoseconds since the epoch (0 if unavailable or
+/// before the epoch).
+///
+/// The same fold girsync's `mtime_ns_of` (`tools/sync/src/util.rs`) uses for
+/// its stat cache: `filetime` owns the seconds/nanos split — including the
+/// platform-specific Windows epoch — so no calendar or rounding happens here.
+/// A pre-epoch stamp keeps the long-standing 0 convention, and a value too
+/// large for `i64` nanoseconds saturates rather than wrapping negative.
+pub(crate) fn mtime_ns_of(meta: &std::fs::Metadata) -> i64 {
+    let Ok(t) = meta.modified() else {
+        return 0;
+    };
+    if t < std::time::UNIX_EPOCH {
+        return 0;
+    }
+    file_time_ns(filetime::FileTime::from_system_time(t))
+}
+
+/// Fold one `FileTime` into the exact nanosecond count the record stores.
+/// Kept separate from the filesystem probe so the saturation rule can be
+/// tested with a stamp no filesystem is required to accept.
+fn file_time_ns(ft: filetime::FileTime) -> i64 {
+    let total = (ft.unix_seconds() as u128) * 1_000_000_000 + ft.nanoseconds() as u128;
+    total.min(i64::MAX as u128) as i64
+}
+
+/// Did the recorded mtime predate the end of the recorded session by **more**
+/// than one coarse tick?
+///
+/// The same inference as `file::mtime_predates_scan`, in nanoseconds: a write
+/// at or after the session end stamps a time no earlier than that end, so a
+/// recorded mtime more than a tick older cannot be the stamp of a rewrite that
+/// happened after the verdict was taken. `i128` keeps the subtraction safe at
+/// both ends of the `i64` range. Missing or backwards stamps answer `false`,
+/// i.e. the row is treated as unverified and the file is read again.
+pub(crate) fn mtime_predates_session_end(mtime_ns: i64, session_end_ns: i64) -> bool {
+    (session_end_ns as i128) - (mtime_ns as i128) > COARSE_MTIME_TICK_NS
+}
+
+/// Does one verified row still describe the file on disk?
+///
+/// A cheap stat is the whole re-check: existence, exact length, exact
+/// nanosecond mtime, and the coarse-tick age rule. No hash is taken just to
+/// re-verify a row — that would defeat the feature. A missing file, a failed
+/// stat, any difference or a too-recent stamp means "unverified"; the file
+/// goes back into the plan and the row (when writable) is queued for removal.
+pub(crate) fn row_survives_stat(
+    rec: &VerifiedRec,
+    stat: io::Result<std::fs::Metadata>,
+    session_end_ns: i64,
+) -> bool {
+    let Ok(meta) = stat else {
+        return false;
+    };
+    if meta.len() != rec.size || mtime_ns_of(&meta) != rec.mtime_ns {
+        return false;
+    }
+    mtime_predates_session_end(rec.mtime_ns, session_end_ns)
+}
+
+/// Stat every row of a reused session on the blocking pool, `jobs` wide, and
+/// return the rels that still pass the guard.
+///
+/// Each stat follows symlinks, like the writer's own reuse guard, and uses the
+/// plan-phase install root when one was resolved. A row that fails is pushed
+/// into [`Session::dropped_rows`] only when `queue_drops` is set: a writable run
+/// removes all of them in one later transaction, while `--dry-run`,
+/// `--check-only` and `--print-plan` leave the record untouched. The returned
+/// set is in no particular order — it is used as a membership filter — but
+/// the dropped rels are queued in record order so the store sees a stable list.
+pub(crate) async fn stat_validated_rels(
+    game_dir: &Path,
+    root: Option<&util::PathRoot>,
+    session: &mut Session,
+    jobs: usize,
+    queue_drops: bool,
+) -> HashSet<String> {
+    let (files, session_end_ns) = match &session.mode {
+        SessionMode::Reuse { session_end_ns, .. } => (session.verified().to_vec(), *session_end_ns),
+        _ => return HashSet::new(),
+    };
+    let files = Arc::new(files);
+    let root: Option<Arc<util::PathRoot>> = root.cloned().map(Arc::new);
+    let task_files = Arc::clone(&files);
+    let mut stream = girpr_async_join::join_iter(
+        0..files.len(),
+        jobs,
+        girpr_async_join::Wording::new("fast-resume stat", girpr_async_join::DEFAULT_FALLBACK),
+        move |idx| {
+            let file = task_files[idx].clone();
+            let game_dir = game_dir.to_path_buf();
+            let root = root.clone();
+            async move {
+                // Raw `spawn_blocking`: the guard emits no per-file diagnostics,
+                // and a failed task is treated as an unverified row rather than
+                // a run failure — safe in either direction.
+                let result = tokio::task::spawn_blocking(move || {
+                    let joined = root.as_deref().map_or_else(
+                        || util::contained_join(&game_dir, &file.rel),
+                        |r| r.join_validated(&file.rel),
+                    );
+                    match joined {
+                        Ok(path) => {
+                            row_survives_stat(&file.rec, std::fs::metadata(&path), session_end_ns)
+                        }
+                        Err(_) => false,
+                    }
+                })
+                .await;
+                // The guard never fails the run: a lost/panicked task is just
+                // one more unverified row. The leaf still wants a `Result`, so
+                // hand it an infallible one.
+                (
+                    idx,
+                    Ok::<bool, std::convert::Infallible>(result.unwrap_or(false)),
+                )
+            }
+        },
+    );
+
+    let mut survivors = vec![false; files.len()];
+    while let Some((idx, outcome)) = stream.next().await {
+        survivors[idx] = outcome.unwrap_or(false);
+    }
+    let mut keep = HashSet::with_capacity(survivors.iter().filter(|&&ok| ok).count());
+    for (file, ok) in files.iter().zip(survivors) {
+        if ok {
+            keep.insert(file.rel.clone());
+        } else if queue_drops {
+            session.dropped_rows.push(file.rel.clone());
+        }
+    }
+    keep
 }
 
 /// Record every output-affecting field of `ctx`, and none of the environmental
@@ -518,7 +664,18 @@ mod tests {
     use girpr_fetch::hyp::{ChunkBuild, GameBranchPackage, GameConfig, GameIdRef, HypClient};
     use girpr_repair_policy::RepairMode;
     use std::collections::HashSet;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
+
+    /// Write a file with an exact mtime, so a recorded row can be compared to
+    /// a known nanosecond stamp instead of whatever the host happens to give.
+    fn write_stamped(dir: &Path, rel: &str, bytes: &[u8], secs: i64, nanos: u32) -> PathBuf {
+        let path = dir.join(rel);
+        std::fs::write(&path, bytes).unwrap();
+        let stamp = filetime::FileTime::from_unix_time(secs, nanos);
+        #[allow(deprecated)] // filetime 0.2.30 defers these setters to std
+        filetime::set_file_mtime(&path, stamp).unwrap();
+        path
+    }
 
     fn meta(dispatch: Option<DispatchInfo>) -> Meta {
         let descriptor = ManifestDescriptor {
@@ -852,5 +1009,142 @@ mod tests {
         assert!(!session.should_store());
         assert!(session.verified().is_empty());
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn mtime_ns_of_keeps_exact_nanoseconds() {
+        let dir = girpr_tempdir::TempDir::new("girpr_session", "mtime_exact");
+        let path = write_stamped(&dir, "exact.bin", b"x", 1_700_000_000, 123_456_700);
+        assert_eq!(
+            mtime_ns_of(&std::fs::metadata(&path).unwrap()),
+            1_700_000_000_123_456_700,
+            "no seconds-only intermediate rounds the stamp away"
+        );
+    }
+
+    #[test]
+    fn mtime_ns_of_maps_pre_epoch_to_zero() {
+        let dir = girpr_tempdir::TempDir::new("girpr_session", "mtime_past");
+        let path = write_stamped(&dir, "past.bin", b"x", -10, 0);
+        assert_eq!(mtime_ns_of(&std::fs::metadata(&path).unwrap()), 0);
+    }
+
+    #[test]
+    fn mtime_ns_of_saturates_at_i64_max() {
+        // A stamp past i64::MAX nanoseconds (year 2262) is server/OS data.
+        // Fold it with saturating arithmetic instead of wrapping negative.
+        let huge = filetime::FileTime::from_unix_time(10_000_000_000, 999_999_999);
+        assert_eq!(file_time_ns(huge), i64::MAX);
+        assert_eq!(
+            file_time_ns(filetime::FileTime::from_unix_time(1, 500)),
+            1_000_000_500
+        );
+    }
+
+    /// One row survives only when the file still exists, has the recorded
+    /// length and the recorded exact mtime, and that mtime is old enough.
+    #[test]
+    fn stat_guard_survives_only_an_unchanged_row() {
+        let dir = girpr_tempdir::TempDir::new("girpr_session", "stat_guard");
+        let mtime_ns = 1_700_000_000_123_456_700;
+        let path = write_stamped(&dir, "a.dat", b"abcd", 1_700_000_000, 123_456_700);
+        let rec = VerifiedRec { size: 4, mtime_ns };
+        let session_end_ns = mtime_ns + 3_000_000_000;
+        assert!(row_survives_stat(
+            &rec,
+            std::fs::metadata(&path),
+            session_end_ns
+        ));
+
+        let changed_size = VerifiedRec { size: 5, ..rec };
+        assert!(!row_survives_stat(
+            &changed_size,
+            std::fs::metadata(&path),
+            session_end_ns
+        ));
+        let changed_mtime = VerifiedRec {
+            mtime_ns: mtime_ns + 1,
+            ..rec
+        };
+        assert!(!row_survives_stat(
+            &changed_mtime,
+            std::fs::metadata(&path),
+            session_end_ns
+        ));
+        assert!(!row_survives_stat(
+            &rec,
+            std::fs::metadata(dir.join("missing.dat")),
+            session_end_ns
+        ));
+    }
+
+    #[test]
+    fn stat_guard_drops_a_row_within_one_coarse_tick_of_session_end() {
+        let mtime_ns = 1_700_000_000_000_000_000i64;
+        // Strictly more than the tick: exactly 2 s is not enough.
+        assert!(!mtime_predates_session_end(
+            mtime_ns,
+            mtime_ns + 2_000_000_000
+        ));
+        assert!(!mtime_predates_session_end(mtime_ns, mtime_ns + 1));
+        assert!(mtime_predates_session_end(
+            mtime_ns,
+            mtime_ns + 2_000_000_001
+        ));
+        assert!(mtime_predates_session_end(i64::MIN, i64::MAX));
+
+        let dir = girpr_tempdir::TempDir::new("girpr_session", "stat_tick");
+        let path = write_stamped(&dir, "near.dat", b"x", 1_700_000_000, 0);
+        let rec = VerifiedRec { size: 1, mtime_ns };
+        assert!(!row_survives_stat(
+            &rec,
+            std::fs::metadata(&path),
+            mtime_ns + 2_000_000_000
+        ));
+        assert!(row_survives_stat(
+            &rec,
+            std::fs::metadata(&path),
+            mtime_ns + 2_000_000_001
+        ));
+    }
+
+    /// The keep set is a stat result; the drop queue is a write-side decision.
+    /// A read-only run still stats and filters, but never queues a row it will
+    /// not remove in a store transaction.
+    #[tokio::test(flavor = "current_thread")]
+    async fn stat_guard_queues_dropped_rows_only_in_writable_modes() {
+        let dir = girpr_tempdir::TempDir::new("girpr_session", "stat_drops");
+        let mtime_ns = 1_700_000_000_000_000_000i64;
+        let session_end_ns = mtime_ns + 3_000_000_000;
+        write_stamped(&dir, "keep.dat", b"abcd", 1_700_000_000, 0);
+        write_stamped(&dir, "changed.dat", b"abcd", 1_700_000_000, 0);
+        let files = vec![
+            VerifiedFile {
+                rel: "keep.dat".into(),
+                rec: VerifiedRec { size: 4, mtime_ns },
+            },
+            VerifiedFile {
+                rel: "changed.dat".into(),
+                rec: VerifiedRec { size: 5, mtime_ns },
+            },
+        ];
+
+        let mut writable = Session::new(state_path(&dir));
+        writable.mode = SessionMode::Reuse {
+            files,
+            session_end_ns,
+        };
+        let keep = stat_validated_rels(&dir, None, &mut writable, 2, true).await;
+        assert_eq!(keep, HashSet::from(["keep.dat".to_string()]));
+        assert_eq!(writable.dropped_rows, vec!["changed.dat"]);
+
+        let mut readonly = Session::new(state_path(&dir));
+        readonly.mode = SessionMode::Reuse {
+            files: writable.verified().to_vec(),
+            session_end_ns,
+        };
+        let keep = stat_validated_rels(&dir, None, &mut readonly, 2, false).await;
+        assert_eq!(keep, HashSet::from(["keep.dat".to_string()]));
+        assert!(readonly.dropped_rows.is_empty());
     }
 }

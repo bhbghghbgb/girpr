@@ -147,8 +147,11 @@ struct PlanPhase {
     /// The HTTP client the manifests were fetched with. The repair loop reuses
     /// it rather than constructing a second one.
     http: reqwest::Client,
-    /// The work list, shared with the repair loop. The post-phase purge reads it.
-    plan: Arc<RepairPlan>,
+    /// The work list after the fast-resume filter, shared with the repair loop
+    /// and the check-only verifier. `PROGRESS total` from `repair_all` reflects
+    /// this list; `SUMMARY total` stays the full plan's length, which the plan
+    /// half used for purge keep-sets and publishing before this view was made.
+    filtered_plan: Arc<RepairPlan>,
     /// The up-front purge candidates, when a purge or `--print-plan` asked for
     /// them. Shared rather than cloned: the before pass hands the blocking
     /// delete task the same plan the post-phase later reads.
@@ -268,6 +271,7 @@ async fn plan_phase(
     let Some(work) = build_and_assert_plan(PlanInputs {
         ctx,
         summary,
+        session,
         game_dir: &game_dir,
         root: root.as_ref(),
         meta: &meta,
@@ -307,7 +311,7 @@ async fn plan_phase(
         game_dir,
         meta,
         http,
-        plan: work.plan,
+        filtered_plan: work.filtered_plan,
         purge_plan: work.purge_plan.map(Arc::new),
         purge_keys: work.purge_keys,
         scan: work.scan,
@@ -322,7 +326,12 @@ async fn plan_phase(
 /// This is an output bag for [`build_and_assert_plan`], not a new phase: the
 /// caller hands it straight to [`publish_plan`] and then to [`PlanPhase`].
 struct PlanWork {
+    /// The unfiltered work list: `SUMMARY total`, purge keep inputs and
+    /// `--plan-out` / `--print-plan` all read this, never the filtered view.
     plan: Arc<RepairPlan>,
+    /// The view the scan, the estimate and the repair loop read. Identical to
+    /// `plan` unless a reused session's stat guard removed verified rows.
+    filtered_plan: Arc<RepairPlan>,
     purge_plan: Option<PurgePlan>,
     purge_keys: Option<Arc<PurgeKeys>>,
     stale: Arc<[String]>,
@@ -584,6 +593,9 @@ fn hash_deprecated_list(list: &[String]) -> String {
 struct PlanInputs<'a> {
     ctx: &'a RunCtx,
     summary: &'a mut Summary,
+    /// The prepared session: the stat guard reads its verified rows in Reuse
+    /// mode and queues dropped rows here only for writable runs.
+    session: &'a mut session::Session,
     game_dir: &'a Path,
     root: Option<&'a util::PathRoot>,
     meta: &'a Meta,
@@ -610,6 +622,7 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
     let PlanInputs {
         ctx,
         summary,
+        session,
         game_dir,
         root,
         meta,
@@ -688,6 +701,31 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
         }
     }
 
+    // Fast resume: stat every verified row once, then work on the filtered
+    // view. The full plan above still answers `SUMMARY total`, the purge keep
+    // inputs and plan publishing; only the scan, the estimate, the ceilings
+    // and the repair loop see this view. A plain/fresh/discarded run stats
+    // nothing and shares the full plan's `Arc`, so its numbers are unchanged.
+    let filtered_plan = if matches!(session.mode, session::SessionMode::Reuse { .. }) {
+        // `--dry-run`, `--check-only` and `--print-plan` never commit a store,
+        // so they must not queue rows for deletion even when the stat fails.
+        let queue_drops = !ctx.readonly() && !ctx.print_plan;
+        let keep =
+            session::stat_validated_rels(game_dir, root, session, ctx.jobs, queue_drops).await;
+        Arc::new(plan.filter(&keep))
+    } else {
+        Arc::clone(&plan)
+    };
+    let skipped = plan.len().saturating_sub(filtered_plan.len());
+    if skipped > 0 {
+        // These files were proved correct in the recorded session: count them
+        // as skipped without reading them. `SUMMARY total` keeps the full
+        // count, set from `plan.len()` below.
+        summary
+            .files_skipped
+            .fetch_add(skipped as u64, Ordering::Relaxed);
+    }
+
     // The disk figures stat every planned file, and under `--scan` the scan
     // stats the same files as it reads them. Start the disk pass as a blocking
     // task before the scan so the two O(n) passes overlap on the blocking pool
@@ -717,13 +755,21 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
         })
     });
 
-    let scan = scan_if_requested(ctx, game_dir, root, &plan, local_map).await;
+    let scan = scan_if_requested(ctx, game_dir, root, &filtered_plan, local_map).await;
 
     // The estimate is a pure computation; the summary values it derives are
     // written once, here, in the same order and under the same conditions as
-    // before.
-    let (estimate, plan_summary) =
-        estimate_download(ctx, scan.as_deref(), &plan, game_dir, root, local_map);
+    // before. `full_files_total` keeps `SUMMARY total` on the unfiltered plan
+    // while the byte figures describe only the files this run will read.
+    let (estimate, plan_summary) = estimate_download(
+        ctx,
+        scan.as_deref(),
+        &filtered_plan,
+        plan.len() as u64,
+        game_dir,
+        root,
+        local_map,
+    );
     if let Some(bytes) = plan_summary.reported_bytes {
         tracing::info!("estimated download: {bytes} bytes");
         summary.flags.plan_download_bytes = Some(bytes);
@@ -759,7 +805,7 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
     };
     if !within_limits(
         ctx,
-        &plan,
+        &filtered_plan,
         purge_plan.as_ref(),
         estimate.bytes,
         persistent_files,
@@ -787,6 +833,7 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
 
     Ok(Some(PlanWork {
         plan,
+        filtered_plan,
         purge_plan,
         purge_keys,
         stale,
@@ -1038,6 +1085,7 @@ fn estimate_download(
     ctx: &RunCtx,
     scan: Option<&ScanReport>,
     plan: &Arc<RepairPlan>,
+    full_files_total: u64,
     game_dir: &Path,
     root: Option<&util::PathRoot>,
     local_map: &Arc<LocalChunkMap>,
@@ -1054,7 +1102,9 @@ fn estimate_download(
         PlanSummaryValues {
             reported_bytes: ctx.limits.download_bytes.map(|_| bytes),
             damaged_chunks: scan.map(|s| s.damaged_chunks),
-            files_total: plan.len() as u64,
+            // The full work list, not the filtered one: verified files were
+            // counted as skipped above but still belong to `SUMMARY total`.
+            files_total: full_files_total,
             limited: ctx.limits.is_active(),
         },
     )
@@ -1096,7 +1146,9 @@ fn within_limits(
 /// Both consumers of the disk figures need the same table: the `PLAN` line and
 /// the `--plan-out` document. Compute it when either was asked for, so the
 /// document is written for a run that does the work as well as for
-/// `--print-plan`.
+/// `--print-plan`. Publishing reads `work.plan`, the **full** work list: a
+/// reused session's verified files are skipped by the scan and the repair
+/// loop, but the published artifact still describes the whole install.
 #[allow(clippy::expect_used)] // each `disk` use is under a flag that made `build_and_assert_plan` compute it
 async fn publish_plan(ctx: &RunCtx, work: &PlanWork) -> Result<(), RunFailure> {
     let plan = &work.plan;
@@ -1191,7 +1243,7 @@ async fn execute_phase(
         game_dir,
         meta,
         http,
-        plan,
+        filtered_plan,
         purge_plan,
         purge_keys,
         scan,
@@ -1245,7 +1297,7 @@ async fn execute_phase(
             &game_dir,
             &meta.config.exe_file_name,
             root.as_ref(),
-            &plan,
+            &filtered_plan,
             scan,
             persistent.as_deref(),
             summary,
@@ -1291,7 +1343,7 @@ async fn execute_phase(
             http,
             game_dir: game_dir.to_path_buf(),
             root,
-            plan: Arc::clone(&plan),
+            plan: Arc::clone(&filtered_plan),
             local_map,
             scan,
             summary,
@@ -1623,6 +1675,11 @@ fn install_run_limits(ctx: &RunCtx, summary: &mut Summary) {
 }
 
 /// Step 6: the repair loop.
+///
+/// `repair_all` sizes its `PROGRESS total` from the plan it is handed, which is
+/// the fast-resume-filtered view: verified files are not attempted and do not
+/// appear in that total. `SUMMARY total` was fixed earlier from the full plan,
+/// so the two figures differ only when a session was actually reused.
 async fn run_repair(ctx: &RunCtx, mut inputs: file::RepairInputs) -> Summary {
     install_run_limits(ctx, &mut inputs.summary);
     tracing::info!(
