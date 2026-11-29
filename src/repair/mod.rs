@@ -235,15 +235,32 @@ async fn plan_phase(
     // timing differs.
 
     // 1 + 2 + 2.5. local state, server metadata, and the begin report.
-    let meta = fetch_and_report(ctx, &game_dir, session).await?;
+    let meta = fetch_and_report(ctx, &game_dir).await?;
 
     // 3. manifests (latest, per-manifest prefix kept), local chunk map and both
     // best-effort stale lists — four independent network phases under one
     // shared client and budget. The sweep target is derived here, before any
-    // write, by subtracting every live chunk path from their union.
+    // write, by subtracting every live chunk path from their union. The two
+    // observed identity values (deprecated-list hash, patch-build identity)
+    // come back with them; they are the last best-effort answers this run gets.
     let http = meta.hyp.http();
-    let (per_manifest, local_map, stale, persistent_fetched) =
+    let (per_manifest, local_map, stale, persistent_fetched, observations) =
         fetch_plan_network(ctx, &meta, &http, summary).await?;
+
+    // The live target check runs here — after every observation is in, still in
+    // the plan phase and before any mutation. A roll discards the record and
+    // this run proceeds normally; a missing observation never counts as a roll.
+    if let Some(recorded) = session.recorded_target() {
+        let fresh = session::target_identity_of(ctx, &meta, &observations);
+        let differences = session::identity_differences(&fresh, recorded);
+        if !differences.is_empty() {
+            tracing::warn!(
+                fields = %differences.join(", "),
+                "fast-resume record discarded: the live target rolled"
+            );
+            session.note_target_roll();
+        }
+    }
 
     // 4. work list, purge candidates, scan, estimates, and the ceilings —
     // everything decided before a byte is written. The stale sweep target was
@@ -324,11 +341,7 @@ struct PlanWork {
 /// Steps 1 + 2 of the plan half: local state and server metadata, then the
 /// begin report to stdout (mirrored to log), so a stdout parser sees what is on
 /// disk and what it will become before any repair starts.
-async fn fetch_and_report(
-    ctx: &RunCtx,
-    game_dir: &Path,
-    session: &mut session::Session,
-) -> Result<Meta, RunFailure> {
+async fn fetch_and_report(ctx: &RunCtx, game_dir: &Path) -> Result<Meta, RunFailure> {
     let timer = PhaseTimer::start("metadata");
     let mut meta = metadata::fetch(ctx, game_dir).await?;
     // The persistent query is part of the plan half: it touches nothing. It
@@ -358,23 +371,12 @@ async fn fetch_and_report(
         ctx.output,
     );
 
-    // The fresh APIs have returned, so this is the first point where a live
-    // roll can be judged. A metadata/network failure returned above never
-    // reaches here and therefore never touches the record. Under `--resume`
-    // the config already loaded from the record stays in `ctx`: a roll means
-    // the run continues with that config for this invocation only, and the
-    // next one must be re-issued as a normal flagged run.
-    if let Some(differences) = session
-        .recorded_target()
-        .map(|recorded| session::target_identity_of(&meta).differences(recorded))
-        && !differences.is_empty()
-    {
-        tracing::warn!(
-            fields = %differences.join(", "),
-            "fast-resume record discarded: the live target rolled"
-        );
-        session.note_target_roll();
-    }
+    // A metadata/network failure returned above never reaches here and
+    // therefore never touches the record. The live identity comparison waits
+    // for the plan-phase network fetch in `plan_phase`, so it can include the
+    // deprecated-list hash and the patch-build identity as well; under
+    // `--resume` a roll leaves the loaded config in `ctx` for this invocation
+    // only and the next run must be re-issued as a normal flagged run.
     Ok(meta)
 }
 
@@ -417,6 +419,7 @@ async fn fetch_plan_network(
         Arc<LocalChunkMap>,
         Arc<[String]>,
         Vec<ManifestInput>,
+        session::TargetObservations,
     ),
     RunFailure,
 > {
@@ -444,7 +447,13 @@ async fn fetch_plan_network(
         &meta.latest,
         meta.local_build.is_some(),
     );
-    let (per_manifest, fetched_local_map, deprecated, patch_deletes, persistent_fetched) = tokio::try_join!(
+    let (
+        per_manifest,
+        fetched_local_map,
+        deprecated,
+        (patch_deletes, patch_identity),
+        persistent_fetched,
+    ) = tokio::try_join!(
         manifest::fetch_latest(
             http,
             backoff,
@@ -473,14 +482,15 @@ async fn fetch_plan_network(
         async { Ok::<_, RunFailure>(load_deprecated(ctx, meta).await) },
         async {
             // Same gate as the legacy list: neither read-only mode reaches the
-            // sweep, so neither needs a patch-build round-trip. A failed fetch
-            // contributes no paths, exactly like `fetch_deprecated`.
+            // sweep, so neither needs a patch-build round-trip. A skipped or
+            // failed fetch contributes no paths and — importantly — no identity:
+            // absence is never positive evidence for a target roll.
             if ctx.print_plan || ctx.check_only {
                 tracing::debug!("read-only mode: not fetching the patch-build delete list");
-                return Ok::<_, RunFailure>(Vec::new());
+                return Ok::<_, RunFailure>((Vec::new(), None));
             }
             Ok::<_, RunFailure>(
-                match girpr_fetch::sophon::fetch_patch_deletes(
+                match girpr_fetch::sophon::fetch_patch_deletes_with_identity(
                     &meta.hyp,
                     backoff,
                     &meta.branch,
@@ -490,10 +500,10 @@ async fn fetch_plan_network(
                 )
                 .await
                 {
-                    Ok(list) => list,
+                    Ok((list, identity)) => (list, Some(identity)),
                     Err(e) => {
                         tracing::warn!("patch-build delete list unavailable: {e:#}");
-                        Vec::new()
+                        (Vec::new(), None)
                     }
                 },
             )
@@ -507,10 +517,22 @@ async fn fetch_plan_network(
             }
         },
     )?;
+    // A successful fetch yields `Some(list)` even when the list is empty; a
+    // skipped or failed one yields `None`. Hash only the former — the response
+    // has no version field, so its normalized content is the identity — then
+    // hand the names to the sweep as before (absence contributes no paths).
+    let observations = session::TargetObservations {
+        deprecated_list_hash: deprecated.as_deref().map(hash_deprecated_list),
+        patch_build: patch_identity,
+    };
     // The live set comes from the chunk manifests that were fetched above, not
     // from the patch manifest's own patch list. Both inputs were normalised at
     // their fetch boundaries, so the exemption is one exact string comparison.
-    let stale = build_stale_list(deprecated, patch_deletes, &per_manifest);
+    let stale = build_stale_list(
+        deprecated.unwrap_or_default().into(),
+        patch_deletes,
+        &per_manifest,
+    );
     let reuse_map = if current_install {
         manifest::reuse_map_from_latest(&per_manifest)
     } else {
@@ -534,7 +556,27 @@ async fn fetch_plan_network(
             "unavailable"
         });
     }
-    Ok((per_manifest, local_map, stale, persistent_fetched))
+    Ok((
+        per_manifest,
+        local_map,
+        stale,
+        persistent_fetched,
+        observations,
+    ))
+}
+
+/// SHA-256 of the normalized deprecated names in fetch order.
+///
+/// Length-prefixed so two different lists cannot collide by concatenation
+/// (`["ab", "c"]` vs `["a", "bc"]`). Called only for a successful fetch; an
+/// empty list is a real observation with a real hash, unlike a failure.
+fn hash_deprecated_list(list: &[String]) -> String {
+    let mut bytes = Vec::new();
+    for name in list {
+        bytes.extend_from_slice(&(name.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(name.as_bytes());
+    }
+    girpr_digest::sha256_hex(&bytes)
 }
 
 /// The inputs to [`build_and_assert_plan`]: the values `plan_phase` already
@@ -897,15 +939,17 @@ async fn plan_work_and_purge(
 /// Overlapping the fetch means a run refused by the step 4.2 scope guard may
 /// have made this one advisory request before the refusal. The request is
 /// read-only and best-effort, and the guard's outcome and message are unchanged.
-async fn load_deprecated(ctx: &RunCtx, meta: &Meta) -> Arc<[String]> {
+///
+/// `Some(list)` means the fetch succeeded — even with an empty list — while
+/// `None` means it was skipped (read-only mode) or failed. Only `Some` becomes
+/// an identity observation; the delete behavior is unchanged either way.
+async fn load_deprecated(ctx: &RunCtx, meta: &Meta) -> Option<Vec<String>> {
     let wants_deprecated = !ctx.print_plan && !ctx.check_only;
     if wants_deprecated {
-        // The fetch hands back the shared list itself, so the sweep's blocking
-        // task can borrow the same elements for a reference bump.
         fetch_deprecated(&meta.hyp).await
     } else {
         tracing::debug!("read-only mode: not fetching the deprecated-file list");
-        Vec::new().into()
+        None
     }
 }
 
@@ -1741,23 +1785,27 @@ fn finish(outcome: phases::post::PostOutcome, summary: &mut Summary) -> RunExit 
 /// Best-effort: the list is advisory, so a failed call only warns and the run
 /// continues with nothing to delete.
 ///
+/// `Some` (even `Some(Vec::new())`) is a successful fetch; `None` is a failure.
+/// That distinction feeds the fast-resume identity check: a failure is never
+/// positive evidence for a roll, while an empty answer is a real observation.
+///
 /// Each name is normalised to the `/` form once, here, because the post-phase
 /// scope gate and the delete sink must compare the same string. A name that is
 /// not a plain relative path is dropped with a warning: it is a delete sink, so
 /// it is never followed.
-async fn fetch_deprecated(hyp: &HypClient) -> Arc<[String]> {
+async fn fetch_deprecated(hyp: &HypClient) -> Option<Vec<String>> {
     match hyp.deprecated_files().await {
         Ok(mut list) => {
             // Filter in place: the fetch already allocated the `Vec`, and the
             // retain reuses its buffer instead of collecting the survivors
-            // into another one. The `Arc<[String]>` copies the survivors into
-            // its own buffer; its header means it cannot reuse the `Vec`'s.
+            // into another one. The caller converts to `Arc<[String]>` once
+            // for the sweep; its header cannot reuse the `Vec`'s buffer.
             normalize_deprecated(&mut list);
-            list.into_iter().collect()
+            Some(list)
         }
         Err(e) => {
             tracing::warn!("deprecated list unavailable: {e:#}");
-            Vec::new().into()
+            None
         }
     }
 }
@@ -1787,8 +1835,8 @@ fn normalize_deprecated(list: &mut Vec<String>) {
 mod tests {
     use super::{
         RunExit, Summary, build_stale_list, failed_file_outranks_limit, fetch_deprecated, finish,
-        normalize_deprecated, note_stopped, phases, prepare_install, reuse_from_latest,
-        spawn_blocking_traced,
+        hash_deprecated_list, normalize_deprecated, note_stopped, phases, prepare_install,
+        reuse_from_latest, spawn_blocking_traced,
     };
     use crate::Biz;
     use crate::hyp::HypClient;
@@ -1947,13 +1995,48 @@ mod tests {
         )
         .expect("build the stub client");
 
-        let list = fetch_deprecated(&hyp).await;
+        let list = fetch_deprecated(&hyp)
+            .await
+            .expect("the server answered successfully");
 
         assert_eq!(
             &list[..],
             ["old/legacy.dll", "kept/file.dat", "a/b/c.dat"],
             "the fetch drops unsafe names and hands on / forms in input order"
         );
+    }
+
+    /// A failed deprecated fetch is `None`, not an empty success: only a real
+    /// answer may become an identity observation.
+    #[tokio::test]
+    async fn fetch_deprecated_reports_failure_as_none() {
+        let server = crate::test_http::serve_bodies(vec![
+            r#"{"retcode":-1,"message":"busy","data":null}"#,
+            r#"{"retcode":-1,"message":"busy","data":null}"#,
+        ])
+        .await;
+        let hyp = HypClient::new_with_bases(
+            Biz::Hk4eGlobal,
+            server.uri(),
+            "http://sophon.test/api".into(),
+            BackoffPolicy::none(),
+        )
+        .expect("build the stub client");
+        assert!(fetch_deprecated(&hyp).await.is_none());
+    }
+
+    /// The content hash is over normalized names in fetch order, length-prefixed
+    /// so distinct lists cannot collide by concatenation.
+    #[test]
+    fn deprecated_list_hash_depends_on_the_exact_normalized_list() {
+        let one = vec!["ab".to_string(), "c".to_string()];
+        let two = vec!["a".to_string(), "bc".to_string()];
+        assert_ne!(hash_deprecated_list(&one), hash_deprecated_list(&two));
+        assert_eq!(
+            hash_deprecated_list(&one),
+            hash_deprecated_list(&one.clone())
+        );
+        assert_ne!(hash_deprecated_list(&[]), hash_deprecated_list(&one));
     }
 
     /// The sweep target is the union of both advisory lists, minus whatever the

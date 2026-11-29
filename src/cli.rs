@@ -478,7 +478,15 @@ impl Args {
             };
         }
         // Only the *presence* of `--plan-out` is recorded; its path is
-        // environmental and was never part of the fingerprint.
+        // environmental and was never part of the fingerprint. Under `--resume`
+        // the path is deliberately NOT restored — running the record from a
+        // different install must not publish an artifact at a stale path — so
+        // `plan_out` stays `None` and no artifact is published, while the bit
+        // below is restored so the fingerprint still round-trips byte-for-byte.
+        let plan_out_requested = match fp {
+            Some(fp) => fp.plan_out_requested,
+            None => self.plan_out.is_some(),
+        };
         let plan_out = if fp.is_some() { None } else { self.plan_out };
         Ok(RunCtx {
             game_dir: self.game_path,
@@ -500,6 +508,7 @@ impl Args {
             dry_run: resumed!(dry_run),
             print_plan: resumed!(print_plan),
             plan_out,
+            plan_out_requested,
             purge_after: resumed!(purge_after),
             purge_before: resumed!(purge_before),
             output: self.globals.output,
@@ -1054,6 +1063,35 @@ mod tests {
         assert!(
             scratch.join(girpr_fast_resume::STATE_FILE).is_file(),
             "a successful resume never deletes the record here"
+        );
+    }
+
+    #[test]
+    fn plan_out_requested_is_recorded_and_restored_without_the_path() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_cli_resume", "plan_out");
+        let mut fp = recorded_fingerprint();
+        fp.plan_out_requested = true;
+        seed_state(&scratch, &fp, 1, 1);
+        let dir = scratch.to_string_lossy().into_owned();
+        let resumed = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
+            .expect("resume needs no output flags")
+            .into_ctx()
+            .expect("the seeded record is compatible");
+        assert!(
+            resumed.plan_out_requested,
+            "the presence bit comes from the record"
+        );
+        assert!(
+            resumed.plan_out.is_none(),
+            "the path is environmental and is deliberately not restored"
+        );
+
+        // The CLI path derives the same bit from the flag's presence.
+        let flagged = parse(&["--plan-out", "plan.json"]).into_ctx().unwrap();
+        assert!(flagged.plan_out_requested);
+        assert_eq!(
+            flagged.plan_out,
+            Some(std::path::PathBuf::from("plan.json"))
         );
     }
 

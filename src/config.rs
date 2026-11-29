@@ -185,7 +185,16 @@ pub struct RunCtx {
     /// you do".
     pub print_plan: bool,
     /// `--plan-out <FILE>`: where to write the per-file plan JSON.
+    ///
+    /// The path is environmental: it is never recorded and is deliberately not
+    /// restored under `--resume`, so a resumed run publishes no artifact. The
+    /// *presence* of the request is output-affecting and lives in the separate
+    /// [`Self::plan_out_requested`] bit.
     pub plan_out: Option<PathBuf>,
+    /// Whether `--plan-out` was requested. Recorded and compared even though
+    /// `plan_out`'s path is not: under `--resume` this bit is restored from the
+    /// record while the path stays `None`.
+    pub plan_out_requested: bool,
     pub purge_after: bool,
     pub purge_before: bool,
     /// How the data plane is rendered: `key=value` lines (the default) or NDJSON.

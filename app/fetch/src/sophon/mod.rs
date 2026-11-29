@@ -7,7 +7,8 @@
 //!   ignores + audio selection, one shared predicate.
 //! - [`stream`] — fetching and streaming blobs: `fetch_manifest`,
 //!   `stream_chunk_to`, the digesting sink, and the retry policy.
-//! - [`patch`] — `fetch_patch_deletes`: the patch-build delete-list union.
+//! - [`patch`] — `fetch_patch_deletes` and `fetch_patch_deletes_with_identity`:
+//!   the patch-build delete-list union, with or without the build identity.
 //! - [`map`] — `build_local_chunk_map` / `reuse_map_from_files`: the local chunk-reuse map.
 //!
 //! Every public name that lived in `crate::sophon` before this split still
@@ -26,6 +27,6 @@ pub use self::filter::{select_manifests, select_patch_manifests};
 #[cfg(feature = "test-support")]
 pub use self::map::ReuseEntry;
 pub use self::map::{FileReuse, build_local_chunk_map, reuse_map_from_files};
-pub use self::patch::fetch_patch_deletes;
+pub use self::patch::{fetch_patch_deletes, fetch_patch_deletes_with_identity};
 pub use self::proto::{SophonChunk, SophonChunkFile, SophonChunkManifest, WantedManifest};
 pub use self::stream::{ChunkFetch, ChunkSink, DecodePool, fetch_manifest, stream_chunk_to};

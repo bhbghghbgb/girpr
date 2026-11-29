@@ -21,7 +21,28 @@ use girpr_fast_resume::{
 };
 
 use crate::config::{RunCtx, RunFailure};
+use crate::hyp::PatchBuildIdentity;
 use crate::repair::Meta;
+
+/// Sentinel for `TargetIdentity::deprecated_list_hash` when the list was not
+/// fetched (read-only mode) or the fetch failed.
+///
+/// This is the one place the sentinel is defined. Only two *different real*
+/// hashes count as positive evidence of a roll; the sentinel on either side
+/// never does, so a skipped or failed fetch cannot discard a record.
+const DEPRECATED_HASH_UNAVAILABLE: &str = "";
+
+/// The best-effort observations collected during the plan-phase network fetch.
+///
+/// Every field is `None` when that value was not fetched (read-only mode) or
+/// the fetch failed. `None` is absence of evidence, never evidence of a roll.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TargetObservations {
+    /// SHA-256 of the normalized deprecated-name list, when it was fetched.
+    pub deprecated_list_hash: Option<String>,
+    /// The `getPatchBuild` identity, when the patch fetch ran and succeeded.
+    pub patch_build: Option<PatchBuildIdentity>,
+}
 
 /// One verified path as loaded from the record's `files` table.
 ///
@@ -128,8 +149,8 @@ pub fn fingerprint_of(ctx: &RunCtx) -> Fingerprint {
         biz: ctx.biz.as_str().to_owned(),
         audio,
         audio_explicit: ctx.audio_explicit,
-        include: patterns(ctx.path_scope.describe_includes()),
-        exclude: patterns(ctx.path_scope.describe_excludes()),
+        include: patterns(ctx.path_scope.written_includes()),
+        exclude: patterns(ctx.path_scope.written_excludes()),
         max_files: ctx.limits.files,
         max_delete_bytes: ctx.limits.delete_bytes,
         max_download_bytes: ctx.limits.download_bytes,
@@ -148,39 +169,39 @@ pub fn fingerprint_of(ctx: &RunCtx) -> Fingerprint {
         purge_before: ctx.purge_before,
         purge_after: ctx.purge_after,
         fail_fast: ctx.fail_fast,
-        plan_out_requested: ctx.plan_out.is_some(),
+        plan_out_requested: ctx.plan_out_requested,
         persistent_dispatch_override: ctx.persistent_dispatch_override.is_some(),
     }
 }
 
-/// Turn `PathScope`'s compiled-pattern description back into canonical rows.
+/// Normalize each written glob the same way `PathScope::new` compiles it.
 ///
-/// `describe_includes` / `describe_excludes` are the only read access the
-/// compiled scope exposes; they join the written patterns with `", "`. Splitting
-/// on that same separator reproduces the rows, and `forward_slash` applies the
-/// same `\`-to-`/` normalization `PathScope::new` compiles with, so two spellings
-/// of one glob are one fingerprint. (A glob that literally contains `", "`
-/// cannot be represented in this one string; the conservative result is a
-/// fingerprint mismatch rather than a silent reuse.)
-fn patterns(description: String) -> Vec<String> {
-    if description.is_empty() {
-        Vec::new()
-    } else {
-        description
-            .split(", ")
-            .map(|pattern| girpr_fs_names::forward_slash(pattern, true))
-            .collect()
-    }
+/// The accessors used here return one row per user-supplied pattern, never a
+/// joined string, so a glob containing `", "` stays one row on both sides of
+/// the `--resume` round-trip. `forward_slash` applies the same `\`-to-`/`
+/// normalization the compiler applies, so two spellings of one glob are one
+/// fingerprint.
+fn patterns(written: Vec<String>) -> Vec<String> {
+    written
+        .iter()
+        .map(|pattern| girpr_fs_names::forward_slash(pattern.as_str(), true))
+        .collect()
 }
 
-/// The API-derived identity of the target `meta` describes.
+/// The API-derived identity of the target this run is patching toward.
 ///
 /// URLs, channel/server names and the on-disk `config.ini` version are absent
 /// on purpose: they route or progress a run but do not describe verified bytes.
-/// The deprecated-name list and the patch build are fetched by later phases, so
-/// this commit pins their stable placeholders; both the recorded and the fresh
-/// side go through this one function, so no false roll results.
-pub fn target_identity_of(meta: &Meta) -> TargetIdentity {
+/// `biz` comes from the run config, not from `meta.config.game`: that field is
+/// optional and may be empty, while the CLI/`--resume` biz always selects the
+/// endpoints the metadata was fetched from. The deprecated-list hash and the
+/// patch-build identity come from the plan-phase observations; a missing
+/// observation becomes the sentinel / `None` and is never positive evidence.
+pub fn target_identity_of(
+    ctx: &RunCtx,
+    meta: &Meta,
+    observations: &TargetObservations,
+) -> TargetIdentity {
     let mut diff_tags = meta.branch.diff_tags.clone();
     diff_tags.sort();
     let mut audio: Vec<String> = meta.audio.iter().cloned().collect();
@@ -190,18 +211,21 @@ pub fn target_identity_of(meta: &Meta) -> TargetIdentity {
     let mut blacklist: Vec<String> = meta.blacklist.iter().cloned().collect();
     blacklist.sort();
 
-    // The deprecated response has no version field; its names are content, so
-    // they are hashed. Until that response is carried on `Meta`, the empty-list
-    // digest is the stable value on both sides of the comparison.
-    let deprecated_list_hash = girpr_digest::sha256_hex(&[]);
+    let deprecated_list_hash = observations
+        .deprecated_list_hash
+        .clone()
+        .unwrap_or_else(|| DEPRECATED_HASH_UNAVAILABLE.to_owned());
+    let (patch_build_id, patch_id, patch_tag) = match &observations.patch_build {
+        Some(build) => (
+            non_empty(&build.build_id),
+            non_empty(&build.patch_id),
+            non_empty(&build.tag),
+        ),
+        None => (None, None, None),
+    };
 
     TargetIdentity {
-        biz: meta
-            .config
-            .game
-            .as_ref()
-            .map(|game| game.biz.clone())
-            .unwrap_or_default(),
+        biz: ctx.biz.as_str().to_owned(),
         branch: meta.branch.branch.clone(),
         package_id: meta.branch.package_id.clone(),
         latest_tag: meta.latest.clone(),
@@ -217,11 +241,67 @@ pub fn target_identity_of(meta: &Meta) -> TargetIdentity {
         ignore,
         blacklist,
         deprecated_list_hash,
-        patch_build_id: None,
-        patch_id: None,
-        patch_tag: None,
+        patch_build_id,
+        patch_id,
+        patch_tag,
         dispatch: meta.dispatch.as_ref().map(dispatch_identity),
     }
+}
+
+/// An omitted `getPatchBuild` field is absence, not evidence. Every field of
+/// that DTO defaults to `""`, so an empty string must not become a fresh value
+/// that rolls a record whose store saw a real one.
+fn non_empty(value: &str) -> Option<String> {
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
+/// Compare a fresh identity against the recorded one.
+///
+/// The leaf's [`TargetIdentity::differences`] compares every field literally,
+/// which would report a roll when a best-effort fetch was skipped or failed.
+/// Neutralize the four observation-backed fields on *both* sides for that base
+/// comparison, then compare them here with positive evidence only: a roll needs
+/// a recorded value and a fresh value that are both present and different.
+/// This is the one identity check, run after the network fetch and before any
+/// mutation — there is no earlier comparison to contradict it.
+pub fn identity_differences(
+    fresh: &TargetIdentity,
+    recorded: &TargetIdentity,
+) -> Vec<&'static str> {
+    let mut base_fresh = fresh.clone();
+    let mut base_recorded = recorded.clone();
+    for side in [&mut base_fresh, &mut base_recorded] {
+        side.deprecated_list_hash = DEPRECATED_HASH_UNAVAILABLE.to_owned();
+        side.patch_build_id = None;
+        side.patch_id = None;
+        side.patch_tag = None;
+    }
+    let mut out = base_fresh.differences(&base_recorded);
+
+    if present_and_different(&fresh.deprecated_list_hash, &recorded.deprecated_list_hash) {
+        out.push("deprecated_list_hash");
+    }
+    for (field, fresh, recorded) in [
+        (
+            "patch_build_id",
+            &fresh.patch_build_id,
+            &recorded.patch_build_id,
+        ),
+        ("patch_id", &fresh.patch_id, &recorded.patch_id),
+        ("patch_tag", &fresh.patch_tag, &recorded.patch_tag),
+    ] {
+        if matches!((fresh, recorded), (Some(a), Some(b)) if a != b) {
+            out.push(field);
+        }
+    }
+    out
+}
+
+/// Two real hashes that differ are positive evidence; either sentinel is not.
+fn present_and_different(fresh: &str, recorded: &str) -> bool {
+    fresh != DEPRECATED_HASH_UNAVAILABLE
+        && recorded != DEPRECATED_HASH_UNAVAILABLE
+        && fresh != recorded
 }
 
 fn dispatch_identity(dispatch: &girpr_dispatch::DispatchInfo) -> DispatchIdentity {
@@ -345,12 +425,10 @@ pub fn prepare(ctx: &RunCtx) -> Result<Session, RunFailure> {
         }
     } else {
         // `into_ctx` built the config from this record. Re-validate it here in
-        // case the file was replaced in between. The plan-out *path* is
-        // environmental and deliberately not restored by `into_ctx`, so its
-        // presence bit alone is not a fresh mismatch on this side.
-        let mut comparable = current.clone();
-        comparable.plan_out_requested = meta_rows.fingerprint.plan_out_requested;
-        let differences = comparable.differences(&meta_rows.fingerprint);
+        // case the file was replaced in between. `plan_out_requested` is now a
+        // restored field too, so the fingerprint round-trips byte-for-byte and
+        // no field needs a special case here.
+        let differences = current.differences(&meta_rows.fingerprint);
         if !differences.is_empty() {
             return Err(RunFailure::usage(anyhow!(
                 "--resume record at {} no longer matches the loaded config: {}",
@@ -431,6 +509,7 @@ fn discard_best_effort(path: &Path) {
 mod tests {
     use super::*;
     use crate::Biz;
+    use crate::hyp::PatchBuildIdentity;
     use crate::repair::persistent::DispatchOverride;
     use crate::repair::scope::Limits;
     use crate::retry::BackoffPolicy;
@@ -577,6 +656,7 @@ mod tests {
         ctx.purge_after = true;
         ctx.fail_fast = true;
         ctx.plan_out = Some(PathBuf::from("plan.json"));
+        ctx.plan_out_requested = true;
         ctx.persistent_dispatch_override = Some(DispatchOverride::new(|_, _| Err("seam".into())));
 
         let fp = fingerprint_of(&ctx);
@@ -614,9 +694,43 @@ mod tests {
     }
 
     #[test]
+    fn fingerprint_round_trips_a_glob_containing_comma_space() {
+        let mut ctx = ctx_default(PathBuf::from("game"));
+        // A glob with a literal ", " used to be split by the describe/split
+        // path into two bogus rows. The exact rows must survive the round-trip
+        // `--resume` performs when it rebuilds `PathScope` from the record.
+        ctx.path_scope =
+            girpr_repair_plan::PathScope::new(&["a, b/*.dat".into()], &["skip, me/*.dat".into()])
+                .unwrap();
+        let fp = fingerprint_of(&ctx);
+        assert_eq!(fp.include, vec!["a, b/*.dat"]);
+        assert_eq!(fp.exclude, vec!["skip, me/*.dat"]);
+
+        let mut restored = ctx_default(PathBuf::from("game"));
+        restored.resume = true;
+        restored.path_scope = girpr_repair_plan::PathScope::new(&fp.include, &fp.exclude).unwrap();
+        assert_eq!(fingerprint_of(&restored), fp);
+    }
+
+    /// Observations with the given deprecated hash and patch tag. `None`
+    /// simulates a skipped or failed fetch.
+    fn observations(hash: Option<&str>, patch_tag: Option<&str>) -> TargetObservations {
+        TargetObservations {
+            deprecated_list_hash: hash.map(str::to_owned),
+            patch_build: patch_tag.map(|tag| PatchBuildIdentity {
+                build_id: "b1".into(),
+                patch_id: "p1".into(),
+                tag: tag.to_owned(),
+            }),
+        }
+    }
+
+    #[test]
     fn target_identity_uses_api_values_and_compares_versions_by_minor() {
+        let ctx = ctx_default(PathBuf::from("game"));
+        let none = TargetObservations::default();
         let base = meta(None);
-        let identity = target_identity_of(&base);
+        let identity = target_identity_of(&ctx, &base, &none);
         assert_eq!(identity.biz, "hk4e_global");
         assert_eq!(identity.branch, "main");
         assert_eq!(identity.package_id, "pkg");
@@ -628,25 +742,87 @@ mod tests {
         assert_eq!(identity.ignore, vec!["x"]);
         assert_eq!(identity.blacklist, vec!["y"]);
         assert!(identity.dispatch.is_none());
-        assert_eq!(
-            identity.differences(&target_identity_of(&base)),
-            Vec::<&str>::new()
+        assert_eq!(identity.deprecated_list_hash, DEPRECATED_HASH_UNAVAILABLE);
+        assert!(identity.patch_tag.is_none());
+        assert!(
+            identity_differences(&identity, &target_identity_of(&ctx, &base, &none)).is_empty()
         );
 
         let with_dispatch = meta(Some(dispatch("7.2.0")));
-        let recorded = target_identity_of(&with_dispatch);
+        let recorded = target_identity_of(&ctx, &with_dispatch, &none);
         let mut same_minor = meta(Some(dispatch("7.2_live")));
         same_minor.latest = "7.2.1".into(); // latest_tag is a real roll on its own
-        let same_minor = target_identity_of(&same_minor);
-        assert_eq!(same_minor.differences(&recorded), vec!["latest_tag"]);
+        let same_minor = target_identity_of(&ctx, &same_minor, &none);
+        assert_eq!(
+            identity_differences(&same_minor, &recorded),
+            vec!["latest_tag"]
+        );
 
         let mut rolled = meta(Some(dispatch("7.3.0")));
         rolled.config.exe_file_name = "other.exe".into();
-        let rolled = target_identity_of(&rolled);
+        let rolled = target_identity_of(&ctx, &rolled, &none);
         assert_eq!(
-            rolled.differences(&recorded),
+            identity_differences(&rolled, &recorded),
             vec!["exe_file_name", "dispatch.game_version"]
         );
+    }
+
+    #[test]
+    fn target_biz_comes_from_ctx_not_the_optional_game_config() {
+        let mut m = meta(None);
+        m.config.game.as_mut().unwrap().biz = "a_different_biz".into();
+        let mut ctx = ctx_default(PathBuf::from("game"));
+        ctx.biz = Biz::Hk4eCn;
+        let identity = target_identity_of(&ctx, &m, &TargetObservations::default());
+        assert_eq!(identity.biz, "hk4e_cn");
+    }
+
+    #[test]
+    fn a_changed_deprecated_hash_rolls_the_target() {
+        let ctx = ctx_default(PathBuf::from("game"));
+        let base = meta(None);
+        let recorded =
+            target_identity_of(&ctx, &base, &observations(Some("hash-a"), Some("7.2.0")));
+        let fresh = target_identity_of(&ctx, &base, &observations(Some("hash-b"), Some("7.2.0")));
+        assert_eq!(
+            identity_differences(&fresh, &recorded),
+            vec!["deprecated_list_hash"]
+        );
+    }
+
+    #[test]
+    fn a_changed_patch_build_tag_rolls_the_target() {
+        let ctx = ctx_default(PathBuf::from("game"));
+        let base = meta(None);
+        let recorded =
+            target_identity_of(&ctx, &base, &observations(Some("hash-a"), Some("7.2.0")));
+        let fresh = target_identity_of(&ctx, &base, &observations(Some("hash-a"), Some("7.3.0")));
+        assert_eq!(identity_differences(&fresh, &recorded), vec!["patch_tag"]);
+    }
+
+    #[test]
+    fn missing_or_failed_observations_are_not_positive_evidence() {
+        let ctx = ctx_default(PathBuf::from("game"));
+        let base = meta(None);
+        let recorded =
+            target_identity_of(&ctx, &base, &observations(Some("hash-a"), Some("7.2.0")));
+
+        // Both fetches skipped or failed this time: fresh values are missing,
+        // so the record survives — in this direction and the reverse one.
+        let skipped = target_identity_of(&ctx, &base, &TargetObservations::default());
+        assert!(identity_differences(&skipped, &recorded).is_empty());
+        assert!(identity_differences(&recorded, &skipped).is_empty());
+
+        // One failed fetch must not hide a real roll in the other field.
+        let partial = target_identity_of(&ctx, &base, &observations(None, Some("7.3.0")));
+        assert_eq!(identity_differences(&partial, &recorded), vec!["patch_tag"]);
+
+        // An omitted upstream patch field defaults to "", which is absence,
+        // not a fresh value that would roll the record.
+        let mut empty_build = observations(None, Some("7.2.0"));
+        empty_build.patch_build.as_mut().unwrap().tag.clear();
+        let empty = target_identity_of(&ctx, &base, &empty_build);
+        assert!(identity_differences(&empty, &recorded).is_empty());
     }
 
     #[test]
