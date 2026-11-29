@@ -588,15 +588,15 @@ async fn a_failed_file_leaves_a_partial_record_that_resume_finishes() {
     let (summary, code) = run(second).await.expect("the partial run resumes");
     assert_eq!(code, RunExit::Success);
     assert_eq!(summary.flags.resume_skipped, Some(1));
-    assert_eq!(summary.files_repaired.load(Ordering::Relaxed), 1);
+    assert_eq!(summary.files_repaired.load(Ordering::Relaxed), 0);
+    assert_eq!(summary.files_failed.load(Ordering::Relaxed), 0);
     assert_eq!(
         row_rels(&dir),
         vec!["game/bar.dat".to_string(), "game/foo.dat".to_string()]
     );
-    assert_eq!(
-        mock2.chunk_hits(),
-        vec!["chunk_bar0".to_string()],
-        "only the remaining file was re-read"
+    assert!(
+        mock2.chunk_hits().is_empty(),
+        "the already-correct file passed the whole-file gate without a chunk download"
     );
     for f in &clean.files {
         assert_eq!(read_game_file(&dir, &f.rel).unwrap(), f.data);
@@ -924,7 +924,7 @@ async fn the_stat_guard_drops_rows_for_changed_size_changed_mtime_and_missing_fi
             fx.files[0].data,
             "{case}: the repaired bytes still match"
         );
-        if case == "size" || case == "missing" {
+        if case == "missing" {
             assert!(
                 !mock.chunk_hits().is_empty(),
                 "{case}: the unverified file was downloaded again"
