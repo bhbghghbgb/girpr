@@ -21,12 +21,12 @@
 //!
 //! ## Why the name, given `girpr` has a `--jobs`
 //!
-//! The sibling binary's `--jobs` (formerly `--io-threads`, now an alias) means
-//! "this many files concurrently, with the chunks inside one file strictly
-//! sequential" — concurrency *within* one file stream, bounded per file. Nothing
-//! here chunks a stream. Different binary, different semantics, no shared code;
-//! `rw` is precisely what keeps the two from being conflated in a log line or a
-//! commit message.
+//! The sibling binary's `--jobs` (formerly `--io-threads`, now an alias) bounds
+//! concurrent **files**; its `--chunk-window` bounds concurrent chunk writes
+//! inside one file for a disjoint staged layout, while salvage and ordered
+//! layouts stay strictly sequential. Nothing here chunks a stream. Different
+//! binary, different semantics, no shared code; `rw` is precisely what keeps
+//! the two from being conflated in a log line or a commit message.
 //!
 //! ## What a permit costs
 //!
