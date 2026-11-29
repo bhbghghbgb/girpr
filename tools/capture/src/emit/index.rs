@@ -2176,12 +2176,10 @@ pub struct Manifest {
     /// and without it a re-run with different flags would produce a different
     /// tree with no recorded reason.
     ///
-    /// **Required.** It was added after the first bundles were written and
-    /// defaulted on read so that `schema_version` could stay `1` — which meant a
-    /// bundle with no `gzip_threshold` read back as having used the *default*,
-    /// which is a claim about a run nobody recorded. A bundle that predates the
-    /// field is stale by definition; say so by refusing it rather than by
-    /// inventing its number.
+    /// **Required.** A reader that defaulted a missing `gzip_threshold` would be
+    /// claiming a run used the default when nobody recorded that. A bundle that
+    /// omits the field is stale by definition; say so by refusing it rather than
+    /// by inventing its number.
     pub gzip_threshold: u64,
     /// The `--max-decompressed-bytes` this run used, in bytes.
     ///

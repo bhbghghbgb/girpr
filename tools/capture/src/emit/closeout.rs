@@ -50,7 +50,7 @@ use super::selfcheck::{Assertion, Selfcheck};
 /// only a failed check rewrites them.
 const REWRITTEN_AFTER_A16: &[&str] = &["verify/selfcheck.json", "README.md"];
 
-/// Everything the close-out needs from the orchestrator.
+/// Everything the close-out needs from the run.
 ///
 /// `rows` is owned and the rest is borrowed, because the close-out is the last
 /// thing that runs: nothing after it wants these, so nothing has to outlive it.

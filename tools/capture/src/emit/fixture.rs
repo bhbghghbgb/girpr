@@ -1,19 +1,19 @@
 //! The fixture: `game/`, `expected/` and `scan/`, built from the stored chunks.
 //!
-//! **Lived inline in `run::capture`,** where it was 153 lines and the largest
-//! single phase. Three things were tangled in it: assembling each admitted
-//! capture, writing the two sides out, and deciding whether the resulting rows
-//! are allowed to be a failure. Only the last is a decision about the *run*.
+//! Three things meet here: assembling each admitted capture, writing the two
+//! sides out, and deciding whether the resulting rows are allowed to be a
+//! failure. Only the last is a decision about the *run*; the first two are
+//! mechanics that live in `assemble` and this module, not in the dispatcher.
 //!
 //! # Why one function and not three
 //!
 //! `assemble` already exists and already returns everything a capture needs;
-//! this is the part around it. The loop body is six steps that must happen per
-//! capture in one order — trace, accumulate, extend rows, record the digests,
-//! write the patchmap, write the two sides — and a caller that got the order
-//! wrong would produce a bundle that passed A14 and had no patchmap. So the
-//! per-capture body is a private function here rather than being left to the
-//! orchestrator.
+//! this is the part around it. The loop body is a fixed sequence that must
+//! happen per capture in one order — trace, accumulate, extend rows, record the
+//! digests, write the patchmap, write the two sides — and a caller that got the
+//! order wrong would produce a bundle that passed A14 and had no patchmap. So
+//! the per-capture body is a private function here rather than a sequence the
+//! command dispatcher has to remember.
 //!
 //! # Why it aborts
 //!
@@ -37,7 +37,7 @@ use crate::hyp;
 use super::gamedir;
 use super::selfcheck;
 
-/// Everything the fixture build needs from the orchestrator.
+/// Everything the fixture build needs from the run.
 pub struct FixtureInput<'a> {
     /// The artifact root. Everything is written under it.
     pub dir: &'a Path,

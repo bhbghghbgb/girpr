@@ -225,11 +225,9 @@ pub fn write_selfcheck(root: &Path, s: &selfcheck::Selfcheck) -> std::io::Result
 /// later `checksums.json` can carry the digests it already holds instead of
 /// re-hashing a whole bundle to re-list a tree that has not changed — see
 /// [`write_checksums_reusing`]. Both consumers only borrow the list, so it is
-/// returned once rather than duplicated.
-///
-/// This replaces a private `run.rs` helper that walked the tree a second time
-/// and inlined `encoding_of`, so a third encoding would have taught
-/// `MANIFEST.json` the wrong rule while `checksums.json` learned the right one.
+/// returned once rather than duplicated. The per-file encoding rule comes from
+/// the `index` module, so `MANIFEST.json` and `checksums.json` cannot disagree
+/// about it.
 pub fn write_manifest_files(root: &Path) -> std::io::Result<Vec<index::FileEntry>> {
     Ok(index::Checksums::scan(root)?.entries)
 }

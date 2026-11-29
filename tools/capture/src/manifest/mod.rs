@@ -826,9 +826,6 @@ pub fn reconcile(
 /// at each call site gives the rule "game is never optional" one address, and
 /// `build_manifest` — which stamps the name into `MANIFEST.json -> field` — needs
 /// the same value the capture selected on.
-///
-/// It lived in `run.rs`, where `build_manifest` could reach it because it was
-/// there too.
 pub const MANIFEST_FIELD: &str = "game";
 
 /// The two things a decoded manifest must satisfy before any byte of it is
@@ -839,9 +836,9 @@ pub const MANIFEST_FIELD: &str = "game";
 /// nothing here is the network's fault — a checksum that fails is a fact about
 /// what was published, and the capture cannot be built on top of it.
 ///
-/// **Lived in `run.rs`, next to nothing that could be tested without a capture.**
-/// It is [`reconcile`] plus the verification that has to precede it, and it was
-/// unable to move until `Failure` left the command dispatcher.
+/// This is [`reconcile`] plus the verification that has to precede it, kept
+/// beside `reconcile` so the two cannot drift. It can return [`Failure`] now
+/// that the error type is not owned by the command dispatcher.
 pub fn verify(m: &CapturedManifest, tag: &str, field: &str) -> Result<(), Failure> {
     if !m.meta.verified.all_green() {
         return Err(assertion(

@@ -1,18 +1,21 @@
-//! The A1–A17 assertion log.
+//! The A1–A23 assertion log.
 //!
-//! **M8.** One row per assertion *instance*, not per assertion kind — 71 chunks
-//! produce 71 A6 rows — and a failing row is never dropped. A capture that failed
-//! an assertion leaves the failure in place to be read, because the useful
-//! artifact in that case is the one that says exactly which byte disagreed.
+//! **M8.** One row per assertion *instance*, not per assertion kind — every
+//! chunk gets its own A6 row — and a failing row is never dropped. A capture
+//! that failed an assertion leaves the failure in place to be read, because the
+//! useful artifact in that case is the one that says exactly which byte
+//! disagreed.
 //!
 //! ## Which failures end the run
 //!
-//! The spec says `capture` exits non-zero for A1–A14. A15–A17 are about the
-//! *documents this tool just wrote* — the diff counts, the checksum coverage and
-//! the matrix's completeness — and a failure in any of them means the bundle is
-//! internally inconsistent, which is exactly as untrustworthy as a wrong digest.
-//! So all seventeen are fatal here, and [`is_fatal`] records why the spec's split
-//! is kept in the table rather than quietly widened.
+//! `capture` records A1–A17 and A19; A18 and A20 are statements about the bundle
+//! and are re-derived by `verify`, never recorded here. A21–A23 are the coverage
+//! assertions and are fatal in a capture. **Every** recorded id is fatal: a
+//! failure ends the run with exit `3`. Even A15–A17 — the documents this tool
+//! just wrote: the diff counts, the checksum coverage and the matrix's
+//! completeness — mean a bundle that is internally inconsistent, which is as
+//! untrustworthy as a wrong digest. [`is_fatal`] keeps the vocabulary and the
+//! exit code together in one table.
 
 use std::collections::BTreeMap;
 
@@ -21,7 +24,7 @@ use serde::{Deserialize, Serialize};
 /// One assertion, checked once against one subject.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Assertion {
-    /// `A1` … `A17`.
+    /// Any id in the `A1` … `A23` vocabulary.
     pub id: String,
     /// What was checked, in the spec's words.
     pub assertion: String,
@@ -57,13 +60,11 @@ impl Assertion {
     ///
     /// `expected` is stated even on a pass, because `selfcheck.json` records
     /// what was being checked and a reader who has to infer it from the id has
-    /// to go and look it up. A17 and A16 were each spelled out at their own call
-    /// sites; they differ only in their subject and their expectation, so the
-    /// difference was three lines that had to be kept in agreement by hand.
-    ///
-    /// **Lived in `run.rs`**, where every caller had to remember to pass
-    /// `wording(id)` rather than `id` — a mistake that would have compiled and
-    /// produced a row whose `assertion` text was the id.
+    /// to go and look it up. The wording is looked up here rather than passed in
+    /// by each caller: passing the id where its `assertion` text belongs would
+    /// compile and leave a row whose `assertion` was just the id. A17 and A16
+    /// differ only in subject and expectation, so centralising the wording keeps
+    /// them from being spelled out by hand in two places.
     pub fn row(
         id: &'static str,
         subject: &'static str,
@@ -324,13 +325,13 @@ pub fn report_failed(rows: &[Assertion]) {
 
 /// A1 through A6: what the API and the manifests said, and what arrived.
 ///
-/// One row per *instance* — six bodies, two manifests per field, one row per
-/// stored chunk — so a capture with 38 blobs carries 38 A6 rows. That is what
-/// makes the row count checkable against the blob count rather than aspirational.
+/// One row per *instance* — one for each body, manifest field and stored chunk —
+/// so the A6 row count is checkable against the chunk index rather than being
+/// aspirational.
 ///
-/// **Lived in `run.rs`.** It produces rows and it consumed none of the
-/// orchestrator's state, so it had no business being there; it was here only
-/// because `Assertion::check` and `wording` were not yet on the type it builds.
+/// It builds rows only: it reads no run state and returns one `Vec<Assertion>`
+/// for the caller to append. That is why it lives beside the `Assertion` and the
+/// `wording` it uses rather than in the command dispatcher.
 pub fn api_and_manifest(
     captured: &crate::hyp::Captured,
     versions: &crate::config::VersionPair,
@@ -445,10 +446,10 @@ pub fn api_and_manifest(
 
 /// A13, A14 and A15: the assertions that are about the tree, not a blob.
 ///
-/// **Lived in `run.rs`** as a 174-line function the orchestrator called once.
-/// It reads no orchestrator state, produces rows, and ended by returning one
-/// `Vec<Assertion>` for the caller to append -- so it belonged next to the
-/// `Assertion` it builds, with `check_config_ini` beside it.
+/// It builds rows only: it reads no run state, produces rows and returns one
+/// `Vec<Assertion>` for the caller to append — so it belongs next to the
+/// `Assertion` it builds, with `check_config_ini` beside it, rather than in the
+/// command dispatcher.
 ///
 pub fn closing(
     dir: &std::path::Path,
@@ -719,9 +720,10 @@ pub const SKIPPED_WITHOUT_CHUNK_BLOBS: [&str; 11] = [
 
 /// Whether a failure of this assertion ends the run.
 ///
-/// All seventeen, and the split in the spec is kept as a table rather than a
-/// branch so that widening it later is a one-line change with the reasoning
-/// still attached.
+/// Every id a capture records is fatal, including the coverage assertions
+/// A21–A23; A18 and A20 are verify-only and never appear here. The ids are an
+/// explicit table rather than a branch so the vocabulary and the exit code stay
+/// together, and adding an id is a deliberate one-line change.
 pub fn is_fatal(id: &str) -> bool {
     matches!(
         id,
@@ -1075,12 +1077,12 @@ mod tests {
         assert_eq!(dedup.len(), sk.len(), "a duplicated id in the skipped list");
     }
 
-    /// The twenty-one ids (seventeen from the spec plus M11's A19 and the three
-    /// coverage assertions) each have wording and each is fatal.
+    /// Every id the capture writes has wording and is fatal: A1–A17 and A19 from
+    /// the spec, plus the three coverage assertions A21–A23.
     ///
-    /// Twenty-one rather than seventeen is the point of asserting the length: a
-    /// new assertion added without wording would otherwise pass, and a wording
-    /// entry added without a producer would be a promise nothing keeps.
+    /// The length assertion is load-bearing: a new id added without wording
+    /// would otherwise pass, and a wording entry added without a producer would
+    /// be a promise nothing keeps.
     #[test]
     fn every_assertion_id_has_wording_and_is_fatal() {
         for (id, w) in WORDING {
@@ -1100,8 +1102,8 @@ mod tests {
             assert!(WORDING.iter().any(|(w, _)| *w == id), "{id}");
             assert!(is_fatal(id), "{id} is fatal");
         }
-        // And they are **not** the spec's own ids: A18 and A20 are the two
-        // `verify`-only ones.
+        // A18 and A20 are in the spec vocabulary but are `verify`-only: no
+        // capture records them, so they are not in WORDING.
         assert!(!WORDING.iter().any(|(id, _)| *id == "A18"));
         assert!(!WORDING.iter().any(|(id, _)| *id == "A20"));
     }
@@ -1323,7 +1325,8 @@ mod tests {
         assert!(a23.ok, "both sides, whatever their size: {a23:?}");
     }
 
-    /// A19 and A18 are the two that are not the spec's, and both are named.
+    /// A19 is part of the capture's own vocabulary; A18 is the verify-only id
+    /// that no capture records.
     #[test]
     fn the_two_added_assertions_are_present_and_distinct() {
         assert!(WORDING.iter().any(|(id, _)| *id == "A19"));
