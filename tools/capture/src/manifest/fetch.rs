@@ -1,10 +1,9 @@
 //! Fetching one manifest per `matching_field` per build, and filing each where
 //! it belongs.
 //!
-//! **Lived inline in `run::capture`,** where the fetch loop and the filing loop
-//! were adjacent and shared one piece of index arithmetic. That arithmetic —
-//! `fields[k / 2]`, `k % 2 == 0 ? old : new` — was the only thing keeping the
-//! two halves together, and it is the kind of coupling that survives a rename.
+//! Each request carries where its result goes, so the fetch loop and the filing
+//! loop need no shared index arithmetic — a download that finishes out of order
+//! cannot land in the wrong slot.
 //!
 //! # The shape, stated once
 //!

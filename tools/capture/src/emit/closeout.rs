@@ -1,10 +1,9 @@
 //! The close-out: the four documents that can only be written once the tree is
 //! finished.
 //!
-//! **Lived inline in `run::capture`,** where it was 156 lines between the last
-//! blob write and the summary. That put the one piece of the run with a real
-//! ordering constraint — and the one piece with a two-pass fixpoint — in the
-//! middle of a function whose job was to decide what a capture *does*.
+//! It owns the one piece of the run with a real ordering constraint and the one
+//! piece with a two-pass fixpoint, so it lives here rather than in the middle of
+//! the function that decides what a capture *does*.
 //!
 //! # Why this is a module and not three more `emit::` functions
 //!

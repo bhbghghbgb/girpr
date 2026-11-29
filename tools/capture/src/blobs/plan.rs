@@ -1,9 +1,8 @@
 //! Planning the chunk store, and refusing to start it if the plan is wrong.
 //!
-//! **Lived inline in `run::capture`,** as ~50 lines between the selection and
-//! the first blob fetch. Two of them are decisions — "is this retention plan
-//! legal" (A12) and "is this store affordable" (`--max-download-bytes`) — and
-//! both are now testable without running a capture.
+//! Two of the checks here are decisions — "is this retention plan legal" (A12)
+//! and "is this store affordable" (`--max-download-bytes`) — and they live here
+//! so they can be tested without running a capture.
 //!
 //! # Why the whole plan is one function
 //!

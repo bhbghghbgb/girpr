@@ -1,9 +1,7 @@
 //! Choosing the inputs for the negative probes.
 //!
-//! **Lived inline in `run::capture`,** as two blocks of arithmetic between the
-//! manifest fetch and the probe call. Both are pure over data the run already
-//! holds, and both were untestable there: reaching either meant running a
-//! capture against a live API.
+//! Both choices are pure over data the run already holds, and they live here so
+//! they can be tested without running a capture against a live API.
 //!
 //! # Why the chunk id must be *new-only*
 //!

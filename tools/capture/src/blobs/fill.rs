@@ -1,8 +1,8 @@
 //! Executing the chunk-store plan: fetch the blobs, or record that there are
 //! none.
 //!
-//! **Lived inline in `run::capture`,** as a branch between two calls that already
-//! existed. The branch is small; what it decides is not.
+//! The branch that decides whether to fetch any blobs lives here beside the plan
+//! it executes. The branch is small; what it decides is not.
 //!
 //! # The index is written either way
 //!

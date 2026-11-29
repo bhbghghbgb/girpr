@@ -1,9 +1,8 @@
 //! Writing the part of the tree that exists before any chunk arrives.
 //!
-//! **Lived inline in `run::capture`,** as ~34 lines between the selection and
-//! the chunk store. All three writes happen even though the run is incomplete:
-//! what was asked, what it cost, and what came back are the parts that stay
-//! useful, and the bytes are the evidence behind every number in the summary.
+//! These writes happen even though the run is incomplete: what was asked, what
+//! it cost, and what came back are the parts that stay useful, and the bytes are
+//! the evidence behind every number in the summary.
 //!
 //! # Why this is one function
 //!

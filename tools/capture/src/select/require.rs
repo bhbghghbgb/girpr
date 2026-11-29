@@ -1,10 +1,10 @@
 //! `--require-class`: the only thing that turns an absent class into a failed
 //! run.
 //!
-//! **Lived inline in `run::capture`,** as ~40 lines between the selection and
-//! the chunk plan. Without the flag an over-budget class is recorded and the run
-//! still exits 0 — the caller asked for a best effort and got one. With it, an
-//! unmet class is exit 4 and the run says which, and why.
+//! Without the flag an over-budget class is recorded and the run still exits 0
+//! — the caller asked for a best effort and got one. With it, an unmet class is
+//! exit 4 and the run says which, and why. The rule lives here, next to the
+//! selection it judges, so recording and refusal share one predicate.
 //!
 //! # Why the detail is built in one pass
 //!
