@@ -52,6 +52,7 @@ machine rather than the code.
 | `crates/tempdir/` | the shared scratch-directory policy: a name nothing collides with, a tree removed with the test; program-free test fixtures live in its `test_support` | `TempDir`, `TempDir::new`, `TempDir::absent`, `TempDir::at`, `TempDir::subdir`, `root`, `ROOT` |
 | `tools/sync/test-support/` | the girsync-owned test fixtures (option/cache/planner builders) shared by `girsync`; keeps `crates/tempdir/` girsync-free | `opts`, `log`, `pair`, `recs_of`, `parse_ndjson`, `resolve_both` |
 | `tools/sync/cache/` | the redb-backed hash cache, its positional `postcard` byte codec and the digest vocabulary the codec pins; consumed directly by `girsync` and `girsync-cache-json`, so an edit elsewhere leaves the cache and its native dependency tree cached | `CacheDb`, `CacheWrite`, `CacheOpen`, `FileRec`, `Meta`, `CACHE_PREFIX`, `open_db`, `CacheDb::visit_entries`, `CacheDb::meta`, `hash::DigestSet`, `hash::HashAlg` |
+| `app/fast-resume/` | girpr's acyclic redb/postcard session-record leaf: file names, schema and version gates, the wire codec, the sidecar lock and batched writes; reached directly by the facade and the purge keep set, so a facade edit leaves `redb` and `postcard` cached | `STATE_FILE`, `STATE_LOCK_FILE`, `STATE_VERSION`, `CONFIG_REVISION`, `FMT_V2`, `StateDb`, `MetaRows`, `Fingerprint`, `TargetIdentity`, `VerifiedRec`, `StateWrite`, `CommitLimits`, `state_path`, `lock_sidecar_path`, `encode_row`, `decode_row` |
 | `tools/sync/cache-names/` (`girsync-cache-names`) | the one `girpr-cache*` file-name reservation girsync owns: one prefix and the predicates that recognise it, used by girsync's production code and its test fixtures, with the Windows-only ASCII case fold kept here so the name has one spelling | `CACHE_PREFIX`, `has_cache_prefix`, `is_cache_name` |
 | `tools/sync/cache-json/` | the standalone cache ⇄ NDJSON converter (`cache-json`): one meta line then one line per row, current schema only, with atomic cache replacement on import; reaches the cache crate directly, not through girsync's facade | `export_cache`, `import_cache`, `ndjson::Line`, `Args` |
 | `tools/sync/leaves/` | girsync's acyclic production leaves (rw limiter, include/exclude filter policy, link classifier, hardlink facts, progress heartbeat), consumed directly by `girsync` and its own integration tests so a high-level edit leaves them cached; no program policy is shared through it | `rw`, `filter`, `link`, `hardlink`, `heartbeat` |
@@ -76,15 +77,16 @@ machine rather than the code.
 | `crates/async-join/` | the shared indexed bounded async-join window and panic-payload recovery: results restored to their input slots and a caught panic's own message pulled out, with the task label, fallback wording and failure policy supplied by each caller | `Wording`, `JoinOutcome`, `panic_message`, `spawn_blocking_with`, `join_stream`, `join_iter` |
 | `app/chunk-verify/` | the chunk-verification leaf: the verdict a scan produces, the range/owner remap the scan and the in-place writer share, the verify pass that re-derives the finished file from a fresh read, and a whole-file presence → length → digest gate over injected probes; no scan-planning policy, write-direction decision or published bytes, and the coarse-MTIME reuse guard stays with the writer | `Verdict`, `scan_ranges`, `source_ok_by_chunk`, `source_ok_by_range`, `verify_in_place`, `Verified`, `verify_whole_file`, `WholeFileVerdict`, `digest_matches` |
 | `app/repair-policy/` | the write-mode values and the one resolve rule: the requested mode, the decided mode, and the path/injected-target decision shared by the writer, the disk estimate and the download estimate; an acyclic leaf that re-exports nothing from the binary | `RepairMode`, `Mode`, `resolve_mode`, `resolve_mode_from_target` |
-| `app/repair-plan/` | the repair-plan values and their pure decisions: work list, cleanup-plan values and path scope in one acyclic leaf so the scope tier consumes both plans without a back-edge; the facade keeps the fetch, walk, publish and byte-emitting policies | `RepairPlan`, `PlannedFile`, `Layout`, `FileId`, `build_plan`, `PurgePlan`, `PurgeCandidate`, `PurgeKeys`, `PathScope`, `LocalChunkMap`, `DownloadEstimate`, `PlanSummaryValues`, `check_scope_selection` |
-| `src/repair/mod.rs` | phase coordinator: plan, then assert, then execute; exit-code contract | `run` |
+| `app/repair-plan/` | the repair-plan values and their pure decisions: work list, cleanup-plan values, path scope and the fast-resume filtered plan view in one acyclic leaf so the scope tier consumes both plans without a back-edge; the facade keeps the fetch, walk, publish and byte-emitting policies | `RepairPlan`, `RepairPlan::filter`, `PlannedFile`, `Layout`, `FileId`, `build_plan`, `PurgePlan`, `PurgeCandidate`, `PurgeKeys`, `PathScope`, `LocalChunkMap`, `DownloadEstimate`, `PlanSummaryValues`, `check_scope_selection` |
+| `src/repair/mod.rs` | phase coordinator: plan, then assert, then execute; exit-code contract; session prepare/roll call sites and the store under the install lock | `run`, `finish_with_store`, `apply_run_flags` |
 | `src/repair/phases/metadata.rs` | local state + server metadata | `fetch`, `Meta` |
 | `src/repair/phases/manifest.rs` | manifest fetch + local chunk-reuse map; the map's alias lives in `app/repair-plan/` | `fetch_latest`, `local_reuse_map` |
 | `src/repair/purge.rs` | Collapse files-cleanup: plan + apply; consumes the plan values from `app/repair-plan/` | `plan_purge`, `apply_purge`, `keep_set`, `classify_purge_path_visible` (`classify_purge_path` is the test-facing pure form), `PurgeVerdict` |
 | `src/repair/phases/check.rs` | `--check-only` verification | `verify_plan` |
 | `src/repair/file/mod.rs` | per-file repair: in-place patch, the temp mode, reuse vs download; consumes the mode from `app/repair-policy/` | `repair_all`, `ChunkStats`, `Repaired` |
 | `src/repair/reuse.rs` | the salvage order: which source survives, in which direction | `salvage_order`, `sources_for`, `Order` |
-| `src/repair/scan.rs` | the `--scan` pass: the plan's exact numbers; consumes the verdict and remap from `app/chunk-verify/` | `scan_plan`, `ScanReport` |
+| `src/repair/scan.rs` | the `--scan` pass: the plan's exact numbers; consumes the verdict and remap from `app/chunk-verify/` and the filtered plan from `app/repair-plan/` | `scan_plan`, `ScanReport` |
+| `src/repair/session.rs` | facade-side fast resume: record prepare/validation, live-identity comparison, the stat guard and the verified-row recorder/store | `Session`, `SessionMode`, `SessionRecorder`, `RecorderOutcome`, `note_outcome`, `prepare`, `store`, `fingerprint_of`, `target_identity_of`, `identity_differences`, `stat_validated_rels`, `row_survives_stat`, `mtime_predates_session_end`, `discard_best_effort`, `COARSE_MTIME_TICK_NS` |
 | `src/repair/phases/post.rs` | deprecated/audio/`config.ini` + cleanup-after | `run` |
 | `src/repair/scope/mod.rs` | scope-of-work facade: the ceiling tier; the path-scope value lives in `app/repair-plan/` | `Limits`, `LimitHit` |
 | `src/repair/scope/limits.rs` | the pre-flight ceiling predicates over the two plan values (pure) | `Limits::check_preflight`, `Preflight`, `LimitHit::describe` |
@@ -100,6 +102,7 @@ machine rather than the code.
 | `app/util-counter/` | the saturating atomic byte-counter mechanics: plain add, ceiling-bound charge and saturation-aware refund | `add_saturating`, `try_charge`, `try_refund` |
 | `tests/repair.rs` | the repair `[[test]]` root. `Cargo.toml` sets `autotests = false`, so the sibling files are `#[path]` modules of this root, not separate binaries: `repair_machinery` (per-file decisions on crafted fixtures), `repair_offline` (offline e2e on the mock API), `repair_plan`, `repair_scan`, `repair_scope`, `repair_limits`, `repair_purge`, `repair_writer`, `repair_persistent`, plus `common` | the per-file decisions and offline e2e cases |
 | `tests/contracts.rs` | the process-contract `[[test]]` root; modules `cli_contract` (arg handling + exit codes), `process`, `run_lock`, `artifact_server` (the replay server's route families, against a synthetic mini-bundle), plus `common` | the usage-error classes, the live lock and the replay cases |
+| `tests/fast_resume.rs` | the fast-resume offline `[[test]]` root against the local mock: record write, reuse and skip, unflagged discard, mismatch and roll handling, partial runs and purge keeps | the session-record integration cases |
 | `tests/repair_post.rs` | the post-phase `[[test]]` root (module `common`) | the post-phase gates and audio-cache cases |
 | `tests/artifact_repair_bridge.rs` | `#[ignore]`d e2e `[[test]]` root against a real `gircap` bundle (docs/05); modules `bundle` and `common` | `drive_capture` and the capture cases |
 | `tests/artifact_repair_bridge/bundle.rs` | the bundle's records: the matrix and the patchmaps | `Patchmaps`, `Capture`, `MatrixClass` |
@@ -274,6 +277,17 @@ other documents point here rather than restate the values.
   (unknown flag, bad enum value, `--jobs 0`, bad `--audio`, bad
   `--include` glob, non-numeric `--max-files`) is `1` — clap's default `2` is
   remapped so it cannot collide with "metadata/network". `--help` is `0`.
+- fast resume is an opt-in layer (see **Fast resume — session record** below).
+  `resume_state=written|reused|updated` and `resume_skipped=<N>` are appended to
+  `SUMMARY` only for a run that passed `--fast-resume` or `--resume` **and**
+  committed its record; a plain run has neither key. A plain run that finds a
+  record deletes it best-effort and warns on stderr ("discarded the fast-resume
+  record") — no `SUMMARY` key and a byte-identical `SUMMARY` line. Usage class
+  `1` covers a config mismatch under `--fast-resume`, a missing/corrupt/
+  incompatible record under `--resume`, and combining `--resume` with any
+  output-affecting flag or with `--fast-resume`; a record write/commit failure
+  is write class `3`. A failed record delete is a warning only, never a run
+  failure. **No exit code was added** — the existing table above is exhaustive.
 - `getGameConfigs.default_download_mode` must be `DOWNLOAD_MODE_CHUNK`; anything
   else (including `DOWNLOAD_MODE_FILE` / `DOWNLOAD_MODE_LDIFF`, which need the
   7z/hdiff paths v1 lacks) exits `1` instead of failing later at `getBuild`.
@@ -356,6 +370,207 @@ legacy in-install `girpr.lock` (`purge::keep_set`); the cleaned blacklist is a s
 
 **Resume.** Each write mode resumes in the way that suits its write direction — see
 **The write modes — and how each spends disk** below for the one statement of it.
+The separate, opt-in session-record layer is described in **Fast resume — session
+record** below: it skips whole files already verified in an earlier session and
+does not replace either byte-level resume path.
+
+## Fast resume — session record
+
+Fast resume records a *patching session* so a later run can avoid re-reading and
+re-hashing whole files that the recorded session already verified against a
+specific target. It is an explicitly opt-in layer above the byte-level resume
+in **The write modes — and how each spends disk** below; the file is the atom
+here, and there is no chunk- or byte-range resume in this layer.
+
+**The two opt-ins and the three invocation modes.**
+
+| Invocation | Reads record? | Writes/updates record? | Config source | API source |
+|---|---|---|---|---|
+| plain run | no — discards it with a warning | no | CLI flags | live |
+| `--fast-resume` | yes, if compatible | yes | CLI flags; must match the record | live, compared to the recorded identity |
+| `--resume` | yes, required | yes | the record | live, compared to the recorded identity |
+
+`--fast-resume` composes with every existing flag — it is a recorder mode.
+`--resume` is **exclusive among output-affecting flags**: combining it with any
+flag that can change the plan, the bytes, the version claim or the exit code is
+a usage error (exit `1`). The environmental flags — `--game-path`, `--jobs` /
+`--io-threads`, `--chunk-window`, `--hyp-base` / `--sophon-base`, `--output`
+and the four log flags — remain settable with `--resume` and are never a
+rejection reason; they are operational inputs, not fingerprint inputs. The two
+opt-ins conflict with each other. Both still query the live APIs exactly as an
+unflagged run does: the record holds configuration and verified paths, never
+API responses or file bytes. `--resume` reuses the *configuration* and the
+*verified set*, not bytes fetched earlier.
+
+`--biz` is output-affecting, so under `--resume` it comes from the recorded
+fingerprint: `Args::biz` is `Option<Biz>` with
+`#[arg(required_unless_present = "resume")]`. `--game-path` stays required
+because it locates the install and therefore the record. Recorded values are
+still re-parsed through the normal `parse_audio_selection`, `PathScope::new`,
+`Limits` and repair-mode validation, so a corrupt record cannot bypass input
+validation.
+
+**State file, name and keep rule.** The record is
+`<game-dir>/girpr_fast_resume.redb` (`STATE_FILE` in `app/fast-resume/`), an
+ordinary root artifact inside the install. It also has an empty sidecar,
+`<game-dir>/girpr_fast_resume.redb-lock` (`STATE_LOCK_FILE`), which is tried
+non-blockingly before redb is opened so a second writer is refused immediately
+instead of waiting on redb's byte-range lock. Both exact root-relative names
+are in `purge::keep_set()` alongside `config.ini`, `girpr.lock` and
+`pkg_version`, so girpr's own `--purge-*` passes never delete them. The install
+path is implicit in the location and is never recorded. No `*_persist` rule
+applies to either file; `is_verification_state_file` is unchanged.
+
+**Schema, storage and version gates.** The record is a `redb` database with
+`postcard` values, following `tools/sync/cache/`: two tables are created at
+open, `meta` (one row per independently updatable field) and `files` (one row
+per verified path). Every value is `[u8 fmt][postcard row]`, where `fmt` is
+`FMT_V2`.
+
+```text
+meta table:  key &str -> postcard value
+  "schema"          u32             # STATE_VERSION, rejects an unknown layout
+  "config_revision" u32             # CONFIG_REVISION, rejects stale config semantics
+  "fingerprint"     Fingerprint     # the output-affecting configuration
+  "target"          TargetIdentity  # the compact API-derived target identity
+  "session_end"     i64             # exact-nanosecond end of the recorded session
+
+files table: key &str (/ separated relative path) -> postcard VerifiedRec
+  [u8 fmt][VerifiedRec { size: u64, mtime_ns: i64 }]   # nothing else
+```
+
+`STATE_VERSION` guards the database layout and `CONFIG_REVISION` guards the
+meaning of the fingerprint fields; both are checked from one meta snapshot
+before any row is trusted. An unknown value of either, or a corrupt database,
+is discarded with a warning and replaced by a fresh run under `--fast-resume`;
+under `--resume` an unusable record is a usage error and is kept for
+inspection. An ordinary program update alone does not invalidate a record.
+Writes go through one `StateWrite` handle: mutations are batched on a count,
+a byte total or a time interval (`COMMIT_BATCH`, `COMMIT_BYTES`,
+`COMMIT_INTERVAL`) and committed durably, and read-your-own-writes applies
+inside the batch. Reads use one `ReadTransaction` for a whole stat-validation
+pass. `discard_best_effort` closes the handle and sidecar before removing the
+files.
+
+**Fingerprint — recorded versus environmental.** `Fingerprint::differences`
+names every field that changed, so a mismatch says which flag to fix rather
+than reporting a hash. Recorded and compared: `biz`; `audio` (sorted canonical
+codes); `audio_explicit`; `include` / `exclude` (compiled canonical globs);
+`max_files`, `max_delete_bytes`, `max_download_bytes`, `max_write_bytes`,
+`max_verified_download_bytes`, `max_verified_write_bytes`, `max_ram_bytes`;
+`repair_mode` and `repair_mode_explicit`; `with_persistent`; `check_only`,
+`purge_only`, `dry_run`, `print_plan`; `scan`; `purge_before`, `purge_after`;
+`fail_fast`; `plan_out_requested` (the artifact's presence, not its path); and
+`persistent_dispatch_override`, a hidden test seam that production never sets
+so a test cannot silently reuse a production record. Not recorded and not
+compared: `game_dir`, `jobs`, `chunk_window`, `backoff`, `hyp_base_override`,
+`sophon_base_override`, `output`, `plan_out`'s path and all four log settings
+(the last four are read in `src/main.rs` before `into_ctx`). Changing any of
+those between sessions never rejects a resume or invalidates a record. A
+state file is a record of a session, not a second hand-maintained config
+surface.
+
+**Target identity and a live roll.** `TargetIdentity::differences` compares
+only the API-derived values that can invalidate the verified set: `biz`,
+`branch`, `package_id`, `latest_tag` (`GameBranchPackage.tag`),
+`latest_build_id` / `latest_build_tag` (`ChunkBuild`), `diff_tags`,
+`exe_file_name`, `default_download_mode`, the cleaned audio directories
+(`audio_scan_dir`, `audio_res_dir`, `audio_cache_dir`), the effective `audio`
+set, `ignore` / `blacklist`, a content hash of the deprecated-name list
+(`deprecated_list_hash`; that response has no version field), the patch-build
+`patch_build_id` / `patch_id` / `patch_tag`, and — under `--with-persistent` —
+`DispatchIdentity`: `game_version` compared by minor version (as
+`dispatch::check_minor_version` does), `codename`, the four revision fields,
+the four hash fields, and `manifest_digests[].expected_md5` /
+`expected_size` / `mirror_rel`. Not stored: full API responses, `GameConfig`,
+`ChunkBuild` manifest lists, manifest file lists, URL prefixes, deprecated-file
+contents, dispatcher payloads, channel/server names, or the on-disk
+`config.ini` version (which changes *because* patching progresses).
+
+Both opt-ins query the live APIs and compare fresh metadata to the recorded
+identity after the plan-phase fetch and before any mutation. `identity_differences`
+counts only positive evidence: a skipped or failed best-effort observation
+(the deprecated list or `getPatchBuild`) is absence of evidence and never a
+roll. A difference in any identity field is a roll — the recorded verdicts
+describe different bytes — so `Session::note_target_roll` warns, best-effort
+discards the record and makes this run proceed normally against the new
+target. `--resume` loses its configuration along with the record on a roll and
+must be re-issued as a normal flagged run. A metadata/network failure, a
+ceiling refusal or a record I/O error never deletes evidence.
+
+**Which repair outcomes earn a row.** `SessionRecorder::note` accepts only
+`RecorderOutcome::Skipped` (a planned file already correct) and
+`RecorderOutcome::Repaired` (a final whole-file MD5 gate passed). `DryRun`,
+`Stopped`, failed attempts, check-only verdicts (read-only runs never write a
+record), and hotfix files whose persistent verification did not pass are not
+recorded. Persistent assets whose own `hotfix_is_intact` /
+`verify_manifest_bytes` check passed are recorded like base files, since
+`with_persistent` is part of the fingerprint. The set deduplicates: one path
+earns one row no matter how many attempts proved it.
+
+**The stat guard.** A row is trusted on a later run only while its size **and**
+exact-nanosecond mtime still match. On resume, `stat_validated_rels` stats
+every verified path on the blocking pool, `jobs` wide, following symlinks;
+a missing file, a failed stat, a size or mtime difference, or a recorded mtime
+too close to `session_end` to rule out a same-tick rewrite
+(`mtime_predates_session_end`, `COARSE_MTIME_TICK_NS` = two seconds) makes the
+file unverified — it goes back into the plan and, in writable modes, its row
+is queued for removal in one transaction. No hash is taken just to re-check a
+verified row. The residual is the one `reusable_verdict` already documents:
+a store that never advances mtime, a tick coarser than two seconds, or a writer
+that backdates mtime can still hide a same-size content change.
+
+**Filtered plan versus full plan.** The surviving verified rels are applied as
+a filter *before* the scan and the repair loop: `RepairPlan::filter` produces
+the view fed to `scan::scan_plan` and `file::repair_all`, while the full plan
+is kept for `SUMMARY total`, purge keep-sets and plan publishing. Verified
+files are counted in `files_skipped` without being read, so `download_bytes`,
+`write_bytes` and `scan_bytes` fall and the separate `resume_skipped` figure
+rises. That figure is reported only after a successful record commit.
+
+**Lifecycle on later runs.**
+
+| Event | Action |
+|---|---|
+| Neither flag, record exists | Delete it, warn on stderr that a resume record was discarded; otherwise unchanged. The warning is a `tracing::warn!`, not a `SUMMARY` key, so the unflagged line stays byte-identical |
+| Neither flag, no record | Nothing |
+| `--fast-resume`, no record | Fresh run; write a record before `execute_phase` returns (under the lock) |
+| `--fast-resume`, record compatible | Load verified rows, apply the stat guard, skip survivors, update rows |
+| `--fast-resume`, config mismatch | Exit `1`, name the differing fields, **keep** the record |
+| `--fast-resume`, `STATE_VERSION` / `CONFIG_REVISION` mismatch or corrupt database | Warn, discard, fresh run |
+| `--fast-resume`, live target identity rolled | Warn, discard, fresh run against the new target |
+| `--resume`, valid record | Use recorded config; still query live APIs; apply target comparison and stat guard; skip survivors |
+| `--resume`, live target identity rolled | Warn, discard, fresh run with CLI flags now required |
+| `--resume`, missing / corrupt / incompatible record | Exit `1` with the reason; keep a corrupt file for inspection |
+| Verified row's size or mtime changed | Remove that row in a transaction; the file is no longer skipped |
+| Record write / commit fails | Exit `3`, report the path; the install is already patched, so this is a write-class failure |
+| Fatal `Err(RunFailure)` | Leave the record untouched |
+| Exit `3` from per-file failures, or exit `5` from a limit | Keep the partial verified rows, so a later resume can finish the remaining files |
+| `--check-only` / `--dry-run` / `--print-plan` | Never write a record; a read-only run still applies the "neither flag" discard rule |
+
+Deletion and validation happen in `session::prepare`, called from `run()`
+after argument validation and before `plan_phase`, so a bad CLI invocation
+cannot destroy evidence. A failed delete is a warning, never a run failure.
+
+**Where the store happens.** `session::store` is called by `finish_with_store`
+on every normal `execute_phase` return, while the single-writer install lock is
+still held; success, the per-file exit `3` and a runtime exit `5` all persist,
+while a fatal `Err(RunFailure)` and the early `--check-only` / `--purge-only` /
+`--print-plan` returns never write a record. A crash between a file's gate and
+the commit loses a row — one extra verification next time — and can never
+record a file whose gate did not pass. Storing from `run()` afterwards would be
+unprotected against a concurrent run, so the lock placement is part of the
+contract.
+
+**Non-goals and residual.** The record is binary and internal: no human-readable
+form, no JSON export, no diagnostic or log fields. There is no byte-range
+resume in this layer and no cross-machine state. `--resume` still calls the
+live APIs, and a roll invalidates the record — no full API snapshot is stored.
+A same-size, same-mtime content change is not detected (the stat-guard
+residual above). The `.redb` file and its `-lock` sidecar are extra,
+manifest-unknown files inside the install, protected only by their exact
+`keep_set()` entries; there are no backups or snapshots of the record — an
+unusable database is discarded, not archived. `--scope-profile` stays deferred.
 
 ## Requirements / build / usage
 
@@ -445,7 +660,9 @@ cargo build --release
 | Flag | Default | Meaning |
 |---|---|---|
 | `--game-path <DIR>` | (required) | Install dir (`config.ini`, `*_Data`, …) |
-| `--biz <BIZ>` | (required) | `hk4e_cn` \| `hk4e_global` \| `hk4e_bilibili` |
+| `--biz <BIZ>` | required unless `--resume` | `hk4e_cn` \| `hk4e_global` \| `hk4e_bilibili`. Under `--resume` the value comes from the recorded fingerprint instead |
+| `--fast-resume` | off | Record this run's output-affecting configuration and verified files in `<game-dir>/girpr_fast_resume.redb`, reusing compatible rows from an earlier session. Composes with every other flag; a later unflagged run discards the record with a warning. Conflicts with `--resume` |
+| `--resume` | off | Resume from the session recorded in `<game-dir>/girpr_fast_resume.redb`: `--biz` and every other output-affecting value come from the record, which is required. Exclusive with all output-affecting flags and with `--fast-resume`; environmental flags (`--game-path`, `--jobs`/`--io-threads`, `--chunk-window`, `--hyp-base`/`--sophon-base`, `--output` and the log flags) remain settable. A missing or incompatible record is a usage error (exit `1`). Live APIs are still queried |
 | `--audio <LANG>`… | keep current, else `en-us` | Repeatable: `zh-cn`, `en-us`, `ja-jp`, `ko-kr` (case-insensitive, `_` accepted for `-`; display names `chinese`/`english`/`english(us)`/`japanese`/`korean` also work); `none` = game-only (overwrites scan file) |
 | `--jobs <N>` | `4` | Concurrent **files**, each with its own bounded staged-disjoint chunk window (`--chunk-window`), so HDD writes stay non-contending; ordering-sensitive layouts stay sequential. SSD 4–8, HDD 1–2. Bounds in-flight file tasks, not tokio worker threads; a value above the host's parallelism warns and still runs. Values above `1024` are a usage error (exit `1`). `--io-threads` is a deprecated alias |
 | `--chunk-window <N>` | `4` | Concurrent **chunk writes inside one file** for a disjoint staged layout. The default `4` keeps HDD writes from contending; raise it on SSD to overlap more decode and network work. Independent of `--jobs`, bounded to `1–16`; values above `16` are a usage error (exit `1`) |
@@ -599,7 +816,9 @@ renderer consume the leaf directly, and the plan modules no longer import the
 scope tier. The "an `--include` selected nothing" rule and its typed diagnosis
 live here too; this binary keeps the usage-error mapping, the fetch, the purge
 walk, the publish and every emitted byte, so no report key, wording or flag
-condition moves. It re-exports nothing from the binary.
+condition moves. `RepairPlan::filter` gives a later fast-resume run a view of
+the verified subset without changing the full plan, which still answers
+`SUMMARY total`, purge keeps and publishing. It re-exports nothing from the binary.
 `crates/model/` supplies the region
 identity, ids, channel tuples and base URLs to this binary and `gircap`; each
 keeps its own resolve policy, override seam and URL builders, so no region
@@ -645,7 +864,12 @@ vocabulary that codec stores. `girsync` consumes it directly under a module
 alias, and the NDJSON converter names it directly too, so an
 edit to a planner, command or other girsync subsystem leaves the cache and its
 `redb`/`postcard`/`tempfile` tree cached; the cache wire format is pinned by
-literal-byte tests.
+literal-byte tests. `app/fast-resume/` holds girpr's own session record in the
+same mechanics — a redb `meta`/`files` schema, a `FMT_V2` postcard codec with a
+literal-byte pin, two version gates, a fail-fast sidecar lock and durable
+batched writes through `StateWrite`. The facade reaches it directly, so an edit
+to repair, CLI or report leaves the native `redb`/`postcard` tree cached; no
+CLI flag, API client or repair path crosses into the leaf.
 `app/lock/` holds this binary's single-writer
 run lock — the OS advisory lock, its FNV key and the no-follow body guard; the
 repair and the lock-only integration tests depend on it directly, while the dev

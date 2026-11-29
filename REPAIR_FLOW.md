@@ -59,6 +59,7 @@ Colour legend used in flowcharts:
 | 20 | L4 | Module / crate dependency map | flowchart |
 | 21 | L4 | Resume state machine — same install, next run | stateDiagram-v2 |
 | 22 | L3 | `--check-only` verification detail | flowchart |
+| 23 | L4 | Fast-resume session state machine | stateDiagram-v2 |
 
 ---
 
@@ -119,6 +120,12 @@ rg -n 'pub fn resolve_mode|fn resolve_mode_from_target' app/repair-policy/src/li
 # 20-22  leaves, resume, check-only
 rg -n 'pub use girpr_' src/lib.rs
 rg -n 'pub async fn verify_plan|pub fn verify_persistent|enum DigestSource' src/repair/phases/check.rs
+
+# 23  fast-resume session state
+rg -n 'pub fn prepare|pub fn store|fn note_target_roll|fn stat_validated_rels|fn row_survives_stat|fn fingerprint_of|fn target_identity_of|fn identity_differences|struct Session|enum SessionMode|struct SessionRecorder|COARSE_MTIME_TICK_NS' src/repair/session.rs
+rg -n 'STATE_FILE|STATE_VERSION|CONFIG_REVISION|FMT_V2|struct StateDb|struct StateWrite|pub fn state_path' app/fast-resume/src
+rg -n 'pub fn filter' app/repair-plan/src/plan.rs
+rg -n 'fn finish_with_store|fn apply_run_flags|session::prepare|note_target_roll' src/repair/mod.rs
 ```
 
 ---
@@ -1183,6 +1190,81 @@ flowchart TD
 **Note**: with `--scan`, the plan-phase scan already hashed each file, so a same-length
 content change *after* the scan can be reported intact. A fresh check of current bytes
 must omit `--scan`.
+
+---
+
+## 23. L4 — Fast-resume session state machine
+
+Diagram 21 is the **byte-level** story: after an interruption a write mode resumes
+a partially written file — in place by re-verification, in temp mode by the
+retained `*_tmp` prefix. This diagram is a **separate, opt-in layer**: an
+`app/fast-resume/` record of whole-file verdicts that lets a later run skip a
+file without reading it at all. It never resumes a partial file and does not
+replace either byte-level path; both end at the whole-file MD5 gate that guards
+the `config.ini` bump. `README.md` is the authority for its flags, `SUMMARY`
+keys and exit classes.
+
+```mermaid
+stateDiagram-v2
+    [*] --> prepare: repair::run calls session::prepare before plan_phase
+
+    state "plain run — neither opt-in" as Plain
+    state "SessionMode::Plain" as PlainMode
+    state "discard_best_effort + tracing::warn! (stderr only)" as Discard
+    state "StateDb::open_existing → read_meta / snapshot_files" as Load
+    state "fingerprint_of + Fingerprint::differences" as Fp
+    state "SessionMode::Fresh" as Fresh
+    state "SessionMode::Reuse" as Reuse
+    state "identity_differences / Session::note_target_roll" as Roll
+    state "SessionMode::Discarded" as Discarded
+    state "stat_validated_rels → row_survives_stat / mtime_predates_session_end" as Guard
+    state "RepairPlan::filter → scan::scan_plan → file::repair_all" as Filtered
+    state "note_outcome → SessionRecorder::note (Skipped or Repaired)" as Record
+    state "session::store via finish_with_store (StateWrite, Durability::Immediate)" as Store
+    state "StoreOutcome — written, reused or updated" as Outcome
+    state "RunFailure::write → exit 3 (record commit)" as WriteFail
+    state "exit 1 usage — mismatch or unusable record" as Usage1
+    state "exit 0, per-file 3 or runtime 5 with the record kept" as Finish
+
+    prepare --> Plain: ctx.fast_resume and ctx.resume both false
+    Plain --> PlainMode: no record
+    Plain --> Discard: state_path or lock sidecar exists
+    Discard --> PlainMode: unflagged SUMMARY byte-identical
+
+    prepare --> Load: --fast-resume or --resume
+    Load --> Fresh: no record, or STATE_VERSION / CONFIG_REVISION rolled (warn)
+    Load --> Fp: meta rows and verified rows read, handle dropped
+    Fp --> Reuse: compatible fingerprint
+    Fp --> Usage1: --fast-resume config mismatch, or --resume record no longer matches
+
+    Reuse --> Roll: identity_differences after fetch_plan_network
+    Roll --> Discarded: warn + discard_best_effort (a delete failure is a warning)
+    Reuse --> Guard: no roll
+    Guard --> Filtered: survivors only; dropped rows queued on writable runs
+    Filtered --> Record: Repaired::Skipped or Repaired::Repaired
+    Fresh --> Record
+    Record --> Store: finish_with_store while the install lock is held
+    Store --> Outcome: resume_state and resume_skipped appended to SUMMARY
+    Store --> WriteFail: open or commit failure
+    Outcome --> Finish
+    Discarded --> Finish: normal fresh run (CLI flags required again under --resume)
+    PlainMode --> Finish
+    Usage1 --> [*]: record kept for inspection
+
+    note right of Guard
+        exact size plus exact mtime_ns; a recorded mtime
+        within COARSE_MTIME_TICK_NS of session_end is re-read
+    end note
+    note right of Store
+        success, per-file 3 and runtime 5 all persist;
+        a fatal Err(RunFailure) leaves the record untouched
+    end note
+```
+
+`Args::into_ctx` takes `biz` and every other output-affecting value from the
+recorded `Fingerprint` under `--resume`; a plain or `--fast-resume` run takes
+them from CLI flags. Both opt-ins still query the live APIs, so the identity
+check above is the only thing that can invalidate a reused record after a roll.
 
 ---
 
