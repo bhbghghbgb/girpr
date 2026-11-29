@@ -21,7 +21,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T05 | `tasks/T05-gircap-codedocs.md` | completed | `docs(capture): correct emit, blobs and manifest module comments`; `docs(capture): correct select, hyp, config and orchestration comments`; `docs(capture): align http/hash/test-support comments and fixture URLs`; `docs(capture): retire the remaining run::capture migration headers` | 21 files, comment lines only (git diff filtered scan clean); gircap check clean with 0 warnings; F09 selfcheck A-ID header converged to A1–A23 with "every recorded id is fatal, exit 3"; literal CDN strings labelled as pinned recorded-capture fixtures (one 404 confirmed); claims agree with T04's prose. No code/contract/test change. |
 | T06 | `tasks/T06-girsync-prose-docs.md` | completed | `docs(sync): revalidate the girsync manual and complete the anchor sweep`; `docs(sync): align design notes with the current invariants`; `docs(sync): verify the cache-json converter contract` | Findings anchors had drifted; revalidated real anchors/symbols. Fixed the stale converter temp name (girpr-cache-convert → code-derived girpr-cache-json) and reduced six duplicated passages plus the shared-leaf paragraph to one owner each. CACHE_VERSION=4 verified at cache/src/schema.rs; girsync check green, nextest 452 + 7 passed. |
 | T07 | `tasks/T07-girsync-codedocs.md` | completed | `docs(sync): correct cache protocol and digest comments`; `docs(sync): correct planner, apply and effective-phase comments`; `docs(sync): align config/util/test comments with current names` | Comments only; fixed F11–F13 plus a repeated CACHE_VERSION literal and a stale cross-binary --jobs claim. girsync check clean, diff comment-only, nextest 452 passed / 0 skipped (plus cache-json 7 passed). No behaviour or published bytes changed. |
-| T08 | `tasks/T08-research-projects-docs.md` | todo | — | — |
+| T08 | `tasks/T08-research-projects-docs.md` | pending review | `docs(research): reconcile the persistent-Sophon report, channels and fixtures`; `docs(research): sync the real-install launch notes`; `docs(research): verify the minimal-Sophon conclusions`; `docs(research): converge cross-tree wording` | All in-scope URLs checked (tracker 403 labelled historical; all others live with recorded byte lengths); every source citation matched at its pin and converted to symbol+search (zero path:line citations remain); 3164/3168 resolved by ownership; F06 Properties/ segment fixed; fixtures and generated extracts untouched. |
 | T09 | `tasks/T09-product-and-shared-crate-codedocs.md` | todo | — | — |
 | T10 | `tasks/T10-test-infra-and-global-link-sweep.md` | todo | — | — |
 
@@ -52,7 +52,7 @@ table with a one-line reason in persistent context below.
 | F03 | T01 | The validation recipe `cargo nextest run -E 'binary(cli_contract)'` matches 0 tests; use `binary(contracts)` for contract checks (T10/plan scope). | proposed |
 | F04 | T02 | README `--jobs` row still says chunks per file are sequential ("HDD-friendly"), contradicting `--chunk-window` and `src/repair/file/mod.rs`; the README CLI authority should carry the current staged-disjoint-window rule (T01-owned doc; route for correction). | proposed |
 | F05 | T02 | The three `HoYoPlayClient.cs` SHA line-range links cited in D01 are stale even at their pin, and the other Starward links carry the old SHA; T09 owns these code comments and should use symbol lookups or pinned-and-rederived ranges. | proposed |
-| F06 | T02 | Verify and fix the missing `Properties/` segment in the Collapse `launchSettings.json` citation in the Sophon research tree (§8.4; T10 scope). | proposed |
+| F06 | T02 | Verify and fix the missing `Properties/` segment in the Collapse `launchSettings.json` citation in the Sophon research tree (§8.4; T10 scope). | done |
 | F07 | T03 | README's `--sophon-base` row names only `getBuild`; the code also routes the best-effort `getPatchBuild` stale-sweep call through that base. Consider naming it for completeness (T01-owned doc). | proposed |
 | F08 | T03 | D04 still restates exit codes and SUMMARY keys in full tables rather than pointing only to README. Likely declinable because they are contracts, not inventory counts; flagged for review. | proposed |
 | F09 | T04 | `tools/capture/src/emit/selfcheck.rs` header still says "The A1–A17 assertion log" and a comment says the spec exits non-zero only for A1–A14, while the module emits A19/A21–A23 and the spec makes every recorded id fatal (T05 scope; code comments outside T04). | done |
@@ -62,6 +62,10 @@ table with a one-line reason in persistent context below.
 | F13 | T06 | `tools/sync/tests/sync.rs` conversion-temporary fixture names still spell `girpr-cache-convert-…`; valid reserved `girpr-cache*` names but no longer match the converter prefix — retarget or label illustrative (T07/fixtures scope). | done |
 | F14 | T07 | Remaining "used to live in …" migration headers in girsync comments (test-support/src/lib.rs, tests/common/mod.rs, tests/lazy/*, tests/output.rs) could be converged to current fact plus reason; left in place because they already carry the rationale for the split. Decide in the final sweep. | proposed |
 | F15 | CP4 | Root README's shared-leaf map names `gircap` and `cache-json` as `crates/cli/` consumers but omits girsync, although `tools/sync/Cargo.toml` depends on `girpr-cli` and `src/main.rs` calls `parse_or_report_error(..., 2, ...)`; the girsync README is code-correct, the root authority is stale (T01-owned doc / final sweep). | proposed |
+| F16 | T08 | Six research-doc pointers cite docs/01 §6.4.x/§6.2.x and docs/03 §7.x.y subsection numbers that no longer exist in the core docs; converge to §6/§7 or named anchors once the core-doc owners confirm the replacement content. | proposed |
+| F17 | T08 | If the tracker-Evidence label should live inside the generated file, regenerate `notes-short/torrent-summary.md` from its gitignored source dump; generated extracts must not be hand-edited (authority README is already labelled). | proposed |
+| F18 | T08 | Issue #19's body concerns silent manifest updates causing redownload, not literally a `res_revision_eternal` dual-write rule; the stronger original claim was softened in notes/04 — review only if it must be preserved verbatim elsewhere. | proposed |
+| F19 | T08 | The four `.gitmodules` clone URLs (§8.2) were not re-fetched over HTTP (outside T08's boundary); submodules are present at recorded gitlinks. Route the availability check to T10. | proposed |
 
 ## Final sweep
 
@@ -143,3 +147,16 @@ decisions and reasons. No dates, session ids, commit hashes or machine paths.
   reservation; shared-leaf ownership is root README's authority (T01-owned).
   The converter temp name is code-derived `girpr-cache-json-<random>.redb`
   (`JSON_TEMP_PREFIX`), not the old `girpr-cache-convert-…` spelling.
+- T08 authority map (for T10 and the final sweep): per-biz manifest row counts
+  (2631 res + 533 data + 4 silence = 3168/biz) belong to
+  `persistent-sophon-research/CHANNELS.md` § "NDJSON schema"; the 3164 figure is
+  a 2026-11-23 res+data-only measurement kept with context in the Sophon README
+  §2.3 and its condensed FINDINGS. Fixture digests/provenance belong to
+  `samples/FIXTURES.md`; launch findings/procedure to `notes/00`–`05` and
+  `notes/PROCESS.md` (research README is an index); minimal-Sophon
+  conclusions/reproduction to that tree's README/PROCESS. The
+  `http://bt.t-ru.org/ann` tracker returned 403 and is labelled historical
+  evidence in the authority README; generated `*-short/` extracts were not
+  hand-edited. The missing `Properties/` segment (F06) is fixed against the
+  pinned Collapse checkout, and no `path:line` citation remains in the three
+  trees. The named 0x1A control characters were already absent on arrival.
