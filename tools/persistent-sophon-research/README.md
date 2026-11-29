@@ -11,7 +11,8 @@ they are not Persistent hotfixes.
 This is a definitive answer for `hk4e_global` at the timestamp below, obtained
 by querying the live API directly (not by inferring from Collapse's client-side
 gate). The nuance from docs/01 §6 remains true and is now explained: Collapse's
-`Repair.cs:167` gate (`string.IsNullOrEmpty(asset.AssetIndex.remoteURL)`) is a
+`isUseSophonDownload` gate in `Repair.cs`
+(`string.IsNullOrEmpty(asset.AssetIndex.remoteURL)`) is a
 **client-side routing decision**, but it happens to align with the server's
 data layout: hotfix bytes exist only on the plain-HTTP dispatcher CDN.
 
@@ -65,7 +66,7 @@ own timestamp.
 `config_master.json` contains a base64 Collapse-magic blob: signature
 `Collapse`, flags `0x1` (Brotli, unencrypted), compressed 610 B, decompressed
 606 B — a PKCS#1 DER RSA-1024 private key, `BitSize=128`. This unwraps
-(`DataCooker.cs:41-83,94-185`) the base64 blobs in `config_GIGlb.json`
+(the `ServeV3Data` overloads in `DataCooker.cs`) the base64 blobs in `config_GIGlb.json`
 (flags `0x101` = Brotli + RSA-encrypted). Recovered fields:
 
 ```
@@ -75,11 +76,12 @@ DispatcherKeyBitLength = 256
 DispatcherKey = <1679-char RSA XML; sha256 30dc57baac2fd34c…>
 ```
 
-The live `DispatcherKey` XML is **byte-identical** to the copy embedded in
-`GenshinSlimmer.ps1:902` (verified by `fetch_metadata.py`,
-`live_dispatcher_key_matches_genshinslimmer_copy: true`). Note the PS snippet at
-line 918 uses an outdated unwrapping shape (`FromXmlString(base64(Key))`); the
-2026 metadata uses the magic blob, which our script handles.
+The live `DispatcherKey` XML is **byte-identical** to the `$dispatchRsaXml` value
+in the pinned `GenshinSlimmer.ps1` (verified by `fetch_metadata.py`,
+`live_dispatcher_key_matches_genshinslimmer_copy: true`). Its dynamic-seed snippet
+uses an outdated unwrapping shape (`FromXmlString(base64(Key))`); the 2026
+metadata uses the magic blob, which our script handles. Find both with
+`rg -n 'dispatchRsaXml|FromXmlString' reference-projects/GenshinSlimmer/GenshinSlimmer.ps1`.
 
 ### 2.2 Live dispatcher — `2026-11-23T13:34:55Z`
 
@@ -123,11 +125,16 @@ Decoded values (field numbers from `GenshinGateway.proto`):
 | `https://autopatchhk.yuanshen.com/client_design_data/7.2_live/output_49419538_604495f667/client/General/AssetBundles/data_versions` | 200 | `application/octet-stream;charset=UTF-8` | 71416 | `09f2c366…` ✅ exact |
 | `…/StandaloneWindows64/base_revision` | 200 | `application/octet-stream` | 19 | body `49008628 644b3d946e` |
 
-Parsed: **2631** res rows + **533** data rows = **3164** dispatcher rows. Live
-schema keys: `remoteName`, `md5`, `hash` (XXH64 hex), `fileSize`, plus
+Parsed: **2631** res rows + **533** data rows = **3164** res+data rows — the
+2026-11-23 probe measurement (it captured the silence descriptor but did not
+fetch the silence manifest). The authority for row counts across the three
+research trees is `CHANNELS.md` § "NDJSON schema": adding the 4 silence rows
+gives **3168** per biz in the later three-biz gate.
+
+Live schema keys: `remoteName`, `md5`, `hash` (XXH64 hex), `fileSize`, plus
 `category` (496 rows), `isPatch` (10 rows), `localName` (2 rows). Note:
 docs/01 §6.4.4 says `isPatch` never comes from the manifest because Collapse's
-`PropertyVersioning.cs:29-30` marks it `[JsonIgnore]` — the **server does send
+`PropertyVersioning.cs` marks that field `[JsonIgnore]` — the **server does send
 it** (10 rows), Collapse simply discards it. Those 10 server-flagged rows:
 
 ```
@@ -168,8 +175,9 @@ https://autopatchhk.yuanshen.com/client_app/sophon/chunks/cxhpq4g4rgg0/msj5r4DqS
 
 ## 3. The decisive cross-match
 
-`crossmatch.py` normalizes Sophon paths the way Collapse maps dispatcher
-`remoteName`s (`Fetch.Persistent.cs:239-278`): strip `GenshinImpact_Data/`,
+`crossmatch.py` normalizes Sophon paths the way Collapse's
+`GetRelativePathByRemoteName` in `Fetch.Persistent.cs` maps dispatcher
+`remoteName`s: strip `GenshinImpact_Data/`,
 strip `StreamingAssets/AssetBundles/` for `blocks*.blk`, strip
 `StreamingAssets/` otherwise. `hotfix_check.py` then compares **MD5s across all
 15 advertised manifests** (5 per build × builds 7.2.0, 7.1.0, 7.0.0).
@@ -230,24 +238,31 @@ for genuine hotfixes.
 
 * `reference-projects/Collapse` — Sophon is implemented in `Hi3Helper.Sophon`
   and used by the launcher's install/update/predownload paths. The GI repair
-  path explicitly overrides Sophon assets with dispatcher assets:
-  `Fetch.Persistent.cs:188-193` assigns `remoteURL`/`remoteURLAlternative` from
-  dispatcher URLs; `Repair.cs:167` then routes on `remoteURL` being empty.
-  No code fetches a Sophon manifest for Persistent files. Collapse's test
-  harness (`Hi3Helper.Sophon/Test/SophonUpdatePreload/launchSettings.json:5`)
-  references `getPatchBuild` with `ScatteredFiles` URLs — a version-update
-  workflow, not the dispatcher hotfix path.
-* `reference-projects/Starward` — Sophon only (`HoYoPlayClient.cs:534-612`,
-  `GameInstallService.cs`, `Sophon.proto`). Zero `Persistent`/`hotfix` handling;
-  no dispatcher client at all.
-* `reference-projects/GenshinSlimmer` — dispatcher-only; its protobuf parser
-  (`Parse-ProtoFields`, 860-884) and `query_cur_region` call (901-991) match our
-  live findings. No Sophon usage.
+  path explicitly overrides Sophon assets with dispatcher assets: the
+  `remoteURL`/`remoteURLAlternative` assignments in `Fetch.Persistent.cs` use
+  dispatcher URLs; the `isUseSophonDownload` gate in `Repair.cs` then routes on
+  `remoteURL` being empty. No code fetches a Sophon manifest for Persistent
+  files. Collapse's test harness at
+  `Hi3Helper.Sophon/Test/SophonUpdatePreload/Properties/launchSettings.json`
+  (the `SophonUpdatePreload` profile's `commandLineArgs`) references
+  `getPatchBuild` with `ScatteredFiles` URLs — a version-update workflow, not
+  the dispatcher hotfix path.
+* `reference-projects/Starward` — Sophon only (`GetGameChunkBuildAsync` and
+  `GetGameSophonPatchBuildAsync` in `HoYoPlayClient.cs`, `GameInstallService.cs`,
+  `Sophon.proto`, all in the pinned checkout). Zero `Persistent`/`hotfix`
+  handling; no dispatcher client at all.
+* `reference-projects/GenshinSlimmer` — dispatcher-only; its `Parse-ProtoFields`
+  function and the `query_cur_region` call inside `Get-LiveServerRevisions`
+  match our live findings. No Sophon usage.
 * `reference-projects/GI-Live-Hotfix-Downloader` — dispatcher-only; writes
-  `GenshinImpact_Data/Persistent` from `res_versions_external`
-  (`Tools/Release.cs:45-55`). No Sophon usage.
+  `GenshinImpact_Data/Persistent` from `res_versions_external` (the `targetDir`
+  block in `Tools/Release.cs`). No Sophon usage.
 
-No counterexample found in any reference project.
+No counterexample found in any reference project. All `reference-projects/*`
+citations here are to the pinned local checkouts recorded in `.gitmodules` (the
+local ground truth); the `Hi3Helper.*` files live in Collapse's nested
+submodules. Locate a cited symbol with a targeted search, e.g.
+`rg -n 'GetRelativePathByRemoteName|IsRequireForcePersistent' reference-projects/Collapse/CollapseLauncher/Classes/RepairManagement/Genshin`.
 
 ## 5. Web research (fact vs speculation)
 
@@ -297,7 +312,7 @@ not the basis of the conclusion — the live byte comparison is.
 * **The 1661 overlap is not a counterexample.** Those are base-install files
   (`StreamingAssets/AssetBundles/…`, audio `.pck` under `AudioAssets/`) whose
   bytes are identical to dispatcher entries. Collapse's `IsRequireForcePersistent`
-  (`Fetch.Persistent.cs:200-211`) forces a dispatcher file into `Persistent/`
+  in `Fetch.Persistent.cs` forces a dispatcher file into `Persistent/`
   only when the local base path has a **different MD5** — exactly our 369+7
   hotfix set. Sophon covers the base half; HTTP covers the hotfix half.
 * **Client-side gate remains.** docs/01 §6 correctly states Collapse always
@@ -321,8 +336,8 @@ See `FINDINGS.md` for the concise version. Short version:
    though Collapse does not use it. girpr can adopt ranged/resumable full-file
    downloads as an improvement without changing the design.
 4. All 376 hotfix-only rows need plain HTTP; at current revision that includes
-   ten `[isPatch]` rows and seven new-only files. The alt URL must be kept
-   (`Fetch.Persistent.cs:190`).
+   ten `[isPatch]` rows and seven new-only files. The alt URL
+   (`remoteURLAlternative` in `Fetch.Persistent.cs`) must be kept.
 5. Marker writes, purge keep-set changes, atomic manifest writes, blank-line
    tolerance and post-download MD5 verification from docs/01 §§6.4.2–6.4.4 are
    unchanged and still required.
@@ -375,8 +390,8 @@ and raw captures.
   the launcher source; metadata files are public distribution data). The
   dispatcher RSA key is published client/launcher material. Only fingerprints
   are stored here; the master RSA key is never written to disk.
-* `dispatch_rsa.xml` is copied verbatim from the pinned public submodule
-  `reference-projects/GenshinSlimmer/GenshinSlimmer.ps1:902`
+* `dispatch_rsa.xml` is copied verbatim from the `$dispatchRsaXml` value in the
+  pinned public submodule `reference-projects/GenshinSlimmer/GenshinSlimmer.ps1`
   (<https://github.com/dnullptr/GenshinSlimmer>). It exists only to make the
   probes reproducible.
 * The dispatcher/CDN URLs are public endpoints used by the game itself;

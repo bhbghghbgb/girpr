@@ -2,7 +2,8 @@
 
 Source: CollapseLauncher-ReleaseRepo ``metadata/v3/stable/config_master.json``
 and the per-game preset configs under the same directory. Unwrapping follows
-``CollapseLauncher/Classes/Helper/Metadata/DataCooker.cs:41-83,94-185``.
+the ``ServeV3Data`` overloads in
+``CollapseLauncher/Classes/Helper/Metadata/DataCooker.cs`` (pinned checkout).
 
 The 2026 metadata shape is:
 
@@ -104,7 +105,8 @@ def resolve_config_paths(stamp: list[dict]) -> dict[str, str]:
 
 
 def collapse_region_id(fields: dict) -> tuple[int, str]:
-    """Collapse ``PresetConfig.cs:815-823`` + ``DispatchHelper.cs:173-194``.
+    """Collapse ``GetRegServerNameID`` (``PresetConfig.cs``) +
+    ``GetSubdomainByRegionID`` (``DispatchHelper.cs``), pinned checkout.
 
     Global has no fixed tuple in the preset: ``GetRegServerNameID`` falls back to
     the registry-selected server (USA = 0), which the live probe pinned to

@@ -1,5 +1,9 @@
 # Findings — short version
 
+Condensed summary of `README.md` (full report) and `CHANNELS.md` (three-biz
+authority); those two documents own every fact below. Numbers here are recorded
+measurements with their 2026-11-23 context, not current values.
+
 ## Answer
 
 **Does the server provide Sophon for Persistent? — CONFIRMED NO, for the actual
@@ -8,7 +12,9 @@ UTC; builds 7.0.0 / 7.1.0 / 7.2.0.)
 
 Live evidence, from `README.md §3`:
 
-* 3164 dispatcher persistent rows (2631 `res_versions_external` + 533 `data_versions`).
+* 2,631 `res_versions_external` + 533 `data_versions` = 3,164 res+data rows in
+  the 2026-11-23 probe. This is a summary: `CHANNELS.md` § "NDJSON schema" owns
+  the row counts (3,168 per biz once the 4 silence rows are included).
 * 15 Sophon chunk manifests + 5 Sophon patch manifests downloaded from the
   server's own `getBuild` / `getPatchBuild` responses.
 * **0** hotfix MD5s found in any of them. The 376 dispatcher rows whose MD5 is
@@ -16,8 +22,8 @@ Live evidence, from `README.md §3`:
   all **10** rows the dispatcher itself flags `isPatch: true`.
 * The 1661 dispatcher rows that *do* match Sophon by path+MD5 are **base-install
   copies** in `StreamingAssets/`, byte-identical to the 7.x base build — not
-  Persistent hotfixes. Collapse's MD5-diff rule
-  (`Fetch.Persistent.cs:200-211`) keeps those in `StreamingAssets`.
+  Persistent hotfixes. Collapse's MD5-diff rule (`IsRequireForcePersistent` in
+  `Fetch.Persistent.cs`, pinned checkout) keeps those in `StreamingAssets`.
 * The only Sophon path containing "Persistent" is
   `GenshinImpact_Data/StreamingAssets/Persistent/plugindelayed.config` (a plugin
   config), not a game hotfix.
@@ -25,7 +31,8 @@ Live evidence, from `README.md §3`:
   `output_<rev>_<hash>` paths; hotfix full files return 200 with the exact
   manifest MD5, ignore `?chunk=`/`?sophon=`, and support `Range` → 206.
 
-Collapse's `Repair.cs:167` gate (`isNullOrEmpty(remoteURL)`) is a **client-side
+Collapse's `isUseSophonDownload` gate in `Repair.cs`
+(`isNullOrEmpty(remoteURL)`) is a **client-side
 routing decision**; this research shows it aligns with the server's data
 layout rather than concealing an available Sophon path.
 

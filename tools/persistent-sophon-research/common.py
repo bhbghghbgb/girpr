@@ -5,8 +5,9 @@ pinned and reproducible. The protobuf parser here is deliberately *generic*:
 the local GenshinGateway.proto omits fields 11/12/14 and 38-47, and one of the
 research questions is exactly what those unknown fields contain.
 
-Provenance: the wire parser mirrors ``Parse-ProtoFields`` in
-``reference-projects/GenshinSlimmer/GenshinSlimmer.ps1:860-884``.
+Provenance: the wire parser mirrors the ``Parse-ProtoFields`` function in the
+pinned ``reference-projects/GenshinSlimmer/GenshinSlimmer.ps1``
+(``rg -n 'function Parse-ProtoFields' reference-projects/GenshinSlimmer``).
 """
 from __future__ import annotations
 

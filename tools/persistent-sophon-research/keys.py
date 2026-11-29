@@ -3,8 +3,8 @@
 Two keys are involved:
 
 1. ``dispatch_rsa.xml`` — the 2048-bit private key for ``query_cur_region``
-   (``key_id=5``), copied verbatim from
-   ``reference-projects/GenshinSlimmer/GenshinSlimmer.ps1:902``. It is public
+   (``key_id=5``), copied verbatim from the ``$dispatchRsaXml`` value in the
+   pinned ``reference-projects/GenshinSlimmer/GenshinSlimmer.ps1``. It is public
    launcher/client material, not a girpr secret. Collapse's live metadata also
    serves the same key in its ``DispatcherKey`` field (1679-byte XML), which
    ``fetch_metadata.py`` verifies. See README for provenance/licensing notes.

@@ -12,8 +12,8 @@ after. The `hk4e_global` numbers match the original 2026-11-23 probe.
 |---|---|
 | Per-biz metadata file | `metadata/v3/stable/stamp.json` (the release/preset table): `GameName="Genshin Impact"` + `GameRegion` → `MetadataPath` = `config_GIGlb.json` (Global), `config_GICN.json` (Mainland China), `config_GICNBilibili.json` (Bilibili). `fetch_metadata.py` resolves this at runtime. |
 | Subdomain / URL params | The unwrapped `GameDispatchURL` in each preset config pins the host outright: `osusadispatch` (global), `cngfdispatch` (CN), `cnqddispatch` (Bili). CN/Bili use `lang=2&time=561&key_id=4` vs global's `lang=1&time=260&key_id=5`; Bili also pins `channel_id=14&sub_channel_id=0&account_type=0`. |
-| Region id | Collapse `PresetConfig.cs:815-823`: `(SubChannelID=1, ChannelID=1) → 4` (CN Main), `(0,14) → 5` (Bili). Global falls back to the registry server (USA = 0), pinned to `osusadispatch` by the live probe. Collapse `DispatchHelper.cs:173-194` maps `4 → cngfdispatch`, `5 → cnqddispatch`. |
-| Channel prefix | Collapse `DispatchHelper.cs:43-46`: `OSRELWin` below region 4, `CNRELWin` from 4 up. GenshinSlimmer `GenshinSlimmer.ps1:927` uses the same CN host list. |
+| Region id | Collapse's `GetRegServerNameID` in `PresetConfig.cs`: `(SubChannelID=1, ChannelID=1) → 4` (CN Main), `(0,14) → 5` (Bili). Global falls back to the registry server (USA = 0), pinned to `osusadispatch` by the live probe. `GetSubdomainByRegionID` in `DispatchHelper.cs` maps `4 → cngfdispatch`, `5 → cnqddispatch`. |
+| Channel prefix | The `DispatchHelper.cs` constructor selects `OSRELWin` below region 4, `CNRELWin` from 4 up. The `$hosts` assignment in the pinned `GenshinSlimmer.ps1` uses the same CN host list. |
 | Seed / key | Unwrapped `ProtoDispatchKey` and `DispatcherKey` from each preset config with the master key in `config_master.json`. Only fingerprints are committed; the raw keys stay in gitignored `raw/`. |
 
 ## Per-biz facts
@@ -90,6 +90,9 @@ descriptor): `output_49291486_c25ba650a6/client_silence/General/AssetBundles/dat
 Full URLs are recorded verbatim in `samples/{,hk4e_cn.,hk4e_bilibili.}full_manifests_summary.json`.
 
 ## NDJSON schema (identical across all three biz)
+
+This table is the authority for per-biz row counts across the three research
+documents. `README.md` §2.3 records the earlier res+data-only measurement.
 
 Recognised keys: `remoteName`, `md5`, `hash` (XXH64 hex), `fileSize` on every
 row; extra tolerated keys `category` (496 res rows), `isPatch` (10 res + 1 data

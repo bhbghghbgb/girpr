@@ -130,7 +130,8 @@ def main() -> int:
     hc = json.loads((SAMPLES / "hotfix_check_summary.json").read_text(encoding="utf-8"))
     hotfix = hc["md5_absent_from_all_sophon_builds"][0]
     print(f"[hotfix] {hotfix['remoteName']} md5={hotfix['md5']} size={hotfix['fileSize']}")
-    # Mirror Collapse's GetRelativePathByRemoteName (Fetch.Persistent.cs:239-278):
+    # Mirror Collapse's GetRelativePathByRemoteName (pinned checkout):
+    #   rg -n 'GetRelativePathByRemoteName' reference-projects/Collapse/CollapseLauncher/Classes/RepairManagement/Genshin
     # blocks*.blk -> AssetBundles/, .pck -> AudioAssets/, .usm -> VideoAssets/.
     rn = hotfix["remoteName"]
     if rn.startswith("blocks") or rn.endswith("svc_catalog"):

@@ -6,11 +6,13 @@ by evidence, not inferred:
 
 * the per-biz ``GameDispatchURL`` in the metadata pins the CN/Bili host,
   ``lang``, ``time``, channel params and ``key_id`` outright;
-* Collapse ``PresetConfig.cs:815-823`` maps (SubChannelID, ChannelID) to region
-  id 4/5, and ``DispatchHelper.cs:173-194`` maps 4 -> ``cngfdispatch``,
-  5 -> ``cnqddispatch``; ``DispatchHelper.cs:43-46`` selects ``CNRELWin`` for
-  region >= 4 (``OSRELWin`` otherwise);
-* GenshinSlimmer.ps1:927 uses the same CN host list for ``CN*`` channels.
+* Collapse ``GetRegServerNameID`` (``PresetConfig.cs``) maps (SubChannelID,
+  ChannelID) to region id 4/5, and ``GetSubdomainByRegionID``
+  (``DispatchHelper.cs``) maps 4 -> ``cngfdispatch``, 5 -> ``cnqddispatch``;
+  the ``DispatchHelper.cs`` constructor selects ``CNRELWin`` for region >= 4
+  (``OSRELWin`` otherwise);
+* the ``$hosts`` assignment in the pinned ``GenshinSlimmer.ps1`` uses the same
+  CN host list for ``CN*`` channels.
 
 Produces in ``samples/`` (global keeps the historical file names):
   * ``dispatch_summary.json`` — HTTP facts, field numbers/values (all fields,
@@ -54,7 +56,7 @@ DEFAULT_URL_TEMPLATE = (
     "&lang=1&platform=3&binary=1&time=260&channel_id=1&sub_channel_id=1"
     "&account_type=1&dispatchSeed={2}&key_id=5"
 )
-# Channel prefix: Collapse DispatchHelper.cs:43-46 (CNRELWin from region id 4).
+# Channel prefix: Collapse's DispatchHelper.cs constructor (CNRELWin from region id >= 4).
 BIZ_CHANNEL = {
     "hk4e_global": "OSRELWin",
     "hk4e_cn": "CNRELWin",

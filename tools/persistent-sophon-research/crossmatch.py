@@ -8,9 +8,10 @@ matched ``hpatchz.dll``). This script does byte-level matching:
   * exact relative-path match with a DIFFERENT md5 -> base-install version only;
   * md5 match at any path -> same bytes shipped as a different file.
 
-Path normalisation mirrors Collapse's ``GetRelativePathByRemoteName``
-(``Fetch.Persistent.cs:239-278``): dispatcher ``blocks/00/x.blk`` corresponds to
-Sophon ``GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/x.blk``.
+Path normalisation mirrors Collapse's ``GetRelativePathByRemoteName`` in the
+pinned checkout (``rg -n 'GetRelativePathByRemoteName' reference-projects/Collapse/CollapseLauncher/Classes/RepairManagement/Genshin``):
+dispatcher ``blocks/00/x.blk`` corresponds to Sophon
+``GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/x.blk``.
 """
 from __future__ import annotations
 

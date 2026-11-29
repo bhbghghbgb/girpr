@@ -1,6 +1,7 @@
 """Probe the Sophon *patch* endpoint (``getPatchBuild``) for Persistent/hotfix data.
 
-``getPatchBuild`` is a POST (Starward: HoYoPlayClient.cs:594-612). It advertises
+``getPatchBuild`` is a POST (Starward, pinned checkout:
+``GetGameSophonPatchBuildAsync`` in ``HoYoPlayClient.cs``). It advertises
 version-to-version patch manifests, separate from the ``getBuild`` chunk
 manifests. We enumerate every advertised patch manifest and search its raw
 decompressed bytes for:
