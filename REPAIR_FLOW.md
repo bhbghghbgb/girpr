@@ -57,7 +57,7 @@ Colour legend used in flowcharts:
 | 18 | L3 | Streamed chunk fetch, decode and digest gate | sequenceDiagram |
 | 19 | L4 | Write-mode resolution | flowchart |
 | 20 | L4 | Module / crate dependency map | flowchart |
-| 21 | L4 | Resume state machine — same-size upgrade per mode | stateDiagram-v2 |
+| 21 | L4 | Resume state machine — same install, next run | stateDiagram-v2 |
 | 22 | L3 | `--check-only` verification detail | flowchart |
 
 ---
@@ -244,7 +244,7 @@ flowchart TD
 
     A["1. resolve game_dir root — canonicalize only,<br/>NO create_dir_all yet"] --> B["2. metadata::fetch → Meta<br/>local config.ini + ignore + blacklist + audio<br/>and HYP getGameConfigs/getGameBranches/getBuild"]
     B --> B2["emit REPORT — local vs latest + API fields"]
-    B2 --> C["3. manifests + local reuse map + stale lists<br/>tokio::try_join! of five futures"]
+    B2 --> C["3. manifests + local reuse map + stale lists<br/>tokio::try_join! of the manifest futures - see diagram 7"]
     C --> D["4. build work list: build_plan + purge plan<br/>+ optional scan + download estimate"]
     D --> L{"any ceiling exceeded?"}
     L -->|yes| X5["exit 5 — nothing written<br/>SUMMARY limited=1"]
@@ -360,7 +360,7 @@ flowchart TD
     P1B -->|Ok| P1C["if --with-persistent: persistent::query dispatcher"]
     P1C --> P1D["emit REPORT — report_record + emit<br/>mod.rs — the first stdout record"]
     P1D --> P2["P2 fetch_plan_network (src/repair/mod.rs)<br/>PhaseTimer manifest"]
-    P2 --> FAN["tokio::try_join! of five futures<br/>see diagram 7"]
+    P2 --> FAN["tokio::try_join! of the manifest futures<br/>see diagram 7"]
     FAN --> FANERR{"fatal future failed?"}
     FANERR -->|yes| X2["RunFailure::metadata → exit 2"]
     FANERR -->|no| STALE["build_stale_list: deprecated union patch-deletes<br/>minus live manifest paths"]
@@ -428,8 +428,8 @@ sequenceDiagram
 
 ## 7. L2 — `fetch_plan_network`: the manifest fan-out
 
-`src/repair/mod.rs` joins the five manifest futures with one `reqwest::Client` and one
-`ManifestBudget` (owned by `girpr-fetch`, re-exported at
+`src/repair/mod.rs` joins the manifest futures in `fetch_plan_network` with one
+`reqwest::Client` and one `ManifestBudget` (owned by `girpr-fetch`, re-exported at
 `src/repair/phases/manifest.rs`), so joined fan-outs cannot double the peak decoded-manifest
 memory. The budget's default pool is defined in `app/fetch/src/budget.rs`; it splits its
 peak evenly between required branches (latest, persistent) and best-effort branches
