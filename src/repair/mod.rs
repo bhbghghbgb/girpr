@@ -293,6 +293,30 @@ async fn plan_phase(
         }
     }
 
+    // Per-manifest roll: compare the fresh identities with the ones the
+    // record holds. This runs only for a still-reused record — a whole-record
+    // roll above has already discarded it and cleared its identities. A key
+    // whose digest changed, or a required-family key that disappeared, drops
+    // only that manifest's verified rows; a brand-new key adds an identity
+    // row and drops nothing. The best-effort `patch:patch` observation is
+    // carried forward by `store` when its fetch failed, so its absence is not
+    // a roll. No database delete and no `resume_state=discarded` here: under
+    // `--resume` the run continues with the same config and record.
+    if matches!(session.mode, session::SessionMode::Reuse { .. }) {
+        let roll = session::manifest_roll_of(&manifest_observations, session.recorded_manifests());
+        if roll.identities_changed {
+            session.manifest_rolled = true;
+        }
+        if !roll.changed.is_empty() {
+            let dropped = session.note_manifest_roll(&roll.changed);
+            // Match the stat guard: a read-only or plan-only run must not
+            // queue a delete it will never commit.
+            if !ctx.readonly() && !ctx.print_plan {
+                session.dropped_rows.extend(dropped);
+            }
+        }
+    }
+
     // 4. work list, purge candidates, scan, estimates, and the ceilings —
     // everything decided before a byte is written. The stale sweep target was
     // already derived in step 3; only its use happens here.

@@ -409,6 +409,15 @@ pub struct Session {
     /// starts a fresh record, so the `SUMMARY` can report the discard instead
     /// of the fresh write that follows it.
     pub rolled: bool,
+    /// A manifest identity rolled this run. Set by the caller when the plan
+    /// phase compares fresh identities with the recorded ones; it makes a
+    /// store report `updated` even when no verified file row changed (a
+    /// patch-only or build-id-only roll, for instance). Cleared on a whole
+    /// record roll and on a fresh reset.
+    pub manifest_rolled: bool,
+    /// The manifest identities the reused record held, loaded in [`prepare`]
+    /// before the handle was dropped. Empty on a fresh or discarded session.
+    manifests: Vec<ManifestIdentity>,
     /// A plain run found a record at prepare time. The actual delete is
     /// deferred until `run()` knows the invocation succeeded; a fatal `Err`
     /// leaves the record untouched.
@@ -425,6 +434,8 @@ impl Session {
             target: None,
             resume_skipped: 0,
             rolled: false,
+            manifest_rolled: false,
+            manifests: Vec::new(),
             pending_discard: false,
         }
     }
@@ -442,11 +453,19 @@ impl Session {
         self.target.as_ref()
     }
 
+    /// The manifest identities recorded by the reused record, for the partial
+    /// roll comparison. Empty unless a record was loaded in [`prepare`].
+    pub fn recorded_manifests(&self) -> &[ManifestIdentity] {
+        &self.manifests
+    }
+
     /// A live target roll: warn, best-effort-discard the record, and make sure
     /// neither the scan nor the store treats this run as a resume.
     ///
     /// A failed delete is a warning, never a run failure: the record may already
-    /// be gone, and the run against the new target must proceed either way.
+    /// be gone, and the run against the new target must proceed either way. The
+    /// whole record is gone, so its manifest identities and partial-roll flag
+    /// are cleared too.
     pub fn note_target_roll(&mut self) {
         tracing::warn!(
             path = %self.state_path.display(),
@@ -455,7 +474,41 @@ impl Session {
         discard_best_effort(&self.state_path);
         self.mode = SessionMode::Discarded;
         self.target = None;
+        self.manifests.clear();
+        self.manifest_rolled = false;
         self.rolled = true;
+    }
+
+    /// Invalidate only the rows proved by the named manifest keys.
+    ///
+    /// `changed` holds `"<family>:<subsystem>"` table keys whose identities
+    /// rolled: a digest changed or a required-family key disappeared. Every
+    /// reused row whose subsystem is one of them is removed from the set the
+    /// plan will skip, and its rel is returned so the caller can queue it for
+    /// deletion at the store. A brand-new key produces no drops because no row
+    /// can carry it yet.
+    ///
+    /// This is a *partial* roll: the database is left intact, `rolled` stays
+    /// `false`, and the fingerprint, target and config are untouched — under
+    /// `--resume` the run continues normally with the same record.
+    pub fn note_manifest_roll(&mut self, changed: &[String]) -> Vec<String> {
+        tracing::warn!(
+            manifests = %changed.join(", "),
+            "fast-resume record: manifest identities changed; invalidating only their rows"
+        );
+        self.manifest_rolled = true;
+        let mut dropped = Vec::new();
+        if let SessionMode::Reuse { files, .. } = &mut self.mode {
+            files.retain(|file| {
+                if changed.contains(&file.subsystem) {
+                    dropped.push(file.rel.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        dropped
     }
 
     /// `--fast-resume` starts a fresh record for the *new* target after a roll.
@@ -470,6 +523,8 @@ impl Session {
         self.mode = SessionMode::Fresh;
         self.dropped_rows.clear();
         self.target = None;
+        self.manifests.clear();
+        self.manifest_rolled = false;
     }
 
     /// Only a fresh or reused session may write a record. Plain and discarded
@@ -802,6 +857,63 @@ pub fn carried_manifest_identities(
     out
 }
 
+/// The partial-roll decision from comparing fresh manifest identities with the
+/// record's. Kept as a plain value so the plan phase can act on it and unit
+/// tests can exercise the comparison without a database.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ManifestRoll {
+    /// Keys whose verified rows are invalidated: a recorded digest changed, or
+    /// a required-family key disappeared. A brand-new key never appears here.
+    pub changed: Vec<String>,
+    /// Whether the `manifests` table will differ after the store. Also true for
+    /// a brand-new key, which adds an identity row but drops no rows.
+    pub identities_changed: bool,
+}
+
+/// Compare fresh manifest identities with the recorded ones by table key.
+///
+/// A recorded key whose digest changed, or that vanished from a required
+/// family, rolls only that manifest's rows. A brand-new key merely adds an
+/// identity row. The best-effort `patch:patch` identity is carried forward by
+/// [`store`] when its fetch failed, so its absence here is absence of evidence:
+/// it is neither a disappearance nor an identity-row change.
+pub fn manifest_roll_of(
+    fresh: &ManifestObservations,
+    recorded: &[ManifestIdentity],
+) -> ManifestRoll {
+    let fresh_by_key: HashMap<String, String> = fresh
+        .all()
+        .into_iter()
+        .map(|identity| (identity.key(), identity.digest.clone()))
+        .collect();
+    let recorded_keys: HashSet<String> = recorded.iter().map(|identity| identity.key()).collect();
+    let patch_key = ManifestFamily::Patch.key("patch");
+
+    let mut changed = Vec::new();
+    for identity in recorded {
+        let key = identity.key();
+        match fresh_by_key.get(&key) {
+            // Same key, same digest: this manifest proved the same bytes.
+            Some(digest) if *digest == identity.digest => {}
+            // Same key, different digest: this manifest rolled.
+            Some(_) => changed.push(key),
+            // The patch fetch is best-effort. Its failure is absence of
+            // evidence, and `store` carries the recorded digest forward.
+            None if key == patch_key => {}
+            // A required-family key genuinely disappeared: its rows are stale.
+            None => changed.push(key),
+        }
+    }
+
+    let identities_changed =
+        !changed.is_empty() || fresh_by_key.keys().any(|key| !recorded_keys.contains(key));
+
+    ManifestRoll {
+        changed,
+        identities_changed,
+    }
+}
+
 fn dispatch_identity(dispatch: &DispatchInfo) -> DispatchIdentity {
     DispatchIdentity {
         game_version: dispatch.game_version.clone(),
@@ -936,10 +1048,19 @@ pub fn prepare(ctx: &RunCtx) -> Result<Session, RunFailure> {
             subsystem: row.subsystem,
         })
         .collect();
+    // Load the manifest identities from the same open handle, before the
+    // shared sidecar is dropped. The plan phase compares these with fresh
+    // identities to invalidate one manifest's rows without dropping the rest.
+    let manifests = db.snapshot_manifests().map_err(|e| {
+        RunFailure::usage(anyhow!(
+            "cannot read manifest identities from the fast-resume record at {}: {e}",
+            session.state_path.display()
+        ))
+    })?;
     // Close the shared sidecar before any later writer needs the exclusive one.
     drop(db);
 
-    reuse(session, current, meta_rows, files, ctx.resume)
+    reuse(session, current, meta_rows, files, manifests, ctx.resume)
 }
 
 fn fresh(mut session: Session, fingerprint: Fingerprint) -> Result<Session, RunFailure> {
@@ -953,6 +1074,7 @@ fn reuse(
     fingerprint: Fingerprint,
     rows: MetaRows,
     files: Vec<VerifiedFile>,
+    manifests: Vec<ManifestIdentity>,
     resumed: bool,
 ) -> Result<Session, RunFailure> {
     let MetaRows {
@@ -965,6 +1087,7 @@ fn reuse(
         files,
         session_end_ns,
     };
+    session.manifests = manifests;
     // A resumed run carries the recorded shape forward (its plan-out path was
     // deliberately not restored); a `--fast-resume` run reuses only an
     // identical fingerprint, so either spelling is the same there.
@@ -1082,7 +1205,11 @@ pub fn store(
     let outcome = StoreOutcome {
         state: match session.mode {
             SessionMode::Fresh => "written",
-            SessionMode::Reuse { .. } if added || !session.dropped_rows.is_empty() => "updated",
+            SessionMode::Reuse { .. }
+                if added || !session.dropped_rows.is_empty() || session.manifest_rolled =>
+            {
+                "updated"
+            }
             SessionMode::Reuse { .. } => "reused",
             _ => unreachable!("gated by should_store"),
         },
@@ -2342,5 +2469,333 @@ mod tests {
         let audio = audio_manifest_digest(d.audio_revision, &d.audio_hash);
         assert!(audio.contains("rev=1:4"), "{audio}");
         assert!(audio.contains("hash=1:a"), "{audio}");
+    }
+
+    fn identity(family: ManifestFamily, subsystem: &str, digest: &str) -> ManifestIdentity {
+        ManifestIdentity {
+            family,
+            subsystem: subsystem.to_owned(),
+            digest: digest.to_owned(),
+        }
+    }
+
+    fn verified(rel: &str, subsystem: &str) -> VerifiedFile {
+        VerifiedFile {
+            rel: rel.to_owned(),
+            rec: VerifiedRec {
+                size: 1,
+                mtime_ns: 2,
+            },
+            subsystem: subsystem.to_owned(),
+        }
+    }
+
+    fn reuse_with(files: Vec<VerifiedFile>) -> Session {
+        let mut session = Session::new(PathBuf::from("unused-state"));
+        session.mode = SessionMode::Reuse {
+            files,
+            session_end_ns: 3,
+        };
+        session
+    }
+
+    /// A changed chunk digest drops only that subsystem's rows: the other
+    /// chunk's rows survive, and the record itself is untouched.
+    #[test]
+    fn a_changed_chunk_digest_drops_only_that_subsystems_rows() {
+        let recorded = vec![
+            identity(ManifestFamily::Chunk, "en-us", "d1"),
+            identity(ManifestFamily::Chunk, "zh-cn", "d2"),
+        ];
+        let fresh = ManifestObservations {
+            chunk: vec![
+                identity(ManifestFamily::Chunk, "en-us", "d1-rolled"),
+                identity(ManifestFamily::Chunk, "zh-cn", "d2"),
+            ],
+            ..ManifestObservations::default()
+        };
+        let roll = manifest_roll_of(&fresh, &recorded);
+        assert_eq!(roll.changed, vec!["chunk:en-us"]);
+        assert!(roll.identities_changed);
+
+        let mut session = reuse_with(vec![
+            verified("en.pkg", "chunk:en-us"),
+            verified("zh.pkg", "chunk:zh-cn"),
+        ]);
+        assert_eq!(session.note_manifest_roll(&roll.changed), vec!["en.pkg"]);
+        assert_eq!(session.verified().len(), 1);
+        assert_eq!(session.verified()[0].rel, "zh.pkg");
+        assert!(
+            session.manifest_rolled,
+            "a partial roll is reported as updated"
+        );
+        assert!(!session.rolled, "a partial roll is not a whole-record roll");
+        assert!(session.should_store(), "the record is kept, not discarded");
+    }
+
+    /// A persistent-family change is just as selective as a chunk change.
+    #[test]
+    fn a_persistent_digest_change_drops_only_persistent_rows() {
+        let recorded = vec![
+            identity(ManifestFamily::Persistent, "res", "r1"),
+            identity(ManifestFamily::Chunk, "en-us", "c1"),
+        ];
+        let fresh = ManifestObservations {
+            chunk: vec![identity(ManifestFamily::Chunk, "en-us", "c1")],
+            persistent: vec![identity(ManifestFamily::Persistent, "res", "r2")],
+            ..ManifestObservations::default()
+        };
+        let roll = manifest_roll_of(&fresh, &recorded);
+        assert_eq!(roll.changed, vec!["persistent:res"]);
+
+        let mut session = reuse_with(vec![
+            verified("res.pkg", "persistent:res"),
+            verified("en.pkg", "chunk:en-us"),
+        ]);
+        assert_eq!(session.note_manifest_roll(&roll.changed), vec!["res.pkg"]);
+        assert_eq!(session.verified().len(), 1);
+        assert_eq!(session.verified()[0].rel, "en.pkg");
+    }
+
+    /// A new subsystem is an added identity row, not a roll: nothing is
+    /// invalidated even though the `manifests` table will change.
+    #[test]
+    fn a_new_manifest_adds_no_drops() {
+        let recorded = vec![identity(ManifestFamily::Chunk, "en-us", "d1")];
+        let fresh = ManifestObservations {
+            chunk: vec![
+                identity(ManifestFamily::Chunk, "en-us", "d1"),
+                identity(ManifestFamily::Chunk, "game", "new"),
+            ],
+            ..ManifestObservations::default()
+        };
+        let roll = manifest_roll_of(&fresh, &recorded);
+        assert!(
+            roll.changed.is_empty(),
+            "a brand-new key never invalidates rows"
+        );
+        assert!(
+            roll.identities_changed,
+            "the new identity row still makes the store an update"
+        );
+
+        let mut session = reuse_with(vec![verified("en.pkg", "chunk:en-us")]);
+        assert!(session.note_manifest_roll(&roll.changed).is_empty());
+        assert_eq!(session.verified().len(), 1);
+    }
+
+    /// A required-family key that vanished from the fresh observations rolls
+    /// only the rows that key proved.
+    #[test]
+    fn a_disappeared_required_manifest_drops_its_rows() {
+        let recorded = vec![
+            identity(ManifestFamily::Chunk, "en-us", "d1"),
+            identity(ManifestFamily::Chunk, "fr-fr", "d3"),
+        ];
+        let fresh = ManifestObservations {
+            chunk: vec![identity(ManifestFamily::Chunk, "en-us", "d1")],
+            ..ManifestObservations::default()
+        };
+        let roll = manifest_roll_of(&fresh, &recorded);
+        assert_eq!(roll.changed, vec!["chunk:fr-fr"]);
+        assert!(roll.identities_changed);
+
+        let mut session = reuse_with(vec![
+            verified("en.pkg", "chunk:en-us"),
+            verified("fr.pkg", "chunk:fr-fr"),
+        ]);
+        assert_eq!(session.note_manifest_roll(&roll.changed), vec!["fr.pkg"]);
+        assert_eq!(session.verified().len(), 1);
+        assert_eq!(session.verified()[0].rel, "en.pkg");
+    }
+
+    /// The patch fetch is best-effort: its absence is absence of evidence, so
+    /// the recorded digest is carried forward and no row is dropped. A real
+    /// patch digest change, by contrast, is a roll (of an identity with no
+    /// verified rows).
+    #[test]
+    fn a_failed_patch_observation_is_not_a_roll() {
+        let recorded = vec![
+            identity(ManifestFamily::Patch, "patch", "p1"),
+            identity(ManifestFamily::Chunk, "en-us", "c1"),
+        ];
+        let chunk = vec![identity(ManifestFamily::Chunk, "en-us", "c1")];
+
+        let absent = manifest_roll_of(
+            &ManifestObservations {
+                chunk: chunk.clone(),
+                ..ManifestObservations::default()
+            },
+            &recorded,
+        );
+        assert_eq!(
+            absent,
+            ManifestRoll {
+                changed: Vec::new(),
+                identities_changed: false,
+            },
+            "a failed patch fetch is not positive evidence of a roll"
+        );
+
+        let rolled = manifest_roll_of(
+            &ManifestObservations {
+                chunk,
+                patch: Some(identity(ManifestFamily::Patch, "patch", "p2")),
+                ..ManifestObservations::default()
+            },
+            &recorded,
+        );
+        assert_eq!(rolled.changed, vec!["patch:patch"]);
+        assert!(rolled.identities_changed);
+        let mut session = reuse_with(vec![verified("en.pkg", "chunk:en-us")]);
+        assert!(
+            session.note_manifest_roll(&rolled.changed).is_empty(),
+            "the patch identity owns no verified rows"
+        );
+        assert_eq!(session.verified().len(), 1);
+    }
+
+    /// A whole-record roll still deletes the database and clears every piece
+    /// of reused state, including the partial-roll flag and manifest list.
+    #[test]
+    fn a_whole_record_roll_still_clears_everything() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_session", "whole_roll");
+        let game_dir = scratch.as_ref().to_path_buf();
+        let path = state_path(&game_dir);
+        std::fs::write(&path, b"fake").unwrap();
+        let ctx = ctx_default(game_dir.clone());
+
+        let mut session = Session::new(path.clone());
+        session.mode = SessionMode::Reuse {
+            files: vec![verified("en.pkg", "chunk:en-us")],
+            session_end_ns: 3,
+        };
+        let fingerprint = fingerprint_of(&ctx);
+        session.fingerprint = Some(fingerprint.clone());
+        session.target = Some(target_identity_of(
+            &ctx,
+            &meta(None),
+            &TargetObservations::default(),
+        ));
+        session.manifests = vec![identity(ManifestFamily::Chunk, "en-us", "d1")];
+        session.manifest_rolled = true;
+        session.dropped_rows.push("old.pkg".into());
+
+        session.note_target_roll();
+        assert!(session.rolled);
+        assert!(session.manifests.is_empty());
+        assert!(!session.manifest_rolled);
+        assert!(session.recorded_target().is_none());
+        assert!(session.verified().is_empty());
+        assert!(!session.should_store());
+        assert!(!path.exists(), "the whole record is still deleted");
+        assert_eq!(session.fingerprint, Some(fingerprint.clone()));
+
+        assert!(
+            store(
+                &ctx,
+                &session,
+                None,
+                &meta(None),
+                &TargetObservations::default(),
+                &ManifestObservations::default(),
+                &game_dir,
+            )
+            .unwrap()
+            .is_none(),
+            "a discarded session never stores"
+        );
+
+        session.fresh_after_roll();
+        assert!(session.rolled);
+        assert!(!session.manifest_rolled);
+        assert!(session.manifests.is_empty());
+        assert!(session.dropped_rows.is_empty());
+        assert_eq!(session.fingerprint, Some(fingerprint));
+    }
+
+    /// The flag alone makes a reused store an update: a manifest identity can
+    /// change (a patch or build id) while no verified file row does.
+    #[test]
+    fn store_reports_updated_when_only_a_manifest_identity_rolled() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_session", "manifest_flag");
+        let game_dir = scratch.as_ref().to_path_buf();
+        let ctx = ctx_default(game_dir.clone());
+        let m = meta(None);
+        let obs = TargetObservations::default();
+        let manifest = manifest_observations_of(&m, &[], &obs);
+
+        let mut fresh = Session::new(state_path(&game_dir));
+        fresh.mode = SessionMode::Fresh;
+        fresh.fingerprint = Some(fingerprint_of(&ctx));
+        assert_eq!(
+            store(&ctx, &fresh, None, &m, &obs, &manifest, &game_dir)
+                .unwrap()
+                .unwrap()
+                .state,
+            "written"
+        );
+
+        let mut reuse = Session::new(state_path(&game_dir));
+        reuse.mode = SessionMode::Reuse {
+            files: Vec::new(),
+            session_end_ns: 1,
+        };
+        reuse.fingerprint = Some(fingerprint_of(&ctx));
+        assert_eq!(
+            store(&ctx, &reuse, None, &m, &obs, &manifest, &game_dir)
+                .unwrap()
+                .unwrap()
+                .state,
+            "reused"
+        );
+
+        let mut rolled = Session::new(state_path(&game_dir));
+        rolled.mode = SessionMode::Reuse {
+            files: Vec::new(),
+            session_end_ns: 1,
+        };
+        rolled.fingerprint = Some(fingerprint_of(&ctx));
+        rolled.manifest_rolled = true;
+        assert_eq!(
+            store(&ctx, &rolled, None, &m, &obs, &manifest, &game_dir)
+                .unwrap()
+                .unwrap()
+                .state,
+            "updated"
+        );
+    }
+
+    /// `prepare` loads the recorded manifest identities from the same snapshot
+    /// as the verified rows, so the plan phase has something to compare with.
+    #[test]
+    fn prepare_loads_recorded_manifest_identities() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_session", "prepare_manifests");
+        let game_dir = scratch.as_ref().to_path_buf();
+        let mut ctx = ctx_default(game_dir.clone());
+        ctx.fast_resume = true;
+        let fp = fingerprint_of(&ctx);
+        let id = identity(ManifestFamily::Chunk, "en-us", "d1");
+        {
+            let mut db = StateDb::open_create(&game_dir).unwrap();
+            let mut w = db.begin_write().unwrap();
+            w.put_meta_schema(STATE_VERSION).unwrap();
+            w.put_meta_config_revision(CONFIG_REVISION).unwrap();
+            w.put_meta_fingerprint(&fp).unwrap();
+            w.put_meta_target(&target_identity_of(
+                &ctx,
+                &meta(None),
+                &TargetObservations::default(),
+            ))
+            .unwrap();
+            w.put_meta_session_end_ns(1).unwrap();
+            w.put_manifest(&id).unwrap();
+            w.commit().unwrap();
+        }
+
+        let session = prepare(&ctx).unwrap();
+        assert!(matches!(session.mode, SessionMode::Reuse { .. }));
+        assert_eq!(session.recorded_manifests(), &[id]);
+        assert!(!session.manifest_rolled);
     }
 }
