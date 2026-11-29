@@ -1,21 +1,16 @@
 //! How a command says it failed: the type, the constructors, and the summary.
 //!
-//! **One module, because there were three places to edit to add an exit code.**
-//! `Failure::usage` and `Failure::api` were methods on the type, `assertion` was
-//! a free function that duplicated `Failure::api`'s struct literal with a
-//! different code, and `failure_summary_detail` built the line those fields
-//! travel in. A fourth exit code meant editing all three.
+//! **One module, because adding an exit code has one address.** The type and its
+//! constructors — `usage`, `api`, `assertion` and `failure_summary_detail` — all
+//! build on the same `Failure` here, instead of duplicating its struct literal
+//! in a free function and a summary builder.
 //!
-//! It also means the type is not [`crate::run`]'s. `manifest`, `emit::selfcheck`
-//! and `blobs` all have things to say on failure, and while the error type lived
-//! in `run` they could not say it without depending on the command dispatcher —
-//! which is most of why `verify_manifest` (49 lines) and
-//! `closing_assertions` (173 lines) sat in `run.rs` rather than in the modules
-//! that own them.
-//!
-//! The constructors are `pub` and re-exported from [`crate::run`], so
-//! `run::usage` and `run::failure_summary` still resolve: moving a type is not a
-//! reason to touch every call site.
+//! The type is not [`crate::run`]'s. `manifest`, `emit::selfcheck` and `blobs`
+//! have things to say on failure and can name it without depending on the
+//! command dispatcher, so the checks that own the work can live in their own
+//! modules. The constructors are `pub` and re-exported from [`crate::run`], so
+//! `run::usage` and `run::failure_summary` still resolve without every call
+//! site learning a second path.
 
 use crate::exit::ExitCode;
 use crate::http::ApiError;

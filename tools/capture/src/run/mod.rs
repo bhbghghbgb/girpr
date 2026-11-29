@@ -23,10 +23,10 @@ use crate::manifest::diff;
 use crate::report::{self, OutputFormat, Record};
 use crate::{blobs, emit, hyp, manifest, select};
 
-// The failure story moved to `crate::failure` so that the modules that own the
-// work can name it. Re-exported because `main.rs` and the integration tests
-// reach for `run::usage` and `run::failure_summary`, and there is no reason to
-// make them learn a second path for the same thing.
+// The failure type lives in `crate::failure` so the modules that own the work
+// can name it. Re-exported because `main.rs` and the integration tests reach
+// for `run::usage` and `run::failure_summary`, and there is no reason to make
+// them learn a second path for the same thing.
 pub use crate::failure::{
     Failure, Outcome, apierr, assertion, failure_summary, failure_summary_detail, usage, write_err,
 };

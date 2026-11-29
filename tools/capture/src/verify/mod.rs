@@ -26,14 +26,14 @@
 //! a finding *about the recording*, and a reader who met it before step 3 would
 //! reasonably go looking for the wrong thing.
 //!
-//! ## A18, which is not in the spec
+//! ## A18, which only `verify` derives
 //!
-//! The spec's seventeen assertions are all about a capture doing its job. None of
-//! them asks whether `game/` is what the retained blobs say it is - which is the
-//! bundle's central claim, and the one `materialize` exists to test. It gets an
-//! id of its own so it cannot be mistaken for one of the seventeen, and so a
-//! reader diffing two `selfcheck.json` files sees a row that only a verifier
-//! could have written.
+//! A1–A17 and A19 are about a capture doing its job. None of them asks whether
+//! `game/` is what the retained blobs say it is - which is the bundle's central
+//! claim, and the one `materialize` exists to test. A18 is in the spec
+//! vocabulary but is about the bundle, so only a verifier records it: a reader
+//! diffing two `selfcheck.json` files sees a row that no capture could have
+//! written.
 //!
 //! ## What `verify` cannot re-derive
 //!

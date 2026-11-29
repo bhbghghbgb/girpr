@@ -788,6 +788,9 @@ mod tests {
         );
     }
 
+    // The URLs asserted below are pinned fixture values from a recorded
+    // capture, not endpoints to fetch: they fix the prefix + id + suffix join
+    // at one game version. Do not treat them as live runtime dependencies.
     #[test]
     fn urls_are_joined_prefix_id_suffix() {
         let b = build();

@@ -235,15 +235,15 @@ impl Record {
 
     /// Append many fields at once, **in the order given**.
     ///
-    /// The same as a chain of [`Record::set`], and that is the point: it is how
-    /// `capture` builds its 56-key summary. The order is the order a reader sees
-    /// on the line, so taking an ordered iterable rather than a map is
-    /// deliberate - a `BTreeMap` would sort the keys and silently rewrite the
+    /// The same as a chain of [`Record::set`], and that is the point: a capture's
+    /// summary is built from one ordered list of fields. The order is the order a
+    /// reader sees on the line, so taking an ordered iterable rather than a map is
+    /// deliberate — a `BTreeMap` would sort the keys and silently rewrite the
     /// output.
     ///
-    /// The alternative was leaving the chain in the orchestrator, where 56 calls
-    /// buried the actual control flow. The key list is still written out once,
-    /// here, where [`Val`] and the rest of the record's vocabulary live.
+    /// The key list is written out once, here, where [`Val`] and the rest of the
+    /// record's vocabulary live, rather than as a long chain in the command
+    /// dispatcher that buried the control flow it belonged to.
     pub fn set_all<I>(mut self, fields: I) -> Self
     where
         I: IntoIterator<Item = (&'static str, Val)>,
@@ -360,11 +360,10 @@ static STDOUT_LOCK: Mutex<()> = Mutex::new(());
 
 /// Everything `gircap capture` puts on its data plane.
 ///
-/// **The orchestrator's last job, moved here.** This line has 56 chained
-/// [`Record::set`] calls in it, and the run's entire reporting contract — every
-/// key name, every order — belongs beside the other summaries, not in the middle
-/// of the function that decides what a capture *does*, where a reader looking
-/// for either had to find the other first.
+/// The run's entire reporting contract — every key name, every order — lives
+/// beside the other summaries in this module, not in the middle of the function
+/// that decides what a capture *does*, where a reader looking for either had to
+/// find the other first.
 ///
 /// Grouped by what the numbers are about, not by where they came from. The
 /// diff, reuse and manifest groups come from three different walks over three

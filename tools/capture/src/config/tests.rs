@@ -66,9 +66,8 @@ fn a_zero_per_class_is_floored_once_in_the_plan() {
 }
 
 fn a_misspelt_require_class_is_a_usage_error_before_anything_is_fetched() {
-    // A misspelt class must be a usage error before a socket opens: the
-    // test is in `config.rs` rather than in `run.rs` for exactly that reason,
-    // because reaching it at all proves the check happens during planning.
+    // A misspelt class must be a usage error before a socket opens: testing it
+    // through planning alone proves the check happens before any fetch.
     let err = plan(|a| a.require_class = vec!["identico".into()])
         .expect_err("an unknown class must not produce a plan");
     let msg = err.to_string();
