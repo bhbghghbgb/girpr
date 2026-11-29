@@ -14,7 +14,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 
 | ID | Task file | Status | Commits | Notes |
 | --- | --- | --- | --- | --- |
-| T01 | `tasks/T01-root-orientation-docs.md` | pending review | `docs: deduplicate the root README and complete its entry-point map`; `docs: replace REPAIR_FLOW line anchors with stable lookups`; `docs: align the two root docs on shared terminology` | Findings partly stale: four real `[[test]]` roots (`autotests = false`), not twelve; `binary(cli_contract)` filter matched 0 tests, so validation used `binary(contracts)` (44/44) plus the trycmd help case. No contract drift. |
+| T01 | `tasks/T01-root-orientation-docs.md` | completed | `docs: deduplicate the root README and complete its entry-point map`; `docs: replace REPAIR_FLOW line anchors with stable lookups`; `docs: align the two root docs on shared terminology`; `docs: drop the residual fan-out count from the flow atlas` (CP1 fix) | Findings partly stale: four real `[[test]]` roots (`autotests = false`), not twelve; `binary(cli_contract)` filter matched 0 tests, so validation used `binary(contracts)` (44/44) plus the trycmd help case. No contract drift. |
 | T02 | `tasks/T02-repair-design-and-spec-docs.md` | todo | — | — |
 | T03 | `tasks/T03-contract-and-audit-docs.md` | todo | — | — |
 | T04 | `tasks/T04-gircap-prose-docs.md` | todo | — | — |
@@ -31,7 +31,7 @@ Status values: `open`, `done`.
 
 | Checkpoint | Reviews | Status | Outcome |
 | --- | --- | --- | --- |
-| CP1 | T01 | open | — |
+| CP1 | T01 | done | T01 kept; one in-scope fix commit removed the last residual fan-out count from the flow atlas. Revalidated: four test roots, 26/26 lookups, 22/22 index rows, six local links, contract gates green. No external URLs, no volatile facts, no contract drift. F01–F03 remain proposed. |
 | CP2 | T02–T03 | open | — |
 | CP3 | T04–T05 | open | — |
 | CP4 | T06–T07 | open | — |
