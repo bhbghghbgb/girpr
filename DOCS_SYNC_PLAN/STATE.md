@@ -22,7 +22,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T06 | `tasks/T06-girsync-prose-docs.md` | completed | `docs(sync): revalidate the girsync manual and complete the anchor sweep`; `docs(sync): align design notes with the current invariants`; `docs(sync): verify the cache-json converter contract` | Findings anchors had drifted; revalidated real anchors/symbols. Fixed the stale converter temp name (girpr-cache-convert → code-derived girpr-cache-json) and reduced six duplicated passages plus the shared-leaf paragraph to one owner each. CACHE_VERSION=4 verified at cache/src/schema.rs; girsync check green, nextest 452 + 7 passed. |
 | T07 | `tasks/T07-girsync-codedocs.md` | completed | `docs(sync): correct cache protocol and digest comments`; `docs(sync): correct planner, apply and effective-phase comments`; `docs(sync): align config/util/test comments with current names` | Comments only; fixed F11–F13 plus a repeated CACHE_VERSION literal and a stale cross-binary --jobs claim. girsync check clean, diff comment-only, nextest 452 passed / 0 skipped (plus cache-json 7 passed). No behaviour or published bytes changed. |
 | T08 | `tasks/T08-research-projects-docs.md` | completed | `docs(research): reconcile the persistent-Sophon report, channels and fixtures`; `docs(research): sync the real-install launch notes`; `docs(research): verify the minimal-Sophon conclusions`; `docs(research): converge cross-tree wording`; `docs(research): scope the pinned-Starward layout claim accurately` (CP5 fix) | All in-scope URLs checked (tracker 403 labelled historical; all others live with recorded byte lengths); every source citation matched at its pin and converted to symbol+search (zero path:line citations remain); 3164/3168 resolved by ownership; F06 Properties/ segment fixed; fixtures and generated extracts untouched. |
-| T09 | `tasks/T09-product-and-shared-crate-codedocs.md` | todo | — | — |
+| T09 | `tasks/T09-product-and-shared-crate-codedocs.md` | pending review | `docs(repair): re-pin and revalidate the source links in the repair path`; `docs(fetch): re-pin and revalidate HYP/Sophon source links`; `docs(crates): align shared-leaf ownership and contract comments` | All 17 pinned links fetched and resolved as symbol lookups at the pinned checkout; zero SHA+line links remain; F01 and F05 done. Comment-only diff (67 added / 35 removed lines), workspace check clean, nextest 2253 passed / 8 skipped; submodules and gitlinks unchanged; five tracing links live. |
 | T10 | `tasks/T10-test-infra-and-global-link-sweep.md` | todo | — | — |
 
 ## Reviews
@@ -47,11 +47,11 @@ table with a one-line reason in persistent context below.
 
 | ID | Source | Recommendation | Status |
 | --- | --- | --- | --- |
-| F01 | T01 | Fix `app/util-hash/src/md5.rs` doc comments for the throughput tests: they still give `-p girpr --lib`, but the tests live in `girpr-util-hash` (T09 scope; README is already correct). | proposed |
+| F01 | T01 | Fix `app/util-hash/src/md5.rs` doc comments for the throughput tests: they still give `-p girpr --lib`, but the tests live in `girpr-util-hash` (T09 scope; README is already correct). | done |
 | F02 | T01 | Converge `docs/04` B4 wording (around the delete-ceiling section) on the authority recorded in persistent context; the "once over the union, not per pass" sentence is the outlier (T03 scope). | done |
 | F03 | T01 | The validation recipe `cargo nextest run -E 'binary(cli_contract)'` matches 0 tests; use `binary(contracts)` for contract checks (T10/plan scope). | proposed |
 | F04 | T02 | README `--jobs` row still says chunks per file are sequential ("HDD-friendly"), contradicting `--chunk-window` and `src/repair/file/mod.rs`; the README CLI authority should carry the current staged-disjoint-window rule (T01-owned doc; route for correction). | proposed |
-| F05 | T02 | The three `HoYoPlayClient.cs` SHA line-range links cited in D01 are stale even at their pin, and the other Starward links carry the old SHA; T09 owns these code comments and should use symbol lookups or pinned-and-rederived ranges. | proposed |
+| F05 | T02 | The three `HoYoPlayClient.cs` SHA line-range links cited in D01 are stale even at their pin, and the other Starward links carry the old SHA; T09 owns these code comments and should use symbol lookups or pinned-and-rederived ranges. | done |
 | F06 | T02 | Verify and fix the missing `Properties/` segment in the Collapse `launchSettings.json` citation in the Sophon research tree (§8.4; T10 scope). | done |
 | F07 | T03 | README's `--sophon-base` row names only `getBuild`; the code also routes the best-effort `getPatchBuild` stale-sweep call through that base. Consider naming it for completeness (T01-owned doc). | proposed |
 | F08 | T03 | D04 still restates exit codes and SUMMARY keys in full tables rather than pointing only to README. Likely declinable because they are contracts, not inventory counts; flagged for review. | proposed |
@@ -66,6 +66,7 @@ table with a one-line reason in persistent context below.
 | F17 | T08 | If the tracker-Evidence label should live inside the generated file, regenerate `notes-short/torrent-summary.md` from its gitignored source dump; generated extracts must not be hand-edited (authority README is already labelled). | proposed |
 | F18 | T08 | Issue #19's body concerns silent manifest updates causing redownload, not literally a `res_revision_eternal` dual-write rule; the stronger original claim was softened in notes/04 — review only if it must be preserved verbatim elsewhere. | proposed |
 | F19 | T08 | The four `.gitmodules` clone URLs (§8.2) were not re-fetched over HTTP (outside T08's boundary); submodules are present at recorded gitlinks. Route the availability check to T10. | proposed |
+| F20 | T09 | README lines around 516–517 say the log policy is shared with gircap, girsync and girsync-cache-json, but cache-json has no direct `girpr-log` dependency; consider narrowing to the two direct consumers (T01-owned prose). | proposed |
 
 ## Final sweep
 
@@ -165,3 +166,11 @@ decisions and reasons. No dates, session ids, commit hashes or machine paths.
   version-detection site under `src/Starward/Features/GameLauncher/` — not all
   cited symbols live under `src/Starward.RPC/GameInstall/`. Keep the pinned
   scoping and the upstream-rename note when re-pinning source links.
+- T09 resolution (for T10 and the final sweep): all 17 SHA-pinned source links
+  were replaced by symbol lookups at the pinned local checkout rather than
+  re-pinned — the pin only preserved a line number, and the code is findable by
+  symbol. No SHA-plus-line link remains in the product/shared-crate boundary;
+  the vendored proto header's bare SHA was removed. Channel values now point at
+  `Biz::channel_tuple` (girpr's own authority) instead of implying a Starward
+  literal. Transient GitHub 503s during repeat fragment fetches were rate
+  limits, not dead links; the same files/SHAs were fetched successfully.
