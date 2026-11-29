@@ -23,10 +23,12 @@ use std::path::{Path, PathBuf};
 use crate::write::{CommitLimits, StateWrite};
 use crate::{CONFIG_REVISION, MetaRows, STATE_FILE, STATE_VERSION, StateError, decode_row};
 
-/// The two tables are created together, so a fresh file has a predictable
-/// shape whether the writer has recorded a row yet or not.
+/// The three tables are created together, so a fresh file has a predictable
+/// shape whether the writer has recorded a row yet or not. `manifests` is new
+/// in state version 2; its absence makes an existing record unreadable.
 pub(crate) const META_TBL: TableDefinition<&str, &[u8]> = TableDefinition::new("meta");
 pub(crate) const FILES_TBL: TableDefinition<&str, &[u8]> = TableDefinition::new("files");
+pub(crate) const MANIFESTS_TBL: TableDefinition<&str, &[u8]> = TableDefinition::new("manifests");
 
 /// One row per independently updatable field. Keys are literal spellings so a
 /// writer and a reader cannot drift apart by accident.
@@ -224,14 +226,16 @@ fn read_meta_of(handle: &Handle) -> crate::Result<MetaRows> {
     })
 }
 
-/// Confirm a record is a whole one this build may read: both tables exist and
-/// the two gates agree. The table check and the meta read are separate
-/// transactions but both happen before the handle is handed to a caller.
+/// Confirm a record is a whole one this build may read: all three tables
+/// exist and the two gates agree. The table check and the meta read are
+/// separate transactions but both happen before the handle is handed to a
+/// caller. A v1 record has no `manifests` table, so it is refused here.
 fn validate(handle: &Handle) -> crate::Result<()> {
     {
         let txn = handle.begin_read()?;
         let _ = required_table(&txn, META_TBL, "meta")?;
         let _ = required_table(&txn, FILES_TBL, "files")?;
+        let _ = required_table(&txn, MANIFESTS_TBL, "manifests")?;
     }
     let _ = read_meta_of(handle)?;
     Ok(())
@@ -268,9 +272,9 @@ impl StateDb {
         Ok(db)
     }
 
-    /// Open a record for writing, creating both tables if needed. Existing
-    /// rows are preserved, so this is also how a writer reopens a record it
-    /// is about to update.
+    /// Open a record for writing, creating all three tables if needed.
+    /// Existing rows are preserved, so this is also how a writer reopens a
+    /// record it is about to update.
     pub fn open_create(game_dir: &Path) -> crate::Result<Self> {
         let path = state_path(game_dir);
         if let Some(parent) = path.parent() {
@@ -284,8 +288,8 @@ impl StateDb {
         let db = builder()
             .create(&path)
             .map_err(|e| map_db_error("create resume state", e))?;
-        // Both tables are touched in one committed transaction: a fresh file
-        // has the same shape as one that has already recorded rows.
+        // All three tables are touched in one committed transaction: a fresh
+        // file has the same shape as one that has already recorded rows.
         let mut txn = db
             .begin_write()
             .map_err(|e| StateError::Corrupt(format!("begin state create: {e}")))?;
@@ -298,6 +302,9 @@ impl StateDb {
             let _ = txn
                 .open_table(FILES_TBL)
                 .map_err(|e| corrupt("create files table", e))?;
+            let _ = txn
+                .open_table(MANIFESTS_TBL)
+                .map_err(|e| corrupt("create manifests table", e))?;
         }
         txn.commit()
             .map_err(|e| StateError::Corrupt(format!("commit state create: {e}")))?;
@@ -318,15 +325,36 @@ impl StateDb {
     /// A stat-guard pass over hundreds of files must not open a transaction
     /// per file: one snapshot gives every answer from the same committed state,
     /// exactly as girsync's `EntriesSnapshot` does.
-    pub fn snapshot_files(&self) -> crate::Result<Vec<(String, crate::VerifiedRec)>> {
+    pub fn snapshot_files(&self) -> crate::Result<Vec<(String, crate::VerifiedRow)>> {
         let txn = self.handle.begin_read()?;
         let tbl = required_table(&txn, FILES_TBL, "files")?;
         let mut rows = Vec::new();
         for kv in tbl.iter().map_err(|e| corrupt("iterate file rows", e))? {
             let (key, value) = kv.map_err(|e| corrupt("read file row", e))?;
-            let rec = decode_row(value.value())
+            let row = decode_row(value.value())
                 .map_err(|e| StateError::Corrupt(format!("file row {:?}: {e}", key.value())))?;
-            rows.push((key.value().to_string(), rec));
+            rows.push((key.value().to_string(), row));
+        }
+        Ok(rows)
+    }
+
+    /// Every recorded manifest identity, from one read transaction.
+    ///
+    /// Keys are `"<family>:<subsystem>"`; the family and subsystem are also
+    /// carried inside each decoded value, so a reader can gate rows by the
+    /// same identity the writer stored without re-parsing the key.
+    pub fn snapshot_manifests(&self) -> crate::Result<Vec<crate::ManifestIdentity>> {
+        let txn = self.handle.begin_read()?;
+        let tbl = required_table(&txn, MANIFESTS_TBL, "manifests")?;
+        let mut rows = Vec::new();
+        for kv in tbl
+            .iter()
+            .map_err(|e| corrupt("iterate manifest rows", e))?
+        {
+            let (key, value) = kv.map_err(|e| corrupt("read manifest row", e))?;
+            let identity = decode_row(value.value())
+                .map_err(|e| StateError::Corrupt(format!("manifest row {:?}: {e}", key.value())))?;
+            rows.push(identity);
         }
         Ok(rows)
     }
@@ -439,7 +467,6 @@ mod tests {
             branch: "main".into(),
             package_id: "p".into(),
             latest_tag: "t".into(),
-            latest_build_id: "b".into(),
             latest_build_tag: "t".into(),
             diff_tags: Vec::new(),
             exe_file_name: "g.exe".into(),
@@ -451,9 +478,6 @@ mod tests {
             ignore: Vec::new(),
             blacklist: Vec::new(),
             deprecated_list_hash: String::new(),
-            patch_build_id: None,
-            patch_id: None,
-            patch_tag: None,
             dispatch: None,
         }
     }
@@ -552,32 +576,50 @@ mod tests {
     }
 
     #[test]
-    fn reading_meta_and_files_roundtrips_through_disk() {
+    fn reading_meta_files_and_manifests_roundtrips_through_disk() {
         let fixture = Fixture::new("roundtrip");
         let mut db = fixture.db();
         seed(&mut db);
         {
             let mut w = db
                 .begin_write_with(CommitLimits {
-                    max_ops: 2,
+                    max_ops: 4,
                     ..CommitLimits::quiet()
                 })
                 .unwrap();
             w.put_file(
                 "a",
-                crate::VerifiedRec {
-                    size: 1,
-                    mtime_ns: -9,
+                crate::VerifiedRow {
+                    rec: crate::VerifiedRec {
+                        size: 1,
+                        mtime_ns: -9,
+                    },
+                    subsystem: "en-us".into(),
                 },
             )
             .unwrap();
             w.put_file(
                 "b",
-                crate::VerifiedRec {
-                    size: 2,
-                    mtime_ns: 9,
+                crate::VerifiedRow {
+                    rec: crate::VerifiedRec {
+                        size: 2,
+                        mtime_ns: 9,
+                    },
+                    subsystem: "patch".into(),
                 },
             )
+            .unwrap();
+            w.put_manifest(&crate::ManifestIdentity {
+                family: crate::ManifestFamily::Chunk,
+                subsystem: "en-us".into(),
+                digest: "build=7".into(),
+            })
+            .unwrap();
+            w.put_manifest(&crate::ManifestIdentity {
+                family: crate::ManifestFamily::Patch,
+                subsystem: "patch".into(),
+                digest: "patch=9".into(),
+            })
             .unwrap();
             w.commit().unwrap();
         }
@@ -597,18 +639,42 @@ mod tests {
             vec![
                 (
                     "a".into(),
-                    crate::VerifiedRec {
-                        size: 1,
-                        mtime_ns: -9
+                    crate::VerifiedRow {
+                        rec: crate::VerifiedRec {
+                            size: 1,
+                            mtime_ns: -9
+                        },
+                        subsystem: "en-us".into(),
                     }
                 ),
                 (
                     "b".into(),
-                    crate::VerifiedRec {
-                        size: 2,
-                        mtime_ns: 9
+                    crate::VerifiedRow {
+                        rec: crate::VerifiedRec {
+                            size: 2,
+                            mtime_ns: 9
+                        },
+                        subsystem: "patch".into(),
                     }
                 ),
+            ]
+        );
+
+        let mut manifests = db.snapshot_manifests().unwrap();
+        manifests.sort_by_key(|identity| identity.key());
+        assert_eq!(
+            manifests,
+            vec![
+                crate::ManifestIdentity {
+                    family: crate::ManifestFamily::Chunk,
+                    subsystem: "en-us".into(),
+                    digest: "build=7".into(),
+                },
+                crate::ManifestIdentity {
+                    family: crate::ManifestFamily::Patch,
+                    subsystem: "patch".into(),
+                    digest: "patch=9".into(),
+                },
             ]
         );
     }

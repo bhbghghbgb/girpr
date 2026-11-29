@@ -9,8 +9,8 @@
 //! verification next time — and can never record an unverified file.
 //!
 //! Reads through a handle see its own pending writes: a `put_file` followed by
-//! `get_file` answers with the row this handle holds, not the last committed
-//! state.
+//! `get_file`, or a `put_manifest` followed by `get_manifest`, answers with the
+//! row this handle holds, not the last committed state.
 
 use redb::{Database, Durability, ReadableTable, WriteTransaction};
 use serde::{Serialize, de::DeserializeOwned};
@@ -18,10 +18,10 @@ use std::time::{Duration, Instant};
 use tracing::trace;
 
 use crate::db::{
-    FILES_TBL, META_CONFIG_REVISION, META_FINGERPRINT, META_SCHEMA, META_SESSION_END, META_TARGET,
-    META_TBL,
+    FILES_TBL, MANIFESTS_TBL, META_CONFIG_REVISION, META_FINGERPRINT, META_SCHEMA,
+    META_SESSION_END, META_TARGET, META_TBL,
 };
-use crate::schema::{Fingerprint, TargetIdentity, VerifiedRec};
+use crate::schema::{Fingerprint, ManifestFamily, ManifestIdentity, TargetIdentity, VerifiedRow};
 use crate::{StateError, decode_row, encode_row};
 
 /// How many mutations a [`StateWrite`] batches before committing.
@@ -267,7 +267,7 @@ impl<'a> StateWrite<'a> {
     }
 
     /// Read one verified file from this handle's own transaction.
-    pub fn get_file(&self, rel: &str) -> crate::Result<Option<VerifiedRec>> {
+    pub fn get_file(&self, rel: &str) -> crate::Result<Option<VerifiedRow>> {
         let tbl = self
             .txn()?
             .open_table(FILES_TBL)
@@ -281,10 +281,12 @@ impl<'a> StateWrite<'a> {
         }
     }
 
-    /// Record a file that passed its whole-file gate in this session. Callers
-    /// must only reach this after that gate: a row is a claim of verified bytes.
-    pub fn put_file(&mut self, rel: &str, rec: VerifiedRec) -> crate::Result<()> {
-        let bytes = encode_row(&rec)?;
+    /// Record a file that passed its whole-file gate in this session. The row
+    /// names the manifest/subsystem that proved it, so a later run can
+    /// invalidate just that manifest's rows. Callers must only reach this
+    /// after the gate: a row is a claim of verified bytes.
+    pub fn put_file(&mut self, rel: &str, row: VerifiedRow) -> crate::Result<()> {
+        let bytes = encode_row(&row)?;
         {
             let mut tbl = self
                 .txn_mut()?
@@ -293,7 +295,7 @@ impl<'a> StateWrite<'a> {
             tbl.insert(rel, bytes.as_slice())
                 .map_err(|e| StateError::Corrupt(format!("write file row {rel}: {e}")))?;
         }
-        self.note_op(rec.size)
+        self.note_op(row.rec.size)
     }
 
     /// Drop one file row. Used when a stat guard finds its file changed.
@@ -305,6 +307,82 @@ impl<'a> StateWrite<'a> {
                 .map_err(|e| StateError::Corrupt(format!("open files table: {e}")))?;
             tbl.remove(rel)
                 .map_err(|e| StateError::Corrupt(format!("remove file row {rel}: {e}")))?;
+        }
+        self.note_op(0)
+    }
+
+    /// Read one manifest identity from this handle's own transaction.
+    pub fn get_manifest(
+        &self,
+        family: ManifestFamily,
+        subsystem: &str,
+    ) -> crate::Result<Option<ManifestIdentity>> {
+        let key = family.key(subsystem);
+        let tbl = self
+            .txn()?
+            .open_table(MANIFESTS_TBL)
+            .map_err(|e| StateError::Corrupt(format!("open manifests table: {e}")))?;
+        match tbl
+            .get(key.as_str())
+            .map_err(|e| StateError::Corrupt(format!("read manifest row {key}: {e}")))?
+        {
+            Some(raw) => decode_row(raw.value()).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// Every manifest identity this handle has seen, from its own transaction.
+    pub fn snapshot_manifests(&self) -> crate::Result<Vec<ManifestIdentity>> {
+        let tbl = self
+            .txn()?
+            .open_table(MANIFESTS_TBL)
+            .map_err(|e| StateError::Corrupt(format!("open manifests table: {e}")))?;
+        let mut rows = Vec::new();
+        for kv in tbl
+            .iter()
+            .map_err(|e| StateError::Corrupt(format!("iterate manifest rows: {e}")))?
+        {
+            let (key, value) =
+                kv.map_err(|e| StateError::Corrupt(format!("read manifest row: {e}")))?;
+            let identity = decode_row(value.value())
+                .map_err(|e| StateError::Corrupt(format!("manifest row {:?}: {e}", key.value())))?;
+            rows.push(identity);
+        }
+        Ok(rows)
+    }
+
+    /// Record the identity of one manifest/subsystem. The key is derived from
+    /// the value itself (`"<family>:<subsystem>"`), so a writer cannot drift
+    /// from a reader by spelling it differently. No API response is stored.
+    pub fn put_manifest(&mut self, identity: &ManifestIdentity) -> crate::Result<()> {
+        let key = identity.key();
+        let bytes = encode_row(identity)?;
+        {
+            let mut tbl = self
+                .txn_mut()?
+                .open_table(MANIFESTS_TBL)
+                .map_err(|e| StateError::Corrupt(format!("open manifests table: {e}")))?;
+            tbl.insert(key.as_str(), bytes.as_slice())
+                .map_err(|e| StateError::Corrupt(format!("write manifest row {key}: {e}")))?;
+        }
+        self.note_op(0)
+    }
+
+    /// Drop one manifest identity, used when a best-effort observation is
+    /// absent and the rows it proved must no longer be claimed.
+    pub fn remove_manifest(
+        &mut self,
+        family: ManifestFamily,
+        subsystem: &str,
+    ) -> crate::Result<()> {
+        let key = family.key(subsystem);
+        {
+            let mut tbl = self
+                .txn_mut()?
+                .open_table(MANIFESTS_TBL)
+                .map_err(|e| StateError::Corrupt(format!("open manifests table: {e}")))?;
+            tbl.remove(key.as_str())
+                .map_err(|e| StateError::Corrupt(format!("remove manifest row {key}: {e}")))?;
         }
         self.note_op(0)
     }
@@ -388,13 +466,24 @@ impl<'a> StateWrite<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{MetaRows, StateDb};
+    use crate::{MetaRows, StateDb, VerifiedRec};
     use std::path::Path;
 
-    fn rec(size: u64) -> VerifiedRec {
-        VerifiedRec {
-            size,
-            mtime_ns: 1_700_000_000_123_456_789,
+    fn rec(size: u64) -> VerifiedRow {
+        VerifiedRow {
+            rec: VerifiedRec {
+                size,
+                mtime_ns: 1_700_000_000_123_456_789,
+            },
+            subsystem: "en-us".into(),
+        }
+    }
+
+    fn manifest(subsystem: &str, digest: &str) -> ManifestIdentity {
+        ManifestIdentity {
+            family: ManifestFamily::Chunk,
+            subsystem: subsystem.into(),
+            digest: digest.into(),
         }
     }
 
@@ -470,7 +559,6 @@ mod tests {
                 branch: "main".into(),
                 package_id: "p".into(),
                 latest_tag: "t".into(),
-                latest_build_id: "b".into(),
                 latest_build_tag: "t".into(),
                 diff_tags: Vec::new(),
                 exe_file_name: "g.exe".into(),
@@ -482,9 +570,6 @@ mod tests {
                 ignore: Vec::new(),
                 blacklist: Vec::new(),
                 deprecated_list_hash: String::new(),
-                patch_build_id: None,
-                patch_id: None,
-                patch_tag: None,
                 dispatch: None,
             })
             .unwrap();
@@ -511,6 +596,49 @@ mod tests {
         let rows = db.snapshot_files().unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0], ("b".into(), rec(7)));
+    }
+
+    #[test]
+    fn a_write_sees_its_own_pending_manifest_rows() {
+        let fixture = Fixture::new("own-manifests");
+        let mut db = fixture.db();
+        {
+            let mut w = db.begin_write().unwrap();
+            assert!(w.snapshot_manifests().unwrap().is_empty());
+            assert!(
+                w.get_manifest(ManifestFamily::Chunk, "en-us")
+                    .unwrap()
+                    .is_none()
+            );
+
+            w.put_manifest(&manifest("en-us", "build=7")).unwrap();
+            assert_eq!(
+                w.get_manifest(ManifestFamily::Chunk, "en-us").unwrap(),
+                Some(manifest("en-us", "build=7"))
+            );
+            assert_eq!(
+                w.snapshot_manifests().unwrap(),
+                vec![manifest("en-us", "build=7")]
+            );
+
+            w.remove_manifest(ManifestFamily::Chunk, "en-us").unwrap();
+            assert!(
+                w.get_manifest(ManifestFamily::Chunk, "en-us")
+                    .unwrap()
+                    .is_none()
+            );
+
+            w.put_manifest(&manifest("zh-cn", "build=8")).unwrap();
+            w.commit().unwrap();
+        }
+        assert_eq!(
+            db.snapshot_manifests().unwrap(),
+            vec![manifest("zh-cn", "build=8")]
+        );
+        assert!(
+            db.snapshot_files().unwrap().is_empty(),
+            "manifests and files are independent tables"
+        );
     }
 
     #[test]

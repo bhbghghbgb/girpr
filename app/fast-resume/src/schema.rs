@@ -1,19 +1,29 @@
-//! What a state row *is*: the version gates and the three record shapes.
+//! What a state row *is*: the version gates and the record shapes.
 //!
 //! The types here carry no encoding and no redb — [`super::wire`] turns them
 //! into bytes and this module says what the bytes mean. The shapes are
 //! deliberately *destructured*: a rejection has to be able to name the field
 //! that differed, so a hash of the configuration is not enough.
+//!
+//! There are two scopes of identity. [`Fingerprint`] and [`TargetIdentity`]
+//! gate the *whole* record: if one of their values rolls, every verified row
+//! describes different bytes. [`ManifestIdentity`] gates only the rows proved
+//! by one manifest/subsystem, so a rolled build id or dispatcher revision
+//! invalidates that manifest's rows without discarding unrelated evidence.
+//! [`VerifiedRow`] carries the subsystem label that makes that link possible.
 
 use serde::{Deserialize, Serialize};
 
 /// Layout version of the state database.
 ///
-/// Bumped when a row's `postcard` layout changes (fields are written
-/// positionally, without names) or when a table's key/value shape changes.
-/// An unknown value is refused before any row is decoded; see
+/// `2` adds the `manifests` table and changes `files` values to
+/// [`VerifiedRow`] (the stat guard plus the subsystem that proved it), while
+/// narrowing [`TargetIdentity`] to whole-record fields only. These are
+/// `postcard` layouts written positionally and a changed table set, so a v1
+/// record cannot be decoded under this layout: it is refused before any row
+/// is read and discarded once. See
 /// [`StateError::VersionMismatch`](crate::StateError::VersionMismatch).
-pub const STATE_VERSION: u32 = 1;
+pub const STATE_VERSION: u32 = 2;
 
 /// Semantics version of the fingerprint.
 ///
@@ -21,6 +31,10 @@ pub const STATE_VERSION: u32 = 1;
 /// meaning — an ordinary program update does not invalidate a record. The
 /// mismatch is reported separately from [`STATE_VERSION`], because the two
 /// call for different handling.
+///
+/// Stays at `1` in the v2 layout: no fingerprint field was added, removed or
+/// reinterpreted, only the *record* identity was split into whole-record and
+/// per-manifest scopes. Fingerprint semantics are unchanged.
 pub const CONFIG_REVISION: u32 = 1;
 
 /// One verified file: the whole stat guard, and nothing else.
@@ -32,6 +46,86 @@ pub const CONFIG_REVISION: u32 = 1;
 pub struct VerifiedRec {
     pub size: u64,
     pub mtime_ns: i64,
+}
+
+/// Which kind of manifest a per-manifest identity belongs to.
+///
+/// The declaration order is the wire order: `postcard` stores the variant
+/// index as a varint, so reordering these would silently reinterpret stored
+/// rows. The order is pinned by a literal-byte test in [`crate::wire`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ManifestFamily {
+    Chunk,
+    Persistent,
+    Patch,
+}
+
+impl ManifestFamily {
+    /// The stable table-key prefix for this family.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Chunk => "chunk",
+            Self::Persistent => "persistent",
+            Self::Patch => "patch",
+        }
+    }
+
+    /// The `manifests` table key: `"<family>:<subsystem>"`.
+    ///
+    /// The subsystem is the manifest's own name — a chunk audio code such as
+    /// `en-us`, a persistent subsystem such as `Res`, or `patch` for the patch
+    /// manifest — so one family can hold several independent identities.
+    pub fn key(self, subsystem: &str) -> String {
+        format!("{}:{}", self.label(), subsystem)
+    }
+}
+
+/// The identity of one mirrored manifest, as fetched by the caller.
+///
+/// These three values used to be folded into `DispatchIdentity`. They are not
+/// stored wholesale any more: a caller folds them, in a stable order, into the
+/// compact [`ManifestIdentity::digest`] for the manifest they came from. No
+/// full API response and no manifest file list is ever recorded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManifestDigestIdentity {
+    pub expected_md5: String,
+    pub expected_size: u64,
+    pub mirror_rel: String,
+}
+
+/// The per-manifest identity that gates rows from one manifest/subsystem.
+///
+/// `digest` is a compact, deterministic string composed of identity values
+/// the caller has already fetched: a manifest checksum / build id / category
+/// id, or a descriptor's `expected_md5` and `expected_size` together with its
+/// revision and hash. It is deliberately *not* a full API response — only the
+/// values whose roll means this manifest proved different bytes go into it,
+/// in a caller-chosen stable order. This leaf treats it as an opaque string;
+/// it never re-parses or re-fetches it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManifestIdentity {
+    pub family: ManifestFamily,
+    pub subsystem: String,
+    pub digest: String,
+}
+
+impl ManifestIdentity {
+    /// The `manifests` table key for this identity.
+    pub fn key(&self) -> String {
+        self.family.key(&self.subsystem)
+    }
+}
+
+/// One verified file and the manifest/subsystem that proved it.
+///
+/// `subsystem` is the same label used in the `manifests` table key (for
+/// example `en-us`, `Res` or `patch`). A later run can therefore invalidate
+/// only the rows whose manifest identity rolled. The stat guard itself stays
+/// [`VerifiedRec`]; this wrapper only adds its provenance.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerifiedRow {
+    pub rec: VerifiedRec,
+    pub subsystem: String,
 }
 
 /// Append every field name whose two values differ.
@@ -138,43 +232,29 @@ impl Fingerprint {
     }
 }
 
-/// The identity of one mirrored manifest: only the bytes gate and the name
-/// that locates it. The descriptor's URL and kind are operational, not
-/// identity — a mirror move does not change what was verified.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ManifestDigestIdentity {
-    pub expected_md5: String,
-    pub expected_size: u64,
-    pub mirror_rel: String,
-}
-
-/// The API-derived identity of a persistent dispatch, under `--with-persistent`.
+/// The whole-record API-derived identity of a persistent dispatch, under
+/// `--with-persistent`.
 ///
 /// URLs, channel names and server names are left out on purpose: they route a
 /// request but do not describe the bytes already verified. `game_version` is
 /// stored raw and compared for exact equality: any change to the string rolls
 /// the target, including a spelling-only change such as `7.2.0` → `7.2_live`.
+/// The four revisions, the four hashes and the manifest digests are *not*
+/// here: they are per-manifest values, recorded in the `manifests` table.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DispatchIdentity {
     pub game_version: String,
     pub codename: String,
-    pub res_revision: String,
-    pub data_revision: String,
-    pub silence_revision: String,
-    pub audio_revision: String,
-    pub res_hash: String,
-    pub data_hash: String,
-    pub silence_hash: String,
-    pub audio_hash: String,
-    pub manifest_digests: Vec<ManifestDigestIdentity>,
 }
 
 /// The compact API-derived identity of the target a session verified.
 ///
-/// No full API responses, no manifest file lists, no URL prefixes and no
-/// on-disk `config.ini` version (that one changes *because* patching
-/// progresses). Every field is a value that, if it rolls, means the recorded
-/// verdicts describe different bytes.
+/// Only values whose roll invalidates *every* verified row are here. No full
+/// API responses, no manifest file lists, no URL prefixes and no on-disk
+/// `config.ini` version (that one changes *because* patching progresses).
+/// The latest build id, the patch build fields and the dispatcher revisions /
+/// hashes / manifest digests are recorded per manifest instead, so a roll in
+/// one of them needs only that manifest's rows re-verified.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TargetIdentity {
     pub biz: String,
@@ -182,9 +262,7 @@ pub struct TargetIdentity {
     pub package_id: String,
     /// `GameBranchPackage.tag`: the live tag requested from the API.
     pub latest_tag: String,
-    /// `ChunkBuild.build_id`.
-    pub latest_build_id: String,
-    /// `ChunkBuild.tag`.
+    /// `ChunkBuild.tag`. The build *id* is a per-manifest value now.
     pub latest_build_tag: String,
     pub diff_tags: Vec<String>,
     pub exe_file_name: String,
@@ -199,9 +277,6 @@ pub struct TargetIdentity {
     pub blacklist: Vec<String>,
     /// Content hash of the deprecated-name list; that response has no version.
     pub deprecated_list_hash: String,
-    pub patch_build_id: Option<String>,
-    pub patch_id: Option<String>,
-    pub patch_tag: Option<String>,
     pub dispatch: Option<DispatchIdentity>,
 }
 
@@ -220,7 +295,6 @@ impl TargetIdentity {
             branch,
             package_id,
             latest_tag,
-            latest_build_id,
             latest_build_tag,
             diff_tags,
             exe_file_name,
@@ -232,29 +306,10 @@ impl TargetIdentity {
             ignore,
             blacklist,
             deprecated_list_hash,
-            patch_build_id,
-            patch_id,
-            patch_tag,
         );
         match (self.dispatch.as_ref(), other.dispatch.as_ref()) {
             (Some(left), Some(right)) => {
-                differing_prefixed!(
-                    left,
-                    right,
-                    out,
-                    "dispatch",
-                    game_version,
-                    codename,
-                    res_revision,
-                    data_revision,
-                    silence_revision,
-                    audio_revision,
-                    res_hash,
-                    data_hash,
-                    silence_hash,
-                    audio_hash,
-                    manifest_digests,
-                );
+                differing_prefixed!(left, right, out, "dispatch", game_version, codename,);
             }
             (None, None) => {}
             _ => out.push("dispatch"),
@@ -301,19 +356,6 @@ mod tests {
         DispatchIdentity {
             game_version: "7.2.0".into(),
             codename: "abc".into(),
-            res_revision: "1".into(),
-            data_revision: "2".into(),
-            silence_revision: "3".into(),
-            audio_revision: "4".into(),
-            res_hash: "r".into(),
-            data_hash: "d".into(),
-            silence_hash: "s".into(),
-            audio_hash: "a".into(),
-            manifest_digests: vec![ManifestDigestIdentity {
-                expected_md5: "md5".into(),
-                expected_size: 42,
-                mirror_rel: "res/abc".into(),
-            }],
         }
     }
 
@@ -323,7 +365,6 @@ mod tests {
             branch: "main".into(),
             package_id: "p".into(),
             latest_tag: "7.2.0".into(),
-            latest_build_id: "b1".into(),
             latest_build_tag: "7.2.0".into(),
             diff_tags: vec!["7.1.0".into()],
             exe_file_name: "game.exe".into(),
@@ -335,10 +376,15 @@ mod tests {
             ignore: vec!["x".into()],
             blacklist: vec!["y".into()],
             deprecated_list_hash: "hash".into(),
-            patch_build_id: None,
-            patch_id: Some("patch".into()),
-            patch_tag: Some("7.2.1".into()),
             dispatch: Some(dispatch()),
+        }
+    }
+
+    fn manifest(family: ManifestFamily, subsystem: &str, digest: &str) -> ManifestIdentity {
+        ManifestIdentity {
+            family,
+            subsystem: subsystem.into(),
+            digest: digest.into(),
         }
     }
 
@@ -379,20 +425,60 @@ mod tests {
         let mut rolled = target();
         if let Some(d) = rolled.dispatch.as_mut() {
             d.game_version = "7.3.0".into();
-            d.res_hash = "new".into();
+            d.codename = "new".into();
         }
-        rolled.latest_build_id = "b2".into();
+        rolled.latest_build_tag = "7.3.0".into();
         assert_eq!(
             rolled.differences(&base),
             vec![
-                "latest_build_id",
+                "latest_build_tag",
                 "dispatch.game_version",
-                "dispatch.res_hash"
+                "dispatch.codename"
             ]
         );
 
         let mut absent = target();
         absent.dispatch = None;
         assert_eq!(absent.differences(&base), vec!["dispatch"]);
+    }
+
+    #[test]
+    fn deprecated_list_hash_still_rolls_the_whole_record() {
+        let mut changed = target();
+        changed.deprecated_list_hash = "new-hash".into();
+        assert_eq!(changed.differences(&target()), vec!["deprecated_list_hash"]);
+    }
+
+    #[test]
+    fn manifest_identities_match_only_when_every_part_matches() {
+        let base = manifest(ManifestFamily::Chunk, "en-us", "build=7;md5=abc;size=42");
+        assert_eq!(
+            base,
+            manifest(ManifestFamily::Chunk, "en-us", "build=7;md5=abc;size=42")
+        );
+
+        let different_digest = manifest(ManifestFamily::Chunk, "en-us", "build=8;md5=abc;size=42");
+        assert_ne!(
+            base, different_digest,
+            "a rolled digest is a different identity"
+        );
+
+        let different_subsystem =
+            manifest(ManifestFamily::Chunk, "zh-cn", "build=7;md5=abc;size=42");
+        assert_ne!(base, different_subsystem);
+
+        let different_family = manifest(ManifestFamily::Patch, "en-us", "build=7;md5=abc;size=42");
+        assert_ne!(base, different_family);
+    }
+
+    #[test]
+    fn manifest_family_labels_form_the_table_key() {
+        assert_eq!(ManifestFamily::Chunk.key("en-us"), "chunk:en-us");
+        assert_eq!(ManifestFamily::Persistent.key("Res"), "persistent:Res");
+        assert_eq!(ManifestFamily::Patch.key("patch"), "patch:patch");
+        assert_eq!(
+            manifest(ManifestFamily::Chunk, "en-us", "d").key(),
+            "chunk:en-us"
+        );
     }
 }

@@ -3,9 +3,12 @@
 //! The record lives at `<game-dir>/girpr_fast_resume.redb`, with an empty
 //! `girpr_fast_resume.redb-lock` sidecar guarding opens. It is binary and
 //! internal: no diagnostics, no log text and no second configuration surface.
-//! Two tables are created up front — `meta`, one row per independently
-//! updatable field, and `files`, one [`VerifiedRec`] per verified path — and
-//! both row kinds carry a format marker through the [`wire`] codec.
+//! Three tables are created up front — `meta`, one row per independently
+//! updatable field, `files`, one [`VerifiedRow`] per verified path, and
+//! `manifests`, one [`ManifestIdentity`] per manifest/subsystem — and every
+//! row kind carries a format marker through the [`wire`] codec. Whole-record
+//! gates (`Fingerprint`, `TargetIdentity`) discard the record when they roll;
+//! a per-manifest roll discards only that manifest's rows.
 //!
 //! This crate is an acyclic leaf: it owns the storage mechanics and the pure
 //! identity comparisons, but no CLI flags, no API client and no repair path.
@@ -25,7 +28,7 @@
 //!
 //! | module | what it owns |
 //! | --- | --- |
-//! | `schema` | the version gates and the [`Fingerprint`] / [`TargetIdentity`] / [`VerifiedRec`] shapes |
+//! | `schema` | the version gates and the [`Fingerprint`] / [`TargetIdentity`] / [`ManifestIdentity`] / [`VerifiedRec`] / [`VerifiedRow`] shapes |
 //! | `wire` | the postcard row codec, its marker and its byte contract |
 //! | `db` | [`StateDb`], the table definitions, the sidecar lock and the read transactions |
 //! | `write` | [`StateWrite`], per-row writes and when they commit |
@@ -40,8 +43,8 @@ use std::fmt;
 
 pub use db::{StateDb, lock_sidecar_path, sidecar_is_free, state_path};
 pub use schema::{
-    CONFIG_REVISION, DispatchIdentity, Fingerprint, ManifestDigestIdentity, STATE_VERSION,
-    TargetIdentity, VerifiedRec,
+    CONFIG_REVISION, DispatchIdentity, Fingerprint, ManifestDigestIdentity, ManifestFamily,
+    ManifestIdentity, STATE_VERSION, TargetIdentity, VerifiedRec, VerifiedRow,
 };
 pub use wire::{FMT_V2, decode_row, encode_row};
 pub use write::{COMMIT_BATCH, COMMIT_BYTES, COMMIT_INTERVAL, CommitLimits, StateWrite};

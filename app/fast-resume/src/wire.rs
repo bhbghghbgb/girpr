@@ -19,9 +19,14 @@ use crate::StateError;
 #[cfg(test)]
 use crate::schema;
 
-/// The row format marker, bumped when any `postcard` layout changes. It is
+/// The row format marker, bumped when the *framing* of a row changes. It is
 /// distinct from [`crate::STATE_VERSION`], which guards the database as a
 /// whole; a mismatched marker is a corrupt row, not a schema roll.
+///
+/// Stays at `2` in the v2 layout: the shape `[fmt][postcard row]` is unchanged.
+/// New row types (`ManifestIdentity`, `VerifiedRow`) reuse it, and narrowing
+/// `TargetIdentity` only changes which values are encoded under it — the
+/// layout version, not the marker, discards the old records.
 pub const FMT_V2: u8 = 2;
 
 /// Encode one row: the format marker, then the positional fields.
@@ -58,7 +63,10 @@ pub fn decode_row<T: DeserializeOwned>(bytes: &[u8]) -> crate::Result<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::schema::{DispatchIdentity, Fingerprint, ManifestDigestIdentity, TargetIdentity};
+    use crate::schema::{
+        DispatchIdentity, Fingerprint, ManifestFamily, ManifestIdentity, TargetIdentity,
+        VerifiedRow,
+    };
 
     fn fingerprint() -> Fingerprint {
         Fingerprint {
@@ -96,7 +104,6 @@ mod tests {
             branch: "main".into(),
             package_id: "pkg".into(),
             latest_tag: "7.2.0".into(),
-            latest_build_id: "build".into(),
             latest_build_tag: "7.2.0".into(),
             diff_tags: vec!["7.1.0".into()],
             exe_file_name: "game.exe".into(),
@@ -108,26 +115,28 @@ mod tests {
             ignore: vec!["a".into()],
             blacklist: vec!["b".into()],
             deprecated_list_hash: "deadbeef".into(),
-            patch_build_id: None,
-            patch_id: Some("patch".into()),
-            patch_tag: None,
             dispatch: Some(DispatchIdentity {
                 game_version: "7.2_live".into(),
                 codename: "cn".into(),
-                res_revision: "1".into(),
-                data_revision: "2".into(),
-                silence_revision: "3".into(),
-                audio_revision: "4".into(),
-                res_hash: "rh".into(),
-                data_hash: "dh".into(),
-                silence_hash: "sh".into(),
-                audio_hash: "ah".into(),
-                manifest_digests: vec![ManifestDigestIdentity {
-                    expected_md5: "md5".into(),
-                    expected_size: 100,
-                    mirror_rel: "res/cn".into(),
-                }],
             }),
+        }
+    }
+
+    fn manifest() -> ManifestIdentity {
+        ManifestIdentity {
+            family: ManifestFamily::Chunk,
+            subsystem: "en-us".into(),
+            digest: "build=7;md5=abc;size=42".into(),
+        }
+    }
+
+    fn verified_row() -> VerifiedRow {
+        VerifiedRow {
+            rec: schema::VerifiedRec {
+                size: 42,
+                mtime_ns: 1_234_567_890,
+            },
+            subsystem: "en-us".into(),
         }
     }
 
@@ -165,6 +174,16 @@ mod tests {
         assert_eq!(encoded[0], FMT_V2);
         assert_eq!(decode_row::<TargetIdentity>(&encoded).unwrap(), target);
 
+        let manifest = manifest();
+        let encoded = encode_row(&manifest).unwrap();
+        assert_eq!(encoded[0], FMT_V2);
+        assert_eq!(decode_row::<ManifestIdentity>(&encoded).unwrap(), manifest);
+
+        let row = verified_row();
+        let encoded = encode_row(&row).unwrap();
+        assert_eq!(encoded[0], FMT_V2);
+        assert_eq!(decode_row::<VerifiedRow>(&encoded).unwrap(), row);
+
         let encoded = encode_row(&1_234_567_890i64).unwrap();
         assert_eq!(encoded[0], FMT_V2);
         assert_eq!(decode_row::<i64>(&encoded).unwrap(), 1_234_567_890);
@@ -198,6 +217,84 @@ mod tests {
             encode_row(&rec).unwrap(),
             vec![0x02, 0x2a, 0xa4, 0x8b, 0xb0, 0x99, 0x09]
         );
+    }
+
+    /// The new manifest row is pinned as literal bytes, not just a round trip:
+    /// `[fmt][family index][len subsystem][subsystem][len digest][digest]`.
+    #[test]
+    fn manifest_identity_wire_format_is_byte_identical_to_literal_bytes() {
+        assert_eq!(
+            encode_row(&manifest()).unwrap(),
+            b"\x02\x00\x05en-us\x17build=7;md5=abc;size=42".to_vec()
+        );
+    }
+
+    /// The file row now carries its subsystem after the unchanged stat guard:
+    /// `[fmt][varint size][zigzag varint mtime_ns][len subsystem][subsystem]`.
+    #[test]
+    fn verified_row_wire_format_is_byte_identical_to_literal_bytes() {
+        assert_eq!(
+            encode_row(&verified_row()).unwrap(),
+            b"\x02\x2a\xa4\x8b\xb0\x99\x09\x05en-us".to_vec()
+        );
+    }
+
+    /// Variant indices are positional: a reorder would reinterpret stored
+    /// manifests, so the order is a wire contract of its own.
+    #[test]
+    fn manifest_family_variant_order_is_pinned() {
+        for (family, index) in [
+            (ManifestFamily::Chunk, 0x00u8),
+            (ManifestFamily::Persistent, 0x01),
+            (ManifestFamily::Patch, 0x02),
+        ] {
+            assert_eq!(encode_row(&family).unwrap(), vec![FMT_V2, index]);
+            assert_eq!(
+                decode_row::<ManifestFamily>(&[FMT_V2, index]).unwrap(),
+                family
+            );
+        }
+    }
+
+    /// Both new row types roundtrip and refuse a bad marker, truncation and
+    /// trailing bytes, independently of the generic check below.
+    #[test]
+    fn manifest_rows_roundtrip_and_refuse_truncation_and_trailing_bytes() {
+        let manifest_bytes = encode_row(&manifest()).unwrap();
+        assert_eq!(
+            decode_row::<ManifestIdentity>(&manifest_bytes).unwrap(),
+            manifest()
+        );
+        let row_bytes = encode_row(&verified_row()).unwrap();
+        assert_eq!(
+            decode_row::<VerifiedRow>(&row_bytes).unwrap(),
+            verified_row()
+        );
+
+        fn refuse<T: serde::de::DeserializeOwned + std::fmt::Debug>(good: &[u8]) {
+            let mut bad_marker = good.to_vec();
+            bad_marker[0] = 99;
+            assert!(matches!(
+                decode_row::<T>(&bad_marker),
+                Err(StateError::Corrupt(_))
+            ));
+            assert!(decode_row::<T>(&[]).is_err());
+            assert!(decode_row::<T>(&[FMT_V2]).is_err());
+            let mut trailing = good.to_vec();
+            trailing.push(0);
+            assert!(matches!(
+                decode_row::<T>(&trailing),
+                Err(StateError::Corrupt(_))
+            ));
+            for end in 1..good.len() {
+                assert!(
+                    decode_row::<T>(&good[..end]).is_err(),
+                    "truncation at byte {end} is refused"
+                );
+            }
+        }
+        refuse::<ManifestIdentity>(&manifest_bytes);
+        refuse::<VerifiedRow>(&row_bytes);
     }
 
     #[test]
@@ -260,5 +357,7 @@ mod tests {
             size: 42,
             mtime_ns: 1_234_567_890,
         });
+        check(&manifest());
+        check(&verified_row());
     }
 }
