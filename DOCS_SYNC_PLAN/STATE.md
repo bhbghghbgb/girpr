@@ -67,9 +67,9 @@ table with a one-line reason in persistent context below.
 | F19 | T08 | The four `.gitmodules` clone URLs (§8.2) were not re-fetched over HTTP (outside T08's boundary); submodules are present at recorded gitlinks. Route the availability check to T10. | done |
 | F20 | T09 | README lines around 516–517 say the log policy is shared with gircap, girsync and girsync-cache-json, but cache-json has no direct `girpr-log` dependency; consider narrowing to the two direct consumers (T01-owned prose). | done |
 | F21 | T10 | No permanent doc links to `REPAIR_FLOW.md` or `docs/06-panic-audit.md`; these are standalone root docs, not fold orphans, so this is discoverability only — consider adding them to the root README doc map. | done |
-| F22 | Batch 1 review | Frozen `--help` text in `src/cli.rs` and `tests/cmd/help.trycmd` still says only `getBuild` is redirected, disagreeing with the corrected README, docs/04 D1 and the code. Contract-frozen: a fix would change published `--help` output and the golden, forbidden in this docs-only effort; flag for a separate contract-aware task. | proposed |
-| F23 | Batch 1 review | Root doc-map lead-in says "Docs are organized into series" while two new rows are labelled standalone; the labels already disambiguate, so softening the lead-in is discoverability polish only. | proposed |
-| F24 | Batch 2 review | Residual migration-story comments outside the batch's three leading headers: test-support/src/lib.rs section comment, tests/common/mod.rs header, crates/tempdir/Cargo.toml and tools/sync/Cargo.toml dependency comments. All carry genuine rationale, so conversion is cosmetic, not a correctness issue. | proposed |
+| F22 | Batch 1 review | Frozen `--help` text in `src/cli.rs` and `tests/cmd/help.trycmd` still says only `getBuild` is redirected, disagreeing with the corrected README, docs/04 D1 and the code. Contract-frozen: a fix would change published `--help` output and the golden, forbidden in this docs-only effort; flag for a separate contract-aware task. | declined |
+| F23 | Batch 1 review | Root doc-map lead-in says "Docs are organized into series" while two new rows are labelled standalone; the labels already disambiguate, so softening the lead-in is discoverability polish only. | declined |
+| F24 | Batch 2 review | Residual migration-story comments outside the batch's three leading headers: test-support/src/lib.rs section comment, tests/common/mod.rs header, crates/tempdir/Cargo.toml and tools/sync/Cargo.toml dependency comments. All carry genuine rationale, so conversion is cosmetic, not a correctness issue. | declined |
 
 ## Final sweep
 
@@ -77,7 +77,7 @@ Status values: `todo`, `in progress`, `done`.
 
 | ID | Status | Commits | Outcome |
 | --- | --- | --- | --- |
-| FS1 | todo | — | — |
+| FS1 | in progress | — | — |
 
 ## Persistent context
 
@@ -206,3 +206,9 @@ decisions and reasons. No dates, session ids, commit hashes or machine paths.
   F24 (four residual migration-story comments) as cosmetic rather than a
   correctness issue; the list grew after both batch reviews, so a shrinking
   review decides F22/F23/F24 before the final sweep.
+- Shrinking-review decisions: F22 declined — the frozen `--help`/golden text is
+  an explicit non-candidate and needs a separate contract-aware task. F23
+  declined — cosmetic only; the standalone row labels already disambiguate the
+  doc-map lead-in. F24 declined — cosmetic only; each residual comment states the
+  current fact and carries load-bearing rationale for the shared-leaf split.
+  No new follow-ups were created; all follow-ups are now terminal.
