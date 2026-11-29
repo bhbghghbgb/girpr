@@ -6,6 +6,9 @@ use std::time::Duration;
 
 // ---------------------------------------------------------------- URLs --
 
+// These are pinned fixture strings from a recorded capture, not endpoints to
+// fetch: the test checks that the built URLs reproduce the measured bytes
+// exactly, including the query spelling and the password from that capture.
 #[test]
 fn the_measured_global_urls_are_reproduced_exactly() {
     let b = Biz::resolve(BizId::Hk4eGlobal);

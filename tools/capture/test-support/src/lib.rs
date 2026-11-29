@@ -284,9 +284,8 @@ fn capture_source_key(manifest_dir: &Path) -> u64 {
 /// byte lets a future change to this fixture force a rebuild without touching
 /// either source.
 fn bundle_source_key() -> String {
-    // Bumped when the fixture source moved from `tests/common/mod.rs` into this
-    // library, and again when the FNV hash behind both fingerprints became a
-    // library hasher, so a bundle published under an old key is not reused.
+    // The format byte is part of the source key: a bundle published under an
+    // older fixture layout or fingerprint rule is rebuilt, not reused.
     const FORMAT: u32 = 4;
     // This crate sits at `tools/capture/test-support`; the capture package root
     // is its parent. Deriving it here keeps the key identical in every test

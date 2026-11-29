@@ -14,7 +14,8 @@ use std::sync::{Mutex, MutexGuard};
 /// A store uses the fields its policy needs: `omitted` counts refusals a row
 /// cap did not retain, `used` tracks bytes promised to retained rows or live
 /// reservations. Both stay in the shared state so the lock covers the rows and
-/// their accounting together, exactly as it did before the mechanics moved.
+/// their accounting together: a reader never sees a row count that disagrees
+/// with its byte total.
 #[derive(Debug)]
 pub struct State<R> {
     /// The rows the store currently retains, in that store's own order.
@@ -59,7 +60,7 @@ impl<R> BoundedStore<R> {
     ///
     /// A panic in one worker must not make every later read of the evidence
     /// fail: the state it left behind is still the best account of the run.
-    /// This is the same recovery every store used before the mechanics moved.
+    /// The recovery is shared here so every store behaves the same way.
     pub fn lock(&self) -> MutexGuard<'_, State<R>> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
