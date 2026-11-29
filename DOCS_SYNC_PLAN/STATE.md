@@ -59,7 +59,7 @@ table with a one-line reason in persistent context below.
 | F11 | T06 | `tools/sync/cache-json/src/ndjson.rs` module-doc example hardcodes `"version":4`; name `CACHE_VERSION` there so a version bump cannot leave a stale example (T07 scope). | done |
 | F12 | T06 | `tools/sync/src/main.rs` header says "Exit codes are 0, 3 and 4" while the body pins clap's 2; complete it or point to README's exit-code authority (T07 scope). | done |
 | F13 | T06 | `tools/sync/tests/sync.rs` conversion-temporary fixture names still spell `girpr-cache-convert-…`; valid reserved `girpr-cache*` names but no longer match the converter prefix — retarget or label illustrative (T07/fixtures scope). | done |
-| F14 | T07 | Remaining "used to live in …" migration headers in girsync comments (test-support/src/lib.rs, cache/src/helpers.rs, src/commands/sync/plan/mod.rs) could be converged to current fact plus reason; left in place because they already carry the rationale for the split. Accepted as batch 2. | accepted |
+| F14 | T07 | Remaining "used to live in …" migration headers in girsync comments (test-support/src/lib.rs, cache/src/helpers.rs, src/commands/sync/plan/mod.rs) could be converged to current fact plus reason; left in place because they already carry the rationale for the split. Accepted as batch 2. | done |
 | F15 | CP4 | Root README's shared-leaf map names `gircap` and `cache-json` as `crates/cli/` consumers but omits girsync, although `tools/sync/Cargo.toml` depends on `girpr-cli` and `src/main.rs` calls `parse_or_report_error(..., 2, ...)`; the girsync README is code-correct, the root authority is stale (T01-owned doc / final sweep). | done |
 | F16 | T08 | Six research-doc pointers cite docs/01 §6.4.x/§6.2.x and docs/03 §7.x.y subsection numbers that no longer exist in the core docs; converge to §6/§7 or named anchors once the core-doc owners confirm the replacement content. | done |
 | F17 | T08 | If the tracker-Evidence label should live inside the generated file, regenerate `notes-short/torrent-summary.md` from its gitignored source dump; generated extracts must not be hand-edited (authority README is already labelled). | declined |
@@ -69,6 +69,7 @@ table with a one-line reason in persistent context below.
 | F21 | T10 | No permanent doc links to `REPAIR_FLOW.md` or `docs/06-panic-audit.md`; these are standalone root docs, not fold orphans, so this is discoverability only — consider adding them to the root README doc map. | done |
 | F22 | Batch 1 review | Frozen `--help` text in `src/cli.rs` and `tests/cmd/help.trycmd` still says only `getBuild` is redirected, disagreeing with the corrected README, docs/04 D1 and the code. Contract-frozen: a fix would change published `--help` output and the golden, forbidden in this docs-only effort; flag for a separate contract-aware task. | proposed |
 | F23 | Batch 1 review | Root doc-map lead-in says "Docs are organized into series" while two new rows are labelled standalone; the labels already disambiguate, so softening the lead-in is discoverability polish only. | proposed |
+| F24 | Batch 2 review | Residual migration-story comments outside the batch's three leading headers: test-support/src/lib.rs section comment, tests/common/mod.rs header, crates/tempdir/Cargo.toml and tools/sync/Cargo.toml dependency comments. All carry genuine rationale, so conversion is cosmetic, not a correctness issue. | proposed |
 
 ## Final sweep
 
@@ -200,3 +201,8 @@ decisions and reasons. No dates, session ids, commit hashes or machine paths.
   README-only commit. The batch review surfaced two non-blocking items: F22 is a
   real prose/contract mismatch but frozen `--help`/golden output is explicitly
   out of scope for this docs effort; F23 is cosmetic lead-in wording only.
+- Batch 2 outcome: kept as-is, no fix or revert. F14 done via one comment-only
+  commit rewriting the three leading girsync module headers. The review flagged
+  F24 (four residual migration-story comments) as cosmetic rather than a
+  correctness issue; the list grew after both batch reviews, so a shrinking
+  review decides F22/F23/F24 before the final sweep.
