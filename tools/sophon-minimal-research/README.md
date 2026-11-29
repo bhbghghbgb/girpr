@@ -141,9 +141,11 @@ that is exactly what `base_res_version_hash` is defined against.
 contains **zero** occurrences of `Persistent`, `res_versions*`, `data_versions*`,
 `PatchDone`, `ScriptVersion`, `ChannelName`, `hotfix`, `ctable` or
 `base_res_version_hash` (case-insensitive grep; command in `PROCESS.md`). docs/01
-§6.2.5 is confirmed. Every cited symbol below lives under that checkout's
-`src/Starward.RPC/GameInstall/` layout (upstream head renames the tree to
-`src/Starward.GameInstall`, so these are pinned-checkout claims, not head claims).
+§6.2.5 is confirmed. The install-flow files cited below live under that checkout's
+`src/Starward.RPC/GameInstall/` tree; the `GameConfig` and `GameChannelSDK` types
+live under `src/Starward.Core/HoYoPlay/`, and the launcher version-detection site
+under `src/Starward/Features/GameLauncher/`. Upstream head renames the RPC tree to
+`src/Starward.GameInstall`, so these are pinned-checkout claims, not head claims.
 Writes and requires, named by symbol so they survive edits:
 
 * **`config.ini`** — `SetGameConfigIniAsync` in `GameInstallService.cs`: writes
