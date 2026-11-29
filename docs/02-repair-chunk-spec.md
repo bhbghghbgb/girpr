@@ -21,6 +21,10 @@ downloads, dispatcher persistent revisions, quota dialogs, hardlinks, UI/progres
 
 ## 1. Inputs / outputs
 
+README's "Machine contracts" is the single authority for exact flag values, defaults, caps,
+exit-code assignments and report keys. The values restated below describe what the algorithm
+requires; they are not a competing CLI reference.
+
 Inputs: `game_dir`, `biz ∈ {hk4e_cn, hk4e_global, hk4e_bilibili}`,
 `audio_langs ⊆ {zh-cn,en-us,ja-jp,ko-kr}` or explicit empty (`--audio none` = game-only;
 default when omitted: keep currently selected, else `en-us`, see Step 1). `--audio` values are
@@ -160,22 +164,25 @@ passes share their listing: because nothing was deleted, the after pass names
 only candidates the before pass did not, so each candidate is reported once.
 
 ### Step 6 — Repair files (bounded parallelism, resume-safe, idempotent)
-Concurrency: semaphore of `jobs` over **files**; chunks within a file strictly sequential
-(HDD-friendly). Failed files are retried with backoff.
+Concurrency: a bounded spawn/join window over **files** (`repair::file::join_file_tasks`,
+at most `jobs` in flight). Inside one file the ordered and overlapping tiers and the temp
+path stay strictly sequential; the disjoint staged tier overlaps the fetch and zstd decode
+of up to `chunk_window` download chunks, each written at its own offset through its own
+checked-out handle from a pool (`src/repair/file/inplace.rs`: `CHUNK_FETCH_WINDOW`,
+`window_download_chunks`). The flag that raises that window and its default belong to
+README's "Machine contracts". Failed files are retried with backoff.
 
-The write modes, chosen per file by `--repair-mode` (default `auto`):
+The write modes, chosen per file by `--repair-mode` (default `auto`); §3 owns the per-mode
+disk model and comparison:
 
 - **in place** (the default): the target is opened `read+write` and only the bytes that are
-  wrong are written, at the offsets they belong at. No `_tmp` file is created, and the peak
-  extra disk is the file's **growth** rather than its size.
+  wrong are written, at the offsets they belong at. No `_tmp` file is created.
 - **temp**: the repair is assembled in `{path}_tmp` and renamed over the target, so the
   **target file is never modified** and the swap is atomic — a repair that fails leaves the
-  target exactly as it was. The peak extra disk is the whole file. It is the mode to pick
-  when the target must not be touched, and the way a file is written when its target cannot
-  be opened for writing.
+  target exactly as it was. It is the mode to pick when the target must not be touched, and
+  the way a file is written when its target cannot be opened for writing.
 - **discard**: the target is deleted and the file written from scratch through the in-place
-  path, so nothing is reused and every chunk is fetched. It holds no second copy: the peak
-  extra disk is the file's growth (0 when the target was already full size).
+  path, so nothing is reused and every chunk is fetched.
 
 **Corruption versus upgrade.** The in-place path is not a defragmentation, and the difference decides the
 design. There is no staging area anywhere in it — a reuse source and its destination are
@@ -422,8 +429,8 @@ are already right where they belong, the temp path resumes the `*_tmp` prefix).
 - Network-optimal without extra disk: unchanged files skipped (0 bytes), changed files fetch only
   missing chunks (dedup via local manifest), reused slices copied locally (no download, no extra file).
 
-The per-mode model, with `S` = target size, `O` = current on-disk size (0 if absent) and
-`G` = growth:
+This is the single per-mode disk model for this series; §Step 6 owns the procedure and
+points here. With `S` = target size, `O` = current on-disk size (0 if absent) and `G` = growth:
 
 | mode | bytes written per repaired file | peak extra free space | if the run is interrupted |
 |---|---|---|---|
@@ -440,14 +447,11 @@ nothing is on disk to save. `discard` is `inplace` with the target deleted first
 holds a second copy, but a truncated target still needs its growth, so its peak extra
 space is the same as `inplace` (0 only when the target is already full size).
 
-**The bytes the repair did not have to touch.** `SUMMARY kept_bytes` is the run's disk
-claim in one number: the bytes that were already correct where they belonged and did not
-have to be written. It is the complement of the **settled** writes — the bytes that landed
-in the install from a source that passed its gate — and the settled writes are the
-*file's*, accumulated across its attempts: a chunk an abandoned attempt wrote is in the
-install, so the next attempt re-verifies the file, finds that chunk correct, and does
-not write it again. A counter derived from the *last* attempt's writes would claim those
-bytes were kept, and the run would report touching fewer bytes than it had.
+**The bytes the repair did not have to touch.** `SUMMARY kept_bytes` is the run's disk claim:
+the bytes already correct where they belonged. It is the complement of the **settled** writes —
+the file's, accumulated across its attempts, not the last attempt's — so a chunk an abandoned
+attempt landed is not "kept" on the next attempt. The full contract is owned by README's
+"Machine contracts"; the counter is `Summary::kept_bytes` in `app/report/src/summary.rs`.
 
 ## 4. Failure modes
 
