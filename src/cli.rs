@@ -913,7 +913,6 @@ mod tests {
             branch: String::new(),
             package_id: String::new(),
             latest_tag: String::new(),
-            latest_build_id: String::new(),
             latest_build_tag: String::new(),
             diff_tags: Vec::new(),
             exe_file_name: String::new(),
@@ -925,9 +924,6 @@ mod tests {
             ignore: Vec::new(),
             blacklist: Vec::new(),
             deprecated_list_hash: String::new(),
-            patch_build_id: None,
-            patch_id: None,
-            patch_tag: None,
             dispatch: None,
         };
         let mut db = StateDb::open_create(dir).expect("fixture state opens");
@@ -1042,7 +1038,12 @@ mod tests {
     fn resume_builds_the_ctx_from_the_record_and_keeps_the_file() {
         let scratch = girpr_tempdir::TempDir::new("girpr_cli_resume", "ctx");
         let fp = recorded_fingerprint();
-        seed_state(&scratch, &fp, 1, 1);
+        seed_state(
+            &scratch,
+            &fp,
+            girpr_fast_resume::STATE_VERSION,
+            girpr_fast_resume::CONFIG_REVISION,
+        );
         let dir = scratch.to_string_lossy().into_owned();
         let args = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
             .expect("no output-affecting flags are needed");
@@ -1071,7 +1072,12 @@ mod tests {
         let scratch = girpr_tempdir::TempDir::new("girpr_cli_resume", "plan_out");
         let mut fp = recorded_fingerprint();
         fp.plan_out_requested = true;
-        seed_state(&scratch, &fp, 1, 1);
+        seed_state(
+            &scratch,
+            &fp,
+            girpr_fast_resume::STATE_VERSION,
+            girpr_fast_resume::CONFIG_REVISION,
+        );
         let dir = scratch.to_string_lossy().into_owned();
         let resumed = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
             .expect("resume needs no output flags")

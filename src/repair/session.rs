@@ -10,7 +10,7 @@
 //! this run and [`store`] commits them under the install lock. A failed fetch or
 //! a record I/O error never deletes evidence.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -18,15 +18,17 @@ use std::sync::{Arc, Mutex};
 use anyhow::anyhow;
 use futures_util::StreamExt;
 
+use girpr_dispatch::{DispatchInfo, ManifestDescriptor, ManifestKind};
 use girpr_fast_resume::{
-    CONFIG_REVISION, DispatchIdentity, Fingerprint, ManifestDigestIdentity, MetaRows,
-    STATE_VERSION, StateDb, StateError, TargetIdentity, VerifiedRec, lock_sidecar_path,
-    sidecar_is_free, state_path,
+    CONFIG_REVISION, DispatchIdentity, Fingerprint, ManifestFamily, ManifestIdentity, MetaRows,
+    STATE_VERSION, StateDb, StateError, TargetIdentity, VerifiedRec, VerifiedRow,
+    lock_sidecar_path, sidecar_is_free, state_path,
 };
 
 use crate::config::{RunCtx, RunFailure};
-use crate::hyp::PatchBuildIdentity;
+use crate::hyp::{ChunkManifestMeta, PatchBuildIdentity};
 use crate::repair::Meta;
+use crate::sophon::SophonChunkFile;
 use crate::util;
 
 /// The widest filesystem timestamp tick the resume guard accounts for, in
@@ -55,6 +57,216 @@ pub struct TargetObservations {
     pub patch_build: Option<PatchBuildIdentity>,
 }
 
+/// The per-manifest identities derived from the plan-phase fetches.
+///
+/// Every identity here is folded from values the caller already fetched: no
+/// full API response and no manifest file list is stored. The four families
+/// use pinned subsystem keys:
+///
+/// | key | source |
+/// | --- | --- |
+/// | `chunk:<matching_field>` | one per selected chunk manifest (`game`, `en-us`, …) |
+/// | `persistent:<ManifestKind::as_str()>` | `res`, `data`, `silence_data`, plus `audio` |
+/// | `patch:patch` | the `getPatchBuild` identity, folded — **no** verified rows |
+/// | `chunk:build` | the latest chunk build id — **no** verified rows |
+///
+/// The last two are *no-row* identities: a roll in a patch build or a build id
+/// must not invalidate a row, it is only recorded so a later run can see the
+/// change. `owners` maps each verified rel to the subsystem key that proved it,
+/// so `store` can tag a row without a caller having to guess its provenance.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ManifestObservations {
+    /// One identity per selected chunk manifest, in selection order.
+    pub chunk: Vec<ManifestIdentity>,
+    /// One identity per dispatcher descriptor, plus `persistent:audio`.
+    pub persistent: Vec<ManifestIdentity>,
+    /// The no-row patch identity, `None` when the patch fetch was absent.
+    pub patch: Option<ManifestIdentity>,
+    /// The no-row latest-build identity, `None` when no build id was fetched.
+    pub build: Option<ManifestIdentity>,
+    /// Verified rel -> subsystem key (the `manifests` table key) that proved it.
+    pub owners: HashMap<String, String>,
+}
+
+impl ManifestObservations {
+    /// Every fresh identity, in a stable order: chunk, persistent, patch, build.
+    pub fn all(&self) -> Vec<&ManifestIdentity> {
+        let mut out: Vec<&ManifestIdentity> =
+            self.chunk.iter().chain(self.persistent.iter()).collect();
+        if let Some(patch) = self.patch.as_ref() {
+            out.push(patch);
+        }
+        if let Some(build) = self.build.as_ref() {
+            out.push(build);
+        }
+        out
+    }
+
+    /// Add owners for the built persistent plan's assets.
+    ///
+    /// Called once the persistent plan exists (inside `build_and_assert_plan`),
+    /// because its authoritative `rel` values are the ones the executor may
+    /// prove. First wins, matching the chunk owner rule: a rel proved by two
+    /// sources belongs to the first one in plan order.
+    pub fn note_persistent_owners<'a>(
+        &mut self,
+        assets: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) {
+        for (rel, source) in assets {
+            let key = ManifestFamily::Persistent.key(source);
+            self.owners.entry(rel.to_owned()).or_insert(key);
+        }
+    }
+}
+
+/// Append one labelled value to a manifest digest.
+///
+/// A decimal length prefix keeps two concatenations distinct even if a value
+/// itself contains a separator, and keeps the digest deterministic across runs
+/// (the fields are appended in a caller-chosen, pinned order).
+fn digest_field(out: &mut String, label: &str, value: &str) {
+    if !out.is_empty() {
+        out.push(';');
+    }
+    out.push_str(label);
+    out.push('=');
+    out.push_str(&value.len().to_string());
+    out.push(':');
+    out.push_str(value);
+}
+
+/// The identity of one selected chunk manifest.
+///
+/// The manifest's own checksum, id and declared length describe the manifest's
+/// bytes. The build id is deliberately *not* here: it has its own no-row
+/// `chunk:build` identity, so a build-id-only roll leaves these rows valid.
+fn chunk_manifest_digest(meta: &ChunkManifestMeta) -> String {
+    let mut out = String::new();
+    digest_field(&mut out, "checksum", &meta.manifest.checksum);
+    digest_field(&mut out, "id", &meta.manifest.id);
+    digest_field(
+        &mut out,
+        "size",
+        &meta.manifest.uncompressed_size.to_string(),
+    );
+    out
+}
+
+/// The identity of one dispatcher-persisted manifest.
+///
+/// The descriptor's MD5 gate and size come from the dispatcher NDJSON; the
+/// revision and hash come from the same response's matching fields. Both are
+/// needed: either rolling means this manifest proved different bytes.
+fn persistent_manifest_digest(
+    descriptor: &ManifestDescriptor,
+    revision: u64,
+    hash: &str,
+) -> String {
+    let mut out = String::new();
+    digest_field(&mut out, "md5", &descriptor.expected_md5);
+    digest_field(&mut out, "size", &descriptor.expected_size.to_string());
+    digest_field(&mut out, "rev", &revision.to_string());
+    digest_field(&mut out, "hash", hash);
+    out
+}
+
+/// The identity of the dispatcher's audio manifest, which has no descriptor.
+fn audio_manifest_digest(revision: u64, hash: &str) -> String {
+    let mut out = String::new();
+    digest_field(&mut out, "rev", &revision.to_string());
+    digest_field(&mut out, "hash", hash);
+    out
+}
+
+/// Fold a patch-build identity into a compact, deterministic string.
+fn patch_manifest_digest(build: &PatchBuildIdentity) -> String {
+    let mut out = String::new();
+    digest_field(&mut out, "build_id", &build.build_id);
+    digest_field(&mut out, "patch_id", &build.patch_id);
+    digest_field(&mut out, "tag", &build.tag);
+    out
+}
+
+/// Derive every manifest identity and owner from values already in hand.
+///
+/// `per_manifest` and `select_manifests` are both in selection order, so they
+/// are zipped to pair each subsystem with its file list. The `String` in
+/// `per_manifest` is the shared chunk URL prefix, **not** a manifest id; the
+/// subsystem comes from `matching_field`. No network request is made here and
+/// no full API response is retained.
+pub fn manifest_observations_of(
+    meta: &Meta,
+    per_manifest: &[(String, Vec<SophonChunkFile>)],
+    observations: &TargetObservations,
+) -> ManifestObservations {
+    let mut out = ManifestObservations::default();
+
+    let selected = crate::sophon::select_manifests(&meta.latest_build, &meta.audio, &meta.ignore);
+    for (manifest, (_, files)) in selected.into_iter().zip(per_manifest.iter()) {
+        let subsystem = manifest.matching_field.clone();
+        out.chunk.push(ManifestIdentity {
+            family: ManifestFamily::Chunk,
+            subsystem: subsystem.clone(),
+            digest: chunk_manifest_digest(manifest),
+        });
+        let key = ManifestFamily::Chunk.key(&subsystem);
+        for file in files {
+            // The same skip as `build_plan`: folders and empty names name no
+            // file, so they cannot own a verified row.
+            if file.is_folder || file.file.is_empty() {
+                continue;
+            }
+            // The same normalization `build_plan` applies before a rel enters
+            // the plan. A rel that cannot be cleaned earns no owner, so the
+            // recorder skips it conservatively.
+            if let Ok(rel) = util::clean_rel(&file.file) {
+                out.owners.entry(rel).or_insert_with(|| key.clone());
+            }
+        }
+    }
+
+    if let Some(dispatch) = meta.dispatch.as_ref() {
+        for descriptor in &dispatch.manifest_digests {
+            let (revision, hash) = match descriptor.kind {
+                ManifestKind::Res => (dispatch.res_revision, dispatch.res_hash.as_str()),
+                ManifestKind::Data => (dispatch.data_revision, dispatch.data_hash.as_str()),
+                ManifestKind::Silence => {
+                    (dispatch.silence_revision, dispatch.silence_hash.as_str())
+                }
+            };
+            out.persistent.push(ManifestIdentity {
+                family: ManifestFamily::Persistent,
+                subsystem: descriptor.kind.as_str().to_owned(),
+                digest: persistent_manifest_digest(descriptor, revision, hash),
+            });
+        }
+        out.persistent.push(ManifestIdentity {
+            family: ManifestFamily::Persistent,
+            subsystem: "audio".to_owned(),
+            digest: audio_manifest_digest(dispatch.audio_revision, &dispatch.audio_hash),
+        });
+    }
+
+    if let Some(patch) = observations.patch_build.as_ref() {
+        out.patch = Some(ManifestIdentity {
+            family: ManifestFamily::Patch,
+            subsystem: "patch".to_owned(),
+            digest: patch_manifest_digest(patch),
+        });
+    }
+    if !meta.latest_build.build_id.is_empty() {
+        let mut digest = String::new();
+        digest_field(&mut digest, "build", &meta.latest_build.build_id);
+        out.build = Some(ManifestIdentity {
+            family: ManifestFamily::Chunk,
+            subsystem: "build".to_owned(),
+            digest,
+        });
+    }
+
+    out
+}
+
 /// One verified path as loaded from the record's `files` table.
 ///
 /// The stat guard (a later commit) folds these into the plan as skips; until
@@ -63,6 +275,9 @@ pub struct TargetObservations {
 pub struct VerifiedFile {
     pub rel: String,
     pub rec: VerifiedRec,
+    /// The subsystem key of the manifest that proved this row, carried from
+    /// the record so a later store can preserve provenance for untouched rows.
+    pub subsystem: String,
 }
 
 /// The outcome of one file's gate, reduced to what the recorder may keep.
@@ -90,22 +305,44 @@ impl RecorderOutcome {
 /// lock, so an unflagged run behaves exactly as before.
 pub(crate) type Recorder = Arc<Mutex<SessionRecorder>>;
 
-/// Install-relative paths whose whole-file gate passed in this session.
+/// Install-relative paths whose whole-file gate passed in this session, paired
+/// with the subsystem key of the manifest that proved each one.
 ///
 /// A row is a claim of verified bytes, so only [`RecorderOutcome::Skipped`] and
-/// [`RecorderOutcome::Repaired`] are accepted. The set dedupes: one rel earns
+/// [`RecorderOutcome::Repaired`] are accepted. The map dedupes: one rel earns
 /// one row no matter how many attempts proved it.
+///
+/// The recorder is built with the plan-phase owners map. A rel that has no
+/// owner is **skipped**, never stored with a guessed subsystem: that costs one
+/// extra verification next time, which is always safer than attributing a row
+/// to the wrong manifest. The call sites only pass a rel and an outcome;
+/// provenance is resolved here.
 #[derive(Debug, Default)]
 pub struct SessionRecorder {
-    rels: HashSet<String>,
+    rels: HashMap<String, String>,
+    owners: HashMap<String, String>,
 }
 
 impl SessionRecorder {
-    /// Add `rel` only when its gate passed; every other outcome is ignored.
-    pub fn note(&mut self, rel: impl Into<String>, outcome: RecorderOutcome) {
-        if outcome.passed() {
-            self.rels.insert(rel.into());
+    /// Build a recorder that may only record rels present in `owners`.
+    pub fn new(owners: HashMap<String, String>) -> Self {
+        Self {
+            rels: HashMap::new(),
+            owners,
         }
+    }
+
+    /// Add `rel` only when its gate passed *and* the plan proved its owner;
+    /// every other outcome, and every unowned rel, is skipped.
+    pub fn note(&mut self, rel: impl Into<String>, outcome: RecorderOutcome) {
+        if !outcome.passed() {
+            return;
+        }
+        let rel = rel.into();
+        let Some(subsystem) = self.owners.get(&rel).cloned() else {
+            return;
+        };
+        self.rels.insert(rel, subsystem);
     }
 }
 
@@ -443,9 +680,11 @@ fn patterns(written: Vec<String>) -> Vec<String> {
 /// on purpose: they route or progress a run but do not describe verified bytes.
 /// `biz` comes from the run config, not from `meta.config.game`: that field is
 /// optional and may be empty, while the CLI/`--resume` biz always selects the
-/// endpoints the metadata was fetched from. The deprecated-list hash and the
-/// patch-build identity come from the plan-phase observations; a missing
-/// observation becomes the sentinel / `None` and is never positive evidence.
+/// endpoints the metadata was fetched from. The deprecated-list hash comes from
+/// the plan-phase observations; a missing one becomes the sentinel and is never
+/// positive evidence. The build id, the patch identity and the dispatcher
+/// revisions / hashes / manifest digests are per-manifest identities instead —
+/// a roll in one of them does not invalidate unrelated verified rows.
 pub fn target_identity_of(
     ctx: &RunCtx,
     meta: &Meta,
@@ -464,21 +703,12 @@ pub fn target_identity_of(
         .deprecated_list_hash
         .clone()
         .unwrap_or_else(|| DEPRECATED_HASH_UNAVAILABLE.to_owned());
-    let (patch_build_id, patch_id, patch_tag) = match &observations.patch_build {
-        Some(build) => (
-            non_empty(&build.build_id),
-            non_empty(&build.patch_id),
-            non_empty(&build.tag),
-        ),
-        None => (None, None, None),
-    };
 
     TargetIdentity {
         biz: ctx.biz.as_str().to_owned(),
         branch: meta.branch.branch.clone(),
         package_id: meta.branch.package_id.clone(),
         latest_tag: meta.latest.clone(),
-        latest_build_id: meta.latest_build.build_id.clone(),
         latest_build_tag: meta.latest_build.tag.clone(),
         diff_tags,
         exe_file_name: meta.config.exe_file_name.clone(),
@@ -490,29 +720,21 @@ pub fn target_identity_of(
         ignore,
         blacklist,
         deprecated_list_hash,
-        patch_build_id,
-        patch_id,
-        patch_tag,
         dispatch: meta.dispatch.as_ref().map(dispatch_identity),
     }
-}
-
-/// An omitted `getPatchBuild` field is absence, not evidence. Every field of
-/// that DTO defaults to `""`, so an empty string must not become a fresh value
-/// that rolls a record whose store saw a real one.
-fn non_empty(value: &str) -> Option<String> {
-    (!value.is_empty()).then(|| value.to_owned())
 }
 
 /// Compare a fresh identity against the recorded one.
 ///
 /// The leaf's [`TargetIdentity::differences`] compares every field literally,
 /// which would report a roll when a best-effort fetch was skipped or failed.
-/// Neutralize the four observation-backed fields on *both* sides for that base
-/// comparison, then compare them here with positive evidence only: a roll needs
-/// a recorded value and a fresh value that are both present and different.
-/// This is the one identity check, run after the network fetch and before any
-/// mutation — there is no earlier comparison to contradict it.
+/// Neutralize the one observation-backed field left here — the deprecated-list
+/// hash — on *both* sides for that base comparison, then compare it here with
+/// positive evidence only: a roll needs a recorded value and a fresh value that
+/// are both present and different. The patch identity has moved to the
+/// `patch:patch` manifest identity, so a patch roll is detected there instead
+/// of here and does not discard unrelated rows. This is the one whole-record
+/// identity check, run after the network fetch and before any mutation.
 pub fn identity_differences(
     fresh: &TargetIdentity,
     recorded: &TargetIdentity,
@@ -521,27 +743,11 @@ pub fn identity_differences(
     let mut base_recorded = recorded.clone();
     for side in [&mut base_fresh, &mut base_recorded] {
         side.deprecated_list_hash = DEPRECATED_HASH_UNAVAILABLE.to_owned();
-        side.patch_build_id = None;
-        side.patch_id = None;
-        side.patch_tag = None;
     }
     let mut out = base_fresh.differences(&base_recorded);
 
     if present_and_different(&fresh.deprecated_list_hash, &recorded.deprecated_list_hash) {
         out.push("deprecated_list_hash");
-    }
-    for (field, fresh, recorded) in [
-        (
-            "patch_build_id",
-            &fresh.patch_build_id,
-            &recorded.patch_build_id,
-        ),
-        ("patch_id", &fresh.patch_id, &recorded.patch_id),
-        ("patch_tag", &fresh.patch_tag, &recorded.patch_tag),
-    ] {
-        if matches!((fresh, recorded), (Some(a), Some(b)) if a != b) {
-            out.push(field);
-        }
     }
     out
 }
@@ -553,14 +759,14 @@ fn present_and_different(fresh: &str, recorded: &str) -> bool {
         && fresh != recorded
 }
 
-/// Carry the recorded value into every observation this run could not make.
+/// Carry the recorded value into the observation this run could not make.
 ///
-/// A skipped or failed fetch is absence of evidence, so writing its sentinel /
-/// `None` over a recorded real value would destroy the ability to notice a
-/// later roll. Only the four observation-backed fields are merged; every other
-/// field is freshly derived from the live APIs. On a fresh run there is no
-/// recorded identity, so the sentinels stay exactly as `target_identity_of`
-/// produced them.
+/// A skipped or failed deprecated-list fetch is absence of evidence, so
+/// writing its sentinel over a recorded real value would destroy the ability
+/// to notice a later roll. Every other field is freshly derived from the live
+/// APIs. On a fresh run there is no recorded identity, so the sentinel stays
+/// exactly as `target_identity_of` produced it. The patch observation is
+/// carried forward separately, at the manifest-identity level, in [`store`].
 fn carried_identity(
     mut fresh: TargetIdentity,
     recorded: Option<&TargetIdentity>,
@@ -573,39 +779,33 @@ fn carried_identity(
     {
         fresh.deprecated_list_hash = recorded.deprecated_list_hash.clone();
     }
-    if fresh.patch_build_id.is_none() {
-        fresh.patch_build_id = recorded.patch_build_id.clone();
-    }
-    if fresh.patch_id.is_none() {
-        fresh.patch_id = recorded.patch_id.clone();
-    }
-    if fresh.patch_tag.is_none() {
-        fresh.patch_tag = recorded.patch_tag.clone();
-    }
     fresh
 }
 
-fn dispatch_identity(dispatch: &girpr_dispatch::DispatchInfo) -> DispatchIdentity {
+/// Carry the recorded patch identity forward when this run could not observe
+/// it. The patch fetch is the one best-effort manifest fetch whose failure is
+/// not recorded anywhere else: without this, the next run would have nothing
+/// to compare against and a real patch roll would be silently reused. Other
+/// manifest families come from required fetches and are *not* merged — an
+/// identity that genuinely disappeared must be removable by [`store`].
+pub fn carried_manifest_identities(
+    fresh: &ManifestObservations,
+    recorded: &[ManifestIdentity],
+) -> Vec<ManifestIdentity> {
+    let mut out: Vec<ManifestIdentity> = fresh.all().into_iter().cloned().collect();
+    if fresh.patch.is_none() {
+        let key = ManifestFamily::Patch.key("patch");
+        if let Some(patch) = recorded.iter().find(|identity| identity.key() == key) {
+            out.push(patch.clone());
+        }
+    }
+    out
+}
+
+fn dispatch_identity(dispatch: &DispatchInfo) -> DispatchIdentity {
     DispatchIdentity {
         game_version: dispatch.game_version.clone(),
         codename: dispatch.codename.clone(),
-        res_revision: dispatch.res_revision.to_string(),
-        data_revision: dispatch.data_revision.to_string(),
-        silence_revision: dispatch.silence_revision.to_string(),
-        audio_revision: dispatch.audio_revision.to_string(),
-        res_hash: dispatch.res_hash.clone(),
-        data_hash: dispatch.data_hash.clone(),
-        silence_hash: dispatch.silence_hash.clone(),
-        audio_hash: dispatch.audio_hash.clone(),
-        manifest_digests: dispatch
-            .manifest_digests
-            .iter()
-            .map(|digest| ManifestDigestIdentity {
-                expected_md5: digest.expected_md5.clone(),
-                expected_size: digest.expected_size,
-                mirror_rel: digest.mirror_rel.clone(),
-            })
-            .collect(),
     }
 }
 
@@ -730,7 +930,11 @@ pub fn prepare(ctx: &RunCtx) -> Result<Session, RunFailure> {
             ))
         })?
         .into_iter()
-        .map(|(rel, rec)| VerifiedFile { rel, rec })
+        .map(|(rel, row)| VerifiedFile {
+            rel,
+            rec: row.rec,
+            subsystem: row.subsystem,
+        })
         .collect();
     // Close the shared sidecar before any later writer needs the exclusive one.
     drop(db);
@@ -819,16 +1023,19 @@ pub fn finish_pending_discard(session: &Session) {
 /// the commit can lose a row but can never record an unverified file.
 ///
 /// One [`girpr_fast_resume::StateWrite`] holds every mutation. Meta rows are rewritten together
-/// with the recorder's rows and the stat guard's removals, so the record
-/// describes exactly one session end. Each recorded path is stat'd **inside
-/// the lock** and a vanished file is skipped: one extra verification next time
-/// is always safer than a bogus row.
+/// with the recorder's rows, the manifest identities and the stat guard's
+/// removals, so the record describes exactly one session end. Each recorded
+/// path is stat'd **inside the lock** and a vanished file is skipped: one extra
+/// verification next time is always safer than a bogus row. The recorder pairs
+/// each rel with the subsystem that proved it, so a row is never stored with a
+/// guessed owner.
 pub fn store(
     ctx: &RunCtx,
     session: &Session,
     recorder: Option<Recorder>,
     meta: &Meta,
     observations: &TargetObservations,
+    manifest_observations: &ManifestObservations,
     game_dir: &Path,
 ) -> Result<Option<StoreOutcome>, RunFailure> {
     if !session.should_store()
@@ -846,11 +1053,16 @@ pub fn store(
     };
     let mut db = StateDb::open_create(&ctx.game_dir).map_err(fail)?;
 
-    // Snapshot the successful rels before starting the batch. The recorder is
-    // no longer written after `repair_all` returns, so one lock covers them.
+    // Snapshot the successful (rel, subsystem) pairs before starting the
+    // batch. The recorder is no longer written after `repair_all` returns, so
+    // one lock covers them.
     let rels = recorder.as_ref().map(|recorder| {
         let guard = recorder.lock().unwrap_or_else(|e| e.into_inner());
-        guard.rels.iter().cloned().collect::<Vec<_>>()
+        guard
+            .rels
+            .iter()
+            .map(|(rel, subsystem)| (rel.clone(), subsystem.clone()))
+            .collect::<Vec<_>>()
     });
     // A reused session can re-prove a row it already held (an intact hotfix,
     // for instance). That is not an addition: only a rel that was not in the
@@ -866,7 +1078,7 @@ pub fn store(
     };
     let added = rels
         .as_ref()
-        .is_some_and(|rels| rels.iter().any(|rel| !existing.contains(rel)));
+        .is_some_and(|rels| rels.iter().any(|(rel, _)| !existing.contains(rel)));
     let outcome = StoreOutcome {
         state: match session.mode {
             SessionMode::Fresh => "written",
@@ -876,6 +1088,19 @@ pub fn store(
         },
         skipped: session.resume_skipped,
     };
+
+    // A failed patch fetch carries the recorded patch identity forward; every
+    // other fresh identity is written as observed. An identity that genuinely
+    // disappeared is removed from the table. The next commit spends these
+    // changes to drop only the rows of rolled manifests; this one only records
+    // them, so a manifest-only change never deletes the database here.
+    let recorded_manifests = db.snapshot_manifests().map_err(fail)?;
+    let identities = carried_manifest_identities(manifest_observations, &recorded_manifests);
+    let present: HashSet<String> = identities.iter().map(|id| id.key()).collect();
+    let gone: Vec<ManifestIdentity> = recorded_manifests
+        .into_iter()
+        .filter(|id| !present.contains(&id.key()))
+        .collect();
 
     let commit = (|| -> std::result::Result<(), girpr_fast_resume::StateError> {
         let mut w = db.begin_write()?;
@@ -889,11 +1114,17 @@ pub fn store(
             session.recorded_target(),
         ))?;
         w.put_meta_session_end_ns(now_ns())?;
+        for identity in &identities {
+            w.put_manifest(identity)?;
+        }
+        for identity in &gone {
+            w.remove_manifest(identity.family, &identity.subsystem)?;
+        }
         for rel in &session.dropped_rows {
             w.remove_file(rel)?;
         }
         if let Some(rels) = &rels {
-            for rel in rels {
+            for (rel, subsystem) in rels {
                 // The install lock is held across this whole function: a rel
                 // that cannot be resolved or has vanished is not recorded.
                 let Ok(path) = util::contained_join(game_dir, rel) else {
@@ -904,9 +1135,12 @@ pub fn store(
                 };
                 w.put_file(
                     rel,
-                    VerifiedRec {
-                        size: stat.len(),
-                        mtime_ns: mtime_ns_of(&stat),
+                    VerifiedRow {
+                        rec: VerifiedRec {
+                            size: stat.len(),
+                            mtime_ns: mtime_ns_of(&stat),
+                        },
+                        subsystem: subsystem.clone(),
                     },
                 )?;
             }
@@ -927,7 +1161,10 @@ mod tests {
     use crate::retry::BackoffPolicy;
     use crate::test_support::ctx_default;
     use girpr_dispatch::{DispatchInfo, ManifestDescriptor, ManifestKind};
-    use girpr_fetch::hyp::{ChunkBuild, GameBranchPackage, GameConfig, GameIdRef, HypClient};
+    use girpr_fetch::hyp::{
+        ChunkBuild, ChunkManifestMeta, GameBranchPackage, GameConfig, GameIdRef, HypClient,
+        ManifestFile,
+    };
     use girpr_repair_policy::RepairMode;
     use std::collections::HashSet;
     use std::path::{Path, PathBuf};
@@ -1040,6 +1277,44 @@ mod tests {
                     mirror_rel: "silence/3".into(),
                 },
             ],
+        }
+    }
+
+    /// An owners map naming each rel as proved by one chunk manifest.
+    fn owners(rels: &[&str]) -> HashMap<String, String> {
+        rels.iter()
+            .map(|rel| ((*rel).to_owned(), "chunk:en-us".to_owned()))
+            .collect()
+    }
+
+    /// A recorder that will accept exactly `rels`.
+    fn recorder(rels: &[&str]) -> Recorder {
+        Arc::new(Mutex::new(SessionRecorder::new(owners(rels))))
+    }
+
+    fn chunk_meta(field: &str, checksum: &str, id: &str, size: i64) -> ChunkManifestMeta {
+        ChunkManifestMeta {
+            category_id: field.to_owned(),
+            category_name: field.to_owned(),
+            matching_field: field.to_owned(),
+            manifest: ManifestFile {
+                id: id.to_owned(),
+                checksum: checksum.to_owned(),
+                compressed_size: size,
+                uncompressed_size: size,
+            },
+            chunk_download: Default::default(),
+            manifest_download: Default::default(),
+        }
+    }
+
+    fn chunk_file(rel: &str) -> SophonChunkFile {
+        SophonChunkFile {
+            file: rel.to_owned(),
+            chunks: Vec::new(),
+            is_folder: false,
+            size: 1,
+            md5: "m".into(),
         }
     }
 
@@ -1176,7 +1451,7 @@ mod tests {
         assert_eq!(identity.branch, "main");
         assert_eq!(identity.package_id, "pkg");
         assert_eq!(identity.latest_tag, "7.2.0");
-        assert_eq!(identity.latest_build_id, "b1");
+        assert_eq!(identity.latest_build_tag, "7.2.0");
         assert_eq!(identity.diff_tags, vec!["7.0.0", "7.1.0"]);
         assert_eq!(identity.exe_file_name, "game.exe");
         assert_eq!(identity.audio, vec!["en-us", "zh-cn"]);
@@ -1184,7 +1459,6 @@ mod tests {
         assert_eq!(identity.blacklist, vec!["y"]);
         assert!(identity.dispatch.is_none());
         assert_eq!(identity.deprecated_list_hash, DEPRECATED_HASH_UNAVAILABLE);
-        assert!(identity.patch_tag.is_none());
         assert!(
             identity_differences(&identity, &target_identity_of(&ctx, &base, &none)).is_empty()
         );
@@ -1232,13 +1506,26 @@ mod tests {
     }
 
     #[test]
-    fn a_changed_patch_build_tag_rolls_the_target() {
+    fn a_changed_patch_build_rolls_only_the_patch_manifest_identity() {
         let ctx = ctx_default(PathBuf::from("game"));
         let base = meta(None);
         let recorded =
             target_identity_of(&ctx, &base, &observations(Some("hash-a"), Some("7.2.0")));
         let fresh = target_identity_of(&ctx, &base, &observations(Some("hash-a"), Some("7.3.0")));
-        assert_eq!(identity_differences(&fresh, &recorded), vec!["patch_tag"]);
+        // A patch change no longer rolls the whole record: it is a per-manifest
+        // identity, so unrelated verified rows survive it.
+        assert!(identity_differences(&fresh, &recorded).is_empty());
+
+        let recorded_patch =
+            manifest_observations_of(&base, &[], &observations(Some("hash-a"), Some("7.2.0")))
+                .patch
+                .expect("a patch observation yields a manifest identity");
+        let fresh_patch =
+            manifest_observations_of(&base, &[], &observations(Some("hash-a"), Some("7.3.0")))
+                .patch
+                .expect("a patch observation yields a manifest identity");
+        assert_eq!(recorded_patch.key(), "patch:patch");
+        assert_ne!(recorded_patch.digest, fresh_patch.digest);
     }
 
     #[test]
@@ -1248,39 +1535,45 @@ mod tests {
         let recorded =
             target_identity_of(&ctx, &base, &observations(Some("hash-a"), Some("7.2.0")));
 
-        // Both fetches skipped or failed this time: fresh values are missing,
-        // so the record survives — in this direction and the reverse one.
+        // The deprecated-list fetch failed this time: its sentinel is not a
+        // roll, in this direction or the reverse one.
         let skipped = target_identity_of(&ctx, &base, &TargetObservations::default());
         assert!(identity_differences(&skipped, &recorded).is_empty());
         assert!(identity_differences(&recorded, &skipped).is_empty());
 
-        // One failed fetch must not hide a real roll in the other field.
+        // A missing deprecated hash must not hide a real roll of it.
         let partial = target_identity_of(&ctx, &base, &observations(None, Some("7.3.0")));
-        assert_eq!(identity_differences(&partial, &recorded), vec!["patch_tag"]);
-
-        // An omitted upstream patch field defaults to "", which is absence,
-        // not a fresh value that would roll the record.
-        let mut empty_build = observations(None, Some("7.2.0"));
-        empty_build.patch_build.as_mut().unwrap().tag.clear();
-        let empty = target_identity_of(&ctx, &base, &empty_build);
-        assert!(identity_differences(&empty, &recorded).is_empty());
+        assert!(identity_differences(&partial, &recorded).is_empty());
+        let partial = target_identity_of(&ctx, &base, &observations(Some("hash-b"), None));
+        assert_eq!(
+            identity_differences(&partial, &recorded),
+            vec!["deprecated_list_hash"]
+        );
     }
 
-    /// A run whose best-effort fetches all failed must keep every recorded
-    /// observation-backed identity field; otherwise a later run with a real
-    /// (but different) value has nothing to compare against and silently
-    /// reuses verdicts for a different target.
+    /// A run whose best-effort fetches all failed must keep both the recorded
+    /// deprecated hash and the recorded patch manifest identity; otherwise a
+    /// later run with a real (but different) value has nothing to compare
+    /// against and silently reuses verdicts for a different target.
     #[test]
     fn store_carries_recorded_identity_when_a_fetch_was_unavailable() {
         let scratch = girpr_tempdir::TempDir::new("girpr_session", "carry_identity");
         let game_dir = scratch.as_ref().to_path_buf();
         let ctx = ctx_default(game_dir.clone());
         let m = meta(None);
-        let recorded = target_identity_of(
-            &ctx,
-            &m,
-            &full_observations("hash-a", "build-a", "patch-a", "7.2.0"),
-        );
+        let recorded_obs = full_observations("hash-a", "build-a", "patch-a", "7.2.0");
+        let recorded = target_identity_of(&ctx, &m, &recorded_obs);
+        let recorded_manifests = manifest_observations_of(&m, &[], &recorded_obs);
+
+        // Seed the existing record with the patch identity a previous,
+        // successful fetch wrote.
+        {
+            let mut db = StateDb::open_create(&game_dir).unwrap();
+            let mut w = db.begin_write().unwrap();
+            w.put_manifest(recorded_manifests.patch.as_ref().unwrap())
+                .unwrap();
+            w.commit().unwrap();
+        }
 
         let mut reuse = Session::new(state_path(&game_dir));
         reuse.mode = SessionMode::Reuse {
@@ -1296,36 +1589,37 @@ mod tests {
             None,
             &m,
             &TargetObservations::default(),
+            &ManifestObservations::default(),
             &game_dir,
         )
         .unwrap()
         .expect("a reused session stores");
 
-        let stored = StateDb::open_existing(&game_dir)
-            .unwrap()
-            .read_meta()
-            .unwrap()
-            .target;
+        let db = StateDb::open_existing(&game_dir).unwrap();
+        let stored = db.read_meta().unwrap().target;
         assert_eq!(stored.deprecated_list_hash, "hash-a");
-        assert_eq!(stored.patch_build_id.as_deref(), Some("build-a"));
-        assert_eq!(stored.patch_id.as_deref(), Some("patch-a"));
-        assert_eq!(stored.patch_tag.as_deref(), Some("7.2.0"));
-
-        // A later run with two different real observations rolls on both.
-        let later = target_identity_of(
-            &ctx,
-            &m,
-            &full_observations("hash-b", "build-b", "patch-b", "7.3.0"),
+        let manifests = db.snapshot_manifests().unwrap();
+        let patch = manifests
+            .iter()
+            .find(|identity| identity.key() == "patch:patch")
+            .expect("a failed patch fetch carries the recorded identity forward");
+        assert_eq!(
+            patch.digest,
+            recorded_manifests.patch.as_ref().unwrap().digest
         );
+        drop(db);
+
+        // A later run with two different real observations rolls on both: the
+        // deprecated hash in the whole-record identity and the patch digest in
+        // the manifest identity.
+        let later_obs = full_observations("hash-b", "build-b", "patch-b", "7.3.0");
+        let later = target_identity_of(&ctx, &m, &later_obs);
         assert_eq!(
             identity_differences(&later, &stored),
-            vec![
-                "deprecated_list_hash",
-                "patch_build_id",
-                "patch_id",
-                "patch_tag"
-            ]
+            vec!["deprecated_list_hash"]
         );
+        let later_patch = manifest_observations_of(&m, &[], &later_obs).patch.unwrap();
+        assert_ne!(patch.digest, later_patch.digest);
     }
 
     #[test]
@@ -1342,20 +1636,19 @@ mod tests {
             None,
             &meta(None),
             &TargetObservations::default(),
+            &ManifestObservations::default(),
             &game_dir,
         )
         .unwrap()
         .expect("a fresh session stores");
 
-        let stored = StateDb::open_existing(&game_dir)
-            .unwrap()
-            .read_meta()
-            .unwrap()
-            .target;
+        let db = StateDb::open_existing(&game_dir).unwrap();
+        let stored = db.read_meta().unwrap().target;
         assert_eq!(stored.deprecated_list_hash, DEPRECATED_HASH_UNAVAILABLE);
-        assert!(stored.patch_build_id.is_none());
-        assert!(stored.patch_id.is_none());
-        assert!(stored.patch_tag.is_none());
+        assert!(
+            db.snapshot_manifests().unwrap().is_empty(),
+            "a fresh run with no observations records no manifest identity"
+        );
     }
 
     #[test]
@@ -1374,6 +1667,7 @@ mod tests {
                     size: 1,
                     mtime_ns: 2,
                 },
+                subsystem: "chunk:en-us".into(),
             }],
             session_end_ns: 3,
         };
@@ -1444,8 +1738,8 @@ mod tests {
     }
 
     #[test]
-    fn recorder_keeps_only_gates_that_passed() {
-        let mut rec = SessionRecorder::default();
+    fn recorder_keeps_only_owned_gates_that_passed() {
+        let mut rec = SessionRecorder::new(owners(&["skipped.dat", "repaired.dat"]));
         rec.note("skipped.dat", RecorderOutcome::Skipped);
         rec.note("repaired.dat", RecorderOutcome::Repaired);
         rec.note("dry.dat", RecorderOutcome::DryRun);
@@ -1455,7 +1749,23 @@ mod tests {
         rec.note("repaired.dat", RecorderOutcome::Repaired);
         assert_eq!(
             rec.rels,
-            HashSet::from(["skipped.dat".to_owned(), "repaired.dat".to_owned()])
+            HashMap::from([
+                ("skipped.dat".to_owned(), "chunk:en-us".to_owned()),
+                ("repaired.dat".to_owned(), "chunk:en-us".to_owned()),
+            ])
+        );
+    }
+
+    /// An unowned rel is skipped, never stored with a guessed subsystem: one
+    /// extra verification next time is safer than a misattributed row.
+    #[test]
+    fn recorder_skips_unowned_rels() {
+        let mut rec = SessionRecorder::new(owners(&["owned.dat"]));
+        rec.note("unowned.dat", RecorderOutcome::Repaired);
+        rec.note("owned.dat", RecorderOutcome::Repaired);
+        assert_eq!(
+            rec.rels,
+            HashMap::from([("owned.dat".to_owned(), "chunk:en-us".to_owned())])
         );
     }
 
@@ -1465,13 +1775,13 @@ mod tests {
         note_outcome(none.as_ref(), "a.dat", RecorderOutcome::Repaired);
         assert!(none.is_none());
 
-        let recorder = Arc::new(Mutex::new(SessionRecorder::default()));
+        let recorder = recorder(&["b.dat"]);
         let some = Some(Arc::clone(&recorder));
         note_outcome(some.as_ref(), "b.dat", RecorderOutcome::Skipped);
-        note_outcome(some.as_ref(), "c.dat", RecorderOutcome::DryRun);
+        note_outcome(some.as_ref(), "unowned.dat", RecorderOutcome::DryRun);
         assert_eq!(
             recorder.lock().unwrap().rels,
-            HashSet::from(["b.dat".to_owned()])
+            HashMap::from([("b.dat".to_owned(), "chunk:en-us".to_owned())])
         );
     }
 
@@ -1487,9 +1797,17 @@ mod tests {
         let plain_ctx = ctx_default(game_dir.clone());
         let plain = Session::new(path.clone());
         assert!(
-            store(&plain_ctx, &plain, None, &m, &obs, &game_dir)
-                .unwrap()
-                .is_none()
+            store(
+                &plain_ctx,
+                &plain,
+                None,
+                &m,
+                &obs,
+                &ManifestObservations::default(),
+                &game_dir,
+            )
+            .unwrap()
+            .is_none()
         );
         assert!(!path.exists());
 
@@ -1499,12 +1817,20 @@ mod tests {
         dry_ctx.dry_run = true;
         let mut dry = Session::new(path.clone());
         dry.mode = SessionMode::Fresh;
-        let recorder = Arc::new(Mutex::new(SessionRecorder::default()));
+        let recorder = recorder(&["a.dat"]);
         note_outcome(Some(&recorder), "a.dat", RecorderOutcome::Repaired);
         assert!(
-            store(&dry_ctx, &dry, Some(recorder), &m, &obs, &game_dir)
-                .unwrap()
-                .is_none()
+            store(
+                &dry_ctx,
+                &dry,
+                Some(recorder),
+                &m,
+                &obs,
+                &ManifestObservations::default(),
+                &game_dir,
+            )
+            .unwrap()
+            .is_none()
         );
         assert!(!path.exists());
 
@@ -1515,9 +1841,17 @@ mod tests {
         rolled.mode = SessionMode::Fresh;
         rolled.note_target_roll();
         assert!(
-            store(&rolled_ctx, &rolled, None, &m, &obs, &game_dir)
-                .unwrap()
-                .is_none()
+            store(
+                &rolled_ctx,
+                &rolled,
+                None,
+                &m,
+                &obs,
+                &ManifestObservations::default(),
+                &game_dir,
+            )
+            .unwrap()
+            .is_none()
         );
         assert!(!path.exists());
     }
@@ -1534,20 +1868,23 @@ mod tests {
 
         let mut ctx = ctx_default(game_dir.clone());
         ctx.fast_resume = true;
+        let m = meta(None);
         let mut session = Session::new(state_path(&game_dir));
         session.mode = SessionMode::Fresh;
         session.fingerprint = Some(fingerprint_of(&ctx));
-        let recorder = Arc::new(Mutex::new(SessionRecorder::default()));
+        let recorder = recorder(&["a.dat"]);
         note_outcome(Some(&recorder), "a.dat", RecorderOutcome::Repaired);
         // The file never appeared: it is skipped, never given a bogus row.
         note_outcome(Some(&recorder), "gone.dat", RecorderOutcome::Skipped);
+        let manifest = manifest_observations_of(&m, &[], &TargetObservations::default());
 
         let outcome = store(
             &ctx,
             &session,
             Some(recorder),
-            &meta(None),
+            &m,
             &TargetObservations::default(),
+            &manifest,
             &game_dir,
         )
         .unwrap()
@@ -1566,7 +1903,18 @@ mod tests {
         assert_eq!(rows.config_revision, CONFIG_REVISION);
         assert_eq!(
             db.snapshot_files().unwrap(),
-            vec![("a.dat".to_owned(), expected)]
+            vec![(
+                "a.dat".to_owned(),
+                VerifiedRow {
+                    rec: expected,
+                    subsystem: "chunk:en-us".to_owned(),
+                }
+            )]
+        );
+        assert_eq!(
+            db.snapshot_manifests().unwrap(),
+            vec![manifest.build.clone().unwrap()],
+            "the no-row build identity is recorded in a fresh store"
         );
     }
 
@@ -1582,20 +1930,22 @@ mod tests {
         let note = |recorder: &Recorder, rel: &str| {
             note_outcome(Some(recorder), rel, RecorderOutcome::Repaired);
         };
+        let manifest = manifest_observations_of(&m, &[], &obs);
 
         // First session: fresh, one verified row.
         let mut fresh = Session::new(state_path(&game_dir));
         fresh.mode = SessionMode::Fresh;
         fresh.fingerprint = Some(fingerprint_of(&ctx));
-        let recorder = Arc::new(Mutex::new(SessionRecorder::default()));
-        note(&recorder, "a.dat");
+        let rec = recorder(&["a.dat"]);
+        note(&rec, "a.dat");
         assert_eq!(
             store(
                 &ctx,
                 &fresh,
-                Some(Arc::clone(&recorder)),
+                Some(Arc::clone(&rec)),
                 &m,
                 &obs,
+                &manifest,
                 &game_dir
             )
             .unwrap()
@@ -1613,14 +1963,15 @@ mod tests {
                     size: 4,
                     mtime_ns: 1,
                 },
+                subsystem: "chunk:en-us".into(),
             }],
             session_end_ns: 2,
         };
         reuse.fingerprint = Some(fingerprint_of(&ctx));
-        let again = Arc::new(Mutex::new(SessionRecorder::default()));
+        let again = recorder(&["a.dat"]);
         note(&again, "a.dat");
         assert_eq!(
-            store(&ctx, &reuse, Some(again), &m, &obs, &game_dir)
+            store(&ctx, &reuse, Some(again), &m, &obs, &manifest, &game_dir)
                 .unwrap()
                 .unwrap()
                 .state,
@@ -1635,10 +1986,10 @@ mod tests {
         };
         changed.fingerprint = Some(fingerprint_of(&ctx));
         changed.dropped_rows.push("a.dat".into());
-        let newer = Arc::new(Mutex::new(SessionRecorder::default()));
+        let newer = recorder(&["b.dat"]);
         note(&newer, "b.dat");
         assert_eq!(
-            store(&ctx, &changed, Some(newer), &m, &obs, &game_dir)
+            store(&ctx, &changed, Some(newer), &m, &obs, &manifest, &game_dir)
                 .unwrap()
                 .unwrap()
                 .state,
@@ -1652,6 +2003,71 @@ mod tests {
             .map(|(rel, _)| rel)
             .collect();
         assert_eq!(rows, vec!["b.dat".to_owned()]);
+    }
+
+    /// A disappeared identity is removed from the `manifests` table, but a
+    /// manifest-only change does not delete the record or its verified rows in
+    /// this commit: the partial-drop comparison is the next one.
+    #[test]
+    fn store_removes_a_disappeared_manifest_without_dropping_rows() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_session", "manifest_gone");
+        let game_dir = scratch.as_ref().to_path_buf();
+        let ctx = ctx_default(game_dir.clone());
+        let m = meta(None);
+        let obsolete = ManifestIdentity {
+            family: ManifestFamily::Chunk,
+            subsystem: "fr-fr".to_owned(),
+            digest: "checksum=1:x".to_owned(),
+        };
+        {
+            let mut db = StateDb::open_create(&game_dir).unwrap();
+            let mut w = db.begin_write().unwrap();
+            w.put_manifest(&obsolete).unwrap();
+            w.put_file(
+                "kept.dat",
+                VerifiedRow {
+                    rec: VerifiedRec {
+                        size: 1,
+                        mtime_ns: 2,
+                    },
+                    subsystem: "chunk:en-us".to_owned(),
+                },
+            )
+            .unwrap();
+            w.commit().unwrap();
+        }
+
+        let mut reuse = Session::new(state_path(&game_dir));
+        reuse.mode = SessionMode::Reuse {
+            files: Vec::new(),
+            session_end_ns: 1,
+        };
+        reuse.fingerprint = Some(fingerprint_of(&ctx));
+        store(
+            &ctx,
+            &reuse,
+            None,
+            &m,
+            &TargetObservations::default(),
+            &manifest_observations_of(&m, &[], &TargetObservations::default()),
+            &game_dir,
+        )
+        .unwrap()
+        .expect("a reused session stores");
+
+        let db = StateDb::open_existing(&game_dir).unwrap();
+        assert!(
+            db.snapshot_manifests()
+                .unwrap()
+                .iter()
+                .all(|id| id.key() != obsolete.key()),
+            "the disappeared identity is removed"
+        );
+        assert_eq!(
+            db.snapshot_files().unwrap().len(),
+            1,
+            "verified rows survive a manifest-only change in this commit"
+        );
     }
 
     #[test]
@@ -1765,10 +2181,12 @@ mod tests {
             VerifiedFile {
                 rel: "keep.dat".into(),
                 rec: VerifiedRec { size: 4, mtime_ns },
+                subsystem: "chunk:en-us".into(),
             },
             VerifiedFile {
                 rel: "changed.dat".into(),
                 rec: VerifiedRec { size: 5, mtime_ns },
+                subsystem: "chunk:en-us".into(),
             },
         ];
 
@@ -1789,5 +2207,140 @@ mod tests {
         let keep = stat_validated_rels(&dir, None, &mut readonly, 2, false).await;
         assert_eq!(keep, HashSet::from(["keep.dat".to_string()]));
         assert!(readonly.dropped_rows.is_empty());
+    }
+
+    /// The subsystem keys are pinned spellings; the chunk URL prefix in
+    /// `per_manifest` is never mistaken for a subsystem or manifest id.
+    #[test]
+    fn manifest_observations_use_the_pinned_subsystem_keys() {
+        let mut m = meta(None);
+        m.dispatch = Some(dispatch("7.2.0"));
+        m.latest_build.manifests = vec![
+            chunk_meta("game", "c0", "m0", 10),
+            chunk_meta("en-us", "c1", "m1", 20),
+        ];
+        let per = vec![
+            (
+                "http://prefix/game".to_owned(),
+                vec![chunk_file("game.pkg")],
+            ),
+            ("http://prefix/en".to_owned(), vec![chunk_file("vo.pkg")]),
+        ];
+        let obs = manifest_observations_of(&m, &per, &observations(Some("h"), Some("7.2.0")));
+
+        let keys: Vec<String> = obs.all().iter().map(|identity| identity.key()).collect();
+        assert_eq!(
+            keys,
+            vec![
+                "chunk:game",
+                "chunk:en-us",
+                "persistent:res",
+                "persistent:data",
+                "persistent:silence_data",
+                "persistent:audio",
+                "patch:patch",
+                "chunk:build",
+            ]
+        );
+        assert_eq!(obs.owners["game.pkg"], "chunk:game");
+        assert_eq!(obs.owners["vo.pkg"], "chunk:en-us");
+    }
+
+    /// Each file is cleaned exactly as `build_plan` cleans it, and the first
+    /// manifest in selection order wins a duplicated rel.
+    #[test]
+    fn chunk_owners_clean_rels_and_keep_the_first_manifest() {
+        let mut m = meta(None);
+        m.latest_build.manifests = vec![
+            chunk_meta("game", "c0", "m0", 10),
+            chunk_meta("en-us", "c1", "m1", 20),
+        ];
+        let per = vec![
+            (
+                "p0".to_owned(),
+                vec![chunk_file("a\\b\\shared.pkg"), chunk_file("only.pkg")],
+            ),
+            ("p1".to_owned(), vec![chunk_file("a/b/shared.pkg")]),
+        ];
+        let obs = manifest_observations_of(&m, &per, &TargetObservations::default());
+        assert_eq!(obs.owners["a/b/shared.pkg"], "chunk:game");
+        assert_eq!(obs.owners["only.pkg"], "chunk:game");
+
+        let mut folder = chunk_file("folder/");
+        folder.is_folder = true;
+        let per = vec![("p0".to_owned(), vec![folder, chunk_file("")])];
+        let obs = manifest_observations_of(&m, &per, &TargetObservations::default());
+        assert!(
+            obs.owners.is_empty(),
+            "folders and empty names own no verified row"
+        );
+    }
+
+    #[test]
+    fn persistent_owners_use_the_built_plan_asset_source() {
+        let mut obs = ManifestObservations::default();
+        obs.note_persistent_owners([
+            ("StreamingAssets/a.pkg", "res"),
+            ("StreamingAssets/b.pkg", "data"),
+        ]);
+        assert_eq!(obs.owners["StreamingAssets/a.pkg"], "persistent:res");
+        assert_eq!(obs.owners["StreamingAssets/b.pkg"], "persistent:data");
+        // First wins, as with chunk owners.
+        obs.note_persistent_owners([("StreamingAssets/a.pkg", "silence_data")]);
+        assert_eq!(obs.owners["StreamingAssets/a.pkg"], "persistent:res");
+    }
+
+    /// Each digest folds only the fields that describe that manifest's bytes.
+    #[test]
+    fn manifest_digests_derive_from_the_expected_fields() {
+        let d = dispatch("7.2.0");
+        let base = persistent_manifest_digest(&d.manifest_digests[0], d.res_revision, &d.res_hash);
+        assert!(base.contains("md5=2:m1"), "{base}");
+        assert!(base.contains("size=1:1"), "{base}");
+        assert!(base.contains("rev=1:1"), "{base}");
+        assert!(base.contains("hash=1:r"), "{base}");
+
+        let changed_md5 = ManifestDescriptor {
+            expected_md5: "other".into(),
+            ..d.manifest_digests[0].clone()
+        };
+        assert_ne!(
+            base,
+            persistent_manifest_digest(&changed_md5, d.res_revision, &d.res_hash)
+        );
+        assert_ne!(
+            base,
+            persistent_manifest_digest(&d.manifest_digests[0], 9, &d.res_hash)
+        );
+        assert_ne!(
+            base,
+            persistent_manifest_digest(&d.manifest_digests[0], d.res_revision, "other")
+        );
+
+        let chunk = chunk_meta("game", "c1", "m1", 10);
+        let digest = chunk_manifest_digest(&chunk);
+        assert!(digest.contains("checksum=2:c1"), "{digest}");
+        assert!(digest.contains("id=2:m1"), "{digest}");
+        assert!(digest.contains("size=2:10"), "{digest}");
+        let mut changed_checksum = chunk.clone();
+        changed_checksum.manifest.checksum = "c2".into();
+        assert_ne!(digest, chunk_manifest_digest(&changed_checksum));
+
+        // The build id is a separate no-row identity: a build-only roll moves
+        // `chunk:build` while leaving the chunk manifest digest untouched.
+        let per = vec![("p".to_owned(), vec![chunk_file("only.pkg")])];
+        let mut build_only = meta(None);
+        build_only.latest_build.manifests = vec![chunk.clone()];
+        let mut rolled = meta(None);
+        rolled.latest_build.build_id = "b2".into();
+        rolled.latest_build.manifests = vec![chunk.clone()];
+        let a = manifest_observations_of(&build_only, &per, &TargetObservations::default());
+        let b = manifest_observations_of(&rolled, &per, &TargetObservations::default());
+        assert_eq!(a.chunk[0].digest, b.chunk[0].digest);
+        assert_ne!(a.build.unwrap().digest, b.build.unwrap().digest);
+
+        let audio = audio_manifest_digest(d.audio_revision, &d.audio_hash);
+        assert!(audio.contains("rev=1:4"), "{audio}");
+        assert!(audio.contains("hash=1:a"), "{audio}");
     }
 }

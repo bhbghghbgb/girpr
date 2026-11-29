@@ -180,6 +180,10 @@ struct PlanPhase {
     /// Best-effort identity observations from the plan-phase fetch, needed by
     /// the store to write the session's live target row.
     observations: session::TargetObservations,
+    /// Per-manifest identities and their verified-rel owners, derived from the
+    /// same already-fetched values. The store records them and the recorder
+    /// uses the owners map to tag each row; no new network request is made.
+    manifest_observations: session::ManifestObservations,
 }
 
 /// How [`plan_phase`] ends.
@@ -254,6 +258,13 @@ async fn plan_phase(
     let (per_manifest, local_map, stale, persistent_fetched, observations) =
         fetch_plan_network(ctx, &meta, &http, summary).await?;
 
+    // Fold the already-fetched values into per-manifest identities and the
+    // verified-rel owner map. This is pure: no new request, no full response
+    // retained. The persistent plan's asset owners are added inside
+    // `build_and_assert_plan`, where that authoritative plan first exists.
+    let mut manifest_observations =
+        session::manifest_observations_of(&meta, &per_manifest, &observations);
+
     // The live target check runs here — after every observation is in, still in
     // the plan phase and before any mutation. A roll discards the record and
     // this run proceeds normally; a missing observation never counts as a roll.
@@ -296,6 +307,7 @@ async fn plan_phase(
         local_map: &local_map,
         stale,
         persistent_fetched,
+        manifest_observations: &mut manifest_observations,
     })
     .await?
     else {
@@ -326,10 +338,14 @@ async fn plan_phase(
 
     // Only a writable session that opted in gets a recorder. A plain,
     // read-only, discarded or plan-only run carries `None`, so every file task
-    // takes the no-op branch and an unflagged run is unchanged.
-    let recorder = session
-        .should_store()
-        .then(|| Arc::new(Mutex::new(session::SessionRecorder::default())));
+    // takes the no-op branch and an unflagged run is unchanged. The recorder
+    // is handed the owners map here so its call sites only ever pass a rel and
+    // an outcome: an unowned rel is skipped, never stored with a guess.
+    let recorder = session.should_store().then(|| {
+        Arc::new(Mutex::new(session::SessionRecorder::new(
+            manifest_observations.owners.clone(),
+        )))
+    });
     Ok(PlanOutcome::Ready(Box::new(PlanPhase {
         game_dir,
         meta,
@@ -343,6 +359,7 @@ async fn plan_phase(
         persistent: work.persistent,
         recorder,
         observations,
+        manifest_observations,
     })))
 }
 
@@ -631,6 +648,9 @@ struct PlanInputs<'a> {
     stale: Arc<[String]>,
     /// The three fetched-and-verified persistent manifests, when the query ran.
     persistent_fetched: Vec<ManifestInput>,
+    /// The manifest observations to complete with the persistent plan's asset
+    /// owners once that plan exists below.
+    manifest_observations: &'a mut session::ManifestObservations,
 }
 
 /// Step 4: the work list, the purge candidates, the scan, the download
@@ -655,6 +675,7 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
         local_map,
         stale,
         persistent_fetched,
+        manifest_observations,
     } = inputs;
 
     // Build the persistent plan from already-verified bytes. Its input map is
@@ -674,6 +695,16 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
                 &base_md5,
                 source.as_deref(),
             )?;
+            // The authoritative (post-scope) asset rels are the ones the
+            // executor may prove. Tag them with their manifest's subsystem so
+            // the recorder can attribute a row without guessing. First wins.
+            manifest_observations.note_persistent_owners(
+                state
+                    .plan
+                    .assets
+                    .iter()
+                    .map(|asset| (asset.rel.as_str(), asset.source.as_str())),
+            );
             Some(Arc::new(state))
         }
         None => None,
@@ -1293,6 +1324,7 @@ async fn execute_phase(
         persistent,
         recorder,
         observations,
+        manifest_observations,
     } = phase;
     let readonly = ctx.readonly();
 
@@ -1414,6 +1446,7 @@ async fn execute_phase(
             recorder,
             &meta,
             &observations,
+            &manifest_observations,
             &game_dir,
             summary,
             code,
@@ -1441,6 +1474,7 @@ async fn execute_phase(
             recorder,
             &meta,
             &observations,
+            &manifest_observations,
             &game_dir,
             summary,
             code,
@@ -1453,6 +1487,7 @@ async fn execute_phase(
         recorder,
         &meta,
         &observations,
+        &manifest_observations,
         &game_dir,
         summary,
         RunExit::Success,
@@ -1475,11 +1510,20 @@ fn finish_with_store(
     recorder: Option<session::Recorder>,
     meta: &Meta,
     observations: &session::TargetObservations,
+    manifest_observations: &session::ManifestObservations,
     game_dir: &Path,
     mut summary: Summary,
     code: RunExit,
 ) -> Result<(Summary, RunExit), RunFailure> {
-    let outcome = session::store(ctx, session, recorder, meta, observations, game_dir)?;
+    let outcome = session::store(
+        ctx,
+        session,
+        recorder,
+        meta,
+        observations,
+        manifest_observations,
+        game_dir,
+    )?;
     if session.rolled && (ctx.fast_resume || ctx.resume) {
         // A roll reports `discarded` even where `--fast-resume` has just
         // written a fresh record for the new target: the record that described

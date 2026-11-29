@@ -30,7 +30,7 @@ use girpr::test_support::{
     DispatchInfo, ManifestKind, persistent_dispatch, persistent_override, summary_record,
 };
 use girpr_fast_resume::{
-    CONFIG_REVISION, MetaRows, STATE_VERSION, StateDb, VerifiedRec, lock_sidecar_path, state_path,
+    CONFIG_REVISION, MetaRows, STATE_VERSION, StateDb, VerifiedRow, lock_sidecar_path, state_path,
 };
 use girpr_lock::Lock;
 use girpr_loopback_mock::{Reply, ScriptedServer};
@@ -83,7 +83,7 @@ fn age_session(dir: &Path) {
     edit_meta(dir, |m| m.session_end_ns += 120_000_000_000);
 }
 
-fn recorded_rows(dir: &Path) -> Vec<(String, VerifiedRec)> {
+fn recorded_rows(dir: &Path) -> Vec<(String, VerifiedRow)> {
     let db = StateDb::open_existing(dir).expect("the record exists and validates");
     let mut rows = db.snapshot_files().expect("read the file rows");
     rows.sort_by(|a, b| a.0.cmp(&b.0));
@@ -997,6 +997,7 @@ async fn the_stat_guard_drops_rows_for_changed_size_changed_mtime_and_missing_fi
             .find(|(rel, _)| rel == "game/foo.dat")
             .unwrap()
             .1
+            .rec
             .mtime_ns;
 
         let foo = dir.join("game/foo.dat");
@@ -1028,6 +1029,7 @@ async fn the_stat_guard_drops_rows_for_changed_size_changed_mtime_and_missing_fi
             .find(|(rel, _)| rel == "game/foo.dat")
             .unwrap()
             .1
+            .rec
             .mtime_ns;
         assert_ne!(new_mtime, original_mtime, "{case}: the row was re-read");
         assert_eq!(
