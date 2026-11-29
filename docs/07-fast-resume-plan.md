@@ -123,27 +123,38 @@ meta table:  key &str -> postcard value          # one row per independently upd
   "session_end"     i64                          # coarse-tick mtime guard (§6), not a log
 
 files table: key &str (/ separated rel) -> postcard VerifiedRec
-  VerifiedRec { size: u64, mtime_ns: i64 }        # nothing else
+  [u8 fmt][VerifiedRec { size: u64, mtime_ns: i64 }]   # nothing else
 ```
 
 Two tables are created at open so a fresh database has a predictable shape,
 the same way girsync creates both `entries` and `meta` (`tools/sync/cache/src/lib.rs:65`).
-`postcard` writes fields positionally, so `STATE_VERSION` is bumped whenever a
-row layout changes; an unknown value is refused cleanly rather than decoded
-under the wrong shape (`tools/sync/cache/src/schema.rs:17`).
+There are two independent gates, also as in girsync: `STATE_VERSION` for the
+database (`CACHE_VERSION`, `tools/sync/cache/src/schema.rs:17`) and a leading
+per-row `fmt` byte (`FMT_V2`, `tools/sync/cache/src/wire.rs:28`) for the
+positional `postcard` layout. Either one unknown is refused cleanly rather than
+decoded under the wrong shape; the wire codec rejects truncation and trailing
+bytes and pins one literal-byte golden test.
 
 ### 3.3 Updates
 
-Every field is its own row, so a change to one field is one short redb write
-transaction — no whole-file rewrite and no partial-JSON risk. Production
-commits with `Durability::Immediate` (girsync's default,
-`tools/sync/cache/src/lib.rs:71`); a test-only durability switch may follow
-girsync's `GIRSYNC_TEST_DURABILITY` approach if the test cost warrants it.
-Reads use a short `ReadTransaction`; writes open `redb::WriteTransaction` per
-update and commit it before the next file task starts. Discard closes the
-database handle and then removes the file (`session::discard`), so no handle
-outlives the file. redb's own `ExclusiveWriter` lock is a second line of
-defence; girpr's single-writer lock still guards the install (§8).
+Every field is its own row, so a change to one field never rewrites the whole
+record and there is no partial-JSON risk. Writes go through one batched
+`StateWrite` handle modelled on girsync's `CacheWrite`
+(`tools/sync/cache/src/write.rs:178`): ops/bytes/interval thresholds
+(`:26–36`), `Durability::Immediate` for production (`:71`), read-your-own-writes
+inside the batch, and a flush before `execute_phase` returns while the install
+lock is held. A crash between a file's gate and the commit loses a row — one
+extra verification next time — and can never record an unverified file. Reads
+use one short `ReadTransaction` for the whole stat-validation pass, as girsync's
+`EntriesSnapshot` does (`cachedb.rs:173`). Discard closes the database handle
+and then removes the file (`session::discard`), so no handle outlives the file.
+
+`run()` opens/validates the database *before* the install lock is taken, so
+those opens use a fail-fast `<state>-lock` sidecar like girsync's `TryLock`
+(`tools/sync/cache/src/lock.rs:29–73`), not a lock on the database file itself —
+redb 4.3+ takes a blocking byte-range lock on Windows. The sidecar gets its own
+exact `keep_set()` entry alongside the database. girpr's single-writer lock
+still guards the install and the batched commit (§8).
 
 ## 4. Fingerprint — recorded and compared
 
@@ -235,7 +246,9 @@ like base files, since `--with-persistent` is part of the fingerprint.
 Each row holds exactly `size` and `mtime_ns`. girsync uses the same pair as its
 one definition of row freshness (`stat_matches` in
 `tools/sync/src/effective/entry.rs:161`) and stores nanoseconds via
-`mtime_ns_of` (`tools/sync/src/util.rs:476`, pre-epoch maps to `0`). girsync
+`mtime_ns_of` (`tools/sync/src/util.rs:476`): `filetime` owns the seconds/nanos
+split, including the Windows epoch; the stamp is exact nanoseconds with no
+rounding, `0` for unavailable or pre-epoch, saturated at `i64::MAX`. girsync
 even exposes a trust configuration for those two fields
 (`StatTrust` / `--no-trust-size` / `--no-trust-mtime`,
 `tools/sync/src/planner/stat_trust.rs:25`); fast resume deliberately trusts
@@ -313,7 +326,8 @@ src/repair/mod.rs           # run(): prepare/discard only; execute_phase stores
 src/repair/scan.rs          # filtered plan for the scan
 src/repair/file/mod.rs      # RepairInputs gains the recorder; fold verified rels
 app/repair-plan/src/plan.rs # RepairPlan::filter (keeps the full plan intact)
-src/repair/purge.rs         # add STATE_FILE to keep_set(); no *_persist change
+src/repair/purge.rs         # add STATE_FILE + lock sidecar to keep_set();
+                            # no *_persist change
 tests/fast_resume.rs        # new [[test]] root in Cargo.toml
 README.md                   # flag table, opt-in contract, conditional SUMMARY keys, doc map
 ```
@@ -394,7 +408,8 @@ offline mock and `app/test-fixtures` carry the API replay.
    - exit `3` / exit `5` partial runs leave partial rows that a later `--resume`
      finishes;
    - `--with-persistent` record round-trip and skip;
-   - the `.redb` file survives `--purge-before` / `--purge-after` / `--purge-only`;
+   - the `.redb` file and its `-lock` sidecar survive `--purge-before` /
+     `--purge-after` / `--purge-only`;
    - a second run started while the first holds the single-writer lock refuses
      to run and does not see a partially written record (pins the store-inside-
      the-lock requirement in §8).
@@ -413,8 +428,10 @@ offline mock and `app/test-fixtures` carry the API replay.
   invalidates it.
 - No chunk-level or byte-range resume in this layer; no cross-machine state.
 - No `--scope-profile` revival (docs/04 §8 stays as written).
-- The `.redb` file is an extra, manifest-unknown file inside the install; the
-  new exact `keep_set()` entry is what protects it from girpr's own purge.
+- The `.redb` file and its `-lock` sidecar are extra, manifest-unknown files
+  inside the install; exact `keep_set()` entries protect them from girpr's own
+  purge. There are no backups or snapshots of the record: an unusable database
+  is discarded, not archived.
 
 ## 13. Decisions settled
 
