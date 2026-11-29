@@ -8,7 +8,7 @@ key, ciphertext, manifest or game byte is used here.**
 Regenerate (byte-for-byte deterministic after the first run) with:
 
 ```powershell
-cd tools/persistent-sophon-research
+cd tools/scripts/persistent-sophon-research
 .venv/Scripts/python.exe make_fixtures.py
 ```
 

@@ -1,6 +1,6 @@
 # What does a Sophon-only GI 7.2.0 install contain — and is it launchable?
 
-**Research question (adjacent to `tools/persistent-launch-research`).** The F: torrent
+**Research question (adjacent to `tools/scripts/persistent-launch-research`).** The F: torrent
 copy is known runnable but has no `Persistent/`. Launchers repair via Sophon (HYP
 `getBuild` chunk manifests). Does a copy containing *only* Sophon-tracked files
 launch, and specifically: are the `*_streaming` metadata files that drive the
@@ -22,7 +22,7 @@ feature (docs/01 §6 / docs/03 §7), not a Sophon gap.
 | Kind | Location | Committed? | Notes |
 |---|---|---|---|
 | Method + conclusions | this `README.md`, `PROCESS.md` | **yes** | summaries only, no raw inventories |
-| Scripts | `scripts/*.py` | **yes** | re-runnable; wrap the existing `tools/persistent-sophon-research` helpers, no duplicated logic |
+| Scripts | `scripts/*.py` | **yes** | re-runnable; wrap the existing `tools/scripts/persistent-sophon-research` helpers, no duplicated logic |
 | Live Sophon file list | `generated/sophon_files_720.tsv` (3,511 rows) | **no** (`.gitignore`) | re-downloaded manifests; full dumps are deliberately not committed |
 | Set comparison + MD5 check | `generated/compare_summary.json` | **no** | regenerate with `scripts/compare_sets.py` |
 | Torrent/base copy inventory | `../persistent-launch-research/snapshots/F-fresh/F-snapshot.jsonl` | **no** (already gitignored upstream) | fresh F: copy == torrent path set (proved in prior research) |
@@ -37,7 +37,7 @@ Nothing was written into `reference-projects/`. No game bytes were downloaded
 
 1. Re-ran the live `getBuild` probe for `hk4e_global` (branch `main`, tag `7.2.0`,
    package `ScSYQBFhu9`) using the re-runnable helpers in
-   `tools/persistent-sophon-research` (`common.py`, `probe.py`, `crossmatch.py`).
+   `tools/scripts/persistent-sophon-research` (`common.py`, `probe.py`, `crossmatch.py`).
    Downloaded and zstd/gzip-decoded all 5 advertised manifests and parsed every
    `SophonChunkFile` path/size/MD5 (`scripts/dump_sophon_files.py`).
 2. Compared that exact path set to the gitignored `F-snapshot.jsonl` (the fresh
@@ -117,7 +117,7 @@ empirical parity, not a fresh launch of a hardlinked copy in this research; see
 | root `config.ini` | **no** | n/a — launcher bookkeeping; game launches without it (prior research) |
 
 `res_versions_streaming`'s MD5 is exactly the `base_res_version_hash` value
-established in `tools/persistent-launch-research`. **Because that source file is
+established in `tools/scripts/persistent-launch-research`. **Because that source file is
 Sophon-tracked, girpr can always recompute the marker after a Sophon repair.**
 
 Do not confuse the two similarly named families:
