@@ -127,7 +127,7 @@ flowchart TD
     H -->|yes| I["check::verify_plan<br/>exit 0 clean / 4 damaged<br/>writes nothing"]
     H -->|no| J{"--purge-only?"}
     J -->|yes| MP["post::run, no repair loop<br/>cleanup + post-phase<br/>exit 0, config.ini not bumped"]
-    J -->|no| J2["file::repair_all: ≤jobs files in parallel<br/>chunks sequential per file"]
+    J -->|no| J2["file::repair_all: ≤jobs files in parallel<br/>staged disjoint chunk windows per file"]
     subgraph perfile ["per file"]
         J1["scan: ONE read → whole-file MD5,<br/>which chunks are already correct,<br/>which reuse sources are intact"] --> J1b{"size+MD5 match?"}
         J1b -->|yes| J9["skip (counted as verified)"]
@@ -445,7 +445,7 @@ cargo build --release
 | `--game-path <DIR>` | (required) | Install dir (`config.ini`, `*_Data`, …) |
 | `--biz <BIZ>` | (required) | `hk4e_cn` \| `hk4e_global` \| `hk4e_bilibili` |
 | `--audio <LANG>`… | keep current, else `en-us` | Repeatable: `zh-cn`, `en-us`, `ja-jp`, `ko-kr` (case-insensitive, `_` accepted for `-`; display names `chinese`/`english`/`english(us)`/`japanese`/`korean` also work); `none` = game-only (overwrites scan file) |
-| `--jobs <N>` | `4` | Concurrent **files** (chunks per file sequential → HDD-friendly). SSD 4–8, HDD 1–2. Bounds in-flight file tasks, not tokio worker threads; a value above the host's parallelism warns and still runs. Values above `1024` are a usage error (exit `1`). `--io-threads` is a deprecated alias |
+| `--jobs <N>` | `4` | Concurrent **files**, each with its own bounded staged-disjoint chunk window (`--chunk-window`), so HDD writes stay non-contending; ordering-sensitive layouts stay sequential. SSD 4–8, HDD 1–2. Bounds in-flight file tasks, not tokio worker threads; a value above the host's parallelism warns and still runs. Values above `1024` are a usage error (exit `1`). `--io-threads` is a deprecated alias |
 | `--chunk-window <N>` | `4` | Concurrent **chunk writes inside one file** for a disjoint staged layout. The default `4` keeps HDD writes from contending; raise it on SSD to overlap more decode and network work. Independent of `--jobs`, bounded to `1–16`; values above `16` are a usage error (exit `1`) |
 | `--purge-after` / `--purge-before` | off | Same files-cleanup, different timing (before frees repair space) |
 | `--include <GLOB>` | (every path) | Repeatable. Only act on paths matching this glob (`/`-separated, relative to `--game-path`, case-insensitive). `*` also crosses `/`. Non-matching paths do not exist to the run: not repaired, **not deleted**, and `config.ini` is not bumped |
@@ -513,12 +513,14 @@ plane always carries each string value as a quoted string.
 
 ## Logging
 
-One policy, shared by this binary and the dev tools (`gircap`, `girsync`,
-`girsync-cache-json`). It lives in `crates/log/` and is the only *policy* they
-share that ships. It is a logic-free leaf, as is `crates/report-core/`, which
-owns the ordered record container, the JSON writer and the log-then-write emit
-sink used by all of them: each tool keeps its own key order, event placement,
-value types, escaping and boolean spelling, so no report format is shared.
+One policy, declared directly by this binary and two dev tools (`gircap`,
+`girsync`). It lives in `crates/log/` and is the only *policy* they share that
+ships; `girsync-cache-json` has no direct `girpr-log` dependency and reaches the
+leaf only through `girpr-cli`'s usage-error shim. It is a logic-free leaf, as is
+`crates/report-core/`, which owns the ordered record container, the JSON writer
+and the log-then-write emit sink used by all of them: each tool keeps its own key
+order, event placement, value types, escaping and boolean spelling, so no report
+format is shared.
 `crates/time/` supplies the named UTC timestamp
 formats used to stamp file names, ids, request logs and lock bodies: the compact
 sortable stamp, two RFC 3339 spellings and chrono's default, each kept distinct
@@ -547,9 +549,9 @@ neither retry policy is shared. `crates/exit/` supplies the exit-table generatio
 mechanism to this binary and `gircap`: the enum/`ALL`/code/pin pattern is shared,
 but each supplies its own codes, meanings and helper methods, so no exit-code
 contract is shared. `crates/cli/` supplies the clap-error to usage-code mapping
-to this binary, `gircap` and `cache-json`: help/version map to `0` and every
-other error to the usage code each caller passes in, so no exit code or exit
-table is shared. `crates/audio-language/` supplies the lower + `_`→`-` token
+to this binary, `gircap`, `girsync` and `cache-json`: help/version map to `0`
+and every other error to the usage code each caller passes in, so no exit code
+or exit table is shared. `crates/audio-language/` supplies the lower + `_`→`-` token
 primitive and the code/display-name pairs to this binary and `gircap`;
 each passes its own case-folding flavour and keeps its own alias map, `none`
 sentinel and validation, so no audio policy is shared. `app/audio/` holds

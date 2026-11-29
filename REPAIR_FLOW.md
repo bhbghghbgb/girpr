@@ -257,7 +257,7 @@ flowchart TD
     E3 -->|no| E4{"--purge-only?"}
     E4 -->|yes| X6["no repair loop: stale sweep + purge-before<br/>then post-phase, exit 0 — config.ini not bumped"]
     E4 -->|no| E5["6a. install_run_limits → persistent full-file repair<br/>if --with-persistent"]
-    E5 --> E6["6. repair loop — at most jobs files in parallel,<br/>chunks sequential per file"]
+    E5 --> E6["6. repair loop — at most jobs files in parallel,<br/>staged disjoint chunk windows per file"]
     E6 --> F{"any failed file?"}
     F -->|yes| X3["exit 3 — SUMMARY failed greater than 0<br/>post-phase skipped so config.ini cannot advance"]
     F -->|no| E7["7. post-phase: audio move → purge-after<br/>→ persistent markers → config.ini bump LAST"]
