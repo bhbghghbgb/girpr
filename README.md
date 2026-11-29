@@ -280,10 +280,14 @@ other documents point here rather than restate the values.
 - fast resume is an opt-in layer (see **Fast resume — session record** below).
   `resume_state=written|reused|updated|discarded` and `resume_skipped=<N>` are
   appended to `SUMMARY` only for a run that passed `--fast-resume` or `--resume`
-  **and** either committed its record or rolled the live target (`discarded`,
-  with `resume_skipped=0`); a plain run has neither key. A rolled `--fast-resume`
-  run reports `discarded` even though it then writes a fresh record for the new
-  target; a rolled `--resume` run writes none. A plain run that finds a record
+  **and** either committed its record, rolled the whole-record target
+  (`discarded`, with `resume_skipped=0`), or rolled only a manifest identity
+  (`updated`, which may still skip the untouched subsystems). A plain run has
+  neither key. A whole-record roll discards the record: a rolled
+  `--fast-resume` run reports `discarded` even though it then writes a fresh
+  record for the new target, while a rolled `--resume` run writes none. A scoped
+  manifest roll keeps the record and its config and needs no new `SUMMARY` key.
+  A plain run that finds a record
   warns on stderr ("discarded the fast-resume record") at prepare time and
   deletes it best-effort only once the invocation succeeds — a fatal `Err`
   leaves it untouched, and a sidecar held by another run is skipped with a
@@ -427,21 +431,26 @@ path is implicit in the location and is never recorded. No `*_persist` rule
 applies to either file; `is_verification_state_file` is unchanged.
 
 **Schema, storage and version gates.** The record is a `redb` database with
-`postcard` values, following `tools/sync/cache/`: two tables are created at
-open, `meta` (one row per independently updatable field) and `files` (one row
-per verified path). Every value is `[u8 fmt][postcard row]`, where `fmt` is
-`FMT_V2`.
+`postcard` values, following `tools/sync/cache/`: three tables are created at
+open, `meta` (one row per independently updatable field), `files` (one row per
+verified path) and `manifests` (one row per subsystem identity). Every value is
+`[u8 fmt][postcard row]`, where `fmt` is `FMT_V2`.
 
 ```text
 meta table:  key &str -> postcard value
   "schema"          u32             # STATE_VERSION, rejects an unknown layout
   "config_revision" u32             # CONFIG_REVISION, rejects stale config semantics
   "fingerprint"     Fingerprint     # the output-affecting configuration
-  "target"          TargetIdentity  # the compact API-derived target identity
+  "target"          TargetIdentity  # the compact whole-record API identity
   "session_end"     i64             # exact-nanosecond end of the recorded session
 
-files table: key &str (/ separated relative path) -> postcard VerifiedRec
-  [u8 fmt][VerifiedRec { size: u64, mtime_ns: i64 }]   # nothing else
+files table: key &str (/ separated relative path) -> postcard VerifiedRow
+  [u8 fmt][VerifiedRow { rec: { size: u64, mtime_ns: i64 }, subsystem: String }]
+  # rec is the whole stat guard; subsystem is the manifests key that proved it
+
+manifests table: key "<family>:<subsystem>" -> postcard ManifestIdentity
+  [u8 fmt][ManifestIdentity { family, subsystem, digest: String }]
+  # a compact digest, never a full API response or a manifest file list
 ```
 
 `STATE_VERSION` guards the database layout and `CONFIG_REVISION` guards the
@@ -475,33 +484,67 @@ those between sessions never rejects a resume or invalidates a record. A
 state file is a record of a session, not a second hand-maintained config
 surface.
 
-**Target identity and a live roll.** `TargetIdentity::differences` compares
-only the API-derived values that can invalidate the verified set: `biz`,
-`branch`, `package_id`, `latest_tag` (`GameBranchPackage.tag`),
-`latest_build_id` / `latest_build_tag` (`ChunkBuild`), `diff_tags`,
-`exe_file_name`, `default_download_mode`, the cleaned audio directories
-(`audio_scan_dir`, `audio_res_dir`, `audio_cache_dir`), the effective `audio`
-set, `ignore` / `blacklist`, a content hash of the deprecated-name list
-(`deprecated_list_hash`; that response has no version field), the patch-build
-`patch_build_id` / `patch_id` / `patch_tag`, and — under `--with-persistent` —
-`DispatchIdentity`: `game_version` compared as an exact string — any change
-rolls the target, even `7.2.0` → `7.2_live` — `codename`, the four revision fields,
-the four hash fields, and `manifest_digests[].expected_md5` /
-`expected_size` / `mirror_rel`. Not stored: full API responses, `GameConfig`,
-`ChunkBuild` manifest lists, manifest file lists, URL prefixes, deprecated-file
-contents, dispatcher payloads, channel/server names, or the on-disk
-`config.ini` version (which changes *because* patching progresses).
+**Target identity and a live roll.** There are two distinct gates. Only the
+first discards the whole record; the second is scoped to one manifest.
 
-Both opt-ins query the live APIs and compare fresh metadata to the recorded
-identity after the plan-phase fetch and before any mutation. `identity_differences`
-counts only positive evidence: a skipped or failed best-effort observation
-(the deprecated list or `getPatchBuild`) is absence of evidence and never a
-roll. A difference in any identity field is a roll — the recorded verdicts
-describe different bytes — so `Session::note_target_roll` warns, best-effort
-discards the record and makes this run proceed normally against the new
-target. `--resume` loses its configuration along with the record on a roll and
-must be re-issued as a normal flagged run. A metadata/network failure, a
-ceiling refusal or a record I/O error never deletes evidence.
+*The whole-record gate.* The recorded `Fingerprint` (see above) is compared
+field by field, and the `TargetIdentity` in `meta` is compared by
+`identity_differences`: `biz`, `branch`, `package_id`, `latest_tag`
+(`GameBranchPackage.tag`), `latest_build_tag` (`ChunkBuild.tag`), `diff_tags`,
+`exe_file_name` and `default_download_mode`, the cleaned audio directories
+(`audio_scan_dir`, `audio_res_dir`, `audio_cache_dir`) and the effective `audio`
+set, `ignore` / `blacklist`, and the deprecated-name list content hash
+(`deprecated_list_hash`; that response has no version field). Under
+`--with-persistent`, `DispatchIdentity` contributes `dispatch.game_version` —
+compared as an exact string, so any change rolls the target, even `7.2.0` →
+`7.2_live` — and `dispatch.codename`. Every version string here is compared
+literally: a change means the verified set describes different bytes. A
+configuration difference is a usage error under `--resume` and a rejected reuse
+under `--fast-resume`; either way the record is kept. `identity_differences`
+counts only positive evidence: a skipped or failed best-effort deprecated-list
+fetch is absence of evidence and never a roll. A positive difference makes
+`Session::note_target_roll` warn ("live target rolled"), best-effort discard
+the record and run normally against the new target: `--resume` loses its
+configuration along with the record and must be re-issued as a normal flagged
+run; `--fast-resume` writes a fresh record under the lock and reports
+`resume_state=discarded`. A metadata/network failure, a ceiling refusal or a
+record I/O error never deletes evidence.
+
+*The per-manifest gate.* The latest build id, the patch-build fields and the
+dispatcher revisions, hashes and manifest digests are **not** whole-record
+identities. They are compact digests in the `manifests` table, keyed
+`<family>:<subsystem>`; no full API response and no manifest file list is
+folded into them:
+
+| key | folded from | verified rows |
+| --- | --- | --- |
+| `chunk:<matching_field>` | one per selected chunk manifest (`game` and each selected language, e.g. `en-us`): its checksum, id and declared uncompressed size | the files that manifest proved |
+| `persistent:<ManifestKind::as_str()>` | `res`, `data`, `silence_data`: descriptor MD5 and size plus the same response's revision and hash | the assets that descriptor proved |
+| `persistent:audio` | the audio revision and hash (no descriptor) | none recorded today |
+| `patch:patch` | the `getPatchBuild` build id, patch id and tag | none — a no-row identity |
+| `chunk:build` | the latest chunk build id | none — a no-row identity |
+
+The last two are no-row identities: a patch-build or build-id-only roll changes
+an identity row but cannot invalidate a verified file. A failed best-effort
+`getPatchBuild` fetch is absence of evidence: `store` carries the recorded
+digest forward, so its absence is neither a disappearance nor a roll.
+
+Both opt-ins query the live APIs and run `manifest_roll_of` after the
+plan-phase fetch and before any mutation. A changed digest, or a required-family
+key that genuinely disappeared, drops **only that subsystem's** verified rows:
+`Session::note_manifest_roll` warns with the subsystem key, and the record, its
+`Fingerprint` and its `TargetIdentity` stay intact. A brand-new manifest adds an
+identity row and drops nothing. The other subsystems' rows still count as
+skips, and under `--resume` the run continues with the same config, so a later
+bare `--resume` still works. No new `SUMMARY` key is introduced:
+`resume_state=updated` covers an identity-only change, including a no-row roll
+with no row changes. Read-only modes (`--check-only`, `--dry-run`,
+`--print-plan`) do not queue the row deletions they cannot commit.
+
+Not stored: full API responses, `GameConfig`, `ChunkBuild` manifest lists,
+manifest file lists, URL prefixes, deprecated-file contents, dispatcher
+payloads, channel/server names, or the on-disk `config.ini` version (which
+changes *because* patching progresses).
 
 **Which repair outcomes earn a row.** `SessionRecorder::note` accepts only
 `RecorderOutcome::Skipped` (a planned file already correct) and
@@ -540,12 +583,15 @@ rises. That figure is reported only after a successful record commit.
 | Neither flag, record exists | Delete it, warn on stderr that a resume record was discarded; otherwise unchanged. The warning is a `tracing::warn!`, not a `SUMMARY` key, so the unflagged line stays byte-identical |
 | Neither flag, no record | Nothing |
 | `--fast-resume`, no record | Fresh run; write a record before `execute_phase` returns (under the lock) |
-| `--fast-resume`, record compatible | Load verified rows, apply the stat guard, skip survivors, update rows |
+| `--fast-resume`, record compatible | Load verified rows, apply the stat guard and the per-manifest gate, skip survivors, update rows |
 | `--fast-resume`, config mismatch | Exit `1`, name the differing fields, **keep** the record |
 | `--fast-resume`, `STATE_VERSION` / `CONFIG_REVISION` mismatch or corrupt database | Warn, discard, fresh run |
-| `--fast-resume`, live target identity rolled | Warn, discard, then write a fresh record for the new target under the install lock; `SUMMARY` reports `resume_state=discarded` |
-| `--resume`, valid record | Use recorded config; still query live APIs; apply target comparison and stat guard; skip survivors |
-| `--resume`, live target identity rolled | Warn, discard, no record written, `SUMMARY` reports `resume_state=discarded`; CLI flags are required again |
+| `--fast-resume`, whole-record target identity rolled | Warn, discard, then write a fresh record for the new target under the install lock; `SUMMARY` reports `resume_state=discarded` |
+| `--fast-resume` / `--resume`, manifest identity changed or required manifest disappeared | Warn with the subsystem key, drop only its rows, keep the record and config; `SUMMARY` reports `resume_state=updated` (also when no row changed) |
+| `--fast-resume` / `--resume`, new manifest | Add an identity row; invalidate nothing |
+| `--resume`, valid record | Use recorded config; still query live APIs; apply both identity gates and the stat guard; skip survivors |
+| `--resume`, whole-record target identity rolled | Warn, discard, no record written, `SUMMARY` reports `resume_state=discarded`; CLI flags are required again |
+| `--resume`, partial manifest roll | Record and config survive; a later bare `--resume` still works |
 | `--resume`, missing / corrupt / incompatible record | Exit `1` with the reason; keep a corrupt file for inspection |
 | Verified row's size or mtime changed | Remove that row in a transaction; the file is no longer skipped |
 | Record write / commit fails | Exit `3`, report the path; the install is already patched, so this is a write-class failure |

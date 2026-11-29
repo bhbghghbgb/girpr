@@ -1215,14 +1215,16 @@ stateDiagram-v2
     state "fingerprint_of + Fingerprint::differences" as Fp
     state "SessionMode::Fresh" as Fresh
     state "SessionMode::Reuse" as Reuse
-    state "identity_differences / Session::note_target_roll" as Roll
+    state "identity_differences / Session::note_target_roll (whole record)" as Roll
     state "SessionMode::Discarded" as Discarded
+    state "manifest_roll_of → Session::note_manifest_roll (one subsystem)" as ManifestRoll
+    state "partial roll: changed / disappeared required identity; record and config kept" as Partial
     state "stat_validated_rels → row_survives_stat / mtime_predates_session_end" as Guard
     state "RepairPlan::filter → scan::scan_plan → file::repair_all" as Filtered
     state "note_outcome → SessionRecorder::note (Skipped or Repaired)" as Record
     state "session::store via finish_with_store (StateWrite, Durability::Immediate)" as Store
-    state "StoreOutcome — written, reused, updated or discarded" as Outcome
-    state "resume_state=discarded resume_skipped=0" as Reported
+    state "StoreOutcome — written, reused, updated or discarded (updated also covers a scoped roll)" as Outcome
+    state "resume_state=discarded resume_skipped=0 (whole roll only)" as Reported
     state "session::fresh_after_roll → fresh record for the new target" as FreshRecord
     state "RunFailure::write → exit 3 (record commit)" as WriteFail
     state "exit 1 usage — mismatch or unusable record" as Usage1
@@ -1240,8 +1242,11 @@ stateDiagram-v2
     Fp --> Usage1: --fast-resume config mismatch, or --resume record no longer matches
 
     Reuse --> Roll: identity_differences after fetch_plan_network
-    Roll --> Discarded: warn + discard_best_effort (a delete failure is a warning)
-    Reuse --> Guard: no roll
+    Roll --> Discarded: whole-record roll: warn + discard_best_effort (a delete failure is a warning)
+    Roll --> ManifestRoll: no whole-record roll
+    ManifestRoll --> Partial: changed digest or disappeared required key → note_manifest_roll warns with the subsystem
+    ManifestRoll --> Guard: no manifest identity change (a new key only adds an identity row)
+    Partial --> Guard: only that subsystem's rows dropped; queued on writable runs, never in read-only modes
     Guard --> Filtered: survivors only; dropped rows queued on writable runs
     Filtered --> Record: Repaired::Skipped or Repaired::Repaired
     Fresh --> Record
@@ -1268,8 +1273,19 @@ stateDiagram-v2
 
 `Args::into_ctx` takes `biz` and every other output-affecting value from the
 recorded `Fingerprint` under `--resume`; a plain or `--fast-resume` run takes
-them from CLI flags. Both opt-ins still query the live APIs, so the identity
-check above is the only thing that can invalidate a reused record after a roll.
+them from CLI flags. Both opt-ins still query the live APIs, so there are two
+identity checks. `identity_differences` is the whole-record gate: a changed
+version string discards the record (`note_target_roll`,
+`resume_state=discarded`), while a configuration mismatch is a usage error that
+keeps it. If that gate passes, `manifest_roll_of` compares the
+fresh per-manifest digests with the `manifests` table: a changed digest or a
+disappeared required manifest makes `note_manifest_roll` warn with the subsystem
+key and drop only that subsystem's rows, while the record, config and every
+other subsystem's rows survive. A brand-new manifest adds an identity row and
+drops nothing; a failed best-effort patch fetch carries its recorded digest
+forward. Both paths end at `StoreOutcome`: `resume_state=updated` covers an
+identity-only roll (including the no-row `patch:patch` and `chunk:build`
+identities), with no new `SUMMARY` key.
 
 ---
 

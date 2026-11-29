@@ -21,9 +21,10 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime};
 
 use common::{
-    BranchFailure, LATEST_TAG, Lies, MockOpts, MockServer, PLAN_SCAN_BYTES_KEY, build_fixture,
-    build_fixture_with_lies, field, logs_of, read_game_file, run, run_binary, set_mtime, stamp_ago,
-    temp_dir, write_game_file,
+    BranchFailure, ChunkSpec, ExtraManifestSpec, FileSpec, FixtureSpec, LATEST_TAG, Lies, MockOpts,
+    MockServer, PLAN_SCAN_BYTES_KEY, build_fixture, build_fixture_spec, build_fixture_with_lies,
+    field, logs_of, read_game_file, run, run_binary, set_mtime, stamp_ago, temp_dir,
+    write_game_file,
 };
 use girpr::RunExit;
 use girpr::test_support::{
@@ -514,25 +515,52 @@ async fn a_rolled_live_target_discards_and_repatches_under_both_opt_ins() {
                 OptIn::Resume => ctx.resume = true,
             }
             let (result, logs) = logs_of(run(ctx)).await;
-            let (summary, code) = result.expect("a roll is a normal fresh run, not a failure");
+            let (summary, code) = result.expect("a roll is a normal run, not a failure");
             assert_eq!(code, RunExit::Success, "{tag}");
-            assert!(
-                logs.contains("live target rolled"),
-                "{tag}: the warning is emitted: {logs}"
-            );
-            assert_eq!(
-                summary.flags.resume_state,
-                Some("discarded"),
-                "{tag}: a roll is reported even though the run patched normally"
-            );
+            match roll {
+                Roll::Tag => {
+                    // A changed latest_tag still rolls the WHOLE record.
+                    assert!(
+                        logs.contains("live target rolled"),
+                        "{tag}: the warning is emitted: {logs}"
+                    );
+                    assert_eq!(
+                        summary.flags.resume_state,
+                        Some("discarded"),
+                        "{tag}: a roll is reported even though the run patched normally"
+                    );
+                }
+                Roll::BuildId => {
+                    // The build id is now a no-row `chunk:build` identity: the
+                    // record and its config stay, so this is a scoped roll and
+                    // the warning names the manifest identity instead.
+                    assert!(
+                        logs.contains("manifest identities changed")
+                            && logs.contains("chunk:build"),
+                        "{tag}: the scoped-roll warning names the identity: {logs}"
+                    );
+                    assert!(
+                        !logs.contains("live target rolled"),
+                        "{tag}: no whole-record discard: {logs}"
+                    );
+                    assert!(
+                        matches!(summary.flags.resume_state, Some("updated") | Some("reused")),
+                        "{tag}: a scoped roll keeps the record: {:?}",
+                        summary.flags.resume_state
+                    );
+                }
+            }
+            // The verified files were deleted before this run, so the stat
+            // guard legitimately re-verifies them under either rule; do not
+            // force a whole-record roll to explain the zero skips.
             assert_eq!(
                 summary.flags.resume_skipped,
                 Some(0),
-                "{tag}: no verified row was reused"
+                "{tag}: every recorded row was dropped by the stat guard"
             );
             assert!(
                 !mock2.chunk_hits().is_empty(),
-                "{tag}: the new target is patched from scratch"
+                "{tag}: the unverified files are patched from scratch"
             );
             for f in &base.files {
                 assert_eq!(read_game_file(&dir, &f.rel).unwrap(), f.data, "{tag}");
@@ -540,9 +568,11 @@ async fn a_rolled_live_target_discards_and_repatches_under_both_opt_ins() {
 
             match mode {
                 OptIn::Fast => {
-                    // The roll deletes the old record but `--fast-resume` then
-                    // writes a fresh one for the NEW target under the lock.
-                    assert!(state(&dir).is_file(), "{tag}: a fresh record is written");
+                    // A whole roll deletes the old record but `--fast-resume`
+                    // then writes a fresh one; a scoped roll keeps it and
+                    // updates its manifest identities in place. Either way a
+                    // record for the NEW target exists under the lock.
+                    assert!(state(&dir).is_file(), "{tag}: a record is written");
                     let rolled = match roll {
                         Roll::Tag => "9.9.10-rolled",
                         Roll::BuildId => LATEST_TAG,
@@ -571,32 +601,199 @@ async fn a_rolled_live_target_discards_and_repatches_under_both_opt_ins() {
                         "{tag}: verified files were skipped on the next run"
                     );
                 }
-                OptIn::Resume => {
-                    // `--resume` loses the record along with its config, so a
-                    // later invocation has to re-supply the config flags.
-                    assert!(
-                        !state(&dir).exists(),
-                        "{tag}: no record is written after a --resume roll"
-                    );
-                    let game = dir.to_string_lossy().into_owned();
-                    let args = vec![
-                        "--game-path",
-                        &game,
-                        "--resume",
-                        "--jobs",
-                        "1",
-                        "--hyp-base",
-                        &mock2.hyp_base,
-                        "--sophon-base",
-                        &mock2.sophon_base,
-                    ];
-                    let (code, _, err) = run_binary(&args, &[]).await;
-                    assert_eq!(code, 1, "{tag}: --resume needs a record: {err}");
-                }
+                OptIn::Resume => match roll {
+                    Roll::Tag => {
+                        // The whole-record roll loses the record along with its
+                        // config, so a later invocation re-supplies the flags.
+                        assert!(
+                            !state(&dir).exists(),
+                            "{tag}: no record is written after a --resume roll"
+                        );
+                        let game = dir.to_string_lossy().into_owned();
+                        let args = vec![
+                            "--game-path",
+                            &game,
+                            "--resume",
+                            "--jobs",
+                            "1",
+                            "--hyp-base",
+                            &mock2.hyp_base,
+                            "--sophon-base",
+                            &mock2.sophon_base,
+                        ];
+                        let (code, _, err) = run_binary(&args, &[]).await;
+                        assert_eq!(code, 1, "{tag}: --resume needs a record: {err}");
+                    }
+                    Roll::BuildId => {
+                        // The scoped roll keeps the record AND its config, so
+                        // a later bare --resume still works.
+                        assert!(state(&dir).exists(), "{tag}: the record survives");
+                        age_session(&dir);
+                        let game = dir.to_string_lossy().into_owned();
+                        let args = vec![
+                            "--game-path",
+                            &game,
+                            "--resume",
+                            "--jobs",
+                            "1",
+                            "--hyp-base",
+                            &mock2.hyp_base,
+                            "--sophon-base",
+                            &mock2.sophon_base,
+                        ];
+                        let (code, out, err) = run_binary(&args, &[]).await;
+                        assert_eq!(code, 0, "{tag}: the record's config is still usable: {err}");
+                        let line = summary_line(&out);
+                        assert!(
+                            line.contains("resume_state=reused")
+                                || line.contains("resume_state=updated"),
+                            "{tag}: the kept record is reused: {line}"
+                        );
+                        assert!(
+                            field(line, "resume_skipped") > 0,
+                            "{tag}: the re-patched files are skipped: {line}"
+                        );
+                    }
+                },
             }
             mock2.stop();
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// per-manifest invalidation at process level
+// ---------------------------------------------------------------------------
+
+/// A changed chunk-manifest identity drops only the rows that manifest proved.
+///
+/// The fixture seam is the smallest possible one: changing `GameFixture::manifest_id`
+/// changes the advertised manifest id (and therefore the `chunk:game` digest)
+/// while the served zstd body, its checksum and every chunk byte stay identical.
+/// A second subsystem (`chunk:en-us`) is added so surviving rows are observable.
+#[tokio::test]
+async fn a_chunk_manifest_identity_change_drops_only_its_own_rows() {
+    let vo = vec![0x45u8; 32];
+    let base = build_fixture_spec(
+        &FixtureSpec::new(vec![FileSpec::new(
+            "game/foo.dat",
+            vec![ChunkSpec::new("chunk_foo0", vec![0x41u8; 64], 0)],
+        )])
+        .with_extra_manifest(ExtraManifestSpec::new(
+            "en-us",
+            vec![FileSpec::new(
+                "game/vo_en.pkg",
+                vec![ChunkSpec::new("chunk_vo0", vo.clone(), 0)],
+            )],
+        )),
+    );
+    let dir = temp_dir("fr_scoped_chunk");
+    for f in &base.files {
+        write_old(&dir, &f.rel, &f.data);
+    }
+    write_old(&dir, "game/vo_en.pkg", &vo);
+
+    let mock1 = MockServer::start(base.clone(), MockOpts::default()).await;
+    let mut seed = common::ctx_for(dir.to_path_buf(), &mock1, 1);
+    seed.fast_resume = true;
+    let (_, code) = run(seed).await.expect("the seed run records three rows");
+    assert_eq!(code, RunExit::Success);
+    let before = recorded_rows(&dir);
+    assert_eq!(before.len(), 2, "both manifests proved a row: {before:?}");
+    assert_eq!(
+        before
+            .iter()
+            .find(|(rel, _)| rel == "game/foo.dat")
+            .unwrap()
+            .1
+            .subsystem,
+        "chunk:game"
+    );
+    assert_eq!(
+        before
+            .iter()
+            .find(|(rel, _)| rel == "game/vo_en.pkg")
+            .unwrap()
+            .1
+            .subsystem,
+        "chunk:en-us"
+    );
+    mock1.stop();
+    age_session(&dir);
+
+    // Same bytes, different `chunk:game` identity: a scoped roll, not a
+    // whole-record discard. A bare --resume proves the config survives too.
+    let mut rolled = base.clone();
+    rolled.manifest_id = "manifest_test_game_rolled".to_string();
+    let mock2 = MockServer::start(rolled, MockOpts::default()).await;
+    let mut second = common::ctx_for(dir.to_path_buf(), &mock2, 1);
+    second.resume = true;
+    let (result, logs) = logs_of(run(second)).await;
+    let (summary, code) = result.expect("a scoped roll is not a failure");
+    assert_eq!(code, RunExit::Success);
+    assert!(
+        logs.contains("manifest identities changed") && logs.contains("chunk:game"),
+        "the warning names the rolled subsystem: {logs}"
+    );
+    assert!(
+        !logs.contains("live target rolled"),
+        "the record was not discarded: {logs}"
+    );
+    assert_eq!(
+        summary.flags.resume_state,
+        Some("updated"),
+        "an identity-only change is an update"
+    );
+    assert_eq!(
+        summary.flags.resume_skipped,
+        Some(1),
+        "only the untouched subsystem's row survived"
+    );
+    assert!(state(&dir).is_file(), "the record is kept");
+    let after = recorded_rows(&dir);
+    assert_eq!(after.len(), 2, "the dropped row is re-proved, not lost");
+    assert_eq!(
+        after
+            .iter()
+            .find(|(rel, _)| rel == "game/foo.dat")
+            .unwrap()
+            .1
+            .subsystem,
+        "chunk:game"
+    );
+    assert_eq!(
+        after
+            .iter()
+            .find(|(rel, _)| rel == "game/vo_en.pkg")
+            .unwrap()
+            .1
+            .subsystem,
+        "chunk:en-us"
+    );
+
+    // Bare --resume (no --biz) still works: the rolled run kept the config.
+    age_session(&dir);
+    let game = dir.to_string_lossy().into_owned();
+    let args = vec![
+        "--game-path",
+        &game,
+        "--resume",
+        "--jobs",
+        "1",
+        "--hyp-base",
+        &mock2.hyp_base,
+        "--sophon-base",
+        &mock2.sophon_base,
+    ];
+    let (code, out, err) = run_binary(&args, &[]).await;
+    assert_eq!(code, 0, "the kept config is reusable: {err}");
+    let line = summary_line(&out);
+    assert!(
+        line.contains("resume_state=reused") || line.contains("resume_state=updated"),
+        "the identities now match: {line}"
+    );
+    assert_eq!(field(line, "resume_skipped"), 2, "{line}");
+    mock2.stop();
 }
 
 // ---------------------------------------------------------------------------
@@ -692,13 +889,16 @@ async fn a_failed_file_leaves_a_partial_record_that_resume_finishes() {
 
     // The second run uses a clean origin; only the file that never passed its
     // gate is fetched and repaired, while foo's verified row is a skip.
+    // The clean origin's chunk-manifest checksum differs from the lying
+    // fixture's, so `chunk:game` is legitimately invalidated under the new
+    // scoped rule and foo is re-verified rather than skipped by the stat guard.
     let clean = build_fixture();
     let mock2 = MockServer::start(clean.clone(), MockOpts::default()).await;
     let mut second = common::ctx_for(dir.to_path_buf(), &mock2, 1);
     second.resume = true;
     let (summary, code) = run(second).await.expect("the partial run resumes");
     assert_eq!(code, RunExit::Success);
-    assert_eq!(summary.flags.resume_skipped, Some(1));
+    assert_eq!(summary.flags.resume_skipped, Some(0));
     assert_eq!(summary.files_repaired.load(Ordering::Relaxed), 0);
     assert_eq!(summary.files_failed.load(Ordering::Relaxed), 0);
     assert_eq!(
@@ -852,6 +1052,75 @@ async fn with_persistent_record_round_trips_and_skips_the_hotfix() {
         recorded_rows(&dir).iter().any(|(rel, _)| rel == HOTFIX_REL),
         "the hotfix row round-tripped"
     );
+    mock.stop();
+}
+
+/// A dispatcher revision change rolls `persistent:res` only: its hotfix row is
+/// invalidated, while the two base (`chunk:game`) rows stay skipped. The manifest
+/// body and its MD5 gate are unchanged, so the intact hotfix needs no download.
+#[tokio::test]
+async fn a_persistent_identity_change_drops_only_persistent_rows() {
+    let fx = build_fixture();
+    let mock = MockServer::start(fx.clone(), MockOpts::default()).await;
+    let manifests = manifest_server_for(&single_manifest());
+    let hotfix = ScriptedServer::start(vec![Reply::new(200, HOTFIX_A)]);
+    let dir = temp_dir("fr_scoped_persistent");
+    for f in &fx.files {
+        write_old(&dir, &f.rel, &f.data);
+    }
+    write_old(&dir, HOTFIX_REL, HOTFIX_A);
+
+    let info = single_asset_dispatch(&manifests, hotfix.base());
+    let mut seed = common::ctx_for(dir.to_path_buf(), &mock, 1);
+    seed.with_persistent = true;
+    seed.persistent_dispatch_override = Some(persistent_override(info.clone()));
+    seed.fast_resume = true;
+    let (_, code) = run(seed)
+        .await
+        .expect("the seed run records all three rows");
+    assert_eq!(code, RunExit::Success);
+    assert_eq!(row_rels(&dir).len(), 3);
+    assert_eq!(
+        recorded_rows(&dir)
+            .iter()
+            .find(|(rel, _)| rel == HOTFIX_REL)
+            .unwrap()
+            .1
+            .subsystem,
+        "persistent:res"
+    );
+    age_session(&dir);
+
+    let mut rolled_info = info.clone();
+    rolled_info.res_revision += 1; // identity only: same served NDJSON and MD5
+    let mut second = common::ctx_for(dir.to_path_buf(), &mock, 1);
+    second.with_persistent = true;
+    second.persistent_dispatch_override = Some(persistent_override(rolled_info));
+    second.resume = true;
+    let (result, logs) = logs_of(run(second)).await;
+    let (summary, code) = result.expect("a scoped roll is not a failure");
+    assert_eq!(code, RunExit::Success);
+    assert!(
+        logs.contains("manifest identities changed") && logs.contains("persistent:res"),
+        "the warning names the persistent subsystem: {logs}"
+    );
+    assert!(
+        !logs.contains("live target rolled"),
+        "the record was not discarded: {logs}"
+    );
+    assert_eq!(summary.flags.resume_state, Some("updated"));
+    assert_eq!(
+        summary.flags.resume_skipped,
+        Some(2),
+        "the base rows survive; only the hotfix row is re-verified"
+    );
+    assert_eq!(
+        hotfix.hits(),
+        0,
+        "the intact hotfix was not downloaded again"
+    );
+    assert_eq!(row_rels(&dir).len(), 3, "all rows are re-proved");
+    assert!(state(&dir).is_file(), "the record is kept");
     mock.stop();
 }
 
