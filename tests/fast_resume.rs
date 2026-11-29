@@ -1,0 +1,964 @@
+//! Offline integration coverage for fast resume (plan §11.4).
+//!
+//! Every case runs against the shared local HYP + Sophon mock (`mod common`);
+//! no external network is touched. Scratch trees come from the one
+//! `temp_dir` helper and therefore live under `<temp>/girpr-test/`.
+//!
+//! The product's own unit tests already cover the leaf gates, the field-by-field
+//! fingerprint/target comparisons and the stat-guard helpers. This root pins
+//! the *process-level* behaviour: what a run writes, what a later run skips,
+//! which warning a discard emits, and that the record stays inside the
+//! single-writer lock for its whole lifetime.
+
+// Tests assert with `unwrap`/`expect`; the lint is for code a user runs.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+#[path = "common/mod.rs"]
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::time::{Duration, SystemTime};
+
+use common::{
+    LATEST_TAG, Lies, MockOpts, MockServer, PLAN_SCAN_BYTES_KEY, build_fixture,
+    build_fixture_with_lies, field, logs_of, read_game_file, run, run_binary, set_mtime, stamp_ago,
+    temp_dir, write_game_file,
+};
+use girpr::RunExit;
+use girpr::test_support::{
+    DispatchInfo, ManifestKind, persistent_dispatch, persistent_override, summary_record,
+};
+use girpr_fast_resume::{
+    CONFIG_REVISION, MetaRows, STATE_VERSION, StateDb, VerifiedRec, lock_sidecar_path, state_path,
+};
+use girpr_lock::Lock;
+use girpr_loopback_mock::{Reply, ScriptedServer};
+
+const HOTFIX_REL: &str = "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/11111111.blk";
+
+// ---------------------------------------------------------------------------
+// small shared fixtures
+// ---------------------------------------------------------------------------
+
+fn state(dir: &Path) -> PathBuf {
+    state_path(dir)
+}
+
+fn sidecar(dir: &Path) -> PathBuf {
+    lock_sidecar_path(&state(dir))
+}
+
+/// A stamp safely older than the two-second coarse-tick guard. An intact file
+/// written with this stamp can be recorded and still survive an immediate
+/// second run without a sleep.
+fn old_stamp() -> SystemTime {
+    stamp_ago(Duration::from_secs(10)).expect("a representable old stamp")
+}
+
+fn write_old(dir: &Path, rel: &str, bytes: &[u8]) {
+    write_game_file(dir, rel, bytes);
+    set_mtime(&dir.join(rel), old_stamp());
+}
+
+/// Edit one (or several) meta rows in place through the leaf's public write
+/// API. The record's file rows and its sidecar are untouched.
+fn edit_meta(dir: &Path, edit: impl FnOnce(&mut MetaRows)) {
+    let mut db = StateDb::open_create(dir).expect("open the record for a meta edit");
+    let mut meta = db.read_meta().expect("read the meta rows");
+    edit(&mut meta);
+    let mut w = db.begin_write().expect("a write handle");
+    w.put_meta_schema(meta.schema).unwrap();
+    w.put_meta_config_revision(meta.config_revision).unwrap();
+    w.put_meta_fingerprint(&meta.fingerprint).unwrap();
+    w.put_meta_target(&meta.target).unwrap();
+    w.put_meta_session_end_ns(meta.session_end_ns).unwrap();
+    w.commit().unwrap();
+}
+
+/// Move the recorded session end forward so rows captured moments ago are no
+/// longer inside the coarse-tick window on the next run. This stands in for a
+/// session that really ran for two seconds after its last file gate.
+fn age_session(dir: &Path) {
+    edit_meta(dir, |m| m.session_end_ns += 120_000_000_000);
+}
+
+fn recorded_rows(dir: &Path) -> Vec<(String, VerifiedRec)> {
+    let db = StateDb::open_existing(dir).expect("the record exists and validates");
+    let mut rows = db.snapshot_files().expect("read the file rows");
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    rows
+}
+
+fn row_rels(dir: &Path) -> Vec<String> {
+    recorded_rows(dir).into_iter().map(|(rel, _)| rel).collect()
+}
+
+fn summary_line(stdout: &str) -> &str {
+    stdout
+        .lines()
+        .find(|line| line.starts_with("SUMMARY "))
+        .unwrap_or_else(|| panic!("the run emits a SUMMARY: {stdout}"))
+}
+
+fn plan_line(stdout: &str) -> &str {
+    stdout
+        .lines()
+        .find(|line| line.starts_with("PLAN "))
+        .unwrap_or_else(|| panic!("the run emits a PLAN: {stdout}"))
+}
+
+fn plan_args<'a>(game: &'a str, mock: &'a MockServer) -> Vec<&'a str> {
+    vec![
+        "--game-path",
+        game,
+        "--biz",
+        "hk4e_global",
+        "--jobs",
+        "1",
+        "--scan",
+        "--print-plan",
+        "--hyp-base",
+        &mock.hyp_base,
+        "--sophon-base",
+        &mock.sophon_base,
+    ]
+}
+
+// ---------------------------------------------------------------------------
+// §11.4 — write, reuse and skip
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn first_run_records_and_a_second_run_skips_the_verified_files() {
+    let fx = build_fixture();
+    let mock = MockServer::start(fx.clone(), MockOpts::default()).await;
+    let dir = temp_dir("fr_skip");
+    let game = dir.to_string_lossy().into_owned();
+
+    // Damaged files make the first run fetch and verify both of them, so the
+    // absence of chunk reads on the second run is evidence of a real skip.
+    for f in &fx.files {
+        let mut bad = f.data.clone();
+        for b in bad.iter_mut() {
+            *b ^= 0xFF;
+        }
+        write_game_file(&dir, &f.rel, &bad);
+    }
+
+    let base = vec![
+        "--game-path",
+        &game,
+        "--jobs",
+        "1",
+        "--scan",
+        "--hyp-base",
+        &mock.hyp_base,
+        "--sophon-base",
+        &mock.sophon_base,
+    ];
+    let mut first = base.clone();
+    first.extend(["--fast-resume", "--biz", "hk4e_global"]);
+    let (code, _, err) = run_binary(&first, &[]).await;
+    assert_eq!(code, 0, "the recording run succeeds: {err}");
+    assert!(state(&dir).is_file(), "the first run writes the .redb");
+    assert!(sidecar(&dir).is_file(), "and its -lock sidecar");
+    assert_eq!(row_rels(&dir).len(), 2, "both verified files are recorded");
+    for f in &fx.files {
+        assert_eq!(read_game_file(&dir, &f.rel).unwrap(), f.data);
+    }
+    let first_hits = mock.chunk_hits();
+    assert!(!first_hits.is_empty(), "the damaged files were repaired");
+
+    // A freshly repaired file's mtime sits inside one coarse tick of the
+    // session end. Move that recorded guard forward so an unchanged row really
+    // survives the stat guard instead of being conservatively re-read.
+    age_session(&dir);
+    let hits_before = mock.chunk_hits();
+
+    let mut second = base.clone();
+    second.extend(["--fast-resume", "--biz", "hk4e_global"]);
+    let (code, out, err) = run_binary(&second, &[]).await;
+    assert_eq!(code, 0, "the reuse run succeeds: {err}");
+    let line = summary_line(&out);
+    assert!(
+        field(line, "resume_skipped") > 0,
+        "verified files were skipped: {line}"
+    );
+    assert!(
+        line.contains("resume_state=reused") || line.contains("resume_state=updated"),
+        "the record was reused: {line}"
+    );
+    assert_eq!(
+        mock.chunk_hits(),
+        hits_before,
+        "no chunk was read for a verified file"
+    );
+    for f in &fx.files {
+        assert_eq!(
+            read_game_file(&dir, &f.rel).unwrap(),
+            f.data,
+            "the skipped files' bytes still match the fixture"
+        );
+    }
+    mock.stop();
+}
+
+/// `scan_bytes` is a `PLAN` key, and a `PLAN` line is emitted only under
+/// `--print-plan`. Since --print-plan never stores a record, seed one with an
+/// ordinary --fast-resume run and flip the recorded print_plan bit through the
+/// leaf's public write API. A reused session must scan fewer bytes than a
+/// fresh one because its verified files never reach the scan.
+#[tokio::test]
+async fn a_reused_session_scans_fewer_bytes_than_a_fresh_one() {
+    let fx = build_fixture();
+    let mock = MockServer::start(fx.clone(), MockOpts::default()).await;
+    let fresh = temp_dir("fr_scan_fresh");
+    let reuse = temp_dir("fr_scan_reuse");
+    for dir in [&fresh, &reuse] {
+        for f in &fx.files {
+            write_game_file(dir, &f.rel, &f.data);
+        }
+    }
+
+    let fresh_game = fresh.to_string_lossy().into_owned();
+    let reuse_game = reuse.to_string_lossy().into_owned();
+    let (code, out, err) = run_binary(&plan_args(&fresh_game, &mock), &[]).await;
+    assert_eq!(code, 0, "the fresh plan prints: {err}");
+    let fresh_scan = field(plan_line(&out), PLAN_SCAN_BYTES_KEY);
+    assert!(fresh_scan > 0);
+
+    let mut seed = common::ctx_for(reuse.to_path_buf(), &mock, 1);
+    seed.fast_resume = true;
+    seed.scan = true;
+    let (_, code) = run(seed).await.expect("seed");
+    assert_eq!(code, RunExit::Success);
+    age_session(&reuse);
+    edit_meta(&reuse, |m| m.fingerprint.print_plan = true);
+
+    let mut reuse_args = plan_args(&reuse_game, &mock);
+    reuse_args.push("--fast-resume");
+    // `--print-plan` is already in plan_args; --fast-resume is a recorder flag.
+    let (code, out, err) = run_binary(&reuse_args, &[]).await;
+    assert_eq!(code, 0, "the reused plan prints: {err}");
+    let reused_scan = field(plan_line(&out), PLAN_SCAN_BYTES_KEY);
+    assert!(
+        reused_scan < fresh_scan,
+        "the verified files were not scanned again: {reused_scan} < {fresh_scan}"
+    );
+    mock.stop();
+}
+
+// ---------------------------------------------------------------------------
+// §11.4 — unflagged discard is non-breaking
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn an_unflagged_run_discards_the_record_and_keeps_the_summary_line() {
+    let fx = build_fixture();
+    let mock = MockServer::start(fx.clone(), MockOpts::default()).await;
+    let with_record = temp_dir("fr_discard_with");
+    let without_record = temp_dir("fr_discard_without");
+    for dir in [&with_record, &without_record] {
+        for f in &fx.files {
+            write_old(dir, &f.rel, &f.data);
+        }
+        // The seed run bumps config.ini; give the no-record install the same
+        // local version so the two otherwise-identical SUMMARY lines agree.
+        std::fs::write(
+            dir.join("config.ini"),
+            format!("[General]\ngame_version={LATEST_TAG}\n"),
+        )
+        .unwrap();
+    }
+
+    let mut seed = common::ctx_for(with_record.to_path_buf(), &mock, 1);
+    seed.fast_resume = true;
+    let (_, code) = run(seed).await.expect("the seed run records");
+    assert_eq!(code, RunExit::Success);
+    assert!(state(&with_record).is_file());
+    assert!(sidecar(&with_record).is_file());
+
+    let (result, logs) = logs_of(run(common::ctx_for(with_record.to_path_buf(), &mock, 1))).await;
+    let (s1, c1) = result.expect("an unflagged run still succeeds");
+    assert_eq!(c1, RunExit::Success);
+    assert!(
+        logs.contains("discarded the fast-resume record"),
+        "the discard warns on stderr/log: {logs}"
+    );
+    assert!(!state(&with_record).exists(), "the .redb is gone");
+    assert!(!sidecar(&with_record).exists(), "and so is the sidecar");
+    assert!(s1.flags.resume_state.is_none());
+    assert!(s1.flags.resume_skipped.is_none());
+
+    let (s2, c2) = run(common::ctx_for(without_record.to_path_buf(), &mock, 1))
+        .await
+        .expect("the same run without a prior record");
+    assert_eq!(c2, RunExit::Success);
+    assert_eq!(
+        summary_record(&s1, c1.code()).text(),
+        summary_record(&s2, c2.code()).text(),
+        "the unflagged SUMMARY line is byte-identical"
+    );
+
+    mock.stop();
+}
+
+// ---------------------------------------------------------------------------
+// §11.4 — mismatches and rolled targets
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_config_mismatch_exits_one_and_keeps_the_record_bytes() {
+    let fx = build_fixture();
+    let mock = MockServer::start(fx.clone(), MockOpts::default()).await;
+    let dir = temp_dir("fr_config_mismatch");
+    for f in &fx.files {
+        write_old(&dir, &f.rel, &f.data);
+    }
+
+    let mut seed = common::ctx_for(dir.to_path_buf(), &mock, 1);
+    seed.fast_resume = true;
+    let (_, code) = run(seed).await.expect("the seed run records");
+    assert_eq!(code, RunExit::Success);
+    let before = std::fs::read(state(&dir)).expect("record bytes");
+
+    let mut mismatched = common::ctx_for(dir.to_path_buf(), &mock, 1);
+    mismatched.fast_resume = true;
+    mismatched.limits.files = Some(1);
+    mismatched.scan = true;
+    let err = run(mismatched)
+        .await
+        .expect_err("a fingerprint mismatch is a usage error");
+    assert_eq!(err.exit_code, RunExit::Usage);
+    let text = format!("{err:#}");
+    assert!(
+        text.contains("max_files"),
+        "a differing field is named: {text}"
+    );
+    assert!(
+        text.contains("scan"),
+        "both differing fields are named: {text}"
+    );
+    assert_eq!(
+        std::fs::read(state(&dir)).unwrap(),
+        before,
+        "the record is kept byte for byte"
+    );
+    assert!(sidecar(&dir).exists());
+
+    mock.stop();
+}
+
+#[tokio::test]
+async fn bumped_state_or_config_revision_discards_with_a_warning() {
+    let fx = build_fixture();
+    let mock = MockServer::start(fx.clone(), MockOpts::default()).await;
+
+    for (tag, bump_schema) in [("state_version", true), ("config_revision", false)] {
+        let dir = temp_dir(&format!("fr_bump_{tag}"));
+        for f in &fx.files {
+            write_old(&dir, &f.rel, &f.data);
+        }
+        let mut seed = common::ctx_for(dir.to_path_buf(), &mock, 1);
+        seed.fast_resume = true;
+        let (_, code) = run(seed).await.expect("seed");
+        assert_eq!(code, RunExit::Success);
+
+        edit_meta(&dir, |m| {
+            if bump_schema {
+                m.schema = STATE_VERSION + 1;
+            } else {
+                m.config_revision = CONFIG_REVISION + 1;
+            }
+        });
+
+        let mut resumed = common::ctx_for(dir.to_path_buf(), &mock, 1);
+        resumed.fast_resume = true;
+        let (result, logs) = logs_of(run(resumed)).await;
+        let (summary, code) = result.expect("the bump runs fresh");
+        assert_eq!(code, RunExit::Success);
+        let expected = if bump_schema {
+            "unsupported state version"
+        } else {
+            "incompatible config revision"
+        };
+        assert!(logs.contains(expected), "{tag}: {logs}");
+        assert_eq!(summary.flags.resume_state, Some("written"), "{tag}");
+        assert!(
+            summary.flags.resume_skipped.unwrap_or(0) == 0,
+            "no row from the bumped record was reused: {tag}"
+        );
+        assert!(state(&dir).is_file(), "a fresh record is written: {tag}");
+        let db = StateDb::open_existing(&dir).expect("the new record is valid");
+        let meta = db.read_meta().unwrap();
+        assert_eq!(meta.schema, STATE_VERSION);
+        assert_eq!(meta.config_revision, CONFIG_REVISION);
+        drop(db);
+    }
+
+    mock.stop();
+}
+
+#[derive(Clone, Copy)]
+enum OptIn {
+    Fast,
+    Resume,
+}
+
+#[derive(Clone, Copy)]
+enum Roll {
+    Tag,
+    BuildId,
+}
+
+#[tokio::test]
+async fn a_rolled_live_target_discards_and_repatches_under_both_opt_ins() {
+    let base = build_fixture();
+    for mode in [OptIn::Fast, OptIn::Resume] {
+        for roll in [Roll::Tag, Roll::BuildId] {
+            let tag = match (mode, roll) {
+                (OptIn::Fast, Roll::Tag) => "fr_roll_fast_tag",
+                (OptIn::Fast, Roll::BuildId) => "fr_roll_fast_build",
+                (OptIn::Resume, Roll::Tag) => "fr_roll_resume_tag",
+                (OptIn::Resume, Roll::BuildId) => "fr_roll_resume_build",
+            };
+            let dir = temp_dir(tag);
+
+            let mock1 = MockServer::start(base.clone(), MockOpts::default()).await;
+            let mut seed = common::ctx_for(dir.to_path_buf(), &mock1, 1);
+            seed.fast_resume = true;
+            let (_, code) = run(seed).await.expect("the seed run patches and records");
+            assert_eq!(code, RunExit::Success);
+            assert_eq!(row_rels(&dir).len(), 2, "both files were verified");
+            mock1.stop();
+
+            // Remove the verified bytes so the fresh run against the rolled
+            // target has to patch them again instead of finding them intact.
+            for f in &base.files {
+                std::fs::remove_file(dir.join(&f.rel)).unwrap();
+            }
+
+            let changed_fx = match roll {
+                Roll::Tag => {
+                    let mut fx = base.clone();
+                    fx.latest_tag = "9.9.10-rolled".to_string();
+                    fx
+                }
+                Roll::BuildId => base.clone(),
+            };
+            let opts = match roll {
+                Roll::BuildId => MockOpts {
+                    build_id: Some("build_test_rolled".to_string()),
+                    ..Default::default()
+                },
+                Roll::Tag => MockOpts::default(),
+            };
+            let mock2 = MockServer::start(changed_fx, opts).await;
+
+            let mut ctx = common::ctx_for(dir.to_path_buf(), &mock2, 1);
+            match mode {
+                OptIn::Fast => ctx.fast_resume = true,
+                OptIn::Resume => ctx.resume = true,
+            }
+            let (result, logs) = logs_of(run(ctx)).await;
+            let (summary, code) = result.expect("a roll is a normal fresh run, not a failure");
+            assert_eq!(code, RunExit::Success, "{tag}");
+            assert!(
+                logs.contains("live target rolled"),
+                "{tag}: the warning is emitted: {logs}"
+            );
+            assert!(
+                summary.flags.resume_skipped.unwrap_or(0) == 0,
+                "{tag}: no verified row was reused"
+            );
+            assert!(
+                !state(&dir).exists(),
+                "{tag}: the stale record is discarded and not rewritten"
+            );
+            assert!(
+                !mock2.chunk_hits().is_empty(),
+                "{tag}: the new target is patched from scratch"
+            );
+            for f in &base.files {
+                assert_eq!(read_game_file(&dir, &f.rel).unwrap(), f.data, "{tag}");
+            }
+            mock2.stop();
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// §11.4 — --resume with no config flags
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn resume_with_no_config_flags_reaches_the_live_apis() {
+    let fx = build_fixture();
+    let mock = MockServer::start(fx.clone(), MockOpts::default()).await;
+    let dir = temp_dir("fr_resume_binary");
+    let game = dir.to_string_lossy().into_owned();
+    for f in &fx.files {
+        write_old(&dir, &f.rel, &f.data);
+    }
+
+    let first = vec![
+        "--game-path",
+        &game,
+        "--biz",
+        "hk4e_global",
+        "--fast-resume",
+        "--repair-mode",
+        "temp",
+        "--jobs",
+        "1",
+        "--hyp-base",
+        &mock.hyp_base,
+        "--sophon-base",
+        &mock.sophon_base,
+    ];
+    let (code, out, err) = run_binary(&first, &[]).await;
+    assert_eq!(code, 0, "the recording run succeeds: {err}");
+    assert!(summary_line(&out).contains("repair_mode=temp"));
+
+    // No --biz and no --repair-mode: both come from the recorded fingerprint,
+    // while the endpoint overrides and jobs remain settable.
+    let second = vec![
+        "--game-path",
+        &game,
+        "--resume",
+        "--jobs",
+        "1",
+        "--hyp-base",
+        &mock.hyp_base,
+        "--sophon-base",
+        &mock.sophon_base,
+    ];
+    let (code, out, err) = run_binary(&second, &[]).await;
+    assert_eq!(code, 0, "clap accepts a bare --resume: {err}");
+    assert!(!err.contains("error:"), "there is no clap error: {err}");
+    let line = summary_line(&out);
+    assert!(
+        line.contains("repair_mode=temp"),
+        "the recorded config was used: {line}"
+    );
+
+    let targets = mock.request_targets();
+    for api in ["getGameBranches", "getGameConfigs", "getBuild"] {
+        assert!(
+            targets.iter().any(|target| target.contains(api)),
+            "the resumed run still queried {api}: {targets:?}"
+        );
+    }
+    assert!(field(line, "resume_skipped") > 0, "{line}");
+    mock.stop();
+}
+
+// ---------------------------------------------------------------------------
+// §11.4 — partial runs
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_failed_file_leaves_a_partial_record_that_resume_finishes() {
+    let fx = build_fixture_with_lies(Lies {
+        wrong_file_md5: vec!["game/bar.dat".to_string()],
+        ..Default::default()
+    });
+    let mock1 = MockServer::start(fx.clone(), MockOpts::default()).await;
+    let dir = temp_dir("fr_partial_failed");
+    for f in &fx.files {
+        write_old(&dir, &f.rel, &f.data);
+    }
+
+    let mut first = common::ctx_for(dir.to_path_buf(), &mock1, 1);
+    first.fast_resume = true;
+    let (_, code) = run(first).await.expect("a failed file is an exit code");
+    assert_eq!(code, RunExit::Write, "one file failed its final gate");
+    assert_eq!(row_rels(&dir), vec!["game/foo.dat".to_string()]);
+    mock1.stop();
+
+    age_session(&dir);
+
+    // The second run uses a clean origin; only the file that never passed its
+    // gate is fetched and repaired, while foo's verified row is a skip.
+    let clean = build_fixture();
+    let mock2 = MockServer::start(clean.clone(), MockOpts::default()).await;
+    let mut second = common::ctx_for(dir.to_path_buf(), &mock2, 1);
+    second.resume = true;
+    let (summary, code) = run(second).await.expect("the partial run resumes");
+    assert_eq!(code, RunExit::Success);
+    assert_eq!(summary.flags.resume_skipped, Some(1));
+    assert_eq!(summary.files_repaired.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        row_rels(&dir),
+        vec!["game/bar.dat".to_string(), "game/foo.dat".to_string()]
+    );
+    assert_eq!(
+        mock2.chunk_hits(),
+        vec!["chunk_bar0".to_string()],
+        "only the remaining file was re-read"
+    );
+    for f in &clean.files {
+        assert_eq!(read_game_file(&dir, &f.rel).unwrap(), f.data);
+    }
+    mock2.stop();
+}
+
+#[tokio::test]
+async fn a_runtime_ceiling_leaves_a_partial_record_that_resume_finishes() {
+    let fx = build_fixture();
+    let mock = MockServer::start(fx.clone(), MockOpts::default()).await;
+    let dir = temp_dir("fr_partial_limit");
+
+    // foo is 128 bytes (two 64-byte chunks), bar is 48. A 128-byte write
+    // ceiling lets foo be repaired and recorded, then stops bar before its
+    // first write. Neither write is pre-flight checked, so this is a runtime
+    // exit 5 rather than a plan refusal.
+    let mut first = common::ctx_for(dir.to_path_buf(), &mock, 1);
+    first.fast_resume = true;
+    first.limits.write_bytes = Some(128);
+    let (summary, code) = run(first).await.expect("a ceiling is an exit code");
+    assert_eq!(code, RunExit::Limit);
+    assert_eq!(summary.flags.stopped, Some("--max-write-bytes"));
+    // Both file tasks race for the same window, so either one can be the file
+    // that fits under the ceiling. Exactly one gate passed and earned a row.
+    let partial = row_rels(&dir);
+    assert_eq!(
+        partial.len(),
+        1,
+        "only the repaired file was recorded: {partial:?}"
+    );
+    let (done, pending) = if partial[0] == fx.files[0].rel {
+        (&fx.files[0], &fx.files[1])
+    } else {
+        (&fx.files[1], &fx.files[0])
+    };
+    assert_eq!(read_game_file(&dir, &done.rel).unwrap(), done.data);
+    assert_ne!(
+        read_game_file(&dir, &pending.rel).unwrap(),
+        pending.data,
+        "the stopped file was not fully repaired"
+    );
+
+    age_session(&dir);
+
+    // --resume takes the ceiling from the record: the same limit now fits the
+    // one remaining file because the recorded one is skipped without a write.
+    let mut second = common::ctx_for(dir.to_path_buf(), &mock, 1);
+    second.resume = true;
+    second.limits.write_bytes = Some(128);
+    let (summary, code) = run(second).await.expect("the partial run resumes");
+    assert_eq!(code, RunExit::Success, "the second run finishes the work");
+    assert_eq!(summary.flags.resume_skipped, Some(1));
+    assert_eq!(summary.files_repaired.load(Ordering::Relaxed), 1);
+    assert_eq!(row_rels(&dir).len(), 2);
+    for f in &fx.files {
+        assert_eq!(read_game_file(&dir, &f.rel).unwrap(), f.data);
+    }
+    mock.stop();
+}
+
+// ---------------------------------------------------------------------------
+// §11.4 — persistent assets
+// ---------------------------------------------------------------------------
+
+const HOTFIX_A: &[u8] = include_bytes!("fixtures/persistent_inputs/samples/fixtures/hotfix_a.blk");
+
+fn single_manifest() -> Vec<u8> {
+    b"{\"remoteName\":\"blocks/00/11111111.blk\",\
+      \"md5\":\"b2d3f56bc197fd985d5965079b5e7148\",\
+      \"hash\":\"f7c67301db6713f0\",\"fileSize\":64}\n"
+        .to_vec()
+}
+
+fn manifest_server_for(body: &[u8]) -> ScriptedServer {
+    ScriptedServer::start(vec![
+        Reply::new(200, body),
+        Reply::new(200, body),
+        Reply::new(200, body),
+    ])
+}
+
+fn single_asset_dispatch(manifest_server: &ScriptedServer, hotfix_base: &str) -> DispatchInfo {
+    let body = single_manifest();
+    let mut info = persistent_dispatch(
+        manifest_server.base(),
+        "GenshinImpact",
+        [
+            (ManifestKind::Res, "res.ndjson", &body),
+            (ManifestKind::Data, "data.ndjson", &body),
+            (ManifestKind::Silence, "silence.ndjson", &body),
+        ],
+    );
+    info.client_game_res_url = format!("{hotfix_base}/game_res");
+    info.client_audio_assets_url = format!("{hotfix_base}/audio_assets");
+    info.client_design_data_url = format!("{hotfix_base}/design_data");
+    info.client_silence_data_url = format!("{hotfix_base}/silence_data");
+    info
+}
+
+#[tokio::test]
+async fn with_persistent_record_round_trips_and_skips_the_hotfix() {
+    let fx = build_fixture();
+    let mock = MockServer::start(fx.clone(), MockOpts::default()).await;
+    let manifests = manifest_server_for(&single_manifest());
+    let hotfix = ScriptedServer::start(vec![Reply::new(200, HOTFIX_A)]);
+    let dir = temp_dir("fr_persistent");
+    for f in &fx.files {
+        write_old(&dir, &f.rel, &f.data);
+    }
+    write_old(&dir, HOTFIX_REL, HOTFIX_A);
+
+    let info = single_asset_dispatch(&manifests, hotfix.base());
+    let mut first = common::ctx_for(dir.to_path_buf(), &mock, 1);
+    first.with_persistent = true;
+    first.persistent_dispatch_override = Some(persistent_override(info.clone()));
+    first.fast_resume = true;
+    let (summary, code) = run(first).await.expect("the persistent run succeeds");
+    assert_eq!(code, RunExit::Success);
+    assert_eq!(summary.flags.persistent_files, Some(1));
+    let rows = recorded_rows(&dir);
+    assert!(
+        rows.iter().any(|(rel, _)| rel == HOTFIX_REL),
+        "an intact hotfix earns a verified row: {rows:?}"
+    );
+
+    age_session(&dir);
+
+    let mut second = common::ctx_for(dir.to_path_buf(), &mock, 1);
+    second.with_persistent = true;
+    second.persistent_dispatch_override = Some(persistent_override(info));
+    second.resume = true;
+    let (summary, code) = run(second).await.expect("the partial run resumes");
+    assert_eq!(code, RunExit::Success);
+    assert!(
+        summary.flags.resume_skipped.unwrap_or(0) >= 1,
+        "a recorded file was skipped without being re-read"
+    );
+    assert_eq!(hotfix.hits(), 0, "the hotfix was not downloaded again");
+    assert_eq!(summary.flags.persistent_files, Some(1));
+    assert!(
+        recorded_rows(&dir).iter().any(|(rel, _)| rel == HOTFIX_REL),
+        "the hotfix row round-tripped"
+    );
+    mock.stop();
+}
+
+// ---------------------------------------------------------------------------
+// §11.4 — purge keeps and a concurrent run
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn purge_flags_keep_the_database_and_its_lock_sidecar() {
+    let fx = build_fixture();
+    let mock = MockServer::start(fx.clone(), MockOpts::default()).await;
+
+    for (tag, before, after) in [
+        ("fr_purge_before", true, false),
+        ("fr_purge_after", false, true),
+    ] {
+        let dir = temp_dir(tag);
+        for f in &fx.files {
+            write_old(&dir, &f.rel, &f.data);
+        }
+        let mut seed = common::ctx_for(dir.to_path_buf(), &mock, 1);
+        seed.fast_resume = true;
+        seed.purge_before = before;
+        seed.purge_after = after;
+        let (_, code) = run(seed).await.expect("seed");
+        assert_eq!(code, RunExit::Success);
+
+        write_game_file(&dir, "stray/orphan.dat", &[0x5Au8; 64]);
+        let mut purge = common::ctx_for(dir.to_path_buf(), &mock, 1);
+        purge.fast_resume = true;
+        purge.purge_before = before;
+        purge.purge_after = after;
+        let (summary, code) = run(purge).await.expect("the purge run");
+        assert_eq!(code, RunExit::Success);
+        assert!(
+            read_game_file(&dir, "stray/orphan.dat").is_none(),
+            "{tag}: the purge still removed the orphan"
+        );
+        assert!(
+            summary.deleted_extra_bytes.load(Ordering::Relaxed) > 0,
+            "{tag}: a delete really happened"
+        );
+        assert!(state(&dir).is_file(), "{tag}: the .redb survived the purge");
+        assert!(
+            sidecar(&dir).is_file(),
+            "{tag}: the -lock sidecar survived the purge"
+        );
+    }
+
+    // --purge-only never stores a record, so seed one with a plain fast-resume
+    // run and flip the recorded fingerprint's purge_only bit through the leaf's
+    // public write API. The keep set is what must protect the files below.
+    let dir = temp_dir("fr_purge_only");
+    for f in &fx.files {
+        write_old(&dir, &f.rel, &f.data);
+    }
+    let mut seed = common::ctx_for(dir.to_path_buf(), &mock, 1);
+    seed.fast_resume = true;
+    let (_, code) = run(seed).await.expect("seed");
+    assert_eq!(code, RunExit::Success);
+    edit_meta(&dir, |m| m.fingerprint.purge_only = true);
+    write_game_file(&dir, "stray/orphan.dat", &[0x5Bu8; 64]);
+
+    let mut purge = common::ctx_for(dir.to_path_buf(), &mock, 1);
+    purge.fast_resume = true;
+    purge.purge_only = true;
+    let (summary, code) = run(purge).await.expect("the purge-only run");
+    assert_eq!(code, RunExit::Success);
+    assert!(
+        read_game_file(&dir, "stray/orphan.dat").is_none(),
+        "purge-only removed the orphan"
+    );
+    assert!(summary.flags.config_bumped_zero);
+    assert!(state(&dir).is_file(), "the .redb survived --purge-only");
+    assert!(
+        sidecar(&dir).is_file(),
+        "the -lock sidecar survived --purge-only"
+    );
+
+    mock.stop();
+}
+
+#[tokio::test]
+async fn a_run_while_the_install_lock_is_held_refuses_without_consuming_the_record() {
+    let fx = build_fixture();
+    let mock = MockServer::start(fx.clone(), MockOpts::default()).await;
+    let dir = temp_dir("fr_held_lock");
+    for f in &fx.files {
+        write_old(&dir, &f.rel, &f.data);
+    }
+
+    let mut seed = common::ctx_for(dir.to_path_buf(), &mock, 1);
+    seed.fast_resume = true;
+    let (_, code) = run(seed).await.expect("seed");
+    assert_eq!(code, RunExit::Success);
+    let before = std::fs::read(state(&dir)).expect("record bytes before");
+
+    // Hold the install lock as a first run would. The state sidecar is a
+    // different lock, so prepare() can still read the record — the refusal has
+    // to come from execute_phase, with the store never reached.
+    let held = Lock::acquire(&dir).expect("the test holds the install lock");
+    let mut second = common::ctx_for(dir.to_path_buf(), &mock, 1);
+    second.fast_resume = true;
+    let err = run(second).await.expect_err("a second run is refused");
+    assert_eq!(
+        err.exit_code,
+        RunExit::Write,
+        "the live lock is a write refusal"
+    );
+    assert_eq!(
+        std::fs::read(state(&dir)).unwrap(),
+        before,
+        "the prior record is not touched by the refused run"
+    );
+    assert!(sidecar(&dir).is_file());
+    drop(held);
+
+    mock.stop();
+}
+
+// ---------------------------------------------------------------------------
+// §11.2 at process level — the stat guard drops stale rows
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn the_stat_guard_drops_rows_for_changed_size_changed_mtime_and_missing_files() {
+    let fx = build_fixture();
+    let mock = MockServer::start(fx.clone(), MockOpts::default()).await;
+
+    for case in ["size", "mtime", "missing"] {
+        let dir = temp_dir(&format!("fr_stat_{case}"));
+        for f in &fx.files {
+            write_old(&dir, &f.rel, &f.data);
+        }
+        let mut seed = common::ctx_for(dir.to_path_buf(), &mock, 1);
+        seed.fast_resume = true;
+        let (_, code) = run(seed).await.expect("seed");
+        assert_eq!(code, RunExit::Success);
+        age_session(&dir);
+        let before = recorded_rows(&dir);
+        let original_mtime = before
+            .iter()
+            .find(|(rel, _)| rel == "game/foo.dat")
+            .unwrap()
+            .1
+            .mtime_ns;
+
+        let foo = dir.join("game/foo.dat");
+        match case {
+            "size" => {
+                let mut grown = fx.files[0].data.clone();
+                grown.push(0x5A);
+                write_old(&dir, "game/foo.dat", &grown);
+            }
+            "mtime" => set_mtime(
+                &foo,
+                stamp_ago(Duration::from_secs(30)).expect("an older stamp"),
+            ),
+            "missing" => std::fs::remove_file(&foo).unwrap(),
+            other => panic!("unknown case {other}"),
+        }
+
+        let mut second = common::ctx_for(dir.to_path_buf(), &mock, 1);
+        second.fast_resume = true;
+        let (summary, code) = run(second)
+            .await
+            .expect("the guard re-verifies the changed file");
+        assert_eq!(code, RunExit::Success, "{case}");
+        assert_eq!(summary.flags.resume_skipped, Some(1), "{case}");
+        let after = recorded_rows(&dir);
+        assert_eq!(after.len(), 2, "{case}: the row is re-proved, not lost");
+        let new_mtime = after
+            .iter()
+            .find(|(rel, _)| rel == "game/foo.dat")
+            .unwrap()
+            .1
+            .mtime_ns;
+        assert_ne!(new_mtime, original_mtime, "{case}: the row was re-read");
+        assert_eq!(
+            read_game_file(&dir, "game/foo.dat").unwrap(),
+            fx.files[0].data,
+            "{case}: the repaired bytes still match"
+        );
+        if case == "size" || case == "missing" {
+            assert!(
+                !mock.chunk_hits().is_empty(),
+                "{case}: the unverified file was downloaded again"
+            );
+        }
+    }
+
+    mock.stop();
+}
+
+// ---------------------------------------------------------------------------
+// §11.3 at process level — CLI exclusivity
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn resume_rejects_output_flags_and_the_fast_resume_mode_at_the_process_level() {
+    let dir = temp_dir("fr_cli_conflict");
+    let game = dir.to_string_lossy().into_owned();
+    let base = [
+        "--hyp-base",
+        "http://127.0.0.1:1",
+        "--sophon-base",
+        "http://127.0.0.1:1",
+    ];
+
+    let mut with_biz = vec!["--game-path", &game, "--resume", "--biz", "hk4e_global"];
+    with_biz.extend(base);
+    let (code, _, err) = run_binary(&with_biz, &[]).await;
+    assert_eq!(code, 1, "an output flag conflicts with --resume: {err}");
+    assert!(err.contains("cannot be used with"), "{err}");
+
+    let mut both = vec!["--game-path", &game, "--resume", "--fast-resume"];
+    both.extend(base);
+    let (code, _, err) = run_binary(&both, &[]).await;
+    assert_eq!(code, 1, "the two opt-ins are exclusive: {err}");
+    assert!(err.contains("cannot be used with"), "{err}");
+}
