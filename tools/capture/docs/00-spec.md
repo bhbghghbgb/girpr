@@ -634,6 +634,10 @@ that is never written. The projection is still recorded.
 
 Each row is `{id, assertion, subject, expected, actual, ok}`.
 
+This table is the single authority for the A-ID vocabulary: the ids and their
+meanings are a published contract. The schema documents how a row is stored and
+the plan names the ids without redefining them; neither restates this table.
+
 | # | assertion |
 |---|---|
 | A1 | every API response captured has `retcode == 0` |
@@ -950,6 +954,11 @@ inventory honest.
 
 The bundle is built to be handed to the main tool.
 
+**The example paths and figures in this section are illustrative**, drawn from
+an earlier live capture. The bundle under test names its own captured paths in
+`MANIFEST.json` and `patchmaps/` and carries its own figures there; those are
+authoritative. Read the steps below as a recipe, not as a table of constants.
+
 | what you want to do | needs | status |
 |---|---|---|
 | inspect / assert from the metadata alone | nothing — `MANIFEST.json`, `patchmaps/`, `verify/` | ✅ works |
@@ -1035,9 +1044,8 @@ the bundle's **own** patchmap — nothing here is a constant to hard-code.
 
 3. **Repair, once per capture**, with `--include` naming exactly that capture's
    path, plus `--jobs 1` and `--fail-fast`. That single-path scope is the bound:
-   a file ceiling would be vacuous here. This fixture contains
-   `GenshinImpact_Data/Resources/unity default resources`, a path with a space in
-   it, so the glob is worth quoting. One run per capture is what
+   a file ceiling would be vacuous here. Captured paths can contain a space, so
+   quote the glob. One run per capture is what
    makes `download_bytes` attributable; a single run over all captures sums to the
    same total but cannot be compared per capture. `removed` is the exception and
    takes `--purge-only` instead of `--repair-mode inplace` (§8.1.2).
@@ -1203,7 +1211,7 @@ patchmaps; `added` contributes its whole-file download cost.
 | `--audio` default | **`en-us`** — launchable default, and it widens the selection pool | §4.3 |
 | `--per-class` default | **1** | §4.1 |
 | per-class variants | **no individual flags** — the matrix is the interface | §4.1 |
-| `schema_version` | **`3`**; a bump is a deliberate decision, not a default, and version 3 requires the added evidence | [`01-artifact-schema.md`](01-artifact-schema.md) |
+| `schema_version` | the artifact schema owns the current value and the fields it makes required, and points at the crate's `SCHEMA_VERSION`; a bump is a deliberate decision, not a default | [`01-artifact-schema.md`](01-artifact-schema.md) |
 | commit discipline | **one commit per change, each with its own gate result in the message** | [`02-plan.md`](02-plan.md) §0 |
 
 ---

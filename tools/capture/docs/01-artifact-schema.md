@@ -2,8 +2,11 @@
 
 Byte-level layout and every field of every machine-readable file.
 
-**Every document below carries `"schema_version": 3`.** A reader should reject an
-unknown `schema_version` rather than guess. JSON is UTF-8, LF, 2-space indent,
+**Every document below carries `"schema_version": 3`.** This is the one place
+that states the current value: the code's `SCHEMA_VERSION` constant in the
+crate root is the authority, and a reader should re-derive the value from it
+rather than copy it across documents. A reader should reject an unknown
+`schema_version` rather than guess. JSON is UTF-8, LF, 2-space indent,
 keys in the order written here. `*.ndjson` is newline-delimited, one object per
 line, no enclosing array, so it streams.
 
@@ -20,9 +23,11 @@ In a real capture the full decoded manifests trip it; every gzipped document
 ships a plain-text sidecar (`*.tsv`) so an agent can `grep` it without
 decompressing.
 
-The worked values throughout are illustrative, drawn from a reference capture of
-a live version pair; a bundle's own documents are authoritative, and these
-examples are not constants to copy.
+The worked values and example file names throughout are illustrative, drawn
+from an earlier live capture rather than from the current reference bundle; a
+bundle's own documents are authoritative, and these examples are not constants
+to copy. To see the paths a real capture chose, read its `MANIFEST.json →
+matrix` and `patchmaps/`.
 
 ---
 
@@ -1168,6 +1173,11 @@ chosen: the row lives inside `selfcheck.json`, which is one of the files
 The count is safe, because no file appears or disappears between the passes.
 
 ## 16. `verify/selfcheck.json`
+
+The A-ID vocabulary itself is owned by
+[the spec's invariants section](00-spec.md#6-invariants-asserted-in-verifyselfcheckjson);
+this section describes only the on-disk shape of a row and which ids a capture
+may record.
 
 ```jsonc
 { "schema_version": 3,
