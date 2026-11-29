@@ -25,6 +25,7 @@ use reqwest::Client;
 use walkdir::WalkDir;
 
 use super::persistent::PersistentState;
+use super::session::{Recorder, RecorderOutcome, note_outcome};
 use crate::config::{RunCtx, RunFailure};
 use crate::report::{StoppedBy, Summary};
 use crate::util;
@@ -43,6 +44,7 @@ pub(crate) async fn repair(
     exe_file_name: &str,
     state: &PersistentState,
     mut summary: Summary,
+    recorder: Option<&Recorder>,
 ) -> Summary {
     // A read-only run lists the work, spends no byte and touches no tree.
     // `--check-only` returned before this call; `--dry-run` reaches it.
@@ -99,6 +101,18 @@ pub(crate) async fn repair(
     )
     .await;
     for (i, outcome) in outcomes.into_iter().enumerate() {
+        // A hotfix whose own gate passed earns a row like a base file: an
+        // intact target, or a download that passed `verify_manifest_bytes`.
+        // A stop, a failure or a lost task never verified any bytes.
+        match &outcome {
+            Ok(AssetOutcome::Skipped) => {
+                note_outcome(recorder, &assets[i].rel, RecorderOutcome::Skipped)
+            }
+            Ok(AssetOutcome::Repaired) => {
+                note_outcome(recorder, &assets[i].rel, RecorderOutcome::Repaired)
+            }
+            _ => {}
+        }
         if let Err(girpr_async_join::JoinOutcome::Lost { why }) = outcome {
             let why = why.unwrap_or_else(|| "the persistent file task did not report".to_string());
             shared.files_failed.fetch_add(1, Ordering::Relaxed);

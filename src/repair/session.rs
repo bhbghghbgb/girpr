@@ -5,24 +5,22 @@
 //! questions the phases have to ask: *is this record usable for this run?* and
 //! *did the target roll while the live APIs were queried?*
 //!
-//! Nothing here writes a row or skips a file by itself: the stat guard returns
-//! the rels that still pass, and the plan phase applies them as a filter. The
-//! recorder and the store hooks arrive in later commits. This module still only
-//! prepares the session, warns, and discards a record when there is positive
-//! evidence that its verdicts no longer describe the target. A failed fetch or
+//! The stat guard returns the rels that still pass and the plan phase applies
+//! them as a filter; the recorder collects rels whose whole-file gate passed in
+//! this run and [`store`] commits them under the install lock. A failed fetch or
 //! a record I/O error never deletes evidence.
 
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::anyhow;
 use futures_util::StreamExt;
 
 use girpr_fast_resume::{
-    DispatchIdentity, Fingerprint, ManifestDigestIdentity, MetaRows, StateDb, StateError,
-    TargetIdentity, VerifiedRec, lock_sidecar_path, state_path,
+    CONFIG_REVISION, DispatchIdentity, Fingerprint, ManifestDigestIdentity, MetaRows,
+    STATE_VERSION, StateDb, StateError, TargetIdentity, VerifiedRec, lock_sidecar_path, state_path,
 };
 
 use crate::config::{RunCtx, RunFailure};
@@ -66,6 +64,70 @@ pub struct VerifiedFile {
     pub rec: VerifiedRec,
 }
 
+/// The outcome of one file's gate, reduced to what the recorder may keep.
+///
+/// Only `Skipped` and `Repaired` passed a whole-file gate in this session; a
+/// dry run wrote nothing, a stop and a failure did not verify anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RecorderOutcome {
+    Skipped,
+    Repaired,
+    DryRun,
+    Stopped,
+    Failed,
+}
+
+impl RecorderOutcome {
+    fn passed(self) -> bool {
+        matches!(self, Self::Skipped | Self::Repaired)
+    }
+}
+
+/// The recorder handle carried from the plan phase through every file task.
+///
+/// `None` on an unflagged run: noting an outcome is then a no-op and costs no
+/// lock, so an unflagged run behaves exactly as before.
+pub(crate) type Recorder = Arc<Mutex<SessionRecorder>>;
+
+/// Install-relative paths whose whole-file gate passed in this session.
+///
+/// A row is a claim of verified bytes, so only [`RecorderOutcome::Skipped`] and
+/// [`RecorderOutcome::Repaired`] are accepted. The set dedupes: one rel earns
+/// one row no matter how many attempts proved it.
+#[derive(Debug, Default)]
+pub struct SessionRecorder {
+    rels: HashSet<String>,
+}
+
+impl SessionRecorder {
+    /// Add `rel` only when its gate passed; every other outcome is ignored.
+    pub fn note(&mut self, rel: impl Into<String>, outcome: RecorderOutcome) {
+        if outcome.passed() {
+            self.rels.insert(rel.into());
+        }
+    }
+}
+
+/// Fold one task outcome into the recorder, if this run has one.
+pub(crate) fn note_outcome(recorder: Option<&Recorder>, rel: &str, outcome: RecorderOutcome) {
+    if let Some(recorder) = recorder {
+        // A poisoned lock must not fail a run: a recovered guard only ever
+        // holds successful rels.
+        let mut guard = recorder.lock().unwrap_or_else(|e| e.into_inner());
+        guard.note(rel, outcome);
+    }
+}
+
+/// What a committed store reports to `SUMMARY`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoreOutcome {
+    /// `written` for a fresh record, `reused` when no row changed, `updated`
+    /// when rows were added or dropped.
+    pub state: &'static str,
+    /// Files the recorded session's plan filter skipped without reading.
+    pub skipped: u64,
+}
+
 /// What this run may do with the session record.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionMode {
@@ -101,6 +163,10 @@ pub struct Session {
     state_path: PathBuf,
     /// The record's target identity, when a compatible record was loaded.
     target: Option<TargetIdentity>,
+    /// Files the recorded session's plan filter skipped. Set in the plan
+    /// phase from the full plan minus the filtered view, not from the ordinary
+    /// `files_skipped` counter, and reported only after a successful store.
+    pub resume_skipped: u64,
 }
 
 impl Session {
@@ -111,6 +177,7 @@ impl Session {
             dropped_rows: Vec::new(),
             state_path,
             target: None,
+            resume_skipped: 0,
         }
     }
 
@@ -144,7 +211,6 @@ impl Session {
 
     /// Only a fresh or reused session may write a record. Plain and discarded
     /// runs leave the file alone after the prepare-time discard.
-    #[allow(dead_code)] // consumed by the store hook in a later commit
     pub fn should_store(&self) -> bool {
         matches!(self.mode, SessionMode::Fresh | SessionMode::Reuse { .. })
     }
@@ -174,6 +240,17 @@ pub(crate) fn mtime_ns_of(meta: &std::fs::Metadata) -> i64 {
 fn file_time_ns(ft: filetime::FileTime) -> i64 {
     let total = (ft.unix_seconds() as u128) * 1_000_000_000 + ft.nanoseconds() as u128;
     total.min(i64::MAX as u128) as i64
+}
+
+/// Exact-nanosecond end of the session, used as the stored coarse-tick guard.
+///
+/// `filetime` owns the seconds/nanos split, so there is no rounding to a
+/// seconds-only intermediate. `SystemTime::now()` is always post-epoch here,
+/// so the pre-epoch fold in `mtime_ns_of` is not needed.
+fn now_ns() -> i64 {
+    file_time_ns(filetime::FileTime::from_system_time(
+        std::time::SystemTime::now(),
+    ))
 }
 
 /// Did the recorded mtime predate the end of the recorded session by **more**
@@ -651,6 +728,109 @@ fn discard_best_effort(path: &Path) {
     }
 }
 
+/// Commit the session record. Called only from `execute_phase`, while the
+/// single-writer lock is held, immediately before each successful return.
+///
+/// Every gate is repeated here rather than trusted to the call site: a plain,
+/// read-only, plan-only or discarded session returns `None` without opening
+/// redb, so no `SUMMARY` key can appear for one of those runs. A write or
+/// commit failure is an exit-3 failure naming the state path; a crash before
+/// the commit can lose a row but can never record an unverified file.
+///
+/// One [`girpr_fast_resume::StateWrite`] holds every mutation. Meta rows are rewritten together
+/// with the recorder's rows and the stat guard's removals, so the record
+/// describes exactly one session end. Each recorded path is stat'd **inside
+/// the lock** and a vanished file is skipped: one extra verification next time
+/// is always safer than a bogus row.
+pub fn store(
+    ctx: &RunCtx,
+    session: &Session,
+    recorder: Option<Recorder>,
+    meta: &Meta,
+    observations: &TargetObservations,
+    game_dir: &Path,
+) -> Result<Option<StoreOutcome>, RunFailure> {
+    if !session.should_store()
+        || ctx.readonly()
+        || ctx.check_only
+        || ctx.print_plan
+        || ctx.purge_only
+    {
+        return Ok(None);
+    }
+
+    let path = session.state_path.display().to_string();
+    let fail = |e: girpr_fast_resume::StateError| {
+        RunFailure::write(anyhow!("write fast-resume record at {path}: {e}"))
+    };
+    let mut db = StateDb::open_create(&ctx.game_dir).map_err(fail)?;
+
+    // Snapshot the successful rels before starting the batch. The recorder is
+    // no longer written after `repair_all` returns, so one lock covers them.
+    let rels = recorder.as_ref().map(|recorder| {
+        let guard = recorder.lock().unwrap_or_else(|e| e.into_inner());
+        guard.rels.iter().cloned().collect::<Vec<_>>()
+    });
+    // A reused session can re-prove a row it already held (an intact hotfix,
+    // for instance). That is not an addition: only a rel that was not in the
+    // record before counts as a new row.
+    let existing: HashSet<String> = if matches!(session.mode, SessionMode::Reuse { .. }) {
+        db.snapshot_files()
+            .map_err(fail)?
+            .into_iter()
+            .map(|(rel, _)| rel)
+            .collect()
+    } else {
+        HashSet::new()
+    };
+    let added = rels
+        .as_ref()
+        .is_some_and(|rels| rels.iter().any(|rel| !existing.contains(rel)));
+    let outcome = StoreOutcome {
+        state: match session.mode {
+            SessionMode::Fresh => "written",
+            SessionMode::Reuse { .. } if added || !session.dropped_rows.is_empty() => "updated",
+            SessionMode::Reuse { .. } => "reused",
+            _ => unreachable!("gated by should_store"),
+        },
+        skipped: session.resume_skipped,
+    };
+
+    let commit = (|| -> std::result::Result<(), girpr_fast_resume::StateError> {
+        let mut w = db.begin_write()?;
+        w.put_meta_schema(STATE_VERSION)?;
+        w.put_meta_config_revision(CONFIG_REVISION)?;
+        w.put_meta_fingerprint(&fingerprint_of(ctx))?;
+        w.put_meta_target(&target_identity_of(ctx, meta, observations))?;
+        w.put_meta_session_end_ns(now_ns())?;
+        for rel in &session.dropped_rows {
+            w.remove_file(rel)?;
+        }
+        if let Some(rels) = &rels {
+            for rel in rels {
+                // The install lock is held across this whole function: a rel
+                // that cannot be resolved or has vanished is not recorded.
+                let Ok(path) = util::contained_join(game_dir, rel) else {
+                    continue;
+                };
+                let Ok(stat) = std::fs::metadata(path) else {
+                    continue;
+                };
+                w.put_file(
+                    rel,
+                    VerifiedRec {
+                        size: stat.len(),
+                        mtime_ns: mtime_ns_of(&stat),
+                    },
+                )?;
+            }
+        }
+        w.commit()
+    })();
+    commit.map_err(fail)?;
+    Ok(Some(outcome))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1009,6 +1189,217 @@ mod tests {
         assert!(!session.should_store());
         assert!(session.verified().is_empty());
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn recorder_keeps_only_gates_that_passed() {
+        let mut rec = SessionRecorder::default();
+        rec.note("skipped.dat", RecorderOutcome::Skipped);
+        rec.note("repaired.dat", RecorderOutcome::Repaired);
+        rec.note("dry.dat", RecorderOutcome::DryRun);
+        rec.note("stopped.dat", RecorderOutcome::Stopped);
+        rec.note("failed.dat", RecorderOutcome::Failed);
+        // One rel earns one row even when proved twice.
+        rec.note("repaired.dat", RecorderOutcome::Repaired);
+        assert_eq!(
+            rec.rels,
+            HashSet::from(["skipped.dat".to_owned(), "repaired.dat".to_owned()])
+        );
+    }
+
+    #[test]
+    fn note_outcome_without_a_recorder_is_a_noop() {
+        let none: Option<Recorder> = None;
+        note_outcome(none.as_ref(), "a.dat", RecorderOutcome::Repaired);
+        assert!(none.is_none());
+
+        let recorder = Arc::new(Mutex::new(SessionRecorder::default()));
+        let some = Some(Arc::clone(&recorder));
+        note_outcome(some.as_ref(), "b.dat", RecorderOutcome::Skipped);
+        note_outcome(some.as_ref(), "c.dat", RecorderOutcome::DryRun);
+        assert_eq!(
+            recorder.lock().unwrap().rels,
+            HashSet::from(["b.dat".to_owned()])
+        );
+    }
+
+    #[test]
+    fn store_noops_for_unflagged_read_only_and_discarded_sessions() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_session", "store_gate");
+        let game_dir = scratch.as_ref().to_path_buf();
+        let path = state_path(&game_dir);
+        let m = meta(None);
+        let obs = TargetObservations::default();
+
+        // Plain: no opt-in at all.
+        let plain_ctx = ctx_default(game_dir.clone());
+        let plain = Session::new(path.clone());
+        assert!(
+            store(&plain_ctx, &plain, None, &m, &obs, &game_dir)
+                .unwrap()
+                .is_none()
+        );
+        assert!(!path.exists());
+
+        // Opted in but read-only: a dry run never commits a record.
+        let mut dry_ctx = ctx_default(game_dir.clone());
+        dry_ctx.fast_resume = true;
+        dry_ctx.dry_run = true;
+        let mut dry = Session::new(path.clone());
+        dry.mode = SessionMode::Fresh;
+        let recorder = Arc::new(Mutex::new(SessionRecorder::default()));
+        note_outcome(Some(&recorder), "a.dat", RecorderOutcome::Repaired);
+        assert!(
+            store(&dry_ctx, &dry, Some(recorder), &m, &obs, &game_dir)
+                .unwrap()
+                .is_none()
+        );
+        assert!(!path.exists());
+
+        // Opted in, then the live target rolled: nothing is written.
+        let mut rolled_ctx = ctx_default(game_dir.clone());
+        rolled_ctx.fast_resume = true;
+        let mut rolled = Session::new(path.clone());
+        rolled.mode = SessionMode::Fresh;
+        rolled.note_target_roll();
+        assert!(
+            store(&rolled_ctx, &rolled, None, &m, &obs, &game_dir)
+                .unwrap()
+                .is_none()
+        );
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn store_commits_a_fresh_record_with_only_verified_rows() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_session", "store_fresh");
+        let game_dir = scratch.as_ref().to_path_buf();
+        let verified = write_stamped(&game_dir, "a.dat", b"abcd", 1_700_000_000, 0);
+        let expected = VerifiedRec {
+            size: 4,
+            mtime_ns: mtime_ns_of(&std::fs::metadata(&verified).unwrap()),
+        };
+
+        let mut ctx = ctx_default(game_dir.clone());
+        ctx.fast_resume = true;
+        let mut session = Session::new(state_path(&game_dir));
+        session.mode = SessionMode::Fresh;
+        session.fingerprint = Some(fingerprint_of(&ctx));
+        let recorder = Arc::new(Mutex::new(SessionRecorder::default()));
+        note_outcome(Some(&recorder), "a.dat", RecorderOutcome::Repaired);
+        // The file never appeared: it is skipped, never given a bogus row.
+        note_outcome(Some(&recorder), "gone.dat", RecorderOutcome::Skipped);
+
+        let outcome = store(
+            &ctx,
+            &session,
+            Some(recorder),
+            &meta(None),
+            &TargetObservations::default(),
+            &game_dir,
+        )
+        .unwrap()
+        .expect("a stored session reports its outcome");
+        assert_eq!(
+            outcome,
+            StoreOutcome {
+                state: "written",
+                skipped: 0
+            }
+        );
+
+        let db = StateDb::open_existing(&game_dir).unwrap();
+        let rows = db.read_meta().unwrap();
+        assert_eq!(rows.schema, STATE_VERSION);
+        assert_eq!(rows.config_revision, CONFIG_REVISION);
+        assert_eq!(
+            db.snapshot_files().unwrap(),
+            vec![("a.dat".to_owned(), expected)]
+        );
+    }
+
+    #[test]
+    fn store_distinguishes_reused_from_updated() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_session", "store_reuse");
+        let game_dir = scratch.as_ref().to_path_buf();
+        write_stamped(&game_dir, "a.dat", b"abcd", 1_700_000_000, 0);
+        write_stamped(&game_dir, "b.dat", b"efgh", 1_700_000_000, 0);
+        let ctx = ctx_default(game_dir.clone());
+        let m = meta(None);
+        let obs = TargetObservations::default();
+        let note = |recorder: &Recorder, rel: &str| {
+            note_outcome(Some(recorder), rel, RecorderOutcome::Repaired);
+        };
+
+        // First session: fresh, one verified row.
+        let mut fresh = Session::new(state_path(&game_dir));
+        fresh.mode = SessionMode::Fresh;
+        fresh.fingerprint = Some(fingerprint_of(&ctx));
+        let recorder = Arc::new(Mutex::new(SessionRecorder::default()));
+        note(&recorder, "a.dat");
+        assert_eq!(
+            store(
+                &ctx,
+                &fresh,
+                Some(Arc::clone(&recorder)),
+                &m,
+                &obs,
+                &game_dir
+            )
+            .unwrap()
+            .unwrap()
+            .state,
+            "written"
+        );
+
+        // Re-proving the same row leaves the verified set unchanged.
+        let mut reuse = Session::new(state_path(&game_dir));
+        reuse.mode = SessionMode::Reuse {
+            files: vec![VerifiedFile {
+                rel: "a.dat".into(),
+                rec: VerifiedRec {
+                    size: 4,
+                    mtime_ns: 1,
+                },
+            }],
+            session_end_ns: 2,
+        };
+        reuse.fingerprint = Some(fingerprint_of(&ctx));
+        let again = Arc::new(Mutex::new(SessionRecorder::default()));
+        note(&again, "a.dat");
+        assert_eq!(
+            store(&ctx, &reuse, Some(again), &m, &obs, &game_dir)
+                .unwrap()
+                .unwrap()
+                .state,
+            "reused"
+        );
+
+        // A new row and a dropped row make it an update.
+        let mut changed = Session::new(state_path(&game_dir));
+        changed.mode = SessionMode::Reuse {
+            files: Vec::new(),
+            session_end_ns: 2,
+        };
+        changed.fingerprint = Some(fingerprint_of(&ctx));
+        changed.dropped_rows.push("a.dat".into());
+        let newer = Arc::new(Mutex::new(SessionRecorder::default()));
+        note(&newer, "b.dat");
+        assert_eq!(
+            store(&ctx, &changed, Some(newer), &m, &obs, &game_dir)
+                .unwrap()
+                .unwrap()
+                .state,
+            "updated"
+        );
+        let db = StateDb::open_existing(&game_dir).unwrap();
+        let rows: Vec<_> = db
+            .snapshot_files()
+            .unwrap()
+            .into_iter()
+            .map(|(rel, _)| rel)
+            .collect();
+        assert_eq!(rows, vec!["b.dat".to_owned()]);
     }
 
     #[test]

@@ -67,8 +67,8 @@ pub use phases::metadata::Meta;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 
 use anyhow::Context;
 
@@ -176,6 +176,13 @@ struct PlanPhase {
     /// The post phase reads it; this commit only lists it (commits 7/8 spend
     /// bytes and publish the marker block from it).
     persistent: Option<Arc<persistent::PersistentState>>,
+    /// The fast-resume recorder, `None` when no writable session opted in.
+    /// Shared with every file task and the persistent tasks; read once more by
+    /// the store at the end of the execute half.
+    recorder: Option<session::Recorder>,
+    /// Best-effort identity observations from the plan-phase fetch, needed by
+    /// the store to write the session's live target row.
+    observations: session::TargetObservations,
 }
 
 /// How [`plan_phase`] ends.
@@ -307,6 +314,12 @@ async fn plan_phase(
         return Ok(PlanOutcome::Finished(RunExit::Success));
     }
 
+    // Only a writable session that opted in gets a recorder. A plain,
+    // read-only, discarded or plan-only run carries `None`, so every file task
+    // takes the no-op branch and an unflagged run is unchanged.
+    let recorder = session
+        .should_store()
+        .then(|| Arc::new(Mutex::new(session::SessionRecorder::default())));
     Ok(PlanOutcome::Ready(Box::new(PlanPhase {
         game_dir,
         meta,
@@ -318,6 +331,8 @@ async fn plan_phase(
         stale: work.stale,
         local_map,
         persistent: work.persistent,
+        recorder,
+        observations,
     })))
 }
 
@@ -725,6 +740,10 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
             .files_skipped
             .fetch_add(skipped as u64, Ordering::Relaxed);
     }
+    // The store reports this figure separately from the ordinary
+    // `files_skipped` counter: it is the contribution of the recorded session
+    // alone, and only a successful store adds the `SUMMARY` key.
+    session.resume_skipped = skipped as u64;
 
     // The disk figures stat every planned file, and under `--scan` the scan
     // stats the same files as it reads them. Start the disk pass as a blocking
@@ -1235,9 +1254,7 @@ async fn execute_phase(
     ctx: &RunCtx,
     phase: PlanPhase,
     mut summary: Summary,
-    // The store moves inside this phase in a later commit, while the
-    // single-writer lock `_lock` below is held.
-    _session: &mut session::Session,
+    session: &mut session::Session,
 ) -> Result<(Summary, RunExit), RunFailure> {
     let PlanPhase {
         game_dir,
@@ -1250,6 +1267,8 @@ async fn execute_phase(
         stale,
         local_map,
         persistent,
+        recorder,
+        observations,
     } = phase;
     let readonly = ctx.readonly();
 
@@ -1332,6 +1351,7 @@ async fn execute_phase(
             &meta.config.exe_file_name,
             state,
             summary,
+            recorder.as_ref(),
         )
         .await;
     }
@@ -1347,6 +1367,7 @@ async fn execute_phase(
             local_map,
             scan,
             summary,
+            recorder: recorder.clone(),
             jobs: ctx.jobs,
             chunk_window: ctx.chunk_window,
             dry_run: ctx.dry_run,
@@ -1363,7 +1384,16 @@ async fn execute_phase(
     if let Some(code) =
         failed_file_outranks_limit(summary.files_failed.load(Ordering::Relaxed), limit)
     {
-        return Ok((summary, code));
+        return finish_with_store(
+            ctx,
+            session,
+            recorder,
+            &meta,
+            &observations,
+            &game_dir,
+            summary,
+            code,
+        );
     }
 
     // 7. post phase, when the run actually mutates the install or lists what a
@@ -1371,7 +1401,7 @@ async fn execute_phase(
     let mutates = !readonly;
     let lists_dry_run = ctx.dry_run && !ctx.check_only && !ctx.print_plan;
     if mutates || lists_dry_run {
-        return run_post(
+        let (summary, code) = run_post(
             ctx,
             &game_dir,
             purge_keys,
@@ -1380,10 +1410,56 @@ async fn execute_phase(
             persistent.as_deref(),
             summary,
         )
-        .await;
+        .await?;
+        return finish_with_store(
+            ctx,
+            session,
+            recorder,
+            &meta,
+            &observations,
+            &game_dir,
+            summary,
+            code,
+        );
     }
 
-    Ok((summary, RunExit::Success))
+    finish_with_store(
+        ctx,
+        session,
+        recorder,
+        &meta,
+        &observations,
+        &game_dir,
+        summary,
+        RunExit::Success,
+    )
+}
+
+/// Commit the session while the install lock is still held, then hand back the
+/// run's outcome.
+///
+/// Every successful `execute_phase` return goes through here — success, the
+/// per-file exit 3 and the runtime exit 5 — so the store sees the same live
+/// filesystem the repair just finished and no other run can change it between
+/// a gate and its row. A fatal `Err` and the early `--check-only` /
+/// `--purge-only` returns never reach this function. A gated session has no
+/// store outcome, so no resume key is added to an unflagged `SUMMARY`.
+#[allow(clippy::too_many_arguments)]
+fn finish_with_store(
+    ctx: &RunCtx,
+    session: &session::Session,
+    recorder: Option<session::Recorder>,
+    meta: &Meta,
+    observations: &session::TargetObservations,
+    game_dir: &Path,
+    mut summary: Summary,
+    code: RunExit,
+) -> Result<(Summary, RunExit), RunFailure> {
+    if let Some(outcome) = session::store(ctx, session, recorder, meta, observations, game_dir)? {
+        summary.flags.resume_state = Some(outcome.state);
+        summary.flags.resume_skipped = Some(outcome.skipped);
+    }
+    Ok((summary, code))
 }
 
 /// Step 5 of the execute half: create `game_dir` when the run may write, then
