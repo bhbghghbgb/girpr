@@ -2,7 +2,8 @@ use clap::Parser;
 use girsync::{Cli, init_tracing, run};
 use tracing::error;
 
-/// Exit codes are 0, 3 and 4 — see `commands::run` and `report_diff`.
+/// Exit codes are 0, 2 (clap usage), 3 and 4 — the girsync README's `Exit codes`
+/// entry owns that contract; see also `commands::run` and `report_diff`.
 ///
 /// `ExitCode` rather than `process::exit`, because the latter **skips
 /// destructors** and the log writer is a `tracing_appender` non-blocking queue

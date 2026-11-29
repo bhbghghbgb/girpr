@@ -2309,7 +2309,11 @@ fn run_sync_backup_retain_bounds_each_prefix() {
 ///
 /// The conversion's temporary is named inside the tool's namespace, so the
 /// scan does not see it: it is neither copied out of a source folder nor
-/// deleted as an extra in a destination one.
+/// deleted as an extra in a destination one. The sample names below use an
+/// illustrative converter prefix; the converter itself writes under
+/// `girpr-cache-json-` (`JSON_TEMP_PREFIX`). What this case pins is the reserved
+/// `girpr-cache*` namespace, so the scan treats the residue as tool state
+/// whichever prefix a conversion used.
 #[test]
 fn run_sync_leaves_a_leftover_conversion_temporary_alone() {
     let (_t, src, dst) = dirs("convtmp");
