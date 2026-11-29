@@ -14,7 +14,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 
 | ID | Task file | Status | Commits | Notes |
 | --- | --- | --- | --- | --- |
-| T01 | `tasks/T01-root-orientation-docs.md` | todo | — | — |
+| T01 | `tasks/T01-root-orientation-docs.md` | pending review | `docs: deduplicate the root README and complete its entry-point map`; `docs: replace REPAIR_FLOW line anchors with stable lookups`; `docs: align the two root docs on shared terminology` | Findings partly stale: four real `[[test]]` roots (`autotests = false`), not twelve; `binary(cli_contract)` filter matched 0 tests, so validation used `binary(contracts)` (44/44) plus the trycmd help case. No contract drift. |
 | T02 | `tasks/T02-repair-design-and-spec-docs.md` | todo | — | — |
 | T03 | `tasks/T03-contract-and-audit-docs.md` | todo | — | — |
 | T04 | `tasks/T04-gircap-prose-docs.md` | todo | — | — |
@@ -47,6 +47,9 @@ table with a one-line reason in persistent context below.
 
 | ID | Source | Recommendation | Status |
 | --- | --- | --- | --- |
+| F01 | T01 | Fix `app/util-hash/src/md5.rs` doc comments for the throughput tests: they still give `-p girpr --lib`, but the tests live in `girpr-util-hash` (T09 scope; README is already correct). | proposed |
+| F02 | T01 | Converge `docs/04` B4 wording (around the delete-ceiling section) on the authority recorded in persistent context; the "once over the union, not per pass" sentence is the outlier (T03 scope). | proposed |
+| F03 | T01 | The validation recipe `cargo nextest run -E 'binary(cli_contract)'` matches 0 tests; use `binary(contracts)` for contract checks (T10/plan scope). | proposed |
 
 ## Final sweep
 
@@ -76,3 +79,21 @@ decisions and reasons. No dates, session ids, commit hashes or machine paths.
   targeted searches; SHA pins are kept only where a historical revision is
   genuinely required. Record a stable-reference decision in a task report when
   it changes how a subsystem's docs are written, so later tasks follow it.
+- T01 stable-reference decision (applies to T02–T10): a claim about a reference
+  project names the pinned local checkout at its recorded gitlink/commit; when a
+  web link is present it names that same pinned revision. Never assert
+  upstream-head behaviour for the local clone, and prefer a symbol/targeted
+  search over a SHA-plus-line link. For CLI/exit/report behaviour, README's
+  "Machine contracts" section is the single authority; other documents name the
+  symbol and point there instead of restating values.
+- Discovered constraint (T01): `Cargo.toml` sets `autotests = false` and declares
+  four `[[test]]` roots; the other `tests/*.rs` files are `#[path]` modules of
+  those roots. The `binary(cli_contract)` nextest filter matches 0 tests; use
+  `binary(contracts)` for the CLI-contract gate. Later task validation briefs
+  that name the stale filter should be read with this correction.
+- T01 authority wording for the docs/04 B4 delete ceiling (for T03): README's
+  `--max-delete-bytes` row and the `check_delete` doc comment in
+  `src/repair/scope/limits.rs` describe a pre-flight check over the union of
+  both purge passes plus a separate post-repair re-plan check before deletion.
+  The docs/04 sentence saying the ceiling is evaluated once over the union "not
+  per pass" is the outlier to converge.
