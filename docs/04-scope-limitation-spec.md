@@ -191,7 +191,10 @@ writes and deletes. It is not a bandwidth cap and must not be described as one.
 ## 3. The flags
 
 Ordered by value. **P0** unblocks `gircap`; **P1** is what makes the resulting
-test rigour rather than a demo; **P2** is worth having if cheap.
+test rigour rather than a demo; **P2** is worth having if cheap. README's
+"Machine contracts" section is the single authority for flag spellings,
+defaults and exit codes; this section is the rationale for why each flag exists,
+not a second flag table.
 
 ### A1 · `--include <GLOB>` / `--exclude <GLOB>` (repeatable) — **P0** — path scope
 
@@ -350,8 +353,17 @@ rest on the pipeline's current promise that a successful repair promotes every
 
 **Interaction with `--purge-before`.** `--purge-before` exists to free room for
 the repair, so refusing it because the ceiling is low would defeat its purpose.
-The pre-flight ceiling is therefore evaluated **once over the union of both purge
-passes**, not per pass, or the number is wrong in both directions.
+The **pre-flight** comparison therefore prices the union of both passes' up-front
+candidates in one figure, not each pass on its own: checking the before-pass in
+isolation would refuse the very pass whose job is to make room, and checking only
+the after-pass would miss the bytes the before pass was meant to free. That
+verdict is not the whole contract: as described above, the ceiling is checked a
+**second time** against the post-repair pass's own re-planned candidates before
+that pass deletes anything (`check_delete` in `src/repair/scope/limits.rs`, called
+from `post::run`). The two checks are complementary — one over what exists when
+the run starts, one over what the repair created since — not a single evaluation.
+README's `--max-delete-bytes` row is the authority for the flag's exact contract;
+this paragraph is the rationale.
 
 **Interaction with path scope.** A hidden path is not a purge candidate, so it
 never counts toward the total. That is the reason the scope and the ceiling are
@@ -481,10 +493,12 @@ The seam already exists end to end: `RunCtx` has `hyp_base_override` /
 and `HypClient::new_with_bases` takes them. The flag spelling matches `gircap`'s
 so that one invocation works against either tool.
 
-**The caveat is the important part.** `--sophon-base` redirects **`getBuild`
-only** (`--hyp-base` covers the HYP metadata calls: `getGameConfigs`,
-`getGameBranches`, `getBuild`, `getGameDeprecatedFileConfigs`). Manifest and
-chunk URLs are not built from the configured base at all —
+**The caveat is the important part.** `--hyp-base` redirects the HYP metadata
+calls (`getGameConfigs`, `getGameBranches`, `getGameDeprecatedFileConfigs`);
+`--sophon-base` redirects the Sophon metadata calls — `getBuild` and the
+best-effort `getPatchBuild` the stale sweep uses (README's flag table is the
+authority for the spellings and defaults). Neither flag reaches the manifest or
+chunk fetches, which are not built from the configured base at all —
 `sophon::fetch_manifest` and `sophon::stream_chunk_to` both resolve a base from
 a `url_prefix` read out of the **response body**
 (`manifest_download.url_prefix`, `chunk_download.url_prefix`) and append the id.
@@ -635,6 +649,9 @@ before pass did not.
 ---
 
 ## 5. Exit codes
+
+The codes are a contract; README's "Machine contracts" section is the single
+authority for them. This table records what each code means in this design.
 
 | code | meaning |
 |---|---|
