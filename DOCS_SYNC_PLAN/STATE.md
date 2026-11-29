@@ -15,8 +15,8 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | ID | Task file | Status | Commits | Notes |
 | --- | --- | --- | --- | --- |
 | T01 | `tasks/T01-root-orientation-docs.md` | completed | `docs: deduplicate the root README and complete its entry-point map`; `docs: replace REPAIR_FLOW line anchors with stable lookups`; `docs: align the two root docs on shared terminology`; `docs: drop the residual fan-out count from the flow atlas` (CP1 fix) | Findings partly stale: four real `[[test]]` roots (`autotests = false`), not twelve; `binary(cli_contract)` filter matched 0 tests, so validation used `binary(contracts)` (44/44) plus the trycmd help case. No contract drift. |
-| T02 | `tasks/T02-repair-design-and-spec-docs.md` | pending review | `docs(repair): revalidate the reference-project findings`; `docs(repair): sync the chunk spec with the shipped concurrency and modes`; `docs(repair): align the Rust implementation plan and persistent design` | Revalidated all four pinned clones (gitlink == checked-out HEAD); confirmed Starward upstream rename, no link retargeted; four HYP/Sophon endpoints fetched live. Fixed stale sequential-chunks claim and dispatcher-host/GI-Live-role attribution. Workspace nextest 2253 passed, 8 skipped. |
-| T03 | `tasks/T03-contract-and-audit-docs.md` | pending review | `docs(scope): resolve the delete-ceiling wording and revalidate the contract tables`; `docs(panic): verify the site and test tables` | B4 converged on the recorded authority (pre-flight union plus post-repair re-check); D05 verified already correct, left untouched; D06 fixed two stale symbol homes without adding line numbers. Workspace nextest 2253 passed, 8 skipped; trycmd help 1 passed. |
+| T02 | `tasks/T02-repair-design-and-spec-docs.md` | completed | `docs(repair): revalidate the reference-project findings`; `docs(repair): sync the chunk spec with the shipped concurrency and modes`; `docs(repair): align the Rust implementation plan and persistent design` | Revalidated all four pinned clones (gitlink == checked-out HEAD); confirmed Starward upstream rename, no link retargeted; four HYP/Sophon endpoints fetched live. Fixed stale sequential-chunks claim and dispatcher-host/GI-Live-role attribution. Workspace nextest 2253 passed, 8 skipped. Kept unchanged at CP2. |
+| T03 | `tasks/T03-contract-and-audit-docs.md` | completed | `docs(scope): resolve the delete-ceiling wording and revalidate the contract tables`; `docs(panic): verify the site and test tables`; `docs(panic): name the current deserializer symbol in the invariants` (CP2 fix) | B4 converged on the recorded authority (pre-flight union plus post-repair re-check); D05 verified already correct, left untouched; D06 fixed two stale symbol homes without adding line numbers. Workspace nextest 2253 passed, 8 skipped; trycmd help 1 passed. |
 | T04 | `tasks/T04-gircap-prose-docs.md` | todo | — | — |
 | T05 | `tasks/T05-gircap-codedocs.md` | todo | — | — |
 | T06 | `tasks/T06-girsync-prose-docs.md` | todo | — | — |
@@ -32,7 +32,7 @@ Status values: `open`, `done`.
 | Checkpoint | Reviews | Status | Outcome |
 | --- | --- | --- | --- |
 | CP1 | T01 | done | T01 kept; one in-scope fix commit removed the last residual fan-out count from the flow atlas. Revalidated: four test roots, 26/26 lookups, 22/22 index rows, six local links, contract gates green. No external URLs, no volatile facts, no contract drift. F01–F03 remain proposed. |
-| CP2 | T02–T03 | open | — |
+| CP2 | T02–T03 | done | T02 kept as-is; T03 kept with one in-scope fix (D06 §2 invariants retired symbol name converged, no line numbers). D05-untouched claim confirmed. Pinned clones clean, upstream Starward rename noted, seven live hosts HTTP 200, no volatile facts added, nextest 2253 passed / 8 skipped and trycmd help green across the batch. No reverts. |
 | CP3 | T04–T05 | open | — |
 | CP4 | T06–T07 | open | — |
 | CP5 | T08 | open | — |
