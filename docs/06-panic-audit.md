@@ -57,11 +57,11 @@ Every server field that reaches arithmetic is checked at plan time
 (`offset`/`size`/range overflow), clamped (`manifest_size_hint`), or saturated
 (every sum that can exceed `u64`). Every direct index is into a vector whose
 length is established in the same function or the same plan, not by the server.
-An out-of-range number in `num_from_string` is a deserialization error rather
-than a wrapped negative size; a value that fits but is negative is still refused
-by the plan or clamped with `max(0)`. The plan-time range gate covers the
-temp-file overflow path, and the file-task window is bounded by `join_file_tasks`
-without a semaphore permit to unwrap.
+An out-of-range number in `deserialize_number_from_string` is a deserialization
+error rather than a wrapped negative size; a value that fits but is negative is
+still refused by the plan or clamped with `max(0)`. The plan-time range gate
+covers the temp-file overflow path, and the file-task window is bounded by
+`join_file_tasks` without a semaphore permit to unwrap.
 
 ---
 
