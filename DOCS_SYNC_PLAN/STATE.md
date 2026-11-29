@@ -77,7 +77,7 @@ Status values: `todo`, `in progress`, `done`.
 
 | ID | Status | Commits | Outcome |
 | --- | --- | --- | --- |
-| FS1 | in progress | — | — |
+| FS1 | done | none — no fix commit | Whole-workspace sweep over the full diff from package creation: all external references re-checked (no dead links, moves or superseded revisions; 16 Starward + 1 Collapse pins replaced by symbol lookups, zero blob/SHA links remain); all changed facts revalidated against code; one authority per fact with 75 relative links and 20 anchors resolving; code-doc ownership and contracts agree; zero references to this package or FINDINGS.md outside it; no new volatile documentation; clippy -D warnings clean and nextest 2253 passed / 8 skipped. Documentation stands on its own after deletion. |
 
 ## Persistent context
 
@@ -212,3 +212,8 @@ decisions and reasons. No dates, session ids, commit hashes or machine paths.
   doc-map lead-in. F24 declined — cosmetic only; each residual comment states the
   current fact and carries load-bearing rationale for the shared-leaf split.
   No new follow-ups were created; all follow-ups are now terminal.
+- Final-sweep outcome: all nine duties passed with no fix commit and no new
+  follow-ups. F22 remains an acknowledged prose/contract mismatch but is
+  contract-frozen and declined; it needs a separate contract-aware task.
+  `git grep DOCS_SYNC_PLAN` found matches only inside this package, so deleting
+  the package leaves no dangling reference.
