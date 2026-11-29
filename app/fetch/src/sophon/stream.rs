@@ -16,7 +16,8 @@ use crate::sophon::proto::{SophonChunkFile, SophonChunkManifest};
 /// Download + zstd-decompress + MD5-verify + protobuf-parse one manifest.
 /// NOTE(starward-parity): the checksum is the MD5 of the *decompressed* bytes,
 /// verified case-insensitively before parsing, like `EnsureSophonManifestFileAsync`.
-/// See <https://github.com/Scighost/Starward/blob/3e2da5ffecde252211edb74b850ee13d6b93f6dd/src/Starward.RPC/GameInstall/GamePackageService.cs#L822-L864>
+/// Starward parity (pinned checkout): `GamePackageService.EnsureSophonManifestFileAsync`
+/// in `reference-projects/Starward/src/Starward.RPC/GameInstall/GamePackageService.cs`.
 ///
 /// The blob is **streamed**: the compressed body never sits in memory whole,
 /// and the decoded bytes land in a buffer that starts modest and grows

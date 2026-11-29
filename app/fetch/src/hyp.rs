@@ -46,8 +46,9 @@ pub const DEFAULT_MAX_IDLE_PER_HOST: usize = 16;
 /// Minimal HYP client (Starward parity): getGameConfigs / getGameBranches /
 /// getBuild (latest + local) / getPatchBuild / getGameDeprecatedFileConfigs.
 /// Endpoint shapes follow `HoYoPlayClient` (hyp vs sophon bases, `launcher_id` +
-/// `language` query) — see
-/// <https://github.com/Scighost/Starward/blob/3e2da5ffecde252211edb74b850ee13d6b93f6dd/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs#L108-L113>
+/// `language` query): `BuildUrl` and the `GetGameSophon*BuildAsync` builders in
+/// `reference-projects/Starward/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs`
+/// (pinned checkout at the .gitmodules gitlink).
 /// Request URLs are logged verbatim at debug.
 pub struct HypClient {
     client: reqwest::Client,
@@ -355,12 +356,12 @@ impl HypClient {
     /// Build a HYP API URL.
     ///
     /// NOTE(starward-parity): `with_channel` appends the **per-launcher**
-    /// `channel`/`sub_channel` (`LauncherConfig.Channel` / `.SubChannel`:
-    /// CN `1/1`, global `1/0`, bilibili `14/0`), not a fixed pair. Only
-    /// `getGameDeprecatedFileConfigs` passes it; `getGameConfigs` and
-    /// `getGameBranches` do not.
-    /// See https://github.com/Scighost/Starward/blob/3e2da5ffecde252211edb74b850ee13d6b93f6dd/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs#L106-L126
-    /// and https://github.com/Scighost/Starward/blob/3e2da5ffecde252211edb74b850ee13d6b93f6dd/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs#L224
+    /// `channel`/`sub_channel` (`Biz::channel_tuple`: CN `1/1`, global `1/0`,
+    /// bilibili `14/0`), not a fixed pair. Only `getGameDeprecatedFileConfigs`
+    /// passes it; `getGameConfigs` and `getGameBranches` do not.
+    /// Starward parity (pinned checkout): `HoYoPlayClient.BuildUrl` builds those
+    /// URLs and `GetGameDeprecatedFileConfigAsync` appends the pair, both in
+    /// `reference-projects/Starward/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs`.
     fn hyp_url(&self, api: &str, with_channel: bool) -> String {
         let mut u = format!(
             "{}/{}?launcher_id={}&language=en-us&game_ids[]={}",

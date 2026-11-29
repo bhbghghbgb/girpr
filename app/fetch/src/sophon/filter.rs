@@ -4,7 +4,8 @@
 //! set are both verbatim ports of `GetAvailableGameSophonChunkManifests` — the
 //! heuristic is fragile upstream, but diverging here would break parity.
 //! Do not "fix" without checking upstream first.
-//! See <https://github.com/Scighost/Starward/blob/3e2da5ffecde252211edb74b850ee13d6b93f6dd/src/Starward.RPC/GameInstall/GamePackageService.cs#L742-L769>
+//! Starward parity (pinned checkout): `GamePackageService.GetAvailableGameSophonChunkManifests`
+//! in `reference-projects/Starward/src/Starward.RPC/GameInstall/GamePackageService.cs`.
 //! Audio fields look like `zh-cn` (len 5 with '-') or `mini-zh-cn` (len 10 with '-').
 use std::collections::HashSet;
 

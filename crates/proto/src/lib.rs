@@ -28,7 +28,10 @@
 //! `unknown_field6` (upstream calls it `unknown`) precisely for this reason;
 //! its tag and type are unchanged.
 //!
-//! See <https://github.com/Scighost/Starward/blob/3e2da5ffecde252211edb74b850ee13d6b93f6dd/src/Starward.RPC/GameInstall/Sophon.proto#L8-L30>
+//! Starward parity (pinned checkout): `reference-projects/Starward/src/Starward.RPC/GameInstall/Sophon.proto`
+//! (marked with `rg -n 'message SophonChunkManifest' reference-projects/Starward/src/Starward.RPC/GameInstall`).
+//! The checkout is pinned at the .gitmodules gitlink; upstream head renamed that
+//! tree to `src/Starward.GameInstall`.
 
 mod generated {
     include!(concat!(env!("OUT_DIR"), "/starward.rpc.game_install.rs"));

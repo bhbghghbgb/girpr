@@ -80,7 +80,8 @@ pub fn game_version_from_text(
 /// match). A read error other than `NotFound` is `Err`: an unreadable
 /// `config.ini` must not silently look like a fresh install and overwrite the
 /// version on the next bump.
-/// See <https://github.com/Scighost/Starward/blob/3e2da5ffecde252211edb74b850ee13d6b93f6dd/src/Starward.RPC/GameInstall/GamePackageService.cs#L47-L70>
+/// Starward parity (pinned checkout): `GamePackageService.GetLocalGameVersionAsync`
+/// in `reference-projects/Starward/src/Starward.RPC/GameInstall/GamePackageService.cs`.
 pub fn read_game_version(game_dir: &Path) -> anyhow::Result<Option<String>> {
     let p = game_dir.join("config.ini");
     let text = match std::fs::read_to_string(&p) {

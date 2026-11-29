@@ -1,7 +1,9 @@
-// Vendored from the pinned upstream Sophon.proto (Starward commit
-// 3e2da5ffecde252211edb74b850ee13d6b93f6dd). Everything here is verbatim
-// except a single deliberate rename, marked below, that preserves the frozen
-// artifact key `unknown_field6`. The wire layout is unchanged.
+// Vendored verbatim from the pinned Starward `Sophon.proto` at
+// `reference-projects/Starward/src/Starward.RPC/GameInstall/Sophon.proto`
+// (checkout pinned by .gitmodules; upstream head renamed that tree to
+// `src/Starward.GameInstall`). Everything here is verbatim except a single
+// deliberate rename, marked below, that preserves the frozen artifact key
+// `unknown_field6`. The wire layout is unchanged.
 syntax = "proto3";
 
 option csharp_namespace = "Starward.RPC.GameInstall";

@@ -15,7 +15,9 @@
 //! wraps the call as best-effort, so failures are returned as `Err` rather than
 //! swallowed or turned into an empty success.
 //!
-//! See <https://github.com/Scighost/Starward/blob/3e2da5ffecde252211edb74b850ee13d6b93f6dd/src/Starward.RPC/GameInstall/GamePackageService.cs#L322-L341>
+//! Starward parity (pinned checkout): the `DeleteTags.FirstOrDefault(x => x.Tag == localVersion)`
+//! branch of `GamePackageService.PrepareGameInstallContextFilesAsync` in
+//! `reference-projects/Starward/src/Starward.RPC/GameInstall/GamePackageService.cs`.
 
 use std::collections::HashSet;
 
