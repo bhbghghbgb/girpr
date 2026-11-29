@@ -751,8 +751,10 @@ async fn repair_one_file(ctx: &FileCtx, idx: usize) -> Result<Repaired> {
     // This is the `--repair-mode temp` path, and the way a file is written
     // when its target cannot be opened for writing; the in-place path is the
     // default and never creates a `_tmp`.
-    // See https://github.com/Scighost/Starward/blob/3e2da5ffecde252211edb74b850ee13d6b93f6dd/src/Starward.RPC/GameInstall/GameInstallHelper.cs#L330-L331
-    // and https://github.com/Scighost/Starward/blob/3e2da5ffecde252211edb74b850ee13d6b93f6dd/src/Starward.RPC/GameInstall/GameInstallHelper.cs#L443-L459
+    // Starward parity (pinned checkout): `GameInstallHelper.DownloadChunksToFileAsync`
+    // in `reference-projects/Starward/src/Starward.RPC/GameInstall/GameInstallHelper.cs`.
+    // The checkout is pinned at the .gitmodules gitlink; upstream head renamed that
+    // tree to `src/Starward.GameInstall`.
     // Append the suffix to the path's `OsString` rather than its `display()`:
     // `display()` is lossy, so a non-UTF-8 install path would name a different
     // temp file than the one intended.

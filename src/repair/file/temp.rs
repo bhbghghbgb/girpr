@@ -461,8 +461,10 @@ fn capture_slice<R: Read + Seek>(
 /// chunk to any local file via `OriginalFileFullPath/Offset` (cross-file dedup);
 /// we only reuse slices from the same path, which covers ~all GI wins at a
 /// fraction of the bookkeeping.
-/// See https://github.com/Scighost/Starward/blob/3e2da5ffecde252211edb74b850ee13d6b93f6dd/src/Starward.RPC/GameInstall/GameInstallFile.cs#L100-L131
-/// and https://github.com/Scighost/Starward/blob/3e2da5ffecde252211edb74b850ee13d6b93f6dd/src/Starward.RPC/GameInstall/GameInstallHelper.cs#L347-L360
+/// Starward parity (pinned checkout): `GameInstallFile.FromSophonChunkFile` in
+/// `reference-projects/Starward/src/Starward.RPC/GameInstall/GameInstallFile.cs`,
+/// and the reuse block of `GameInstallHelper.DownloadChunksToFileAsync` in the
+/// sibling `GameInstallHelper.cs` (`rg -n 'DownloadChunksToFileAsync' reference-projects/Starward/src/Starward.RPC/GameInstall`).
 fn try_reuse_slice<W: Write + Seek>(call: &mut ReuseCall<'_, W>) -> Result<ChunkOutcome> {
     let c = call.c;
     // Resume-by-length: the temp mode's resume property (see README). A
@@ -470,7 +472,9 @@ fn try_reuse_slice<W: Write + Seek>(call: &mut ReuseCall<'_, W>) -> Result<Chunk
     // whole-file MD5 gates promotion, so a corrupt prefix only wastes work
     // before failing shut. Mirrors Starward's
     // `if (fs.Length < chunk.Offset + chunk.UncompressedSize)` skip.
-    // See https://github.com/Scighost/Starward/blob/3e2da5ffecde252211edb74b850ee13d6b93f6dd/src/Starward.RPC/GameInstall/GameInstallHelper.cs#L342-L343
+    // Starward parity (pinned checkout): the resume-by-length branch of
+    // `GameInstallHelper.DownloadChunksToFileAsync` in
+    // `reference-projects/Starward/src/Starward.RPC/GameInstall/GameInstallHelper.cs`.
     if *call.tmp_len >= call.end {
         tracing::trace!(chunk = %c.id, offset = c.offset, size = c.uncompressed_size, "chunk already complete -> keep");
         return Ok(ChunkOutcome::Resumed);
@@ -745,7 +749,9 @@ pub(super) struct DownloadedChunk<'a, W: Write + Seek> {
 ///
 /// NOTE(starward-parity): Starward writes the decompressed chunk straight into
 /// the file and gates on the whole-file MD5; this is the same shape.
-/// See https://github.com/Scighost/Starward/blob/3e2da5ffecde252211edb74b850ee13d6b93f6dd/src/Starward.RPC/GameInstall/GameInstallHelper.cs#L374-L412
+/// Starward parity (pinned checkout): the stream-into-file branch of
+/// `GameInstallHelper.DownloadChunksToFileAsync` in
+/// `reference-projects/Starward/src/Starward.RPC/GameInstall/GameInstallHelper.cs`.
 ///
 /// # Threading
 ///
@@ -915,7 +921,9 @@ fn settle_reservation(ctx: &FileCtx, reserved: u64, consumed: u64) {
 ///
 /// NOTE(starward-parity): final MD5 gates promotion; on mismatch the tmp is
 /// deleted and the file is retried/failed, never promoted partially.
-/// See https://github.com/Scighost/Starward/blob/3e2da5ffecde252211edb74b850ee13d6b93f6dd/src/Starward.RPC/GameInstall/GameInstallHelper.cs#L443-L459
+/// Starward parity (pinned checkout): the final MD5 gate, `File.Move` and
+/// mismatch `File.Delete` of `GameInstallHelper.DownloadChunksToFileAsync` in
+/// `reference-projects/Starward/src/Starward.RPC/GameInstall/GameInstallHelper.cs`.
 fn promote_tmp(
     file: &PlannedFile,
     tmp_path: &std::path::Path,

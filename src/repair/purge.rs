@@ -26,8 +26,11 @@ use crate::util::path::path_key;
 use crate::util::path::rel_from_base;
 use girpr_repair_plan::{PathScope, PurgeCandidate, PurgeKeys, PurgePlan};
 
-/// NOTE(collapse-parity): set-difference of on-disk files vs the live manifest.
-/// See <https://github.com/CollapseLauncher/Collapse/blob/dc47259171794596331dffcf90db85a6ac0415ac/CollapseLauncher/Classes/InstallManagement/Genshin/GenshinInstall.cs#L177-L263>
+/// NOTE(collapse-parity): set-difference of on-disk files vs the live manifest —
+/// `GenshinInstall.GetUnusedFileInfoList` in
+/// `reference-projects/Collapse/CollapseLauncher/Classes/InstallManagement/Genshin/GenshinInstall.cs`
+/// (pinned checkout at the .gitmodules gitlink; find it with
+/// `rg -n 'GetUnusedFileInfoList' reference-projects/Collapse/CollapseLauncher/Classes/InstallManagement/Genshin`).
 ///
 /// V1 GAP (deliberate, documented): Collapse's expected set is the union of
 /// the Sophon primary manifests + dispatcher persistent manifests
