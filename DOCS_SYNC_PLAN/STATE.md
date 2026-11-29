@@ -131,3 +131,13 @@ decisions and reasons. No dates, session ids, commit hashes or machine paths.
   `02-plan.md` to the `src/lib.rs` module map with a symbol search; the remaining
   module-tree text is that document's owned structural content, not a newly
   introduced volatile count. T04 and T05 were kept with no fixes.
+- T06 ownership map (for T07): girsync README owns CLI flags/defaults/exit
+  codes/event keys; cache-json README owns converter commands, NDJSON shape,
+  exit-3 cases and temp/publish protocol; `CACHE_VERSION` in
+  `cache/src/schema.rs` owns the version value (docs name the symbol, not a
+  repeated 4); DESIGN-NOTES owns the "why" for two independent verify reads,
+  plan-before-rename, the fold/rename-as-index rules, the stuck stat-only row and
+  the `hashes_differ` silence; README owns backup accumulation and `girpr-cache*`
+  reservation; shared-leaf ownership is root README's authority (T01-owned).
+  The converter temp name is code-derived `girpr-cache-json-<random>.redb`
+  (`JSON_TEMP_PREFIX`), not the old `girpr-cache-convert-…` spelling.
