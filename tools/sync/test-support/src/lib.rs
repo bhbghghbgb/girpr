@@ -1,20 +1,20 @@
-//! Shared girsync test fixtures: the option, cache and planner builders that
-//! used to live in `girpr-tempdir::test_support`.
+//! Shared girsync test fixtures: the option, cache and planner builders
+//! girsync's dev tests hand to the library.
 //!
-//! This is **test support**, not a shipped surface. It holds the helpers that
-//! construct girsync's own types, so it depends on girsync directly. Keeping
-//! that dependency here — rather than in the scratch-directory crate — is the
-//! point of the split: `girpr-tempdir` stays a girsync-free leaf, so only
-//! `girsync` itself takes this crate as a dev-dependency. The repair binary and
-//! `gircap` therefore no longer inherit girsync through their scratch dirs.
+//! This is **test support**, not a shipped surface. The helpers construct
+//! girsync's own types, so this crate depends on girsync directly; keeping that
+//! dependency here, in the crate girsync already takes as a dev-dependency, is
+//! what leaves `girpr-tempdir` a girsync-free leaf. The repair binary and
+//! `gircap` use `girpr-tempdir` on its own, so they do not pull girsync into
+//! their test builds.
 //!
 //! The girsync-free helpers (temp dirs, file/link fixtures, NDJSON-free file
-//! mechanics) stay in `girpr-tempdir::test_support` and are re-exported here, so
-//! a test that does `use common::*` sees exactly the same surface as before.
-//! Scratch trees are still made through `girpr_tempdir::TempDir`, so the naming
-//! and cleanup policy is unchanged. The one exception is `entry_names`: the
-//! `girpr-cache*` filter is girsync's own state and lives in this crate, so the
-//! scratch-directory leaf stays free of girsync.
+//! mechanics) live in `girpr_tempdir::test_support` and are re-exported here, so
+//! `use common::*` sees one surface. Scratch trees come from
+//! `girpr_tempdir::TempDir`, so the naming and cleanup policy is shared. The
+//! `entry_names` filter is the exception: the `girpr-cache*` reservation is
+//! girsync's own state, so it lives here and the scratch-directory leaf stays
+//! girsync-free.
 
 #![allow(dead_code)]
 // each test binary used only a subset of these helpers

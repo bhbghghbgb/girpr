@@ -1,12 +1,13 @@
 //! Small helpers the cache layer needs but that do not belong to any cache
 //! subsystem.
 //!
-//! These used to live in girsync's `util` and `hardlink` modules. They are kept
-//! here, inside the cache crate, so the crate has no dependency on girsync's
-//! lib: that is what lets an edit elsewhere in girsync leave the whole cache
-//! (and its native dependency tree) cached. Each helper is the same rule it was
-//! before the move — the timestamp format, the file identity and the ASCII
-//! fold are unchanged.
+//! They live here, inside the cache crate, so the crate has no dependency on
+//! girsync's lib: an edit elsewhere in girsync leaves the whole cache — and its
+//! native dependency tree — cached. Each helper delegates to a leaf — `ts_now`
+//! to `girpr_time::compact_stamp_now`, and `FileId`, `identity_at` and
+//! `identity_owned` to `girpr_fs_identity` — so the timestamp format and the
+//! notion of file identity have one definition. `ascii_case_eq` keeps the
+//! cache's hash tests checking the same ASCII fold the rest of the tool uses.
 
 use std::fs::File;
 use std::io;

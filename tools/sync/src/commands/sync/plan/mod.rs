@@ -12,9 +12,9 @@
 //! - [`records`] — the [`records::Summary`], [`dry_run_records`] and
 //!   [`summary_record`]
 //!
-//! All `pub(super)` names that lived in `crate::commands::sync::plan` before
-//! this split still resolve here; this module only moves code into focused
-//! files.
+//! Callers keep one `plan::*` surface: the `pub(super)` names are re-exported
+//! here from the focused submodules, so the work list, link spellings,
+//! plan-time guards and report records each stay in their own file.
 
 mod build;
 mod link;
