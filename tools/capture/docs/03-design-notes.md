@@ -86,7 +86,8 @@ it to a loop later without reading why.
 
 Three mechanisms, three different blind spots. Confusing them is how a real
 change slips through, so they are named here rather than left to whoever hits
-them.
+them. This section owns the gate/blind-spot comparison: the plan and the bundle
+differ point here instead of restating it.
 
 | gate | compares | blind to |
 |---|---|---|
@@ -167,10 +168,11 @@ method.
 around the log record does not serialise the workers. What is left under the lock
 is a map lookup.
 
-**What is left is the filesystem.** On Windows, per-blob latency grows sharply
-as `--jobs` rises while throughput barely moves, total CPU stays well under
-one core, and the time is inside `spawn_blocking(measure_file)` rather than in the
-thread handoff. A micro-benchmark on a single small frame settles it: the zstd
+**What is left is the filesystem.** *(Recorded on one Windows machine; a
+historical measurement, not a current benchmark.)* On Windows, per-blob latency
+grows sharply as `--jobs` rises while throughput barely moves, total CPU stays
+well under one core, and the time is inside `spawn_blocking(measure_file)` rather
+than in the thread handoff. A micro-benchmark on a single small frame settles it: the zstd
 decode is a small fraction of that call, and creating, renaming and reopening a
 fresh file — with no decode at all — is several times the decode.
 

@@ -163,13 +163,13 @@ Beside `tests/` sits `manual-tests/`, a standalone package holding the three
 `#[ignore]`d whole-capture shape checks. It is not a workspace member, so the
 workspace's `--all-features` gate cannot compile or link that test target.
 
-The largest modules are `src/report/mod.rs`
-and `src/select/mod.rs`. `src/http/mod.rs` is only a thin re-export facade over
-the logic-free `gircap-http` crate (the transport, retrying fetcher, body
-ceiling and request log) plus the two modules that carry gircap's own policy,
-`probe` and `negative`; the mechanics live in `tools/capture/http/`. The
-orchestrator (`src/run/mod.rs`) is one of the smaller modules, because each
-phase of a capture lives in the module that owns the work it does.
+The module map in `src/lib.rs` names what each module owns; to find a concern,
+search for its symbol rather than judging by module size. `src/http/mod.rs` is
+a thin re-export facade over the logic-free `gircap-http` crate (the transport,
+retrying fetcher, body ceiling and request log) plus the two modules that carry
+gircap's own policy, `probe` and `negative`; the mechanics live in
+`tools/capture/http/`. The orchestrator (`src/run/mod.rs`) only dispatches:
+each phase of a capture lives in the module that owns the work it does.
 
 ### Dependencies
 
@@ -286,25 +286,15 @@ next one.
 
 ### The gate that compares captures, and what it cannot see
 
-`tests/bundle_diff.rs` captures the same fixture and compares the
-trees byte-for-byte after normalising the fields that were never deterministic
-(timestamps, `elapsed_ms`, the capture id, the `--out` root). It is the gate for
-every change that must not move a bundle byte.
+`tests/bundle_diff.rs` captures the same fixture and compares the trees
+byte-for-byte after normalising the never-deterministic fields. It is the gate
+for a change that must not move a bundle byte; the per-document pins in
+`tests/capture_layout.rs` are the written expectations that catch uniform drift.
 
-It compares **captures of one binary**, so it is blind by construction to a
-change applied **uniformly to every capture** — a field that starts being written
-where it was null, or a wording narrowed in every row. Closing that needs
-a *written expectation*, not a comparison, and that is what the per-document pins
-in `tests/capture_layout.rs` are: `api/requests.ndjson`'s rows by kind, and
-`MANIFEST.json` / `verify/checksums.json` / `README.md` / `verify/selfcheck.json`
-by document inventory, scalar headers and assertion wording. Digests inside those
-documents are deliberately unpinned — A16 owns them, and they move for
-`requests.ndjson` and its cascade rows by design.
-
-`[`docs/04-bundle-differ.md`](04-bundle-differ.md) is the instrument for the
-cross-binary version of the same question, and
-[`docs/03-design-notes.md`](03-design-notes.md#3-the-gates-and-what-each-one-cannot-see)
-says which is which.
+Which gate sees what, and each one's blind spot, is owned by
+[§3 of the design notes](03-design-notes.md#3-the-gates-and-what-each-one-cannot-see).
+[The bundle differ](04-bundle-differ.md#1-what-is-compared) is the cross-binary
+instrument for the same question; this plan does not restate either comparison.
 
 ---
 
@@ -341,7 +331,7 @@ nobody mistakes them for tidying.
 
 | | why |
 |---|---|
-| Renaming, renumbering or removing **A1–A23** | spec'd at [`00-spec.md` §6](00-spec.md). The ids are a published contract: `girpr`'s `artifact_repair_bridge` and any recorded bundle refer to them. |
+| Renaming, renumbering or removing **A1–A23** | the vocabulary is spec'd at [the spec's invariants section](00-spec.md#6-invariants-asserted-in-verifyselfcheckjson). The ids are a published contract: `girpr`'s `artifact_repair_bridge` and any recorded bundle refer to them. |
 | Changing `SCHEMA_VERSION` or any document's required fields | [`01-artifact-schema.md`](01-artifact-schema.md); a reader must reject an unknown value rather than guess. |
 | Any dependency on `girpr`, or a `Command` against its binary | the independence invariant, spec §2. A grep over `tools/capture/src/` must keep returning doc comments only. |
 | Turning on `clippy::pedantic` crate-wide | clippy is clean today on the default lints, which is worth preserving. Enabling pedantic in one commit rewrites the whole crate. If wanted, adopt lint groups one at a time. |

@@ -13,7 +13,10 @@ the Python standard library, and it reads bundles; it never runs `gircap` itself
 [`../tools/README.md`](../tools/README.md) for how to run it.
 
 Which gate to reach for is in
-[`03-design-notes.md` §3](03-design-notes.md#3-the-gates-and-what-each-one-cannot-see).
+[§3 of the design notes](03-design-notes.md#3-the-gates-and-what-each-one-cannot-see).
+This document owns the instrument's mechanism — what is compared, what is
+scrubbed or exempted, how it is proven, and how the search is driven; the design
+notes own the side-by-side comparison of the gates and their blind spots.
 
 ---
 
