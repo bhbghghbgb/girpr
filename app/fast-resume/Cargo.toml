@@ -1,0 +1,32 @@
+[package]
+name = "girpr-fast-resume"
+version.workspace = true
+edition.workspace = true
+description = "The fast-resume state leaf: a redb record of one patching session"
+
+[lib]
+name = "girpr_fast_resume"
+path = "src/lib.rs"
+
+# The same small policy girsync-cache uses for its own redb leaf: no unsafe,
+# every clippy warning visible. This crate holds storage mechanics, not a
+# repair path, so `unwrap_used`/`expect_used` warnings would be noise.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = "warn"
+
+[dependencies]
+# The state file itself; pinned to the version the byte contract was validated
+# against, and opened through a sidecar so a writer is refused without redb's
+# blocking Windows byte-range lock.
+redb = { workspace = true }
+# Positional row codec. The serde-based helpers are used, so the default
+# heapless/cobs surface is not needed; serde's `std` supplies String/Vec.
+postcard = { workspace = true, default-features = false }
+# Every row type derives its serde impls; those impls are the wire format and
+# must not change.
+serde = { workspace = true, features = ["derive"] }
+# Structured narration from batched commits.
+tracing = { workspace = true }

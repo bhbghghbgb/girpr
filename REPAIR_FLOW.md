@@ -59,6 +59,7 @@ Colour legend used in flowcharts:
 | 20 | L4 | Module / crate dependency map | flowchart |
 | 21 | L4 | Resume state machine — same install, next run | stateDiagram-v2 |
 | 22 | L3 | `--check-only` verification detail | flowchart |
+| 23 | L4 | Fast-resume session state machine | stateDiagram-v2 |
 
 ---
 
@@ -119,6 +120,12 @@ rg -n 'pub fn resolve_mode|fn resolve_mode_from_target' app/repair-policy/src/li
 # 20-22  leaves, resume, check-only
 rg -n 'pub use girpr_' src/lib.rs
 rg -n 'pub async fn verify_plan|pub fn verify_persistent|enum DigestSource' src/repair/phases/check.rs
+
+# 23  fast-resume session state
+rg -n 'pub fn prepare|pub fn store|fn note_target_roll|fn stat_validated_rels|fn row_survives_stat|fn fingerprint_of|fn target_identity_of|fn identity_differences|struct Session|enum SessionMode|struct SessionRecorder|COARSE_MTIME_TICK_NS' src/repair/session.rs
+rg -n 'STATE_FILE|STATE_VERSION|CONFIG_REVISION|FMT_V2|struct StateDb|struct StateWrite|pub fn state_path' app/fast-resume/src
+rg -n 'pub fn filter' app/repair-plan/src/plan.rs
+rg -n 'fn finish_with_store|fn apply_run_flags|session::prepare|note_target_roll' src/repair/mod.rs
 ```
 
 ---
@@ -1183,6 +1190,102 @@ flowchart TD
 **Note**: with `--scan`, the plan-phase scan already hashed each file, so a same-length
 content change *after* the scan can be reported intact. A fresh check of current bytes
 must omit `--scan`.
+
+---
+
+## 23. L4 — Fast-resume session state machine
+
+Diagram 21 is the **byte-level** story: after an interruption a write mode resumes
+a partially written file — in place by re-verification, in temp mode by the
+retained `*_tmp` prefix. This diagram is a **separate, opt-in layer**: an
+`app/fast-resume/` record of whole-file verdicts that lets a later run skip a
+file without reading it at all. It never resumes a partial file and does not
+replace either byte-level path; both end at the whole-file MD5 gate that guards
+the `config.ini` bump. `README.md` is the authority for its flags, `SUMMARY`
+keys and exit classes.
+
+```mermaid
+stateDiagram-v2
+    [*] --> prepare: repair::run calls session::prepare before plan_phase
+
+    state "plain run — neither opt-in" as Plain
+    state "SessionMode::Plain" as PlainMode
+    state "discard_best_effort + tracing::warn! (stderr only)" as Discard
+    state "StateDb::open_existing → read_meta / snapshot_files" as Load
+    state "fingerprint_of + Fingerprint::differences" as Fp
+    state "SessionMode::Fresh" as Fresh
+    state "SessionMode::Reuse" as Reuse
+    state "identity_differences / Session::note_target_roll (whole record)" as Roll
+    state "SessionMode::Discarded" as Discarded
+    state "manifest_roll_of → Session::note_manifest_roll (one subsystem)" as ManifestRoll
+    state "partial roll: changed / disappeared required identity; record and config kept" as Partial
+    state "stat_validated_rels → row_survives_stat / mtime_predates_session_end" as Guard
+    state "RepairPlan::filter → scan::scan_plan → file::repair_all" as Filtered
+    state "note_outcome → SessionRecorder::note (Skipped or Repaired)" as Record
+    state "session::store via finish_with_store (StateWrite, Durability::Immediate)" as Store
+    state "StoreOutcome — written, reused, updated or discarded (updated also covers a scoped roll)" as Outcome
+    state "resume_state=discarded resume_skipped=0 (whole roll only)" as Reported
+    state "session::fresh_after_roll → fresh record for the new target" as FreshRecord
+    state "RunFailure::write → exit 3 (record commit)" as WriteFail
+    state "exit 1 usage — mismatch or unusable record" as Usage1
+    state "exit 0, per-file 3 or runtime 5 with the record kept" as Finish
+
+    prepare --> Plain: ctx.fast_resume and ctx.resume both false
+    Plain --> PlainMode: no record
+    Plain --> Discard: state_path or lock sidecar exists (pending_discard)
+    Discard --> PlainMode: unflagged SUMMARY byte-identical; delete on Ok only
+
+    prepare --> Load: --fast-resume or --resume
+    Load --> Fresh: no record, or STATE_VERSION / CONFIG_REVISION rolled (warn)
+    Load --> Fp: meta rows and verified rows read, handle dropped
+    Fp --> Reuse: compatible fingerprint
+    Fp --> Usage1: --fast-resume config mismatch, or --resume record no longer matches
+
+    Reuse --> Roll: identity_differences after fetch_plan_network
+    Roll --> Discarded: whole-record roll: warn + discard_best_effort (a delete failure is a warning)
+    Roll --> ManifestRoll: no whole-record roll
+    ManifestRoll --> Partial: changed digest or disappeared required key → note_manifest_roll warns with the subsystem
+    ManifestRoll --> Guard: no manifest identity change (a new key only adds an identity row)
+    Partial --> Guard: only that subsystem's rows dropped; queued on writable runs, never in read-only modes
+    Guard --> Filtered: survivors only; dropped rows queued on writable runs
+    Filtered --> Record: Repaired::Skipped or Repaired::Repaired
+    Fresh --> Record
+    Record --> Store: finish_with_store while the install lock is held
+    Store --> Outcome: resume_state and resume_skipped appended to SUMMARY
+    Store --> WriteFail: open or commit failure
+    Discarded --> Reported: resume_state=discarded resume_skipped=0 on the SUMMARY
+    Reported --> FreshRecord: --fast-resume re-records the NEW target under the lock
+    Reported --> Finish: --resume wrote no record; CLI flags required again
+    FreshRecord --> Finish
+    Outcome --> Finish
+    PlainMode --> Finish
+    Usage1 --> [*]: record kept for inspection
+
+    note right of Guard
+        exact size plus exact mtime_ns; a recorded mtime
+        within COARSE_MTIME_TICK_NS of session_end is re-read
+    end note
+    note right of Store
+        success, per-file 3 and runtime 5 all persist;
+        a fatal Err(RunFailure) leaves the record untouched
+    end note
+```
+
+`Args::into_ctx` takes `biz` and every other output-affecting value from the
+recorded `Fingerprint` under `--resume`; a plain or `--fast-resume` run takes
+them from CLI flags. Both opt-ins still query the live APIs, so there are two
+identity checks. `identity_differences` is the whole-record gate: a changed
+version string discards the record (`note_target_roll`,
+`resume_state=discarded`), while a configuration mismatch is a usage error that
+keeps it. If that gate passes, `manifest_roll_of` compares the
+fresh per-manifest digests with the `manifests` table: a changed digest or a
+disappeared required manifest makes `note_manifest_roll` warn with the subsystem
+key and drop only that subsystem's rows, while the record, config and every
+other subsystem's rows survive. A brand-new manifest adds an identity row and
+drops nothing; a failed best-effort patch fetch carries its recorded digest
+forward. Both paths end at `StoreOutcome`: `resume_state=updated` covers an
+identity-only roll (including the no-row `patch:patch` and `chunk:build`
+identities), with no new `SUMMARY` key.
 
 ---
 

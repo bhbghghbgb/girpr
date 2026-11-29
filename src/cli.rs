@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
-use clap::{Args as ClapArgs, Parser};
+use clap::{Args as ClapArgs, Parser, ValueEnum};
 use girpr_audio_language::{CaseFold, normalize_audio_token};
 
 use crate::Biz;
@@ -108,9 +108,52 @@ pub struct Args {
     #[arg(long)]
     pub game_path: PathBuf,
 
-    /// Game biz / channel
-    #[arg(long, value_enum)]
-    pub biz: Biz,
+    /// Game biz / channel. Required on every run except `--resume`, where it
+    /// comes from the recorded fingerprint instead.
+    #[arg(long, value_enum, required_unless_present = "resume")]
+    pub biz: Option<Biz>,
+
+    /// Record this run's output-affecting configuration and verified files in
+    /// `<game-dir>/girpr_fast_resume.redb`, reusing compatible rows from an
+    /// earlier run. Composes with every other flag; an unflagged run discards
+    /// the record with a warning.
+    #[arg(long, conflicts_with = "resume")]
+    pub fast_resume: bool,
+
+    /// Resume from the session recorded in `<game-dir>/girpr_fast_resume.redb`:
+    /// the configuration comes from the record, so no output-affecting flag
+    /// may be passed. Environmental flags (path, concurrency, endpoints,
+    /// output and logging) remain settable. A missing or incompatible record
+    /// is a usage error.
+    #[arg(
+        long,
+        conflicts_with = "fast_resume",
+        conflicts_with_all = [
+            "biz",
+            "audio",
+            "include",
+            "exclude",
+            "max_files",
+            "max_delete_bytes",
+            "max_download_bytes",
+            "max_write_bytes",
+            "max_verified_download_bytes",
+            "max_verified_write_bytes",
+            "max_ram_bytes",
+            "repair_mode",
+            "with_persistent",
+            "check_only",
+            "purge_only",
+            "dry_run",
+            "print_plan",
+            "scan",
+            "purge_before",
+            "purge_after",
+            "fail_fast",
+            "plan_out",
+        ]
+    )]
+    pub resume: bool,
 
     /// Audio languages to keep (repeatable). If omitted, keeps current selection
     /// (falls back to `en-us` if the scan file is missing). Use `--audio none`
@@ -136,12 +179,12 @@ pub struct Args {
 
     /// Delete files not in the live manifest after patching (Collapse files-cleanup parity).
     /// Same cleanup as `--purge-before`, only the timing differs.
-    #[arg(long, default_value_t = false)]
+    #[arg(long)]
     pub purge_after: bool,
 
     /// Same files-cleanup as `--purge-after`, but run before patching
     /// (frees space for the repair itself).
-    #[arg(long, default_value_t = false)]
+    #[arg(long)]
     pub purge_before: bool,
 
     /// Only act on paths matching this glob (repeatable). Matched against the
@@ -230,7 +273,7 @@ pub struct Args {
     /// chunks that are damaged, and the bytes the scan read. Costs a full
     /// read of every planned file, and makes a ceiling refusal slower (the
     /// estimate a ceiling is checked against is only exact after the scan).
-    #[arg(long, default_value_t = false)]
+    #[arg(long)]
     pub scan: bool,
 
     /// Query the dispatcher and include the `Persistent/` update in the plan.
@@ -238,11 +281,11 @@ pub struct Args {
     /// `PLAN`, `SUMMARY` and exit codes stay byte-identical. Read-only modes
     /// list the persistent work without writing markers or mirrors;
     /// `--purge-only` does no persistent work at all.
-    #[arg(long, default_value_t = false)]
+    #[arg(long)]
     pub with_persistent: bool,
 
     /// Only verify (size+md5) and report; writes nothing
-    #[arg(long, default_value_t = false)]
+    #[arg(long)]
     pub check_only: bool,
 
     /// Make the install match the live manifest without repairing anything:
@@ -250,7 +293,7 @@ pub struct Args {
     /// inverse of `--check-only` ("is it intact?" → "make it match").
     /// `config.ini` is **not** bumped — a cleanup does not put the bytes in
     /// place, so claiming the newer version would desync the launcher.
-    #[arg(long, default_value_t = false)]
+    #[arg(long)]
     pub purge_only: bool,
 
     /// Stop the run as soon as one file exhausts its retries: no further files
@@ -259,18 +302,18 @@ pub struct Args {
     /// and chunk retries), so a plan of a few thousand failing files can still
     /// hang for hours before reaching its SUMMARY. Counters stay honest: the
     /// file that failed still counts as failed, exit `3`.
-    #[arg(long, default_value_t = false)]
+    #[arg(long)]
     pub fail_fast: bool,
 
     /// Print actions without writing anything
-    #[arg(long, default_value_t = false)]
+    #[arg(long)]
     pub dry_run: bool,
 
     /// Print the whole plan (`PLAN files=… est_download_bytes=… purge_files=…`)
     /// to stdout and exit 0 without repairing, purging or bumping anything.
     /// NOT an offline mode: the plan *is* the manifest, so this still fetches
     /// the API and the manifests, exactly as any other run does.
-    #[arg(long, default_value_t = false)]
+    #[arg(long)]
     pub print_plan: bool,
 
     /// Also write the per-file plan detail to this file as JSON
@@ -340,19 +383,63 @@ impl Args {
             } => bail!("--chunk-window must be <= {MAX_CHUNK_WINDOW}"),
             RangeFact::InRange => {}
         }
-        let (audio, _saw_none) = parse_audio_selection(&self.audio)?;
+        // `--resume` takes every output-affecting value from the record. The
+        // handle is read-only and dropped here: a rejected record is kept for
+        // inspection, and the later repair phases open it again under their
+        // own lock. Plain and `--fast-resume` runs never touch the file here.
+        let recorded = if self.resume {
+            let db = girpr_fast_resume::StateDb::open_existing(&self.game_path)
+                .map_err(|e| anyhow::anyhow!("--resume cannot open the recorded session: {e}"))?;
+            Some(
+                db.read_meta()
+                    .map_err(|e| anyhow::anyhow!("--resume cannot read the recorded session: {e}"))?
+                    .fingerprint,
+            )
+        } else {
+            None
+        };
+        let fp = recorded.as_ref();
+
+        let biz = match fp {
+            Some(fp) => <Biz as ValueEnum>::from_str(&fp.biz, false).map_err(|e| {
+                anyhow::anyhow!("--resume cannot use recorded biz '{}': {e}", fp.biz)
+            })?,
+            None => self
+                .biz
+                .ok_or_else(|| anyhow::anyhow!("--biz is required unless --resume is set"))?,
+        };
+        // The recorded values are already canonical, but they still go through
+        // the same checks as typed input: a corrupt record must not bypass the
+        // "nothing downstream re-parses user input" rule.
+        let audio_input: &[String] = match fp {
+            Some(fp) => &fp.audio,
+            None => &self.audio,
+        };
+        let (audio, _saw_none) = parse_audio_selection(audio_input)?;
+        // No `--audio` at all -> autodetect (keep scan file, else en-us).
+        // `--audio none` alone -> explicit game-only (empty set, overwrites
+        // scan file).
+        let audio_explicit = match fp {
+            Some(fp) => fp.audio_explicit,
+            None => !self.audio.is_empty(),
+        };
+        let (include, exclude): (&[String], &[String]) = match fp {
+            Some(fp) => (&fp.include, &fp.exclude),
+            None => (&self.include, &self.exclude),
+        };
         // A bad glob is a usage error (exit 1) and says which one it was.
-        let path_scope = PathScope::new(&self.include, &self.exclude)?;
-        Ok(RunCtx {
-            game_dir: self.game_path,
-            biz: self.biz,
-            audio,
-            // No `--audio` at all -> autodetect (keep scan file, else en-us).
-            // `--audio none` alone -> explicit game-only (empty set, overwrites
-            // scan file).
-            audio_explicit: !self.audio.is_empty(),
-            path_scope,
-            limits: Limits {
+        let path_scope = PathScope::new(include, exclude)?;
+        let limits = match fp {
+            Some(fp) => Limits {
+                files: fp.max_files,
+                delete_bytes: fp.max_delete_bytes,
+                download_bytes: fp.max_download_bytes,
+                write_bytes: fp.max_write_bytes,
+                verified_download_bytes: fp.max_verified_download_bytes,
+                verified_write_bytes: fp.max_verified_write_bytes,
+                ram_bytes: fp.max_ram_bytes,
+            },
+            None => Limits {
                 files: self.max_files,
                 delete_bytes: self.max_delete_bytes,
                 download_bytes: self.max_download_bytes,
@@ -361,24 +448,69 @@ impl Args {
                 verified_write_bytes: self.max_verified_write_bytes,
                 ram_bytes: self.max_ram_bytes,
             },
-            repair_mode: self.repair_mode.unwrap_or_default(),
-            // The flag's *presence* is what the `SUMMARY repair_mode=` key
-            // reports, so it is tracked next to the value: an unflagged run
-            // must not grow a key.
-            repair_mode_explicit: self.repair_mode.is_some(),
+        };
+        let repair_mode = match fp {
+            Some(fp) => {
+                <RepairMode as ValueEnum>::from_str(&fp.repair_mode, false).map_err(|e| {
+                    anyhow::anyhow!(
+                        "--resume cannot use recorded repair mode '{}': {e}",
+                        fp.repair_mode
+                    )
+                })?
+            }
+            None => self.repair_mode.unwrap_or_default(),
+        };
+        // The flag's *presence* is what the `SUMMARY repair_mode=` key
+        // reports, so it is tracked next to the value: an unflagged run
+        // must not grow a key.
+        let repair_mode_explicit = match fp {
+            Some(fp) => fp.repair_mode_explicit,
+            None => self.repair_mode.is_some(),
+        };
+        // The remaining output-affecting fields have the same names and
+        // semantics in `Fingerprint` and in `Args`; one rule covers them all.
+        macro_rules! resumed {
+            ($field:ident) => {
+                match fp {
+                    Some(fp) => fp.$field,
+                    None => self.$field,
+                }
+            };
+        }
+        // Only the *presence* of `--plan-out` is recorded; its path is
+        // environmental and was never part of the fingerprint. Under `--resume`
+        // the path is deliberately NOT restored — running the record from a
+        // different install must not publish an artifact at a stale path — so
+        // `plan_out` stays `None` and no artifact is published, while the bit
+        // below is restored so the fingerprint still round-trips byte-for-byte.
+        let plan_out_requested = match fp {
+            Some(fp) => fp.plan_out_requested,
+            None => self.plan_out.is_some(),
+        };
+        let plan_out = if fp.is_some() { None } else { self.plan_out };
+        Ok(RunCtx {
+            game_dir: self.game_path,
+            biz,
+            audio,
+            audio_explicit,
+            path_scope,
+            limits,
+            repair_mode,
+            repair_mode_explicit,
             jobs,
             chunk_window,
-            with_persistent: self.with_persistent,
+            with_persistent: resumed!(with_persistent),
             persistent_dispatch_override: None,
-            check_only: self.check_only,
-            scan: self.scan,
-            purge_only: self.purge_only,
-            fail_fast: self.fail_fast,
-            dry_run: self.dry_run,
-            print_plan: self.print_plan,
-            plan_out: self.plan_out,
-            purge_after: self.purge_after,
-            purge_before: self.purge_before,
+            check_only: resumed!(check_only),
+            scan: resumed!(scan),
+            purge_only: resumed!(purge_only),
+            fail_fast: resumed!(fail_fast),
+            dry_run: resumed!(dry_run),
+            print_plan: resumed!(print_plan),
+            plan_out,
+            plan_out_requested,
+            purge_after: resumed!(purge_after),
+            purge_before: resumed!(purge_before),
             output: self.globals.output,
             // Endpoint overrides: explicit flag > GIRPR_*_BASE env > production, resolved
             // by `RunCtx::api_bases`. Omitted flags stay `None`, so the env seam
@@ -386,6 +518,8 @@ impl Args {
             hyp_base_override: self.hyp_base,
             sophon_base_override: self.sophon_base,
             backoff: BackoffPolicy::real(),
+            fast_resume: self.fast_resume,
+            resume: self.resume,
         })
     }
 }
@@ -466,6 +600,7 @@ pub fn normalize_audio_lang(s: &str) -> Option<String> {
 mod tests {
     use super::*;
     use clap::CommandFactory;
+    use clap::error::ErrorKind;
 
     fn sel(values: &[&str]) -> Result<(HashSet<String>, bool)> {
         let owned: Vec<String> = values.iter().map(|s| s.to_string()).collect();
@@ -685,5 +820,405 @@ mod tests {
         let ctx = parse(&["--max-ram-bytes", "1048576"]).into_ctx().unwrap();
         assert_eq!(ctx.ram_budget(), Some(1_048_576));
         assert!(ctx.limits.is_active());
+    }
+
+    /// Every flag that can change the plan, the bytes, the version claim or
+    /// the exit code. `--resume` refuses all of them; `--fast-resume` accepts
+    /// all of them. The values are only there to satisfy each flag's parser.
+    const OUTPUT_AFFECTING_FLAGS: &[&[&str]] = &[
+        &["--biz", "hk4e_cn"],
+        &["--audio", "en-us"],
+        &["--include", "*.blk"],
+        &["--exclude", "*_tmp"],
+        &["--max-files", "1"],
+        &["--max-delete-bytes", "1"],
+        &["--max-download-bytes", "1"],
+        &["--max-write-bytes", "1"],
+        &["--max-verified-download-bytes", "1"],
+        &["--max-verified-write-bytes", "1"],
+        &["--max-ram-bytes", "1"],
+        &["--repair-mode", "temp"],
+        &["--with-persistent"],
+        &["--check-only"],
+        &["--purge-only"],
+        &["--dry-run"],
+        &["--print-plan"],
+        &["--scan"],
+        &["--purge-before"],
+        &["--purge-after"],
+        &["--fail-fast"],
+        &["--plan-out", "plan.json"],
+    ];
+
+    /// Operational inputs: none of these is a fingerprint field, so all of
+    /// them remain settable alongside `--resume`.
+    const ENVIRONMENTAL_FLAGS: &[&[&str]] = &[
+        &["--jobs", "2"],
+        &["--io-threads", "2"],
+        &["--chunk-window", "2"],
+        &["--hyp-base", "http://127.0.0.1:1"],
+        &["--sophon-base", "http://127.0.0.1:1"],
+        &["--output", "json"],
+        &["--log-level", "debug"],
+        &["--log-file-level", "trace"],
+        &["--log-file", "girpr.log"],
+        &["--no-log-file"],
+    ];
+
+    fn try_resume(extra: &[&str]) -> clap::error::Result<Args> {
+        let mut argv = vec!["girpr", "--game-path", ".", "--resume"];
+        argv.extend_from_slice(extra);
+        Args::try_parse_from(argv)
+    }
+
+    fn recorded_fingerprint() -> girpr_fast_resume::Fingerprint {
+        girpr_fast_resume::Fingerprint {
+            biz: "hk4e_global".to_string(),
+            audio: vec!["en-us".to_string()],
+            audio_explicit: true,
+            include: vec!["*.blk".to_string()],
+            exclude: Vec::new(),
+            max_files: Some(3),
+            max_delete_bytes: None,
+            max_download_bytes: Some(100),
+            max_write_bytes: None,
+            max_verified_download_bytes: None,
+            max_verified_write_bytes: None,
+            max_ram_bytes: Some(1024),
+            repair_mode: "temp".to_string(),
+            repair_mode_explicit: true,
+            with_persistent: true,
+            check_only: false,
+            purge_only: false,
+            dry_run: false,
+            print_plan: false,
+            scan: true,
+            purge_before: false,
+            purge_after: false,
+            fail_fast: true,
+            plan_out_requested: false,
+            persistent_dispatch_override: false,
+        }
+    }
+
+    fn seed_state(
+        dir: &std::path::Path,
+        fp: &girpr_fast_resume::Fingerprint,
+        schema: u32,
+        revision: u32,
+    ) {
+        use girpr_fast_resume::{StateDb, TargetIdentity};
+        let target = TargetIdentity {
+            biz: fp.biz.clone(),
+            branch: String::new(),
+            package_id: String::new(),
+            latest_tag: String::new(),
+            latest_build_tag: String::new(),
+            diff_tags: Vec::new(),
+            exe_file_name: String::new(),
+            default_download_mode: String::new(),
+            audio_scan_dir: String::new(),
+            audio_res_dir: String::new(),
+            audio_cache_dir: String::new(),
+            audio: fp.audio.clone(),
+            ignore: Vec::new(),
+            blacklist: Vec::new(),
+            deprecated_list_hash: String::new(),
+            dispatch: None,
+        };
+        let mut db = StateDb::open_create(dir).expect("fixture state opens");
+        let mut write = db.begin_write().expect("fixture write starts");
+        write.put_meta_schema(schema).expect("schema row");
+        write
+            .put_meta_config_revision(revision)
+            .expect("revision row");
+        write.put_meta_fingerprint(fp).expect("fingerprint row");
+        write.put_meta_target(&target).expect("target row");
+        write.put_meta_session_end_ns(0).expect("session end row");
+        write.commit().expect("fixture state commits");
+    }
+
+    #[test]
+    fn resume_flags_default_off_and_biz_stays_required_unless_resuming() {
+        let args = parse(&[]);
+        assert!(!args.fast_resume);
+        assert!(!args.resume);
+        assert_eq!(args.biz, Some(Biz::Hk4eGlobal));
+        let ctx = args.into_ctx().unwrap();
+        assert!(!ctx.fast_resume);
+        assert!(!ctx.resume);
+
+        // Omitting `--biz` without `--resume` is a missing required argument;
+        // adding `--fast-resume` does not change that.
+        for extra in [&[][..], &["--fast-resume"][..]] {
+            let mut argv = vec!["girpr", "--game-path", "."];
+            argv.extend_from_slice(extra);
+            let err = Args::try_parse_from(argv).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::MissingRequiredArgument);
+        }
+        // `--resume` alone supplies `--biz` from the record, so the parser
+        // accepts the omission (the record itself is opened in `into_ctx`).
+        assert!(try_resume(&[]).is_ok());
+    }
+
+    #[test]
+    fn fast_resume_composes_with_every_output_affecting_flag() {
+        // Build argv here (rather than with `parse`) because the flag list
+        // includes `--biz` itself.
+        let mut argv = vec!["girpr", "--game-path", ".", "--fast-resume"];
+        for flag in OUTPUT_AFFECTING_FLAGS {
+            argv.extend_from_slice(flag);
+        }
+        let args = Args::try_parse_from(argv).expect("every flag composes with --fast-resume");
+        assert!(args.fast_resume);
+        assert!(!args.resume);
+        let ctx = args.into_ctx().unwrap();
+        assert!(ctx.fast_resume);
+        assert!(!ctx.resume);
+        assert_eq!(ctx.biz, Biz::Hk4eCn);
+    }
+
+    #[test]
+    fn resume_rejects_every_output_affecting_flag() {
+        assert!(
+            try_resume(&[]).is_ok(),
+            "omitted output flags must not be conflicts"
+        );
+        for flag in OUTPUT_AFFECTING_FLAGS {
+            let err = try_resume(flag).expect_err(&format!("{} must conflict", flag.join(" ")));
+            assert_eq!(
+                err.kind(),
+                ErrorKind::ArgumentConflict,
+                "{}: {err}",
+                flag.join(" ")
+            );
+        }
+        // The two opt-ins conflict with each other, in both orders.
+        let err = try_resume(&["--fast-resume"]).expect_err("the two modes are exclusive");
+        assert_eq!(err.kind(), ErrorKind::ArgumentConflict);
+        let err = Args::try_parse_from([
+            "girpr",
+            "--game-path",
+            ".",
+            "--biz",
+            "hk4e_global",
+            "--fast-resume",
+            "--resume",
+        ])
+        .expect_err("the two modes are exclusive");
+        assert_eq!(err.kind(), ErrorKind::ArgumentConflict);
+    }
+
+    #[test]
+    fn resume_accepts_every_environmental_flag() {
+        for flag in ENVIRONMENTAL_FLAGS {
+            assert!(
+                try_resume(flag).is_ok(),
+                "{} is not an output-affecting flag",
+                flag.join(" ")
+            );
+        }
+        // The install path is environmental too; it locates the record but
+        // never appears in the fingerprint. A second occurrence would be a
+        // clap conflict, so this case uses a bare argv instead of `try_resume`.
+        assert!(Args::try_parse_from(["girpr", "--resume", "--game-path", "other"]).is_ok());
+    }
+
+    #[test]
+    fn help_is_a_successful_display_not_a_usage_error() {
+        let err = Args::try_parse_from(["girpr", "--help"]).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::DisplayHelp);
+        assert!(
+            !err.use_stderr(),
+            "help is printed on stdout and exits 0, unlike a clap error"
+        );
+    }
+
+    #[test]
+    fn resume_builds_the_ctx_from_the_record_and_keeps_the_file() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_cli_resume", "ctx");
+        let fp = recorded_fingerprint();
+        seed_state(
+            &scratch,
+            &fp,
+            girpr_fast_resume::STATE_VERSION,
+            girpr_fast_resume::CONFIG_REVISION,
+        );
+        let dir = scratch.to_string_lossy().into_owned();
+        let args = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
+            .expect("no output-affecting flags are needed");
+        let ctx = args.into_ctx().expect("the seeded record is compatible");
+        assert!(ctx.resume);
+        assert!(!ctx.fast_resume);
+        assert_eq!(ctx.biz, Biz::Hk4eGlobal);
+        assert!(ctx.audio.contains("en-us"));
+        assert!(ctx.audio_explicit);
+        assert!(ctx.path_scope.is_active());
+        assert_eq!(ctx.limits.files, Some(3));
+        assert_eq!(ctx.limits.download_bytes, Some(100));
+        assert_eq!(ctx.limits.ram_bytes, Some(1024));
+        assert_eq!(ctx.repair_mode, RepairMode::Temp);
+        assert!(ctx.repair_mode_explicit);
+        assert!(ctx.with_persistent && ctx.scan && ctx.fail_fast);
+        assert!(ctx.plan_out.is_none(), "a plan path is environmental");
+        assert!(
+            scratch.join(girpr_fast_resume::STATE_FILE).is_file(),
+            "a successful resume never deletes the record here"
+        );
+    }
+
+    #[test]
+    fn plan_out_requested_is_recorded_and_restored_without_the_path() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_cli_resume", "plan_out");
+        let mut fp = recorded_fingerprint();
+        fp.plan_out_requested = true;
+        seed_state(
+            &scratch,
+            &fp,
+            girpr_fast_resume::STATE_VERSION,
+            girpr_fast_resume::CONFIG_REVISION,
+        );
+        let dir = scratch.to_string_lossy().into_owned();
+        let resumed = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
+            .expect("resume needs no output flags")
+            .into_ctx()
+            .expect("the seeded record is compatible");
+        assert!(
+            resumed.plan_out_requested,
+            "the presence bit comes from the record"
+        );
+        assert!(
+            resumed.plan_out.is_none(),
+            "the path is environmental and is deliberately not restored"
+        );
+
+        // The CLI path derives the same bit from the flag's presence.
+        let flagged = parse(&["--plan-out", "plan.json"]).into_ctx().unwrap();
+        assert!(flagged.plan_out_requested);
+        assert_eq!(
+            flagged.plan_out,
+            Some(std::path::PathBuf::from("plan.json"))
+        );
+    }
+
+    #[test]
+    fn missing_and_incompatible_records_are_usage_errors_naming_the_reason() {
+        use girpr_fast_resume::{CONFIG_REVISION, STATE_VERSION};
+
+        let missing = girpr_tempdir::TempDir::new("girpr_cli_resume", "missing");
+        let dir = missing.to_string_lossy().into_owned();
+        let err = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
+            .unwrap()
+            .into_ctx()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("--resume cannot open"), "{err}");
+        assert!(err.contains("not found"), "{err}");
+
+        // A non-database file at the record's path is refused, not silently
+        // treated as an empty session.
+        let corrupt = girpr_tempdir::TempDir::new("girpr_cli_resume", "corrupt");
+        std::fs::write(
+            corrupt.join(girpr_fast_resume::STATE_FILE),
+            b"not a database",
+        )
+        .expect("corrupt fixture");
+        let dir = corrupt.to_string_lossy().into_owned();
+        let err = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
+            .unwrap()
+            .into_ctx()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("--resume cannot open"), "{err}");
+        assert!(err.contains("magic number mismatch"), "{err}");
+
+        let mut fp = recorded_fingerprint();
+        for (schema, revision, reason) in [
+            (
+                STATE_VERSION + 1,
+                CONFIG_REVISION,
+                "unsupported resume state version",
+            ),
+            (
+                STATE_VERSION,
+                CONFIG_REVISION + 1,
+                "resume state config revision",
+            ),
+        ] {
+            let scratch = girpr_tempdir::TempDir::new("girpr_cli_resume", reason);
+            seed_state(&scratch, &fp, schema, revision);
+            let dir = scratch.to_string_lossy().into_owned();
+            let err = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
+                .unwrap()
+                .into_ctx()
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(reason), "{err}");
+            assert!(scratch.join(girpr_fast_resume::STATE_FILE).is_file());
+        }
+
+        // Unsupported recorded values are refused too, and say which one.
+        fp.biz = "unknown_channel".to_string();
+        let scratch = girpr_tempdir::TempDir::new("girpr_cli_resume", "biz");
+        seed_state(&scratch, &fp, STATE_VERSION, CONFIG_REVISION);
+        let dir = scratch.to_string_lossy().into_owned();
+        let err = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
+            .unwrap()
+            .into_ctx()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("recorded biz 'unknown_channel'"), "{err}");
+    }
+
+    #[test]
+    fn resume_still_runs_the_normal_validation() {
+        use girpr_fast_resume::{CONFIG_REVISION, STATE_VERSION};
+
+        let scratch = girpr_tempdir::TempDir::new("girpr_cli_resume", "validation");
+        let fp = recorded_fingerprint();
+        seed_state(&scratch, &fp, STATE_VERSION, CONFIG_REVISION);
+        let dir = scratch.to_string_lossy().into_owned();
+
+        // Environmental validation is unchanged even though the config came
+        // from the record.
+        let err = Args::try_parse_from([
+            "girpr",
+            "--game-path",
+            dir.as_str(),
+            "--resume",
+            "--jobs",
+            "0",
+        ])
+        .unwrap()
+        .into_ctx()
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("--jobs must be >= 1"), "{err}");
+
+        // Recorded audio and globs go through the same parsers as typed input.
+        let mut bad_audio = recorded_fingerprint();
+        bad_audio.audio = vec!["fr-fr".to_string()];
+        let scratch = girpr_tempdir::TempDir::new("girpr_cli_resume", "audio");
+        seed_state(&scratch, &bad_audio, STATE_VERSION, CONFIG_REVISION);
+        let dir = scratch.to_string_lossy().into_owned();
+        let err = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
+            .unwrap()
+            .into_ctx()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("unknown audio lang"), "{err}");
+
+        let mut bad_scope = recorded_fingerprint();
+        bad_scope.include = vec!["[".to_string()];
+        let scratch = girpr_tempdir::TempDir::new("girpr_cli_resume", "scope");
+        seed_state(&scratch, &bad_scope, STATE_VERSION, CONFIG_REVISION);
+        let dir = scratch.to_string_lossy().into_owned();
+        let err = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
+            .unwrap()
+            .into_ctx()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("bad glob '['"), "{err}");
+        assert!(scratch.join(girpr_fast_resume::STATE_FILE).is_file());
     }
 }

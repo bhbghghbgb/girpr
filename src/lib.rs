@@ -195,11 +195,14 @@ pub mod test_support {
             dry_run: false,
             print_plan: false,
             plan_out: None,
+            plan_out_requested: false,
             purge_after: false,
             purge_before: false,
             output: crate::report::OutputFormat::Text,
             hyp_base_override: None,
             sophon_base_override: None,
+            fast_resume: false,
+            resume: false,
             backoff: BackoffPolicy::none(),
         }
     }

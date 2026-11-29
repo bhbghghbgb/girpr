@@ -661,6 +661,13 @@ authority for them. This table records what each code means in this design.
 | `4` | `--check-only` found damage |
 | **`5`** | **a manually requested enforcement limit was exceeded** |
 
+The fast-resume opt-ins add **no new exit code**; README's "Machine contracts"
+section is the authority for this table and for these classes. A config mismatch
+under `--fast-resume`, a missing / corrupt / incompatible record under `--resume`,
+and combining `--resume` with any output-affecting flag (or with `--fast-resume`)
+are usage class `1`. A record write / commit failure is write class `3`. A failed
+record delete is a warning only, never a run failure.
+
 **Why `5` and not `1`.** The instinct is that a flag check is a usage error. It
 is not: **the API has to be fetched first**, and whether a limit is exceeded is
 only knowable from the server's answer. `--max-files 0` against an empty plan is
@@ -742,6 +749,15 @@ question a budget asks.
 | `local_manifest=ok\|unavailable` | a local `config.ini` version was known and `getBuild(local)` was therefore attempted. `unavailable` means the reuse map was empty, so every chunk downloaded — the one degradation that moves `download_bytes` and the plan's estimate while still exiting `0` |
 | `purge_errors=<N>` | the purge walk or a candidate stat failed `N` times, so the delete total is only a lower bound. Emitted only when non-zero, independent of any ceiling — a failed stat is reportable even on an unflagged-cleanup run. Taken from the finished plan on the caller thread, never from a rayon worker |
 | `purge_hidden=<N>` | `N` on-disk paths the active scope hid from the purge walk (a count of paths, not bytes). Emitted only when non-zero |
+| `resume_state=written\|reused\|updated\|discarded` | a run that passed `--fast-resume` or `--resume` **and** committed its session record, rolled the whole-record target, or rolled a manifest identity. `discarded` is the whole-record gate: on `--resume` no record is written; on `--fast-resume` a fresh one is written for the new target. A changed manifest identity or a disappeared required manifest is a scoped roll that keeps the record and reports `updated` (also when no row changed); no new key was added for it. Absent on a plain run and on any run that neither committed nor rolled |
+| `resume_skipped=<N>` | same condition: files whose recorded verification still held, skipped without being read (`0` on a whole-record roll; a scoped manifest roll can still skip the subsystems whose identity did not change). Absent on a plain run |
+
+The two fast-resume keys follow the same flag-driven discipline as every key
+above; README's "Machine contracts" section and **Fast resume — session record**
+there are the authority for their exact contract. The unflagged discard of a
+record is a stderr warning only and adds no `SUMMARY` key, so a plain run's line
+stays byte-identical; the delete itself waits for a successful return, and a
+fatal error leaves the record in place.
 
 `download_bytes` is **not** in this table: it is one of the fixed keys, and it is
 the **settled** download figure — the bytes of the files that were actually

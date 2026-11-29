@@ -58,6 +58,7 @@ pub mod purge;
 pub mod reuse;
 pub mod scan;
 pub mod scope;
+pub(crate) mod session;
 #[cfg(test)]
 pub(crate) mod test_support;
 
@@ -66,8 +67,8 @@ pub use phases::metadata::Meta;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 
 use anyhow::Context;
 
@@ -108,22 +109,23 @@ pub async fn run(ctx: RunCtx) -> Result<(Summary, RunExit), RunFailure> {
     // The counters accumulate across both halves and an early plan return still
     // has to hand them back, so `run` owns the `Summary` and lends it out.
     let mut summary = Summary::default();
-    let phase = match plan_phase(&ctx, &mut summary).await? {
-        PlanOutcome::Finished(code) => {
-            run_timer.finish();
-            return Ok((summary, code));
-        }
-        PlanOutcome::Ready(phase) => *phase,
-    };
-    match execute_phase(&ctx, phase, summary).await {
-        Ok(result) => {
-            run_timer.finish();
-            Ok(result)
-        }
-        // The error path leaves the timer to its drop, which reports the run as
-        // incomplete rather than a completed run.
+    // The record is opened/discarded here, after argument validation and before
+    // any plan work. A bad CLI invocation cannot destroy evidence, and every
+    // plan-half return leaves whatever prepare decided untouched.
+    let mut session = session::prepare(&ctx)?;
+    // Both halves are captured so the one `Ok` gate can own the plain run's
+    // deferred discard. A fatal `Err` from either half leaves the record
+    // untouched, and the timer's drop reports the run as incomplete.
+    let outcome = match plan_phase(&ctx, &mut summary, &mut session).await {
+        Ok(PlanOutcome::Finished(code)) => Ok((summary, code)),
+        Ok(PlanOutcome::Ready(phase)) => execute_phase(&ctx, *phase, summary, &mut session).await,
         Err(e) => Err(e),
+    };
+    if outcome.is_ok() {
+        session::finish_pending_discard(&session);
+        run_timer.finish();
     }
+    outcome
 }
 
 /// Everything the plan half decided, handed to the execute half unchanged.
@@ -142,8 +144,11 @@ struct PlanPhase {
     /// The HTTP client the manifests were fetched with. The repair loop reuses
     /// it rather than constructing a second one.
     http: reqwest::Client,
-    /// The work list, shared with the repair loop. The post-phase purge reads it.
-    plan: Arc<RepairPlan>,
+    /// The work list after the fast-resume filter, shared with the repair loop
+    /// and the check-only verifier. `PROGRESS total` from `repair_all` reflects
+    /// this list; `SUMMARY total` stays the full plan's length, which the plan
+    /// half used for purge keep-sets and publishing before this view was made.
+    filtered_plan: Arc<RepairPlan>,
     /// The up-front purge candidates, when a purge or `--print-plan` asked for
     /// them. Shared rather than cloned: the before pass hands the blocking
     /// delete task the same plan the post-phase later reads.
@@ -168,6 +173,17 @@ struct PlanPhase {
     /// The post phase reads it; this commit only lists it (commits 7/8 spend
     /// bytes and publish the marker block from it).
     persistent: Option<Arc<persistent::PersistentState>>,
+    /// The fast-resume recorder, `None` when no writable session opted in.
+    /// Shared with every file task and the persistent tasks; read once more by
+    /// the store at the end of the execute half.
+    recorder: Option<session::Recorder>,
+    /// Best-effort identity observations from the plan-phase fetch, needed by
+    /// the store to write the session's live target row.
+    observations: session::TargetObservations,
+    /// Per-manifest identities and their verified-rel owners, derived from the
+    /// same already-fetched values. The store records them and the recorder
+    /// uses the owners map to tag each row; no new network request is made.
+    manifest_observations: session::ManifestObservations,
 }
 
 /// How [`plan_phase`] ends.
@@ -196,7 +212,11 @@ enum PlanOutcome {
 /// `--plan-out` is the one write this half performs. It is the requested
 /// artifact, and it lands before the execute half so a write failure is exit `3`
 /// with nothing in the install mutated.
-async fn plan_phase(ctx: &RunCtx, summary: &mut Summary) -> Result<PlanOutcome, RunFailure> {
+async fn plan_phase(
+    ctx: &RunCtx,
+    summary: &mut Summary,
+    session: &mut session::Session,
+) -> Result<PlanOutcome, RunFailure> {
     // Read-only modes must not write anything: `--dry-run` logs actions only,
     // `--check-only` verifies only.
     // NOTE: `game_dir` is NOT created here. `create_dir_all` lives in the
@@ -231,10 +251,71 @@ async fn plan_phase(ctx: &RunCtx, summary: &mut Summary) -> Result<PlanOutcome, 
     // 3. manifests (latest, per-manifest prefix kept), local chunk map and both
     // best-effort stale lists — four independent network phases under one
     // shared client and budget. The sweep target is derived here, before any
-    // write, by subtracting every live chunk path from their union.
+    // write, by subtracting every live chunk path from their union. The two
+    // observed identity values (deprecated-list hash, patch-build identity)
+    // come back with them; they are the last best-effort answers this run gets.
     let http = meta.hyp.http();
-    let (per_manifest, local_map, stale, persistent_fetched) =
+    let (per_manifest, local_map, stale, persistent_fetched, observations) =
         fetch_plan_network(ctx, &meta, &http, summary).await?;
+
+    // Fold the already-fetched values into per-manifest identities and the
+    // verified-rel owner map. This is pure: no new request, no full response
+    // retained. The persistent plan's asset owners are added inside
+    // `build_and_assert_plan`, where that authoritative plan first exists.
+    let mut manifest_observations =
+        session::manifest_observations_of(&meta, &per_manifest, &observations);
+
+    // The live target check runs here — after every observation is in, still in
+    // the plan phase and before any mutation. A roll discards the record and
+    // this run proceeds normally; a missing observation never counts as a roll.
+    if let Some(recorded) = session.recorded_target() {
+        let fresh = session::target_identity_of(ctx, &meta, &observations);
+        let differences = session::identity_differences(&fresh, recorded);
+        if !differences.is_empty() {
+            tracing::warn!(
+                fields = %differences.join(", "),
+                "fast-resume record discarded: the live target rolled"
+            );
+            session.note_target_roll();
+            // The roll is a flag-only `SUMMARY` key on an opted-in run. Set it
+            // here as well as in `finish_with_store` so a plan-half exit (a
+            // ceiling, or `--print-plan`) reports the discard too.
+            if ctx.fast_resume || ctx.resume {
+                summary.flags.resume_state = Some("discarded");
+                summary.flags.resume_skipped = Some(0);
+            }
+            // `--fast-resume` records the new target; its CLI config is still
+            // current. `--resume` must stay discarded: its config came from
+            // the record just deleted and has to be re-supplied next time.
+            if ctx.fast_resume {
+                session.fresh_after_roll();
+            }
+        }
+    }
+
+    // Per-manifest roll: compare the fresh identities with the ones the
+    // record holds. This runs only for a still-reused record — a whole-record
+    // roll above has already discarded it and cleared its identities. A key
+    // whose digest changed, or a required-family key that disappeared, drops
+    // only that manifest's verified rows; a brand-new key adds an identity
+    // row and drops nothing. The best-effort `patch:patch` observation is
+    // carried forward by `store` when its fetch failed, so its absence is not
+    // a roll. No database delete and no `resume_state=discarded` here: under
+    // `--resume` the run continues with the same config and record.
+    if matches!(session.mode, session::SessionMode::Reuse { .. }) {
+        let roll = session::manifest_roll_of(&manifest_observations, session.recorded_manifests());
+        if roll.identities_changed {
+            session.manifest_rolled = true;
+        }
+        if !roll.changed.is_empty() {
+            let dropped = session.note_manifest_roll(&roll.changed);
+            // Match the stat guard: a read-only or plan-only run must not
+            // queue a delete it will never commit.
+            if !ctx.readonly() && !ctx.print_plan && !ctx.purge_only {
+                session.dropped_rows.extend(dropped);
+            }
+        }
+    }
 
     // 4. work list, purge candidates, scan, estimates, and the ceilings —
     // everything decided before a byte is written. The stale sweep target was
@@ -242,6 +323,7 @@ async fn plan_phase(ctx: &RunCtx, summary: &mut Summary) -> Result<PlanOutcome, 
     let Some(work) = build_and_assert_plan(PlanInputs {
         ctx,
         summary,
+        session,
         game_dir: &game_dir,
         root: root.as_ref(),
         meta: &meta,
@@ -249,6 +331,7 @@ async fn plan_phase(ctx: &RunCtx, summary: &mut Summary) -> Result<PlanOutcome, 
         local_map: &local_map,
         stale,
         persistent_fetched,
+        manifest_observations: &mut manifest_observations,
     })
     .await?
     else {
@@ -277,17 +360,30 @@ async fn plan_phase(ctx: &RunCtx, summary: &mut Summary) -> Result<PlanOutcome, 
         return Ok(PlanOutcome::Finished(RunExit::Success));
     }
 
+    // Only a writable session that opted in gets a recorder. A plain,
+    // read-only, discarded or plan-only run carries `None`, so every file task
+    // takes the no-op branch and an unflagged run is unchanged. The recorder
+    // is handed the owners map here so its call sites only ever pass a rel and
+    // an outcome: an unowned rel is skipped, never stored with a guess.
+    let recorder = session.should_store().then(|| {
+        Arc::new(Mutex::new(session::SessionRecorder::new(
+            manifest_observations.owners.clone(),
+        )))
+    });
     Ok(PlanOutcome::Ready(Box::new(PlanPhase {
         game_dir,
         meta,
         http,
-        plan: work.plan,
+        filtered_plan: work.filtered_plan,
         purge_plan: work.purge_plan.map(Arc::new),
         purge_keys: work.purge_keys,
         scan: work.scan,
         stale: work.stale,
         local_map,
         persistent: work.persistent,
+        recorder,
+        observations,
+        manifest_observations,
     })))
 }
 
@@ -296,7 +392,12 @@ async fn plan_phase(ctx: &RunCtx, summary: &mut Summary) -> Result<PlanOutcome, 
 /// This is an output bag for [`build_and_assert_plan`], not a new phase: the
 /// caller hands it straight to [`publish_plan`] and then to [`PlanPhase`].
 struct PlanWork {
+    /// The unfiltered work list: `SUMMARY total`, purge keep inputs and
+    /// `--plan-out` / `--print-plan` all read this, never the filtered view.
     plan: Arc<RepairPlan>,
+    /// The view the scan, the estimate and the repair loop read. Identical to
+    /// `plan` unless a reused session's stat guard removed verified rows.
+    filtered_plan: Arc<RepairPlan>,
     purge_plan: Option<PurgePlan>,
     purge_keys: Option<Arc<PurgeKeys>>,
     stale: Arc<[String]>,
@@ -344,6 +445,13 @@ async fn fetch_and_report(ctx: &RunCtx, game_dir: &Path) -> Result<Meta, RunFail
         }),
         ctx.output,
     );
+
+    // A metadata/network failure returned above never reaches here and
+    // therefore never touches the record. The live identity comparison waits
+    // for the plan-phase network fetch in `plan_phase`, so it can include the
+    // deprecated-list hash and the patch-build identity as well; under
+    // `--resume` a roll leaves the loaded config in `ctx` for this invocation
+    // only and the next run must be re-issued as a normal flagged run.
     Ok(meta)
 }
 
@@ -386,6 +494,7 @@ async fn fetch_plan_network(
         Arc<LocalChunkMap>,
         Arc<[String]>,
         Vec<ManifestInput>,
+        session::TargetObservations,
     ),
     RunFailure,
 > {
@@ -413,7 +522,13 @@ async fn fetch_plan_network(
         &meta.latest,
         meta.local_build.is_some(),
     );
-    let (per_manifest, fetched_local_map, deprecated, patch_deletes, persistent_fetched) = tokio::try_join!(
+    let (
+        per_manifest,
+        fetched_local_map,
+        deprecated,
+        (patch_deletes, patch_identity),
+        persistent_fetched,
+    ) = tokio::try_join!(
         manifest::fetch_latest(
             http,
             backoff,
@@ -442,14 +557,15 @@ async fn fetch_plan_network(
         async { Ok::<_, RunFailure>(load_deprecated(ctx, meta).await) },
         async {
             // Same gate as the legacy list: neither read-only mode reaches the
-            // sweep, so neither needs a patch-build round-trip. A failed fetch
-            // contributes no paths, exactly like `fetch_deprecated`.
+            // sweep, so neither needs a patch-build round-trip. A skipped or
+            // failed fetch contributes no paths and — importantly — no identity:
+            // absence is never positive evidence for a target roll.
             if ctx.print_plan || ctx.check_only {
                 tracing::debug!("read-only mode: not fetching the patch-build delete list");
-                return Ok::<_, RunFailure>(Vec::new());
+                return Ok::<_, RunFailure>((Vec::new(), None));
             }
             Ok::<_, RunFailure>(
-                match girpr_fetch::sophon::fetch_patch_deletes(
+                match girpr_fetch::sophon::fetch_patch_deletes_with_identity(
                     &meta.hyp,
                     backoff,
                     &meta.branch,
@@ -459,10 +575,10 @@ async fn fetch_plan_network(
                 )
                 .await
                 {
-                    Ok(list) => list,
+                    Ok((list, identity)) => (list, Some(identity)),
                     Err(e) => {
                         tracing::warn!("patch-build delete list unavailable: {e:#}");
-                        Vec::new()
+                        (Vec::new(), None)
                     }
                 },
             )
@@ -476,10 +592,22 @@ async fn fetch_plan_network(
             }
         },
     )?;
+    // A successful fetch yields `Some(list)` even when the list is empty; a
+    // skipped or failed one yields `None`. Hash only the former — the response
+    // has no version field, so its normalized content is the identity — then
+    // hand the names to the sweep as before (absence contributes no paths).
+    let observations = session::TargetObservations {
+        deprecated_list_hash: deprecated.as_deref().map(hash_deprecated_list),
+        patch_build: patch_identity,
+    };
     // The live set comes from the chunk manifests that were fetched above, not
     // from the patch manifest's own patch list. Both inputs were normalised at
     // their fetch boundaries, so the exemption is one exact string comparison.
-    let stale = build_stale_list(deprecated, patch_deletes, &per_manifest);
+    let stale = build_stale_list(
+        deprecated.unwrap_or_default().into(),
+        patch_deletes,
+        &per_manifest,
+    );
     let reuse_map = if current_install {
         manifest::reuse_map_from_latest(&per_manifest)
     } else {
@@ -503,7 +631,27 @@ async fn fetch_plan_network(
             "unavailable"
         });
     }
-    Ok((per_manifest, local_map, stale, persistent_fetched))
+    Ok((
+        per_manifest,
+        local_map,
+        stale,
+        persistent_fetched,
+        observations,
+    ))
+}
+
+/// SHA-256 of the normalized deprecated names in fetch order.
+///
+/// Length-prefixed so two different lists cannot collide by concatenation
+/// (`["ab", "c"]` vs `["a", "bc"]`). Called only for a successful fetch; an
+/// empty list is a real observation with a real hash, unlike a failure.
+fn hash_deprecated_list(list: &[String]) -> String {
+    let mut bytes = Vec::new();
+    for name in list {
+        bytes.extend_from_slice(&(name.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(name.as_bytes());
+    }
+    girpr_digest::sha256_hex(&bytes)
 }
 
 /// The inputs to [`build_and_assert_plan`]: the values `plan_phase` already
@@ -511,6 +659,9 @@ async fn fetch_plan_network(
 struct PlanInputs<'a> {
     ctx: &'a RunCtx,
     summary: &'a mut Summary,
+    /// The prepared session: the stat guard reads its verified rows in Reuse
+    /// mode and queues dropped rows here only for writable runs.
+    session: &'a mut session::Session,
     game_dir: &'a Path,
     root: Option<&'a util::PathRoot>,
     meta: &'a Meta,
@@ -521,6 +672,9 @@ struct PlanInputs<'a> {
     stale: Arc<[String]>,
     /// The three fetched-and-verified persistent manifests, when the query ran.
     persistent_fetched: Vec<ManifestInput>,
+    /// The manifest observations to complete with the persistent plan's asset
+    /// owners once that plan exists below.
+    manifest_observations: &'a mut session::ManifestObservations,
 }
 
 /// Step 4: the work list, the purge candidates, the scan, the download
@@ -537,6 +691,7 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
     let PlanInputs {
         ctx,
         summary,
+        session,
         game_dir,
         root,
         meta,
@@ -544,6 +699,7 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
         local_map,
         stale,
         persistent_fetched,
+        manifest_observations,
     } = inputs;
 
     // Build the persistent plan from already-verified bytes. Its input map is
@@ -563,6 +719,16 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
                 &base_md5,
                 source.as_deref(),
             )?;
+            // The authoritative (post-scope) asset rels are the ones the
+            // executor may prove. Tag them with their manifest's subsystem so
+            // the recorder can attribute a row without guessing. First wins.
+            manifest_observations.note_persistent_owners(
+                state
+                    .plan
+                    .assets
+                    .iter()
+                    .map(|asset| (asset.rel.as_str(), asset.source.as_str())),
+            );
             Some(Arc::new(state))
         }
         None => None,
@@ -615,6 +781,49 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
         }
     }
 
+    // Fast resume: stat every verified row once, then work on the complement
+    // of the survivors. `RepairPlan::filter` keeps the files whose rel is in
+    // the supplied set, so the set it must be handed here is the *work* —
+    // planned files minus the stat-validated (verified, to-be-skipped) ones.
+    // The full plan above still answers `SUMMARY total`, the purge keep
+    // inputs and plan publishing; only the scan, the estimate, the ceilings
+    // and the repair loop see this view. A plain/fresh/discarded run stats
+    // nothing and shares the full plan's `Arc`, so its numbers are unchanged.
+    let (filtered_plan, skipped) = if matches!(session.mode, session::SessionMode::Reuse { .. }) {
+        // `--dry-run`, `--check-only` and `--print-plan` never commit a store,
+        // so they must not queue rows for deletion even when the stat fails.
+        let queue_drops = !ctx.readonly() && !ctx.print_plan;
+        let survivors =
+            session::stat_validated_rels(game_dir, root, session, ctx.jobs, queue_drops).await;
+        // Fold the full plan once: a survivor that is in the plan is skipped
+        // (and counted), every other planned rel is work. A recorded rel that
+        // is no longer planned is neither: it must not inflate the count.
+        let mut work = HashSet::with_capacity(plan.len());
+        let mut skipped = 0usize;
+        for file in plan.files() {
+            if survivors.contains(&file.rel) {
+                skipped += 1;
+            } else {
+                work.insert(file.rel.clone());
+            }
+        }
+        (Arc::new(plan.filter(&work)), skipped)
+    } else {
+        (Arc::clone(&plan), 0)
+    };
+    if skipped > 0 {
+        // These files were proved correct in the recorded session: count them
+        // as skipped without reading them. `SUMMARY total` keeps the full
+        // count, set from `plan.len()` below.
+        summary
+            .files_skipped
+            .fetch_add(skipped as u64, Ordering::Relaxed);
+    }
+    // The store reports this figure separately from the ordinary
+    // `files_skipped` counter: it is the contribution of the recorded session
+    // alone, and only a successful store adds the `SUMMARY` key.
+    session.resume_skipped = skipped as u64;
+
     // The disk figures stat every planned file, and under `--scan` the scan
     // stats the same files as it reads them. Start the disk pass as a blocking
     // task before the scan so the two O(n) passes overlap on the blocking pool
@@ -644,13 +853,21 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
         })
     });
 
-    let scan = scan_if_requested(ctx, game_dir, root, &plan, local_map).await;
+    let scan = scan_if_requested(ctx, game_dir, root, &filtered_plan, local_map).await;
 
     // The estimate is a pure computation; the summary values it derives are
     // written once, here, in the same order and under the same conditions as
-    // before.
-    let (estimate, plan_summary) =
-        estimate_download(ctx, scan.as_deref(), &plan, game_dir, root, local_map);
+    // before. `full_files_total` keeps `SUMMARY total` on the unfiltered plan
+    // while the byte figures describe only the files this run will read.
+    let (estimate, plan_summary) = estimate_download(
+        ctx,
+        scan.as_deref(),
+        &filtered_plan,
+        plan.len() as u64,
+        game_dir,
+        root,
+        local_map,
+    );
     if let Some(bytes) = plan_summary.reported_bytes {
         tracing::info!("estimated download: {bytes} bytes");
         summary.flags.plan_download_bytes = Some(bytes);
@@ -686,7 +903,7 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
     };
     if !within_limits(
         ctx,
-        &plan,
+        &filtered_plan,
         purge_plan.as_ref(),
         estimate.bytes,
         persistent_files,
@@ -714,6 +931,7 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
 
     Ok(Some(PlanWork {
         plan,
+        filtered_plan,
         purge_plan,
         purge_keys,
         stale,
@@ -866,15 +1084,17 @@ async fn plan_work_and_purge(
 /// Overlapping the fetch means a run refused by the step 4.2 scope guard may
 /// have made this one advisory request before the refusal. The request is
 /// read-only and best-effort, and the guard's outcome and message are unchanged.
-async fn load_deprecated(ctx: &RunCtx, meta: &Meta) -> Arc<[String]> {
+///
+/// `Some(list)` means the fetch succeeded — even with an empty list — while
+/// `None` means it was skipped (read-only mode) or failed. Only `Some` becomes
+/// an identity observation; the delete behavior is unchanged either way.
+async fn load_deprecated(ctx: &RunCtx, meta: &Meta) -> Option<Vec<String>> {
     let wants_deprecated = !ctx.print_plan && !ctx.check_only;
     if wants_deprecated {
-        // The fetch hands back the shared list itself, so the sweep's blocking
-        // task can borrow the same elements for a reference bump.
         fetch_deprecated(&meta.hyp).await
     } else {
         tracing::debug!("read-only mode: not fetching the deprecated-file list");
-        Vec::new().into()
+        None
     }
 }
 
@@ -963,6 +1183,7 @@ fn estimate_download(
     ctx: &RunCtx,
     scan: Option<&ScanReport>,
     plan: &Arc<RepairPlan>,
+    full_files_total: u64,
     game_dir: &Path,
     root: Option<&util::PathRoot>,
     local_map: &Arc<LocalChunkMap>,
@@ -979,7 +1200,9 @@ fn estimate_download(
         PlanSummaryValues {
             reported_bytes: ctx.limits.download_bytes.map(|_| bytes),
             damaged_chunks: scan.map(|s| s.damaged_chunks),
-            files_total: plan.len() as u64,
+            // The full work list, not the filtered one: verified files were
+            // counted as skipped above but still belong to `SUMMARY total`.
+            files_total: full_files_total,
             limited: ctx.limits.is_active(),
         },
     )
@@ -1021,7 +1244,9 @@ fn within_limits(
 /// Both consumers of the disk figures need the same table: the `PLAN` line and
 /// the `--plan-out` document. Compute it when either was asked for, so the
 /// document is written for a run that does the work as well as for
-/// `--print-plan`.
+/// `--print-plan`. Publishing reads `work.plan`, the **full** work list: a
+/// reused session's verified files are skipped by the scan and the repair
+/// loop, but the published artifact still describes the whole install.
 #[allow(clippy::expect_used)] // each `disk` use is under a flag that made `build_and_assert_plan` compute it
 async fn publish_plan(ctx: &RunCtx, work: &PlanWork) -> Result<(), RunFailure> {
     let plan = &work.plan;
@@ -1108,18 +1333,22 @@ async fn execute_phase(
     ctx: &RunCtx,
     phase: PlanPhase,
     mut summary: Summary,
+    session: &mut session::Session,
 ) -> Result<(Summary, RunExit), RunFailure> {
     let PlanPhase {
         game_dir,
         meta,
         http,
-        plan,
+        filtered_plan,
         purge_plan,
         purge_keys,
         scan,
         stale,
         local_map,
         persistent,
+        recorder,
+        observations,
+        manifest_observations,
     } = phase;
     let readonly = ctx.readonly();
 
@@ -1167,7 +1396,7 @@ async fn execute_phase(
             &game_dir,
             &meta.config.exe_file_name,
             root.as_ref(),
-            &plan,
+            &filtered_plan,
             scan,
             persistent.as_deref(),
             summary,
@@ -1202,6 +1431,7 @@ async fn execute_phase(
             &meta.config.exe_file_name,
             state,
             summary,
+            recorder.as_ref(),
         )
         .await;
     }
@@ -1213,10 +1443,11 @@ async fn execute_phase(
             http,
             game_dir: game_dir.to_path_buf(),
             root,
-            plan: Arc::clone(&plan),
+            plan: Arc::clone(&filtered_plan),
             local_map,
             scan,
             summary,
+            recorder: recorder.clone(),
             jobs: ctx.jobs,
             chunk_window: ctx.chunk_window,
             dry_run: ctx.dry_run,
@@ -1233,7 +1464,17 @@ async fn execute_phase(
     if let Some(code) =
         failed_file_outranks_limit(summary.files_failed.load(Ordering::Relaxed), limit)
     {
-        return Ok((summary, code));
+        return finish_with_store(
+            ctx,
+            session,
+            recorder,
+            &meta,
+            &observations,
+            &manifest_observations,
+            &game_dir,
+            summary,
+            code,
+        );
     }
 
     // 7. post phase, when the run actually mutates the install or lists what a
@@ -1241,7 +1482,7 @@ async fn execute_phase(
     let mutates = !readonly;
     let lists_dry_run = ctx.dry_run && !ctx.check_only && !ctx.print_plan;
     if mutates || lists_dry_run {
-        return run_post(
+        let (summary, code) = run_post(
             ctx,
             &game_dir,
             purge_keys,
@@ -1250,10 +1491,74 @@ async fn execute_phase(
             persistent.as_deref(),
             summary,
         )
-        .await;
+        .await?;
+        return finish_with_store(
+            ctx,
+            session,
+            recorder,
+            &meta,
+            &observations,
+            &manifest_observations,
+            &game_dir,
+            summary,
+            code,
+        );
     }
 
-    Ok((summary, RunExit::Success))
+    finish_with_store(
+        ctx,
+        session,
+        recorder,
+        &meta,
+        &observations,
+        &manifest_observations,
+        &game_dir,
+        summary,
+        RunExit::Success,
+    )
+}
+
+/// Commit the session while the install lock is still held, then hand back the
+/// run's outcome.
+///
+/// Every successful `execute_phase` return goes through here — success, the
+/// per-file exit 3 and the runtime exit 5 — so the store sees the same live
+/// filesystem the repair just finished and no other run can change it between
+/// a gate and its row. A fatal `Err` and the early `--check-only` /
+/// `--purge-only` returns never reach this function. A gated session has no
+/// store outcome, so no resume key is added to an unflagged `SUMMARY`.
+#[allow(clippy::too_many_arguments)]
+fn finish_with_store(
+    ctx: &RunCtx,
+    session: &session::Session,
+    recorder: Option<session::Recorder>,
+    meta: &Meta,
+    observations: &session::TargetObservations,
+    manifest_observations: &session::ManifestObservations,
+    game_dir: &Path,
+    mut summary: Summary,
+    code: RunExit,
+) -> Result<(Summary, RunExit), RunFailure> {
+    let outcome = session::store(
+        ctx,
+        session,
+        recorder,
+        meta,
+        observations,
+        manifest_observations,
+        game_dir,
+    )?;
+    if session.rolled && (ctx.fast_resume || ctx.resume) {
+        // A roll reports `discarded` even where `--fast-resume` has just
+        // written a fresh record for the new target: the record that described
+        // the old one is gone, and that is the state change worth reporting.
+        summary.flags.resume_state = Some("discarded");
+        summary.flags.resume_skipped = Some(0);
+    } else if let Some(outcome) = outcome {
+        summary.flags.resume_state = Some(outcome.state);
+        summary.flags.resume_skipped = Some(outcome.skipped);
+    }
+    Ok((summary, code))
 }
 
 /// Step 5 of the execute half: create `game_dir` when the run may write, then
@@ -1545,6 +1850,11 @@ fn install_run_limits(ctx: &RunCtx, summary: &mut Summary) {
 }
 
 /// Step 6: the repair loop.
+///
+/// `repair_all` sizes its `PROGRESS total` from the plan it is handed, which is
+/// the fast-resume-filtered view: verified files are not attempted and do not
+/// appear in that total. `SUMMARY total` was fixed earlier from the full plan,
+/// so the two figures differ only when a session was actually reused.
 async fn run_repair(ctx: &RunCtx, mut inputs: file::RepairInputs) -> Summary {
     install_run_limits(ctx, &mut inputs.summary);
     tracing::info!(
@@ -1707,23 +2017,27 @@ fn finish(outcome: phases::post::PostOutcome, summary: &mut Summary) -> RunExit 
 /// Best-effort: the list is advisory, so a failed call only warns and the run
 /// continues with nothing to delete.
 ///
+/// `Some` (even `Some(Vec::new())`) is a successful fetch; `None` is a failure.
+/// That distinction feeds the fast-resume identity check: a failure is never
+/// positive evidence for a roll, while an empty answer is a real observation.
+///
 /// Each name is normalised to the `/` form once, here, because the post-phase
 /// scope gate and the delete sink must compare the same string. A name that is
 /// not a plain relative path is dropped with a warning: it is a delete sink, so
 /// it is never followed.
-async fn fetch_deprecated(hyp: &HypClient) -> Arc<[String]> {
+async fn fetch_deprecated(hyp: &HypClient) -> Option<Vec<String>> {
     match hyp.deprecated_files().await {
         Ok(mut list) => {
             // Filter in place: the fetch already allocated the `Vec`, and the
             // retain reuses its buffer instead of collecting the survivors
-            // into another one. The `Arc<[String]>` copies the survivors into
-            // its own buffer; its header means it cannot reuse the `Vec`'s.
+            // into another one. The caller converts to `Arc<[String]>` once
+            // for the sweep; its header cannot reuse the `Vec`'s buffer.
             normalize_deprecated(&mut list);
-            list.into_iter().collect()
+            Some(list)
         }
         Err(e) => {
             tracing::warn!("deprecated list unavailable: {e:#}");
-            Vec::new().into()
+            None
         }
     }
 }
@@ -1753,8 +2067,8 @@ fn normalize_deprecated(list: &mut Vec<String>) {
 mod tests {
     use super::{
         RunExit, Summary, build_stale_list, failed_file_outranks_limit, fetch_deprecated, finish,
-        normalize_deprecated, note_stopped, phases, prepare_install, reuse_from_latest,
-        spawn_blocking_traced,
+        hash_deprecated_list, normalize_deprecated, note_stopped, phases, prepare_install,
+        reuse_from_latest, spawn_blocking_traced,
     };
     use crate::Biz;
     use crate::hyp::HypClient;
@@ -1913,13 +2227,48 @@ mod tests {
         )
         .expect("build the stub client");
 
-        let list = fetch_deprecated(&hyp).await;
+        let list = fetch_deprecated(&hyp)
+            .await
+            .expect("the server answered successfully");
 
         assert_eq!(
             &list[..],
             ["old/legacy.dll", "kept/file.dat", "a/b/c.dat"],
             "the fetch drops unsafe names and hands on / forms in input order"
         );
+    }
+
+    /// A failed deprecated fetch is `None`, not an empty success: only a real
+    /// answer may become an identity observation.
+    #[tokio::test]
+    async fn fetch_deprecated_reports_failure_as_none() {
+        let server = crate::test_http::serve_bodies(vec![
+            r#"{"retcode":-1,"message":"busy","data":null}"#,
+            r#"{"retcode":-1,"message":"busy","data":null}"#,
+        ])
+        .await;
+        let hyp = HypClient::new_with_bases(
+            Biz::Hk4eGlobal,
+            server.uri(),
+            "http://sophon.test/api".into(),
+            BackoffPolicy::none(),
+        )
+        .expect("build the stub client");
+        assert!(fetch_deprecated(&hyp).await.is_none());
+    }
+
+    /// The content hash is over normalized names in fetch order, length-prefixed
+    /// so distinct lists cannot collide by concatenation.
+    #[test]
+    fn deprecated_list_hash_depends_on_the_exact_normalized_list() {
+        let one = vec!["ab".to_string(), "c".to_string()];
+        let two = vec!["a".to_string(), "bc".to_string()];
+        assert_ne!(hash_deprecated_list(&one), hash_deprecated_list(&two));
+        assert_eq!(
+            hash_deprecated_list(&one),
+            hash_deprecated_list(&one.clone())
+        );
+        assert_ne!(hash_deprecated_list(&[]), hash_deprecated_list(&one));
     }
 
     /// The sweep target is the union of both advisory lists, minus whatever the

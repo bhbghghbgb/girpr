@@ -282,6 +282,25 @@ impl RepairPlan {
             .map(|(index, file)| (FileId::new(index), file))
     }
 
+    /// A view of this plan holding only the files whose `rel` is in `keep`.
+    ///
+    /// Plan order and the latest tag are preserved; the file-list fingerprint
+    /// is recomputed through `Self::new`, so a scan taken from the returned
+    /// plan validates against it and not against the original. The original is
+    /// left untouched: the full work list still answers `SUMMARY total`, purge
+    /// keep-sets and plan publishing, while the filtered view is what a scan
+    /// and a repair loop read.
+    pub fn filter(&self, keep: &HashSet<String>) -> Self {
+        Self::new(
+            self.latest.clone(),
+            self.files
+                .iter()
+                .filter(|f| keep.contains(&f.rel))
+                .cloned()
+                .collect(),
+        )
+    }
+
     /// A plan from its parts, for inspectors and tests that already hold the
     /// file list. Production builds the plan through [`build_plan`]; this
     /// constructor bypasses its filtering, sorting and validation, so a caller
@@ -853,6 +872,55 @@ mod tests {
         // First manifest wins the prefix.
         assert_eq!(plan.files[0].url_prefix.as_ref(), "http://x");
         assert_eq!(plan.expected_rels().count(), 1);
+    }
+
+    /// Filtering keeps the surviving files in plan order, keeps the latest tag
+    /// and recomputes the fingerprint. A scan taken from the filtered view must
+    /// match that view, not the full plan it came from.
+    #[test]
+    fn a_filtered_plan_keeps_order_and_tag_but_changes_its_fingerprint() {
+        let per = vec![(
+            "http://x".to_string(),
+            vec![
+                manifest_file("c.dat", 3, vec![]),
+                manifest_file("a.dat", 1, vec![chunk("ca", 0, 1)]),
+                manifest_file("b.dat", 2, vec![]),
+            ],
+        )];
+        let full = build_plan(per, &HashSet::new(), "5.0", &PathScope::default()).unwrap();
+        let kept: HashSet<String> = ["c.dat".to_string(), "a.dat".to_string()]
+            .into_iter()
+            .collect();
+
+        let filtered = full.filter(&kept);
+        let rels: Vec<&str> = filtered.iter().map(|(_, f)| f.rel.as_str()).collect();
+        assert_eq!(rels, vec!["a.dat", "c.dat"], "plan order is preserved");
+        assert_eq!(filtered.latest(), full.latest(), "the tag is preserved");
+        assert_eq!(filtered.file(FileId::new(1)).unwrap().size, 3);
+        assert_ne!(filtered.fingerprint(), full.fingerprint());
+        assert_eq!(
+            filtered.fingerprint(),
+            RepairPlan::from_files(
+                "5.0",
+                vec![
+                    full.file(FileId::new(0)).unwrap().clone(),
+                    full.file(FileId::new(2)).unwrap().clone(),
+                ]
+            )
+            .fingerprint(),
+            "the fingerprint is recomputed from the surviving file list"
+        );
+        // The full plan is untouched: the same fingerprint as before the call.
+        assert_eq!(full.len(), 3);
+        assert_eq!(
+            full.iter().map(|(_, f)| f.rel.as_str()).collect::<Vec<_>>(),
+            vec!["a.dat", "b.dat", "c.dat"]
+        );
+
+        let nothing = full.filter(&HashSet::new());
+        assert!(nothing.is_empty());
+        assert_eq!(nothing.latest(), "5.0");
+        assert_ne!(nothing.fingerprint(), filtered.fingerprint());
     }
 
     /// A manifest path is server data. Anything that can leave `game_dir` is

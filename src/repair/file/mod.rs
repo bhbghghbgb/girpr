@@ -92,6 +92,7 @@ use girpr_chunk_cost::nonneg;
 use girpr_repair_policy::{Mode, RepairMode, resolve_mode};
 use girpr_util_io::{PIECE, copy_within_bounded, scratch as scratch_buf, zero_bounded};
 
+use super::session::{Recorder, RecorderOutcome, note_outcome};
 use crate::repair::scan::ScanReport;
 use girpr_chunk_verify::Verdict;
 use girpr_repair_plan::{FileId, LocalChunkMap, PlannedFile, RepairPlan, validate_chunk_ranges};
@@ -345,6 +346,9 @@ pub(crate) struct RepairInputs {
     pub(super) local_map: Arc<LocalChunkMap>,
     pub(super) scan: Option<Arc<ScanReport>>,
     pub(super) summary: Summary,
+    /// Fast-resume recorder. `None` on an unflagged run, so noting an outcome
+    /// is a no-op and the loop's behavior is unchanged.
+    pub(super) recorder: Option<Recorder>,
     pub(super) jobs: usize,
     /// Concurrent chunk writes inside one file, validated by the CLI.
     pub(super) chunk_window: usize,
@@ -371,6 +375,7 @@ pub async fn repair_all(inputs: RepairInputs) -> Summary {
         local_map,
         scan,
         summary,
+        recorder,
         jobs,
         chunk_window,
         dry_run,
@@ -392,6 +397,7 @@ pub async fn repair_all(inputs: RepairInputs) -> Summary {
         local_map,
         scan,
         summary: summary.clone(),
+        recorder,
         dry_run,
         repair_mode,
         backoff,
@@ -440,6 +446,17 @@ async fn file_task(ctx: Arc<FileCtx>, idx: usize, total_files: usize) {
         tracing::debug!(thread = ?std::thread::current().id(), "picked up by file task");
         let started = std::time::Instant::now();
         let outcome = repair_one_file(&ctx, idx).await;
+        // Fast resume records only whole-file gates that actually passed. A
+        // dry run wrote nothing, a stop and a failure verified nothing, and an
+        // unflagged run has no recorder at all (a no-op).
+        let recorded = match &outcome {
+            Ok(Repaired::Skipped) => RecorderOutcome::Skipped,
+            Ok(Repaired::Repaired(_)) => RecorderOutcome::Repaired,
+            Ok(Repaired::DryRun) => RecorderOutcome::DryRun,
+            Ok(Repaired::Stopped) => RecorderOutcome::Stopped,
+            Err(_) => RecorderOutcome::Failed,
+        };
+        note_outcome(ctx.recorder.as_ref(), &ctx.plan.files()[idx].rel, recorded);
         // One per-file total, at debug: a chunk line per chunk would drown the
         // log, and the phase's own duration is already on its completion line.
         tracing::debug!(
@@ -672,6 +689,8 @@ struct FileCtx {
     /// The plan-phase scan, when `--scan` ran. Shared by every file task.
     scan: Option<Arc<ScanReport>>,
     summary: Arc<Summary>,
+    /// Fast-resume recorder, `None` unless a writable session opted in.
+    recorder: Option<Recorder>,
     dry_run: bool,
     /// How each file is repaired.
     repair_mode: RepairMode,
@@ -1200,6 +1219,7 @@ mod tests {
             local_map: Arc::new(LocalChunkMap::new()),
             scan: None,
             summary: Summary::new(),
+            recorder: None,
             jobs: 1,
             chunk_window: CHUNK_FETCH_WINDOW,
             dry_run: false,

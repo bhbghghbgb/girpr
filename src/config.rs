@@ -185,7 +185,16 @@ pub struct RunCtx {
     /// you do".
     pub print_plan: bool,
     /// `--plan-out <FILE>`: where to write the per-file plan JSON.
+    ///
+    /// The path is environmental: it is never recorded and is deliberately not
+    /// restored under `--resume`, so a resumed run publishes no artifact. The
+    /// *presence* of the request is output-affecting and lives in the separate
+    /// [`Self::plan_out_requested`] bit.
     pub plan_out: Option<PathBuf>,
+    /// Whether `--plan-out` was requested. Recorded and compared even though
+    /// `plan_out`'s path is not: under `--resume` this bit is restored from the
+    /// record while the path stays `None`.
+    pub plan_out_requested: bool,
     pub purge_after: bool,
     pub purge_before: bool,
     /// How the data plane is rendered: `key=value` lines (the default) or NDJSON.
@@ -198,6 +207,14 @@ pub struct RunCtx {
     /// binary-level e2e runs; explicit `Some` wins over env).
     pub hyp_base_override: Option<String>,
     pub sophon_base_override: Option<String>,
+    /// `--fast-resume`: record this run's config and verified files, reusing
+    /// compatible rows from an earlier session. The config still comes from
+    /// the flags; this recorder mode composes with every output flag.
+    pub fast_resume: bool,
+    /// `--resume`: take the output-affecting config from the recorded session.
+    /// Mutually exclusive with `--fast-resume` and with every output-affecting
+    /// flag; environmental flags remain settable.
+    pub resume: bool,
     /// Retry wait policy: production uses exponential backoff with jitter;
     /// tests use [`BackoffPolicy::none`] so retries are instant.
     pub backoff: BackoffPolicy,

@@ -7,16 +7,22 @@ after an intentional help change with
 $ girpr --help
 GI low-disk repair patcher
 
-Usage: girpr[EXE] [OPTIONS] --game-path <GAME_PATH> --biz <BIZ>
+Usage: girpr[EXE] [OPTIONS] --game-path <GAME_PATH>
 
 Options:
       --game-path <GAME_PATH>
           Game install directory (contains config.ini, *_Data, ...)
 
       --biz <BIZ>
-          Game biz / channel
+          Game biz / channel. Required on every run except `--resume`, where it comes from the recorded fingerprint instead
           
           [possible values: hk4e_cn, hk4e_global, hk4e_bilibili]
+
+      --fast-resume
+          Record this run's output-affecting configuration and verified files in `<game-dir>/girpr_fast_resume.redb`, reusing compatible rows from an earlier run. Composes with every other flag; an unflagged run discards the record with a warning
+
+      --resume
+          Resume from the session recorded in `<game-dir>/girpr_fast_resume.redb`: the configuration comes from the record, so no output-affecting flag may be passed. Environmental flags (path, concurrency, endpoints, output and logging) remain settable. A missing or incompatible record is a usage error
 
       --audio <AUDIO>
           Audio languages to keep (repeatable). If omitted, keeps current selection (falls back to `en-us` if the scan file is missing). Use `--audio none` for game-only (no audio); it overwrites the scan file with an empty list. `none` cannot be mixed with language codes

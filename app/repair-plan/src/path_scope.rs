@@ -98,6 +98,28 @@ impl PathScope {
     pub fn describe_excludes(&self) -> String {
         join_patterns(&self.excludes)
     }
+
+    /// The `--include` globs as written, one row per user-supplied pattern.
+    ///
+    /// Unlike [`Self::describe_includes`] this never joins with `", "`, so a
+    /// glob that itself contains `", "` stays one row. The fingerprint is built
+    /// from these rows: splitting the joined description would silently invent
+    /// two patterns for one glob.
+    pub fn written_includes(&self) -> Vec<String> {
+        self.includes
+            .iter()
+            .map(|p| p.written().to_owned())
+            .collect()
+    }
+
+    /// The `--exclude` globs as written, one row per user-supplied pattern.
+    /// See [`Self::written_includes`] for why the exact rows are exposed.
+    pub fn written_excludes(&self) -> Vec<String> {
+        self.excludes
+            .iter()
+            .map(|p| p.written().to_owned())
+            .collect()
+    }
 }
 
 fn join_patterns(patterns: &[Compiled]) -> String {
@@ -198,6 +220,16 @@ mod tests {
         assert!(s.is_visible("b/two.dat"));
         assert!(!s.is_visible("b/skip.dat"));
         assert!(!s.is_visible("c/three.dat"));
+    }
+
+    #[test]
+    fn written_rows_keep_a_glob_containing_comma_space_intact() {
+        let s = scope(&["a, b/*.dat", "plain.dat"], &["skip, me.dat"]);
+        assert_eq!(s.written_includes(), vec!["a, b/*.dat", "plain.dat"]);
+        assert_eq!(s.written_excludes(), vec!["skip, me.dat"]);
+        // The joined description is only for diagnostics and is lossy: it
+        // cannot tell one `a, b/*.dat` glob from two separate rows.
+        assert_eq!(s.describe_includes(), "a, b/*.dat, plain.dat");
     }
 
     #[test]

@@ -1015,6 +1015,7 @@ mod tests {
             local_map: Arc::new(LocalChunkMap::new()),
             scan: None,
             summary: Arc::new(Summary::new()),
+            recorder: None,
             dry_run: false,
             repair_mode: RepairMode::Temp,
             chunk_window: crate::repair::file::CHUNK_FETCH_WINDOW,

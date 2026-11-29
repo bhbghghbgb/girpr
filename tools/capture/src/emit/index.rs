@@ -265,17 +265,22 @@ pub fn digest_file(path: &Path, encoding: crate::hash::Encoding) -> std::io::Res
 /// operation needed.
 #[cfg(test)]
 pub(crate) mod walk_counter {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::cell::Cell;
 
-    static WALKS: AtomicUsize = AtomicUsize::new(0);
+    // Per-thread: `cargo test` runs this crate's unit tests on several threads
+    // in one process, and walks made by other tests must not inflate the count
+    // the walk-count test takes around its own close-out.
+    thread_local! {
+        static WALKS: Cell<usize> = const { Cell::new(0) };
+    }
 
     pub(crate) fn bump() {
-        WALKS.fetch_add(1, Ordering::Relaxed);
+        WALKS.with(|n| n.set(n.get() + 1));
     }
 
     /// Reset the tally and return what it was.
     pub(crate) fn take() -> usize {
-        WALKS.swap(0, Ordering::Relaxed)
+        WALKS.with(|n| n.replace(0))
     }
 }
 

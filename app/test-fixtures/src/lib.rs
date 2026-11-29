@@ -892,6 +892,10 @@ pub struct MockOpts {
     /// `DOWNLOAD_MODE_CHUNK`; `Some(s)` serves `s` verbatim, so a test can send
     /// `Some("")` to model the API omitting the field.
     pub download_mode: Option<String>,
+    /// The `getBuild` `build_id` advertised for the latest build. `None` serves
+    /// the fixture's stable id; a test changes it between sessions to roll the
+    /// recorded fast-resume target identity. The manifest bytes are unchanged.
+    pub build_id: Option<String>,
     /// Serve every chunk request as `500`. Models a reachable-but-broken origin,
     /// which is what exercises the retry/backoff paths (`--fail-fast`) without
     /// a dead host and its connection timeouts.
@@ -1281,7 +1285,7 @@ fn build_responses(
         "retcode": 0,
         "message": "OK",
         "data": {
-            "build_id": "build_test_001",
+            "build_id": opts.build_id.clone().unwrap_or_else(|| "build_test_001".to_string()),
             "tag": fx.latest_tag,
             "manifests": latest_manifests
         }

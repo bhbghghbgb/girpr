@@ -28,7 +28,7 @@ use girpr_proto::SophonPatchManifest;
 use prost::Message;
 
 use crate::budget::{ManifestBudget, ManifestPriority};
-use crate::hyp::{GameBranchPackage, HypClient};
+use crate::hyp::{GameBranchPackage, HypClient, PatchBuild, PatchBuildIdentity};
 use crate::retry::BackoffPolicy;
 use crate::sophon::filter::select_patch_manifests;
 use crate::sophon::stream::fetch_verified_blob;
@@ -56,7 +56,40 @@ pub async fn fetch_patch_deletes(
     budget: &ManifestBudget,
 ) -> Result<Vec<String>> {
     let build = hyp.get_patch_build(pkg).await?;
-    let client = hyp.http();
+    deletes_from_build(hyp.http(), build, backoff, audio_langs, ignore, budget).await
+}
+
+/// The same fetch, but also returns the identity carried by the *same*
+/// `getPatchBuild` response — `build_id`, `patch_id` and `tag`.
+///
+/// This is the variant the fast-resume target check needs. It deliberately
+/// makes **one** request: the identity is read off the response [`fetch_patch_deletes`]
+/// already fetches, never from a second round-trip. The existing wrapper stays
+/// intact for callers that only want the delete list.
+pub async fn fetch_patch_deletes_with_identity(
+    hyp: &HypClient,
+    backoff: &BackoffPolicy,
+    pkg: &GameBranchPackage,
+    audio_langs: &HashSet<String>,
+    ignore: &HashSet<String>,
+    budget: &ManifestBudget,
+) -> Result<(Vec<String>, PatchBuildIdentity)> {
+    let build = hyp.get_patch_build(pkg).await?;
+    let identity = PatchBuildIdentity::from(&build);
+    let deletes =
+        deletes_from_build(hyp.http(), build, backoff, audio_langs, ignore, budget).await?;
+    Ok((deletes, identity))
+}
+
+/// The delete-list half of the fetch, working on an already-fetched build.
+async fn deletes_from_build(
+    client: reqwest::Client,
+    build: PatchBuild,
+    backoff: &BackoffPolicy,
+    audio_langs: &HashSet<String>,
+    ignore: &HashSet<String>,
+    budget: &ManifestBudget,
+) -> Result<Vec<String>> {
     let selected = select_patch_manifests(&build, audio_langs, ignore);
     // Each blob charges a best-effort slot in the run-wide budget. The pool is
     // reserved away from the required branches, so a large patch build can
@@ -561,6 +594,49 @@ mod tests {
             budget.peak_bytes() <= game_len + audio_len,
             "at most two bodies in flight: {}",
             budget.peak_bytes()
+        );
+    }
+
+    /// The identity variant reads `build_id` / `patch_id` / `tag` off the same
+    /// `getPatchBuild` body and does not issue a second request for them.
+    #[tokio::test]
+    async fn identity_variant_returns_the_build_identity_with_one_request() {
+        use crate::hyp::PatchBuildIdentity;
+
+        let (body, checksum, len) = blob(vec![tag("7.1.0", &["old.dat"])]);
+        let blobs = server(vec![Reply::new(200, body)]);
+        let build = build_server(serde_json::json!([descriptor(
+            "game",
+            "m_game",
+            &checksum,
+            len,
+            &format!("{}/m", blobs.uri()),
+            ""
+        ),]));
+        let (deletes, identity) = fetch_patch_deletes_with_identity(
+            &client_for(&build.uri()),
+            &BackoffPolicy::none(),
+            &pkg(),
+            &HashSet::new(),
+            &HashSet::new(),
+            &ManifestBudget::new(),
+        )
+        .await
+        .expect("the build and its manifest are served");
+        assert_eq!(deletes, vec!["old.dat"]);
+        assert_eq!(
+            identity,
+            PatchBuildIdentity {
+                build_id: "b".into(),
+                patch_id: "p".into(),
+                tag: "7.2.0".into(),
+            },
+            "the identity comes from the getPatchBuild body"
+        );
+        assert_eq!(
+            build.requests().len(),
+            1,
+            "one getPatchBuild request, not two"
         );
     }
 

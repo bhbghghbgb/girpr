@@ -212,6 +212,29 @@ pub struct PatchBuild {
     pub manifests: Vec<PatchManifestMeta>,
 }
 
+/// The identity fields of a `getPatchBuild` response.
+///
+/// Kept separate from [`PatchBuild`] so a caller can carry the identity out of
+/// one response without cloning its manifest descriptors. Every field defaults
+/// upstream, so an empty string means "the server omitted it" — consumers treat
+/// that as absent rather than as evidence of a change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PatchBuildIdentity {
+    pub build_id: String,
+    pub patch_id: String,
+    pub tag: String,
+}
+
+impl From<&PatchBuild> for PatchBuildIdentity {
+    fn from(build: &PatchBuild) -> Self {
+        Self {
+            build_id: build.build_id.clone(),
+            patch_id: build.patch_id.clone(),
+            tag: build.tag.clone(),
+        }
+    }
+}
+
 /// One patch-manifest descriptor in a `getPatchBuild` response.
 ///
 /// NOTE(starward-parity): the shape matches [`ChunkManifestMeta`] except for

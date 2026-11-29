@@ -323,6 +323,12 @@ pub struct SummaryFlags {
     /// `omitted` only when `res_versions_streaming` was absent, so no
     /// `base_res_version_hash` marker could be rendered.
     pub persistent_base_hash: Option<&'static str>,
+    /// What a fast-resume session did with its state record: `written`,
+    /// `reused` or `updated`. Absent on an unflagged run.
+    pub resume_state: Option<&'static str>,
+    /// Files whose recorded verification still held, so no bytes were read
+    /// for them again. Absent on an unflagged run.
+    pub resume_skipped: Option<u64>,
 }
 
 /// One conditional `SUMMARY` entry.
@@ -455,6 +461,15 @@ pub(crate) fn conditional_extras(sum: &Summary) -> Vec<Extra> {
     }
     if let Some(s) = f.persistent_base_hash {
         out.word("persistent_base_hash", s);
+    }
+    // The resume keys are appended after the persistent group: like it, they
+    // are flag-only, so an unflagged run's tail ends exactly where it always
+    // did.
+    if let Some(s) = f.resume_state {
+        out.word("resume_state", s);
+    }
+    if let Some(n) = f.resume_skipped {
+        out.num("resume_skipped", n);
     }
     out.0
 }
