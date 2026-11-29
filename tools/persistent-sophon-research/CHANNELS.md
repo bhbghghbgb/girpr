@@ -97,8 +97,9 @@ documents. `README.md` §2.3 records the earlier res+data-only measurement.
 Recognised keys: `remoteName`, `md5`, `hash` (XXH64 hex), `fileSize` on every
 row; extra tolerated keys `category` (496 res rows), `isPatch` (10 res + 1 data
 row), `localName` (2 res rows). Row counts: 2631 res + 533 data + 4 silence =
-**3168 rows per biz** (the silence count is new; the earlier count in docs/03 §7 ("3,164") covered only
-res+data). All three biz serve byte-identical manifests at this revision.
+**3168 rows per biz** (the silence count is new; the 2026-11-23 probe's
+"3,164" covered only res+data, as recorded in `README.md` §2.3). All three biz
+serve byte-identical manifests at this revision.
 
 ## Samples committed for the offline tests
 
