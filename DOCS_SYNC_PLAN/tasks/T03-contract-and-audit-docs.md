@@ -56,6 +56,10 @@ README (T01), D01–D03 (T02), the capture docs (T04) or code comments (T05/T09)
 - Do not weaken the bridge spec's preconditions (`exit 0`,
   `local_manifest != unavailable`, `scoped=1`, `config_bumped=0`).
 - Do not convert D05's redacted example URLs into invented live URLs.
+- Apply `README.md` § "Volatility policy": keep D06's symbol-based policy (it
+  is already the right model), and do not refresh bare counts or `path:line`
+  pointers in D04/D05 when a section name, flag name or targeted search says the
+  same thing. Exit codes and SUMMARY keys are contracts, not inventory counts.
 - D04/D05/D06 have no external URLs; do not add checked ones unless a claim
   genuinely needs an outside source.
 

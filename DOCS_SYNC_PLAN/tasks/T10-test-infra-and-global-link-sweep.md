@@ -66,6 +66,11 @@ instead of a new implementation batch here.
 - Do not hand-edit generated `*-short/` extracts to change a fact.
 - Do not invent a replacement URL or revision. Unverifiable items stay and are
   reported with the reason.
+- Apply `README.md` § "Volatility policy": the availability table belongs in
+  the implementor's report, not in a new permanent link inventory that would
+  start rotting on day one. Fix links in place, prefer semantic anchors and
+  targeted searches over `path:line` pointers, and do not add counts or file
+  inventories to docs as a way to describe a stable rule.
 - No references to this plan package or `FINDINGS.md` may be introduced.
 
 ## Proposed commit breakdown

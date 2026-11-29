@@ -138,6 +138,12 @@ No external reference is updated from memory or from the findings report alone.
   submodule's checked-out commit is the local ground truth. Never claim a
   local clone contains code that only exists upstream, and never edit submodule
   working trees as part of a docs task.
+- **Prefer a stable reference over a pinned literal.** A SHA-pinned link is
+  acceptable when a claim genuinely needs a specific historical revision, but
+  if the same code can be found at the current revision by a symbol name or a
+  targeted `rg`/`git grep` query, use that instead. Do not chase a "latest"
+  commit merely to refresh a line number that a targeted search would make
+  unnecessary.
 - **Do not invent** a commit hash, tag, date, line number, URL or version. Every
   new fact needs a source the session actually read. When a revision cannot be
   verified (offline, rate limited, renamed repository), leave the reference
@@ -170,6 +176,16 @@ These go into every implementing brief:
 - Do not delete evidence: research notes, recorded findings and sample-failure
   documents may be condensed, merged or marked historical, but the evidence
   they carry must survive somewhere in the workspace. Record where it went.
+- **Do not create volatile documentation.** When rewriting or adding prose or
+  comments, prefer semantic anchors (function/type/section names, headings,
+  contract names) and a targeted search string that survives edits and moves
+  over bare `path:line` pointers, bare counts, file inventories and "latest"
+  labels. A SHA-pinned link is allowed when a claim must refer to a particular
+  historical revision, but avoid it when a symbol/query finds the same code at
+  the current revision. If a number is genuinely load-bearing (a schema version,
+  an exit code, a pinned measurement), let one authority own it and state how
+  to re-derive it; do not copy it into several documents, and do not introduce a
+  new count merely to describe something a search or a pointer can identify.
 - Do not add comments, tests, or permanent docs that reference these plan files
   or `FINDINGS.md`; both are temporary.
 - Do not edit `STATE.md` or other orchestration files.
@@ -184,6 +200,9 @@ These go into every implementing brief:
   rewrite or a file move.
 - Verify cross-document agreement: the same claim must not appear with two
   different numbers, spellings or authority levels in the batch's subsystem.
+- Check that the batch did not introduce new volatile facts: bare counts,
+  `path:line` pointers that could be symbol names, duplicated version/measurement
+  values, or SHA pins used where a targeted search would be more durable.
 - Recommendations are non-blocking follow-ups only; do not implement them.
 - Report which tasks are kept, fixed, or reverted so state can be updated.
 
@@ -215,10 +234,15 @@ The sweep must:
 6. Confirm that no code or permanent document references this plan package or
    `FINDINGS.md`, and that no behaviour, published output or test contract was
    changed by a docs-only effort.
-7. Run the documentation-adjacent gates the repository defines (for example
+7. Check that the effort did not create a new class of volatile documentation:
+   count-heavy inventories, newly added `path:line` pointers where a symbol
+   would do, repeated version/measurement literals, or SHA pins that exist only
+   to preserve a line number. Turn a volatile reference into a stable one where
+   that is small and unambiguous; otherwise record a follow-up.
+8. Run the documentation-adjacent gates the repository defines (for example
    CLI help snapshots/goldens and the relevant `cargo nextest` targets) and
    report their outcome.
-8. Fix small, unambiguous problems in place with one dedicated commit; turn
+9. Fix small, unambiguous problems in place with one dedicated commit; turn
    anything structural into a follow-up for the orchestrator instead.
 
 The orchestrator records the sweep outcome and commit scope in `STATE.md` under

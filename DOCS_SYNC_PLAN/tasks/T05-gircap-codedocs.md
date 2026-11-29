@@ -53,6 +53,9 @@ prose docs (T04), girsync (T06/T07) or product comments (T09).
   key or control flow changes. A no-op reformat that moves code is not allowed
   in this task.
 - Do not reference this plan package or `FINDINGS.md` from a comment.
+- Apply `README.md` § "Volatility policy" to comments: state the current fact
+  and a stable symbol lookup, not a line number, a count, a file inventory or a
+  "lived in `run.rs`" migration story.
 - Do not "fix" a code/comment mismatch by changing the code; report it.
 
 ## Proposed commit breakdown

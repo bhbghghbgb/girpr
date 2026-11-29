@@ -59,6 +59,11 @@ gircap code comments (T05), core docs (T01–T03), or girsync (T06/T07).
   as a follow-up instead of changing code.
 - Do not hand-edit the generated `artifacts/**/README.md`; it is a rendering of
   `MANIFEST.json` and `selfcheck.json`.
+- Apply `README.md` § "Volatility policy": `schema_version` is a contract that
+  the schema doc owns (with a pointer to `SCHEMA_VERSION` in code), not a number
+  to repeat in every document. Do not carry forward file inventories, "largest
+  module" counts or example file-name lists as durable facts; use section names
+  and targeted searches, and mark illustrative examples as such.
 - Do not turn a redacted URL into an invented concrete one.
 
 ## Proposed commit breakdown

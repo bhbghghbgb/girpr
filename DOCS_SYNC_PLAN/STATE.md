@@ -71,3 +71,8 @@ decisions and reasons. No dates, session ids, commit hashes or machine paths.
 - Initial decision: behaviour, published output and test contracts are out of
   scope. A docs task that discovers a real code/doc mismatch reports it instead
   of changing code.
+- Initial decision: no volatile documentation. Implementors convert the
+  findings' counts, inventories and line pointers into semantic anchors or
+  targeted searches; SHA pins are kept only where a historical revision is
+  genuinely required. Record a stable-reference decision in a task report when
+  it changes how a subsystem's docs are written, so later tasks follow it.

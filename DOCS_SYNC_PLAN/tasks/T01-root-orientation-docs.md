@@ -38,12 +38,15 @@ authoritative so T03 can converge on it.
   `:483–508` and the manual verification at `:504–508` against code. Correct
   only what the code proves wrong; a help/golden change needs its own work.
 - `REPAIR_FLOW.md`: it declares at `:4` that anchors point at the current
-  checkout, so regenerate every `path:line` anchor by locating the named symbol
-  in the current source, not by applying the offset table in the findings
-  mechanically. Fix the 15 drifted anchors and sweep the rest. Verify the
-  structural counts (`:3` 22 diagrams, `:13` seven stages, `:39` five-way
-  fan-out, `:954–958` workspace member counts) and update them if the
-  restructure changed them. Preserve the unique `--scan` caveat at
+  checkout, which is the root cause of the drift in §2.2. Convert the atlas to
+  **semantic anchors**: name the function/event in each node and, where a reader
+  needs to find it, include a targeted `rg -n '<symbol>' <path>` lookup that
+  survives edits and moves. Keep a literal `path:line` only where the diagram
+  genuinely needs an exact location, and pair it with the symbol name so the
+  line can be re-derived. Do not publish the 15-line offset table from the
+  findings. Verify the structural counts (`:3`, `:13`, `:39`, `:954–958`) but
+  prefer removing them or stating how to derive them over restating a bare
+  number that will drift again. Preserve the unique `--scan` caveat at
   `:1111–1113`.
 - Rewriting either document wholesale is allowed; if the flow atlas is
   restructured, keep the zoom-level index (`:33–58`) and the sources list
@@ -59,8 +62,10 @@ authoritative so T03 can converge on it.
   report key order and published bytes do not change. If a doc claim disagrees
   with code, confirm from the code and change the doc only; if the code itself
   is wrong, stop and report a follow-up.
-- Every `path:line` anchor must name a symbol that exists at that line in the
-  current checkout. No placeholder or invented line numbers.
+- Prefer symbols and targeted searches to `path:line` pointers, and remove bare
+  inventory counts rather than refreshing them. A retained line number must name
+  a symbol that exists at that line today and be re-derivable; no placeholders
+  or invented line numbers. Apply `README.md` § "Volatility policy".
 - Both docs have no external URLs today; do not add one unless it is checked
   under `ORCHESTRATION.md` §6 and actually needed.
 - No changes to the reference-project submodules.
@@ -69,16 +74,17 @@ authoritative so T03 can converge on it.
 
 1. `docs: deduplicate the root README and complete its entry-point map` — the
    contract revalidation and table rebuild in one reviewable unit.
-2. `docs: regenerate REPAIR_FLOW anchors against the current checkout` — the
-   anchor sweep, diagram counts and preserved `--scan` caveat.
+2. `docs: replace REPAIR_FLOW line anchors with stable lookups` — the semantic
+   anchor conversion, removal of bare counts and the preserved `--scan` caveat.
 3. `docs: align the two root docs on shared terminology` — only if the first
    two commits leave a cross-document mismatch (optional).
 
 ## Validation
 
-- Every markdown link in `README.md` resolves; every `path:line` anchor in
-  `REPAIR_FLOW.md` is checked against the named symbol (a scripted `rg` sweep
-  is fine; do not commit the script).
+- Every markdown link in `README.md` resolves; every retained `path:line`
+  anchor in `REPAIR_FLOW.md` is checked against the named symbol and every
+  semantic anchor's targeted search finds the symbol (a scripted `rg` sweep is
+  fine; do not commit the script).
 - `cargo nextest run -E 'binary(cli_contract)'` and the trycmd help case are
   green, confirming no contract drift.
 - Read both documents end to end once after the edits: no fact appears twice
@@ -87,5 +93,6 @@ authoritative so T03 can converge on it.
 ## Done when
 
 The README has one authority location per contract fact and a complete test
-map; every flow anchor resolves; the reference-citation convention is stated
-in the report and used consistently in both documents.
+map; the flow atlas uses stable semantic anchors (any retained line pointer is
+re-derivable and no bare inventory counts remain); the reference-citation
+convention is stated in the report and used consistently in both documents.

@@ -118,6 +118,40 @@ Not tasks, and never mixed with implementation commits:
 The orchestrator decides these from the state file only. It does not research
 the docs itself.
 
+## Volatility policy — do not create fragile docs
+
+The findings inventory deliberately contains counts, file lists and `path:line`
+pointers because they were the cheapest way to locate work. They are **research
+evidence, not a style to reproduce**. A rewrite that carries them forward
+unchanged has only moved the staleness into a new file. Implementors should leave
+the documentation more durable than they found it:
+
+- **Prefer semantic anchors.** Name the function, type, event, flag, section or
+  heading instead of a line number. Where a reader needs to find code, give a
+  targeted `rg -n '<symbol or distinctive string>' <path>` query that still
+  works after edits and file moves.
+- **Avoid bare counts.** "22 diagrams", "53 workspace members", "3164 rows",
+  "5 attempts" and similar inventory figures are the first things to rot. State
+  the rule, the contract or the source instead; if a count is genuinely
+  load-bearing, let one authority own it and include how to re-derive it, and
+  have every other document point there.
+- **SHA pins are a fallback, not a default.** A link pinned to a commit is fine
+  when a claim must refer to a particular historical revision — it is far more
+  stable than a branch-and-line link that silently drifts. But if the same code
+  can be identified at the current revision by a symbol or a targeted query,
+  prefer that over maintaining a pin and its line ranges. Never retarget a pin
+  only to refresh a line number.
+- **Measurements stay historical and labelled.** Recorded findings, hashes and
+  byte counts are evidence with a context, not current values. Keep them in the
+  authority note with that context; do not promote them into a "current" table
+  in several documents.
+- **Do not add inventories for their own sake.** A new doc that exists only to
+  list files, counts or links should instead be a pointer to the authority plus
+  a search step.
+
+This policy applies to code comments too: replace "lived in `run.rs`" migration
+stories and line-number references with the current fact and a stable lookup.
+
 ## Non-candidates — do not create tasks
 
 - Do not change behaviour, published bytes, key order, wire/JSON schemas,
@@ -160,3 +194,6 @@ the docs itself.
    orchestrator.
 8. Never add a code comment, test or permanent document that references this
    package or `FINDINGS.md`.
+9. Apply the volatility policy above: no new bare counts or inventories, no new
+   `path:line` pointers where a symbol/query would do, no repeated version or
+   measurement literals, and no SHA pin used merely to preserve a line number.

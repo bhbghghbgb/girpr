@@ -48,6 +48,10 @@ or product code comments (T09).
   printed string or control-flow change. `git diff` must show comment lines
   only.
 - Do not reference this plan package or `FINDINGS.md` from a comment.
+- Apply `README.md` § "Volatility policy" to comments: name the current
+  symbol/crate and give a stable lookup rather than a line number, count or past
+  layout; a protocol version is a contract owned by one place, not a number to
+  repeat in every comment.
 - Do not "fix" code by changing it to match a comment; report the mismatch.
 
 ## Proposed commit breakdown

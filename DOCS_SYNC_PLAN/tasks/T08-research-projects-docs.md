@@ -65,6 +65,12 @@ comments (T05/T07), or `tests/fixtures` README (T10).
   reference-project submodules. Comments/docstrings only in Python files.
 - Do not invent a count, hash, revision or URL to replace one that cannot be
   verified; leave it and report it.
+- Apply `README.md` § "Volatility policy": measured numbers stay in the
+  authority note with their historical context, not in a new "current" table;
+  resolve the 3164/3168 conflict by pointing at the owning table or by giving a
+  way to recompute it, rather than blessing a second bare count. Convert
+  `File.cs:NNN` citations to method names plus targeted searches where possible,
+  keeping a SHA pin only when the finding truly depends on that revision.
 - Do not turn a redacted example URL into a fabricated live one.
 
 ## Proposed commit breakdown

@@ -72,6 +72,11 @@ the root `Cargo.toml`. It changes comments only. It does not edit prose docs
   `git diff` must show comment lines only except for the proto header comment.
 - Never invent a commit hash, line number or URL. An unverifiable revision stays
   as-is and becomes a follow-up with the reason.
+- Apply `README.md` § "Volatility policy" to the pinned links: keep a SHA pin
+  only when the claim needs that historical revision; when a symbol name or a
+  targeted `rg -n '<method>' reference-projects/<repo>` query finds the same
+  code at the current revision, prefer that and drop the line range. Do not add
+  bare counts or line pointers to comments.
 - Do not update submodules or their nested clones.
 - Do not change published output, `--help`, exit codes or test contracts to make
   a comment true.

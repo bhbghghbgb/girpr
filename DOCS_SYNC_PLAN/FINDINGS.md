@@ -7,6 +7,12 @@ must be revalidated against the current tree and the live web by the session
 that touches it; an unverifiable item is left alone and reported as a
 follow-up. Line numbers are from the state at which this package was written.
 
+The counts, inventories and `path:line` pointers below are **locators, not a
+style to copy into the result**. See `README.md` § "Volatility policy": prefer
+symbol names and targeted searches in committed docs; keep a SHA pin only where
+a claim genuinely needs a historical revision. A rewrite that preserves these
+literals unchanged has not finished the job.
+
 Sections are numbered to match the task boundaries in `README.md`.
 
 ---
@@ -388,6 +394,9 @@ clearly-labelled pin to the local checkout.**
 - Documentation-adjacent contract surfaces that must not drift while prose is
   rewritten: `--help`/golden output, exit codes, report key order, artifact
   schema version links, and fixture path names.
+- Nearly every item in this report is volatile by construction: line ranges,
+  counts, member/file inventories, "latest" labels and example values. The
+  tasks must convert them into stable references, not migrate them verbatim.
 
 ---
 

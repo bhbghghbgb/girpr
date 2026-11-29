@@ -53,6 +53,10 @@ girsync code comments (T07) or the research docs (T08).
   postcard bytes, lock/backup protocol, output event key order, test names or
   env-switch parsing. A mismatch is a follow-up, not a behaviour change.
 - Do not edit the generated `*-short/` research extracts or the fixtures.
+- Apply `README.md` § "Volatility policy": keep `CACHE_VERSION` and exit codes
+  as single-authority contracts, but do not refresh bare counts, line pointers
+  or repeated cache-name inventories in the two long documents. Prefer section
+  names and a targeted search that still works after a refactor.
 - No external URLs exist in this set; do not add unchecked ones.
 
 ## Proposed commit breakdown

@@ -36,7 +36,10 @@ or code comments (T05/T07/T09).
   clones must not be updated. Use T01's convention: name the pinned checkout;
   where a live link is useful, pin it to a revision that actually contains the
   cited lines and re-derive any line range. Never point a `Starward.RPC` path
-  at upstream head without checking the rename first.
+  at upstream head without checking the rename first. Prefer naming the method
+  (for example `BuildUrl` or `GetUnusedFileInfoList`) plus a targeted `rg -n`
+  query over carrying a `File.cs:NNN` pointer forward; keep a SHA pin only where
+  the claim genuinely needs that historical revision.
 - **Algorithm drift.** `D02:163` says chunks within a file are strictly
   sequential; README and `REPAIR_FLOW.md` describe `--chunk-window` and a
   staged tier. Confirm from `src/repair/file/*` and rewrite D02's concurrency
@@ -64,6 +67,10 @@ or code comments (T05/T07/T09).
   stay owned by README.
 - Do not delete the research evidence in D01 to reduce length; condense it and
   keep the source identifiable.
+- Apply `README.md` § "Volatility policy": do not migrate the findings'
+  `File.cs:NNN` pointers or counts into the rewritten docs as bare literals.
+  Use method names and targeted searches; duplicate a load-bearing number only
+  if one authority owns it and says how to re-derive it.
 - Do not update submodules or edit their working trees.
 
 ## Proposed commit breakdown
