@@ -52,7 +52,7 @@ table with a one-line reason in persistent context below.
 | F04 | T02 | README `--jobs` row still says chunks per file are sequential ("HDD-friendly"), contradicting `--chunk-window` and `src/repair/file/mod.rs`; the README CLI authority should carry the current staged-disjoint-window rule (T01-owned doc; route for correction). | done |
 | F05 | T02 | The three `HoYoPlayClient.cs` SHA line-range links cited in D01 are stale even at their pin, and the other Starward links carry the old SHA; T09 owns these code comments and should use symbol lookups or pinned-and-rederived ranges. | done |
 | F06 | T02 | Verify and fix the missing `Properties/` segment in the Collapse `launchSettings.json` citation in the Sophon research tree (§8.4; T10 scope). | done |
-| F07 | T03 | README's `--sophon-base` row names only `getBuild`; the code also routes the best-effort `getPatchBuild` stale-sweep call through that base. Consider naming it for completeness (T01-owned doc). | accepted |
+| F07 | T03 | README's `--sophon-base` row names only `getBuild`; the code also routes the best-effort `getPatchBuild` stale-sweep call through that base. Consider naming it for completeness (T01-owned doc). | done |
 | F08 | T03 | D04 still restates exit codes and SUMMARY keys in full tables rather than pointing only to README. Likely declinable because they are contracts, not inventory counts; flagged for review. | declined |
 | F09 | T04 | `tools/capture/src/emit/selfcheck.rs` header still says "The A1–A17 assertion log" and a comment says the spec exits non-zero only for A1–A14, while the module emits A19/A21–A23 and the spec makes every recorded id fatal (T05 scope; code comments outside T04). | done |
 | F10 | T04 | `02-plan.md` still carries a full module-tree and dependency-feature inventory; consider a pointer to the `src/lib.rs` module map plus targeted searches if the checkpoint treats inventories as volatile (T10/review). | declined |
@@ -66,7 +66,9 @@ table with a one-line reason in persistent context below.
 | F18 | T08 | Issue #19's body concerns silent manifest updates causing redownload, not literally a `res_revision_eternal` dual-write rule; the stronger original claim was softened in notes/04 — review only if it must be preserved verbatim elsewhere. | declined |
 | F19 | T08 | The four `.gitmodules` clone URLs (§8.2) were not re-fetched over HTTP (outside T08's boundary); submodules are present at recorded gitlinks. Route the availability check to T10. | done |
 | F20 | T09 | README lines around 516–517 say the log policy is shared with gircap, girsync and girsync-cache-json, but cache-json has no direct `girpr-log` dependency; consider narrowing to the two direct consumers (T01-owned prose). | done |
-| F21 | T10 | No permanent doc links to `REPAIR_FLOW.md` or `docs/06-panic-audit.md`; these are standalone root docs, not fold orphans, so this is discoverability only — consider adding them to the root README doc map. | accepted |
+| F21 | T10 | No permanent doc links to `REPAIR_FLOW.md` or `docs/06-panic-audit.md`; these are standalone root docs, not fold orphans, so this is discoverability only — consider adding them to the root README doc map. | done |
+| F22 | Batch 1 review | Frozen `--help` text in `src/cli.rs` and `tests/cmd/help.trycmd` still says only `getBuild` is redirected, disagreeing with the corrected README, docs/04 D1 and the code. Contract-frozen: a fix would change published `--help` output and the golden, forbidden in this docs-only effort; flag for a separate contract-aware task. | proposed |
+| F23 | Batch 1 review | Root doc-map lead-in says "Docs are organized into series" while two new rows are labelled standalone; the labels already disambiguate, so softening the lead-in is discoverability polish only. | proposed |
 
 ## Final sweep
 
@@ -194,3 +196,7 @@ decisions and reasons. No dates, session ids, commit hashes or machine paths.
   (girsync migration-header convergence, comment-only in
   `test-support/src/lib.rs`, `cache/src/helpers.rs`,
   `src/commands/sync/plan/mod.rs`). No new follow-ups were created.
+- Batch 1 outcome: kept as-is, no fix or revert. F07 and F21 done via one
+  README-only commit. The batch review surfaced two non-blocking items: F22 is a
+  real prose/contract mismatch but frozen `--help`/golden output is explicitly
+  out of scope for this docs effort; F23 is cosmetic lead-in wording only.
