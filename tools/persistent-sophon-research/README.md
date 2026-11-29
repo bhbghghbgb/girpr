@@ -133,9 +133,11 @@ gives **3168** per biz in the later three-biz gate.
 
 Live schema keys: `remoteName`, `md5`, `hash` (XXH64 hex), `fileSize`, plus
 `category` (496 rows), `isPatch` (10 rows), `localName` (2 rows). Note:
-docs/01 §6.4.4 says `isPatch` never comes from the manifest because Collapse's
-`PropertyVersioning.cs` marks that field `[JsonIgnore]` — the **server does send
-it** (10 rows), Collapse simply discards it. Those 10 server-flagged rows:
+Collapse's `PkgVersionProperties.isPatch` is marked `[JsonIgnore]` in the pinned
+`Hi3Helper.EncTool/Parser/AssetIndex/PropertyVersioning.cs` (find it with
+`rg -n 'isPatch' reference-projects/Collapse/Hi3Helper.EncTool/Parser/AssetIndex`),
+so although the **server does send it** (10 rows), Collapse discards it; docs/01
+§6 owns the persistent-tier context. Those 10 server-flagged rows:
 
 ```
 vulkan_gpu_list_config.txt, blocks/00/08897784.blk, blocks/00/09043028.blk,
@@ -339,8 +341,8 @@ See `FINDINGS.md` for the concise version. Short version:
    ten `[isPatch]` rows and seven new-only files. The alt URL
    (`remoteURLAlternative` in `Fetch.Persistent.cs`) must be kept.
 5. Marker writes, purge keep-set changes, atomic manifest writes, blank-line
-   tolerance and post-download MD5 verification from docs/01 §§6.4.2–6.4.4 are
-   unchanged and still required.
+   tolerance and post-download MD5 verification from the persistent-tier design
+   in docs/01 §6 and docs/03 §7 are unchanged and still required.
 6. New fact to pin in tests: live manifests carry `isPatch`, `localName` and
    `category`; a parser must tolerate (and ignore, per Collapse) those keys.
 

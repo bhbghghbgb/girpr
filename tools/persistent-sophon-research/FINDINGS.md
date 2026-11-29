@@ -58,4 +58,5 @@ the scripts in this directory to refresh the snapshot if revisions change.
    (`isPatch`, `localName`, `category`), and keep the post-download MD5 gate —
    Collapse's HTTP path has none.
 5. Marker writes, purge keep-set extension, read-only stripping and `--check-only`
-   / `--dry-run` behaviour from docs/01 §§6.4.2–6.4.4 are unchanged.
+   / `--dry-run` behaviour from the persistent-tier design in docs/01 §6 and
+   docs/03 §7 are unchanged.

@@ -141,7 +141,7 @@ that is exactly what `base_res_version_hash` is defined against.
 contains **zero** occurrences of `Persistent`, `res_versions*`, `data_versions*`,
 `PatchDone`, `ScriptVersion`, `ChannelName`, `hotfix`, `ctable` or
 `base_res_version_hash` (case-insensitive grep; command in `PROCESS.md`). docs/01
-§6.2.5 is confirmed. The install-flow files cited below live under that checkout's
+§6 is confirmed. The install-flow files cited below live under that checkout's
 `src/Starward.RPC/GameInstall/` tree; the `GameConfig` and `GameChannelSDK` types
 live under `src/Starward.Core/HoYoPlay/`, and the launcher version-detection site
 under `src/Starward/Features/GameLauncher/`. Upstream head renames the RPC tree to
@@ -215,19 +215,20 @@ selection + optional SDK/WPF + cleanup**. No `Persistent/` verification state.
    hotfix download. That is fixed by the opt-in dispatcher/Persistent support in
    docs/01 §6 / docs/03 §7 (full-file HTTP hotfixes + `*_persist` mirrors + revision markers +
    `base_res_version_hash` last), *not* by any extra Sophon work. Per
-   docs/01 §6.4.5 those hotfix bytes have no Sophon path.
+   docs/01 §6 those hotfix bytes have no Sophon path.
 5. **Net change to girpr: none for this question.** Keep the current Sophon repair,
    the existing `config.ini` bump, and the shipped Persistent tier. No special
    handling for the `*streaming` files, no `pkg_version` synthesis, no fetch of
    `svc_catalog`/`ctable_streaming.dat` outside the Sophon plan.
-6. **One plan-time fix, not a new workstream.** docs/03 §7.5.2 item 1 copies
+6. **One plan-time fix, not a new workstream.** docs/03 §7.3 copies
    `StreamingAssets/ctable.dat` → `ctable_streaming.dat` as a Collapse-parity
    prerequisite, but neither the Sophon manifest nor the F: torrent copy contains
    `StreamingAssets/ctable.dat` (it is an E:-only launcher artifact; prior research
    `notes/00`/`notes/01`). On a Sophon-only install that source is absent while the
    target already ships byte-identical in Sophon. The step is therefore a
    conditional no-op on a missing source and must never overwrite an intact target.
-   docs/01 §6.2.3/§6.4.4 and docs/03 §7.1.3/§7.5.2/§7.11 were updated accordingly.
+   The core persistent-tier design carries that rule in docs/01 §6 and in
+   docs/03 §7.3 and §7.6.
 
 ### Caveats
 
