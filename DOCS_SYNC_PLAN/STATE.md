@@ -23,7 +23,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T07 | `tasks/T07-girsync-codedocs.md` | completed | `docs(sync): correct cache protocol and digest comments`; `docs(sync): correct planner, apply and effective-phase comments`; `docs(sync): align config/util/test comments with current names` | Comments only; fixed F11–F13 plus a repeated CACHE_VERSION literal and a stale cross-binary --jobs claim. girsync check clean, diff comment-only, nextest 452 passed / 0 skipped (plus cache-json 7 passed). No behaviour or published bytes changed. |
 | T08 | `tasks/T08-research-projects-docs.md` | completed | `docs(research): reconcile the persistent-Sophon report, channels and fixtures`; `docs(research): sync the real-install launch notes`; `docs(research): verify the minimal-Sophon conclusions`; `docs(research): converge cross-tree wording`; `docs(research): scope the pinned-Starward layout claim accurately` (CP5 fix) | All in-scope URLs checked (tracker 403 labelled historical; all others live with recorded byte lengths); every source citation matched at its pin and converted to symbol+search (zero path:line citations remain); 3164/3168 resolved by ownership; F06 Properties/ segment fixed; fixtures and generated extracts untouched. |
 | T09 | `tasks/T09-product-and-shared-crate-codedocs.md` | completed | `docs(repair): re-pin and revalidate the source links in the repair path`; `docs(fetch): re-pin and revalidate HYP/Sophon source links`; `docs(crates): align shared-leaf ownership and contract comments` | All 17 pinned links fetched and resolved as symbol lookups at the pinned checkout; zero SHA+line links remain; F01 and F05 done. Comment-only diff (67 added / 35 removed lines), workspace check clean, nextest 2253 passed / 8 skipped; submodules and gitlinks unchanged; five tracing links live. |
-| T10 | `tasks/T10-test-infra-and-global-link-sweep.md` | todo | — | — |
+| T10 | `tasks/T10-test-infra-and-global-link-sweep.md` | pending review | `docs(tests): revalidate the I/O profiler and fixture READMEs`; `docs: reconcile external references across the workspace`; `docs: converge cross-document facts and anchors` | All distinct external references checked with status lines; 44 Markdown files / 73 relative links with 0 broken; workspace check, clippy -D warnings and nextest 2253 passed / 8 skipped green; F04/F15/F16/F19/F20 implemented, F17/F18 reviewed with decline recommended; no fixture, contract, submodule or generated-extract change. |
 
 ## Reviews
 
@@ -50,7 +50,7 @@ table with a one-line reason in persistent context below.
 | F01 | T01 | Fix `app/util-hash/src/md5.rs` doc comments for the throughput tests: they still give `-p girpr --lib`, but the tests live in `girpr-util-hash` (T09 scope; README is already correct). | done |
 | F02 | T01 | Converge `docs/04` B4 wording (around the delete-ceiling section) on the authority recorded in persistent context; the "once over the union, not per pass" sentence is the outlier (T03 scope). | done |
 | F03 | T01 | The validation recipe `cargo nextest run -E 'binary(cli_contract)'` matches 0 tests; use `binary(contracts)` for contract checks (T10/plan scope). | proposed |
-| F04 | T02 | README `--jobs` row still says chunks per file are sequential ("HDD-friendly"), contradicting `--chunk-window` and `src/repair/file/mod.rs`; the README CLI authority should carry the current staged-disjoint-window rule (T01-owned doc; route for correction). | proposed |
+| F04 | T02 | README `--jobs` row still says chunks per file are sequential ("HDD-friendly"), contradicting `--chunk-window` and `src/repair/file/mod.rs`; the README CLI authority should carry the current staged-disjoint-window rule (T01-owned doc; route for correction). | done |
 | F05 | T02 | The three `HoYoPlayClient.cs` SHA line-range links cited in D01 are stale even at their pin, and the other Starward links carry the old SHA; T09 owns these code comments and should use symbol lookups or pinned-and-rederived ranges. | done |
 | F06 | T02 | Verify and fix the missing `Properties/` segment in the Collapse `launchSettings.json` citation in the Sophon research tree (§8.4; T10 scope). | done |
 | F07 | T03 | README's `--sophon-base` row names only `getBuild`; the code also routes the best-effort `getPatchBuild` stale-sweep call through that base. Consider naming it for completeness (T01-owned doc). | proposed |
@@ -61,12 +61,13 @@ table with a one-line reason in persistent context below.
 | F12 | T06 | `tools/sync/src/main.rs` header says "Exit codes are 0, 3 and 4" while the body pins clap's 2; complete it or point to README's exit-code authority (T07 scope). | done |
 | F13 | T06 | `tools/sync/tests/sync.rs` conversion-temporary fixture names still spell `girpr-cache-convert-…`; valid reserved `girpr-cache*` names but no longer match the converter prefix — retarget or label illustrative (T07/fixtures scope). | done |
 | F14 | T07 | Remaining "used to live in …" migration headers in girsync comments (test-support/src/lib.rs, tests/common/mod.rs, tests/lazy/*, tests/output.rs) could be converged to current fact plus reason; left in place because they already carry the rationale for the split. Decide in the final sweep. | proposed |
-| F15 | CP4 | Root README's shared-leaf map names `gircap` and `cache-json` as `crates/cli/` consumers but omits girsync, although `tools/sync/Cargo.toml` depends on `girpr-cli` and `src/main.rs` calls `parse_or_report_error(..., 2, ...)`; the girsync README is code-correct, the root authority is stale (T01-owned doc / final sweep). | proposed |
-| F16 | T08 | Six research-doc pointers cite docs/01 §6.4.x/§6.2.x and docs/03 §7.x.y subsection numbers that no longer exist in the core docs; converge to §6/§7 or named anchors once the core-doc owners confirm the replacement content. | proposed |
+| F15 | CP4 | Root README's shared-leaf map names `gircap` and `cache-json` as `crates/cli/` consumers but omits girsync, although `tools/sync/Cargo.toml` depends on `girpr-cli` and `src/main.rs` calls `parse_or_report_error(..., 2, ...)`; the girsync README is code-correct, the root authority is stale (T01-owned doc / final sweep). | done |
+| F16 | T08 | Six research-doc pointers cite docs/01 §6.4.x/§6.2.x and docs/03 §7.x.y subsection numbers that no longer exist in the core docs; converge to §6/§7 or named anchors once the core-doc owners confirm the replacement content. | done |
 | F17 | T08 | If the tracker-Evidence label should live inside the generated file, regenerate `notes-short/torrent-summary.md` from its gitignored source dump; generated extracts must not be hand-edited (authority README is already labelled). | proposed |
 | F18 | T08 | Issue #19's body concerns silent manifest updates causing redownload, not literally a `res_revision_eternal` dual-write rule; the stronger original claim was softened in notes/04 — review only if it must be preserved verbatim elsewhere. | proposed |
-| F19 | T08 | The four `.gitmodules` clone URLs (§8.2) were not re-fetched over HTTP (outside T08's boundary); submodules are present at recorded gitlinks. Route the availability check to T10. | proposed |
-| F20 | T09 | README lines around 516–517 say the log policy is shared with gircap, girsync and girsync-cache-json, but cache-json has no direct `girpr-log` dependency; consider narrowing to the two direct consumers (T01-owned prose). | proposed |
+| F19 | T08 | The four `.gitmodules` clone URLs (§8.2) were not re-fetched over HTTP (outside T08's boundary); submodules are present at recorded gitlinks. Route the availability check to T10. | done |
+| F20 | T09 | README lines around 516–517 say the log policy is shared with gircap, girsync and girsync-cache-json, but cache-json has no direct `girpr-log` dependency; consider narrowing to the two direct consumers (T01-owned prose). | done |
+| F21 | T10 | No permanent doc links to `REPAIR_FLOW.md` or `docs/06-panic-audit.md`; these are standalone root docs, not fold orphans, so this is discoverability only — consider adding them to the root README doc map. | proposed |
 
 ## Final sweep
 
@@ -174,3 +175,15 @@ decisions and reasons. No dates, session ids, commit hashes or machine paths.
   `Biz::channel_tuple` (girpr's own authority) instead of implying a Starward
   literal. Transient GitHub 503s during repeat fragment fetches were rate
   limits, not dead links; the same files/SHAs were fetched successfully.
+- T10 integration outcomes (for the final sweep): every distinct external
+  reference was checked with a status; the four `.gitmodules` URLs are live
+  (two benign `.git` canonicalization redirects) and Collapse/Starward upstream
+  heads are 5 ahead of the local pins; bare HYP/Sophon roots 404 but documented
+  full endpoint paths return 200; the tracker URL returns 403 and is labelled
+  historical. Workspace-wide check found 44 Markdown files / 73 relative links
+  with 0 broken. F17 stays proposed: the generated `notes-short/torrent-summary.md`
+  must not be hand-edited and its gitignored source was unavailable, while the
+  authority README is already labelled. F18 stays proposed: the issue title is
+  now recorded and the dual-write observation survives locally as research
+  evidence; T10 recommended declining both. `DOCS_SYNC_PLAN` appears only inside
+  the plan package itself; no permanent doc or code references it.
