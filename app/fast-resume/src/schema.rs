@@ -82,17 +82,6 @@ impl ManifestFamily {
 
 /// The identity of one mirrored manifest, as fetched by the caller.
 ///
-/// These three values used to be folded into `DispatchIdentity`. They are not
-/// stored wholesale any more: a caller folds them, in a stable order, into the
-/// compact [`ManifestIdentity::digest`] for the manifest they came from. No
-/// full API response and no manifest file list is ever recorded.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ManifestDigestIdentity {
-    pub expected_md5: String,
-    pub expected_size: u64,
-    pub mirror_rel: String,
-}
-
 /// The per-manifest identity that gates rows from one manifest/subsystem.
 ///
 /// `digest` is a compact, deterministic string composed of identity values

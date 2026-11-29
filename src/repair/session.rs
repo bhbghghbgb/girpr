@@ -202,25 +202,37 @@ pub fn manifest_observations_of(
     let mut out = ManifestObservations::default();
 
     let selected = crate::sophon::select_manifests(&meta.latest_build, &meta.audio, &meta.ignore);
-    for (manifest, (_, files)) in selected.into_iter().zip(per_manifest.iter()) {
-        let subsystem = manifest.matching_field.clone();
-        out.chunk.push(ManifestIdentity {
-            family: ManifestFamily::Chunk,
-            subsystem: subsystem.clone(),
-            digest: chunk_manifest_digest(manifest),
-        });
-        let key = ManifestFamily::Chunk.key(&subsystem);
-        for file in files {
-            // The same skip as `build_plan`: folders and empty names name no
-            // file, so they cannot own a verified row.
-            if file.is_folder || file.file.is_empty() {
-                continue;
-            }
-            // The same normalization `build_plan` applies before a rel enters
-            // the plan. A rel that cannot be cleaned earns no owner, so the
-            // recorder skips it conservatively.
-            if let Ok(rel) = util::clean_rel(&file.file) {
-                out.owners.entry(rel).or_insert_with(|| key.clone());
+    // Both lists come from the same selection rule and are in selection order;
+    // a silent truncation here would tag trailing rows with the wrong subsystem.
+    let aligned = selected.len() == per_manifest.len();
+    if !aligned {
+        tracing::warn!(
+            selected = selected.len(),
+            fetched = per_manifest.len(),
+            "chunk manifest identities and fetched lists disagree; skipping chunk owners"
+        );
+    }
+    if aligned {
+        for (manifest, (_, files)) in selected.into_iter().zip(per_manifest.iter()) {
+            let subsystem = manifest.matching_field.clone();
+            out.chunk.push(ManifestIdentity {
+                family: ManifestFamily::Chunk,
+                subsystem: subsystem.clone(),
+                digest: chunk_manifest_digest(manifest),
+            });
+            let key = ManifestFamily::Chunk.key(&subsystem);
+            for file in files {
+                // The same skip as `build_plan`: folders and empty names name no
+                // file, so they cannot own a verified row.
+                if file.is_folder || file.file.is_empty() {
+                    continue;
+                }
+                // The same normalization `build_plan` applies before a rel enters
+                // the plan. A rel that cannot be cleaned earns no owner, so the
+                // recorder skips it conservatively.
+                if let Ok(rel) = util::clean_rel(&file.file) {
+                    out.owners.entry(rel).or_insert_with(|| key.clone());
+                }
             }
         }
     }

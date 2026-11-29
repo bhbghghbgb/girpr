@@ -43,8 +43,8 @@ use std::fmt;
 
 pub use db::{StateDb, lock_sidecar_path, sidecar_is_free, state_path};
 pub use schema::{
-    CONFIG_REVISION, DispatchIdentity, Fingerprint, ManifestDigestIdentity, ManifestFamily,
-    ManifestIdentity, STATE_VERSION, TargetIdentity, VerifiedRec, VerifiedRow,
+    CONFIG_REVISION, DispatchIdentity, Fingerprint, ManifestFamily, ManifestIdentity,
+    STATE_VERSION, TargetIdentity, VerifiedRec, VerifiedRow,
 };
 pub use wire::{FMT_V2, decode_row, encode_row};
 pub use write::{COMMIT_BATCH, COMMIT_BYTES, COMMIT_INTERVAL, CommitLimits, StateWrite};

@@ -311,7 +311,7 @@ async fn plan_phase(
             let dropped = session.note_manifest_roll(&roll.changed);
             // Match the stat guard: a read-only or plan-only run must not
             // queue a delete it will never commit.
-            if !ctx.readonly() && !ctx.print_plan {
+            if !ctx.readonly() && !ctx.print_plan && !ctx.purge_only {
                 session.dropped_rows.extend(dropped);
             }
         }
