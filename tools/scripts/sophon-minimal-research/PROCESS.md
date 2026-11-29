@@ -6,7 +6,7 @@ are committed. Everything under `generated/` is regenerated and gitignored.
 ## Environment / constraints (inherited from the prior research)
 
 * Working tree `E:\hoccode\hocrust\girpr`; context `docs/01-03` (persistent findings in `docs/01` §6),
-  `tools/persistent-{launch,sophon}-research/`.
+  `tools/scripts/persistent-{launch,sophon}-research/`.
 * `F:\Genshin Impact game` = torrent copy (8,068 files / 144.53 GiB), now with a
   full synced `Persistent/` (393 files) and no `config.ini`; all base files
   unchanged. `E:\Volume 1\gem\power\Genshin Impact game` = older synced reference
@@ -20,17 +20,17 @@ are committed. Everything under `generated/` is regenerated and gitignored.
 ## Reproduce
 
 ```powershell
-$py = 'E:\hoccode\hocrust\girpr\tools\persistent-sophon-research\.venv\Scripts\python.exe'
-cd 'E:\hoccode\hocrust\girpr\tools\sophon-minimal-research'
+$py = 'E:\hoccode\hocrust\girpr\tools\scripts\persistent-sophon-research\.venv\Scripts\python.exe'
+cd 'E:\hoccode\hocrust\girpr\tools\scripts\sophon-minimal-research'
 
 & $py scripts\dump_sophon_files.py    # live getBuild -> generated/sophon_files_720.tsv
 & $py scripts\compare_sets.py         # -> generated/compare_summary.json, set stats + F: MD5 check
 ```
 
 Both scripts import (do not copy) `common.py`, `probe.py` and `crossmatch.py` from
-`tools/persistent-sophon-research`, so the live queries and the protobuf parser
+`tools/scripts/persistent-sophon-research`, so the live queries and the protobuf parser
 stay single-sourced. `dump_sophon_files.py` reads
-`persistent-sophon-research/samples/probe_summary.json` for the branch package id;
+`tools/scripts/persistent-sophon-research/samples/probe_summary.json` for the branch package id;
 regenerate that first with `probe.py` if the samples are missing.
 
 Starward audit (read-only; no script — plain grep over
