@@ -10,3 +10,6 @@
 [submodule "reference-projects/GI-Live-Hotfix-Downloader"]
 	path = reference-projects/GI-Live-Hotfix-Downloader
 	url = https://github.com/GesthosNetwork/GI-Live-Hotfix-Downloader.git
+[submodule "reference-projects/CollapseLauncher-ReleaseRepo"]
+	path = reference-projects/CollapseLauncher-ReleaseRepo
+	url = https://github.com/CollapseLauncher/CollapseLauncher-ReleaseRepo
