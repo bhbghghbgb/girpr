@@ -1154,6 +1154,7 @@ dependencies = [
  "girpr-digest",
  "girpr-dispatch",
  "girpr-exit",
+ "girpr-fast-resume",
  "girpr-fetch",
  "girpr-filter",
  "girpr-fs-identity",
@@ -1294,6 +1295,16 @@ dependencies = [
 [[package]]
 name = "girpr-exit"
 version = "0.1.0"
+
+[[package]]
+name = "girpr-fast-resume"
+version = "0.1.0"
+dependencies = [
+ "postcard",
+ "redb",
+ "serde",
+ "tracing",
+]
 
 [[package]]
 name = "girpr-fetch"
