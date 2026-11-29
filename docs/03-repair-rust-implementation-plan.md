@@ -70,7 +70,7 @@ No build.rs (prost `derive` only, no protoc). No SQLite, no GUI, no speed limite
 ```text
 girpr --game-path <DIR> --biz <hk4e_cn|hk4e_global|hk4e_bilibili>
       [--audio <zh-cn,en-us,ja-jp,ko-kr|none>]...   (repeatable; default: keep current else en-us; `none` = explicit game-only, overwrites scan file, cannot mix)
-      [--jobs <N>]                            (concurrent FILES; a modest default; chunks sequential/file; `--io-threads` is a deprecated alias)
+      [--jobs <N>]                            (concurrent FILES; a modest default; `--io-threads` is a deprecated alias)
       [--purge-after] [--purge-before]          (same files-cleanup after / before; timing only)
       [--check-only] [--dry-run]               (verify / print actions, write nothing)
       [--repair-mode <auto|inplace|temp|discard>]  (how each file is written; default auto)
@@ -83,7 +83,10 @@ girpr --game-path <DIR> --biz <hk4e_cn|hk4e_global|hk4e_bilibili>
 The path scope, the byte ceilings, `--fail-fast`, `--purge-only`,
 `--print-plan`/`--plan-out` and the endpoint overrides are
 [`docs/04`](04-scope-limitation-spec.md)'s tier; the README's flag table is
-the whole list.
+the whole list. Inside one file the ordered/overlapping tiers and the temp path
+write sequentially; the disjoint staged tier overlaps up to `--chunk-window`
+chunk fetches. The algorithm is [`docs/02`](02-repair-chunk-spec.md) §Step 6;
+README owns the flag and its default.
 
 Exit codes: 0 ok (incl. check-only clean), 1 usage/config (bad args — clap-level
 included, so the code remaps clap's default 2 — unusable game path, non-chunk
@@ -119,9 +122,14 @@ the final `SUMMARY key=value` (NDJSON with `--output json`) go to stdout and are
 | Summary | `report::summary_record` + `report::emit`, emitted by `main` (8) | — |
 
 Concurrency: a bounded spawn/join window over files (`repair::file::join_file_tasks`, at most
-`jobs` tasks in flight); a single `reqwest::Client` with a fixed
-connection-pool cap (see `app/fetch/src/hyp.rs`; not scaled by `jobs`); per-chunk `GET` sequential inside a file (HDD-safe). MD5 streaming
-with fixed-size buffers. Manifest/chunk/file ops are retried with jittered exponential backoff.
+`jobs` tasks in flight); a single `reqwest::Client` whose per-host idle cap is sized for
+`jobs × chunk_window` (`chunk_host_idle_cap`, `DEFAULT_MAX_IDLE_PER_HOST` in
+`app/fetch/src/hyp.rs` and `src/repair/file/mod.rs`). Inside a file the ordered/overlapping
+tiers and the temp path keep their per-chunk `GET` sequential; the disjoint staged tier
+fetches and decodes up to `chunk_window` chunks in a bounded window and writes each at its
+own offset through a checked-out handle (`window_download_chunks` in
+`src/repair/file/inplace.rs`). MD5 streaming with fixed-size buffers. Manifest/chunk/file
+ops are retried with jittered exponential backoff.
 
 ## 4. Testing
 
@@ -190,20 +198,10 @@ Chunk-repair only; no hdiff fast-update, no 7z legacy path, no SDK/WPF/plugin, i
 manifest cache never written, `chunk/` reuse dir not retained. Dispatcher/persistent updates are
 the separate `--with-persistent` tier described in docs/01 §6 and implemented in §7.
 
-**The write modes, and what each one is for:**
-
-| | `inplace` (`auto` picks this when the target is writable) | `temp` (`--repair-mode temp`) | `discard` (`--repair-mode discard`) |
-|---|---|---|---|
-| the target file | is written where it lies: the wrong bytes are replaced in place | is **never modified**: the repair is assembled in `{path}_tmp` and swapped in with an atomic rename | is deleted first and written from scratch through the in-place path |
-| an interrupted run | leaves a file that fails the same check; the next run re-verifies and continues | leaves the target exactly as it was, plus a partial `*_tmp` the next run resumes by length | leaves the rewritten target; the next run re-verifies and continues |
-| a final-MD5 mismatch | redoes only the chunks the per-chunk verdicts name | deletes the temp and restarts the file | redoes only the chunks the per-chunk verdicts name |
-| the resume artefact | none: the scan finds the chunks that are already right, so a corrupt prefix cannot be inherited | the `*_tmp` prefix, kept and continued | none: the target was deleted before the scan |
-| reuse | verified local chunks are kept where they belong | the same, assembled into the temp file | none: deleting the target leaves no source, so every chunk is fetched |
-| peak extra disk | `jobs × largest *growth*` — 0 for a same-size repair | `jobs × largest file` | `jobs × largest *growth*` — 0 when the target was already full size |
-| `stopped=--max-download-bytes`/`stopped=--max-write-bytes` | the next run re-verifies and continues | the next run resumes the `*_tmp` prefix | the next run re-verifies and continues |
-
-The rows are ways to spend disk, not rungs of a safety ladder. Every mode gates the
-file on the same whole-file MD5, and `config.ini` advances only when every planned
+**The write modes** (`inplace`/`auto`, `temp`, `discard`), their resume artefacts and their
+per-mode disk model are specified in [`docs/02`](02-repair-chunk-spec.md) §Step 6 and §3,
+which own that algorithm; this plan consumes them and adds no flag values. Every mode gates
+the file on the same whole-file MD5, and `config.ini` advances only when every planned
 file verified.
 
 **The RAM a repair holds.** A downloaded chunk is **streamed**: the compressed body is
@@ -329,7 +327,10 @@ otherwise MD5. The result is verified again after the atomic publish.
 
 `DownloadPref` is launcher metadata and is not written. The mirrors are
 the raw, MD5-verified manifest bytes. Without the flag none of these files is
-written; with it the full block is written even when no file was broken.
+written; with it the full block is written even when no file was broken. The
+marker bytes are rendered by `render_markers`, and placement and the
+force-persistent decision by `folder_for` and `force_persistent_decision`, all in
+`app/persistent-plan/`.
 
 ### 7.3 Phase integration
 
@@ -337,12 +338,14 @@ written; with it the full block is written even when no file was broken.
 `ctx.with_persistent`, including under `--purge-only`, `--check-only`,
 `--dry-run` and `--print-plan`. Key and seed are unwrapped from Collapse's
 release metadata (`metadata/v3/stable/config_master.json`, `stamp.json` and the
-per-biz preset named by the stamp), with the master key blob pinned by SHA256;
-the live seed is verified against a pinned seed for the query version. The
-query uses `meta.latest`, never the local version; a version or codename
-disagreement is a metadata failure (exit `2`). The selected dispatcher host is
-pinned per biz in `crates/model`; no subdomain sweep and no local `info.txt`
-read is performed.
+per-biz preset named by the stamp); `app/dispatch/src/metadata.rs` owns the fetch
+and pins the master key blob by SHA256 (`MASTER_KEY_BLOB_SHA256`, checked by
+`load_dispatch_keys_with_pin`), while `pinned_seed` checks the live seed for the
+query version. The query uses `meta.latest`, never the local version; a version
+or codename disagreement is a metadata failure (exit `2`). The selected dispatcher
+host is pinned per biz by `dispatch_host` in `app/dispatch/src/url.rs` (`crates/model`
+holds the HYP/Sophon host keys, not the dispatcher host); no subdomain sweep and no
+local `info.txt` read is performed.
 
 `fetch_plan_network` fetches the manifests (res, data, silence) from the
 dispatcher descriptors, checks each body against its declared size and MD5, and
@@ -389,12 +392,13 @@ and exact value; any mismatch is damage (exit `4`).
 
 ### 7.4 User-facing contracts
 
-`--with-persistent` is the only new flag. Exit codes stay as defined in
-`src/config.rs`: `0` success, `1` usage (a marker or mirror outside the scope),
-`2` metadata/network (metadata unwrap, dispatcher query/decrypt/decode, version
-disagreement, manifest fetch/MD5), `3` write (failed persistent file, publish
-failure, prerequisites), `4` check-only damage, `5` a ceiling bound including
-persistent bytes.
+`--with-persistent` is the only new flag. The exit-code classes are unchanged:
+`0` success, `1` usage (a marker or mirror outside the scope), `2` metadata/network
+(metadata unwrap, dispatcher query/decrypt/decode, version disagreement, manifest
+fetch/MD5), `3` write (failed persistent file, publish failure, prerequisites),
+`4` check-only damage, `5` a ceiling bound including persistent bytes. README's
+"Machine contracts" owns the exact contract; `RunFailure` in `src/config.rs` owns
+the raise sites.
 
 `SUMMARY` gains flag-only `persistent` (`published` · `suppressed` · `listed`
 · `skipped` · `failed`), `persistent_files`, `persistent_repaired`,
@@ -453,3 +457,9 @@ Prerequisites: create Persistent + StreamingAssets; delete Persistent/ctable.dat
   delete DXSETUP/; copy StreamingAssets/ctable.dat → ctable_streaming.dat only
   when the source exists and the target differs; a missing source is a no-op
 ```
+
+The dispatcher template above is the global shape, not a fetchable URL: its host and
+query placeholders are filled per biz at runtime. `DEFAULT_URL_TEMPLATES`,
+`dispatch_host`, `query_channel_tuple` and `query_version` in `app/dispatch/src/url.rs`
+select the per-biz host and query constants — CN and Bilibili pin their host outright
+rather than using the `{host}` placeholder.
