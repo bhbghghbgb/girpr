@@ -17,7 +17,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T01 | `tasks/T01-root-orientation-docs.md` | completed | `docs: deduplicate the root README and complete its entry-point map`; `docs: replace REPAIR_FLOW line anchors with stable lookups`; `docs: align the two root docs on shared terminology`; `docs: drop the residual fan-out count from the flow atlas` (CP1 fix) | Findings partly stale: four real `[[test]]` roots (`autotests = false`), not twelve; `binary(cli_contract)` filter matched 0 tests, so validation used `binary(contracts)` (44/44) plus the trycmd help case. No contract drift. |
 | T02 | `tasks/T02-repair-design-and-spec-docs.md` | completed | `docs(repair): revalidate the reference-project findings`; `docs(repair): sync the chunk spec with the shipped concurrency and modes`; `docs(repair): align the Rust implementation plan and persistent design` | Revalidated all four pinned clones (gitlink == checked-out HEAD); confirmed Starward upstream rename, no link retargeted; four HYP/Sophon endpoints fetched live. Fixed stale sequential-chunks claim and dispatcher-host/GI-Live-role attribution. Workspace nextest 2253 passed, 8 skipped. Kept unchanged at CP2. |
 | T03 | `tasks/T03-contract-and-audit-docs.md` | completed | `docs(scope): resolve the delete-ceiling wording and revalidate the contract tables`; `docs(panic): verify the site and test tables`; `docs(panic): name the current deserializer symbol in the invariants` (CP2 fix) | B4 converged on the recorded authority (pre-flight union plus post-repair re-check); D05 verified already correct, left untouched; D06 fixed two stale symbol homes without adding line numbers. Workspace nextest 2253 passed, 8 skipped; trycmd help 1 passed. |
-| T04 | `tasks/T04-gircap-prose-docs.md` | todo | — | — |
+| T04 | `tasks/T04-gircap-prose-docs.md` | pending review | `docs(capture): reduce the README to verified orientation`; `docs(capture): revalidate the spec and schema against the current tool`; `docs(capture): fix plan/design/differ anchors and duplication` | 42/42 links and anchors resolve; false §4.1 label and stray backtick fixed; `SCHEMA_VERSION = 3` confirmed with the schema doc as sole prose owner; examples marked illustrative; three endpoints fetched live (none dead); gircap check clean and nextest 599 passed / 0 skipped. No byte/schema/CLI/A-ID change. |
 | T05 | `tasks/T05-gircap-codedocs.md` | todo | — | — |
 | T06 | `tasks/T06-girsync-prose-docs.md` | todo | — | — |
 | T07 | `tasks/T07-girsync-codedocs.md` | todo | — | — |
@@ -55,6 +55,8 @@ table with a one-line reason in persistent context below.
 | F06 | T02 | Verify and fix the missing `Properties/` segment in the Collapse `launchSettings.json` citation in the Sophon research tree (§8.4; T10 scope). | proposed |
 | F07 | T03 | README's `--sophon-base` row names only `getBuild`; the code also routes the best-effort `getPatchBuild` stale-sweep call through that base. Consider naming it for completeness (T01-owned doc). | proposed |
 | F08 | T03 | D04 still restates exit codes and SUMMARY keys in full tables rather than pointing only to README. Likely declinable because they are contracts, not inventory counts; flagged for review. | proposed |
+| F09 | T04 | `tools/capture/src/emit/selfcheck.rs` header still says "The A1–A17 assertion log" and a comment says the spec exits non-zero only for A1–A14, while the module emits A19/A21–A23 and the spec makes every recorded id fatal (T05 scope; code comments outside T04). | proposed |
+| F10 | T04 | `02-plan.md` still carries a full module-tree and dependency-feature inventory; consider a pointer to the `src/lib.rs` module map plus targeted searches if the checkpoint treats inventories as volatile (T10/review). | proposed |
 
 ## Final sweep
 
@@ -110,3 +112,15 @@ decisions and reasons. No dates, session ids, commit hashes or machine paths.
   layout, never an upstream-head claim; no SHA pin or line pointer was added.
   Upstream Starward head renames that tree to `src/Starward.GameInstall`, so any
   later retarget must re-derive paths and claims.
+- T04 ownership map (for T05): gircap semantics, failure shapes, CLI/exit codes,
+  bridge procedure and the A-ID vocabulary belong to `00-spec.md`, which
+  self-declares "code wins"; bytes, fields, key order and the sole prose
+  `schema_version` value belong to `01-artifact-schema.md` (pointing at
+  `SCHEMA_VERSION`); `README.md` is orientation only; `02-plan.md` owns crate
+  structure/tests/risks; `03-design-notes.md` §3 owns the gate/blind-spot
+  comparison; `04-bundle-differ.md` owns differ mechanics; `tools/README.md`
+  owns how to run the scripts. Verified gircap defaults: gzip 1,048,576;
+  max-response 67,108,864; max-decompressed 268,435,456; error-body budget
+  8,388,608; rejection cap 512; audio `en-us`; per-class 1; out `artifacts`.
+  The A-ID set is A1–A23 (A18/A20 verify-only in code); example bundle values
+  from an older capture are marked illustrative, not current.
