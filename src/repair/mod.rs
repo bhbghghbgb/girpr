@@ -716,22 +716,36 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
         }
     }
 
-    // Fast resume: stat every verified row once, then work on the filtered
-    // view. The full plan above still answers `SUMMARY total`, the purge keep
+    // Fast resume: stat every verified row once, then work on the complement
+    // of the survivors. `RepairPlan::filter` keeps the files whose rel is in
+    // the supplied set, so the set it must be handed here is the *work* —
+    // planned files minus the stat-validated (verified, to-be-skipped) ones.
+    // The full plan above still answers `SUMMARY total`, the purge keep
     // inputs and plan publishing; only the scan, the estimate, the ceilings
     // and the repair loop see this view. A plain/fresh/discarded run stats
     // nothing and shares the full plan's `Arc`, so its numbers are unchanged.
-    let filtered_plan = if matches!(session.mode, session::SessionMode::Reuse { .. }) {
+    let (filtered_plan, skipped) = if matches!(session.mode, session::SessionMode::Reuse { .. }) {
         // `--dry-run`, `--check-only` and `--print-plan` never commit a store,
         // so they must not queue rows for deletion even when the stat fails.
         let queue_drops = !ctx.readonly() && !ctx.print_plan;
-        let keep =
+        let survivors =
             session::stat_validated_rels(game_dir, root, session, ctx.jobs, queue_drops).await;
-        Arc::new(plan.filter(&keep))
+        // Fold the full plan once: a survivor that is in the plan is skipped
+        // (and counted), every other planned rel is work. A recorded rel that
+        // is no longer planned is neither: it must not inflate the count.
+        let mut work = HashSet::with_capacity(plan.len());
+        let mut skipped = 0usize;
+        for file in plan.files() {
+            if survivors.contains(&file.rel) {
+                skipped += 1;
+            } else {
+                work.insert(file.rel.clone());
+            }
+        }
+        (Arc::new(plan.filter(&work)), skipped)
     } else {
-        Arc::clone(&plan)
+        (Arc::clone(&plan), 0)
     };
-    let skipped = plan.len().saturating_sub(filtered_plan.len());
     if skipped > 0 {
         // These files were proved correct in the recorded session: count them
         // as skipped without reading them. `SUMMARY total` keeps the full
