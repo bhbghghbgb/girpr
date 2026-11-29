@@ -15,7 +15,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | ID | Task file | Status | Commits | Notes |
 | --- | --- | --- | --- | --- |
 | T01 | `tasks/T01-root-orientation-docs.md` | completed | `docs: deduplicate the root README and complete its entry-point map`; `docs: replace REPAIR_FLOW line anchors with stable lookups`; `docs: align the two root docs on shared terminology`; `docs: drop the residual fan-out count from the flow atlas` (CP1 fix) | Findings partly stale: four real `[[test]]` roots (`autotests = false`), not twelve; `binary(cli_contract)` filter matched 0 tests, so validation used `binary(contracts)` (44/44) plus the trycmd help case. No contract drift. |
-| T02 | `tasks/T02-repair-design-and-spec-docs.md` | todo | — | — |
+| T02 | `tasks/T02-repair-design-and-spec-docs.md` | pending review | `docs(repair): revalidate the reference-project findings`; `docs(repair): sync the chunk spec with the shipped concurrency and modes`; `docs(repair): align the Rust implementation plan and persistent design` | Revalidated all four pinned clones (gitlink == checked-out HEAD); confirmed Starward upstream rename, no link retargeted; four HYP/Sophon endpoints fetched live. Fixed stale sequential-chunks claim and dispatcher-host/GI-Live-role attribution. Workspace nextest 2253 passed, 8 skipped. |
 | T03 | `tasks/T03-contract-and-audit-docs.md` | todo | — | — |
 | T04 | `tasks/T04-gircap-prose-docs.md` | todo | — | — |
 | T05 | `tasks/T05-gircap-codedocs.md` | todo | — | — |
@@ -50,6 +50,9 @@ table with a one-line reason in persistent context below.
 | F01 | T01 | Fix `app/util-hash/src/md5.rs` doc comments for the throughput tests: they still give `-p girpr --lib`, but the tests live in `girpr-util-hash` (T09 scope; README is already correct). | proposed |
 | F02 | T01 | Converge `docs/04` B4 wording (around the delete-ceiling section) on the authority recorded in persistent context; the "once over the union, not per pass" sentence is the outlier (T03 scope). | proposed |
 | F03 | T01 | The validation recipe `cargo nextest run -E 'binary(cli_contract)'` matches 0 tests; use `binary(contracts)` for contract checks (T10/plan scope). | proposed |
+| F04 | T02 | README `--jobs` row still says chunks per file are sequential ("HDD-friendly"), contradicting `--chunk-window` and `src/repair/file/mod.rs`; the README CLI authority should carry the current staged-disjoint-window rule (T01-owned doc; route for correction). | proposed |
+| F05 | T02 | The three `HoYoPlayClient.cs` SHA line-range links cited in D01 are stale even at their pin, and the other Starward links carry the old SHA; T09 owns these code comments and should use symbol lookups or pinned-and-rederived ranges. | proposed |
+| F06 | T02 | Verify and fix the missing `Properties/` segment in the Collapse `launchSettings.json` citation in the Sophon research tree (§8.4; T10 scope). | proposed |
 
 ## Final sweep
 
@@ -97,3 +100,11 @@ decisions and reasons. No dates, session ids, commit hashes or machine paths.
   both purge passes plus a separate post-repair re-plan check before deletion.
   The docs/04 sentence saying the ceiling is evaluated once over the union "not
   per pass" is the outlier to converge.
+- T02 ownership decisions (for T03–T10): chunk concurrency is a staged,
+  disjoint fetch window governed by `--chunk-window`; D02 owns the algorithm,
+  README owns flag defaults/exit codes/SUMMARY keys, D03 owns persistent-tier
+  design and D04 owns scope/ceiling rationale. The reference-project convention
+  was applied symbol-by-symbol: `src/Starward.RPC/…` is explicitly the pinned
+  layout, never an upstream-head claim; no SHA pin or line pointer was added.
+  Upstream Starward head renames that tree to `src/Starward.GameInstall`, so any
+  later retarget must re-derive paths and claims.
