@@ -281,7 +281,7 @@ because a reuse slice that fails its MD5 turns into a download.
 file it resolves the mode at plan time — temp when requested or the target is
 not a regular file, discard (delete first, so every chunk downloads), in place
 otherwise — and models the ordered salvage tier with the writer's own
-`salvage_order` liveness. A chunk whose source the chosen direction overwrites
+`salvage_order_refs` liveness. A chunk whose source the chosen direction overwrites
 is counted even if the scan found the source intact. In place uses the ordered
 tier's (larger) figure, which is also the staged tier's over-approximation,
 because the RAM budget that chooses between the tiers is a runtime decision.
@@ -451,7 +451,10 @@ PLAN files=<N> est_download_bytes=<bytes> est_write_bytes=… est_extra_bytes=�
 ```
 
 Under `--scan` a `scan_bytes=` key appears between the estimates and the purge
-figures.
+figures. Under `--with-persistent` the flag-only `persistent_files=`,
+`persistent_bytes=` and `scan_excludes_persistent=` keys follow `scoped`; the
+example above is for an unflagged-persistent run. The emitter
+(`plan_record` in `src/repair/scope/report.rs`) owns the exact key order.
 
 `--plan-out <FILE>` writes the per-file detail as **JSON** —
 `{"repair": [{rel, size, chunks_total, est_download_bytes, mode, extra_bytes}], "purge": [{rel,
@@ -527,8 +530,9 @@ flag is an explicit "tell me fast", and a user who wants the full retry budget
 does not pass it. Counter semantics are unchanged, `files_failed` stays honest,
 and the run reaches its `SUMMARY` promptly.
 
-Only worth setting for `5xx`-shaped failures: `girpr` retries only
-`408 | 429 | 5xx`, so a 4xx costs nothing on its own.
+Worth setting when retries are likely: `girpr` retries `408`, `429` and
+`5xx` only, so an ordinary 4xx such as a 404 already fails on its own; the two
+retried 4xx codes are the exception.
 
 ### E2 · `--purge-only` — **P1**
 
@@ -548,10 +552,11 @@ so.
 
 One job is left, and it is real:
 
-- **Targeting.** A measured capture shows the largest real GI chunk to be
-  far bigger than any small synthetic fixture reaches. A ceiling on chunk size
-  would be a way to *deliberately* exercise the largest-chunk branch; today the
-  same effect comes from `--include`-ing the file that carries that chunk.
+- **Targeting.** A ceiling on chunk size would be a way to *deliberately*
+  exercise the largest-chunk branch without depending on which file a capture
+  happens to carry; today the same effect comes from `--include`-ing the file
+  that carries the largest chunk in the plan. This is a statement of intent,
+  not a measurement of any capture.
 
 The chunk path is **streamed**: the body is decoded as it arrives and the
 decoded bytes are written into the target as they are produced, so the peak
@@ -650,23 +655,12 @@ before pass did not.
 
 ## 5. Exit codes
 
-The codes are a contract; README's "Machine contracts" section is the single
-authority for them. This table records what each code means in this design.
-
-| code | meaning |
-|---|---|
-| `1` | usage — bad glob, an `--include` that selected nothing, `--audio` under a scope, unparseable ceiling value |
-| `2` | metadata / network |
-| `3` | write / verify |
-| `4` | `--check-only` found damage |
-| **`5`** | **a manually requested enforcement limit was exceeded** |
-
-The fast-resume opt-ins add **no new exit code**; README's "Machine contracts"
-section is the authority for this table and for these classes. A config mismatch
-under `--fast-resume`, a missing / corrupt / incompatible record under `--resume`,
-and combining `--resume` with any output-affecting flag (or with `--fast-resume`)
-are usage class `1`. A record write / commit failure is write class `3`. A failed
-record delete is a warning only, never a run failure.
+README's "Machine contracts" section is the **sole authority** for the exit
+codes, which failure maps to which code, and the rule that a refusal still emits
+`SUMMARY`. This section records only *why* the scope work uses the code it does;
+it does not restate the table. In particular the fast-resume opt-ins add **no new
+exit code**, and their exact mapping is owned by README's "Fast resume — session
+record" section.
 
 **Why `5` and not `1`.** The instinct is that a flag check is a usage error. It
 is not: **the API has to be fetched first**, and whether a limit is exceeded is
@@ -689,26 +683,23 @@ flags, not prose. The one thing a refusal has and a normal run does not is that
 every value in it is `0` except the plan-derived ones, which is itself the proof
 that nothing was written.
 
-**`stopped=` names the flag.** The value is the flag that bound —
-`--max-download-bytes`, `--max-write-bytes`, `--max-verified-download-bytes`,
-`--max-verified-write-bytes`, or `--max-delete-bytes` (the last when the
-post-repair cleanup pass was refused) — not a vocabulary word.
-`stopped=--max-write-bytes` is self-describing, scales with the number of
-ceilings, and says more than a flat vocabulary word could.
+**`stopped=` names the flag.** The value is the flag that bound, not a
+vocabulary word: `stopped=--max-write-bytes` is self-describing and scales with
+the number of ceilings. README's "Machine contracts" section owns the exact set
+of values, their position in the conditional tail, and which pass emits each
+one, so they are not enumerated again here.
 
 ---
 
 ## 6. `SUMMARY` additions
 
-The keys below are emitted **only when the corresponding limit is active**,
-which is what keeps the machine contract non-breaking: an unflagged run's output
-is byte-identical to a run that never passes the flag. Other conditional keys
-(`repair_mode=`, `inplace=`, `temp=`, `kept_bytes=`, `ram_bytes=`,
-`damaged_chunks=`) belong to other features and are specified in `README.md`
-and the `girpr_report::summary` source; they follow the same discipline.
-`purge_errors=` and `purge_hidden=` are fact keys driven by the purge walk's
-own counters rather than by a flag: they too appear only when non-zero, so a
-clean or unpurged run stays byte-identical.
+README's "Machine contracts" section is the **sole authority** for the complete
+key list, each key's spelling and condition, and the fixed order of the
+conditional tail (`conditional_extras` in `app/report/src/summary.rs` owns that
+order). This section explains only the *rationale* the scope work contributes;
+it does not restate the table. The shared discipline is that every key the scope
+work adds is flag-driven, so an unflagged run's line stays byte-identical; the
+purge-walk counters are fact keys that appear only when non-zero.
 
 ### 6.1 Live and settled figures for every byte count
 
@@ -733,44 +724,42 @@ a clean origin and against one that serves a corrupt chunk has to report the
 same number — and the live figures answer *what did it cost*, which is the
 question a budget asks.
 
-### 6.2 The keys
+### 6.2 What the keys mean here
 
-| key | when |
-|---|---|
-| `limited=1` | any ceiling active |
-| `scoped=1` | any path scope active |
-| `plan_files=<N>` | any ceiling or scope active |
-| `plan_download_bytes=<N>` | `--max-download-bytes` active |
-| `download_bytes_spent=<N>` | `--max-download-bytes` active. The bytes that **crossed the wire**, the abandoned attempts' included: the traffic the run caused, which is what the ceiling bounds. `download_bytes` is the other half — the bytes of the files that were actually repaired — and the two are the same number in a clean run and differ exactly when the transport misbehaved |
-| `write_bytes=<N>` | `--max-write-bytes` **or** `--max-verified-write-bytes` active. It counts the bytes written into the install **from sources that passed their gate** — a chunk's MD5, a reuse slice's MD5, a staged chunk's MD5, the scan's source verdict, the structural zero-fill — so it is a function of the *install*, not of the transport: a corrupt chunk contributes nothing, and a retry does not move it. The bytes that landed without passing a gate are real and are what the ceiling bounds, but they are not this number |
-| `write_bytes_spent=<N>` | `--max-write-bytes` active. The bytes that **landed in the install**, the bytes of an attempt that later failed its digest included: the disk the run took, which is what the ceiling bounds. `write_bytes` is the other half — the bytes written from sources that passed their gate |
-| `config_bumped=0` | `config.ini` was deliberately **not** bumped — a path scope is active, or `--purge-only` ran |
-| `stopped=<the flag>` | a runtime hard stop fired, or the post-repair delete pass was refused. The value is the **flag** that bound — `--max-download-bytes`, `--max-write-bytes`, `--max-verified-download-bytes`, `--max-verified-write-bytes`, `--max-delete-bytes` — rather than a vocabulary word: it is self-describing, it scales with the number of ceilings, and it is the shape a script already has to write. The key says *which* ceiling bound, so different stops cannot share a value; the first ceiling to bind keeps it |
-| `local_manifest=ok\|unavailable` | a local `config.ini` version was known and `getBuild(local)` was therefore attempted. `unavailable` means the reuse map was empty, so every chunk downloaded — the one degradation that moves `download_bytes` and the plan's estimate while still exiting `0` |
-| `purge_errors=<N>` | the purge walk or a candidate stat failed `N` times, so the delete total is only a lower bound. Emitted only when non-zero, independent of any ceiling — a failed stat is reportable even on an unflagged-cleanup run. Taken from the finished plan on the caller thread, never from a rayon worker |
-| `purge_hidden=<N>` | `N` on-disk paths the active scope hid from the purge walk (a count of paths, not bytes). Emitted only when non-zero |
-| `resume_state=written\|reused\|updated\|discarded` | a run that passed `--fast-resume` or `--resume` **and** committed its session record, rolled the whole-record target, or rolled a manifest identity. `discarded` is the whole-record gate: on `--resume` no record is written; on `--fast-resume` a fresh one is written for the new target. A changed manifest identity or a disappeared required manifest is a scoped roll that keeps the record and reports `updated` (also when no row changed); no new key was added for it. Absent on a plain run and on any run that neither committed nor rolled |
-| `resume_skipped=<N>` | same condition: files whose recorded verification still held, skipped without being read (`0` on a whole-record roll; a scoped manifest roll can still skip the subsystems whose identity did not change). Absent on a plain run |
-
-The two fast-resume keys follow the same flag-driven discipline as every key
-above; README's "Machine contracts" section and **Fast resume — session record**
-there are the authority for their exact contract. The unflagged discard of a
-record is a stderr warning only and adds no `SUMMARY` key, so a plain run's line
-stays byte-identical; the delete itself waits for a successful return, and a
-fatal error leaves the record in place.
-
-`download_bytes` is **not** in this table: it is one of the fixed keys, and it is
-the **settled** download figure — the bytes of the files that were actually
-repaired. It is on every `SUMMARY` line, flagged or not, because it is the
-run's headline number.
-
-`stopped=` is what distinguishes "nothing was written because the plan was too
-big" from "something was written and then we ran out".
-
-`local_manifest` is not a limit and not a verdict; it is the key a reader needs
-in order to *trust* the two byte counts. It is absent on a fresh install (no
-local version, so nothing was looked up) and is not a substitute for a request
-log (§1.2).
+- **The limit keys report the plan, not the outcome.** `limited` and `scoped`
+  say which enforcement was active; `plan_files` and the active plan estimate
+  say what the ceiling was checked against. The live/settled pairs (§6.1) are
+  the figures the ceilings read and the figures the repair achieved: the
+  `download_bytes` pair tells the wire cost from the repaired bytes, and the
+  `write_bytes` pair tells bytes that landed from bytes written from sources
+  that passed their gate — a chunk's MD5, a reuse slice's MD5, a staged chunk's
+  MD5, the scan's source verdict or the structural zero-fill. The settled
+  figure is a function of the *install* (a corrupt chunk contributes nothing,
+  and a retry does not move it); the live figure is a function of the
+  *transport*, and is what the ceiling bounds.
+- **`config_bumped=0` is a fact, not a verdict.** A scoped or `--purge-only` run
+  deliberately leaves the old version in `config.ini`, so a test can assert
+  that no version claim was made without reading the file (§2.1, E2).
+- **`stopped=` distinguishes the two kinds of exit `5`.** It says whether
+  nothing was written because the plan was too big, or work was written and
+  then ran out; the first ceiling to bind keeps the value (§5).
+- **`local_manifest` is a fact about trust, not a limit.** `unavailable` means
+  the local `getBuild` could not be served, so the reuse map was empty and
+  every chunk downloaded — the degradation that moves `download_bytes` and the
+  plan estimate while still exiting `0`. It is absent on a fresh install and is
+  not a substitute for a request log (§1.2).
+- **`purge_errors` and `purge_hidden` are purge-walk facts**, independent of
+  any ceiling: the first makes the delete total only a lower bound and is read
+  from the finished plan on the caller thread, never a rayon worker; the
+  second counts paths the scope hid from the walk (paths, not bytes). Both are
+  emitted only when non-zero.
+- **`download_bytes` is not a scope addition.** It is a fixed key and the
+  settled download figure, on every `SUMMARY` line because it is the run's
+  headline number (§1.2).
+- **Fast resume adds no new kind of key.** Its state and skip-count keys follow
+  the same flag-driven discipline, and README's "Fast resume — session record"
+  section owns their contract; an unflagged discard is a stderr warning only,
+  leaving a byte-identical line.
 
 ---
 
@@ -842,9 +831,8 @@ Touch points outside the scope directory:
   selection, not an enforcement, and it wants its own name (§2.2 reason 3).
 - **A `--scope-profile` file.** Readable, but the flags compose fine and a
   profile is a second surface to document, test and keep in sync.
-- **Rate limiting / bandwidth caps.** `gircap` measures only a small total for
-  its patchable captures; nothing here needs a throttle, and ceilings do not
-  bound metadata traffic (§2.2).
+- **Rate limiting / bandwidth caps.** Nothing here needs a throttle, and
+  ceilings do not bound metadata traffic (§2.2).
 - **Sharing code with `gircap` or `girsync`.** Independence between the tools is
   a design constraint, and the filter and the budget are each small
   that will be written more than once.
@@ -877,8 +865,9 @@ the same pipeline; the rules above apply to them unchanged.
   gate and its size comes from the manifest row.
 - **Read-only modes (§4.1, C1).** `--dry-run`, `--check-only` and `--print-plan`
   list persistent work but publish no mirror or marker. `PLAN` gains flag-only
-  `persistent_files=` / `persistent_bytes=` and `--plan-out` gains a
-  `persistent` section.
+  `persistent_files=` / `persistent_bytes=` / `scan_excludes_persistent=` and
+  `--plan-out` gains a `persistent` section (§C1 points at the emitter for the
+  order).
 
 The `SUMMARY` additions follow §6's discipline: `persistent=` (published /
 suppressed / listed / skipped / failed), `persistent_files=`,
