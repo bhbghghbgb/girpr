@@ -603,14 +603,16 @@ fn the_file_level_can_be_narrowed_by_the_flag_or_the_environment() {
 
 /// Keep two level-enabling dispatchers registered for this test binary.
 ///
-/// The gated aggressor below runs with an `error` file filter. `tracing` caches
-/// a callsite's interest process-globally, so a debug callsite first registered
-/// under that subscriber would be cached as `Interest::never()` and a sibling
-/// reading its own log file would silently lose its debug events. Two keepers
-/// for the binary's lifetime (never installed as defaults, so they capture
-/// nothing) keep fresh callsites interested; the rebuild heals any callsite a
-/// sibling registered earlier under a quieter subscriber. This mirrors the
-/// local keeper in `stat_trust` and the shared one in `girpr_log`.
+/// The girsync consequence: the gated aggressor below runs with an `error` file
+/// filter, so a debug callsite first registered under that subscriber can be
+/// cached as uninterested and silently cost a sibling its debug events. Two
+/// keepers for the binary's lifetime (never installed as defaults, so they
+/// capture nothing) keep fresh callsites interested. The local twin is the
+/// `keep_callsites_interested` helper in the `stat_trust` test binary.
+///
+/// The mechanism, the upstream issue and PR links and the locked `tracing-core`
+/// version are owned once by `girpr_log::test_support::keep_callsites_interested`
+/// (`crates/log/src/test_support.rs`); see there.
 fn keep_callsites_interested() {
     static KEEPERS: std::sync::OnceLock<(
         tracing::dispatcher::Dispatch,

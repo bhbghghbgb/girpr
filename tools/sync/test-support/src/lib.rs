@@ -833,15 +833,18 @@ static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Keep two level-enabling dispatchers registered for the whole test binary.
 ///
-/// `tracing-core` 0.1.36 caches a callsite's interest process-globally. With
-/// exactly one registered dispatcher, a fresh callsite first reached on a
-/// thread with no default is cached as `Interest::never()` and this scoped
-/// subscriber then silently misses it (issues #3611, #2874, #2400). Two
-/// registered keepers make registration consult the registry, where every
-/// level is enabled; they are never installed as defaults, so they capture
-/// nothing. This mirrors the helpers in `girpr_log::test_support`,
-/// `output.rs` and `stat_trust`. It matters only under threaded `cargo test`:
-/// nextest gives each test its own process and cache.
+/// The girsync consequence: under threaded `cargo test` a fresh callsite first
+/// reached on a subscriber-less thread can be cached as uninterested and then
+/// silently missed by this crate's scoped subscribers. Two registered keepers
+/// keep such callsites interested for the binary's lifetime; they are never
+/// installed as defaults, so they capture nothing. Under nextest each test gets
+/// its own process and cache, so this matters only under threaded `cargo test`.
+/// Local twins are the `keep_callsites_interested` helpers in the `output` and
+/// `stat_trust` test binaries.
+///
+/// The mechanism, the upstream issue and PR links and the locked `tracing-core`
+/// version are owned once by `girpr_log::test_support::keep_callsites_interested`
+/// (`crates/log/src/test_support.rs`); see there.
 fn keep_callsites_interested() {
     static KEEPERS: std::sync::OnceLock<(
         tracing::dispatcher::Dispatch,

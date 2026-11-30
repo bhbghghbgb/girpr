@@ -89,18 +89,17 @@ fn run_logged(args: &[String]) -> (i32, String) {
 
 /// Keep two level-enabling dispatchers registered for the whole test binary.
 ///
-/// `tracing` caches a callsite's interest process-globally. Rebuilding the
-/// cache at subscriber-install time heals callsites that are already known, but
-/// a sibling test can register a *fresh* callsite afterwards on a thread with
-/// no subscriber, caching it as `Interest::never()` (tracing issues #3611,
-/// #2874, #2400). With exactly one registered dispatcher, `tracing-core`
-/// computes a fresh callsite's interest from the *registering thread's*
-/// default; with more than one it consults the registry instead. Two keepers
-/// registered for the binary's lifetime therefore keep every level enabled at
-/// registration time. They are never installed as defaults, so they capture
-/// nothing. This mirrors `girpr_log::test_support` and the local helpers in
-/// `app/fetch`'s patch tests and `girsync`'s apply tests. It can go away once a
-/// fixed `tracing-core` is upgraded here (current lock: 0.1.36).
+/// The girsync consequence: a sibling test can register a *fresh* callsite on a
+/// thread with no subscriber and cache it as uninterested, so a scoped
+/// subscriber installed later silently misses its events. Two keepers registered
+/// for the binary's lifetime keep fresh callsites interested; they are never
+/// installed as defaults, so they capture nothing. Local twins are the
+/// `keep_callsites_interested` helpers in the `output` test binary and in
+/// girsync's apply tests.
+///
+/// The mechanism, the upstream issue and PR links and the locked `tracing-core`
+/// version are owned once by `girpr_log::test_support::keep_callsites_interested`
+/// (`crates/log/src/test_support.rs`); see there.
 fn keep_callsites_interested() {
     static KEEPERS: std::sync::OnceLock<(
         tracing::dispatcher::Dispatch,

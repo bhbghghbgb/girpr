@@ -1,22 +1,16 @@
 //! Test-only defenses against `tracing`'s process-global callsite interest
 //! cache, shared by the two scoped-capture helpers in this module's tests.
 //!
-//! `tracing` caches a callsite's interest the first time it is reached. A
-//! sibling test that registers a *fresh* callsite on a thread with no
-//! subscriber caches it as `Interest::never()`; a scoped subscriber installed
-//! later then silently misses that event. Rebuilding the interest cache when
-//! the subscriber is installed heals callsites that are already known, but a
-//! sibling can register another one afterwards. With exactly one registered
-//! dispatcher, `tracing-core` computes a fresh callsite's interest from the
-//! *registering thread's* default (issue #3611, #2874, #2400); with more than
-//! one it consults the registry instead. Keeping two level-enabling dispatchers
-//! registered for the whole test binary therefore makes registration consult
-//! the registry, where these keepers enable every level. They are never
+//! The girsync consequence: a fresh callsite first reached on a subscriber-less
+//! thread can be cached as uninterested and silently missed by a scoped
+//! subscriber installed later, so these helpers keep two level-enabling
+//! dispatchers registered for the binary's lifetime. The keepers are never
 //! installed as defaults, so they capture nothing.
 //!
-//! Mirrors `girpr_log::test_support::keep_callsites_interested` and the local
-//! helper in `app/fetch/src/sophon/patch.rs`. Can go away once a fixed
-//! `tracing-core` is upgraded here (current lock: 0.1.36).
+//! The mechanism, the upstream issue and PR links and the locked `tracing-core`
+//! version are owned once by `girpr_log::test_support::keep_callsites_interested`
+//! (`crates/log/src/test_support.rs`); see there. A product-side twin is the
+//! `install_warn_capture` helper in `app/fetch` (search for that symbol).
 
 /// Register (and keep alive) two no-op, everything-enabling dispatchers.
 ///
