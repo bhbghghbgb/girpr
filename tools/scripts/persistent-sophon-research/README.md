@@ -288,9 +288,21 @@ hotfix`; plus GitHub issue search APIs.
   results, none about Sophon-served persistent files; issue search for
   `GI-Live-Hotfix-Downloader sophon` → 0 results.
   **(Fact: no public evidence found.)**
-* CommunitySophon tools (`GesthosNetwork/HK4E-Sophon-Downloader`,
-  `yaagl/yet-another-anime-game-launcher` via deepwiki) describe `getBuild`
-  chunk install/update only — no Persistent path.
+* CommunitySophon tools
+  ([`GesthosNetwork/Kitsune-Sophon-Downloader`](https://github.com/GesthosNetwork/Kitsune-Sophon-Downloader),
+  formerly `HK4E-Sophon-Downloader`, and `yaagl/yet-another-anime-game-launcher`,
+  cited via deepwiki when this was written) describe `getBuild` chunk
+  install/update only — no Persistent path.
+
+Reference availability, rechecked 2026-12-01 (recorded here once for this
+document, not repeated in each bullet): the two raw release-metadata files and
+every GitHub repository, pull request and issue cited above and in §9 resolve
+at their current URLs. The CommunitySophon repository has been renamed — the
+old `HK4E-Sophon-Downloader` URL now redirects to `Kitsune-Sophon-Downloader`,
+so the current name is used above. The deepwiki pages could not be rechecked
+because the service rate-limited the requests; no deepwiki URL is asserted as
+live here. The `bt.t-ru.org/ann` address is deliberately not a live endpoint —
+see `../persistent-launch-research/README.md`.
 
 No source found claiming the server provides Sophon chunks for GI hotfixes;
 no source found contradicting our live result. This is a **negative web result**,
