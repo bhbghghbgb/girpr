@@ -5,7 +5,8 @@ commits separate from implementation commits. See `ORCHESTRATION.md` for the
 protocol, `README.md` for ordering/checkpoints, and `FINDINGS.md` for the
 research baseline that every implementing session must revalidate.
 
-Initial state: no task started, no reviews done, no follow-ups, no final sweep.
+Current progress is tracked in the tables below; initial state was no task
+started, no reviews done, no follow-ups, no final sweep.
 
 ## Tasks
 
@@ -14,7 +15,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 
 | ID | Task file | Status | Commits | Notes |
 | --- | --- | --- | --- | --- |
-| T01 | `tasks/T01-root-orientation-docs.md` | todo | — | — |
+| T01 | `tasks/T01-root-orientation-docs.md` | pending review | `README.md`: docs: revalidate the root README contract and deduplicate it; `REPAIR_FLOW.md`: docs: regenerate REPAIR_FLOW lookups and diagrams | Authority and naming decisions recorded in persistent context; 4 follow-ups proposed. |
 | T02 | `tasks/T02-repair-design-docs.md` | todo | — | — |
 | T03 | `tasks/T03-repair-contract-and-audit-docs.md` | todo | — | — |
 | T04 | `tasks/T04-gircap-prose-docs.md` | todo | — | — |
@@ -47,6 +48,10 @@ table with a one-line reason in persistent context below.
 
 | ID | Source | Recommendation | Status |
 | --- | --- | --- | --- |
+| F01 | T01 validation | The prescribed `binary(cli_contract)` nextest filter selects 0 tests; the cases live at `cli_contract::` in `tests/contracts.rs`. Use `test(cli_contract::)` in maintained validation wording. | proposed |
+| F02 | T01 report | T03 stale lines: `docs/03:22` misplaces `RepairMode` in `src/config.rs` (owner is `app/repair-policy`); `docs/03:49` names only `classify_purge_path` (production form is `classify_purge_path_visible`); `docs/04:284` says `salvage_order` liveness (production entry point is `salvage_order_refs`). Converge on the naming decision in persistent context. | proposed |
+| F03 | T01 report | T02 stale lines: `docs/02:54-56` says `game_dir` is created during the plan phase if missing; the current code defers `create_dir_all` to `prepare_install` in the execute half. Point at `prepare_install`. | proposed |
+| F04 | T01 report | Optional structural: README's entry-point table and long module-ownership prose restate several crate boundaries; consider one canonical module map so each boundary has a single statement. | proposed |
 
 ## Final sweep
 
@@ -82,3 +87,20 @@ decisions and reasons. No dates, session ids, commit hashes or machine paths.
   `salvage_order_refs`, `RepairMode` ownership and the purge classifier name
   appear differently in `README.md`, `REPAIR_FLOW.md`, `docs/03` and `docs/04`.
   T01 owns the root docs and T03 owns `docs/`; they must converge on one name.
+- T01 decision (authoritative naming, T03 must converge): production salvage
+  entry point is `salvage_order_refs` (`src/repair/reuse.rs`); `salvage_order`
+  is the `#[cfg(test)]` owned form only. `RepairMode` is owned by
+  `app/repair-policy` (`src/config.rs` and `src/cli.rs` only import it). The
+  production purge classifier is `classify_purge_path_visible`
+  (`src/repair/purge.rs`); `classify_purge_path` is the `#[cfg(test)]` wrapper.
+  `game_dir` timing: the plan phase only canonicalizes; `create_dir_all` is
+  deferred to `prepare_install` in the execute half.
+- T01 decision (authority): `README.md` is the sole authority for CLI
+  flags/defaults, exit codes, `SUMMARY` keys (including the conditional tail
+  order) and operator gates; `REPAIR_FLOW.md` is a derived visual index and
+  points to README or the owning symbol rather than restating values. Later
+  tasks follow this; point at `docs/01:22-30` as the canonical citation rule.
+- T01 constraint discovered: the prescribed `cargo nextest run -E
+  'binary(cli_contract)'` filter selects 0 tests; the cases are the
+  `cli_contract::` module of `tests/contracts.rs`. The equivalent working gate
+  is `test(cli_contract::)`. Validation wording in later tasks should use it.
