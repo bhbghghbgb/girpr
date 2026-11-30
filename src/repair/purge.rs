@@ -10,8 +10,8 @@
 //! anything is deleted. That is what makes "how much would this purge delete?"
 //! answerable (`--max-delete-bytes`) and printable (`--print-plan`).
 //!
-//! The keep rules are a pure function ([`classify_purge_path`]) so they can be
-//! unit-tested exhaustively without touching a filesystem.
+//! The keep rules are a pure function ([`classify_purge_path_visible`]) so they
+//! can be unit-tested exhaustively without touching a filesystem.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -393,7 +393,7 @@ fn remove_emptied_dirs(dirs: &[PathBuf]) {
 /// Blacklisted paths are a **separate** keep input to [`plan_purge`] (rule 3),
 /// not part of this set: they come from the launcher's `blacklist_dir`, while
 /// these are metadata keeps the cleanup recognizes. The doc for [`keep_set`]
-/// is not the whole expected set; [`classify_purge_path`] is.
+/// is not the whole expected set; [`classify_purge_path_visible`] is.
 ///
 /// NOTE: the game flags unknown executables inside the game folder, so the
 /// tool binary itself must never live there; the exe needs no keep rule.

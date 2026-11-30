@@ -1,5 +1,7 @@
 //! Pure placement: suffix → folder, the force-persistent rule, cleaned rels and
-//! CDN URLs. A port of Collapse `Fetch.Persistent.cs`.
+//! CDN URLs. A port of Collapse `Fetch.Persistent.cs`
+//! (`rg -n 'GetRelativePathByRemoteName|IsRequireForcePersistent'
+//! reference-projects/Collapse/CollapseLauncher/Classes/RepairManagement/Genshin/Fetch.Persistent.cs`).
 //!
 //! The suffix tests are case-insensitive. `Contains("blocks")` is deliberate —
 //! a different mapper in the same file uses `StartsWith`; this is not it.
