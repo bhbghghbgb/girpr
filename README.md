@@ -35,7 +35,9 @@ a test reads is one the test named itself, inside its own scratch. A test that
 has to *find* the file it wrote is a test whose cost is the history of the
 machine rather than the code.
 
-**Entry points.**
+**Entry points.** This table is an index of module boundaries and their
+defining symbols, not a count or a contract: find a symbol with a targeted
+search and read the owning crate for its current surface.
 
 | File | Owns | Key symbols |
 |---|---|---|
@@ -84,7 +86,7 @@ machine rather than the code.
 | `src/repair/purge.rs` | Collapse files-cleanup: plan + apply; consumes the plan values from `app/repair-plan/` | `plan_purge`, `apply_purge`, `keep_set`, `classify_purge_path_visible` (`classify_purge_path` is the test-facing pure form), `PurgeVerdict` |
 | `src/repair/phases/check.rs` | `--check-only` verification | `verify_plan` |
 | `src/repair/file/mod.rs` | per-file repair: in-place patch, the temp mode, reuse vs download; consumes the mode from `app/repair-policy/` | `repair_all`, `ChunkStats`, `Repaired` |
-| `src/repair/reuse.rs` | the salvage order: which source survives, in which direction | `salvage_order`, `sources_for`, `Order` |
+| `src/repair/reuse.rs` | the salvage order: which source survives, in which direction; `salvage_order_refs` is the borrowed production entry point, `salvage_order` is the test-only owned form | `salvage_order_refs`, `sources_for`, `Order` |
 | `src/repair/scan.rs` | the `--scan` pass: the plan's exact numbers; consumes the verdict and remap from `app/chunk-verify/` and the filtered plan from `app/repair-plan/` | `scan_plan`, `ScanReport` |
 | `src/repair/session.rs` | facade-side fast resume: record prepare/validation, live-identity comparison, the stat guard and the verified-row recorder/store | `Session`, `SessionMode`, `SessionRecorder`, `RecorderOutcome`, `note_outcome`, `prepare`, `store`, `fingerprint_of`, `target_identity_of`, `identity_differences`, `stat_validated_rels`, `row_survives_stat`, `mtime_predates_session_end`, `discard_best_effort`, `COARSE_MTIME_TICK_NS` |
 | `src/repair/phases/post.rs` | deprecated/audio/`config.ini` + cleanup-after | `run` |
@@ -210,6 +212,14 @@ other documents point here rather than restate the values.
   were already correct and did not have to be written — the complement of the
   **settled** writes, which are the file's, accumulated across its attempts
   (a chunk an abandoned attempt wrote is in the install, so it was not kept).
+  The conditional tail is appended in this fixed order by `conditional_extras`
+  (`app/report/src/summary.rs`), which is the owner of the order:
+  `limited`, `scoped`, `config_bumped`, `plan_files`, `plan_download_bytes`,
+  `download_bytes_spent`, `write_bytes`, `write_bytes_spent`, `repair_mode`,
+  `inplace`, `temp`, `kept_bytes`, `ram_bytes`, `damaged_chunks`,
+  `purge_errors`, `purge_hidden`, `stopped`, `local_manifest`, `persistent`,
+  `persistent_files`, `persistent_repaired`, `persistent_failed`,
+  `persistent_base_hash`, `resume_state`, `resume_skipped`.
 - **The binary cannot report which chunks were requested.** `SUMMARY` is
   byte-level by design. Per-chunk request detail exists only as `trace` lines in
   the log file (`--log-file <path> --log-file-level trace`), so asserting "this
@@ -391,7 +401,7 @@ specific target. It is an explicitly opt-in layer above the byte-level resume
 in **The write modes — and how each spends disk** below; the file is the atom
 here, and there is no chunk- or byte-range resume in this layer.
 
-**The two opt-ins and the three invocation modes.**
+**The two opt-ins and the invocation modes.**
 
 | Invocation | Reads record? | Writes/updates record? | Config source | API source |
 |---|---|---|---|---|
@@ -431,8 +441,8 @@ path is implicit in the location and is never recorded. No `*_persist` rule
 applies to either file; `is_verification_state_file` is unchanged.
 
 **Schema, storage and version gates.** The record is a `redb` database with
-`postcard` values, following `tools/sync/cache/`: three tables are created at
-open, `meta` (one row per independently updatable field), `files` (one row per
+`postcard` values, following `tools/sync/cache/`: the tables created at open
+are `meta` (one row per independently updatable field), `files` (one row per
 verified path) and `manifests` (one row per subsystem identity). Every value is
 `[u8 fmt][postcard row]`, where `fmt` is `FMT_V2`.
 
@@ -484,8 +494,8 @@ those between sessions never rejects a resume or invalidates a record. A
 state file is a record of a session, not a second hand-maintained config
 surface.
 
-**Target identity and a live roll.** There are two distinct gates. Only the
-first discards the whole record; the second is scoped to one manifest.
+**Target identity and a live roll.** Only the first gate discards the whole
+record; the second is scoped to one manifest.
 
 *The whole-record gate.* The recorded `Fingerprint` (see above) is compared
 field by field, and the `TargetIdentity` in `meta` is compared by
@@ -561,11 +571,13 @@ exact-nanosecond mtime still match. On resume, `stat_validated_rels` stats
 every verified path on the blocking pool, `jobs` wide, following symlinks;
 a missing file, a failed stat, a size or mtime difference, or a recorded mtime
 too close to `session_end` to rule out a same-tick rewrite
-(`mtime_predates_session_end`, `COARSE_MTIME_TICK_NS` = two seconds) makes the
+(`mtime_predates_session_end`, whose tolerance is `COARSE_MTIME_TICK_NS` in
+`src/repair/session.rs`) makes the
 file unverified — it goes back into the plan and, in writable modes, its row
 is queued for removal in one transaction. No hash is taken just to re-check a
 verified row. The residual is the one `reusable_verdict` already documents:
-a store that never advances mtime, a tick coarser than two seconds, or a writer
+a store that never advances mtime, a tick coarser than `COARSE_MTIME_TICK_NS`,
+or a writer
 that backdates mtime can still hide a same-size content change.
 
 **Filtered plan versus full plan.** The surviving verified rels are applied as
@@ -646,7 +658,7 @@ everything command.
 Compiler checks cover the whole workspace on stable with all targets and all
 features; the nextest gate runs every workspace test with the features the suite
 actually needs. Test-support shims are dev-dependencies, so a test build enables
-them without `--all-features`. The three `#[ignore]`d `bundle_shapes` cases live
+them without `--all-features`. The hand-only, `#[ignore]`d `bundle_shapes` cases live
 in `tools/capture/manual-tests/`, a standalone package that is not a workspace
 member: `--all-features` cannot reach that target, so the gate never compiles or
 links it.
@@ -657,7 +669,7 @@ cargo clippy --workspace --all-targets --all-features
 cargo nextest run --workspace
 ```
 
-The three hand-only `bundle_shapes` cases are run explicitly from the repository
+The hand-only `bundle_shapes` cases are run explicitly from the repository
 root with:
 
 ```powershell
@@ -718,8 +730,8 @@ cargo build --release
 | `--fast-resume` | off | Record this run's output-affecting configuration and verified files in `<game-dir>/girpr_fast_resume.redb`, reusing compatible rows from an earlier session. Composes with every other flag; a later unflagged run discards the record with a warning. Conflicts with `--resume` |
 | `--resume` | off | Resume from the session recorded in `<game-dir>/girpr_fast_resume.redb`: `--biz` and every other output-affecting value come from the record, which is required. Exclusive with all output-affecting flags and with `--fast-resume`; environmental flags (`--game-path`, `--jobs`/`--io-threads`, `--chunk-window`, `--hyp-base`/`--sophon-base`, `--output` and the log flags) remain settable. A missing or incompatible record is a usage error (exit `1`). Live APIs are still queried |
 | `--audio <LANG>`… | keep current, else `en-us` | Repeatable: `zh-cn`, `en-us`, `ja-jp`, `ko-kr` (case-insensitive, `_` accepted for `-`; display names `chinese`/`english`/`english(us)`/`japanese`/`korean` also work); `none` = game-only (overwrites scan file) |
-| `--jobs <N>` | `4` | Concurrent **files**, each with its own bounded staged-disjoint chunk window (`--chunk-window`), so HDD writes stay non-contending; ordering-sensitive layouts stay sequential. SSD 4–8, HDD 1–2. Bounds in-flight file tasks, not tokio worker threads; a value above the host's parallelism warns and still runs. Values above `1024` are a usage error (exit `1`). `--io-threads` is a deprecated alias |
-| `--chunk-window <N>` | `4` | Concurrent **chunk writes inside one file** for a disjoint staged layout. The default `4` keeps HDD writes from contending; raise it on SSD to overlap more decode and network work. Independent of `--jobs`, bounded to `1–16`; values above `16` are a usage error (exit `1`) |
+| `--jobs <N>` | `4` | Concurrent **files**, each with its own bounded staged-disjoint chunk window (`--chunk-window`), so HDD writes stay non-contending; ordering-sensitive layouts stay sequential. SSD 4–8, HDD 1–2. Bounds in-flight file tasks, not tokio worker threads; a value above the host's parallelism warns and still runs. Values above `MAX_JOBS` (`src/cli.rs`) are a usage error (exit `1`). `--io-threads` is a deprecated alias |
+| `--chunk-window <N>` | `4` | Concurrent **chunk writes inside one file** for a disjoint staged layout. The default `4` keeps HDD writes from contending; raise it on SSD to overlap more decode and network work. Independent of `--jobs`, bounded to `1..=MAX_CHUNK_WINDOW` (`src/cli.rs`); an out-of-range value is a usage error (exit `1`) |
 | `--purge-after` / `--purge-before` | off | Same files-cleanup, different timing (before frees repair space) |
 | `--include <GLOB>` | (every path) | Repeatable. Only act on paths matching this glob (`/`-separated, relative to `--game-path`, case-insensitive). `*` also crosses `/`. Non-matching paths do not exist to the run: not repaired, **not deleted**, and `config.ini` is not bumped |
 | `--exclude <GLOB>` | (nothing) | Repeatable. Treat matching paths as nonexistent; beats `--include`. A content glob such as `mods/*` hides the files under `mods` but not `mods` itself, so an empty `mods` directory is still visible and may be swept; a directory is hidden only when the glob matches the directory path itself |
