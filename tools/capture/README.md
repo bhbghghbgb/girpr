@@ -156,9 +156,10 @@ are in [the artifact schema](docs/01-artifact-schema.md); what the capture
 asserts and why are in [the spec](docs/00-spec.md). The commands are `capture`,
 `verify`, `materialize` and `list`.
 
-A current reference bundle under `artifacts/<biz>/<old>__<new>/` verifies with
-every check green (exit `0`, selfcheck `pass`); find the local bundle with
-`gircap list --root artifacts`. The class set is a partition on the content, so
+A bundle you keep under `artifacts/<biz>/<old>__<new>/` should verify green
+(exit `0`, selfcheck `pass`); `gircap list --root artifacts` reports each bundle's
+own `selfcheck`, and `gircap verify --artifact <dir>` is the check. The class set
+is a partition on the content, so
 a file answers exactly one patch shape — the shapes and the assertions that
 cover them are in
 [the spec's invariants section](docs/00-spec.md#6-invariants-asserted-in-verifyselfcheckjson).

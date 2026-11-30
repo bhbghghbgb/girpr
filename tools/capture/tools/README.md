@@ -31,6 +31,13 @@ python tools/capture/tools/search.py
 
 # prove the differ still works - run this after any edit to bundle_differ.py
 python tools/capture/tools/mutation_control.py
+
+# raw-first diagnosis: what actually moved, before any token scrubbing
+python tools/capture/tools/bundle_differ.py save <bundle> --raw --out <dir>
+python tools/capture/tools/bundle_differ.py diff <dir-a> <dir-b>
+
+# compare the compressed .gz bytes themselves, not the decompressed payloads
+python tools/capture/tools/bundle_differ.py fingerprint <bundle> --digest-gz
 ```
 
 `mutation_control.py` mutates the fingerprint of the commit named by

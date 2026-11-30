@@ -1090,10 +1090,10 @@ the bundle's **own** patchmap — nothing here is a constant to hard-code.
 5. **Do not pass `--purge-after` / `--purge-before` for a repair run anyway.**
    There is nothing to delete under a one-path scope, and a run that deletes
    something is a run whose evidence you then have to reason about. Passing them
-   is not *unsafe* — `plan::purge::classify_purge_path` tests the scope first and
-   returns `Keep` for anything not visible, so a scoped cleanup cannot reach the
-   rest of the fixture — but `purge_files=0` in the `PLAN` line above is the
-   direct evidence that the cleanup had nothing to do.
+   is not *unsafe* — `repair::purge::classify_purge_path_visible` tests the scope
+   first and returns `Keep` for anything not visible, so a scoped cleanup cannot
+   reach the rest of the fixture — but `purge_files=0` in the `PLAN` line above
+   is the direct evidence that the cleanup had nothing to do.
 
 ### 8.1.2 `removed` needs a different run, and a different assertion
 
