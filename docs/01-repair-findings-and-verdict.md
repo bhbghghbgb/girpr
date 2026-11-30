@@ -4,6 +4,11 @@ Scope: GI only (`hk4e_cn` / `hk4e_global` / `hk4e_bilibili`), Rust tool, automat
 (no UI), minimize disk usage before / during / after patching. Repair-capable: local files may be
 corrupt or any older version; after the run the game must be at the current live version.
 
+This file owns the launcher evidence and the verdict; the language-agnostic algorithm is
+[`docs/02`](02-repair-chunk-spec.md) and the Rust module plan is
+[`docs/03`](03-repair-rust-implementation-plan.md). README's "Machine contracts" owns the CLI
+contract, and this series points there rather than repeating it.
+
 ## Reference projects (`reference-projects/`)
 
 The checkouts under `reference-projects/` are read-only references for this design; no product code
@@ -59,7 +64,8 @@ report keys are owned by README's "Machine contracts"; the other documents point
 - Manifest fetch (`GamePackageService.cs:EnsureSophonManifestFileAsync`): cache under app cache
   `game/{manifest.id}`, zstd-decompress (`ZstdSharp`), verify decompressed **MD5 == checksum**,
   else re-download `GET {UrlPrefix}/{id}`. Parse protobuf per `src/Starward.RPC/GameInstall/Sophon.proto`:
-  `SophonChunkManifest{chunks: SophonChunkFile{file,chunks,is_folder,size,md5}}`,
+  `SophonChunkManifest{chuncks: SophonChunkFile{file,chunks,is_folder,size,md5}}`
+  (the repeated field is upstream's `chuncks`, kept verbatim in the local wire type),
   `SophonChunk{id,uncompressed_md5,offset,compressed_size,uncompressed_size,unknown_field6:int64=6,compressed_md5=7}`
   (the pinned upstream proto calls tag 6 `unknown`; the local wire type freezes that name as
   `unknown_field6` — see the pinned `Sophon.proto` and `crates/proto/src/lib.rs`. Keep tag 7 for

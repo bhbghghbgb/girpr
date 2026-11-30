@@ -1,7 +1,8 @@
 # Repair spec - Rust implementation plan - `girpr` v1 (GI low-disk repair patcher)
 
-Implements `docs/02-repair-chunk-spec.md`. Findings:
-`docs/01-repair-findings-and-verdict.md`.
+Implements [`docs/02`](02-repair-chunk-spec.md). Findings:
+[`docs/01`](01-repair-findings-and-verdict.md), which also owns the citation convention for
+reference-project claims in this series.
 
 The `repair-` prefix on the repair-spec documents is load-bearing: this file, the spec
 and the findings are one series describing the whole-install repair patcher.

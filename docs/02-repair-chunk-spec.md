@@ -3,6 +3,10 @@
 Goal: bring a possibly-corrupt, possibly-any-older-version GI install to the current live
 version with minimal extra disk usage, unattended (args + exit code + logs).
 
+This file owns the algorithm; the launcher evidence is in [`docs/01`](01-repair-findings-and-verdict.md)
+(and its "Reference projects" section owns the citation convention for every reference-project
+claim in this series), and the Rust mapping is in [`docs/03`](03-repair-rust-implementation-plan.md).
+
 Non-goals (v1): hdiff/patch-diff updates, 7z package installs, predownload, speed limit, SDK/WPF
 downloads, dispatcher persistent revisions, quota dialogs, hardlinks, UI/progress bars.
 
@@ -131,9 +135,10 @@ For each wanted manifest in latest build (filter: drop `matching_field ∈ ignor
    The reported size is a **hint, not a promise**: it is a raw number out of the API's JSON
    and nothing has checked it, so it only ever sizes the buffer (clamped). A blob bigger than
    the hint grows the buffer; a wrong number cannot ask for an impossible allocation.
- 4. Protobuf-decode `SophonChunkManifest{chunks: [{file, chunks:[{id,uncompressed_md5,offset,
+4. Protobuf-decode `SophonChunkManifest{chuncks: [{file, chunks:[{id,uncompressed_md5,offset,
    compressed_size,uncompressed_size,unknown_field6:int64=6,compressed_md5=7}], is_folder, size, md5}]}`
-   (keep opaque field 6; `compressed_md5` is tag 7).
+   (`chuncks` is upstream's misspelling and the local field name; keep opaque field 6;
+   `compressed_md5` is tag 7).
    Drop `is_folder` entries from the work list (create dirs on demand instead).
 5. Same for the local build if present (used only for chunk reuse, §Step 4). Cache manifests outside
    `game_dir` (e.g. system temp keyed by manifest id) or keep in memory; never store in `game_dir`.
