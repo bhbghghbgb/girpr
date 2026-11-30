@@ -2,10 +2,13 @@
 
 Byte-level layout and every field of every machine-readable file.
 
-**Every document below carries `"schema_version": 3`.** This is the one place
-that states the current value: the code's `SCHEMA_VERSION` constant in the
-crate root is the authority, and a reader should re-derive the value from it
-rather than copy it across documents. A reader should reject an unknown
+**Every generated JSON document below carries `"schema_version": 3`.** This is
+the one place that states the current value: the code's `SCHEMA_VERSION`
+constant in the crate root is the authority, and a reader should re-derive the
+value from it rather than copy it across documents. `tests/schema.rs` pins which
+generated `*.json` documents must agree with that constant; the byte-exact API
+response bodies, the NDJSON rows, the TSV sidecars and the rendered `README.md`
+carry no version of their own. A reader should reject an unknown
 `schema_version` rather than guess. JSON is UTF-8, LF, 2-space indent,
 keys in the order written here. `*.ndjson` is newline-delimited, one object per
 line, no enclosing array, so it streams.
@@ -200,9 +203,11 @@ before they are written: `MANIFEST.json` (it is being written), `README.md` and
 (its own). A document that hashes itself has no fixed point, and here the
 dependency runs both ways.
 
-`verify/checksums.json` is the complete inventory: `file_count` is one less than
-the number of files on disk (it cannot list the close-out documents it renders),
-and it covers every state.
+`verify/checksums.json` is the complete inventory: it lists every file in the
+bundle **except itself**, so `file_count` is one less than the number of files on
+disk. Unlike `files[]`, it does include the other close-out documents —
+`MANIFEST.json`, `README.md` and `verify/selfcheck.json` — because it is written
+last and re-reads the two that A16 changes (§15).
 
 `totals.bytes_on_disk` sums `files[].bytes`, so for a gzipped document it counts
 the **decompressed** length — the same rule as §15. It is therefore larger than

@@ -827,8 +827,11 @@ gircap capture
                                              body's ceiling)
   [--max-decompressed-bytes <bytes>]          (default: one decompressed body's
                                              ceiling; recorded in MANIFEST.json)
-  [--jobs N] [--retries N] [--timeout S] [--log-level LV] [--log-file-level LV] [--log-file P]
-  [--no-log-file] [--output text|json]
+  [--jobs N]                                  (default 4)
+  [--retries N]                               (default 3, including the first)
+  [--timeout S]                               (default 60 seconds)
+  [--log-level LV] [--log-file-level LV] [--log-file P] [--no-log-file]
+  [--output text|json]                        (default text; the log defaults are below)
 
 gircap verify      --artifact <DIR>            # re-derive A6,A7,A8,A11,A13,A16,A17,A18,A20, no network
 gircap materialize --artifact <DIR> [--out DIR] [--verify] # rebuild old/new files from chunks/, no network; --verify adds the full verifier
