@@ -760,10 +760,10 @@ app/test-fixtures/src/
 
 Everything here is **test-only** or lives in the test-fixtures library crate;
 nothing under `src/` changes. `app/fetch/src/sophon/stream.rs` carries a note
-about parsing `chunk downloaded chunk=<id>` out of a trace log: the log-file
-fallback itself is accurate (§4.7), but the note's claim that the bridge parses
-that line is not — the bridge reads the server's request log instead. The
-spelling is the documented last resort, not an input to this harness.
+that names `chunk downloaded chunk=<id>` as the operator's `--log-file` fallback
+and states that the bridge does **not** parse that trace line — it reads the
+server's `Hit` log through `chunk_ids_since` instead (§4.7). The log file is a
+documented last resort for a human, not an input to this harness.
 
 ---
 

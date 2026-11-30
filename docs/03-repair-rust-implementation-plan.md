@@ -180,10 +180,12 @@ Both layers are built in `src/logging.rs` over the shared
 policy in `crates/log/` — the same policy the dev tools follow. The two
 levels are separate: `--log-level` only affects stderr, `--log-file-level` only
 the file. A log file that cannot be opened degrades to a warning and a sink,
-never a failure. Where the file goes, in order: `--no-log-file` (none at all),
-then `--log-file`, then `GIRPR_LOG_FILE`, then the timestamped default. The
-default itself is a release build's only: a debug build writes no file unless
-one was asked for.
+never a failure. `--no-log-file` and `--log-file` are mutually exclusive at the
+CLI: naming both is a usage error, not a precedence between them. When a file is
+wanted, its path comes from `--log-file`, then `GIRPR_LOG_FILE`, then the
+timestamped default; README's Logging section owns that contract and the shared
+plan in `crates/log/` owns it for non-CLI callers. The default itself is a
+release build's only: a debug build writes no file unless one was asked for.
 - `hyp` (debug): every HYP/Sophon JSON call with full request URL, retcode,
   node/attempt; (trace) full JSON response bodies (small metadata only, never chunk binaries).
 - `sophon` (debug): manifest GET, compressed/decompressed byte counts, expected vs actual
