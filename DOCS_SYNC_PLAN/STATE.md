@@ -19,7 +19,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T02 | `tasks/T02-repair-design-docs.md` | completed | `docs/01`: docs: revalidate launcher findings and provenance citations; `docs/02`: docs: align chunk spec with the shipped write modes; `docs/03`: docs: update the Rust implementation plan and persistent section; cross-doc: docs: converge docs/01-03 on shared terminology | CP2 kept all four commits with no fixes. Five research-handoff decisions recorded in persistent context; F03 implemented and closed. |
 | T03 | `tasks/T03-repair-contract-and-audit-docs.md` | completed | `docs/04`: docs: fold README contract duplicates out of the scope spec; `docs/05`: docs: revalidate the artifact bridge spec against the harness; `docs/06`: docs: refresh the panic audit dispositions | CP2 kept all three commits with no fixes. Contract tables folded to README pointers; byte examples and symbol-not-line policy preserved; F02 verified resolved. |
 | T04 | `tasks/T04-gircap-prose-docs.md` | pending review | `00-spec` + `01-artifact-schema`: docs: revalidate the gircap spec and artifact schema; `02-plan` + `04-bundle-differ`: docs: align the gircap plan, design notes and differ doc; `README` + `tools/README`: docs: fix gircap cross-links and sweep volatile numbers | CLI defaults added to spec; contract/rationale/illustration boundaries preserved; F17/F18 proposed. |
-| T05 | `tasks/T05-gircap-codedocs.md` | todo | — | — |
+| T05 | `tasks/T05-gircap-codedocs.md` | pending review | `tools/capture` comments: docs: final gircap comment consistency pass | Comment-only diff; F17 pointer comment added without changing emitted help; two proposed commits had no applicable work. |
 | T06 | `tasks/T06-girsync-prose-docs.md` | todo | — | — |
 | T07 | `tasks/T07-girsync-codedocs.md` | todo | — | — |
 | T08 | `tasks/T08-research-projects-docs.md` | todo | — | — |
@@ -64,7 +64,7 @@ table with a one-line reason in persistent context below.
 | F14 | T03 report | T08 scope: revalidate the removed claims checked across version pairs (no bundle in tree; artifacts/ is gitignored) and gircap measures only a small total (no pin; in tension with gircap design notes) if evidence becomes available. Both were replaced with reproducible statements, not deleted. | proposed |
 | F15 | CP2 review | docs/05 states six capture cases and one always-on case, a count pinned by `.config/nextest.toml`; keep the doc and that filter in lockstep if the bridge suite changes. | proposed |
 | F16 | CP2 review | docs/04 retains a pre-existing qualitative "measured against a live pair" parenthetical (no number or status) that could be tightened in a later docs pass. | proposed |
-| F17 | T04 report | T05-owned code-doc drift: `tools/capture/src/cli/mod.rs` help text says `--log-file-level` defaults to debug, but the owning policy (`crates/log/src/plan.rs`) and spec §7 say debug in debug builds / info in release. Rust comments are T05's boundary. | proposed |
+| F17 | T04 report, T05 partial | Code-doc drift: the emitted `--help` still says `--log-file-level` defaults to debug, but the owning policy (`crates/log/src/plan.rs`) and spec §7 say debug in debug builds / info in release. T05 added a pointer comment in `cli/mod.rs` but did not change emitted text. Correcting published wording needs a CLI-contract/golden change owned outside a docs-only task. | proposed |
 | F18 | T04 report | Instrument cleanup: `bundle_differ.py::normalize_doc` still blanks a prose number matching " B, every digest re-hashed" in `verify/selfcheck.json`, but A16's current wording no longer matches that branch. Digest rows are still correctly blanked via DERIVED. Script is outside the owned files. | proposed |
 
 ## Final sweep
@@ -163,3 +163,11 @@ decisions and reasons. No dates, session ids, commit hashes or machine paths.
   code; both API literals are live (HTTP 200) and match code constants with no
   status or size promoted into docs. A stale cross-tool symbol in `00` §8.1.1
   was converged on `repair::purge::classify_purge_path_visible`.
+- T05 decision (code-comment surface): gircap comments were already clean — no
+  upstream line pins, reference-project paths, raw SHA pins or tracing short
+  forms under `tools/capture`. Measured observations remain explicitly labelled
+  and incident hashes remain historical; "no applicable work" was reported
+  rather than forcing empty commits. The F17 pointer sits in the
+  `global_args!` docs token tree above the help literal, so it cannot alter
+  emitted help bytes; the published wording drift stays a follow-up because
+  fixing it is a contract/golden change.
