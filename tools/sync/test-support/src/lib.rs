@@ -778,6 +778,16 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for SharedBuffer {
     }
 }
 
+/// Serializes the process-global environment mutation below.
+///
+/// A test binary links one copy of this crate, so this lock spans every
+/// `run_args_logged` call in that binary. `cargo test` runs sibling tests on
+/// several threads in one process; without the lock, a caller that has set
+/// `GIRSYNC_LOG_FILE_LEVEL` can change another caller's plan resolution before
+/// either returns. Nextest's process isolation does not apply under plain
+/// `cargo test`.
+static LOGGED_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Parse argv and run the CLI in-process under a scoped copy of the binary's
 /// tracing stack, with the console rendered into a returned buffer.
 ///
@@ -787,13 +797,18 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for SharedBuffer {
 /// file guard is held in a binding that outlives the `with_default` closure so
 /// the log file's tail is flushed before this returns. `env` lists any variable
 /// the plan must see (`RUST_LOG`, `<PROJECT>_LOG_FILE_LEVEL`); each is removed
-/// afterwards so a second run in the same test starts clean.
+/// afterwards so a second run in the same test starts clean. The lock is held
+/// across the whole set → resolve → run → remove sequence, so no sibling in
+/// this test binary can resolve its own plan against a half-applied `env`.
 #[allow(unsafe_code, dead_code)] // `set_var`/`remove_var` are unsafe in edition 2024; nextest isolates each test process
 pub fn run_args_logged<I, S>(args: I, env: &[(&str, &str)]) -> (RunOutcome, SharedBuffer)
 where
     I: IntoIterator<Item = S>,
     S: Into<std::ffi::OsString> + Clone,
 {
+    let _env_guard = LOGGED_ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let argv = girpr_cli::argv_with_program("girsync", args);
     let cli = Cli::try_parse_from(argv).expect("valid CLI args");
     for (key, value) in env {

@@ -156,7 +156,13 @@ fn json_records(bytes: &[u8]) -> Vec<serde_json::Value> {
 /// surface for assertions that would otherwise parse rendered log lines.
 pub fn logs_of_json(f: impl FnOnce()) -> Vec<serde_json::Value> {
     let buffer = CaptureBuffer::default();
-    tracing::subscriber::with_default(json_subscriber(buffer.clone()), f);
+    tracing::subscriber::with_default(json_subscriber(buffer.clone()), || {
+        keep_callsites_interested();
+        // Recompute cached interest while this subscriber is the thread default,
+        // healing callsites a sibling registered under `NoSubscriber` before here.
+        tracing::callsite::rebuild_interest_cache();
+        f();
+    });
     json_records(&buffer.snapshot())
 }
 
@@ -164,10 +170,18 @@ pub fn logs_of_json(f: impl FnOnce()) -> Vec<serde_json::Value> {
 /// the rendered lines as text.
 ///
 /// `with_default` scopes the subscriber to this thread for the duration of
-/// `f`; nothing in a shipped program installs a global subscriber.
+/// `f`; nothing in a shipped program installs a global subscriber. The
+/// callsite keepers and rebuild make that scoped subscriber effective even
+/// when a sibling test registered a callsite with no subscriber active.
 pub fn logs_of(f: impl FnOnce()) -> String {
     let buffer = CaptureBuffer::default();
-    tracing::subscriber::with_default(subscriber(buffer.clone()), f);
+    tracing::subscriber::with_default(subscriber(buffer.clone()), || {
+        keep_callsites_interested();
+        // Recompute cached interest while this subscriber is the thread default,
+        // healing callsites a sibling registered under `NoSubscriber` before here.
+        tracing::callsite::rebuild_interest_cache();
+        f();
+    });
     String::from_utf8(buffer.snapshot()).expect("tracing writes UTF-8")
 }
 
@@ -220,7 +234,6 @@ fn assert_current_thread_runtime() {
 /// The locked `tracing-core` is 0.1.36 and upstream `main` is still affected, so
 /// this workaround (the rebuild plus two registered no-op dispatchers) can be
 /// removed only once a fixed `tracing-core` is released and upgraded here.
-#[cfg(feature = "test-support-async")]
 fn keep_callsites_interested() {
     static KEEPERS: std::sync::OnceLock<(
         tracing::dispatcher::Dispatch,
@@ -260,6 +273,10 @@ pub async fn logs_of_async_json<F: Future>(f: F) -> (F::Output, Vec<serde_json::
 
     let buffer = CaptureBuffer::default();
     let guard = tracing::subscriber::set_default(json_subscriber(buffer.clone()));
+    keep_callsites_interested();
+    // Recompute cached interest while this subscriber is the thread default,
+    // healing callsites a sibling registered under `NoSubscriber` before here.
+    tracing::callsite::rebuild_interest_cache();
     let out = f.await;
     drop(guard);
     (out, json_records(&buffer.snapshot()))
@@ -285,6 +302,116 @@ mod tests {
     #[should_panic(expected = "logs_of requires a current-thread runtime")]
     async fn a_multi_thread_runtime_is_rejected_by_json_capture() {
         let _ = logs_of_async_json(async {}).await;
+    }
+
+    /// Emit one warning at a fixed callsite. Keeping the macro in a function
+    /// guarantees every caller shares one source location, so poisoning and
+    /// capture hit the very same `tracing` callsite.
+    #[inline(never)]
+    fn emit_text_marker(marker: &str) {
+        tracing::warn!("{marker}");
+    }
+
+    /// `tracing` caches callsite interest process-globally. While the capture
+    /// subscriber is live (and thus the only registered dispatcher), a
+    /// sibling thread that registers a *fresh* callsite with no subscriber
+    /// caches it as `Interest::never()`. The scoped subscriber must keep new
+    /// callsites interested, or the later emission on this thread is
+    /// silently dropped.
+    #[test]
+    fn logs_of_captures_a_callsite_registered_by_a_sibling_thread() {
+        const MARKER: &str = "sibling-registered-callsite-text-marker";
+
+        let logs = logs_of(|| {
+            // Register the callsite from a thread with no subscriber, after
+            // the capture dispatcher has been installed. No new dispatcher is
+            // created after this, so nothing heals the cached interest.
+            std::thread::scope(|scope| {
+                scope.spawn(|| emit_text_marker(MARKER));
+            });
+            emit_text_marker(MARKER);
+        });
+
+        assert!(
+            logs.contains(MARKER),
+            "the scoped subscriber must capture a callsite a sibling thread registered without one: {logs}"
+        );
+    }
+
+    #[inline(never)]
+    fn emit_json_marker(marker: &str) {
+        tracing::warn!("{marker}");
+    }
+
+    /// The JSON surface has the same `tracing` interest-cache exposure.
+    #[test]
+    fn logs_of_json_captures_a_callsite_registered_by_a_sibling_thread() {
+        const MARKER: &str = "sibling-registered-callsite-json-marker";
+
+        let records = logs_of_json(|| {
+            std::thread::scope(|scope| {
+                scope.spawn(|| emit_json_marker(MARKER));
+            });
+            emit_json_marker(MARKER);
+        });
+
+        assert!(
+            records
+                .iter()
+                .any(|record| record["message"].as_str() == Some(MARKER)),
+            "the JSON subscriber must capture a callsite a sibling thread registered without one: {records:?}"
+        );
+    }
+
+    #[inline(never)]
+    fn emit_async_json_marker(marker: &str) {
+        tracing::warn!("{marker}");
+    }
+
+    /// The async JSON surface has the same exposure as its text counterpart.
+    #[tokio::test]
+    async fn logs_of_async_json_captures_a_callsite_registered_by_a_sibling_thread() {
+        const MARKER: &str = "sibling-registered-callsite-async-json-marker";
+
+        let (_, records) = logs_of_async_json(async {
+            std::thread::scope(|scope| {
+                scope.spawn(|| emit_async_json_marker(MARKER));
+            });
+            emit_async_json_marker(MARKER);
+        })
+        .await;
+
+        assert!(
+            records
+                .iter()
+                .any(|record| record["message"].as_str() == Some(MARKER)),
+            "the async JSON subscriber must capture a callsite a sibling thread registered without one: {records:?}"
+        );
+    }
+
+    #[inline(never)]
+    fn emit_async_text_marker(marker: &str) {
+        tracing::warn!("{marker}");
+    }
+
+    /// Positive control: the async text surface already installs the
+    /// callsite keepers, so the same sequence must capture the event.
+    #[tokio::test]
+    async fn logs_of_async_already_captures_a_sibling_registered_callsite() {
+        const MARKER: &str = "sibling-registered-callsite-async-text-marker";
+
+        let (_, logs) = logs_of_async(async {
+            std::thread::scope(|scope| {
+                scope.spawn(|| emit_async_text_marker(MARKER));
+            });
+            emit_async_text_marker(MARKER);
+        })
+        .await;
+
+        assert!(
+            logs.contains(MARKER),
+            "the async subscriber keeps new callsites interested: {logs}"
+        );
     }
 }
 

@@ -79,6 +79,52 @@ use girsync::{CommonOpts, cmd_compare, cmd_compare_self, cmd_sync, cmd_update};
 // `set_var` is unsafe in edition 2024; nextest isolates each test process.
 #[allow(unsafe_code)]
 fn run_logged(args: &[String]) -> (i32, String) {
+    let (code, stderr, ()) = run_logged_with(args, || {});
+    (code, stderr)
+}
+
+/// Keep two level-enabling dispatchers registered for the whole test binary.
+///
+/// `tracing` caches a callsite's interest process-globally. Rebuilding the
+/// cache at subscriber-install time heals callsites that are already known, but
+/// a sibling test can register a *fresh* callsite afterwards on a thread with
+/// no subscriber, caching it as `Interest::never()` (tracing issues #3611,
+/// #2874, #2400). With exactly one registered dispatcher, `tracing-core`
+/// computes a fresh callsite's interest from the *registering thread's*
+/// default; with more than one it consults the registry instead. Two keepers
+/// registered for the binary's lifetime therefore keep every level enabled at
+/// registration time. They are never installed as defaults, so they capture
+/// nothing. This mirrors `girpr_log::test_support` and the local helpers in
+/// `app/fetch`'s patch tests and `girsync`'s apply tests. It can go away once a
+/// fixed `tracing-core` is upgraded here (current lock: 0.1.36).
+fn keep_callsites_interested() {
+    static KEEPERS: std::sync::OnceLock<(
+        tracing::dispatcher::Dispatch,
+        tracing::dispatcher::Dispatch,
+    )> = std::sync::OnceLock::new();
+    KEEPERS.get_or_init(|| {
+        let keeper = || {
+            tracing::dispatcher::Dispatch::new(
+                tracing_subscriber::fmt()
+                    .with_max_level(tracing::Level::TRACE)
+                    .with_writer(std::io::sink)
+                    .finish(),
+            )
+        };
+        (keeper(), keeper())
+    });
+}
+
+/// [`run_logged`] with a hook that runs *inside* the scoped subscriber,
+/// immediately after the interest-cache rebuild and before the command.
+///
+/// Regression tests use it to register a fresh `warn!` callsite from a
+/// subscriber-less sibling thread while the scoped subscriber is the only
+/// registered dispatcher — the condition under which `tracing` caches that new
+/// callsite as `Interest::never()` and silently drops the event. See
+/// [`scoped_warn_capture_sees_a_callsite_registered_by_a_sibling_thread`].
+#[allow(unsafe_code)]
+fn run_logged_with<T>(args: &[String], inside: impl FnOnce() -> T) -> (i32, String, T) {
     use clap::Parser;
     use girsync::cli::Cli;
 
@@ -104,11 +150,58 @@ fn run_logged(args: &[String]) -> (i32, String) {
     let _ = girsync::run_captured(make_cli(), &plan).expect("pre-register callsite");
     let console = common::SharedBuffer::default();
     let (subscriber, _guard) = girsync::subscriber_for(&plan, console.clone());
-    let out = tracing::subscriber::with_default(subscriber, || {
+    let (out, value) = tracing::subscriber::with_default(subscriber, || {
+        keep_callsites_interested();
         tracing::callsite::rebuild_interest_cache();
-        girsync::run_captured(cli, &plan).expect("run_captured")
+        let value = inside();
+        let out = girsync::run_captured(cli, &plan).expect("run_captured");
+        (out, value)
     });
-    (out.code, console.text())
+    (out.code, console.text(), value)
+}
+
+/// A fresh `warn!` at its own source location, so no earlier test in this
+/// binary can have registered this callsite before the regression runs. The
+/// `girsync` target is the one the scoped subscriber's console filter lets
+/// through (`girsync=info` by default).
+#[inline(never)]
+fn emit_sibling_registered_marker(marker: &str) {
+    tracing::warn!(target: "girsync", "{marker}");
+}
+
+/// Deterministic regression for the scoped-capture flake.
+///
+/// `tracing` caches a callsite's interest the first time it is reached. While
+/// the scoped subscriber is the *only* registered dispatcher, a sibling thread
+/// with no subscriber that reaches a fresh callsite caches it as
+/// `Interest::never()`; emitting it later on the capturing thread is silently
+/// lost even though that thread has the subscriber installed. Registering the
+/// callsite from the sibling *inside* the capture (after the Dispatch and the
+/// rebuild) makes this deterministic. The fix keeps two extra level-enabling
+/// dispatchers registered, so registration consults the registry and the
+/// marker is captured.
+#[test]
+fn scoped_warn_capture_sees_a_callsite_registered_by_a_sibling_thread() {
+    const MARKER: &str = "sibling-registered-stat-trust-warn-marker";
+    let t = temp_root("st_sibling");
+    let dir = t.subdir("w");
+    wfile(&dir, "a.txt", b"hello");
+    let d = dir.display().to_string();
+
+    let (_code, stderr, ()) =
+        run_logged_with(&["update".to_string(), "--dir".to_string(), d], || {
+            // Register the callsite from a thread with no subscriber, after the
+            // scoped Dispatch and the rebuild are installed. No new Dispatch is
+            // created after this, so nothing heals the cached interest.
+            std::thread::scope(|scope| {
+                scope.spawn(|| emit_sibling_registered_marker(MARKER));
+            });
+            emit_sibling_registered_marker(MARKER);
+        });
+    assert!(
+        stderr.contains(MARKER),
+        "the scoped subscriber must capture a callsite a sibling thread registered without one: {stderr}"
+    );
 }
 
 /// Restore a file's mtime to a value captured earlier.

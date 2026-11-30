@@ -508,11 +508,17 @@ mod tests {
     /// this process already triggered was registered against the subscriber
     /// that was installed then, and a cached "never" would swallow the event
     /// here. Rebuilding re-registers every known callsite against the
-    /// subscriber this closure installs.
+    /// subscriber this closure installs. Registered level-enabling keepers
+    /// (see [`super::super::test_support`]) also protect callsites a sibling
+    /// registers after the rebuild.
     fn capture_events<T>(f: impl FnOnce() -> T) -> (T, CapturedEvents) {
         let events = CapturedEvents::default();
         let subscriber = tracing_subscriber::registry().with(events.clone());
         let out = tracing::subscriber::with_default(subscriber, || {
+            super::super::test_support::keep_callsites_interested();
+            // Recompute cached interest while this subscriber is the thread
+            // default, healing callsites a sibling registered under
+            // `NoSubscriber` before here.
             tracing::callsite::rebuild_interest_cache();
             f()
         });
@@ -793,6 +799,42 @@ mod tests {
             events.field("verify hash mismatch", "path").as_deref(),
             Some("dst/file.bin"),
             "and the event names the path it is about"
+        );
+    }
+
+    /// Emit one warning at a fixed source location. Keeping the macro in its
+    /// own `#[inline(never)]` function makes the poison and the capture reach
+    /// the same `tracing` callsite, and gives it a location no other test can
+    /// have reached earlier.
+    #[inline(never)]
+    fn emit_sibling_registered_marker(marker: &str) {
+        tracing::warn!("{marker}");
+    }
+
+    /// A fresh callsite that a subscriber-less sibling thread registers *after*
+    /// `capture_events` has installed its scoped subscriber and rebuilt the
+    /// interest cache must still be captured. `tracing` caches that callsite as
+    /// `Interest::never()` while the scoped subscriber is the only registered
+    /// dispatcher, so the later emission on this thread is silently lost.
+    #[test]
+    fn capture_events_sees_a_callsite_registered_by_a_sibling_thread() {
+        const MARKER: &str = "sibling-registered-copy-events-marker";
+
+        let (_, events) = capture_events(|| {
+            // No dispatcher is installed on the spawned thread, and no new
+            // dispatcher is built after this, so nothing heals the cached
+            // interest before the emission below.
+            std::thread::scope(|scope| {
+                scope.spawn(|| emit_sibling_registered_marker(MARKER));
+            });
+            emit_sibling_registered_marker(MARKER);
+        });
+
+        assert_eq!(
+            events.count(MARKER),
+            1,
+            "the scoped subscriber must capture a callsite a sibling thread registered without one: \
+             no captured event carried the marker"
         );
     }
 

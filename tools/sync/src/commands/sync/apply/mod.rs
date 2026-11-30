@@ -36,6 +36,8 @@ use crate::rw::RwRuntime;
 
 mod copy;
 mod phases;
+#[cfg(test)]
+mod test_support;
 
 /// Everything the apply phases share: both roots, the dst cache, the two
 /// resolved side maps, and the resolved config.

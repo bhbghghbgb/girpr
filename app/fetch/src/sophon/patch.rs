@@ -309,6 +309,34 @@ mod tests {
         }
     }
 
+    /// Install `warnings` as the thread default with the two defenses against
+    /// `tracing`'s process-global interest cache. `tracing` caches a callsite's
+    /// interest the first time it is reached; a sibling test that reaches the
+    /// delete-sink `warn!` with no subscriber active caches it as `never()` and
+    /// this scoped subscriber then never sees the line. Keeping two registered
+    /// (but never installed) level-enabling dispatchers makes registration
+    /// consult the registry instead of the emitting thread's default, and a
+    /// rebuild heals callsites registered before this subscriber was installed.
+    /// This mirrors `girpr_log::test_support` (tracing issues #3611, #2874,
+    /// #2400) and can go away once a fixed `tracing-core` is upgraded here.
+    fn install_warn_capture(warnings: &WarnCapture) -> tracing::subscriber::DefaultGuard {
+        static KEEPERS: std::sync::OnceLock<(
+            tracing::dispatcher::Dispatch,
+            tracing::dispatcher::Dispatch,
+        )> = std::sync::OnceLock::new();
+        KEEPERS.get_or_init(|| {
+            (
+                tracing::dispatcher::Dispatch::new(WarnCapture::default()),
+                tracing::dispatcher::Dispatch::new(WarnCapture::default()),
+            )
+        });
+        let guard = tracing::subscriber::set_default(warnings.clone());
+        // Recompute cached interest while this subscriber is the thread
+        // default, healing callsites a sibling registered under `NoSubscriber`.
+        tracing::callsite::rebuild_interest_cache();
+        guard
+    }
+
     /// Two selected manifests, two tags in the first, one in the second:
     /// union-all wins over version keying, duplicates are dropped in first-seen
     /// order, `./a//b` normalises to `a/b`, and an escaping path is warned and
@@ -360,7 +388,7 @@ mod tests {
         ]));
 
         let warnings = WarnCapture::default();
-        let guard = tracing::subscriber::set_default(warnings.clone());
+        let guard = install_warn_capture(&warnings);
         let got = fetch_patch_deletes(
             &client_for(&build.uri()),
             &BackoffPolicy::none(),
@@ -413,6 +441,42 @@ mod tests {
             diffs.requests().len(),
             0,
             "diff_download is not a blob source"
+        );
+    }
+
+    /// A fresh `warn!` at its own source location, so no other test in this
+    /// binary can have registered the callsite before the regression runs.
+    #[inline(never)]
+    fn emit_sibling_registered_marker(marker: &str) {
+        tracing::warn!("{marker}");
+    }
+
+    /// Deterministic regression for the log-capture flake. A scoped subscriber
+    /// installed with a bare `set_default` drops a WARN whose callsite a
+    /// subscriber-less sibling thread registered *after* the Dispatch existed:
+    /// `tracing` caches that fresh callsite as `Interest::never()` while the
+    /// scoped subscriber is the only registered dispatcher, so emitting it on
+    /// this thread is silently lost. The fix must keep such callsites
+    /// interested (kept dispatchers + a rebuild) and make the line observable.
+    #[tokio::test]
+    async fn scoped_warn_capture_sees_a_callsite_registered_by_a_sibling_thread() {
+        const MARKER: &str = "sibling-registered-patch-deletes-warn-marker";
+
+        let warnings = WarnCapture::default();
+        let guard = install_warn_capture(&warnings);
+        // Register the callsite from a thread with no subscriber, after the
+        // capture dispatcher exists. No new Dispatch is built after this, so
+        // nothing heals the cached interest.
+        std::thread::scope(|scope| {
+            scope.spawn(|| emit_sibling_registered_marker(MARKER));
+        });
+        emit_sibling_registered_marker(MARKER);
+        drop(guard);
+
+        let lines = warnings.0.lock().expect("lock");
+        assert!(
+            lines.iter().any(|line| line.contains(MARKER)),
+            "the scoped subscriber must capture a callsite a sibling thread registered without one: {lines:?}"
         );
     }
 

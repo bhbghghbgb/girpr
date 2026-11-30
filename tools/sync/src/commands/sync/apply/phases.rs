@@ -1103,13 +1103,42 @@ mod tests {
         assert!(log.contains("aaa.bin"), "the log names the value: {log}");
     }
 
+    /// Emit one warning at a fixed source location, shared by the sibling
+    /// that registers the callsite and the capturing thread that emits it.
+    #[inline(never)]
+    fn emit_sibling_registered_marker(marker: &str) {
+        tracing::warn!("{marker}");
+    }
+
+    /// The text-capture helper has the same exposure as the event-capture one:
+    /// a callsite a subscriber-less sibling registers after the scoped
+    /// subscriber and its rebuild must still be written to the buffer.
+    #[test]
+    fn capture_log_sees_a_callsite_registered_by_a_sibling_thread() {
+        const MARKER: &str = "sibling-registered-phases-log-marker";
+
+        let ((), log) = capture_log(|| {
+            std::thread::scope(|scope| {
+                scope.spawn(|| emit_sibling_registered_marker(MARKER));
+            });
+            emit_sibling_registered_marker(MARKER);
+        });
+
+        assert!(
+            log.contains(MARKER),
+            "the scoped subscriber must capture a callsite a sibling thread registered without one: {log}"
+        );
+    }
+
     /// Run `f` with a subscriber that writes the events it emits into a
     /// buffer, and return what it wrote.
     ///
     /// The interest cache is rebuilt first: a callsite that another test in
     /// this process already triggered was registered against the subscriber
     /// that was installed then, and a cached "never" would swallow the event
-    /// here.
+    /// here. Two registered level-enabling dispatchers also keep a callsite a
+    /// sibling registers *after* this rebuild from caching `never()` against
+    /// `NoSubscriber` (see [`super::super::test_support`]).
     fn capture_log<T>(f: impl FnOnce() -> T) -> (T, String) {
         let buffer = CaptureBuffer::default();
         let writer = buffer.clone();
@@ -1118,6 +1147,10 @@ mod tests {
             .with_ansi(false)
             .finish();
         let out = tracing::subscriber::with_default(subscriber, || {
+            super::super::test_support::keep_callsites_interested();
+            // Recompute cached interest while this subscriber is the thread
+            // default, healing callsites a sibling registered under
+            // `NoSubscriber` before here.
             tracing::callsite::rebuild_interest_cache();
             f()
         });

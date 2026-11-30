@@ -596,6 +596,116 @@ fn the_file_level_can_be_narrowed_by_the_flag_or_the_environment() {
     }
 }
 
+/// Keep two level-enabling dispatchers registered for this test binary.
+///
+/// The gated aggressor below runs with an `error` file filter. `tracing` caches
+/// a callsite's interest process-globally, so a debug callsite first registered
+/// under that subscriber would be cached as `Interest::never()` and a sibling
+/// reading its own log file would silently lose its debug events. Two keepers
+/// for the binary's lifetime (never installed as defaults, so they capture
+/// nothing) keep fresh callsites interested; the rebuild heals any callsite a
+/// sibling registered earlier under a quieter subscriber. This mirrors the
+/// local keeper in `stat_trust` and the shared one in `girpr_log`.
+fn keep_callsites_interested() {
+    static KEEPERS: std::sync::OnceLock<(
+        tracing::dispatcher::Dispatch,
+        tracing::dispatcher::Dispatch,
+    )> = std::sync::OnceLock::new();
+    KEEPERS.get_or_init(|| {
+        let keeper = || {
+            tracing::dispatcher::Dispatch::new(
+                tracing_subscriber::fmt()
+                    .with_max_level(tracing::Level::TRACE)
+                    .with_writer(std::io::sink)
+                    .finish(),
+            )
+        };
+        (keeper(), keeper())
+    });
+}
+
+/// Two in-process runs in one binary must not see each other's
+/// `GIRSYNC_LOG_FILE_LEVEL`. The helper sets that variable before it resolves a
+/// plan and removes it only after the whole run, so a sibling that resolves its
+/// plan in that window inherits the other run's file level.
+///
+/// The overlap is forced, not timed: the aggressor asks for a copy gate that
+/// nothing releases (`wait.bin` waits for `on.bin` to fail, and `on.bin`
+/// succeeds), so its `error` file level stays set until the gate times out. The
+/// test waits until that variable is observable before starting the victim, so
+/// the victim resolves its plan inside the setter's window rather than by
+/// chance. With the env serialized, the victim instead waits for the aggressor
+/// to clear the variable and then resolves its own default `debug` level.
+#[test]
+fn concurrent_logged_runs_do_not_share_the_file_level_environment() {
+    keep_callsites_interested();
+    tracing::callsite::rebuild_interest_cache();
+
+    let gated = temp_root("out_env_race_gate");
+    let gate_src = gated.subdir("src");
+    let gate_dst = gated.subdir("dst");
+    wfile(&gate_src, "on.bin", b"the gate is never released");
+    wfile(&gate_src, "wait.bin", b"waits for on.bin to fail");
+
+    let aggressor = std::thread::spawn(move || {
+        let args = vec![
+            "sync".to_string(),
+            "--src".into(),
+            gate_src.display().to_string(),
+            "--dst".into(),
+            gate_dst.display().to_string(),
+            "--output".into(),
+            "json".into(),
+        ];
+        let (out, _console) = common::run_args_logged(
+            args,
+            &[
+                ("GIRSYNC_LOG_FILE_LEVEL", "error"),
+                ("GIRSYNC_TEST_GATE_COPY", "wait.bin:on.bin"),
+            ],
+        );
+        out
+    });
+
+    // Wait until the aggressor has set the variable; from here it is held for
+    // the whole of its gated run.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::env::var("GIRSYNC_LOG_FILE_LEVEL").as_deref() != Ok("error") {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the aggressor never set GIRSYNC_LOG_FILE_LEVEL"
+        );
+        std::thread::yield_now();
+    }
+
+    let t = temp_root("out_env_race_victim");
+    let (src, dst) = fixture(&t);
+    let logfile = t.subdir("logs").join("run.json");
+    let mut args = compare_args(&src, &dst, &["--output", "json"]);
+    args.push("--log-file".into());
+    args.push(logfile.display().to_string());
+
+    let (out, _console) = common::run_args_logged(args.iter().cloned(), &[]);
+    assert_eq!(out.code, 4, "differences exit 4: {:?}", out.error);
+
+    let logged_events = parse_ndjson(&std::fs::read(&logfile).expect("the run wrote its log"));
+    let reports = logged_events
+        .iter()
+        .filter(|e| e["fields"]["message"] == "report")
+        .count();
+    assert_eq!(
+        reports,
+        out.records.len(),
+        "a sibling's GIRSYNC_LOG_FILE_LEVEL=error must not silence this run's \
+         debug report events: {}",
+        serde_json::to_string(&logged_events).unwrap()
+    );
+
+    // The gate's timeout releases the env; keep the join so no setter survives
+    // this test and perturbs a later one.
+    let _ = aggressor.join();
+}
+
 /// `RUST_LOG` adds to the console; it cannot silence the program, and it
 /// cannot change the program's own level either.
 ///
