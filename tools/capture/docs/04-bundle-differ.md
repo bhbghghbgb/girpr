@@ -56,9 +56,12 @@ scrubbing those documents, captures of one binary are identical — which is the
 check that the normalisation is not vacuous, and it is re-run for **every** commit
 probed (see §5).
 
-`verify/selfcheck.json` is **not** in the list. A16 states a file count, not a
-byte total, so nothing in that document is volatile and it is compared
-byte-for-byte.
+`verify/selfcheck.json` does not appear in that raw diff: A16 states a file
+count, not a byte total. It is nevertheless one of the paths in the differ's
+`DERIVED` set (§3), so the digest row that names it is blanked in `MANIFEST.json`
+and `verify/checksums.json` along with the other volatile paths. The document is
+scrubbed and otherwise compared byte-for-byte; that exemption is by name, not a
+claim that the recorded count can never move.
 
 | token | where it appears |
 |---|---|
@@ -133,8 +136,10 @@ not of the compressed file.
 
 So the compressed bytes are **not** part of the recorded contract at all, and
 comparing `.gz` payloads decompressed is the right granularity. If a change ever
-does alter how the `.gz` is produced, it must be checked with a capture forced
-down the `.gz` path — the default profile never takes it (§6).
+does alter how the `.gz` is produced, compare the compressed bytes directly with
+`bundle_differ.py --digest-gz` on a bundle that has them; to produce one under the
+instrument, use the `gzip512` profile, which lowers `--gzip-threshold` (§6). The
+default probe profile never takes the `.gz` path.
 
 ## 4. Proving the differ works
 

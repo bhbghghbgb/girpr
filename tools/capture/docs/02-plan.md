@@ -26,12 +26,14 @@ goes stale the moment a module is added.
 ### 0.1 `--audio` and the selection pool (why the default matters)
 
 `--audio` sets the scan file written into `game/` **and** the set of
-`matching_field` manifests captured and scored. *(measured)* each audio manifest
-carries further file entries at a modest compressed cost. Widening the audio
-selection therefore widens the candidate corpus for the matrix — the backstop
-when the `game` pool has no candidate for a required class in a given version
-pair. Cost ranking keeps this safe: audio files are comparatively large, so
-smallest-first naturally avoids them unless a class has no cheaper candidate.
+`matching_field` manifests captured and scored. Each added language contributes a
+manifest with its own file entries; how many there are and what they cost are
+measurements of the captured pair, recorded in `MANIFEST.json → selection_pool`
+and `diff/paths.diff.json → by_field` (spec §4.1). Widening the audio selection
+therefore widens the candidate corpus for the matrix — the backstop when the
+`game` pool has no candidate for a required class in a given version pair. Cost
+ranking keeps this safe: audio files are comparatively large, so smallest-first
+naturally avoids them unless a class has no cheaper candidate.
 
 ---
 
