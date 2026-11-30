@@ -69,7 +69,7 @@ table with a one-line reason in persistent context below.
 | F22 | CP4 review | Optional tidy: DESIGN-NOTES says not to restate the upstream explanation in prose or crate comments, while a few pre-existing test-local comments still describe the Interest::never() mechanism (no issue links or version). Narrow that sentence to the linked upstream explanation if strict wording is wanted. | declined |
 | F25 | CP5 review | sophon-minimal-research README says the util-ini crate; the Cargo package name is girpr-util-ini (directory app/util-ini). Path and symbol are correct; name it exactly if strict spelling is wanted. | declined |
 | F27 | T10 report | Add a relative-link check to CI or a rustdoc broken-link lint so off-by-one comment pointers are caught mechanically. Structural/tooling, out of scope for a docs sweep. | declined |
-| F28 | Batch B review | docs/05 §9 still describes the old stream.rs defect (a note claiming the bridge parses the trace line). After F11 the note is accurate; update §9 so it agrees with §4.7/§7. Small defect assigned to the final changes review sweep. | proposed |
+| F28 | Batch B review | docs/05 §9 still describes the old stream.rs defect (a note claiming the bridge parses the trace line). After F11 the note is accurate; update §9 so it agrees with §4.7/§7. Small defect assigned to the final changes review sweep. | done |
 
 ## Final sweep
 
@@ -77,7 +77,7 @@ Status values: `todo`, `in progress`, `done`.
 
 | ID | Status | Commits | Outcome |
 | --- | --- | --- | --- |
-| FS1 | in progress | — | — |
+| FS1 | done | `docs/05` §9 + `docs/03` §5: docs: align final-sweep prose with the bridge and log contracts | No dead link, moved file or superseded revision; all changed facts match code; 59 markdown files / 80 relative links / 20 anchors clean; no plan-package reference outside the package; no behaviour or contract changed. Gates pass: workspace check and clippy (with -D warnings), cli_contract 28/28, full nextest 2358 passed/8 skipped after re-running a transient flake. F28 fixed; one stale log-precedence copy in docs/03 also fixed. No structural follow-ups. |
 
 ## Persistent context
 
@@ -265,3 +265,11 @@ decisions and reasons. No dates, session ids, commit hashes or machine paths.
   created because the comment fix left docs/05 §9 describing a defect that no
   longer exists; it is a small, unambiguous prose fix assigned to the final
   sweep (§9 point 8) rather than a new implementation batch.
+- Final sweep outcome: whole-workspace review kept the effort and made one
+  dedicated fix commit covering F28 and a second stale log-precedence copy in
+  docs/03 §5. Every external reference in scope was rechecked with real HTTP
+  requests; known exceptions remain explicitly non-live/unverified. All changed
+  facts, code-doc surfaces and authority boundaries agree with current code.
+  No structural follow-ups were raised. A single transient gircap case-coverage
+  test failure did not reproduce in a targeted run or two full runs and is
+  unrelated to the docs-only diff.
