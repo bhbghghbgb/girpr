@@ -1,5 +1,5 @@
 //! Scope of work: *which paths exist* and *how much work*. See
-//! [`docs/04-scope-limitation-spec.md`](../../../../docs/04-scope-limitation-spec.md).
+//! [`docs/04-scope-limitation-spec.md`](../../../docs/04-scope-limitation-spec.md).
 //!
 //! Two tiers, deliberately separate because they answer different questions
 //! and fail differently:

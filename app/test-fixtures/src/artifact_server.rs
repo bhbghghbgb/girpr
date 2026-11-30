@@ -1,6 +1,6 @@
 //! The loopback replay server.
 //!
-//! Spec: [`docs/05-artifact-bridge-spec.md`](../../../../docs/05-artifact-bridge-spec.md)
+//! Spec: [`docs/05-artifact-bridge-spec.md`](../../../docs/05-artifact-bridge-spec.md)
 //! §4. This module is reached from `tests/artifact_repair_bridge.rs` (the cross-tool
 //! claim) and from `tests/artifact_server.rs` (the server's own tests), through
 //! thin `use girpr_test_fixtures::artifact_server as server;` shims, so the
