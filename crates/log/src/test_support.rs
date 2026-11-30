@@ -231,9 +231,10 @@ fn assert_current_thread_runtime() {
 /// (registering from inside `dispatcher::get_default`). Candidate fixes are open
 /// PRs [tokio-rs/tracing#3614](https://github.com/tokio-rs/tracing/pull/3614) and
 /// [tokio-rs/tracing#3615](https://github.com/tokio-rs/tracing/pull/3615).
-/// The locked `tracing-core` is 0.1.36 and upstream `main` is still affected, so
-/// this workaround (the rebuild plus two registered no-op dispatchers) can be
-/// removed only once a fixed `tracing-core` is released and upgraded here.
+/// As of 2026-12-01 the locked `tracing-core` is 0.1.36 and upstream `main` is
+/// still affected (both fix PRs above are open and unmerged), so this workaround
+/// (the rebuild plus two registered no-op dispatchers) can be removed only once
+/// a fixed `tracing-core` is released and upgraded here.
 fn keep_callsites_interested() {
     static KEEPERS: std::sync::OnceLock<(
         tracing::dispatcher::Dispatch,
