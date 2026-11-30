@@ -137,7 +137,7 @@ impl ScanReport {
     ///
     /// A chunk is downloaded when it is **wrong where it belongs** and has
     /// **no source the chosen write order keeps alive** to copy from.
-    /// "Alive" is the writer's own rule ([`reuse::salvage_order`]), not "the
+    /// "Alive" is the writer's own rule ([`reuse::salvage_order_refs`]), not "the
     /// source bytes verified" alone: the ordered tier can only reuse one
     /// direction's worth, and a source the direction overwrites is downloaded
     /// even though the scan found it intact. The estimate therefore takes the

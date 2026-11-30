@@ -117,11 +117,14 @@ impl HitKind {
 
 /// One request, as the server recorded it.
 ///
-/// The log — not `SUMMARY`, and not the trace log — is the source for
-/// `expectations.must_not_fetch`. A `download_bytes` total cannot see a chunk
-/// that was fetched when it should have been reused *locally*; a substring
-/// search over `--log-file` cannot either, because a reused chunk is logged
-/// too, and matching the bare id false-positives on the "reused it" line.
+/// The log — not `SUMMARY`, and not the trace log — is the source for the
+/// fetch-set assertion: the ids asked for are compared with the patchmap's
+/// per-chunk `plan[]` verdicts (`FETCH` / `REUSE`). `must_not_fetch` is carried
+/// in the patchmap but is not the assertion's source (`docs/05` §7). A
+/// `download_bytes` total cannot see a chunk that was fetched when it should
+/// have been reused *locally*; a substring search over `--log-file` cannot
+/// either, because a reused chunk is logged too, and matching the bare id
+/// false-positives on the "reused it" line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hit {
     pub kind: HitKind,
@@ -393,10 +396,10 @@ impl Bridge {
         log.iter().skip(start).cloned().collect()
     }
 
-    /// The chunk ids requested so far — the set `must_not_fetch` is checked
-    /// against. The log records the *request*, whether or not it was served,
-    /// which is what makes "asked once and 404'd" visible rather than "never
-    /// asked".
+    /// The chunk ids requested so far — the fetch set the driver compares with
+    /// the patchmap's `plan[]` verdicts. The log records the *request*, whether
+    /// or not it was served, which is what makes "asked once and 404'd" visible
+    /// rather than "never asked".
     pub fn chunk_ids(&self) -> Vec<String> {
         Self::chunk_ids_from(self.hits())
     }
