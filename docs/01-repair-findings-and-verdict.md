@@ -43,6 +43,10 @@ report keys are owned by README's "Machine contracts"; the other documents point
     (`src/Starward.Core/HoYoPlay/LauncherId.cs`): CN `jGHBHlcOq1`, global `VYTpXlbWo8`,
     bili-GI `umfgRO5gh5`. Game IDs (`GameId.cs`): `hk4e_cn=1Z8W5NHUQb`,
     `hk4e_global=gopR6Cufr3`, `hk4e_bilibili=T2S0Gz4Dr2`.
+    In `girpr` the host/id table is owned by `crates/model/src/region.rs`
+    (`Host::hyp_base` / `Host::sophon_base`, `Region::endpoints`) and endpoint names are
+    assembled by `app/fetch/src/hyp.rs` (`HypClient::hyp_url`); these literals mirror those
+    constants and change only with the code.
   - Used endpoints: `getGameConfigs` (exe name, audio scan/cache/res dirs, `default_download_mode`,
     `res_category_dir`, `blacklist_dir`, flags), `getGameBranches` (branch/package_id/password/tag/
     diff_tags), `getGameDeprecatedFileConfigs` (delete list), plus `getGamePackages` (legacy zip fallback),
@@ -95,7 +99,7 @@ Core lib `Hi3Helper.Sophon/` + glue `CollapseLauncher/Classes/{RepairManagement/
 
 | | Starward | Collapse |
 |---|---|---|
-| Repair entry | `GameInstallService.cs:ExecuteRepairTaskAsync` ← `PrepareForInstallOrRepairAsync` (latest chunk build + optional local-version build for dedup) | `RepairManagement/Genshin/GenshinRepair.cs:CheckRoutine`: `ResetAndFetchAssets→CountAssetIndex→Check→Summarize`; `Repair.cs:RepairAssetTypeGeneric` |
+| Repair entry | `GamePackageService.cs:PrepareForInstallOrRepairAsync` → `GameInstallService.cs:ExecuteRepairTaskAsync` (latest chunk build + optional local-version build for dedup) | `RepairManagement/Genshin/GenshinRepair.cs:CheckRoutine`: `ResetAndFetchAssets→CountAssetIndex→Check→Summarize`; `Repair.cs:RepairAssetTypeGeneric` |
 | Update entry | `ExecuteUpdateTaskAsnyc`: Patch build if `localVersion ∈ DiffTags`, else latest+local chunk builds, else legacy package patch/major | `InstallManagerBase.Sophon*.cs`: (A) `SophonPatch` hdiff path `EnumerateUpdateAsync`+`DownloadPatchAsync`+`ApplyPatchUpdateAsync`, (B) `SophonUpdate` chunk-diff fallback `EnumerateUpdateAsync(oldPair,newPair)` + `WriteUpdateAsync` |
 | Hash | **MD5 (lowercase hex) + size only**. `GameInstallHelper.cs:CheckFileMD5Async` (streamed blocks). File-level skip, per-reused-chunk slice MD5 (`FileSliceStream`), chunk-cache compressed MD5, final `_tmp` MD5; mismatch → delete tmp + throw | Size first, then `XxHash64` if `xxh64hash` present else MD5 (`Check.cs:CheckAssetAllType`). Per-chunk decompressed hash verified on the fly during copy/download (`SophonAsset.Download.cs:InnerWriteStreamToAsync`); mismatch → retry from network. `UseFastMethod` can skip hashing (not for us) |
 | Full vs diff | **Repair never uses diffs**: every target file verified; missing/corrupt bytes re-fetched as **full chunks** (zstd blobs). Update prefers `Patch` (ldiff blobs + `HPatch.PatchZstandard`) or legacy `hdiffmap.json/hdifffiles.txt/deletefiles.txt` + 7z, falling back to chunk-dedup (only chunks with empty `OriginalFileFullPath` download; rest copied from `OriginalFileFullPath:Offset` after slice-MD5 check) | Repair: full-file `WriteToStreamAsync` per broken asset (chunk-parallel, per-chunk resume/skip via `CheckChunkMd5HashAsync`). Update (A) hdiff: needs intact `OriginalFile` (hash-checked, else `PatchMethod=DownloadOver` fallback; retries → force full). Update (B) chunk-diff: joins old+new **server** manifests by `AssetName` and `ChunkDecompressedHashMd5`; `ChunkOldOffset=-1` = download, else copy from old file / staged `chunk_collapse/` blob / network; old-reference bytes are hash-verified after copy with network fallback |
@@ -153,7 +157,8 @@ Collapse (`Hi3Helper.Sophon/*`, `InstallManagerBase.Sophon*.cs`, `GenshinInstall
   post-task sweep above):
   - (a) **Manual orphan purge** — `GenshinInstall.GetUnusedFileInfoList` override
     (`CollapseLauncher/Classes/InstallManagement/Genshin/GenshinInstall.cs`), triggered only by
-    user cleanup UI (`HomePage.xaml.cs`, `MainPage.Navigation.cs` → `CleanUpGameFiles()`
+    user cleanup UI (`XAMLs/MainApp/Pages/HomePage.xaml.cs:CleanupFilesButton_Click` →
+    `XAMLs/MainApp/MainPage.Navigation.cs:RunInteractiveFileCleanupAsync` → `CleanUpGameFiles()`
     → `InstallManagerBase.PkgVersion.cs`), never auto before/after repair. Expected set =
     `Repair.ResetAndFetchAssets()` union (Sophon fake-`pkg_version` via
     `GenshinInstall.PkgVersion.cs` + dispatcher persistent via `Fetch.Persistent.cs` +
@@ -226,6 +231,10 @@ The resulting tool:
   resume-safe (intact files are skipped by size+MD5).
 
 ## 5. File / API reference (for implementers)
+
+This is a file index, not a second set of behavioural claims: every claim above names its
+symbol and a targeted lookup under the citation convention, and every path below exists in
+the pinned checkout that convention names.
 
 Starward: `src/Starward.Core/HoYoPlay/{HoYoPlayClient.cs,GameId.cs,LauncherId.cs,
 GameBranch.cs,GameSophonChunkBuild.cs,GameSophonPatchBuild.cs,GamePackage.cs,GameConfig.cs,
