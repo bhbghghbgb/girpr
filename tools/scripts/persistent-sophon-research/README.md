@@ -54,7 +54,12 @@ only trimmed samples in `samples/`.
 ## 2. Live facts (exact URLs, statuses, timestamps)
 
 All times UTC, 2026-11-23. Scripts run in order; each sample JSON records its
-own timestamp.
+own timestamp. Every status code and byte count in this section is a **recorded
+measurement from that snapshot**, not a current value: the release-metadata
+files and API responses are live and can change between runs. Re-run the §8
+scripts to refresh a measurement rather than reading these numbers as today's
+values. The per-biz row counts are owned by `CHANNELS.md` § "NDJSON schema";
+`FINDINGS.md` is only a condensed derivative of this file and `CHANNELS.md`.
 
 ### 2.1 Collapse release metadata — `2026-11-23T13:34:53Z`
 
