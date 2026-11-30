@@ -34,9 +34,9 @@
 //! case-only pair look one-sided, skip the digest it needs, and leave the diff
 //! comparing two entries where one has no digest — `hashes_differ` is silent on
 //! a missing digest, size and mtime agree, and the run reports success having
-//! copied nothing. Pinned by `a_case_only_difference_in_content_is_copied_not_merely_renamed`
-//! in `tests/sync.rs`, whose two sides differ in content, and by the `Case.txt`
-//! row of the table in `tests/sync_plan/`.
+//! copied nothing. Pinned by `a_case_only_difference_in_content_is_copied_not_merely_renamed`,
+//! whose two sides differ in content, and by the `Case.txt` row of the `sync_plan`
+//! table.
 //!
 //! **The rename comes before the diff.** The diff pairs exactly, so it can only
 //! run once the rename has collapsed the two spellings: a diff taken first
@@ -44,10 +44,9 @@
 //! and plan a copy and a delete where the rename belongs, and a diff that
 //! paired by the ASCII-case fold instead would report the `CASE-MISMATCH` bucket
 //! the rename pass exists to eliminate (`a_case_only_pair_is_reported_but_not_counted_as_a_difference`
-//! in `src/diff/mod.rs` is that bucket's own shape). Pinned by
-//! `the_dry_run_does_exactly_what_the_table_says` in `tests/sync_plan/`, whose
-//! expected records put the rename ahead of the plan and report nothing else
-//! for a case-only pair.
+//! is that bucket's own shape). Pinned by
+//! `the_dry_run_does_exactly_what_the_table_says`, whose expected records put the
+//! rename ahead of the plan and report nothing else for a case-only pair.
 //!
 //! **The pre-drop comes before the filesystem change.** The dst cache rows for
 //! every path a run will copy or delete are dropped *and committed* before

@@ -110,9 +110,9 @@ pub fn cmd_update(opts: UpdateOpts, log: &LogCtx) -> Result<i32> {
     // Which means `no_trust_cached_hashes` has to be forwarded *here*, into the
     // planner, rather than living inside a call the reader cannot see. That
     // forwarding is the whole behavioural contract of `update`, and
-    // `update_recomputes_every_digest_and_repairs_a_wrong_one` in `tests/update.rs`
-    // exists to notice if it stops happening — idempotence cannot, because a reused
-    // digest and a recomputed one are the same bytes.
+    // `update_recomputes_every_digest_and_repairs_a_wrong_one` exists to notice if
+    // it stops happening — idempotence cannot, because a reused digest and a
+    // recomputed one are the same bytes.
     let phase_a = scan_stat_only(&dir, &db, &common, mode)?;
     let plan = HashPlan::plan_one_side(&phase_a.map, &common.algos, mode.no_trust_cached_hashes);
     info!(

@@ -142,9 +142,9 @@ impl HashPlan {
     /// - `no_trust` is load-bearing here in a way it is not in `plan_pairs`.
     ///   `update` passes `true` unconditionally, which is what makes it recompute
     ///   every digest on every run rather than trusting a row whose stat still
-    ///   matches. `update_recomputes_every_digest_and_repairs_a_wrong_one` in
-    ///   `tests/update.rs` is the only test that would notice if it stopped, because
-    ///   idempotence cannot distinguish a reused digest from a recomputed one.
+    ///   matches. `update_recomputes_every_digest_and_repairs_a_wrong_one` is the
+    ///   only test that would notice if it stopped, because idempotence cannot
+    ///   distinguish a reused digest from a recomputed one.
     ///
     /// The plan's entries are in canonical order, which is [`AlgoSet`]'s and not
     /// the user's: the flag order is what `pick_one` reads, and it reads the
