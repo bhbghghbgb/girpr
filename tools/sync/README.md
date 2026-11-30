@@ -131,12 +131,14 @@ repair binary and with `gircap` — one set of rules, so a script that learned
   default: it is the build a developer and a test suite run, and a log file per
   run in a directory nobody reads is a directory that grows with every run,
   forever. `--no-log-file` turns the file off in any build.
-- **Where it goes**, in order of precedence: `--no-log-file`, then
-  `--log-file`, then `GIRSYNC_LOG_FILE`, then the default. `--no-log-file`
-  wins because "write no log file" is the more specific thing to have said;
-  the flag beats the environment because the flag was typed by the person
-  running the tool and an environment variable is whatever the shell happened
-  to export.
+- **Where it goes.** `--no-log-file` and `--log-file` are mutually exclusive at
+  the CLI: they say opposite things about the same file, so naming both is a
+  usage error (exit `2`) rather than one silently winning. When a file is wanted,
+  it comes from `--log-file`, else `GIRSYNC_LOG_FILE`, else the default; the flag
+  beats the environment because the flag was typed by the person running the
+  tool and an environment variable is whatever the shell happened to export.
+  `--no-log-file` means no file at all in any build. The underlying shared log
+  plan in `crates/log/` owns this precedence for callers that are not the CLI.
 - **A level for each destination.** `--log-level` is the console's (`info` by default);
   `--log-file-level` is the file's (`debug` in a debug build, `info` in a release
   build, or `GIRSYNC_LOG_FILE_LEVEL`). The console is read while the run happens; the
@@ -967,8 +969,9 @@ locked; only a cache that cannot be opened at all — not even for reading —
 has no lock to take, and is bounded without one.
 
 **A copy appears whole, or not at all.** It is written under a working name
-(`girpr-cache-partial-<ts>`) and published under `girpr-cache-backup-<ts>` (or
-`girpr-cache-old-<ts>`) once it is complete, so a name in a copy list never
+(`girpr-cache-partial-` with a start stamp and a unique suffix) and published
+under `girpr-cache-backup-<ts>` (or `girpr-cache-old-<ts>`) once it is complete,
+so a name in a copy list never
 holds half a backup. A file copy is published by linking it into place, so the
 name is created with the copy's bytes in it — there is no moment at which the
 name is there and empty — and the link fails if the name is taken, so two runs
@@ -1102,8 +1105,8 @@ sitting there looking like a backup — and the run fails rather than report a
 backup it does not have. A sibling's name is *claimed* — the link that publishes a file copy — so two
 runs against one root cannot end up writing the same file.
 
-A run that is killed mid-copy can leave the working file behind —
-`girpr-cache-partial-<ts>` — because the process died before the copy was
+A run that is killed mid-copy can leave the working file behind — under the
+`girpr-cache-partial-` prefix — because the process died before the copy was
 published. A run that was *not* killed can leave it behind too: once the copy
 is published the working file is scratch and is removed, and that removal can
 fail, which the run warns about. The copy itself is published and whole
@@ -1232,9 +1235,15 @@ fixture is guarded so neither equality can pass vacuously by hashing nothing.
   correlatable. `Report::emit` is where a record becomes both a stdout line and a
   `debug` log event, so those cannot disagree.
 - **Cache = redb file** at `<root>/girpr-cache`. Key = `/`-separated
-  relative path (UTF-8; case preserved as stored). Value = binary
-  `{kind, size, mtime_ns (ns since epoch), hashes{algo→raw bytes}}` in the
-  `entries` table + `meta{version, case_sensitive}` in the `meta` table.
+  relative path (UTF-8; case preserved as stored). Value in the `entries` table
+  = a format-marker byte followed by a positional `postcard` `FileRec`: `kind`,
+  `size`, `mtime_ns` (ns since epoch), then `hashes` as a list of inline
+  `(algorithm name, raw-digest bytes)` pairs — not a map and not hex. The
+  `meta` table holds one row, under one key, containing a positional `postcard`
+  `Meta` of `version` and `case_sensitive`. The marker constant, the field order
+  and the pair layout belong to `tools/sync/cache` (`wire.rs`, `schema.rs`) and
+  are pinned by that crate's tests; this paragraph is a reader's summary, not a
+  second wire spec.
   `girpr-cache*` (DB file, backups, olds, and the records that say a copy is in
   use) is always excluded from scans — at **any depth**, since a nested root or
   a followed link can bring its own cache into the walk, and it is tool state
@@ -1456,7 +1465,8 @@ cargo build -p girsync
 
 ### Build
 
-girsync has no optional features and depends only on redb:
+girsync declares no optional features; its one native storage dependency is
+redb, reached through `girsync-cache`:
 
 ```powershell
 cargo build -p girsync
