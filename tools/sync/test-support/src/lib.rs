@@ -575,8 +575,16 @@ fn capture_plan() -> girsync::girpr_log::LogPlan {
 /// in-memory cache per process, but the memory registry is shared across
 /// in-process runs on the same paths. Forcing the file backend keeps each run's
 /// cache local to its fixture and makes the result independent of an ambient
-/// `GIRSYNC_TEST_CACHE`. Nextest isolates each test in its own process, so the
-/// `set_var` cannot leak to another test.
+/// `GIRSYNC_TEST_CACHE`. Nextest gives each test its own process, so the
+/// `set_var` cannot reach a sibling there.
+///
+/// Potential flake under plain `cargo test`: this helper pins the variable but
+/// does not take [`TEST_ENV_LOCK`], so a sibling in the same binary could change
+/// the backend between the pin and the run. No such race has been reproduced —
+/// there is no test hook in that window — and extending the lock to this helper
+/// made `output.rs`'s forced-overlap test wait behind other callers until its
+/// deadline expired. Left as a documented risk rather than trading one flake
+/// for another.
 #[allow(unsafe_code, dead_code)] // `set_var` is unsafe in edition 2024; nextest isolates each test process
 pub fn run_cli(cli: Cli) -> RunOutcome {
     run_cli_with_hooks(cli, TestHooks::from_env())
@@ -596,6 +604,10 @@ pub fn run_cli_mem(cli: Cli) -> RunOutcome {
 }
 
 /// [`run_cli_with_hooks`] against the shared in-memory test cache.
+///
+/// Same documented `cargo test` risk as [`run_cli`]: the backend pin is not
+/// locked, but no race has been reproduced and widening the lock broke the
+/// `output.rs` overlap test.
 #[allow(unsafe_code, dead_code)] // `set_var` is unsafe in edition 2024; nextest isolates each test process
 pub fn run_cli_with_hooks_mem(cli: Cli, hooks: TestHooks) -> RunOutcome {
     unsafe { std::env::set_var("GIRSYNC_TEST_CACHE", "memory") };
@@ -778,15 +790,21 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for SharedBuffer {
     }
 }
 
-/// Serializes the process-global environment mutation below.
+/// Serializes the process-global environment mutation done by the in-process
+/// runners below.
 ///
 /// A test binary links one copy of this crate, so this lock spans every
 /// `run_args_logged` call in that binary. `cargo test` runs sibling tests on
-/// several threads in one process; without the lock, a caller that has set
-/// `GIRSYNC_LOG_FILE_LEVEL` can change another caller's plan resolution before
-/// either returns. Nextest's process isolation does not apply under plain
-/// `cargo test`.
-static LOGGED_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// several threads in one process; without the lock, one caller's log-level
+/// setting can change another caller's resolution before either returns.
+///
+/// It deliberately does **not** cover `run_cli_with_hooks` and
+/// `run_cli_with_hooks_mem`: they pin `GIRSYNC_TEST_CACHE` with a documented
+/// (unreproduced) `cargo test` risk, and holding the lock across their entire
+/// run made `output.rs`'s forced-overlap test wait behind other callers until
+/// its deadline expired. The lock makes the log-level mutation safe under
+/// threaded `cargo test` as well as under nextest's process isolation.
+static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Parse argv and run the CLI in-process under a scoped copy of the binary's
 /// tracing stack, with the console rendered into a returned buffer.
@@ -800,13 +818,13 @@ static LOGGED_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// afterwards so a second run in the same test starts clean. The lock is held
 /// across the whole set → resolve → run → remove sequence, so no sibling in
 /// this test binary can resolve its own plan against a half-applied `env`.
-#[allow(unsafe_code, dead_code)] // `set_var`/`remove_var` are unsafe in edition 2024; nextest isolates each test process
+#[allow(unsafe_code, dead_code)] // `set_var`/`remove_var` are unsafe in edition 2024; `TEST_ENV_LOCK` serializes them
 pub fn run_args_logged<I, S>(args: I, env: &[(&str, &str)]) -> (RunOutcome, SharedBuffer)
 where
     I: IntoIterator<Item = S>,
     S: Into<std::ffi::OsString> + Clone,
 {
-    let _env_guard = LOGGED_ENV_LOCK
+    let _env_guard = TEST_ENV_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let argv = girpr_cli::argv_with_program("girsync", args);

@@ -39,8 +39,9 @@ pub(crate) fn heartbeat_entries() -> usize {
 }
 
 /// The pure part of [`heartbeat_entries`], so the parse/filter contract can be
-/// unit-tested without relying on the ambient environment being unset (nextest
-/// runs tests as parallel threads in one process). An unset, non-numeric or
+/// unit-tested without relying on the ambient environment being unset (plain,
+/// threaded `cargo test` runs many tests in one process; nextest gives each test
+/// its own). An unset, non-numeric or
 /// zero value falls back to the production period; only a positive integer
 /// overrides it. This is exactly the chain [`heartbeat_entries`] used before
 /// the extraction, so production behaviour is unchanged.

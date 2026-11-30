@@ -73,9 +73,13 @@ use girsync::{CommonOpts, cmd_compare, cmd_compare_self, cmd_sync, cmd_update};
 ///    re-registering that now-known callsite against the scoped subscriber.
 ///
 /// Both live here, local to this fold, rather than in the shared
-/// `common::run_args_logged` helper: they are process-global, so folding them
-/// into that helper would race with another target's differently-filtered
-/// scoped subscribers (output.rs's `logged()` tests) under plain `cargo test`.
+/// `common::run_args_logged` helper: they are process-global. `cargo test` runs
+/// sibling tests in the *same* test binary on several threads, so folding them
+/// into that helper would race with this target's other differently-filtered
+/// scoped subscribers. (A different integration target is a different process
+/// even under `cargo test`.) The local callsite keepers below cover the window
+/// after this rebuild in which a sibling could otherwise cache a callsite as
+/// `never()` again.
 // `set_var` is unsafe in edition 2024; nextest isolates each test process.
 #[allow(unsafe_code)]
 fn run_logged(args: &[String]) -> (i32, String) {

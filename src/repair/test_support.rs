@@ -2,8 +2,13 @@
 //!
 //! A log line is part of the operator contract for the best-effort paths — a
 //! refused audio move, a directory the sweep could not remove — so the tests
-//! read it. `with_default` is thread-local, so a captured subscriber does not
-//! race the other tests; nothing in the library installs a global subscriber
+//! read it. `with_default` scopes the subscriber to the current thread, but
+//! `tracing` caches callsite interest **process-globally**: a sibling test that
+//! first emits the same callsite under `NoSubscriber` can cache it as
+//! `Interest::never()` and silently empty this capture under threaded
+//! `cargo test`. The helpers in `girpr_log::test_support` now install callsite
+//! keepers and rebuild interest before running the closure, which is why this
+//! shim points at them. Nothing in the library installs a global subscriber
 //! (only `main` does).
 //!
 //! The implementation lives once, in [`girpr_log::test_support`], as a public

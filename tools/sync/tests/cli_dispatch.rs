@@ -8,12 +8,36 @@ use girsync::logging::Level;
 use girsync::report::OutputFormat;
 use girsync::run;
 
+/// Restores `GIRSYNC_TEST_CACHE` on drop, so this run's backend choice cannot
+/// leak to a sibling test in the same threaded `cargo test` process.
+struct RestoreCacheEnv(Option<std::ffi::OsString>);
+
+impl RestoreCacheEnv {
+    fn capture() -> Self {
+        Self(std::env::var_os("GIRSYNC_TEST_CACHE"))
+    }
+}
+
+impl Drop for RestoreCacheEnv {
+    #[allow(unsafe_code)] // `set_var`/`remove_var` are unsafe in edition 2024
+    fn drop(&mut self) {
+        unsafe {
+            match self.0.take() {
+                Some(previous) => std::env::set_var("GIRSYNC_TEST_CACHE", previous),
+                None => std::env::remove_var("GIRSYNC_TEST_CACHE"),
+            }
+        }
+    }
+}
+
 #[test]
 #[allow(unsafe_code)] // `set_var` is unsafe in edition 2024; this test owns the process's env
 fn run_cli_dispatch_update_compare_sync() {
     // The whole dispatch is in-process, so one shared memory registry stands in
-    // for the files a sequence of commands would leave behind. Each test is its
-    // own process under nextest, so the switch cannot leak to another test.
+    // for the files a sequence of commands would leave behind. The guard above
+    // restores the switch on drop, including if an assert below panics, so it
+    // cannot leak to another test under threaded `cargo test` either.
+    let _restore_cache_env = RestoreCacheEnv::capture();
     unsafe { std::env::set_var("GIRSYNC_TEST_CACHE", "memory") };
     let t = temp_root("cli");
     let src = t.subdir("src");

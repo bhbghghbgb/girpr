@@ -636,6 +636,12 @@ struct FolderCopies {
 /// lives in the process, so there the copies waiting are the previous
 /// process's, and they are ordinary copies again by the time the next run
 /// looks.
+///
+/// Potential flake under plain `cargo test`: the registry is per *binary*, not
+/// per test, so sibling tests that publish and open the same path can adopt each
+/// other's pending copies. Fixture paths are unique per test, so no case does
+/// today and no reproduction was found; a future test that reuses a path across
+/// cases should reset the registry or use a fresh tree.
 fn published_registry() -> &'static Mutex<HashMap<PathBuf, FolderCopies>> {
     static PUBLISHED: OnceLock<Mutex<HashMap<PathBuf, FolderCopies>>> = OnceLock::new();
     PUBLISHED.get_or_init(|| Mutex::new(HashMap::new()))

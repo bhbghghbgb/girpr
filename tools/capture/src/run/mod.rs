@@ -1118,8 +1118,9 @@ mod tests {
     /// The test-only zero-backoff hook is default-off: only the exact string
     /// `"1"` selects the silent sleeper. Unset and every other spelling leave
     /// production's 500 ms backoff in place. Tested through the pure helper so
-    /// the process-global environment is never touched (nextest runs tests in
-    /// parallel threads inside one process).
+    /// the process-global environment is never touched (plain, threaded
+    /// `cargo test` runs many tests in one process; nextest gives each test its
+    /// own).
     #[test]
     fn the_zero_backoff_hook_is_default_off_and_only_one_turns_it_on() {
         assert!(!zero_backoff_from(None), "unset is default-off");

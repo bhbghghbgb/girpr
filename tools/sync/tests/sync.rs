@@ -1594,6 +1594,14 @@ fn run_copy_commit_captured(
 /// out of the shared capture. The fixture is one-sided on purpose: with nothing
 /// to hash, the scan and the pre-drop each auto-commit before the copy phase, and
 /// nothing after it does — so the last matching commit is the copy phase's.
+///
+/// Potential flake under plain `cargo test`: `set_global_default` can only
+/// succeed once per process, and this test's `expect` panics if a sibling test
+/// in this binary installed one first. No other case in this target does today.
+/// The global subscriber also makes callsite registration consult the registry
+/// rather than a single quiet thread, so the `never()` poisoning that defeats
+/// scoped capture elsewhere does not apply here; the unique `ops`/`total`
+/// values remain what keeps the shared buffer from being misattributed.
 #[test]
 fn the_copy_phase_commits_its_cache_rows_while_it_copies() {
     // An op threshold of 7 and 23 copies: both the scan and the copy phase cross

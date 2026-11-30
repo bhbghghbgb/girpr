@@ -14,7 +14,10 @@
 //! thread while it runs. Only the test seam reads the record; a shipped run
 //! writes to it and never looks at it, so no output byte, exit code, log line
 //! or CLI flag changes. Nextest runs one test per process, so a `take` after a
-//! run sees exactly that run's decisions.
+//! run sees exactly that run's decisions. Under plain `cargo test` the records
+//! are keyed by originating thread instead, and libtest gives each test a fresh
+//! thread, so the two runners have the same property by different means (a
+//! second repair on the *same* thread would merge records under either).
 
 use std::cell::Cell;
 use std::collections::HashMap;
