@@ -48,33 +48,27 @@ table with a one-line reason in persistent context below.
 
 | ID | Source | Recommendation | Status |
 | --- | --- | --- | --- |
-| F01 | T01 validation | The prescribed `binary(cli_contract)` nextest filter selects 0 tests; the cases live at `cli_contract::` in `tests/contracts.rs`. Use `test(cli_contract::)` in maintained validation wording. | proposed |
+| F01 | T01 validation | The prescribed `binary(cli_contract)` nextest filter selects 0 tests; the cases live at `cli_contract::` in `tests/contracts.rs`. Use `test(cli_contract::)` in maintained validation wording. | done |
 | F02 | T01 report | T03 stale lines: `docs/03:22` misplaces `RepairMode` in `src/config.rs` (owner is `app/repair-policy`); `docs/03:49` names only `classify_purge_path` (production form is `classify_purge_path_visible`); `docs/04:284` says `salvage_order` liveness (production entry point is `salvage_order_refs`). Converge on the naming decision in persistent context. | done |
 | F03 | T01 report | T02 stale lines: `docs/02:54-56` says `game_dir` is created during the plan phase if missing; the current code defers `create_dir_all` to `prepare_install` in the execute half. Point at `prepare_install`. | done |
-| F04 | T01 report | Optional structural: README's entry-point table and long module-ownership prose restate several crate boundaries; consider one canonical module map so each boundary has a single statement. | proposed |
-| F05 | CP1 review | REPAIR_FLOW "How to read this atlas": the L3 bullet still lists "write-mode resolution", but the index now classifies it as L4 (#20). Make the level agreement strict in a later tidy pass (pre-existing, not introduced by T01). | proposed |
-| F06 | CP1 review | Several atlas mermaid nodes embed exit codes and `--repair-mode … default auto` although the boundary sentence says nodes do not stipulate values; values agree with README, so convert labels to symbol-only form only if a literal reading is wanted. | proposed |
-| F07 | CP1 review | README now carries a full copy of `conditional_extras`'s push order; if the code order changes, README must be updated in lockstep. A contract test pinning the agreement is out of scope for a docs task. | proposed |
+| F04 | T01 report | Optional structural: README's entry-point table and long module-ownership prose restate several crate boundaries; consider one canonical module map so each boundary has a single statement. | declined |
+| F05 | CP1 review | REPAIR_FLOW "How to read this atlas": the L3 bullet still lists "write-mode resolution", but the index now classifies it as L4 (#20). Make the level agreement strict in a later tidy pass (pre-existing, not introduced by T01). | accepted |
+| F06 | CP1 review | Several atlas mermaid nodes embed exit codes and `--repair-mode … default auto` although the boundary sentence says nodes do not stipulate values; values agree with README, so convert labels to symbol-only form only if a literal reading is wanted. | declined |
 | F08 | T02 report | T08 scope: research-tree live-service measurements (stale config sizes, HTTP statuses and byte counts) need re-dating or explicit qualification. T02 left the research evidence untouched as required. | done |
-| F09 | T03 report | README.md still says a 4xx costs nothing on its own although 408/429 are retried (`should_retry_status`). T03 fixed its copy in docs/04; README is T01-owned and was out of scope. | proposed |
-| F10 | T03 report | `src/repair/scan.rs` doc comment cites test-only `reuse::salvage_order` for the production rule; production is `salvage_order_refs`. Code-doc drift needs an owner fix. | proposed |
-| F11 | T03 report | `app/fetch/src/sophon/stream.rs` note says the bridge parses that line; the bridge actually reads the server Hit log. docs/05 §9 records the mismatch; code comment needs an owner fix. | proposed |
-| F12 | T03 report | `app/test-fixtures/src/artifact_server.rs` Hit doc names `expectations.must_not_fetch` as the log assertion; the driver asserts patchmap plan[] verdicts plus the log, and must_not_fetch is unused. Low-priority code-doc drift. | proposed |
-| F13 | T03 report | Harness gap: the bridge never inspects recorded getBuild hits for the old tag; only `local_manifest == ok` covers it. docs/05 §7/§8 now state this instead of the stronger guarantee. Consider a harness follow-up if a direct assertion is wanted. | proposed |
-| F14 | T03 report | T08 scope: revalidate the removed claims checked across version pairs (no bundle in tree; artifacts/ is gitignored) and gircap measures only a small total (no pin; in tension with gircap design notes) if evidence becomes available. Both were replaced with reproducible statements, not deleted. | proposed |
-| F15 | CP2 review | docs/05 states six capture cases and one always-on case, a count pinned by `.config/nextest.toml`; keep the doc and that filter in lockstep if the bridge suite changes. | proposed |
-| F16 | CP2 review | docs/04 retains a pre-existing qualitative "measured against a live pair" parenthetical (no number or status) that could be tightened in a later docs pass. | proposed |
-| F17 | T04 report, T05 partial | Code-doc drift: the emitted `--help` still says `--log-file-level` defaults to debug, but the owning policy (`crates/log/src/plan.rs`) and spec §7 say debug in debug builds / info in release. T05 added a pointer comment in `cli/mod.rs` but did not change emitted text. Correcting published wording needs a CLI-contract/golden change owned outside a docs-only task. | proposed |
-| F18 | T04 report | Instrument cleanup: `bundle_differ.py::normalize_doc` still blanks a prose number matching " B, every digest re-hashed" in `verify/selfcheck.json`, but A16's current wording no longer matches that branch. Digest rows are still correctly blanked via DERIVED. Script is outside the owned files. | proposed |
-| F19 | T06 report | Root README logging narrative still says `--no-log-file` wins over `--log-file`, while its own flag table and emitted --help say the two conflict (exit 2). T06 corrected the girsync copy; root README is T01-owned and was out of scope. | proposed |
+| F09 | T03 report | README.md still says a 4xx costs nothing on its own although 408/429 are retried (`should_retry_status`). T03 fixed its copy in docs/04; README is T01-owned and was out of scope. | accepted |
+| F10 | T03 report | `src/repair/scan.rs` doc comment cites test-only `reuse::salvage_order` for the production rule; production is `salvage_order_refs`. Code-doc drift needs an owner fix. | accepted |
+| F11 | T03 report | `app/fetch/src/sophon/stream.rs` note says the bridge parses that line; the bridge actually reads the server Hit log. docs/05 §9 records the mismatch; code comment needs an owner fix. | accepted |
+| F12 | T03 report | `app/test-fixtures/src/artifact_server.rs` Hit doc names `expectations.must_not_fetch` as the log assertion; the driver asserts patchmap plan[] verdicts plus the log, and must_not_fetch is unused. Low-priority code-doc drift. | accepted |
+| F13 | T03 report | Harness gap: the bridge never inspects recorded getBuild hits for the old tag; only `local_manifest == ok` covers it. docs/05 §7/§8 now state this instead of the stronger guarantee. Consider a harness follow-up if a direct assertion is wanted. | declined |
+| F16 | CP2 review | docs/04 retains a pre-existing qualitative "measured against a live pair" parenthetical (no number or status) that could be tightened in a later docs pass. | declined |
+| F17 | T04 report, T05 partial | Code-doc drift: the emitted `--help` still says `--log-file-level` defaults to debug, but the owning policy (`crates/log/src/plan.rs`) and spec §7 say debug in debug builds / info in release. T05 added a pointer comment in `cli/mod.rs` but did not change emitted text. Correcting published wording needs a CLI-contract/golden change owned outside a docs-only task. | declined |
+| F18 | T04 report | Instrument cleanup: `bundle_differ.py::normalize_doc` still blanks a prose number matching " B, every digest re-hashed" in `verify/selfcheck.json`, but A16's current wording no longer matches that branch. Digest rows are still correctly blanked via DERIVED. Script is outside the owned files. | declined |
+| F19 | T06 report | Root README logging narrative still says `--no-log-file` wins over `--log-file`, while its own flag table and emitted --help say the two conflict (exit 2). T06 corrected the girsync copy; root README is T01-owned and was out of scope. | accepted |
 | F20 | T07 report (T09 item) | `crates/log/src/test_support.rs::keep_callsites_interested` is the canonical tracing entry and still owns the full five-link explanation and the locked-version claim. T09 should add an explicit as-of qualifier to the still-affected wording so it stays durable if a fix lands; T07 left it untouched as out of boundary. | done |
 | F21 | T07 report (T09 item) | `app/fetch/src/sophon/patch.rs::install_warn_capture` still uses short tracing issue forms with no canonical link. T09 should point it at the canonical entry. | done |
-| F22 | CP4 review | Optional tidy: DESIGN-NOTES says not to restate the upstream explanation in prose or crate comments, while a few pre-existing test-local comments still describe the Interest::never() mechanism (no issue links or version). Narrow that sentence to the linked upstream explanation if strict wording is wanted. | proposed |
-| F23 | T08 report | Both deepwiki queries returned HTTP 429 during revalidation. No deepwiki URL is asserted as live; re-run when the rate limit clears before adding one, preserving attribution and licence. | proposed |
-| F24 | T08 report | The finding's replacement metadata sizes did not reproduce; the recorded values still match live Content-Length. If a current size claim is ever wanted, take a fresh labelled observation rather than promoting a number into a durable doc. | proposed |
-| F25 | CP5 review | sophon-minimal-research README says the util-ini crate; the Cargo package name is girpr-util-ini (directory app/util-ini). Path and symbol are correct; name it exactly if strict spelling is wanted. | proposed |
-| F26 | CP6 review | The canonical tracing comment now carries an as-of qualifier; if either fix PR merges, revalidate and update the locked-version / can-be-removed wording at that owner. Low priority. | proposed |
-| F27 | T10 report | Add a relative-link check to CI or a rustdoc broken-link lint so off-by-one comment pointers are caught mechanically. Structural/tooling, out of scope for a docs sweep. | proposed |
+| F22 | CP4 review | Optional tidy: DESIGN-NOTES says not to restate the upstream explanation in prose or crate comments, while a few pre-existing test-local comments still describe the Interest::never() mechanism (no issue links or version). Narrow that sentence to the linked upstream explanation if strict wording is wanted. | declined |
+| F25 | CP5 review | sophon-minimal-research README says the util-ini crate; the Cargo package name is girpr-util-ini (directory app/util-ini). Path and symbol are correct; name it exactly if strict spelling is wanted. | declined |
+| F27 | T10 report | Add a relative-link check to CI or a rustdoc broken-link lint so off-by-one comment pointers are caught mechanically. Structural/tooling, out of scope for a docs sweep. | declined |
 
 ## Final sweep
 
@@ -232,3 +226,25 @@ decisions and reasons. No dates, session ids, commit hashes or machine paths.
   effort, so no change was forced. A stale label in the plan (FINDINGS §7 names
   the research surface, with the test/infra inventory later in that section)
   is a hypothesis error, not a shipped-doc defect.
+- Follow-up batching decision: accepted Batch A (F05, F09, F19) — root
+  orientation prose, one implementing session; accepted Batch B (F10, F11, F12)
+  — product code-comment drift, one implementing session. Each batch is
+  implemented as a unit and then reviewed as §8 requires. No new follow-ups
+  were created.
+- Follow-up decline reasons: F04 has no demonstrated contradiction and
+  whole-workspace one-authority work belongs to §9; F06 has no drift (the atlas
+  boundary sentence already covers node values and they agree with README);
+  F16 and F22 and F25 are optional wordings with no factual error and, for F25,
+  a research note rather than a contract. F13, F17, F18 and F27 require a
+  harness assertion, emitted `--help`/golden change, instrument script or CI
+  tooling change respectively — all outside a docs-only effort, so they are
+  external-owner items. F01 is already satisfied: the stale filter string
+  exists only in temporary package files, and maintained docs name the test
+  file, while the working gate is recorded in persistent context and was used
+  by CP1.
+- Follow-up removal reasons: F07 was a lockstep-only note with no current edit,
+  covered by §9 revalidation; F14 was speculative with evidence already
+  preserved; F15 was a standing caution rather than an action; F23 was a
+  conditional deepwiki re-run with no URL asserted, covered by §9; F24 was a
+  conditional current-size claim when a dated observation already exists; F26
+  was conditional on a PR merging and is covered by the as-of qualifier and §9.
