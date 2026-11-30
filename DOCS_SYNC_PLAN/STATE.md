@@ -22,7 +22,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T05 | `tasks/T05-gircap-codedocs.md` | completed | `tools/capture` comments: docs: final gircap comment consistency pass | CP3 kept the commit with no fixes. Comment-only diff; F17 pointer comment added without changing emitted help; two proposed commits had no applicable work. |
 | T06 | `tasks/T06-girsync-prose-docs.md` | completed | `tools/sync/README.md`: docs: revalidate the girsync README and CLI contract; `DESIGN-NOTES.md`: docs: rewrite girsync design notes and fold tracing duplicates; `cache-json/README.md`: docs: refresh the cache-json README and cross-links | CP4 kept all three commits with no fixes. CLI conflict corrected; single canonical tracing pointer added; F19 remains open. |
 | T07 | `tasks/T07-girsync-codedocs.md` | completed | `tools/sync` tracing comments: docs: revalidate the tracing workaround comments across girsync; `tools/sync` provenance: docs: convert girsync source pins to symbol lookups; `tools/sync` consistency: docs: final girsync comment consistency pass | CP4 kept all three commits with no fixes. Four owned mirrors now link-only to the canonical entry; source pins converted to symbols; T09 coordination items F20/F21 remain open. |
-| T08 | `tasks/T08-research-projects-docs.md` | pending review | `persistent-sophon-research/README.md`: docs: recheck research external references and fix dead links; same README: docs: re-date stale measurements and fold duplicated findings; `sophon-minimal-research/README.md`: docs: fix research citation pins and cross-links | Availability recorded once; measurements qualified as dated snapshots; five handoffs confirmed already implemented; F08 closed, F23/F24 proposed. |
+| T08 | `tasks/T08-research-projects-docs.md` | completed | `persistent-sophon-research/README.md`: docs: recheck research external references and fix dead links; same README: docs: re-date stale measurements and fold duplicated findings; `sophon-minimal-research/README.md`: docs: fix research citation pins and cross-links | CP5 kept all three commits with no fixes. Availability recorded once; measurements qualified as dated snapshots; five handoffs confirmed already implemented; F08 closed, F23/F24 proposed. |
 | T09 | `tasks/T09-product-and-shared-crate-codedocs.md` | todo | — | — |
 | T10 | `tasks/T10-test-infra-and-global-link-sweep.md` | todo | — | — |
 
@@ -36,7 +36,7 @@ Status values: `open`, `done`.
 | CP2 | T02–T03 | done | All seven commits kept, no fixes. T01 naming converged (including docs/04:284); citation convention has one owner; pinned clones clean; byte-critical facts and research evidence intact; 19 relative links resolve; cli_contract 28/28 and literal-byte tests 2/2 pass; no code or contract changed. |
 | CP3 | T04–T05 | done | Both tasks kept, no fixes. Prose and comments agree; design-notes/volatile-field boundaries intact; emitted --help byte-identical to pre-change build; both API literals HTTP 200 and match code; 42 relative links resolve; tools README names 8 existing scripts; gircap check green and nextest 599/599. |
 | CP4 | T06–T07 | done | Both tasks kept, no fixes. Comments-only diff in T07 (0 non-comment lines); one canonical tracing statement with five URLs live; CLI conflict exit 2 confirmed and F19 left for its owner; cache wire facts and ownership intact; 14/14 links/anchors resolve; girsync check green, wire tests 12/12, cited tests pass. |
-| CP5 | T08 | open | — |
+| CP5 | T08 | done | All three commits kept, no fixes. Live URL sample confirms renamed repo and recorded sizes; deepwiki 429 reported as unverified; non-live caveat intact; no derived/fixture file changed; line pin converted to a resolving symbol search; five handoffs match T02 decisions. |
 | CP6 | T09 | open | — |
 | CP7 | T10 | open | — |
 
@@ -72,6 +72,7 @@ table with a one-line reason in persistent context below.
 | F22 | CP4 review | Optional tidy: DESIGN-NOTES says not to restate the upstream explanation in prose or crate comments, while a few pre-existing test-local comments still describe the Interest::never() mechanism (no issue links or version). Narrow that sentence to the linked upstream explanation if strict wording is wanted. | proposed |
 | F23 | T08 report | Both deepwiki queries returned HTTP 429 during revalidation. No deepwiki URL is asserted as live; re-run when the rate limit clears before adding one, preserving attribution and licence. | proposed |
 | F24 | T08 report | The finding's replacement metadata sizes did not reproduce; the recorded values still match live Content-Length. If a current size claim is ever wanted, take a fresh labelled observation rather than promoting a number into a durable doc. | proposed |
+| F25 | CP5 review | sophon-minimal-research README says the util-ini crate; the Cargo package name is girpr-util-ini (directory app/util-ini). Path and symbol are correct; name it exactly if strict spelling is wanted. | proposed |
 
 ## Final sweep
 
