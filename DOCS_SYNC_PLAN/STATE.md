@@ -21,7 +21,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T04 | `tasks/T04-gircap-prose-docs.md` | completed | `00-spec` + `01-artifact-schema`: docs: revalidate the gircap spec and artifact schema; `02-plan` + `04-bundle-differ`: docs: align the gircap plan, design notes and differ doc; `README` + `tools/README`: docs: fix gircap cross-links and sweep volatile numbers | CP3 kept all three commits with no fixes. CLI defaults added to spec; contract/rationale/illustration boundaries preserved; F17/F18 remain open. |
 | T05 | `tasks/T05-gircap-codedocs.md` | completed | `tools/capture` comments: docs: final gircap comment consistency pass | CP3 kept the commit with no fixes. Comment-only diff; F17 pointer comment added without changing emitted help; two proposed commits had no applicable work. |
 | T06 | `tasks/T06-girsync-prose-docs.md` | pending review | `tools/sync/README.md`: docs: revalidate the girsync README and CLI contract; `DESIGN-NOTES.md`: docs: rewrite girsync design notes and fold tracing duplicates; `cache-json/README.md`: docs: refresh the cache-json README and cross-links | CLI conflict corrected; single canonical tracing pointer added; F19 proposed. |
-| T07 | `tasks/T07-girsync-codedocs.md` | todo | — | — |
+| T07 | `tasks/T07-girsync-codedocs.md` | pending review | `tools/sync` tracing comments: docs: revalidate the tracing workaround comments across girsync; `tools/sync` provenance: docs: convert girsync source pins to symbol lookups; `tools/sync` consistency: docs: final girsync comment consistency pass | Four owned mirrors now link-only to the canonical entry; source pins converted to symbols; T09 coordination items F20/F21 recorded. |
 | T08 | `tasks/T08-research-projects-docs.md` | todo | — | — |
 | T09 | `tasks/T09-product-and-shared-crate-codedocs.md` | todo | — | — |
 | T10 | `tasks/T10-test-infra-and-global-link-sweep.md` | todo | — | — |
@@ -67,6 +67,8 @@ table with a one-line reason in persistent context below.
 | F17 | T04 report, T05 partial | Code-doc drift: the emitted `--help` still says `--log-file-level` defaults to debug, but the owning policy (`crates/log/src/plan.rs`) and spec §7 say debug in debug builds / info in release. T05 added a pointer comment in `cli/mod.rs` but did not change emitted text. Correcting published wording needs a CLI-contract/golden change owned outside a docs-only task. | proposed |
 | F18 | T04 report | Instrument cleanup: `bundle_differ.py::normalize_doc` still blanks a prose number matching " B, every digest re-hashed" in `verify/selfcheck.json`, but A16's current wording no longer matches that branch. Digest rows are still correctly blanked via DERIVED. Script is outside the owned files. | proposed |
 | F19 | T06 report | Root README logging narrative still says `--no-log-file` wins over `--log-file`, while its own flag table and emitted --help say the two conflict (exit 2). T06 corrected the girsync copy; root README is T01-owned and was out of scope. | proposed |
+| F20 | T07 report (T09 item) | `crates/log/src/test_support.rs::keep_callsites_interested` is the canonical tracing entry and still owns the full five-link explanation and the locked-version claim. T09 should add an explicit as-of qualifier to the still-affected wording so it stays durable if a fix lands; T07 left it untouched as out of boundary. | proposed |
+| F21 | T07 report (T09 item) | `app/fetch/src/sophon/patch.rs::install_warn_capture` still uses short tracing issue forms with no canonical link. T09 should point it at the canonical entry. | proposed |
 
 ## Final sweep
 
@@ -187,3 +189,12 @@ decisions and reasons. No dates, session ids, commit hashes or machine paths.
   API/version/vocabulary. `--no-log-file` and `--log-file` are mutually
   exclusive (clap conflict, exit 2), not a precedence. All five tracing
   issue/PR URLs returned HTTP 200; no live-world measurements were introduced.
+- T07 decision (tracing authority): four owned girsync mirrors keep only the
+  girsync consequence plus an identical pointer to
+  `girpr_log::test_support::keep_callsites_interested`; mechanism, issue links
+  and the locked-version claim were removed from that crate and remain owned by
+  the canonical `crates/log` entry (T09). `DESIGN-NOTES.md` owns the girsync
+  consequence prose; cache-json README owns NDJSON shape. FINDINGS named three
+  sync mirrors; a fourth de-facto mirror in the test output file was included
+  for consistency. Source-path pins were converted to symbol names, not line
+  numbers.
