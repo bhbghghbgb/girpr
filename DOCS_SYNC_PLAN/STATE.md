@@ -24,7 +24,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T07 | `tasks/T07-girsync-codedocs.md` | completed | `tools/sync` tracing comments: docs: revalidate the tracing workaround comments across girsync; `tools/sync` provenance: docs: convert girsync source pins to symbol lookups; `tools/sync` consistency: docs: final girsync comment consistency pass | CP4 kept all three commits with no fixes. Four owned mirrors now link-only to the canonical entry; source pins converted to symbols; T09 coordination items F20/F21 remain open. |
 | T08 | `tasks/T08-research-projects-docs.md` | completed | `persistent-sophon-research/README.md`: docs: recheck research external references and fix dead links; same README: docs: re-date stale measurements and fold duplicated findings; `sophon-minimal-research/README.md`: docs: fix research citation pins and cross-links | CP5 kept all three commits with no fixes. Availability recorded once; measurements qualified as dated snapshots; five handoffs confirmed already implemented; F08 closed, F23/F24 proposed. |
 | T09 | `tasks/T09-product-and-shared-crate-codedocs.md` | completed | `app/fetch` + `crates/proto`: docs: convert fetch and proto parity comments to symbol lookups; `src/repair` + `app/*`: docs: refresh repair, ini, dispatch and report provenance comments; `crates/log`: docs: align shared-crate comments and the tracing caveat; product: docs: final product codedoc consistency pass | CP6 kept all four commits with no fixes. Six upstream pins converted to symbol lookups; rename caveat has one pointer per citing file; F20/F21 closed; F10/F11 left for follow-up batching. |
-| T10 | `tasks/T10-test-infra-and-global-link-sweep.md` | pending review | cross-task pointer fixes: docs: fix dangling relative links left by earlier rewrites | Five pre-existing broken comment pointers fixed; all external URLs live or explicitly marked; F27 proposed. |
+| T10 | `tasks/T10-test-infra-and-global-link-sweep.md` | completed | cross-task pointer fixes: docs: fix dangling relative links left by earlier rewrites | CP7 kept the commit with no fixes. Five pre-existing broken comment pointers fixed; all external URLs live or explicitly marked; F27 proposed. |
 
 ## Reviews
 
@@ -38,7 +38,7 @@ Status values: `open`, `done`.
 | CP4 | T06–T07 | done | Both tasks kept, no fixes. Comments-only diff in T07 (0 non-comment lines); one canonical tracing statement with five URLs live; CLI conflict exit 2 confirmed and F19 left for its owner; cache wire facts and ownership intact; 14/14 links/anchors resolve; girsync check green, wire tests 12/12, cited tests pass. |
 | CP5 | T08 | done | All three commits kept, no fixes. Live URL sample confirms renamed repo and recorded sizes; deepwiki 429 reported as unverified; non-live caveat intact; no derived/fixture file changed; line pin converted to a resolving symbol search; five handoffs match T02 decisions. |
 | CP6 | T09 | done | All four commits kept, no fixes. Upstream pins converted to resolving symbols; one rename pointer per citing file; canonical tracing entry date-qualified and still accurate; naming converged; workspace check green; diff comments-only; F20/F21 closed. |
-| CP7 | T10 | open | — |
+| CP7 | T10 | done | Sole commit kept, no fixes. Five comment pointers resolve; 59 markdown files / 80 relative links / 12 anchors clean; external URL sample 10/10 live with exceptions preserved; check, clippy and nextest (2358 passed, 8 skipped) green. |
 
 ## Follow-ups
 
