@@ -747,7 +747,7 @@ cargo build --release
 | `--with-persistent` | off | Opt in to the dispatcher + `Persistent/` tier: query the dispatcher, mirror the persistent manifests, download hotfix full files over HTTP and publish the marker block, then bump `config.ini` last. Without it no dispatcher/persistent request is made and `PLAN`, `SUMMARY` and exit codes stay byte-identical. Read-only modes list the work without writing markers; `--purge-only` queries the dispatcher only to widen the purge keep set and publishes no markers. Stranded non-patch `.pck`/`.usm`/`.cuepoint` files under `Persistent/` are moved back to `StreamingAssets/` before `--purge-before`, so a file whose destination is in a manifest survives the purge and is repaired normally. See the contract below; the two delivery paths are in [`docs/01`](docs/01-repair-findings-and-verdict.md) §6 and the design in [`docs/03`](docs/03-repair-rust-implementation-plan.md) §7 |
 | `--check-only` | off | Verify size+MD5; writes nothing. Under `--with-persistent` it also checks persistent files and the marker block. A malformed manifest chunk range is refused at plan time (exit `2`) before the check, so it cannot be reported intact |
 | `--purge-only` | off | Make the install match the manifest: files-cleanup + post-phase, **no repair loop** (it *implies* the cleanup, so no purge flag is needed). The inverse of `--check-only`. Does not bump `config.ini` |
-| `--fail-fast` | off | Cap each file at a single attempt and abort the run on the first failed file; no further files are started and in-flight files are dropped. Only worth setting for `5xx`-shaped failures: a 4xx costs nothing on its own, because only `408`/`429`/`5xx` are retried (a 404 on a chunk is asked once) |
+| `--fail-fast` | off | Cap each file at a single attempt and abort the run on the first failed file; no further files are started and in-flight files are dropped. Only worth setting when retries are likely: `girpr` retries `408`, `429` and `5xx` only, so an ordinary 4xx such as a chunk 404 is asked once with no backoff; the two retried 4xx codes are the exception |
 | `--dry-run` | off | Log actions, including the stale sweep, audio-cache move, cleanup and persistent work; writes nothing |
 | `--print-plan` | off | Print the whole plan (`PLAN files=… est_download_bytes=… est_write_bytes=… est_extra_bytes=… purge_files=… purge_bytes=… max_chunk_bytes=… scoped=…`) and exit 0 without repairing, purging or bumping anything. Under `--scan` the line also carries `scan_bytes=`. **Not** an offline mode — the plan *is* the manifest, so it still fetches |
 | `--plan-out <FILE>` | (none) | Write the per-file plan as JSON `{repair:[…],purge:[…]}`. Works with or without `--print-plan`; on its own it writes the plan of the run that then does the work (before the first mutation, so a write failure is exit `3` with nothing changed). The document is not a keep category: if it is written inside `--game-path`, the `--purge-after`/`--purge-only` re-plan in the same run deletes it as an unexpected file (`--purge-before` acts on the plan built before the document exists). Write it outside the install when combining it with a purge |
@@ -967,12 +967,15 @@ shared crates carries a program's flags, exit-code values or published shapes.
   test suite run, and a file per run in a directory nobody reads is a
   directory that grows by one file per run, forever. `--no-log-file` turns the
   file off in any build.
-- **Where it goes**, in order of precedence: `--no-log-file`, then
-  `--log-file`, then `GIRPR_LOG_FILE`, then the default. `--no-log-file` wins
-  because "write no log file" is the more specific thing to have said; the
-  flag beats the environment because the flag was typed by the person running
-  the tool and an environment variable is whatever the shell happened to
-  export.
+- **Where it goes.** When a file is wanted, its path comes from `--log-file`,
+  else `GIRPR_LOG_FILE`, else the default: the flag beats the environment
+  because the flag was typed by the person running the tool and an environment
+  variable is whatever the shell happened to export. `--no-log-file` and
+  `--log-file` are mutually exclusive at the CLI: they say opposite things
+  about the same file, so naming both is a usage error (exit `1`) rather than
+  one of them silently winning. `--no-log-file` means no file at all in any
+  build; the underlying shared log plan in `crates/log/` owns this precedence
+  for callers that are not the CLI.
 - **Separate levels for the console and the file.** `--log-level` is the **console's** (`info` by
   default); `--log-file-level` is the **file's** (`debug` in a debug build, `info` in
   a release build, or `GIRPR_LOG_FILE_LEVEL`). They are separate because they answer separate

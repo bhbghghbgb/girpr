@@ -21,9 +21,10 @@ owning symbol named on the node.
 >   write-capable **execute half**.
 > - **L2** — one diagram per phase (metadata, manifest, plan, check, repair, post,
 >   purge, persistent, ceilings, reporting).
-> - **L3** — the per-file algorithm: write-mode resolution, in-place tiers, temp mode,
->   streamed chunk download.
-> - **L4** — the supporting value/decision leaves and resume state machines.
+> - **L3** — the per-file algorithm: in-place tiers, temp mode, streamed chunk
+>   download.
+> - **L4** — the supporting value/decision leaves, including write-mode
+>   resolution, and the resume state machines.
 
 Colour legend used in flowcharts:
 
