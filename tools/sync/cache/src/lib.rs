@@ -12,7 +12,8 @@
 //! snapshots are files too). Keys are `/`-separated relative paths (UTF-8,
 //! casing as stored) in the `entries` table; values are [`FileRec`] encoded
 //! with the binary codec in `wire`. The `meta` table holds a single `meta` key
-//! with the schema [`Meta`].
+//! with the schema [`Meta`]. The text-only NDJSON view of these rows is a
+//! separate format owned by `tools/sync/cache-json/README.md`.
 //!
 //! ## Durability / resumability contract
 //!
