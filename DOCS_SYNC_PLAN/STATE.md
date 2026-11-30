@@ -20,7 +20,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T03 | `tasks/T03-repair-contract-and-audit-docs.md` | completed | `docs/04`: docs: fold README contract duplicates out of the scope spec; `docs/05`: docs: revalidate the artifact bridge spec against the harness; `docs/06`: docs: refresh the panic audit dispositions | CP2 kept all three commits with no fixes. Contract tables folded to README pointers; byte examples and symbol-not-line policy preserved; F02 verified resolved. |
 | T04 | `tasks/T04-gircap-prose-docs.md` | completed | `00-spec` + `01-artifact-schema`: docs: revalidate the gircap spec and artifact schema; `02-plan` + `04-bundle-differ`: docs: align the gircap plan, design notes and differ doc; `README` + `tools/README`: docs: fix gircap cross-links and sweep volatile numbers | CP3 kept all three commits with no fixes. CLI defaults added to spec; contract/rationale/illustration boundaries preserved; F17/F18 remain open. |
 | T05 | `tasks/T05-gircap-codedocs.md` | completed | `tools/capture` comments: docs: final gircap comment consistency pass | CP3 kept the commit with no fixes. Comment-only diff; F17 pointer comment added without changing emitted help; two proposed commits had no applicable work. |
-| T06 | `tasks/T06-girsync-prose-docs.md` | todo | — | — |
+| T06 | `tasks/T06-girsync-prose-docs.md` | pending review | `tools/sync/README.md`: docs: revalidate the girsync README and CLI contract; `DESIGN-NOTES.md`: docs: rewrite girsync design notes and fold tracing duplicates; `cache-json/README.md`: docs: refresh the cache-json README and cross-links | CLI conflict corrected; single canonical tracing pointer added; F19 proposed. |
 | T07 | `tasks/T07-girsync-codedocs.md` | todo | — | — |
 | T08 | `tasks/T08-research-projects-docs.md` | todo | — | — |
 | T09 | `tasks/T09-product-and-shared-crate-codedocs.md` | todo | — | — |
@@ -66,6 +66,7 @@ table with a one-line reason in persistent context below.
 | F16 | CP2 review | docs/04 retains a pre-existing qualitative "measured against a live pair" parenthetical (no number or status) that could be tightened in a later docs pass. | proposed |
 | F17 | T04 report, T05 partial | Code-doc drift: the emitted `--help` still says `--log-file-level` defaults to debug, but the owning policy (`crates/log/src/plan.rs`) and spec §7 say debug in debug builds / info in release. T05 added a pointer comment in `cli/mod.rs` but did not change emitted text. Correcting published wording needs a CLI-contract/golden change owned outside a docs-only task. | proposed |
 | F18 | T04 report | Instrument cleanup: `bundle_differ.py::normalize_doc` still blanks a prose number matching " B, every digest re-hashed" in `verify/selfcheck.json`, but A16's current wording no longer matches that branch. Digest rows are still correctly blanked via DERIVED. Script is outside the owned files. | proposed |
+| F19 | T06 report | Root README logging narrative still says `--no-log-file` wins over `--log-file`, while its own flag table and emitted --help say the two conflict (exit 2). T06 corrected the girsync copy; root README is T01-owned and was out of scope. | proposed |
 
 ## Final sweep
 
@@ -175,4 +176,14 @@ decisions and reasons. No dates, session ids, commit hashes or machine paths.
   `tools/capture/src/measured_fixture.rs`, which does not exist in the current
   tree; the labelled measurements live in `src/hyp/types.rs` and
   `http/src/tests.rs`. Plan files are stale hypotheses, not a shipped-doc
-  defect. No new follow-up.`
+  defect. No new follow-up.
+- T06 decision (girsync ownership): the single prose tracing-workaround pointer
+  lives in `tools/sync/DESIGN-NOTES.md`; it keeps only the girsync consequence
+  and links to the code owner `crates/log/src/test_support.rs::keep_callsites_interested`,
+  which T07/T09 own — if that canonical entry moves, update the one prose link.
+  The cache wire paragraph is a reader's summary pointing at `wire.rs`/`schema.rs`,
+  not a second wire spec. girsync README owns the synopsis/operator view;
+  cache-json README owns wire shape and failure rules; the cache crate owns
+  API/version/vocabulary. `--no-log-file` and `--log-file` are mutually
+  exclusive (clap conflict, exit 2), not a precedence. All five tracing
+  issue/PR URLs returned HTTP 200; no live-world measurements were introduced.
