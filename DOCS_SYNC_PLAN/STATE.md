@@ -22,7 +22,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T05 | `tasks/T05-gircap-codedocs.md` | completed | `tools/capture` comments: docs: final gircap comment consistency pass | CP3 kept the commit with no fixes. Comment-only diff; F17 pointer comment added without changing emitted help; two proposed commits had no applicable work. |
 | T06 | `tasks/T06-girsync-prose-docs.md` | completed | `tools/sync/README.md`: docs: revalidate the girsync README and CLI contract; `DESIGN-NOTES.md`: docs: rewrite girsync design notes and fold tracing duplicates; `cache-json/README.md`: docs: refresh the cache-json README and cross-links | CP4 kept all three commits with no fixes. CLI conflict corrected; single canonical tracing pointer added; F19 remains open. |
 | T07 | `tasks/T07-girsync-codedocs.md` | completed | `tools/sync` tracing comments: docs: revalidate the tracing workaround comments across girsync; `tools/sync` provenance: docs: convert girsync source pins to symbol lookups; `tools/sync` consistency: docs: final girsync comment consistency pass | CP4 kept all three commits with no fixes. Four owned mirrors now link-only to the canonical entry; source pins converted to symbols; T09 coordination items F20/F21 remain open. |
-| T08 | `tasks/T08-research-projects-docs.md` | todo | — | — |
+| T08 | `tasks/T08-research-projects-docs.md` | pending review | `persistent-sophon-research/README.md`: docs: recheck research external references and fix dead links; same README: docs: re-date stale measurements and fold duplicated findings; `sophon-minimal-research/README.md`: docs: fix research citation pins and cross-links | Availability recorded once; measurements qualified as dated snapshots; five handoffs confirmed already implemented; F08 closed, F23/F24 proposed. |
 | T09 | `tasks/T09-product-and-shared-crate-codedocs.md` | todo | — | — |
 | T10 | `tasks/T10-test-infra-and-global-link-sweep.md` | todo | — | — |
 
@@ -55,7 +55,7 @@ table with a one-line reason in persistent context below.
 | F05 | CP1 review | REPAIR_FLOW "How to read this atlas": the L3 bullet still lists "write-mode resolution", but the index now classifies it as L4 (#20). Make the level agreement strict in a later tidy pass (pre-existing, not introduced by T01). | proposed |
 | F06 | CP1 review | Several atlas mermaid nodes embed exit codes and `--repair-mode … default auto` although the boundary sentence says nodes do not stipulate values; values agree with README, so convert labels to symbol-only form only if a literal reading is wanted. | proposed |
 | F07 | CP1 review | README now carries a full copy of `conditional_extras`'s push order; if the code order changes, README must be updated in lockstep. A contract test pinning the agreement is out of scope for a docs task. | proposed |
-| F08 | T02 report | T08 scope: research-tree live-service measurements (stale config sizes, HTTP statuses and byte counts) need re-dating or explicit qualification. T02 left the research evidence untouched as required. | proposed |
+| F08 | T02 report | T08 scope: research-tree live-service measurements (stale config sizes, HTTP statuses and byte counts) need re-dating or explicit qualification. T02 left the research evidence untouched as required. | done |
 | F09 | T03 report | README.md still says a 4xx costs nothing on its own although 408/429 are retried (`should_retry_status`). T03 fixed its copy in docs/04; README is T01-owned and was out of scope. | proposed |
 | F10 | T03 report | `src/repair/scan.rs` doc comment cites test-only `reuse::salvage_order` for the production rule; production is `salvage_order_refs`. Code-doc drift needs an owner fix. | proposed |
 | F11 | T03 report | `app/fetch/src/sophon/stream.rs` note says the bridge parses that line; the bridge actually reads the server Hit log. docs/05 §9 records the mismatch; code comment needs an owner fix. | proposed |
@@ -70,6 +70,8 @@ table with a one-line reason in persistent context below.
 | F20 | T07 report (T09 item) | `crates/log/src/test_support.rs::keep_callsites_interested` is the canonical tracing entry and still owns the full five-link explanation and the locked-version claim. T09 should add an explicit as-of qualifier to the still-affected wording so it stays durable if a fix lands; T07 left it untouched as out of boundary. | proposed |
 | F21 | T07 report (T09 item) | `app/fetch/src/sophon/patch.rs::install_warn_capture` still uses short tracing issue forms with no canonical link. T09 should point it at the canonical entry. | proposed |
 | F22 | CP4 review | Optional tidy: DESIGN-NOTES says not to restate the upstream explanation in prose or crate comments, while a few pre-existing test-local comments still describe the Interest::never() mechanism (no issue links or version). Narrow that sentence to the linked upstream explanation if strict wording is wanted. | proposed |
+| F23 | T08 report | Both deepwiki queries returned HTTP 429 during revalidation. No deepwiki URL is asserted as live; re-run when the rate limit clears before adding one, preserving attribution and licence. | proposed |
+| F24 | T08 report | The finding's replacement metadata sizes did not reproduce; the recorded values still match live Content-Length. If a current size claim is ever wanted, take a fresh labelled observation rather than promoting a number into a durable doc. | proposed |
 
 ## Final sweep
 
@@ -199,3 +201,13 @@ decisions and reasons. No dates, session ids, commit hashes or machine paths.
   sync mirrors; a fourth de-facto mirror in the test output file was included
   for consistency. Source-path pins were converted to symbol names, not line
   numbers.
+- T08 decision (research evidence): the stale-size premise was partly wrong —
+  the recorded metadata sizes still match live Content-Length and the finding's
+  replacement values did not reproduce, so no measured number was deleted or
+  overwritten; a single section-header qualification marks every
+  status/byte count as a dated snapshot observation. Availability outcomes are
+  recorded once, not per note; the non-live caveat stays. The renamed Sophon
+  repo was updated with the old name preserved; deepwiki remains unverified
+  after rate limiting. No generated derivative or golden fixture was
+  hand-edited. All five research handoffs were already implemented by T02, so
+  none was newly deferred.
