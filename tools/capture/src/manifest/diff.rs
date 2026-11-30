@@ -747,7 +747,7 @@ pub fn paths_tsv(diffs: &[FieldDiff]) -> String {
     String::from_utf8(bytes).expect("csv writes UTF-8")
 }
 
-/// The cheapest scores, already ordered for spec spec §5's tie-break.
+/// The cheapest scores, already ordered for spec §5's tie-break.
 ///
 /// Order: `total_cost`, then the field — `game` **before** the audio fields —
 /// then `moved` desc, then `reused` desc, then `path` asc. Fully deterministic:
@@ -1448,7 +1448,7 @@ mod tests {
 
     // ------------------------------------------------------------- ordering
 
-    /// spec spec §5's tie-break chain, asserted on inputs designed to collide at each
+    /// spec §5's tie-break chain, asserted on inputs designed to collide at each
     /// step. Determinism is the property: the same pair must always admit the
     /// same files.
     #[test]
