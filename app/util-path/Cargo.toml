@@ -16,8 +16,10 @@ workspace = true
 # The junction and symlink fixtures are unit-test support, not shipped code.
 # They are built for this crate's own tests and, through this feature, for the
 # tests of the crates and programs that need the same fixtures. No shipped
-# binary enables it.
-test-support = []
+# binary enables it. The junction fixture's Windows-only helper is an optional
+# dependency that travels with this feature, so a shipped build does not carry
+# an unused dependency.
+test-support = ["dep:junction"]
 
 [dependencies]
 # The error/context wrappers the path checks carry.
@@ -36,9 +38,16 @@ tempfile = { workspace = true }
 [target.'cfg(windows)'.dependencies]
 # The junction fixture delegates the reparse-point mechanics to this crate.
 # It is Windows-only and only reached from the `test-support` module, which is
-# compiled out of shipped targets. Default features are off: the crate's
-# `unstable_admin` default would request backup/restore privileges, while an
-# ordinary junction fixture needs no elevation.
+# compiled out of shipped targets, so the dependency is optional and enabled
+# only with that feature. Default features are off: the crate's `unstable_admin`
+# default would request backup/restore privileges, while an ordinary junction
+# fixture needs no elevation.
+junction = { workspace = true, default-features = false, optional = true }
+
+[target.'cfg(windows)'.dev-dependencies]
+# This crate's own unit tests compile the junction fixture through `cfg(test)`
+# without enabling `test-support`, so they take the same crate as a
+# dev-dependency.
 junction = { workspace = true, default-features = false }
 
 [dev-dependencies]
