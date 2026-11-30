@@ -17,7 +17,8 @@ use crate::sophon::proto::{SophonChunkFile, SophonChunkManifest};
 /// NOTE(starward-parity): the checksum is the MD5 of the *decompressed* bytes,
 /// verified case-insensitively before parsing, like `EnsureSophonManifestFileAsync`.
 /// Starward parity (pinned checkout): `GamePackageService.EnsureSophonManifestFileAsync`
-/// in `reference-projects/Starward/src/Starward.RPC/GameInstall/GamePackageService.cs`.
+/// (`rg -n 'EnsureSophonManifestFileAsync' reference-projects/Starward/src/Starward.RPC/GameInstall/GamePackageService.cs`).
+/// `docs/01` owns the pinned-checkout/head-tree caveat.
 ///
 /// The blob is **streamed**: the compressed body never sits in memory whole,
 /// and the decoded bytes land in a buffer that starts modest and grows

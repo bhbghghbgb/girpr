@@ -5,7 +5,9 @@
 //! heuristic is fragile upstream, but diverging here would break parity.
 //! Do not "fix" without checking upstream first.
 //! Starward parity (pinned checkout): `GamePackageService.GetAvailableGameSophonChunkManifests`
-//! in `reference-projects/Starward/src/Starward.RPC/GameInstall/GamePackageService.cs`.
+//! (`rg -n 'GetAvailableGameSophonChunkManifests|GetAvaliableGameSophonPatchManifests'
+//! reference-projects/Starward/src/Starward.RPC/GameInstall/GamePackageService.cs`).
+//! `docs/01` owns the pinned-checkout/head-tree caveat.
 //! Audio fields look like `zh-cn` (len 5 with '-') or `mini-zh-cn` (len 10 with '-').
 use std::collections::HashSet;
 

@@ -16,8 +16,10 @@
 //! swallowed or turned into an empty success.
 //!
 //! Starward parity (pinned checkout): the `DeleteTags.FirstOrDefault(x => x.Tag == localVersion)`
-//! branch of `GamePackageService.PrepareGameInstallContextFilesAsync` in
-//! `reference-projects/Starward/src/Starward.RPC/GameInstall/GamePackageService.cs`.
+//! branch of `GamePackageService.PrepareGameInstallContextFilesAsync`
+//! (`rg -n 'DeleteTags.FirstOrDefault|PrepareGameInstallContextFilesAsync'
+//! reference-projects/Starward/src/Starward.RPC/GameInstall/GamePackageService.cs`).
+//! `docs/01` owns the pinned-checkout/head-tree caveat.
 
 use std::collections::HashSet;
 
@@ -317,8 +319,9 @@ mod tests {
     /// (but never installed) level-enabling dispatchers makes registration
     /// consult the registry instead of the emitting thread's default, and a
     /// rebuild heals callsites registered before this subscriber was installed.
-    /// This mirrors `girpr_log::test_support` (tracing issues #3611, #2874,
-    /// #2400) and can go away once a fixed `tracing-core` is upgraded here.
+    /// This mirrors `girpr_log::test_support::keep_callsites_interested`, the
+    /// canonical entry for the mechanism, issue links and locked-version status.
+    /// It can go away once a fixed `tracing-core` is upgraded here.
     fn install_warn_capture(warnings: &WarnCapture) -> tracing::subscriber::DefaultGuard {
         static KEEPERS: std::sync::OnceLock<(
             tracing::dispatcher::Dispatch,

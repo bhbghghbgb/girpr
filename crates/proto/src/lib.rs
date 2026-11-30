@@ -30,8 +30,8 @@
 //!
 //! Starward parity (pinned checkout): `reference-projects/Starward/src/Starward.RPC/GameInstall/Sophon.proto`
 //! (marked with `rg -n 'message SophonChunkManifest' reference-projects/Starward/src/Starward.RPC/GameInstall`).
-//! The checkout is pinned at the .gitmodules gitlink; upstream head renamed that
-//! tree to `src/Starward.GameInstall`.
+//! The checkout is pinned at the .gitmodules gitlink; `docs/01` owns the
+//! pinned-checkout/head-tree caveat.
 
 mod generated {
     include!(concat!(env!("OUT_DIR"), "/starward.rpc.game_install.rs"));
