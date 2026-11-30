@@ -19,11 +19,11 @@ Cargo.toml            # runtime: clap, chrono, tokio, reqwest, serde(+json), tra
 src/main.rs           # shim: Args::try_parse (arg errors -> exit 1) -> logging::init_tracing -> repair::run -> SUMMARY -> exit
 src/lib.rs            # module map + re-exports
 src/cli.rs            # clap Args, audio-lang normalize/validate, Args::into_ctx -> RunCtx
-src/config.rs         # RunCtx (validated run config) + RunFailure (typed exit code) + RepairMode
+src/config.rs         # RunCtx (validated run config) + RunFailure (typed exit code); imports RepairMode from app/repair-policy
 src/logging.rs        # console layer (--log-level/RUST_LOG) + file layer (--log-file-level), over the shared policy
 crates/log/           # the shared log policy: log file path, log levels, env vars (shared by girpr and the dev tools)
 crates/tempdir/       # the shared scratch-directory policy: a name nothing collides with, a tree removed with the test (also used by tools/)
-app/test-fixtures/ # facade-free offline HYP/Sophon mock + fixture builders for the root integration tests, reached through thin shims under tests/common/
+app/test-fixtures/ # facade-free offline HYP/Sophon mock, artifact replay server and deterministic fixtures for the root integration tests, reached through thin shims under tests/common/
 app/test-support/  # facade-coupled run glue (RunCtx construction, pipeline driver) shared by the root integration tests, reached through the thin tests/common/ shim
 tools/sync/cache/    # girsync's redb hash cache, its postcard wire codec and digest vocabulary; consumed directly by girsync
 tools/sync/leaves/    # girsync's acyclic rw limiter, include/exclude filter, link classifier and hardlink facts, consumed directly by girsync so a high-level edit leaves them cached
@@ -40,13 +40,13 @@ src/repair/mod.rs     # phase coordinator + exit-code contract: run()
 src/repair/phases/metadata.rs # local config.ini version, ignore/blacklist files, server metadata (step 1-2)
 src/repair/phases/manifest.rs # select+fetch latest manifests, build the local chunk-reuse map (step 3)
 app/chunk-verify/      # chunk verdicts, range remap and the finished-file verify pass, consumed by the scan and the in-place writer
-app/repair-policy/     # the write-mode values and the one resolve rule shared by the writer and the estimates
+app/repair-policy/     # owns RepairMode, the write-mode values and the one resolve rule shared by the writer and the estimates
 app/repair-plan/src/plan.rs # RepairPlan / PlannedFile, sorted+deduped+blacklist-filtered work list, chunk layout (step 4)
 app/dispatch/          # dispatcher metadata/query decoder (§7.1)
 app/persistent-plan/   # persistent value types and pure rules (§7.1)
 src/repair/persistent.rs      # persistent plan, marker rendering and scope guards (§7)
 src/repair/persistent_exec.rs # persistent prerequisites, stranded-AV move and repair (§7)
-src/repair/purge.rs          # Collapse files-cleanup: plan_purge, apply_purge, keep_set, classify_purge_path (step 5, 7)
+src/repair/purge.rs          # Collapse files-cleanup: plan_purge, apply_purge, keep_set, classify_purge_path_visible (step 5, 7); classify_purge_path is the test-facing wrapper
 src/repair/scope/     # the path scope and the byte ceilings: filter, limits, report (step 4, ceilings); ledger.rs is a thin alias for girpr-report's Meter/StoppedBy
 src/repair/phases/check.rs   # --check-only size+MD5 verification loop (step 6.5)
 src/repair/file/mod.rs       # per-file repair: the in-place tiers, the temp mode, reuse vs download (step 6)
@@ -58,9 +58,7 @@ src/repair/phases/post.rs    # deprecated/stale delete, audio cache->res move, p
 tests/repair_offline.rs   # offline integration/e2e against a local mock server
 tests/cli_contract.rs     # binary-level argument handling and exit codes
 tests/artifact_repair_bridge.rs  # the bundle-backed end-to-end suite (docs/05)
-tests/common/mod.rs       # thin shims over the shared test libraries below
-app/test-fixtures/     # facade-free offline mock, artifact replay server and deterministic fixtures
-app/test-support/      # facade-coupled run glue (RunCtx construction, pipeline driver)
+tests/common/mod.rs       # thin shims over the two shared test libraries listed above
 ```
 
 No build.rs (prost `derive` only, no protoc). No SQLite, no GUI, no speed limiter.
@@ -69,11 +67,11 @@ No build.rs (prost `derive` only, no protoc). No SQLite, no GUI, no speed limite
 
 ```text
 girpr --game-path <DIR> --biz <hk4e_cn|hk4e_global|hk4e_bilibili>
-      [--audio <zh-cn,en-us,ja-jp,ko-kr|none>]...   (repeatable; default: keep current else en-us; `none` = explicit game-only, overwrites scan file, cannot mix)
-      [--jobs <N>]                            (concurrent FILES; a modest default; `--io-threads` is a deprecated alias)
+      [--audio <zh-cn,en-us,ja-jp,ko-kr|none>]...   (repeatable; `none` = explicit game-only, overwrites scan file, cannot mix)
+      [--jobs <N>]                            (concurrent FILES; `--io-threads` is a deprecated alias)
       [--purge-after] [--purge-before]          (same files-cleanup after / before; timing only)
       [--check-only] [--dry-run]               (verify / print actions, write nothing)
-      [--repair-mode <auto|inplace|temp|discard>]  (how each file is written; default auto)
+      [--repair-mode <auto|inplace|temp|discard>]  (how each file is written)
       [--with-persistent]                      (opt in to the dispatcher + Persistent tier, §7)
       [--max-ram-bytes <N>]                    (cap the RAM the in-place repair may stage)
       [--scan]                                 (read the install once, for exact plan figures)
@@ -82,13 +80,15 @@ girpr --game-path <DIR> --biz <hk4e_cn|hk4e_global|hk4e_bilibili>
 
 The path scope, the byte ceilings, `--fail-fast`, `--purge-only`,
 `--print-plan`/`--plan-out` and the endpoint overrides are
-[`docs/04`](04-scope-limitation-spec.md)'s tier; the README's flag table is
-the whole list. Inside one file the ordered/overlapping tiers and the temp path
+[`docs/04`](04-scope-limitation-spec.md)'s tier; README's "Machine contracts" flag table owns
+the whole list, every default and every value. Inside one file the ordered/overlapping tiers and the temp path
 write sequentially; the disjoint staged tier overlaps up to `--chunk-window`
 chunk fetches. The algorithm is [`docs/02`](02-repair-chunk-spec.md) §Step 6;
 README owns the flag and its default.
 
-Exit codes: 0 ok (incl. check-only clean), 1 usage/config (bad args — clap-level
+README's "Machine contracts" owns the numeric exit-code assignment; the plan needs only the
+classes and the control-flow split below:
+0 ok (incl. check-only clean), 1 usage/config (bad args — clap-level
 included, so the code remaps clap's default 2 — unusable game path, non-chunk
 `default_download_mode`), 2 metadata/network, 3 write/verify (counted per-file repair
 failures via `Ok(summary, 3)` with `SUMMARY`, plus fatal config.ini / audio-scan write,
@@ -120,6 +120,10 @@ the final `SUMMARY key=value` (NDJSON with `--output json`) go to stdout and are
 | Post deletes/config | `repair::phases::post::run` — deprecated delete + audio cache→res + `util::write_config_ini` (7) | Collapse-handling (section-preserving `config.ini` bump; `game_biz` force is a Starward carryover) |
 | Files-cleanup after | `repair::purge::plan_purge` → `apply_purge` when `--purge-after` (7) → `deleted_extra_bytes` | Collapse-handling (`GetUnusedFileInfoList` parity: expected = live manifest paths + `config.ini` + the legacy in-install `girpr.lock` + the cleaned blacklist + verification-state names) |
 | Summary | `report::summary_record` + `report::emit`, emitted by `main` (8) | — |
+
+Every reference-project claim in the Provenance column follows the citation convention owned by
+[`docs/01`](01-repair-findings-and-verdict.md) (Reference projects): symbol plus a targeted lookup
+in the pinned checkout, never a line number.
 
 Concurrency: a bounded spawn/join window over files (`repair::file::join_file_tasks`, at most
 `jobs` tasks in flight); a single `reqwest::Client` whose per-host idle cap is sized for
@@ -325,7 +329,14 @@ otherwise MD5. The result is verified again after the atomic publish.
 | `ChannelName` | `channel_name` |
 | `ScriptVersion` | `game_version` (= `meta.latest`) |
 
-`DownloadPref` is launcher metadata and is not written. The mirrors are
+The omit branch is a last resort, not an ordinary outcome: on a Sophon-repaired install the
+source is present, and a missing `base_res_version_hash` makes the game discard its whole
+Persistent state and re-download the hotfix set. The marker is therefore kept by the purge on
+every run (§7), and `persistent_base_hash=omitted` is the report signal that the branch fired.
+`render_markers` in `app/persistent-plan/` owns the branch.
+
+`DownloadPref` is game-written download/progress state (the game logs its `Load`/`Save`), not
+launcher metadata; `girpr` does not write it because the game owns it. The mirrors are
 the raw, MD5-verified manifest bytes. Without the flag none of these files is
 written; with it the full block is written even when no file was broken. The
 marker bytes are rendered by `render_markers`, and placement and the
@@ -342,10 +353,13 @@ per-biz preset named by the stamp); `app/dispatch/src/metadata.rs` owns the fetc
 and pins the master key blob by SHA256 (`MASTER_KEY_BLOB_SHA256`, checked by
 `load_dispatch_keys_with_pin`), while `pinned_seed` checks the live seed for the
 query version. The query uses `meta.latest`, never the local version; a version
-or codename disagreement is a metadata failure (exit `2`). The selected dispatcher
-host is pinned per biz by `dispatch_host` in `app/dispatch/src/url.rs` (`crates/model`
-holds the HYP/Sophon host keys, not the dispatcher host); no subdomain sweep and no
-local `info.txt` read is performed.
+or codename disagreement is a metadata failure (README owns the exit-code assignment). The
+codename check is biz-aware: `check_response_channel` in `app/dispatch/src/dispatch.rs`
+accepts `hk4e_cn` for `--biz hk4e_bilibili` because the Bilibili dispatcher answers with that
+codename, and uses `properties_2` (`22102` for Bilibili, `22101` for CN) or the `cnqd`/`cngf`
+host for the strict channel assertion. The selected dispatcher host is pinned per biz by
+`dispatch_host` in `app/dispatch/src/url.rs` (`crates/model` holds the HYP/Sophon host keys,
+not the dispatcher host); no subdomain sweep and no local `info.txt` read is performed.
 
 `fetch_plan_network` fetches the manifests (res, data, silence) from the
 dispatcher descriptors, checks each body against its declared size and MD5, and
@@ -367,7 +381,10 @@ this exclusion is visible in `PLAN` and `--plan-out`.
 and `<exe>_Data/StreamingAssets`, remove stale `Persistent/ctable.dat` and
 `DXSETUP/`, and copy `StreamingAssets/ctable.dat` → `ctable_streaming.dat` only
 when the source exists and the target is missing or differs; a missing source
-is a no-op. Then move stranded non-patch `.pck`/`.usm`/`.cuepoint` files from
+is a no-op. `prerequisites` in `src/repair/persistent_exec.rs` owns these guards: the
+source is a launcher artifact absent on Sophon/torrent-only installs, and an intact
+`ctable_streaming.dat` is a verified base file that is never rewritten from a stale source.
+Then move stranded non-patch `.pck`/`.usm`/`.cuepoint` files from
 `Persistent/` back to `StreamingAssets/` *before* `--purge-before`, so a file
 whose destination is in a manifest survives the purge and is repaired normally.
 Stranded-AV relocation is skipped in read-only modes and `--purge-only`.
@@ -392,13 +409,13 @@ and exact value; any mismatch is damage (exit `4`).
 
 ### 7.4 User-facing contracts
 
-`--with-persistent` is the only new flag. The exit-code classes are unchanged:
-`0` success, `1` usage (a marker or mirror outside the scope), `2` metadata/network
-(metadata unwrap, dispatcher query/decrypt/decode, version disagreement, manifest
-fetch/MD5), `3` write (failed persistent file, publish failure, prerequisites),
-`4` check-only damage, `5` a ceiling bound including persistent bytes. README's
-"Machine contracts" owns the exact contract; `RunFailure` in `src/config.rs` owns
-the raise sites.
+`--with-persistent` is the only new flag; it adds no exit-code class. README's
+"Machine contracts" owns the exact assignments and the flag contract. The plan needs only
+which existing class each persistent failure joins: usage (a marker or mirror outside the
+scope), metadata/network (metadata unwrap, dispatcher query/decrypt/decode, version
+disagreement, manifest fetch/MD5), write (failed persistent file, publish failure,
+prerequisites), check-only damage, and a ceiling bound including persistent bytes.
+`RunFailure` in `src/config.rs` owns the raise sites.
 
 `SUMMARY` gains flag-only `persistent` (`published` · `suppressed` · `listed`
 · `skipped` · `failed`), `persistent_files`, `persistent_repaired`,
