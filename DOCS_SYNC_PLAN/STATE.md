@@ -23,7 +23,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T06 | `tasks/T06-girsync-prose-docs.md` | completed | `tools/sync/README.md`: docs: revalidate the girsync README and CLI contract; `DESIGN-NOTES.md`: docs: rewrite girsync design notes and fold tracing duplicates; `cache-json/README.md`: docs: refresh the cache-json README and cross-links | CP4 kept all three commits with no fixes. CLI conflict corrected; single canonical tracing pointer added; F19 remains open. |
 | T07 | `tasks/T07-girsync-codedocs.md` | completed | `tools/sync` tracing comments: docs: revalidate the tracing workaround comments across girsync; `tools/sync` provenance: docs: convert girsync source pins to symbol lookups; `tools/sync` consistency: docs: final girsync comment consistency pass | CP4 kept all three commits with no fixes. Four owned mirrors now link-only to the canonical entry; source pins converted to symbols; T09 coordination items F20/F21 remain open. |
 | T08 | `tasks/T08-research-projects-docs.md` | completed | `persistent-sophon-research/README.md`: docs: recheck research external references and fix dead links; same README: docs: re-date stale measurements and fold duplicated findings; `sophon-minimal-research/README.md`: docs: fix research citation pins and cross-links | CP5 kept all three commits with no fixes. Availability recorded once; measurements qualified as dated snapshots; five handoffs confirmed already implemented; F08 closed, F23/F24 proposed. |
-| T09 | `tasks/T09-product-and-shared-crate-codedocs.md` | todo | — | — |
+| T09 | `tasks/T09-product-and-shared-crate-codedocs.md` | pending review | `app/fetch` + `crates/proto`: docs: convert fetch and proto parity comments to symbol lookups; `src/repair` + `app/*`: docs: refresh repair, ini, dispatch and report provenance comments; `crates/log`: docs: align shared-crate comments and the tracing caveat; product: docs: final product codedoc consistency pass | Six upstream pins converted to symbol lookups; rename caveat has one pointer per citing file; F20/F21 closed; F10/F11 left for follow-up batching. |
 | T10 | `tasks/T10-test-infra-and-global-link-sweep.md` | todo | — | — |
 
 ## Reviews
@@ -67,8 +67,8 @@ table with a one-line reason in persistent context below.
 | F17 | T04 report, T05 partial | Code-doc drift: the emitted `--help` still says `--log-file-level` defaults to debug, but the owning policy (`crates/log/src/plan.rs`) and spec §7 say debug in debug builds / info in release. T05 added a pointer comment in `cli/mod.rs` but did not change emitted text. Correcting published wording needs a CLI-contract/golden change owned outside a docs-only task. | proposed |
 | F18 | T04 report | Instrument cleanup: `bundle_differ.py::normalize_doc` still blanks a prose number matching " B, every digest re-hashed" in `verify/selfcheck.json`, but A16's current wording no longer matches that branch. Digest rows are still correctly blanked via DERIVED. Script is outside the owned files. | proposed |
 | F19 | T06 report | Root README logging narrative still says `--no-log-file` wins over `--log-file`, while its own flag table and emitted --help say the two conflict (exit 2). T06 corrected the girsync copy; root README is T01-owned and was out of scope. | proposed |
-| F20 | T07 report (T09 item) | `crates/log/src/test_support.rs::keep_callsites_interested` is the canonical tracing entry and still owns the full five-link explanation and the locked-version claim. T09 should add an explicit as-of qualifier to the still-affected wording so it stays durable if a fix lands; T07 left it untouched as out of boundary. | proposed |
-| F21 | T07 report (T09 item) | `app/fetch/src/sophon/patch.rs::install_warn_capture` still uses short tracing issue forms with no canonical link. T09 should point it at the canonical entry. | proposed |
+| F20 | T07 report (T09 item) | `crates/log/src/test_support.rs::keep_callsites_interested` is the canonical tracing entry and still owns the full five-link explanation and the locked-version claim. T09 should add an explicit as-of qualifier to the still-affected wording so it stays durable if a fix lands; T07 left it untouched as out of boundary. | done |
+| F21 | T07 report (T09 item) | `app/fetch/src/sophon/patch.rs::install_warn_capture` still uses short tracing issue forms with no canonical link. T09 should point it at the canonical entry. | done |
 | F22 | CP4 review | Optional tidy: DESIGN-NOTES says not to restate the upstream explanation in prose or crate comments, while a few pre-existing test-local comments still describe the Interest::never() mechanism (no issue links or version). Narrow that sentence to the linked upstream explanation if strict wording is wanted. | proposed |
 | F23 | T08 report | Both deepwiki queries returned HTTP 429 during revalidation. No deepwiki URL is asserted as live; re-run when the rate limit clears before adding one, preserving attribution and licence. | proposed |
 | F24 | T08 report | The finding's replacement metadata sizes did not reproduce; the recorded values still match live Content-Length. If a current size claim is ever wanted, take a fresh labelled observation rather than promoting a number into a durable doc. | proposed |
@@ -212,3 +212,11 @@ decisions and reasons. No dates, session ids, commit hashes or machine paths.
   after rate limiting. No generated derivative or golden fixture was
   hand-edited. All five research handoffs were already implemented by T02, so
   none was newly deferred.
+- T09 decision (parity provenance): six upstream line pins became symbol
+  lookups, each verified in the pinned clone; real upstream misspellings and
+  byte-critical proto names were preserved verbatim. The renamed Starward tree
+  now has one short pointer per citing file to the single explanation owner
+  (`docs/01`); HoYoPlay and Collapse paths are not part of that rename. The
+  canonical tracing entry keeps the full explanation with an as-of qualifier
+  based on the revalidation; T07's mirrors and T06's prose pointer remain valid.
+  F10 and F11 were deliberately left untouched for a follow-up batch.
