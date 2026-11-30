@@ -17,7 +17,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | --- | --- | --- | --- | --- |
 | T01 | `tasks/T01-root-orientation-docs.md` | completed | `README.md`: docs: revalidate the root README contract and deduplicate it; `REPAIR_FLOW.md`: docs: regenerate REPAIR_FLOW lookups and diagrams | CP1 kept both commits with no fixes. Authority and naming decisions recorded in persistent context; follow-ups F01–F04 proposed. |
 | T02 | `tasks/T02-repair-design-docs.md` | pending review | `docs/01`: docs: revalidate launcher findings and provenance citations; `docs/02`: docs: align chunk spec with the shipped write modes; `docs/03`: docs: update the Rust implementation plan and persistent section; cross-doc: docs: converge docs/01-03 on shared terminology | Five research-handoff decisions recorded in persistent context; F03 implemented and closed. |
-| T03 | `tasks/T03-repair-contract-and-audit-docs.md` | todo | — | — |
+| T03 | `tasks/T03-repair-contract-and-audit-docs.md` | pending review | `docs/04`: docs: fold README contract duplicates out of the scope spec; `docs/05`: docs: revalidate the artifact bridge spec against the harness; `docs/06`: docs: refresh the panic audit dispositions | Contract tables folded to README pointers; byte examples and symbol-not-line policy preserved. |
 | T04 | `tasks/T04-gircap-prose-docs.md` | todo | — | — |
 | T05 | `tasks/T05-gircap-codedocs.md` | todo | — | — |
 | T06 | `tasks/T06-girsync-prose-docs.md` | todo | — | — |
@@ -56,6 +56,12 @@ table with a one-line reason in persistent context below.
 | F06 | CP1 review | Several atlas mermaid nodes embed exit codes and `--repair-mode … default auto` although the boundary sentence says nodes do not stipulate values; values agree with README, so convert labels to symbol-only form only if a literal reading is wanted. | proposed |
 | F07 | CP1 review | README now carries a full copy of `conditional_extras`'s push order; if the code order changes, README must be updated in lockstep. A contract test pinning the agreement is out of scope for a docs task. | proposed |
 | F08 | T02 report | T08 scope: research-tree live-service measurements (stale config sizes, HTTP statuses and byte counts) need re-dating or explicit qualification. T02 left the research evidence untouched as required. | proposed |
+| F09 | T03 report | README.md still says a 4xx costs nothing on its own although 408/429 are retried (`should_retry_status`). T03 fixed its copy in docs/04; README is T01-owned and was out of scope. | proposed |
+| F10 | T03 report | `src/repair/scan.rs` doc comment cites test-only `reuse::salvage_order` for the production rule; production is `salvage_order_refs`. Code-doc drift needs an owner fix. | proposed |
+| F11 | T03 report | `app/fetch/src/sophon/stream.rs` note says the bridge parses that line; the bridge actually reads the server Hit log. docs/05 §9 records the mismatch; code comment needs an owner fix. | proposed |
+| F12 | T03 report | `app/test-fixtures/src/artifact_server.rs` Hit doc names `expectations.must_not_fetch` as the log assertion; the driver asserts patchmap plan[] verdicts plus the log, and must_not_fetch is unused. Low-priority code-doc drift. | proposed |
+| F13 | T03 report | Harness gap: the bridge never inspects recorded getBuild hits for the old tag; only `local_manifest == ok` covers it. docs/05 §7/§8 now state this instead of the stronger guarantee. Consider a harness follow-up if a direct assertion is wanted. | proposed |
+| F14 | T03 report | T08 scope: revalidate the removed claims checked across version pairs (no bundle in tree; artifacts/ is gitignored) and gircap measures only a small total (no pin; in tension with gircap design notes) if evidence becomes available. Both were replaced with reproducible statements, not deleted. | proposed |
 
 ## Final sweep
 
@@ -132,3 +138,14 @@ decisions and reasons. No dates, session ids, commit hashes or machine paths.
   facts (`chuncks` tag 1, opaque `unknown_field6` tag 6, `compressed_md5` tag 7)
   were preserved and verified against the pinned `Sophon.proto` and
   `crates/proto/src/lib.rs`.
+- T03 decision (bridge evidence): the error-shape table is attributed to the
+  recorded fixture, not presented as a live measurement; the route table gained
+  the synthesized `POST getPatchBuild` row. Hostname literals were revalidated
+  with real requests but no live status or size was promoted into the spec.
+  Unverifiable claims (checked across version pairs, gircap measures only a
+  small total) were replaced with reproducible statements/commands; no recorded
+  dataset was deleted.
+- T03 decision (byte contracts): `plan_record` owns PLAN key order; the two PLAN
+  examples and the §7 assertion table match the harness literal-byte tests;
+  docs/06 keeps its symbol-not-line policy and all dispositions now describe
+  the leaf-helper architecture.
