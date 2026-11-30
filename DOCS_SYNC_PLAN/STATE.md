@@ -56,9 +56,9 @@ table with a one-line reason in persistent context below.
 | F06 | CP1 review | Several atlas mermaid nodes embed exit codes and `--repair-mode … default auto` although the boundary sentence says nodes do not stipulate values; values agree with README, so convert labels to symbol-only form only if a literal reading is wanted. | declined |
 | F08 | T02 report | T08 scope: research-tree live-service measurements (stale config sizes, HTTP statuses and byte counts) need re-dating or explicit qualification. T02 left the research evidence untouched as required. | done |
 | F09 | T03 report | README.md still says a 4xx costs nothing on its own although 408/429 are retried (`should_retry_status`). T03 fixed its copy in docs/04; README is T01-owned and was out of scope. | done |
-| F10 | T03 report | `src/repair/scan.rs` doc comment cites test-only `reuse::salvage_order` for the production rule; production is `salvage_order_refs`. Code-doc drift needs an owner fix. | accepted |
-| F11 | T03 report | `app/fetch/src/sophon/stream.rs` note says the bridge parses that line; the bridge actually reads the server Hit log. docs/05 §9 records the mismatch; code comment needs an owner fix. | accepted |
-| F12 | T03 report | `app/test-fixtures/src/artifact_server.rs` Hit doc names `expectations.must_not_fetch` as the log assertion; the driver asserts patchmap plan[] verdicts plus the log, and must_not_fetch is unused. Low-priority code-doc drift. | accepted |
+| F10 | T03 report | `src/repair/scan.rs` doc comment cites test-only `reuse::salvage_order` for the production rule; production is `salvage_order_refs`. Code-doc drift needs an owner fix. | done |
+| F11 | T03 report | `app/fetch/src/sophon/stream.rs` note says the bridge parses that line; the bridge actually reads the server Hit log. docs/05 §9 records the mismatch; code comment needs an owner fix. | done |
+| F12 | T03 report | `app/test-fixtures/src/artifact_server.rs` Hit doc names `expectations.must_not_fetch` as the log assertion; the driver asserts patchmap plan[] verdicts plus the log, and must_not_fetch is unused. Low-priority code-doc drift. | done |
 | F13 | T03 report | Harness gap: the bridge never inspects recorded getBuild hits for the old tag; only `local_manifest == ok` covers it. docs/05 §7/§8 now state this instead of the stronger guarantee. Consider a harness follow-up if a direct assertion is wanted. | declined |
 | F16 | CP2 review | docs/04 retains a pre-existing qualitative "measured against a live pair" parenthetical (no number or status) that could be tightened in a later docs pass. | declined |
 | F17 | T04 report, T05 partial | Code-doc drift: the emitted `--help` still says `--log-file-level` defaults to debug, but the owning policy (`crates/log/src/plan.rs`) and spec §7 say debug in debug builds / info in release. T05 added a pointer comment in `cli/mod.rs` but did not change emitted text. Correcting published wording needs a CLI-contract/golden change owned outside a docs-only task. | declined |
@@ -69,6 +69,7 @@ table with a one-line reason in persistent context below.
 | F22 | CP4 review | Optional tidy: DESIGN-NOTES says not to restate the upstream explanation in prose or crate comments, while a few pre-existing test-local comments still describe the Interest::never() mechanism (no issue links or version). Narrow that sentence to the linked upstream explanation if strict wording is wanted. | declined |
 | F25 | CP5 review | sophon-minimal-research README says the util-ini crate; the Cargo package name is girpr-util-ini (directory app/util-ini). Path and symbol are correct; name it exactly if strict spelling is wanted. | declined |
 | F27 | T10 report | Add a relative-link check to CI or a rustdoc broken-link lint so off-by-one comment pointers are caught mechanically. Structural/tooling, out of scope for a docs sweep. | declined |
+| F28 | Batch B review | docs/05 §9 still describes the old stream.rs defect (a note claiming the bridge parses the trace line). After F11 the note is accurate; update §9 so it agrees with §4.7/§7. Small defect assigned to the final changes review sweep. | proposed |
 
 ## Final sweep
 
@@ -257,3 +258,10 @@ decisions and reasons. No dates, session ids, commit hashes or machine paths.
   wordings: README's log-plan ownership phrase is narrowly scoped but not
   wrong, and docs/05's 404 wording differs from README/docs/04 in phrasing
   only, with no contradiction in facts or authority.
+- Batch B outcome (follow-up batch review): F10, F11 and F12 kept with no
+  fixes. The production salvage symbol is now cited, the stream note names the
+  operator fallback and the server hit log, and both Hit/chunk_ids comments
+  narrow the assertion to what the driver checks. One new item (F28) was
+  created because the comment fix left docs/05 §9 describing a defect that no
+  longer exists; it is a small, unambiguous prose fix assigned to the final
+  sweep (§9 point 8) rather than a new implementation batch.
