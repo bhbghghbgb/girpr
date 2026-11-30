@@ -170,8 +170,10 @@ pub struct ReportProvenance<'a> {
 /// the rest come from the HYP/Sophon APIs, not from config. `audio_langs`
 /// is the effective set.
 ///
-/// Provenance: Starward `GameInstallService.cs:788-849` (the same field set the
-/// launcher shows the user before installing).
+/// Provenance: Starward `GameInstallService.SetGameConfigIniAsync`
+/// (`rg -n 'SetGameConfigIniAsync' reference-projects/Starward/src/Starward.RPC/GameInstall/GameInstallService.cs`),
+/// the same field set the launcher shows the user before installing. `docs/01`
+/// owns the pinned-checkout/head-tree caveat.
 pub fn report_record(provenance: &ReportProvenance<'_>) -> Record {
     let mut langs: Vec<&String> = provenance.audio_langs.iter().collect();
     langs.sort();

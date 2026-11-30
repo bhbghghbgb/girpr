@@ -652,7 +652,10 @@ fn copy_publish_with(
 }
 
 /// Move `audio_pkg_cache_dir/**/*` into `audio_pkg_res_dir`, Starward parity
-/// (`GameInstallService.cs:427-445,643-661`).
+/// (`GameInstallService.ExecuteUpdateTaskAsnyc` / `ExecuteRepairTaskAsync`;
+/// `rg -n 'ExecuteUpdateTaskAsnyc|ExecuteRepairTaskAsync'
+/// reference-projects/Starward/src/Starward.RPC/GameInstall/GameInstallService.cs`).
+/// `docs/01` owns the pinned-checkout/head-tree caveat.
 ///
 /// Both dirs must be configured and distinct. Leftover empty cache dirs are
 /// cleaned by the files-cleanup's emptied-dir sweep, whenever a purge is

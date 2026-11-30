@@ -480,8 +480,8 @@ pub fn classify_purge_path(
 ///    path is excluded from the work list but is still part of the expected
 ///    install, so the cleanup must never delete it (docs/01).
 /// 4. Collapse audio pkg-version parity (`audio_lang_*` + case-insensitive
-///    `Audio_*_pkg_version`, `GenshinInstall.cs:232-241`). v1 matches broadly
-///    by pattern rather than per-`audio_lang_14`-line exact regexes.
+///    `Audio_*_pkg_version`, the ignore-list block of `GenshinInstall.GetUnusedFileInfoList`).
+///    v1 matches broadly by pattern rather than per-`audio_lang_14`-line exact regexes.
 /// 5. Verification-state markers and Sophon bookkeeping (`*_persist`,
 ///    `*_revision`, `ChannelName`, `ScriptVersion`, `PatchDone`,
 ///    `base_res_version_hash`, `cache_versions_*`, `ctable*`). Matched by
@@ -537,7 +537,7 @@ pub fn classify_purge_path_visible(
     PurgeVerdict::Purge
 }
 
-/// Collapse `GenshinInstall.cs:232-241` parity: `audio_lang_14` (any
+/// Collapse `GenshinInstall.GetUnusedFileInfoList` ignore-list parity: `audio_lang_14` (any
 /// `audio_lang_*`) plus `Audio_<lang>_pkg_version` (matched case-insensitively
 /// — on disk it is `Audio_English_pkg_version`, i.e. capital A).
 ///

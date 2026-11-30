@@ -20,8 +20,10 @@ use super::FileCtx;
 /// A file that cannot be opened for writing is **not** a failure: the temp
 /// path does not need write access to the target, so the caller falls back
 /// to it. The usual reason a game file cannot be opened for writing is the
-/// read-only attribute, and that is cleared first — Starward does the same
-/// before it writes (GameInstallService.cs:232-236).
+/// read-only attribute, and that is cleared first — Starward does the same in
+/// `PrepareGameInstallTaskAsync`
+/// (`rg -n 'FileAttributes.Normal' reference-projects/Starward/src/Starward.RPC/GameInstall/GameInstallService.cs`).
+/// `docs/01` owns the pinned-checkout/head-tree caveat.
 pub(super) fn open_inplace(ctx: &FileCtx, path: &std::path::Path) -> Result<Option<File>> {
     if ctx.dry_run {
         // A dry run changes nothing: no file is created and no attribute is

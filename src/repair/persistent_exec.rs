@@ -370,7 +370,7 @@ fn tree_rels(exe_file_name: &str) -> anyhow::Result<(String, String)> {
 
 /// Relocate stranded non-patch AV files, as a standalone execute step.
 ///
-/// This is the same Collapse `Check.cs:91-145` move that used to be the last
+/// This is the same Collapse `TryMovePersistentToStreamingAssets` move that used to be the last
 /// step of `prerequisites`. It is split out so `execute_phase` can run it
 /// **before** `--purge-before`: a stranded `Persistent/` AV file is in no
 /// manifest, so a purge planned up front names it as an orphan and would delete
@@ -391,8 +391,10 @@ pub(crate) fn relocate_stranded_av(
     Ok(())
 }
 
-/// Collapse `Check.cs:91-145`: a hotfix that ended leaves `.pck`/`.usm`/
-/// `.cuepoint` copies stranded under `Persistent/`. Files the plan still
+/// Collapse `TryMovePersistentToStreamingAssets` / `TryMoveNonPatchFilesFromPersistent`
+/// (`rg -n 'TryMoveNonPatchFilesFromPersistent' reference-projects/Collapse/CollapseLauncher/Classes/RepairManagement/Genshin/Check.cs`):
+/// a hotfix that ended leaves `.pck`/`.usm`/`.cuepoint` copies stranded under `Persistent/`.
+/// Files the plan still
 /// expects there are genuine hotfixes and stay; the rest move back to their
 /// `StreamingAssets/` counterpart.
 ///

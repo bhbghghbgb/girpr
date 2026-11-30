@@ -465,6 +465,7 @@ fn capture_slice<R: Read + Seek>(
 /// `reference-projects/Starward/src/Starward.RPC/GameInstall/GameInstallFile.cs`,
 /// and the reuse block of `GameInstallHelper.DownloadChunksToFileAsync` in the
 /// sibling `GameInstallHelper.cs` (`rg -n 'DownloadChunksToFileAsync' reference-projects/Starward/src/Starward.RPC/GameInstall`).
+/// `docs/01` owns the pinned-checkout/head-tree caveat.
 fn try_reuse_slice<W: Write + Seek>(call: &mut ReuseCall<'_, W>) -> Result<ChunkOutcome> {
     let c = call.c;
     // Resume-by-length: the temp mode's resume property (see README). A

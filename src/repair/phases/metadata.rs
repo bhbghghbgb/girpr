@@ -304,7 +304,8 @@ pub async fn fetch(ctx: &RunCtx, game_dir: &Path) -> Result<Meta, RunFailure> {
     // i.e. exit 2 instead of the documented usage error). The mode check stays
     // authoritative even though the branch call has already gone out; the
     // branch future is dropped here, so its retry schedule is not awaited.
-    // See `Starward.Core/HoYoPlay/GameConfig.cs:DownloadMode` for the value set.
+    // See `DownloadMode` in `reference-projects/Starward/src/Starward.Core/HoYoPlay/GameConfig.cs`
+    // (`rg -n 'DownloadMode' reference-projects/Starward/src/Starward.Core/HoYoPlay/GameConfig.cs`).
     if config.default_download_mode != crate::hyp::DOWNLOAD_MODE_CHUNK {
         return Err(RunFailure::usage(anyhow::anyhow!(
             "game download mode {:?} is not chunk mode; chunk repair not supported (unexpected for GI)",

@@ -81,7 +81,8 @@ pub fn game_version_from_text(
 /// `config.ini` must not silently look like a fresh install and overwrite the
 /// version on the next bump.
 /// Starward parity (pinned checkout): `GamePackageService.GetLocalGameVersionAsync`
-/// in `reference-projects/Starward/src/Starward.RPC/GameInstall/GamePackageService.cs`.
+/// (`rg -n 'GetLocalGameVersionAsync' reference-projects/Starward/src/Starward.RPC/GameInstall/GamePackageService.cs`).
+/// `docs/01` owns the pinned-checkout/head-tree caveat.
 pub fn read_game_version(game_dir: &Path) -> anyhow::Result<Option<String>> {
     let p = game_dir.join("config.ini");
     let text = match std::fs::read_to_string(&p) {
@@ -392,11 +393,12 @@ fn inspect_game_dir_error(game_dir: &Path, inspection: std::io::Error) -> anyhow
 /// bucket, since game-dir files are `[General]`-scoped.
 ///
 /// See Collapse
-/// `CollapseLauncher/Classes/GameManagement/Versioning/GameVersionBase.IniConfig.cs`
+/// `reference-projects/Collapse/CollapseLauncher/Classes/GameManagement/Versioning/GameVersionBase.IniConfig.cs`
 /// (`UpdateGameVersion`, `UpdateGameChannels`, `DefaultIniVersion`) and
-/// `Hi3Helper.Core/Data/IniFile.cs` (`LoadInner`, `SaveInner`,
-/// `TryAddOrOverrideSectionValue`); Starward `game_biz` force in
-/// `src/Starward.RPC/GameInstall/GameInstallService.cs::SetGameConfigIniAsync`.
+/// `reference-projects/Collapse/Hi3Helper.Core/Data/IniFile.cs` (`LoadInner`,
+/// `SaveInner`, `TryAddOrOverrideSectionValue`); Starward `game_biz` force in
+/// `GameInstallService.SetGameConfigIniAsync`
+/// (`rg -n 'SetGameConfigIniAsync' reference-projects/Starward/src/Starward.RPC/GameInstall/GameInstallService.cs`).
 pub fn write_config_ini(
     game_dir: &Path,
     latest: &str,
