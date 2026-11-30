@@ -16,7 +16,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | ID | Task file | Status | Commits | Notes |
 | --- | --- | --- | --- | --- |
 | T01 | `tasks/T01-root-orientation-docs.md` | completed | `README.md`: docs: revalidate the root README contract and deduplicate it; `REPAIR_FLOW.md`: docs: regenerate REPAIR_FLOW lookups and diagrams | CP1 kept both commits with no fixes. Authority and naming decisions recorded in persistent context; follow-ups F01–F04 proposed. |
-| T02 | `tasks/T02-repair-design-docs.md` | todo | — | — |
+| T02 | `tasks/T02-repair-design-docs.md` | pending review | `docs/01`: docs: revalidate launcher findings and provenance citations; `docs/02`: docs: align chunk spec with the shipped write modes; `docs/03`: docs: update the Rust implementation plan and persistent section; cross-doc: docs: converge docs/01-03 on shared terminology | Five research-handoff decisions recorded in persistent context; F03 implemented and closed. |
 | T03 | `tasks/T03-repair-contract-and-audit-docs.md` | todo | — | — |
 | T04 | `tasks/T04-gircap-prose-docs.md` | todo | — | — |
 | T05 | `tasks/T05-gircap-codedocs.md` | todo | — | — |
@@ -50,11 +50,12 @@ table with a one-line reason in persistent context below.
 | --- | --- | --- | --- |
 | F01 | T01 validation | The prescribed `binary(cli_contract)` nextest filter selects 0 tests; the cases live at `cli_contract::` in `tests/contracts.rs`. Use `test(cli_contract::)` in maintained validation wording. | proposed |
 | F02 | T01 report | T03 stale lines: `docs/03:22` misplaces `RepairMode` in `src/config.rs` (owner is `app/repair-policy`); `docs/03:49` names only `classify_purge_path` (production form is `classify_purge_path_visible`); `docs/04:284` says `salvage_order` liveness (production entry point is `salvage_order_refs`). Converge on the naming decision in persistent context. | proposed |
-| F03 | T01 report | T02 stale lines: `docs/02:54-56` says `game_dir` is created during the plan phase if missing; the current code defers `create_dir_all` to `prepare_install` in the execute half. Point at `prepare_install`. | proposed |
+| F03 | T01 report | T02 stale lines: `docs/02:54-56` says `game_dir` is created during the plan phase if missing; the current code defers `create_dir_all` to `prepare_install` in the execute half. Point at `prepare_install`. | done |
 | F04 | T01 report | Optional structural: README's entry-point table and long module-ownership prose restate several crate boundaries; consider one canonical module map so each boundary has a single statement. | proposed |
 | F05 | CP1 review | REPAIR_FLOW "How to read this atlas": the L3 bullet still lists "write-mode resolution", but the index now classifies it as L4 (#20). Make the level agreement strict in a later tidy pass (pre-existing, not introduced by T01). | proposed |
 | F06 | CP1 review | Several atlas mermaid nodes embed exit codes and `--repair-mode … default auto` although the boundary sentence says nodes do not stipulate values; values agree with README, so convert labels to symbol-only form only if a literal reading is wanted. | proposed |
 | F07 | CP1 review | README now carries a full copy of `conditional_extras`'s push order; if the code order changes, README must be updated in lockstep. A contract test pinning the agreement is out of scope for a docs task. | proposed |
+| F08 | T02 report | T08 scope: research-tree live-service measurements (stale config sizes, HTTP statuses and byte counts) need re-dating or explicit qualification. T02 left the research evidence untouched as required. | proposed |
 
 ## Final sweep
 
@@ -107,3 +108,27 @@ decisions and reasons. No dates, session ids, commit hashes or machine paths.
   'binary(cli_contract)'` filter selects 0 tests; the cases are the
   `cli_contract::` module of `tests/contracts.rs`. The equivalent working gate
   is `test(cli_contract::)`. Validation wording in later tasks should use it.
+- T02 decision (research handoffs, T08 must consume): `ctable.dat` copy is
+  already correct — copy only when the source exists and the target differs,
+  missing source is a no-op; owner is `prerequisites`
+  (`src/repair/persistent_exec.rs`). `base_res_version_hash`: keep the omit
+  branch as a last-resort signal (a missing marker makes the game wipe
+  Persistent state). `DownloadPref` is game-written download/progress state,
+  not launcher metadata; `girpr` does not write it. Bilibili codename:
+  `check_response_channel` accepts `hk4e_cn` for `hk4e_bilibili`, with strict
+  assertion via `properties_2` (22102 bili / 22101 CN) or `cnqd`/`cngf` host.
+  `game_dir` timing consumed T01's decision (F03 done).
+- T02 decision (external references): keep the Starward citation pinned to the
+  gitlink checkout. Upstream `main` exposes `src/Starward.GameInstall` and no
+  `src/Starward.RPC`, so retargeting would require re-deriving every cited line
+  range; do not retarget without that work. HYP CN/global endpoints returned
+  `retcode 0`; both release-repo metadata files are live. The dispatcher
+  template is explicitly a non-fetchable shape; no status claim was added.
+- T02 structural decisions: `docs/01` §5 became an explicit file index rather
+  than a second set of claims; duplicate test-fixture entries in `docs/03`'s
+  module tree were folded; plain document names became relative links;
+  exit-code numerals in narrative prose were kept under an explicit
+  README-ownership sentence rather than rewritten wholesale. Byte-critical
+  facts (`chuncks` tag 1, opaque `unknown_field6` tag 6, `compressed_md5` tag 7)
+  were preserved and verified against the pinned `Sophon.proto` and
+  `crates/proto/src/lib.rs`.
