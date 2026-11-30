@@ -7,6 +7,10 @@ it as **newline-delimited JSON**, and builds a new redb cache from that same
 format. It is a text view of the current cache schema — not a migration tool for
 old caches. Unknown schema versions are refused on both sides.
 
+It serves [`girsync`](../README.md), which owns the command synopsis and the
+operator-facing view of this format; this file owns the wire shape and the
+failure rules.
+
 ## Build and run
 
 ```powershell
@@ -89,7 +93,7 @@ incremental, so a parser can consume them even when the run fails.
 | `tests/roundtrip.rs` | end-to-end cases over real caches and real text |
 
 The cache API, its `CACHE_VERSION` and its digest vocabulary come from
-`tools/sync/cache/` (`girsync-cache`) directly, not through girsync's lib facade:
+[`tools/sync/cache/`](../cache/) (`girsync-cache`) directly, not through girsync's lib facade:
 an edit to girsync's planner or commands leaves this tool's cache tree cached.
 The read seams this tool needs — `CacheDb::visit_entries` and `CacheDb::meta`
 — live in that crate beside the other read methods, so the wire format stays in
