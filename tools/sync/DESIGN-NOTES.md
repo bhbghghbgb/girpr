@@ -204,9 +204,9 @@ makes the *request* cheap to hold; inline names are what make the *cache* surviv
 **Enforced by:** the codec's preservation of unknown algorithms, checked in a
 round trip and across a whole scan; the `merge_row` case where the rule has to be
 visible to `merge` after a stat change; and
-`a_digest_set_is_eighty_bytes_and_allocates_nothing`, which fails if a later
-edit puts a map back — a map passes every other test here and adds allocations
-to every row.
+`a_digest_set_is_eighty_eight_bytes_and_allocates_nothing` in
+`tools/sync/cache/src/hash/tests.rs`, which fails if a later edit puts a map
+back — a map passes every other test here and adds allocations to every row.
 
 ### The effective source is checked against dst before a plan exists
 
@@ -425,7 +425,8 @@ still finds it.
 ### A copy is published, and the bound runs under the cache's lock
 
 The copies the tool keeps beside a cache are written under a **working name**
-(`girpr-cache-partial-<ts>`) and are **published** under a name of a copy list
+(`girpr-cache-partial-` with a start stamp and a unique suffix) and are
+**published** under a name of a copy list
 (`girpr-cache-backup-<ts>`, `girpr-cache-old-<ts>`) once the copy is complete.
 
 What follows is load-bearing.
@@ -776,6 +777,19 @@ single variable would hold one stage and one path at a time. The compound value
 the copy gate already uses (`<wait>:<on>`) shows what the alternative costs: a
 stage vocabulary of its own, a split, and a malformed value that asks for
 nothing, all of it beside the rule the paths already have.
+
+## A shared, test-only tracing caveat
+
+The scoped log-capture helpers in this crate are the girsync consequence of a
+shared `tracing` callsite-interest workaround: under threaded `cargo test`, a
+callsite first reached on a subscriber-less thread can be cached as
+uninterested and silently missed by a scoped subscriber installed later, so
+those helpers keep two no-op dispatchers registered for the binary's lifetime
+(nextest's process isolation makes them harmless there). That consequence is the
+only part that belongs here. The mechanism, the upstream issue and PR links,
+and the locked `tracing-core` version are owned once by
+[`crates/log/src/test_support.rs::keep_callsites_interested`](../../crates/log/src/test_support.rs);
+do not restate them in prose or in this crate's comments.
 
 ---
 
