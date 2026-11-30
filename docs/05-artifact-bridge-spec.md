@@ -41,15 +41,16 @@ bundle is for, and it is tested where it belongs: on crafted fixtures, in
 `girpr`'s `tests/repair_machinery.rs`. A small crafted input states a decision
 exactly, and a bundle of real game bytes states it at the price of a download.
 
-**The claim is not specific to one version pair.** It has been checked across
-version pairs of `hk4e_global`: distinct bundles with distinct files and byte
-totals, with the same capture classes green on each. A claim that held on one
-pair alone would be a claim about that pair.
+**The claim is not specific to one version pair.** The suite resolves whatever
+bundle it is pointed at and runs the same capture classes against that pair's
+own files and byte totals; the capture classes are defined by the bundle's
+matrix, not by a particular pair. No claim about one pair is promoted into this
+spec.
 
-**The additional bundle is not kept in the tree**, because `artifacts/` is
-gitignored and a bundle is a large collection of real game bytes rather than a
-document — so this is a claim a reader can check, not one they have to take on
-faith. Reproduce it by capturing a different version pair:
+**No bundle is kept in the tree**: `artifacts/` is gitignored, and a bundle is a
+large collection of real game bytes rather than a document. The check is one a
+reader can reproduce rather than one they have to take on faith. Reproduce it
+by capturing a different version pair:
 
 ```
 cargo run -p gircap -- capture --old-tag <old> --new-tag <new> --out artifacts
@@ -81,7 +82,7 @@ must not depend on `girpr` and must not invoke it, so the bridge lives on the
 | | where it is |
 |---|---|
 | the repair's own decisions — the tier, the write direction, the trim, the growth, the mode, the resume, and what a malformed manifest does | `girpr`'s `tests/repair_machinery.rs` — crafted fixtures, always on |
-| the replay server's own behaviour — the rewrite, the `build_id` invariant, the request log, the recorded failure shapes | `girpr`'s `tests/artifact_server.rs` — a synthetic mini-bundle, always on |
+| the replay server's own behaviour — the rewrite, the `build_id` invariant, the request log, the recorded failure shapes | `tests/artifact_server.rs` (a module of `tests/contracts.rs`) — a synthetic mini-bundle, always on; the empty `getPatchBuild` answer also has an always-on case in the bridge binary |
 | the bundle's own consistency — the matrix against the patchmaps, and the discovery that finds them | `gircap`'s `tests/bundle_consistency.rs` — the bundle is built by the tool's own writers |
 
 ---
@@ -117,24 +118,26 @@ nothing about the surface.
 // tests/artifact_repair_bridge.rs
 #[path = "artifact_repair_bridge/bundle.rs"]
 mod bundle;
-#[path = "common/run_lock.rs"]
-mod run_lock;
+#[path = "common/mod.rs"]
+mod common;
 
 use girpr_test_fixtures::artifact_server as server;
-use server::{Bridge, Bundle, Origins};
+use server::{Bridge, Bundle, HitKind, Origins};
 ```
 
 The replay server lives in
 `app/test-fixtures/src/artifact_server.rs` as a public library module, reached
-through a `use` shim in both binaries so the replay mechanics compile once.
+through a `use` shim in each consuming binary so the replay mechanics compile
+once.
 The `#[path]` on `bundle.rs` remains: that module has no other consumer, so
 there is nothing to share it with.
 
 The server remains a **distinct** fake HTTP server from the offline HYP/
 Sophon mock in the same crate — different route family, different request log,
-different contract — and shares no code with it. Keeping it a library module (not
-an inlined `mod server;`) is what keeps it out of `repair_offline.rs` and
-`cli_contract.rs`, which never want a replay server in their compilation units.
+different contract — and shares no code with it. Keeping it a library module is
+what lets the bridge and the contracts binary's `artifact_server` module compile
+the same replay mechanics once; neither the repair-only suite nor the CLI cases
+want a replayed bundle in their own test bodies.
 
 **The split is a split of concerns, not of convenience.** `artifact_server` knows
 the **routes**: it serves bytes and answers requests. `bundle.rs` knows the
@@ -146,7 +149,7 @@ depend on the reader — so the reader is not what they use.
 
 ## 3. Gates, both required
 
-### 3.1 Gate 1 — every bridge test is `#[ignore]`d, because the suite is expensive
+### 3.1 Gate 1 — the capture cases are `#[ignore]`d, because the suite is expensive
 
 A capture is a `--print-plan` pre-pass plus a real run, and each run fetches
 its selected manifests — a fraction of the bundle's real bytes — before it can
@@ -174,20 +177,30 @@ serializes the cases against them; each case still makes its own scratch tree
 limit is needed. The `success-output` override for this binary's cases in
 `.config/nextest.toml` prints each case's precondition and summary lines even
 though it passes, so `--no-capture` is not needed either. To reproduce one
-failure, put the case in the filter of the same command:
+failure, name it in the filter of the same command:
 
 ```
-cargo nextest run -p girpr --run-ignored only -E 'test(<one-capture-case>)'
+cargo nextest run -p girpr --run-ignored only -E 'binary(artifact_repair_bridge) and test(=<one-capture-case>)'
 ```
+
+Pinning the binary as well as the name matters: a bare `test(...)` predicate
+would match the same name in any test binary. The binary is an explicit
+`[[test]]` target, so `binary(artifact_repair_bridge)` selects it correctly —
+unlike a filter on a module nested inside `tests/contracts.rs`.
 
 The `-E` expression narrows the set nextest has already selected; it does not
 add `#[ignore]`d cases to it. A command without `--run-ignored only` (or `all`)
-runs none of them, and `cargo nextest list` needs `--run-ignored only` (or
-`all`) to list them at all.
+runs none of the six capture cases, and `cargo nextest list` needs
+`--run-ignored only` (or `all`) to list them at all. The bridge binary also has
+one **always-on** case (`the_sophon_listener_serves_an_empty_patch_build_and_logs_it`)
+that pins the synthesized empty patch build; `--run-ignored all` would select it
+alongside the captures, while `only` selects the captures alone.
 
-Nothing else runs it. `cargo nextest run` still *compiles* the file, which is
-what keeps it from rotting against `RunCtx`, `PathScope`, and the `SUMMARY`
-contract: a broken bridge fails to build rather than failing silently.
+Nothing else runs the captures. `cargo nextest run` still *compiles* the file,
+which is what keeps it from rotting against `RunCtx`, `PathScope`, and the
+`SUMMARY` contract: a broken bridge fails to build rather than failing
+silently. The always-on listener case is the exception and runs in the ordinary
+gate.
 
 ### 3.2 Gate 2 — a missing prerequisite is an error, not a skip
 
@@ -261,8 +274,14 @@ and shared by the cases (§6.2).
 | `GET <hyp>/getGameBranches` | `api/getGameBranches.json` | no |
 | `GET <hyp>/getGameDeprecatedFileConfigs` | `api/getGameDeprecatedFileConfigs.json` | no |
 | `GET <sophon>/getBuild[?tag=]` | `api/getBuild.<tag>.json`, or `api/error_shapes.json` | **yes** |
+| `POST <sophon>/getPatchBuild` | synthesized empty patch build — captures carry no patch-build body | no |
 | `GET <manifest-prefix>/<manifest-id>` | `manifests/<tag>/<field>.manifest.zst` | origin only |
 | `GET <chunk-prefix>/<chunk-id>` | `chunks/blobs/<chunk-id>.zst` | origin only |
+
+The empty patch build is the one deliberate synthesis in the route table: it
+keeps the always-on stale sweep free of delete tags, so the artifact contracts
+stay byte-stable, and the always-on bridge case pins both its shape and that the
+hit is recorded like any other API call.
 
 ### 4.1 Change the scheme and authority; keep the path
 
@@ -359,8 +378,11 @@ the assertion that `local_manifest` did not come back `unavailable`.
 
 ### 4.4 Not-found is replayed, not chosen
 
-Measured against the live endpoints, the route families answer failure
-**differently**:
+The bundle records the two route families' different failure answers in
+`api/error_shapes.json`, and the server replays that record rather than choosing
+one. The shapes below are the recorded ones, pinned by `tests/artifact_server.rs`;
+they are fixture facts, not a live measurement or a durable claim about today's
+endpoints:
 
 | family | request | answer |
 |---|---|---|
@@ -375,19 +397,21 @@ Consequences for the shim:
 1. **Replay status, content-type and body from `api/error_shapes.json`**, and
    synthesize only the fields that document marks volatile — `RequestId` and
    `Key`, and the body length that follows from `Key`. `HostId` is recorded
-   empty and is left as recorded. `girpr` calls `.error_for_status()` and never
-   reads the body, so **status and content-type are the contract and the body is
-   fidelity**, for a human reading the shim's log.
-2. **A bundle that predates the file has no `error_shapes.json`.** The shim then
-   404s with `application/xml` — the measured shape — and **reports that its
-   not-found shapes are synthesized** rather than passing them off as replayed
-   evidence. Inventing the statuses would make this document's claim about the
-   API unfounded.
+   empty and is left as recorded. `girpr` calls `.error_for_status_ref()` and
+   never reads the body, so **status and content-type are the contract and the
+   body is fidelity**, for a human reading the shim's log.
+2. **A bundle with no `error_shapes.json` is not a real capture.** Current
+   `gircap verify` requires the document, so Gate 2 rules such a bundle out
+   before the bridge runs. The server's synthesis branch — an `application/xml`
+   404 with a `NoSuchKey` body and an explicit "shapes are synthesized" report
+   — is exercised by the synthetic mini-bundle in `tests/artifact_server.rs`,
+   not by real captures. It never passes invented statuses off as replayed
+   evidence.
 3. **A 404 costs almost nothing.** `girpr` retries only `408 | 429 | 5xx`
-   (`sophon::retryable`), so a 404 is asked **once, with no backoff**. A run
-   against a real bundle with one chunk 404'd went from a slow run with many
-   requests to a fast failure with a single request, and faster still under
-   `--fail-fast`, with the exit code unchanged at `3`.
+   (`sophon::retryable` via `girpr_retry::should_retry_status`), so a 404 is
+   asked **once, with no backoff**. A run whose chunk 404s therefore fails at
+   the first request, remains a write failure (`3`), and under `--fail-fast`
+   stops starting further files.
 
 Shapes with no route are still checked for presence, status, content-type and
 retcode, so the bundle's record is read rather than assumed — but they are not
@@ -396,18 +420,21 @@ asserted as replayed, because the bridge never issues such a request (a bad
 
 ### 4.5 Which manifests to serve
 
-**Index whatever `manifests/<tag>/` holds** — that is, `game` plus whichever
-audio fields the capture stored. Do not hardcode a language.
+**Index the entries the `getBuild` body declares**, and let `manifests/<tag>/`
+supply the archive bytes for those entries. Do not hardcode a language or treat
+an undeclared archive as indexable — that would answer a different question from
+the one the build declared (§4.2).
 
 The `getBuild` body carries a `game` manifest plus language manifests for the
 biz. `sophon::select_manifests` drops every field in the scan's res-category
-ignore set or whose name is a short token containing a hyphen, then re-adds only
-the selected languages; the bundle's scan file selects a language, and only the
-blobs the capture stored are present. So a run fetches **`game` plus the selected
-language**, and it does so for each build: the latest and the local one (the one
-the installed game names, for the chunk-reuse map — the bridge's scratch tree
-always installs one), with the `--print-plan` pre-pass (§6.1) repeating the
-fetches — while the other language fields are never requested.
+ignore set or whose name is a 5- or 10-character token containing a hyphen, then
+re-adds only the selected languages; the bundle's scan file selects a language,
+and only the blobs the capture stored are present. So a run fetches **`game`
+plus the selected language**, and it does so for each build: the latest and the
+local one (the one the installed game names, for the chunk-reuse map — the
+bridge's scratch tree always installs one), with the `--print-plan` pre-pass
+(§6.1) repeating the fetches — while the other language fields are never
+requested.
 
 The rule generalises to whatever the bundle holds, so the run's selection and the
 bundle's contents decide the set between them. **Keep the `--audio` warning:**
@@ -440,10 +467,10 @@ of the bundle's. Both layers hold bytes that are a function of the bundle
 alone, so nothing about per-capture isolation is lost by sharing them: the
 publish is a write-to-temp-then-rename, so a killed process cannot leave a
 truncated entry, and a length check rejects a damaged one. The server module
-is compiled into both `tests/artifact_repair_bridge.rs` and
-`tests/artifact_server.rs`, so each binary has its own static, but the
-published files are shared across both binaries and across `cargo test` and
-`cargo nextest` processes.
+is compiled into the bridge binary and into the `contracts` binary (whose
+`artifact_server` module is `tests/artifact_server.rs`), so each binary has its
+own static, but the published files are shared across those binaries and across
+`cargo test` and `cargo nextest` processes.
 
 ### 4.7 The request log is not optional, and it is the primary source
 
@@ -459,12 +486,15 @@ A forbidden-set — answering such a request with an error instead of bytes —
 would answer with a 404 the shim manufactured and blur the two failure modes, so
 the log alone is the mechanism.
 
-`--log-file` is the **documented last resort**, not the first choice: parse
-`chunk downloaded chunk=<id>` and `no local reuse candidate -> download
-chunk=<id>` out of the trace lines. Those are `trace` records, and the log
-file's own level defaults to `debug` in a debug build and `info` in a release
-build, so the run needs `--log-file-level trace` to have them (`--log-level
-trace` would only make them visible on the console).
+`--log-file` is the **documented last resort**, not the first choice: a human
+can parse `chunk downloaded chunk=<id>` and `no local reuse candidate -> download
+chunk=<id>` out of the trace lines. The bridge itself does **not** parse the
+file — it reads the server's `Hit` log through `chunk_ids_since` — so the log
+file is a fallback for an operator, not an input to this harness. Those records
+are `trace` level, and the log file's own level defaults to `debug` in a debug
+build and `info` in a release build, so collecting them needs
+`--log-file-level trace` (`--log-level trace` would only make them visible on
+the console).
 
 **What the two records mean.** `chunk downloaded chunk=<id>` is emitted as soon as the
 origin has answered with the chunk — it says **the origin was asked for this chunk
@@ -498,7 +528,7 @@ the **shared listener set** (§6.2 for why):
 | `--biz hk4e_global` | matches `MANIFEST.json → biz` | all |
 | `--hyp-base`, `--sophon-base` | the listener's own origins | all |
 | `--include "<the `path` field of `patchmaps/<id>.json>`" | exactly one path | all |
-| `--purge-only` | the files-cleanup, without the repair loop | `removed` only |
+| `--purge-only` | the files-cleanup, without the repair loop | the purge-only capture (today `removed`) |
 | `--jobs 1` | one planned file; determinism over throughput | all |
 | `--fail-fast` | a shim fault should stop the run, not spend the budget discovering the same 404 on every remaining file | all |
 | `--output json` | NDJSON, so the driver reads the `plan` and `summary` records by name rather than scraping `key=value` | all |
@@ -507,8 +537,9 @@ the **shared listener set** (§6.2 for why):
 
 **Every capture gets `--include`, `removed` included.** `--purge-only --include
 <that path>` is precisely the request that deletes a path the new manifest
-dropped, and `scoped=1` is only reachable with a scope flag. `removed` is the
-only capture that gets `--purge-only`. No run sets `--max-files`: the scope
+dropped, and `scoped=1` is only reachable with a scope flag. The driver keys
+`--purge-only` off the capture's `totals: null` rather than its id; today
+`removed` is the only such capture. No run sets `--max-files`: the scope
 selects exactly one path, so such a ceiling would be vacuous — and for the
 deletion capture the repair plan is empty by construction.
 
@@ -603,8 +634,11 @@ at it in place is what turns a cleanup flag into a way to destroy the evidence.
 ```
 <scratch>/game/config.ini                        # the bundle's, verbatim
 <scratch>/game/<audio_pkg_scan_dir>              # the bundle's, verbatim
-<scratch>/game/<the capture's path>              # the OLD bytes
+<scratch>/game/<the capture's path>              # the OLD bytes, when they exist
 ```
+
+The last copy is conditional: an `added` capture has no old file, so the driver
+copies nothing at that path and the repair creates it.
 
 The other captures' files are not what this capture is about. "Every path
 outside the scope is untouched" is `girpr`'s own claim, and it is tested where
@@ -627,6 +661,12 @@ fetch-set assertion is the one that earns the whole exercise.
 | 3 | `SUMMARY download_bytes` equals the patchmap's total | `patchmaps/<id>.json` |
 | 3b | for the capture that is **deleted**: the path is gone, `deleted_extra_bytes` equals the patchmap's `old.size`, and `download_bytes` is `0` | the run + `patchmaps/<id>.json` |
 | — | *precondition:* exit `0`, `local_manifest == "ok"`, `scoped == 1`, `config_bumped == 0` | the run |
+
+Row 2 uses the patchmap's per-chunk `plan[]` verdicts (`FETCH` / `REUSE`) against
+the server's request log; the patchmap's `must_not_fetch` field is carried in the
+record but is not itself the assertion's source. The `local_manifest == "ok"`
+precondition is the check that the local build was served; the driver does not
+separately inspect recorded `getBuild` hits for the old tag.
 
 **3b is a cross-tool fact and not `girpr`'s own business.** The bytes the run
 deleted are the old file's bytes, and the patchmap states the old file's size;
@@ -680,9 +720,10 @@ them as a *fact about a bundle* rather than as a fact about the repair.
 
 - **Degraded-but-green.** A run that reused nothing because the local manifest did
   not load reports the same exit code and a plausible byte count (§4.3). The
-  byte comparison against the patchmap catches it; so must the assertion that
-  `local_manifest` did not come back `unavailable`, and that the old tag was
-  actually served.
+  byte comparison against the patchmap and the `local_manifest == "ok"`
+  precondition catch it. The driver does not inspect the recorded `getBuild`
+  hits separately, so the precondition is the check that the local build was
+  served (§7).
 - **A glob that matches more than intended.** `*` crosses `/`, and the fixture
   contains paths with spaces in them. `--fail-fast` bounds the damage, and the
   pre-pass's `files=1` says so before anything is written.
@@ -703,21 +744,26 @@ them as a *fact about a bundle* rather than as a fact about the repair.
 
 ```
 tests/
-  artifact_repair_bridge.rs            the #[ignore]d driver + Gate 2 + the cases
+  artifact_repair_bridge.rs            the driver + Gate 2 + the ignored cases
+                                       and one always-on listener case
   artifact_repair_bridge/
     bundle.rs                   the matrix and the patchmaps — the records
-  artifact_server.rs            the server's own tests, against a mini-bundle
+  contracts.rs                  the process-contract binary
+    artifact_server.rs          the server's own tests, against a mini-bundle
   repair_machinery.rs           the repair's own decisions, on crafted fixtures
-  common/run_lock.rs            run-lock cleanup shared with other integrations
+  common/
+    mod.rs                      binary runner shared by the integrations
+    run_lock.rs                 run-lock cleanup re-exported through common/mod.rs
 app/test-fixtures/src/
   artifact_server.rs            Bundle, Bridge, routes, request log, error shapes
 ```
 
 Everything here is **test-only** or lives in the test-fixtures library crate;
 nothing under `src/` changes. `app/fetch/src/sophon/stream.rs` carries a note
-that a trace log can be parsed for `chunk downloaded chunk=<id>` — that note
-stays accurate, and that line remains the documented last resort rather than what
-the bridge actually reads.
+about parsing `chunk downloaded chunk=<id>` out of a trace log: the log-file
+fallback itself is accurate (§4.7), but the note's claim that the bridge parses
+that line is not — the bridge reads the server's request log instead. The
+spelling is the documented last resort, not an input to this harness.
 
 ---
 
@@ -726,9 +772,11 @@ the bridge actually reads.
 - **Capturing.** `gircap capture` does that, with the network, deliberately.
 - **Re-verifying the bundle.** `gircap verify` and `gircap materialize` own that
   half; the bridge consumes their verdict (§3.2), it does not recompute it.
-- **A second mock server.** `tests/common/mod.rs` already covers the synthetic
-  path with a small fixture. The bridge is the opposite: real bytes, from
-  disk, at production scale.
+- **A second mock server.** The offline HYP/Sophon mock in `app/test-fixtures`
+  and the synthetic cases in `tests/repair_offline.rs` and the `contracts`
+  binary's `artifact_server` module already cover that path with a small
+  fixture. `tests/common/mod.rs` is the shared binary runner, not the mock. The
+  bridge is the opposite: real bytes, from disk, at production scale.
 - **Automating the bundle preparation.** A bundle is captured when someone wants
   one, by hand.
 - **Sharing code with `gircap`.** A server that replays a bundle's bytes shares no
