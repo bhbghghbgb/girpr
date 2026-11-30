@@ -14,6 +14,9 @@ downloads, dispatcher persistent revisions, quota dialogs, hardlinks, UI/progres
   Game IDs: `hk4e_cn=1Z8W5NHUQb`, `hk4e_global=gopR6Cufr3`, `hk4e_bilibili=T2S0Gz4Dr2`.
 - Sophon hosts: CN `https://downloader-api.mihoyo.com/downloader/sophon_chunk/api/`,
   global `https://sg-downloader-api.hoyoverse.com/downloader/sophon_chunk/api/`.
+  These mirror `crates/model/src/region.rs` (`Host::hyp_base` / `Host::sophon_base` and
+  `Region::endpoints`) and change only with that code; the launcher evidence behind them is
+  in [`docs/01`](01-repair-findings-and-verdict.md) §1.
 - Audio matching fields: `zh-cn, en-us, ja-jp, ko-kr` (also `mini-*` variants, treated as audio).
   Base field is `game`.
 - Hashes are lowercase-hex **MD5**; every file and every chunk carries `(size, md5)`.
@@ -22,8 +25,8 @@ downloads, dispatcher persistent revisions, quota dialogs, hardlinks, UI/progres
 ## 1. Inputs / outputs
 
 README's "Machine contracts" is the single authority for exact flag values, defaults, caps,
-exit-code assignments and report keys. The values restated below describe what the algorithm
-requires; they are not a competing CLI reference.
+exit-code assignments and report keys. Exit codes and defaults mentioned below are shorthand
+for the outcome this algorithm requires, not a second CLI reference.
 
 Inputs: `game_dir`, `biz ∈ {hk4e_cn, hk4e_global, hk4e_bilibili}`,
 `audio_langs ⊆ {zh-cn,en-us,ja-jp,ko-kr}` or explicit empty (`--audio none` = game-only;
@@ -51,7 +54,9 @@ failures are the exception: they continue across files and return `Ok(summary, 3
 ## 2. Procedure
 
 ### Step 0 — Prepare `game_dir`
-1. If `game_dir` missing → create (fresh install path; local version = none).
+1. A missing `game_dir` means a fresh install (local version = none). The plan half only
+   canonicalizes the path; `create_dir_all` is deferred to `prepare_install` in the execute
+   half, so a run that refuses in the plan half leaves nothing behind.
    The files-cleanup is NOT run here: its expected set needs the latest manifest
    paths (Steps 3–4), so `--purge-before` executes as Step 5.
 
@@ -63,7 +68,7 @@ failures are the exception: they continue across files and return `Ok(summary, 3
 2. Read `res_category_dir` ignore list if game config names it (see step 2): file of JSON lines
    `{"category":"<matching_field>","is_delete":true}` → ignore set. An absent file is an
    empty set; an unreadable one is an error. Same rule for the blacklist file.
-  3. Determine effective audio langs: explicit `--audio` wins, including `--audio none`
+3. Determine effective audio langs: explicit `--audio` wins, including `--audio none`
    (explicit empty = game-only, scan file overwritten with an empty list); an omitted flag
    keeps the detected selection. The scan file comes from the server's
    `audio_pkg_scan_dir` and holds display names (`Chinese|English(US)|Japanese|Korean`
@@ -102,7 +107,7 @@ failures are the exception: they continue across files and return `Ok(summary, 3
    (`local_version` and the effective `audio_langs` from Step 1; the rest from
    the calls above — API-sourced, not from config). Under `--output json` this is
    a JSON object instead.
- 6. `GET getGameDeprecatedFileConfigs?...&channel=&sub_channel=` → deprecated file names
+6. `GET getGameDeprecatedFileConfigs?...&channel=&sub_channel=` → deprecated file names
    list. This call is fetched best-effort during the plan phase, never in
    `--check-only`/`--print-plan`, and in `--dry-run` because the execute-half stale-file
    sweep lists the deletes it would make; a failure only warns. `channel`/`sub_channel` are the
@@ -130,7 +135,7 @@ For each wanted manifest in latest build (filter: drop `matching_field ∈ ignor
    compressed_size,uncompressed_size,unknown_field6:int64=6,compressed_md5=7}], is_folder, size, md5}]}`
    (keep opaque field 6; `compressed_md5` is tag 7).
    Drop `is_folder` entries from the work list (create dirs on demand instead).
-5. Same for the local build if present (used only for chunk reuse, §4). Cache manifests outside
+5. Same for the local build if present (used only for chunk reuse, §Step 4). Cache manifests outside
    `game_dir` (e.g. system temp keyed by manifest id) or keep in memory; never store in `game_dir`.
 
 ### Step 4 — Build work list
@@ -172,10 +177,10 @@ checked-out handle from a pool (`src/repair/file/inplace.rs`: `CHUNK_FETCH_WINDO
 `window_download_chunks`). The flag that raises that window and its default belong to
 README's "Machine contracts". Failed files are retried with backoff.
 
-The write modes, chosen per file by `--repair-mode` (default `auto`); §3 owns the per-mode
-disk model and comparison:
+The write modes, chosen per file by `--repair-mode`; §3 owns the per-mode
+disk model and comparison, and README's "Machine contracts" owns the values:
 
-- **in place** (the default): the target is opened `read+write` and only the bytes that are
+- **in place**: the target is opened `read+write` and only the bytes that are
   wrong are written, at the offsets they belong at. No `_tmp` file is created.
 - **temp**: the repair is assembled in `{path}_tmp` and renamed over the target, so the
   **target file is never modified** and the swap is atomic — a repair that fails leaves the
@@ -353,7 +358,7 @@ optimization).
    leftover empty cache dirs are removed by the files-cleanup's emptied-dir sweep
    whenever either `--purge-before` or `--purge-after` runs (the sweep lives inside
     `repair::purge::purge_extra` and is skipped only in `--dry-run`).
- 3. Rewrite `config.ini` (Collapse `GameVersionBase` parity:
+3. Rewrite `config.ini` (Collapse `GameVersionBase` parity:
     section-preserving surgical update, never a wholesale rewrite):
     every `[section]` survives in first-seen order (duplicates merged, names
     case-insensitive); only keys inside `[General]` (case-insensitive) are
@@ -411,7 +416,8 @@ optimization).
 Log + stdout summary: `{total, skipped, repaired, failed, download_bytes,
 deleted_extra_bytes, exit}` (numeric-only; the versions were already
 reported at Step 2.5; conditional keys such as `limited` and `stopped` appear only when
-their flag is active). Exit code per §1. Rerun is safe
+their flag is active). The exit-code class follows §1; README's "Machine contracts" owns
+the numeric assignment. Rerun is safe
 (skips intact files, and re-verifies the rest: the in-place path finds the chunks that
 are already right where they belong, the temp path resumes the `*_tmp` prefix).
 
@@ -477,4 +483,5 @@ attempt landed is not "kept" on the next attempt. The full contract is owned by 
 - 7z/legacy package path, predownload, SDK/WPF/plugin zips, quota dialogs, hardlinks, speed limiter —
   launcher conveniences; the game launches without them.
 - Dispatcher persistent files and `ctable.dat` are maintained by the `--with-persistent` opt-in tier
-  (docs/01 §6; implementation design in docs/03 §7).
+  ([`docs/01`](01-repair-findings-and-verdict.md) §6; implementation design in
+  [`docs/03`](03-repair-rust-implementation-plan.md) §7).
