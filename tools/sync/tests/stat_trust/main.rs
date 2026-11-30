@@ -80,7 +80,7 @@ use girsync::{CommonOpts, cmd_compare, cmd_compare_self, cmd_sync, cmd_update};
 /// even under `cargo test`.) The local callsite keepers below cover the window
 /// after this rebuild in which a sibling could otherwise cache a callsite as
 /// `never()` again.
-// `set_var` is unsafe in edition 2024; nextest isolates each test process.
+// `set_var` is unsafe in edition 2024; the restore guard bounds its lifetime.
 #[allow(unsafe_code)]
 fn run_logged(args: &[String]) -> (i32, String) {
     let (code, stderr, ()) = run_logged_with(args, || {});
@@ -145,7 +145,10 @@ fn run_logged_with<T>(args: &[String], inside: impl FnOnce() -> T) -> (i32, Stri
         cli.no_log_file,
     );
     // A spawned child got a fresh cache per process; keep the in-memory
-    // registry from leaking across runs that share a path.
+    // registry from leaking across runs that share a path. The guard restores
+    // the previous value on return so a sibling under threaded `cargo test`
+    // cannot inherit this backend choice.
+    let _restore_cache = common::RestoreTestCache::capture();
     unsafe { std::env::set_var("GIRSYNC_TEST_CACHE", "file") };
     // Force the WARN callsite to register before installing the scoped
     // subscriber. Callsite registration is a one-time, process-global event: if

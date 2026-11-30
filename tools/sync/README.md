@@ -1508,9 +1508,11 @@ host that can create the links, not by weakening or removing the cases, and the
 skip reason sits beside each case — there is no separate document to keep in
 step with them.
 
-Nextest runs **each test in its own process**, which is what makes the suite's
-isolation real rather than incidental: nothing one test does — a global, a temp
-directory, an environment variable — can reach the next one.
+Nextest runs **each test in its own process**; plain `cargo test` runs a
+binary's tests as concurrent threads in one. The suite is deliberately safe
+under both: scratch trees get random names, in-memory caches are path-keyed,
+and process-global env pins and log capture are locked or restored on return.
+Do not rely on process isolation when adding a case.
 
 **Doctests are not run**: nextest has no doctest support at all. This crate has
 none, so nothing is lost.

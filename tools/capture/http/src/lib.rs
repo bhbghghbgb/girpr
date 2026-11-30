@@ -75,7 +75,8 @@ pub use transport::{
 // links only reqwest/tokio and the fixtures it needs, so an edit to gircap's
 // emit/blobs/manifest leaves these tests cached instead of re-linking them
 // through the parent package's lib test target. The mock servers the tests use
-// are this crate's own copies (one process per test under nextest).
+// are this crate's own copies, kept in this test target rather than shared with
+// the parent package.
 #[cfg(test)]
 mod tests;
 

@@ -278,11 +278,13 @@ any change to it:
 
 **Cheap enough to gate every commit.** The default run has no sleeps and no
 retry loops — which is the property that makes the suite usable as a gate rather
-than something run occasionally. The runner is `cargo nextest run`, and it runs
-**each test in its own process**: the isolation is the point, so the mock's
-world is built once per *test* rather than once per binary, and nothing one
-test does — a global, a temp directory, an environment variable — can reach the
-next one.
+than something run occasionally. The runner is `cargo nextest run`, which runs
+**each test in its own process**; plain `cargo test` runs the cases of a binary
+as concurrent threads in one. The suite is safe under both: isolation comes
+from random scratch names, a file-locked shared fixture, thread-local counters
+and explicit child environments, not from the process boundary. Nextest builds
+the mock's world once per test process; `cargo test` shares it within a binary.
+Neither changes what a case asserts.
 
 ### The gate that compares captures, and what it cannot see
 

@@ -77,12 +77,14 @@ cargo build -p gircap --bin gircap
 cargo nextest run --manifest-path tools/capture/manual-tests/Cargo.toml --run-ignored only
 ```
 
-Nextest runs **each test in its own process**, which is what makes the suite's
-isolation real: nothing one test does — a global, a temp directory, an
-environment variable — can reach the next one. The price is that the mock's
-world is built once per *test* rather than once per binary: a suite that shares
-a mock pays that setup cost in every test's process, but the suite as a whole
-stays fast.
+Nextest runs **each test in its own process**; plain `cargo test` runs a
+binary's tests as concurrent threads in one process. The suite is deliberately
+safe under both: scratch trees get random names, the shared bundle is published
+under a file lock, walk counters are thread-local, and child processes get their
+test environment explicitly rather than by mutating the parent's. No test relies
+on process exit to clean up its state. The difference is only in how often the
+mock's world is built — once per test process under nextest, shared under
+`cargo test` — not in what any case asserts.
 
 **Doctests are not run**: nextest has no doctest support at all. This crate has
 none, so nothing is lost.

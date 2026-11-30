@@ -318,14 +318,33 @@ mod tests {
 
     /// The tolerant case R-8 keeps: one unknown line beside a known one is
     /// skipped, and `read_scan_file` warns for each unknown line. The warning
-    /// itself is not captured here: tracing caches a callsite's interest
-    /// globally, so another test hitting the same `warn!` without a subscriber
-    /// first would make the capture order-dependent.
+    /// is asserted through `girpr_log::test_support::logs_of`: `tracing` caches
+    /// a callsite's interest process-globally, so a bare `set_default` could
+    /// lose this line to a sibling that reached the same `warn!` without a
+    /// subscriber under threaded `cargo test` (the helper's keepers and
+    /// interest-cache rebuild prevent that).
     #[test]
     fn an_unrecognized_line_beside_a_known_one_is_skipped() {
-        let (set, unrecognized) = parse_scan_text("Japanese\nKlingon\n");
-        assert_eq!(set, HashSet::from(["ja-jp".to_string()]));
-        assert_eq!(unrecognized, vec!["Klingon"]);
+        let d = dir("unrecognized");
+        std::fs::write(d.join("scan.txt"), "Japanese\nKlingon\n").unwrap();
+
+        let mut set = None;
+        let logs = girpr_log::test_support::logs_of(|| {
+            set = read_scan_file(&d, "scan.txt").unwrap();
+        });
+        assert_eq!(set, Some(HashSet::from(["ja-jp".to_string()])));
+        assert!(
+            logs.contains("unrecognized line in the audio scan file; ignored"),
+            "the dropped line must be warned about: {logs}"
+        );
+        assert!(
+            logs.contains("Klingon"),
+            "the warning names the line: {logs}"
+        );
+        assert!(
+            logs.contains(&d.join("scan.txt").display().to_string()),
+            "the warning names the file: {logs}"
+        );
     }
 
     /// The scan file is written through a temp in the same directory and then

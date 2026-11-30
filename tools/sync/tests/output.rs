@@ -42,6 +42,11 @@ fn run(args: &[String]) -> Run {
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_girsync"))
         .args(args)
         .env("GIRSYNC_TEST_CACHE", "memory")
+        // A sibling `run_args_logged` may be holding a process-wide
+        // `GIRSYNC_LOG_FILE_LEVEL` for its gated run; a child spawned alongside
+        // it must not inherit that level. Nextest's process isolation made
+        // this impossible; threaded `cargo test` does not.
+        .env_remove("GIRSYNC_LOG_FILE_LEVEL")
         .output()
         .expect("spawn girsync");
     Run {

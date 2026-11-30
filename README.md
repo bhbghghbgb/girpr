@@ -1027,7 +1027,10 @@ cargo nextest run --release -p girpr-util-hash --lib --run-ignored only -E 'test
   `--release`, because the debug profile measures the compiler, not the
   hasher. `GIRPR_MD5_BENCH_MIB`/`GIRPR_SCAN_BENCH_MIB` size the
   files and `GIRPR_MD5_BENCH_RUNS`/`GIRPR_SCAN_BENCH_RUNS` the
-  repetitions.
+  repetitions. Under plain `cargo test` the equivalents are
+  `cargo test --release -p girpr-util-hash --lib -- --ignored --nocapture --test-threads=1 md5_throughput`
+  (and `scan_throughput`); `--test-threads=1` keeps concurrent tests from
+  skewing the printed figure, the way nextest's `--no-capture` does.
 
 - **One lint policy for the product and its shared policy crates.** The root
   `Cargo.toml` holds `[workspace.lints]`; `girpr`, `girpr-log` and
@@ -1062,21 +1065,28 @@ cargo nextest run --release -p girpr-util-hash --lib --run-ignored only -E 'test
   sets an environment variable in `tools/sync/tests/cli_dispatch.rs`, annotated
   at its item.
 
-- **`cargo nextest run` is not `cargo test`.** It runs each test in its own
-  process, which is what makes the suite's isolation real rather than
-  incidental: a test that leaks a global, a temp directory or an environment
-  variable cannot reach the next one. Several things follow from it.
+- **`cargo nextest run` is not `cargo test`.** Nextest runs each test in its
+  own process; plain `cargo test` runs the tests of a binary as concurrent
+  threads in one process. **The suite is deliberately safe under both.** Do not
+  rely on process isolation: scratch trees get random names, shared fixtures
+  are published under a file lock, process-global test seams are thread-local
+  or locked, and environment variables are set on spawned children or restored
+  on return. Several things follow from the runner difference.
   - A `#[ignore]`d test is skipped unless `--run-ignored only` (or
-    `--run-ignored all`) says otherwise — same rule as `cargo test`, different
-    spelling. nextest also accepts libtest's `-- --ignored`, but the native
-    flag is the one to type.
-  - **`--nocapture` is `--no-capture`** — nextest's spelling, and the only one
-    it has. (`--no-capture` also runs the suite serially, because a captured
-    output cannot be interleaved.)
-  - **Doctests are not run.** Nextest has no doctest support at all, so the
-    workspace's doctests — the examples in `crates/log/src/lib.rs` and
-    `crates/tempdir/src/lib.rs` — are mirrored by unit tests beside them, and
-    `cargo nextest run` alone covers everything the suite covers.
+    `--run-ignored all`) says otherwise — same rule as `cargo test -- --ignored`,
+    different spelling. nextest also accepts libtest's `-- --ignored`, but the
+    native flag is the one to type.
+  - **`--nocapture` is `--no-capture`** — nextest's spelling. Nextest's
+    `--no-capture` also runs the suite serially; `cargo test -- --nocapture`
+    does **not** serialize, so use `-- --test-threads=1` when a run needs that
+    property (for example the throughput measurements below). The
+    `success-output` overrides in `.config/nextest.toml` that print a
+    host-dependent skip line under nextest have no plain-cargo equivalent: use
+    `-- --nocapture` to see those lines.
+  - **Doctests are not run by nextest.** It has no doctest support at all, so
+    the examples in `crates/log/src/lib.rs` and `crates/tempdir/src/lib.rs` are
+    mirrored by unit tests beside them. Plain `cargo test` additionally runs
+    the doctests; that is added coverage, not a different assertion.
 
 - **The non-UTF-8 audio-cache cases, the Windows junction case and the
   directory-symlink cases can skip.** A host whose filesystem cannot create a

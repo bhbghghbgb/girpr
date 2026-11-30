@@ -36,3 +36,7 @@ girpr-util-path = { path = "../util-path" }
 [dev-dependencies]
 # The scratch directories the scan-file tests read and write through.
 girpr-tempdir = { path = "../../crates/tempdir" }
+# Scoped log capture for the warning an unrecognized scan line emits. The
+# shared helper keeps `tracing` callsites interested even when a sibling test
+# registers one without a subscriber under threaded `cargo test`.
+girpr-log = { path = "../../crates/log", features = ["test-support"] }

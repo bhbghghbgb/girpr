@@ -578,16 +578,39 @@ fn capture_plan() -> girsync::girpr_log::LogPlan {
 /// `GIRSYNC_TEST_CACHE`. Nextest gives each test its own process, so the
 /// `set_var` cannot reach a sibling there.
 ///
-/// Potential flake under plain `cargo test`: this helper pins the variable but
-/// does not take [`TEST_ENV_LOCK`], so a sibling in the same binary could change
-/// the backend between the pin and the run. No such race has been reproduced —
-/// there is no test hook in that window — and extending the lock to this helper
-/// made `output.rs`'s forced-overlap test wait behind other callers until its
-/// deadline expired. Left as a documented risk rather than trading one flake
-/// for another.
-#[allow(unsafe_code, dead_code)] // `set_var` is unsafe in edition 2024; nextest isolates each test process
+/// `RestoreTestCache` puts the old value back on return (including on panic),
+/// so the pin cannot leak to a sibling under threaded `cargo test` as it could
+/// when nextest's process isolation was the only guarantee. The helper still
+/// does not take [`TEST_ENV_LOCK`]: a sibling could change the backend between
+/// the pin and the parse, but no test hook sits in that window, and holding the
+/// lock across the whole run made `output.rs`'s forced-overlap test wait until
+/// its deadline.
+#[allow(unsafe_code, dead_code)] // `set_var` is unsafe in edition 2024; the restore guard bounds it
 pub fn run_cli(cli: Cli) -> RunOutcome {
     run_cli_with_hooks(cli, TestHooks::from_env())
+}
+
+/// Restores `GIRSYNC_TEST_CACHE` on drop, so a backend pin cannot leak to a
+/// sibling test under threaded `cargo test`. Nextest's process isolation made
+/// the leak harmless; this guard keeps the same per-test property without it.
+pub struct RestoreTestCache(Option<std::ffi::OsString>);
+
+impl RestoreTestCache {
+    pub fn capture() -> Self {
+        Self(std::env::var_os("GIRSYNC_TEST_CACHE"))
+    }
+}
+
+impl Drop for RestoreTestCache {
+    #[allow(unsafe_code)] // `set_var`/`remove_var` are unsafe in edition 2024; test-only code
+    fn drop(&mut self) {
+        unsafe {
+            match self.0.take() {
+                Some(previous) => std::env::set_var("GIRSYNC_TEST_CACHE", previous),
+                None => std::env::remove_var("GIRSYNC_TEST_CACHE"),
+            }
+        }
+    }
 }
 
 /// [`run_cli`] against the shared in-memory test cache.
@@ -598,18 +621,19 @@ pub fn run_cli(cli: Cli) -> RunOutcome {
 /// 1 MB redb file. Rows a command writes stay visible to the next command on
 /// the same path in this process, just as a file cache would — call
 /// [`forget_memory_cache`] between two runs that must start cold.
-#[allow(unsafe_code, dead_code)] // `set_var` is unsafe in edition 2024; nextest isolates each test process
+#[allow(unsafe_code, dead_code)] // `set_var` is unsafe in edition 2024; the restore guard bounds it
 pub fn run_cli_mem(cli: Cli) -> RunOutcome {
     run_cli_with_hooks_mem(cli, TestHooks::from_env())
 }
 
 /// [`run_cli_with_hooks`] against the shared in-memory test cache.
 ///
-/// Same documented `cargo test` risk as [`run_cli`]: the backend pin is not
-/// locked, but no race has been reproduced and widening the lock broke the
-/// `output.rs` overlap test.
-#[allow(unsafe_code, dead_code)] // `set_var` is unsafe in edition 2024; nextest isolates each test process
+/// Same bounded `cargo test` exposure as [`run_cli`]: the backend pin is not
+/// locked, but it is restored on return and no race has been reproduced.
+/// Widening the lock broke the `output.rs` overlap test.
+#[allow(unsafe_code, dead_code)] // `set_var` is unsafe in edition 2024; the restore guard bounds it
 pub fn run_cli_with_hooks_mem(cli: Cli, hooks: TestHooks) -> RunOutcome {
+    let _restore = RestoreTestCache::capture();
     unsafe { std::env::set_var("GIRSYNC_TEST_CACHE", "memory") };
     girsync::run_captured_with_hooks(cli, &capture_plan(), hooks).expect("run_captured")
 }
@@ -627,8 +651,9 @@ pub fn forget_memory_cache(dir: &Path) -> bool {
 /// This is the seam the failure-path cases use instead of spawning a child just
 /// to set a `GIRSYNC_TEST_*` variable: the hooks are data, so two runs in one
 /// process can ask for different failures without a `OnceLock` or a subprocess.
-#[allow(unsafe_code, dead_code)] // `set_var` is unsafe in edition 2024; nextest isolates each test process
+#[allow(unsafe_code, dead_code)] // `set_var` is unsafe in edition 2024; the restore guard bounds it
 pub fn run_cli_with_hooks(cli: Cli, hooks: TestHooks) -> RunOutcome {
+    let _restore = RestoreTestCache::capture();
     unsafe { std::env::set_var("GIRSYNC_TEST_CACHE", "file") };
     girsync::run_captured_with_hooks(cli, &capture_plan(), hooks).expect("run_captured")
 }
@@ -799,12 +824,41 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for SharedBuffer {
 /// setting can change another caller's resolution before either returns.
 ///
 /// It deliberately does **not** cover `run_cli_with_hooks` and
-/// `run_cli_with_hooks_mem`: they pin `GIRSYNC_TEST_CACHE` with a documented
-/// (unreproduced) `cargo test` risk, and holding the lock across their entire
-/// run made `output.rs`'s forced-overlap test wait behind other callers until
-/// its deadline expired. The lock makes the log-level mutation safe under
-/// threaded `cargo test` as well as under nextest's process isolation.
+/// `run_cli_with_hooks_mem`: they pin `GIRSYNC_TEST_CACHE` but now restore it on
+/// return, and holding the lock across their entire run made `output.rs`'s
+/// forced-overlap test wait behind other callers until its deadline expired.
+/// The lock makes the log-level mutation safe under threaded `cargo test` as
+/// well as under nextest's process isolation.
 static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Keep two level-enabling dispatchers registered for the whole test binary.
+///
+/// `tracing-core` 0.1.36 caches a callsite's interest process-globally. With
+/// exactly one registered dispatcher, a fresh callsite first reached on a
+/// thread with no default is cached as `Interest::never()` and this scoped
+/// subscriber then silently misses it (issues #3611, #2874, #2400). Two
+/// registered keepers make registration consult the registry, where every
+/// level is enabled; they are never installed as defaults, so they capture
+/// nothing. This mirrors the helpers in `girpr_log::test_support`,
+/// `output.rs` and `stat_trust`. It matters only under threaded `cargo test`:
+/// nextest gives each test its own process and cache.
+fn keep_callsites_interested() {
+    static KEEPERS: std::sync::OnceLock<(
+        tracing::dispatcher::Dispatch,
+        tracing::dispatcher::Dispatch,
+    )> = std::sync::OnceLock::new();
+    KEEPERS.get_or_init(|| {
+        let keeper = || {
+            tracing::dispatcher::Dispatch::new(
+                tracing_subscriber::fmt()
+                    .with_max_level(tracing::Level::TRACE)
+                    .with_writer(std::io::sink)
+                    .finish(),
+            )
+        };
+        (keeper(), keeper())
+    });
+}
 
 /// Parse argv and run the CLI in-process under a scoped copy of the binary's
 /// tracing stack, with the console rendered into a returned buffer.
@@ -842,6 +896,10 @@ where
     let console = SharedBuffer::default();
     let (subscriber, _guard) = girsync::subscriber_for(&plan, console.clone());
     let out = tracing::subscriber::with_default(subscriber, || {
+        keep_callsites_interested();
+        // Heal callsites a sibling registered under `NoSubscriber` before this
+        // subscriber was installed; the keepers protect fresh ones after it.
+        tracing::callsite::rebuild_interest_cache();
         girsync::run_captured(cli, &plan).expect("run_captured")
     });
     for (key, _) in env {

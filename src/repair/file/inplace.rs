@@ -621,7 +621,7 @@ async fn patch_chunks(
 /// number of opens is the window, not the chunk count.
 fn open_window_handle(path: &std::path::Path, id: &str) -> Result<std::fs::File> {
     #[cfg(test)]
-    OPEN_COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    OPEN_COUNT.with(|n| n.set(n.get() + 1));
     std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -630,7 +630,15 @@ fn open_window_handle(path: &std::path::Path, id: &str) -> Result<std::fs::File>
 }
 
 #[cfg(test)]
-static OPEN_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+std::thread_local! {
+    /// Opens made by *this* thread. A process-global counter would be moved by
+    /// a sibling test that opens a window while this test reads its delta:
+    /// nextest isolates each test in its own process, but plain `cargo test`
+    /// runs them on concurrent threads in one. Both open call sites in the
+    /// tests below run on the test's own thread, so a thread-local keeps the
+    /// same per-test accounting under either runner.
+    static OPEN_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// Reusable handles for the bounded download window.
 ///
@@ -2406,16 +2414,15 @@ mod tests {
     #[tokio::test]
     async fn the_window_pool_reuses_independently_cursored_handles() {
         use std::io::{Seek, SeekFrom, Write};
-        use std::sync::atomic::Ordering;
 
         let dir = girpr_tempdir::TempDir::new("girpr_test_inplace", "window_pool");
         let path = dir.join("pool.dat");
         std::fs::write(&path, vec![0u8; 64]).unwrap();
 
-        let before = OPEN_COUNT.load(Ordering::SeqCst);
+        let before = OPEN_COUNT.with(|n| n.get());
         let pool = WindowHandles::open(&path, 3, &["first", "second", "third"]).unwrap();
         assert_eq!(
-            OPEN_COUNT.load(Ordering::SeqCst) - before,
+            OPEN_COUNT.with(|n| n.get()) - before,
             3,
             "a pool of three opens three handles, not one per chunk"
         );
@@ -2436,7 +2443,7 @@ mod tests {
         drop(a);
         let mut a = pool.take();
         assert_eq!(
-            OPEN_COUNT.load(Ordering::SeqCst) - before,
+            OPEN_COUNT.with(|n| n.get()) - before,
             3,
             "checkout after a return must not open another handle"
         );
@@ -2462,13 +2469,13 @@ mod tests {
         assert_eq!(&bytes[20..23], b"ccc");
         assert_eq!(&bytes[30..33], b"ddd");
         assert_eq!(
-            OPEN_COUNT.load(Ordering::SeqCst) - before,
+            OPEN_COUNT.with(|n| n.get()) - before,
             3,
             "sixteen chunk writes used three opens"
         );
 
         // Every handle is back: another three checkouts still open nothing.
         let _again = (pool.take(), pool.take(), pool.take());
-        assert_eq!(OPEN_COUNT.load(Ordering::SeqCst) - before, 3);
+        assert_eq!(OPEN_COUNT.with(|n| n.get()) - before, 3);
     }
 }

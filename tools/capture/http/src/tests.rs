@@ -1009,20 +1009,25 @@ async fn waiting_for_a_retry_yields_the_runtime_rather_than_blocking_it() {
     // that worker for its whole duration — which is what makes `--jobs 64` on
     // a 4-core box stall with every worker asleep.
     //
-    // The margin is still wide relative to the work: blocked, this takes
-    // >= 100 ms; yielding, it takes ~10 ms. A timing assertion is only
-    // meaningful if the two outcomes are far apart rather than close.
-    let waiter = tokio::spawn(async {
-        RealSleep.sleep(Duration::from_millis(100)).await;
+    // The margin is wide relative to the work: a blocking sleep would hold the
+    // only worker for the waiter's full second, so the 10 ms timer could not
+    // fire until then. Yielding, it takes ~10 ms. The waiter is deliberately
+    // detached — the runtime is dropped with this test — so the suite does not
+    // pay its second. A wide margin matters more under plain `cargo test`,
+    // where sibling tests share this process and add scheduling jitter that
+    // nextest's per-test process does not.
+    let _waiter = tokio::spawn(async {
+        RealSleep.sleep(Duration::from_secs(1)).await;
     });
+    // Let the waiter reach its sleep before starting the clock.
+    tokio::task::yield_now().await;
     let started = Instant::now();
     tokio::time::sleep(Duration::from_millis(10)).await;
     let elapsed = started.elapsed();
-    waiter.await.expect("the waiter finished");
 
     assert!(
-        elapsed < Duration::from_millis(60),
-        "a 10 ms sleep took {elapsed:?} while one task waited 100 ms: \
+        elapsed < Duration::from_millis(200),
+        "a 10 ms sleep took {elapsed:?} while one task waited a second: \
              the waiter is holding the only worker"
     );
 }

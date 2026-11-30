@@ -1212,6 +1212,7 @@ dependencies = [
  "anyhow",
  "girpr-audio-language",
  "girpr-line-reader",
+ "girpr-log",
  "girpr-tempdir",
  "girpr-util-path",
  "tracing",
