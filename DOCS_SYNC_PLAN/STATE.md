@@ -18,8 +18,8 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T01 | `tasks/T01-root-orientation-docs.md` | completed | `README.md`: docs: revalidate the root README contract and deduplicate it; `REPAIR_FLOW.md`: docs: regenerate REPAIR_FLOW lookups and diagrams | CP1 kept both commits with no fixes. Authority and naming decisions recorded in persistent context; follow-ups F01–F04 proposed. |
 | T02 | `tasks/T02-repair-design-docs.md` | completed | `docs/01`: docs: revalidate launcher findings and provenance citations; `docs/02`: docs: align chunk spec with the shipped write modes; `docs/03`: docs: update the Rust implementation plan and persistent section; cross-doc: docs: converge docs/01-03 on shared terminology | CP2 kept all four commits with no fixes. Five research-handoff decisions recorded in persistent context; F03 implemented and closed. |
 | T03 | `tasks/T03-repair-contract-and-audit-docs.md` | completed | `docs/04`: docs: fold README contract duplicates out of the scope spec; `docs/05`: docs: revalidate the artifact bridge spec against the harness; `docs/06`: docs: refresh the panic audit dispositions | CP2 kept all three commits with no fixes. Contract tables folded to README pointers; byte examples and symbol-not-line policy preserved; F02 verified resolved. |
-| T04 | `tasks/T04-gircap-prose-docs.md` | pending review | `00-spec` + `01-artifact-schema`: docs: revalidate the gircap spec and artifact schema; `02-plan` + `04-bundle-differ`: docs: align the gircap plan, design notes and differ doc; `README` + `tools/README`: docs: fix gircap cross-links and sweep volatile numbers | CLI defaults added to spec; contract/rationale/illustration boundaries preserved; F17/F18 proposed. |
-| T05 | `tasks/T05-gircap-codedocs.md` | pending review | `tools/capture` comments: docs: final gircap comment consistency pass | Comment-only diff; F17 pointer comment added without changing emitted help; two proposed commits had no applicable work. |
+| T04 | `tasks/T04-gircap-prose-docs.md` | completed | `00-spec` + `01-artifact-schema`: docs: revalidate the gircap spec and artifact schema; `02-plan` + `04-bundle-differ`: docs: align the gircap plan, design notes and differ doc; `README` + `tools/README`: docs: fix gircap cross-links and sweep volatile numbers | CP3 kept all three commits with no fixes. CLI defaults added to spec; contract/rationale/illustration boundaries preserved; F17/F18 remain open. |
+| T05 | `tasks/T05-gircap-codedocs.md` | completed | `tools/capture` comments: docs: final gircap comment consistency pass | CP3 kept the commit with no fixes. Comment-only diff; F17 pointer comment added without changing emitted help; two proposed commits had no applicable work. |
 | T06 | `tasks/T06-girsync-prose-docs.md` | todo | — | — |
 | T07 | `tasks/T07-girsync-codedocs.md` | todo | — | — |
 | T08 | `tasks/T08-research-projects-docs.md` | todo | — | — |
@@ -34,7 +34,7 @@ Status values: `open`, `done`.
 | --- | --- | --- | --- |
 | CP1 | T01 | done | Both T01 commits kept, no fixes. 30/30 atlas lookups resolve; spine and diagram symbols verified; 28/28 `test(cli_contract::)` pass plus help snapshot 1/1; no contract surface changed; no external references in scope. |
 | CP2 | T02–T03 | done | All seven commits kept, no fixes. T01 naming converged (including docs/04:284); citation convention has one owner; pinned clones clean; byte-critical facts and research evidence intact; 19 relative links resolve; cli_contract 28/28 and literal-byte tests 2/2 pass; no code or contract changed. |
-| CP3 | T04–T05 | open | — |
+| CP3 | T04–T05 | done | Both tasks kept, no fixes. Prose and comments agree; design-notes/volatile-field boundaries intact; emitted --help byte-identical to pre-change build; both API literals HTTP 200 and match code; 42 relative links resolve; tools README names 8 existing scripts; gircap check green and nextest 599/599. |
 | CP4 | T06–T07 | open | — |
 | CP5 | T08 | open | — |
 | CP6 | T09 | open | — |
@@ -171,3 +171,8 @@ decisions and reasons. No dates, session ids, commit hashes or machine paths.
   `global_args!` docs token tree above the help literal, so it cannot alter
   emitted help bytes; the published wording drift stays a follow-up because
   fixing it is a contract/golden change.
+- CP3 observation for the final sweep: the T05 task file and FINDINGS §11 name
+  `tools/capture/src/measured_fixture.rs`, which does not exist in the current
+  tree; the labelled measurements live in `src/hyp/types.rs` and
+  `http/src/tests.rs`. Plan files are stale hypotheses, not a shipped-doc
+  defect. No new follow-up.`
