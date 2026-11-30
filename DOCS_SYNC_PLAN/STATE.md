@@ -24,7 +24,7 @@ Status values: `todo`, `in progress`, `pending review`, `completed`, `reverted`,
 | T07 | `tasks/T07-girsync-codedocs.md` | completed | `tools/sync` tracing comments: docs: revalidate the tracing workaround comments across girsync; `tools/sync` provenance: docs: convert girsync source pins to symbol lookups; `tools/sync` consistency: docs: final girsync comment consistency pass | CP4 kept all three commits with no fixes. Four owned mirrors now link-only to the canonical entry; source pins converted to symbols; T09 coordination items F20/F21 remain open. |
 | T08 | `tasks/T08-research-projects-docs.md` | completed | `persistent-sophon-research/README.md`: docs: recheck research external references and fix dead links; same README: docs: re-date stale measurements and fold duplicated findings; `sophon-minimal-research/README.md`: docs: fix research citation pins and cross-links | CP5 kept all three commits with no fixes. Availability recorded once; measurements qualified as dated snapshots; five handoffs confirmed already implemented; F08 closed, F23/F24 proposed. |
 | T09 | `tasks/T09-product-and-shared-crate-codedocs.md` | completed | `app/fetch` + `crates/proto`: docs: convert fetch and proto parity comments to symbol lookups; `src/repair` + `app/*`: docs: refresh repair, ini, dispatch and report provenance comments; `crates/log`: docs: align shared-crate comments and the tracing caveat; product: docs: final product codedoc consistency pass | CP6 kept all four commits with no fixes. Six upstream pins converted to symbol lookups; rename caveat has one pointer per citing file; F20/F21 closed; F10/F11 left for follow-up batching. |
-| T10 | `tasks/T10-test-infra-and-global-link-sweep.md` | todo | — | — |
+| T10 | `tasks/T10-test-infra-and-global-link-sweep.md` | pending review | cross-task pointer fixes: docs: fix dangling relative links left by earlier rewrites | Five pre-existing broken comment pointers fixed; all external URLs live or explicitly marked; F27 proposed. |
 
 ## Reviews
 
@@ -74,6 +74,7 @@ table with a one-line reason in persistent context below.
 | F24 | T08 report | The finding's replacement metadata sizes did not reproduce; the recorded values still match live Content-Length. If a current size claim is ever wanted, take a fresh labelled observation rather than promoting a number into a durable doc. | proposed |
 | F25 | CP5 review | sophon-minimal-research README says the util-ini crate; the Cargo package name is girpr-util-ini (directory app/util-ini). Path and symbol are correct; name it exactly if strict spelling is wanted. | proposed |
 | F26 | CP6 review | The canonical tracing comment now carries an as-of qualifier; if either fix PR merges, revalidate and update the locked-version / can-be-removed wording at that owner. Low priority. | proposed |
+| F27 | T10 report | Add a relative-link check to CI or a rustdoc broken-link lint so off-by-one comment pointers are caught mechanically. Structural/tooling, out of scope for a docs sweep. | proposed |
 
 ## Final sweep
 
@@ -221,3 +222,13 @@ decisions and reasons. No dates, session ids, commit hashes or machine paths.
   canonical tracing entry keeps the full explanation with an as-of qualifier
   based on the revalidation; T07's mirrors and T06's prose pointer remain valid.
   F10 and F11 were deliberately left untouched for a follow-up batch.
+- T10 decision (link sweep): five pre-existing broken file-relative comment
+  pointers in previously completed files were fixed in place using the
+  repository's existing convention; prose targets outside the item namespace
+  were kept as file paths rather than converted to Rust intra-doc links. Every
+  external URL is live or explicitly marked non-live/unverified; bare API hosts
+  and the torrent URL are host literals/capture evidence, not cited live links.
+  The I/O profiler and fixture READMEs were already revalidated before this
+  effort, so no change was forced. A stale label in the plan (FINDINGS §7 names
+  the research surface, with the test/infra inventory later in that section)
+  is a hypothesis error, not a shipped-doc defect.
