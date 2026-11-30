@@ -77,7 +77,7 @@ Status values: `todo`, `in progress`, `done`.
 
 | ID | Status | Commits | Outcome |
 | --- | --- | --- | --- |
-| FS1 | todo | — | — |
+| FS1 | in progress | — | — |
 
 ## Persistent context
 
