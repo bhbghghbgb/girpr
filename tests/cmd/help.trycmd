@@ -91,7 +91,7 @@ Options:
           Only verify (size+md5) and report; writes nothing
 
       --purge-only
-          Make the install match the live manifest without repairing anything: runs the files-cleanup and the post-phase, skips the repair loop. The inverse of `--check-only` ("is it intact?" → "make it match"). `config.ini` is **not** bumped — a cleanup does not put the bytes in place, so claiming the newer version would desync the launcher
+          Make the install match the live manifest without repairing anything: runs the files-cleanup and the post-phase, skips the unit window. The inverse of `--check-only` ("is it intact?" → "make it match"). `config.ini` is **not** bumped — a cleanup does not put the bytes in place, so claiming the newer version would desync the launcher
 
       --fail-fast
           Stop the run as soon as one file exhausts its retries: no further files are started, and a file gets one attempt instead of five. Without it a failing file spends a bounded retry-sleep budget (5 s shared by its file and chunk retries), so a plan of a few thousand failing files can still hang for hours before reaching its SUMMARY. Counters stay honest: the file that failed still counts as failed, exit `3`

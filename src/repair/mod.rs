@@ -9,8 +9,9 @@
 //! | begin `REPORT` | [`crate::report`] | step 2.5 |
 //! | manifests + local chunk map | `manifest` | step 3 |
 //! | work list + purge candidates | `plan` | steps 4, 5, 7 |
-//! | `--check-only` verify | `check` | step 6.5 |
-//! | per-file repair | `file` | step 6 |
+//! | repair + `--check-only` unit executor | `jobs` | steps 6, 6.5 |
+//! | per-file repair leaf | `file` | step 6 |
+//! | `--check-only` verify leaf | `check` | step 6.5 |
 //! | post-phase | `post` | step 7 |
 //!
 //! `audio` owns the audio scan-file format used by `metadata` and `post`.
@@ -26,8 +27,8 @@
 //! it runs.
 //!
 //! **Execute** — `create_dir_all` → the stale sweep → `--purge-before` →
-//! `--check-only` → the repair loop → the post-phase. Every write and delete
-//! lives here.
+//! one bounded unit window (repair units, or check-only verification) →
+//! the post-phase. Every write and delete lives here.
 //!
 //! Phase order overall:
 //! 1. prepare `game_dir` (create when missing, unless read-only),
@@ -39,8 +40,9 @@
 //!    for the repair,
 //! 5. `--check-only` returns here, before any download (exit `0` clean / `4`
 //!    damaged),
-//! 6. the repair loop; any failed file returns exit `3` and skips the
-//!    post-phase, so `config.ini` never advances over a damaged install,
+//! 6. one bounded unit window over persistent assets and base files; any failed
+//!    unit returns exit `3` and skips the post-phase, so `config.ini` never
+//!    advances over a damaged install,
 //! 7. post-phase, then the caller prints `SUMMARY`.
 
 // The audio scan-file boundary lives in its own acyclic leaf crate. The alias
@@ -92,7 +94,7 @@ use crate::sophon::SophonChunkFile;
 use crate::util;
 
 use phases::manifest::ManifestBudget;
-use phases::{manifest, metadata}; // temporary single import; grows in later steps
+use phases::{manifest, metadata};
 
 use scan::ScanReport;
 
@@ -142,13 +144,14 @@ struct PlanPhase {
     /// The metadata the plan was built against; the post-phase and the audio
     /// scan-file write read it.
     meta: Meta,
-    /// The HTTP client the manifests were fetched with. The repair loop reuses
+    /// The HTTP client the manifests were fetched with. The unit executor reuses
     /// it rather than constructing a second one.
     http: reqwest::Client,
-    /// The work list after the fast-resume filter, shared with the repair loop
-    /// and the check-only verifier. `PROGRESS total` from `repair_all` reflects
-    /// this list; `SUMMARY total` stays the full plan's length, which the plan
-    /// half used for purge keep-sets and publishing before this view was made.
+    /// The work list after the fast-resume filter, shared with the unit
+    /// executor and the check-only verifier. `PROGRESS total` reads the plan-phase
+    /// `files_total` (the full plan); this filtered view is the work the unit
+    /// executor dispatches. The full plan is also what the plan half used for
+    /// purge keep-sets and publishing before this view was made.
     filtered_plan: Arc<RepairPlan>,
     /// The up-front purge candidates, when a purge or `--print-plan` asked for
     /// them. Shared rather than cloned: the before pass hands the blocking
@@ -168,11 +171,11 @@ struct PlanPhase {
     /// delete task borrows the same elements instead of cloning them for
     /// `'static`.
     stale: Arc<[String]>,
-    /// The local chunk map, shared with the repair loop and the scan.
+    /// The local chunk map, shared with the unit executor and the scan.
     local_map: Arc<LocalChunkMap>,
     /// The persistent plan and its scope verdict, when the flag was passed.
-    /// The post phase reads it; this commit only lists it (commits 7/8 spend
-    /// bytes and publish the marker block from it).
+    /// The unit executor reads its assets and the post phase publishes the
+    /// marker block from it.
     persistent: Option<Arc<persistent::PersistentState>>,
     /// The fast-resume recorder, `None` when no writable session opted in.
     /// Shared with every file task and the persistent tasks; read once more by
@@ -396,7 +399,7 @@ struct PlanWork {
     /// The unfiltered work list: `SUMMARY total`, purge keep inputs and
     /// `--plan-out` / `--print-plan` all read this, never the filtered view.
     plan: Arc<RepairPlan>,
-    /// The view the scan, the estimate and the repair loop read. Identical to
+    /// The view the scan, the estimate and the unit executor read. Identical to
     /// `plan` unless a reused session's stat guard removed verified rows.
     filtered_plan: Arc<RepairPlan>,
     purge_plan: Option<PurgePlan>,
@@ -788,7 +791,7 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
     // planned files minus the stat-validated (verified, to-be-skipped) ones.
     // The full plan above still answers `SUMMARY total`, the purge keep
     // inputs and plan publishing; only the scan, the estimate, the ceilings
-    // and the repair loop see this view. A plain/fresh/discarded run stats
+    // and the unit executor see this view. A plain/fresh/discarded run stats
     // nothing and shares the full plan's `Arc`, so its numbers are unchanged.
     let (filtered_plan, skipped) = if matches!(session.mode, session::SessionMode::Reuse { .. }) {
         // `--dry-run`, `--check-only` and `--print-plan` never commit a store,
@@ -1374,7 +1377,7 @@ async fn execute_phase(
     // manifest and is therefore named as an orphan there. Moving it first lands
     // it at its `StreamingAssets/` counterpart, which the plan expects when
     // that destination is in a manifest, so the purge keeps the moved file and
-    // the repair loop treats it as an ordinary candidate. Read-only runs never
+    // the unit executor treats it as an ordinary base-file candidate. Read-only runs never
     // reach a write; `--purge-only` puts no bytes in place and is not a repair
     // run.
     if let Some(state) = persistent.as_deref()
@@ -1410,7 +1413,7 @@ async fn execute_phase(
         .await;
     }
 
-    // 5.6 purge-only: every phase but the repair loop.
+    // 5.6 purge-only: every phase but the unit window.
     if ctx.purge_only {
         return run_purge_only(
             ctx,
@@ -1425,7 +1428,7 @@ async fn execute_phase(
     }
 
     // 6. one fused, bounded window over persistent assets and base files. The
-    // flat order is the old sequential order (every hotfix, then every base
+    // flat order is the sequential order (every hotfix, then every base
     // file); with `--jobs > 1` the two kinds overlap. The executor installs the
     // run's ceilings exactly once, starts the one progress ticker, and returns
     // an owned `Summary`. Prerequisites are its barrier before any hotfix byte;
@@ -1779,7 +1782,7 @@ async fn run_check_only(
     Ok((summary, code))
 }
 
-/// Step 5.6: `check_only` inverted — every phase but the repair loop.
+/// Step 5.6: `check_only` inverted — every phase but the unit window.
 ///
 /// It **implies** the cleanup (a flag that cleaned up nothing would be a lie),
 /// and `config.ini` is **not** bumped: a cleanup does not put the bytes in
@@ -1861,7 +1864,7 @@ async fn run_post(
 /// A failed file wins over a runtime ceiling as the run's exit code.
 ///
 /// The ceiling is still applied and recorded in `SUMMARY stopped=` by the
-/// caller; only the exit class changes. `None` means the repair loop is clear
+/// caller; only the exit class changes. `None` means the unit window is clear
 /// to continue into the post-phase.
 fn failed_file_outranks_limit(files_failed: u64, limit: Option<RunExit>) -> Option<RunExit> {
     if files_failed > 0 {
@@ -1942,7 +1945,7 @@ fn apply_run_flags(ctx: &RunCtx, summary: &mut Summary) -> Option<RunExit> {
 /// Record which ceiling bound the run, keeping the first one that did.
 ///
 /// `SUMMARY`'s `stopped=` names the flag that bound, so a later ceiling (the
-/// post-phase delete budget after a clean repair loop) must not rewrite the
+/// post-phase delete budget after a clean unit window) must not rewrite the
 /// answer the earlier one already gave.
 fn note_stopped(summary: &mut Summary, flag: &'static str) {
     if summary.flags.stopped.is_none() {

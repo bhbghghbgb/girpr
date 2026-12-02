@@ -1790,7 +1790,7 @@ async fn overlap_case(jobs: usize) {
     .unwrap();
 
     if jobs == 1 {
-        // The old sequential order: every persistent unit finished (and its
+        // The sequential order: every persistent unit finished (and its
         // request was issued) before the first base chunk was served.
         assert!(
             hotfix.hits() >= 1,
@@ -1847,7 +1847,7 @@ async fn overlap_case(jobs: usize) {
     );
 }
 
-/// At `jobs = 1` the flat window is the old sequential order; at `jobs = 2`
+/// At `jobs = 1` the flat window is sequential; at `jobs = 2`
 /// the hotfix request is observed while a base chunk is still outstanding.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn persistent_and_base_units_overlap_only_above_one_job() {

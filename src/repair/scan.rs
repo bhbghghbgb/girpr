@@ -282,7 +282,7 @@ struct Scanned {
 ///
 /// The scan is blocking I/O, so each file is scanned on the blocking pool
 /// and the results are collected in order of completion. `jobs` bounds the
-/// concurrency, exactly as it bounds the repair loop.
+/// concurrency, exactly as it bounds the unit window.
 pub async fn scan_plan(
     game_dir: &Path,
     root: Option<&util::PathRoot>,
@@ -294,8 +294,8 @@ pub async fn scan_plan(
     let scanned_at = Some(SystemTime::now());
     // NOTE: the plan is shared by `Arc` and each task is handed an index, not a
     // file. A `PlannedFile` owns its rel, MD5 and every chunk, so cloning one
-    // per task would deep-clone the whole plan — the same reason
-    // `file::repair_all` shares its `FileCtx` instead of the plan's files.
+    // per task would deep-clone the whole plan — the same reason the unit
+    // executor shares one `FileCtx` instead of the plan's files.
     //
     // The install root is resolved once here, not once per file, and shared by
     // the blocking tasks. `None` keeps the per-file `contained_join` fallback.

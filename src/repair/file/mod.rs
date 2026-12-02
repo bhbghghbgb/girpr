@@ -57,19 +57,19 @@
 //! - a staged source's MD5 is still checked before it is staged, so that path
 //!   keeps the stronger property it always had.
 //!
-//! Files run in parallel, bounded to `jobs` in flight. Inside one file, the
-//! salvage (ordered) tier and any overlapping layout stay strictly sequential;
-//! the staged tier of a disjoint layout overlaps the fetch and zstd decode of
-//! up to `chunk_window` download chunks (default `CHUNK_FETCH_WINDOW`), each
-//! written at its own offset through its own checked-out handle from a pool so
+//! Production dispatches one [`repair_one_file`] unit per planned file through
+//! the one bounded window in [`super::jobs`], at most `jobs` units in flight;
+//! persistent-asset units share that window. Inside one file, the salvage
+//! (ordered) tier and any overlapping layout stay strictly sequential; the
+//! staged tier of a disjoint layout overlaps the fetch and zstd decode of up to
+//! `chunk_window` download chunks (default `CHUNK_FETCH_WINDOW`), each written
+//! at its own offset through its own checked-out handle from a pool so
 //! concurrent writes never reach the same range or share a cursor. The temp
 //! path keeps its own sequential, resume-by-length write order.
 //!
-//! The bound is a `buffer_unordered` over spawned file tasks, owned by the
-//! driver, as in the scan/check/manifest phases. Dropping that driver drops
-//! the `JoinHandle`s, which **detaches any file task still in flight** and
-//! lets it finish on its own. `repair_all` is always awaited to completion
-//! here, so in practice no task is left in flight at drop.
+//! The whole-plan driver in this module (`repair_all`, `file_task` and
+//! `join_file_tasks`) is a test seam for the file-task counter and panic
+//! contract; production reaches [`repair_one_file`] from the unit executor.
 
 use std::fs::File;
 use std::io::{Seek, SeekFrom, Write};
@@ -342,11 +342,11 @@ struct FileWrites {
     settled: u64,
 }
 
-/// Everything the repair loop needs, grouped so the signature names one phase
-/// rather than twelve inputs.
+/// Everything the whole-plan test driver needs, grouped so the signature names
+/// one phase rather than twelve inputs.
 ///
-/// The old whole-plan driver below is now a test seam: production dispatches
-/// individual files through [`repair_one_file`] from the fused unit window.
+/// The whole-plan driver below is a test seam: production dispatches individual
+/// files through [`repair_one_file`] from the one bounded unit window.
 #[cfg(test)]
 pub(crate) struct RepairInputs {
     pub(super) http: reqwest::Client,
@@ -368,7 +368,7 @@ pub(crate) struct RepairInputs {
     pub(super) backoff: BackoffPolicy,
 }
 
-/// Run the repair loop over the whole plan, bounded to `jobs` concurrent files.
+/// Run the whole-plan test driver, bounded to `jobs` concurrent files.
 ///
 /// Per-file failures are counted, never fatal; the caller decides that a
 /// non-zero `files_failed` skips the post-phase.
@@ -687,7 +687,7 @@ where
 #[derive(Clone)]
 pub(super) struct FileCtx {
     pub(super) game_dir: PathBuf,
-    /// The install root resolved once for the whole repair loop.
+    /// The install root resolved once for the whole unit window.
     ///
     /// `None` means the base itself could not be resolved; `repair_one_file`
     /// then falls back to `contained_join`, keeping the per-file refusal and

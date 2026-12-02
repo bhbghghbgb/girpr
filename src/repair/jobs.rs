@@ -1,8 +1,6 @@
 //! The one fused unit window: persistent assets first, then base files.
 //!
-//! Today's two bounded passes (the persistent full-file pass and the base
-//! repair loop) each own a window, a counter fold and a progress ticker. This
-//! module puts both kinds of work in **one** flat, bounded list so a disk-bound
+//! This module puts both kinds of work in **one** flat, bounded list so a disk-bound
 //! verify on one unit overlaps a network-bound download on another while the
 //! peak concurrency stays at `--jobs`. The writers themselves are unchanged:
 //! [`super::file::repair_one_file`] and [`super::persistent_exec::download_one`]
@@ -10,8 +8,7 @@
 //!
 //! The plan half, the single-writer lock, the pre-unit setup and the commit
 //! barrier (post → config.ini) all stay outside this window. With `jobs = 1`
-//! the flat order reproduces today's sequential passes exactly: every
-//! persistent asset, then every base file.
+//! the flat order is sequential: every persistent asset, then every base file.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -87,7 +84,7 @@ enum CheckUnitOutcome {
 
 /// Everything one unit needs, built once per run.
 ///
-/// `file` is the same shared [`FileCtx`] `repair_all` builds: the large inputs
+/// `file` is the one shared [`FileCtx`] built for the window: the large inputs
 /// (plan, local map, scan) are `Arc`s, so a task takes a reference bump rather
 /// than a deep clone. The persistent inputs ride alongside it.
 pub(super) struct UnitCtx {
@@ -156,11 +153,10 @@ pub(super) async fn run_units(
     let mut units = units;
 
     if matches!(purpose, Purpose::Repair) {
-        // The one ceiling install. Setting the same values twice was harmless,
-        // but it made the persistent pass's snapshot point load-bearing; a
-        // fused fold has exactly one install, before the first unit. Check-only
-        // never installed these, and copying them here would drift the
-        // conditional SUMMARY keys of a run that only verifies.
+        // The one ceiling install, before the first unit, so every unit byte is
+        // subject to the same live limits and hard-stop markers. Check-only
+        // installs none: its ceiling is a plan-phase preflight, and adding these
+        // here would drift the conditional SUMMARY keys of a verify-only run.
         install_run_limits(ctx, &mut summary);
         tracing::info!(
             mode = ctx.repair_mode.as_str(),
@@ -184,7 +180,7 @@ pub(super) async fn run_units(
             summary.flags.persistent_failed = Some(1);
             prereq_failed = true;
             // The base files are still repairable; only the hotfix bytes are
-            // withheld. This is what the old sequential passes did.
+            // withheld.
             units.retain(|u| !matches!(u, Unit::PersistentAsset(_)));
         }
     }
@@ -453,8 +449,8 @@ pub(super) async fn run_units(
 
 /// Run one check unit to its own verdict.
 ///
-/// A base file resolves its path and digest source exactly as the old
-/// `check::verify_plan` did, then calls the unchanged `check_one`. The mirror
+/// A base file resolves its path and digest source as the check path always has,
+/// then calls the unchanged `check_one`. The mirror
 /// and marker block stays whole: splitting it into per-asset units would change
 /// the base-hash-source-unreadable early return and the warning/counter set of
 /// `verify_persistent`.

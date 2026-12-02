@@ -286,7 +286,7 @@ pub mod test_support {
     /// reads exactly that run's decisions. A shipped run writes to the same
     /// record but never calls this, so nothing it emits changes.
     ///
-    /// Records are attributed to the thread that started the repair loop, so
+    /// Records are attributed to the thread that started the unit window, so
     /// they survive file tasks being moved onto the blocking pool. A caller
     /// must drain on that same thread, which a current-thread runtime (the
     /// default for `#[tokio::test]`) guarantees.

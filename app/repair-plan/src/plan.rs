@@ -289,7 +289,7 @@ impl RepairPlan {
     /// plan validates against it and not against the original. The original is
     /// left untouched: the full work list still answers `SUMMARY total`, purge
     /// keep-sets and plan publishing, while the filtered view is what a scan
-    /// and a repair loop read.
+    /// and the unit executor read.
     pub fn filter(&self, keep: &HashSet<String>) -> Self {
         Self::new(
             self.latest.clone(),
@@ -409,7 +409,7 @@ pub fn validate_chunk_ranges(file: &PlannedFile) -> Result<()> {
 /// deleted by `--purge-*` (docs/01: blacklisted entries are never deleted).
 ///
 /// A path outside `scope` is dropped **here**, before the plan exists, so
-/// `files_total`, the repair loop and `expected_rels()` all see the same
+/// `files_total`, the unit executor and `expected_rels()` all see the same
 /// narrowed world. Dropping it later instead would leave the purge with a
 /// *narrower* keep-set than an unfiltered run.
 pub fn build_plan(

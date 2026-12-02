@@ -1,8 +1,10 @@
-//! `--check-only`: verify every planned file and report damage, write nothing
-//! (docs/02 step 6.5).
+//! `--check-only` verification leaves: verify planned files and report damage,
+//! write nothing (docs/02 step 6.5). The production entry is the unit executor
+//! in [`super::super::jobs`], which drives `check_one`, `record_check`,
+//! `report_check_failure` and `verify_persistent` in plan order.
 //!
-//! This is the one place that answers "is my install intact?" without touching
-//! it: no `config.ini` bump, no purge, no `*_tmp` sweep, no audio scan write.
+//! This path answers "is my install intact?" without touching it: no
+//! `config.ini` bump, no purge, no `*_tmp` sweep, no audio scan write.
 //!
 //! **With `--scan`, this answers the plan's question, not a fresh one.** The
 //! plan-phase scan already read every file once, so the check reuses those
@@ -238,7 +240,7 @@ where
 /// the ticker's `done` tracks the pass instead of waiting for the ordered fold.
 ///
 /// Shared with the unit executor: counters move on completion there too, so the
-/// executor's one ticker sees the same live figures the old phase did.
+/// executor's one ticker sees the same live figures the check path always used.
 pub(in crate::repair) fn record_check(summary: &Summary, outcome: &CheckOutcome) {
     if outcome.ok {
         summary.files_skipped.fetch_add(1, Ordering::Relaxed);

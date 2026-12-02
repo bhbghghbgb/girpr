@@ -172,7 +172,7 @@ async fn repair_attempt(
     // follows. Its bytes were spent (the live figure has them) but they are
     // not part of the install, so the reported `download_bytes` — "the bytes
     // of the files that were actually repaired" — does not count them. The
-    // settle happens where the file is promoted, in `repair_all`.
+    // settle happens in the unit executor's fold once the file is repaired.
     repair_attempt_inner(ctx, file, base, tmp_path, final_path, &mut stats, writes).await
 }
 

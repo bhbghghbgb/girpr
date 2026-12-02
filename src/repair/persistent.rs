@@ -300,7 +300,7 @@ pub fn read_base_hash_source(
     }
 }
 
-/// Re-read the base hash source after the repair loop and rebuild the one
+/// Re-read the base hash source after the unit window and rebuild the one
 /// marker whose bytes come from it.
 ///
 /// The plan half renders `base_res_version_hash` from the bytes that were on

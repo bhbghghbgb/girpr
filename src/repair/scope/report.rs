@@ -8,7 +8,7 @@
 //!    `if ctx.dry_run { return DryRun }`.
 //!    So `--dry-run` on a real install full-file-MD5s every planned file —
 //!    precisely the cost the limitation exists to avoid. `--print-plan` stops
-//!    before the repair loop and pays none of it.
+//!    before the unit window and pays none of it.
 //! 2. **Plane.** `--dry-run` answers on stderr / the log file via `tracing`.
 //!    The stdout data plane (`REPORT`/`PROGRESS`/`SUMMARY`) exists so a caller
 //!    can parse it; the plan belongs there.

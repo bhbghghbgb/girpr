@@ -84,8 +84,9 @@ search and read the owning crate for its current surface.
 | `src/repair/phases/metadata.rs` | local state + server metadata | `fetch`, `Meta` |
 | `src/repair/phases/manifest.rs` | manifest fetch + local chunk-reuse map; the map's alias lives in `app/repair-plan/` | `fetch_latest`, `local_reuse_map` |
 | `src/repair/purge.rs` | Collapse files-cleanup: plan + apply; consumes the plan values from `app/repair-plan/` | `plan_purge`, `apply_purge`, `keep_set`, `classify_purge_path_visible` (`classify_purge_path` is the test-facing pure form), `PurgeVerdict` |
-| `src/repair/phases/check.rs` | `--check-only` verification | `verify_plan` |
-| `src/repair/file/mod.rs` | per-file repair: in-place patch, the temp mode, reuse vs download; consumes the mode from `app/repair-policy/` | `repair_all`, `ChunkStats`, `Repaired` |
+| `src/repair/jobs.rs` | production entry for repair and check: one `--jobs`-bounded unit window, one progress ticker; dispatches persistent-asset and base-file units for repair, base-file checks and one persistent block for check | `run_units`, `Unit`, `Purpose` |
+| `src/repair/phases/check.rs` | `--check-only` verification leaves, driven by `jobs::run_units`; the whole-plan driver is a test helper | `check_one`, `verify_persistent`, `record_check`, `report_check_failure` (`verify_plan` is test-only) |
+| `src/repair/file/mod.rs` | per-file repair leaf: in-place patch, the temp mode, reuse vs download; consumes the mode from `app/repair-policy/`; the whole-plan driver is a test helper | `repair_one_file`, `FileCtx`, `ChunkStats`, `Repaired` (`repair_all` is test-only) |
 | `src/repair/reuse.rs` | the salvage order: which source survives, in which direction; `salvage_order_refs` is the borrowed production entry point, `salvage_order` is the test-only owned form | `salvage_order_refs`, `sources_for`, `Order` |
 | `src/repair/scan.rs` | the `--scan` pass: the plan's exact numbers; consumes the verdict and remap from `app/chunk-verify/` and the filtered plan from `app/repair-plan/` | `scan_plan`, `ScanReport` |
 | `src/repair/session.rs` | facade-side fast resume: record prepare/validation, live-identity comparison, the stat guard and the verified-row recorder/store | `Session`, `SessionMode`, `SessionRecorder`, `RecorderOutcome`, `note_outcome`, `prepare`, `store`, `fingerprint_of`, `target_identity_of`, `identity_differences`, `stat_validated_rels`, `row_survives_stat`, `mtime_predates_session_end`, `discard_best_effort`, `COARSE_MTIME_TICK_NS` |
@@ -133,7 +134,7 @@ flowchart TD
     G --> H
     H -->|yes| I["unit executor (Purpose::Check): base-file checks in plan order,<br/>then one persistent block<br/>exit 0 clean / 4 damaged — no writes, no lock"]
     H -->|no| J{"--purge-only?"}
-    J -->|yes| MP["post::run, no repair loop<br/>cleanup + post-phase<br/>exit 0, config.ini not bumped"]
+    J -->|yes| MP["post::run, no unit window<br/>cleanup + post-phase<br/>exit 0, config.ini not bumped"]
     J -->|no| J2["unit executor (Purpose::Repair): ONE bounded ≤jobs window<br/>persistent-asset units + base-file units, one progress ticker<br/>run limits installed once before the window"]
     J2 --> JP["persistent-asset unit: hotfix_is_intact → skip,<br/>else download + gate → atomic publish → mandatory re-read"]
     J2 -->|base-file units| J1
@@ -354,7 +355,7 @@ other documents point here rather than restate the values.
   mode, including these read-only ones, so `--check-only` cannot report such a
   file intact and `--print-plan` cannot print a plan that cannot run.
   `--purge-only` is read-only *in the repair sense* — it does the cleanup half
-  and skips the repair loop. It does **not** bump `config.ini`: a cleanup puts no
+  and skips the unit window. It does **not** bump `config.ini`: a cleanup puts no
   bytes in place, so claiming the newer version would desync the launcher
   (same rule as a scoped run), and on an already-current install it is a no-op
   anyway. `SUMMARY config_bumped=0` says so.
@@ -599,8 +600,8 @@ or a writer
 that backdates mtime can still hide a same-size content change.
 
 **Filtered plan versus full plan.** The surviving verified rels are applied as
-a filter *before* the scan and the repair loop: `RepairPlan::filter` produces
-the view fed to `scan::scan_plan` and `file::repair_all`, while the full plan
+a filter *before* the scan and the unit window: `RepairPlan::filter` produces
+the view fed to `scan::scan_plan` and the base-file units of `jobs::run_units`, while the full plan
 is kept for `SUMMARY total`, purge keep-sets and plan publishing. Verified
 files are counted in `files_skipped` without being read, so `download_bytes`,
 `write_bytes` and `scan_bytes` fall and the separate `resume_skipped` figure
@@ -764,7 +765,7 @@ cargo build --release
 | `--scan` | off | Read the whole install once, in the plan phase, so the plan's numbers are exact: the bytes the repair will really download, the chunks that are damaged, and the bytes the scan read. Costs a full read of every planned file |
 | `--with-persistent` | off | Opt in to the dispatcher + `Persistent/` tier: query the dispatcher, mirror the persistent manifests, download hotfix full files over HTTP and publish the marker block, then bump `config.ini` last. Without it no dispatcher/persistent request is made and `PLAN`, `SUMMARY` and exit codes stay byte-identical. Read-only modes list the work without writing markers; `--purge-only` queries the dispatcher only to widen the purge keep set and publishes no markers. Stranded non-patch `.pck`/`.usm`/`.cuepoint` files under `Persistent/` are moved back to `StreamingAssets/` before `--purge-before`, so a file whose destination is in a manifest survives the purge and is repaired normally. See the contract below; the two delivery paths are in [`docs/01`](docs/01-repair-findings-and-verdict.md) §6 and the design in [`docs/03`](docs/03-repair-rust-implementation-plan.md) §7 |
 | `--check-only` | off | Verify size+MD5; writes nothing. Under `--with-persistent` it also checks persistent files and the marker block. A malformed manifest chunk range is refused at plan time (exit `2`) before the check, so it cannot be reported intact |
-| `--purge-only` | off | Make the install match the manifest: files-cleanup + post-phase, **no repair loop** (it *implies* the cleanup, so no purge flag is needed). The inverse of `--check-only`. Does not bump `config.ini` |
+| `--purge-only` | off | Make the install match the manifest: files-cleanup + post-phase, **no unit window** (it *implies* the cleanup, so no purge flag is needed). The inverse of `--check-only`. Does not bump `config.ini` |
 | `--fail-fast` | off | Cap each file at a single attempt and abort the run on the first failed file; no further files are started and in-flight files are dropped. Only worth setting when retries are likely: `girpr` retries `408`, `429` and `5xx` only, so an ordinary 4xx such as a chunk 404 is asked once with no backoff; the two retried 4xx codes are the exception |
 | `--dry-run` | off | Log actions, including the stale sweep, audio-cache move, cleanup and persistent work; writes nothing |
 | `--print-plan` | off | Print the whole plan (`PLAN files=… est_download_bytes=… est_write_bytes=… est_extra_bytes=… purge_files=… purge_bytes=… max_chunk_bytes=… scoped=…`) and exit 0 without repairing, purging or bumping anything. Under `--scan` the line also carries `scan_bytes=`. **Not** an offline mode — the plan *is* the manifest, so it still fetches |

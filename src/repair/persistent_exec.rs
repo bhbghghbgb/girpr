@@ -272,8 +272,8 @@ fn tree_rels(exe_file_name: &str) -> anyhow::Result<(String, String)> {
 /// manifest, so a purge planned up front names it as an orphan and would delete
 /// it before this step could move it. Moving first lands it at its
 /// `StreamingAssets/` counterpart — which the plan already expects when that
-/// destination is in a manifest — so the purge keeps it and the repair loop
-/// treats it as an ordinary candidate. Best-effort: an unreadable or
+/// destination is in a manifest — so the purge keeps it and the unit executor
+/// treats it as an ordinary base-file candidate. Best-effort: an unreadable or
 /// out-of-scope entry is logged by `move_non_patch_av` and the run carries on.
 pub(crate) fn relocate_stranded_av(
     ctx: &RunCtx,

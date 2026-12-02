@@ -124,7 +124,8 @@ rg -n 'pub struct Record' app/report/src/record.rs
 rg -n 'struct ProgressGuard|struct PhaseTimer' app/report/src
 
 # 15-18  per-file, in-place tiers, temp path
-rg -n 'pub async fn repair_all|async fn repair_one_file|const MAX_ATTEMPTS|const CHUNK_FETCH_WINDOW' src/repair/file/mod.rs
+rg -n 'async fn repair_one_file|const MAX_ATTEMPTS|const CHUNK_FETCH_WINDOW' src/repair/file/mod.rs
+rg -n 'pub async fn repair_all' src/repair/file/mod.rs  # test-only whole-plan driver
 rg -n 'fn attempt_inplace_inner|async fn verify_and_retry|fn read_after_redo' src/repair/file/inplace.rs
 rg -n 'fn attempt_temp|fn write_downloaded_chunk|fn promote_tmp' src/repair/file/temp.rs
 
@@ -277,7 +278,7 @@ flowchart TD
     E2 --> E3{"--check-only?"}
     E3 -->|yes| X4["unit executor (Purpose::Check): base files in plan order,<br/>then one persistent block<br/>exit 0 clean or 4 damaged — no writes, no lock"]
     E3 -->|no| E4{"--purge-only?"}
-    E4 -->|yes| X6["no repair loop: stale sweep + purge-before<br/>then post-phase, exit 0 — config.ini not bumped"]
+    E4 -->|yes| X6["no unit window: stale sweep + purge-before<br/>then post-phase, exit 0 — config.ini not bumped"]
     E4 -->|no| U["6. one bounded unit executor — persistent assets + base files<br/>(Purpose Repair/Check), at most jobs units in flight,<br/>one progress ticker, run limits installed once"]
     U --> F{"any failed file?"}
     F -->|yes| X3["exit 3 — SUMMARY failed greater than 0<br/>post-phase skipped so config.ini cannot advance"]
@@ -552,7 +553,7 @@ flowchart TD
     PURGE --> CHK{"--check-only?"}
     CHK -->|yes| CHKOUT["5.5 run_check_only → one unit executor (Purpose::Check)<br/>base GameFile checks in plan order, then one PersistentBlock<br/>0 clean / 4 damaged — writes nothing, no lock"]
     CHK -->|no| PO{"--purge-only?"}
-    PO -->|yes| POOUT["5.6 run_purge_only → post::run then finish<br/>no repair loop, no config.ini bump"]
+    PO -->|yes| POOUT["5.6 run_purge_only → post::run then finish<br/>no unit window, no config.ini bump"]
     PO -->|no| LIM1["6. install_run_limits once, before the window"]
     LIM1 --> UNITS["run_units — ONE bounded jobs window over persistent-asset<br/>and base-file units, one ProgressGuard ticker owned by the executor<br/>persistent_repaired/failed folded from persistent outcomes only"]
     UNITS --> FLAGS["apply_run_flags — record SUMMARY stopped=flag<br/>failed_file_outranks_limit: failed greater than 0 → exit 3"]
