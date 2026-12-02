@@ -4,8 +4,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::common::{
-    ChunkSpec, FileSpec, FixtureSpec, MockOpts, MockServer, build_fixture, build_fixture_spec,
-    ctx_for, load_counters, logs_of, read_game_file, run, scope, temp_dir, write_game_file,
+    ChunkSpec, FileSpec, FixtureSpec, MockOpts, MockServer, assert_done_within_total,
+    build_fixture, build_fixture_spec, ctx_for, load_counters, logs_of, read_game_file, run, scope,
+    temp_dir, write_game_file,
 };
 use girpr::test_support::summary_record;
 use girpr::{RunCtx, RunExit};
@@ -294,7 +295,11 @@ async fn purge_only_deletes_a_scoped_path_that_is_absent_from_the_new_manifest()
         );
     }
     assert!(mock.chunk_hits().is_empty(), "nothing may be downloaded");
-    assert_eq!(summary.files_total, 0, "the repair plan really was empty");
+    assert_eq!(
+        summary.plan_file_count, 0,
+        "the repair plan really was empty"
+    );
+    assert_done_within_total(&summary);
     assert_eq!(summary.files_repaired.load(Ordering::Relaxed), 0);
     assert_eq!(summary.deleted_extra_bytes.load(Ordering::Relaxed), 512);
     let line = summary_record(&summary, code.code()).text();

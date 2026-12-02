@@ -6,8 +6,8 @@
 
 use crate::common::{
     ChunkSpec, FileSpec, FixtureSpec, LATEST_TAG, MockOpts, MockServer, absent_game_dir,
-    build_fixture, build_fixture_spec, ctx_for, logs_of, read_game_file, run, scope, temp_dir,
-    write_game_file,
+    assert_done_within_total, build_fixture, build_fixture_spec, ctx_for, logs_of, read_game_file,
+    run, scope, temp_dir, write_game_file,
 };
 use girpr::test_support::summary_record;
 use girpr::{OutputFormat, RunExit};
@@ -38,7 +38,8 @@ async fn max_files_refuses_before_touching_anything() {
     let (summary, code) = run(ctx).await.expect("a refusal is not an error");
     assert_eq!(code, RunExit::Limit, "a tripped ceiling is a limit");
     assert!(summary.flags.limited);
-    assert_eq!(summary.files_total, 2, "plan_files is still reported");
+    assert_eq!(summary.plan_file_count, 2, "plan_files is still reported");
+    assert_done_within_total(&summary);
     assert_eq!(
         summary.files_repaired.load(Ordering::Relaxed),
         0,
@@ -128,8 +129,9 @@ async fn max_files_is_checked_after_the_scope_filter() {
     ctx.limits.files = Some(1); // the *filtered* plan is 1 file
     let (summary, code) = run(ctx).await.expect("scoped boundary passes");
     assert_eq!(code, RunExit::Success);
-    assert_eq!(summary.files_total, 1);
+    assert_eq!(summary.plan_file_count, 1);
     assert!(summary.flags.scoped && summary.flags.limited);
+    assert_done_within_total(&summary);
 
     // Same scope, ceiling of 0: now it refuses.
     let dir2 = temp_dir("max_files_scoped_refuse");
@@ -603,11 +605,9 @@ async fn fail_fast_reaches_its_summary_in_seconds_against_a_500_origin() {
         elapsed < std::time::Duration::from_secs(30),
         "fail-fast must reach its SUMMARY in seconds, took {elapsed:?}"
     );
+    assert_done_within_total(&summary);
     assert!(
-        summary.files_skipped.load(Ordering::Relaxed)
-            + summary.files_repaired.load(Ordering::Relaxed)
-            + summary.files_failed.load(Ordering::Relaxed)
-            < summary.files_total,
+        summary.done() < summary.total,
         "the run was truncated before the plan was finished"
     );
 

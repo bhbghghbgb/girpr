@@ -70,8 +70,7 @@ fn a_saturated_estimate_renders_as_an_unsigned_number_not_a_negative_one() {
 #[test]
 fn progress_record_counts_done_as_the_three_outcomes() {
     let s = Summary {
-        files_total: 10,
-        progress_total: 10,
+        total: 10,
         files_skipped: AtomicU64::new(3),
         files_repaired: AtomicU64::new(2),
         files_failed: AtomicU64::new(1),
@@ -92,18 +91,21 @@ fn progress_record_counts_done_as_the_three_outcomes() {
     assert_eq!(v["total"], 10);
 }
 
-/// `PROGRESS total` reads the dedicated denominator, so persistent work can be
-/// counted without changing `SUMMARY total` / `plan_files` or adding an emitted
-/// key. The unflagged case is byte-identical because the plan phase sets both
-/// fields to the same base-plan count.
+/// One public `total` means all the work in the run: `SUMMARY total` and
+/// `PROGRESS total` read the same all-in figure, while `plan_files=` alone
+/// stays on the base plan. No emitted key is added, removed or reordered.
 #[test]
-fn progress_total_is_dedicated_from_the_summary_plan_total() {
+fn summary_and_progress_share_the_all_in_total() {
     let s = Summary {
-        files_total: 1,
-        progress_total: 4,
+        total: 4,
+        plan_file_count: 1,
         files_skipped: AtomicU64::new(3),
         files_repaired: AtomicU64::new(0),
         files_failed: AtomicU64::new(1),
+        flags: SummaryFlags {
+            limited: true,
+            ..SummaryFlags::default()
+        },
         ..Summary::default()
     };
     let rec = progress_record(&s);
@@ -111,7 +113,7 @@ fn progress_total_is_dedicated_from_the_summary_plan_total() {
     assert_eq!(v["done"], 4);
     assert_eq!(
         v["total"], 4,
-        "the denominator includes the persistent ticks"
+        "PROGRESS reads the all-in outcome-tick budget"
     );
     assert_eq!(
         rec.fields().iter().map(|(k, _)| *k).collect::<Vec<_>>(),
@@ -125,11 +127,14 @@ fn progress_total_is_dedicated_from_the_summary_plan_total() {
         ],
         "no new PROGRESS key was introduced"
     );
-    // The final SUMMARY is untouched by the dedicated progress denominator.
-    assert_eq!(
-        summary_record(&s, 0).text(),
-        "SUMMARY total=1 skipped=3 repaired=0 failed=1 download_bytes=0 \
-         deleted_extra_bytes=0 exit=0"
+
+    let sum = summary_record(&s, 0);
+    let sv: serde_json::Value = serde_json::from_str(&sum.json()).unwrap();
+    assert_eq!(sv["total"], 4, "SUMMARY reads the very same figure");
+    assert_eq!(sv["plan_files"], 1, "plan_files stays base-only");
+    assert!(
+        sum.text()
+            .starts_with("SUMMARY total=4 skipped=3 repaired=0 failed=1")
     );
 }
 
@@ -210,7 +215,7 @@ fn dropping_the_progress_guard_stops_the_ticker() {
 #[test]
 fn summary_line_keyvalue_and_json_agree() {
     let s = Summary {
-        files_total: 4,
+        total: 4,
         files_skipped: AtomicU64::new(1),
         files_repaired: AtomicU64::new(2),
         files_failed: AtomicU64::new(1),
@@ -260,7 +265,8 @@ fn deleted_byte_accounting_saturates_instead_of_wrapping() {
 #[test]
 fn conditional_keys_appear_only_when_their_flag_is_active() {
     let mut s = Summary {
-        files_total: 8,
+        total: 8,
+        plan_file_count: 8,
         ..Summary::default()
     };
     s.flags.scoped = true;
@@ -287,7 +293,8 @@ fn conditional_keys_appear_only_when_their_flag_is_active() {
 #[test]
 fn every_conditional_key_has_a_known_name_and_typed_rendering() {
     let mut s = Summary {
-        files_total: 3,
+        total: 3,
+        plan_file_count: 3,
         ..Summary::default()
     };
     s.flags = SummaryFlags {
@@ -397,7 +404,7 @@ fn persistent_keys_are_flag_only_and_follow_local_manifest() {
     }
 
     let mut s = Summary {
-        files_total: 2,
+        total: 2,
         ..Summary::default()
     };
     s.flags.local_manifest = Some("ok");
@@ -431,7 +438,7 @@ fn resume_keys_are_flag_only_and_follow_the_persistent_group() {
     assert!(v.get("resume_skipped").is_none());
 
     let mut s = Summary {
-        files_total: 2,
+        total: 2,
         ..Summary::default()
     };
     s.flags.persistent = Some("published");
@@ -464,7 +471,7 @@ fn resume_keys_are_flag_only_and_follow_the_persistent_group() {
 fn local_manifest_stands_alone() {
     for value in ["ok", "unavailable"] {
         let mut s = Summary {
-            files_total: 2,
+            total: 2,
             ..Summary::default()
         };
         s.flags.local_manifest = Some(value);
@@ -480,7 +487,7 @@ fn local_manifest_stands_alone() {
     }
     // Absent when there was no local version to look up.
     let s = Summary {
-        files_total: 2,
+        total: 2,
         ..Summary::default()
     };
     let rec = summary_record(&s, 0);
@@ -495,7 +502,7 @@ fn local_manifest_stands_alone() {
 #[test]
 fn purge_diagnostics_are_numeric_facts_and_only_when_nonzero() {
     let mut s = Summary {
-        files_total: 2,
+        total: 2,
         ..Summary::default()
     };
     s.flags.purge_errors = Some(3);
@@ -516,7 +523,7 @@ fn purge_diagnostics_are_numeric_facts_and_only_when_nonzero() {
     // A clean or unpurged run emits neither key; the default tail stays empty
     // so its SUMMARY is byte-identical to one that never had these fields.
     let clean = Summary {
-        files_total: 2,
+        total: 2,
         ..Summary::default()
     };
     let clean_rec = summary_record(&clean, 0);
@@ -530,7 +537,8 @@ fn purge_diagnostics_are_numeric_facts_and_only_when_nonzero() {
 #[test]
 fn snapshot_copies_every_counter() {
     let s = Summary {
-        files_total: 7,
+        total: 7,
+        plan_file_count: 7,
         files_skipped: AtomicU64::new(1),
         check_damaged_chunks: AtomicU64::new(3),
         check_damaged_chunks_measured: AtomicBool::new(true),
@@ -538,7 +546,8 @@ fn snapshot_copies_every_counter() {
     };
     s.download.settle(9);
     let snap = s.snapshot();
-    assert_eq!(snap.files_total, 7);
+    assert_eq!(snap.total, 7);
+    assert_eq!(snap.plan_file_count, 7);
     assert_eq!(snap.files_skipped.load(Ordering::Relaxed), 1);
     assert_eq!(snap.check_damaged_chunks(), Some(3));
     assert_eq!(snap.download.settled(), 9);

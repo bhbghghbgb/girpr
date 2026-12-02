@@ -31,7 +31,7 @@ use super::scan::ScanReport;
 use super::session::{Recorder, RecorderOutcome, note_outcome};
 use crate::config::{RunCtx, RunFailure};
 use crate::phase::PhaseTimer;
-use crate::report::{OutputFormat, ProgressGuard, StoppedBy, Summary};
+use crate::report::{Outcome, OutputFormat, ProgressGuard, StoppedBy, Summary};
 use crate::retry::BackoffPolicy;
 use crate::util;
 
@@ -151,6 +151,10 @@ pub(super) async fn run_units(
     });
     let mut prereq_failed = false;
     let mut units = units;
+    // Ticks moved before the window (a fast-resume session's verified files).
+    // No unit will be dispatched for them, but they are still part of the
+    // all-in budget, so the window's total includes them.
+    let pre_counted = summary.done();
 
     if matches!(purpose, Purpose::Repair) {
         // The one ceiling install, before the first unit, so every unit byte is
@@ -175,7 +179,7 @@ pub(super) async fn run_units(
                 error = %format!("{e:#}"),
                 "persistent prerequisites failed; no hotfix was attempted"
             );
-            summary.files_failed.fetch_add(1, Ordering::Relaxed);
+            summary.tick_outcome(Outcome::Failed);
             summary.flags.persistent_repaired = Some(0);
             summary.flags.persistent_failed = Some(1);
             prereq_failed = true;
@@ -184,6 +188,29 @@ pub(super) async fn run_units(
             units.retain(|u| !matches!(u, Unit::PersistentAsset(_)));
         }
     }
+
+    // The all-in budget comes from the units this window will actually run,
+    // plus any ticks already moved before it. A base file and a persistent
+    // asset are one tick each; the check-only persistent block is one unit
+    // whose `planned_check_ticks()` verdicts all share the global counters.
+    // A failed prerequisite is itself one explicit tick, replacing the old
+    // hidden `max(1, …)` floor. This is the same figure `SUMMARY` reports;
+    // `plan_file_count` still carries the base-only figure for `plan_files=`.
+    let mut tick_budget = pre_counted;
+    for unit in &units {
+        tick_budget += match unit {
+            Unit::GameFile(_) | Unit::PersistentAsset(_) => 1,
+            Unit::PersistentBlock => inputs
+                .persistent
+                .as_deref()
+                .map_or(1, PersistentState::planned_check_ticks)
+                as u64,
+        };
+    }
+    if prereq_failed {
+        tick_budget += 1;
+    }
+    summary.total = tick_budget;
 
     let summary = Arc::new(summary);
     let file_ctx = Arc::new(FileCtx {
@@ -297,7 +324,7 @@ pub(super) async fn run_units(
                     // and the live counter fold stay the same as for an ordinary
                     // unit error.
                     Err(girpr_async_join::JoinOutcome::Failed(e)) => {
-                        summary.files_failed.fetch_add(1, Ordering::Relaxed);
+                        summary.tick_outcome(Outcome::Failed);
                         if matches!(units[idx], Unit::PersistentAsset(_)) {
                             tallies.persistent_failed += 1;
                         }
@@ -310,7 +337,7 @@ pub(super) async fn run_units(
                         }
                     }
                     Err(girpr_async_join::JoinOutcome::Lost { why }) => {
-                        summary.files_failed.fetch_add(1, Ordering::Relaxed);
+                        summary.tick_outcome(Outcome::Failed);
                         if matches!(units[idx], Unit::PersistentAsset(_)) {
                             tallies.persistent_failed += 1;
                         }
@@ -622,7 +649,7 @@ fn fold(
 ) {
     match (unit, outcome) {
         (Unit::GameFile(_), UnitOutcome::Skipped) => {
-            summary.files_skipped.fetch_add(1, Ordering::Relaxed);
+            summary.tick_outcome(Outcome::Skipped);
         }
         (Unit::GameFile(idx), UnitOutcome::Repaired(UnitStats { chunk: Some(stats) })) => {
             // The file is repaired, so its downloaded bytes are the settled
@@ -635,7 +662,7 @@ fn fold(
                     "verified-download-bytes ceiling reached -> stopping the run"
                 );
             }
-            summary.files_repaired.fetch_add(1, Ordering::Relaxed);
+            summary.tick_outcome(Outcome::Repaired);
             match stats.mode {
                 girpr_repair_policy::Mode::Inplace => {
                     summary.files_inplace.fetch_add(1, Ordering::Relaxed);
@@ -650,7 +677,7 @@ fn fold(
         }
         (Unit::GameFile(_), UnitOutcome::DryRun | UnitOutcome::Stopped) => {}
         (Unit::GameFile(_), UnitOutcome::Failed(e)) => {
-            summary.files_failed.fetch_add(1, Ordering::Relaxed);
+            summary.tick_outcome(Outcome::Failed);
             tracing::error!("repair failed: {e:#}");
             if summary.fail_fast() {
                 summary.abort();

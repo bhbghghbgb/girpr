@@ -47,23 +47,17 @@ impl Ceiling {
 /// caller outside the crate can name every value it can read.
 #[derive(Debug, Default)]
 pub struct Summary {
-    /// The full base plan's file count. It is the value of `SUMMARY total`, the
-    /// `plan_files=` conditional key, and the base-plan input to the preflight
-    /// ceiling. **Not** the `PROGRESS` denominator — see [`Summary::progress_total`].
-    pub files_total: u64,
-    /// The `PROGRESS total` denominator: the number of single-file "done ticks"
-    /// the unit window can add to `files_skipped + files_repaired + files_failed`.
-    ///
-    /// It starts at `files_total` (every planned base file ticks once, including
-    /// rows a fast-resume session pre-counted as skipped) and the plan phase
-    /// adds the persistent work the window will tick: assets for repair; assets,
-    /// mirrors and markers for check-only. This keeps `done <= total` when
-    /// `--with-persistent` makes persistent units share the global counters.
-    ///
-    /// This is an internal field only: it has no emitted key. `SUMMARY total`
-    /// and `plan_files` keep reporting the base plan in `files_total`, and the
-    /// preflight ceiling keeps joining base and persistent figures separately.
-    pub progress_total: u64,
+    /// The one all-in outcome-tick budget: every unit the run may complete,
+    /// across both the base and persistent tiers. It is the `total` of **both**
+    /// `PROGRESS` and `SUMMARY`. The plan phase seeds it with the base plan so
+    /// early exits (`--print-plan`, a ceiling refusal) still report a figure;
+    /// the unit window then replaces it with the ticks its dispatch list can
+    /// actually move, including persistent work.
+    pub total: u64,
+    /// The base plan's file count. It is the figure behind the conditional
+    /// `plan_files=` key and the base-plan input to the preflight ceiling.
+    /// Unlike [`Summary::total`] it never includes persistent work.
+    pub plan_file_count: u64,
     pub files_skipped: AtomicU64,
     pub files_repaired: AtomicU64,
     pub files_failed: AtomicU64,
@@ -163,17 +157,54 @@ pub struct Summary {
     pub(super) check_damaged_chunks_measured: AtomicBool,
 }
 
+/// The three ways a unit of work can conclude.
+///
+/// One **tick** is one increment of `files_skipped`, `files_repaired` or
+/// `files_failed`. Every dispatched unit contributes exactly one tick, so the
+/// sum of the three counters ([`Summary::done`]) is the run's progress and
+/// [`Summary::total`] is its budget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Skipped,
+    Repaired,
+    Failed,
+}
+
 impl Summary {
     /// A run with no counters moved and no ceiling requested.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// The outcome ticks moved so far: `skipped + repaired + failed`.
+    ///
+    /// All three counters are read `Relaxed`; the ticker only needs a
+    /// consistent-enough snapshot for a progress line, never an ordering
+    /// guarantee.
+    pub fn done(&self) -> u64 {
+        self.files_skipped.load(Ordering::Relaxed)
+            + self.files_repaired.load(Ordering::Relaxed)
+            + self.files_failed.load(Ordering::Relaxed)
+    }
+
+    /// Move exactly one outcome tick, into the counter named by `outcome`.
+    ///
+    /// This is the one way production code moves an outcome counter: every
+    /// base file, persistent asset and persistent check item calls it once.
+    pub fn tick_outcome(&self, outcome: Outcome) {
+        let counter = match outcome {
+            Outcome::Skipped => &self.files_skipped,
+            Outcome::Repaired => &self.files_repaired,
+            Outcome::Failed => &self.files_failed,
+        };
+        counter.fetch_add(1, Ordering::Relaxed);
+    }
+
     /// Plain-value copy, for handing a shared `Summary` back to the caller.
     pub fn snapshot(&self) -> Self {
         Self {
-            files_total: self.files_total,
-            progress_total: self.progress_total,
+            total: self.total,
+            plan_file_count: self.plan_file_count,
             files_skipped: AtomicU64::new(self.files_skipped.load(Ordering::Relaxed)),
             files_repaired: AtomicU64::new(self.files_repaired.load(Ordering::Relaxed)),
             files_failed: AtomicU64::new(self.files_failed.load(Ordering::Relaxed)),
@@ -414,7 +445,7 @@ pub(crate) fn conditional_extras(sum: &Summary) -> Vec<Extra> {
         out.num("config_bumped", 0);
     }
     if f.limited || f.scoped {
-        out.num("plan_files", sum.files_total);
+        out.num("plan_files", sum.plan_file_count);
     }
     if let Some(n) = f.plan_download_bytes {
         out.num("plan_download_bytes", n);

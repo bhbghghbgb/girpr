@@ -1208,7 +1208,8 @@ mod tests {
         // `--print-plan` reports the plan, not a repair: no counter moves.
         let mut s = Summary::default();
         s.flags.scoped = true;
-        s.files_total = 3;
+        s.total = 3;
+        s.plan_file_count = 3;
         let line = summary_record(&s, 0).text();
         assert!(line.contains("skipped=0 repaired=0 failed=0"), "{line}");
         assert!(line.contains("scoped=1"), "{line}");

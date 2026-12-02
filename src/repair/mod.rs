@@ -89,7 +89,7 @@ use girpr_lock as lock;
 use crate::config::{RunCtx, RunExit, RunFailure};
 use crate::hyp::HypClient;
 use crate::phase::PhaseTimer;
-use crate::report::{self, Summary};
+use crate::report::{self, Outcome, Summary};
 use crate::sophon::SophonChunkFile;
 use crate::util;
 
@@ -148,11 +148,10 @@ struct PlanPhase {
     /// it rather than constructing a second one.
     http: reqwest::Client,
     /// The work list after the fast-resume filter, shared with the unit
-    /// executor and the check-only verifier. `PROGRESS total` reads the
-    /// plan-phase `progress_total` (the full base plan plus persistent work);
-    /// this filtered view is the work the unit executor dispatches. The full
-    /// plan is also what the plan half used for purge keep-sets and publishing
-    /// before this view was made.
+    /// executor and the check-only verifier. The unit window derives the
+    /// all-in `SUMMARY::total` from the units it actually dispatches from this
+    /// view. The full plan is also what the plan half used for purge keep-sets
+    /// and publishing before this view was made.
     filtered_plan: Arc<RepairPlan>,
     /// The up-front purge candidates, when a purge or `--print-plan` asked for
     /// them. Shared rather than cloned: the before pass hands the blocking
@@ -204,43 +203,6 @@ enum PlanOutcome {
     /// The run ends in the plan half: [`RunExit::Limit`] for a scope ceiling,
     /// [`RunExit::Success`] for `--print-plan`.
     Finished(RunExit),
-}
-
-/// The denominator for `PROGRESS total`, computed once in the plan phase.
-///
-/// The base part is `files_total`, the *full* plan: every planned base file can
-/// add one tick to `files_skipped + files_repaired + files_failed`, including
-/// the rows a fast-resume session pre-counted as skipped before the unit window.
-/// The persistent part is the work whose counters are shared with those base
-/// units — assets on the repair path, assets + mirrors + markers on the
-/// check-only path (`verify_persistent` folds one verdict per item). A plan-time
-/// omission of the base-hash source can add one refreshed marker at check time,
-/// and a prerequisite failure or an unreadable base-hash source is a single tick
-/// with no per-item unit, hence the `max(1, …)` floor.
-///
-/// `files_total` itself is deliberately untouched: it still answers `SUMMARY
-/// total`, the conditional `plan_files=` key and the base-plan side of the
-/// preflight ceiling. This value has no emitted key; only `progress_record`
-/// reads it, so an unflagged run's `PROGRESS` line stays byte-identical while
-/// `--with-persistent` can no longer push `done` past `total`.
-fn progress_total(
-    ctx: &RunCtx,
-    files_total: u64,
-    persistent: Option<&persistent::PersistentState>,
-) -> u64 {
-    let Some(state) = persistent else {
-        return files_total;
-    };
-    let plan = &state.plan;
-    let persistent_units = if ctx.check_only {
-        plan.assets.len()
-            + plan.mirrors.len()
-            + plan.markers.len()
-            + usize::from(state.base_hash_omitted)
-    } else {
-        plan.assets.len()
-    };
-    files_total.saturating_add(persistent_units.max(1) as u64)
 }
 
 /// The plan half: decide everything, touch nothing.
@@ -853,13 +815,12 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
     } else {
         (Arc::clone(&plan), 0)
     };
-    if skipped > 0 {
-        // These files were proved correct in the recorded session: count them
-        // as skipped without reading them. `SUMMARY total` keeps the full
-        // count, set from `plan.len()` below.
-        summary
-            .files_skipped
-            .fetch_add(skipped as u64, Ordering::Relaxed);
+    // These files were proved correct in the recorded session: count them as
+    // skipped without reading them. They are still part of the all-in budget,
+    // which the unit window rebuilds from its dispatch list plus these
+    // pre-counted ticks.
+    for _ in 0..skipped {
+        summary.tick_outcome(Outcome::Skipped);
     }
     // The store reports this figure separately from the ordinary
     // `files_skipped` counter: it is the contribution of the recorded session
@@ -899,8 +860,10 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
 
     // The estimate is a pure computation; the summary values it derives are
     // written once, here, in the same order and under the same conditions as
-    // before. `full_files_total` keeps `SUMMARY total` on the unfiltered plan
-    // while the byte figures describe only the files this run will read.
+    // before. `plan_file_count` keeps the unfiltered base plan while the byte
+    // figures describe only the files this run will read. The unit window
+    // later refines `total` from the units it dispatches; both figures stay on
+    // the base plan here so an early exit (print-plan, ceiling) reports one.
     let (estimate, plan_summary) = estimate_download(
         ctx,
         scan.as_deref(),
@@ -917,10 +880,11 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
     if let Some(damaged_chunks) = plan_summary.damaged_chunks {
         summary.flags.damaged_chunks = Some(damaged_chunks);
     }
-    summary.files_total = plan_summary.files_total;
-    // `SUMMARY total`, `plan_files` and the ceiling keep the base-plan figure in
-    // `files_total`; `PROGRESS` alone gets the wider denominator below.
-    summary.progress_total = progress_total(ctx, summary.files_total, persistent.as_deref());
+    // `plan_files=` is base-only; `total` starts on the same base figure so an
+    // early exit reports it. The unit window replaces `total` with the all-in
+    // tick budget once it knows which units it will dispatch.
+    summary.plan_file_count = plan_summary.plan_file_count;
+    summary.total = plan_summary.plan_file_count;
     summary.flags.limited = plan_summary.limited;
     if ctx.with_persistent {
         let (files, status, omitted) = match persistent.as_deref() {
@@ -1228,7 +1192,7 @@ fn estimate_download(
     ctx: &RunCtx,
     scan: Option<&ScanReport>,
     plan: &Arc<RepairPlan>,
-    full_files_total: u64,
+    plan_file_count: u64,
     game_dir: &Path,
     root: Option<&util::PathRoot>,
     local_map: &Arc<LocalChunkMap>,
@@ -1246,8 +1210,8 @@ fn estimate_download(
             reported_bytes: ctx.limits.download_bytes.map(|_| bytes),
             damaged_chunks: scan.map(|s| s.damaged_chunks),
             // The full work list, not the filtered one: verified files were
-            // counted as skipped above but still belong to `SUMMARY total`.
-            files_total: full_files_total,
+            // counted as skipped above but still belong to the base figure.
+            plan_file_count,
             limited: ctx.limits.is_active(),
         },
     )

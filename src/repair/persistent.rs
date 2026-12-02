@@ -261,6 +261,22 @@ pub struct PersistentState {
     pub base_hash_omitted: bool,
 }
 
+impl PersistentState {
+    /// The check-only persistent tick count: one per asset, mirror and marker
+    /// that `verify_persistent` checks, plus a possible refreshed base-hash
+    /// marker when the plan omitted its source. The floor of one covers the
+    /// unreadable-base-hash early return, which ticks once with no per-item
+    /// unit. This is the owner of the persistent half of the all-in budget.
+    pub fn planned_check_ticks(&self) -> usize {
+        let plan = &self.plan;
+        (plan.assets.len()
+            + plan.mirrors.len()
+            + plan.markers.len()
+            + usize::from(self.base_hash_omitted))
+        .max(1)
+    }
+}
+
 /// The unfiltered Sophon `rel -> md5` map: the force rule must compare against
 /// the whole base manifest, even under a scope that hides that rel.
 pub fn base_md5_map(

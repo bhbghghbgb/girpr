@@ -86,6 +86,8 @@ use futures_util::StreamExt;
 use tracing::Instrument;
 
 use crate::repair::scope::ledger::StoppedBy;
+#[cfg(test)]
+use crate::report::Outcome;
 use crate::report::Summary;
 use crate::retry::{BackoffPolicy, RetryState, retry_state};
 #[cfg(test)]
@@ -478,7 +480,7 @@ async fn file_task(ctx: Arc<FileCtx>, idx: usize, total_files: usize) {
         );
         match outcome {
             Ok(Repaired::Skipped) => {
-                ctx.summary.files_skipped.fetch_add(1, Ordering::Relaxed);
+                ctx.summary.tick_outcome(Outcome::Skipped);
             }
             Ok(Repaired::Repaired(stats)) => {
                 // The file is repaired, so its downloaded bytes are the
@@ -499,7 +501,7 @@ async fn file_task(ctx: Arc<FileCtx>, idx: usize, total_files: usize) {
                         "verified-download-bytes ceiling reached -> stopping the run"
                     );
                 }
-                ctx.summary.files_repaired.fetch_add(1, Ordering::Relaxed);
+                ctx.summary.tick_outcome(Outcome::Repaired);
                 // Which path wrote it. The disk claim of the run is
                 // "how many files were written where they lie", and
                 // this is the number that says it.
@@ -527,7 +529,7 @@ async fn file_task(ctx: Arc<FileCtx>, idx: usize, total_files: usize) {
             }
             Ok(Repaired::DryRun) | Ok(Repaired::Stopped) => {}
             Err(e) => {
-                ctx.summary.files_failed.fetch_add(1, Ordering::Relaxed);
+                ctx.summary.tick_outcome(Outcome::Failed);
                 tracing::error!("repair failed: {e:#}");
                 // `--fail-fast`: the file that failed is honestly
                 // counted and the run now stops instead of grinding
@@ -655,7 +657,7 @@ where
                 true,
             ),
         };
-        summary.files_failed.fetch_add(1, Ordering::Relaxed);
+        summary.tick_outcome(Outcome::Failed);
         tracing::error!(error = %error, "repair task failed");
         if summary.fail_fast() {
             summary.abort();

@@ -94,7 +94,7 @@ pub use cli::{Args, is_audio_none, normalize_audio_lang, parse_audio_selection};
 pub use config::{RunCtx, RunExit, RunFailure};
 pub use girpr_log::Level;
 pub use girpr_report::{
-    Ceiling, OutputFormat, Record, Summary, SummaryFlags, emit, summary_record,
+    Ceiling, Outcome, OutputFormat, Record, Summary, SummaryFlags, emit, summary_record,
 };
 pub use logging::{flush_log, init_tracing, log_file_announcement};
 pub use repair::run;

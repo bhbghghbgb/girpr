@@ -25,9 +25,10 @@
 //! ones, so the `SUMMARY`/`PROGRESS` counters read the same as a repair run.
 
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use std::sync::atomic::Ordering;
 
-use crate::report::Summary;
+use crate::report::{Outcome, Summary};
 use crate::util;
 
 use crate::repair::persistent::{self, PersistentState};
@@ -243,9 +244,9 @@ where
 /// executor's one ticker sees the same live figures the check path always used.
 pub(in crate::repair) fn record_check(summary: &Summary, outcome: &CheckOutcome) {
     if outcome.ok {
-        summary.files_skipped.fetch_add(1, Ordering::Relaxed);
+        summary.tick_outcome(Outcome::Skipped);
     } else {
-        summary.files_failed.fetch_add(1, Ordering::Relaxed);
+        summary.tick_outcome(Outcome::Failed);
     }
 }
 
@@ -342,7 +343,7 @@ pub fn verify_persistent(
                 error = %format!("{e:#}"),
                 "CHECK fail: persistent base hash source unreadable"
             );
-            summary.files_failed.fetch_add(1, Ordering::Relaxed);
+            summary.tick_outcome(Outcome::Failed);
             return 1;
         }
     };
@@ -422,10 +423,10 @@ pub fn verify_persistent(
 /// as `CHECK fail` and none is silently skipped.
 fn record_persistent(summary: &Summary, bad: &mut u64, intact: bool, warn: impl FnOnce()) {
     if intact {
-        summary.files_skipped.fetch_add(1, Ordering::Relaxed);
+        summary.tick_outcome(Outcome::Skipped);
     } else {
         *bad += 1;
-        summary.files_failed.fetch_add(1, Ordering::Relaxed);
+        summary.tick_outcome(Outcome::Failed);
         warn();
     }
 }

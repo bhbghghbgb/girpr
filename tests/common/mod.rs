@@ -47,6 +47,19 @@ mod digest;
 
 pub use digest::md5hex;
 
+/// The all-in invariant every repair test shares: the outcome ticks moved so
+/// far must fit inside the one `total` both records report. This is what a
+/// persistent unit used to break by adding `done` without widening `total`.
+pub fn assert_done_within_total(s: &girpr::Summary) {
+    let done = s.done();
+    assert!(
+        done <= s.total,
+        "done={done} exceeds total={}: {}",
+        s.total,
+        girpr::test_support::progress_record(s).text()
+    );
+}
+
 /// How the child's stdout is handled by [`run_binary_with`]. Every policy
 /// still collects stderr and cleans up the run lock; only the stdout seam
 /// differs, which is what the closed-consumer case is testing.

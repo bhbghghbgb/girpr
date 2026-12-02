@@ -409,7 +409,7 @@ pub fn validate_chunk_ranges(file: &PlannedFile) -> Result<()> {
 /// deleted by `--purge-*` (docs/01: blacklisted entries are never deleted).
 ///
 /// A path outside `scope` is dropped **here**, before the plan exists, so
-/// `files_total`, the unit executor and `expected_rels()` all see the same
+/// `plan_file_count`, the unit executor and `expected_rels()` all see the same
 /// narrowed world. Dropping it later instead would leave the purge with a
 /// *narrower* keep-set than an unfiltered run.
 pub fn build_plan(

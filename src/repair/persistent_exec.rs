@@ -12,6 +12,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+#[cfg(test)]
 use std::sync::atomic::Ordering;
 
 use anyhow::{Context, anyhow};
@@ -26,7 +27,7 @@ use walkdir::WalkDir;
 
 use super::persistent::PersistentState;
 use crate::config::{RunCtx, RunFailure};
-use crate::report::{StoppedBy, Summary};
+use crate::report::{Outcome, StoppedBy, Summary};
 use crate::util;
 
 /// What happened to one planned asset. A stop is its own outcome: no file
@@ -63,7 +64,7 @@ pub(super) async fn download_one(
         Ok(target) => target,
         Err(e) => {
             tracing::error!(path = %asset.rel, error = %format!("{e:#}"), "persistent path refused");
-            summary.files_failed.fetch_add(1, Ordering::Relaxed);
+            summary.tick_outcome(Outcome::Failed);
             return AssetOutcome::Failed;
         }
     };
@@ -71,7 +72,7 @@ pub(super) async fn download_one(
     // An intact target is a pure no-op: no reservation, no request, no write.
     if hotfix_is_intact(&row, &target) {
         tracing::debug!(path = %asset.rel, "persistent file is already intact");
-        summary.files_skipped.fetch_add(1, Ordering::Relaxed);
+        summary.tick_outcome(Outcome::Skipped);
         return AssetOutcome::Skipped;
     }
     tracing::info!(
@@ -127,7 +128,7 @@ pub(super) async fn download_one(
                 if !summary.settle_download_bytes(bytes) {
                     summary.stop(StoppedBy::VerifiedDownload);
                 }
-                summary.files_repaired.fetch_add(1, Ordering::Relaxed);
+                summary.tick_outcome(Outcome::Repaired);
                 if let DownloadOutcome::TempFallback { path, .. } = outcome {
                     tracing::warn!(
                         path = %path.display(),
@@ -138,7 +139,7 @@ pub(super) async fn download_one(
             } else {
                 // A concurrent task may have published the same rel first.
                 summary.adjust_download_bytes(-(i64::try_from(bytes).unwrap_or(i64::MAX)));
-                summary.files_skipped.fetch_add(1, Ordering::Relaxed);
+                summary.tick_outcome(Outcome::Skipped);
                 AssetOutcome::Skipped
             }
         }
@@ -153,7 +154,7 @@ pub(super) async fn download_one(
                 error = %format!("{e:#}"),
                 "persistent file failed its download or digest gate"
             );
-            summary.files_failed.fetch_add(1, Ordering::Relaxed);
+            summary.tick_outcome(Outcome::Failed);
             if summary.fail_fast() {
                 summary.abort();
             }
