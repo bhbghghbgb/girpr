@@ -1246,7 +1246,7 @@ async fn a_mirror_file_out_of_scope_exits_one() {
 }
 
 /// A fixture whose one base file is the streaming source the persistent marker
-/// hashes. The repair loop can therefore correct or create it before post.
+/// hashes. The unit window can therefore correct or create it before post.
 fn streaming_source_fixture(source: &[u8]) -> girpr_test_fixtures::GameFixture {
     build_fixture_spec(&girpr_test_fixtures::FixtureSpec::new(vec![
         girpr_test_fixtures::FileSpec::new(

@@ -1315,8 +1315,9 @@ machine above is the visual index of that flow: `session::prepare` →
 ```
 main shim → run() → [PLAN: metadata → REPORT → manifest fan-out → build_plan
 → scan → ceilings → PLAN] → [EXECUTE: mkdir → lock → audio → stale sweep → relocate AV
-→ purge-before → check or purge-only early return, else limits + additive persistent repair
-→ per-file repair (in-place tiers or temp resume)
+→ purge-before → purge-only early return; check-only returns from the one unit executor
+in verify-only mode, else repair: persistent-asset + base-file units in one bounded
+--jobs window, one ticker and one ceiling install
 → post: audio → purge-after → mirrors → markers → config.ini LAST] → SUMMARY → flush → exit code
 ```
 

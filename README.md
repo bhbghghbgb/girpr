@@ -179,6 +179,9 @@ other documents point here rather than restate the values.
   fails fatally prints `FATAL` instead and has no `SUMMARY` (see the flow above).
   `--output json` emits the same records in the same order as NDJSON objects,
   each carrying an `event` name.
+  `PROGRESS total=` is the base plan's file count and stays there: with `--with-persistent`,
+  surviving persistent units also count toward `done`, `skipped`, `repaired` and `failed`,
+  so `done` can exceed `total` on such a run.
   A **scoped or limited** run appends conditional keys to that line
   (`scoped=1`, `config_bumped=0`, `plan_files=…`, `limited=1`, …). Every one is
   emitted **only** when its flag is active, so an unflagged run's `SUMMARY` is
