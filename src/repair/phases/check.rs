@@ -408,7 +408,7 @@ pub(in crate::repair) enum DigestSource<'a> {
 
 /// Why one checked file is damaged. Each shape has its own fields, and the
 /// caller has the one warn site for all of them.
-enum CheckFailure {
+pub(in crate::repair) enum CheckFailure {
     /// The rel escaped the game dir (defence in depth; `build_plan` already
     /// refused an escaping rel).
     PathEscaped(String),
@@ -436,12 +436,12 @@ enum CheckFailure {
 pub(in crate::repair) struct CheckOutcome {
     /// The file matched the manifest: present, the declared length, the
     /// declared digest.
-    ok: bool,
+    pub(in crate::repair) ok: bool,
     /// The chunks the scan found wrong where they belong, on a scanned
     /// mismatch.
-    damaged_chunks: Option<u64>,
+    pub(in crate::repair) damaged_chunks: Option<u64>,
     /// The failure shape, for the caller's one warn site. `None` when `ok`.
-    failure: Option<CheckFailure>,
+    pub(in crate::repair) failure: Option<CheckFailure>,
 }
 
 impl CheckOutcome {

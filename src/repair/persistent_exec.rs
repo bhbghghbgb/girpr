@@ -25,113 +25,9 @@ use reqwest::Client;
 use walkdir::WalkDir;
 
 use super::persistent::PersistentState;
-use super::session::{Recorder, RecorderOutcome, note_outcome};
 use crate::config::{RunCtx, RunFailure};
 use crate::report::{StoppedBy, Summary};
 use crate::util;
-
-/// Execute the persistent half: cheap prerequisites first, then one full-file
-/// download per planned asset.
-///
-/// `summary` is taken by value and returned, like `file::repair_all`, because
-/// the bounded window drives tasks that share the atomics. The caller installs
-/// the runtime ceilings before this call (through `run_repair`'s normal path)
-/// so every byte charged here is bounded by the same meters as a base byte.
-pub(crate) async fn repair(
-    ctx: &RunCtx,
-    http: &Client,
-    game_dir: &Path,
-    exe_file_name: &str,
-    state: &PersistentState,
-    mut summary: Summary,
-    recorder: Option<&Recorder>,
-) -> Summary {
-    // A read-only run lists the work, spends no byte and touches no tree.
-    // `--check-only` returned before this call; `--dry-run` reaches it.
-    if ctx.readonly() {
-        for asset in &state.plan.assets {
-            tracing::info!(
-                path = %asset.rel,
-                bytes = asset.size,
-                "would repair persistent file"
-            );
-        }
-        return summary;
-    }
-
-    if let Err(e) = prerequisites(game_dir, exe_file_name) {
-        tracing::error!(
-            error = %format!("{e:#}"),
-            "persistent prerequisites failed; no hotfix was attempted"
-        );
-        summary.files_failed.fetch_add(1, Ordering::Relaxed);
-        summary.flags.persistent_repaired = Some(0);
-        summary.flags.persistent_failed = Some(1);
-        return summary;
-    }
-
-    let shared = Arc::new(summary);
-    // The shared window's futures are `'static`: the per-run inputs are cloned
-    // once into shared values, not borrowed from this stack frame per asset.
-    let assets: Arc<[PersistentAsset]> = state.plan.assets.iter().cloned().collect();
-    let backoff = Arc::new(ctx.backoff.clone());
-    let http = Arc::new(http.clone());
-    let game_dir = Arc::new(game_dir.to_path_buf());
-    let task_shared = Arc::clone(&shared);
-    let task_assets = Arc::clone(&assets);
-    // `--jobs` is the file-task window; a smaller value simply serialises more.
-    // This phase's failures are counted inside `download_one`; a task that
-    // never reported is collected here with the same policy.
-    let outcomes = girpr_async_join::join_indices(
-        assets.len(),
-        ctx.jobs,
-        girpr_async_join::Wording::new("persistent file", girpr_async_join::DEFAULT_FALLBACK),
-        move |i| {
-            let shared = Arc::clone(&task_shared);
-            let backoff = Arc::clone(&backoff);
-            let http = Arc::clone(&http);
-            let game_dir = Arc::clone(&game_dir);
-            let assets = Arc::clone(&task_assets);
-            async move {
-                let outcome =
-                    download_one(&backoff, &http, game_dir.as_path(), &assets[i], &shared).await;
-                (i, Ok::<AssetOutcome, tokio::task::JoinError>(outcome))
-            }
-        },
-    )
-    .await;
-    for (i, outcome) in outcomes.into_iter().enumerate() {
-        // A hotfix whose own gate passed earns a row like a base file: an
-        // intact target, or a download that passed `verify_manifest_bytes`.
-        // A stop, a failure or a lost task never verified any bytes.
-        match &outcome {
-            Ok(AssetOutcome::Skipped) => {
-                note_outcome(recorder, &assets[i].rel, RecorderOutcome::Skipped)
-            }
-            Ok(AssetOutcome::Repaired) => {
-                note_outcome(recorder, &assets[i].rel, RecorderOutcome::Repaired)
-            }
-            _ => {}
-        }
-        if let Err(girpr_async_join::JoinOutcome::Lost { why }) = outcome {
-            let why = why.unwrap_or_else(|| "the persistent file task did not report".to_string());
-            shared.files_failed.fetch_add(1, Ordering::Relaxed);
-            tracing::error!(
-                path = %assets[i].rel,
-                error = %why,
-                "persistent file task did not report"
-            );
-            if shared.fail_fast() {
-                shared.abort();
-            }
-        }
-    }
-
-    let mut summary = Arc::try_unwrap(shared).unwrap_or_else(|a| a.snapshot());
-    summary.flags.persistent_repaired = Some(summary.files_repaired.load(Ordering::Relaxed));
-    summary.flags.persistent_failed = Some(summary.files_failed.load(Ordering::Relaxed));
-    summary
-}
 
 /// What happened to one planned asset. A stop is its own outcome: no file
 /// failure is added, because `stopped=` is the run's reason (exit 5).
@@ -290,7 +186,7 @@ fn target_of_checked(game_dir: &Path, asset: &PersistentAsset) -> anyhow::Result
 ///
 /// Every path is resolved through `contained_join`, so a crafted exe stem or a
 /// symlink inside the install cannot turn a prerequisite into an escape.
-fn prerequisites(game_dir: &Path, exe_file_name: &str) -> Result<(), RunFailure> {
+pub(super) fn prerequisites(game_dir: &Path, exe_file_name: &str) -> Result<(), RunFailure> {
     let (persistent_tree, streaming_tree) = tree_rels(exe_file_name)
         .map_err(|e| RunFailure::write(anyhow!("persistent exe name: {e}")))?;
     let persistent_dir = join(game_dir, &persistent_tree).map_err(RunFailure::write)?;

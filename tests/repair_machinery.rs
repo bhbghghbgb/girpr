@@ -51,15 +51,19 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use crate::common::{
     ChunkSpec, FileSpec, FixtureSpec, Lies, MockOpts, MockServer, build_fixture_spec, ctx_for,
     field, lay_out, md5hex, scope, set_mtime, stamp_ago, stamp_ahead, temp_dir,
 };
-use girpr::test_support::{RepairDiagnostics, summary_record, take_repair_diagnostics};
+use girpr::test_support::{
+    ManifestKind, RepairDiagnostics, persistent_dispatch, persistent_override, summary_record,
+    take_repair_diagnostics,
+};
 use girpr::{RunExit, Summary};
+use girpr_loopback_mock::{Reply, ScriptedServer};
 use girpr_repair_policy::RepairMode;
 use girpr_tempdir::TempDir;
 
@@ -1667,4 +1671,186 @@ async fn the_trace_logs_download_records_agree_with_the_servers_request_log() {
         "the trace log's download records must agree with the server's request log"
     );
     assert!(!asked.is_empty(), "the case has to download something");
+}
+
+// ---------------------------------------------------------------------------
+// the fused unit window
+// ---------------------------------------------------------------------------
+
+/// One dispatcher row: a single 64-byte hotfix at a `StreamingAssets` rel.
+/// The digest is the committed `hotfix_a.blk` fixture's, so the download gate
+/// is the real one.
+fn overlap_manifest() -> Vec<u8> {
+    b"{\"remoteName\":\"blocks/00/11111111.blk\",\
+      \"md5\":\"b2d3f56bc197fd985d5965079b5e7148\",\
+      \"hash\":\"f7c67301db6713f0\",\"fileSize\":64}\n"
+        .to_vec()
+}
+
+/// The three manifests come from `manifests`; every CDN prefix points at the
+/// hotfix server so the one planned asset resolves to a request we can count.
+fn overlap_dispatch(
+    manifests: &ScriptedServer,
+    hotfix_base: &str,
+    body: &[u8],
+) -> girpr::test_support::DispatchInfo {
+    let mut info = persistent_dispatch(
+        manifests.base(),
+        "GenshinImpact",
+        [
+            (ManifestKind::Res, "res.ndjson", body),
+            (ManifestKind::Data, "data.ndjson", body),
+            (ManifestKind::Silence, "silence.ndjson", body),
+        ],
+    );
+    info.client_game_res_url = format!("{hotfix_base}/game_res");
+    info.client_design_data_url = format!("{hotfix_base}/design_data");
+    info.client_silence_data_url = format!("{hotfix_base}/silence_data");
+    info.client_audio_assets_url = format!("{hotfix_base}/audio_assets");
+    info
+}
+
+/// One run of the fused window: one base chunk that has to be fetched and one
+/// hotfix that has to be downloaded. The base chunk's first body is held at a
+/// condvar so it stays outstanding while the test observes the hotfix route.
+///
+/// No wall-clock sleep decides the outcome: the hook signals when it is
+/// holding the chunk, and the test releases it only after the observation it
+/// is asserting. The deadlines are hang guards that fail a stuck seam instead
+/// of hanging the suite; they are never a timing assertion.
+async fn overlap_case(jobs: usize) {
+    const HOTFIX_A: &[u8] =
+        include_bytes!("fixtures/persistent_inputs/samples/fixtures/hotfix_a.blk");
+    let body = overlap_manifest();
+    let spec = FixtureSpec::new(vec![FileSpec::new(
+        "game/overlap.dat",
+        vec![chunk("overlap_chunk", 0x41, 64, 0)],
+    )]);
+
+    // (the first chunk body is stalled, the test has released it)
+    let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let hook_gate = Arc::clone(&gate);
+    let opts = MockOpts {
+        on_first_chunk: Some(Arc::new(move || {
+            let (lock, cv) = &*hook_gate;
+            let mut state = lock.lock().unwrap();
+            state.0 = true;
+            cv.notify_all();
+            while !state.1 {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    break;
+                }
+                state = cv.wait_timeout(state, left).unwrap().0;
+            }
+        })),
+        ..Default::default()
+    };
+
+    let rig = Rig::start_with(&spec, opts).await;
+    let manifests = ScriptedServer::start(vec![
+        Reply::new(200, body.clone()),
+        Reply::new(200, body.clone()),
+        Reply::new(200, body.clone()),
+    ]);
+    let hotfix = ScriptedServer::start(vec![Reply::new(200, HOTFIX_A)]);
+    let mut ctx = ctx_for(rig.game(), &rig.mock, jobs);
+    ctx.with_persistent = true;
+    ctx.persistent_dispatch_override = Some(persistent_override(overlap_dispatch(
+        &manifests,
+        hotfix.base(),
+        &body,
+    )));
+    // `girpr::run` is not `Send` (its manifest fetch holds a boxed future), so
+    // the run gets its own thread and current-thread runtime. The mock servers
+    // live on their own runtimes, so the stalled chunk does not stall the run.
+    let run = std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(crate::common::run(ctx))
+    });
+
+    // Wait for the stall signal, not for a duration. The waiter runs on the
+    // blocking pool so it cannot starve the runtime driving the mock and the
+    // repair tasks.
+    let waiter = Arc::clone(&gate);
+    tokio::task::spawn_blocking(move || {
+        let (lock, cv) = &*waiter;
+        let mut state = lock.lock().unwrap();
+        while !state.0 {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "the base chunk body was never reached");
+            state = cv.wait_timeout(state, left).unwrap().0;
+        }
+    })
+    .await
+    .unwrap();
+
+    if jobs == 1 {
+        // The old sequential order: every persistent unit finished (and its
+        // request was issued) before the first base chunk was served.
+        assert!(
+            hotfix.hits() >= 1,
+            "jobs=1: the hotfix request precedes the base chunk"
+        );
+        assert!(
+            rig.game()
+                .join("GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/11111111.blk")
+                .exists(),
+            "jobs=1: the hotfix unit finished before the base chunk was served"
+        );
+    } else {
+        // The overlap: the base chunk is still outstanding, yet the hotfix
+        // unit has started and its request is observable. A sequential list
+        // cannot produce this observation because the base chunk never opens
+        // until the hotfix unit is finished.
+        while hotfix.hits() == 0 {
+            assert!(
+                Instant::now() < deadline,
+                "jobs>=2: no hotfix request while the base chunk is held"
+            );
+            std::thread::yield_now();
+        }
+    }
+
+    {
+        let (lock, cv) = &*gate;
+        let mut state = lock.lock().unwrap();
+        state.1 = true;
+        cv.notify_all();
+    }
+
+    let (summary, code) = run.join().unwrap().expect("the fused run completes");
+    assert_eq!(
+        code,
+        RunExit::Success,
+        "{}",
+        summary_record(&summary, code.code()).text()
+    );
+    assert_eq!(hotfix.hits(), 1, "one hotfix asset, one request");
+    assert_eq!(rig.mock.chunk_hits(), vec!["overlap_chunk".to_string()]);
+    assert_eq!(rig.read("game/overlap.dat"), lay_out(&spec.new[0].chunks));
+    assert_eq!(
+        rig.read("GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/11111111.blk"),
+        HOTFIX_A
+    );
+    assert_eq!(summary.flags.persistent_repaired, Some(1));
+    assert_eq!(summary.flags.persistent_failed, Some(0));
+    assert_eq!(
+        summary
+            .files_repaired
+            .load(std::sync::atomic::Ordering::Relaxed),
+        2
+    );
+}
+
+/// At `jobs = 1` the flat window is the old sequential order; at `jobs = 2`
+/// the hotfix request is observed while a base chunk is still outstanding.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn persistent_and_base_units_overlap_only_above_one_job() {
+    overlap_case(1).await;
+    overlap_case(2).await;
 }

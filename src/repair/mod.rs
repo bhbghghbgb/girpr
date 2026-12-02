@@ -51,6 +51,7 @@
 use girpr_audio as audio;
 pub(crate) mod diagnostics;
 pub(crate) mod file;
+mod jobs;
 pub(crate) mod persistent;
 pub(crate) mod persistent_exec;
 pub mod phases;
@@ -1418,43 +1419,34 @@ async fn execute_phase(
         .await;
     }
 
-    // 6a. persistent full-file repair. The master flag gated this state in the
-    // plan half; `--purge-only` returned above and a read-only run only lists
-    // the work (the helper handles that branch itself). Prerequisites and hotfix
-    // bytes land here, before the base repair and the post phase.
+    // 6. one fused, bounded window over persistent assets and base files. The
+    // flat order is the old sequential order (every hotfix, then every base
+    // file); with `--jobs > 1` the two kinds overlap. The executor installs the
+    // run's ceilings exactly once, starts the one progress ticker, and returns
+    // an owned `Summary`. Prerequisites are its barrier before any hotfix byte;
+    // `--dry-run` units stop before writes. Everything after the window (flags,
+    // failed-file gate, post, store) stays as it was.
+    let mut units = Vec::new();
     if let Some(state) = persistent.as_deref() {
-        install_run_limits(ctx, &mut summary);
-        summary = persistent_exec::repair(
-            ctx,
-            &http,
-            &game_dir,
-            &meta.config.exe_file_name,
-            state,
-            summary,
-            recorder.as_ref(),
-        )
-        .await;
+        units.extend((0..state.plan.assets.len()).map(jobs::Unit::PersistentAsset));
     }
-
-    // 6. repair files (bounded file parallelism, sequential chunks per file).
-    summary = run_repair(
+    units.extend((0..filtered_plan.len()).map(jobs::Unit::GameFile));
+    summary = jobs::run_units(
         ctx,
-        file::RepairInputs {
+        jobs::UnitInputs {
             http,
             game_dir: game_dir.to_path_buf(),
             root,
-            plan: Arc::clone(&filtered_plan),
+            filtered_plan,
             local_map,
             scan,
-            summary,
+            exe_file_name: meta.config.exe_file_name.clone(),
+            persistent: persistent.clone(),
             recorder: recorder.clone(),
-            jobs: ctx.jobs,
-            chunk_window: ctx.chunk_window,
-            dry_run: ctx.dry_run,
-            output: ctx.output,
-            repair_mode: ctx.repair_mode,
-            backoff: ctx.backoff.clone(),
         },
+        units,
+        jobs::Purpose::Repair,
+        summary,
     )
     .await;
     // `apply_run_flags` still fills every flag and records a hard stop in
@@ -1847,25 +1839,6 @@ fn install_run_limits(ctx: &RunCtx, summary: &mut Summary) {
     summary.set_verified_write_limit(ctx.limits.verified_write_bytes);
     summary.set_ram_limit(ctx.limits.ram_bytes);
     summary.set_fail_fast(ctx.fail_fast);
-}
-
-/// Step 6: the repair loop.
-///
-/// `repair_all` sizes its `PROGRESS total` from the plan it is handed, which is
-/// the fast-resume-filtered view: verified files are not attempted and do not
-/// appear in that total. `SUMMARY total` was fixed earlier from the full plan,
-/// so the two figures differ only when a session was actually reused.
-async fn run_repair(ctx: &RunCtx, mut inputs: file::RepairInputs) -> Summary {
-    install_run_limits(ctx, &mut inputs.summary);
-    tracing::info!(
-        mode = ctx.repair_mode.as_str(),
-        ram_budget = ?ctx.ram_budget(),
-        "repair mode"
-    );
-    let timer = PhaseTimer::start("repair");
-    let summary = file::repair_all(inputs).await;
-    timer.finish();
-    summary
 }
 
 /// Step 7: the post phase.

@@ -75,11 +75,14 @@ use std::fs::File;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
+#[cfg(test)]
 use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime};
 
 use anyhow::Result;
+#[cfg(test)]
 use futures_util::StreamExt;
+#[cfg(test)]
 use tracing::Instrument;
 
 use crate::repair::scope::ledger::StoppedBy;
@@ -88,11 +91,14 @@ use crate::retry::{BackoffPolicy, RetryState, retry_state};
 #[cfg(test)]
 use crate::sophon::SophonChunk;
 use crate::util;
+#[cfg(test)]
 use girpr_chunk_cost::nonneg;
 use girpr_repair_policy::{Mode, RepairMode, resolve_mode};
 use girpr_util_io::{PIECE, copy_within_bounded, scratch as scratch_buf, zero_bounded};
 
-use super::session::{Recorder, RecorderOutcome, note_outcome};
+use super::session::Recorder;
+#[cfg(test)]
+use super::session::{RecorderOutcome, note_outcome};
 use crate::repair::scan::ScanReport;
 use girpr_chunk_verify::Verdict;
 use girpr_repair_plan::{FileId, LocalChunkMap, PlannedFile, RepairPlan, validate_chunk_ranges};
@@ -338,6 +344,10 @@ struct FileWrites {
 
 /// Everything the repair loop needs, grouped so the signature names one phase
 /// rather than twelve inputs.
+///
+/// The old whole-plan driver below is now a test seam: production dispatches
+/// individual files through [`repair_one_file`] from the fused unit window.
+#[cfg(test)]
 pub(crate) struct RepairInputs {
     pub(super) http: reqwest::Client,
     pub(super) game_dir: PathBuf,
@@ -366,6 +376,7 @@ pub(crate) struct RepairInputs {
 /// `output` rides along rather than being read from a global: the progress
 /// ticker this spawns emits records, and a record's plane has to come from the
 /// same place the rest of the run's does.
+#[cfg(test)]
 pub async fn repair_all(inputs: RepairInputs) -> Summary {
     let RepairInputs {
         http,
@@ -430,6 +441,7 @@ pub async fn repair_all(inputs: RepairInputs) -> Summary {
 /// The task body returns `()`, so its failure is a panic or a cancellation and
 /// surfaces as a [`tokio::task::JoinError`] in [`join_file_tasks`]; an
 /// `anyhow::Error` from the repair itself is counted here, as a failed file.
+#[cfg(test)]
 async fn file_task(ctx: Arc<FileCtx>, idx: usize, total_files: usize) {
     // Each file task gets a `file{seq,total,task,path}` span so its progress
     // can be grouped in logs; `task` is the tokio async-task id (stable across
@@ -566,6 +578,7 @@ fn arm_file_panic_gate() -> tokio::sync::oneshot::Receiver<()> {
 /// `files_failed == 0`: the run would bump `config.ini` and exit `0` with that
 /// file unrepaired, which is the launcher-desync failure the post-phase
 /// ordering exists to prevent.
+#[cfg(test)]
 async fn join_file_tasks<F, Fut>(total_files: usize, jobs: usize, summary: &Summary, mut spawn: F)
 where
     F: FnMut(usize) -> Fut,
@@ -673,32 +686,32 @@ where
 /// spend allowance that has already been used.
 #[derive(Clone)]
 pub(super) struct FileCtx {
-    game_dir: PathBuf,
+    pub(super) game_dir: PathBuf,
     /// The install root resolved once for the whole repair loop.
     ///
     /// `None` means the base itself could not be resolved; `repair_one_file`
     /// then falls back to `contained_join`, keeping the per-file refusal and
     /// its message.
-    root: Option<util::PathRoot>,
-    http: reqwest::Client,
+    pub(super) root: Option<util::PathRoot>,
+    pub(super) http: reqwest::Client,
     /// Decode contexts reused across this run's chunk fetches. The pool grows
     /// to the number of chunks in flight and then stops allocating.
-    decoders: Arc<girpr_fetch::sophon::DecodePool>,
-    plan: Arc<RepairPlan>,
-    local_map: Arc<LocalChunkMap>,
+    pub(super) decoders: Arc<girpr_fetch::sophon::DecodePool>,
+    pub(super) plan: Arc<RepairPlan>,
+    pub(super) local_map: Arc<LocalChunkMap>,
     /// The plan-phase scan, when `--scan` ran. Shared by every file task.
-    scan: Option<Arc<ScanReport>>,
-    summary: Arc<Summary>,
+    pub(super) scan: Option<Arc<ScanReport>>,
+    pub(super) summary: Arc<Summary>,
     /// Fast-resume recorder, `None` unless a writable session opted in.
-    recorder: Option<Recorder>,
-    dry_run: bool,
+    pub(super) recorder: Option<Recorder>,
+    pub(super) dry_run: bool,
     /// How each file is repaired.
-    repair_mode: RepairMode,
+    pub(super) repair_mode: RepairMode,
     /// Concurrent chunk writes inside this file. Independent of `jobs`.
-    chunk_window: usize,
+    pub(super) chunk_window: usize,
     /// Retry wait policy: production uses exponential backoff with jitter,
     /// tests use [`BackoffPolicy::none`] so retries are instant.
-    backoff: BackoffPolicy,
+    pub(super) backoff: BackoffPolicy,
 }
 
 /// The manifest-relative path whose file task panics in tests.
