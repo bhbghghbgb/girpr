@@ -21,7 +21,7 @@ use anyhow::Error;
 use futures_util::StreamExt;
 use girpr_chunk_cost::nonneg;
 use girpr_persistent_plan::PersistentAsset;
-use girpr_repair_plan::{LocalChunkMap, RepairPlan};
+use girpr_repair_plan::{FileId, LocalChunkMap, RepairPlan};
 use tracing::Instrument;
 
 use super::diagnostics::DiagnosticsOwner;
@@ -29,9 +29,10 @@ use super::file::{self, ChunkStats, FileCtx, Repaired};
 use super::install_run_limits;
 use super::persistent::PersistentState;
 use super::persistent_exec::{self, AssetOutcome};
+use super::phases::check::{self, CheckOutcome, DigestSource};
 use super::scan::ScanReport;
 use super::session::{Recorder, RecorderOutcome, note_outcome};
-use crate::config::RunCtx;
+use crate::config::{RunCtx, RunFailure};
 use crate::phase::PhaseTimer;
 use crate::report::{OutputFormat, ProgressGuard, StoppedBy, Summary};
 use crate::retry::BackoffPolicy;
@@ -44,15 +45,12 @@ pub(super) enum Unit {
     GameFile(usize),
     /// A hotfix asset, by index into the persistent plan's deduped assets.
     PersistentAsset(usize),
-    /// The mirror + marker block. Check mode only; routed by the check-fusion
-    /// commit, which also replaces the sequential `verify_persistent`.
-    #[allow(dead_code)]
+    /// The mirror + marker block. Check mode only: one synchronous unit that
+    /// calls the unchanged `check::verify_persistent` whole.
     PersistentBlock,
 }
 
-/// What the window is for. Check-only still takes its old path in this commit;
-/// the variant is defined here so the executor already has the right shape.
-#[allow(dead_code)] // Purpose::Check is constructed by the check-fusion commit.
+/// What the window is for.
 #[derive(Clone, Copy)]
 pub(super) enum Purpose {
     Repair,
@@ -76,6 +74,17 @@ pub(super) enum UnitOutcome {
     Failed(Error),
 }
 
+/// What one check unit reports to the fold.
+///
+/// A base file carries its whole verdict so counters can move on completion
+/// while the `CHECK fail` line waits for plan order. The persistent block is
+/// deliberately one unit: `verify_persistent` emits its own warnings and folds
+/// its own counters synchronously, so only its bad count crosses back here.
+enum CheckUnitOutcome {
+    GameFile(usize, CheckOutcome),
+    PersistentBlock(u64),
+}
+
 /// Everything one unit needs, built once per run.
 ///
 /// `file` is the same shared [`FileCtx`] `repair_all` builds: the large inputs
@@ -85,8 +94,8 @@ pub(super) struct UnitCtx {
     file: Arc<FileCtx>,
     http: reqwest::Client,
     game_dir: PathBuf,
-    /// Re-read by the check-only `PersistentBlock` unit in a later commit.
-    #[allow(dead_code)]
+    /// Re-read by the check-only `PersistentBlock` unit (the base hash marker
+    /// is checked against the same source publish would use).
     exe_file_name: String,
     /// Used to decide whether the persistent `SUMMARY` group applies at all.
     persistent: Option<Arc<PersistentState>>,
@@ -123,51 +132,61 @@ struct Tallies {
 
 /// Drive one flat window of units and return an **owned** `Summary`.
 ///
-/// The run's ceilings are installed here and nowhere else, before any unit
-/// starts; one `ProgressGuard` owns the one ticker and is dropped before the
-/// final snapshot. Counter folds happen as units complete so the ticker sees
-/// them live. A failed unit is counted, never fatal; fail-fast stops new units
-/// from starting, and a task that never reported (`JoinOutcome::Failed` or
-/// `JoinOutcome::Lost`) counts as one more failed file.
+/// One `ProgressGuard` owns the one ticker for either purpose and is dropped
+/// before the final snapshot. Counter folds happen as units complete so the
+/// ticker sees them live; check warnings wait for unit input order.
+///
+/// Repair installs the run's ceilings exactly once, counts a failed unit
+/// without making it fatal, and stops starting new units on fail-fast. Check
+/// installs no ceiling (its ceiling is a plan-phase preflight) and treats a
+/// task that panicked or never reported as fatal: the file was never shown to
+/// be bad, so a broken verifier is a run failure (exit 3), never damage.
 pub(super) async fn run_units(
     ctx: &RunCtx,
     inputs: UnitInputs,
     units: Vec<Unit>,
     purpose: Purpose,
     mut summary: Summary,
-) -> Summary {
-    // The one ceiling install. Setting the same values twice was harmless, but
-    // it made the persistent pass's snapshot point load-bearing; a fused fold
-    // has exactly one install, before the first unit.
-    install_run_limits(ctx, &mut summary);
-    tracing::info!(
-        mode = ctx.repair_mode.as_str(),
-        ram_budget = ?ctx.ram_budget(),
-        "repair mode"
-    );
-    let timer = PhaseTimer::start("repair");
-
-    // Persistent prerequisites are a real barrier before any hotfix byte. A
-    // dry run only lists the work: it skips the prerequisite writes and each
-    // persistent unit stops before its own request (see `dispatch_unit`).
+) -> Result<Summary, RunFailure> {
+    let timer = PhaseTimer::start(match purpose {
+        Purpose::Check => "check",
+        Purpose::Repair => "repair",
+    });
     let mut prereq_failed = false;
     let mut units = units;
-    if inputs.persistent.is_some()
-        && !ctx.dry_run
-        && matches!(purpose, Purpose::Repair)
-        && let Err(e) = persistent_exec::prerequisites(&inputs.game_dir, &inputs.exe_file_name)
-    {
-        tracing::error!(
-            error = %format!("{e:#}"),
-            "persistent prerequisites failed; no hotfix was attempted"
+
+    if matches!(purpose, Purpose::Repair) {
+        // The one ceiling install. Setting the same values twice was harmless,
+        // but it made the persistent pass's snapshot point load-bearing; a
+        // fused fold has exactly one install, before the first unit. Check-only
+        // never installed these, and copying them here would drift the
+        // conditional SUMMARY keys of a run that only verifies.
+        install_run_limits(ctx, &mut summary);
+        tracing::info!(
+            mode = ctx.repair_mode.as_str(),
+            ram_budget = ?ctx.ram_budget(),
+            "repair mode"
         );
-        summary.files_failed.fetch_add(1, Ordering::Relaxed);
-        summary.flags.persistent_repaired = Some(0);
-        summary.flags.persistent_failed = Some(1);
-        prereq_failed = true;
-        // The base files are still repairable; only the hotfix bytes are
-        // withheld. This is what the old sequential passes did.
-        units.retain(|u| !matches!(u, Unit::PersistentAsset(_)));
+
+        // Persistent prerequisites are a real barrier before any hotfix byte. A
+        // dry run only lists the work: it skips the prerequisite writes and each
+        // persistent unit stops before its own request (see `dispatch_unit`).
+        if inputs.persistent.is_some()
+            && !ctx.dry_run
+            && let Err(e) = persistent_exec::prerequisites(&inputs.game_dir, &inputs.exe_file_name)
+        {
+            tracing::error!(
+                error = %format!("{e:#}"),
+                "persistent prerequisites failed; no hotfix was attempted"
+            );
+            summary.files_failed.fetch_add(1, Ordering::Relaxed);
+            summary.flags.persistent_repaired = Some(0);
+            summary.flags.persistent_failed = Some(1);
+            prereq_failed = true;
+            // The base files are still repairable; only the hotfix bytes are
+            // withheld. This is what the old sequential passes did.
+            units.retain(|u| !matches!(u, Unit::PersistentAsset(_)));
+        }
     }
 
     let summary = Arc::new(summary);
@@ -216,93 +235,262 @@ pub(super) async fn run_units(
     // recorded inside a file unit.
     let dispatcher = tracing::dispatcher::get_default(|d| d.clone());
     let diag_owner = std::thread::current().id();
-    let wording = girpr_async_join::Wording::new("repair unit", girpr_async_join::DEFAULT_FALLBACK);
-
-    // Lazy index iterator: `--fail-fast` stops new units before they are
-    // spawned, so the in-flight window is drained but not refilled.
-    let total = units.len();
-    let mut next = 0;
-    let mut warned = false;
-    let indices = std::iter::from_fn(|| {
-        if summary.aborted() {
-            if !warned && next < total {
-                warned = true;
-                tracing::warn!(
-                    remaining = total - next,
-                    "fail-fast: not starting the remaining units"
-                );
-            }
-            return None;
-        }
-        if next >= total {
-            return None;
-        }
-        let idx = next;
-        next += 1;
-        Some(idx)
-    });
-
-    let task_units = Arc::clone(&units);
-    let task_ctx = Arc::clone(&unit_ctx);
-    let mut tasks =
-        girpr_async_join::join_iter(indices, unit_ctx.jobs.max(1), wording.clone(), move |idx| {
-            let ctx = Arc::clone(&task_ctx);
-            let handle = handle.clone();
-            let dispatcher = dispatcher.clone();
-            let unit = task_units[idx];
-            let fut = dispatch_unit(ctx, purpose, unit);
-            let setup = move || {
-                let _dispatch = tracing::dispatcher::set_default(&dispatcher);
-                let _diag = DiagnosticsOwner::adopt(diag_owner);
-                (_dispatch, _diag)
-            };
-            let result = girpr_async_join::spawn_blocking_with(setup, move || handle.block_on(fut));
-            async move { (idx, result.await) }
-        });
+    let wording = girpr_async_join::Wording::new(
+        match purpose {
+            Purpose::Check => "check unit",
+            Purpose::Repair => "repair unit",
+        },
+        girpr_async_join::DEFAULT_FALLBACK,
+    );
 
     let mut tallies = Tallies::default();
-    while let Some((idx, result)) = tasks.next().await {
-        match result {
-            Ok(outcome) => fold(&units[idx], &outcome, &unit_ctx, &summary, &mut tallies),
-            // A blocking task can fail (panic/cancel) without reporting. The
-            // leaf gives us its recovered payload; first-wins `stop()` and the
-            // live counter fold stay the same as for an ordinary unit error.
-            Err(girpr_async_join::JoinOutcome::Failed(e)) => {
-                summary.files_failed.fetch_add(1, Ordering::Relaxed);
-                tracing::error!(
-                    error = %girpr_async_join::join_failure(e, &wording),
-                    "repair task failed"
-                );
-                if summary.fail_fast() {
-                    summary.abort();
+    let outcome: Result<(), RunFailure> = match purpose {
+        Purpose::Repair => {
+            // Lazy index iterator: `--fail-fast` stops new units before they are
+            // spawned, so the in-flight window is drained but not refilled.
+            let total = units.len();
+            let mut next = 0;
+            let mut warned = false;
+            let indices = std::iter::from_fn(|| {
+                if summary.aborted() {
+                    if !warned && next < total {
+                        warned = true;
+                        tracing::warn!(
+                            remaining = total - next,
+                            "fail-fast: not starting the remaining units"
+                        );
+                    }
+                    return None;
                 }
-            }
-            Err(girpr_async_join::JoinOutcome::Lost { why }) => {
-                summary.files_failed.fetch_add(1, Ordering::Relaxed);
-                let why = why.unwrap_or_else(|| "the repair unit did not report".to_string());
-                tracing::error!(error = %why, "repair task did not report");
-                if summary.fail_fast() {
-                    summary.abort();
+                if next >= total {
+                    return None;
                 }
-            }
-        }
-    }
+                let idx = next;
+                next += 1;
+                Some(idx)
+            });
 
-    // The phase is over: the lazy iterator still borrows the shared summary,
-    // so release the drained window before converting it back to an owned one.
-    drop(tasks);
+            let task_units = Arc::clone(&units);
+            let task_ctx = Arc::clone(&unit_ctx);
+            let mut tasks = girpr_async_join::join_iter(
+                indices,
+                unit_ctx.jobs.max(1),
+                wording.clone(),
+                move |idx| {
+                    let ctx = Arc::clone(&task_ctx);
+                    let handle = handle.clone();
+                    let dispatcher = dispatcher.clone();
+                    let unit = task_units[idx];
+                    let fut = dispatch_unit(ctx, purpose, unit);
+                    let setup = move || {
+                        let _dispatch = tracing::dispatcher::set_default(&dispatcher);
+                        let _diag = DiagnosticsOwner::adopt(diag_owner);
+                        (_dispatch, _diag)
+                    };
+                    let result =
+                        girpr_async_join::spawn_blocking_with(setup, move || handle.block_on(fut));
+                    async move { (idx, result.await) }
+                },
+            );
+
+            while let Some((idx, result)) = tasks.next().await {
+                match result {
+                    Ok(outcome) => fold(&units[idx], &outcome, &unit_ctx, &summary, &mut tallies),
+                    // A blocking task can fail (panic/cancel) without reporting.
+                    // The leaf gives us its recovered payload; first-wins `stop()`
+                    // and the live counter fold stay the same as for an ordinary
+                    // unit error.
+                    Err(girpr_async_join::JoinOutcome::Failed(e)) => {
+                        summary.files_failed.fetch_add(1, Ordering::Relaxed);
+                        tracing::error!(
+                            error = %girpr_async_join::join_failure(e, &wording),
+                            "repair task failed"
+                        );
+                        if summary.fail_fast() {
+                            summary.abort();
+                        }
+                    }
+                    Err(girpr_async_join::JoinOutcome::Lost { why }) => {
+                        summary.files_failed.fetch_add(1, Ordering::Relaxed);
+                        let why =
+                            why.unwrap_or_else(|| "the repair unit did not report".to_string());
+                        tracing::error!(error = %why, "repair task did not report");
+                        if summary.fail_fast() {
+                            summary.abort();
+                        }
+                    }
+                }
+            }
+            // The lazy iterator still borrows the shared summary; release the
+            // drained window before converting it back to an owned one.
+            drop(tasks);
+            Ok(())
+        }
+        Purpose::Check => {
+            // Base files form one bounded window. The persistent block is the
+            // last unit and is deliberately synchronous: `verify_persistent`
+            // emits its own warnings and folds its own counters, so its lines
+            // land after the base fold in unit input order.
+            let base: Vec<usize> = (0..units.len())
+                .filter(|&i| matches!(units[i], Unit::GameFile(_)))
+                .collect();
+            let has_block = units.iter().any(|u| matches!(u, Unit::PersistentBlock));
+
+            let task_units = Arc::clone(&units);
+            let task_ctx = Arc::clone(&unit_ctx);
+            let mut checks = girpr_async_join::join_iter(
+                base,
+                unit_ctx.jobs.max(1),
+                wording.clone(),
+                move |unit_idx| {
+                    let ctx = Arc::clone(&task_ctx);
+                    let unit = task_units[unit_idx];
+                    async move {
+                        // The check leaf only reads and returns a verdict; every
+                        // `CHECK fail` line is emitted by the ordered fold on
+                        // this thread, so no scoped dispatcher is needed.
+                        let result =
+                            tokio::task::spawn_blocking(move || dispatch_check_unit(&ctx, unit))
+                                .await;
+                        (unit_idx, result)
+                    }
+                },
+            );
+
+            let mut outcomes: Vec<(usize, CheckOutcome)> =
+                Vec::with_capacity(unit_ctx.file.plan.len());
+            while let Some((_unit_idx, result)) = checks.next().await {
+                match result {
+                    Ok(CheckUnitOutcome::GameFile(idx, verdict)) => {
+                        // Counters move on completion for the live ticker; the
+                        // warning waits for the ordered pass below.
+                        check::record_check(&summary, &verdict);
+                        outcomes.push((idx, verdict));
+                    }
+                    Ok(CheckUnitOutcome::PersistentBlock(_)) => {
+                        unreachable!("the persistent block is not a windowed unit")
+                    }
+                    Err(girpr_async_join::JoinOutcome::Failed(e)) => {
+                        // A panicked or cancelled verifier is a bug, not a
+                        // damage verdict. Exit 3; the file was never shown bad.
+                        return Err(RunFailure::write(anyhow::anyhow!("check task failed: {e}")));
+                    }
+                    Err(girpr_async_join::JoinOutcome::Lost { why }) => {
+                        // The leaf recovered the payload when a future never
+                        // reported; the same fatal class applies.
+                        let why =
+                            why.unwrap_or_else(|| "the check task did not report".to_string());
+                        return Err(RunFailure::write(anyhow::anyhow!(
+                            "check task failed: {why}"
+                        )));
+                    }
+                }
+            }
+            drop(checks);
+
+            // Counters were folded live; warnings are emitted in unit input
+            // order (plan index, then the block), never completion order.
+            outcomes.sort_by_key(|(idx, _)| *idx);
+            let mut bad = 0u64;
+            let mut damaged_chunks = 0u64;
+            for (idx, verdict) in &outcomes {
+                let f = &unit_ctx.file.plan.files()[*idx];
+                if !verdict.ok {
+                    bad += 1;
+                    damaged_chunks += verdict.damaged_chunks.unwrap_or(0);
+                    check::report_check_failure(f, verdict);
+                }
+            }
+            // Publish after the fold: measured zero differs from never ran. The
+            // emitted `damaged_chunks=` key is still the plan-phase scan's.
+            summary.publish_check_damaged_chunks(damaged_chunks);
+            tracing::info!(
+                phase = % "check",
+                duration_ms = timer.elapsed_ms(),
+                "check-only: total={} bad={} damaged_chunks={}",
+                unit_ctx.file.plan.len(),
+                bad,
+                damaged_chunks
+            );
+
+            if has_block {
+                let CheckUnitOutcome::PersistentBlock(block_bad) =
+                    dispatch_check_unit(&unit_ctx, Unit::PersistentBlock)
+                else {
+                    unreachable!("the block only reports a bad count")
+                };
+                // `verify_persistent` already folded each bad item into
+                // `files_failed`; adding its count keeps this check's own tally
+                // whole, and the caller reads the same figure to pick exit 4.
+                bad += block_bad;
+            }
+            debug_assert_eq!(
+                bad,
+                summary.files_failed.load(Ordering::Relaxed),
+                "the base + block tally is the summary's failed count"
+            );
+            Ok(())
+        }
+    };
+
     // Stop the one ticker before the final unwrap, so no tick can read the
     // counters while they are being converted.
     drop(progress);
-    timer.finish();
+    match purpose {
+        Purpose::Repair => timer.finish(),
+        Purpose::Check => timer.disarm(),
+    }
     let mut summary = Arc::try_unwrap(summary).unwrap_or_else(|a| a.snapshot());
-    if !prereq_failed && unit_ctx.persistent.is_some() {
+    if matches!(purpose, Purpose::Repair) && !prereq_failed && unit_ctx.persistent.is_some() {
         // Fold the persistent group from the persistent outcomes only. A dry
         // run's units all report `DryRun`, so it keeps the plan's measured 0/0.
         summary.flags.persistent_repaired = Some(tallies.persistent_repaired);
         summary.flags.persistent_failed = Some(tallies.persistent_failed);
     }
-    summary
+    outcome?;
+    Ok(summary)
+}
+
+/// Run one check unit to its own verdict.
+///
+/// A base file resolves its path and digest source exactly as the old
+/// `check::verify_plan` did, then calls the unchanged `check_one`. The mirror
+/// and marker block stays whole: splitting it into per-asset units would change
+/// the base-hash-source-unreadable early return and the warning/counter set of
+/// `verify_persistent`.
+fn dispatch_check_unit(ctx: &UnitCtx, unit: Unit) -> CheckUnitOutcome {
+    match unit {
+        Unit::GameFile(idx) => {
+            let f = &ctx.file.plan.files()[idx];
+            // Resolve once. A containment failure is a diagnostic (the plan
+            // already refused an escaping rel), not a size mismatch. The
+            // execute-phase root saves the per-file base resolution; `None`
+            // keeps the old `contained_join` fallback.
+            let path = ctx.file.root.as_ref().map_or_else(
+                || util::contained_join(&ctx.file.game_dir, &f.rel),
+                |root| root.join_validated(&f.rel),
+            );
+            let digest = match ctx
+                .file
+                .scan
+                .as_deref()
+                .and_then(|s| s.get(&ctx.file.plan, FileId::new(idx)))
+            {
+                Some(v) => DigestSource::Scanned(v),
+                None => DigestSource::Read,
+            };
+            CheckUnitOutcome::GameFile(idx, check::check_one(f, &path, digest))
+        }
+        Unit::PersistentBlock => {
+            let Some(state) = ctx.persistent.as_deref() else {
+                unreachable!("PersistentBlock needs persistent state")
+            };
+            let bad =
+                check::verify_persistent(&ctx.game_dir, &ctx.exe_file_name, state, &ctx.summary);
+            CheckUnitOutcome::PersistentBlock(bad)
+        }
+        Unit::PersistentAsset(_) => unreachable!("check has no per-asset units"),
+    }
 }
 
 /// Run one unit to its own verify → repair → reverify conclusion.
@@ -410,9 +598,9 @@ async fn dispatch_unit(ctx: Arc<UnitCtx>, purpose: Purpose, unit: Unit) -> UnitO
         (Purpose::Repair, Unit::PersistentBlock) => {
             unreachable!("PersistentBlock is a check-only unit")
         }
-        // Check-only keeps its old path in this commit. The check-fusion commit
-        // routes it here and adds the ordered CHECK-fail emission.
-        (Purpose::Check, _) => unreachable!("Purpose::Check is not routed until check fusion"),
+        // Check units go through `dispatch_check_unit`; this window only
+        // carries base files and persistent assets.
+        (Purpose::Check, _) => unreachable!("check units use dispatch_check_unit"),
     }
 }
 
@@ -476,7 +664,8 @@ fn fold(
             tallies.persistent_failed += 1;
         }
         (Unit::PersistentAsset(_), UnitOutcome::DryRun | UnitOutcome::Stopped) => {}
-        // Check units are folded by the check-fusion commit.
+        // Check units are folded in the check branch of `run_units`; the
+        // repair window never carries one.
         _ => {}
     }
 }

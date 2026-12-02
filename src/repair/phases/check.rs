@@ -23,23 +23,40 @@
 //! ones, so the `SUMMARY`/`PROGRESS` counters read the same as a repair run.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use futures_util::StreamExt;
-
-use crate::config::RunFailure;
-use crate::report::{self, Summary};
+use crate::report::Summary;
 use crate::util;
 
 use crate::repair::persistent::{self, PersistentState};
-use crate::repair::scan::ScanReport;
 use girpr_chunk_verify::{Verdict, WholeFileVerdict, verify_whole_file};
 use girpr_fetch::persistent::{hotfix_is_intact, verify_manifest_bytes};
 use girpr_persistent_plan::PersistentRow;
-use girpr_repair_plan::{FileId, PlannedFile, RepairPlan};
+use girpr_repair_plan::PlannedFile;
+
+// The whole-plan verifier below is now exercised only by this module's tests:
+// production check-only runs through the shared unit executor in `jobs.rs`,
+// which calls `check_one` and the warning fold helpers directly. Keeping the
+// phase's own timer and ticker test-only is what guarantees the executor owns
+// the one ticker a check run has.
+#[cfg(test)]
+use crate::config::RunFailure;
+#[cfg(test)]
+use crate::repair::scan::ScanReport;
+#[cfg(test)]
+use crate::report;
+#[cfg(test)]
+use futures_util::StreamExt;
+#[cfg(test)]
+use girpr_repair_plan::{FileId, RepairPlan};
+#[cfg(test)]
+use std::sync::Arc;
 
 /// Verify the whole plan; returns the number of damaged files.
+///
+/// Test-only now: production check-only drives `check_one` through the unit
+/// executor in `super::super::jobs`, which calls the same leaf and the same
+/// warning/counter helpers below. This adapter stays for the phase's tests.
 ///
 /// When the run carried a `--scan`, the scan's verdicts are used instead of
 /// reading the files again: the scan already read them, and the answer it
@@ -57,6 +74,7 @@ use girpr_repair_plan::{FileId, PlannedFile, RepairPlan};
 /// blocking pool and `jobs` bounds how many run at once. The results are folded
 /// in plan order even when the tasks finish out of order, so the failure log
 /// and the counters stay deterministic.
+#[cfg(test)]
 pub async fn verify_plan(
     game_dir: &Path,
     root: Option<&util::PathRoot>,
@@ -75,8 +93,9 @@ pub async fn verify_plan(
 /// The body of [`verify_plan`], with the per-file check injectable for tests.
 ///
 /// `folded` receives the number of outcomes folded so far, once per completion.
-/// Production passes `None`; a test uses it to wait for a specific fold instead
-/// of polling the counters.
+/// Most tests pass `None`; the live-progress test uses it to wait for a specific
+/// fold instead of polling the counters.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)] // the phase's inputs are one run's shared context
 async fn verify_plan_with<F>(
     game_dir: &Path,
@@ -194,54 +213,7 @@ where
         if !outcome.ok {
             bad += 1;
             damaged_chunks += outcome.damaged_chunks.unwrap_or(0);
-            // The one warn site: every failure shape is logged here, in the
-            // same order and with the same fields as before the branches were
-            // merged.
-            if let Some(failure) = outcome.failure {
-                match failure {
-                    CheckFailure::PathEscaped(e) => {
-                        tracing::warn!(
-                            file = %f.rel,
-                            error = %e,
-                            "CHECK fail: path escapes the game dir"
-                        );
-                    }
-                    CheckFailure::Unreadable(e) => {
-                        tracing::warn!(file = %f.rel, error = %e, "CHECK fail: unreadable");
-                    }
-                    CheckFailure::Absent => {
-                        tracing::warn!(file = %f.rel, expect_size = f.size, actual_size = ?Option::<u64>::None, "CHECK fail: size");
-                    }
-                    CheckFailure::Size(n) => {
-                        tracing::warn!(file = %f.rel, expect_size = f.size, actual_size = ?Some(n), "CHECK fail: size");
-                    }
-                    CheckFailure::Md5 {
-                        actual,
-                        damaged_chunks: Some(n),
-                    } => {
-                        tracing::warn!(
-                            file = %f.rel,
-                            expect_md5 = %f.md5,
-                            actual_md5 = %actual,
-                            damaged_chunks = n,
-                            "CHECK fail: md5"
-                        );
-                    }
-                    CheckFailure::Md5 {
-                        actual,
-                        damaged_chunks: None,
-                    } => {
-                        tracing::warn!(file = %f.rel, expect_md5 = %f.md5, actual_md5 = %actual, "CHECK fail: md5");
-                    }
-                    CheckFailure::Read(e) => {
-                        tracing::warn!(file = %f.rel, "CHECK fail: unreadable: {e}");
-                    }
-                    #[cfg(test)]
-                    CheckFailure::TestGateExpired(why) => {
-                        tracing::warn!(file = %f.rel, "CHECK fail: test double: {why}");
-                    }
-                }
-            }
+            report_check_failure(f, &outcome);
         }
     }
     // Keep the check's own damaged-chunk tally on the summary for callers that
@@ -264,11 +236,74 @@ where
 
 /// Fold one finished check into the phase counters as soon as it completes, so
 /// the ticker's `done` tracks the pass instead of waiting for the ordered fold.
-fn record_check(summary: &Summary, outcome: &CheckOutcome) {
+///
+/// Shared with the unit executor: counters move on completion there too, so the
+/// executor's one ticker sees the same live figures the old phase did.
+pub(in crate::repair) fn record_check(summary: &Summary, outcome: &CheckOutcome) {
     if outcome.ok {
         summary.files_skipped.fetch_add(1, Ordering::Relaxed);
     } else {
         summary.files_failed.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Emit one `CHECK fail` line, with exactly the message and fields the phase
+/// has always used.
+///
+/// The executor folds counters in completion order but emits warnings in unit
+/// input order. Both call sites go through this one warn site so the two planes
+/// cannot drift: the message text, the field names and the optional fields are
+/// defined here alone.
+pub(in crate::repair) fn report_check_failure(f: &PlannedFile, outcome: &CheckOutcome) {
+    if outcome.ok {
+        return;
+    }
+    // The one warn site: every failure shape is logged here, in the same
+    // fields as before the branches were merged.
+    if let Some(failure) = &outcome.failure {
+        match failure {
+            CheckFailure::PathEscaped(e) => {
+                tracing::warn!(
+                    file = %f.rel,
+                    error = %e,
+                    "CHECK fail: path escapes the game dir"
+                );
+            }
+            CheckFailure::Unreadable(e) => {
+                tracing::warn!(file = %f.rel, error = %e, "CHECK fail: unreadable");
+            }
+            CheckFailure::Absent => {
+                tracing::warn!(file = %f.rel, expect_size = f.size, actual_size = ?Option::<u64>::None, "CHECK fail: size");
+            }
+            CheckFailure::Size(n) => {
+                tracing::warn!(file = %f.rel, expect_size = f.size, actual_size = ?Some(n), "CHECK fail: size");
+            }
+            CheckFailure::Md5 {
+                actual,
+                damaged_chunks: Some(n),
+            } => {
+                tracing::warn!(
+                    file = %f.rel,
+                    expect_md5 = %f.md5,
+                    actual_md5 = %actual,
+                    damaged_chunks = *n,
+                    "CHECK fail: md5"
+                );
+            }
+            CheckFailure::Md5 {
+                actual,
+                damaged_chunks: None,
+            } => {
+                tracing::warn!(file = %f.rel, expect_md5 = %f.md5, actual_md5 = %actual, "CHECK fail: md5");
+            }
+            CheckFailure::Read(e) => {
+                tracing::warn!(file = %f.rel, "CHECK fail: unreadable: {e}");
+            }
+            #[cfg(test)]
+            CheckFailure::TestGateExpired(why) => {
+                tracing::warn!(file = %f.rel, "CHECK fail: test double: {why}");
+            }
+        }
     }
 }
 

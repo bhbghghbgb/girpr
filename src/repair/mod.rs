@@ -1394,12 +1394,17 @@ async fn execute_phase(
         }
         return run_check_only(
             ctx,
-            &game_dir,
-            &meta.config.exe_file_name,
-            root.as_ref(),
-            &filtered_plan,
-            scan,
-            persistent.as_deref(),
+            jobs::UnitInputs {
+                http: http.clone(),
+                game_dir: game_dir.to_path_buf(),
+                root: root.clone(),
+                filtered_plan: Arc::clone(&filtered_plan),
+                local_map: Arc::clone(&local_map),
+                scan,
+                exe_file_name: meta.config.exe_file_name.clone(),
+                persistent: persistent.clone(),
+                recorder: recorder.clone(),
+            },
             summary,
         )
         .await;
@@ -1448,7 +1453,7 @@ async fn execute_phase(
         jobs::Purpose::Repair,
         summary,
     )
-    .await;
+    .await?;
     // `apply_run_flags` still fills every flag and records a hard stop in
     // `SUMMARY stopped=`, but a failed file outranks the ceiling as the exit:
     // a damaged install is exit 3 even when a later ceiling also bound.
@@ -1745,49 +1750,31 @@ async fn run_purge_before(
 }
 
 /// Step 5.5: verify only, then return. Nothing is written.
-// Check-only receives the plan's whole result set; bundling it into a struct
-// would only move this one call site's checklist into a throwaway type.
-#[allow(clippy::too_many_arguments)]
+///
+/// Check-only is another purpose of the same unit executor: base files in plan
+/// order, then the one persistent block when the tier is present. The executor
+/// owns the single ticker, folds the counters and emits the ordered `CHECK fail`
+/// lines; the persistent group's plan-phase SUMMARY flags stay as they were.
+/// No lock is taken and no byte is written on this path.
 async fn run_check_only(
     ctx: &RunCtx,
-    game_dir: &Path,
-    exe_file_name: &str,
-    root: Option<&util::PathRoot>,
-    plan: &Arc<RepairPlan>,
-    scan: Option<Arc<ScanReport>>,
-    persistent: Option<&persistent::PersistentState>,
+    inputs: jobs::UnitInputs,
     summary: Summary,
 ) -> Result<(Summary, RunExit), RunFailure> {
-    // The execute-phase root was built after `create_dir_all` and the second
-    // canonicalize, so it is the current form for these files; no per-file
-    // re-resolution is needed.
-    let summary = Arc::new(summary);
-    let mut bad = phases::check::verify_plan(
-        game_dir,
-        root,
-        Arc::clone(plan),
-        Arc::clone(&summary),
-        ctx.output,
-        scan,
-        ctx.jobs,
-    )
-    .await?;
-    // With the flag, the persistent tier is part of "intact". Without it
-    // `persistent` is `None`, so this is a no-op and the unflagged check stays
-    // byte-identical (plan, counters, exit code).
-    if let Some(state) = persistent {
-        bad += phases::check::verify_persistent(game_dir, exe_file_name, state, &summary);
+    let mut units: Vec<jobs::Unit> = (0..inputs.filtered_plan.len())
+        .map(jobs::Unit::GameFile)
+        .collect();
+    if inputs.persistent.is_some() {
+        units.push(jobs::Unit::PersistentBlock);
     }
-    // Success path only. The ticker guard is dropped when `verify_plan`
-    // returns, but its aborted task may still hold the `Arc` clone until the
-    // runtime polls the drop; `try_unwrap` then fails and `snapshot` reads the
-    // same counters. The panic path above returned with `?` before this line,
-    // so it takes no snapshot at all.
-    let summary = Arc::try_unwrap(summary).unwrap_or_else(|a| a.snapshot());
-    let code = if bad == 0 {
-        RunExit::Success
-    } else {
+    let summary = jobs::run_units(ctx, inputs, units, jobs::Purpose::Check, summary).await?;
+    // Both folds (base files and the persistent block) move into
+    // `files_failed`, so the summary's failed count is the check's bad count.
+    // A broken verifier returned `Err` above (exit 3), never a damage verdict.
+    let code = if summary.files_failed.load(Ordering::Relaxed) > 0 {
         RunExit::CheckFailed
+    } else {
+        RunExit::Success
     };
     Ok((summary, code))
 }
