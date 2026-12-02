@@ -353,13 +353,13 @@ flowchart LR
     class EX,U,POST,MAIN exec
 ```
 
-**The one shared counter object** (`app/report/src/summary.rs`): `files_total`
-(the base plan: `SUMMARY total`, `plan_files`, ceiling input),
-`progress_total` (the internal `PROGRESS total` denominator: base plan plus
-persistent work, no emitted key), `files_skipped`, `files_repaired`,
-`files_failed`, `download: Meter`, `deleted_extra_bytes`, `write: Meter`, `flags`,
-`stopped_by`, fail-fast/abort flags, RAM reservation, `files_inplace`,
-`files_temp`, `kept_bytes`, check damage tally.
+**The one shared counter object** (`app/report/src/summary.rs`): `total` (the one
+all-in outcome-tick budget behind **both** `PROGRESS total` and `SUMMARY total`:
+base plan plus persistent work, plus one tick when prerequisites fail),
+`plan_file_count` (the base plan only: the `plan_files=` key and the preflight
+ceiling input), `files_skipped`, `files_repaired`, `files_failed`, `download: Meter`,
+`deleted_extra_bytes`, `write: Meter`, `flags`, `stopped_by`, fail-fast/abort flags,
+RAM reservation, `files_inplace`, `files_temp`, `kept_bytes`, check damage tally.
 Every phase writes into the same `Summary`; only `main` renders it.
 
 ---

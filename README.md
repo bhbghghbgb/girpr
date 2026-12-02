@@ -165,8 +165,11 @@ one run-limit install, so the two kinds overlap rather than running as separate
 passes. `persistent_repaired` and `persistent_failed` are folded from the persistent
 unit outcomes per kind, not read from a mid-run snapshot of the global counters.
 Check-only is the same executor in verify-only mode: base files in plan order, then
-one persistent block, with no writes and no lock. The one ticker's `PROGRESS total`
-covers both kinds of work, so the shared counters never push `done` past `total`.
+one persistent block, with no writes and no lock. The unit window derives one public
+`total` from the units it actually dispatches — the base plan's work plus persistent
+work — and feeds it to **both** `PROGRESS total` and `SUMMARY total`; `plan_files=`
+alone stays base-plan-only and no emitted key changes. The one ticker reads that same
+`total`, so the shared counters never push `done` past it.
 
 **Machine contracts (do not break without updating tests + this table).** This section
 is the authority for CLI flags, defaults, exit codes, `SUMMARY` keys and operator gates;
@@ -180,13 +183,15 @@ other documents point here rather than restate the values.
   fails fatally prints `FATAL` instead and has no `SUMMARY` (see the flow above).
   `--output json` emits the same records in the same order as NDJSON objects,
   each carrying an `event` name.
-  `PROGRESS total=` is the run's **progress denominator**: the full base plan plus the
-  persistent work when `--with-persistent` is active (assets for repair; assets, mirrors
-  and markers for check-only). Persistent units move the same `skipped` / `repaired` /
+  `PROGRESS total=` and `SUMMARY total=` are the **same public `total`**: every unit the
+  run may complete — the base plan's dispatched work plus the persistent work when
+  `--with-persistent` is active (assets for repair; assets, mirrors and markers for
+  check-only, plus one tick if prerequisites fail). The unit window derives it from its
+  dispatch list; the plan phase seeds it with the base plan so `--print-plan` and ceiling
+  exits still report a number. Persistent units move the same `skipped` / `repaired` /
   `failed` counters as base files, so `done <= total` always holds — an unflagged run's
-  denominator is exactly the base plan and its `PROGRESS` line is byte-identical.
-  `SUMMARY total=` and `plan_files=` keep reporting the **base plan** alone; the
-  denominator is internal and adds no emitted key.
+  `total` is exactly the base plan and both lines are byte-identical. `plan_files=` alone
+  stays **base-plan-only**, and no emitted key is added, removed or reordered.
   A **scoped or limited** run appends conditional keys to that line
   (`scoped=1`, `config_bumped=0`, `plan_files=…`, `limited=1`, …). Every one is
   emitted **only** when its flag is active, so an unflagged run's `SUMMARY` is
@@ -610,8 +615,10 @@ that backdates mtime can still hide a same-size content change.
 **Filtered plan versus full plan.** The surviving verified rels are applied as
 a filter *before* the scan and the unit window: `RepairPlan::filter` produces
 the view fed to `scan::scan_plan` and the base-file units of `jobs::run_units`, while the full plan
-is kept for `SUMMARY total`, purge keep-sets and plan publishing. Verified
-files are counted in `files_skipped` without being read, so `download_bytes`,
+is kept for `plan_file_count` / `plan_files=`, purge keep-sets and plan publishing.
+`SUMMARY total` is the all-in figure assembled in `run_units` from the dispatched
+unit list, so it includes persistent work and is no longer read from the full plan.
+Verified files are counted in `files_skipped` without being read, so `download_bytes`,
 `write_bytes` and `scan_bytes` fall and the separate `resume_skipped` figure
 rises. That figure is reported only after a successful record commit.
 
@@ -911,7 +918,9 @@ live here too; this binary keeps the usage-error mapping, the fetch, the purge
 walk, the publish and every emitted byte, so no report key, wording or flag
 condition moves. `RepairPlan::filter` gives a later fast-resume run a view of
 the verified subset without changing the full plan, which still answers
-`SUMMARY total`, purge keeps and publishing. It re-exports nothing from the binary.
+`plan_file_count` / `plan_files=`, purge keeps and publishing; the all-in
+`SUMMARY` / `PROGRESS total` is assembled in `run_units` from the dispatched unit
+list. It re-exports nothing from the binary.
 `crates/model/` supplies the region
 identity, ids, channel tuples and base URLs to this binary and `gircap`; each
 keeps its own resolve policy, override seam and URL builders, so no region

@@ -92,7 +92,7 @@ touches a path by name has to participate:
 
 | site | under a path scope |
 |---|---|
-| `girpr_repair_plan::build_plan` | drop non-matching `rel` **before** the plan exists, so the plan length reported as `files_total` and `expected_rels()` both see the narrowed world |
+| `girpr_repair_plan::build_plan` | drop non-matching `rel` **before** the plan exists, so the base plan length reported as `plan_file_count` / `plan_files=` and `expected_rels()` both see the narrowed world |
 | `repair::jobs::run_units` (base-file and persistent-asset units) | already narrowed; nothing to do |
 | `repair::jobs::run_units` (`Purpose::Check`) | already narrowed |
 | `repair::purge::plan_purge` / `apply_purge` | hidden paths must be invisible **here too**, or `--purge-*` deletes the fixture |
