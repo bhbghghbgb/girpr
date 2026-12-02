@@ -672,7 +672,7 @@ where
 /// can give itself a private retry budget without handing every other file a
 /// spend allowance that has already been used.
 #[derive(Clone)]
-struct FileCtx {
+pub(super) struct FileCtx {
     game_dir: PathBuf,
     /// The install root resolved once for the whole repair loop.
     ///
@@ -709,7 +709,7 @@ struct FileCtx {
 const TEST_PANIC_REL: &str = "__girpr_test_panic__";
 
 /// Skip check, then up to [`MAX_ATTEMPTS`] repair attempts with backoff.
-async fn repair_one_file(ctx: &FileCtx, idx: usize) -> Result<Repaired> {
+pub(super) async fn repair_one_file(ctx: &FileCtx, idx: usize) -> Result<Repaired> {
     // A runtime hard stop already fired: drop out without touching the file.
     // The work already done for it is kept — under `--repair-mode temp` the
     // `*_tmp` stays and the next run resumes from it, in place the chunks

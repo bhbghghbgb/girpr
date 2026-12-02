@@ -395,7 +395,7 @@ fn record_persistent(summary: &Summary, bad: &mut u64, intact: bool, warn: impl 
 
 /// Where the digest a check compares against the manifest came from.
 #[derive(Clone, Copy)]
-enum DigestSource<'a> {
+pub(in crate::repair) enum DigestSource<'a> {
     /// The plan-phase scan already hashed the file; its verdict also knows
     /// which chunks are wrong where they belong. The digest is the scan's,
     /// not a fresh read: a same-length change after the scan is not seen.
@@ -433,7 +433,7 @@ enum CheckFailure {
 }
 
 /// What checking one planned file found.
-struct CheckOutcome {
+pub(in crate::repair) struct CheckOutcome {
     /// The file matched the manifest: present, the declared length, the
     /// declared digest.
     ok: bool,
@@ -492,7 +492,7 @@ impl CheckIo {
 /// unreadable file's scan verdict carries the empty digest, and a legitimate
 /// empty file's manifest entry has exactly that digest, so the digest alone
 /// cannot tell them apart.
-fn check_one(
+pub(in crate::repair) fn check_one(
     f: &PlannedFile,
     path: &anyhow::Result<PathBuf>,
     digest: DigestSource<'_>,

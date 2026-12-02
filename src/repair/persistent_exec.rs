@@ -136,7 +136,7 @@ pub(crate) async fn repair(
 /// What happened to one planned asset. A stop is its own outcome: no file
 /// failure is added, because `stopped=` is the run's reason (exit 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AssetOutcome {
+pub(super) enum AssetOutcome {
     Repaired,
     Skipped,
     Failed,
@@ -151,7 +151,7 @@ enum AssetOutcome {
 /// The shared summary is held by `Arc` because the pre-publish charge callback
 /// must own its meters: with `--jobs N`, N files can be in flight at once, and
 /// the write ceiling has to bound all of them at the moment bytes land.
-async fn download_one(
+pub(super) async fn download_one(
     backoff: &crate::retry::BackoffPolicy,
     http: &Client,
     game_dir: &Path,
