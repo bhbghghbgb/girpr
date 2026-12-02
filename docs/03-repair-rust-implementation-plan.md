@@ -357,12 +357,15 @@ and pins the master key blob by SHA256 (`MASTER_KEY_BLOB_SHA256`, checked by
 `load_dispatch_keys_with_pin`), while `pinned_seed` checks the live seed for the
 query version. The query uses `meta.latest`, never the local version; a version
 or codename disagreement is a metadata failure (README owns the exit-code assignment). The
-codename check is biz-aware: `check_response_channel` in `app/dispatch/src/dispatch.rs`
+codename check is biz-aware: `check_response_codename` in `app/dispatch/src/dispatch.rs`
 accepts `hk4e_cn` for `--biz hk4e_bilibili` because the Bilibili dispatcher answers with that
-codename, and uses `properties_2` (`22102` for Bilibili, `22101` for CN) or the `cnqd`/`cngf`
-host for the strict channel assertion. The selected dispatcher host is pinned per biz by
-`dispatch_host` in `app/dispatch/src/url.rs` (`crates/model` holds the HYP/Sophon host keys,
-not the dispatcher host); no subdomain sweep and no local `info.txt` read is performed.
+codename. It is the only channel assertion: protobuf field 2 is `ServerProtoPort` in
+Collapse's `GenshinGateway.proto` (paired with `ServerProtoIP`), not a channel discriminator;
+identical global queries have returned both `22101` and `22102` live. The request host and
+query tuple are pinned per biz by `dispatch_host` and `validate_dispatcher_url` in
+`app/dispatch/src/url.rs` (`crates/model` holds the HYP/Sophon host keys, not the dispatcher
+host); they are inputs, not values asserted back from the response. No subdomain sweep and
+no local `info.txt` read is performed.
 
 `fetch_plan_network` fetches the manifests (res, data, silence) from the
 dispatcher descriptors, checks each body against its declared size and MD5, and

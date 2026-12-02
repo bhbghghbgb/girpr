@@ -161,8 +161,8 @@ def build_plaintext(res_desc: bytes, data_desc: bytes, sil_desc: bytes) -> bytes
     rv = fv(1, RES_REVISION) + fb(3, res_desc) + fb(5, RES_HASH.encode()) + fb(6, GAME_VERSION.encode())
     props = b"".join(
         [
-            fb(1, b"127.0.0.1"),
-            fv(2, 22101),
+            fb(1, b"127.0.0.1"),  # ServerProtoIP
+            fv(2, 22101),  # ServerProtoPort: opaque wire value, not a channel gate
             fb(7, b"TEST"),
             fb(8, RES_BASE.encode()),
             fb(9, DATA_BASE.encode()),

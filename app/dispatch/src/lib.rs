@@ -39,7 +39,7 @@ mod tests;
 pub use crypto::{decode_base64, decrypt_pkcs1_blocks};
 pub use dispatch::{
     BaseRevisionFetcher, BytesFetcher, DispatchInfo, DispatchQuery, ManifestDescriptor,
-    ManifestKind, check_minor_version, check_response_channel, minor_version, query_dispatch,
+    ManifestKind, check_minor_version, check_response_codename, minor_version, query_dispatch,
     query_dispatch_with_master_pin,
 };
 pub use metadata::{
@@ -75,7 +75,7 @@ pub enum DispatchError {
     Proto(String),
     /// The response describes a different minor version than we queried.
     Version { queried: String, response: String },
-    /// The codename / channel tuple does not match the selected biz.
+    /// The response codename does not match the selected biz.
     Channel(String),
 }
 

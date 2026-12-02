@@ -6,6 +6,19 @@
 `10:39:24Z`, dispatchers queried `10:42:39–40Z`, manifests fetched immediately
 after. The `hk4e_global` numbers match the original 2026-11-23 probe.
 
+> **Correction, 2026-12-02 UTC (live re-probe).** Protobuf field 2 is
+> **`ServerProtoPort`** in Collapse's `GenshinGateway.proto` (tag 1 is
+> `ServerProtoIP`), **not a channel discriminator**. The original one-sample-per-biz
+> table below mistook a per-backend game-server port for channel identity. Eight
+> identical queries to `osusadispatch` returned field 2 = `22102` five times and
+> `22101` three times, with `codename=hk4e_global`, `server=USA`, version
+> `7.2_live` and unchanged revisions in every response; only the server IP and
+> port changed. Two `cnqddispatch` queries returned `22101`, not the `22102`
+> recorded here in November. Channel identity in the response is the codename
+> (`hk4e_cn` for both CN and Bili); host/query tuple is an input pinned by the
+> metadata preset, not something to assert back from the response. No
+> `ServerProtoPort` value should gate a query or a repair decision.
+
 ## How the constants were obtained (evidence, not inference)
 
 | Question | Evidence |
@@ -29,7 +42,7 @@ after. The `hk4e_global` numbers match the original 2026-11-23 probe.
 | `DispatcherKey` fingerprint (sha256 of XML) | `30dc57baac2fd34c…` | `e18fbaf3e0e23e61…` | `e18fbaf3e0e23e61…` (same key as CN) |
 | dispatcher codename (root 3→36) | `hk4e_global` | `hk4e_cn` | `hk4e_cn` — see caveat below |
 | server (root 3→7) | `USA` | `CN` | `CN` |
-| `properties_2` | 22101 | 22101 | **22102** |
+| `ServerProtoPort` (field 2, originally logged as `properties_2`) | 22101/22102, varies per backend | 22101 | 22101 on 2026-12-02 (22102 in the 2026-11-24 sample) |
 | protobuf version fields | `7.2_live` (root 3→12, and field 22→6) | `7.2_live` | `7.2_live` |
 | res revision / hash | `49530578` / `62f1ec6cdb` | same | same |
 | data revision / hash | `49419538` / `604495f667` | same | same |
@@ -44,17 +57,19 @@ query used `OSRELWin/CNRELWin7.2.0` while the response's version field is
 queried minor version and with the original probe; a decoder must compare the
 minor version, not demand literal equality with `meta.latest`.
 
-### Caveat for the later decoder commit (not a gate failure)
+### Caveat for the later decoder commit (corrected)
 
 The Bilibili dispatcher returns codename `hk4e_cn`, not `hk4e_bilibili`. The
-response is nevertheless unmistakably Bilibili: `properties_2 = 22102` (CN =
-22101), `cnqd01-ugc-{download,upload,picture-download}` and
-`ugc-api-qd(-static).mihoyo.com` URLs, and a `special_region=true` customer
+response is nevertheless recognisably Bilibili from its
+`cnqd01-ugc-{download,upload,picture-download}` and
+`ugc-api-qd(-static).mihoyo.com` URLs and a `special_region=true` customer
 service URL (field 10/44), while CN uses `cngf01-*` / `ugc-api.mihoyo.com`.
-The codename check in docs/03 §7.3 must therefore accept `hk4e_cn` for
-`--biz hk4e_bilibili`; use `properties_2` or the host for the strict channel
-assertion. Codename behaviour is a decoder concern; B4's acceptance criteria
-do not include it.
+The codename check in docs/03 §7.3 therefore accepts `hk4e_cn` for
+`--biz hk4e_bilibili`. Field 2 is `ServerProtoPort`, not a channel marker: the
+earlier suggestion to use `properties_2` as a strict channel assertion was
+wrong and is withdrawn. The selected host/query tuple is fixed on the request
+side by the per-biz preset; it is not read back from the response. Codename
+behaviour is a decoder concern; B4's acceptance criteria do not include it.
 
 ## Manifest URLs and MD5 / size checks
 

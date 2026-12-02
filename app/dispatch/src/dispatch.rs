@@ -135,17 +135,17 @@ pub fn check_minor_version(queried: &str, response: &str) -> Result<()> {
     Ok(())
 }
 
-/// Codename and channel authority.
+/// Codename authority.
 ///
-/// Bilibili's dispatcher answers codename `hk4e_cn`, so the codename alone
-/// must not reject it. `properties_2=22102` (CN is 22101) or a `cnqd` host is
-/// the strict channel assertion.
-pub fn check_response_channel(
-    biz: Region,
-    codename: &str,
-    properties_2: u64,
-    host: &str,
-) -> Result<()> {
+/// The response's codename is the channel identity the response carries:
+/// `hk4e_global` for global, `hk4e_cn` for CN and (currently) also for
+/// Bilibili. Field 2 is deliberately *not* consulted: Collapse's
+/// `GenshinGateway.proto` names it `ServerProtoPort`, and live probes show it
+/// changing between identical global queries while the codename, version and
+/// revisions stay fixed. The request host and query tuple are pinned by
+/// `metadata.rs`/`url.rs`; they are inputs, not signals read back from the
+/// response, so there is no second channel assertion to make here.
+pub fn check_response_codename(biz: Region, codename: &str) -> Result<()> {
     let accepted = match biz {
         Region::Hk4eGlobal => codename == "hk4e_global",
         Region::Hk4eCn => codename == "hk4e_cn",
@@ -154,17 +154,6 @@ pub fn check_response_channel(
     if !accepted {
         return Err(DispatchError::Channel(format!(
             "codename {codename:?} does not match {biz}"
-        )));
-    }
-    let (expected_properties_2, host_marker): (u64, Option<&str>) = match biz {
-        Region::Hk4eGlobal => (22101, None),
-        Region::Hk4eCn => (22101, Some("cngf")),
-        Region::Hk4eBilibili => (22102, Some("cnqd")),
-    };
-    let host_ok = host_marker.is_some_and(|marker| host.contains(marker));
-    if properties_2 != expected_properties_2 && !host_ok {
-        return Err(DispatchError::Channel(format!(
-            "{biz}: properties_2={properties_2}, expected {expected_properties_2}, host {host:?}"
         )));
     }
     Ok(())
@@ -280,7 +269,7 @@ where
     if !res_ver.version.is_empty() {
         check_minor_version(params.latest, &res_ver.version)?;
     }
-    check_response_channel(params.biz, &props.codename, props.properties_2, keys.host)?;
+    check_response_codename(params.biz, &props.codename)?;
 
     let res_base = trimmed_url(&props.repo_res_version_url, "RepoResVersionURL")?;
     let data_base = trimmed_url(&props.repo_design_data_url, "RepoDesignDataURL")?;

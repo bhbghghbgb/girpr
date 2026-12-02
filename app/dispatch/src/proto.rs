@@ -24,9 +24,13 @@ pub struct DispatchResponse {
 /// `GenshinGateway.proto`.
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct GatewayProperties {
-    /// Channel discriminator: 22101 (global/CN), 22102 (Bilibili).
+    /// `ServerProtoPort` in Collapse's `GenshinGateway.proto`, paired with
+    /// `ServerProtoIP` at tag 1. It is a per-backend server port, not a channel
+    /// identity: identical queries to `osusadispatch` have returned both 22101
+    /// and 22102 while the codename stayed `hk4e_global`. Kept for wire
+    /// observability only; no channel or placement decision reads it.
     #[prost(uint64, tag = "2")]
-    pub properties_2: u64,
+    pub server_proto_port: u64,
     #[prost(string, tag = "7")]
     pub server_name: String,
     #[prost(string, tag = "8")]

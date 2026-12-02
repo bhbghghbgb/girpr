@@ -5,7 +5,7 @@
 //! pasted as DER; no production key or ciphertext is in this crate.
 
 use crate::crypto::decode_base64;
-use crate::dispatch::{BytesFetcher, DispatchQuery, check_minor_version, check_response_channel};
+use crate::dispatch::{BytesFetcher, DispatchQuery, check_minor_version, check_response_codename};
 use crate::metadata::{
     MAGIC_SIGNATURE, MASTER_KEY_BLOB_LEN, MASTER_KEY_BLOB_SHA256, config_file_from_stamp,
     load_dispatch_keys, load_dispatch_keys_with_pin, master_key_from_json, pinned_seed,
@@ -222,7 +222,9 @@ fn synthetic_protobuf() -> Vec<u8> {
         version: "7.2_live".into(),
     };
     let props = crate::GatewayProperties {
-        properties_2: 22_101,
+        // Live global responses carry both 22101 and 22102 in this field; it is
+        // ServerProtoPort, not a channel assertion. Exercise the 22102 case.
+        server_proto_port: 22_102,
         server_name: "TEST".into(),
         repo_res_version_url: "https://mock.girpr.test/client_game_res/test".into(),
         repo_design_data_url: "https://mock.girpr.test/client_design_data/test".into(),
@@ -450,7 +452,8 @@ fn committed_synthetic_dispatch_response_decrypts() {
         .expect("res version properties");
     assert_eq!(props.game_version, "9.9_live");
     assert_eq!(props.codename, "hk4e_global");
-    assert_eq!(props.properties_2, 22101);
+    // Recorded wire value only: ServerProtoPort is not a channel signal.
+    assert_eq!(props.server_proto_port, 22101);
     assert_eq!(res.res_revision, 99_000_001);
     assert_eq!(res.res_hash, "aabbccddeeff");
     assert_eq!(props.data_revision, 99_000_002);
@@ -578,33 +581,20 @@ fn version_minor_match_and_mismatch() {
 }
 
 #[test]
-fn codename_and_channel_authority_accept_bili_cn_codename() {
-    check_response_channel(Region::Hk4eGlobal, "hk4e_global", 22_101, "osusadispatch")
-        .expect("global");
-    check_response_channel(Region::Hk4eCn, "hk4e_cn", 22_101, "cngfdispatch").expect("cn");
-    // Bili answers codename hk4e_cn; 22102 and the cnqd host are authoritative.
-    check_response_channel(Region::Hk4eBilibili, "hk4e_cn", 22_102, "cnqddispatch")
-        .expect("bili accepted by properties/host");
-    check_response_channel(Region::Hk4eBilibili, "hk4e_cn", 22_101, "cnqddispatch")
-        .expect("bili via host");
-    check_response_channel(
-        Region::Hk4eBilibili,
-        "hk4e_bilibili",
-        22_102,
-        "cnqddispatch",
-    )
-    .expect("bili native codename");
-    assert!(
-        check_response_channel(Region::Hk4eBilibili, "hk4e_global", 22_102, "cnqddispatch")
-            .is_err()
-    );
-    assert!(
-        check_response_channel(Region::Hk4eBilibili, "hk4e_cn", 22_101, "cngfdispatch").is_err()
-    );
-    assert!(check_response_channel(Region::Hk4eCn, "hk4e_cn", 22_102, "cnqddispatch").is_err());
+fn codename_authority_accepts_bili_cn_codename() {
+    check_response_codename(Region::Hk4eGlobal, "hk4e_global").expect("global");
+    check_response_codename(Region::Hk4eCn, "hk4e_cn").expect("cn");
+    // Bili answers codename hk4e_cn today; a native codename is accepted too.
+    check_response_codename(Region::Hk4eBilibili, "hk4e_cn").expect("bili cn codename");
+    check_response_codename(Region::Hk4eBilibili, "hk4e_bilibili").expect("bili native codename");
+    assert!(check_response_codename(Region::Hk4eBilibili, "hk4e_global").is_err());
+    assert!(check_response_codename(Region::Hk4eCn, "hk4e_global").is_err());
+    assert!(check_response_codename(Region::Hk4eGlobal, "hk4e_cn").is_err());
 }
 
 #[test]
+// `synthetic_protobuf` carries ServerProtoPort 22102, a value live global
+// responses actually return, so this also guards against re-gating on field 2.
 fn full_query_with_injected_transport_returns_dispatch_info() {
     let master = synthetic_master();
     let master_bytes = master_json(&master);
