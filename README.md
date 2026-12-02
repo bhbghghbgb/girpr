@@ -131,11 +131,13 @@ flowchart TD
     F -->|yes, not check-only| G["purge::plan_purge → apply_purge<br/>count → deleted_extra_bytes"]
     F -->|no| H{"check-only?"}
     G --> H
-    H -->|yes| I["check::verify_plan<br/>exit 0 clean / 4 damaged<br/>writes nothing"]
+    H -->|yes| I["unit executor (Purpose::Check): base-file checks in plan order,<br/>then one persistent block<br/>exit 0 clean / 4 damaged — no writes, no lock"]
     H -->|no| J{"--purge-only?"}
     J -->|yes| MP["post::run, no repair loop<br/>cleanup + post-phase<br/>exit 0, config.ini not bumped"]
-    J -->|no| J2["file::repair_all: ≤jobs files in parallel<br/>staged disjoint chunk windows per file"]
-    subgraph perfile ["per file"]
+    J -->|no| J2["unit executor (Purpose::Repair): ONE bounded ≤jobs window<br/>persistent-asset units + base-file units, one progress ticker<br/>run limits installed once before the window"]
+    J2 --> JP["persistent-asset unit: hotfix_is_intact → skip,<br/>else download + gate → atomic publish → mandatory re-read"]
+    J2 -->|base-file units| J1
+    subgraph perfile ["one base-file unit — verify → repair → reverify"]
         J1["scan: ONE read → whole-file MD5,<br/>which chunks are already correct,<br/>which reuse sources are intact"] --> J1b{"size+MD5 match?"}
         J1b -->|yes| J9["skip (counted as verified)"]
         J1b -->|no| J2a["stage the bytes that must MOVE inside the file<br/>(RAM tier) — else pick the salvage order"]
@@ -155,6 +157,14 @@ flowchart TD
     M -->|write fails| X3["FATAL, exit 3 (no SUMMARY)"]
     M --> N["SUMMARY to stdout+log<br/>exit 0"]
 ```
+
+**One window for both kinds of work.** The executor dispatches persistent-asset and
+base-file units inside a single `--jobs`-bounded window with one progress ticker and
+one run-limit install, so the two kinds overlap rather than running as separate
+passes. `persistent_repaired` and `persistent_failed` are folded from the persistent
+unit outcomes per kind, not read from a mid-run snapshot of the global counters.
+Check-only is the same executor in verify-only mode: base files in plan order, then
+one persistent block, with no writes and no lock.
 
 **Machine contracts (do not break without updating tests + this table).** This section
 is the authority for CLI flags, defaults, exit codes, `SUMMARY` keys and operator gates;
@@ -220,6 +230,14 @@ other documents point here rather than restate the values.
   `purge_errors`, `purge_hidden`, `stopped`, `local_manifest`, `persistent`,
   `persistent_files`, `persistent_repaired`, `persistent_failed`,
   `persistent_base_hash`, `resume_state`, `resume_skipped`.
+- **Unit execution is one bounded window.** Repair dispatches persistent-asset and
+  base-file units under one `--jobs` window, with one progress ticker and one
+  run-limit install; check-only drives the same executor in verify-only mode with
+  no lock and no writes. Plan and ceiling refusals write nothing, and the
+  single-writer lock precedes every unit write. A failed file outranks a ceiling
+  (exit `3`) and skips post, so the `config.ini` bump is last and is withheld on
+  failure, ceiling, path scope, dry run and `--purge-only`. Conditional `SUMMARY`
+  keys appear only under their flags, in the fixed order above.
 - **The binary cannot report which chunks were requested.** `SUMMARY` is
   byte-level by design. Per-chunk request detail exists only as `trace` lines in
   the log file (`--log-file <path> --log-file-level trace`), so asserting "this

@@ -15,12 +15,13 @@
 //! install before it refuses, because the estimate the ceiling is checked
 //! against is only exact after the scan.
 //!
-//! Under `--scan`, the plan's verdict is also available to the in-place
-//! writer, guarded by a length and modification-time check that falls back to
-//! a fresh read when the file changed since it was scanned. The plan scan
-//! feeds the in-place writer only: the temp path's gate is a single digest
-//! over the finished temp file, not a verdict about the target, so it keeps
-//! its own read.
+//! Under `--scan`, the guarded plan verdict is available to **both** write
+//! directions: `reusable_verdict` checks the plan fingerprint, exact length and
+//! mtime (older than the scan tick) before either the in-place or the temp skip
+//! gate may reuse it, and falls back to a fresh read when the file changed since
+//! it was scanned. The temp path still does its own whole-file MD5 over the
+//! finished `{path}_tmp` before promotion — that gate is about the assembled
+//! bytes, not the target verdict.
 
 use std::path::Path;
 use std::sync::Arc;

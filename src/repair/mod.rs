@@ -1815,10 +1815,9 @@ async fn run_purge_only(
 
 /// Install the run's live ceilings on the shared `Summary`.
 ///
-/// Called once before the persistent execute path and again at the entry of the
-/// base repair loop. Setting the same values twice is harmless; doing it before
-/// the persistent path is what makes a hotfix byte subject to the very same
-/// ceiling and hard-stop marker as a base chunk.
+/// Called once, by the unit executor before its first unit, so a hotfix byte and
+/// a base chunk are subject to the same ceiling and hard-stop marker. Check-only
+/// never installs these: its ceiling is a plan-phase preflight.
 fn install_run_limits(ctx: &RunCtx, summary: &mut Summary) {
     summary.set_download_limit(ctx.limits.download_bytes);
     summary.set_verified_download_limit(ctx.limits.verified_download_bytes);

@@ -174,13 +174,18 @@ passes share their listing: because nothing was deleted, the after pass names
 only candidates the before pass did not, so each candidate is reported once.
 
 ### Step 6 — Repair files (bounded parallelism, resume-safe, idempotent)
-Concurrency: a bounded spawn/join window over **files** (`repair::file::join_file_tasks`,
-at most `jobs` in flight). Inside one file the ordered and overlapping tiers and the temp
-path stay strictly sequential; the disjoint staged tier overlaps the fetch and zstd decode
-of up to `chunk_window` download chunks, each written at its own offset through its own
+Concurrency: one bounded spawn/join window over **units** — base files and persistent
+assets — (`repair::jobs::run_units`, at most `jobs` in flight, one progress ticker).
+A base-file unit is the steps 1–6 sequence below; a persistent-asset unit has the same
+verify → repair → reverify shape: `hotfix_is_intact` → skip, else download → size/hash
+gate → atomic publish → mandatory re-read. Both kinds share the one `--jobs` window and
+one ticker, so a disk-bound verification overlaps a network-bound download on another
+unit. Inside one file the ordered and overlapping tiers and the temp path stay strictly
+sequential; the disjoint staged tier overlaps the fetch and zstd decode of up to
+`chunk_window` download chunks, each written at its own offset through its own
 checked-out handle from a pool (`src/repair/file/inplace.rs`: `CHUNK_FETCH_WINDOW`,
 `window_download_chunks`). The flag that raises that window and its default belong to
-README's "Machine contracts". Failed files are retried with backoff.
+README's "Machine contracts". Failed units are retried with backoff.
 
 The write modes, chosen per file by `--repair-mode`; §3 owns the per-mode
 disk model and comparison, and README's "Machine contracts" owns the values:
@@ -265,7 +270,9 @@ Per file `F`:
    whole-file MD5 gates the rename), then `if len(tmp)==F.size and md5(tmp)==F.md5` → atomic
    `rename(tmp → final)` (overwrite), else delete `tmp`, log error, count the file as failed
    and continue.
-7. `--check-only`: perform only step 1 for all files and report; write nothing.
+7. `--check-only`: a **purpose of the same executor**, not a separate pass. It
+   verifies the units without writing — base files in plan order (step 1's gate over
+   current bytes), then one persistent block — and reports damage; no lock is taken.
 
 **The ordered tier's rule.** Write chunk `i`'s destination `W_i = [o_i, o_i+s_i)` from its
 reuse source `R_i = [r_i, r_i+s_i)` in the same file. The `W`s are disjoint and, after the
@@ -349,6 +356,12 @@ because the plan is derived from the latest manifest alone (local manifest is a 
 optimization).
 
 ### Step 7 — Post-phase (deletes + config)
+
+Post is the **single commit barrier after all units** have finished. Under
+`--with-persistent` it publishes mirrors before markers and bumps `config.ini` last;
+the base hash marker is re-read from the post-unit bytes, never from the pre-repair
+file. The whole publication is withheld on a failed unit, a delete ceiling, path
+scope, dry run and `--purge-only`.
 
 **Starward-handling remainder** (`GameInstallService.cs:ClearDeprecatedFiles` + audio/config):
 1. The stale-file sweep runs in the prerequisite phase, before any repair or
