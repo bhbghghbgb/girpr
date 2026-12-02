@@ -298,6 +298,9 @@ pub(super) async fn run_units(
                     // unit error.
                     Err(girpr_async_join::JoinOutcome::Failed(e)) => {
                         summary.files_failed.fetch_add(1, Ordering::Relaxed);
+                        if matches!(units[idx], Unit::PersistentAsset(_)) {
+                            tallies.persistent_failed += 1;
+                        }
                         tracing::error!(
                             error = %girpr_async_join::join_failure(e, &wording),
                             "repair task failed"
@@ -308,6 +311,9 @@ pub(super) async fn run_units(
                     }
                     Err(girpr_async_join::JoinOutcome::Lost { why }) => {
                         summary.files_failed.fetch_add(1, Ordering::Relaxed);
+                        if matches!(units[idx], Unit::PersistentAsset(_)) {
+                            tallies.persistent_failed += 1;
+                        }
                         let why =
                             why.unwrap_or_else(|| "the repair unit did not report".to_string());
                         tracing::error!(error = %why, "repair task did not report");
@@ -663,5 +669,134 @@ fn fold(
         // Check units are folded in the check branch of `run_units`; the
         // repair window never carries one.
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::repair::persistent::Suppression;
+    use crate::test_support::ctx_default;
+    use girpr_persistent_plan::PersistentPlan;
+
+    /// A persistent state whose plan holds no assets, so any
+    /// `Unit::PersistentAsset(_)` index is out of range and the unit panics when
+    /// the blocking pool polls it. The state is present so `run_units` still
+    /// publishes `SUMMARY`'s persistent group from the folded tallies.
+    fn state_without_assets() -> PersistentState {
+        use crate::test_support::{ManifestKind, persistent_dispatch};
+
+        let dispatch = persistent_dispatch(
+            "http://127.0.0.1:1",
+            "GenshinImpact",
+            [
+                (ManifestKind::Res, "res.ndjson", b""),
+                (ManifestKind::Data, "data.ndjson", b""),
+                (ManifestKind::Silence, "silence.ndjson", b""),
+            ],
+        );
+        PersistentState {
+            dispatch,
+            plan: PersistentPlan {
+                assets: vec![],
+                mirrors: vec![],
+                markers: vec![],
+                expected_rels: Arc::from(Vec::new()),
+                total_bytes: 0,
+            },
+            suppression: Suppression::Proceed,
+            status: "published",
+            base_hash_omitted: false,
+        }
+    }
+
+    fn inputs(
+        game_dir: PathBuf,
+        plan: Arc<RepairPlan>,
+        persistent: Option<Arc<PersistentState>>,
+    ) -> UnitInputs {
+        UnitInputs {
+            http: reqwest::Client::new(),
+            game_dir,
+            root: None,
+            filtered_plan: plan,
+            local_map: Arc::new(LocalChunkMap::new()),
+            scan: None,
+            exe_file_name: "GenshinImpact.exe".into(),
+            persistent,
+            recorder: None,
+        }
+    }
+
+    /// A persistent unit that panics on the blocking pool surfaces as one
+    /// failed file and, because the unit is a persistent asset, as one failed
+    /// persistent file. This drives `run_units` directly: the check-side
+    /// `verify_plan_with` adapter never reaches the repair join-failure arms.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_lost_persistent_unit_folds_into_persistent_failed() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_units", "lost_persistent");
+        let plan = Arc::new(RepairPlan::from_files("9.9", Vec::new()));
+        let ctx = ctx_default(dir.to_path_buf());
+        let state = Arc::new(state_without_assets());
+
+        // Index 7 has no asset behind it: `dispatch_unit` panics when the
+        // blocking pool polls the unit, so the join reports a failed task.
+        let summary = run_units(
+            &ctx,
+            inputs(
+                dir.to_path_buf(),
+                Arc::clone(&plan),
+                Some(Arc::clone(&state)),
+            ),
+            vec![Unit::PersistentAsset(7)],
+            Purpose::Repair,
+            Summary::new(),
+        )
+        .await
+        .expect("a failed repair unit is counted, not fatal");
+
+        assert_eq!(
+            summary.files_failed.load(Ordering::Relaxed),
+            1,
+            "the lost unit is one failed file"
+        );
+        assert_eq!(
+            summary.flags.persistent_failed,
+            Some(1),
+            "the lost persistent unit is one failed persistent file"
+        );
+    }
+
+    /// The check-only executor treats a panicking verifier as a run failure
+    /// (exit 3), never a damage verdict. Index 0 has no plan file behind it, so
+    /// `dispatch_check_unit` panics on the blocking pool; the fatal join branch
+    /// returns before the ordered fold can record `files_failed` for a file
+    /// that was never proved bad.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_panicked_check_unit_fails_the_run_instead_of_reporting_damage() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_units", "panicked_check");
+        let plan = Arc::new(RepairPlan::from_files("9.9", Vec::new()));
+        let ctx = ctx_default(dir.to_path_buf());
+
+        let err = run_units(
+            &ctx,
+            inputs(dir.to_path_buf(), Arc::clone(&plan), None),
+            vec![Unit::GameFile(0)],
+            Purpose::Check,
+            Summary::new(),
+        )
+        .await
+        .expect_err("a panicked check unit is a run failure");
+
+        assert_eq!(
+            err.exit_code,
+            crate::RunExit::Write,
+            "a broken verifier is exit 3, not the damage verdict's exit 4"
+        );
+        assert_ne!(
+            err.exit_code,
+            crate::RunExit::CheckFailed,
+            "the unproved file never became a damage verdict"
+        );
     }
 }
