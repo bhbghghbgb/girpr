@@ -165,7 +165,8 @@ one run-limit install, so the two kinds overlap rather than running as separate
 passes. `persistent_repaired` and `persistent_failed` are folded from the persistent
 unit outcomes per kind, not read from a mid-run snapshot of the global counters.
 Check-only is the same executor in verify-only mode: base files in plan order, then
-one persistent block, with no writes and no lock.
+one persistent block, with no writes and no lock. The one ticker's `PROGRESS total`
+covers both kinds of work, so the shared counters never push `done` past `total`.
 
 **Machine contracts (do not break without updating tests + this table).** This section
 is the authority for CLI flags, defaults, exit codes, `SUMMARY` keys and operator gates;
@@ -179,9 +180,13 @@ other documents point here rather than restate the values.
   fails fatally prints `FATAL` instead and has no `SUMMARY` (see the flow above).
   `--output json` emits the same records in the same order as NDJSON objects,
   each carrying an `event` name.
-  `PROGRESS total=` is the base plan's file count and stays there: with `--with-persistent`,
-  surviving persistent units also count toward `done`, `skipped`, `repaired` and `failed`,
-  so `done` can exceed `total` on such a run.
+  `PROGRESS total=` is the run's **progress denominator**: the full base plan plus the
+  persistent work when `--with-persistent` is active (assets for repair; assets, mirrors
+  and markers for check-only). Persistent units move the same `skipped` / `repaired` /
+  `failed` counters as base files, so `done <= total` always holds — an unflagged run's
+  denominator is exactly the base plan and its `PROGRESS` line is byte-identical.
+  `SUMMARY total=` and `plan_files=` keep reporting the **base plan** alone; the
+  denominator is internal and adds no emitted key.
   A **scoped or limited** run appends conditional keys to that line
   (`scoped=1`, `config_bumped=0`, `plan_files=…`, `limited=1`, …). Every one is
   emitted **only** when its flag is active, so an unflagged run's `SUMMARY` is

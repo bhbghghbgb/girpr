@@ -47,7 +47,23 @@ impl Ceiling {
 /// caller outside the crate can name every value it can read.
 #[derive(Debug, Default)]
 pub struct Summary {
+    /// The full base plan's file count. It is the value of `SUMMARY total`, the
+    /// `plan_files=` conditional key, and the base-plan input to the preflight
+    /// ceiling. **Not** the `PROGRESS` denominator — see [`Summary::progress_total`].
     pub files_total: u64,
+    /// The `PROGRESS total` denominator: the number of single-file "done ticks"
+    /// the unit window can add to `files_skipped + files_repaired + files_failed`.
+    ///
+    /// It starts at `files_total` (every planned base file ticks once, including
+    /// rows a fast-resume session pre-counted as skipped) and the plan phase
+    /// adds the persistent work the window will tick: assets for repair; assets,
+    /// mirrors and markers for check-only. This keeps `done <= total` when
+    /// `--with-persistent` makes persistent units share the global counters.
+    ///
+    /// This is an internal field only: it has no emitted key. `SUMMARY total`
+    /// and `plan_files` keep reporting the base plan in `files_total`, and the
+    /// preflight ceiling keeps joining base and persistent figures separately.
+    pub progress_total: u64,
     pub files_skipped: AtomicU64,
     pub files_repaired: AtomicU64,
     pub files_failed: AtomicU64,
@@ -157,6 +173,7 @@ impl Summary {
     pub fn snapshot(&self) -> Self {
         Self {
             files_total: self.files_total,
+            progress_total: self.progress_total,
             files_skipped: AtomicU64::new(self.files_skipped.load(Ordering::Relaxed)),
             files_repaired: AtomicU64::new(self.files_repaired.load(Ordering::Relaxed)),
             files_failed: AtomicU64::new(self.files_failed.load(Ordering::Relaxed)),

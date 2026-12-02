@@ -159,6 +159,7 @@ pub mod test_support {
     pub use crate::util::EMPTY_MD5;
     pub use girpr_dispatch::{DispatchInfo, ManifestDescriptor, ManifestKind};
     pub use girpr_lock::{Lock, lock_path, takes_lock};
+    pub use girpr_report::progress_record;
 
     // One refusal type across the product's tests and the path leaf's
     // unit-test-only fixture helpers, so a test can pass its seam value

@@ -71,6 +71,7 @@ fn a_saturated_estimate_renders_as_an_unsigned_number_not_a_negative_one() {
 fn progress_record_counts_done_as_the_three_outcomes() {
     let s = Summary {
         files_total: 10,
+        progress_total: 10,
         files_skipped: AtomicU64::new(3),
         files_repaired: AtomicU64::new(2),
         files_failed: AtomicU64::new(1),
@@ -89,6 +90,47 @@ fn progress_record_counts_done_as_the_three_outcomes() {
     assert_eq!(v["event"], "progress");
     assert_eq!(v["done"], 6);
     assert_eq!(v["total"], 10);
+}
+
+/// `PROGRESS total` reads the dedicated denominator, so persistent work can be
+/// counted without changing `SUMMARY total` / `plan_files` or adding an emitted
+/// key. The unflagged case is byte-identical because the plan phase sets both
+/// fields to the same base-plan count.
+#[test]
+fn progress_total_is_dedicated_from_the_summary_plan_total() {
+    let s = Summary {
+        files_total: 1,
+        progress_total: 4,
+        files_skipped: AtomicU64::new(3),
+        files_repaired: AtomicU64::new(0),
+        files_failed: AtomicU64::new(1),
+        ..Summary::default()
+    };
+    let rec = progress_record(&s);
+    let v: serde_json::Value = serde_json::from_str(&rec.json()).unwrap();
+    assert_eq!(v["done"], 4);
+    assert_eq!(
+        v["total"], 4,
+        "the denominator includes the persistent ticks"
+    );
+    assert_eq!(
+        rec.fields().iter().map(|(k, _)| *k).collect::<Vec<_>>(),
+        vec![
+            "done",
+            "total",
+            "skipped",
+            "repaired",
+            "failed",
+            "download_bytes"
+        ],
+        "no new PROGRESS key was introduced"
+    );
+    // The final SUMMARY is untouched by the dedicated progress denominator.
+    assert_eq!(
+        summary_record(&s, 0).text(),
+        "SUMMARY total=1 skipped=3 repaired=0 failed=1 download_bytes=0 \
+         deleted_extra_bytes=0 exit=0"
+    );
 }
 
 /// The phase's guard is the only owner of the ticker: it skips the immediate

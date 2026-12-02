@@ -148,10 +148,11 @@ struct PlanPhase {
     /// it rather than constructing a second one.
     http: reqwest::Client,
     /// The work list after the fast-resume filter, shared with the unit
-    /// executor and the check-only verifier. `PROGRESS total` reads the plan-phase
-    /// `files_total` (the full plan); this filtered view is the work the unit
-    /// executor dispatches. The full plan is also what the plan half used for
-    /// purge keep-sets and publishing before this view was made.
+    /// executor and the check-only verifier. `PROGRESS total` reads the
+    /// plan-phase `progress_total` (the full base plan plus persistent work);
+    /// this filtered view is the work the unit executor dispatches. The full
+    /// plan is also what the plan half used for purge keep-sets and publishing
+    /// before this view was made.
     filtered_plan: Arc<RepairPlan>,
     /// The up-front purge candidates, when a purge or `--print-plan` asked for
     /// them. Shared rather than cloned: the before pass hands the blocking
@@ -203,6 +204,43 @@ enum PlanOutcome {
     /// The run ends in the plan half: [`RunExit::Limit`] for a scope ceiling,
     /// [`RunExit::Success`] for `--print-plan`.
     Finished(RunExit),
+}
+
+/// The denominator for `PROGRESS total`, computed once in the plan phase.
+///
+/// The base part is `files_total`, the *full* plan: every planned base file can
+/// add one tick to `files_skipped + files_repaired + files_failed`, including
+/// the rows a fast-resume session pre-counted as skipped before the unit window.
+/// The persistent part is the work whose counters are shared with those base
+/// units — assets on the repair path, assets + mirrors + markers on the
+/// check-only path (`verify_persistent` folds one verdict per item). A plan-time
+/// omission of the base-hash source can add one refreshed marker at check time,
+/// and a prerequisite failure or an unreadable base-hash source is a single tick
+/// with no per-item unit, hence the `max(1, …)` floor.
+///
+/// `files_total` itself is deliberately untouched: it still answers `SUMMARY
+/// total`, the conditional `plan_files=` key and the base-plan side of the
+/// preflight ceiling. This value has no emitted key; only `progress_record`
+/// reads it, so an unflagged run's `PROGRESS` line stays byte-identical while
+/// `--with-persistent` can no longer push `done` past `total`.
+fn progress_total(
+    ctx: &RunCtx,
+    files_total: u64,
+    persistent: Option<&persistent::PersistentState>,
+) -> u64 {
+    let Some(state) = persistent else {
+        return files_total;
+    };
+    let plan = &state.plan;
+    let persistent_units = if ctx.check_only {
+        plan.assets.len()
+            + plan.mirrors.len()
+            + plan.markers.len()
+            + usize::from(state.base_hash_omitted)
+    } else {
+        plan.assets.len()
+    };
+    files_total.saturating_add(persistent_units.max(1) as u64)
 }
 
 /// The plan half: decide everything, touch nothing.
@@ -880,6 +918,9 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
         summary.flags.damaged_chunks = Some(damaged_chunks);
     }
     summary.files_total = plan_summary.files_total;
+    // `SUMMARY total`, `plan_files` and the ceiling keep the base-plan figure in
+    // `files_total`; `PROGRESS` alone gets the wider denominator below.
+    summary.progress_total = progress_total(ctx, summary.files_total, persistent.as_deref());
     summary.flags.limited = plan_summary.limited;
     if ctx.with_persistent {
         let (files, status, omitted) = match persistent.as_deref() {

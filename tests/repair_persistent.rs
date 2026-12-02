@@ -17,7 +17,7 @@ use girpr_loopback_mock::{Reply, ScriptedServer};
 
 use girpr::test_support::{
     DispatchOverride, ManifestKind, failing_dispatch_override, persistent_dispatch,
-    persistent_override, summary_record,
+    persistent_override, progress_record, summary_record,
 };
 use girpr::{Biz, RunCtx, RunExit, RunFailure, Summary};
 
@@ -1213,6 +1213,92 @@ async fn a_damaged_marker_makes_check_only_exit_four() {
     let (summary, code) = run(ctx).await.expect("the check completes");
     assert_eq!(code, RunExit::CheckFailed);
     assert_eq!(summary.flags.persistent, Some("listed"));
+    mock.stop();
+}
+
+// ---------------------------------------------------------------------------
+// the `PROGRESS` denominator with persistent work
+// ---------------------------------------------------------------------------
+
+/// How many `done` ticks the shared counters currently hold.
+fn done(s: &Summary) -> u64 {
+    s.files_skipped.load(Ordering::Relaxed)
+        + s.files_repaired.load(Ordering::Relaxed)
+        + s.files_failed.load(Ordering::Relaxed)
+}
+
+/// Regression for the `done > total` skew: persistent units move the same
+/// global counters as base files, so `PROGRESS total` must include the
+/// persistent work even though `SUMMARY total` stays on the base plan.
+#[tokio::test]
+async fn progress_total_includes_persistent_work_on_repair() {
+    let mock = MockServer::start(build_fixture(), MockOpts::default()).await;
+    let manifests = manifest_server_for(&single_manifest());
+    let hotfix = ScriptedServer::start(vec![Reply::new(200, HOTFIX_A)]);
+    let dir = temp_dir("progress_total_repair");
+    // Every base file is intact; the only work is the one hotfix. With the old
+    // `total = files_total`, `done` overran `total` by exactly that hotfix.
+    for f in &build_fixture().files {
+        write_game_file(&dir, &f.rel, &f.data);
+    }
+    let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
+    flagged(&mut ctx, single_asset_dispatch(&manifests, hotfix.base()));
+
+    let (summary, code) = run(ctx).await.expect("the flagged repair completes");
+    assert_eq!(code, RunExit::Success);
+    assert_eq!(
+        done(&summary),
+        summary.progress_total,
+        "{}",
+        progress_record(&summary).text()
+    );
+    assert_eq!(
+        summary.progress_total,
+        summary.files_total + 1,
+        "one hotfix joins the base plan in the progress denominator"
+    );
+    assert!(
+        line(&summary).starts_with(&format!("SUMMARY total={} ", summary.files_total)),
+        "SUMMARY keeps the base-plan total: {}",
+        line(&summary)
+    );
+    mock.stop();
+}
+
+/// The check-only `PersistentBlock` folds one verdict per asset, mirror and
+/// marker into the shared counters. They all belong in `PROGRESS total`, while
+/// the `SUMMARY` line and the `check-only: total=` log keep their own figures.
+#[tokio::test]
+async fn progress_total_includes_persistent_work_on_check_only() {
+    let mock = MockServer::start(build_fixture(), MockOpts::default()).await;
+    let manifests = manifest_server_for(&single_manifest());
+    let hotfix = ScriptedServer::start(vec![Reply::new(200, HOTFIX_A)]);
+    let dir = temp_dir("progress_total_check");
+    let (_, published) = publish_clean(&dir, &mock, &manifests, &hotfix).await;
+    assert_eq!(published, RunExit::Success);
+
+    let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
+    flagged(&mut ctx, single_asset_dispatch(&manifests, hotfix.base()));
+    ctx.check_only = true;
+    let (summary, code) = run(ctx).await.expect("the check completes");
+    assert_eq!(
+        code,
+        RunExit::Success,
+        "{}",
+        progress_record(&summary).text()
+    );
+
+    let rec = progress_record(&summary);
+    assert!(done(&summary) <= summary.progress_total, "{}", rec.text());
+    assert!(
+        summary.progress_total > summary.files_total,
+        "the persistent block adds ticks to the denominator"
+    );
+    assert!(
+        line(&summary).starts_with(&format!("SUMMARY total={} ", summary.files_total)),
+        "SUMMARY still reports the base plan: {}",
+        line(&summary)
+    );
     mock.stop();
 }
 
