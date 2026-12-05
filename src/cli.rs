@@ -289,7 +289,7 @@ pub struct Args {
     pub check_only: bool,
 
     /// Make the install match the live manifest without repairing anything:
-    /// runs the files-cleanup and the post-phase, skips the repair loop. The
+    /// runs the files-cleanup and the post-phase, skips the unit window. The
     /// inverse of `--check-only` ("is it intact?" → "make it match").
     /// `config.ini` is **not** bumped — a cleanup does not put the bytes in
     /// place, so claiming the newer version would desync the launcher.

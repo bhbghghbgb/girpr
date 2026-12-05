@@ -57,15 +57,19 @@ pub fn emit(record: &Record, format: OutputFormat) {
 }
 
 /// The `PROGRESS` snapshot: where the run is, without touching the disk.
+///
+/// `total` is the one all-in [`Summary::total`], the same figure `SUMMARY`
+/// reports. Persistent units share the global counters, so their work is in
+/// the denominator too; `plan_files` alone stays base-only. An unflagged run
+/// therefore keeps a byte-identical `PROGRESS` line.
 pub fn progress_record(sum: &Summary) -> Record {
     let skipped = sum.files_skipped.load(Ordering::Relaxed);
     let repaired = sum.files_repaired.load(Ordering::Relaxed);
     let failed = sum.files_failed.load(Ordering::Relaxed);
-    let done = skipped + repaired + failed;
     let dl = sum.download.settled();
     Record::keyed("PROGRESS")
-        .put("done", done)
-        .put("total", sum.files_total)
+        .put("done", sum.done())
+        .put("total", sum.total)
         .put("skipped", skipped)
         .put("repaired", repaired)
         .put("failed", failed)
@@ -208,7 +212,7 @@ pub fn summary_record(sum: &Summary, exit: i32) -> Record {
     let dl = sum.download.settled();
     let del = sum.deleted_extra_bytes.load(Ordering::Relaxed);
     let base = Record::keyed("SUMMARY")
-        .put("total", sum.files_total)
+        .put("total", sum.total)
         .put("skipped", skipped)
         .put("repaired", repaired)
         .put("failed", failed)

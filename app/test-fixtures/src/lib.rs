@@ -955,7 +955,7 @@ pub struct MockOpts {
     ///
     /// The request necessarily arrives after the plan phase has finished, so a
     /// test can use this to change the install between the plan scan and the
-    /// repair loop without racing a timer.
+    /// unit window without racing a timer.
     pub on_first_chunk: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
@@ -1578,7 +1578,7 @@ async fn serve_one(
     // The plan phase is over by the time a chunk is requested, so this is the
     // deterministic seam for "the install changed between planning and
     // repair". It runs before the body, so the change is visible when the
-    // repair loop reaches the next file.
+    // unit window reaches the next file.
     if first_chunk_body
         && let Some(hook) = &r.on_first_chunk
         && !r.first_chunk_seen.swap(true, Ordering::Relaxed)

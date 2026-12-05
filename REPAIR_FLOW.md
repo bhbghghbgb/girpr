@@ -13,7 +13,10 @@ in `src/repair/mod.rs`, which owns **only** phase order and the exit-code contra
 operator gates; this atlas is a derived visual index, not a second contract. When a node
 names a flag default, an exit code or a `SUMMARY` key it is naming the node, not
 stipulating its value: read the value from `README.md`'s Machine contracts or from the
-owning symbol named on the node.
+owning symbol named on the node. Repair and check-only work run through one bounded
+unit executor in `src/repair/jobs.rs`: persistent assets and base files share a single
+`--jobs` window and one progress ticker, and check-only is that executor in verify-only
+mode (base files in plan order, then one persistent block).
 
 > **How to read this atlas**
 > - **L0** — the operating-system view (process, runtime, exit status).
@@ -101,7 +104,8 @@ rg -n 'fn scan_plan|struct ScanReport' src/repair/scan.rs
 rg -n 'fn check_preflight|struct Limits|struct Preflight|enum LimitHit' src/repair/scope/limits.rs
 
 # 9  execute half
-rg -n 'fn prepare_install|fn acquire_lock|fn write_explicit_audio|async fn run_stale_sweep|async fn run_purge_before|async fn run_check_only|async fn run_purge_only|fn install_run_limits|async fn run_repair|async fn run_post|fn apply_run_flags|fn failed_file_outranks_limit|fn finish\b' src/repair/mod.rs
+rg -n 'fn prepare_install|fn acquire_lock|fn write_explicit_audio|async fn run_stale_sweep|async fn run_purge_before|async fn run_check_only|async fn run_purge_only|fn install_run_limits|async fn run_post|fn apply_run_flags|fn failed_file_outranks_limit|fn finish\b' src/repair/mod.rs
+rg -n 'async fn run_units|enum Unit|enum Purpose|async fn dispatch_unit|fn dispatch_check_unit|fn fold\b' src/repair/jobs.rs
 
 # 10  cleanup
 rg -n 'pub fn plan_purge|pub fn apply_purge' src/repair/purge.rs
@@ -111,7 +115,7 @@ rg -n 'pub struct Meter|fn reserve_|fn settle_' app/report/src/ledger.rs
 
 # 12-13  persistent tier and post phase
 rg -n 'fn query|fn build\b|fn fetch_all_manifests|fn parse_manifest' src/repair/persistent.rs
-rg -n 'fn repair|fn relocate_stranded_av' src/repair/persistent_exec.rs
+rg -n 'async fn download_one|fn relocate_stranded_av|fn prerequisites' src/repair/persistent_exec.rs
 rg -n 'pub async fn run\b|fn move_audio_cache|fn purge_after_pass|fn publish_persistent|write_config_ini' src/repair/phases/post.rs app/util-ini/src
 
 # 14  records
@@ -120,12 +124,13 @@ rg -n 'pub struct Record' app/report/src/record.rs
 rg -n 'struct ProgressGuard|struct PhaseTimer' app/report/src
 
 # 15-18  per-file, in-place tiers, temp path
-rg -n 'pub async fn repair_all|async fn repair_one_file|const MAX_ATTEMPTS|const CHUNK_FETCH_WINDOW' src/repair/file/mod.rs
+rg -n 'async fn repair_one_file|const MAX_ATTEMPTS|const CHUNK_FETCH_WINDOW' src/repair/file/mod.rs
+rg -n 'pub async fn repair_all' src/repair/file/mod.rs  # test-only whole-plan driver
 rg -n 'fn attempt_inplace_inner|async fn verify_and_retry|fn read_after_redo' src/repair/file/inplace.rs
 rg -n 'fn attempt_temp|fn write_downloaded_chunk|fn promote_tmp' src/repair/file/temp.rs
 
 # 19  check-only verification
-rg -n 'pub async fn verify_plan|pub fn verify_persistent|enum DigestSource' src/repair/phases/check.rs
+rg -n 'fn check_one|pub fn verify_persistent|enum DigestSource|fn record_check|fn report_check_failure' src/repair/phases/check.rs
 
 # 20-22  write-mode resolution, module map, resume state machines
 rg -n 'pub fn resolve_mode|fn resolve_mode_from_target' app/repair-policy/src/lib.rs
@@ -271,12 +276,11 @@ flowchart TD
     PP -->|no| E1["5. create_dir_all + acquire single-writer lock<br/>+ explicit audio scan file"]
     E1 --> E2["stale-file sweep → relocate_stranded_av<br/>→ --purge-before cleanup, frees room for the repair"]
     E2 --> E3{"--check-only?"}
-    E3 -->|yes| X4["verify_plan: presence, length, MD5<br/>exit 0 clean or 4 damaged — writes nothing"]
+    E3 -->|yes| X4["unit executor (Purpose::Check): base files in plan order,<br/>then one persistent block<br/>exit 0 clean or 4 damaged — no writes, no lock"]
     E3 -->|no| E4{"--purge-only?"}
-    E4 -->|yes| X6["no repair loop: stale sweep + purge-before<br/>then post-phase, exit 0 — config.ini not bumped"]
-    E4 -->|no| E5["6a. install_run_limits → persistent full-file repair<br/>if --with-persistent"]
-    E5 --> E6["6. repair loop — at most jobs files in parallel,<br/>staged disjoint chunk windows per file"]
-    E6 --> F{"any failed file?"}
+    E4 -->|yes| X6["no unit window: stale sweep + purge-before<br/>then post-phase, exit 0 — config.ini not bumped"]
+    E4 -->|no| U["6. one bounded unit executor — persistent assets + base files<br/>(Purpose Repair/Check), at most jobs units in flight,<br/>one progress ticker, run limits installed once"]
+    U --> F{"any failed file?"}
     F -->|yes| X3["exit 3 — SUMMARY failed greater than 0<br/>post-phase skipped so config.ini cannot advance"]
     F -->|no| E7["7. post-phase: audio move → purge-after<br/>→ persistent markers → config.ini bump LAST"]
     E7 --> X0B["SUMMARY → exit 0<br/>or exit 5 if a delete ceiling tripped"]
@@ -285,12 +289,12 @@ flowchart TD
         A;B;C;D;L;PP
     end
     subgraph HALF2["EXECUTE HALF — every write and delete"]
-        E1;E2;E3;E4;E5;E6;E7
+        E1;E2;E3;E4;U;E7
     end
 
     class A,B,D plan
     class B2,C net
-    class E1,E2,E5,E6,E7 exec
+    class E1,E2,U,E7 exec
     class X5,X0,X4,X6,X3,X0B exit
 ```
 
@@ -301,8 +305,8 @@ launch ─ parse ─ trace ─ ctx ─ runtime ─┐
                                        ├─ PLAN:  root → metadata → REPORT → manifest ─┐
                                        │                                             ├─ plan → scan → ceilings → PLAN
                                        ├─ EXEC:  mkdir → lock → audio → stale → relocate AV → purge-before ─┐
-                                       │                                                                  ├─ check | purge-only | limits + persistent
-                                       │                                                                  ├─ repair loop → failed? → 3
+                                       │                                                                  ├─ check | purge-only
+                                       │                                                                  ├─ one unit executor (persistent + base, one window/ticker) → failed? → 3
                                        └─ finish ─ post → config.ini → SUMMARY ─ flush ─ exit ────────────┘
 ```
 
@@ -336,22 +340,24 @@ flowchart LR
     EX --> SR[("Arc&lt;ScanReport&gt;<br/>Verdict per file,<br/>plan fingerprint")]
     EX --> PS[("Arc&lt;PersistentState&gt;<br/>dispatch, plan, markers,<br/>suppression, status, base_hash_omitted")]
     EX --> PK[("PurgeKeys + PurgePlan")]
-    RP --> FILE["file::repair_all"]
-    SR --> FILE
-    PS --> PEX["persistent_exec::repair"]
+    RP --> U["jobs::run_units — one bounded window over<br/>persistent-asset + base-file units"]
+    SR --> U
+    PS --> U
     PK --> POST["post::run"]
-    FILE --> SUM
-    PEX --> SUM
+    U --> SUM
     POST --> SUM
     SUM --> MAIN["main emits exactly one SUMMARY<br/>via girpr_report + girpr_report_core"]
 
     class CTX,META,NET,PW,POP data
     class PP,RP,SR,PS,PK plan
-    class EX,FILE,PEX,POST,MAIN exec
+    class EX,U,POST,MAIN exec
 ```
 
-**The one shared counter object** (`app/report/src/summary.rs`): `files_total`,
-`files_skipped`, `files_repaired`, `files_failed`, `download: Meter`,
+**The one shared counter object** (`app/report/src/summary.rs`): `total` (the one
+all-in outcome-tick budget behind **both** `PROGRESS total` and `SUMMARY total`:
+base plan plus persistent work, plus one tick when prerequisites fail),
+`plan_file_count` (the base plan only: the `plan_files=` key and the preflight
+ceiling input), `files_skipped`, `files_repaired`, `files_failed`, `download: Meter`,
 `deleted_extra_bytes`, `write: Meter`, `flags`, `stopped_by`, fail-fast/abort flags,
 RAM reservation, `files_inplace`, `files_temp`, `kept_bytes`, check damage tally.
 Every phase writes into the same `Summary`; only `main` renders it.
@@ -548,22 +554,26 @@ flowchart TD
     STALE --> REL["5.2a persistent_exec::relocate_stranded_av<br/>stranded .pck/.usm/.cuepoint back to StreamingAssets<br/>BEFORE purge-before"]
     REL --> PURGE["5.2 run_purge_before → purge::apply_purge<br/>PhaseTimer purge-before, skipped by --check-only"]
     PURGE --> CHK{"--check-only?"}
-    CHK -->|yes| CHKOUT["5.5 run_check_only → check::verify_plan<br/>+ verify_persistent if flag<br/>0 clean / 4 damaged — writes nothing"]
+    CHK -->|yes| CHKOUT["5.5 run_check_only → one unit executor (Purpose::Check)<br/>base GameFile checks in plan order, then one PersistentBlock<br/>0 clean / 4 damaged — writes nothing, no lock"]
     CHK -->|no| PO{"--purge-only?"}
-    PO -->|yes| POOUT["5.6 run_purge_only → post::run then finish<br/>no repair loop, no config.ini bump"]
-    PO -->|no| PEX["6a install_run_limits + persistent_exec::repair<br/>full-file hotfix downloads if --with-persistent"]
-    PEX --> REP["6. run_repair → file::repair_all<br/>PhaseTimer repair, jobs file window<br/>ProgressGuard ticker"]
-    REP --> FLAGS["apply_run_flags — record SUMMARY stopped=flag<br/>failed_file_outranks_limit: failed greater than 0 → exit 3"]
+    PO -->|yes| POOUT["5.6 run_purge_only → post::run then finish<br/>no unit window, no config.ini bump"]
+    PO -->|no| LIM1["6. install_run_limits once, before the window"]
+    LIM1 --> UNITS["run_units — ONE bounded jobs window over persistent-asset<br/>and base-file units, one ProgressGuard ticker owned by the executor<br/>persistent_repaired/failed folded from persistent outcomes only"]
+    UNITS --> FLAGS["apply_run_flags — record SUMMARY stopped=flag<br/>failed_file_outranks_limit: failed greater than 0 → exit 3"]
     FLAGS --> FAILED{"failed file?"}
     FAILED -->|yes| X3["skip post-phase so config.ini cannot advance"]
     FAILED -->|no| POST["7. run_post → post::run → finish<br/>PostOutcome Ok → 0, DeleteCeiling → 5"]
     POST --> END["_lock dropped here; execute_phase returns (Summary, RunExit)"]
 
-    class PREP,LOCK,AUDIO,STALE,REL,PURGE,PEX,REP,POST exec
+    class PREP,LOCK,AUDIO,STALE,REL,PURGE,LIM1,UNITS,POST exec
     class CHKOUT,POOUT plan
     class X3,CHKOUT exit
     class FLAGS,END data
 ```
+
+The executor owns the **one** `ProgressGuard` for the window and drops it before the
+final snapshot. `persistent_repaired` and `persistent_failed` are folded from the
+persistent unit outcomes, not read from a mid-run snapshot of the global counters.
 
 ---
 
@@ -678,13 +688,14 @@ flowchart TD
     STATE --> EXEC
 
     EXEC["execute: relocate stranded AV before purge-before"] --> PREREQ["prerequisites: create Persistent and StreamingAssets,<br/>remove stale ctable.dat and DXSETUP,<br/>copy ctable.dat → ctable_streaming.dat if different"]
-    PREREQ --> DL["persistent_exec::repair — join_indices window up to jobs assets<br/>(src/repair/persistent_exec.rs), hotfix_is_intact → skip;<br/>else download_hotfix: primary URL, alternate only on 404,<br/>stream to NamedTempFile, XXH64 or MD5 gate,<br/>atomic publish, re-read to verify"]
+    PREREQ --> U["one unit executor — persistent assets and base files<br/>in one bounded jobs window, one ticker"]
+    U --> DL["unit dispatched by the executor → persistent_exec::download_one per asset:<br/>hotfix_is_intact → skip; else reserve → download (primary URL,<br/>alternate only on 404, stream to NamedTempFile) → size + XXH64/MD5 gate<br/>→ atomic publish → mandatory re-read"]
     DL --> FAIL{"asset failed?"}
     FAIL -->|yes| X3["files_failed → exit 3, skip post,<br/>publish NO marker block"]
     FAIL -->|no| POST["post::publish_persistent: mirrors FIRST,<br/>markers LAST, atomic writes"]
 
     class Q,FM,BUILD plan
-    class EXEC,PREREQ,DL,POST exec
+    class EXEC,PREREQ,U,DL,POST exec
     class STATE,KEYS data
     class U1,X3 exit
 ```
@@ -759,7 +770,7 @@ sequenceDiagram
     participant MAIN as main::run
     participant PP as plan_phase
     participant EX as execute_phase
-    participant FILE as file::repair_all / check::verify_plan
+    participant UNIT as jobs::run_units (repair / check purposes)
     participant EM as report::emit
     participant OUT as stdout
     participant LOG as log file + stderr
@@ -772,12 +783,12 @@ sequenceDiagram
         EM->>LOG: tracing::info!(line)
         EM->>OUT: PLAN ...
     end
-    EX->>FILE: start ProgressGuard (single periodic ticker; period owned there)
-    loop while files complete
-        FILE->>EM: progress_record(done, total, skipped, repaired, failed, download_bytes)
+    EX->>UNIT: one unit window starts ProgressGuard (single periodic ticker; period owned there)
+    loop while units complete
+        UNIT->>EM: progress_record(done, total, skipped, repaired, failed, download_bytes)
         EM->>OUT: PROGRESS ...
     end
-    FILE->>FILE: Drop ProgressGuard — abort ticker
+    UNIT->>UNIT: Drop ProgressGuard — abort ticker
     EX-->>MAIN: Ok((Summary, RunExit)) or Err(RunFailure)
     alt non-fatal
         MAIN->>EM: summary_record(summary, code)
@@ -798,9 +809,10 @@ owns the fixed order.
 
 ## 15. L3 — Per-file repair: complete decision flow
 
-`src/repair/file/mod.rs` (`repair_all`) → `join_file_tasks` → `file_task` →
-`repair_one_file` (same module). At most `jobs` files in flight via
-`girpr_async_join::join_iter` (same module). Chunks are sequential in the temp and
+`src/repair/jobs.rs` (`run_units`) dispatches base-file units to
+`src/repair/file/mod.rs` (`repair_one_file`) with a shared `FileCtx`; the one bounded
+`girpr_async_join::join_iter` window (at most `jobs` units in flight) also carries the
+persistent-asset units. Chunks are sequential in the temp and
 ordered-in-place tiers; the disjoint staged tier fetches up to `CHUNK_FETCH_WINDOW` chunks
 ahead by default (the constant owns the value; `README.md` owns the flag default),
 overridable with `--chunk-window`, through a pool of reusable independently-cursored
@@ -999,8 +1011,10 @@ chunk is asked once because blob ids come from `getBuild` and are published atom
 
 ## 19. L3 — `--check-only` verification detail
 
-`src/repair/phases/check.rs` (`verify_plan` and `verify_persistent`).
-The check phase is an early return in the execute half, before any download or write.
+`src/repair/jobs.rs` (`run_units` in `Purpose::Check`, dispatching `check::check_one`
+and one `check::verify_persistent` block). Check-only is another purpose of the same
+unit executor, not an early-return pass with its own ticker; it runs in the execute
+half before any download or write.
 
 ```mermaid
 flowchart TD
@@ -1008,8 +1022,8 @@ flowchart TD
     classDef data fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef exit fill:#ffebee,stroke:#c62828,color:#b71c1c
 
-    START["run_check_only (src/repair/mod.rs)"] --> TIMER["PhaseTimer check + ProgressGuard ticker"]
-    TIMER --> LOOP["for each planned file, spawn_blocking,<br/>girpr_async_join::join_iter (src/repair/phases/check.rs) — resolve root.join_validated"]
+    START["run_check_only (src/repair/mod.rs)"] --> TIMER["run_units (Purpose::Check) — PhaseTimer check,<br/>one ProgressGuard ticker owned by the executor"]
+    TIMER --> LOOP["base GameFile units, at most jobs in flight,<br/>join_iter over spawn_blocking — resolve root.join_validated"]
     LOOP --> SRC{"--scan verdict available<br/>and plan fingerprint matches?"}
     SRC -->|yes| USEV["DigestSource::Scanned — reuse the plan-phase MD5,<br/>but re-stat presence and length"]
     SRC -->|no| USER["DigestSource::Read — util::md5::md5_file_digest on current bytes"]
@@ -1023,19 +1037,27 @@ flowchart TD
     BAD --> FOLD["record_check: files_failed += 1"]
     GOOD --> FOLD2["record_check: files_skipped += 1"]
     FOLD --> WARN["one single warn site emits every failure shape"]
-    FOLD2 --> PERS{"--with-persistent?"}
-    WARN --> PERS
-    PERS -->|yes| PV["verify_persistent: each asset via hotfix_is_intact,<br/>each mirror via verify_manifest_bytes,<br/>each marker byte-for-byte against refresh_markers_after_repair"]
-    PERS -->|no| TALLY
-    PV --> TALLY["publish_check_damaged_chunks — measured zero differs from never ran"]
-    TALLY --> Q{"any bad item?"}
-    Q -->|no| X0["RunExit::Success — exit 0, writes nothing"]
-    Q -->|yes| X4["RunExit::CheckFailed — exit 4, writes nothing"]
+    FOLD2 --> TALLY["publish_check_damaged_chunks — measured zero differs from never ran"]
+    WARN --> TALLY
+    TALLY --> INFO["info line: check-only: total=… bad=… damaged_chunks=…<br/>emitted after the base-file fold"]
+    INFO --> PERS{"--with-persistent?"}
+    PERS -->|yes| PV["one PersistentBlock unit, synchronous after the base window:<br/>verify_persistent checks each asset via hotfix_is_intact,<br/>each mirror via verify_manifest_bytes,<br/>each marker byte-for-byte against refresh_markers_after_repair"]
+    PERS -->|no| Q
+    PV --> Q{"any bad item?"}
+    LOOP -.->|"JoinOutcome::Failed / Lost"| PANIC["check task panicked or never reported<br/>→ RunFailure::write, exit 3 — never a damage verdict"]
+    Q -->|no| X0["RunExit::Success — exit 0, no writes, no lock"]
+    Q -->|yes| X4["RunExit::CheckFailed — exit 4, no writes, no lock"]
 
     class TIMER,LOOP,SRC,USEV,USER,GATE plan
-    class FOLD,FOLD2,WARN,PERS,PV,TALLY data
-    class X0,X4 exit
+    class FOLD,FOLD2,WARN,PERS,PV,TALLY,INFO data
+    class X0,X4,PANIC exit
 ```
+
+In check mode the persistent block is **one synchronous unit after** the bounded
+base-file window: the `check-only: total=… bad=… damaged_chunks=…` info line is emitted
+before the block's warnings — that is the real output order. No lock is taken and no
+byte is written on this path; a broken verifier (a task that panics or is lost) is a
+run failure (exit `3`), never a damage verdict.
 
 **Note**: with `--scan`, the plan-phase scan already hashed each file, so a same-length
 content change *after* the scan can be reported intact. A fresh check of current bytes
@@ -1101,11 +1123,15 @@ flowchart TB
     MAIN["src/main.rs — thin shim"] --> LIB["src/lib.rs — facade<br/>aliases girpr_report, girpr_fetch, girpr_util_*"]
     LIB --> CLI["src/cli.rs + config.rs + logging.rs + biz.rs"]
     LIB --> REPAIR["src/repair/mod.rs — coordinator only"]
-    REPAIR --> PH["phases: metadata, manifest, check, post"]
-    REPAIR --> FILE["file: mod, inplace, temp, mode"]
+    REPAIR --> PH["phases: metadata, manifest, post"]
+    REPAIR --> CHECK["phases/check.rs — check_one, verify_persistent"]
+    REPAIR --> JOBS["src/repair/jobs.rs — one bounded unit executor<br/>repair units + check units, one --jobs window, one ticker"]
+    JOBS --> FILE
+    JOBS --> CHECK
+    JOBS --> PERS
     REPAIR --> SCAN["scan.rs + reuse.rs"]
     REPAIR --> PURGE["purge.rs"]
-    REPAIR --> PERS["persistent.rs + persistent_exec.rs"]
+    REPAIR --> PERS["persistent.rs + persistent_exec.rs<br/>prerequisites, relocate_stranded_av, download_one"]
     REPAIR --> SCOPE["scope: limits, ledger, report"]
 
     CLI --> POL["app/repair-policy"]
@@ -1151,7 +1177,7 @@ flowchart TB
     UPATH --> FS["crates/fs-names + path-shape"]
 
     class MAIN,LIB bin
-    class REPAIR,PH,FILE,SCAN,PURGE,PERS,SCOPE facade
+    class REPAIR,PH,CHECK,JOBS,FILE,SCAN,PURGE,PERS,SCOPE facade
     class CLI,POL,PLAN,PPLAN,VERIFY,FETCH,AUDIO,UPATH,INI,LOCK,REPORT,DISPATCH,UHASH,COUNTER,LR leaf
     class ID,PROTO,DIGEST,WIRE,LT,RCORE,CCLI,FS,ASJOIN shared
 ```
@@ -1228,7 +1254,7 @@ stateDiagram-v2
     state "manifest_roll_of → Session::note_manifest_roll (one subsystem)" as ManifestRoll
     state "partial roll: changed / disappeared required identity; record and config kept" as Partial
     state "stat_validated_rels → row_survives_stat / mtime_predates_session_end" as Guard
-    state "RepairPlan::filter → scan::scan_plan → file::repair_all" as Filtered
+    state "RepairPlan::filter → scan::scan_plan → jobs::run_units (base units)" as Filtered
     state "note_outcome → SessionRecorder::note (Skipped or Repaired)" as Record
     state "session::store via finish_with_store (StateWrite, Durability::Immediate)" as Store
     state "StoreOutcome — written, reused, updated or discarded (updated also covers a scoped roll)" as Outcome
@@ -1292,8 +1318,9 @@ machine above is the visual index of that flow: `session::prepare` →
 ```
 main shim → run() → [PLAN: metadata → REPORT → manifest fan-out → build_plan
 → scan → ceilings → PLAN] → [EXECUTE: mkdir → lock → audio → stale sweep → relocate AV
-→ purge-before → check or purge-only early return, else limits + additive persistent repair
-→ per-file repair (in-place tiers or temp resume)
+→ purge-before → purge-only early return; check-only returns from the one unit executor
+in verify-only mode, else repair: persistent-asset + base-file units in one bounded
+--jobs window, one ticker and one ceiling install
 → post: audio → purge-after → mirrors → markers → config.ini LAST] → SUMMARY → flush → exit code
 ```
 

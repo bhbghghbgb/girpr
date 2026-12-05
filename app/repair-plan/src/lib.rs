@@ -59,8 +59,8 @@ pub struct PlanSummaryValues {
     pub reported_bytes: Option<u64>,
     /// The scan's damaged-chunk count, when a scan ran.
     pub damaged_chunks: Option<u64>,
-    /// The plan size, for `SUMMARY plan_files`.
-    pub files_total: u64,
+    /// The base plan size, for `plan_files=` and the initial `SUMMARY total`.
+    pub plan_file_count: u64,
     /// Whether any ceiling was requested, for `SUMMARY limited=1`.
     pub limited: bool,
 }

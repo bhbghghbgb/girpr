@@ -46,10 +46,11 @@ app/repair-plan/src/plan.rs # RepairPlan / PlannedFile, sorted+deduped+blacklist
 app/dispatch/          # dispatcher metadata/query decoder (§7.1)
 app/persistent-plan/   # persistent value types and pure rules (§7.1)
 src/repair/persistent.rs      # persistent plan, marker rendering and scope guards (§7)
-src/repair/persistent_exec.rs # persistent prerequisites, stranded-AV move and repair (§7)
+src/repair/persistent_exec.rs # persistent prerequisites, stranded-AV move and download_one (§7)
+src/repair/jobs.rs            # one bounded heterogeneous unit executor: persistent-asset and base-file units under one --jobs window, one ticker; repair and verify-only purposes
 src/repair/purge.rs          # Collapse files-cleanup: plan_purge, apply_purge, keep_set, classify_purge_path_visible (step 5, 7); classify_purge_path is the test-facing wrapper
 src/repair/scope/     # the path scope and the byte ceilings: filter, limits, report (step 4, ceilings); ledger.rs is a thin alias for girpr-report's Meter/StoppedBy
-src/repair/phases/check.rs   # --check-only size+MD5 verification loop (step 6.5)
+src/repair/phases/check.rs   # --check-only verification leaf (check_one, verify_persistent), driven by jobs.rs (step 6.5)
 src/repair/file/mod.rs       # per-file repair: the in-place tiers, the temp mode, reuse vs download (step 6)
 src/repair/reuse.rs   # the salvage order: which reuse source survives, in which direction (salvage_order_refs in production; salvage_order is test-only)
 src/repair/scan.rs    # the --scan pass: the plan's exact download estimate and damaged-chunk count
@@ -116,8 +117,8 @@ the final `SUMMARY key=value` (NDJSON with `--output json`) go to stdout and are
 | Deprecated-file list (fetched in the plan phase, per-launcher `channel`/`sub_channel`) | `hyp::HypClient::deprecated_files` → `hyp_url(api, with_channel)` (2.6) | Starward |
 | Files-cleanup before | `repair::purge::plan_purge` → `apply_purge` when `--purge-before` (5) → `deleted_extra_bytes` | Collapse-handling (`GetUnusedFileInfoList` parity) |
 | Single-writer lock | `girpr_lock::Lock::acquire` — an OS advisory lock on `{temp}/girpr-{key:016x}.lock`, keyed by an FNV-1a hash of the canonical game dir; a live lock refuses the run with exit 3 (5, taken in the execute phase) | — |
-| Per-file repair | `repair::file::repair_all` — one scan (whole-file MD5 + per-chunk verdicts) → stage the bytes that must move → write only the wrong chunks: staged copy, else `GET chunk_prefix/id` → zstd decode **streamed straight into the file**, digested on the way past → trim → final md5 (6) | Starward's chunk repair; the in-place write is what the launcher does too |
-| Check-only | `repair::phases::check::verify_plan` (6.5) | Starward |
+| One heterogeneous unit executor | `repair::jobs::run_units` — persistent-asset units (`persistent_exec::download_one`) and base-file units (`file::repair_one_file`) in one bounded `--jobs` window with one ticker; a base unit does one scan (whole-file MD5 + per-chunk verdicts) → stage the bytes that must move → write only the wrong chunks: staged copy, else `GET chunk_prefix/id` → zstd decode **streamed straight into the file**, digested on the way past → trim → final md5 (6) | Starward's chunk repair; the in-place write is what the launcher does too |
+| Check-only | `repair::jobs::run_units` with `Purpose::Check`: base `GameFile` checks via `check::check_one`, then one `PersistentBlock` via `check::verify_persistent` (6.5) | Starward |
 | Post deletes/config | `repair::phases::post::run` — deprecated delete + audio cache→res + `util::write_config_ini` (7) | Collapse-handling (section-preserving `config.ini` bump; `game_biz` force is a Starward carryover) |
 | Files-cleanup after | `repair::purge::plan_purge` → `apply_purge` when `--purge-after` (7) → `deleted_extra_bytes` | Collapse-handling (`GetUnusedFileInfoList` parity: expected = live manifest paths + `config.ini` + the legacy in-install `girpr.lock` + the cleaned blacklist + verification-state names) |
 | Summary | `report::summary_record` + `report::emit`, emitted by `main` (8) | — |
@@ -394,6 +395,14 @@ Then move stranded non-patch `.pck`/`.usm`/`.cuepoint` files from
 `Persistent/` back to `StreamingAssets/` *before* `--purge-before`, so a file
 whose destination is in a manifest survives the purge and is repaired normally.
 Stranded-AV relocation is skipped in read-only modes and `--purge-only`.
+
+Persistent assets and base files share **one bounded `--jobs` window** driven by
+`jobs::run_units`, with one progress ticker and one ceiling install; the flat order is
+persistent assets then base files, which overlap when `jobs > 1`.
+`persistent_repaired` and `persistent_failed` are folded **per asset outcome**, not read
+from a mid-run snapshot of the global counters. Check-only uses the same executor in
+verify-only mode — base files in plan order, then the one persistent block — with no
+writes and no lock.
 
 Each persistent asset is verified by size and digest first and skipped when
 intact. Otherwise the body is streamed to a temp sibling, gated, published

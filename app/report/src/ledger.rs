@@ -828,8 +828,8 @@ mod tests {
 
     #[test]
     fn the_stop_marker_survives_a_snapshot() {
-        // `repair::run` reads the marker *after* `repair_all` has snapshotted
-        // the Summary, so the copy must carry it.
+        // `repair::run` reads the marker *after* the unit executor has
+        // snapshotted the Summary, so the copy must carry it.
         let s = Summary::default();
         assert_eq!(s.stopped_by(), StoppedBy::None);
         s.stop(StoppedBy::Download);

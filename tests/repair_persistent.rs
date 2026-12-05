@@ -10,14 +10,14 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crate::common::{
-    LATEST_TAG, LOCAL_TAG, MockOpts, MockServer, build_fixture, build_fixture_spec, ctx_for,
-    logs_of, md5hex, run, scope, temp_dir, write_game_file,
+    LATEST_TAG, LOCAL_TAG, MockOpts, MockServer, assert_done_within_total, build_fixture,
+    build_fixture_spec, ctx_for, field, logs_of, md5hex, run, scope, temp_dir, write_game_file,
 };
 use girpr_loopback_mock::{Reply, ScriptedServer};
 
 use girpr::test_support::{
     DispatchOverride, ManifestKind, failing_dispatch_override, persistent_dispatch,
-    persistent_override, summary_record,
+    persistent_override, progress_record, summary_record,
 };
 use girpr::{Biz, RunCtx, RunExit, RunFailure, Summary};
 
@@ -396,7 +396,7 @@ async fn max_files_joins_base_and_persistent_files() {
     assert_eq!(code, RunExit::Limit);
     assert!(summary.flags.limited);
     assert_eq!(
-        summary.files_total, 2,
+        summary.plan_file_count, 2,
         "the base plan is still reported on its own"
     );
     assert_eq!(summary.flags.persistent_files, Some(5));
@@ -1217,6 +1217,119 @@ async fn a_damaged_marker_makes_check_only_exit_four() {
 }
 
 // ---------------------------------------------------------------------------
+// the one all-in `total` with persistent work
+// ---------------------------------------------------------------------------
+
+/// How many `done` ticks the shared counters currently hold.
+fn done(s: &Summary) -> u64 {
+    s.done()
+}
+
+/// Regression for the `done > total` skew, now stated once: `SUMMARY total`
+/// and `PROGRESS total` are the same all-in figure (base plan plus persistent
+/// work), while `plan_files=` stays base-only. A persistent unit moves the same
+/// global counters as a base file, so both records must carry its tick.
+#[tokio::test]
+async fn summary_and_progress_share_the_all_in_total_on_repair() {
+    let mock = MockServer::start(build_fixture(), MockOpts::default()).await;
+    let manifests = manifest_server_for(&single_manifest());
+    let hotfix = ScriptedServer::start(vec![Reply::new(200, HOTFIX_A)]);
+    let dir = temp_dir("all_in_total_repair");
+    // Every base file is intact; the only work is the one hotfix.
+    for f in &build_fixture().files {
+        write_game_file(&dir, &f.rel, &f.data);
+    }
+    let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
+    flagged(&mut ctx, single_asset_dispatch(&manifests, hotfix.base()));
+    ctx.limits.files = Some(100); // emit `limited=1` / `plan_files=` without refusing
+
+    let (summary, code) = run(ctx).await.expect("the flagged repair completes");
+    assert_eq!(code, RunExit::Success);
+    let base = summary.plan_file_count;
+    assert_eq!(base, 2, "the base plan is unchanged");
+    assert_eq!(
+        summary.total,
+        base + 1,
+        "one hotfix joins the base plan in the all-in budget"
+    );
+    assert_eq!(
+        done(&summary),
+        summary.total,
+        "{}",
+        progress_record(&summary).text()
+    );
+    assert_done_within_total(&summary);
+
+    let sum = summary_record(&summary, code.code()).text();
+    let progress = progress_record(&summary).text();
+    assert_eq!(field(&sum, "total"), summary.total, "{sum}");
+    assert_eq!(
+        field(&progress, "total"),
+        summary.total,
+        "PROGRESS reads the very same all-in figure: {progress}"
+    );
+    assert_eq!(field(&progress, "done"), done(&summary), "{progress}");
+    assert_eq!(
+        field(&sum, "plan_files"),
+        base,
+        "plan_files stays base-only"
+    );
+    mock.stop();
+}
+
+/// The check-only `PersistentBlock` folds one verdict per asset, mirror and
+/// marker into the shared counters. They all belong in the one all-in `total`,
+/// while `plan_files=` and the `check-only: total=` log keep their base figures.
+#[tokio::test]
+async fn summary_and_progress_share_the_all_in_total_on_check_only() {
+    let mock = MockServer::start(build_fixture(), MockOpts::default()).await;
+    let manifests = manifest_server_for(&single_manifest());
+    let hotfix = ScriptedServer::start(vec![Reply::new(200, HOTFIX_A)]);
+    let dir = temp_dir("all_in_total_check");
+    let (_, published) = publish_clean(&dir, &mock, &manifests, &hotfix).await;
+    assert_eq!(published, RunExit::Success);
+
+    let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
+    flagged(&mut ctx, single_asset_dispatch(&manifests, hotfix.base()));
+    ctx.check_only = true;
+    ctx.limits.files = Some(100); // emit `limited=1` / `plan_files=` without refusing
+    let (summary, code) = run(ctx).await.expect("the check completes");
+    assert_eq!(
+        code,
+        RunExit::Success,
+        "{}",
+        progress_record(&summary).text()
+    );
+
+    let base = summary.plan_file_count;
+    assert!(
+        summary.total > base,
+        "the persistent block adds ticks to the all-in budget: {}",
+        progress_record(&summary).text()
+    );
+    // A plan-time omitted base-hash source may add a refreshed marker at check
+    // time (and the floor covers an unreadable source), so the budget can be
+    // one tick wider than what this run actually moved.
+    assert_done_within_total(&summary);
+
+    let sum = summary_record(&summary, code.code()).text();
+    let progress = progress_record(&summary).text();
+    assert_eq!(field(&sum, "total"), summary.total, "{sum}");
+    assert_eq!(
+        field(&progress, "total"),
+        summary.total,
+        "PROGRESS reads the very same all-in figure: {progress}"
+    );
+    assert_eq!(field(&progress, "done"), done(&summary), "{progress}");
+    assert_eq!(
+        field(&sum, "plan_files"),
+        base,
+        "plan_files stays base-only"
+    );
+    mock.stop();
+}
+
+// ---------------------------------------------------------------------------
 // post-repair base hash, mirror scope, exit precedence
 // ---------------------------------------------------------------------------
 
@@ -1246,7 +1359,7 @@ async fn a_mirror_file_out_of_scope_exits_one() {
 }
 
 /// A fixture whose one base file is the streaming source the persistent marker
-/// hashes. The repair loop can therefore correct or create it before post.
+/// hashes. The unit window can therefore correct or create it before post.
 fn streaming_source_fixture(source: &[u8]) -> girpr_test_fixtures::GameFixture {
     build_fixture_spec(&girpr_test_fixtures::FixtureSpec::new(vec![
         girpr_test_fixtures::FileSpec::new(

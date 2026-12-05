@@ -7,9 +7,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::common::{
-    ChunkSpec, FileSpec, FixtureSpec, Lies, MockOpts, MockServer, build_fixture,
-    build_fixture_spec, ctx_for, field, load_counters, read_game_file, run, run_binary, scope,
-    temp_dir, write_game_file,
+    ChunkSpec, FileSpec, FixtureSpec, Lies, MockOpts, MockServer, assert_done_within_total,
+    build_fixture, build_fixture_spec, ctx_for, field, load_counters, read_game_file, run,
+    run_binary, scope, temp_dir, write_game_file,
 };
 use girpr::RunExit;
 use std::collections::HashSet;
@@ -154,7 +154,9 @@ async fn print_plan_reports_the_plan_and_writes_nothing() {
 
     // The numbers a real run would act on are visible without doing it: the
     // plan carried both files and the purge plan carried the orphan.
-    assert_eq!(summary.files_total, 2);
+    assert_eq!(summary.total, 2);
+    assert_eq!(summary.plan_file_count, 2);
+    assert_done_within_total(&summary);
     mock.stop();
 }
 
@@ -528,7 +530,9 @@ async fn print_plan_with_dry_run_is_coherent() {
     ctx.dry_run = true;
     let (summary, code) = run(ctx).await.expect("print-plan + dry-run runs");
     assert_eq!(code, RunExit::Success);
-    assert_eq!(summary.files_total, 2);
+    assert_eq!(summary.total, 2);
+    assert_eq!(summary.plan_file_count, 2);
+    assert_done_within_total(&summary);
     assert!(!dir.join("config.ini").exists(), "dry-run writes nothing");
 
     mock.stop();

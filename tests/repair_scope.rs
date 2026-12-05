@@ -5,8 +5,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::common::{
-    MockOpts, MockServer, build_fixture, ctx_for, read_game_file, run, scope, temp_dir,
-    write_game_file,
+    MockOpts, MockServer, assert_done_within_total, build_fixture, ctx_for, read_game_file, run,
+    scope, temp_dir, write_game_file,
 };
 use girpr::RunExit;
 use girpr::test_support::summary_record;
@@ -34,8 +34,12 @@ async fn include_repairs_exactly_the_selected_file() {
     ctx.path_scope = scope(&["game/foo.dat"], &[]);
     let (summary, code) = run(ctx).await.expect("scoped run");
     assert_eq!(code, RunExit::Success);
-    assert_eq!(summary.files_total, 1, "only the selected file is planned");
+    assert_eq!(
+        summary.plan_file_count, 1,
+        "only the selected file is planned"
+    );
     assert!(summary.flags.scoped, "scoped run reports scoped=1");
+    assert_done_within_total(&summary);
 
     assert_eq!(
         read_game_file(&dir, &foo.rel).unwrap(),

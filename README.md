@@ -84,8 +84,9 @@ search and read the owning crate for its current surface.
 | `src/repair/phases/metadata.rs` | local state + server metadata | `fetch`, `Meta` |
 | `src/repair/phases/manifest.rs` | manifest fetch + local chunk-reuse map; the map's alias lives in `app/repair-plan/` | `fetch_latest`, `local_reuse_map` |
 | `src/repair/purge.rs` | Collapse files-cleanup: plan + apply; consumes the plan values from `app/repair-plan/` | `plan_purge`, `apply_purge`, `keep_set`, `classify_purge_path_visible` (`classify_purge_path` is the test-facing pure form), `PurgeVerdict` |
-| `src/repair/phases/check.rs` | `--check-only` verification | `verify_plan` |
-| `src/repair/file/mod.rs` | per-file repair: in-place patch, the temp mode, reuse vs download; consumes the mode from `app/repair-policy/` | `repair_all`, `ChunkStats`, `Repaired` |
+| `src/repair/jobs.rs` | production entry for repair and check: one `--jobs`-bounded unit window, one progress ticker; dispatches persistent-asset and base-file units for repair, base-file checks and one persistent block for check | `run_units`, `Unit`, `Purpose` |
+| `src/repair/phases/check.rs` | `--check-only` verification leaves, driven by `jobs::run_units`; the whole-plan driver is a test helper | `check_one`, `verify_persistent`, `record_check`, `report_check_failure` (`verify_plan` is test-only) |
+| `src/repair/file/mod.rs` | per-file repair leaf: in-place patch, the temp mode, reuse vs download; consumes the mode from `app/repair-policy/`; the whole-plan driver is a test helper | `repair_one_file`, `FileCtx`, `ChunkStats`, `Repaired` (`repair_all` is test-only) |
 | `src/repair/reuse.rs` | the salvage order: which source survives, in which direction; `salvage_order_refs` is the borrowed production entry point, `salvage_order` is the test-only owned form | `salvage_order_refs`, `sources_for`, `Order` |
 | `src/repair/scan.rs` | the `--scan` pass: the plan's exact numbers; consumes the verdict and remap from `app/chunk-verify/` and the filtered plan from `app/repair-plan/` | `scan_plan`, `ScanReport` |
 | `src/repair/session.rs` | facade-side fast resume: record prepare/validation, live-identity comparison, the stat guard and the verified-row recorder/store | `Session`, `SessionMode`, `SessionRecorder`, `RecorderOutcome`, `note_outcome`, `prepare`, `store`, `fingerprint_of`, `target_identity_of`, `identity_differences`, `stat_validated_rels`, `row_survives_stat`, `mtime_predates_session_end`, `discard_best_effort`, `COARSE_MTIME_TICK_NS` |
@@ -131,11 +132,13 @@ flowchart TD
     F -->|yes, not check-only| G["purge::plan_purge → apply_purge<br/>count → deleted_extra_bytes"]
     F -->|no| H{"check-only?"}
     G --> H
-    H -->|yes| I["check::verify_plan<br/>exit 0 clean / 4 damaged<br/>writes nothing"]
+    H -->|yes| I["unit executor (Purpose::Check): base-file checks in plan order,<br/>then one persistent block<br/>exit 0 clean / 4 damaged — no writes, no lock"]
     H -->|no| J{"--purge-only?"}
-    J -->|yes| MP["post::run, no repair loop<br/>cleanup + post-phase<br/>exit 0, config.ini not bumped"]
-    J -->|no| J2["file::repair_all: ≤jobs files in parallel<br/>staged disjoint chunk windows per file"]
-    subgraph perfile ["per file"]
+    J -->|yes| MP["post::run, no unit window<br/>cleanup + post-phase<br/>exit 0, config.ini not bumped"]
+    J -->|no| J2["unit executor (Purpose::Repair): ONE bounded ≤jobs window<br/>persistent-asset units + base-file units, one progress ticker<br/>run limits installed once before the window"]
+    J2 --> JP["persistent-asset unit: hotfix_is_intact → skip,<br/>else download + gate → atomic publish → mandatory re-read"]
+    J2 -->|base-file units| J1
+    subgraph perfile ["one base-file unit — verify → repair → reverify"]
         J1["scan: ONE read → whole-file MD5,<br/>which chunks are already correct,<br/>which reuse sources are intact"] --> J1b{"size+MD5 match?"}
         J1b -->|yes| J9["skip (counted as verified)"]
         J1b -->|no| J2a["stage the bytes that must MOVE inside the file<br/>(RAM tier) — else pick the salvage order"]
@@ -156,6 +159,18 @@ flowchart TD
     M --> N["SUMMARY to stdout+log<br/>exit 0"]
 ```
 
+**One window for both kinds of work.** The executor dispatches persistent-asset and
+base-file units inside a single `--jobs`-bounded window with one progress ticker and
+one run-limit install, so the two kinds overlap rather than running as separate
+passes. `persistent_repaired` and `persistent_failed` are folded from the persistent
+unit outcomes per kind, not read from a mid-run snapshot of the global counters.
+Check-only is the same executor in verify-only mode: base files in plan order, then
+one persistent block, with no writes and no lock. The unit window derives one public
+`total` from the units it actually dispatches — the base plan's work plus persistent
+work — and feeds it to **both** `PROGRESS total` and `SUMMARY total`; `plan_files=`
+alone stays base-plan-only and no emitted key changes. The one ticker reads that same
+`total`, so the shared counters never push `done` past it.
+
 **Machine contracts (do not break without updating tests + this table).** This section
 is the authority for CLI flags, defaults, exit codes, `SUMMARY` keys and operator gates;
 other documents point here rather than restate the values.
@@ -168,6 +183,15 @@ other documents point here rather than restate the values.
   fails fatally prints `FATAL` instead and has no `SUMMARY` (see the flow above).
   `--output json` emits the same records in the same order as NDJSON objects,
   each carrying an `event` name.
+  `PROGRESS total=` and `SUMMARY total=` are the **same public `total`**: every unit the
+  run may complete — the base plan's dispatched work plus the persistent work when
+  `--with-persistent` is active (assets for repair; assets, mirrors and markers for
+  check-only, plus one tick if prerequisites fail). The unit window derives it from its
+  dispatch list; the plan phase seeds it with the base plan so `--print-plan` and ceiling
+  exits still report a number. Persistent units move the same `skipped` / `repaired` /
+  `failed` counters as base files, so `done <= total` always holds — an unflagged run's
+  `total` is exactly the base plan and both lines are byte-identical. `plan_files=` alone
+  stays **base-plan-only**, and no emitted key is added, removed or reordered.
   A **scoped or limited** run appends conditional keys to that line
   (`scoped=1`, `config_bumped=0`, `plan_files=…`, `limited=1`, …). Every one is
   emitted **only** when its flag is active, so an unflagged run's `SUMMARY` is
@@ -220,6 +244,14 @@ other documents point here rather than restate the values.
   `purge_errors`, `purge_hidden`, `stopped`, `local_manifest`, `persistent`,
   `persistent_files`, `persistent_repaired`, `persistent_failed`,
   `persistent_base_hash`, `resume_state`, `resume_skipped`.
+- **Unit execution is one bounded window.** Repair dispatches persistent-asset and
+  base-file units under one `--jobs` window, with one progress ticker and one
+  run-limit install; check-only drives the same executor in verify-only mode with
+  no lock and no writes. Plan and ceiling refusals write nothing, and the
+  single-writer lock precedes every unit write. A failed file outranks a ceiling
+  (exit `3`) and skips post, so the `config.ini` bump is last and is withheld on
+  failure, ceiling, path scope, dry run and `--purge-only`. Conditional `SUMMARY`
+  keys appear only under their flags, in the fixed order above.
 - **The binary cannot report which chunks were requested.** `SUMMARY` is
   byte-level by design. Per-chunk request detail exists only as `trace` lines in
   the log file (`--log-file <path> --log-file-level trace`), so asserting "this
@@ -336,7 +368,7 @@ other documents point here rather than restate the values.
   mode, including these read-only ones, so `--check-only` cannot report such a
   file intact and `--print-plan` cannot print a plan that cannot run.
   `--purge-only` is read-only *in the repair sense* — it does the cleanup half
-  and skips the repair loop. It does **not** bump `config.ini`: a cleanup puts no
+  and skips the unit window. It does **not** bump `config.ini`: a cleanup puts no
   bytes in place, so claiming the newer version would desync the launcher
   (same rule as a scoped run), and on an already-current install it is a no-op
   anyway. `SUMMARY config_bumped=0` says so.
@@ -581,10 +613,12 @@ or a writer
 that backdates mtime can still hide a same-size content change.
 
 **Filtered plan versus full plan.** The surviving verified rels are applied as
-a filter *before* the scan and the repair loop: `RepairPlan::filter` produces
-the view fed to `scan::scan_plan` and `file::repair_all`, while the full plan
-is kept for `SUMMARY total`, purge keep-sets and plan publishing. Verified
-files are counted in `files_skipped` without being read, so `download_bytes`,
+a filter *before* the scan and the unit window: `RepairPlan::filter` produces
+the view fed to `scan::scan_plan` and the base-file units of `jobs::run_units`, while the full plan
+is kept for `plan_file_count` / `plan_files=`, purge keep-sets and plan publishing.
+`SUMMARY total` is the all-in figure assembled in `run_units` from the dispatched
+unit list, so it includes persistent work and is no longer read from the full plan.
+Verified files are counted in `files_skipped` without being read, so `download_bytes`,
 `write_bytes` and `scan_bytes` fall and the separate `resume_skipped` figure
 rises. That figure is reported only after a successful record commit.
 
@@ -746,7 +780,7 @@ cargo build --release
 | `--scan` | off | Read the whole install once, in the plan phase, so the plan's numbers are exact: the bytes the repair will really download, the chunks that are damaged, and the bytes the scan read. Costs a full read of every planned file |
 | `--with-persistent` | off | Opt in to the dispatcher + `Persistent/` tier: query the dispatcher, mirror the persistent manifests, download hotfix full files over HTTP and publish the marker block, then bump `config.ini` last. Without it no dispatcher/persistent request is made and `PLAN`, `SUMMARY` and exit codes stay byte-identical. Read-only modes list the work without writing markers; `--purge-only` queries the dispatcher only to widen the purge keep set and publishes no markers. Stranded non-patch `.pck`/`.usm`/`.cuepoint` files under `Persistent/` are moved back to `StreamingAssets/` before `--purge-before`, so a file whose destination is in a manifest survives the purge and is repaired normally. See the contract below; the two delivery paths are in [`docs/01`](docs/01-repair-findings-and-verdict.md) §6 and the design in [`docs/03`](docs/03-repair-rust-implementation-plan.md) §7 |
 | `--check-only` | off | Verify size+MD5; writes nothing. Under `--with-persistent` it also checks persistent files and the marker block. A malformed manifest chunk range is refused at plan time (exit `2`) before the check, so it cannot be reported intact |
-| `--purge-only` | off | Make the install match the manifest: files-cleanup + post-phase, **no repair loop** (it *implies* the cleanup, so no purge flag is needed). The inverse of `--check-only`. Does not bump `config.ini` |
+| `--purge-only` | off | Make the install match the manifest: files-cleanup + post-phase, **no unit window** (it *implies* the cleanup, so no purge flag is needed). The inverse of `--check-only`. Does not bump `config.ini` |
 | `--fail-fast` | off | Cap each file at a single attempt and abort the run on the first failed file; no further files are started and in-flight files are dropped. Only worth setting when retries are likely: `girpr` retries `408`, `429` and `5xx` only, so an ordinary 4xx such as a chunk 404 is asked once with no backoff; the two retried 4xx codes are the exception |
 | `--dry-run` | off | Log actions, including the stale sweep, audio-cache move, cleanup and persistent work; writes nothing |
 | `--print-plan` | off | Print the whole plan (`PLAN files=… est_download_bytes=… est_write_bytes=… est_extra_bytes=… purge_files=… purge_bytes=… max_chunk_bytes=… scoped=…`) and exit 0 without repairing, purging or bumping anything. Under `--scan` the line also carries `scan_bytes=`. **Not** an offline mode — the plan *is* the manifest, so it still fetches |
@@ -884,7 +918,9 @@ live here too; this binary keeps the usage-error mapping, the fetch, the purge
 walk, the publish and every emitted byte, so no report key, wording or flag
 condition moves. `RepairPlan::filter` gives a later fast-resume run a view of
 the verified subset without changing the full plan, which still answers
-`SUMMARY total`, purge keeps and publishing. It re-exports nothing from the binary.
+`plan_file_count` / `plan_files=`, purge keeps and publishing; the all-in
+`SUMMARY` / `PROGRESS total` is assembled in `run_units` from the dispatched unit
+list. It re-exports nothing from the binary.
 `crates/model/` supplies the region
 identity, ids, channel tuples and base URLs to this binary and `gircap`; each
 keeps its own resolve policy, override seam and URL builders, so no region
