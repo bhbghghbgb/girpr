@@ -889,8 +889,9 @@ mod tests {
         }
     }
 
-    /// Absent identity fields are not disagreements: a config with no `game`
-    /// and a build with no `tag` are accepted.
+    /// Absent identity fields are not disagreements: a config with no `game`,
+    /// a config whose `game.biz` is empty, and a build with no `tag` are
+    /// accepted.
     #[tokio::test]
     async fn absent_biz_and_tag_are_tolerated() {
         const CONFIG_WITHOUT_GAME: &str = r#"{"retcode":0,"message":"OK","data":{"launch_configs":[{"default_download_mode":"DOWNLOAD_MODE_CHUNK"}]}}"#;
@@ -904,12 +905,30 @@ mod tests {
         )
         .await;
         let dir = girpr_tempdir::TempDir::new("girpr_test_metadata", "identity_absent");
-        let ctx = ctx(dir.to_path_buf(), base);
+        let absent_ctx = ctx(dir.to_path_buf(), base);
 
-        let meta = fetch(&ctx, &dir)
+        let meta = fetch(&absent_ctx, &dir)
             .await
             .expect("an absent identity has nothing to check");
         assert_eq!(meta.latest_build.tag, "");
+
+        // A present but empty `game.biz` is the same absence wearing a
+        // field: it declares no identity, so it is accepted like a missing
+        // `game`, where a present different biz (above) is refused.
+        const CONFIG_WITH_EMPTY_BIZ: &str = r#"{"retcode":0,"message":"OK","data":{"launch_configs":[{"game":{"id":"gopR6Cufr3","biz":""},"default_download_mode":"DOWNLOAD_MODE_CHUNK"}]}}"#;
+        let (_origin, base) = serve_metadata(
+            Reply::text(CONFIG_WITH_EMPTY_BIZ),
+            Reply::text(BRANCH),
+            Reply::text(LATEST_BUILD),
+            None,
+        )
+        .await;
+        let empty_biz_ctx = ctx(dir.to_path_buf(), base);
+        let meta = fetch(&empty_biz_ctx, &dir)
+            .await
+            .expect("an empty biz declares no identity to disagree with");
+        assert_eq!(meta.latest, "5.1.0");
+        assert_eq!(meta.latest_build.tag, "5.1.0");
     }
 
     /// The local build is only a reuse optimization, so a tag mismatch degrades

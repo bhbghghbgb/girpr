@@ -712,6 +712,13 @@ impl HypClient {
         self.json_wrapper::<T>(reqwest::Method::POST, url).await
     }
 
+    /// The config for the one game this client is built for.
+    ///
+    /// The request names exactly one `game_id`, and the measured answer
+    /// carries that game's entry first, so the first entry is the config and
+    /// any further entries are ignored. An answer with no entry at all is an
+    /// error rather than a defaulted config: without the server's paths and
+    /// download mode there is nothing truthful to work from.
     pub async fn game_config(&self) -> Result<GameConfig> {
         let url = self.hyp_url("getGameConfigs", false);
         let list: Vec<GameConfig> = self.get_node(&url, "launch_configs").await?;
@@ -720,6 +727,10 @@ impl HypClient {
             .context("empty launch_configs for this game")
     }
 
+    /// The branches for the one game this client is built for, under the
+    /// same first-entry rule as [`Self::game_config`]: the request names one
+    /// game id, the first entry is that game's, and an entry-less answer is
+    /// an error rather than an invented branch.
     pub async fn game_branch(&self) -> Result<GameBranch> {
         let url = self.hyp_url("getGameBranches", false);
         let list: Vec<GameBranch> = self.get_node(&url, "game_branches").await?;
@@ -1806,6 +1817,73 @@ mod tests {
         assert_eq!(build("5.1.0").tag_mismatch("5.1.0"), None);
         assert_eq!(build("5.0.0").tag_mismatch("5.1.0"), Some("5.0.0"));
         assert_eq!(build("5.0.0").tag_mismatch(""), None);
+    }
+
+    /// The first-wave lists are taken first-entry-or-error: an answer with
+    /// more than one entry yields the first (the request names one game),
+    /// and an entry-less answer is refused instead of defaulted, on both
+    /// the config and the branch route.
+    #[tokio::test]
+    async fn first_wave_lists_take_the_first_entry_and_refuse_an_empty_answer() {
+        fn client_at(base: &str) -> HypClient {
+            HypClient::new_with_bases(
+                Biz::Hk4eGlobal,
+                base.to_string(),
+                base.to_string(),
+                BackoffPolicy::none(),
+            )
+            .expect("the loopback base resolves")
+        }
+
+        let empty_configs = serve_bodies(vec![
+            r#"{"retcode":0,"message":"OK","data":{"launch_configs":[]}}"#,
+        ])
+        .await;
+        let err = client_at(&empty_configs.uri())
+            .game_config()
+            .await
+            .expect_err("an answer with no launch config cannot be defaulted");
+        assert!(
+            format!("{err:#}").contains("empty launch_configs for this game"),
+            "{err:#}"
+        );
+        assert_eq!(empty_configs.hits().await, 1, "the refusal is final");
+
+        let empty_branches = serve_bodies(vec![
+            r#"{"retcode":0,"message":"OK","data":{"game_branches":[]}}"#,
+        ])
+        .await;
+        let err = client_at(&empty_branches.uri())
+            .game_branch()
+            .await
+            .expect_err("an answer with no branch cannot be defaulted");
+        assert!(
+            format!("{err:#}").contains("empty game_branches"),
+            "{err:#}"
+        );
+        assert_eq!(empty_branches.hits().await, 1, "the refusal is final");
+
+        let two_configs = serve_bodies(vec![
+            r#"{"retcode":0,"message":"OK","data":{"launch_configs":[{"exe_file_name":"first.exe","default_download_mode":"DOWNLOAD_MODE_CHUNK"},{"exe_file_name":"second.exe","default_download_mode":"DOWNLOAD_MODE_FILE"}]}}"#,
+        ])
+        .await;
+        let config = client_at(&two_configs.uri())
+            .game_config()
+            .await
+            .expect("the first entry is the requested game's config");
+        assert_eq!(config.exe_file_name, "first.exe");
+        assert_eq!(config.default_download_mode, "DOWNLOAD_MODE_CHUNK");
+
+        let two_branches = serve_bodies(vec![
+            r#"{"retcode":0,"message":"OK","data":{"game_branches":[{"main":{"package_id":"first","branch":"main","password":"","tag":"5.1.0"}},{"main":{"package_id":"second","branch":"main","password":"","tag":"9.9.9"}}]}}"#,
+        ])
+        .await;
+        let branch = client_at(&two_branches.uri())
+            .game_branch()
+            .await
+            .expect("the first entry is the requested game's branch");
+        assert_eq!(branch.main.package_id, "first");
+        assert_eq!(branch.main.tag, "5.1.0");
     }
 
     /// Pure HYP parsing, URL and identity cases share one process. The loopback
