@@ -5,17 +5,22 @@
 //! copy from a source that has not already been overwritten, so the question
 //! is which sources a given write order destroys.
 //!
-//! **Ascending** (lowest `o` first): before chunk `i` is written, the region
-//! already written is `[0, o_i)`. `R_i` survives ⟺ `r_i ≥ o_i`.
+//! The caller lists the chunks that will be written, in plan order. The
+//! ascending direction writes them in that order, the descending one in
+//! reverse, so before chunk `i` is written the bytes already overwritten are
+//! exactly the destinations of the chunks before it in that sequence — the
+//! **union of the earlier writes**. `R_i` survives only if it lies inside
+//! the file and meets none of those destinations. Its own destination does
+//! not count against it: its copy reads each piece before writing that
+//! piece, so a source overlapping its own destination is read intact.
 //!
-//! **Descending** (highest `o` first): before chunk `i` is written, the
-//! region already written is `(o_i+s_i, size)`. `R_i` survives ⟺ `r_i ≤ o_i`.
-//!
-//! Neither condition mentions another chunk, so both are **exactly computable
-//! at plan time** — no simulation and no heuristic. `r_i == o_i` counts for
-//! both (the chunk is already correct where it belongs). A source that
-//! reaches past the end of the file counts for neither: those bytes are not
-//! there to be copied.
+//! Alongside the union check the rule keeps the directional shorthand:
+//! ascending `r_i ≥ o_i`, descending `r_i ≤ o_i`. That shorthand is exact
+//! only for a layout whose earlier writes form the whole prefix `[0, o_i)`
+//! (ascending) or the whole suffix after `W_i` (descending) — a disjoint
+//! layout that tiles. `r_i == o_i` counts for both (the chunk is already
+//! correct where it belongs). A source that reaches past the end of the
+//! file counts for neither: those bytes are not there to be copied.
 //!
 //! The two directions are not symmetric. A uniform upward shift of the
 //! content is the descending case, a downward shift is the ascending one, and
@@ -24,28 +29,31 @@
 //!
 //! # What the rule assumes, and what it survives
 //!
-//! The rule assumes the destinations are disjoint (the layout is validated at
-//! plan time), so "the region
-//! already written" is the whole prefix (ascending) or the whole suffix
-//! (descending) of the file. When the layout has a hole, the region actually
-//! written is a *subset* of that - so a source the rule rejects may really
-//! have survived. The rule is therefore **conservative**: never wrong,
-//! occasionally pessimistic.
+//! Plan-time validation bounds each destination inside the declared file
+//! size and warns when a layout does not tile; it does not make the
+//! destinations disjoint. A hole is zero-filled and a partial overlap is
+//! settled by the later chunk winning the shared bytes, judged by the
+//! whole-file digest, so the earlier writes need not be a prefix or a
+//! suffix: a long earlier chunk can reach past a later chunk's offset
+//! (written ascending, A[0,100) stands before C[60,70) and has overwritten
+//! a C source at 90, although 90 ≥ 60). The directional shorthand alone
+//! would call that source live, so the union check is load-bearing exactly
+//! where destinations overlap.
 //!
-//! The rule does not need to know which chunks are already correct and will
-//! not be written. A chunk that is not written is a region that is not
-//! touched, and an untouched region destroys fewer sources, not more.
+//! The conjunction stays **conservative**: when the layout has a hole, or
+//! a chunk that was already correct is not in the list at all, the region
+//! actually written is a subset of the prefix or suffix the shorthand
+//! pictures, so a source the shorthand rejects may really have survived.
+//! Never wrong, occasionally pessimistic. The rule does not need to know
+//! which other chunks will not be written: an untouched region destroys
+//! fewer sources, not more.
 //!
 //! # Why the source is read before it is overwritten
 //!
-//! A write can only destroy a source that has **not** been read yet. In
-//! ascending order a chunk reads its source and writes its destination at the
-//! same moment, and every later write is at a *higher* offset — so a later
-//! write may destroy that source, but only after it was read. In descending
-//! order every later write is at a *lower* offset, and the same argument
-//! holds. That is why the rule only has to look at the region written
-//! *before* the chunk, and why `r_i ≥ o_i` (ascending) is safe even though
-//! a later destination may sit on top of the source.
+//! A write can only destroy a source that has **not** been read yet. A chunk
+//! reads its source as part of its own copy, so writes after its turn —
+//! wherever they land, even on top of the source — cannot hurt it. That is
+//! why the rule only has to look at the region written *before* the chunk.
 //!
 //! # The deferred optimum
 //!
@@ -54,6 +62,8 @@
 //! possible and is not implemented. The order is produced by
 //! this one pure function precisely so that it can be swapped without
 //! touching the writer.
+
+use std::collections::BTreeMap;
 
 use girpr_chunk_cost::nonneg;
 use girpr_chunk_layout::fits;
@@ -101,7 +111,10 @@ pub fn salvage_order(chunks: &[SophonChunk], sources: &[Option<u64>], usable_len
 ///
 /// Callers that already hold a selection of chunks (the scan's bad chunks, or
 /// the in-place path's indices into `file.chunks`) can order them without
-/// cloning them first. `sources[i]` is where `chunks[i]`'s bytes live.
+/// cloning them first. `sources[i]` is where `chunks[i]`'s bytes live. The
+/// listed chunks are the ones that will be written, in plan order: ascending
+/// writes them in that order and descending reverses it, exactly as the
+/// in-place patch loop does with its bad chunks.
 pub fn salvage_order_refs(
     chunks: &[&SophonChunk],
     sources: &[Option<u64>],
@@ -110,69 +123,125 @@ pub fn salvage_order_refs(
     order_from(chunks.iter().copied(), sources, usable_len)
 }
 
-/// The shared rule: count both directions cheaply, then materialize only the
-/// winner. The two passes share `survives_one`, so the count and the vector
-/// cannot disagree about which sources are live.
+/// Both directions through the one sweep in [`survives`], so the count that
+/// picks the direction and the vector that reports it cannot disagree about
+/// which sources are live.
 fn order_from<'a>(
     chunks: impl Iterator<Item = &'a SophonChunk> + Clone,
     sources: &[Option<u64>],
     usable_len: u64,
 ) -> Order {
-    let kept_ascending = survives_count(chunks.clone(), sources, usable_len, true);
-    let kept_descending = survives_count(chunks.clone(), sources, usable_len, false);
-    let ascending = kept_descending <= kept_ascending;
+    let chunks: Vec<&SophonChunk> = chunks.collect();
+    let ascending_live = survives(&chunks, sources, usable_len, true);
+    let descending_live = survives(&chunks, sources, usable_len, false);
+    let ascending = descending_live.iter().filter(|b| **b).count()
+        <= ascending_live.iter().filter(|b| **b).count();
     Order {
         ascending,
-        live: survives(chunks, sources, usable_len, ascending),
+        live: if ascending {
+            ascending_live
+        } else {
+            descending_live
+        },
     }
 }
 
-/// Whether one chunk's source survives one direction.
+/// Which sources survive one direction, swept in write order.
 ///
-/// The whole rule, in one place: a source survives when it is inside the
-/// file and it is not under the region the order has already written.
-fn survives_one(c: &SophonChunk, source: Option<u64>, usable_len: u64, ascending: bool) -> bool {
-    let Some(r) = source else {
-        return false;
-    };
-    let o = nonneg(c.offset);
-    let s = nonneg(c.uncompressed_size);
-    // The source must be inside the file being read from. The leaf owns the
-    // bounds check so the same unsigned range rule is used by the writer.
-    if !fits(r, s, usable_len) {
-        return false;
-    }
-    // Ascending: the region already written is `[0, o)`, so the source has
-    // to be at or after the destination. Descending: the region already
-    // written is `(o+s, size)`, so the source has to be at or before the
-    // destination.
-    if ascending { r >= o } else { r <= o }
-}
-
-/// How many sources survive one direction, without materializing a vector.
-fn survives_count<'a>(
-    chunks: impl Iterator<Item = &'a SophonChunk>,
-    sources: &[Option<u64>],
-    usable_len: u64,
-    ascending: bool,
-) -> usize {
-    chunks
-        .enumerate()
-        .filter(|(i, c)| survives_one(c, sources.get(*i).copied().flatten(), usable_len, ascending))
-        .count()
-}
-
-/// Which sources survive one direction.
-fn survives<'a>(
-    chunks: impl Iterator<Item = &'a SophonChunk>,
+/// A source survives when it is inside the file, meets the directional
+/// shorthand, and meets **no destination written before it** in this
+/// direction. The sweep carries those earlier destinations as merged
+/// half-open intervals (`start -> end`, disjoint and sorted); a chunk's own
+/// destination joins the set only after its source has been judged, because
+/// its copy reads before it writes. Every listed chunk joins the set whether
+/// its source turned out live or not — a chunk that is not salvaged is
+/// downloaded, and a download writes its destination all the same, so it can
+/// destroy a later source just as a copy can.
+fn survives(
+    chunks: &[&SophonChunk],
     sources: &[Option<u64>],
     usable_len: u64,
     ascending: bool,
 ) -> Vec<bool> {
-    chunks
-        .enumerate()
-        .map(|(i, c)| survives_one(c, sources.get(i).copied().flatten(), usable_len, ascending))
-        .collect()
+    let mut live = vec![false; chunks.len()];
+    let mut written: BTreeMap<u64, u64> = BTreeMap::new();
+    let mut step = 0;
+    while step < chunks.len() {
+        let i = if ascending {
+            step
+        } else {
+            chunks.len() - 1 - step
+        };
+        step += 1;
+        let c = chunks[i];
+        let o = nonneg(c.offset);
+        let s = nonneg(c.uncompressed_size);
+        if let Some(r) = sources.get(i).copied().flatten() {
+            // The source must be inside the file being read from. The leaf
+            // owns the bounds check so the same unsigned range rule is used
+            // by the writer.
+            //
+            // The directional shorthand pictures the already-written region
+            // as the whole prefix `[0, o)` (ascending) or the whole suffix
+            // after this chunk (descending): the source has to start at or
+            // after the destination, respectively at or before it.
+            //
+            // The union check is the part the shorthand cannot see when
+            // destinations overlap: an earlier chunk may reach past `o`
+            // (ascending), or a source reaching up may run into an earlier
+            // chunk's range (descending), and only the written set says so.
+            live[i] = fits(r, s, usable_len)
+                && (if ascending { r >= o } else { r <= o })
+                && !meets_written(&written, r, s);
+        }
+        insert_written(&mut written, o, o.saturating_add(s));
+    }
+    live
+}
+
+/// Does `[start, start+len)` meet any interval in the merged written set?
+/// An empty source meets nothing, and intervals that only touch the source
+/// at an endpoint do not meet it either: both are half-open.
+fn meets_written(written: &BTreeMap<u64, u64>, start: u64, len: u64) -> bool {
+    if len == 0 {
+        return false;
+    }
+    let end = start.saturating_add(len);
+    // The interval starting at or before the source: it meets the source
+    // exactly when it reaches past the source's first byte.
+    if let Some((&_st, &en)) = written.range(..=start).next_back()
+        && en > start
+    {
+        return true;
+    }
+    // The next interval to the right: it meets the source exactly when it
+    // starts inside it.
+    written.range(start..end).next().is_some()
+}
+
+/// Add `[start, end)` to the merged written set, coalescing every interval
+/// it overlaps or touches so the set stays disjoint and sorted.
+fn insert_written(written: &mut BTreeMap<u64, u64>, start: u64, end: u64) {
+    if start >= end {
+        return;
+    }
+    let mut lo = start;
+    let mut hi = end;
+    if let Some((&st, &en)) = written.range(..=start).next_back()
+        && en >= start
+    {
+        lo = st;
+        hi = hi.max(en);
+        written.remove(&st);
+    }
+    while let Some((&st, &en)) = written.range(lo..).next() {
+        if st > hi {
+            break;
+        }
+        hi = hi.max(en);
+        written.remove(&st);
+    }
+    written.insert(lo, hi);
 }
 
 /// The reuse source of each chunk, taken from the local reuse map.
@@ -329,13 +398,14 @@ mod tests {
                 "{label}: live count"
             );
             if both_directions {
+                let refs: Vec<&SophonChunk> = chunks.iter().collect();
                 assert_eq!(
-                    survives(chunks.iter(), &sources, usable, true),
+                    survives(&refs, &sources, usable, true),
                     live,
                     "{label}: ascending survives"
                 );
                 assert_eq!(
-                    survives(chunks.iter(), &sources, usable, false),
+                    survives(&refs, &sources, usable, false),
                     live,
                     "{label}: descending survives"
                 );
@@ -352,6 +422,60 @@ mod tests {
         let order = salvage_order(&chunks, &sources, 64);
         assert!(!order.ascending, "the content moved up, so descending");
         assert_eq!(order.live, vec![true, true, true]);
+    }
+
+    /// An earlier chunk can reach past a later chunk's destination: with
+    /// A[0,100), B[50,60) and C[60,70) written ascending, A's write has
+    /// already overwritten the bytes at 90 before C is reached, even though
+    /// 90 is at or after C's own offset.
+    #[test]
+    fn an_earlier_long_chunk_overwrites_a_later_source() {
+        let chunks = vec![chunk("a", 0, 100), chunk("b", 50, 10), chunk("c", 60, 10)];
+        let sources = vec![None, None, Some(90u64)];
+        let order = salvage_order(&chunks, &sources, 128);
+        assert!(
+            order.ascending,
+            "no direction keeps a source: the tie goes ascending"
+        );
+        assert_eq!(order.live, vec![false, false, false]);
+    }
+
+    /// The same shape with C's source straddling the end of A's range: part
+    /// of the source survives, but a partially overwritten source is not the
+    /// chunk's bytes.
+    #[test]
+    fn a_source_straddling_an_earlier_writes_end_is_not_live() {
+        let chunks = vec![chunk("a", 0, 100), chunk("b", 50, 10), chunk("c", 60, 10)];
+        let sources = vec![None, None, Some(95u64)];
+        let order = salvage_order(&chunks, &sources, 128);
+        assert_eq!(order.live, vec![false, false, false]);
+    }
+
+    /// A source that starts exactly where the earlier long chunk ends
+    /// survives: half-open ranges that only touch do not overwrite each
+    /// other, so the overlapping layout still salvages C.
+    #[test]
+    fn a_source_clear_of_every_earlier_write_is_live() {
+        let chunks = vec![chunk("a", 0, 100), chunk("b", 50, 10), chunk("c", 60, 10)];
+        let sources = vec![None, None, Some(100u64)];
+        let order = salvage_order(&chunks, &sources, 128);
+        assert!(order.ascending);
+        assert_eq!(order.live, vec![false, false, true]);
+    }
+
+    /// The descending mirror: written descending, the long chunk at 60 is
+    /// written before the chunk at 50, and its range covers part of that
+    /// chunk's source at 0 even though 0 is at or before the destination.
+    #[test]
+    fn a_descending_earlier_long_chunk_overwrites_a_later_source() {
+        let chunks = vec![chunk("v", 50, 100), chunk("l", 60, 100)];
+        let sources = vec![Some(0u64), None];
+        let order = salvage_order(&chunks, &sources, 256);
+        assert!(
+            order.ascending,
+            "no direction keeps a source: the tie goes ascending"
+        );
+        assert_eq!(order.live, vec![false, false]);
     }
 
     #[test]
