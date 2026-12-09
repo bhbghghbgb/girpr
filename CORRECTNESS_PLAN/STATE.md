@@ -13,8 +13,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 02 | Byte caps on buffered JSON/manifest reads | N-02 | done | Reviewed and accepted as-is |
 | 03 | Entry-count bound and content validation for sophon manifests | N-03, N-13 | done | Fixed in review (wire-group count bypass repaired) |
 | 04 | Absolute chunk-size ceiling and streamed-body timeouts | N-11, N-04 | done | Reviewed and accepted as-is |
-| 05 | Hotfix mid-body retry and retry/retcode classification | N-05, N-12, N-14 | pending review | Fix reported; awaiting checkpoint review |
-| 06 | Stop `FuturesOrdered` retention defeating the manifest budget | N-06 | pending review | Fix reported; awaiting checkpoint review |
+| 05 | Hotfix mid-body retry and retry/retcode classification | N-05, N-12, N-14 | done | Reviewed and accepted as-is |
+| 06 | Stop `FuturesOrdered` retention defeating the manifest budget | N-06 | done | Reviewed and accepted as-is |
 | 07 | Dispatcher URL construction and strict validation | N-07 | pending | |
 | 08 | `pinned_seed` and stamp resolution strictness | N-08, N-09 | pending | |
 | 09 | CDN URL derivation, descriptor hygiene, prefetch edges | N-10, N-15, N-16 | pending | |
@@ -57,7 +57,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 |---|---|---|---|
 | 1 | 01–02 | done | Both tasks accepted as-is |
 | 2 | 03–04 | done | Task 03 fixed in review; task 04 accepted as-is |
-| 3 | 05–06 | reviewing | Warning sweep due after this checkpoint |
+| 3 | 05–06 | done | Both tasks accepted as-is; warning sweep due after this checkpoint |
 | 4 | 07–08 | pending | |
 | 5 | 09–11 | pending | |
 | 6 | 12–13 | pending | |
@@ -88,7 +88,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-9 | 03 | Plan-layer defence in depth for hand-built plans (non-manifest entry points); belongs with declared-size validation work | open |
 | FU-10 | 03 | Revisit exact-range-conflict refusal if overlapping-layout salvage changes the writer rule; not done inline | open |
 | FU-11 | 04 | Bound wait for response headers with same idle bound as streamed bodies; not done inline | open |
-| FU-12 | 04 | Revisit hotfix non-timeout stream failures staying fatal (mid-body drops); classification refinement left untouched | open |
+| FU-12 | 04 | Revisit hotfix non-timeout stream failures staying fatal (mid-body drops); classification refinement left untouched | dropped |
 | FU-13 | 04 | Consider plan-time over-ceiling chunk refusal as defence in depth; stream boundary now enforces | open |
 | FU-14 | 04 | Consider scaling manifest total deadline from compressed-size hint if ever plumbed through; not done inline | open |
 | FU-15 | 03–04 review | Validate file-level md5 hex shape at manifest phase; not done inline | open |
@@ -102,6 +102,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-23 | 06 | Errored siblings free slot immediately and can churn while head blocked; carry permit on error arm only if churn becomes concern | open |
 | FU-24 | 06 | fetch_latest retains consumed manifests until plan built; bounding total needs streaming plan construction; out of scope | open |
 | FU-25 | 06 | Historical research doc still describes old fan-out behaviour; recording resolution there is orchestrator-owned, not done inline | open |
+| FU-26 | 05–06 review | Patch blocked-first test relies on wall-clock margins; could use gated reply if loopback mock gains one; not done inline | open |
+| FU-27 | 05–06 review | Align budget module/permit docs with the two permit retention patterns; doc-only, not done inline | open |
 
 ## Standing notes
 
