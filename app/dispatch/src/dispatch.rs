@@ -188,11 +188,75 @@ fn validate_revision_hash(hash: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
-fn trimmed_url(base: &str, name: &str) -> Result<String> {
+/// Validate a CDN base taken from the dispatcher response with the same
+/// hygiene the hand-built dispatcher URL gets: `https` only, a real host,
+/// and no user info, port, query or fragment in either the parsed URL or
+/// the raw authority (URL normalization drops an empty user name and an
+/// explicit default port, so the raw spelling is checked too). The raw
+/// path must also carry no `.`/`..` segment — including the percent-encoded
+/// and backslash spellings — because parsing would silently normalize one
+/// away and move every derived URL to a different prefix. Returns the base
+/// with trailing slashes trimmed, as before.
+fn validated_cdn_base(base: &str, name: &str) -> Result<String> {
+    let reject = |why: String| DispatchError::Metadata(format!("{name} CDN base {why}: {base:?}"));
     if base.is_empty() {
         return Err(DispatchError::Metadata(format!(
             "missing {name} in dispatcher response"
         )));
+    }
+    if base
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+    {
+        return Err(reject(
+            "contains whitespace, a control or a backslash".into(),
+        ));
+    }
+    let parsed = url::Url::parse(base).map_err(|e| reject(format!("is not absolute: {e}")))?;
+    if parsed.scheme() != "https" {
+        return Err(reject("is not https".into()));
+    }
+    if parsed.host_str().is_none_or(str::is_empty) || parsed.path_segments().is_none() {
+        return Err(reject("has no host".into()));
+    }
+    let authority = base
+        .split_once("://")
+        .map(|(_, rest)| {
+            let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+            &rest[..end]
+        })
+        .ok_or_else(|| reject("has no authority".into()))?;
+    if authority.contains('@') || authority.contains(':') {
+        return Err(reject("carries user info or a port".into()));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() || parsed.port().is_some() {
+        return Err(reject("carries user info or a port".into()));
+    }
+    if parsed.query().is_some() {
+        return Err(reject("carries a query".into()));
+    }
+    if parsed.fragment().is_some() {
+        return Err(reject("carries a fragment".into()));
+    }
+    // The path as spelled, before parsing normalizes dot segments away:
+    // reject a `.`/`..` segment in any spelling, and an encoded separator
+    // that a downstream decoder could turn back into one.
+    let raw_path = base
+        .split_once("://")
+        .map(|(_, rest)| {
+            let start = rest.find('/').unwrap_or(rest.len());
+            &rest[start..]
+        })
+        .unwrap_or_default();
+    for segment in raw_path.split('/') {
+        if segment.is_empty() {
+            continue;
+        }
+        let lowered = segment.to_ascii_lowercase();
+        let folded = lowered.replace("%2e", ".");
+        if folded == "." || folded == ".." || lowered.contains("%2f") || lowered.contains("%5c") {
+            return Err(reject("contains a dot or encoded-separator segment".into()));
+        }
     }
     Ok(base.trim_end_matches('/').to_owned())
 }
@@ -229,6 +293,15 @@ fn descriptor(
     }
 }
 
+/// Unwrap the dispatcher envelope's `content` string.
+///
+/// The envelope must also carry a `sign` string: it is required to be a
+/// non-empty base64 value, but its value is *not* verified. No server
+/// verification key and no signed-bytes definition exist in this crate (the
+/// reference dispatcher handling models only `content`), so a mismatch
+/// cannot be detected here; presence must not be read as authenticity. The
+/// gates that do apply to the decrypted body are the PKCS#1 block checks,
+/// the minor-version comparison and the codename authority.
 fn envelope_content(body: &[u8]) -> Result<String> {
     let value: Value = serde_json::from_slice(body)
         .map_err(|e| DispatchError::Proto(format!("bad dispatcher envelope JSON: {e}")))?;
@@ -243,6 +316,16 @@ fn envelope_content(body: &[u8]) -> Result<String> {
             "dispatcher envelope keys are {keys:?}, expected content and sign"
         )));
     }
+    // Shape only (see the doc above): the key is already required by the
+    // exact-key check, so a missing, non-string, empty or non-base64 value
+    // is a malformed envelope rather than an unverifiable one.
+    let sign = value
+        .get("sign")
+        .and_then(Value::as_str)
+        .filter(|sign| !sign.is_empty())
+        .ok_or_else(|| DispatchError::Proto("dispatcher envelope has no sign string".into()))?;
+    decode_base64(sign)
+        .map_err(|_| DispatchError::Proto("dispatcher envelope sign is not base64".into()))?;
     value
         .get("content")
         .and_then(Value::as_str)
@@ -300,8 +383,8 @@ where
     }
     check_response_codename(params.biz, &props.codename)?;
 
-    let res_base = trimmed_url(&props.repo_res_version_url, "RepoResVersionURL")?;
-    let data_base = trimmed_url(&props.repo_design_data_url, "RepoDesignDataURL")?;
+    let res_base = validated_cdn_base(&props.repo_res_version_url, "RepoResVersionURL")?;
+    let data_base = validated_cdn_base(&props.repo_design_data_url, "RepoDesignDataURL")?;
     validate_revision_hash(&res_ver.res_hash, "RepoResVersion hash")?;
     validate_revision_hash(&props.data_hash, "RepoDesignData hash")?;
     validate_revision_hash(&props.silence_hash, "RepoDesignDataSilence hash")?;
@@ -371,4 +454,78 @@ where
         client_audio_assets_url,
         manifest_digests,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cdn_base_accepts_the_recorded_shapes() {
+        for (base, trimmed) in [
+            (
+                "https://autopatchhk.yuanshen.com/client_game_res/7.2_live",
+                "https://autopatchhk.yuanshen.com/client_game_res/7.2_live",
+            ),
+            ("https://cdn.test/base/", "https://cdn.test/base"),
+            ("https://cdn.test", "https://cdn.test"),
+        ] {
+            assert_eq!(
+                validated_cdn_base(base, "RepoResVersionURL").expect("legitimate base"),
+                trimmed,
+                "{base:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cdn_base_refuses_hostile_spellings() {
+        for base in [
+            "",
+            "http://cdn.test/base",
+            "https://user:pw@cdn.test/base",
+            "https://@cdn.test/base",
+            "https://cdn.test:8443/base",
+            "https://cdn.test:443/base",
+            "https://cdn.test/base?x=1",
+            "https://cdn.test/base#frag",
+            "https://cdn.test/base/../escape",
+            "https://cdn.test/base/./escape",
+            "https://cdn.test/base/%2e%2e/escape",
+            "https://cdn.test/base/%2E%2E/escape",
+            "https://cdn.test/base/%2e/escape",
+            "https://cdn.test/base%2fescape",
+            "https://cdn.test/base%5cescape",
+            "https://cdn.test\\base",
+            " https://cdn.test/base",
+            "//cdn.test/base",
+        ] {
+            let err = validated_cdn_base(base, "RepoResVersionURL").expect_err("hostile CDN base");
+            assert!(
+                matches!(err, DispatchError::Metadata(_)),
+                "{base:?} must be a metadata failure: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn envelope_sign_is_shape_checked_only() {
+        let good = br#"{"content":"eA==","sign":"AAAA"}"#;
+        assert_eq!(
+            envelope_content(&good[..]).expect("well-shaped envelope"),
+            "eA=="
+        );
+        for body in [
+            br#"{"content":"eA=="}"#.as_slice(),
+            br#"{"content":"eA==","sign":42}"#.as_slice(),
+            br#"{"content":"eA==","sign":""}"#.as_slice(),
+            br#"{"content":"eA==","sign":"not base64!"}"#.as_slice(),
+        ] {
+            let err = envelope_content(body).expect_err("malformed sign shape");
+            assert!(
+                matches!(err, DispatchError::Proto(_)),
+                "{body:?} must be a protobuf failure: {err:?}"
+            );
+        }
+    }
 }

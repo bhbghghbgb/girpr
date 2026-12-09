@@ -1290,6 +1290,59 @@ fn query_refuses_descriptor_names_that_escape_their_prefix() {
 }
 
 #[test]
+fn query_refuses_hostile_cdn_bases() {
+    let good_res = "https://mock.girpr.test/client_game_res/test";
+    let good_data = "https://mock.girpr.test/client_design_data/test";
+    for (res_base, data_base) in [
+        ("http://mock.girpr.test/client_game_res/test", good_data),
+        (
+            "https://user:pw@mock.girpr.test/client_game_res/test",
+            good_data,
+        ),
+        (
+            "https://mock.girpr.test:8443/client_game_res/test",
+            good_data,
+        ),
+        (
+            good_res,
+            "https://mock.girpr.test/client_design_data/test?x=1",
+        ),
+        (
+            good_res,
+            "https://mock.girpr.test/client_design_data/test#frag",
+        ),
+        (
+            "https://mock.girpr.test/client_game_res/test/../escape",
+            good_data,
+        ),
+        (
+            "https://mock.girpr.test/client_game_res/test/%2e%2e/escape",
+            good_data,
+        ),
+    ] {
+        let plaintext = synthetic_protobuf_custom(
+            res_base,
+            data_base,
+            "aabbccddeeff",
+            "112233445566",
+            "ffeeddccbbaa",
+            "res_versions_external",
+            "data_versions",
+            "silence_data_versions",
+        );
+        let err = synthetic_query(&plaintext).expect_err("hostile CDN base");
+        assert!(
+            matches!(err, DispatchError::Metadata(_)),
+            "bases ({res_base:?}, {data_base:?}) must fail as metadata: {err:?}"
+        );
+        assert!(
+            format!("{err}").contains("CDN base"),
+            "refusal must name the CDN base: {err}"
+        );
+    }
+}
+
+#[test]
 fn executable_name_with_no_stem_is_refused() {
     let master = synthetic_master();
     for exe in [".exe", ".EXE", ""] {
