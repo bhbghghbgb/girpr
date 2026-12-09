@@ -57,8 +57,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 |---|---|---|---|
 | 1 | 01–02 | done | Both tasks accepted as-is |
 | 2 | 03–04 | done | Task 03 fixed in review; task 04 accepted as-is |
-| 3 | 05–06 | done | Both tasks accepted as-is; warning sweep due after this checkpoint |
-| 4 | 07–08 | pending | |
+| 3 | 05–06 | done | Both tasks accepted as-is; warning sweep done after this checkpoint |
+| 4 | 07–08 | pending | Review also covers the preceding warning-sweep doc-link fixes |
 | 5 | 09–11 | pending | |
 | 6 | 12–13 | pending | |
 | 7 | 14–16 | pending | Warning sweep due after this checkpoint |
@@ -104,6 +104,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-25 | 06 | Historical research doc still describes old fan-out behaviour; recording resolution there is orchestrator-owned, not done inline | open |
 | FU-26 | 05–06 review | Patch blocked-first test relies on wall-clock margins; could use gated reply if loopback mock gains one; not done inline | open |
 | FU-27 | 05–06 review | Align budget module/permit docs with the two permit retention patterns; doc-only, not done inline | open |
+| FU-28 | sweep after ckpt 3 | Consider warnings-denied rustdoc gate in CI; suggested by sweep, not done inline | open |
+| FU-29 | sweep after ckpt 3 | Decide pedantic clippy policy; suggested by sweep, not done inline | open |
 
 ## Standing notes
 
