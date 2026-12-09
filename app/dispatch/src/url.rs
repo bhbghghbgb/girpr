@@ -9,6 +9,7 @@
 
 use crate::{DispatchError, Result};
 use girpr_model::Region;
+use girpr_request_url::encode_value;
 
 /// The global template from `metadata_summary.json`. The CN and Bilibili
 /// templates are recorded in full as well; all three are used by the offline
@@ -109,15 +110,36 @@ pub fn query_version(biz: Region, latest: &str) -> String {
     format!("{}{}", channel_prefix(biz), latest)
 }
 
-/// Substitute `{0}` host, `{1}` version and `{2}` seed in the metadata
-/// template. A template that pins a different authority is rewritten to the
-/// selected host.
+/// Expand the metadata template in a single pass: `{0}` is the host, `{1}`
+/// the version and `{2}` the seed. The substituted values are percent-encoded
+/// with the shared query-value table before they are spliced in, and the scan
+/// never re-reads a value it has just written, so a value carrying `{0}`/
+/// `{1}`/`{2}`, `&`, `=` or `#` stays one inert value instead of stealing a
+/// later placeholder or injecting parameters. Legitimate versions and seeds
+/// are unreserved tokens, so they pass through the encoding unchanged. A
+/// template that pins a different authority is rewritten to the selected
+/// host.
 pub fn build_dispatcher_url(
     template: &str,
     host: &str,
     version: &str,
     seed: &str,
 ) -> Result<String> {
+    // The host is a subdomain label sequence (optionally dotted), never a
+    // free-form authority fragment: delimiters in it would be spliced into
+    // the template before `Url` forcing below could reject them.
+    if host.is_empty()
+        || host.starts_with('.')
+        || host.ends_with('.')
+        || host.contains("..")
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        return Err(DispatchError::Metadata(format!(
+            "invalid dispatcher host: {host:?}"
+        )));
+    }
     // CN/Bili templates pin the host outright (no `{0}`); global uses the
     // placeholder. Both are accepted, and both are rewritten to the selected
     // host below so a mismatched template cannot send the query elsewhere.
@@ -130,10 +152,7 @@ pub fn build_dispatcher_url(
             "dispatcher URL template must carry {{1}} and {{2}} once and at most one {{0}}: {template:?}"
         )));
     }
-    let expanded = template
-        .replacen("{0}", host, 1)
-        .replacen("{1}", version, 1)
-        .replacen("{2}", seed, 1);
+    let expanded = expand_template(template, host, version, seed)?;
     let mut url = url::Url::parse(&expanded).map_err(|e| {
         DispatchError::Metadata(format!("dispatcher URL is not absolute: {expanded:?}: {e}"))
     })?;
@@ -147,6 +166,51 @@ pub fn build_dispatcher_url(
     url.set_port(None)
         .map_err(|_| DispatchError::Metadata(format!("invalid dispatcher port: {expanded:?}")))?;
     Ok(url.to_string())
+}
+
+/// Single-pass template expansion. The placeholder counts in the template are
+/// checked by the caller; this scan additionally rejects any other brace in
+/// the template, so a changed template cannot smuggle a half-substituted
+/// placeholder past the count check.
+fn expand_template(template: &str, host: &str, version: &str, seed: &str) -> Result<String> {
+    let values = [
+        encode_value(host),
+        encode_value(version),
+        encode_value(seed),
+    ];
+    let placeholders = ["{0}", "{1}", "{2}"];
+    let mut expanded =
+        String::with_capacity(template.len() + values[0].len() + values[1].len() + values[2].len());
+    let mut rest = template;
+    loop {
+        let Some(open) = rest.find('{') else {
+            if rest.contains('}') {
+                return Err(stray_brace(template));
+            }
+            expanded.push_str(rest);
+            return Ok(expanded);
+        };
+        let literal = &rest[..open];
+        if literal.contains('}') {
+            return Err(stray_brace(template));
+        }
+        expanded.push_str(literal);
+        let tail = &rest[open..];
+        let Some(index) = placeholders
+            .iter()
+            .position(|placeholder| tail.starts_with(placeholder))
+        else {
+            return Err(stray_brace(template));
+        };
+        expanded.push_str(&values[index]);
+        rest = &tail[placeholders[index].len()..];
+    }
+}
+
+fn stray_brace(template: &str) -> DispatchError {
+    DispatchError::Metadata(format!(
+        "dispatcher URL template carries a stray brace outside {{0}}, {{1}} and {{2}}: {template:?}"
+    ))
 }
 
 /// Check the fixed query parameters against the per-biz constants. Called by

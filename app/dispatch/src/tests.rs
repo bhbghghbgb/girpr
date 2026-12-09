@@ -337,6 +337,60 @@ fn dispatcher_url_forces_the_selected_host_and_discards_authority_extras() {
 }
 
 #[test]
+fn substituted_values_cannot_steal_placeholders_or_inject_parameters() {
+    let template = template_for(Region::Hk4eGlobal);
+
+    // A version carrying a later placeholder must not consume the seed that
+    // follows it: the seed stays in `dispatchSeed` and the braces are data.
+    let url = build_dispatcher_url(template, "osusadispatch", "X{2}Y", "SEEDVAL").expect("url");
+    assert_eq!(
+        url,
+        "https://osusadispatch.yuanshen.com/query_cur_region?version=X%7B2%7DY&lang=1&platform=3&binary=1&time=260&channel_id=1&sub_channel_id=1&account_type=1&dispatchSeed=SEEDVAL&key_id=5"
+    );
+
+    // A server-supplied version tag carrying `&key_id=99` is one encoded
+    // `version` value, not a second `key_id` alongside the template's own.
+    let version = query_version(Region::Hk4eGlobal, "7.2.0&key_id=99");
+    let url =
+        build_dispatcher_url(template, "osusadispatch", &version, "018bc9560abc707f").expect("url");
+    assert_eq!(url.matches("key_id=").count(), 1, "{url}");
+    assert!(
+        url.contains("version=OSRELWin7.2.0%26key_id%3D99&"),
+        "{url}"
+    );
+    assert!(url.ends_with("&key_id=5"), "{url}");
+
+    // The seed is encoded the same way: delimiters and braces in it cannot
+    // add parameters, open a fragment, or re-open the version placeholder.
+    let url = build_dispatcher_url(
+        template,
+        "osusadispatch",
+        "OSRELWin7.2.0",
+        "a&key_id=99#{1}",
+    )
+    .expect("url");
+    assert_eq!(url.matches("key_id=").count(), 1, "{url}");
+    assert!(
+        url.contains("dispatchSeed=a%26key_id%3D99%23%7B1%7D&"),
+        "{url}"
+    );
+    assert!(!url.contains('#'), "{url}");
+
+    // A host carrying a placeholder or a path delimiter is not a host at
+    // all; it must not be spliced into the authority in the first place.
+    assert!(build_dispatcher_url(template, "h{1}h", "OSRELWin7.2.0", "seed").is_err());
+    assert!(build_dispatcher_url(template, "osusa/../../evil", "v", "s").is_err());
+
+    // Only the three placeholders may carry braces in a template: a doubled
+    // brace is not a sneaky spelling of `{1}`, and a repeated placeholder
+    // still fails the count check.
+    let doubled = template.replace("version={1}", "version={{1}}");
+    assert!(build_dispatcher_url(&doubled, "osusadispatch", "v", "s").is_err());
+    let repeated = template.replace("dispatchSeed={2}", "dispatchSeed={2}&again={2}");
+    assert!(build_dispatcher_url(&repeated, "osusadispatch", "v", "s").is_err());
+}
+
+#[test]
 fn synthetic_metadata_blob_unwraps_and_the_production_pin_is_loud() {
     let master = synthetic_master();
     let master_bytes = master_json(&master);
