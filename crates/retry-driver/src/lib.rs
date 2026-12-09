@@ -49,8 +49,8 @@ pub enum Step<T, S, E> {
 pub enum Failure<E> {
     /// A fatal answer stopped the loop. Carries that answer's error unchanged.
     Fatal(E),
-    /// The attempt budget ran out. Carries the **last** retry error, not an
-    /// earlier one.
+    /// The attempt budget ran out, or the delay schedule ended before the
+    /// attempts did. Carries the **last** retry error, not an earlier one.
     Exhausted(E),
     /// Zero attempts were requested, so no attempt could be made.
     NoAttempts,
@@ -84,10 +84,14 @@ impl<'a> Driver<'a> {
     ///   costs neither another attempt nor a wait.
     /// - [`Step::Retry`] carries its state forward. When attempts remain, the
     ///   next delay is taken from the sequence, reported through `on_wait`, and
-    ///   awaited through the injected sleeper.
+    ///   awaited through the injected sleeper. If the sequence has ended
+    ///   (`next_delay` answers `None`) the loop stops here with
+    ///   [`Failure::Exhausted`]: an ended schedule is not a zero wait, and
+    ///   treating it as one would spin the remaining attempts back to back.
     /// - [`Step::RetryAfter`] does the same but waits the supplied bounded delay
     ///   instead of the sequence's next one. The sequence is still advanced so
-    ///   later attempts keep their place in the backoff.
+    ///   later attempts keep their place in the backoff; the supplied wait is
+    ///   explicit, so it is taken even when that advance answers `None`.
     /// - On the last attempt there is no wait: the last error is returned as
     ///   [`Failure::Exhausted`].
     ///
@@ -123,9 +127,17 @@ impl<'a> Driver<'a> {
                     if attempt_no >= self.attempts {
                         return Err(Failure::Exhausted(error));
                     }
-                    if let Some(wait) = self.delays.next_delay() {
-                        on_wait(attempt_no + 1, wait);
-                        self.sleeper.sleep(wait).await;
+                    match self.delays.next_delay() {
+                        Some(wait) => {
+                            on_wait(attempt_no + 1, wait);
+                            self.sleeper.sleep(wait).await;
+                        }
+                        // The schedule has ended: stop with the last error
+                        // rather than burning the remaining attempts with no
+                        // wait between them. A deliberate zero wait is spelled
+                        // `Some(Duration::ZERO)` by the zero schedule, so
+                        // `None` never needs that reading.
+                        None => return Err(Failure::Exhausted(error)),
                     }
                 }
                 Step::RetryAfter(next, retry_after, error) => {
@@ -395,5 +407,48 @@ mod tests {
             last_sleeper.delays().is_empty(),
             "no wait follows the last attempt"
         );
+    }
+
+    /// An ended schedule (`next_delay` answering `None`) stops the loop with
+    /// the last error instead of burning the remaining attempts with no wait
+    /// between them. A server-supplied `Retry-After` wait is explicit, so it
+    /// is still taken once; the following plain retry then stops.
+    #[tokio::test]
+    async fn an_ended_schedule_stops_the_loop_without_a_hot_spin() {
+        let sleeper = RecordingSleep::default();
+        let mut delays = Schedule::ended().build();
+        let mut seen = Vec::new();
+        let mut waits = Vec::new();
+        let mut answers = [
+            Step::RetryAfter((), Duration::from_millis(100), "first"),
+            Step::Retry((), "second"),
+            Step::Done(3),
+        ]
+        .into_iter();
+        let seen_ref = &mut seen;
+        let waits_ref = &mut waits;
+        let result = Driver::new(5, &mut delays, &sleeper)
+            .drive(
+                (),
+                |next, wait| waits_ref.push((next, wait)),
+                move |(), n| {
+                    seen_ref.push(n);
+                    let answer = answers.next().expect("an answer per attempt");
+                    async move { answer }
+                },
+            )
+            .await;
+        assert_eq!(
+            result,
+            Err(Failure::Exhausted("second")),
+            "the plain retry after the ended schedule stops with its own error"
+        );
+        assert_eq!(seen, vec![1, 2], "no third attempt is made");
+        assert_eq!(
+            waits,
+            vec![(2, Duration::from_millis(100))],
+            "only the explicit server-supplied wait is taken"
+        );
+        assert_eq!(sleeper.delays(), vec![Duration::from_millis(100)]);
     }
 }
