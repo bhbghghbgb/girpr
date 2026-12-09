@@ -333,7 +333,7 @@ impl HypClient {
     #[allow(dead_code)]
     pub fn new(biz: Biz) -> Result<Self> {
         let (host, _, _) = biz.endpoints();
-        let (hyp_base, sophon_base) = production_bases(host);
+        let (hyp_base, sophon_base) = production_bases(host)?;
         Self::new_with_bases(biz, hyp_base, sophon_base, BackoffPolicy::real())
     }
 
@@ -821,15 +821,21 @@ pub use girpr_model::region::DOWNLOAD_MODE_CHUNK;
 /// Split out so [`HypClient::new`] and the repair pipeline share one mapping.
 /// The base strings come from `girpr-model`; the key-to-family mapping stays
 /// here, so this binary keeps its own resolve policy for the host key.
-pub fn production_bases(host: &str) -> (String, String) {
+///
+/// Only the two keys a [`Biz`] region produces are known. Any other key is
+/// an error rather than a silent overseas default: sending a run's requests
+/// to the wrong region's servers on the strength of a mistyped or future
+/// key would be a worse failure than refusing to resolve it.
+pub fn production_bases(host: &str) -> Result<(String, String)> {
     let family = match host {
         "mihoyo" => Host::Mhy,
-        _ => Host::Hyv,
+        "hoyoverse" => Host::Hyv,
+        other => anyhow::bail!("unknown production host region {other:?}"),
     };
-    (
+    Ok((
         family.hyp_base().to_string(),
         family.sophon_base().to_string(),
-    )
+    ))
 }
 
 #[cfg(test)]
@@ -1807,6 +1813,37 @@ mod tests {
         );
     }
 
+    /// Only the two host keys a region can produce resolve to production
+    /// bases; every region's own key resolves to its family's bases, and
+    /// any other key — empty, mis-cased, padded, or simply unknown — is an
+    /// explicit error instead of a silent overseas mapping.
+    fn production_bases_map_only_the_two_known_host_keys() {
+        for (key, host) in [("mihoyo", Host::Mhy), ("hoyoverse", Host::Hyv)] {
+            assert_eq!(
+                production_bases(key).expect("a known host key resolves"),
+                (host.hyp_base().to_string(), host.sophon_base().to_string()),
+                "{key:?} resolves to its family's bases"
+            );
+        }
+        for region in [Biz::Hk4eCn, Biz::Hk4eGlobal, Biz::Hk4eBilibili] {
+            let host = region.host();
+            assert_eq!(
+                production_bases(region.endpoints().0).expect("every region's host key resolves"),
+                (host.hyp_base().to_string(), host.sophon_base().to_string()),
+                "{region:?} resolves through its endpoints host key"
+            );
+        }
+        for key in ["", "MIHOYO", "mihoyo ", "cn", "global"] {
+            let err = production_bases(key)
+                .expect_err("an unknown host key must not resolve to a region");
+            let chain = format!("{err:#}");
+            assert!(
+                chain.contains("unknown production host region"),
+                "{key:?}: {chain}"
+            );
+        }
+    }
+
     fn chunk_build_tag_mismatch_is_reported_only_when_declared() {
         let build = |tag: &str| ChunkBuild {
             build_id: "b".into(),
@@ -1932,6 +1969,10 @@ mod tests {
         check_case(
             "chunk_build_tag_mismatch_is_reported_only_when_declared",
             chunk_build_tag_mismatch_is_reported_only_when_declared,
+        );
+        check_case(
+            "production_bases_map_only_the_two_known_host_keys",
+            production_bases_map_only_the_two_known_host_keys,
         );
     }
 

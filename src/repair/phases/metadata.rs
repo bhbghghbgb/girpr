@@ -60,7 +60,7 @@ pub struct Meta {
 /// [`HypClient::new`].
 fn hyp_client_for(ctx: &RunCtx) -> Result<HypClient> {
     let (hyp, sophon) = ctx.api_bases();
-    let (default_hyp, default_sophon) = production_bases(ctx.biz.endpoints().0);
+    let (default_hyp, default_sophon) = production_bases(ctx.biz.endpoints().0)?;
     let backoff = ctx.backoff.clone();
     // One client serves the API routes and every file's chunk fetches. Keep
     // enough idle sockets for the peak window without changing that window.
