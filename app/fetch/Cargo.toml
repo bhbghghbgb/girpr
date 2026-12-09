@@ -83,6 +83,8 @@ tempfile = { workspace = true }
 girpr-util-path = { path = "../util-path" }
 
 [dev-dependencies]
+# The shared log-capture helper the reuse-map warning test asserts through.
+girpr-log = { path = "../../crates/log", features = ["test-support"] }
 # The wiremock-backed loopback server the canned-reply helper scripts. This
 # fetch-side helper stays local and keeps its own contract: the product's and
 # both capture mocks script different replies and read different journals.

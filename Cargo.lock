@@ -1320,6 +1320,7 @@ dependencies = [
  "girpr-digest",
  "girpr-dispatch",
  "girpr-hyp-wire",
+ "girpr-log",
  "girpr-loopback-mock",
  "girpr-model",
  "girpr-persistent-plan",

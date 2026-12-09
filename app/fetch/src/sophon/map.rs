@@ -188,8 +188,17 @@ pub fn reuse_map_from_files<'a>(
             // Keep first occurrence per chunk: parsing the digest here
             // makes two spellings the same value, so they cannot both
             // survive. A string that is not a digest is not a reuse
-            // candidate at all — the chunk degrades to a download.
+            // candidate at all — the chunk degrades to a download. The
+            // drop is warned like the uncleanable-path and invalid-range
+            // skips around it, so a corrupt local manifest leaves a trace
+            // naming the chunk it could not reuse.
             let Some(md5) = Md5::try_parse_hex(&c.uncompressed_md5) else {
+                tracing::warn!(
+                    file = %f.file,
+                    chunk = %c.id,
+                    md5 = %c.uncompressed_md5,
+                    "local reuse map: skipping a chunk whose uncompressed_md5 is not a digest"
+                );
                 continue;
             };
             // The local manifest is best effort, so a nonsensical range is
@@ -420,7 +429,8 @@ mod tests {
 
     /// A string that is not a digest (an empty MD5 above all) is "unknown",
     /// not a reuse identity: it must not enter the map, and the chunk it named
-    /// degrades to a download.
+    /// degrades to a download. The drop is not silent: each such chunk is
+    /// warned by name, like the map's other best-effort skips.
     #[test]
     fn a_non_digest_never_becomes_a_reuse_candidate() {
         let wm = vec![WantedManifest {
@@ -433,8 +443,25 @@ mod tests {
                 md5: "m1".into(),
             }],
         }];
-        let map = build_local_chunk_map(&wm);
+        let mut map = HashMap::new();
+        let logs = girpr_log::test_support::logs_of(|| {
+            map = build_local_chunk_map(&wm);
+        });
         assert!(map["a/b.dat"].entries().is_empty());
+        for id in ["empty", "label"] {
+            assert!(
+                logs.contains(&format!("chunk={id}")),
+                "the warning names the skipped chunk {id}: {logs}"
+            );
+            assert!(
+                logs.contains("skipping a chunk whose uncompressed_md5 is not a digest"),
+                "the warning says why the chunk was skipped: {logs}"
+            );
+        }
+        assert!(
+            logs.contains("md5=md5-a"),
+            "the warning carries the undigestible spelling: {logs}"
+        );
     }
 
     /// A corrupt local manifest must not contribute reuse candidates: a
