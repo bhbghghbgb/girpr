@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use futures_util::{StreamExt, stream::Stream};
+use futures_util::stream::Stream;
 use girpr_chunk_verify::digest_matches;
 use girpr_digest::{Algorithms, Md5, Sink};
 use prost::Message;
@@ -7,6 +7,7 @@ use std::io::{self, Write};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use crate::bounded::{BodyDeadlines, BodyWaitError, next_piece};
 use crate::hyp::ChunkManifestMeta;
 use crate::retry::{
     BackoffPolicy, Retry, RetryState, retry_after, retry_state, retry_state_with, retry_with,
@@ -948,6 +949,7 @@ async fn try_stream_chunk<S: ChunkSink>(
         Some(fetch.max_compressed),
         &mut *fetch.sink,
         &mut context,
+        BodyDeadlines::production(fetch.max_compressed),
     )
     .await;
     fetch.decoders.release(context);
@@ -998,10 +1000,16 @@ struct StreamFailure {
 /// A failure carries the compressed byte count accumulated before it, so the
 /// caller can charge what really arrived.
 ///
-/// Only `body.next().await` is async: the zstd decode and the writes into
-/// `sink` run inline on the thread polling this future. When the sink is a
-/// file, the caller must poll from a blocking context — see the contract on
-/// [`stream_chunk_to`].
+/// The wait for each piece runs under production [`BodyDeadlines`] scaled
+/// from `max_compressed` (falling back to `expected`, then zero): an origin
+/// that stalls or trickles the body ends the attempt as a transport failure
+/// instead of holding the attempt open, and the caller's retry policy
+/// decides what happens next.
+///
+/// Only the wait for the next piece is async: the zstd decode and the writes
+/// into `sink` run inline on the thread polling this future. When the sink
+/// is a file, the caller must poll from a blocking context — see the contract
+/// on [`stream_chunk_to`].
 async fn stream_body<S, B, E>(
     body: S,
     expected: Option<u64>,
@@ -1022,20 +1030,33 @@ where
             error: StreamError::Content(anyhow::anyhow!("zstd decoder: {e}")),
             compressed_bytes: 0,
         })?;
-    stream_body_with_context(body, expected, max_compressed, sink, &mut context).await
+    let deadlines = BodyDeadlines::production(max_compressed.or(expected).unwrap_or(0));
+    stream_body_with_context(
+        body,
+        expected,
+        max_compressed,
+        sink,
+        &mut context,
+        deadlines,
+    )
+    .await
 }
 
-/// [`stream_body`] with a caller-owned decode context.
+/// [`stream_body`] with a caller-owned decode context and explicit deadlines.
 ///
 /// `with_context` resets only the session: no dictionary is loaded and no
 /// window parameter is changed here, so the borrowed context is equivalent to
-/// a freshly constructed one at this seam.
+/// a freshly constructed one at this seam. `deadlines` bounds the wait for
+/// every piece (see [`next_piece`]): expiry is a transport failure carrying
+/// the compressed count accumulated before it, so the bytes that did arrive
+/// are still charged.
 async fn stream_body_with_context<S, B, E>(
     mut body: S,
     expected: Option<u64>,
     max_compressed: Option<u64>,
     sink: &mut impl ChunkSink,
     context: &mut zstd::zstd_safe::DCtx<'static>,
+    deadlines: BodyDeadlines,
 ) -> Result<ChunkDigest, StreamFailure>
 where
     S: Stream<Item = Result<B, E>> + Unpin,
@@ -1045,7 +1066,24 @@ where
     let hashing = HashingWriter::new(&mut *sink, expected);
     let mut compressed = 0u64;
     let mut dec = zstd::stream::write::Decoder::with_context(hashing, context);
-    while let Some(piece) = body.next().await {
+    let started = tokio::time::Instant::now();
+    while let Some(piece) = match next_piece(&mut body, deadlines, started).await {
+        Ok(piece) => piece,
+        Err(wait) => {
+            let message = match wait {
+                BodyWaitError::Idle(idle) => {
+                    anyhow::anyhow!("read body stalled: no bytes for {idle:?}")
+                }
+                BodyWaitError::Total(total) => {
+                    anyhow::anyhow!("read body exceeded its {total:?} total deadline")
+                }
+            };
+            return Err(StreamFailure {
+                error: StreamError::Transport(message),
+                compressed_bytes: compressed,
+            });
+        }
+    } {
         let bytes = match piece {
             Ok(b) => b,
             Err(e) => {
@@ -1226,6 +1264,45 @@ mod tests {
         bytes.chunks(size).map(|c| Ok(c.to_vec())).collect()
     }
 
+    /// The same body delivered slowly: the first piece at once, each later
+    /// piece after `gap`. A `poll_fn` stream, because the gap lives between
+    /// polls — an `unfold` future per piece would need the same state with
+    /// worse types.
+    fn dribbled_pieces(
+        pieces: Vec<Result<Vec<u8>, std::io::Error>>,
+        gap: Duration,
+    ) -> impl Stream<Item = Result<Vec<u8>, std::io::Error>> + Unpin {
+        use std::collections::VecDeque;
+        use std::future::Future;
+        use std::pin::Pin;
+        use std::task::{Context, Poll};
+        let mut queue: VecDeque<_> = pieces.into_iter().collect();
+        let mut pending: Option<Pin<Box<tokio::time::Sleep>>> = None;
+        futures_util::stream::poll_fn(move |cx: &mut Context<'_>| {
+            if let Some(sleep) = &mut pending {
+                match Future::poll(sleep.as_mut(), cx) {
+                    Poll::Pending => return Poll::Pending,
+                    Poll::Ready(()) => pending = None,
+                }
+            }
+            let Some(piece) = queue.pop_front() else {
+                return Poll::Ready(None);
+            };
+            if !queue.is_empty() {
+                pending = Some(Box::pin(tokio::time::sleep(gap)));
+            }
+            Poll::Ready(Some(piece))
+        })
+    }
+
+    /// A payload that does not compress away, so a frame split into small
+    /// pieces stays many pieces long.
+    fn incompressible_payload(len: usize) -> Vec<u8> {
+        (0..len)
+            .map(|i| ((i.wrapping_mul(2_654_435_761) >> 24) & 0xff) as u8)
+            .collect()
+    }
+
     /// The streamed decode of a frame, into a fresh sink.
     async fn stream(
         compressed: &[u8],
@@ -1295,6 +1372,7 @@ mod tests {
                     Some(first.len() as u64),
                     &mut sink,
                     &mut context,
+                    BodyDeadlines::production(first.len() as u64),
                 )
                 .await
                 .is_err(),
@@ -1314,6 +1392,7 @@ mod tests {
                 Some(second.len() as u64),
                 &mut sink,
                 &mut context,
+                BodyDeadlines::production(second.len() as u64),
             )
             .await
             .expect("the next frame decodes");
@@ -1321,6 +1400,121 @@ mod tests {
             assert_eq!(sink, second_bytes, "no frame state leaked across reuse");
         }
         assert_eq!(pool.pooled(), 1, "no extra context was allocated");
+    }
+
+    /// An origin that goes quiet mid-body ends the attempt at the idle
+    /// bound: the first piece arrived and was charged, the gap after it is
+    /// longer than the injected idle, and the failure is transport-class,
+    /// which is the retryable kind. The outer guard only proves the wait
+    /// ended bounded; the injected idle deadline is the mechanism.
+    #[tokio::test]
+    async fn a_stalled_body_ends_at_the_idle_deadline() {
+        let payload = incompressible_payload(8 * 1024);
+        let compressed = frame(&payload);
+        let body = dribbled_pieces(pieces(&compressed, 16), Duration::from_millis(300));
+        let deadlines = BodyDeadlines::new(Duration::from_millis(60), Duration::from_secs(60));
+        let mut sink: Vec<u8> = Vec::new();
+        let mut context = zstd::zstd_safe::DCtx::try_create().expect("a decode context");
+        let failure = tokio::time::timeout(
+            Duration::from_secs(5),
+            stream_body_with_context(
+                body,
+                Some(payload.len() as u64),
+                Some(compressed.len() as u64),
+                &mut sink,
+                &mut context,
+                deadlines,
+            ),
+        )
+        .await
+        .expect("the injected idle deadline ends the attempt")
+        .expect_err("a stalled body is not a download");
+        match &failure.error {
+            StreamError::Transport(e) => {
+                assert!(
+                    e.to_string().contains("no bytes for"),
+                    "the idle bound is the reported cause: {e}"
+                );
+            }
+            other => panic!("a stall is transport-class, so the attempt is retried: {other:?}"),
+        }
+        assert_eq!(
+            failure.compressed_bytes, 16,
+            "only the first piece crossed the wire before the stall"
+        );
+    }
+
+    /// A body that keeps arriving inside the idle bound but cannot finish
+    /// inside the total bound still ends the attempt: the total is a fixed
+    /// window from the start of the stream, not a resetting timer. The
+    /// failure is transport-class and names the total deadline.
+    #[tokio::test]
+    async fn a_sub_idle_trickle_ends_at_the_total_deadline() {
+        let payload = incompressible_payload(8 * 1024);
+        let compressed = frame(&payload);
+        let body = dribbled_pieces(pieces(&compressed, 16), Duration::from_millis(5));
+        let deadlines = BodyDeadlines::new(Duration::from_millis(100), Duration::from_millis(45));
+        let mut sink: Vec<u8> = Vec::new();
+        let mut context = zstd::zstd_safe::DCtx::try_create().expect("a decode context");
+        let failure = tokio::time::timeout(
+            Duration::from_secs(5),
+            stream_body_with_context(
+                body,
+                Some(payload.len() as u64),
+                Some(compressed.len() as u64),
+                &mut sink,
+                &mut context,
+                deadlines,
+            ),
+        )
+        .await
+        .expect("the injected total deadline ends the attempt")
+        .expect_err("a trickling body is not a download");
+        match &failure.error {
+            StreamError::Transport(e) => {
+                assert!(
+                    e.to_string().contains("total deadline"),
+                    "the total bound is the reported cause: {e}"
+                );
+            }
+            other => panic!("a trickle timeout is transport-class: {other:?}"),
+        }
+        assert!(
+            failure.compressed_bytes > 0 && failure.compressed_bytes < compressed.len() as u64,
+            "some pieces arrived, the whole body did not: {} of {}",
+            failure.compressed_bytes,
+            compressed.len()
+        );
+    }
+
+    /// The other side of the idle bound: pieces arriving steadily inside it
+    /// complete the download unchanged, however long the stream runs in
+    /// total — the idle timer resets per piece, and the total here is
+    /// generous. This is the slow-link shape the deadlines must not break.
+    #[tokio::test]
+    async fn a_steady_dribble_inside_the_idle_bound_completes() {
+        let payload = incompressible_payload(8 * 1024);
+        let compressed = frame(&payload);
+        let body = dribbled_pieces(pieces(&compressed, 64), Duration::from_millis(10));
+        let deadlines = BodyDeadlines::new(Duration::from_millis(100), Duration::from_secs(60));
+        let mut sink: Vec<u8> = Vec::new();
+        let mut context = zstd::zstd_safe::DCtx::try_create().expect("a decode context");
+        let digest = tokio::time::timeout(
+            Duration::from_secs(10),
+            stream_body_with_context(
+                body,
+                Some(payload.len() as u64),
+                Some(compressed.len() as u64),
+                &mut sink,
+                &mut context,
+                deadlines,
+            ),
+        )
+        .await
+        .expect("a steady dribble finishes well inside the guard")
+        .expect("a steady dribble is a download");
+        assert_eq!(sink, payload, "every byte arrived");
+        assert_eq!(digest.bytes, payload.len() as u64);
     }
 
     /// A sink that records the length of each `write` call instead of keeping

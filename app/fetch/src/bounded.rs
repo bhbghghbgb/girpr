@@ -13,6 +13,7 @@
 //! memory holds.
 
 use std::fmt;
+use std::time::Duration;
 
 use futures_util::{Stream, StreamExt};
 
@@ -63,6 +64,140 @@ where
         buf.extend_from_slice(chunk);
     }
     Ok(buf)
+}
+
+/// Production idle bound between pieces of a streamed body.
+///
+/// The same thirty seconds the buffered body reads use as their whole-read
+/// deadline, applied here as a *resetting* bound: every piece that arrives
+/// rearms it, so a steady slow link keeps working while an origin that goes
+/// quiet mid-body ends the attempt instead of holding its slot open.
+pub(crate) const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The sustained wire rate the total bound assumes, in bytes per second.
+///
+/// The total deadline for a body is the idle bound plus one second per
+/// `STREAM_MIN_RATE_BYTES_PER_SEC` of its wire cap (see
+/// [`BodyDeadlines::production`]), so the implied floor is gentler than the
+/// buffered reads': a one-mebibyte JSON body inside thirty seconds implies
+/// roughly thirty-four kibibytes per second, while a streamed body only has
+/// to sustain sixteen. An origin dripping far below that rate is not a slow
+/// link worth holding a budget slot for — a game-sized download at that rate
+/// would take weeks — so the attempt ends and the retry policy takes over.
+const STREAM_MIN_RATE_BYTES_PER_SEC: u64 = 16 << 10;
+
+/// Cap on any computed total deadline.
+///
+/// A declared wire cap can be absurd even after the absolute chunk ceilings
+/// (a hotfix row's declared size is not ceiling-checked the way a chunk's
+/// is), and the computed total must stay a real deadline rather than a
+/// duration nobody chose. Twenty-four hours is past any legitimate attempt:
+/// at the minimum rate above it covers roughly a terabyte of wire bytes.
+const STREAM_MAX_TOTAL_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The two deadlines on one streamed body attempt: an idle bound that resets
+/// on every piece, and a total bound from the start of the stream.
+///
+/// The idle bound is the stall killer — no piece for `idle` ends the
+/// attempt however large the body still is. The total bound is the trickle
+/// killer — pieces arriving inside the idle window still end the attempt
+/// once the whole stream has run past `total`, so a body cannot be held open
+/// indefinitely by metering out bytes just under the idle bound. Production
+/// totals scale with the body's wire cap ([`BodyDeadlines::production`]), so
+/// a large body on a slow-but-steady link gets the time its size needs at the
+/// minimum sustained rate, plus the idle bound as headroom.
+///
+/// Both bounds are per attempt and per body, never client-wide: the retry
+/// loop's backoff between attempts is budgeted separately, exactly as it was
+/// before these bounds existed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BodyDeadlines {
+    idle: Duration,
+    total: Duration,
+}
+
+impl BodyDeadlines {
+    /// Explicit deadlines, for the seams that inject short bounds in tests.
+    #[cfg(test)]
+    pub(crate) fn new(idle: Duration, total: Duration) -> Self {
+        Self { idle, total }
+    }
+
+    /// Production deadlines for a body whose wire bytes are capped at
+    /// `wire_cap`: the idle bound, and a total of one idle bound plus one
+    /// second per [`STREAM_MIN_RATE_BYTES_PER_SEC`] wire bytes, saturated
+    /// and capped at [`STREAM_MAX_TOTAL_TIMEOUT`].
+    ///
+    /// `wire_cap` is the caller's own cap on the compressed stream (a
+    /// chunk's reserved compressed size, a manifest's compressed ceiling, a
+    /// hotfix row's declared size): the tightest bound the attempt already
+    /// enforces as bytes arrive, so the total can only be as generous as the
+    /// body it times.
+    pub(crate) fn production(wire_cap: u64) -> Self {
+        let scaled = Duration::from_secs(wire_cap.div_ceil(STREAM_MIN_RATE_BYTES_PER_SEC));
+        let total = STREAM_IDLE_TIMEOUT
+            .saturating_add(scaled)
+            .min(STREAM_MAX_TOTAL_TIMEOUT);
+        Self {
+            idle: STREAM_IDLE_TIMEOUT,
+            total,
+        }
+    }
+}
+
+/// Which of a [`BodyDeadlines`] pair a wait ran past, carrying the bound that
+/// fired so the caller's error can name it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BodyWaitError {
+    /// No piece arrived within the idle bound.
+    Idle(Duration),
+    /// The stream as a whole ran past the total bound.
+    Total(Duration),
+}
+
+impl fmt::Display for BodyWaitError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Idle(idle) => write!(f, "no bytes for {idle:?}"),
+            Self::Total(total) => write!(f, "exceeded its {total:?} total deadline"),
+        }
+    }
+}
+
+/// Wait for the next piece of a streamed body under `deadlines`, where
+/// `started` is when this attempt's stream began.
+///
+/// The wait runs to whichever bound falls first: `idle` from now, or `total`
+/// from `started`. A piece that arrives in time is handed back untouched —
+/// including the stream's own transport errors, which stay the caller's to
+/// classify — and `None` is the stream's end. Expiry is reported as a
+/// [`BodyWaitError`] naming the bound that fired; both bounds are stalls of
+/// the transport, never answers about the body's contents.
+///
+/// Cancelling the wait drops the `next()` future: the standard body streams
+/// behind this seam (reqwest's, and the test streams) lose nothing by it,
+/// because a piece is only taken once it is ready.
+pub(crate) async fn next_piece<S, B, E>(
+    body: &mut S,
+    deadlines: BodyDeadlines,
+    started: tokio::time::Instant,
+) -> Result<Option<Result<B, E>>, BodyWaitError>
+where
+    S: Stream<Item = Result<B, E>> + Unpin,
+{
+    let total_deadline = started
+        .checked_add(deadlines.total)
+        .unwrap_or_else(|| started + STREAM_MAX_TOTAL_TIMEOUT);
+    let now = tokio::time::Instant::now();
+    let idle_deadline = now.checked_add(deadlines.idle).unwrap_or(total_deadline);
+    match tokio::time::timeout_at(idle_deadline.min(total_deadline), body.next()).await {
+        Ok(piece) => Ok(piece),
+        Err(_) => Err(if tokio::time::Instant::now() >= total_deadline {
+            BodyWaitError::Total(deadlines.total)
+        } else {
+            BodyWaitError::Idle(deadlines.idle)
+        }),
+    }
 }
 
 #[cfg(test)]
@@ -131,5 +266,34 @@ mod tests {
             CappedReadError::Source(e) => assert_eq!(e.to_string(), "dropped"),
             other => panic!("a transport failure stays a source error: {other:?}"),
         }
+    }
+
+    /// The production deadlines: the shared idle bound, a total that grows
+    /// one second per minimum-rate chunk of wire cap on top of it, and a cap
+    /// that keeps an absurd declared size from computing an absurd deadline.
+    #[test]
+    fn production_deadlines_scale_with_the_wire_cap_and_stop_at_the_ceiling() {
+        let empty = BodyDeadlines::production(0);
+        assert_eq!(empty.idle, Duration::from_secs(30));
+        assert_eq!(
+            empty.total,
+            Duration::from_secs(30),
+            "an empty body gets just the idle bound as its total"
+        );
+        assert_eq!(
+            BodyDeadlines::production(STREAM_MIN_RATE_BYTES_PER_SEC).total,
+            Duration::from_secs(31),
+            "one minimum-rate second of wire cap buys one second of total"
+        );
+        assert_eq!(
+            BodyDeadlines::production(64 << 20).total,
+            Duration::from_secs(30 + 4096),
+            "a 64 MiB wire cap buys 4096 s at the minimum rate, plus the idle bound"
+        );
+        assert_eq!(
+            BodyDeadlines::production(u64::MAX).total,
+            STREAM_MAX_TOTAL_TIMEOUT,
+            "an absurd wire cap saturates at the total ceiling, never beyond"
+        );
     }
 }

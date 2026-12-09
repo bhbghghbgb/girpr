@@ -45,9 +45,10 @@ const MAX_JSON_BODY_BYTES: usize = 1 << 20;
 /// timer and not a client-wide total request timeout. A body that trickles one
 /// byte every 29 s still hits it. That is intended — HYP/Sophon wrapper answers
 /// are a few KiB and must resolve inside the retry budget — while large chunk
-/// and manifest bodies go through `sophon::stream` and must keep working on a
-/// slow link (no blanket total timeout there). The name is kept for continuity;
-/// the bound is a fixed window from the start of the read.
+/// and manifest bodies go through `sophon::stream`, where the streamed-body
+/// deadlines scale with each body's own wire cap instead of this fixed
+/// window. The name is kept for continuity; the bound here is a fixed window
+/// from the start of the read.
 const JSON_BODY_IDLE: Duration = Duration::from_secs(30);
 
 /// Kept-alive connections per host when the caller has no concurrency to size
@@ -78,7 +79,7 @@ pub struct HypClient {
     /// Deadline for the two buffered JSON body reads. Production uses
     /// [`JSON_BODY_IDLE`]; the field exists so a test can stall a loopback body
     /// and exercise the deadline in milliseconds. It bounds the small buffered
-    /// body only — never a total timeout on a streamed download.
+    /// bodies only; streamed downloads carry their own size-scaled deadlines.
     json_body_idle: Duration,
     /// Byte ceiling for the two buffered JSON body reads, enforced as the
     /// pieces arrive by [`crate::bounded::read_capped_body`]. Production uses
@@ -996,7 +997,10 @@ mod tests {
     /// deadline), so a resetting idle timer would never fire while they keep
     /// coming. Both JSON paths must still report the fixed deadline, and the
     /// call must finish inside the outer guard rather than tracking the
-    /// origin's multi-second dribble. No total timeout is added to blob streams.
+    /// origin's multi-second dribble. Blob streams carry their own
+    /// size-scaled total deadline instead (see
+    /// [`crate::bounded::BodyDeadlines`]); this fixed window is the buffered
+    /// bodies' bound.
     #[tokio::test]
     async fn a_sub_deadline_byte_dribble_still_hits_the_fixed_body_deadline() {
         let deadline = Duration::from_millis(100);

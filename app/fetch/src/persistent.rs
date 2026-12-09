@@ -32,7 +32,7 @@ use girpr_chunk_verify::{WholeFileVerdict, verify_whole_file};
 use girpr_digest::{Algorithms, DigestBytes, Md5, hash_reader};
 use girpr_dispatch::ManifestDescriptor;
 
-use crate::bounded::{CappedReadError, read_capped_body};
+use crate::bounded::{BodyDeadlines, BodyWaitError, CappedReadError, next_piece, read_capped_body};
 use crate::budget::{Budgeted, ManifestBudget, ManifestPriority};
 use girpr_persistent_plan::{ObservedDigest, PersistentRow, parse_rows, verify_observed};
 use girpr_util_path::atomic::write_atomic_with;
@@ -46,7 +46,8 @@ use crate::sophon::stream::retryable;
 /// tests that count alternate switches rather than spend backoff.
 const ATTEMPTS: u32 = 5;
 /// Deadline on a small buffered manifest body read. Large full-file bodies
-/// are streamed and deliberately have no total-request timeout.
+/// are streamed instead, under the size-scaled streamed-body deadlines
+/// ([`BodyDeadlines::production`]) rather than this fixed window.
 const MANIFEST_BODY_DEADLINE: Duration = Duration::from_secs(30);
 /// Hard ceiling on a raw manifest body. The descriptor's `expected_size` is
 /// the gate; this is only the guard against an unbounded hostile response.
@@ -373,6 +374,12 @@ struct FetchedTemp {
 }
 
 /// Stream one attempt into a fresh temp sibling and gate it before returning.
+///
+/// `deadlines` bounds every streamed body wait inside the attempt (see
+/// [`next_piece`]): a stall or trickle ends the attempt as a timeout, which
+/// is transport-class and retried on this URL like a connect failure. Every
+/// other stream failure keeps the classification it had before the deadlines
+/// existed.
 async fn fetch_to_temp(
     client: &reqwest::Client,
     backoff: &BackoffPolicy,
@@ -380,6 +387,7 @@ async fn fetch_to_temp(
     row: &PersistentRow,
     parent: &Path,
     attempts: u32,
+    deadlines: BodyDeadlines,
 ) -> Result<FetchedTemp> {
     retry(attempts, backoff, |_attempt| async move {
         let resp = match client.get(url).send().await {
@@ -405,11 +413,22 @@ async fn fetch_to_temp(
                 return Retry::Fatal(anyhow!("create hotfix temp in {}: {e}", parent.display()));
             }
         };
-        let digest =
-            match stream_hotfix(resp.bytes_stream(), row.file_size, temp.as_file_mut()).await {
-                Ok(d) => d,
-                Err(e) => return Retry::Fatal(e),
-            };
+        let digest = match stream_hotfix(
+            resp.bytes_stream(),
+            row.file_size,
+            temp.as_file_mut(),
+            deadlines,
+        )
+        .await
+        {
+            Ok(d) => d,
+            // A deadline expiry is the transport giving up, not the origin
+            // answering: worth another try on this URL, exactly like the
+            // connect failures above. The alternate still switches on a
+            // 404 only.
+            Err(HotfixStreamError::Timeout(e)) => return Retry::Retry(e),
+            Err(HotfixStreamError::Failed(e)) => return Retry::Fatal(e),
+        };
         let verdict = verify_observed(row, &digest);
         if !verdict.is_ok() {
             // A digest failure never switches to the alternate: the body came
@@ -421,14 +440,41 @@ async fn fetch_to_temp(
     .await
 }
 
+/// Why a streamed hotfix body stopped short, split by who is to blame.
+///
+/// A deadline expiry is the transport giving up on a stalled or trickling
+/// origin — worth another try. Everything else (the body stream failing,
+/// the temp write failing, the body crossing the declared size) keeps the
+/// fatal classification it had before the deadlines existed; refining those
+/// is separate work, and folding them into the timeout arm would change
+/// decisions this split exists to keep.
+#[derive(Debug)]
+enum HotfixStreamError {
+    /// The idle or total deadline expired. Transport-class: retryable.
+    Timeout(anyhow::Error),
+    /// The body, the write or the size gate failed. Final for this URL.
+    Failed(anyhow::Error),
+}
+
+impl From<anyhow::Error> for HotfixStreamError {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Failed(error)
+    }
+}
+
 /// Feed a body into the temp file, hashing on the way past and refusing a
 /// body that crosses the row's declared size. The row's digest decides which
 /// of the two algorithms gates, but both are computed in one pass.
+///
+/// Each wait for a piece runs under `deadlines` (see [`next_piece`]): a
+/// stall or a sub-idle trickle ends the stream as
+/// [`HotfixStreamError::Timeout`] instead of holding the attempt open.
 async fn stream_hotfix<S, B, E>(
     mut body: S,
     expected: u64,
     file: &mut File,
-) -> Result<ObservedDigest>
+    deadlines: BodyDeadlines,
+) -> Result<ObservedDigest, HotfixStreamError>
 where
     S: Stream<Item = std::result::Result<B, E>> + Unpin,
     B: AsRef<[u8]>,
@@ -436,12 +482,27 @@ where
 {
     let mut sink = girpr_digest::Sink::new(DIGEST_ALGOS);
     let mut size = 0u64;
-    while let Some(piece) = body.next().await {
+    let started = tokio::time::Instant::now();
+    while let Some(piece) = match next_piece(&mut body, deadlines, started).await {
+        Ok(piece) => piece,
+        Err(BodyWaitError::Idle(idle)) => {
+            return Err(HotfixStreamError::Timeout(anyhow!(
+                "read hotfix body stalled: no bytes for {idle:?}"
+            )));
+        }
+        Err(BodyWaitError::Total(total)) => {
+            return Err(HotfixStreamError::Timeout(anyhow!(
+                "read hotfix body exceeded its {total:?} total deadline"
+            )));
+        }
+    } {
         let bytes = piece.map_err(|e| anyhow!("read hotfix body: {e}"))?;
         let chunk = bytes.as_ref();
         let total = size.saturating_add(chunk.len() as u64);
         if total > expected {
-            bail!("hotfix body exceeds the {expected} bytes the manifest declares");
+            return Err(
+                anyhow!("hotfix body exceeds the {expected} bytes the manifest declares").into(),
+            );
         }
         file.write_all(chunk).context("write hotfix temp")?;
         sink.update(chunk);
@@ -597,7 +658,17 @@ pub async fn download_hotfix(request: DownloadRequest<'_>) -> Result<DownloadOut
         if url.is_empty() {
             continue;
         }
-        match fetch_to_temp(client, backoff, url, row, parent, attempts).await {
+        match fetch_to_temp(
+            client,
+            backoff,
+            url,
+            row,
+            parent,
+            attempts,
+            BodyDeadlines::production(row.file_size),
+        )
+        .await
+        {
             Ok(fetched) => {
                 return publish_verified(
                     row,
@@ -624,7 +695,10 @@ mod tests {
     use girpr_dispatch::ManifestKind;
     use girpr_loopback_mock::{Reply, ScriptedServer};
     use girpr_tempdir::TempDir;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Instant;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
 
     const RES: &[u8] =
         include_bytes!("../../../tests/fixtures/persistent_inputs/samples/fixtures/res.ndjson");
@@ -655,6 +729,111 @@ mod tests {
 
     fn target(dir: &TempDir) -> PathBuf {
         dir.join("GenshinImpact_Data/Persistent/blocks/00/11111111.blk")
+    }
+
+    /// A loopback origin that answers with hotfix headers, writes two body
+    /// bytes, then holds the connection open in silence. Each connection
+    /// gets its own task so a retried attempt opens a fresh socket while an
+    /// earlier stalled one is still held; the task ends when the timed-out
+    /// client closes its side.
+    async fn stalled_hotfix_origin() -> (String, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let uri = format!("http://{}", listener.local_addr().unwrap());
+        let hits = Arc::new(AtomicUsize::new(0));
+        let accepted = Arc::clone(&hits);
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let hits = Arc::clone(&accepted);
+                tokio::spawn(async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    let mut request = [0u8; 1024];
+                    let _ = socket.read(&mut request).await;
+                    let _ = socket
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 64\r\nConnection: close\r\n\r\nok",
+                        )
+                        .await;
+                    let _ = socket.flush().await;
+                    let mut probe = [0u8; 1];
+                    let _ = socket.read(&mut probe).await;
+                });
+            }
+        });
+        (uri, hits)
+    }
+
+    /// A loopback origin that keeps its body arriving: one byte every
+    /// `gap`, up to `whole` bytes, then quiet. A resetting idle timer never
+    /// fires inside `gap`; only the total bound ends such a stream. A task
+    /// exits as soon as the client closes (the next write fails), with
+    /// `whole` as a backstop so no task outlives the test.
+    async fn dribbling_hotfix_origin(gap: Duration, whole: usize) -> (String, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let uri = format!("http://{}", listener.local_addr().unwrap());
+        let hits = Arc::new(AtomicUsize::new(0));
+        let accepted = Arc::clone(&hits);
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let hits = Arc::clone(&accepted);
+                tokio::spawn(async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    let mut request = [0u8; 1024];
+                    let _ = socket.read(&mut request).await;
+                    let _ = socket
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 64\r\nConnection: close\r\n\r\n",
+                        )
+                        .await;
+                    let _ = socket.flush().await;
+                    for _ in 0..whole {
+                        tokio::time::sleep(gap).await;
+                        if socket.write_all(b"x").await.is_err() {
+                            break;
+                        }
+                        let _ = socket.flush().await;
+                    }
+                    let mut probe = [0u8; 1];
+                    let _ = socket.read(&mut probe).await;
+                });
+            }
+        });
+        (uri, hits)
+    }
+
+    /// A loopback origin that drops the connection mid-body: headers and
+    /// two body bytes, then the socket goes away. The body stream fails
+    /// rather than stalling, which is the non-timeout failure shape.
+    async fn dropped_hotfix_origin() -> (String, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let uri = format!("http://{}", listener.local_addr().unwrap());
+        let hits = Arc::new(AtomicUsize::new(0));
+        let accepted = Arc::clone(&hits);
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let hits = Arc::clone(&accepted);
+                tokio::spawn(async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    let mut request = [0u8; 1024];
+                    let _ = socket.read(&mut request).await;
+                    let _ = socket
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 64\r\nConnection: close\r\n\r\nok",
+                        )
+                        .await;
+                    let _ = socket.flush().await;
+                });
+            }
+        });
+        (uri, hits)
     }
 
     async fn download(
@@ -1170,6 +1349,128 @@ mod tests {
             std::fs::read(&path).unwrap(),
             b"old bytes",
             "the target was never cleared or overwritten"
+        );
+    }
+
+    /// A hotfix body that stalls after its first bytes ends the attempt at
+    /// the injected idle deadline — and the attempt is *retried*, one fresh
+    /// request per attempt, because a stall is transport-class. The outer
+    /// guard only proves the wait ended bounded; the injected deadline is
+    /// the mechanism.
+    #[tokio::test]
+    async fn a_stalled_hotfix_body_times_out_and_is_retried() {
+        let (uri, hits) = stalled_hotfix_origin().await;
+        let dir = TempDir::new("girpr_test_fetch", "hotfix_stall");
+        let path = target(&dir);
+        let parent = path.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&parent).unwrap();
+        let row = fixture_row();
+        let deadlines = BodyDeadlines::new(Duration::from_millis(60), Duration::from_secs(60));
+        let err = tokio::time::timeout(
+            Duration::from_secs(5),
+            fetch_to_temp(
+                &client(),
+                &BackoffPolicy::none(),
+                &uri,
+                &row,
+                &parent,
+                2,
+                deadlines,
+            ),
+        )
+        .await
+        .expect("the injected idle deadline ends every attempt")
+        .map(|_| ())
+        .expect_err("a stalled body cannot be gated");
+        let chain = format!("{err:#}");
+        assert!(
+            chain.contains("no bytes for"),
+            "the idle bound is the reported cause: {chain}"
+        );
+        assert!(
+            chain.contains("after 2 attempts"),
+            "a timeout is retried, not fatal: {chain}"
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 2, "one request per attempt");
+    }
+
+    /// The total bound's half of the same contract: bytes arriving well
+    /// inside the idle window still cannot hold the attempt open past the
+    /// total deadline, and the expiry is retried like the idle one.
+    #[tokio::test]
+    async fn a_trickling_hotfix_body_hits_the_total_deadline_and_is_retried() {
+        let (uri, hits) = dribbling_hotfix_origin(Duration::from_millis(5), 64).await;
+        let dir = TempDir::new("girpr_test_fetch", "hotfix_trickle");
+        let path = target(&dir);
+        let parent = path.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&parent).unwrap();
+        let row = fixture_row();
+        let deadlines = BodyDeadlines::new(Duration::from_millis(100), Duration::from_millis(45));
+        let err = tokio::time::timeout(
+            Duration::from_secs(5),
+            fetch_to_temp(
+                &client(),
+                &BackoffPolicy::none(),
+                &uri,
+                &row,
+                &parent,
+                2,
+                deadlines,
+            ),
+        )
+        .await
+        .expect("the injected total deadline ends every attempt")
+        .map(|_| ())
+        .expect_err("a trickling body cannot be gated");
+        let chain = format!("{err:#}");
+        assert!(
+            chain.contains("total deadline"),
+            "the total bound is the reported cause: {chain}"
+        );
+        assert!(
+            chain.contains("after 2 attempts"),
+            "a timeout is retried, not fatal: {chain}"
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 2, "one request per attempt");
+    }
+
+    /// The boundary the timeout split must not move: a body stream that
+    /// *fails* (the connection drops mid-body) is not a timeout, and keeps
+    /// its existing fatal classification — one request, no retry. The
+    /// production deadlines ride along to prove they do not interfere.
+    #[tokio::test]
+    async fn a_dropped_hotfix_body_stays_fatal_not_a_timeout() {
+        let (uri, hits) = dropped_hotfix_origin().await;
+        let dir = TempDir::new("girpr_test_fetch", "hotfix_dropped");
+        let path = target(&dir);
+        let parent = path.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&parent).unwrap();
+        let row = fixture_row();
+        let err = fetch_to_temp(
+            &client(),
+            &BackoffPolicy::none(),
+            &uri,
+            &row,
+            &parent,
+            2,
+            BodyDeadlines::production(row.file_size),
+        )
+        .await
+        .map(|_| ())
+        .expect_err("a dropped body cannot be gated");
+        let chain = format!("{err:#}");
+        assert!(
+            chain.contains("read hotfix body"),
+            "the stream failure is the reported cause: {chain}"
+        );
+        assert!(
+            !chain.contains("after 2 attempts"),
+            "a fatal answer is not dressed up as exhaustion: {chain}"
+        );
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            1,
+            "a fatal body is not retried"
         );
     }
 }
