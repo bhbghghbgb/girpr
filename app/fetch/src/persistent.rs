@@ -788,13 +788,15 @@ pub async fn download_hotfix(request: DownloadRequest<'_>) -> Result<DownloadOut
             Err(e) => return Err(e).with_context(|| format!("hotfix download {url}")),
         }
     }
-    if every_failure_was_not_found {
-        bail!(
+    // A transport-spent URL always leaves its failure behind, so reaching
+    // here with none recorded means nothing was tried that could spend a
+    // budget; keep the both-missing wording for that degenerate case too.
+    match (every_failure_was_not_found, last_failure) {
+        (false, Some(e)) => Err(e).context("hotfix download failed on every url"),
+        _ => bail!(
             "hotfix unavailable: both primary {primary_url} and alternate {alternate_url} returned 404"
-        );
+        ),
     }
-    Err(last_failure.expect("a transport-spent url left a failure to report"))
-        .context("hotfix download failed on every url")
 }
 
 #[cfg(test)]

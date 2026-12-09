@@ -2297,7 +2297,7 @@ mod tests {
             "a fatal answer must not be dressed up as exhaustion: {chain}"
         );
 
-        let chunk_server = ScriptedServer::start(vec![Reply::new(302, b"not a chunk".to_vec())]);
+        let chunk_server = ScriptedServer::start(vec![Reply::new(302, b"not a chunk")]);
         let (result, sink, _consumed) = chunk_from_server(&chunk_server, 10, 10).await;
         let err = result.expect_err("a bare redirect is not a chunk");
         assert_eq!(chunk_server.hits(), 1, "a decided status is final");
