@@ -35,10 +35,29 @@ enum FinalCheck {
     Opened(File, u64),
     /// A path stat succeeded but the open did not; the digest source fails.
     NotOpenable(u64, std::io::Error),
+    /// The path stat found something present that is not a regular file
+    /// (a FIFO, device, socket or directory). It is never opened: opening
+    /// a FIFO read-only blocks until a writer appears. The length is the
+    /// stat's, so the presence/length gate above the digest still runs.
+    NotRegular(u64),
 }
 
 /// Open once for the skip gate and read the length from that handle.
+///
+/// The stat comes first (it follows links, so a symlink to a regular file
+/// still opens through the link): a present non-regular target is reported
+/// without opening it, because a read-only open of a FIFO blocks until a
+/// writer appears and would park this worker slot. The temp writer never
+/// needs the target's bytes from such a path — the rename replaces it —
+/// so "needs repair" is the whole answer it has to give.
 fn open_final_for_check(path: &std::path::Path) -> FinalCheck {
+    if let util::MetadataFact::Found {
+        len,
+        is_file: false,
+    } = util::classify_metadata(std::fs::metadata(path))
+    {
+        return FinalCheck::NotRegular(len);
+    }
     match File::open(path) {
         Ok(handle) => match handle.metadata() {
             Ok(meta) => FinalCheck::Opened(handle, meta.len()),
@@ -116,7 +135,9 @@ pub(super) async fn attempt_temp(
                 );
                 None
             }
-            FinalCheck::Opened(_, len) | FinalCheck::NotOpenable(len, _) => Some(*len),
+            FinalCheck::Opened(_, len)
+            | FinalCheck::NotOpenable(len, _)
+            | FinalCheck::NotRegular(len) => Some(*len),
         };
         let verdict = verify_whole_file(nonneg(file.size), &file.md5, observed_size, || {
             match check {
@@ -128,6 +149,15 @@ pub(super) async fn attempt_temp(
                 FinalCheck::NotOpenable(_, e) => {
                     Err(e).context(format!("open {}", final_path.display()))
                 }
+                // A present non-regular target was never opened (see
+                // `open_final_for_check`); the gate reports it as an
+                // unavailable digest, which needs repair — the rename then
+                // replaces the path rather than reading through it.
+                FinalCheck::NotRegular(_) => Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "not a regular file",
+                ))
+                .context(format!("open {}", final_path.display())),
                 // Both "not there" shapes were decided above; the shared gate
                 // never asks for a digest once presence or length failed.
                 FinalCheck::Absent | FinalCheck::Unreadable(_) => {
@@ -528,6 +558,23 @@ fn try_reuse_slice<W: Write + Seek>(call: &mut ReuseCall<'_, W>) -> Result<Chunk
     let mut sf = match call.src_handle.take() {
         Some(sf) => sf,
         None => {
+            // Stat before opening, as in `open_final_for_check`: a
+            // non-regular source must never be opened read-only (a FIFO
+            // would block this slot), and it holds no slice worth copying
+            // anyway. `metadata` follows links, so a symlink to a regular
+            // file still opens through the link.
+            if matches!(
+                util::classify_metadata(std::fs::metadata(call.src)),
+                util::MetadataFact::Found { is_file: false, .. }
+            ) {
+                tracing::warn!(
+                    chunk = %c.id,
+                    path = %call.src.display(),
+                    "reuse source is not a regular file -> download"
+                );
+                diagnostics::record_reuse_io_fallback();
+                return Ok(ChunkOutcome::Download);
+            }
             match File::open(call.src).with_context(|| format!("open {}", call.src.display())) {
                 Ok(sf) => sf,
                 Err(e) => {
@@ -2006,6 +2053,106 @@ mod tests {
             diagnostics::take().reuse_io_fallbacks,
             1,
             "an unreadable source is surfaced"
+        );
+    }
+
+    /// The skip gate stats before it opens: a directory (the portable
+    /// non-regular target) is reported without an open, while a regular
+    /// file still opens through the same handle and a missing path stays
+    /// absent.
+    #[test]
+    fn the_final_check_reports_a_non_regular_target_without_opening_it() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "final_check_kinds");
+        let target = dir.join("f.dat");
+        std::fs::create_dir_all(&target).unwrap();
+        assert!(
+            matches!(open_final_for_check(&target), FinalCheck::NotRegular(_)),
+            "a directory is present but not a regular file"
+        );
+
+        let regular = dir.join("g.dat");
+        std::fs::write(&regular, b"x").unwrap();
+        assert!(
+            matches!(open_final_for_check(&regular), FinalCheck::Opened(_, 1)),
+            "a regular file still opens for the gate"
+        );
+        assert!(
+            matches!(
+                open_final_for_check(&dir.join("missing.dat")),
+                FinalCheck::Absent
+            ),
+            "a missing path stays absent"
+        );
+    }
+
+    /// Run `f` on a thread with a bounded wait, so a regression that blocks
+    /// (opening a FIFO) fails the test instead of parking the suite.
+    #[cfg(unix)]
+    fn completes_within<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(f());
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(10)).ok()
+    }
+
+    #[cfg(unix)]
+    fn make_fifo(path: &std::path::Path) -> bool {
+        std::process::Command::new("mkfifo")
+            .arg(path)
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
+
+    /// The blocking case itself: the skip gate answers for a FIFO target
+    /// in bounded time instead of parking on the read-only open.
+    #[cfg(unix)]
+    #[test]
+    fn the_final_check_never_opens_a_fifo() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "final_check_fifo");
+        let fifo = dir.join("f.dat");
+        if !make_fifo(&fifo) {
+            eprintln!("skip: mkfifo unavailable on this host");
+            return;
+        }
+        let check = completes_within(move || open_final_for_check(&fifo))
+            .expect("the final check must not block opening a FIFO");
+        assert!(
+            matches!(check, FinalCheck::NotRegular(0)),
+            "a FIFO is present but not a regular file"
+        );
+    }
+
+    /// The reuse read stats its source before opening it too: a FIFO source
+    /// falls back to a download (counted, like the other reuse read
+    /// failures) in bounded time instead of parking on the open.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_reuse_source_falls_back_to_download_without_opening_it() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "reuse_fifo");
+        let fifo = dir.join("f.dat");
+        if !make_fifo(&fifo) {
+            eprintln!("skip: mkfifo unavailable on this host");
+            return;
+        }
+        let out_path = dir.join("out.bin");
+        let result = completes_within(move || {
+            let ctx = test_ctx();
+            let mut state = ReuseState::new(&ctx);
+            let mut out = temp_out(&out_path);
+            let c = chunk_at("c0", "d41d8cd98f00b204e9800998ecf8427e", 0, 4);
+            let reuse = reuse_at("d41d8cd98f00b204e9800998ecf8427e", 4, 0);
+            let outcome =
+                try_reuse_slice(&mut state.call(&fifo, &c, &mut out).with_reuse(&reuse)).unwrap();
+            let downloaded = matches!(outcome, ChunkOutcome::Download);
+            (downloaded, diagnostics::take().reuse_io_fallbacks)
+        })
+        .expect("the reuse read must not block opening a FIFO source");
+        assert_eq!(
+            result,
+            (true, 1),
+            "a FIFO reuse source downloads, counted as a reuse read failure"
         );
     }
 

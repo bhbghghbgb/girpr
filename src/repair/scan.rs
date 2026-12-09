@@ -435,7 +435,24 @@ fn scan_one(
     // timestamp with another file's digest. A path stat is the fallback only
     // when the handle could not supply a time — the old answer is preserved for
     // an unreadable file, which is reported conservatively below.
-    let mut opened = std::fs::File::open(&path);
+    // Stat before opening: a FIFO (or another special file) blocks a
+    // read-only open until a writer appears, which would park this scan
+    // slot forever and take no other answer with it. `metadata` follows
+    // links, so a symlink to a regular file still scans through the link,
+    // and anything the stat cannot classify (absent, unreadable) keeps the
+    // old open-then-report path below.
+    let non_regular = matches!(
+        util::classify_metadata(std::fs::metadata(&path)),
+        util::MetadataFact::Found { is_file: false, .. }
+    );
+    let mut opened = if non_regular {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ))
+    } else {
+        std::fs::File::open(&path)
+    };
     let modified = opened
         .as_ref()
         .ok()
@@ -456,7 +473,11 @@ fn scan_one(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             Ok(util::Scan::absent(dest_ranges.len(), source_ranges.len()))
         }
-        Err(e) => Err(anyhow::Error::new(e).context(format!("open {}", path.display()))),
+        Err(e) => Err(anyhow::Error::new(e).context(if non_regular {
+            format!("{} is not a regular file", path.display())
+        } else {
+            format!("open {}", path.display())
+        })),
     };
     let (scan, failure) = match scanned {
         Ok(scan) => (scan, None),
@@ -761,6 +782,83 @@ mod tests {
             10,
             "the estimate must count the chunk it cannot copy"
         );
+    }
+
+    /// A non-regular target is unreadable to the scan without being opened:
+    /// a read-only open of a FIFO would block the scan slot until a writer
+    /// appears. A directory is the portable stand-in; the FIFO itself is
+    /// pinned on Unix below.
+    #[test]
+    fn a_non_regular_target_scans_as_unreadable_without_opening_it() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_scan", "non_regular");
+        std::fs::create_dir_all(dir.join("f.dat")).unwrap();
+        let file = PlannedFile {
+            rel: "f.dat".into(),
+            size: 10,
+            md5: Md5::EMPTY.to_hex(),
+            url_prefix: Arc::from(""),
+            chunks: vec![chunk("c0", "m", 10)],
+        };
+
+        let scanned = scan_one(&dir, None, &file, &LocalChunkMap::new());
+
+        assert_eq!(scanned.bytes, 0);
+        assert_eq!(scanned.verdict.dest_ok, vec![false]);
+        assert_eq!(scanned.verdict.source_ok, vec![false]);
+        let failure = scanned
+            .failure
+            .expect("a non-regular target is a scan failure, not a verdict");
+        assert!(failure.contains("not a regular file"), "{failure}");
+    }
+
+    /// Run `f` on a thread and give it a bounded time to answer, so a
+    /// regression that blocks (opening a FIFO) fails this test instead of
+    /// parking the suite forever.
+    #[cfg(unix)]
+    fn completes_within<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(f());
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(10)).ok()
+    }
+
+    #[cfg(unix)]
+    fn make_fifo(path: &Path) -> bool {
+        std::process::Command::new("mkfifo")
+            .arg(path)
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
+
+    /// The blocking case itself: a FIFO target scans as unreadable, in
+    /// bounded time, instead of parking on the read-only open.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_target_scans_as_unreadable_instead_of_blocking_the_open() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_scan", "fifo_target");
+        let fifo = dir.join("f.dat");
+        if !make_fifo(&fifo) {
+            eprintln!("skip: mkfifo unavailable on this host");
+            return;
+        }
+        let game_dir = fifo.parent().unwrap().to_path_buf();
+        let scanned = completes_within(move || {
+            let file = PlannedFile {
+                rel: "f.dat".into(),
+                size: 10,
+                md5: Md5::EMPTY.to_hex(),
+                url_prefix: Arc::from(""),
+                chunks: vec![chunk("c0", "m", 10)],
+            };
+            scan_one(&game_dir, None, &file, &LocalChunkMap::new())
+        })
+        .expect("the scan must not block opening a FIFO target");
+
+        let failure = scanned.failure.expect("a FIFO target does not scan clean");
+        assert!(failure.contains("not a regular file"), "{failure}");
+        assert_eq!(scanned.verdict.dest_ok, vec![false]);
     }
 
     /// The scan's estimate and the in-place writer read the same remapped

@@ -545,6 +545,11 @@ enum StatFact {
     Absent,
     /// The path could not be statted, so its presence is unknown.
     Unreadable(std::io::Error),
+    /// The stat found something present that is not a regular file (a FIFO,
+    /// device, socket or directory). It is never hashed: the digest read
+    /// opens the path, and a read-only open of a FIFO blocks until a writer
+    /// appears.
+    NotRegular,
 }
 
 /// The filesystem reads a check makes.
@@ -562,10 +567,11 @@ impl CheckIo {
     /// The reads every production check uses.
     const REAL: Self = Self {
         stat: |path| match std::fs::metadata(path) {
-            Ok(m) => StatFact::Present {
+            Ok(m) if m.is_file() => StatFact::Present {
                 len: m.len(),
                 modified: m.modified().ok(),
             },
+            Ok(_) => StatFact::NotRegular,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => StatFact::Absent,
             Err(e) => StatFact::Unreadable(e),
         },
@@ -617,6 +623,15 @@ fn check_one_with(
         StatFact::Present { len, modified } => (Some(len), Some((len, modified))),
         StatFact::Unreadable(e) => {
             return CheckOutcome::failed(CheckFailure::Unreadable(e.to_string()));
+        }
+        // Present but not a regular file: never hashed (the digest read
+        // would open it, and opening a FIFO blocks), and never trusted
+        // from a scan verdict either. A repair replaces the path.
+        StatFact::NotRegular => {
+            return CheckOutcome::failed(CheckFailure::Read(format!(
+                "not a regular file: {}",
+                path.display()
+            )));
         }
         StatFact::Absent => (None, None),
     };
@@ -1313,6 +1328,97 @@ mod tests {
             Some(CheckFailure::Read(ref e)) if e == "the digest read failed"
         ));
         assert_eq!(outcome.damaged_chunks, None);
+    }
+
+    /// A present non-regular target is never hashed — the digest read would
+    /// open it, and a read-only open of a FIFO blocks — and fails as a read
+    /// failure naming the reason. The injected stat stands in for the
+    /// special file a test host may not be able to create.
+    #[test]
+    fn a_non_regular_target_fails_without_being_hashed() {
+        let f = planned("f.dat", 0, &Md5::EMPTY.to_hex());
+        let path: anyhow::Result<PathBuf> = Ok(PathBuf::from("f.dat"));
+
+        let outcome = check_one_with(
+            &f,
+            &path,
+            DigestSource::Read,
+            CheckIo {
+                stat: |_| StatFact::NotRegular,
+                md5_file: |_| panic!("a non-regular target is never hashed"),
+            },
+        );
+
+        assert!(!outcome.ok);
+        assert!(
+            matches!(outcome.failure, Some(CheckFailure::Read(ref e)) if e.contains("not a regular file")),
+            "the failure names the non-regular target"
+        );
+        assert_eq!(outcome.damaged_chunks, None);
+    }
+
+    /// The real stat agrees: a directory at the target path (the portable
+    /// non-regular target) fails the same way, with no digest read.
+    #[test]
+    fn a_directory_target_fails_the_real_check_without_a_digest_read() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_check", "non_regular");
+        let target = dir.join("f.dat");
+        std::fs::create_dir_all(&target).unwrap();
+        let f = planned("f.dat", 0, &Md5::EMPTY.to_hex());
+
+        let outcome = check_one(&f, &Ok(target), DigestSource::Read);
+
+        assert!(!outcome.ok);
+        assert!(
+            matches!(outcome.failure, Some(CheckFailure::Read(ref e)) if e.contains("not a regular file")),
+            "the failure names the non-regular target"
+        );
+    }
+
+    /// Run `f` on a thread with a bounded wait, so a regression that blocks
+    /// (opening a FIFO to hash it) fails the test instead of parking the
+    /// suite.
+    #[cfg(unix)]
+    fn completes_within<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(f());
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(10)).ok()
+    }
+
+    #[cfg(unix)]
+    fn make_fifo(path: &Path) -> bool {
+        std::process::Command::new("mkfifo")
+            .arg(path)
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
+
+    /// The blocking case itself: a FIFO at a zero-size declaration (the
+    /// length gate alone would let the digest read through) fails in
+    /// bounded time instead of parking on the open.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_target_fails_the_real_check_instead_of_blocking_the_digest_read() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_check", "fifo_target");
+        let fifo = dir.join("f.dat");
+        if !make_fifo(&fifo) {
+            eprintln!("skip: mkfifo unavailable on this host");
+            return;
+        }
+        let outcome = completes_within(move || {
+            let f = planned("f.dat", 0, &Md5::EMPTY.to_hex());
+            check_one(&f, &Ok(fifo), DigestSource::Read)
+        })
+        .expect("the check must not block opening a FIFO to hash it");
+
+        assert!(!outcome.ok);
+        assert!(
+            matches!(outcome.failure, Some(CheckFailure::Read(ref e)) if e.contains("not a regular file")),
+            "the failure names the non-regular target"
+        );
     }
 
     /// A negative declared size reads as no bytes, the same conversion the
