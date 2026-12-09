@@ -941,7 +941,8 @@ flowchart TD
     REUSED --> LOOP
     NEXTCH --> LOOP
     ROLL --> ABORT["abandon this attempt, retry whole file"]
-    LOOP -->|all chunks done| PROMOTE["promote_tmp: stat len == file.size,<br/>md5_file_digest must match;<br/>digest mismatch deletes _tmp, length mismatch just bails"]
+    LOOP -->|all chunks done| FILL["zero_fill the layout gaps (hole + uncovered tail),<br/>then set_len(file.size)"]
+    FILL --> PROMOTE["promote_tmp: stat len == file.size,<br/>md5_file_digest must match;<br/>length or digest mismatch deletes _tmp"]
     PROMOTE --> RENAME["std::fs::rename(tmp → final) — ATOMIC overwrite"]
     RENAME --> OK["Repaired — whole-file MD5 gate passed"]
 

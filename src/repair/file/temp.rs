@@ -12,7 +12,7 @@ use girpr_chunk_cost::nonneg;
 
 use super::{
     COPY_BUF, ChunkStats, FileCtx, FileId, FileWrites, Inplace, Mode, PlannedFile, note_write,
-    reserve_write, reusable_verdict,
+    reserve_write, reusable_verdict, zero_fill,
 };
 use girpr_chunk_verify::{WholeFileVerdict, digest_matches, verify_whole_file};
 use girpr_util_io::{Capture, CopyEnd, capture_bounded, copy_bounded, scratch as scratch_buf};
@@ -273,6 +273,22 @@ async fn repair_attempt_inner(
             }
         }
     }
+    // A hole in the chunk coverage is a region no chunk claims, so nothing
+    // else would ever write it: on a fresh `_tmp` the hole reads back as
+    // sparse zeros only by accident of the filesystem, and a resumed `_tmp`
+    // can hold stale bytes there from an earlier layout. Zero-fill every hole
+    // the layout names — a leading or interior gap and the uncovered tail —
+    // after the chunks, the same order the in-place writer uses. The reuse
+    // sources live in the target, not the `_tmp`, so the fill cannot destroy
+    // a source a later chunk still needs.
+    for (offset, len) in file.layout().gaps {
+        zero_fill(ctx, writes, &mut f, offset, len)?;
+    }
+    // The file must end at its manifest size: an uncovered tail (or a file
+    // with no chunks at all) would otherwise leave the `_tmp` short of the
+    // promotion gate's length check, and a chunk claiming bytes past the end
+    // is cut back to it.
+    f.set_len(nonneg(file.size))?;
     f.flush()?;
     drop(f);
     // The reuse source is the same file the promote renames over. On Windows
@@ -916,6 +932,21 @@ fn settle_reservation(ctx: &FileCtx, reserved: u64, consumed: u64) {
     }
 }
 
+/// Delete a `_tmp` the final gate has refused, so the next attempt cannot
+/// resume by length into the same refused bytes and fail the same way again.
+///
+/// A failed delete only costs work — the next attempt's final gate refuses
+/// the bytes again — so it is warned about, not fatal.
+fn delete_refused_tmp(tmp_path: &std::path::Path) {
+    if let Err(e) = std::fs::remove_file(tmp_path) {
+        tracing::warn!(
+            tmp = %tmp_path.display(),
+            error = %e,
+            "cannot delete the refused temp file; the next attempt will re-check it"
+        );
+    }
+}
+
 /// Final gate: length + whole-file MD5, then the atomic promote. On mismatch the
 /// tmp is deleted so the next attempt starts from a clean state and a bad file
 /// can never be promoted partially.
@@ -955,19 +986,20 @@ fn promote_tmp(
     let observed = match verdict {
         WholeFileVerdict::Match { observed } => observed,
         WholeFileVerdict::LengthMismatch { .. } => {
+            // The length is a verdict about these exact bytes: a `_tmp` left
+            // at the wrong length would be resumed by length into the same
+            // short (or long) file on every retry. Delete it, as on a digest
+            // mismatch, so the next attempt starts clean.
+            drop(handle);
+            delete_refused_tmp(tmp_path);
             anyhow::bail!("tmp length {} != expected {}", len, file.size);
         }
+        // No verdict was reached on the bytes — the digest could not be read
+        // at all — so the `_tmp` keeps its resumable prefix for the retry.
         WholeFileVerdict::DigestUnavailable(e) => return Err(e),
         WholeFileVerdict::DigestMismatch { actual, .. } => {
-            if let Err(e) = std::fs::remove_file(tmp_path) {
-                // The next attempt resumes by length, so a `_tmp` that cannot be
-                // deleted only costs work: the final MD5 gate refuses it again.
-                tracing::warn!(
-                    tmp = %tmp_path.display(),
-                    error = %e,
-                    "cannot delete the corrupt temp file; the next attempt will re-check it"
-                );
-            }
+            drop(handle);
+            delete_refused_tmp(tmp_path);
             anyhow::bail!(
                 "final md5 mismatch for {}: expect {} got {}",
                 file.rel,
