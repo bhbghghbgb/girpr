@@ -897,6 +897,19 @@ mod tests {
         assert!(parse(r#"{"n":"abc"}"#).is_err());
     }
 
+    /// The manifest size fields read through the same decoder, so a padded
+    /// string spelling in a manifest file parses instead of failing the
+    /// whole response over a hint.
+    fn manifest_file_sizes_tolerate_padded_string_spellings() {
+        let manifest: ManifestFile =
+            serde_json::from_str(r#"{"compressed_size":" 12 ","uncompressed_size":" 34 "}"#)
+                .unwrap();
+        assert_eq!(
+            (manifest.compressed_size, manifest.uncompressed_size),
+            (12, 34)
+        );
+    }
+
     /// A negative size is accepted rather than rejected: it is a hint, and the
     /// consumers clamp it to zero where they use it.
     fn negative_sizes_are_kept_for_the_consumer_to_clamp() {
@@ -1941,6 +1954,10 @@ mod tests {
         check_case(
             "negative_sizes_are_kept_for_the_consumer_to_clamp",
             negative_sizes_are_kept_for_the_consumer_to_clamp,
+        );
+        check_case(
+            "manifest_file_sizes_tolerate_padded_string_spellings",
+            manifest_file_sizes_tolerate_padded_string_spellings,
         );
         check_case(
             "hyp_url_carries_the_per_launcher_channel",
