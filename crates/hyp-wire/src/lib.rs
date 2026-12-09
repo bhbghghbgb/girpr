@@ -105,6 +105,11 @@ impl From<String> for IntOrStr {
 /// a `u64` gets a `u64`, and an out-of-range or non-numeric spelling is refused
 /// rather than wrapped. This is the coercing counterpart to [`IntOrStr`], which
 /// preserves the wire spelling for a caller that needs to reproduce its bytes.
+///
+/// Both decoders read a string spelling the same way: surrounding whitespace
+/// is ignored (the numeric-view accessors [`IntOrStr::as_u64`] /
+/// [`IntOrStr::as_i64`] trim before parsing, and this decoder trims the string
+/// form before parsing it), so `" 42 "` is one value however it is read.
 pub fn deserialize_number_from_string<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -116,7 +121,7 @@ where
         IntOrStr::Int(i) => i.to_string(),
         IntOrStr::Str(s) => s,
     };
-    text.parse::<T>().map_err(serde::de::Error::custom)
+    text.trim().parse::<T>().map_err(serde::de::Error::custom)
 }
 
 /// `{"retcode":…,"message":…,"data":…}`, the envelope every endpoint returns.
@@ -211,6 +216,25 @@ mod tests {
         assert!(serde_json::from_str::<Sizes>(r#"{"compressed":9223372036854775808}"#).is_err());
         assert!(serde_json::from_str::<Sizes>(r#"{"compressed":"abc"}"#).is_err());
         assert!(serde_json::from_str::<Sizes>(r#"{"compressed":-1,"uncompressed":"-1"}"#).is_err());
+    }
+
+    #[test]
+    fn padded_string_spellings_parse_like_the_int_or_str_view() {
+        // Surrounding whitespace in the string form is ignored by both
+        // decoders, so the same wire value reads the same either way.
+        let padded: Sizes =
+            serde_json::from_str(r#"{"compressed":" 42 ","uncompressed":" +7 "}"#).unwrap();
+        assert_eq!((padded.compressed, padded.uncompressed), (42, 7));
+        assert_eq!(IntOrStr::Str(" 42 ".into()).as_i64(), Some(42));
+        assert_eq!(IntOrStr::Str(" +7 ".into()).as_u64(), Some(7));
+
+        let signed: Sizes = serde_json::from_str(r#"{"compressed":"+42"}"#).unwrap();
+        assert_eq!(signed.compressed, 42);
+
+        // Trimming is only about the edges: empty or internally spaced
+        // spellings are still not numbers.
+        assert!(serde_json::from_str::<Sizes>(r#"{"compressed":" "}"#).is_err());
+        assert!(serde_json::from_str::<Sizes>(r#"{"compressed":"4 2"}"#).is_err());
     }
 
     #[test]
