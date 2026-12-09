@@ -90,3 +90,11 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 - Nothing in this package may be referenced from retained code, tests,
   commit messages or docs. The whole directory and the report are deleted
   once all tasks and follow-ups are terminal (ORCHESTRATION.md §9).
+- Safety: never run girpr with the repo root (or `.`) as `--game-path`. A
+  probe during research did so and started a real repair install into the
+  repo root; the partial untracked game files created were removed and the
+  tracked tree was unaffected. Any probe or run a task requires must use a
+  fresh temp directory as the game path, with git status checked before
+  and after. If game artifacts unexpectedly appear at the repo root, stop
+  the process writing them and record it here instead of proceeding
+  against the repo root.
