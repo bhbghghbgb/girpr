@@ -9,8 +9,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 
 | # | Task | Findings | Status | Note |
 |---|---|---|---|---|
-| 01 | Bound the unauthenticated Brotli size header | N-01 | pending review | Fix reported; awaiting checkpoint review |
-| 02 | Byte caps on buffered JSON/manifest reads | N-02 | pending review | Fix reported; awaiting checkpoint review |
+| 01 | Bound the unauthenticated Brotli size header | N-01 | done | Reviewed and accepted as-is |
+| 02 | Byte caps on buffered JSON/manifest reads | N-02 | done | Reviewed and accepted as-is |
 | 03 | Entry-count bound and content validation for sophon manifests | N-03, N-13 | pending | |
 | 04 | Absolute chunk-size ceiling and streamed-body timeouts | N-11, N-04 | pending | |
 | 05 | Hotfix mid-body retry and retry/retcode classification | N-05, N-12, N-14 | pending | |
@@ -55,7 +55,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 
 | # | Tasks | Status | Note |
 |---|---|---|---|
-| 1 | 01–02 | reviewing | |
+| 1 | 01–02 | done | Both tasks accepted as-is |
 | 2 | 03–04 | pending | |
 | 3 | 05–06 | pending | Warning sweep due after this checkpoint |
 | 4 | 07–08 | pending | |
@@ -78,9 +78,11 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | ID | Source | Summary | State |
 |---|---|---|---|
 | FU-1 | 01 | Authenticate the magic header itself (extend pin coverage); larger design change, not done inline — ceiling bounds tampering meanwhile | open |
-| FU-2 | 01 | Consider a bound on the raw compressed metadata blob at the fetch layer if metadata responses outgrow current shapes; not done inline | open |
+| FU-2 | 01 | Consider a bound on the raw compressed metadata blob at the fetch layer if metadata responses outgrow current shapes; not done inline | dropped |
 | FU-3 | 02 | Repo-wide audit for remaining whole-body buffering outside the capped sites; not done inline | open |
-| FU-4 | 02 | Optional Content-Length early reject for capped bodies (bandwidth only, not memory); not done inline | open |
+| FU-4 | 02 | Optional Content-Length early reject for capped bodies (bandwidth only, not memory); not done inline | dropped |
+| FU-5 | 01–02 review | Complete the dispatcher transport cap sizing comment enumeration (dispatcher query envelope also traverses it); doc-only, not done inline | open |
+| FU-6 | 01–02 review | Watch JSON wrapper cap headroom if the deprecated-files list grows toward it; clean fatal on breach, revisit per-route sizing only then | open |
 
 ## Standing notes
 
