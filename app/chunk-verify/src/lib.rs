@@ -69,20 +69,36 @@ pub fn scan_ranges<'a>(
     chunks: &'a [SophonChunk],
     sources: &[Option<u64>],
 ) -> (Vec<ScanRange<'a>>, Vec<ScanRange<'a>>, Vec<usize>) {
+    // A negative offset or length is not a range at all. Clamping it to zero
+    // would invent one at the head of the file (or an empty range there)
+    // that the scan could verdict correct on unrelated bytes, so an invalid
+    // destination keeps its slot — one verdict per chunk — with an unknown
+    // expectation, which the scan always answers `false`. A chunk with a
+    // negative length contributes no source range either, so its source
+    // verdict stays `false` by the no-source rule in
+    // [`source_ok_by_chunk`]. Plans built through the plan builder never
+    // carry these shapes; this is the hand-built-plan verdict.
     let dest_ranges = chunks
         .iter()
         .map(|c| {
-            (
-                nonneg(c.offset),
-                nonneg(c.uncompressed_size),
-                c.uncompressed_md5.as_str(),
-            )
+            if c.offset < 0 || c.uncompressed_size < 0 {
+                (0, 0, "")
+            } else {
+                (
+                    nonneg(c.offset),
+                    nonneg(c.uncompressed_size),
+                    c.uncompressed_md5.as_str(),
+                )
+            }
         })
         .collect();
     let mut source_ranges: Vec<ScanRange<'_>> = Vec::new();
     let mut source_owner: Vec<usize> = Vec::new();
     for (i, (c, src)) in chunks.iter().zip(sources.iter()).enumerate() {
         let Some(offset) = src else { continue };
+        if c.uncompressed_size < 0 {
+            continue;
+        }
         source_owner.push(i);
         source_ranges.push((
             *offset,
@@ -308,6 +324,52 @@ mod tests {
             source_ok_by_range(&[true], &owner),
             vec![true, false],
             "a chunk with no verdict is not an intact source"
+        );
+    }
+
+    /// A chunk declared with a negative offset or length has no destination
+    /// verdict: clamping it to the head of the file would let bytes there
+    /// answer for a range nobody declared — the head bytes below hash to the
+    /// first chunk's digest, and the empty digest to an empty range. A
+    /// negative length also leaves no source range, so that source verdict is
+    /// `false`; a negative offset does not touch the chunk's source bytes,
+    /// which the scan still verdicts on their own.
+    #[test]
+    fn a_negative_destination_or_length_gets_no_scan_verdict() {
+        fn chunk(id: &str, md5: String, offset: i64, size: i64) -> SophonChunk {
+            SophonChunk {
+                id: id.into(),
+                uncompressed_md5: md5,
+                offset,
+                compressed_size: size,
+                uncompressed_size: size,
+                unknown_field6: 0,
+                compressed_md5: String::new(),
+            }
+        }
+        let dir = TempDir::new("girpr_test_chunk_verify", "negative_ranges");
+        let path = dir.join("f.dat");
+        let data = b"headtail";
+        std::fs::write(&path, data).unwrap();
+        let head_md5 = md5_digest(&data[..4]).to_hex();
+        let chunks = vec![
+            chunk("good", head_md5.clone(), 0, 4),
+            chunk("negative_offset", head_md5, -1, 4),
+            chunk("negative_length", md5_digest(b"").to_hex(), 0, -5),
+        ];
+        let sources = vec![Some(0), Some(0), Some(0)];
+        let (dest, source, owner) = scan_ranges(&chunks, &sources);
+        let mut f = std::fs::File::open(&path).unwrap();
+        let scan = scan_reader(&mut f, &dest, &source).unwrap();
+        assert_eq!(
+            scan.dest_ok,
+            vec![true, false, false],
+            "only the validly declared chunk can be correct where it belongs"
+        );
+        assert_eq!(
+            source_ok_by_chunk(chunks.len(), &owner, &scan.source_ok),
+            vec![true, true, false],
+            "a negative-length chunk has no intact source range"
         );
     }
 
