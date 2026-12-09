@@ -11,7 +11,12 @@
 //!
 //! A permit is held for the fetch and its decode, and a small atomic pair
 //! records the largest in-flight body total seen by the budget. That figure is
-//! observability for tests and diagnostics: the count pools are the bound.
+//! observability for tests and diagnostics: the count pools are the bound, and
+//! the byte charge is only as honest as the caller's size hint (callers clamp
+//! the server-reported size before charging it). Charging saturates at
+//! `usize::MAX` instead of wrapping, and each permit records the amount it
+//! actually added, so release subtracts exactly what its charge added however
+//! large the hints were.
 
 use std::fmt;
 use std::ops::Deref;
@@ -80,6 +85,12 @@ impl ManifestBudget {
     /// Hold a slot until the fetch (and its decode) finishes. The semaphores
     /// are owned by this value and never closed; a closed one is treated as
     /// "no permit", the same defensive answer the budget used before.
+    ///
+    /// `body_bytes` is the caller's size hint for the body about to be
+    /// fetched, not a measurement of the bytes that land: the pools bound how
+    /// many fetches run at once, and the hint only feeds the in-flight/peak
+    /// accounting. The charge saturates rather than wrapping, so an absurd
+    /// hint cannot make the recorded total small again.
     pub async fn acquire(
         &self,
         priority: ManifestPriority,
@@ -90,14 +101,10 @@ impl ManifestBudget {
             ManifestPriority::BestEffort => &self.best_effort,
         };
         let permit = pool.clone().acquire_owned().await.ok()?;
-        let previous = self
-            .in_flight_bytes
-            .fetch_add(body_bytes, Ordering::Relaxed);
-        self.peak_bytes
-            .fetch_max(previous.saturating_add(body_bytes), Ordering::Relaxed);
+        let charged_bytes = charge_bytes(&self.in_flight_bytes, &self.peak_bytes, body_bytes);
         Some(ManifestPermit {
             slot: Some(permit),
-            body_bytes,
+            charged_bytes,
             in_flight_bytes: Arc::clone(&self.in_flight_bytes),
         })
     }
@@ -119,11 +126,38 @@ impl Default for ManifestBudget {
     }
 }
 
+/// Add `body_bytes` to the in-flight counter, saturating at `usize::MAX`
+/// rather than wrapping, record the new total in the peak, and return the
+/// amount actually added. The return value can be smaller than `body_bytes`
+/// only when the counter saturated; the permit stores it so dropping the
+/// permit subtracts exactly what this charge added.
+fn charge_bytes(in_flight: &AtomicUsize, peak: &AtomicUsize, body_bytes: usize) -> usize {
+    let mut current = in_flight.load(Ordering::Relaxed);
+    loop {
+        let desired = current.saturating_add(body_bytes);
+        match in_flight.compare_exchange_weak(
+            current,
+            desired,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            Ok(_) => {
+                peak.fetch_max(desired, Ordering::Relaxed);
+                return desired - current;
+            }
+            Err(actual) => current = actual,
+        }
+    }
+}
+
 /// One charged slot. Dropping it releases both the semaphore permit and the
 /// byte accounting, including on cancellation.
 pub struct ManifestPermit {
     slot: Option<OwnedSemaphorePermit>,
-    body_bytes: usize,
+    /// The amount this permit's charge actually added to the in-flight
+    /// counter; smaller than the caller's hint only when the counter
+    /// saturated, so release is the exact inverse of the charge.
+    charged_bytes: usize,
     in_flight_bytes: Arc<AtomicUsize>,
 }
 
@@ -141,7 +175,7 @@ impl ManifestPermit {
 impl Drop for ManifestPermit {
     fn drop(&mut self) {
         self.in_flight_bytes
-            .fetch_sub(self.body_bytes, Ordering::Relaxed);
+            .fetch_sub(self.charged_bytes, Ordering::Relaxed);
         // The semaphore slot field drops with `self`.
     }
 }
@@ -273,6 +307,50 @@ mod tests {
         assert_eq!(budget.in_flight_bytes(), 2048 + 4096);
         drop(second);
         drop(third);
+        assert_eq!(budget.in_flight_bytes(), 0);
+    }
+
+    /// An absurd size hint saturates the counters instead of wrapping them
+    /// back to a small total, and every permit releases exactly the amount
+    /// its own charge added, in either drop order.
+    #[tokio::test]
+    async fn saturating_charge_never_wraps_and_releases_symmetrically() {
+        let budget = ManifestBudget::new();
+        let big = budget
+            .acquire(ManifestPriority::Required, usize::MAX)
+            .await
+            .expect("a required slot");
+        assert_eq!(budget.in_flight_bytes(), usize::MAX);
+        assert_eq!(budget.peak_bytes(), usize::MAX);
+        let small = budget
+            .acquire(ManifestPriority::Required, 1024)
+            .await
+            .expect("the other required slot");
+        // Saturated, not wrapped back to 1023.
+        assert_eq!(budget.in_flight_bytes(), usize::MAX);
+        assert_eq!(budget.peak_bytes(), usize::MAX);
+        // The second charge added nothing (the counter was already at the
+        // ceiling), so dropping it changes nothing.
+        drop(small);
+        assert_eq!(budget.in_flight_bytes(), usize::MAX);
+        drop(big);
+        assert_eq!(budget.in_flight_bytes(), 0);
+
+        // The same bound reached from the other order: the large charge adds
+        // only the headroom the small one left, and drops unwind in reverse.
+        let budget = ManifestBudget::new();
+        let small = budget
+            .acquire(ManifestPriority::Required, 1024)
+            .await
+            .expect("a required slot");
+        let big = budget
+            .acquire(ManifestPriority::Required, usize::MAX)
+            .await
+            .expect("the other required slot");
+        assert_eq!(budget.in_flight_bytes(), usize::MAX);
+        drop(small);
+        assert_eq!(budget.in_flight_bytes(), usize::MAX - 1024);
+        drop(big);
         assert_eq!(budget.in_flight_bytes(), 0);
     }
 }
