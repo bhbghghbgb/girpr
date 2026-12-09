@@ -9,7 +9,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 
 | # | Task | Findings | Status | Note |
 |---|---|---|---|---|
-| 01 | Bound the unauthenticated Brotli size header | N-01 | pending | |
+| 01 | Bound the unauthenticated Brotli size header | N-01 | pending review | Fix reported; awaiting checkpoint review |
 | 02 | Byte caps on buffered JSON/manifest reads | N-02 | pending | |
 | 03 | Entry-count bound and content validation for sophon manifests | N-03, N-13 | pending | |
 | 04 | Absolute chunk-size ceiling and streamed-body timeouts | N-11, N-04 | pending | |
@@ -77,7 +77,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 
 | ID | Source | Summary | State |
 |---|---|---|---|
-| — | — | none yet | |
+| FU-1 | 01 | Authenticate the magic header itself (extend pin coverage); larger design change, not done inline — ceiling bounds tampering meanwhile | open |
+| FU-2 | 01 | Consider a bound on the raw compressed metadata blob at the fetch layer if metadata responses outgrow current shapes; not done inline | open |
 
 ## Standing notes
 
