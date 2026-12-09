@@ -890,7 +890,7 @@ flowchart TD
     BAD --> TRIM["trim_dead_tail — eager set_len only when no plan source<br/>reaches past target size; else deferred to the end"]
     TRIM --> TIER{"choose_tier: moving payload vs --max-ram-bytes"}
     TIER -->|"fits (or size 0: corruption repair)"| STAGED["Tier::Staged<br/>stage_sources re-hashes each captured slice (TOCTOU guard)<br/>RAM payload, extra disk 0, write ASCENDING"]
-    TIER -->|"does not fit, or budget 0"| ORDERED["Tier::Ordered<br/>salvage_order_refs: source survives iff<br/>ascending r >= o, descending r <= o<br/>ties go ascending; extra disk 0, RAM 0"]
+    TIER -->|"does not fit, or budget 0"| ORDERED["Tier::Ordered<br/>salvage_order_refs: source survives iff inside file, directional<br/>test passes (ascending r >= o, descending r <= o) and no earlier<br/>write in the order meets it; ties go ascending; extra disk 0, RAM 0"]
     STAGED --> PATCH["patch_chunks<br/>staged → write_at<br/>disjoint downloads → window_download_chunks (--chunk-window, default owned by README.md,<br/>pooled handles)<br/>otherwise write_downloaded_chunk<br/>copy_within for ordered salvage<br/>zero_fill gaps, then set_len(file.size)"]
     ORDERED --> PATCH
     PATCH --> VERIFY["verify_and_retry → girpr_chunk_verify::verify_in_place<br/>fresh full read"]
