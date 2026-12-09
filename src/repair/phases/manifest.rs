@@ -15,7 +15,10 @@
 //! once would trade latency for peak memory. The bound is a small dedicated
 //! cap, not the file-worker count, and is shared by every fan-out of a run via
 //! [`ManifestBudget`]. Its two reserved pools keep best-effort local and patch
-//! fetches from taking the slots required manifests need. Results are put back
+//! fetches from taking the slots required manifests need. A permit stays with
+//! its decoded body until the consumer takes it in selection order, so bodies
+//! completed behind a slow earlier selection remain charged to the bound
+//! instead of freeing their slots for further fetches. Results are put back
 //! in selection order as they arrive, so the plan's per-manifest order and the
 //! error `fetch_latest` reports do not depend on completion order. Once the
 //! first failure in selection order is settled, the remaining fetches are
@@ -40,7 +43,7 @@ use futures_util::stream::{FuturesOrdered, StreamExt};
 use girpr_chunk_layout::{RangeProblem, check_range_within};
 use girpr_repair_plan::{LocalChunkMap, PathScope};
 use reqwest::Client;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::hyp::ChunkBuild;
 use crate::hyp::ChunkManifestMeta;
@@ -52,6 +55,7 @@ use crate::config::RunFailure;
 // The budget is owned by the fetch crate so the patch and persistent fetches
 // charge the same four slots as these two fan-outs; the old path is re-exported
 // unchanged for the product caller and the tests here.
+use girpr_fetch::budget::Budgeted;
 pub use girpr_fetch::budget::{ManifestBudget, ManifestPriority};
 
 /// The manifest fan-out for one branch, bounded by that branch's share of the
@@ -85,8 +89,22 @@ impl BuildKind {
     }
 }
 
-/// The outcome of fetching one selected manifest.
-type ManifestResult = anyhow::Result<Vec<SophonChunkFile>>;
+/// One fetched manifest together with the per-fan-out permit it charged.
+///
+/// The budget permit travels separately in [`Budgeted`]; this value carries
+/// the local semaphore permit. Both stay held while the decoded body is
+/// buffered in the ordered results awaiting an earlier selection, and are
+/// released only when the consumer takes the body, so bodies retained
+/// behind a slow first selection count against the same bound as fetches
+/// still in flight.
+struct ManifestBody {
+    files: Vec<SophonChunkFile>,
+    _local_permit: Option<OwnedSemaphorePermit>,
+}
+
+/// The outcome of fetching one selected manifest, still carrying the
+/// permits charged for its body until the consumer takes it.
+type ManifestResult = anyhow::Result<Budgeted<ManifestBody>>;
 
 /// A single manifest fetch, boxed so the tests can inject their own futures.
 type ManifestFuture<'a> = Pin<Box<dyn Future<Output = ManifestResult> + 'a>>;
@@ -124,8 +142,13 @@ impl<'a> ManifestFetches<'a> {
         // `FuturesOrdered` polls every fetch, so it does not bound concurrency
         // on its own. Two semaphores preserve the old peaks: a per-fan-out cap
         // of `limit` and the run-wide budget's reserved pool for this class.
-        // Each permit is held until the fetch and its decode finish, so the
-        // joined fan-outs cannot double the decoded manifests resident at once.
+        // Each permit travels with the fetched body (`Budgeted` for the
+        // budget charge, `ManifestBody` for the local slot) until the
+        // consumer takes it in selection order, so a body completed behind a
+        // slow earlier selection stays charged and holds its slot: the
+        // joined fan-outs cannot double the decoded manifests resident at
+        // once, and no further fetch starts past the bound while the head
+        // selection is still in flight.
         let local = Arc::new(Semaphore::new(limit));
         let results = manifests
             .iter()
@@ -135,9 +158,16 @@ impl<'a> ManifestFetches<'a> {
                 let local = Arc::clone(&local);
                 let hint = m.manifest.uncompressed_size.clamp(0, 64 << 20) as usize;
                 Box::pin(async move {
-                    let _local = local.acquire().await.ok();
-                    let _slot = budget.acquire(priority, hint).await;
-                    sophon::fetch_manifest(http, backoff, m).await
+                    let local = local.acquire_owned().await.ok();
+                    let slot = budget.acquire(priority, hint).await;
+                    let files = sophon::fetch_manifest(http, backoff, m).await?;
+                    Ok(Budgeted::new(
+                        ManifestBody {
+                            files,
+                            _local_permit: local,
+                        },
+                        slot,
+                    ))
                 }) as ManifestFuture<'a>
             })
             .collect::<FuturesOrdered<_>>();
@@ -170,7 +200,9 @@ impl<'a> ManifestFetches<'a> {
     /// as every earlier selection has succeeded: the first failure in
     /// selection order. A caller that then stops iterating drops the fan-out,
     /// cancelling the fetches that have not finished instead of waiting out a
-    /// slow sibling.
+    /// slow sibling. A successful result still carries the permits charged
+    /// for its body; taking it (and dropping it or unwrapping it) is what
+    /// releases them.
     async fn next_ordered(&mut self) -> Option<(&'a ChunkManifestMeta, ManifestResult)> {
         let result = self.results.next().await?;
         let index = self.next;
@@ -389,16 +421,24 @@ pub async fn fetch_latest(
     // The loop visits selections left to right, so the first error it meets is
     // the first failure in selection order. Returning here drops `fetches` and
     // with it every fetch still in flight.
-    while let Some((m, files)) = fetches.next_ordered().await {
-        let files = files
+    while let Some((m, body)) = fetches.next_ordered().await {
+        let body = body
             .with_context(|| format!("manifest {}", m.matching_field))
             .map_err(RunFailure::metadata)?;
+        // The permits the body carries stay held while it is validated
+        // here; dropping the taken result after it joins the output
+        // releases them. The files' retention in the output is the plan's
+        // to account for.
         validator
-            .validate(&files)
+            .validate(&body.files)
             .with_context(|| format!("manifest {}", m.matching_field))
             .map_err(RunFailure::metadata)?;
-        tracing::info!("manifest {}: {} entries", m.matching_field, files.len());
-        per_manifest.push((m.chunk_download.url_prefix.clone(), files));
+        tracing::info!(
+            "manifest {}: {} entries",
+            m.matching_field,
+            body.files.len()
+        );
+        per_manifest.push((m.chunk_download.url_prefix.clone(), body.into_inner().files));
     }
     Ok(per_manifest)
 }
@@ -438,9 +478,9 @@ pub async fn local_reuse_map(
     let mut wanted: Vec<WantedManifest> = Vec::new();
     while let Some((m, result)) = fetches.next_ordered().await {
         match result {
-            Ok(files) => wanted.push(WantedManifest {
+            Ok(body) => wanted.push(WantedManifest {
                 meta: (*m).clone(),
-                files,
+                files: body.into_inner().files,
             }),
             Err(e) => tracing::warn!("local manifest {} failed: {}", m.matching_field, e),
         }
@@ -606,14 +646,26 @@ mod tests {
             let _ = wait_third.await;
             log.lock().expect("completion log").push(2);
             let _ = release_second.send(());
-            Ok(Vec::new())
+            Ok(Budgeted::new(
+                ManifestBody {
+                    files: Vec::new(),
+                    _local_permit: None,
+                },
+                None,
+            ))
         });
         let log = completed.clone();
         let second_result: ManifestFuture<'_> = Box::pin(async move {
             let _ = wait_second.await;
             log.lock().expect("completion log").push(1);
             let _ = release_first.send(());
-            Ok(Vec::new())
+            Ok(Budgeted::new(
+                ManifestBody {
+                    files: Vec::new(),
+                    _local_permit: None,
+                },
+                None,
+            ))
         });
         let log = completed.clone();
         let first_result: ManifestFuture<'_> = Box::pin(async move {

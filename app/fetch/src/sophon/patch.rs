@@ -29,7 +29,7 @@ use futures_util::stream::FuturesOrdered;
 use girpr_proto::SophonPatchManifest;
 use prost::Message;
 
-use crate::budget::{ManifestBudget, ManifestPriority};
+use crate::budget::{Budgeted, ManifestBudget, ManifestPriority};
 use crate::hyp::{GameBranchPackage, HypClient, PatchBuild, PatchBuildIdentity};
 use crate::retry::BackoffPolicy;
 use crate::sophon::filter::select_patch_manifests;
@@ -105,12 +105,12 @@ async fn deletes_from_build(
             let client = client.clone();
             let bytes = meta.manifest.uncompressed_size.clamp(0, 64 << 20) as usize;
             Box::pin(async move {
-                let _slot = budget.acquire(ManifestPriority::BestEffort, bytes).await;
+                let slot = budget.acquire(ManifestPriority::BestEffort, bytes).await;
                 // Only `manifest_download` is a source of blobs. `diff_download`
                 // names the patch bundle, which is empty of chunk/manifest URLs
                 // in live patch builds — joining the id there would 404 every
                 // time.
-                fetch_verified_blob(
+                let parsed = fetch_verified_blob(
                     &client,
                     backoff,
                     meta.manifest_download.url_prefix.as_str(),
@@ -128,7 +128,12 @@ async fn deletes_from_build(
                         Ok(parsed)
                     },
                 )
-                .await
+                .await?;
+                // The permit travels with the decoded body until the consumer
+                // takes it in selection order below, so a body completed
+                // behind a slow earlier manifest stays charged to the budget
+                // instead of freeing its slot for a further fetch.
+                Ok::<_, anyhow::Error>(Budgeted::new(parsed, slot))
             })
         })
         .collect::<FuturesOrdered<_>>();
@@ -138,7 +143,10 @@ async fn deletes_from_build(
     let mut next = 0;
     // `FuturesOrdered` restores selection order even though the GETs overlap:
     // the union, its first-seen dedup and every warning are emitted in exactly
-    // the order the sequential loop emitted them. Returning on the first
+    // the order the sequential loop emitted them. A taken result keeps the
+    // permit it carried until this loop drops it at the end of the
+    // iteration, so a sibling buffered behind a slow earlier manifest holds
+    // its budget slot until this loop reaches it. Returning on the first
     // failure cancels the fetches that have not settled yet.
     while let Some(parsed) = results.next().await {
         let meta = selected[next];
