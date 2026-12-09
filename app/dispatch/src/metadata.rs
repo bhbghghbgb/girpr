@@ -518,6 +518,14 @@ pub fn load_dispatch_keys_with_pin<F: BytesFetcher>(
         .or_else(|| exe.strip_suffix(".EXE"))
         .unwrap_or(&exe)
         .to_owned();
+    // A name that is only the extension (or empty) has no stem to derive a
+    // `<stem>_Data` directory from; fail here rather than mirror manifests
+    // under a nameless directory.
+    if exe_stem.is_empty() {
+        return Err(DispatchError::Metadata(format!(
+            "GameExecutableName {exe:?} has no executable stem"
+        )));
+    }
     Ok(DispatcherKeys {
         biz,
         host: dispatch_host(biz),

@@ -201,6 +201,28 @@ pub struct DescriptorRow {
     pub hash: Option<String>,
 }
 
+/// A descriptor `remoteName` becomes a path suffix appended under a CDN
+/// prefix, so it must be a plain relative path: a non-empty sequence of
+/// `/`-separated segments with no empty, `.` or `..` segment and no
+/// character that could re-split it (`\`, `%`) or turn it into a query or
+/// fragment (`?`, `#`) once appended. A name carrying a traversal segment
+/// is refused loudly rather than silently rewritten by the URL layer.
+fn validate_remote_name(name: &str) -> Result<()> {
+    let valid = !name.is_empty()
+        && !name
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '\\' | '%' | '?' | '#'))
+        && name
+            .split('/')
+            .all(|segment| !segment.is_empty() && segment != "." && segment != "..");
+    if !valid {
+        return Err(DispatchError::Proto(format!(
+            "descriptor remoteName {name:?} is not a plain relative path"
+        )));
+    }
+    Ok(())
+}
+
 /// The descriptor bodies carry several rows; the first non-blank row is the
 /// full manifest the query path mirrors. A blank line is skipped (Collapse's
 /// own parser throws on it).
@@ -216,10 +238,9 @@ pub fn parse_descriptor(text: &str) -> Result<DescriptorRow> {
                 row.md5
             )));
         }
-        if row.remote_name.is_empty() || row.file_size == 0 {
-            return Err(DispatchError::Proto(
-                "descriptor has no remoteName or fileSize".into(),
-            ));
+        validate_remote_name(&row.remote_name)?;
+        if row.file_size == 0 {
+            return Err(DispatchError::Proto("descriptor has no fileSize".into()));
         }
         return Ok(row);
     }
@@ -278,6 +299,55 @@ mod tests {
         assert_eq!(row.hash.as_deref(), Some("a5c0e5e8d7899cd3"));
         assert!(parse_descriptor("\n\n").is_err());
         assert!(parse_descriptor("{\"remoteName\":\"x\",\"md5\":\"zz\",\"fileSize\":1}").is_err());
+    }
+
+    #[test]
+    fn descriptor_remote_name_must_stay_under_its_prefix() {
+        let row = |name: &str| {
+            format!(
+                "{{\"remoteName\":{name:?},\"md5\":\"09f2c36615dc806f67f55e3d2c8a0c8d\",\"fileSize\":1}}"
+            )
+        };
+        // Plain names and slash-separated subpaths are the recorded shapes.
+        for name in ["data_versions", "sub/dir/file.bin", "a.b", ".hidden"] {
+            assert!(parse_descriptor(&row(name)).is_ok(), "{name:?}");
+        }
+        // Traversal, empty-segment, separator-smuggling and
+        // query/fragment spellings would climb out of (or rewrite) the
+        // prefix the name is appended under.
+        for name in [
+            "",
+            ".",
+            "..",
+            "../evil",
+            "../../evil",
+            "a/../b",
+            "a/./b",
+            "/abs",
+            "a/",
+            "a//b",
+            "a\\b",
+            "..\\evil",
+            "a%2fb",
+            "%2e%2e/evil",
+            "a?x=1",
+            "a#frag",
+            "a b",
+        ] {
+            let err = parse_descriptor(&row(name)).expect_err("hostile remoteName");
+            assert!(
+                matches!(err, DispatchError::Proto(_)),
+                "{name:?} must be a protobuf failure: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn descriptor_with_a_bom_fails_closed() {
+        // The descriptor body has no BOM convention, so a BOM'd body is an
+        // error rather than a silently resynchronized parse.
+        let text = "\u{feff}{\"remoteName\":\"data_versions\",\"md5\":\"09f2c36615dc806f67f55e3d2c8a0c8d\",\"fileSize\":1}";
+        assert!(parse_descriptor(text).is_err());
     }
 
     #[test]

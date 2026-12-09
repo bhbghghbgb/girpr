@@ -175,6 +175,19 @@ pub fn check_response_codename(biz: Region, codename: &str) -> Result<()> {
     Ok(())
 }
 
+/// A revision hash becomes part of one `output_<revision>_<hash>` path
+/// segment, so it must be a single non-empty hex token: no fixed length is
+/// imposed (recorded hashes vary), but a separator or dot in it would split
+/// that segment and move the derived prefix elsewhere on the CDN host.
+fn validate_revision_hash(hash: &str, name: &str) -> Result<()> {
+    if hash.is_empty() || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(DispatchError::Proto(format!(
+            "{name} is not a non-empty hex token: {hash:?}"
+        )));
+    }
+    Ok(())
+}
+
 fn trimmed_url(base: &str, name: &str) -> Result<String> {
     if base.is_empty() {
         return Err(DispatchError::Metadata(format!(
@@ -289,9 +302,9 @@ where
 
     let res_base = trimmed_url(&props.repo_res_version_url, "RepoResVersionURL")?;
     let data_base = trimmed_url(&props.repo_design_data_url, "RepoDesignDataURL")?;
-    if res_ver.res_hash.is_empty() || props.data_hash.is_empty() || props.silence_hash.is_empty() {
-        return Err(DispatchError::Proto("a revision hash is empty".into()));
-    }
+    validate_revision_hash(&res_ver.res_hash, "RepoResVersion hash")?;
+    validate_revision_hash(&props.data_hash, "RepoDesignData hash")?;
+    validate_revision_hash(&props.silence_hash, "RepoDesignDataSilence hash")?;
     let res_out = format!("output_{}_{}", res_ver.res_revision, res_ver.res_hash);
     let client_game_res_url = cdn_url(&res_base, [res_out.as_str(), "client"])?;
     let data_out = format!("output_{}_{}", props.data_revision, props.data_hash);

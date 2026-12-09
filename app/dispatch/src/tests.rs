@@ -147,14 +147,23 @@ fn master_json(master: &PrivateKey) -> Vec<u8> {
 
 /// Per-biz config with the test dispatcher key and a live-shaped seed.
 fn config_json(biz: Region, master: &PrivateKey) -> Vec<u8> {
-    let (profile, template, seed, channel, sub_channel, exe) = match biz {
+    let exe = match biz {
+        Region::Hk4eGlobal => "GenshinImpact.exe",
+        Region::Hk4eCn | Region::Hk4eBilibili => "YuanShen.exe",
+    };
+    config_json_with_exe(biz, master, exe)
+}
+
+/// [`config_json`] with a caller-chosen executable name, for pinning how a
+/// degenerate name is refused before any stem is derived from it.
+fn config_json_with_exe(biz: Region, master: &PrivateKey, exe: &str) -> Vec<u8> {
+    let (profile, template, seed, channel, sub_channel) = match biz {
         Region::Hk4eGlobal => (
             "GIGlb",
             template_for(Region::Hk4eGlobal),
             "018bc9560abc707f",
             1u64,
             0u64,
-            "GenshinImpact.exe",
         ),
         Region::Hk4eCn => (
             "GICN",
@@ -162,7 +171,6 @@ fn config_json(biz: Region, master: &PrivateKey) -> Vec<u8> {
             "e17f04ce947d859a",
             1,
             1,
-            "YuanShen.exe",
         ),
         Region::Hk4eBilibili => (
             "GICNBilibili",
@@ -170,7 +178,6 @@ fn config_json(biz: Region, master: &PrivateKey) -> Vec<u8> {
             "e17f04ce947d859a",
             14,
             0,
-            "YuanShen.exe",
         ),
     };
     serde_json::to_vec(&json!({
@@ -215,10 +222,35 @@ fn descriptor_line(remote_name: &str, body: &str) -> String {
 }
 
 fn synthetic_protobuf() -> Vec<u8> {
+    synthetic_protobuf_custom(
+        "https://mock.girpr.test/client_game_res/test",
+        "https://mock.girpr.test/client_design_data/test",
+        "aabbccddeeff",
+        "112233445566",
+        "ffeeddccbbaa",
+        "res_versions_external",
+        "data_versions",
+        "silence_data_versions",
+    )
+}
+
+/// [`synthetic_protobuf`] with caller-chosen CDN bases, revision hashes and
+/// descriptor remote names, for pinning how hostile values are refused.
+#[allow(clippy::too_many_arguments)]
+fn synthetic_protobuf_custom(
+    res_base: &str,
+    data_base: &str,
+    res_hash: &str,
+    data_hash: &str,
+    silence_hash: &str,
+    res_remote: &str,
+    data_remote: &str,
+    silence_remote: &str,
+) -> Vec<u8> {
     let res = crate::RepoResVersionProperties {
         res_revision: 99_000_001,
-        res_descriptor: descriptor_line("res_versions_external", RES_NDJSON),
-        res_hash: "aabbccddeeff".into(),
+        res_descriptor: descriptor_line(res_remote, RES_NDJSON),
+        res_hash: res_hash.into(),
         version: "7.2_live".into(),
     };
     let props = crate::GatewayProperties {
@@ -226,16 +258,16 @@ fn synthetic_protobuf() -> Vec<u8> {
         // ServerProtoPort, not a channel assertion. Exercise the 22102 case.
         server_proto_port: 22_102,
         server_name: "TEST".into(),
-        repo_res_version_url: "https://mock.girpr.test/client_game_res/test".into(),
-        repo_design_data_url: "https://mock.girpr.test/client_design_data/test".into(),
+        repo_res_version_url: res_base.into(),
+        repo_design_data_url: data_base.into(),
         game_version: "7.2_live".into(),
         data_revision: 99_000_002,
         silence_revision: 99_000_003,
-        data_descriptor: descriptor_line("data_versions", DATA_NDJSON),
-        silence_descriptor: descriptor_line("silence_data_versions", SILENCE_NDJSON),
+        data_descriptor: descriptor_line(data_remote, DATA_NDJSON),
+        silence_descriptor: descriptor_line(silence_remote, SILENCE_NDJSON),
         res_version_properties: Some(res),
-        data_hash: "112233445566".into(),
-        silence_hash: "ffeeddccbbaa".into(),
+        data_hash: data_hash.into(),
+        silence_hash: silence_hash.into(),
         codename: "hk4e_global".into(),
     };
     crate::proto::DispatchResponse {
@@ -1063,18 +1095,15 @@ fn stamp_resolution_dedups_by_identity_and_rejects_bad_wanted_rows() {
     );
 }
 
-#[test]
-// `synthetic_protobuf` carries ServerProtoPort 22102, a value live global
-// responses actually return, so this also guards against re-gating on field 2.
-fn full_query_with_injected_transport_returns_dispatch_info() {
+/// Run one synthetic dispatcher query end to end (master, stamp, config,
+/// encrypted envelope, then the `base_revision` second GET pinned to the
+/// legitimate derived URL) and return its result without unwrapping.
+fn synthetic_query(plaintext: &[u8]) -> crate::Result<crate::DispatchInfo> {
     let master = synthetic_master();
     let master_bytes = master_json(&master);
     let config = config_json(Region::Hk4eGlobal, &master);
-    let plaintext = synthetic_protobuf();
-    let envelope = encrypted_envelope(&plaintext);
+    let envelope = encrypted_envelope(plaintext);
 
-    let res_base = "https://mock.girpr.test/client_game_res/test";
-    let data_base = "https://mock.girpr.test/client_design_data/test";
     let dispatch_url = build_dispatcher_url(
         template_for(Region::Hk4eGlobal),
         "osusadispatch",
@@ -1082,8 +1111,7 @@ fn full_query_with_injected_transport_returns_dispatch_info() {
         "018bc9560abc707f",
     )
     .expect("dispatch URL");
-    let base_revision_url =
-        format!("{res_base}/output_99000001_aabbccddeeff/client/StandaloneWindows64/base_revision");
+    let base_revision_url = "https://mock.girpr.test/client_game_res/test/output_99000001_aabbccddeeff/client/StandaloneWindows64/base_revision";
     let mut urls = HashMap::new();
     urls.insert(crate::metadata::MASTER_URL.to_owned(), master_bytes);
     urls.insert(crate::metadata::STAMP_URL.to_owned(), stamp_json());
@@ -1098,7 +1126,7 @@ fn full_query_with_injected_transport_returns_dispatch_info() {
         Ok("99000004 aabbccdd\n".to_owned())
     };
 
-    let info = crate::query_dispatch_with_master_pin(
+    crate::query_dispatch_with_master_pin(
         DispatchQuery {
             biz: Region::Hk4eGlobal,
             latest: "7.2.0",
@@ -1107,7 +1135,16 @@ fn full_query_with_injected_transport_returns_dispatch_info() {
         &revision,
         false,
     )
-    .expect("dispatch info");
+}
+
+#[test]
+// `synthetic_protobuf` carries ServerProtoPort 22102, a value live global
+// responses actually return, so this also guards against re-gating on field 2.
+fn full_query_with_injected_transport_returns_dispatch_info() {
+    let plaintext = synthetic_protobuf();
+    let info = synthetic_query(&plaintext).expect("dispatch info");
+    let res_base = "https://mock.girpr.test/client_game_res/test";
+    let data_base = "https://mock.girpr.test/client_design_data/test";
     assert_eq!(info.game_version, "7.2_live");
     assert_eq!(info.channel_name, "OSRELWin");
     assert_eq!(info.server_name, "TEST");
@@ -1180,6 +1217,102 @@ fn full_query_with_injected_transport_returns_dispatch_info() {
         sha256_hex(&decode_base64(&STANDARD.encode(&plaintext)).unwrap()),
         sha256_hex(&plaintext)
     );
+}
+
+#[test]
+fn query_refuses_non_hex_revision_hashes() {
+    // A hash with a separator or dot would split the single
+    // `output_<revision>_<hash>` segment the CDN prefixes are built from.
+    for hash in [
+        "../evil",
+        "/../../evil",
+        "aa/bb",
+        "aa..bb",
+        "",
+        "zz12",
+        "aa?x=1",
+    ] {
+        let plaintext = synthetic_protobuf_custom(
+            "https://mock.girpr.test/client_game_res/test",
+            "https://mock.girpr.test/client_design_data/test",
+            hash,
+            "112233445566",
+            "ffeeddccbbaa",
+            "res_versions_external",
+            "data_versions",
+            "silence_data_versions",
+        );
+        let err = synthetic_query(&plaintext).expect_err("non-hex res hash");
+        assert!(
+            matches!(err, DispatchError::Proto(_)),
+            "{hash:?} must be a protobuf failure: {err:?}"
+        );
+    }
+    // The second and third hashes are held to the same rule.
+    for (data_hash, silence_hash) in [("../evil", "ffeeddccbbaa"), ("112233445566", "aa/bb")] {
+        let plaintext = synthetic_protobuf_custom(
+            "https://mock.girpr.test/client_game_res/test",
+            "https://mock.girpr.test/client_design_data/test",
+            "aabbccddeeff",
+            data_hash,
+            silence_hash,
+            "res_versions_external",
+            "data_versions",
+            "silence_data_versions",
+        );
+        let err = synthetic_query(&plaintext).expect_err("non-hex data/silence hash");
+        assert!(
+            matches!(err, DispatchError::Proto(_)),
+            "hashes ({data_hash:?}, {silence_hash:?}) must fail as protobuf: {err:?}"
+        );
+    }
+}
+
+#[test]
+fn query_refuses_descriptor_names_that_escape_their_prefix() {
+    for remote in ["../evil", "..", "a//b", "/abs", "a%2fb"] {
+        let plaintext = synthetic_protobuf_custom(
+            "https://mock.girpr.test/client_game_res/test",
+            "https://mock.girpr.test/client_design_data/test",
+            "aabbccddeeff",
+            "112233445566",
+            "ffeeddccbbaa",
+            remote,
+            "data_versions",
+            "silence_data_versions",
+        );
+        let err = synthetic_query(&plaintext).expect_err("escaping remoteName");
+        assert!(
+            format!("{err}").contains("remoteName"),
+            "{remote:?} refusal must name the remoteName: {err}"
+        );
+    }
+}
+
+#[test]
+fn executable_name_with_no_stem_is_refused() {
+    let master = synthetic_master();
+    for exe in [".exe", ".EXE", ""] {
+        let mut urls = HashMap::new();
+        urls.insert(crate::metadata::MASTER_URL.to_owned(), master_json(&master));
+        urls.insert(crate::metadata::STAMP_URL.to_owned(), stamp_json());
+        urls.insert(
+            format!("{}/config_GIGlb.json", crate::metadata::METADATA_BASE),
+            config_json_with_exe(Region::Hk4eGlobal, &master, exe),
+        );
+        let err =
+            load_dispatch_keys_with_pin(Region::Hk4eGlobal, "7.2.0", &MemoryFetcher(urls), false)
+                .err()
+                .expect("executable name with no stem");
+        assert!(
+            matches!(err, DispatchError::Metadata(_)),
+            "{exe:?} must be a metadata failure: {err:?}"
+        );
+        assert!(
+            format!("{err}").contains("GameExecutableName"),
+            "{exe:?} refusal must name the field: {err}"
+        );
+    }
 }
 
 #[test]
