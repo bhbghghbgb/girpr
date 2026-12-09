@@ -35,12 +35,15 @@ fn keep_manifest(field: &str, category_id: &str, ignore: &HashSet<String>) -> bo
 }
 
 /// The coordinates that together name one fetched manifest: its selection
-/// fields, the manifest blob's id and checksum, and both download prefixes
-/// the entry carries. Two entries with these coordinates in common fetch
-/// the same blob under the same subsystem, so selecting both would only
-/// fetch and list it twice; an entry differing in any coordinate — a
-/// different manifest id under the same field, say — is a distinct
-/// manifest and stays selected.
+/// fields, the manifest blob's id and checksum, and the download
+/// prefix(es) this tool actually fetches under it — the manifest prefix
+/// always, plus the chunk prefix for the chunk family. The patch family's
+/// `diff_download` prefix is never fetched, so it is not part of the
+/// identity (its slot repeats the manifest prefix). Two entries with
+/// these coordinates in common fetch the same blob under the same
+/// subsystem, so selecting both would only fetch and list it twice; an
+/// entry differing in any coordinate — a different manifest id under the
+/// same field, say — is a distinct manifest and stays selected.
 type ManifestIdentity<'a> = (&'a str, &'a str, &'a str, &'a str, &'a str, &'a str);
 
 /// Run the one selection rule over either manifest family.
@@ -126,7 +129,10 @@ pub fn select_patch_manifests<'a>(
                     m.manifest.id.as_str(),
                     m.manifest.checksum.as_str(),
                     m.manifest_download.url_prefix.as_str(),
-                    m.diff_download.url_prefix.as_str(),
+                    // `diff_download` is never fetched (see the note
+                    // above), so it must not split the identity: the
+                    // manifest prefix repeats in its slot.
+                    m.manifest_download.url_prefix.as_str(),
                 ),
             )
         },
@@ -310,9 +316,13 @@ mod tests {
     }
 
     /// The patch family deduplicates under the same shared rule: a repeated
-    /// entry, and an entry named by both passes, is selected once.
+    /// entry, and an entry named by both passes, is selected once. The
+    /// unfetched `diff_download` prefix does not split the identity: an
+    /// entry differing only there still fetches the same manifest blob.
     #[test]
     fn patch_selection_deduplicates_repeated_and_audio_named_entries() {
+        let mut game_other_diff = patch_meta("game");
+        game_other_diff.diff_download.url_prefix = "https://diff.test/other".into();
         let build = PatchBuild {
             build_id: "b".into(),
             patch_id: "p".into(),
@@ -320,6 +330,7 @@ mod tests {
             manifests: vec![
                 patch_meta("game"),
                 patch_meta("game"),
+                game_other_diff,
                 patch_meta("en-us"),
                 patch_meta("en-us"),
             ],
