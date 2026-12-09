@@ -89,11 +89,15 @@ pub struct HypClient {
     json_body_max: usize,
 }
 
-/// The Sophon JSON envelope. `data` is optional here: a `retcode:0` body with
-/// no data is the API's "nothing here" answer, mapped by the caller below.
-type Wrapper<T> = girpr_hyp_wire::Envelope<Option<T>>;
-
-/// The HYP envelope, whose payload is a node object the caller picks apart.
+/// The generic JSON envelope, with the payload kept as an untyped value.
+///
+/// Both JSON routes read `retcode` from this shape first: a non-zero retcode
+/// is classified — terminal, `-202` not-found, or worth another attempt —
+/// without the payload agreeing with the caller's `T` first, exactly as the
+/// HYP node route below already did. `data` is optional here: a `retcode:0`
+/// body with no data is the API's "nothing here" answer, mapped by the Sophon
+/// caller to its not-found marker, and only a `retcode:0` payload is ever
+/// deserialized into `T`.
 type NodeWrapper = girpr_hyp_wire::Envelope<Option<serde_json::Value>>;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -549,9 +553,10 @@ impl HypClient {
     /// The JSON-wrapper exchange shared by both Sophon routes. `getBuild` is a
     /// GET; `getPatchBuild` is a POST with all its arguments in the query
     /// string (no body). Only the verb differs: the status gate, bounded body
-    /// read, `Wrapper<T>` retcode policy and `-202` → [`SophonNotFound`] mapping
-    /// are identical, so one implementation owns them and the two callers just
-    /// pick a method.
+    /// read, the retcode policy (read from the generic envelope before the
+    /// payload is deserialized into `T`) and `-202` → [`SophonNotFound`]
+    /// mapping are identical, so one implementation owns them and the two
+    /// callers just pick a method.
     async fn json_wrapper<T: DeserializeOwned>(
         &self,
         method: reqwest::Method,
@@ -620,7 +625,12 @@ impl HypClient {
                         // The whole body is buffered, so a parse error is
                         // deterministic for these bytes: five backoffs cannot change
                         // it. Report it as a malformed response on the first attempt.
-                        let w: Wrapper<T> = match serde_json::from_slice(&body) {
+                        // The envelope is read generically first (`data` as a
+                        // plain value): a non-zero retcode keeps its own
+                        // classification below even when its payload is not
+                        // shaped like `T`, and only a `retcode:0` payload is
+                        // deserialized into `T`.
+                        let w: NodeWrapper = match serde_json::from_slice(&body) {
                             Ok(w) => w,
                             Err(e) => {
                                 tracing::debug!(api = "sophon", url = %url, attempt, "parse error: {}", e);
@@ -647,14 +657,29 @@ impl HypClient {
                                 return Retry::Fatal(err);
                             }
                             retry_with(err, delay)
-                        } else if let Some(d) = w.data {
-                            tracing::debug!(api = "sophon", url = %url, attempt, "ok");
-                            Retry::Done(d)
                         } else {
                             // `retcode:0` with no data is the same "nothing here"
                             // answer as `-202`; give the caller its not-found marker
                             // instead of spending the retry budget on fixed bytes.
-                            Retry::Fatal(SophonNotFound.into())
+                            // A JSON `null` payload is already `None` in the
+                            // generic envelope; the explicit check covers a
+                            // payload that arrived as a value.
+                            match w.data {
+                                Some(data) if !data.is_null() => {
+                                    tracing::debug!(api = "sophon", url = %url, attempt, "ok");
+                                    // The bytes are fixed, so a payload that does
+                                    // not deserialize into `T` is final on this
+                                    // attempt, like the wrapper parse above.
+                                    match serde_json::from_value::<T>(data) {
+                                        Ok(d) => Retry::Done(d),
+                                        Err(e) => Retry::Fatal(
+                                            anyhow::Error::from(e)
+                                                .context("parse sophon wrapper"),
+                                        ),
+                                    }
+                                }
+                                _ => Retry::Fatal(SophonNotFound.into()),
+                            }
                         }
                     }
                     Err(e) => {
@@ -1400,6 +1425,88 @@ mod tests {
             err.downcast_ref::<SophonNotFound>().is_some(),
             "the caller needs the not-found marker: {err:#}"
         );
+    }
+
+    /// A `-202` whose payload is not shaped like the caller's build is still
+    /// the not-found answer: the retcode is read before the payload is
+    /// deserialized, so the caller gets its marker after one request.
+    #[tokio::test]
+    async fn get_direct_maps_a_not_found_retcode_with_a_foreign_payload_to_not_found() {
+        let server = serve_bodies(vec![
+            r#"{"retcode":-202,"message":"not found","data":"not a build object"}"#,
+        ])
+        .await;
+        let err = client_for(Biz::Hk4eGlobal)
+            .get_direct::<ChunkBuild>(&server.uri())
+            .await
+            .expect_err("an unknown tag is final");
+        assert_eq!(server.hits().await, 1, "the answer is final");
+        assert!(
+            err.downcast_ref::<SophonNotFound>().is_some(),
+            "the caller needs the not-found marker: {err:#}"
+        );
+    }
+
+    /// The same decoupling for the other terminal codes and for a retryable
+    /// one: an invalid-params retcode carrying a payload of the wrong shape
+    /// stops at once with its retcode in the error, and a transient retcode
+    /// carrying a wrong-shaped payload is retried into the next answer.
+    #[tokio::test]
+    async fn get_direct_classifies_retcodes_whose_payload_is_not_the_build_shape() {
+        let terminal = serve_bodies(vec![
+            r#"{"retcode":-201,"message":"invalid params","data":[1,2,3]}"#,
+        ])
+        .await;
+        let err = client_for(Biz::Hk4eGlobal)
+            .get_direct::<ChunkBuild>(&terminal.uri())
+            .await
+            .expect_err("invalid params is final");
+        assert_eq!(terminal.hits().await, 1, "a terminal retcode stops at once");
+        let chain = format!("{err:#}");
+        assert!(chain.contains("sophon api retcode=-201"), "{chain}");
+        assert!(
+            !chain.contains("after 5 attempts"),
+            "a fatal answer must not be dressed up as exhaustion: {chain}"
+        );
+
+        let transient = serve_bodies(vec![
+            r#"{"retcode":-1,"message":"busy","data":[1,2,3]}"#,
+            r#"{"retcode":0,"message":"OK","data":{"build_id":"build_test"}}"#,
+        ])
+        .await;
+        let build: ChunkBuild = client_for(Biz::Hk4eGlobal)
+            .get_direct(&transient.uri())
+            .await
+            .expect("the transient retcode is retried into the next answer");
+        assert_eq!(transient.hits().await, 2);
+        assert_eq!(build.build_id, "build_test");
+    }
+
+    /// The success path still requires the payload: a `retcode:0` body whose
+    /// data is not shaped like the caller's type is a malformed wrapper,
+    /// final on the first attempt.
+    #[tokio::test]
+    async fn get_direct_treats_a_success_retcode_with_a_foreign_payload_as_malformed() {
+        let server = serve_bodies(vec![
+            r#"{"retcode":0,"message":"OK","data":"not a build object"}"#,
+        ])
+        .await;
+        let err = client_for(Biz::Hk4eGlobal)
+            .get_direct::<ChunkBuild>(&server.uri())
+            .await
+            .expect_err("a success payload of the wrong shape cannot be used");
+        assert_eq!(
+            server.hits().await,
+            1,
+            "identical bytes cannot parse better"
+        );
+        let chain = format!("{err:#}");
+        assert!(chain.contains("parse sophon wrapper"), "{chain}");
+        assert!(
+            err.downcast_ref::<SophonNotFound>().is_none(),
+            "a malformed success is not the not-found answer: {chain}"
+        );
+        assert!(!chain.contains("after 5 attempts"), "{chain}");
     }
 
     /// A request that cannot even be built — an unparseable URL here — is
