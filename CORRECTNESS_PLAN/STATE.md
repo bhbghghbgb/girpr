@@ -1,0 +1,92 @@
+# Correctness plan — state
+
+Checklist maintained by the orchestrator (see `ORCHESTRATION.md`).
+Statuses: `pending` · `pending review` · `done` · `reverted` · `skipped` ·
+`blocked`. One-line outcome reasons only; no dates, session identifiers,
+commit references, or machine-local data (ORCHESTRATION.md §8).
+
+## Tasks
+
+| # | Task | Findings | Status | Note |
+|---|---|---|---|---|
+| 01 | Bound the unauthenticated Brotli size header | N-01 | pending | |
+| 02 | Byte caps on buffered JSON/manifest reads | N-02 | pending | |
+| 03 | Entry-count bound and content validation for sophon manifests | N-03, N-13 | pending | |
+| 04 | Absolute chunk-size ceiling and streamed-body timeouts | N-11, N-04 | pending | |
+| 05 | Hotfix mid-body retry and retry/retcode classification | N-05, N-12, N-14 | pending | |
+| 06 | Stop `FuturesOrdered` retention defeating the manifest budget | N-06 | pending | |
+| 07 | Dispatcher URL construction and strict validation | N-07 | pending | |
+| 08 | `pinned_seed` and stamp resolution strictness | N-08, N-09 | pending | |
+| 09 | CDN URL derivation, descriptor hygiene, prefetch edges | N-10, N-15, N-16 | pending | |
+| 10 | Sophon fetch small print (a)–(f) | N-20 | pending | |
+| 11 | Fetch/retry/request-url leaf hardening | N-17, N-18, N-19, N-21 | pending | |
+| 12 | Multi-piece upward in-file copies must not corrupt their source | R-01 | pending | |
+| 13 | Temp mode fills layout gaps and always reaches full length | R-02 | pending | |
+| 14 | Sound salvage rule for overlapping chunk layouts | R-03 | pending | |
+| 15 | Declared-size and range validation leftovers | R-04, R-06, R-07 | pending | |
+| 16 | `--check-only --scan` must not trust stale digests blindly | R-05, T-11 | pending | Decision point in task file |
+| 17 | Writer fallbacks, special files, durability decision | R-08…R-11 | pending | Decision point in task file |
+| 18 | Dangling-link escape in `contained_join` | P-01 | pending | |
+| 19 | Stale sweep: case-folded exemption, keep-set, delete ceiling | P-02, P-09, P-10 | pending | |
+| 20 | Persistent placement/relocation case determinism | P-03, P-14 | pending | |
+| 21 | Post-phase scope checks and overwrite safety | P-04, P-05, P-07 | pending | |
+| 22 | Purge keep-set balance: hotfix assets vs over-kept orphans | P-06, P-11 | pending | Decision point in task file |
+| 23 | Path-shape, `config.ini` and BOM leaf leftovers | P-08, P-12, P-13, P-15, P-16, P-17 | pending | P-17 may close as documented |
+| 24 | Contradictory mode flags are a usage error | C-01 | pending | |
+| 25 | Empty `--game-path` and endpoint-override validation | C-02, C-03 | pending | |
+| 26 | Glob, audio-token and resume-record validation | C-04, C-05, C-06 | pending | |
+| 27 | Help and log text agree with the code | C-09 | pending | |
+| 28 | Exit-code classification edges | C-10, S-14 | pending | |
+| 29 | Fast-resume commit atomicity; remove test-only env seams | S-01, S-11 | pending | Large; expect several commits |
+| 30 | Fast-resume corrupt-row discard and sidecar lifecycle | S-02, S-03, S-08 | pending | |
+| 31 | Stat-guard hardening within its documented residual | S-04 | pending | Decision point in task file |
+| 32 | Instance-lock split-brain and TOCTOU surfaces | S-05, S-06 | pending | Threat-model dependent; see task file |
+| 33 | Async-join panic payloads and leaf hazards | S-07 | pending | |
+| 34 | Counter, `SUMMARY` flag and store-outcome truthfulness | S-09, S-10, S-13 | pending | README contract is authority |
+| 35 | Latent leaf APIs: panics, fallbacks, test-infra leaves | C-07, C-08, S-12, S-15, S-16 | pending | |
+| 36 | Remove wall-clock verdicts from girpr tests | T-01, T-02 (tests), T-05 | pending | |
+| 37 | Env isolation that holds under both test runners | T-03, T-04 | pending | |
+| 38 | Shared test caches: reclamation and key completeness | T-06, T-12 | pending | |
+| 39 | Sync cache wire pin, migration, pinned-surprise semantics | T-07…T-09, T-15 | pending | Decision points in task file |
+| 40 | Capture gzip bound, fetcher edges, uncovered tool surfaces | T-10, T-13, T-02 (tools), T-14 | pending | |
+| 41 | Documentation drift sweep and cross-cutting pattern re-grep | D-01…D-11 | pending | Runs last on purpose |
+
+## Checkpoints
+
+| # | Tasks | Status | Note |
+|---|---|---|---|
+| 1 | 01–02 | pending | |
+| 2 | 03–04 | pending | |
+| 3 | 05–06 | pending | Warning sweep due after this checkpoint |
+| 4 | 07–08 | pending | |
+| 5 | 09–11 | pending | |
+| 6 | 12–13 | pending | |
+| 7 | 14–16 | pending | Warning sweep due after this checkpoint |
+| 8 | 17–19 | pending | |
+| 9 | 20–22 | pending | |
+| 10 | 23–25 | pending | Warning sweep due after this checkpoint |
+| 11 | 26–28 | pending | |
+| 12 | 29–30 | pending | Fast-resume core; split if diff is large |
+| 13 | 31–33 | pending | |
+| 14 | 34–35 | pending | Warning sweep due after this checkpoint |
+| 15 | 36–37 | pending | |
+| 16 | 38–40 | pending | |
+| 17 | 41 + final sweep | pending | Includes follow-ups phase gate (ORCHESTRATION §7) |
+
+## Follow-ups
+
+| ID | Source | Summary | State |
+|---|---|---|---|
+| — | — | none yet | |
+
+## Standing notes
+
+- Report assumptions A1–A7 and the severity scale are in
+  `docs/07-correctness-research.md` lines 14–46; task files cite the exact
+  ranges. README "Machine contracts" outranks code where they disagree.
+- Tasks 16, 17, 22, 31 and 39 contain product decision points. Record the
+  implementing/reviewer recommendation here as a follow-up when they are
+  reached; do not let the orchestrator decide them.
+- Nothing in this package may be referenced from retained code, tests,
+  commit messages or docs. The whole directory and the report are deleted
+  once all tasks and follow-ups are terminal (ORCHESTRATION.md §9).
