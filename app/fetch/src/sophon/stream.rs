@@ -176,6 +176,45 @@ const MAX_MANIFEST_COMPRESSED: u64 = 64 << 20;
 const MAX_MANIFEST_FILES: usize = 1 << 18;
 const MAX_MANIFEST_CHUNKS: usize = 1 << 20;
 
+/// Hard ceilings on one chunk's compressed and decompressed sizes.
+///
+/// A chunk's two declared sizes come from the manifest, and plan validation
+/// bounds a chunk's range only by the file size the same manifest declares,
+/// so neither declared number can be trusted to bound a download on its own:
+/// a colluding manifest and origin could otherwise stream a single chunk to
+/// disk-fill scale under a formally capped limit. These ceilings are the
+/// product-level bound [`stream_chunk_to`] enforces before any request,
+/// whatever the caller declared; the per-chunk declared sizes remain the
+/// tighter, usual bound once a chunk is under them.
+///
+/// Sized from measurement, in the same spirit as [`MAX_MANIFEST_BYTES`]: the
+/// largest measured chunk is 3,689,476 compressed bytes (the reference
+/// captures of builds 7.0.0 and 7.1.0), and sampled decompressed chunks run to
+/// 1,626,019 bytes. Sixty-four MiB sits well over an order of magnitude above
+/// the measured compressed maximum, mirrors the manifest hard caps, and keeps
+/// one chunk's on-disk footprint to a single bounded write region.
+const MAX_CHUNK_COMPRESSED: u64 = 64 << 20;
+const MAX_CHUNK_UNCOMPRESSED: u64 = 64 << 20;
+
+/// Refuse a chunk whose declared sizes claim more than the product ceilings.
+///
+/// Checked at the chunk boundary, before the retry loop and before any
+/// request: a manifest claiming a larger chunk is a content error, not a
+/// download to start and give up on. A size exactly at a ceiling is admitted
+/// — the ceilings bound what may arrive, and the declared sizes inside them
+/// stay the tighter per-chunk caps `stream_body` enforces as bytes land.
+fn ensure_chunk_sizes_within_ceiling(expected: u64, max_compressed: u64) -> Result<()> {
+    anyhow::ensure!(
+        expected <= MAX_CHUNK_UNCOMPRESSED,
+        "chunk uncompressed size {expected} exceeds the maximum of {MAX_CHUNK_UNCOMPRESSED} bytes"
+    );
+    anyhow::ensure!(
+        max_compressed <= MAX_CHUNK_COMPRESSED,
+        "chunk compressed size {max_compressed} exceeds the maximum of {MAX_CHUNK_COMPRESSED} bytes"
+    );
+    Ok(())
+}
+
 /// Hard ceiling on the repeated entries one decoded patch manifest may carry,
 /// summed over every repeated field in the message.
 ///
@@ -762,6 +801,11 @@ pub struct ChunkFetch<'a, S: ChunkSink> {
 /// The piece that crosses the line has already arrived, so the counter may
 /// exceed the cap by up to one transport piece; that is the honest number.
 ///
+/// Either declared size claiming more than the product ceilings
+/// (`MAX_CHUNK_COMPRESSED` / `MAX_CHUNK_UNCOMPRESSED`) is refused before the
+/// first request: no caller-declared size can authorise a chunk download
+/// past them.
+///
 /// `consumed` accumulates the **compressed** bytes that crossed the wire in
 /// this call, across every attempt — the partial bodies of attempts that
 /// failed are in it too. That is the quantity the download ceiling is
@@ -800,6 +844,10 @@ pub async fn stream_chunk_to<S: ChunkSink>(fetch: ChunkFetch<'_, S>) -> Result<C
         consumed,
         sink,
     } = fetch;
+    // The declared sizes are the manifest's word, and no word of theirs may
+    // authorise a download past the product ceilings. Refuse here, before
+    // the retry loop and before any request goes out.
+    ensure_chunk_sizes_within_ceiling(expected, max_compressed)?;
     // The caller resolved the file's prefix once. Resolve the id once too:
     // the security checks and the join are a property of the id and the base,
     // neither of which changes between attempts. Retries reuse this URL rather
@@ -1972,5 +2020,125 @@ mod tests {
             !chain.contains("after 5 attempts"),
             "a fatal answer must not be dressed up as exhaustion: {chain}"
         );
+    }
+
+    /// Drive `stream_chunk_to` against a canned origin serving one frame,
+    /// returning the outcome, the requests the origin saw and the sink.
+    async fn chunk_from_server(
+        server: &ScriptedServer,
+        expected: u64,
+        max_compressed: u64,
+    ) -> (Result<ChunkDigest>, Vec<u8>, u64) {
+        let client = reqwest::Client::new();
+        let backoff = BackoffPolicy::none();
+        let pool = DecodePool::new();
+        let base = url_base(&server.uri()).expect("the canned origin resolves");
+        let mut sink: Vec<u8> = Vec::new();
+        let mut consumed = 0u64;
+        let result = stream_chunk_to(ChunkFetch {
+            client: &client,
+            backoff: &backoff,
+            base: &base,
+            id: "chunk1",
+            decoders: &pool,
+            expected,
+            max_compressed,
+            consumed: &mut consumed,
+            sink: &mut sink,
+        })
+        .await;
+        (result, sink, consumed)
+    }
+
+    /// The ceiling check itself: exactly at a ceiling is admitted, one byte
+    /// past either declared size is refused, and the measured largest chunk
+    /// sits comfortably under both ceilings.
+    #[test]
+    fn chunk_size_ceilings_admit_measured_chunks_and_refuse_absurd_ones() {
+        const LARGEST_MEASURED_COMPRESSED: u64 = 3_689_476;
+        const LARGEST_SAMPLED_UNCOMPRESSED: u64 = 1_626_019;
+        const {
+            assert!(
+                MAX_CHUNK_COMPRESSED > LARGEST_MEASURED_COMPRESSED,
+                "the compressed ceiling must admit the largest measured chunk"
+            );
+            assert!(
+                MAX_CHUNK_UNCOMPRESSED > LARGEST_SAMPLED_UNCOMPRESSED,
+                "the decompressed ceiling must admit the sampled measured chunks"
+            );
+        }
+        assert!(
+            ensure_chunk_sizes_within_ceiling(MAX_CHUNK_UNCOMPRESSED, MAX_CHUNK_COMPRESSED).is_ok(),
+            "exactly at both ceilings is admitted"
+        );
+        assert!(
+            ensure_chunk_sizes_within_ceiling(MAX_CHUNK_UNCOMPRESSED + 1, 1).is_err(),
+            "one byte past the decompressed ceiling is refused"
+        );
+        assert!(
+            ensure_chunk_sizes_within_ceiling(1, MAX_CHUNK_COMPRESSED + 1).is_err(),
+            "one byte past the compressed ceiling is refused"
+        );
+        assert!(
+            ensure_chunk_sizes_within_ceiling(0, 0).is_ok(),
+            "zero is admitted"
+        );
+    }
+
+    /// A manifest claiming a chunk past the ceilings is refused before any
+    /// request is sent, so no declared size can put ~that many bytes on
+    /// disk: the origin sees nothing and the sink stays empty. Both declared
+    /// sizes are pinned, each on its own.
+    #[tokio::test]
+    async fn a_chunk_declared_past_the_ceiling_is_refused_before_a_request() {
+        for (label, expected, max_compressed) in [
+            ("uncompressed", MAX_CHUNK_UNCOMPRESSED + 1, 4096),
+            ("compressed", 4096, MAX_CHUNK_COMPRESSED + 1),
+            ("both absurd", u64::MAX / 4, u64::MAX / 4),
+        ] {
+            let payload = vec![7u8; 4096];
+            let server = serve_frame(frame(&payload));
+            let (result, sink, _consumed) =
+                chunk_from_server(&server, expected, max_compressed).await;
+            let err = result.expect_err("an over-ceiling declaration is a content error");
+            let chain = format!("{err:#}");
+            assert!(
+                chain.contains("exceeds the maximum of"),
+                "{label}: the refusal names the ceiling: {chain}"
+            );
+            assert_eq!(
+                server.hits(),
+                0,
+                "{label}: no request was sent for an over-ceiling chunk"
+            );
+            assert!(sink.is_empty(), "{label}: nothing was written");
+        }
+    }
+
+    /// A normal chunk under the ceilings completes unchanged through
+    /// `stream_chunk_to`: same bytes, same digest the buffered decode
+    /// computes, and the wire count charged to `consumed`.
+    #[tokio::test]
+    async fn a_normal_chunk_completes_unchanged() {
+        let payload: Vec<u8> = (0..8 * 1024).map(|i| (i % 251) as u8).collect();
+        let compressed = frame(&payload);
+        let server = serve_frame(compressed.clone());
+        let (result, sink, consumed) =
+            chunk_from_server(&server, payload.len() as u64, compressed.len() as u64).await;
+        let digest = result.expect("a normal chunk downloads");
+        assert_eq!(sink, payload, "the sink got the decoded bytes");
+        assert_eq!(digest.bytes, sink.len() as u64);
+        assert_eq!(digest.compressed_bytes, compressed.len() as u64);
+        assert_eq!(
+            digest.md5.to_hex(),
+            girpr_util_hash::md5::md5_digest(&sink).to_hex(),
+            "the same digest as the buffered path"
+        );
+        assert_eq!(
+            consumed,
+            compressed.len() as u64,
+            "the wire bytes are charged"
+        );
+        assert_eq!(server.hits(), 1);
     }
 }
