@@ -20,8 +20,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 09 | CDN URL derivation, descriptor hygiene, prefetch edges | N-10, N-15, N-16 | done | Reviewed and accepted as-is |
 | 10 | Sophon fetch small print (a)–(f) | N-20 | done | Fixed in review (patch identity excluded unfetched diff prefix) |
 | 11 | Fetch/retry/request-url leaf hardening | N-17, N-18, N-19, N-21 | done | Reviewed and accepted as-is |
-| 12 | Multi-piece upward in-file copies must not corrupt their source | R-01 | pending review | Fix reported; awaiting checkpoint review |
-| 13 | Temp mode fills layout gaps and always reaches full length | R-02 | pending review | Fix reported; awaiting checkpoint review |
+| 12 | Multi-piece upward in-file copies must not corrupt their source | R-01 | done | Reviewed and accepted as-is |
+| 13 | Temp mode fills layout gaps and always reaches full length | R-02 | done | Reviewed and accepted as-is |
 | 14 | Sound salvage rule for overlapping chunk layouts | R-03 | pending | |
 | 15 | Declared-size and range validation leftovers | R-04, R-06, R-07 | pending | |
 | 16 | `--check-only --scan` must not trust stale digests blindly | R-05, T-11 | pending | Decision point in task file |
@@ -60,7 +60,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 3 | 05–06 | done | Both tasks accepted as-is; warning sweep done after this checkpoint |
 | 4 | 07–08 | done | Task 07 fixed in review; task 08 and sweep doc-link fixes accepted |
 | 5 | 09–11 | done | Split into two reviews by area: task 10 fixed in part A review; tasks 09 and 11 accepted as-is |
-| 6 | 12–13 | reviewing | |
+| 6 | 12–13 | done | Both tasks accepted as-is |
 | 7 | 14–16 | pending | Warning sweep due after this checkpoint |
 | 8 | 17–19 | pending | |
 | 9 | 20–22 | pending | |
@@ -127,10 +127,11 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-48 | 09–10 review | Consider extending byte-exact URL validation to protobuf CDN bases (empty path segments, exotic spellings); impact bounded to failed fetch | open |
 | FU-49 | 09–10 review | Manifest identity uses raw prefix strings; trailing-slash variants fetch twice (wasted work only); could normalize via resolved base URL | open |
 | FU-50 | 11 review | Pin/document clean-base precondition for build_query_url (no query/fragment in base) or handle such bases deliberately; unreachable in-tree | open |
-| FU-51 | 12 | Pin charge-failure landing shape for backward copy walk if that behaviour should be contractual; not done inline | open |
-| FU-52 | 12 | Explicit guard + test for empty-piece-buffer edge in copy_within_bounded instead of emergent short-copy bail; not done inline | open |
+| FU-51 | 12 | Pin charge-failure landing shape for backward copy walk if that behaviour should be contractual; not done inline | dropped |
+| FU-52 | 12 | Explicit guard + test for empty-piece-buffer edge in copy_within_bounded instead of emergent short-copy bail; not done inline | dropped |
 | FU-53 | 12 | Table test for backward copy path with short-write handle to pin write_all draining specifically; not done inline | open |
-| FU-54 | 13 | Promotion DigestUnavailable keeps temp (no verdict reached), unlike sketch any-final-gate-failure wording; confirm retention intended at review | open |
+| FU-54 | 13 | Promotion DigestUnavailable keeps temp (no verdict reached), unlike sketch any-final-gate-failure wording; confirm retention intended at review | dropped |
+| FU-55 | 12–13 review | Strengthen machinery temp-hole test with uncovered tail or pre-seeded stale temp hole so it fails without the fill (currently passes on sparse zeros) | open |
 
 ## Standing notes
 
