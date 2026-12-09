@@ -102,7 +102,7 @@ pub fn parse_magic_blob(raw: &[u8]) -> Result<MagicBlob> {
 /// `master` is `None` only for the master key's own flags-`0x1` blob; a flags-
 /// `0x101` field without a master key is an error. Both the compressed and the
 /// decompressed sizes from the header are verified, and the claimed
-/// decompressed size is bounded by [`MAX_DECOMPRESSED_METADATA_BYTES`]
+/// decompressed size is bounded by `MAX_DECOMPRESSED_METADATA_BYTES`
 /// before it can size an allocation or a decompression stream.
 pub fn unwrap_magic_blob(
     raw: &[u8],
