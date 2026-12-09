@@ -15,8 +15,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 04 | Absolute chunk-size ceiling and streamed-body timeouts | N-11, N-04 | done | Reviewed and accepted as-is |
 | 05 | Hotfix mid-body retry and retry/retcode classification | N-05, N-12, N-14 | done | Reviewed and accepted as-is |
 | 06 | Stop `FuturesOrdered` retention defeating the manifest budget | N-06 | done | Reviewed and accepted as-is |
-| 07 | Dispatcher URL construction and strict validation | N-07 | pending review | Fix reported; awaiting checkpoint review |
-| 08 | `pinned_seed` and stamp resolution strictness | N-08, N-09 | pending review | Fix reported; awaiting checkpoint review |
+| 07 | Dispatcher URL construction and strict validation | N-07 | done | Fixed in review (explicit default port / empty userinfo rejected) |
+| 08 | `pinned_seed` and stamp resolution strictness | N-08, N-09 | done | Reviewed and accepted as-is |
 | 09 | CDN URL derivation, descriptor hygiene, prefetch edges | N-10, N-15, N-16 | pending | |
 | 10 | Sophon fetch small print (a)–(f) | N-20 | pending | |
 | 11 | Fetch/retry/request-url leaf hardening | N-17, N-18, N-19, N-21 | pending | |
@@ -58,7 +58,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 1 | 01–02 | done | Both tasks accepted as-is |
 | 2 | 03–04 | done | Task 03 fixed in review; task 04 accepted as-is |
 | 3 | 05–06 | done | Both tasks accepted as-is; warning sweep done after this checkpoint |
-| 4 | 07–08 | reviewing | Review also covers the preceding warning-sweep doc-link fixes |
+| 4 | 07–08 | done | Task 07 fixed in review; task 08 and sweep doc-link fixes accepted |
 | 5 | 09–11 | pending | |
 | 6 | 12–13 | pending | |
 | 7 | 14–16 | pending | Warning sweep due after this checkpoint |
@@ -111,6 +111,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-32 | 07 | Consider rejecting non-https/wrong-path templates inside URL builder itself for standalone users skipping validator; not done inline | open |
 | FU-33 | 08 | Defence in depth: assert joined config URL still starts with metadata prefix at concatenation site; not done inline | open |
 | FU-34 | 08 | Consider fixture from metadata summary to catch stale pinned-seed table earlier; not done inline | open |
+| FU-35 | 07–08 review | Optional: tighten URL validator to byte-exact canonical comparison (inert spellings/reordering currently pass); only if byte-exact detection wanted | open |
+| FU-36 | 07–08 review | Optional: tighten builder host label check (leading -/_) only if host input becomes operator-supplied | open |
 
 ## Standing notes
 
