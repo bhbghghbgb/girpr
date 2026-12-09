@@ -1024,6 +1024,46 @@ async fn a_uniform_upward_shift_keeps_every_source_in_the_descending_order() {
     );
 }
 
+/// A reuse copy **longer than one copy piece** whose destination sits above
+/// its source by less than its own length: the destination range overlaps
+/// the source range, so a piece written early lands on source bytes a later
+/// piece has not read yet — unless the copy walks backwards. The payload
+/// varies with position, so a copied-from-corrupted-source byte cannot hide
+/// behind a neighbour that happens to hold the same value.
+///
+/// The observable is the fetch set: the copied chunk settles on the first
+/// whole-file verify, so nothing is fetched at all. A copy that corrupts its
+/// own source fails that verify and the redo path downloads the chunk.
+#[tokio::test]
+async fn a_long_upward_reuse_copy_settles_without_downloading() {
+    // One piece is 512 KiB (see `PIECE` in `girpr-util-io`); the chunk is a
+    // little longer, and the upward shift a little shorter than the length.
+    let len = 512 * 1024 + 8192;
+    let shift: i64 = 8192;
+    let payload: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
+    let old = vec![ChunkSpec::new("old_a", payload.clone(), 0)];
+    let new = vec![ChunkSpec::new("new_a", payload, shift)];
+    let spec = FixtureSpec::new(vec![FileSpec::new("game/up.dat", new.clone())])
+        .with_old(vec![FileSpec::new("game/up.dat", old.clone())])
+        .with_disk("game/up.dat", lay_out(&old));
+    let rig = Rig::start(&spec).await;
+    rig.at_local_version();
+    // Stage nothing: the ordered tier copies the source from inside the file.
+    let run = rig.run_lib(&["--max-ram-bytes", "0"]).await;
+    assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
+    assert_eq!(
+        run.diag.ascending,
+        Some(false),
+        "the content moved later, so the descending order is the one that keeps it"
+    );
+    assert_eq!(rig.read("game/up.dat"), lay_out(&new));
+    assert_eq!(
+        rig.mock.chunk_hits(),
+        Vec::<String>::new(),
+        "the copied bytes settle on the first verify: no redo download"
+    );
+}
+
 /// A uniform **downward** shift: the sources sit **after** their
 /// destinations, so the ascending write order keeps every one of them.
 #[tokio::test]
