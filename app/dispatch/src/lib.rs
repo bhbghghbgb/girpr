@@ -47,7 +47,7 @@ pub use metadata::{
     config_file_from_stamp, load_dispatch_keys, load_dispatch_keys_with_pin, master_key_from_json,
     pinned_seed, rsa_key_from_xml, unwrap_magic_blob, unwrap_metadata_field,
 };
-pub use prefetch::PrefetchingFetcher;
+pub use prefetch::{DEFAULT_DROP_JOIN_TIMEOUT, PrefetchingFetcher};
 pub use proto::{
     DescriptorRow, GatewayProperties, OpaqueFields, RepoResVersionProperties, WireValue,
     parse_base_revision, parse_descriptor, parse_dispatch_protobuf, walk_fields,
