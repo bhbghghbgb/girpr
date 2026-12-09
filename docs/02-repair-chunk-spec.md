@@ -147,7 +147,7 @@ For each wanted manifest in latest build (filter: drop `matching_field ∈ ignor
 For each latest file `F{path,size,md5,chunks[]}`:
 - Once the blacklist/scope/dedup filters have run, every surviving non-folder
   entry is range-validated: a negative `size`, a
-  negative chunk `offset` or `uncompressed_size`, an
+  negative chunk `offset`, `uncompressed_size` or `compressed_size`, an
   `offset + uncompressed_size` overflow, or a chunk end past `size` is a plan
   error (exit `2`) **before any mode runs**, including `--check-only`,
   `--dry-run` and `--print-plan`. A zero-size chunk is still allowed and is
