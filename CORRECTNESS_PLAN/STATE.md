@@ -19,7 +19,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 08 | `pinned_seed` and stamp resolution strictness | N-08, N-09 | done | Reviewed and accepted as-is |
 | 09 | CDN URL derivation, descriptor hygiene, prefetch edges | N-10, N-15, N-16 | done | Reviewed and accepted as-is |
 | 10 | Sophon fetch small print (a)–(f) | N-20 | done | Fixed in review (patch identity excluded unfetched diff prefix) |
-| 11 | Fetch/retry/request-url leaf hardening | N-17, N-18, N-19, N-21 | pending review | Fix reported; awaiting checkpoint review |
+| 11 | Fetch/retry/request-url leaf hardening | N-17, N-18, N-19, N-21 | done | Reviewed and accepted as-is |
 | 12 | Multi-piece upward in-file copies must not corrupt their source | R-01 | pending | |
 | 13 | Temp mode fills layout gaps and always reaches full length | R-02 | pending | |
 | 14 | Sound salvage rule for overlapping chunk layouts | R-03 | pending | |
@@ -59,7 +59,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 2 | 03–04 | done | Task 03 fixed in review; task 04 accepted as-is |
 | 3 | 05–06 | done | Both tasks accepted as-is; warning sweep done after this checkpoint |
 | 4 | 07–08 | done | Task 07 fixed in review; task 08 and sweep doc-link fixes accepted |
-| 5 | 09–11 | reviewing | Split into two reviews by area: tasks 09–10 reviewed, task 11 pending (batch diff large) |
+| 5 | 09–11 | done | Split into two reviews by area: task 10 fixed in part A review; tasks 09 and 11 accepted as-is |
 | 6 | 12–13 | pending | |
 | 7 | 14–16 | pending | Warning sweep due after this checkpoint |
 | 8 | 17–19 | pending | |
@@ -121,11 +121,12 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-42 | 10 | production_bases could take Host type directly instead of host-key string; API churn, not done inline | dropped |
 | FU-43 | 10 | validate_blob_id still admits control/space chars that URL layer encodes; stricter shape could be considered | dropped |
 | FU-44 | 10 | Historical research doc still describes pre-fix behaviour in this area; left for checkpoint process | open |
-| FU-45 | 11 | Schedule::exponential base_delay above cap can exceed cap on first jittered delay; normalising base to cap possible | open |
-| FU-46 | 11 | Fetch adapter Exhausted wording overstates attempts with ended schedule (unreachable today); not done inline | open |
+| FU-45 | 11 | Schedule::exponential base_delay above cap can exceed cap on first jittered delay; normalising base to cap possible | dropped |
+| FU-46 | 11 | Fetch adapter Exhausted wording overstates attempts with ended schedule (unreachable today); not done inline | dropped |
 | FU-47 | 11 | push_pair on URL ending in bare ? or & still yields ?&k=v; left outside sketched scope | open |
 | FU-48 | 09–10 review | Consider extending byte-exact URL validation to protobuf CDN bases (empty path segments, exotic spellings); impact bounded to failed fetch | open |
 | FU-49 | 09–10 review | Manifest identity uses raw prefix strings; trailing-slash variants fetch twice (wasted work only); could normalize via resolved base URL | open |
+| FU-50 | 11 review | Pin/document clean-base precondition for build_query_url (no query/fragment in base) or handle such bases deliberately; unreachable in-tree | open |
 
 ## Standing notes
 
