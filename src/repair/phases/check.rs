@@ -32,6 +32,7 @@ use crate::report::{Outcome, Summary};
 use crate::util;
 
 use crate::repair::persistent::{self, PersistentState};
+use girpr_chunk_cost::nonneg;
 use girpr_chunk_verify::{Verdict, WholeFileVerdict, verify_whole_file};
 use girpr_fetch::persistent::{hotfix_is_intact, verify_manifest_bytes};
 use girpr_persistent_plan::PersistentRow;
@@ -566,10 +567,12 @@ fn check_one_with(
     // fresh check hashes only after presence and length pass. Both flow through
     // the one gate; the next action and warning stay in this caller's arms.
     let verdict = match digest {
-        DigestSource::Scanned(v) => verify_whole_file(f.size as u64, &f.md5, observed_size, || {
-            Ok::<_, anyhow::Error>(v.file_md5.to_hex())
-        }),
-        DigestSource::Read => verify_whole_file(f.size as u64, &f.md5, observed_size, || {
+        DigestSource::Scanned(v) => {
+            verify_whole_file(nonneg(f.size), &f.md5, observed_size, || {
+                Ok::<_, anyhow::Error>(v.file_md5.to_hex())
+            })
+        }
+        DigestSource::Read => verify_whole_file(nonneg(f.size), &f.md5, observed_size, || {
             (io.md5_file)(path).map(|digest| digest.to_hex())
         }),
     };
@@ -1163,6 +1166,28 @@ mod tests {
             Some(CheckFailure::Read(ref e)) if e == "the digest read failed"
         ));
         assert_eq!(outcome.damaged_chunks, None);
+    }
+
+    /// A negative declared size reads as no bytes, the same conversion the
+    /// repair writers apply: an empty file carrying the empty digest checks
+    /// clean against it rather than against a widened huge length.
+    #[test]
+    fn a_negative_declared_size_reads_as_no_bytes() {
+        let f = planned("f.dat", -1, &Md5::EMPTY.to_hex());
+        let path: anyhow::Result<PathBuf> = Ok(PathBuf::from("f.dat"));
+
+        let outcome = check_one_with(
+            &f,
+            &path,
+            DigestSource::Read,
+            CheckIo {
+                file_len: |_| util::FileLen::Present(0),
+                md5_file: |_| Ok(Md5::EMPTY),
+            },
+        );
+
+        assert!(outcome.ok, "an empty file satisfies a no-bytes declaration");
+        assert!(outcome.failure.is_none());
     }
 
     /// The ticker reads the counters while the pass is still running, so a

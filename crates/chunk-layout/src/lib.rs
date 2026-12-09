@@ -274,6 +274,11 @@ impl TileCursor {
         let mut step = Step::default();
         if offset < 0 || len < 0 {
             step.negative = Some((offset, len));
+            // A negative declaration is not a range, so it cannot be part
+            // of a gapless cover — even when its end happens to leave the
+            // coverage cursor where it was, as `(0, -5)` against size 0
+            // does.
+            self.gapless = false;
         }
         // The end is checked first: an unrepresentable end is a tiling
         // violation by definition, and the furthest reachable bound is used as
@@ -559,6 +564,25 @@ mod tests {
                 .iter()
                 .any(|p| matches!(p, LayoutProblem::Negative { .. }))
         );
+    }
+
+    /// A negative declaration is a tiling failure even when the coverage
+    /// cursor never moves: `(0, -5)` against a zero size ends where it
+    /// started, but it does not tile the empty file.
+    #[test]
+    fn a_negative_length_at_the_origin_is_not_tiled() {
+        let t = tile([(0, -5)], 0);
+        assert!(!t.tiled);
+        assert!(!t.gapless);
+        assert_eq!(
+            t.problems,
+            vec![LayoutProblem::Negative { offset: 0, len: -5 }]
+        );
+
+        let mut cursor = TileCursor::new();
+        cursor.push(0, -5);
+        assert!(!cursor.is_gapless());
+        assert!(!cursor.is_tiled(0));
     }
 
     #[test]

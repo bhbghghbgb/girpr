@@ -62,24 +62,25 @@ impl PlannedFile {
     /// hand gets the same verdict as one that came out of `build_plan`.
     pub fn layout(&self) -> Layout {
         let size = nonneg(self.size) as i64;
-        let mut ranges: Vec<(i64, i64)> = self
-            .chunks
-            .iter()
-            .filter_map(|c| {
-                // A negative offset or size is not a range at all; it cannot
-                // be placed, so it cannot tile anything.
-                if c.offset < 0 || c.uncompressed_size < 0 {
-                    return None;
-                }
-                Some((c.offset, c.uncompressed_size))
-            })
-            .collect();
+        let mut ranges: Vec<(i64, i64)> = Vec::with_capacity(self.chunks.len());
+        let mut has_negative = false;
+        for c in &self.chunks {
+            // A negative offset or size is not a range at all; it cannot be
+            // placed, so it is kept out of the gap/overlap arithmetic below.
+            // It still defeats the tiled verdict: filtering it away must not
+            // let the remaining ranges report a perfect cover.
+            if c.offset < 0 || c.uncompressed_size < 0 {
+                has_negative = true;
+                continue;
+            }
+            ranges.push((c.offset, c.uncompressed_size));
+        }
         // The leaf owns the cursor rule; sorting remains this caller's choice
         // because `layout()` promises an order-independent verdict.
         ranges.sort_unstable();
         let tiling = tile(ranges, size);
         let mut out = Layout {
-            tiled: tiling.tiled,
+            tiled: tiling.tiled && !has_negative,
             ..Default::default()
         };
         for problem in tiling.problems {
@@ -115,9 +116,10 @@ impl PlannedFile {
         let mut cursor = TileCursor::new();
         for c in &self.chunks {
             // Same rule as `layout()`: a negative offset or size is not a
-            // range at all, so it cannot tile anything.
+            // range at all, so it cannot tile anything — not even beside
+            // ranges that cover the file between them.
             if c.offset < 0 || c.uncompressed_size < 0 {
-                continue;
+                return false;
             }
             cursor.push(c.offset, c.uncompressed_size);
         }
@@ -395,6 +397,17 @@ pub fn validate_chunk_ranges(file: &PlannedFile) -> Result<()> {
             Err(RangeProblem::PastEnd { end, bound }) => {
                 anyhow::bail!("chunk {} ends at {end}, past the file's size {bound}", c.id);
             }
+        }
+        // The compressed size is not a file range, so the leaf range rule
+        // above does not judge it; a negative one is still malformed, and
+        // refusing it here keeps the estimate folds' clamp-to-zero from
+        // deferring the failure to stream time.
+        if c.compressed_size < 0 {
+            anyhow::bail!(
+                "chunk {} has a negative compressed_size: {}",
+                c.id,
+                c.compressed_size
+            );
         }
     }
     Ok(())
@@ -1087,12 +1100,35 @@ mod tests {
                 manifest_file("bad.dat", 64, vec![chunk("c", 32, 64)]),
                 "past the file's size",
             ),
+            (
+                "negative compressed size",
+                manifest_file(
+                    "bad.dat",
+                    64,
+                    vec![{
+                        let mut c = chunk("c", 0, 64);
+                        c.compressed_size = -1;
+                        c
+                    }],
+                ),
+                "negative compressed_size",
+            ),
         ];
         for (name, file, needle) in cases {
             let msg = plan_error(file);
             assert!(msg.contains("bad.dat"), "{name}: rel missing from {msg}");
             assert!(msg.contains(needle), "{name}: expected {needle:?} in {msg}");
         }
+    }
+
+    /// A negative chunk beside chunks that tile the file still means the
+    /// file is not tiled: the negative range is filtered out of the gap and
+    /// overlap arithmetic, but it cannot be invisible to the verdict.
+    #[test]
+    fn a_negative_chunk_beside_tiling_chunks_is_not_tiled() {
+        let file = file_with(64, vec![chunk("a", 0, 64), chunk("n", 0, -5)]);
+        assert!(!file.layout().tiled, "layout verdict");
+        assert!(!file.is_tiled(), "cheap verdict agrees with layout");
     }
 
     /// A zero-length file is legitimate only when it declares no bytes. One

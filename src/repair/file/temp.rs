@@ -118,7 +118,7 @@ pub(super) async fn attempt_temp(
             }
             FinalCheck::Opened(_, len) | FinalCheck::NotOpenable(len, _) => Some(*len),
         };
-        let verdict = verify_whole_file(file.size as u64, &file.md5, observed_size, || {
+        let verdict = verify_whole_file(nonneg(file.size), &file.md5, observed_size, || {
             match check {
                 FinalCheck::Opened(mut handle, _) => util::md5::with_hash_scratch(|buf| {
                     util::md5::md5_reader_digest_with_buf(&mut handle, buf).map(|h| h.to_hex())
@@ -205,10 +205,11 @@ async fn repair_attempt_inner(
         .with_context(|| format!("stat tmp {}", tmp_path.display()))?
         .len();
     let mut tmp_len = have;
-    if have > file.size as u64 {
+    let declared_size = nonneg(file.size);
+    if have > declared_size {
         tracing::debug!(tmp_bytes = have, "tmp oversize -> truncate");
-        f.set_len(file.size as u64)?;
-        tmp_len = file.size as u64;
+        f.set_len(declared_size)?;
+        tmp_len = declared_size;
     }
     tracing::debug!(
         tmp_bytes = tmp_len,
@@ -986,7 +987,7 @@ fn promote_tmp(
         .metadata()
         .with_context(|| format!("stat tmp {}", tmp_path.display()))?
         .len();
-    let verdict = verify_whole_file(file.size as u64, &file.md5, Some(len), || {
+    let verdict = verify_whole_file(nonneg(file.size), &file.md5, Some(len), || {
         let h = util::md5::with_hash_scratch(|buf| {
             util::md5::md5_reader_digest_with_buf(&mut handle, buf)
         })?;
@@ -1882,6 +1883,43 @@ mod tests {
             out.seeks.is_empty() && out.write_calls == 0,
             "nothing is positioned or written on the download fallback"
         );
+    }
+
+    /// A negative declared size reads as no bytes in the temp path, the
+    /// same conversion the in-place writer applies: a missing file whose
+    /// declaration is the empty digest at that size is assembled to an
+    /// empty temp file and promoted, not gated against a widened length.
+    #[tokio::test]
+    async fn a_negative_declared_size_promotes_an_empty_temp_file() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "negative_size");
+        let path = dir.join("f.dat");
+        let tmp = dir.join("f.dat_tmp");
+        let file = PlannedFile {
+            rel: "f.dat".into(),
+            size: -1,
+            md5: Md5::EMPTY.to_hex(),
+            url_prefix: Arc::from(""),
+            chunks: Vec::new(),
+        };
+        let ctx = test_ctx();
+
+        let base = crate::sophon::stream::url_base("http://chunk.test/build").expect("base url");
+        let outcome = attempt_temp(
+            &ctx,
+            FileId::new(0),
+            &file,
+            &base,
+            &tmp,
+            &path,
+            &mut FileWrites::default(),
+        )
+        .await;
+        assert!(
+            matches!(outcome, Ok(Inplace::Repaired(_))),
+            "an empty assembly promotes at a no-bytes declaration"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), Vec::<u8>::new());
+        assert!(!tmp.exists(), "the temp file was promoted, not left behind");
     }
 
     /// COR-04: an unreadable reuse source is an unexpected I/O failure and is
