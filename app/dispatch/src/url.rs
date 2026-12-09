@@ -261,7 +261,21 @@ pub fn validate_dispatcher_url(url: &str, biz: Region, version: &str, seed: &str
             parsed.host_str()
         )));
     }
-    if parsed.port().is_some() || !parsed.username().is_empty() || parsed.password().is_some() {
+    // `Url` normalization drops an explicit default port and empty user
+    // info, so the raw authority is checked as well: the pinned host alone
+    // may stand there, with no `@` and no `:`.
+    let authority_extras = url.split("://").nth(1).is_some_and(|after_scheme| {
+        let end = after_scheme
+            .find(['/', '?', '#', '\\'])
+            .unwrap_or(after_scheme.len());
+        let authority = &after_scheme[..end];
+        authority.contains('@') || authority.contains(':')
+    });
+    if authority_extras
+        || parsed.port().is_some()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
         return Err(DispatchError::Metadata(format!(
             "dispatcher URL for {biz} carries a port or user info: {url:?}"
         )));

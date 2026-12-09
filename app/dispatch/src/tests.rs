@@ -447,6 +447,11 @@ fn validate_dispatcher_url_accepts_only_the_expected_request() {
             good.replace(".yuanshen.com/", ".yuanshen.com:8443/"),
         ),
         ("user info", good.replace("https://", "https://user:pw@")),
+        ("empty user info", good.replace("https://", "https://@")),
+        (
+            "explicit default port",
+            good.replace(".yuanshen.com/", ".yuanshen.com:443/"),
+        ),
     ];
     for (name, url) in cases {
         let err = validate_dispatcher_url(&url, Region::Hk4eGlobal, version, seed).expect_err(name);
