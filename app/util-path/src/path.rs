@@ -470,10 +470,21 @@ impl PathRoot {
         // A missing leaf is the common case for a repair (the file is about to
         // be written). The cached parent already carries any missing tail, so
         // that spelling is the resolved result. An existing leaf is resolved
-        // here so a symlink at the leaf cannot slip past the comparison.
+        // here so a symlink at the leaf cannot slip past the comparison. A
+        // leaf that exists as a link but does not canonicalize is dangling:
+        // it is not missing, and the spelling it names is wherever the
+        // target will be when a write follows the link, so it is refused
+        // here rather than read as the missing case above.
         let resolved = match std::fs::canonicalize(&leaf) {
             Ok(resolved) => resolved,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => resolved_parent,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if let Ok(md) = std::fs::symlink_metadata(&leaf)
+                    && entry_is_link(&leaf, &md)
+                {
+                    anyhow::bail!("path is a dangling link: {}", joined.display());
+                }
+                resolved_parent
+            }
             Err(e) => return Err(e).with_context(|| format!("resolve {}", leaf.display())),
         };
         anyhow::ensure!(
@@ -493,7 +504,12 @@ impl PathRoot {
 /// **nearest existing ancestor** of both sides — so a missing `game_dir` (a
 /// `--print-plan` run, a fresh install) still works — and requires the joined
 /// path to stay under the base. That is what catches a symlink inside the
-/// install that points out of it, which a lexical `starts_with` cannot.
+/// install that points out of it, which a lexical `starts_with` cannot. A
+/// symlink or junction whose target does not exist (so it cannot be
+/// canonicalized at all) is refused the same way, for a parent component
+/// and for the leaf alike: the spelling names wherever the target will be
+/// when a write follows it, which no containment comparison over the
+/// unresolved spelling can vouch for.
 ///
 /// This is the one-off form: it resolves `base` on every call. A caller that
 /// joins many rels under one base should build a [`PathRoot`] once instead.
@@ -540,6 +556,37 @@ pub fn temp_sibling(path: &Path) -> PathBuf {
 #[cfg(any(test, feature = "test-support"))]
 const TEMP_SUFFIX: &str = ".girpr_tmp";
 
+/// Windows' `FILE_ATTRIBUTE_REPARSE_POINT`; carried by junctions and by
+/// symbolic links (and by reparse points that do not redirect, which
+/// [`entry_is_link`]'s `read_link` fallback sorts from the redirecting ones).
+#[cfg(windows)]
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+
+/// Whether the entry `path` itself holds (per its `symlink_metadata`) is a
+/// symlink or a junction, whichever the platform calls it.
+///
+/// `FileType::is_symlink` is std's name-surrogate test and reports both on
+/// current toolchains. The Windows fallback covers a toolchain that does
+/// not: a reparse point whose `read_link` succeeds is one of the two
+/// redirecting tags, while a non-redirecting reparse point (a cloud
+/// placeholder, for example) is an ordinary entry here. Never follows the
+/// final component.
+fn entry_is_link(path: &Path, md: &std::fs::Metadata) -> bool {
+    if md.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if md.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return std::fs::read_link(path).is_ok();
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = path;
+    false
+}
+
 /// Canonicalize `path` as far as it exists, then append the missing tail.
 ///
 /// `canonicalize` fails on a path that is not there yet, and the plan runs
@@ -555,6 +602,18 @@ const TEMP_SUFFIX: &str = ".girpr_tmp";
 /// silently became a lexical check" failure this helper exists to prevent: a
 /// symlink whose target cannot be canonicalized would pass the containment
 /// comparison.
+///
+/// A `NotFound` component still needs one distinction of its own: an entry
+/// that exists as a link whose target is missing (a dangling symlink or
+/// junction) is not a missing component, because the returned spelling is
+/// read through the link as soon as the target appears, and a caller that
+/// creates the parent then writes wherever the link points. Such a component
+/// is an error here, in either direction the link points: resolving the
+/// link text lexically is not the resolution the filesystem would make once
+/// `..` components follow further links, so there is no sound spelling to
+/// continue with. A link whose target exists canonicalizes above and is
+/// unaffected, as is a genuinely missing component, which has no entry for
+/// `symlink_metadata` to find.
 fn resolve_existing_prefix(path: &Path) -> Result<PathBuf> {
     let mut missing: Vec<std::ffi::OsString> = Vec::new();
     let mut cur = path;
@@ -567,6 +626,11 @@ fn resolve_existing_prefix(path: &Path) -> Result<PathBuf> {
                 return Ok(resolved);
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if let Ok(md) = std::fs::symlink_metadata(cur)
+                    && entry_is_link(cur, &md)
+                {
+                    anyhow::bail!("path component is a dangling link: {}", cur.display());
+                }
                 match (cur.parent(), cur.file_name()) {
                     (Some(parent), Some(name)) => {
                         missing.push(name.to_os_string());
@@ -1324,6 +1388,120 @@ mod tests {
         try_junction_dir(&dir.join("real"), &alias)
             .expect("this host already created one junction");
         assert!(contained_join(&dir, "alias/ok.dat").is_ok());
+    }
+
+    /// A junction whose target does not exist cannot be canonicalized, but it
+    /// is not a missing directory either: the path through it names wherever
+    /// the target will be created when a caller makes the parent, so a
+    /// dangling junction parent or leaf pointing outside the install is
+    /// refused exactly like an existing outside target, and nothing is
+    /// created at the outside target.
+    #[cfg(windows)]
+    #[test]
+    fn contained_join_refuses_a_dangling_junction_parent_and_leaf() {
+        let outside = girpr_tempdir::TempDir::new("girpr_test_contained", "dangling_junction_out");
+        let dir = girpr_tempdir::TempDir::new("girpr_test_contained", "dangling_junction_in");
+        let target = outside.join("not-created");
+        let parent_link = dir.join("game");
+        if let Err(e) = try_junction_dir(&target, &parent_link) {
+            junction_fixture_decision(e, require_junction(), FixtureRefusal::Host);
+            return;
+        }
+        assert!(!target.exists(), "the fixture target is dangling");
+        let got = contained_join(&dir, "game/evil.dat");
+        assert!(
+            got.is_err(),
+            "a dangling junction parent must be refused: {got:?}"
+        );
+        let root = PathRoot::new(&dir).unwrap();
+        assert!(root.join("game/evil.dat").is_err());
+        assert!(root.join_validated("game/evil.dat").is_err());
+        assert!(!target.exists(), "the refusal created nothing outside");
+
+        // The same dangling junction as the leaf itself.
+        let leaf_target = outside.join("missing-leaf-dir");
+        let leaf_link = dir.join("escape");
+        try_junction_dir(&leaf_target, &leaf_link).expect("this host already created one junction");
+        let got = contained_join(&dir, "escape");
+        assert!(
+            got.is_err(),
+            "a dangling junction leaf must be refused: {got:?}"
+        );
+        assert!(root.join("escape").is_err());
+        assert!(root.join_validated("escape").is_err());
+        assert!(!leaf_target.exists(), "the refusal created nothing outside");
+
+        // With the links gone the same rels are genuinely missing again, and
+        // a missing parent is still not a refusal.
+        std::fs::remove_dir(&parent_link).unwrap();
+        std::fs::remove_dir(&leaf_link).unwrap();
+        assert!(contained_join(&dir, "game/evil.dat").is_ok());
+        assert!(!target.exists());
+    }
+
+    /// A dangling junction is refused whichever way it points: its target
+    /// cannot be canonicalized, and resolving the link text lexically is not
+    /// the kernel's resolution once `..` components follow further links, so
+    /// the refused spelling names the dangling link instead of guessing
+    /// where it lands. An existing junction that stays inside is unaffected
+    /// (see `contained_join_resolves_a_junction_and_refuses_the_escape`).
+    #[cfg(windows)]
+    #[test]
+    fn contained_join_refuses_a_dangling_junction_pointing_inside() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_contained", "dangling_inside");
+        let target = dir.join("real-not-created");
+        let link = dir.join("game");
+        if let Err(e) = try_junction_dir(&target, &link) {
+            junction_fixture_decision(e, require_junction(), FixtureRefusal::Host);
+            return;
+        }
+        let got = contained_join(&dir, "game/evil.dat");
+        assert!(
+            got.is_err(),
+            "a dangling junction parent must be refused: {got:?}"
+        );
+        assert!(!target.exists(), "the refusal created nothing");
+    }
+
+    /// The Unix spelling of the same hole: a directory symlink whose target
+    /// does not exist, as a parent component and as the leaf.
+    #[cfg(unix)]
+    #[test]
+    fn contained_join_refuses_a_dangling_symlink_parent_and_leaf() {
+        let outside = girpr_tempdir::TempDir::new("girpr_test_contained", "dangling_symlink_out");
+        let dir = girpr_tempdir::TempDir::new("girpr_test_contained", "dangling_symlink_in");
+        let target = outside.join("not-created");
+        let parent_link = dir.join("game");
+        if let Err(e) = try_symlink_dir(&target, &parent_link) {
+            symlink_fixture_decision(e, require_symlink(), FixtureRefusal::Host);
+            return;
+        }
+        assert!(!target.exists(), "the fixture target is dangling");
+        let got = contained_join(&dir, "game/evil.dat");
+        assert!(
+            got.is_err(),
+            "a dangling symlink parent must be refused: {got:?}"
+        );
+        let root = PathRoot::new(&dir).unwrap();
+        assert!(root.join("game/evil.dat").is_err());
+        assert!(root.join_validated("game/evil.dat").is_err());
+        assert!(!target.exists(), "the refusal created nothing outside");
+
+        let leaf_target = outside.join("missing-leaf-dir");
+        let leaf_link = dir.join("escape");
+        try_symlink_dir(&leaf_target, &leaf_link).expect("this host already created one symlink");
+        let got = contained_join(&dir, "escape");
+        assert!(
+            got.is_err(),
+            "a dangling symlink leaf must be refused: {got:?}"
+        );
+        assert!(root.join("escape").is_err());
+        assert!(!leaf_target.exists(), "the refusal created nothing outside");
+
+        std::fs::remove_file(&parent_link).unwrap();
+        std::fs::remove_file(&leaf_link).unwrap();
+        assert!(contained_join(&dir, "game/evil.dat").is_ok());
+        assert!(!target.exists());
     }
 
     /// T-2: `file_len` used `.ok()`, so every `metadata` error looked absent.
