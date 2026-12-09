@@ -302,7 +302,7 @@ fn recorded_summaries_pin_the_master_blob_and_all_three_urls() {
         assert_eq!(query, format!("{prefix}7.2.0"));
         let url = build_dispatcher_url(template, host, &query, seed).expect("url");
         assert_eq!(url, recorded["used"]["url"].as_str().expect("recorded url"));
-        validate_dispatcher_url(&url, biz).expect("query parameters");
+        validate_dispatcher_url(&url, biz, &query, seed).expect("query parameters");
         assert_eq!(recorded["used"]["seed"].as_str(), Some(seed));
         assert_eq!(recorded["used"]["channel"].as_str(), Some(prefix));
         assert_eq!(
@@ -333,7 +333,8 @@ fn dispatcher_url_forces_the_selected_host_and_discards_authority_extras() {
         "https://osusadispatch.yuanshen.com/query_cur_region?version=OSRELWin7.2.0&lang=1&platform=3&binary=1&time=260&channel_id=1&sub_channel_id=1&account_type=1&dispatchSeed=seed&key_id=5"
     );
     assert!(!url.contains('@'), "user info must not survive: {url}");
-    validate_dispatcher_url(&url, Region::Hk4eGlobal).expect("query parameters");
+    validate_dispatcher_url(&url, Region::Hk4eGlobal, "OSRELWin7.2.0", "seed")
+        .expect("query parameters");
 }
 
 #[test]
@@ -388,6 +389,113 @@ fn substituted_values_cannot_steal_placeholders_or_inject_parameters() {
     assert!(build_dispatcher_url(&doubled, "osusadispatch", "v", "s").is_err());
     let repeated = template.replace("dispatchSeed={2}", "dispatchSeed={2}&again={2}");
     assert!(build_dispatcher_url(&repeated, "osusadispatch", "v", "s").is_err());
+}
+
+#[test]
+fn validate_dispatcher_url_accepts_only_the_expected_request() {
+    let good = "https://osusadispatch.yuanshen.com/query_cur_region?version=OSRELWin7.2.0&lang=1&platform=3&binary=1&time=260&channel_id=1&sub_channel_id=1&account_type=1&dispatchSeed=018bc9560abc707f&key_id=5";
+    let version = "OSRELWin7.2.0";
+    let seed = "018bc9560abc707f";
+    validate_dispatcher_url(good, Region::Hk4eGlobal, version, seed).expect("the recorded URL");
+
+    let cases: Vec<(&str, String)> = vec![
+        ("duplicate key_id", format!("{good}&key_id=5")),
+        ("duplicate lang, wrong value", format!("{good}&lang=9")),
+        (
+            "duplicate version, wrong value",
+            format!("{good}&version=OSRELWin9.9.9"),
+        ),
+        ("extra parameter", format!("{good}&evil=1")),
+        ("wrong version", good.replace(version, "OSRELWin9.9.9")),
+        ("wrong seed", good.replace(seed, "deadbeefdeadbeef")),
+        (
+            "empty version",
+            good.replace("version=OSRELWin7.2.0", "version="),
+        ),
+        (
+            "missing version",
+            good.replace("version=OSRELWin7.2.0&", ""),
+        ),
+        (
+            "missing seed",
+            good.replace("&dispatchSeed=018bc9560abc707f", ""),
+        ),
+        ("missing key_id", good.replace("&key_id=5", "")),
+        ("wrong lang", good.replace("&lang=1&", "&lang=9&")),
+        ("wrong key_id", good.replace("&key_id=5", "&key_id=9")),
+        (
+            "wrong channel",
+            good.replace("&channel_id=1&", "&channel_id=9&"),
+        ),
+        ("http scheme", good.replace("https://", "http://")),
+        (
+            "wrong path",
+            good.replace("/query_cur_region", "/evil_path"),
+        ),
+        (
+            "version moved to fragment",
+            good.replace("version=OSRELWin7.2.0&", "")
+                .replace("&key_id=5", "&key_id=5#version=OSRELWin7.2.0"),
+        ),
+        ("trailing fragment", format!("{good}#frag")),
+        (
+            "wrong host",
+            good.replace("osusadispatch.yuanshen.com", "evil.example"),
+        ),
+        (
+            "explicit port",
+            good.replace(".yuanshen.com/", ".yuanshen.com:8443/"),
+        ),
+        ("user info", good.replace("https://", "https://user:pw@")),
+    ];
+    for (name, url) in cases {
+        let err = validate_dispatcher_url(&url, Region::Hk4eGlobal, version, seed).expect_err(name);
+        assert!(
+            matches!(err, DispatchError::Metadata(_)),
+            "{name} must be a metadata failure: {err:?}"
+        );
+    }
+
+    // The right URL under the wrong expectations is still the wrong request:
+    // a different region, a different version, or a different seed.
+    assert!(validate_dispatcher_url(good, Region::Hk4eCn, version, seed).is_err());
+    assert!(validate_dispatcher_url(good, Region::Hk4eGlobal, "OSRELWin9.9.9", seed).is_err());
+    assert!(
+        validate_dispatcher_url(good, Region::Hk4eGlobal, version, "deadbeefdeadbeef").is_err()
+    );
+    assert!(validate_dispatcher_url(good, Region::Hk4eGlobal, "", seed).is_err());
+    assert!(validate_dispatcher_url(good, Region::Hk4eGlobal, version, "").is_err());
+}
+
+#[test]
+fn a_changed_template_is_a_loud_error_after_building() {
+    let template = template_for(Region::Hk4eGlobal);
+    let version = "OSRELWin7.2.0";
+    let seed = "018bc9560abc707f";
+    let changed: Vec<(&str, String)> = vec![
+        ("changed lang", template.replace("&lang=1&", "&lang=9&")),
+        ("changed key_id", template.replace("&key_id=5", "&key_id=9")),
+        (
+            "changed path",
+            template.replace("/query_cur_region", "/other_region"),
+        ),
+        ("http scheme", template.replace("https://", "http://")),
+        ("extra parameter", format!("{template}&admin=1")),
+        ("duplicated parameter", format!("{template}&key_id=5")),
+        ("dropped parameter", template.replace("&key_id=5", "")),
+        (
+            "version in fragment",
+            format!("{}#version={{1}}", template.replace("version={1}&", "")),
+        ),
+    ];
+    for (name, changed_template) in changed {
+        let url = build_dispatcher_url(&changed_template, "osusadispatch", version, seed)
+            .expect("the changed template still expands");
+        assert!(
+            validate_dispatcher_url(&url, Region::Hk4eGlobal, version, seed).is_err(),
+            "{name} must fail validation: {url}"
+        );
+    }
 }
 
 #[test]

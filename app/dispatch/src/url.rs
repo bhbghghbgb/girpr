@@ -1,11 +1,14 @@
 //! Dispatcher URL values: host, region id, channel prefix and query version.
 //!
 //! The template itself comes from the unwrapped metadata; this module holds
-//! only the per-biz constants and the tiny rewrite used to force the selected
-//! host into a template that pins a different one.
-//! The query string parameters are checked against those constants after
-//! formatting, so a template change is a loud error rather than a silent
-//! request to the wrong channel.
+//! only the per-biz constants, the single-pass encoded expansion of the
+//! template, and the rewrite used to force the selected host into a template
+//! that pins a different one.
+//! After formatting, the built URL is checked exactly — `https` scheme, the
+//! pinned host with no port or user info, the exact path, no fragment, and
+//! precisely the expected parameter set once each (the per-biz constants plus
+//! the caller's version and seed) — so a template change is a loud error
+//! rather than a silent request to the wrong channel.
 
 use crate::{DispatchError, Result};
 use girpr_model::Region;
@@ -213,15 +216,26 @@ fn stray_brace(template: &str) -> DispatchError {
     ))
 }
 
-/// Check the fixed query parameters against the per-biz constants. Called by
-/// the query path so a template from a changed metadata blob cannot silently
-/// switch `key_id` or `lang`.
-pub fn validate_dispatcher_url(url: &str, biz: Region) -> Result<()> {
+/// Check a built dispatcher URL exactly: `https` scheme, the pinned host for
+/// `biz` with no port or user info, the exact path, no fragment, and precisely
+/// the expected query parameters once each — the fixed per-biz constants plus
+/// the `version` and `seed` the caller substituted (compared after percent
+/// decoding, so an encoded value matches the value that was encoded). Called
+/// by the query path so a template from a changed metadata blob cannot
+/// silently switch `key_id` or `lang`, move a parameter into the fragment, or
+/// add, drop or duplicate parameters.
+pub fn validate_dispatcher_url(url: &str, biz: Region, version: &str, seed: &str) -> Result<()> {
+    if version.is_empty() || seed.is_empty() {
+        return Err(DispatchError::Metadata(
+            "dispatcher URL expected version and seed must not be empty".into(),
+        ));
+    }
     let lang = if biz == Region::Hk4eGlobal { 1 } else { 2 };
     let time = if biz == Region::Hk4eGlobal { 260 } else { 561 };
     let key_id = if biz == Region::Hk4eGlobal { 5 } else { 4 };
     let (query_channel, query_sub_channel, query_account_type) = query_channel_tuple(biz);
-    let expected = [
+    let expected: Vec<(&str, String)> = vec![
+        ("version", version.to_owned()),
         ("lang", lang.to_string()),
         ("platform", "3".to_owned()),
         ("binary", "1".to_owned()),
@@ -229,21 +243,70 @@ pub fn validate_dispatcher_url(url: &str, biz: Region) -> Result<()> {
         ("channel_id", query_channel.to_string()),
         ("sub_channel_id", query_sub_channel.to_string()),
         ("account_type", query_account_type.to_string()),
+        ("dispatchSeed", seed.to_owned()),
         ("key_id", key_id.to_string()),
     ];
     let parsed = url::Url::parse(url).map_err(|e| {
         DispatchError::Metadata(format!("dispatcher URL is not absolute: {url:?}: {e}"))
     })?;
+    if parsed.scheme() != "https" {
+        return Err(DispatchError::Metadata(format!(
+            "dispatcher URL for {biz} is not https: {url:?}"
+        )));
+    }
+    let expected_host = format!("{}.yuanshen.com", dispatch_host(biz));
+    if parsed.host_str() != Some(expected_host.as_str()) {
+        return Err(DispatchError::Metadata(format!(
+            "dispatcher URL for {biz} has host {:?}, expected {expected_host:?}: {url:?}",
+            parsed.host_str()
+        )));
+    }
+    if parsed.port().is_some() || !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(DispatchError::Metadata(format!(
+            "dispatcher URL for {biz} carries a port or user info: {url:?}"
+        )));
+    }
+    if parsed.path() != "/query_cur_region" {
+        return Err(DispatchError::Metadata(format!(
+            "dispatcher URL for {biz} has path {:?}, expected \"/query_cur_region\": {url:?}",
+            parsed.path()
+        )));
+    }
+    if parsed.fragment().is_some() {
+        return Err(DispatchError::Metadata(format!(
+            "dispatcher URL for {biz} carries a fragment: {url:?}"
+        )));
+    }
     let sent: Vec<_> = parsed.query_pairs().collect();
-    for (key, value) in expected {
-        if !sent
+    for (key, _) in &sent {
+        if !expected.iter().any(|(k, _)| *k == key.as_ref()) {
+            return Err(DispatchError::Metadata(format!(
+                "dispatcher URL for {biz} has unexpected query parameter {key:?}: {url:?}"
+            )));
+        }
+    }
+    for (key, value) in &expected {
+        let count = sent
             .iter()
-            .any(|(k, v)| k.as_ref() == key && v.as_ref() == value.as_str())
-        {
+            .filter(|(k, v)| k.as_ref() == *key && v.as_ref() == value.as_str())
+            .count();
+        if count == 0 {
             return Err(DispatchError::Metadata(format!(
                 "dispatcher URL for {biz} is missing {key}={value:?}: {url:?}"
             )));
         }
+        if count > 1 {
+            return Err(DispatchError::Metadata(format!(
+                "dispatcher URL for {biz} repeats {key}={value:?}: {url:?}"
+            )));
+        }
+    }
+    if sent.len() != expected.len() {
+        return Err(DispatchError::Metadata(format!(
+            "dispatcher URL for {biz} has {} query parameters, expected {}: {url:?}",
+            sent.len(),
+            expected.len()
+        )));
     }
     Ok(())
 }

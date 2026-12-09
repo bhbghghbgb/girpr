@@ -250,7 +250,7 @@ where
     let keys = load_dispatch_keys_with_pin(params.biz, params.latest, fetcher, pin)?;
     let version = query_version(params.biz, params.latest);
     let url = build_dispatcher_url(&keys.template, keys.host, &version, &keys.seed)?;
-    validate_dispatcher_url(&url, params.biz)?;
+    validate_dispatcher_url(&url, params.biz, &version, &keys.seed)?;
 
     let body = fetcher
         .get(&url)
