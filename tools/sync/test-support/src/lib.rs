@@ -581,7 +581,7 @@ fn capture_plan() -> girsync::girpr_log::LogPlan {
 /// `RestoreTestCache` puts the old value back on return (including on panic),
 /// so the pin cannot leak to a sibling under threaded `cargo test` as it could
 /// when nextest's process isolation was the only guarantee. The helper still
-/// does not take [`TEST_ENV_LOCK`]: a sibling could change the backend between
+/// does not take `TEST_ENV_LOCK`: a sibling could change the backend between
 /// the pin and the parse, but no test hook sits in that window, and holding the
 /// lock across the whole run made `output.rs`'s forced-overlap test wait until
 /// its deadline.
