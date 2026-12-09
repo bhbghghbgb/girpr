@@ -17,7 +17,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 06 | Stop `FuturesOrdered` retention defeating the manifest budget | N-06 | done | Reviewed and accepted as-is |
 | 07 | Dispatcher URL construction and strict validation | N-07 | done | Fixed in review (explicit default port / empty userinfo rejected) |
 | 08 | `pinned_seed` and stamp resolution strictness | N-08, N-09 | done | Reviewed and accepted as-is |
-| 09 | CDN URL derivation, descriptor hygiene, prefetch edges | N-10, N-15, N-16 | pending | |
+| 09 | CDN URL derivation, descriptor hygiene, prefetch edges | N-10, N-15, N-16 | pending review | Fix reported; awaiting checkpoint review |
 | 10 | Sophon fetch small print (a)–(f) | N-20 | pending | |
 | 11 | Fetch/retry/request-url leaf hardening | N-17, N-18, N-19, N-21 | pending | |
 | 12 | Multi-piece upward in-file copies must not corrupt their source | R-01 | pending | |
@@ -113,6 +113,10 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-34 | 08 | Consider fixture from metadata summary to catch stale pinned-seed table earlier; not done inline | open |
 | FU-35 | 07–08 review | Optional: tighten URL validator to byte-exact canonical comparison (inert spellings/reordering currently pass); only if byte-exact detection wanted | open |
 | FU-36 | 07–08 review | Optional: tighten builder host label check (leading -/_) only if host input becomes operator-supplied | open |
+| FU-37 | 09 | Verify envelope sign if a server verification key and signed-bytes definition become available in-tree; not done inline | open |
+| FU-38 | 09 | Mirror placement's stricter exe-stem rules at metadata load for earlier failure; not done inline | open |
+| FU-39 | 09 | Pin hash length if upstream ever fixes one; currently length-flexible by design | open |
+| FU-40 | 09 | Bound stamp-collection wait too if fetcher ever gains deadline/cancellation surface; not done inline | open |
 
 ## Standing notes
 
