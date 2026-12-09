@@ -32,6 +32,7 @@ use girpr_chunk_verify::{WholeFileVerdict, verify_whole_file};
 use girpr_digest::{Algorithms, DigestBytes, Md5, hash_reader};
 use girpr_dispatch::ManifestDescriptor;
 
+use crate::bounded::{CappedReadError, read_capped_body};
 use crate::budget::{Budgeted, ManifestBudget, ManifestPriority};
 use girpr_persistent_plan::{ObservedDigest, PersistentRow, parse_rows, verify_observed};
 use girpr_util_path::atomic::write_atomic_with;
@@ -49,6 +50,8 @@ const ATTEMPTS: u32 = 5;
 const MANIFEST_BODY_DEADLINE: Duration = Duration::from_secs(30);
 /// Hard ceiling on a raw manifest body. The descriptor's `expected_size` is
 /// the gate; this is only the guard against an unbounded hostile response.
+/// The capped read enforces it as the pieces arrive, so the buffer never
+/// crosses it however fast the origin streams.
 const MAX_MANIFEST_BYTES: usize = 16 << 20;
 /// Both algorithms in one pass: the row decides which one gates, but the
 /// downloader always has the other one available for the re-read report.
@@ -145,9 +148,21 @@ pub async fn fetch_manifest(
                 Retry::Fatal(e)
             };
         }
-        let body = match tokio::time::timeout(MANIFEST_BODY_DEADLINE, resp.bytes()).await {
+        // Capped as the pieces arrive, under the same deadline as before:
+        // the buffer stops at the ceiling instead of after the whole body
+        // has landed, and the verified bytes are consumed in place with no
+        // second full copy.
+        let raw = match tokio::time::timeout(
+            MANIFEST_BODY_DEADLINE,
+            read_capped_body(resp.bytes_stream(), MAX_MANIFEST_BYTES),
+        )
+        .await
+        {
             Ok(Ok(body)) => body,
-            Ok(Err(e)) => {
+            Ok(Err(CappedReadError::TooLarge { cap })) => {
+                return Retry::Fatal(anyhow!("manifest body {url} exceeds {cap} bytes"));
+            }
+            Ok(Err(CappedReadError::Source(e))) => {
                 return retry_with(anyhow!("read manifest body {url}: {e}"), delay);
             }
             Err(_) => {
@@ -159,12 +174,6 @@ pub async fn fetch_manifest(
                 );
             }
         };
-        if body.len() > MAX_MANIFEST_BYTES {
-            return Retry::Fatal(anyhow!(
-                "manifest body {url} exceeds {MAX_MANIFEST_BYTES} bytes"
-            ));
-        }
-        let raw = body.to_vec();
         // Verify BEFORE parsing. Deterministic for these bytes: a digest
         // mismatch is fatal, not five backoffs to learn the same thing.
         if let Err(e) = verify_manifest_bytes(descriptor, &raw) {
@@ -810,6 +819,46 @@ mod tests {
         let d = descriptor("http://mock/bad".into(), bad);
         let err = parse_manifest(&d, bad).unwrap_err();
         assert!(format!("{err:#}").contains("manifest line 1"), "{err:#}");
+    }
+
+    /// A body past the hard ceiling is refused as it arrives, on the first
+    /// attempt, with the same fatal answer the post-buffer check gave. The
+    /// descriptor here even agrees with the oversized body, so the ceiling —
+    /// not the descriptor gate — is the only thing that can refuse it.
+    #[tokio::test]
+    async fn a_manifest_body_past_the_ceiling_is_refused_on_the_first_attempt() {
+        let body = vec![b'x'; MAX_MANIFEST_BYTES + 1];
+        let server = ScriptedServer::start(vec![Reply::new(200, &body)]);
+        let d = descriptor(format!("{}/res.ndjson", server.base()), &body);
+        let err = fetch_manifest(&client(), &BackoffPolicy::none(), &d)
+            .await
+            .unwrap_err();
+        let chain = format!("{err:#}");
+        assert!(
+            chain.contains(&format!("exceeds {MAX_MANIFEST_BYTES} bytes")),
+            "{chain}"
+        );
+        assert!(
+            !chain.contains("after 5 attempts"),
+            "a fatal answer must not be dressed up as exhaustion: {chain}"
+        );
+        assert_eq!(server.hits(), 1, "over-ceiling is final, not retried");
+    }
+
+    /// A body of exactly the ceiling passes the read and the descriptor gate
+    /// (size and MD5 both agree with it), so the refusal above is for the
+    /// byte that crosses the line, not the one that reaches it. The content
+    /// is filler: `fetch_manifest` verifies but does not parse.
+    #[tokio::test]
+    async fn a_manifest_body_at_exactly_the_ceiling_is_accepted() {
+        let body = vec![b'x'; MAX_MANIFEST_BYTES];
+        let server = ScriptedServer::start(vec![Reply::new(200, &body)]);
+        let d = descriptor(format!("{}/res.ndjson", server.base()), &body);
+        let fetched = fetch_manifest(&client(), &BackoffPolicy::none(), &d)
+            .await
+            .expect("a body at exactly the ceiling verifies");
+        assert_eq!(fetched.raw.len(), MAX_MANIFEST_BYTES);
+        assert_eq!(server.hits(), 1);
     }
 
     #[tokio::test]
