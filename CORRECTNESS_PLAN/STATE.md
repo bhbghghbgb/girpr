@@ -11,7 +11,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 |---|---|---|---|---|
 | 01 | Bound the unauthenticated Brotli size header | N-01 | done | Reviewed and accepted as-is |
 | 02 | Byte caps on buffered JSON/manifest reads | N-02 | done | Reviewed and accepted as-is |
-| 03 | Entry-count bound and content validation for sophon manifests | N-03, N-13 | pending | |
+| 03 | Entry-count bound and content validation for sophon manifests | N-03, N-13 | pending review | Fix reported; awaiting checkpoint review |
 | 04 | Absolute chunk-size ceiling and streamed-body timeouts | N-11, N-04 | pending | |
 | 05 | Hotfix mid-body retry and retry/retcode classification | N-05, N-12, N-14 | pending | |
 | 06 | Stop `FuturesOrdered` retention defeating the manifest budget | N-06 | pending | |
@@ -83,6 +83,10 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-4 | 02 | Optional Content-Length early reject for capped bodies (bandwidth only, not memory); not done inline | dropped |
 | FU-5 | 01–02 review | Complete the dispatcher transport cap sizing comment enumeration (dispatcher query envelope also traverses it); doc-only, not done inline | open |
 | FU-6 | 01–02 review | Watch JSON wrapper cap headroom if the deprecated-files list grows toward it; clean fatal on breach, revisit per-route sizing only then | open |
+| FU-7 | 03 | Apply entry-count bound to capture tool's chunk/patch protobuf decode; not done inline | open |
+| FU-8 | 03 | Consider charging manifest entry counts (not only hint bytes) in fan-out budget; not done inline | open |
+| FU-9 | 03 | Plan-layer defence in depth for hand-built plans (non-manifest entry points); belongs with declared-size validation work | open |
+| FU-10 | 03 | Revisit exact-range-conflict refusal if overlapping-layout salvage changes the writer rule; not done inline | open |
 
 ## Standing notes
 
