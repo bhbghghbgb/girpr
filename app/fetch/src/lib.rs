@@ -16,6 +16,7 @@
 //! opaque tag 6) are unchanged. Nothing about the report plane lives here;
 //! the begin report borrows scalar provenance values from its caller.
 
+pub mod bounded;
 pub mod budget;
 pub mod hyp;
 /// Persistent manifests and the full-file hotfix downloader: no product

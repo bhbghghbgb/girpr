@@ -13,6 +13,7 @@ use girpr_retry::should_retry_status;
 // classifier from `hyp`, even though the definition lives in the wire leaf.
 pub use girpr_hyp_wire::terminal_retcode;
 
+use crate::bounded::{CappedReadError, read_capped_body};
 use crate::retry::{BackoffPolicy, Retry, retry, retry_after, retry_with};
 use girpr_model::region::Region as Biz;
 use girpr_model::region::{CHANNEL_ENDPOINT, Host};
@@ -26,9 +27,20 @@ use girpr_request_url::build_query_url;
 /// generous.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Hard ceiling on a buffered JSON wrapper body.
+///
+/// Wrapper answers are small — config and branch lists, build descriptors
+/// naming a handful of manifests, a deprecated-path list — a few KiB in
+/// practice. One mebibyte leaves orders of magnitude of headroom over that
+/// shape while keeping a hostile or broken origin's body a bounded
+/// allocation: the capped read refuses the piece that crosses the ceiling as
+/// the bytes arrive, where the time bound alone would let a fast origin
+/// stream far past it inside the deadline window.
+const MAX_JSON_BODY_BYTES: usize = 1 << 20;
+
 /// Bounded deadline for a buffered JSON wrapper body read.
 ///
-/// `tokio::time::timeout` wraps the whole `resp.bytes()` future once: this is a
+/// `tokio::time::timeout` wraps the whole capped read once: this is a
 /// **deadline on these small buffered bodies**, not a resetting per-byte idle
 /// timer and not a client-wide total request timeout. A body that trickles one
 /// byte every 29 s still hits it. That is intended — HYP/Sophon wrapper answers
@@ -68,6 +80,12 @@ pub struct HypClient {
     /// and exercise the deadline in milliseconds. It bounds the small buffered
     /// body only — never a total timeout on a streamed download.
     json_body_idle: Duration,
+    /// Byte ceiling for the two buffered JSON body reads, enforced as the
+    /// pieces arrive by [`crate::bounded::read_capped_body`]. Production uses
+    /// [`MAX_JSON_BODY_BYTES`]; the field exists so a test can shrink the
+    /// ceiling instead of streaming a mebibyte to cross it. It bounds the
+    /// small buffered bodies only — never a streamed download.
+    json_body_max: usize,
 }
 
 /// The Sophon JSON envelope. `data` is optional here: a `retcode:0` body with
@@ -362,6 +380,7 @@ impl HypClient {
             sub_channel,
             backoff,
             json_body_idle: JSON_BODY_IDLE,
+            json_body_max: MAX_JSON_BODY_BYTES,
         })
     }
 
@@ -405,6 +424,7 @@ impl HypClient {
     async fn get_node<T: DeserializeOwned>(&self, url: &str, node: &str) -> Result<T> {
         tracing::debug!(api = "hyp", url = %url, "GET");
         let deadline = self.json_body_idle;
+        let max_body = self.json_body_max;
         retry(5, &self.backoff, |attempt| async move {
             match self.client.get(url).send().await {
                 Ok(resp) => {
@@ -433,10 +453,25 @@ impl HypClient {
                     // A stalled body read must feed the retry loop. The bound is
                     // a deadline on these small buffered bodies (see
                     // `JSON_BODY_IDLE`), not a total request timeout, so large
-                    // streamed downloads are untouched.
-                    let body = match tokio::time::timeout(deadline, resp.bytes()).await {
+                    // streamed downloads are untouched. The read is also capped
+                    // in bytes as the pieces arrive, so a fast origin cannot
+                    // buffer past the ceiling inside the deadline window.
+                    let body = match tokio::time::timeout(
+                        deadline,
+                        read_capped_body(resp.bytes_stream(), max_body),
+                    )
+                    .await
+                    {
                         Ok(Ok(body)) => body,
-                        Ok(Err(e)) => {
+                        Ok(Err(CappedReadError::TooLarge { cap })) => {
+                            // Deterministic for these bytes, like the parse
+                            // failure below: a fresh request would cross the
+                            // same ceiling, so this is final on the first attempt.
+                            return Retry::Fatal(anyhow::anyhow!(
+                                "response body {url} exceeds {cap} bytes"
+                            ));
+                        }
+                        Ok(Err(CappedReadError::Source(e))) => {
                             return retry_with(
                                 anyhow::Error::from(e).context("read body"),
                                 delay,
@@ -518,6 +553,7 @@ impl HypClient {
     ) -> Result<T> {
         tracing::debug!(api = "sophon", url = %url, method = %method, "request");
         let deadline = self.json_body_idle;
+        let max_body = self.json_body_max;
         retry(5, &self.backoff, |attempt| {
             // `request` consumes the method. Clone it per attempt so the retry
             // closure stays `FnMut` and every retry sends the same verb.
@@ -540,9 +576,23 @@ impl HypClient {
                                 Retry::Fatal(e)
                             };
                         }
-                        let body = match tokio::time::timeout(deadline, r.bytes()).await {
+                        // Same two bounds as the HYP route: the fixed deadline
+                        // on the whole read, and the byte ceiling enforced as
+                        // the pieces arrive. Over-ceiling is deterministic for
+                        // these bytes, so it is final like a parse failure.
+                        let body = match tokio::time::timeout(
+                            deadline,
+                            read_capped_body(r.bytes_stream(), max_body),
+                        )
+                        .await
+                        {
                             Ok(Ok(body)) => body,
-                            Ok(Err(e)) => {
+                            Ok(Err(CappedReadError::TooLarge { cap })) => {
+                                return Retry::Fatal(anyhow::anyhow!(
+                                    "response body {url} exceeds {cap} bytes"
+                                ));
+                            }
+                            Ok(Err(CappedReadError::Source(e))) => {
                                 return retry_with(
                                     anyhow::Error::from(e).context("read body"),
                                     delay,
@@ -808,7 +858,7 @@ mod tests {
     }
 
     /// A loopback origin that announces a longer body than it writes and then
-    /// holds the connection open. A JSON client can only finish `resp.bytes()`
+    /// holds the connection open. A JSON client can only finish the body read
     /// by hitting its deadline. Each connection gets its own task so retries
     /// open fresh sockets while an earlier stalled one is still held; the task
     /// ends when the timed-out client closes its side, so no sleep or manual
@@ -828,7 +878,7 @@ mod tests {
                     hits.fetch_add(1, Ordering::SeqCst);
                     let mut request = [0u8; 1024];
                     let _ = socket.read(&mut request).await;
-                    // Announce 16 body bytes but write two. `resp.bytes()` waits
+                    // Announce 16 body bytes but write two. The body read waits
                     // for the remaining bytes, which never arrive.
                     let _ = socket
                         .write_all(
@@ -895,7 +945,7 @@ mod tests {
 
     /// A body that never completes must hit the injected deadline in both JSON
     /// paths. The origin announces 16 body bytes, sends two, then goes quiet,
-    /// so `resp.bytes()` can only finish by hitting the bound. That proves the
+    /// so the body read can only finish by hitting the bound. That proves the
     /// buffered read is bounded; pinning the non-resetting property needs a
     /// separate fixture that keeps arriving in sub-deadline gaps (the fixed
     /// window itself is specified on `JSON_BODY_IDLE` above). The failure is
@@ -985,6 +1035,97 @@ mod tests {
             hits.load(Ordering::SeqCst) >= 2,
             "both JSON paths must have reached the origin on fresh connections"
         );
+    }
+
+    /// A body past the byte ceiling is refused as it arrives — in both JSON
+    /// paths — instead of being buffered whole inside the time bound. The
+    /// ceiling is deterministic for these bytes, so each path reports it on
+    /// the first attempt: one request, the ceiling in the error, and no
+    /// retry-exhaustion dressing.
+    #[tokio::test]
+    async fn both_json_paths_refuse_a_body_past_the_byte_cap_on_the_first_attempt() {
+        use girpr_loopback_mock::{Reply, ScriptedServer};
+
+        let cap = 16;
+        let body = r#"{"retcode":0,"message":"OK","data":{}}"#;
+        assert!(body.len() > cap, "the fixture must cross the injected cap");
+
+        let node_server = ScriptedServer::start(vec![Reply::new(200, body)]);
+        let mut client = client_for(Biz::Hk4eGlobal);
+        client.json_body_max = cap;
+        let node_err = client
+            .get_node::<Vec<GameConfig>>(&node_server.uri(), "launch_configs")
+            .await
+            .expect_err("a body past the ceiling cannot be a wrapper");
+        assert_eq!(node_server.hits(), 1, "over-ceiling is final, not retried");
+        let chain = format!("{node_err:#}");
+        assert!(chain.contains(&format!("exceeds {cap} bytes")), "{chain}");
+        assert!(
+            !chain.contains("after 5 attempts"),
+            "a fatal answer must not be dressed up as exhaustion: {chain}"
+        );
+
+        let direct_server = ScriptedServer::start(vec![Reply::new(200, body)]);
+        let mut client = client_for(Biz::Hk4eGlobal);
+        client.json_body_max = cap;
+        let direct_err = client
+            .get_direct::<ChunkBuild>(&direct_server.uri())
+            .await
+            .expect_err("a body past the ceiling cannot be a wrapper");
+        assert_eq!(
+            direct_server.hits(),
+            1,
+            "over-ceiling is final, not retried"
+        );
+        let chain = format!("{direct_err:#}");
+        assert!(chain.contains(&format!("exceeds {cap} bytes")), "{chain}");
+        assert!(
+            !chain.contains("after 5 attempts"),
+            "a fatal answer must not be dressed up as exhaustion: {chain}"
+        );
+    }
+
+    /// A body of exactly the ceiling is accepted in both JSON paths: the
+    /// refusal is for the piece that crosses the line, not the one that
+    /// reaches it. Trailing whitespace pads each valid wrapper to the exact
+    /// length without changing what it parses to.
+    #[tokio::test]
+    async fn both_json_paths_accept_a_body_at_exactly_the_byte_cap() {
+        use girpr_loopback_mock::{Reply, ScriptedServer};
+
+        let cap = 128;
+        let pad_to_cap = |body: &str| -> String {
+            assert!(body.len() <= cap, "the fixture must fit under the cap");
+            let mut padded = body.to_owned();
+            padded.push_str(&" ".repeat(cap - padded.len()));
+            assert_eq!(padded.len(), cap);
+            padded
+        };
+
+        let node_body = pad_to_cap(
+            r#"{"retcode":0,"message":"OK","data":{"launch_configs":[{"exe_file_name":"GenshinImpact.exe"}]}}"#,
+        );
+        let node_server = ScriptedServer::start(vec![Reply::new(200, node_body)]);
+        let mut client = client_for(Biz::Hk4eGlobal);
+        client.json_body_max = cap;
+        let list: Vec<GameConfig> = client
+            .get_node(&node_server.uri(), "launch_configs")
+            .await
+            .expect("a body at exactly the cap is accepted");
+        assert_eq!(list[0].exe_file_name, "GenshinImpact.exe");
+        assert_eq!(node_server.hits(), 1);
+
+        let direct_body =
+            pad_to_cap(r#"{"retcode":0,"message":"OK","data":{"build_id":"build_test"}}"#);
+        let direct_server = ScriptedServer::start(vec![Reply::new(200, direct_body)]);
+        let mut client = client_for(Biz::Hk4eGlobal);
+        client.json_body_max = cap;
+        let build: ChunkBuild = client
+            .get_direct(&direct_server.uri())
+            .await
+            .expect("a body at exactly the cap is accepted");
+        assert_eq!(build.build_id, "build_test");
+        assert_eq!(direct_server.hits(), 1);
     }
 
     /// A retryable retcode on the first call and a real node on the second: the
