@@ -15,7 +15,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 04 | Absolute chunk-size ceiling and streamed-body timeouts | N-11, N-04 | done | Reviewed and accepted as-is |
 | 05 | Hotfix mid-body retry and retry/retcode classification | N-05, N-12, N-14 | done | Reviewed and accepted as-is |
 | 06 | Stop `FuturesOrdered` retention defeating the manifest budget | N-06 | done | Reviewed and accepted as-is |
-| 07 | Dispatcher URL construction and strict validation | N-07 | pending | |
+| 07 | Dispatcher URL construction and strict validation | N-07 | pending review | Fix reported; awaiting checkpoint review |
 | 08 | `pinned_seed` and stamp resolution strictness | N-08, N-09 | pending | |
 | 09 | CDN URL derivation, descriptor hygiene, prefetch edges | N-10, N-15, N-16 | pending | |
 | 10 | Sophon fetch small print (a)–(f) | N-20 | pending | |
@@ -106,6 +106,9 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-27 | 05–06 review | Align budget module/permit docs with the two permit retention patterns; doc-only, not done inline | open |
 | FU-28 | sweep after ckpt 3 | Consider warnings-denied rustdoc gate in CI; suggested by sweep, not done inline | open |
 | FU-29 | sweep after ckpt 3 | Decide pedantic clippy policy; suggested by sweep, not done inline | open |
+| FU-30 | 07 | Strict version-shape parsing at seed resolution so malformed server latest fails there; not done inline | open |
+| FU-31 | 07 | If textual exactness wanted: reject explicit :443 in URL validator and/or enforce recorded parameter order; not done inline | open |
+| FU-32 | 07 | Consider rejecting non-https/wrong-path templates inside URL builder itself for standalone users skipping validator; not done inline | open |
 
 ## Standing notes
 
