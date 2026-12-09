@@ -13,7 +13,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 02 | Byte caps on buffered JSON/manifest reads | N-02 | done | Reviewed and accepted as-is |
 | 03 | Entry-count bound and content validation for sophon manifests | N-03, N-13 | done | Fixed in review (wire-group count bypass repaired) |
 | 04 | Absolute chunk-size ceiling and streamed-body timeouts | N-11, N-04 | done | Reviewed and accepted as-is |
-| 05 | Hotfix mid-body retry and retry/retcode classification | N-05, N-12, N-14 | pending | |
+| 05 | Hotfix mid-body retry and retry/retcode classification | N-05, N-12, N-14 | pending review | Fix reported; awaiting checkpoint review |
 | 06 | Stop `FuturesOrdered` retention defeating the manifest budget | N-06 | pending | |
 | 07 | Dispatcher URL construction and strict validation | N-07 | pending | |
 | 08 | `pinned_seed` and stamp resolution strictness | N-08, N-09 | pending | |
@@ -94,6 +94,10 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-15 | 03–04 review | Validate file-level md5 hex shape at manifest phase; not done inline | open |
 | FU-16 | 03–04 review | Consider refusing compressed_size 0 with positive uncompressed_size at manifest phase; not done inline | open |
 | FU-17 | 03–04 review | Watch chunk-identity rule including compressed_size if shared chunks are ever recompressed differently per manifest | open |
+| FU-18 | 05 | Preserve reqwest chains in dispatch fetcher send errors (needs error-type change in dispatch leaf); not done inline | open |
+| FU-19 | 05 | Apply same send-error chain preservation to capture tool transport; not done inline | open |
+| FU-20 | 05 | Deterministic unbuildable primary hotfix URL fails without alternate; alternate-on-builder-error is a product choice; not done inline | open |
+| FU-21 | 05 | Historical research doc still describes old classifications; pointer/note for its owner; not done inline | open |
 
 ## Standing notes
 
