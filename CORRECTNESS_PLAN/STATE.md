@@ -18,7 +18,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 07 | Dispatcher URL construction and strict validation | N-07 | done | Fixed in review (explicit default port / empty userinfo rejected) |
 | 08 | `pinned_seed` and stamp resolution strictness | N-08, N-09 | done | Reviewed and accepted as-is |
 | 09 | CDN URL derivation, descriptor hygiene, prefetch edges | N-10, N-15, N-16 | pending review | Fix reported; awaiting checkpoint review |
-| 10 | Sophon fetch small print (a)–(f) | N-20 | pending | |
+| 10 | Sophon fetch small print (a)–(f) | N-20 | pending review | Fix reported; awaiting checkpoint review |
 | 11 | Fetch/retry/request-url leaf hardening | N-17, N-18, N-19, N-21 | pending | |
 | 12 | Multi-piece upward in-file copies must not corrupt their source | R-01 | pending | |
 | 13 | Temp mode fills layout gaps and always reaches full length | R-02 | pending | |
@@ -117,6 +117,10 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-38 | 09 | Mirror placement's stricter exe-stem rules at metadata load for earlier failure; not done inline | open |
 | FU-39 | 09 | Pin hash length if upstream ever fixes one; currently length-flexible by design | open |
 | FU-40 | 09 | Bound stamp-collection wait too if fetcher ever gains deadline/cancellation surface; not done inline | open |
+| FU-41 | 10 | Decide re-add policy if a build advertises two blobs for one audio field (upstream takes first match only); not done inline | open |
+| FU-42 | 10 | production_bases could take Host type directly instead of host-key string; API churn, not done inline | open |
+| FU-43 | 10 | validate_blob_id still admits control/space chars that URL layer encodes; stricter shape could be considered | open |
+| FU-44 | 10 | Historical research doc still describes pre-fix behaviour in this area; left for checkpoint process | open |
 
 ## Standing notes
 
