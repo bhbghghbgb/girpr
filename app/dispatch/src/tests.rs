@@ -7,9 +7,9 @@
 use crate::crypto::decode_base64;
 use crate::dispatch::{BytesFetcher, DispatchQuery, check_minor_version, check_response_codename};
 use crate::metadata::{
-    MAGIC_SIGNATURE, MASTER_KEY_BLOB_LEN, MASTER_KEY_BLOB_SHA256, config_file_from_stamp,
-    load_dispatch_keys, load_dispatch_keys_with_pin, master_key_from_json, pinned_seed,
-    rsa_key_from_xml, unwrap_magic_blob,
+    MAGIC_SIGNATURE, MASTER_KEY_BLOB_LEN, MASTER_KEY_BLOB_SHA256, MAX_DECOMPRESSED_METADATA_BYTES,
+    config_file_from_stamp, load_dispatch_keys, load_dispatch_keys_with_pin, master_key_from_json,
+    pinned_seed, rsa_key_from_xml, unwrap_magic_blob,
 };
 use crate::proto::{WireValue, parse_descriptor, parse_dispatch_protobuf, walk_fields};
 use crate::url::{
@@ -395,6 +395,64 @@ fn synthetic_metadata_blob_unwraps_and_the_production_pin_is_loud() {
     assert_eq!(keys.template, template_for(Region::Hk4eGlobal));
     // The pinned product path refuses the synthetic key blob.
     assert!(load_dispatch_keys(Region::Hk4eGlobal, "7.2.0", &fetcher).is_err());
+}
+
+#[test]
+fn oversized_decompressed_claim_is_rejected_without_allocating_it() {
+    // The largest claim the i64 header field can carry, over a tiny payload.
+    // It must come back as an ordinary error before the claim sizes any
+    // allocation, never as a capacity panic or an allocation abort.
+    let claimed = magic(1, compress(b"payload"), i64::MAX as usize);
+    let err = unwrap_magic_blob(&claimed, None, 0).expect_err("oversized claim");
+    assert!(matches!(err, DispatchError::Metadata(_)), "{err:?}");
+
+    // A claim just over the ceiling is rejected the same way.
+    let over = magic(1, compress(b"payload"), MAX_DECOMPRESSED_METADATA_BYTES + 1);
+    assert!(unwrap_magic_blob(&over, None, 0).is_err());
+}
+
+#[test]
+fn decompression_past_the_ceiling_is_rejected_while_streaming() {
+    // A small compressed stream that expands past the ceiling: a bomb ratio
+    // is rejected while streaming, whatever the header claims.
+    let expanded = vec![b'a'; MAX_DECOMPRESSED_METADATA_BYTES + 1];
+    let compressed = compress(&expanded);
+    assert!(compressed.len() < 16 * 1024, "fixture must be a bomb ratio");
+
+    // Honest header claiming the full expanded size.
+    let honest = magic(1, compressed.clone(), expanded.len());
+    assert!(unwrap_magic_blob(&honest, None, 0).is_err());
+
+    // Lying header claiming a small size: the stream itself crosses the
+    // ceiling, so the streaming cap must stop it.
+    let lying = magic(1, compressed, b"payload".len());
+    let err = unwrap_magic_blob(&lying, None, 0).expect_err("bomb stream");
+    assert!(
+        format!("{err}").contains("maximum"),
+        "expected the ceiling error, got {err}"
+    );
+}
+
+#[test]
+fn decompressed_exactly_at_the_ceiling_still_unwraps() {
+    let plain = vec![b'b'; MAX_DECOMPRESSED_METADATA_BYTES];
+    let blob = magic(1, compress(&plain), plain.len());
+    assert_eq!(
+        unwrap_magic_blob(&blob, None, 0).expect("at the ceiling"),
+        plain
+    );
+}
+
+#[test]
+fn negative_and_zero_decompressed_claims_are_rejected() {
+    // usize::MAX encodes as -1 in the signed header field.
+    let compressed = compress(b"x");
+    let negative = magic_sized(1, compressed.clone(), compressed.len(), usize::MAX);
+    assert!(unwrap_magic_blob(&negative, None, 0).is_err());
+
+    // Zero claimed over a non-empty stream still fails the length check.
+    let zero = magic(1, compress(b"abc"), 0);
+    assert!(unwrap_magic_blob(&zero, None, 0).is_err());
 }
 
 #[test]
