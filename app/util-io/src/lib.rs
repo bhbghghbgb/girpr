@@ -127,19 +127,53 @@ impl<T: Write + Seek> Write for Positioned<'_, T> {
 /// in the same file, so every piece is read before it is written. A short
 /// source or a read error is a hard error here, matching the old `read_exact`
 /// loop; the caller keeps its own failure vocabulary for those errors.
+///
+/// Reading a piece before writing it is enough for one piece, and for every
+/// shape whose destination is at or below the source. It is not enough when
+/// the destination sits **above** the source, the ranges overlap, and the
+/// copy spans several pieces: the first piece's write then lands on source
+/// bytes a later piece has not read yet, and those bytes are copied corrupted.
+/// That shape walks backwards from the last piece instead, so each write
+/// lands above every source byte that is still unread and the result is the
+/// source exactly as it was before the copy began.
 pub fn copy_within_bounded<T>(
     rw: &mut T,
     src: u64,
     dst: u64,
     len: u64,
     piece: &mut [u8],
-    charge: impl FnMut(u64) -> Result<()>,
-    settle: impl FnMut(u64) -> Result<()>,
+    mut charge: impl FnMut(u64) -> Result<()>,
+    mut settle: impl FnMut(u64) -> Result<()>,
 ) -> Result<()>
 where
     T: Read + Write + Seek,
 {
     if len == 0 {
+        return Ok(());
+    }
+    // The destination is above the source (`dst - src`, taken only once
+    // `dst > src` is known, so it cannot wrap), the ranges overlap
+    // (`dst - src < len`), and one piece cannot hold the whole copy. A
+    // single piece is safe forwards — it is read in full before it is
+    // written — so it keeps the forward path below, as does every other
+    // shape.
+    if !piece.is_empty() && dst > src && dst - src < len && len > piece.len() as u64 {
+        let mut remaining = len;
+        while remaining > 0 {
+            let n = remaining.min(piece.len() as u64);
+            // This piece's offset within the copied range. Walking it down
+            // from the last piece to the first keeps every write clear of
+            // the source bytes below `src + within`, which are the ones
+            // still to be read.
+            let within = remaining - n;
+            rw.seek(SeekFrom::Start(src + within))?;
+            rw.read_exact(&mut piece[..n as usize])?;
+            charge(n)?;
+            rw.seek(SeekFrom::Start(dst + within))?;
+            rw.write_all(&piece[..n as usize])?;
+            settle(n)?;
+            remaining -= n;
+        }
         return Ok(());
     }
     let mut positioned = Positioned {
@@ -311,6 +345,58 @@ mod tests {
             let mut want = original.clone();
             want[2..18].copy_from_slice(&original[8..24]);
             assert_eq!(rw.into_inner(), want);
+        }
+    }
+
+    #[test]
+    fn a_multi_piece_upward_copy_matches_a_snapshot_of_the_source() {
+        // Destination above source, ranges overlapping, and the copy spanning
+        // several pieces: an earlier piece's write lands on source bytes a
+        // later piece has not read yet, so the result must still be exactly
+        // the source as it was before the copy began.
+        let original: Vec<u8> = (0..64).map(|i| ((i * 7 + 1) % 256) as u8).collect();
+        // (piece length, source, destination, length)
+        let cases = [
+            (4usize, 0u64, 2u64, 12u64),
+            (4, 0, 1, 12),  // destination one byte above the source
+            (4, 0, 9, 12),  // destination near the end of the source range
+            (4, 5, 6, 10),  // length not a whole number of pieces
+            (8, 3, 11, 24), // a shift of exactly one piece, still overlapping
+            (8, 0, 8, 20),
+        ];
+        for (piece_len, src, dst, len) in cases {
+            let mut rw = Cursor::new(original.clone());
+            let mut piece = vec![0u8; piece_len];
+            let charged = std::cell::RefCell::new(Vec::new());
+            let settled = std::cell::RefCell::new(Vec::new());
+            copy_within_bounded(
+                &mut rw,
+                src,
+                dst,
+                len,
+                &mut piece,
+                |n| {
+                    charged.borrow_mut().push(n);
+                    Ok(())
+                },
+                |n| {
+                    settled.borrow_mut().push(n);
+                    Ok(())
+                },
+            )
+            .unwrap();
+            let mut want = original.clone();
+            want[dst as usize..(dst + len) as usize]
+                .copy_from_slice(&original[src as usize..(src + len) as usize]);
+            assert_eq!(
+                rw.into_inner(),
+                want,
+                "piece={piece_len} src={src} dst={dst} len={len}"
+            );
+            let charged = charged.into_inner();
+            let settled = settled.into_inner();
+            assert_eq!(charged, settled, "each piece is charged before it settles");
+            assert_eq!(charged.iter().sum::<u64>(), len);
         }
     }
 

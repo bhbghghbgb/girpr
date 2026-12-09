@@ -1013,8 +1013,10 @@ fn write_at(
 ///
 /// The shared leaf reads each piece before it is charged, written and settled,
 /// so a source overlapping the destination in the *file* survives its piece's
-/// write. This call site keeps the ceiling policy: `reserve_write` before the
-/// piece lands and `note_write` after it.
+/// write; when the destination sits above the source and the copy spans
+/// several pieces, the leaf walks backwards so no write lands on source bytes
+/// that are still unread. This call site keeps the ceiling policy:
+/// `reserve_write` before the piece lands and `note_write` after it.
 fn copy_within(
     ctx: &FileCtx,
     writes: &mut FileWrites,
