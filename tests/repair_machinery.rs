@@ -1159,6 +1159,65 @@ async fn a_tie_goes_to_the_ascending_order() {
     assert_eq!(rig.read("game/tie.dat"), lay_out(&spec.new[0].chunks));
 }
 
+/// An overlapping layout: A[0,100) is written before B[50,60) and C[60,70),
+/// and the later chunks win the shared bytes. The old file holds C's bytes
+/// at one offset, and where that offset sits decides C's fate:
+///
+/// - at 100, just past A's end, no earlier write overwrites the source, so
+///   the ordered tier salvages C and the file settles on the first verify —
+///   the fetch set is exactly the two patch downloads, with no redo fetch;
+/// - at 90, inside A's range, A's write overwrites the source before C is
+///   reached, so C downloads in the patch itself. It is not counted as
+///   salvaged, and the file still settles byte-exact on the first verify.
+#[tokio::test]
+async fn an_overlapping_layout_salvages_only_a_source_no_earlier_write_overwrote() {
+    let cases: [(i64, u64, Vec<&str>); 2] = [
+        (100, 1, vec!["new_a", "new_b"]),
+        (90, 0, vec!["new_a", "new_b", "new_c"]),
+    ];
+    for (source_at, salvaged, fetched) in cases {
+        let new = vec![
+            chunk("new_a", 0x41, 100, 0),
+            chunk("new_b", 0x42, 10, 50),
+            chunk("new_c", 0x43, 10, 60),
+        ];
+        let old = vec![
+            chunk("old_filler", 0x58, source_at as usize, 0),
+            chunk("old_c", 0x43, 10, source_at),
+        ];
+        let spec = FixtureSpec::new(vec![FileSpec::new("game/overlap.dat", new.clone())])
+            .with_old(vec![FileSpec::new("game/overlap.dat", old.clone())])
+            .with_disk("game/overlap.dat", lay_out(&old));
+        let rig = Rig::start(&spec).await;
+        rig.at_local_version();
+
+        let run = rig.run_lib(&["--max-ram-bytes", "0"]).await;
+        assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
+        assert_eq!(
+            run.diag.ascending,
+            Some(true),
+            "source at {source_at}: the ascending order is the one judged here"
+        );
+        assert_eq!(
+            run.diag.salvaged,
+            Some(salvaged),
+            "source at {source_at}: only a source no earlier write overwrote is salvaged"
+        );
+        assert_eq!(run.diag.salvaged_of, Some(3), "source at {source_at}");
+        assert_eq!(
+            rig.read("game/overlap.dat"),
+            lay_out(&new),
+            "source at {source_at}: the file ends at the manifest's bytes"
+        );
+        let hits: Vec<String> = fetched.iter().map(|s| s.to_string()).collect();
+        assert_eq!(
+            rig.mock.chunk_hits(),
+            hits,
+            "source at {source_at}: the patch fetches exactly these, and no redo fetch follows"
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // D5 — the trim
 // ---------------------------------------------------------------------------

@@ -590,6 +590,41 @@ mod tests {
         );
     }
 
+    /// An earlier long chunk overwrites a later chunk's source before the
+    /// later chunk is written: the scan found that source intact, but the
+    /// ordered tier cannot copy it, so the estimate counts it as a download
+    /// rather than as settled reuse.
+    #[test]
+    fn the_estimate_downloads_a_source_an_earlier_overlapping_write_overwrote() {
+        let chunks = vec![
+            chunk_at("a", "ma", 0, 100),
+            chunk_at("b", "mb", 50, 10),
+            chunk_at("c", "mc", 60, 10),
+        ];
+        let verdict = Verdict {
+            file_md5: Md5::EMPTY,
+            dest_ok: vec![false, false, false],
+            source_ok: vec![false, false, true],
+            file_len: 0,
+            modified: None,
+        };
+        // C's intact source sits at 90, inside A's [0,100): writing A first
+        // (ascending) overwrites it, and descending needs C's source at or
+        // before 60, so no direction keeps it.
+        let sources = vec![None, None, Some(90u64)];
+        assert_eq!(
+            est_file_download_bytes(
+                &chunks,
+                Some(&verdict),
+                &sources,
+                RepairMode::Auto,
+                Mode::Inplace
+            ),
+            120,
+            "every bad chunk downloads; the overwritten source settles nothing"
+        );
+    }
+
     /// The temp path writes every chunk, so a chunk that is already correct
     /// where it belongs still costs a download when its source is not intact.
     #[test]
