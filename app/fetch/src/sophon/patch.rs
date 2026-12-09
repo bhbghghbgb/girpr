@@ -681,6 +681,104 @@ mod tests {
         );
     }
 
+    /// While the first selected patch manifest is still in flight, a sibling
+    /// that answers at once stays charged against the budget instead of
+    /// freeing its slot for the next sibling: the later manifests must not
+    /// even be requested until the consumer has taken the buffered sibling.
+    /// The first reply is held by a long delay and the rest answer at once,
+    /// so the journal and the budget's byte total are the observable state
+    /// the settle loop waits on; the timeout only guards against hanging.
+    #[tokio::test]
+    async fn a_buffered_patch_sibling_keeps_its_budget_charge_until_consumed() {
+        let mut paths: Vec<String> = Vec::new();
+        let mut bodies: Vec<(Vec<u8>, String, usize)> = Vec::new();
+        for i in 0..5 {
+            let path = format!("old{i}/{}.dat", "x".repeat(100 << i));
+            let (body, md5, len) = blob(vec![tag("7.1.0", &[path.as_str()])]);
+            paths.push(path);
+            bodies.push((body, md5, len));
+        }
+        let blobs = ScriptedServer::start_routed(vec![
+            (
+                "/manifests/m0",
+                Reply::delayed(200, bodies[0].0.clone(), Duration::from_millis(1500)),
+            ),
+            ("/manifests/m1", Reply::new(200, bodies[1].0.clone())),
+            ("/manifests/m2", Reply::new(200, bodies[2].0.clone())),
+            ("/manifests/m3", Reply::new(200, bodies[3].0.clone())),
+            ("/manifests/m4", Reply::new(200, bodies[4].0.clone())),
+        ]);
+        let prefix = format!("{}/manifests", blobs.uri());
+        let fields = ["game", "extra1", "extra2", "extra3", "extra4"];
+        let build = build_server(serde_json::json!(
+            fields
+                .iter()
+                .enumerate()
+                .map(|(i, field)| descriptor(
+                    field,
+                    &format!("m{i}"),
+                    &bodies[i].1,
+                    bodies[i].2,
+                    &prefix,
+                    "",
+                ))
+                .collect::<Vec<_>>()
+        ));
+        let hyp = client_for(&build.uri());
+        let budget = ManifestBudget::new();
+        let buffered_charge = bodies[0].2 + bodies[1].2;
+        let backoff = BackoffPolicy::none();
+        let pkg = pkg();
+        let audio_langs = HashSet::new();
+        let ignore = HashSet::new();
+        let fetched = fetch_patch_deletes(&hyp, &backoff, &pkg, &audio_langs, &ignore, &budget);
+        let observed = async {
+            let settled = async {
+                while blobs.requests().len() < 2 || budget.in_flight_bytes() != buffered_charge {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+                // Quiescence check: the first reply is held for well beyond
+                // this window, so nothing may legitimately change while it
+                // is outstanding. A sibling released early would request
+                // the next manifest within this window.
+                for _ in 0..50 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    assert_eq!(
+                        blobs.requests().len(),
+                        2,
+                        "no later sibling is requested while the first is held"
+                    );
+                    assert_eq!(
+                        budget.in_flight_bytes(),
+                        buffered_charge,
+                        "the held first and the buffered sibling stay charged"
+                    );
+                }
+                assert_eq!(budget.peak_bytes(), buffered_charge);
+            };
+            tokio::time::timeout(Duration::from_secs(5), settled)
+                .await
+                .expect("the sibling settles buffered while the first is held");
+        };
+        let (got, ()) = tokio::join!(fetched, observed);
+
+        assert_eq!(
+            got.expect("every patch manifest answers"),
+            paths,
+            "the union still follows selection order"
+        );
+        assert_eq!(
+            blobs.requests().len(),
+            5,
+            "the later siblings are fetched only after the held first settles"
+        );
+        assert_eq!(
+            budget.in_flight_bytes(),
+            0,
+            "consuming every result returns every byte charge"
+        );
+    }
+
     /// The identity variant reads `build_id` / `patch_id` / `tag` off the same
     /// `getPatchBuild` body and does not issue a second request for them.
     #[tokio::test]

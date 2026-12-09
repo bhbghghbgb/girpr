@@ -592,6 +592,15 @@ mod tests {
         }
     }
 
+    /// [`meta`] with the uncompressed-size hint a test wants the budget to
+    /// charge for the body. The fetch treats the size as a hint only, so a
+    /// canned body can carry the charge of a larger manifest.
+    fn meta_sized(field: &str, id: &str, checksum: &str, hint: i64) -> ChunkManifestMeta {
+        let mut m = meta(field, id, checksum);
+        m.manifest.uncompressed_size = hint;
+        m
+    }
+
     /// A build whose manifests all download from `prefix`, in the given
     /// selection order.
     fn build(prefix: &str, manifests: Vec<ChunkManifestMeta>) -> ChunkBuild {
@@ -963,6 +972,131 @@ mod tests {
             gate.peak.load(Ordering::SeqCst),
             MAX_MANIFEST_CONCURRENCY,
             "the shared bound holds for the whole run"
+        );
+    }
+
+    /// While the first selection is held in flight, a sibling that finishes
+    /// stays charged against the budget instead of freeing its slot for the
+    /// next sibling. The first manifest is gated open, the second answers at
+    /// once, and the rest must not even be requested until the consumer has
+    /// taken the buffered sibling: resident decoded bodies are what the
+    /// budget bounds, not just fetches in flight. Distinct size hints make
+    /// the charged composition observable in the budget's byte total.
+    #[tokio::test]
+    async fn a_buffered_sibling_keeps_its_budget_charge_until_consumed() {
+        let (body, checksum) = (OK_BODY.to_vec(), OK_CHECKSUM.to_owned());
+        let slow_gate = Arc::new(InFlight::new());
+        let sibling_hits = Arc::new(AtomicUsize::new(0));
+        let later_hits = Arc::new(AtomicUsize::new(0));
+        let server = crate::test_origin::serve({
+            let slow_gate = Arc::clone(&slow_gate);
+            let sibling_hits = Arc::clone(&sibling_hits);
+            let later_hits = Arc::clone(&later_hits);
+            move |target: &str| {
+                let id = target.rsplit('/').next().unwrap_or("");
+                match id {
+                    "slow" => Some(Reply::GatedBody {
+                        body: body.clone(),
+                        gate: slow_gate.clone(),
+                    }),
+                    "s1" => {
+                        sibling_hits.fetch_add(1, Ordering::SeqCst);
+                        Some(Reply::Body(body.clone()))
+                    }
+                    "s2" | "s3" | "s4" => {
+                        later_hits.fetch_add(1, Ordering::SeqCst);
+                        Some(Reply::Body(body.clone()))
+                    }
+                    _ => None,
+                }
+            }
+        })
+        .await;
+        let build = build(
+            server.base(),
+            vec![
+                meta_sized("slow", "slow", &checksum, 1000),
+                meta_sized("s1", "s1", &checksum, 2000),
+                meta_sized("s2", "s2", &checksum, 4000),
+                meta_sized("s3", "s3", &checksum, 8000),
+                meta_sized("s4", "s4", &checksum, 16_000),
+            ],
+        );
+        let client = Client::new();
+        let budget = ManifestBudget::new();
+        let backoff = BackoffPolicy::none();
+        let empty = HashSet::new();
+        let scope = PathScope::default();
+        let fetched = fetch_latest(
+            &client,
+            &backoff,
+            &build,
+            &empty,
+            &empty,
+            &empty,
+            &scope,
+            usize::MAX,
+            budget.clone(),
+        );
+        let observed = async {
+            // The timeout is a guard against the test hanging, not a bound
+            // on the fetch: the settled state below is reached as soon as
+            // the second manifest lands.
+            let settled = async {
+                while budget.in_flight_bytes() != 1000 + 2000
+                    || sibling_hits.load(Ordering::SeqCst) == 0
+                    || slow_gate.current.load(Ordering::SeqCst) != 1
+                {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+                // Quiescence check: with the first selection provably still
+                // gated, the charged composition cannot legitimately change,
+                // so every later sample must read the same. A sibling
+                // released early would request the next manifest within
+                // this window and change both counts.
+                for _ in 0..50 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    assert_eq!(
+                        later_hits.load(Ordering::SeqCst),
+                        0,
+                        "no later sibling is requested while the first is held"
+                    );
+                    assert_eq!(
+                        budget.in_flight_bytes(),
+                        1000 + 2000,
+                        "the held first and the buffered sibling stay charged"
+                    );
+                    assert_eq!(slow_gate.current.load(Ordering::SeqCst), 1);
+                }
+                assert_eq!(
+                    budget.peak_bytes(),
+                    1000 + 2000,
+                    "only the held first and the buffered sibling were ever charged"
+                );
+            };
+            tokio::time::timeout(Duration::from_secs(5), settled)
+                .await
+                .expect("the sibling settles buffered while the first is held");
+            let _ = slow_gate.release.send(true);
+        };
+        let (manifests, ()) = tokio::join!(fetched, observed);
+
+        assert_eq!(
+            manifests
+                .expect("every manifest answers once released")
+                .len(),
+            5
+        );
+        assert_eq!(sibling_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            later_hits.load(Ordering::SeqCst),
+            3,
+            "the later siblings are fetched only after the held first settles"
+        );
+        assert_eq!(
+            budget.in_flight_bytes(),
+            0,
+            "consuming every result returns every byte charge"
         );
     }
 
