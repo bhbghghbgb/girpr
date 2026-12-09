@@ -1854,6 +1854,43 @@ mod tests {
         assert_eq!(std::fs::read(&long_out).unwrap(), good);
     }
 
+    /// The fresh temp check reads a negative declared size as no bytes,
+    /// like the promote gate and the other writer: an empty file carrying
+    /// the empty digest skips against it.
+    #[tokio::test]
+    async fn a_negative_declared_size_skips_an_empty_fresh_check() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "negative_size_fresh");
+        let path = dir.join("f.dat");
+        let tmp = dir.join("f.dat_tmp");
+        std::fs::write(&path, b"").unwrap();
+        let file = PlannedFile {
+            rel: "f.dat".into(),
+            size: -1,
+            md5: Md5::EMPTY.to_hex(),
+            url_prefix: Arc::from(""),
+            chunks: Vec::new(),
+        };
+        let mut ctx = test_ctx();
+        ctx.dry_run = true;
+
+        let base = crate::sophon::stream::url_base("http://chunk.test/build").expect("base url");
+        let outcome = attempt_temp(
+            &ctx,
+            FileId::new(0),
+            &file,
+            &base,
+            &tmp,
+            &path,
+            &mut FileWrites::default(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            matches!(outcome, Inplace::Skipped),
+            "an empty file satisfies a no-bytes declaration"
+        );
+    }
+
     /// A reuse entry with a negative offset is no candidate: the chunk
     /// downloads instead of seeking to the widened huge offset.
     #[test]
