@@ -220,15 +220,14 @@ fn open_and_scan(
         Err(e) => {
             // The target cannot be opened for writing. That is not a failed
             // file: the temp path does not need write access to the target,
-            // so the repair still happens — through the other path.
-            // `%format!("{e:#}")` would build the error chain even when debug
-            // is off; render it only for a listening subscriber.
-            if tracing::enabled!(tracing::Level::DEBUG) {
-                tracing::debug!(error = %format!("{e:#}"), "in-place open failed");
-            }
-            return Ok(OpenScan::Finished(Inplace::Unavailable(
-                "the target cannot be opened for writing",
-            )));
+            // so the repair still happens — through the other path. The
+            // reason carries the failure itself: the caller's fallback
+            // warning is the user's only sight of it, and the chain there
+            // is one line ("open for writing <path>: Access is denied"),
+            // not a debug-only detail.
+            return Ok(OpenScan::Finished(Inplace::Unavailable(format!(
+                "the target cannot be opened for writing: {e:#}"
+            ))));
         }
     };
 
@@ -1273,6 +1272,40 @@ mod tests {
         {
             OpenScan::Finished(Inplace::Skipped) => {}
             _ => panic!("a declared empty file with the empty digest is skipped"),
+        }
+    }
+
+    /// The fallback reason the caller warns with carries the open failure
+    /// itself, not just that the target could not be opened: a directory
+    /// where the file belongs cannot be opened for writing on any host,
+    /// and the chain names the path that refused.
+    #[test]
+    fn an_unopenable_target_names_the_failure_in_the_fallback_reason() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_inplace", "unavailable_reason");
+        let target = dir.join("foo.dat");
+        std::fs::create_dir_all(&target).unwrap();
+        let file = PlannedFile {
+            rel: "foo.dat".into(),
+            size: 10,
+            md5: Md5::EMPTY.to_hex(),
+            url_prefix: Arc::from(""),
+            chunks: Vec::new(),
+        };
+        let mut ctx = test_ctx(None);
+        ctx.dry_run = false;
+        match open_and_scan(&ctx, FileId::new(0), &file, &target, &[], &[], &[]) {
+            Ok(OpenScan::Finished(Inplace::Unavailable(reason))) => {
+                assert!(
+                    reason.contains("the target cannot be opened for writing"),
+                    "{reason}"
+                );
+                assert!(
+                    reason.contains(&target.display().to_string()),
+                    "the reason names the refusing path: {reason}"
+                );
+            }
+            Ok(_) => panic!("a directory cannot be opened for writing"),
+            Err(e) => panic!("an unopenable target falls back, not fails: {e:#}"),
         }
     }
 

@@ -21,7 +21,7 @@ use girpr_persistent_plan::PersistentAsset;
 use girpr_repair_plan::{FileId, LocalChunkMap, RepairPlan};
 use tracing::Instrument;
 
-use super::diagnostics::DiagnosticsOwner;
+use super::diagnostics::{DiagnosticsOwner, record_unhandled_fold_outcome};
 use super::file::{self, ChunkStats, FileCtx, Repaired};
 use super::install_run_limits;
 use super::persistent::PersistentState;
@@ -700,9 +700,36 @@ fn fold(
             tallies.persistent_failed += 1;
         }
         (Unit::PersistentAsset(_), UnitOutcome::DryRun | UnitOutcome::Stopped) => {}
-        // Check units are folded in the check branch of `run_units`; the
-        // repair window never carries one.
-        _ => {}
+        // Combinations the dispatch never produces: `dispatch_unit` answers
+        // every combination this fold is called with (check units fold in
+        // the check branch of `run_units`, and a repaired base file always
+        // carries its chunk stats). These used to fold silently — no
+        // counter moved for the unit — so they are counted and logged, and
+        // loudly unreachable in debug builds: a future dispatch change
+        // grows this counter instead of dropping outcomes on the floor.
+        (Unit::PersistentBlock, _)
+        | (Unit::GameFile(_), UnitOutcome::Repaired(UnitStats { chunk: None })) => {
+            record_unhandled_fold_outcome();
+            let unit_kind = match unit {
+                Unit::GameFile(_) => "game file",
+                Unit::PersistentAsset(_) => "persistent asset",
+                Unit::PersistentBlock => "persistent block",
+            };
+            let outcome_kind = match outcome {
+                UnitOutcome::Skipped => "skipped",
+                UnitOutcome::Repaired(_) => "repaired without chunk stats",
+                UnitOutcome::DryRun => "dry run",
+                UnitOutcome::Stopped => "stopped",
+                UnitOutcome::Failed(_) => "failed",
+            };
+            tracing::error!(
+                unit = unit_kind,
+                outcome = outcome_kind,
+                "unhandled unit outcome reached the repair fold; no counter moved"
+            );
+            #[cfg(debug_assertions)]
+            unreachable!("unhandled unit outcome reached the repair fold");
+        }
     }
 }
 
@@ -769,6 +796,70 @@ mod tests {
             persistent,
             recorder: None,
         }
+    }
+
+    /// A combination the dispatch never produces (a repaired base file with
+    /// no chunk stats) reaching the fold is counted instead of folding
+    /// silently, and in debug builds it is loudly unreachable. The context
+    /// is built only to satisfy the call; the arm reads nothing from it.
+    #[test]
+    fn an_unhandled_unit_outcome_is_counted_not_silent() {
+        crate::repair::diagnostics::take();
+        let summary = Arc::new(Summary::new());
+        let ctx = UnitCtx {
+            file: Arc::new(FileCtx {
+                game_dir: PathBuf::new(),
+                root: None,
+                http: reqwest::Client::new(),
+                decoders: Arc::new(girpr_fetch::sophon::DecodePool::new()),
+                plan: Arc::new(RepairPlan::from_files("", Vec::new())),
+                local_map: Arc::new(LocalChunkMap::new()),
+                scan: None,
+                summary: Arc::clone(&summary),
+                recorder: None,
+                dry_run: false,
+                repair_mode: girpr_repair_policy::RepairMode::Auto,
+                chunk_window: crate::repair::file::CHUNK_FETCH_WINDOW,
+                backoff: BackoffPolicy::none(),
+            }),
+            http: reqwest::Client::new(),
+            game_dir: PathBuf::new(),
+            exe_file_name: "GenshinImpact.exe".into(),
+            persistent: None,
+            assets: Arc::from(Vec::<PersistentAsset>::new()),
+            summary: Arc::clone(&summary),
+            backoff: BackoffPolicy::none(),
+            dry_run: false,
+            output: OutputFormat::Text,
+            jobs: 1,
+        };
+        let mut tallies = Tallies::default();
+        let folded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            fold(
+                &Unit::GameFile(0),
+                &UnitOutcome::Repaired(UnitStats::default()),
+                &ctx,
+                &summary,
+                &mut tallies,
+            );
+        }));
+        #[cfg(debug_assertions)]
+        assert!(
+            folded.is_err(),
+            "an unhandled outcome is loudly unreachable in debug builds"
+        );
+        #[cfg(not(debug_assertions))]
+        assert!(folded.is_ok(), "the fold counts and logs, then returns");
+        assert_eq!(
+            crate::repair::diagnostics::take().unhandled_fold_outcomes,
+            1,
+            "the unhandled outcome is counted, not silent"
+        );
+        assert_eq!(
+            tallies.persistent_repaired + tallies.persistent_failed,
+            0,
+            "no persistent tally moves for a base-file outcome"
+        );
     }
 
     /// A persistent unit that panics on the blocking pool surfaces as one

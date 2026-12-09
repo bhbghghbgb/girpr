@@ -896,7 +896,7 @@ pub(super) async fn repair_one_file(ctx: &FileCtx, idx: usize) -> Result<Repaire
                     // write access to the target. The switch is permanent for this
                     // file — an attempt is not spent on it.
                     Ok(Inplace::Unavailable(reason)) => {
-                        tracing::warn!(file = %file.rel, reason, "cannot write the target in place -> writing it through a temp file");
+                        tracing::warn!(file = %file.rel, reason = %reason, "cannot write the target in place -> writing it through a temp file");
                         state.mode = Mode::Temp;
                         state.inplace = false;
                         continue;
@@ -955,8 +955,9 @@ enum Inplace {
     /// The file was repaired.
     Repaired(ChunkStats),
     /// This path cannot run for this file; the caller should use the other
-    /// one. The reason is for the log.
-    Unavailable(&'static str),
+    /// one. The reason is for the log, and carries the failure that decided
+    /// it — the caller's fallback warning is the user's sight of it.
+    Unavailable(String),
 }
 
 /// A write that passed its gate.
