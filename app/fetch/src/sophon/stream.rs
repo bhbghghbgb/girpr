@@ -42,7 +42,13 @@ pub async fn fetch_manifest(
         meta.manifest.checksum.as_str(),
         meta.manifest.uncompressed_size,
         |raw, attempt| {
+            // Count the repeated entries on the wire before prost allocates
+            // one struct per entry: the byte ceilings above bound the
+            // decompressed size, but an empty entry costs two wire bytes and
+            // a whole struct of heap, so the count needs its own bound.
+            ensure_chunk_manifest_entry_counts(raw)?;
             let m = SophonChunkManifest::decode(raw).context("protobuf decode manifest")?;
+            ensure_chunk_manifest_decoded_counts(&m)?;
             let (files, chunks): (usize, usize) = (
                 m.chuncks.len(),
                 m.chuncks.iter().map(|f| f.chunks.len()).sum(),
@@ -152,6 +158,34 @@ const MAX_MANIFEST_BYTES: u64 = 64 << 20;
 /// crosses it is refused at the piece that crossed.
 const MAX_MANIFEST_COMPRESSED: u64 = 64 << 20;
 
+/// Hard ceilings on the entry counts one decoded manifest may carry.
+///
+/// The byte ceilings bound decompressed *bytes*, not entries, and the two
+/// differ by the struct each entry becomes: an empty chunk entry is two wire
+/// bytes but a whole `SophonChunk` of heap, so a body inside the 64 MiB byte
+/// cap could otherwise decode toward gigabytes of retained structs before
+/// any count is ever looked at.
+///
+/// The caps sit well above the largest measured manifest — build 7.1.0's
+/// `game` manifest declares 2,744 files and 113,610 chunks in its `getBuild`
+/// stats — while keeping one manifest's retained structs to roughly a
+/// hundred MiB. They are counted on the wire before decoding (see
+/// [`ensure_chunk_manifest_entry_counts`]), so a body over a cap is refused
+/// without the proportional allocation, and re-checked on the decoded value
+/// as a belt over whatever the wire walk could not see.
+const MAX_MANIFEST_FILES: usize = 1 << 18;
+const MAX_MANIFEST_CHUNKS: usize = 1 << 20;
+
+/// Hard ceiling on the repeated entries one decoded patch manifest may carry,
+/// summed over every repeated field in the message.
+///
+/// A patch manifest is far smaller than a chunk manifest in legitimate
+/// traffic (a handful of delete tags, each listing the files a version
+/// dropped), so the chunk manifest's chunk cap is already generous here; the
+/// point is the same one as [`MAX_MANIFEST_CHUNKS`] — entries are counted
+/// before the structs they become are allocated.
+pub(crate) const MAX_PATCH_ENTRIES: usize = 1 << 20;
+
 /// The capacity to give the manifest's decoded buffer, from the size the API
 /// reported.
 ///
@@ -159,6 +193,249 @@ const MAX_MANIFEST_COMPRESSED: u64 = 64 << 20;
 /// costs a reallocation, not a crash, and the real size is reached by growth.
 pub(crate) fn manifest_size_hint(reported: i64) -> usize {
     reported.clamp(0, MANIFEST_INITIAL_CAPACITY as i64) as usize
+}
+
+/// One field of a protobuf wire walk: its number, wire type, and — for a
+/// length-delimited field — the payload slice it names.
+struct WireField<'a> {
+    number: u64,
+    wire_type: u64,
+    payload: &'a [u8],
+}
+
+/// Read one base-128 varint at `pos`, advancing past it.
+///
+/// Ten bytes is the most an `int64` varint can occupy; a longer run, or one
+/// cut off by the end of the buffer, is malformed and stops the walk. The
+/// caller treats a stopped walk as "let the decoder report it" rather than
+/// as its own error (see [`next_wire_field`]).
+fn read_wire_varint(bytes: &[u8], pos: &mut usize) -> Option<u64> {
+    let mut value = 0u64;
+    for i in 0..10 {
+        let byte = *bytes.get(*pos)?;
+        *pos += 1;
+        // The tenth byte contributes only its lowest bit at shift 63; any
+        // higher bits it carries would overflow the `u64`, so mask to the
+        // one bit that fits. A length built from such a varint then fails
+        // its bounds check below and stops the walk the same way.
+        let bits = if i == 9 {
+            u64::from(byte & 0x01)
+        } else {
+            u64::from(byte & 0x7f) << (7 * i)
+        };
+        value |= bits;
+        if byte & 0x80 == 0 {
+            return Some(value);
+        }
+    }
+    None
+}
+
+/// The next field in a wire-format walk, or `None` at the end of the buffer
+/// or at the first malformed field.
+///
+/// Malformed covers a truncated varint, a length that runs past the buffer,
+/// a zero field number, and a wire type outside the four scalar kinds. The
+/// walk stops there and the caller stops counting: every entry counted so
+/// far was already checked against its cap, and the protobuf decoder —
+/// which runs next and reports the malformed bytes properly — can only
+/// allocate for the entries the walk already bounded before it reaches the
+/// same bad field. That deferral keeps one error wording for undecodable
+/// bytes instead of a second one invented here.
+fn next_wire_field<'a>(bytes: &'a [u8], pos: &mut usize) -> Option<WireField<'a>> {
+    let tag = read_wire_varint(bytes, pos)?;
+    let (number, wire_type) = (tag >> 3, tag & 0x07);
+    if number == 0 {
+        return None;
+    }
+    let payload: &'a [u8] = match wire_type {
+        // Varint: read and discard.
+        0 => {
+            read_wire_varint(bytes, pos)?;
+            &[]
+        }
+        // Fixed 64-bit and fixed 32-bit: skip the bytes.
+        1 => {
+            let end = pos.checked_add(8)?;
+            bytes.get(*pos..end)?;
+            *pos = end;
+            &[]
+        }
+        // Length-delimited: the payload is the slice the length names.
+        2 => {
+            let len = usize::try_from(read_wire_varint(bytes, pos)?).ok()?;
+            let end = pos.checked_add(len)?;
+            let payload = bytes.get(*pos..end)?;
+            *pos = end;
+            payload
+        }
+        5 => {
+            let end = pos.checked_add(4)?;
+            bytes.get(*pos..end)?;
+            *pos = end;
+            &[]
+        }
+        // Groups and the reserved wire types 6 and 7 are not fields this
+        // walk (or the decoder) accepts; stop and defer.
+        _ => return None,
+    };
+    Some(WireField {
+        number,
+        wire_type,
+        payload,
+    })
+}
+
+/// Count a chunk manifest's file and chunk entries on the wire, before any
+/// struct is allocated for them.
+///
+/// Only the two repeated message fields are descended into — `chuncks`
+/// (field 1 of the manifest) and `chunks` (field 2 of a file entry); every
+/// other field is skipped by length, so a string payload is never mistaken
+/// for structure. Counting stops at the first malformed field for the
+/// reason [`next_wire_field`] gives.
+fn ensure_chunk_manifest_entry_counts_with_caps(
+    raw: &[u8],
+    max_files: usize,
+    max_chunks: usize,
+) -> Result<()> {
+    let mut files = 0usize;
+    let mut chunks = 0usize;
+    let mut pos = 0usize;
+    while let Some(field) = next_wire_field(raw, &mut pos) {
+        if field.number != 1 || field.wire_type != 2 {
+            continue;
+        }
+        files += 1;
+        anyhow::ensure!(
+            files <= max_files,
+            "manifest file entry count {files} exceeds the maximum of {max_files}"
+        );
+        let mut inner = 0usize;
+        while let Some(chunk_field) = next_wire_field(field.payload, &mut inner) {
+            if chunk_field.number != 2 || chunk_field.wire_type != 2 {
+                continue;
+            }
+            chunks += 1;
+            anyhow::ensure!(
+                chunks <= max_chunks,
+                "manifest chunk entry count {chunks} exceeds the maximum of {max_chunks}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// [`ensure_chunk_manifest_entry_counts_with_caps`] at the production caps.
+fn ensure_chunk_manifest_entry_counts(raw: &[u8]) -> Result<()> {
+    ensure_chunk_manifest_entry_counts_with_caps(raw, MAX_MANIFEST_FILES, MAX_MANIFEST_CHUNKS)
+}
+
+/// The decoded half of the count bound: the same caps applied to the value
+/// prost actually built, in case the wire walk stopped early on a field it
+/// declined to interpret.
+fn ensure_chunk_manifest_decoded_counts(manifest: &SophonChunkManifest) -> Result<()> {
+    anyhow::ensure!(
+        manifest.chuncks.len() <= MAX_MANIFEST_FILES,
+        "manifest file entry count {} exceeds the maximum of {MAX_MANIFEST_FILES}",
+        manifest.chuncks.len()
+    );
+    let chunks = manifest
+        .chuncks
+        .iter()
+        .map(|f| f.chunks.len())
+        .fold(0usize, usize::saturating_add);
+    anyhow::ensure!(
+        chunks <= MAX_MANIFEST_CHUNKS,
+        "manifest chunk entry count {chunks} exceeds the maximum of {MAX_MANIFEST_CHUNKS}"
+    );
+    Ok(())
+}
+
+/// Count a patch manifest's repeated entries on the wire, before any struct
+/// is allocated for them.
+///
+/// Every repeated field contributes to the one aggregate: patch files
+/// (field 1) and the patch infos inside them (field 4), delete tags
+/// (field 2) and the delete files inside their collections (collection
+/// field 1). The count is summed because each kind becomes heap in a
+/// different struct, and it is the sum a hostile body inflates. As with the
+/// chunk walk, counting stops at the first malformed field and the decoder
+/// reports the bytes.
+pub(crate) fn ensure_patch_manifest_entry_counts(raw: &[u8]) -> Result<()> {
+    ensure_patch_manifest_entry_counts_with_cap(raw, MAX_PATCH_ENTRIES)
+}
+
+fn ensure_patch_manifest_entry_counts_with_cap(raw: &[u8], max_entries: usize) -> Result<()> {
+    let mut entries = 0usize;
+    let count = |entries: &mut usize| -> Result<()> {
+        *entries += 1;
+        anyhow::ensure!(
+            *entries <= max_entries,
+            "patch manifest entry count {entries} exceeds the maximum of {max_entries}"
+        );
+        Ok(())
+    };
+    let mut pos = 0usize;
+    while let Some(field) = next_wire_field(raw, &mut pos) {
+        match (field.number, field.wire_type) {
+            // A patch file, and the patch infos repeated inside it.
+            (1, 2) => {
+                count(&mut entries)?;
+                let mut inner = 0usize;
+                while let Some(info_field) = next_wire_field(field.payload, &mut inner) {
+                    if info_field.number == 4 && info_field.wire_type == 2 {
+                        count(&mut entries)?;
+                    }
+                }
+            }
+            // A delete tag, and the delete files repeated inside its
+            // collection (the collection itself is a singular field, but
+            // every occurrence on the wire is descended into, so repeated
+            // occurrences cannot smuggle entries past the count).
+            (2, 2) => {
+                count(&mut entries)?;
+                let mut inner = 0usize;
+                while let Some(tag_field) = next_wire_field(field.payload, &mut inner) {
+                    if tag_field.number != 2 || tag_field.wire_type != 2 {
+                        continue;
+                    }
+                    let mut collection = 0usize;
+                    while let Some(file_field) = next_wire_field(tag_field.payload, &mut collection)
+                    {
+                        if file_field.number == 1 && file_field.wire_type == 2 {
+                            count(&mut entries)?;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// The decoded half of the patch count bound, summed over every repeated
+/// field the way the wire walk sums them.
+pub(crate) fn ensure_patch_manifest_decoded_counts(
+    manifest: &girpr_proto::SophonPatchManifest,
+) -> Result<()> {
+    let mut entries = manifest
+        .patches
+        .iter()
+        .map(|f| f.patches.len().saturating_add(1))
+        .fold(0usize, usize::saturating_add);
+    for tag in &manifest.delete_tags {
+        entries = entries.saturating_add(1);
+        if let Some(collection) = &tag.delete_collection {
+            entries = entries.saturating_add(collection.delete_files.len());
+        }
+    }
+    anyhow::ensure!(
+        entries <= MAX_PATCH_ENTRIES,
+        "patch manifest entry count {entries} exceeds the maximum of {MAX_PATCH_ENTRIES}"
+    );
+    Ok(())
 }
 
 /// One attempt at a verified manifest fetch. See [`fetch_verified_blob`] for
@@ -1553,6 +1830,147 @@ mod tests {
             server.hits().await,
             0,
             "no request was sent for a hostile id"
+        );
+    }
+
+    /// Append one base-128 varint to `out` (test wire crafting).
+    fn wire_varint(mut value: u64, out: &mut Vec<u8>) {
+        loop {
+            let byte = (value & 0x7f) as u8;
+            value >>= 7;
+            if value == 0 {
+                out.push(byte);
+                break;
+            }
+            out.push(byte | 0x80);
+        }
+    }
+
+    /// Append one length-delimited field to `out` (test wire crafting).
+    fn wire_len_field(number: u64, payload: &[u8], out: &mut Vec<u8>) {
+        wire_varint((number << 3) | 2, out);
+        wire_varint(payload.len() as u64, out);
+        out.extend_from_slice(payload);
+    }
+
+    /// A manifest holding one file entry with `empty_chunks` empty chunk
+    /// entries: two wire bytes apiece, the cheapest entry a body can carry.
+    fn chunk_bomb_raw(empty_chunks: usize) -> Vec<u8> {
+        let mut file = Vec::new();
+        for _ in 0..empty_chunks {
+            wire_len_field(2, &[], &mut file);
+        }
+        let mut raw = Vec::new();
+        wire_len_field(1, &file, &mut raw);
+        raw
+    }
+
+    /// The wire walk counts both repeated fields against their caps, accepts
+    /// a normally encoded manifest, and stops quietly at malformed bytes so
+    /// the decoder keeps the one error wording for them.
+    #[test]
+    fn entry_counts_are_bounded_on_the_wire_before_decode() {
+        let raw = chunk_bomb_raw(4);
+        assert_eq!(raw.len(), 10, "four empty chunks are 2 wire bytes each");
+        assert!(
+            ensure_chunk_manifest_entry_counts_with_caps(&raw, 8, 4).is_ok(),
+            "exactly at the cap is admitted"
+        );
+        let err = ensure_chunk_manifest_entry_counts_with_caps(&raw, 8, 3)
+            .expect_err("one past the chunk cap is refused");
+        assert!(
+            format!("{err:#}").contains("chunk entry count 4"),
+            "{err:#}"
+        );
+
+        let mut two_files = Vec::new();
+        wire_len_field(1, &[], &mut two_files);
+        wire_len_field(1, &[], &mut two_files);
+        let err = ensure_chunk_manifest_entry_counts_with_caps(&two_files, 1, 8)
+            .expect_err("one past the file cap is refused");
+        assert!(format!("{err:#}").contains("file entry count 2"), "{err:#}");
+
+        // The patch walk sums every repeated field into one aggregate: two
+        // tags apiece holding one empty delete file apiece is four entries,
+        // so a cap of three refuses it and four admits it.
+        let mut patch = Vec::new();
+        for _ in 0..2 {
+            let mut collection = Vec::new();
+            wire_len_field(1, &[], &mut collection);
+            let mut tag = Vec::new();
+            wire_len_field(2, &collection, &mut tag);
+            wire_len_field(2, &tag, &mut patch);
+        }
+        assert!(ensure_patch_manifest_entry_counts_with_cap(&patch, 4).is_ok());
+        let err = ensure_patch_manifest_entry_counts_with_cap(&patch, 3)
+            .expect_err("one past the aggregate cap is refused");
+        assert!(
+            format!("{err:#}").contains("patch manifest entry count 4"),
+            "{err:#}"
+        );
+
+        // A normally encoded manifest passes at the production caps, and
+        // malformed bytes stop the walk without an error of their own: the
+        // decoder that runs next is the one that reports them.
+        let manifest = SophonChunkManifest {
+            chuncks: vec![SophonChunkFile {
+                file: "a/b.dat".into(),
+                chunks: vec![SophonChunk {
+                    id: "abc".into(),
+                    uncompressed_md5: "d41d8cd98f00b204e9800998ecf8427e".into(),
+                    offset: 0,
+                    compressed_size: 10,
+                    uncompressed_size: 20,
+                    unknown_field6: 0,
+                    compressed_md5: "x".into(),
+                }],
+                is_folder: false,
+                size: 20,
+                md5: "d41d8cd98f00b204e9800998ecf8427e".into(),
+            }],
+        };
+        let mut encoded = Vec::new();
+        manifest.encode(&mut encoded).expect("prost encode");
+        assert!(ensure_chunk_manifest_entry_counts(&encoded).is_ok());
+        assert!(
+            ensure_chunk_manifest_entry_counts(b"\x0f").is_ok(),
+            "a malformed walk stops and defers to the decoder"
+        );
+        assert!(
+            SophonChunkManifest::decode(&b"\x0f"[..]).is_err(),
+            "and the decoder does refuse those bytes"
+        );
+    }
+
+    /// A body carrying more empty chunk entries than the cap is refused with
+    /// the count error on the first attempt — before the decoder runs, which
+    /// the trailing garbage byte proves: undecodable bytes would have
+    /// reported as a protobuf failure instead. The refusal is fatal because
+    /// the verified bytes cannot become acceptable on a retry.
+    #[tokio::test]
+    async fn a_chunk_count_bomb_is_refused_before_decode_without_a_retry() {
+        let mut raw = chunk_bomb_raw(MAX_MANIFEST_CHUNKS + 1);
+        raw.push(0x0f); // invalid wire type 7: decode would fail on this
+        let server = serve_frame(frame(&raw));
+        let mut meta = manifest_meta(&server.uri());
+        meta.manifest.checksum = girpr_util_hash::md5::md5_digest(&raw).to_hex();
+        let err = fetch_manifest(&reqwest::Client::new(), &BackoffPolicy::none(), &meta)
+            .await
+            .expect_err("an entry-count bomb is refused");
+        assert_eq!(
+            server.hits(),
+            1,
+            "verified bytes cannot be fixed by re-requesting them"
+        );
+        let chain = format!("{err:#}");
+        assert!(chain.contains("chunk entry count"), "{chain}");
+        assert!(
+            !chain.contains("protobuf decode"),
+            "the count check ran before the decoder: {chain}"
+        );
+        assert!(
+            !chain.contains("after 5 attempts"),
+            "a fatal answer must not be dressed up as exhaustion: {chain}"
         );
     }
 }

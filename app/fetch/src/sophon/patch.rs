@@ -33,7 +33,9 @@ use crate::budget::{ManifestBudget, ManifestPriority};
 use crate::hyp::{GameBranchPackage, HypClient, PatchBuild, PatchBuildIdentity};
 use crate::retry::BackoffPolicy;
 use crate::sophon::filter::select_patch_manifests;
-use crate::sophon::stream::fetch_verified_blob;
+use crate::sophon::stream::{
+    ensure_patch_manifest_decoded_counts, ensure_patch_manifest_entry_counts, fetch_verified_blob,
+};
 
 /// The union of every path under `delete_tags -> delete_collection ->
 /// delete_files` in the patch build's selected manifests.
@@ -116,7 +118,14 @@ async fn deletes_from_build(
                     meta.manifest.checksum.as_str(),
                     meta.manifest.uncompressed_size,
                     |bytes, _attempt| {
-                        SophonPatchManifest::decode(bytes).context("protobuf decode patch manifest")
+                        // The same entry-count bound as the chunk manifest,
+                        // counted on the wire before decoding allocates a
+                        // struct per entry (see the stream module).
+                        ensure_patch_manifest_entry_counts(bytes)?;
+                        let parsed = SophonPatchManifest::decode(bytes)
+                            .context("protobuf decode patch manifest")?;
+                        ensure_patch_manifest_decoded_counts(&parsed)?;
+                        Ok(parsed)
                     },
                 )
                 .await
@@ -704,6 +713,75 @@ mod tests {
             build.requests().len(),
             1,
             "one getPatchBuild request, not two"
+        );
+    }
+
+    /// A patch manifest carrying more repeated entries than the cap — one
+    /// delete tag whose collection repeats an empty delete file — is refused
+    /// with the count error on the first request, before the decoder
+    /// allocates a struct per entry. The bytes are crafted on the wire by
+    /// hand: building them as structs would allocate the very heap the cap
+    /// exists to refuse.
+    #[tokio::test]
+    async fn a_patch_entry_count_bomb_is_refused_before_decode() {
+        fn varint(mut value: u64, out: &mut Vec<u8>) {
+            loop {
+                let byte = (value & 0x7f) as u8;
+                value >>= 7;
+                if value == 0 {
+                    out.push(byte);
+                    break;
+                }
+                out.push(byte | 0x80);
+            }
+        }
+        fn len_field(number: u64, payload: &[u8], out: &mut Vec<u8>) {
+            varint((number << 3) | 2, out);
+            varint(payload.len() as u64, out);
+            out.extend_from_slice(payload);
+        }
+
+        let cap = crate::sophon::stream::MAX_PATCH_ENTRIES;
+        let mut collection = Vec::with_capacity(cap * 2);
+        for _ in 0..cap {
+            len_field(1, &[], &mut collection);
+        }
+        let mut tag = Vec::new();
+        len_field(2, &collection, &mut tag);
+        let mut raw = Vec::new();
+        len_field(2, &tag, &mut raw);
+
+        let body = zstd::encode_all(raw.as_slice(), 1).expect("zstd");
+        let checksum = girpr_util_hash::md5::md5_digest(&raw).to_hex();
+        let blobs = server(vec![Reply::new(200, body)]);
+        let build = build_server(serde_json::json!([descriptor(
+            "game",
+            "m_game",
+            &checksum,
+            raw.len(),
+            &format!("{}/m", blobs.uri()),
+            ""
+        ),]));
+        let err = fetch_patch_deletes(
+            &client_for(&build.uri()),
+            &BackoffPolicy::none(),
+            &pkg(),
+            &HashSet::new(),
+            &HashSet::new(),
+            &ManifestBudget::new(),
+        )
+        .await
+        .expect_err("an entry-count bomb must never yield deletes");
+        let chain = format!("{err:#}");
+        assert!(chain.contains("entry count"), "{chain}");
+        assert!(
+            !chain.contains("after 5 attempts"),
+            "a fatal answer must not be dressed up as exhaustion: {chain}"
+        );
+        assert_eq!(
+            blobs.requests().len(),
+            1,
+            "the verified body is not retried"
         );
     }
 
