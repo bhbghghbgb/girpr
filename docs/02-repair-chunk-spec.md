@@ -152,7 +152,15 @@ For each latest file `F{path,size,md5,chunks[]}`:
   error (exit `2`) **before any mode runs**, including `--check-only`,
   `--dry-run` and `--print-plan`. A zero-size chunk is still allowed and is
   dropped from the work list; a negative one is refused, not dropped. An entry
-  the filters exclude cannot block the rest of the plan.
+  the filters exclude cannot block the rest of the plan. The same eligibility
+  decides the manifest-phase content validation (Step 3): a surviving entry
+  whose chunk declares a negative `compressed_size`, an `uncompressed_md5`
+  that is not a 32-digit digest, an empty id, or an identity conflicting with
+  another entry carrying the same chunk id — or the same range under a
+  different digest — is refused there as a metadata error, before any write.
+  A gap or a partial overlap is not refused: the writers zero-fill the gap
+  and let the later chunk win the shared range, judged by the whole-file
+  digest either way.
 - `local_F` = same `path` in local build manifest (may be absent/different).
 - Build `chunk_plan[]`: for each chunk `C{offset,uncompressed_size,uncompressed_md5}`:
   `reuse = (local_F contains chunk with same (uncompressed_md5, uncompressed_size))`

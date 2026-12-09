@@ -20,14 +20,25 @@
 //! error `fetch_latest` reports do not depend on completion order. Once the
 //! first failure in selection order is settled, the remaining fetches are
 //! dropped instead of waited out.
+//!
+//! Each latest manifest's content is validated as it lands (see
+//! [`LatestManifestContent`]): an entry this run will plan whose chunk sizes,
+//! digest spelling or chunk identity cannot describe the bytes the manifest
+//! claims is a metadata error here, before any file is written, instead of
+//! a whole-file digest failure after the in-place writes. Eligibility is
+//! the plan build's own, so an entry the run would not touch cannot refuse
+//! the run here either.
 
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
 use anyhow::Context;
 use futures_util::stream::{FuturesOrdered, StreamExt};
-use girpr_repair_plan::LocalChunkMap;
+use girpr_chunk_layout::{RangeProblem, check_range_within};
+use girpr_repair_plan::{LocalChunkMap, PathScope};
 use reqwest::Client;
 use tokio::sync::Semaphore;
 
@@ -168,6 +179,171 @@ impl<'a> ManifestFetches<'a> {
     }
 }
 
+/// Cross-manifest state for validating the latest manifests' content.
+///
+/// One validator spans the whole fan-out because two of its rules are
+/// join-wide: a file path's first occurrence wins (the same dedup the plan
+/// build applies, in the same selection order), and a chunk id names one
+/// blob under the build, so every entry carrying that id must describe the
+/// same blob.
+///
+/// What is deliberately **not** refused here is a gap or a partial overlap
+/// in a file's coverage: the writers zero-fill a gap and let the later
+/// chunk win a shared range, and the whole-file digest judges the result
+/// either way — both shapes repair end to end today. What is refused is a
+/// contradiction no writer ordering can satisfy: two chunks claiming
+/// exactly the same bytes under different digests, and one chunk id
+/// describing two different blobs.
+///
+/// Eligibility mirrors the plan build (`girpr_repair_plan::build_plan`):
+/// folder and nameless entries are skipped, an escaping path is left to
+/// the plan build's own refusal, and the blacklist, the path scope and
+/// the first-occurrence dedup all run before any chunk is judged — so an
+/// entry this run will not touch cannot refuse the run here either. The
+/// two layers must stay in step; if the plan build's filters move, this
+/// mirror moves with them.
+struct LatestManifestContent<'a> {
+    blacklist: &'a HashSet<String>,
+    scope: &'a PathScope,
+    seen_paths: HashSet<String>,
+    /// Chunk id -> the identity every entry carrying that id must agree on:
+    /// the parsed uncompressed digest, the uncompressed size and the
+    /// compressed size.
+    chunk_identities: HashMap<String, (crate::util::Md5, i64, i64)>,
+}
+
+impl<'a> LatestManifestContent<'a> {
+    fn new(blacklist: &'a HashSet<String>, scope: &'a PathScope) -> Self {
+        Self {
+            blacklist,
+            scope,
+            seen_paths: HashSet::new(),
+            chunk_identities: HashMap::new(),
+        }
+    }
+
+    /// Validate one fetched latest manifest's file list.
+    fn validate(&mut self, files: &[SophonChunkFile]) -> anyhow::Result<()> {
+        for f in files {
+            if f.is_folder || f.file.is_empty() {
+                continue;
+            }
+            // The plan build refuses an escaping path with its own wording;
+            // skip it here rather than invent a second one for the same
+            // refusal. It still refuses the run there, before any write.
+            let Ok(rel) = crate::util::clean_rel(&f.file) else {
+                continue;
+            };
+            if self.blacklist.contains(&rel)
+                || !self.scope.is_visible(&rel)
+                || !self.seen_paths.insert(crate::util::path::path_key(&rel))
+            {
+                continue;
+            }
+            validate_latest_file(f, &rel, &mut self.chunk_identities)?;
+        }
+        Ok(())
+    }
+}
+
+/// Judge one planned file entry's chunks: every range inside the declared
+/// size (the same `check_range_within` rule the plan build applies), no
+/// negative compressed size, a digest spelling that parses, one identity
+/// per chunk id, and no two digests claiming exactly the same bytes.
+fn validate_latest_file(
+    f: &SophonChunkFile,
+    rel: &str,
+    chunk_identities: &mut HashMap<String, (crate::util::Md5, i64, i64)>,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        f.size >= 0,
+        "manifest file {rel:?} has a negative size: {}",
+        f.size
+    );
+    // (offset, uncompressed_size) -> digest, for the exact-range rule.
+    let mut ranges: HashMap<(i64, i64), crate::util::Md5> = HashMap::new();
+    for c in &f.chunks {
+        match check_range_within(c.offset, c.uncompressed_size, f.size as u64) {
+            Ok(_) => {}
+            Err(RangeProblem::NegativeOffset(offset)) => {
+                anyhow::bail!(
+                    "manifest file {rel:?} chunk {:?} has a negative offset: {offset}",
+                    c.id
+                );
+            }
+            Err(RangeProblem::NegativeLen(len)) => {
+                anyhow::bail!(
+                    "manifest file {rel:?} chunk {:?} has a negative size: {len}",
+                    c.id
+                );
+            }
+            Err(RangeProblem::Overflow { offset, len }) => {
+                anyhow::bail!(
+                    "manifest file {rel:?} chunk {:?} range overflows: {offset} + {len}",
+                    c.id
+                );
+            }
+            Err(RangeProblem::PastEnd { end, bound }) => {
+                anyhow::bail!(
+                    "manifest file {rel:?} chunk {:?} ends at {end}, past the file's size {bound}",
+                    c.id
+                );
+            }
+        }
+        anyhow::ensure!(
+            c.compressed_size >= 0,
+            "manifest file {rel:?} chunk {:?} has a negative compressed_size: {}",
+            c.id,
+            c.compressed_size
+        );
+        // A zero-length chunk covers no bytes and is dropped from the work
+        // list by the plan build; its range was still validated above, so
+        // a negative or past-end claim is refused rather than dropped. The
+        // digest and id it carries are never read, so they are not judged.
+        if c.uncompressed_size == 0 {
+            continue;
+        }
+        anyhow::ensure!(
+            !c.id.is_empty(),
+            "manifest file {rel:?} has a chunk with an empty id at offset {}",
+            c.offset
+        );
+        let Some(md5) = crate::util::Md5::try_parse_hex(&c.uncompressed_md5) else {
+            anyhow::bail!(
+                "manifest file {rel:?} chunk {:?} has an invalid uncompressed_md5: {:?}",
+                c.id,
+                c.uncompressed_md5
+            );
+        };
+        let identity = (md5, c.uncompressed_size, c.compressed_size);
+        match chunk_identities.entry(c.id.clone()) {
+            Entry::Vacant(slot) => {
+                slot.insert(identity);
+            }
+            Entry::Occupied(slot) if *slot.get() != identity => {
+                anyhow::bail!(
+                    "manifest file {rel:?} chunk {:?} conflicts with an earlier entry for the same chunk id",
+                    c.id
+                );
+            }
+            Entry::Occupied(_) => {}
+        }
+        match ranges.entry((c.offset, c.uncompressed_size)) {
+            Entry::Vacant(slot) => {
+                slot.insert(md5);
+            }
+            Entry::Occupied(slot) if *slot.get() != md5 => {
+                anyhow::bail!(
+                    "manifest file {rel:?} chunk {:?} claims the same range as an earlier chunk under a different digest",
+                    c.id
+                );
+            }
+            Entry::Occupied(_) => {}
+        }
+    }
+    Ok(())
+}
+
 /// Fetch every wanted manifest of the latest build concurrently, bounded, and
 /// keep each one's chunk URL prefix next to its file list (the plan needs the
 /// pairing).
@@ -178,12 +354,20 @@ impl<'a> ManifestFetches<'a> {
 /// accident of the network. Once that failure is settled — every earlier
 /// selection has succeeded — the remaining fetches are cancelled rather than
 /// awaited.
+///
+/// Each fetched manifest's content is validated before it joins the output
+/// (see [`LatestManifestContent`]), against the run's blacklist and path
+/// scope, so a semantically impossible entry is a metadata error here
+/// rather than a digest failure after the repair writes.
+#[allow(clippy::too_many_arguments)] // one borrow per selection input plus the blacklist/scope the content validation mirrors
 pub async fn fetch_latest(
     http: &Client,
     backoff: &BackoffPolicy,
     latest_build: &ChunkBuild,
     audio_langs: &std::collections::HashSet<String>,
     ignore: &std::collections::HashSet<String>,
+    blacklist: &HashSet<String>,
+    scope: &PathScope,
     jobs: usize,
     budget: ManifestBudget,
 ) -> Result<Vec<(String, Vec<SophonChunkFile>)>, RunFailure> {
@@ -198,11 +382,19 @@ pub async fn fetch_latest(
         budget,
     );
     let mut per_manifest: Vec<(String, Vec<SophonChunkFile>)> = Vec::new();
+    // Content validation spans the fan-out (its dedup and chunk-identity
+    // rules are join-wide), and the loop visits selections left to right, so
+    // it also runs in selection order.
+    let mut validator = LatestManifestContent::new(blacklist, scope);
     // The loop visits selections left to right, so the first error it meets is
     // the first failure in selection order. Returning here drops `fetches` and
     // with it every fetch still in flight.
     while let Some((m, files)) = fetches.next_ordered().await {
         let files = files
+            .with_context(|| format!("manifest {}", m.matching_field))
+            .map_err(RunFailure::metadata)?;
+        validator
+            .validate(&files)
             .with_context(|| format!("manifest {}", m.matching_field))
             .map_err(RunFailure::metadata)?;
         tracing::info!("manifest {}: {} entries", m.matching_field, files.len());
@@ -498,6 +690,8 @@ mod tests {
                 &build,
                 &HashSet::new(),
                 &HashSet::new(),
+                &HashSet::new(),
+                &PathScope::default(),
                 4,
                 ManifestBudget::new(),
             ),
@@ -544,6 +738,8 @@ mod tests {
             &build,
             &HashSet::new(),
             &HashSet::new(),
+            &HashSet::new(),
+            &PathScope::default(),
             4,
             ManifestBudget::new(),
         )
@@ -593,6 +789,8 @@ mod tests {
             let client = Client::new();
             let audio_langs = HashSet::new();
             let ignore = HashSet::new();
+            let blacklist = HashSet::new();
+            let scope = PathScope::default();
             let backoff = BackoffPolicy::none();
 
             let fetched = fetch_latest(
@@ -601,6 +799,8 @@ mod tests {
                 &build,
                 &audio_langs,
                 &ignore,
+                &blacklist,
+                &scope,
                 jobs,
                 ManifestBudget::new(),
             );
@@ -660,6 +860,8 @@ mod tests {
         let client = Client::new();
         let audio_langs = HashSet::new();
         let ignore = HashSet::new();
+        let blacklist = HashSet::new();
+        let scope = PathScope::default();
         let backoff = BackoffPolicy::none();
         let budget = ManifestBudget::new();
 
@@ -669,6 +871,8 @@ mod tests {
             &latest,
             &audio_langs,
             &ignore,
+            &blacklist,
+            &scope,
             usize::MAX,
             budget.clone(),
         );
@@ -729,6 +933,8 @@ mod tests {
         let client = Client::new();
         let audio_langs = HashSet::new();
         let ignore = HashSet::new();
+        let blacklist = HashSet::new();
+        let scope = PathScope::default();
         let backoff = BackoffPolicy::none();
 
         let mut fetched = Box::pin(fetch_latest(
@@ -737,6 +943,8 @@ mod tests {
             &build,
             &audio_langs,
             &ignore,
+            &blacklist,
+            &scope,
             1,
             ManifestBudget::new(),
         ));
@@ -803,5 +1011,395 @@ mod tests {
             entries[0].offset, 0,
             "the first selected manifest's entry wins"
         );
+    }
+
+    // --- latest-manifest content validation ---------------------------------
+
+    const MD5_A: &str = "0cc175b9c0f1b6a831c399e269772661";
+    const MD5_B: &str = "900150983cd24fb0d6963f7d28e17f72";
+
+    fn vchunk(
+        id: &str,
+        md5: &str,
+        offset: i64,
+        compressed_size: i64,
+        uncompressed_size: i64,
+    ) -> crate::sophon::SophonChunk {
+        crate::sophon::SophonChunk {
+            id: id.into(),
+            uncompressed_md5: md5.into(),
+            offset,
+            compressed_size,
+            uncompressed_size,
+            unknown_field6: 0,
+            compressed_md5: String::new(),
+        }
+    }
+
+    fn vfile(rel: &str, size: i64, chunks: Vec<crate::sophon::SophonChunk>) -> SophonChunkFile {
+        SophonChunkFile {
+            file: rel.into(),
+            chunks,
+            is_folder: false,
+            size,
+            md5: "m".into(),
+        }
+    }
+
+    /// Every shape the manifest-phase validation refuses, with the wording
+    /// that names it. Each case is a fresh validator, so the join-wide rules
+    /// (duplicate ids, first-occurrence paths) are exercised deliberately
+    /// where a case needs them rather than leaking between cases.
+    #[test]
+    fn latest_content_validation_refuses_impossible_chunk_shapes() {
+        let good = || vchunk("c1", MD5_A, 0, 10, 64);
+        let cases: Vec<(&str, Vec<SophonChunkFile>, &str)> = vec![
+            (
+                "negative compressed_size",
+                vec![vfile(
+                    "game/bad.dat",
+                    64,
+                    vec![vchunk("c1", MD5_A, 0, -1, 64)],
+                )],
+                "negative compressed_size",
+            ),
+            (
+                "empty uncompressed_md5",
+                vec![vfile("game/bad.dat", 64, vec![vchunk("c1", "", 0, 10, 64)])],
+                "invalid uncompressed_md5",
+            ),
+            (
+                "short uncompressed_md5",
+                vec![vfile(
+                    "game/bad.dat",
+                    64,
+                    vec![vchunk("c1", "abc123", 0, 10, 64)],
+                )],
+                "invalid uncompressed_md5",
+            ),
+            (
+                "non-hex uncompressed_md5",
+                vec![vfile(
+                    "game/bad.dat",
+                    64,
+                    vec![vchunk("c1", &"g".repeat(32), 0, 10, 64)],
+                )],
+                "invalid uncompressed_md5",
+            ),
+            (
+                "empty chunk id",
+                vec![vfile(
+                    "game/bad.dat",
+                    64,
+                    vec![vchunk("", MD5_A, 0, 10, 64)],
+                )],
+                "empty id",
+            ),
+            (
+                "negative offset",
+                vec![vfile(
+                    "game/bad.dat",
+                    64,
+                    vec![vchunk("c1", MD5_A, -1, 10, 64)],
+                )],
+                "negative offset",
+            ),
+            (
+                "negative uncompressed size",
+                vec![vfile(
+                    "game/bad.dat",
+                    64,
+                    vec![vchunk("c1", MD5_A, 0, 10, -1)],
+                )],
+                "negative size",
+            ),
+            (
+                "range past the file size",
+                vec![vfile(
+                    "game/bad.dat",
+                    64,
+                    vec![vchunk("c1", MD5_A, 32, 10, 64)],
+                )],
+                "past the file's size",
+            ),
+            (
+                "overflowing range",
+                vec![vfile(
+                    "game/bad.dat",
+                    i64::MAX,
+                    vec![vchunk("c1", MD5_A, i64::MAX, 10, 1)],
+                )],
+                "overflows",
+            ),
+            (
+                "negative file size",
+                vec![vfile("game/bad.dat", -1, vec![])],
+                "negative size",
+            ),
+            (
+                // One id, two blobs: the digest differs, so no single fetched
+                // body can satisfy both entries.
+                "duplicate id with a different digest",
+                vec![vfile(
+                    "game/bad.dat",
+                    128,
+                    vec![good(), vchunk("c1", MD5_B, 64, 10, 64)],
+                )],
+                "conflicts with an earlier entry",
+            ),
+            (
+                // One id, two blobs: only the compressed claim differs.
+                "duplicate id with a different compressed_size",
+                vec![vfile(
+                    "game/bad.dat",
+                    128,
+                    vec![good(), vchunk("c1", MD5_A, 64, 11, 64)],
+                )],
+                "conflicts with an earlier entry",
+            ),
+            (
+                // Same bytes claimed twice under two digests.
+                "exact range under two digests",
+                vec![vfile(
+                    "game/bad.dat",
+                    64,
+                    vec![good(), vchunk("c2", MD5_B, 0, 10, 64)],
+                )],
+                "same range as an earlier chunk",
+            ),
+            (
+                // A zero-length chunk is dropped downstream, but its range
+                // is still validated first: past the declared size refuses.
+                "zero-size chunk past the file size",
+                vec![vfile(
+                    "game/bad.dat",
+                    64,
+                    vec![vchunk("c1", MD5_A, 65, 0, 0)],
+                )],
+                "past the file's size",
+            ),
+        ];
+        let blacklist = HashSet::new();
+        let scope = PathScope::default();
+        for (name, files, needle) in cases {
+            let mut validator = LatestManifestContent::new(&blacklist, &scope);
+            let err = validator
+                .validate(&files)
+                .expect_err(&format!("{name} must be refused"));
+            let message = format!("{err:#}");
+            assert!(
+                message.contains("game/bad.dat"),
+                "{name}: the file is named: {message}"
+            );
+            assert!(
+                message.contains(needle),
+                "{name}: expected {needle:?}: {message}"
+            );
+        }
+
+        // The id rule is join-wide: the conflicting entry may arrive in a
+        // later manifest of the same build.
+        let mut validator = LatestManifestContent::new(&blacklist, &scope);
+        validator
+            .validate(&[vfile("game/a.dat", 64, vec![good()])])
+            .expect("the first entry is sound");
+        let err = validator
+            .validate(&[vfile(
+                "game/b.dat",
+                64,
+                vec![vchunk("c1", MD5_B, 0, 10, 64)],
+            )])
+            .expect_err("a cross-manifest id conflict is refused");
+        assert!(format!("{err:#}").contains("game/b.dat"), "{err:#}");
+    }
+
+    /// The shapes the writers already repair end to end stay admitted: a
+    /// hole in the coverage (zero-filled), a partial overlap (the later
+    /// chunk wins the shared bytes), an identical duplicate chunk, a
+    /// shared chunk id repeated with the same identity, an upper-case
+    /// digest spelling, a zero-size file, and a zero-length chunk the
+    /// plan build drops.
+    #[test]
+    fn latest_content_validation_admits_repairable_shapes() {
+        let blacklist = HashSet::new();
+        let scope = PathScope::default();
+        let mut validator = LatestManifestContent::new(&blacklist, &scope);
+        let files = vec![
+            vfile("game/empty.dat", 0, vec![]),
+            vfile(
+                "game/tiled.dat",
+                128,
+                vec![
+                    vchunk("t1", MD5_A, 0, 10, 64),
+                    vchunk("t2", &MD5_B.to_uppercase(), 64, 10, 64),
+                ],
+            ),
+            vfile(
+                "game/hole.dat",
+                192,
+                vec![
+                    vchunk("h1", MD5_A, 0, 10, 64),
+                    vchunk("h2", MD5_B, 128, 10, 64),
+                ],
+            ),
+            vfile(
+                "game/overlap.dat",
+                96,
+                vec![
+                    vchunk("o1", MD5_A, 0, 10, 64),
+                    vchunk("o2", MD5_B, 32, 10, 64),
+                ],
+            ),
+            // The identical duplicate: same range, same digest, another id.
+            vfile(
+                "game/dup.dat",
+                64,
+                vec![
+                    vchunk("d1", MD5_A, 0, 10, 64),
+                    vchunk("d2", MD5_A, 0, 10, 64),
+                ],
+            ),
+            // A zero-length chunk carrying junk the plan build never reads:
+            // dropped there, so only its (valid) range is judged here.
+            vfile(
+                "game/zerochunk.dat",
+                64,
+                vec![
+                    vchunk("z1", MD5_A, 0, 10, 64),
+                    vchunk("", "not-a-digest", 64, 0, 0),
+                ],
+            ),
+        ];
+        validator
+            .validate(&files)
+            .expect("every repairable shape is admitted");
+        validator
+            .validate(&[])
+            .expect("an empty manifest is admitted");
+
+        // One id repeated across files with the same identity is the
+        // ordinary shared-chunk shape.
+        let mut validator = LatestManifestContent::new(&blacklist, &scope);
+        validator
+            .validate(&[
+                vfile("game/a.dat", 64, vec![vchunk("shared", MD5_A, 0, 10, 64)]),
+                vfile("game/b.dat", 64, vec![vchunk("shared", MD5_A, 0, 10, 64)]),
+            ])
+            .expect("a shared chunk with one identity is admitted");
+    }
+
+    /// Eligibility is the plan build's: an entry this run will not touch —
+    /// blacklisted, out of scope, a later duplicate of a path, a folder —
+    /// cannot refuse the run here either, however impossible its chunks.
+    #[test]
+    fn latest_content_validation_skips_entries_the_plan_would_exclude() {
+        let bad = || vfile("game/bad.dat", 64, vec![vchunk("c1", "junk", 0, -1, 64)]);
+
+        let blacklist: HashSet<String> = ["game/bad.dat".to_string()].into_iter().collect();
+        let open_scope = PathScope::default();
+        let mut validator = LatestManifestContent::new(&blacklist, &open_scope);
+        validator
+            .validate(&[bad()])
+            .expect("a blacklisted entry cannot refuse the run");
+
+        let scope = PathScope::new(&["game/keep.dat".to_string()], &[]).expect("scope compiles");
+        let empty_blacklist = HashSet::new();
+        let mut validator = LatestManifestContent::new(&empty_blacklist, &scope);
+        validator
+            .validate(&[bad()])
+            .expect("an out-of-scope entry cannot refuse the run");
+
+        // The first occurrence of a path wins; the corrupt duplicate behind
+        // it is the plan build's dedup case, not a refusal.
+        let mut validator = LatestManifestContent::new(&empty_blacklist, &open_scope);
+        validator
+            .validate(&[vfile(
+                "game/bad.dat",
+                64,
+                vec![vchunk("c1", MD5_A, 0, 10, 64)],
+            )])
+            .expect("the first occurrence is sound");
+        validator
+            .validate(&[bad()])
+            .expect("the duplicate occurrence is excluded");
+
+        let mut folder = bad();
+        folder.is_folder = true;
+        let mut validator = LatestManifestContent::new(&empty_blacklist, &open_scope);
+        validator
+            .validate(&[folder])
+            .expect("a folder entry is never planned");
+    }
+
+    /// End to end at this phase: a served latest manifest whose chunk
+    /// declares a negative `compressed_size` is refused as a metadata
+    /// error (exit 2) by `fetch_latest`, before the manifest can join the
+    /// output the plan — and eventually the writers — consume. The bytes
+    /// are crafted on the wire by hand (a negative int64 is a ten-byte
+    /// varint), with the checksum the origin advertises computed over
+    /// them, so the refusal is in the content, not the digest gate.
+    #[tokio::test]
+    async fn fetch_latest_refuses_a_negative_compressed_size_as_metadata() {
+        fn varint(mut value: u64, out: &mut Vec<u8>) {
+            loop {
+                let byte = (value & 0x7f) as u8;
+                value >>= 7;
+                if value == 0 {
+                    out.push(byte);
+                    break;
+                }
+                out.push(byte | 0x80);
+            }
+        }
+        fn len_field(number: u64, payload: &[u8], out: &mut Vec<u8>) {
+            varint((number << 3) | 2, out);
+            varint(payload.len() as u64, out);
+            out.extend_from_slice(payload);
+        }
+        fn varint_field(number: u64, value: i64, out: &mut Vec<u8>) {
+            varint(number << 3, out); // wire type 0
+            varint(value as u64, out);
+        }
+
+        let mut chunk = Vec::new();
+        len_field(1, b"c1", &mut chunk);
+        len_field(2, MD5_A.as_bytes(), &mut chunk);
+        varint_field(4, -1, &mut chunk); // compressed_size
+        varint_field(5, 64, &mut chunk); // uncompressed_size
+        let mut file = Vec::new();
+        len_field(1, b"game/bad.dat", &mut file);
+        len_field(2, &chunk, &mut file);
+        varint_field(4, 64, &mut file); // size
+        len_field(5, b"m", &mut file);
+        let mut raw = Vec::new();
+        len_field(1, &file, &mut raw);
+
+        let body = zstd::encode_all(raw.as_slice(), 1).expect("zstd");
+        let checksum = md5_digest(&raw).to_hex();
+        let server = serve(vec![("bad", Reply::Body(body))]).await;
+        let build = build(server.base(), vec![meta("game", "bad", &checksum)]);
+        let client = Client::new();
+        let failure = fetch_latest(
+            &client,
+            &BackoffPolicy::none(),
+            &build,
+            &HashSet::new(),
+            &HashSet::new(),
+            &HashSet::new(),
+            &PathScope::default(),
+            4,
+            ManifestBudget::new(),
+        )
+        .await
+        .expect_err("a negative compressed_size refuses the latest manifest");
+        assert_eq!(
+            failure.exit_code,
+            crate::config::RunExit::Metadata,
+            "content validation is a metadata refusal, exit 2"
+        );
+        let message = failure.to_string();
+        assert!(message.contains("manifest game"), "{message}");
+        assert!(message.contains("negative compressed_size"), "{message}");
+        assert!(message.contains("game/bad.dat"), "{message}");
     }
 }

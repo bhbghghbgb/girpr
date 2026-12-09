@@ -539,6 +539,8 @@ async fn fetch_plan_network(
             &meta.latest_build,
             &meta.audio,
             &meta.ignore,
+            &meta.blacklist,
+            &ctx.path_scope,
             ctx.jobs,
             budget.clone(),
         ),
