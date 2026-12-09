@@ -275,14 +275,63 @@ fn read_wire_varint(bytes: &[u8], pos: &mut usize) -> Option<u64> {
 /// or at the first malformed field.
 ///
 /// Malformed covers a truncated varint, a length that runs past the buffer,
-/// a zero field number, and a wire type outside the four scalar kinds. The
+/// a zero field number, and a wire type outside the six scalar kinds. The
 /// walk stops there and the caller stops counting: every entry counted so
 /// far was already checked against its cap, and the protobuf decoder —
 /// which runs next and reports the malformed bytes properly — can only
 /// allocate for the entries the walk already bounded before it reaches the
 /// same bad field. That deferral keeps one error wording for undecodable
 /// bytes instead of a second one invented here.
+///
+/// Groups are the one shape the decoder *resumes* after: it skips a group's
+/// contents and keeps decoding the fields that follow, so a walk that merely
+/// stopped at a start-group tag would leave every entry after the group
+/// uncounted while the decoder allocated a struct for each. Group contents
+/// are therefore skipped here the same way (see [`skip_wire_group`]) and the
+/// walk continues behind them; a stray end-group, which the decoder refuses,
+/// stops the walk like any other malformed field.
 fn next_wire_field<'a>(bytes: &'a [u8], pos: &mut usize) -> Option<WireField<'a>> {
+    loop {
+        let field = read_wire_field(bytes, pos)?;
+        match field.wire_type {
+            // Start group: skip its contents and read the field behind it.
+            3 => skip_wire_group(bytes, pos)?,
+            // An end group with no open group is malformed; stop and defer.
+            4 => return None,
+            _ => return Some(field),
+        }
+    }
+}
+
+/// Skip one group's contents, up to and including its matching end-group
+/// tag, tracking nesting as a depth counter.
+///
+/// End-group field numbers are not matched against their start tags: a
+/// mismatched end group is malformed and the decoder refuses the message
+/// there, so treating it as the group's end can only make the walk count
+/// entries the decoder will never allocate — over-counting malformed input,
+/// never under-counting decodable input. A counter (rather than a stack of
+/// open tags) keeps the skip allocation-free however deeply groups nest.
+fn skip_wire_group(bytes: &[u8], pos: &mut usize) -> Option<()> {
+    let mut depth = 1usize;
+    while depth > 0 {
+        let field = read_wire_field(bytes, pos)?;
+        match field.wire_type {
+            3 => depth += 1,
+            4 => depth -= 1,
+            _ => {}
+        }
+    }
+    Some(())
+}
+
+/// Read one raw field off the wire, group tags included: start- and
+/// end-group fields carry no payload slice. Everything the walk cannot make
+/// sense of — a truncated varint, a length running past the buffer, a zero
+/// field number, a reserved wire type — is `None`, and callers treat that
+/// as "stop the walk and let the decoder report it" (see
+/// [`next_wire_field`]).
+fn read_wire_field<'a>(bytes: &'a [u8], pos: &mut usize) -> Option<WireField<'a>> {
     let tag = read_wire_varint(bytes, pos)?;
     let (number, wire_type) = (tag >> 3, tag & 0x07);
     if number == 0 {
@@ -315,8 +364,10 @@ fn next_wire_field<'a>(bytes: &'a [u8], pos: &mut usize) -> Option<WireField<'a>
             *pos = end;
             &[]
         }
-        // Groups and the reserved wire types 6 and 7 are not fields this
-        // walk (or the decoder) accepts; stop and defer.
+        // Group tags carry no payload; the caller decides what they mean.
+        3 | 4 => &[],
+        // The reserved wire types 6 and 7 are not fields this walk (or the
+        // decoder) accepts; stop and defer.
         _ => return None,
     };
     Some(WireField {
@@ -2181,6 +2232,151 @@ mod tests {
         assert!(
             SophonChunkManifest::decode(&b"\x0f"[..]).is_err(),
             "and the decoder does refuse those bytes"
+        );
+    }
+
+    /// Append one group field (start tag, raw contents, end tag) to `out`.
+    fn wire_group(number: u64, contents: &[u8], out: &mut Vec<u8>) {
+        wire_varint((number << 3) | 3, out);
+        out.extend_from_slice(contents);
+        wire_varint((number << 3) | 4, out);
+    }
+
+    /// The decoder skips a group's contents and resumes decoding behind it,
+    /// allocating a struct for every entry there — so the walk skips the
+    /// group too and keeps counting, at every level it counts: behind a
+    /// group inside a file entry, behind one between file entries, behind
+    /// nested groups, and behind one inside a patch file. A stray end group
+    /// stops the walk quietly and leaves the refusal to the decoder, like
+    /// any other malformed field.
+    #[test]
+    fn entry_counts_continue_behind_skipped_groups() {
+        // One file entry whose chunks sit behind a group: four chunks past
+        // a cap of three is refused, at the cap admitted — and the decoder
+        // really does decode those chunks, which is why they are counted.
+        let mut group_contents = Vec::new();
+        wire_varint(1 << 3, &mut group_contents); // wire type 0
+        wire_varint(7, &mut group_contents);
+        let mut file = Vec::new();
+        wire_group(99, &group_contents, &mut file);
+        for _ in 0..4 {
+            wire_len_field(2, &[], &mut file);
+        }
+        let mut raw = Vec::new();
+        wire_len_field(1, &file, &mut raw);
+        assert!(
+            ensure_chunk_manifest_entry_counts_with_caps(&raw, 8, 4).is_ok(),
+            "exactly at the cap behind a group is admitted"
+        );
+        let err = ensure_chunk_manifest_entry_counts_with_caps(&raw, 8, 3)
+            .expect_err("chunks behind a group are counted");
+        assert!(
+            format!("{err:#}").contains("chunk entry count 4"),
+            "{err:#}"
+        );
+        let decoded =
+            SophonChunkManifest::decode(&raw[..]).expect("the decoder resumes after the group");
+        assert_eq!(decoded.chuncks[0].chunks.len(), 4);
+
+        // A group between file entries: the second file is counted too.
+        let mut raw = Vec::new();
+        wire_len_field(1, &[], &mut raw);
+        wire_group(99, &[], &mut raw);
+        wire_len_field(1, &[], &mut raw);
+        let err = ensure_chunk_manifest_entry_counts_with_caps(&raw, 1, 8)
+            .expect_err("a file behind a top-level group is counted");
+        assert!(format!("{err:#}").contains("file entry count 2"), "{err:#}");
+
+        // Nested groups: entries behind both closes are counted.
+        let mut inner = Vec::new();
+        wire_group(98, &[], &mut inner);
+        let mut file = Vec::new();
+        wire_group(99, &inner, &mut file);
+        for _ in 0..2 {
+            wire_len_field(2, &[], &mut file);
+        }
+        let mut raw = Vec::new();
+        wire_len_field(1, &file, &mut raw);
+        let err = ensure_chunk_manifest_entry_counts_with_caps(&raw, 8, 1)
+            .expect_err("chunks behind nested groups are counted");
+        assert!(
+            format!("{err:#}").contains("chunk entry count 2"),
+            "{err:#}"
+        );
+
+        // The patch walk resumes behind a group inside a patch file too:
+        // one patch file plus two patch infos behind a group is three
+        // entries against the aggregate cap.
+        let mut file = Vec::new();
+        wire_group(99, &[], &mut file);
+        for _ in 0..2 {
+            wire_len_field(4, &[], &mut file);
+        }
+        let mut raw = Vec::new();
+        wire_len_field(1, &file, &mut raw);
+        assert!(ensure_patch_manifest_entry_counts_with_cap(&raw, 3).is_ok());
+        let err = ensure_patch_manifest_entry_counts_with_cap(&raw, 2)
+            .expect_err("patch infos behind a group are counted");
+        assert!(
+            format!("{err:#}").contains("patch manifest entry count 3"),
+            "{err:#}"
+        );
+
+        // A stray end group is malformed: the walk stops without an error
+        // of its own and the decoder refuses the bytes.
+        let mut file = Vec::new();
+        wire_varint((99 << 3) | 4, &mut file);
+        for _ in 0..4 {
+            wire_len_field(2, &[], &mut file);
+        }
+        let mut raw = Vec::new();
+        wire_len_field(1, &file, &mut raw);
+        assert!(
+            ensure_chunk_manifest_entry_counts_with_caps(&raw, 8, 1).is_ok(),
+            "a stray end group stops the walk and defers to the decoder"
+        );
+        assert!(
+            SophonChunkManifest::decode(&raw[..]).is_err(),
+            "and the decoder does refuse those bytes"
+        );
+    }
+
+    /// The same count bomb hidden behind a skipped group: the decoder
+    /// resumes after the group and would allocate a struct per chunk there,
+    /// so the count refusal fires on the entries behind it — first attempt,
+    /// before any decode, which the trailing garbage byte proves (a decoder
+    /// that ran would report it, after allocating for every chunk).
+    #[tokio::test]
+    async fn a_group_hidden_chunk_bomb_is_refused_before_decode_without_a_retry() {
+        let mut file = Vec::new();
+        wire_varint((99 << 3) | 3, &mut file);
+        wire_varint((99 << 3) | 4, &mut file);
+        for _ in 0..MAX_MANIFEST_CHUNKS + 1 {
+            wire_len_field(2, &[], &mut file);
+        }
+        file.push(0x0f); // invalid wire type 7: decode would fail on this
+        let mut raw = Vec::new();
+        wire_len_field(1, &file, &mut raw);
+        let server = serve_frame(frame(&raw));
+        let mut meta = manifest_meta(&server.uri());
+        meta.manifest.checksum = girpr_util_hash::md5::md5_digest(&raw).to_hex();
+        let err = fetch_manifest(&reqwest::Client::new(), &BackoffPolicy::none(), &meta)
+            .await
+            .expect_err("a chunk bomb behind a group is refused");
+        assert_eq!(
+            server.hits(),
+            1,
+            "verified bytes cannot be fixed by re-requesting them"
+        );
+        let chain = format!("{err:#}");
+        assert!(chain.contains("chunk entry count"), "{chain}");
+        assert!(
+            !chain.contains("protobuf decode"),
+            "the count check ran before the decoder: {chain}"
+        );
+        assert!(
+            !chain.contains("after 5 attempts"),
+            "a fatal answer must not be dressed up as exhaustion: {chain}"
         );
     }
 
