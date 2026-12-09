@@ -499,13 +499,20 @@ fn dispatch_check_unit(ctx: &UnitCtx, unit: Unit) -> CheckUnitOutcome {
                 || util::contained_join(&ctx.file.game_dir, &f.rel),
                 |root| root.join_validated(&f.rel),
             );
+            // The scan start rides along so the check leaf can age the
+            // verdict's recorded mtime against it: a candidate the reuse
+            // guard rejects there is hashed fresh, never trusted stale.
+            let scanned_at = ctx.file.scan.as_deref().and_then(|s| s.scanned_at);
             let digest = match ctx
                 .file
                 .scan
                 .as_deref()
                 .and_then(|s| s.get(&ctx.file.plan, FileId::new(idx)))
             {
-                Some(v) => DigestSource::Scanned(v),
+                Some(v) => DigestSource::Scanned {
+                    verdict: v,
+                    scanned_at,
+                },
                 None => DigestSource::Read,
             };
             CheckUnitOutcome::GameFile(idx, check::check_one(f, &path, digest))
@@ -742,13 +749,22 @@ mod tests {
         plan: Arc<RepairPlan>,
         persistent: Option<Arc<PersistentState>>,
     ) -> UnitInputs {
+        inputs_with_scan(game_dir, plan, persistent, None)
+    }
+
+    fn inputs_with_scan(
+        game_dir: PathBuf,
+        plan: Arc<RepairPlan>,
+        persistent: Option<Arc<PersistentState>>,
+        scan: Option<Arc<ScanReport>>,
+    ) -> UnitInputs {
         UnitInputs {
             http: reqwest::Client::new(),
             game_dir,
             root: None,
             filtered_plan: plan,
             local_map: Arc::new(LocalChunkMap::new()),
-            scan: None,
+            scan,
             exe_file_name: "GenshinImpact.exe".into(),
             persistent,
             recorder: None,
@@ -824,6 +840,106 @@ mod tests {
             err.exit_code,
             crate::RunExit::CheckFailed,
             "the unproved file never became a damage verdict"
+        );
+    }
+
+    /// The production check wiring passes the scan start to the leaf, so an
+    /// unchanged file is answered from its scan verdict without a second
+    /// read while a file changed after the scan is hashed fresh and found
+    /// damaged. The unchanged file's disk bytes deliberately do not hash to
+    /// the planned digest: clean here can only mean the scan's digest was
+    /// reused, which needs the start time to age the recorded mtime.
+    #[tokio::test(flavor = "current_thread")]
+    async fn check_units_reuse_only_an_unchanged_scan_verdict() {
+        use girpr_chunk_verify::Verdict;
+        use std::time::{Duration, SystemTime};
+
+        fn chunk() -> crate::sophon::SophonChunk {
+            crate::sophon::SophonChunk {
+                id: "c0".into(),
+                uncompressed_md5: String::new(),
+                offset: 0,
+                compressed_size: 0,
+                uncompressed_size: 0,
+                unknown_field6: 0,
+                compressed_md5: String::new(),
+            }
+        }
+        fn planned(rel: &str, md5: &str) -> girpr_repair_plan::PlannedFile {
+            girpr_repair_plan::PlannedFile {
+                rel: rel.into(),
+                size: 4,
+                md5: md5.into(),
+                url_prefix: Arc::from(""),
+                chunks: vec![chunk()],
+            }
+        }
+        let dir = girpr_tempdir::TempDir::new("girpr_test_units", "scan_reuse");
+        let base = dir.to_path_buf();
+        let Some(old) = crate::test_support::stamp_ago(Duration::from_secs(24 * 60 * 60)) else {
+            crate::clock_support::skip_pre_epoch("the fixture's age, a day before the clock");
+            return;
+        };
+        // Unchanged: disk bytes hash to neither digest, mtime recorded.
+        std::fs::write(base.join("unchanged.dat"), b"bbbb").unwrap();
+        girpr_tempdir::test_support::set_mtime(&base.join("unchanged.dat"), old);
+        let recorded = std::fs::metadata(base.join("unchanged.dat"))
+            .unwrap()
+            .modified()
+            .unwrap();
+        // Changed: claimed clean by the scan, but the bytes and the mtime
+        // on disk are both different now.
+        std::fs::write(base.join("changed.dat"), b"dddd").unwrap();
+        girpr_tempdir::test_support::set_mtime(
+            &base.join("changed.dat"),
+            recorded + Duration::from_secs(24 * 60 * 60),
+        );
+
+        let unchanged_md5 = util::md5::md5_digest(b"aaaa").to_hex();
+        let changed_md5 = util::md5::md5_digest(b"cccc").to_hex();
+        let plan = Arc::new(RepairPlan::from_files(
+            "9.9",
+            vec![
+                planned("unchanged.dat", &unchanged_md5),
+                planned("changed.dat", &changed_md5),
+            ],
+        ));
+        let verdict_of = |md5: &util::Md5, modified: SystemTime| Verdict {
+            file_md5: *md5,
+            dest_ok: vec![true],
+            source_ok: vec![true],
+            file_len: 4,
+            modified: Some(modified),
+        };
+        let scan = Arc::new(ScanReport::for_test_at(
+            &plan,
+            vec![
+                Some(verdict_of(&util::md5::md5_digest(b"aaaa"), recorded)),
+                Some(verdict_of(&util::md5::md5_digest(b"cccc"), recorded)),
+            ],
+            SystemTime::now(),
+        ));
+
+        let ctx = ctx_default(base.clone());
+        let summary = run_units(
+            &ctx,
+            inputs_with_scan(base, Arc::clone(&plan), None, Some(scan)),
+            vec![Unit::GameFile(0), Unit::GameFile(1)],
+            Purpose::Check,
+            Summary::new(),
+        )
+        .await
+        .expect("the check units finish");
+
+        assert_eq!(
+            summary.files_skipped.load(Ordering::Relaxed),
+            1,
+            "the unchanged file is clean on its reused scan verdict"
+        );
+        assert_eq!(
+            summary.files_failed.load(Ordering::Relaxed),
+            1,
+            "the changed file is rehashed and found damaged"
         );
     }
 }

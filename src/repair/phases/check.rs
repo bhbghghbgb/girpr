@@ -6,14 +6,23 @@
 //! This path answers "is my install intact?" without touching it: no
 //! `config.ini` bump, no purge, no `*_tmp` sweep, no audio scan write.
 //!
-//! **With `--scan`, this answers the plan's question, not a fresh one.** The
-//! plan-phase scan already read every file once, so the check reuses those
-//! verdicts instead of hashing again — that is what makes `--check-only --scan`
-//! a single read of the install. Presence and length are still re-stat'd
-//! against the current disk, but the digest is the scan's: a same-length
-//! content change *after* the scan is deliberately not re-hashed and can be
-//! reported intact. An operator who needs an answer about the current bytes
-//! must run `--check-only` without `--scan`.
+//! **With `--scan`, a scan verdict is reused only while a fresh stat proves
+//! it still describes the file.** The plan-phase scan already read every file
+//! once, so reusing its digest is what makes `--check-only --scan` a single
+//! read of the install — but only for a file the stat cannot tell apart from
+//! the scanned one: the scan's length, its exact modification time, and a
+//! recorded mtime more than one coarse tick older than the scan start (the
+//! same guard the repair writers apply).
+//! Any other shape — a changed length or mtime, a missing scan time or
+//! recorded mtime, a file modified too close to the scan — falls back to
+//! hashing the current bytes, counted as check work. A same-length change
+//! after the scan and a file fixed after a damaged scan verdict are therefore
+//! both answered from the bytes now on disk. The residual is the writers'
+//! own: a store that does not advance the mtime, a tick coarser than the
+//! guard accounts for, a writer that backdates the mtime, or a backwards
+//! clock jump can still hide a same-length change from the stat. An operator
+//! who needs an answer with none of that residual must run `--check-only`
+//! without `--scan`.
 //!
 //! The exit status is [`RunExit::Success`](crate::RunExit::Success) when clean
 //! and [`RunExit::CheckFailed`](crate::RunExit::CheckFailed) when any file
@@ -27,6 +36,7 @@
 use std::path::{Path, PathBuf};
 #[cfg(test)]
 use std::sync::atomic::Ordering;
+use std::time::SystemTime;
 
 use crate::report::{Outcome, Summary};
 use crate::util;
@@ -62,17 +72,14 @@ use std::sync::Arc;
 /// executor in `super::super::jobs`, which calls the same leaf and the same
 /// warning/counter helpers below. This adapter stays for the phase's tests.
 ///
-/// When the run carried a `--scan`, the scan's verdicts are used instead of
-/// reading the files again: the scan already read them, and the answer it
-/// carries is the same one. That is what makes `--check-only --scan` a
-/// single read of the install.
-///
-/// The verdict here is the one the *plan-phase scan* produced, not a fresh
-/// read. Presence and length are checked against the disk; the digest is not
-/// re-hashed. A content change that keeps the length after the scan is
-/// therefore reported with the scan's digest and may yield a clean result.
-/// This is intentional — `--check-only --scan` answers the plan's question in
-/// one read. A fresh check of the current bytes must omit `--scan`.
+/// When the run carried a `--scan`, a scan verdict is passed to the check
+/// leaf as its digest source, and the leaf reuses it only while the file's
+/// fresh stat proves it unchanged since the scan — the length and exact
+/// mtime the scan recorded, with the mtime predating the scan start by more
+/// than one coarse tick. Anything else is hashed fresh, so the answer is
+/// about the bytes now on disk, not only about the bytes the scan saw. That
+/// guard is what keeps `--check-only --scan` a single read for the files the
+/// scan can still vouch for.
 ///
 /// The checks are blocking filesystem reads, so each file is checked on the
 /// blocking pool and `jobs` bounds how many run at once. The results are folded
@@ -159,8 +166,16 @@ where
                         || util::contained_join(&game_dir, &f.rel),
                         |root| root.join_validated(&f.rel),
                     );
+                    let scanned_at = scan.as_deref().and_then(|s| s.scanned_at);
                     match scan.as_deref().and_then(|s| s.get(&plan, FileId::new(idx))) {
-                        Some(v) => check(f, &path, DigestSource::Scanned(v)),
+                        Some(v) => check(
+                            f,
+                            &path,
+                            DigestSource::Scanned {
+                                verdict: v,
+                                scanned_at,
+                            },
+                        ),
                         None => check(f, &path, DigestSource::Read),
                     }
                 })
@@ -436,10 +451,18 @@ fn record_persistent(summary: &Summary, bad: &mut u64, intact: bool, warn: impl 
 #[derive(Clone, Copy)]
 pub(in crate::repair) enum DigestSource<'a> {
     /// The plan-phase scan already hashed the file; its verdict also knows
-    /// which chunks are wrong where they belong. The digest is the scan's,
-    /// not a fresh read: a same-length change after the scan is not seen.
-    /// Presence and length are still re-checked against the disk.
-    Scanned(&'a Verdict),
+    /// which chunks are wrong where they belong. `scanned_at` is the scan's
+    /// start time, which the reuse guard ages the recorded mtime against.
+    ///
+    /// Passing a scanned verdict is a *candidate*, not a decision: the leaf
+    /// reuses the scan's digest only while the file's fresh stat proves it
+    /// is still the file the scan read (see the module doc). Every other
+    /// shape is hashed fresh here, exactly as under [`Self::Read`], so a
+    /// caller cannot accidentally trust a stale verdict by selecting it.
+    Scanned {
+        verdict: &'a Verdict,
+        scanned_at: Option<SystemTime>,
+    },
     /// The check hashes the file itself, and only after the presence and
     /// length checks pass, so an absent or wrongly sized file is never read.
     Read,
@@ -505,21 +528,47 @@ impl CheckOutcome {
     }
 }
 
+/// What one stat of a checked file found.
+///
+/// The length is the presence/length gate's input; the modification time is
+/// the scan-reuse guard's. Both come from the one stat, so the guard never
+/// pairs one file's length with another file's timestamp. Like the scan's
+/// own stat, this follows symlinks (`std::fs::metadata`).
+enum StatFact {
+    /// The file exists; this is its length and modification time (`None`
+    /// when the metadata carried no modification time).
+    Present {
+        len: u64,
+        modified: Option<SystemTime>,
+    },
+    /// The path is not there.
+    Absent,
+    /// The path could not be statted, so its presence is unknown.
+    Unreadable(std::io::Error),
+}
+
 /// The filesystem reads a check makes.
 ///
 /// Production always uses [`CheckIo::REAL`]. Naming the two reads lets a test
-/// hand the real check a failing length read or digest, so the failure shapes
-/// a host will not produce on demand are reached through the check itself
-/// rather than by injecting its result.
+/// hand the real check a failing stat or digest, so the failure shapes a host
+/// will not produce on demand are reached through the check itself rather
+/// than by injecting its result.
 struct CheckIo {
-    file_len: fn(&Path) -> util::FileLen,
+    stat: fn(&Path) -> StatFact,
     md5_file: fn(&Path) -> anyhow::Result<util::Md5>,
 }
 
 impl CheckIo {
     /// The reads every production check uses.
     const REAL: Self = Self {
-        file_len: util::file_len,
+        stat: |path| match std::fs::metadata(path) {
+            Ok(m) => StatFact::Present {
+                len: m.len(),
+                modified: m.modified().ok(),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => StatFact::Absent,
+            Err(e) => StatFact::Unreadable(e),
+        },
         md5_file: util::md5::md5_file_digest,
     };
 }
@@ -531,6 +580,14 @@ impl CheckIo {
 /// unreadable file's scan verdict carries the empty digest, and a legitimate
 /// empty file's manifest entry has exactly that digest, so the digest alone
 /// cannot tell them apart.
+///
+/// A scanned verdict is reused only while this check's own stat proves the
+/// file unchanged since the scan — the guard the repair writers apply
+/// before trusting a plan verdict. Any stat the guard cannot vouch for
+/// (changed length or mtime, a missing recorded time, an mtime too close
+/// to the scan start) hashes the current bytes instead, so the answer
+/// tracks the disk rather than the scan. The one stat supplies both the
+/// length gate and the guard, so the two never describe different files.
 pub(in crate::repair) fn check_one(
     f: &PlannedFile,
     path: &anyhow::Result<PathBuf>,
@@ -556,23 +613,36 @@ fn check_one_with(
     // A stat that fails for a reason other than absence is a diagnostic, not a
     // presence answer. It stays here: the gate knows only "there" and "not
     // there", and this phase keeps its own wording for the third case.
-    let observed_size = match (io.file_len)(path) {
-        util::FileLen::Present(n) => Some(n),
-        util::FileLen::Unreadable(e) => {
+    let (observed_size, present_stat) = match (io.stat)(path) {
+        StatFact::Present { len, modified } => (Some(len), Some((len, modified))),
+        StatFact::Unreadable(e) => {
             return CheckOutcome::failed(CheckFailure::Unreadable(e.to_string()));
         }
-        util::FileLen::Absent => None,
+        StatFact::Absent => (None, None),
     };
-    // The digest source is injected: the scan's verdict needs no read, while a
-    // fresh check hashes only after presence and length pass. Both flow through
-    // the one gate; the next action and warning stay in this caller's arms.
-    let verdict = match digest {
-        DigestSource::Scanned(v) => {
-            verify_whole_file(nonneg(f.size), &f.md5, observed_size, || {
-                Ok::<_, anyhow::Error>(v.file_md5.to_hex())
-            })
-        }
-        DigestSource::Read => verify_whole_file(nonneg(f.size), &f.md5, observed_size, || {
+    // The digest source is injected, and a scanned candidate is admitted
+    // only by the same guard the repair writers apply before trusting a
+    // plan verdict: this stat's length and mtime must still describe the
+    // scanned file, aged past one coarse tick from the scan start. A
+    // candidate the guard rejects hashes the current bytes instead, exactly
+    // as `Read` does — and still only after presence and length pass, which
+    // the one gate below enforces for both shapes. Both flow through that
+    // gate; the next action and warning stay in this caller's arms.
+    let scanned = match &digest {
+        DigestSource::Scanned {
+            verdict,
+            scanned_at,
+        } => present_stat.and_then(|(len, modified)| {
+            crate::repair::file::verdict_is_reusable(verdict, f, len, modified, *scanned_at)
+                .then_some(*verdict)
+        }),
+        DigestSource::Read => None,
+    };
+    let verdict = match scanned {
+        Some(v) => verify_whole_file(nonneg(f.size), &f.md5, observed_size, || {
+            Ok::<_, anyhow::Error>(v.file_md5.to_hex())
+        }),
+        None => verify_whole_file(nonneg(f.size), &f.md5, observed_size, || {
             (io.md5_file)(path).map(|digest| digest.to_hex())
         }),
     };
@@ -585,10 +655,10 @@ fn check_one_with(
             CheckOutcome::failed(CheckFailure::Read(format!("{e:#}")))
         }
         WholeFileVerdict::DigestMismatch { actual, .. } => {
-            let damaged_chunks = match digest {
-                DigestSource::Scanned(v) => Some(v.damaged_chunks()),
-                DigestSource::Read => None,
-            };
+            // Only a reused scan verdict can locate the bad chunks. A fresh
+            // hash — including the fallback for a stale candidate — names
+            // the whole-file digest only, as `Read` always has.
+            let damaged_chunks = scanned.map(|v| v.damaged_chunks());
             CheckOutcome::failed(CheckFailure::Md5 {
                 actual,
                 damaged_chunks,
@@ -638,6 +708,47 @@ mod tests {
         }
     }
 
+    /// A planned file with `chunk_count` dummy chunks. Only the count matters
+    /// to the check leaf — the reuse guard compares verdict shapes against
+    /// it — so the ranges are placeholders a real scan would fill in.
+    fn planned_with_chunks(rel: &str, size: i64, md5: &str, chunk_count: usize) -> PlannedFile {
+        PlannedFile {
+            chunks: (0..chunk_count)
+                .map(|i| crate::sophon::SophonChunk {
+                    id: format!("c{i}"),
+                    uncompressed_md5: String::new(),
+                    offset: 0,
+                    compressed_size: 0,
+                    uncompressed_size: 0,
+                    unknown_field6: 0,
+                    compressed_md5: String::new(),
+                })
+                .collect(),
+            ..planned(rel, size, md5)
+        }
+    }
+
+    /// A stamp safely older than the two-second coarse-tick guard, or the
+    /// test returns having reported the host clock limitation the shared
+    /// helper prints — never a younger stamp than the case asked for.
+    fn an_old_stamp() -> Option<SystemTime> {
+        let stamp = crate::test_support::stamp_ago(Duration::from_secs(24 * 60 * 60));
+        if stamp.is_none() {
+            crate::clock_support::skip_pre_epoch("the fixture's age, a day before the clock");
+        }
+        stamp
+    }
+
+    /// Write `bytes` as `rel` with an aged mtime and read the recorded stamp
+    /// back, so a scan verdict built on it passes the reuse guard's age rule
+    /// exactly as a settled install's files would.
+    fn aged_file(dir: &Path, rel: &str, bytes: &[u8]) -> Option<SystemTime> {
+        std::fs::write(dir.join(rel), bytes).unwrap();
+        let old = an_old_stamp()?;
+        girpr_tempdir::test_support::set_mtime(&dir.join(rel), old);
+        std::fs::metadata(dir.join(rel)).ok()?.modified().ok()
+    }
+
     fn plan_of(files: Vec<PlannedFile>) -> RepairPlan {
         RepairPlan::from_files("9.9", files)
     }
@@ -649,6 +760,24 @@ mod tests {
             source_ok: Vec::new(),
             file_len: 0,
             modified: None,
+        }
+    }
+
+    /// A verdict shaped like the one a real scan produces for a file it
+    /// read: one source answer per chunk, the length it read, and the mtime
+    /// it recorded. Pair it with a matching planned chunk count for the
+    /// reuse guard to admit it.
+    fn scanned_verdict(
+        file_md5: &str,
+        dest_ok: Vec<bool>,
+        file_len: u64,
+        modified: SystemTime,
+    ) -> Verdict {
+        Verdict {
+            source_ok: vec![true; dest_ok.len()],
+            file_len,
+            modified: Some(modified),
+            ..verdict(file_md5, dest_ok)
         }
     }
 
@@ -769,22 +898,37 @@ mod tests {
         let base = &*dir;
         std::fs::write(base.join("a.dat"), b"aaaa").unwrap();
         std::fs::write(base.join("b.dat"), b"bbbb").unwrap();
+        // The scanned file carries an old mtime, so the reuse guard admits
+        // its verdict — the shape a real scan of a settled install produces.
+        // A file written moments ago would be re-hashed instead and could
+        // not contribute the scan's damaged-chunk count this test folds.
+        let Some(old) = an_old_stamp() else {
+            return;
+        };
+        girpr_tempdir::test_support::set_mtime(&base.join("b.dat"), old);
+        let recorded = std::fs::metadata(base.join("b.dat"))
+            .unwrap()
+            .modified()
+            .unwrap();
         let clean_md5 = util::md5::md5_digest(b"aaaa").to_hex();
         let plan = Arc::new(plan_of(vec![
             planned("a.dat", 4, &clean_md5),
-            planned("b.dat", 4, "ffffffffffffffffffffffffffffffff"),
+            planned_with_chunks("b.dat", 4, "ffffffffffffffffffffffffffffffff", 3),
             planned("c.dat", 7, "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"),
         ]));
-        let scan = Some(Arc::new(ScanReport::for_test(
+        let scan = Some(Arc::new(ScanReport::for_test_at(
             &plan,
             vec![
                 None,
-                Some(verdict(
+                Some(scanned_verdict(
                     "00000000000000000000000000000000",
                     vec![true, false, false],
+                    4,
+                    recorded,
                 )),
                 None,
             ],
+            SystemTime::now(),
         )));
 
         let one = run_verify(base, &plan, &scan, 1).await;
@@ -1123,8 +1267,8 @@ mod tests {
             &path,
             DigestSource::Read,
             CheckIo {
-                file_len: |_| {
-                    util::FileLen::Unreadable(std::io::Error::new(
+                stat: |_| {
+                    StatFact::Unreadable(std::io::Error::new(
                         std::io::ErrorKind::PermissionDenied,
                         "attribute read denied",
                     ))
@@ -1155,7 +1299,10 @@ mod tests {
             &path,
             DigestSource::Read,
             CheckIo {
-                file_len: |_| util::FileLen::Present(4),
+                stat: |_| StatFact::Present {
+                    len: 4,
+                    modified: None,
+                },
                 md5_file: |_| Err(anyhow::anyhow!("the digest read failed")),
             },
         );
@@ -1181,7 +1328,10 @@ mod tests {
             &path,
             DigestSource::Read,
             CheckIo {
-                file_len: |_| util::FileLen::Present(0),
+                stat: |_| StatFact::Present {
+                    len: 0,
+                    modified: None,
+                },
                 md5_file: |_| Ok(Md5::EMPTY),
             },
         );
@@ -1352,14 +1502,30 @@ mod tests {
         let dir = girpr_tempdir::TempDir::new("girpr_test_check", "scanned_md5");
         let base = &*dir;
         std::fs::write(base.join("f.dat"), b"on disk").unwrap();
-        let f = planned("f.dat", 7, "expected");
+        // An old mtime the recorded stamp can match exactly, so the reuse
+        // guard admits the verdict: the scan's digest and chunk count are
+        // the answer. The on-disk bytes hash to neither, so reporting the
+        // scan's hex proves the file was not re-read.
+        let Some(old) = an_old_stamp() else {
+            return;
+        };
+        girpr_tempdir::test_support::set_mtime(&base.join("f.dat"), old);
+        let recorded = std::fs::metadata(base.join("f.dat"))
+            .unwrap()
+            .modified()
+            .unwrap();
+        let f = planned_with_chunks("f.dat", 7, "expected", 3);
         let path = util::contained_join(base, &f.rel);
         let actual_hex = "00000000000000000000000000000002";
+        let scan = scanned_verdict(actual_hex, vec![true, false, false], 7, recorded);
 
         let outcome = check_one(
             &f,
             &path,
-            DigestSource::Scanned(&verdict(actual_hex, vec![true, false, false])),
+            DigestSource::Scanned {
+                verdict: &scan,
+                scanned_at: Some(SystemTime::now()),
+            },
         );
         assert!(!outcome.ok);
         assert_eq!(
@@ -1382,9 +1548,13 @@ mod tests {
         let f = planned("missing.dat", 7, "expected");
         let path = util::contained_join(&dir, &f.rel);
 
+        let absent_scan = verdict("00000000000000000000000000000000", vec![true]);
         for digest in [
             DigestSource::Read,
-            DigestSource::Scanned(&verdict("00000000000000000000000000000000", vec![true])),
+            DigestSource::Scanned {
+                verdict: &absent_scan,
+                scanned_at: None,
+            },
         ] {
             let outcome = check_one(&f, &path, digest);
             assert!(!outcome.ok);
@@ -1396,36 +1566,211 @@ mod tests {
         }
     }
 
-    /// A scanned check trusts the scan's digest — it must not read the file a
-    /// second time — but the presence and length checks still run against the
-    /// disk, so a file that changed after the scan is still caught where those
-    /// checks can see it. A content change that keeps the length is deliberately
-    /// *not* caught: `--check-only --scan` answers the plan's question in one
-    /// read, not a fresh question about the current bytes.
+    /// An unchanged file is answered from the scan without a second read:
+    /// the disk bytes here do not hash to the expected digest, so a clean
+    /// result can only come from reusing the scan's. The length gate is not
+    /// delegated either — a declared length the stat disagrees with is
+    /// damage before any digest is compared.
     #[test]
-    fn a_scanned_check_uses_the_scan_digest_but_still_checks_the_length() {
-        let dir = girpr_tempdir::TempDir::new("girpr_test_check", "scanned_trusts_digest");
+    fn an_unchanged_scanned_file_is_clean_without_a_second_read() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_check", "scanned_unchanged");
         let base = &*dir;
-        std::fs::write(base.join("f.dat"), b"on disk").unwrap();
+        let Some(recorded) = aged_file(base, "f.dat", b"on disk") else {
+            return;
+        };
         let expected = "0123456789abcdef0123456789abcdef";
-        let scan = verdict(expected, vec![true]);
+        let scan = scanned_verdict(expected, vec![true], 7, recorded);
+        let digest = DigestSource::Scanned {
+            verdict: &scan,
+            scanned_at: Some(SystemTime::now()),
+        };
 
-        // The on-disk bytes do not hash to `expected`, but the scan says they
-        // did: using the scan's answer means no second read.
-        let same_size = planned("f.dat", 7, expected);
+        let same_size = planned_with_chunks("f.dat", 7, expected, 1);
         let path = util::contained_join(base, &same_size.rel);
         assert!(
-            check_one(&same_size, &path, DigestSource::Scanned(&scan)).ok,
-            "the scan's digest is the digest"
+            check_one(&same_size, &path, digest).ok,
+            "an unchanged file reuses the scan's digest"
         );
 
-        // The length check is not delegated to the scan.
-        let changed_length = planned("f.dat", 8, expected);
-        let outcome = check_one(&changed_length, &path, DigestSource::Scanned(&scan));
+        let changed_length = planned_with_chunks("f.dat", 8, expected, 1);
+        let outcome = check_one(&changed_length, &path, digest);
         assert!(!outcome.ok);
         assert!(
             matches!(outcome.failure, Some(CheckFailure::Size(7))),
             "a length change after the scan is still damage"
+        );
+    }
+
+    /// A same-length change after the scan is not reported clean: the fresh
+    /// stat's mtime no longer matches the recorded one, so the candidate
+    /// verdict is rejected and the current bytes are hashed — and found
+    /// damaged, with the fresh digest named and no chunk count carried.
+    #[test]
+    fn a_same_length_change_after_the_scan_is_rehashed_and_found_damaged() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_check", "scanned_changed");
+        let base = &*dir;
+        let good = b"aaaaaaaa";
+        let bad = b"bbbbbbbb";
+        let Some(recorded) = aged_file(base, "f.dat", good) else {
+            return;
+        };
+        let good_md5 = util::md5::md5_digest(good).to_hex();
+        let f = planned_with_chunks("f.dat", 8, &good_md5, 1);
+        let scan = scanned_verdict(&good_md5, vec![true], 8, recorded);
+
+        std::fs::write(base.join("f.dat"), bad).unwrap();
+        girpr_tempdir::test_support::set_mtime(
+            &base.join("f.dat"),
+            recorded + Duration::from_secs(24 * 60 * 60),
+        );
+        let path = util::contained_join(base, &f.rel);
+        let outcome = check_one(
+            &f,
+            &path,
+            DigestSource::Scanned {
+                verdict: &scan,
+                scanned_at: Some(SystemTime::now()),
+            },
+        );
+
+        assert!(!outcome.ok, "the changed bytes must not read as intact");
+        let bad_md5 = util::md5::md5_digest(bad).to_hex();
+        assert!(
+            matches!(
+                outcome.failure,
+                Some(CheckFailure::Md5 {
+                    ref actual,
+                    damaged_chunks: None
+                }) if actual == &bad_md5
+            ),
+            "the fresh digest is reported, not the scan's"
+        );
+        assert_eq!(outcome.damaged_chunks, None);
+    }
+
+    /// A file fixed after a damaged scan verdict is clean: the stale
+    /// verdict's recorded mtime no longer matches the stat, so the current
+    /// bytes are hashed rather than condemning the repaired file.
+    #[test]
+    fn a_file_fixed_after_a_damaged_scan_is_clean_on_a_fresh_read() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_check", "scanned_fixed");
+        let base = &*dir;
+        let good = b"aaaaaaaa";
+        let bad = b"bbbbbbbb";
+        let Some(recorded) = aged_file(base, "f.dat", bad) else {
+            return;
+        };
+        let good_md5 = util::md5::md5_digest(good).to_hex();
+        let f = planned_with_chunks("f.dat", 8, &good_md5, 1);
+        let bad_md5 = util::md5::md5_digest(bad).to_hex();
+        let scan = scanned_verdict(&bad_md5, vec![false], 8, recorded);
+
+        std::fs::write(base.join("f.dat"), good).unwrap();
+        girpr_tempdir::test_support::set_mtime(
+            &base.join("f.dat"),
+            recorded + Duration::from_secs(24 * 60 * 60),
+        );
+        let path = util::contained_join(base, &f.rel);
+        let outcome = check_one(
+            &f,
+            &path,
+            DigestSource::Scanned {
+                verdict: &scan,
+                scanned_at: Some(SystemTime::now()),
+            },
+        );
+
+        assert!(outcome.ok, "the fixed file must not read as damaged");
+    }
+
+    /// A file created after an absent scan verdict is checked fresh: the
+    /// absent verdict recorded no mtime to match against, so it can never
+    /// be reused — the present, intact file is clean on its own bytes.
+    #[test]
+    fn a_file_created_after_an_absent_scan_verdict_is_checked_fresh() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_check", "scanned_created");
+        let base = &*dir;
+        let good = b"aaaaaaaa";
+        std::fs::write(base.join("f.dat"), good).unwrap();
+        let good_md5 = util::md5::md5_digest(good).to_hex();
+        let f = planned_with_chunks("f.dat", 8, &good_md5, 1);
+        let scan = verdict(&Md5::EMPTY.to_hex(), vec![false]);
+        let path = util::contained_join(base, &f.rel);
+
+        let outcome = check_one(
+            &f,
+            &path,
+            DigestSource::Scanned {
+                verdict: &scan,
+                scanned_at: Some(SystemTime::now()),
+            },
+        );
+
+        assert!(outcome.ok, "the created file is judged on its own bytes");
+    }
+
+    /// The age rule, at the leaf: a verdict whose recorded mtime is too
+    /// close to the scan start — or whose report has no scan start at all —
+    /// is rehashed even when the mtime still matches, because a rewrite in
+    /// the same coarse tick cannot be ruled out. The same file with an
+    /// aged scan start is reused and reads clean on the scan's digest.
+    #[test]
+    fn a_scan_verdict_too_close_to_the_scan_start_is_rehashed() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_check", "scanned_recent");
+        let base = &*dir;
+        let good = b"aaaaaaaa";
+        let bad = b"bbbbbbbb";
+        // The disk holds the bad bytes under the recorded mtime: only the
+        // verdict claims the good digest. Reuse would report clean.
+        let Some(recorded) = aged_file(base, "f.dat", bad) else {
+            return;
+        };
+        let good_md5 = util::md5::md5_digest(good).to_hex();
+        let f = planned_with_chunks("f.dat", 8, &good_md5, 1);
+        let scan = scanned_verdict(&good_md5, vec![true], 8, recorded);
+        let path = util::contained_join(base, &f.rel);
+        let bad_md5 = util::md5::md5_digest(bad).to_hex();
+
+        for scanned_at in [
+            Some(recorded),
+            Some(recorded + Duration::from_secs(1)),
+            None,
+        ] {
+            let outcome = check_one(
+                &f,
+                &path,
+                DigestSource::Scanned {
+                    verdict: &scan,
+                    scanned_at,
+                },
+            );
+            assert!(
+                !outcome.ok,
+                "scanned_at={scanned_at:?}: an unaged verdict must be rehashed"
+            );
+            assert!(
+                matches!(
+                    outcome.failure,
+                    Some(CheckFailure::Md5 {
+                        ref actual,
+                        damaged_chunks: None
+                    }) if actual == &bad_md5
+                ),
+                "scanned_at={scanned_at:?}: the fresh digest is reported"
+            );
+        }
+
+        let outcome = check_one(
+            &f,
+            &path,
+            DigestSource::Scanned {
+                verdict: &scan,
+                scanned_at: Some(SystemTime::now()),
+            },
+        );
+        assert!(
+            outcome.ok,
+            "an aged scan start admits the verdict unchanged"
         );
     }
 }

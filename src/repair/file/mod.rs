@@ -183,6 +183,45 @@ fn mtime_predates_scan(recorded: SystemTime, scanned_at: Option<SystemTime>) -> 
         .is_ok_and(|age| age > COARSE_MTIME_TICK)
 }
 
+/// Whether a scan verdict still describes the file a fresh stat just saw.
+///
+/// The one guard shape both verdict consumers share: the repair writers (via
+/// [`reusable_verdict`]) and the check-only leaf, which may reuse a scan
+/// digest as its answer only while this holds. The caller supplies the stat
+/// facts from its own metadata call — length and modification time — so each
+/// consumer pairs the guard with the stat it already made: the in-place
+/// writer's open handle, the temp writer's and the check leaf's path stat.
+/// Both follow symlinks, which is what the scan's own `modified` stat did.
+///
+/// Reuse is deliberately conservative: a verdict for another chunk layout, a
+/// missing recorded mtime, a stat with no modification time, a length
+/// difference, any modification-time difference, or a recorded mtime too
+/// close to the scan start all mean "read it again". The coarse-timestamp
+/// residual and the clock-direction limits are the ones documented on
+/// [`reusable_verdict`]; this predicate is where they are applied, so the
+/// two consumers cannot drift apart on them.
+pub(crate) fn verdict_is_reusable(
+    verdict: &Verdict,
+    file: &PlannedFile,
+    len: u64,
+    modified: Option<SystemTime>,
+    scanned_at: Option<SystemTime>,
+) -> bool {
+    if verdict.dest_ok.len() != file.chunks.len() || verdict.source_ok.len() != file.chunks.len() {
+        return false;
+    }
+    let Some(recorded) = verdict.modified else {
+        return false;
+    };
+    if len != verdict.file_len {
+        return false;
+    }
+    if modified != Some(recorded) {
+        return false;
+    }
+    mtime_predates_scan(recorded, scanned_at)
+}
+
 /// The plan-phase verdict for this file, when a cheap stat proves the file the
 /// caller is about to write is still the one that was scanned.
 ///
@@ -270,21 +309,15 @@ fn reusable_verdict<'a>(
 ) -> Option<&'a Verdict> {
     let report = ctx.scan.as_deref()?;
     let verdict = report.get(&ctx.plan, id)?;
-    if verdict.dest_ok.len() != file.chunks.len() || verdict.source_ok.len() != file.chunks.len() {
-        return None;
-    }
-    let recorded = verdict.modified?;
     let metadata = stat.ok()?;
-    if metadata.len() != verdict.file_len {
-        return None;
-    }
-    if metadata.modified().ok()? != recorded {
-        return None;
-    }
-    if !mtime_predates_scan(recorded, report.scanned_at) {
-        return None;
-    }
-    Some(verdict)
+    verdict_is_reusable(
+        verdict,
+        file,
+        metadata.len(),
+        metadata.modified().ok(),
+        report.scanned_at,
+    )
+    .then_some(verdict)
 }
 
 /// Outcome of one file task.

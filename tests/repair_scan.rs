@@ -6,7 +6,8 @@
 use crate::common::{
     ChunkSpec, FileSpec, FixtureSpec, LATEST_TAG, LOCAL_TAG, Lies, MockOpts, MockServer,
     PLAN_SCAN_BYTES_KEY, build_fixture, build_fixture_spec, build_moved_fixture, ctx_for, field,
-    load_counters, logs_of, read_game_file, run, run_binary, temp_dir, write_game_file,
+    load_counters, logs_of, read_game_file, run, run_binary, set_mtime, stamp_ago, temp_dir,
+    write_game_file,
 };
 use girpr::{RunExit, Summary};
 use girpr_repair_policy::RepairMode;
@@ -168,6 +169,14 @@ async fn check_only_scan_keeps_the_damaged_chunk_total_on_the_summary() {
         *b ^= 0xFF;
     }
     write_game_file(&dir, &foo.rel, &bad_foo);
+    // Age both files past the reuse guard's coarse tick, as a settled
+    // install's files are: a file written moments before the scan is
+    // diagnosed too close to the scan start to reuse its verdict, so the
+    // check would hash it fresh and could not carry the scan's chunk
+    // count this case asserts.
+    let old = stamp_ago(std::time::Duration::from_secs(10)).expect("a representable old stamp");
+    set_mtime(&dir.join(&foo.rel), old);
+    set_mtime(&dir.join(&bar.rel), old);
 
     let mut ctx = ctx_for(dir.to_path_buf(), &mock, 2);
     ctx.check_only = true;
