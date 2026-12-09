@@ -85,7 +85,13 @@ pub(super) async fn attempt_temp(
     if ctx.scan.is_some()
         && let Some(verdict) = reusable_verdict(ctx, file_id, file, std::fs::metadata(final_path))
     {
-        if digest_matches(&file.md5, &verdict.file_md5.to_hex()) {
+        // The reused verdict skips only on a full declaration match: its
+        // scanned length must be the declared size, as the fresh gate below
+        // requires. The reuse guard proves the verdict still describes the
+        // file on disk; it does not prove that file is the declared one.
+        if verdict.file_len == nonneg(file.size)
+            && digest_matches(&file.md5, &verdict.file_md5.to_hex())
+        {
             tracing::debug!(actual_md5 = %verdict.file_md5, "check: md5 match -> skip");
             diagnostics::record_plan_scan_reused();
             return Ok(Inplace::Skipped);
@@ -2319,6 +2325,91 @@ mod tests {
         .unwrap();
         assert!(matches!(outcome, Inplace::Skipped));
         assert!(!tmp.exists(), "a skipped file never opens a temp file");
+    }
+
+    /// A reused plan verdict is a skip only when its length is the declared
+    /// length as well as its digest. An empty file scanned at length zero
+    /// does not satisfy a declaration of 100 bytes carrying the empty
+    /// digest, in either the reused-verdict or the fresh check.
+    #[tokio::test]
+    async fn a_wrong_length_empty_file_is_not_skipped_by_the_temp_check() {
+        use crate::repair::scan::ScanReport;
+        use crate::test_support::stamp_ago;
+        use girpr_chunk_verify::Verdict;
+
+        let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "wrong_length_skip");
+        let path = dir.join("f.dat");
+        let tmp = dir.join("f.dat_tmp");
+        std::fs::write(&path, b"").unwrap();
+        let Some(stamp) = stamp_ago(std::time::Duration::from_secs(24 * 60 * 60)) else {
+            return;
+        };
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        let recorded = std::fs::metadata(&path).unwrap().modified().unwrap();
+
+        let file = PlannedFile {
+            rel: "f.dat".into(),
+            size: 100,
+            md5: Md5::EMPTY.to_hex(),
+            url_prefix: Arc::from(""),
+            chunks: Vec::new(),
+        };
+        let verdict = Verdict {
+            file_md5: Md5::EMPTY,
+            dest_ok: Vec::new(),
+            source_ok: Vec::new(),
+            file_len: 0,
+            modified: Some(recorded),
+        };
+        let plan = RepairPlan::from_files("", vec![file.clone()]);
+        let report =
+            ScanReport::for_test_at(&plan, vec![Some(verdict)], std::time::SystemTime::now());
+        let mut ctx = test_ctx();
+        ctx.plan = Arc::new(plan);
+        ctx.scan = Some(Arc::new(report));
+        ctx.dry_run = true;
+
+        let base = crate::sophon::stream::url_base("http://chunk.test/build").expect("base url");
+        let outcome = attempt_temp(
+            &ctx,
+            FileId::new(0),
+            &file,
+            &base,
+            &tmp,
+            &path,
+            &mut FileWrites::default(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            matches!(outcome, Inplace::DryRun),
+            "a reused verdict at the wrong length must not skip"
+        );
+
+        // The fresh check reaches the same answer without a plan verdict.
+        let mut fresh = test_ctx();
+        fresh.dry_run = true;
+        let missing = dir.join("gone.dat");
+        let outcome = attempt_temp(
+            &fresh,
+            FileId::new(0),
+            &file,
+            &base,
+            &tmp,
+            &missing,
+            &mut FileWrites::default(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            matches!(outcome, Inplace::DryRun),
+            "a missing file must not skip on the empty digest"
+        );
     }
 
     /// The other half of assumption 3: a target written after the plan scan

@@ -269,7 +269,12 @@ fn open_and_scan(
         on_disk = scan.file_len,
         "scanned"
     );
-    if scan.file_md5.matches_hex(&file.md5) {
+    // The skip is a declaration match, not a digest match alone: the scan's
+    // length must be the declared size. A missing target was created by the
+    // open above, so it scans as the empty file; without the length half, a
+    // declaration pairing the empty digest with a non-zero size would skip
+    // a file that is not there at all.
+    if scan.file_len == nonneg(file.size) && scan.file_md5.matches_hex(&file.md5) {
         tracing::debug!(actual_md5 = %scan.file_md5, "check: md5 match -> skip");
         return Ok(OpenScan::Finished(Inplace::Skipped));
     }
@@ -1198,6 +1203,55 @@ mod tests {
             "the delete is the failing step and must be named: {chain}"
         );
         assert!(target.exists(), "a refused delete leaves the path alone");
+    }
+
+    /// The skip check is a size check as well as a digest check. A missing
+    /// target is created by the open, so it scans as the empty file; a
+    /// declaration that pairs the empty digest with a non-zero size must not
+    /// be reported skipped for it. A genuinely empty declaration still
+    /// skips.
+    #[test]
+    fn a_missing_file_is_not_skipped_on_the_empty_digest_alone() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_inplace", "declared_size_skip");
+        let missing = dir.join("missing.dat");
+        let file = PlannedFile {
+            rel: "missing.dat".into(),
+            size: 100,
+            md5: Md5::EMPTY.to_hex(),
+            url_prefix: Arc::from(""),
+            chunks: Vec::new(),
+        };
+        let mut ctx = test_ctx(None);
+        ctx.dry_run = false;
+        match open_and_scan(&ctx, FileId::new(0), &file, &missing, &[], &[], &[])
+            .expect("opening and scanning a missing target is not an error")
+        {
+            OpenScan::Finished(Inplace::Skipped) => {
+                panic!("an empty scan must not skip a file declared at 100 bytes")
+            }
+            OpenScan::Finished(Inplace::DryRun) => panic!("a non-dry-run scan is not a dry run"),
+            OpenScan::Finished(Inplace::Unavailable(_)) => {
+                panic!("the target opened for writing")
+            }
+            OpenScan::Finished(Inplace::Repaired(_)) => panic!("nothing was repaired yet"),
+            OpenScan::Ready { scan, .. } => {
+                assert_eq!(scan.file_len, 0);
+                assert_eq!(scan.file_md5, Md5::EMPTY);
+            }
+        }
+
+        let empty = dir.join("empty.dat");
+        std::fs::write(&empty, b"").unwrap();
+        let file = PlannedFile {
+            size: 0,
+            ..file.clone()
+        };
+        match open_and_scan(&ctx, FileId::new(0), &file, &empty, &[], &[], &[])
+            .expect("opening and scanning an empty target is not an error")
+        {
+            OpenScan::Finished(Inplace::Skipped) => {}
+            _ => panic!("a declared empty file with the empty digest is skipped"),
+        }
     }
 
     /// A target that disappeared between the open and the delete still gives
