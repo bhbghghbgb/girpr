@@ -12,7 +12,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 01 | Bound the unauthenticated Brotli size header | N-01 | done | Reviewed and accepted as-is |
 | 02 | Byte caps on buffered JSON/manifest reads | N-02 | done | Reviewed and accepted as-is |
 | 03 | Entry-count bound and content validation for sophon manifests | N-03, N-13 | pending review | Fix reported; awaiting checkpoint review |
-| 04 | Absolute chunk-size ceiling and streamed-body timeouts | N-11, N-04 | pending | |
+| 04 | Absolute chunk-size ceiling and streamed-body timeouts | N-11, N-04 | pending review | Fix reported; awaiting checkpoint review |
 | 05 | Hotfix mid-body retry and retry/retcode classification | N-05, N-12, N-14 | pending | |
 | 06 | Stop `FuturesOrdered` retention defeating the manifest budget | N-06 | pending | |
 | 07 | Dispatcher URL construction and strict validation | N-07 | pending | |
@@ -56,7 +56,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | # | Tasks | Status | Note |
 |---|---|---|---|
 | 1 | 01–02 | done | Both tasks accepted as-is |
-| 2 | 03–04 | pending | |
+| 2 | 03–04 | reviewing | |
 | 3 | 05–06 | pending | Warning sweep due after this checkpoint |
 | 4 | 07–08 | pending | |
 | 5 | 09–11 | pending | |
@@ -87,6 +87,10 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-8 | 03 | Consider charging manifest entry counts (not only hint bytes) in fan-out budget; not done inline | open |
 | FU-9 | 03 | Plan-layer defence in depth for hand-built plans (non-manifest entry points); belongs with declared-size validation work | open |
 | FU-10 | 03 | Revisit exact-range-conflict refusal if overlapping-layout salvage changes the writer rule; not done inline | open |
+| FU-11 | 04 | Bound wait for response headers with same idle bound as streamed bodies; not done inline | open |
+| FU-12 | 04 | Revisit hotfix non-timeout stream failures staying fatal (mid-body drops); classification refinement left untouched | open |
+| FU-13 | 04 | Consider plan-time over-ceiling chunk refusal as defence in depth; stream boundary now enforces | open |
+| FU-14 | 04 | Consider scaling manifest total deadline from compressed-size hint if ever plumbed through; not done inline | open |
 
 ## Standing notes
 
