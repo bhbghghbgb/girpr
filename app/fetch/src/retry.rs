@@ -158,6 +158,27 @@ pub(crate) fn send_failure(error: reqwest::Error, context: String) -> (anyhow::E
     (anyhow::Error::new(error).context(context), retryable)
 }
 
+/// The refusal error for a response whose status is not a success, or `None`
+/// when the status is one.
+///
+/// Success means the whole 2xx class, on every route: a redirect-class
+/// status that reaches the caller (a `3xx` with no `Location` to follow) is
+/// not a usable body and is refused here exactly like a client or server
+/// error, instead of being handed to the body parser. For client and server
+/// errors the transport's own status error stays chained under `context`;
+/// a redirect-class refusal has no such transport error, so the context line
+/// — which names the status and the url — is the error itself. Whether the
+/// status is worth another attempt stays the caller's classifier.
+pub(crate) fn status_failure(resp: &reqwest::Response, context: String) -> Option<anyhow::Error> {
+    if resp.status().is_success() {
+        return None;
+    }
+    Some(match resp.error_for_status_ref() {
+        Err(e) => anyhow::Error::new(e).context(context),
+        Ok(_) => anyhow::anyhow!(context),
+    })
+}
+
 /// Build a transient answer, attaching the server's wait when it has one.
 pub fn retry_with<T>(error: anyhow::Error, delay: Option<Duration>) -> Retry<T> {
     match delay {

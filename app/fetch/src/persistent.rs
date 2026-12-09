@@ -1130,6 +1130,38 @@ mod tests {
         );
     }
 
+    /// A bare redirect (a `3xx` with no `Location`) is not a success on the
+    /// persistent paths either: the manifest fetch refuses it on the first
+    /// attempt, and so does the hotfix download — no retry, no alternate,
+    /// even though the body behind it would have verified.
+    #[tokio::test]
+    async fn a_redirect_without_a_location_is_refused_on_both_persistent_paths() {
+        let server = ScriptedServer::start(vec![Reply::new(302, RES)]);
+        let d = descriptor(format!("{}/res.ndjson", server.base()), RES);
+        let err = fetch_manifest(&client(), &BackoffPolicy::none(), &d)
+            .await
+            .unwrap_err();
+        let chain = format!("{err:#}");
+        assert!(chain.contains("302"), "{chain}");
+        assert!(!chain.contains("after 5 attempts"), "{chain}");
+        assert_eq!(server.hits(), 1, "a decided status is final");
+
+        let server = ScriptedServer::start(vec![Reply::new(302, HOTFIX_A)]);
+        let dir = TempDir::new("girpr_test_fetch", "hotfix_redirect");
+        let row = fixture_row();
+        let err = download(&server, &row, &target(&dir), &BackoffPolicy::none())
+            .await
+            .unwrap_err();
+        let chain = format!("{err:#}");
+        assert!(chain.contains("302"), "{chain}");
+        assert_eq!(
+            server.hits(),
+            1,
+            "a decided status spends no retry and tries no alternate"
+        );
+        assert!(!target(&dir).exists());
+    }
+
     /// A body past the hard ceiling is refused as it arrives, on the first
     /// attempt, with the same fatal answer the post-buffer check gave. The
     /// descriptor here even agrees with the oversized body, so the ceiling —

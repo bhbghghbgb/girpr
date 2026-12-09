@@ -14,7 +14,9 @@ use girpr_retry::should_retry_status;
 pub use girpr_hyp_wire::terminal_retcode;
 
 use crate::bounded::{CappedReadError, read_capped_body};
-use crate::retry::{BackoffPolicy, Retry, retry, retry_after, retry_with, send_failure};
+use crate::retry::{
+    BackoffPolicy, Retry, retry, retry_after, retry_with, send_failure, status_failure,
+};
 use girpr_model::region::Region as Biz;
 use girpr_model::region::{CHANNEL_ENDPOINT, Host};
 use girpr_request_url::build_query_url;
@@ -439,16 +441,17 @@ impl HypClient {
                     // turns out to be transient.
                     let delay = retry_after(&resp);
                     // These JSON routes answer 200 and put failures in `retcode`;
-                    // a non-2xx is not a usable wrapper. Refuse it before
-                    // touching the body (the same check the blob path makes) so
-                    // a 503 with `{"retcode":0}` cannot be mistaken for success.
-                    // A status the shared classifier calls transient is retried
-                    // inside the existing five-attempt loop — that is the whole
-                    // budget, no second knob. Other 4xx are decided and stop
-                    // here, with the same error text as before.
-                    if let Err(e) = resp.error_for_status_ref() {
-                        let e = anyhow::Error::new(e)
-                            .context(format!("hyp api status {status} url={url}"));
+                    // only a 2xx is a usable wrapper. Refuse every other status
+                    // before touching the body — including a 3xx with no
+                    // `Location`, which is not a wrapper either — so a 503 with
+                    // `{"retcode":0}` cannot be mistaken for success. A status
+                    // the shared classifier calls transient is retried inside
+                    // the existing five-attempt loop — that is the whole
+                    // budget, no second knob. Everything else is decided and
+                    // stops here.
+                    if let Some(e) =
+                        status_failure(&resp, format!("hyp api status {status} url={url}"))
+                    {
                         return if should_retry_status(status.as_u16()) {
                             retry_with(e, delay)
                         } else {
@@ -575,12 +578,14 @@ impl HypClient {
                         let status = r.status();
                         let delay = retry_after(&r);
                         // Same route-family rule as `get_node` and the blob path:
-                        // the body is not a wrapper to trust on a non-2xx, and the
-                        // shared classifier decides whether the status is transient.
-                        // No new budget: the five attempts below bound the waits.
-                        if let Err(e) = r.error_for_status_ref() {
-                            let e = anyhow::Error::new(e)
-                                .context(format!("sophon api status {status} url={url}"));
+                        // the body is not a wrapper to trust on anything but a
+                        // 2xx (a 3xx with no `Location` included), and the
+                        // shared classifier decides whether the status is
+                        // transient. No new budget: the five attempts below
+                        // bound the waits.
+                        if let Some(e) =
+                            status_failure(&r, format!("sophon api status {status} url={url}"))
+                        {
                             return if should_retry_status(status.as_u16()) {
                                 retry_with(e, delay)
                             } else {
@@ -1275,6 +1280,37 @@ mod tests {
             .expect_err("a 404 is not a successful wrapper");
         assert_eq!(direct_server.hits().await, 1, "a decided status is final");
         assert!(format!("{direct_err:#}").contains("404"), "{direct_err:#}");
+    }
+
+    /// A `3xx` with no `Location` to follow is not a success either: both
+    /// JSON paths refuse it before the body on the first attempt, carrying a
+    /// success-looking wrapper or not, exactly as the persistent paths do.
+    #[tokio::test]
+    async fn both_json_paths_refuse_a_redirect_without_a_location() {
+        let ok_node = r#"{"retcode":0,"message":"OK","data":{"launch_configs":[{"exe_file_name":"GenshinImpact.exe"}]}}"#;
+        let node_server = serve_with_status(302, vec![ok_node]).await;
+        let node_err = client_for(Biz::Hk4eGlobal)
+            .get_node::<Vec<GameConfig>>(&node_server.uri(), "launch_configs")
+            .await
+            .expect_err("a bare redirect is not a successful wrapper");
+        assert_eq!(node_server.hits().await, 1, "a decided status is final");
+        let chain = format!("{node_err:#}");
+        assert!(chain.contains("302"), "{chain}");
+        assert!(
+            !chain.contains("after 5 attempts"),
+            "a fatal answer must not be dressed up as exhaustion: {chain}"
+        );
+
+        let ok_build = r#"{"retcode":0,"message":"OK","data":{"build_id":"build_test"}}"#;
+        let direct_server = serve_with_status(302, vec![ok_build]).await;
+        let direct_err = client_for(Biz::Hk4eGlobal)
+            .get_direct::<ChunkBuild>(&direct_server.uri())
+            .await
+            .expect_err("a bare redirect is not a successful wrapper");
+        assert_eq!(direct_server.hits().await, 1, "a decided status is final");
+        let chain = format!("{direct_err:#}");
+        assert!(chain.contains("302"), "{chain}");
+        assert!(!chain.contains("after 5 attempts"), "{chain}");
     }
 
     /// A `503` is transient in both JSON paths: the same classifier the blob

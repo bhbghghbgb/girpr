@@ -11,7 +11,7 @@ use crate::bounded::{BodyDeadlines, BodyWaitError, next_piece};
 use crate::hyp::ChunkManifestMeta;
 use crate::retry::{
     BackoffPolicy, Retry, RetryState, retry_after, retry_state, retry_state_with, retry_with,
-    send_failure,
+    send_failure, status_failure,
 };
 use crate::sophon::proto::{SophonChunkFile, SophonChunkManifest};
 
@@ -558,11 +558,11 @@ where
     };
     let status = resp.status();
     let delay = retry_after(&resp);
-    // reqwest's canonical status error, carrying the status and the URL. The
-    // `_ref` form leaves the body usable, which the streaming path needs once
-    // the status is known to be good.
-    if let Err(e) = resp.error_for_status_ref() {
-        return verdict(anyhow::Error::new(e), retryable(status.as_u16()), delay);
+    // Only a 2xx body is a manifest to stream — a 3xx with no `Location`
+    // included. `status_failure` keeps the transport's own status error for
+    // client and server errors and refuses the rest in the same breath.
+    if let Some(e) = status_failure(&resp, format!("manifest status {status} url={url}")) {
+        return verdict(e, retryable(status.as_u16()), delay);
     }
     // A retry starts the manifest over: the decoded bytes of the failed
     // attempt are in the buffer, and they are about to be replaced.
@@ -980,8 +980,10 @@ async fn try_stream_chunk<S: ChunkSink>(
     };
     let status = resp.status();
     let delay = retry_after(&resp);
-    if let Err(e) = resp.error_for_status_ref() {
-        return verdict(anyhow::Error::new(e), retryable(status.as_u16()), delay);
+    // Only a 2xx body is the chunk: a 3xx with no `Location` is refused on
+    // the first attempt, like every other non-transient status.
+    if let Some(e) = status_failure(&resp, format!("chunk status {status} url={url}")) {
+        return verdict(e, retryable(status.as_u16()), delay);
     }
     // NOTE: this is the operator's documented `--log-file` fallback: a human
     // can parse `chunk downloaded chunk=<id>` from the trace lines to see what
@@ -2118,6 +2120,40 @@ mod tests {
             !chain.contains("after "),
             "a fatal answer must not be dressed up as exhaustion: {chain}"
         );
+    }
+
+    /// A `3xx` with no `Location` is not a usable blob on either streamed
+    /// path: the manifest fetch and the chunk fetch both refuse it on the
+    /// first attempt, with the status in the error, instead of feeding a
+    /// redirect body to the decoder.
+    #[tokio::test]
+    async fn a_redirect_without_a_location_is_refused_on_both_streamed_paths() {
+        let manifest_server = serve_status(302).await;
+        let meta = manifest_meta(&manifest_server.uri());
+        let client = reqwest::Client::new();
+        let err = fetch_manifest(&client, &BackoffPolicy::none(), &meta)
+            .await
+            .expect_err("a bare redirect is not a manifest");
+        assert_eq!(
+            manifest_server.hits().await,
+            1,
+            "a decided status is final, not five decoder failures"
+        );
+        let chain = format!("{err:#}");
+        assert!(chain.contains("302"), "{chain}");
+        assert!(
+            !chain.contains("after 5 attempts"),
+            "a fatal answer must not be dressed up as exhaustion: {chain}"
+        );
+
+        let chunk_server = ScriptedServer::start(vec![Reply::new(302, b"not a chunk".to_vec())]);
+        let (result, sink, _consumed) = chunk_from_server(&chunk_server, 10, 10).await;
+        let err = result.expect_err("a bare redirect is not a chunk");
+        assert_eq!(chunk_server.hits(), 1, "a decided status is final");
+        let chain = format!("{err:#}");
+        assert!(chain.contains("302"), "{chain}");
+        assert!(!chain.contains("after 5 attempts"), "{chain}");
+        assert!(sink.is_empty(), "nothing was written");
     }
 
     /// A hostile manifest id is refused at the fetch boundary, before any
