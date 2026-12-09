@@ -61,7 +61,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 4 | 07–08 | done | Task 07 fixed in review; task 08 and sweep doc-link fixes accepted |
 | 5 | 09–11 | done | Split into two reviews by area: task 10 fixed in part A review; tasks 09 and 11 accepted as-is |
 | 6 | 12–13 | done | Both tasks accepted as-is |
-| 7 | 14–16 | done | Task 15 fixed in review; tasks 14 and 16 accepted, task 16 decision confirmed; warning sweep due after this checkpoint |
+| 7 | 14–16 | done | Task 15 fixed in review; tasks 14 and 16 accepted, task 16 decision confirmed; warning sweep done after this checkpoint (zero warnings) |
 | 8 | 17–19 | pending | |
 | 9 | 20–22 | pending | |
 | 10 | 23–25 | pending | Warning sweep due after this checkpoint |
@@ -139,6 +139,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-60 | 15 | Historical research doc still describes pre-fix state; annotate or leave as snapshot per convention | open |
 | FU-61 | 16 | Stat-guard hardening (task 31) should cross-reference the shared verdict_is_reusable predicate now also used by check-only | dropped |
 | FU-62 | 16 | Historical research doc finding text for this area; resolved marker convention is checkpoint-owned | open |
+| FU-63 | sweep after ckpt 7 | Host-dependent test skips (symlink privilege) mean some tests do not run on every host; noted by sweep, no action taken | open |
 
 ## Standing notes
 
