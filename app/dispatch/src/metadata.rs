@@ -226,8 +226,39 @@ pub fn master_key_from_json(json: &[u8], pin: bool) -> Result<(PrivateKey, usize
     Ok((key, block_bytes))
 }
 
+/// A stamp `MetadataPath` must be a plain relative path that stays under
+/// the metadata prefix it is later concatenated onto: a non-empty sequence
+/// of `/`-separated segments made only of file-name characters, with no
+/// empty, `.` or `..` segment. That excludes absolute paths, parent
+/// traversal (including a `sub/../` climb), backslash separators, and any
+/// character — `:` `?` `#` `%`, whitespace — that could turn the path into
+/// a different authority, query or fragment when the URL is fetched.
+fn validate_metadata_path(path: &str, want_region: &str, biz: Region) -> Result<()> {
+    let valid = !path.is_empty()
+        && path
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'/'))
+        && path
+            .split('/')
+            .all(|segment| !segment.is_empty() && segment != "." && segment != "..");
+    if !valid {
+        return Err(DispatchError::Metadata(format!(
+            "stamp.json MetadataPath {path:?} for {want_region}/{biz} is not a path under the metadata prefix"
+        )));
+    }
+    Ok(())
+}
+
 /// Resolve the per-biz preset file from `stamp.json` (the release table), not
 /// by guessing a file name.
+///
+/// Only rows matching this biz's game, region and preset type are wanted.
+/// A wanted row without a string `MetadataPath`, or with a path that escapes
+/// the metadata prefix, is an error; rows for other games, regions or types
+/// are not wanted and are skipped whatever their `MetadataPath` holds.
+/// Repeated wanted rows naming the same path are one entry wherever they
+/// appear in the table, so resolution does not depend on whether the
+/// duplicates happen to sit next to each other.
 pub fn config_file_from_stamp(json: &[u8], biz: Region) -> Result<String> {
     let want_region = match biz {
         Region::Hk4eGlobal => "Global",
@@ -236,17 +267,25 @@ pub fn config_file_from_stamp(json: &[u8], biz: Region) -> Result<String> {
     };
     let rows: Vec<Value> = serde_json::from_slice(json)
         .map_err(|e| DispatchError::Metadata(format!("bad stamp.json: {e}")))?;
-    let mut matches = rows
-        .iter()
-        .filter(|row| {
-            row.get("GameName").and_then(Value::as_str) == Some("Genshin Impact")
-                && row.get("GameRegion").and_then(Value::as_str) == Some(want_region)
-                && row.get("MetadataType").and_then(Value::as_str) == Some("PresetConfigV2")
-        })
-        .filter_map(|row| row.get("MetadataPath").and_then(Value::as_str))
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    matches.dedup();
+    let mut matches: Vec<String> = Vec::new();
+    for row in rows.iter().filter(|row| {
+        row.get("GameName").and_then(Value::as_str) == Some("Genshin Impact")
+            && row.get("GameRegion").and_then(Value::as_str) == Some(want_region)
+            && row.get("MetadataType").and_then(Value::as_str) == Some("PresetConfigV2")
+    }) {
+        let path = row
+            .get("MetadataPath")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                DispatchError::Metadata(format!(
+                    "stamp.json preset entry for {want_region}/{biz} has no string MetadataPath"
+                ))
+            })?;
+        validate_metadata_path(path, want_region, biz)?;
+        if !matches.iter().any(|seen| seen == path) {
+            matches.push(path.to_owned());
+        }
+    }
     match matches.len() {
         1 => Ok(matches.remove(0)),
         n => Err(DispatchError::Metadata(format!(

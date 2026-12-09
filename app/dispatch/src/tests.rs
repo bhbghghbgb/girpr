@@ -892,6 +892,173 @@ fn codename_authority_accepts_bili_cn_codename() {
 }
 
 #[test]
+fn stamp_resolution_dedups_by_identity_and_rejects_bad_wanted_rows() {
+    fn enforce_stamp(rows: &[Value], biz: Region) -> crate::Result<String> {
+        let bytes = serde_json::to_vec(rows).expect("stamp bytes");
+        config_file_from_stamp(&bytes, biz)
+    }
+    fn wanted(region: &str, path: Value) -> Value {
+        json!({
+            "GameName": "Genshin Impact",
+            "GameRegion": region,
+            "MetadataType": "PresetConfigV2",
+            "MetadataPath": path,
+        })
+    }
+    fn unwanted(region: &str) -> Value {
+        // No MetadataPath at all: only a wanted row may be skipped this way
+        // when it is not wanted.
+        json!({
+            "GameName": "Genshin Impact",
+            "GameRegion": region,
+            "MetadataType": "PresetConfigV2",
+        })
+    }
+
+    // Legitimate multi-region sets with duplicates scattered through the
+    // table (separated by other regions' wanted rows and by rows this
+    // resolution does not want) resolve exactly as the plain table does.
+    let rows = vec![
+        wanted("Global", json!("config_GIGlb.json")),
+        wanted("Mainland China", json!("config_GICN.json")),
+        wanted("Global", json!("config_GIGlb.json")),
+        json!({"GameName":"Other Game","GameRegion":"Global","MetadataType":"PresetConfigV2"}),
+        wanted("Bilibili", json!("config_GICNBilibili.json")),
+        json!({"GameName":"Genshin Impact","GameRegion":"Global","MetadataType":"OtherType"}),
+        wanted("Mainland China", json!("config_GICN.json")),
+        wanted("Global", json!("config_GIGlb.json")),
+        wanted("Bilibili", json!("config_GICNBilibili.json")),
+    ];
+    for (biz, file) in [
+        (Region::Hk4eGlobal, "config_GIGlb.json"),
+        (Region::Hk4eCn, "config_GICN.json"),
+        (Region::Hk4eBilibili, "config_GICNBilibili.json"),
+    ] {
+        assert_eq!(enforce_stamp(&rows, biz).expect("config file"), file);
+    }
+    // The recorded helper table resolves each biz the same way.
+    assert_eq!(
+        config_file_from_stamp(&stamp_json(), Region::Hk4eCn).expect("cn config"),
+        "config_GICN.json"
+    );
+
+    // The same path separated by a *different* wanted path is two entries,
+    // not one deduplicated entry and not three raw rows.
+    let err = enforce_stamp(
+        &[
+            wanted("Global", json!("config_GIGlb.json")),
+            wanted("Global", json!("other.json")),
+            wanted("Global", json!("config_GIGlb.json")),
+        ],
+        Region::Hk4eGlobal,
+    )
+    .expect_err("two distinct preset paths");
+    assert!(
+        format!("{err}").contains("2 preset entries"),
+        "distinct count must be reported: {err}"
+    );
+    // No wanted row at all still fails closed.
+    assert!(enforce_stamp(&[unwanted("Mainland China")], Region::Hk4eGlobal).is_err());
+
+    // A wanted row with a missing or non-string MetadataPath is an error,
+    // even beside a valid wanted row; unwanted rows may omit it freely.
+    for bad in [
+        unwanted("Global"),
+        wanted("Global", json!(42)),
+        wanted("Global", Value::Null),
+        wanted("Global", json!(["config_GIGlb.json"])),
+    ] {
+        let err = enforce_stamp(
+            &[wanted("Global", json!("config_GIGlb.json")), bad],
+            Region::Hk4eGlobal,
+        )
+        .expect_err("wanted row without a string MetadataPath");
+        assert!(
+            matches!(err, DispatchError::Metadata(_)),
+            "must be a metadata failure: {err:?}"
+        );
+        assert!(
+            format!("{err}").contains("no string MetadataPath"),
+            "missing path must be named, not dropped: {err}"
+        );
+    }
+    assert_eq!(
+        enforce_stamp(
+            &[
+                unwanted("Mainland China"),
+                unwanted("Bilibili"),
+                wanted("Global", json!("config_GIGlb.json")),
+            ],
+            Region::Hk4eGlobal,
+        )
+        .expect("other regions may omit MetadataPath"),
+        "config_GIGlb.json"
+    );
+
+    // A wanted path must stay under the metadata prefix: traversal, absolute
+    // and authority/query/fragment spellings, and empty or dot segments,
+    // are all errors rather than a fetched URL outside the prefix.
+    for path in [
+        "",
+        ".",
+        "..",
+        "../../x.json",
+        "../x.json",
+        "/abs.json",
+        "//abs.json",
+        "sub/../../x.json",
+        "sub/../x.json",
+        "./config.json",
+        "sub/./config.json",
+        "config.json/",
+        "sub//config.json",
+        "https://evil.example/x.json",
+        "..\\x.json",
+        "config.json?x=1",
+        "config.json#frag",
+        "config%2e%2e.json",
+        "config file.json",
+    ] {
+        let err = enforce_stamp(&[wanted("Global", json!(path))], Region::Hk4eGlobal)
+            .expect_err("path escaping the metadata prefix");
+        assert!(
+            matches!(err, DispatchError::Metadata(_)),
+            "{path:?} must be a metadata failure: {err:?}"
+        );
+    }
+    for path in [
+        "config_GICN.json",
+        "sub/dir/config.json",
+        "a-b_c.d/config-1.json",
+        ".hidden/config.json",
+    ] {
+        assert_eq!(
+            enforce_stamp(&[wanted("Global", json!(path))], Region::Hk4eGlobal)
+                .expect("path under the prefix"),
+            path
+        );
+    }
+
+    // The traversal rejection happens before any config URL is fetched: a
+    // fetcher holding only the master and stamp bytes never sees a request
+    // for a path outside the prefix.
+    let master = synthetic_master();
+    let mut urls = HashMap::new();
+    urls.insert(crate::metadata::MASTER_URL.to_owned(), master_json(&master));
+    urls.insert(
+        crate::metadata::STAMP_URL.to_owned(),
+        serde_json::to_vec(&[wanted("Global", json!("../../x.json"))]).expect("stamp"),
+    );
+    let err = load_dispatch_keys_with_pin(Region::Hk4eGlobal, "7.2.0", &MemoryFetcher(urls), false)
+        .err()
+        .expect("escaping config path");
+    assert!(
+        matches!(err, DispatchError::Metadata(_)),
+        "escaping path must fail as metadata before fetching: {err:?}"
+    );
+}
+
+#[test]
 // `synthetic_protobuf` carries ServerProtoPort 22102, a value live global
 // responses actually return, so this also guards against re-gating on field 2.
 fn full_query_with_injected_transport_returns_dispatch_info() {
