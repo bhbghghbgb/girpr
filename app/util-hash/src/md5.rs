@@ -159,6 +159,16 @@ impl RangeState {
         self.seen == self.len && self.digest == Some(expect)
     }
 
+    /// The exclusive end of the range, saturating at `u64::MAX`.
+    ///
+    /// A range whose true end overflows `u64` can never be read in full —
+    /// the sweep only feeds bytes that exist — so saturation keeps the
+    /// verdict wrong without panicking in debug or wrapping to a small,
+    /// plausible-looking end in release.
+    fn end(&self) -> u64 {
+        self.offset.saturating_add(self.len)
+    }
+
     /// Finalize the digest once, after the last byte has been fed in.
     fn finalize(&mut self) {
         let ctx = std::mem::replace(&mut self.ctx, md5::Md5::new());
@@ -263,7 +273,7 @@ pub fn scan_reader_with_buf(
         // visited in order and take the part of themselves inside the block.
         while first < order.len() {
             let r = &ranges[order[first]];
-            if r.offset + r.len <= pos {
+            if r.end() <= pos {
                 first += 1;
             } else {
                 break;
@@ -277,7 +287,7 @@ pub fn scan_reader_with_buf(
                 break;
             }
             let start = r.offset.max(pos);
-            let end = (r.offset + r.len).min(block_end);
+            let end = r.end().min(block_end);
             if end > start {
                 let a = (start - pos) as usize;
                 let b = (end - pos) as usize;
@@ -653,6 +663,37 @@ mod tests {
         let dest = Ranges::of(&[(200, 32, hex(&data[200..232]))]);
         let scan = scan_file(&dir.join("f.dat"), &dest.view(), &[]).unwrap();
         assert_eq!(scan.dest_ok, vec![false]);
+    }
+
+    /// A range whose end cannot be represented (`offset + len` overflow)
+    /// is never correct, and asking about it must not panic or wrap: the
+    /// sweep answers for the file that is there and verdicts the range
+    /// wrong.
+    #[test]
+    fn a_range_whose_end_overflows_is_never_correct() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_scan", "overflow_range");
+        let data = four_blocks();
+        std::fs::write(dir.join("f.dat"), &data).unwrap();
+        let any = hex(b"anything");
+        // Each overflowing range is asked about on its own: asked about
+        // behind a smaller range it can hide behind that range's verdict
+        // walk without its end ever being computed.
+        for dest in [
+            Ranges::of(&[(5, u64::MAX, any.clone())]),
+            Ranges::of(&[(u64::MAX, 2, any.clone())]),
+        ] {
+            let scan = scan_file(&dir.join("f.dat"), &dest.view(), &[]).unwrap();
+            assert_eq!(scan.dest_ok, vec![false], "an overflowing range is wrong");
+        }
+        let dest = Ranges::of(&[(0, 64, hex(&data[0..64]))]);
+        let scan = scan_file(&dir.join("f.dat"), &dest.view(), &[]).unwrap();
+        assert_eq!(
+            scan.dest_ok,
+            vec![true],
+            "the representable range still verdicts"
+        );
+        assert_eq!(scan.file_len, data.len() as u64);
+        assert_eq!(scan.file_md5, md5_digest(&data));
     }
 
     #[test]

@@ -508,7 +508,18 @@ fn try_reuse_slice<W: Write + Seek>(call: &mut ReuseCall<'_, W>) -> Result<Chunk
         tracing::trace!(chunk = %c.id, offset = c.offset, size = c.uncompressed_size, "no local reuse candidate -> download");
         return Ok(ChunkOutcome::Download);
     };
-    let ro = entry.offset;
+    // A hand-built entry can carry a negative offset, and the chunk's own
+    // validated end (see `chunk_end`, applied by the caller) does not bound
+    // the *source* offset. Widening a negative offset would seek to a huge
+    // `u64`; such an entry is simply no candidate.
+    let Some(ro) = u64::try_from(entry.offset).ok() else {
+        tracing::debug!(chunk = %c.id, src_offset = entry.offset, "reuse offset is negative -> download");
+        return Ok(ChunkOutcome::Download);
+    };
+    let Some(len) = u64::try_from(c.uncompressed_size).ok() else {
+        tracing::debug!(chunk = %c.id, size = c.uncompressed_size, "chunk size is negative -> download");
+        return Ok(ChunkOutcome::Download);
+    };
 
     // Take the file out while it is in use. A failed read leaves the slot
     // empty, so the next chunk tries a fresh open once rather than holding on
@@ -537,12 +548,7 @@ fn try_reuse_slice<W: Write + Seek>(call: &mut ReuseCall<'_, W>) -> Result<Chunk
     // One source read for both the digest and the copy. The old code hashed the
     // slice, sought back and read it a second time; here the bytes land in a
     // per-file staging buffer that both passes consume.
-    let digest = match capture_slice(
-        &mut sf,
-        ro as u64,
-        c.uncompressed_size as u64,
-        &mut *call.slice_buf,
-    ) {
+    let digest = match capture_slice(&mut sf, ro, len, &mut *call.slice_buf) {
         SliceCapture::Complete => util::md5::md5_digest(call.slice_buf),
         SliceCapture::Short { have, want } => {
             // A truncated source is still readable, so keep the handle for the
@@ -582,7 +588,7 @@ fn try_reuse_slice<W: Write + Seek>(call: &mut ReuseCall<'_, W>) -> Result<Chunk
     // seeks this same file to the chunk's offset before the stream starts. The
     // bytes come from the staging buffer now, so there is no seek back on the
     // source and no second read of the slice.
-    call.out.seek(SeekFrom::Start(c.offset as u64))?;
+    call.out.seek(SeekFrom::Start(nonneg(c.offset)))?;
     match copy_reuse_pieces(
         call.ctx,
         &mut *call.writes,
@@ -663,7 +669,7 @@ fn copy_reuse_pieces<R: Read, W: Write>(
     // neither `download_bytes` nor the plan's estimate.
     match copy_bounded(
         &mut rw,
-        c.uncompressed_size as u64,
+        nonneg(c.uncompressed_size),
         buf,
         |n| reserve_write(ctx, n),
         |n| note_write(ctx, writes, n),
@@ -1845,6 +1851,37 @@ mod tests {
         );
         out.flush().unwrap();
         assert_eq!(std::fs::read(&long_out).unwrap(), good);
+    }
+
+    /// A reuse entry with a negative offset is no candidate: the chunk
+    /// downloads instead of seeking to the widened huge offset.
+    #[test]
+    fn a_negative_reuse_offset_downloads_instead_of_seeking() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "reuse_negative_offset");
+        let src = dir.join("source.bin");
+        std::fs::write(&src, b"0123456789abcdef").unwrap();
+        let md5 = util::md5::md5_file_slice(&src, 0, 4).unwrap();
+        let reuse = reuse_at(&md5, 4, -1);
+        let out_path = dir.join("out.bin");
+        let mut file = temp_out(&out_path);
+        let mut out = SeekRecording::new(&mut file);
+        let c = chunk_at("c0", &md5, 0, 4);
+        let ctx = test_ctx();
+        let mut state = ReuseState::new(&ctx);
+        let outcome =
+            try_reuse_slice(&mut state.call(&src, &c, &mut out).with_reuse(&reuse)).unwrap();
+        assert!(
+            matches!(outcome, ChunkOutcome::Download),
+            "a negative reuse offset has no usable slice"
+        );
+        assert!(
+            state.src_handle.is_none(),
+            "the source is never opened for a negative offset"
+        );
+        assert!(
+            out.seeks.is_empty() && out.write_calls == 0,
+            "nothing is positioned or written on the download fallback"
+        );
     }
 
     /// COR-04: an unreadable reuse source is an unexpected I/O failure and is

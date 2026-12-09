@@ -258,12 +258,12 @@ pub fn sources_for(chunks: &[SophonChunk], reuse: Option<&FileReuse>) -> Sources
         .map(|c| {
             // Entries built from a local manifest have already been range-
             // checked there, so their offsets cannot be negative. A hand-built
-            // map with a bad offset wraps to a huge `u64` here, which every
-            // consumer rejects as past EOF — the same clamp-free answer the
-            // temp path gives, and never a plausible-looking source at 0.
+            // map with a negative offset has no source here: widening it
+            // would hand every consumer a huge `u64` to reject, and clamping
+            // it would invent a plausible-looking source at 0.
             reuse
                 .and_then(|r| r.get(c))
-                .map(|entry| entry.offset as u64)
+                .and_then(|entry| u64::try_from(entry.offset).ok())
         })
         .collect()
 }
@@ -561,6 +561,21 @@ mod tests {
             md5: Md5::parse_hex("D41D8CD98F00B204E9800998ECF8427E").unwrap(),
             size: 5,
             offset: 12,
+        }]);
+        assert_eq!(sources_for(&chunks, Some(&reuse)), vec![None]);
+    }
+
+    /// A hand-built map entry with a negative offset is no source at all:
+    /// widening it would make a huge `u64` that downstream bounds checks
+    /// have to reject, and clamping it would invent a source at zero.
+    #[test]
+    fn sources_for_gives_a_negative_offset_entry_no_source() {
+        let md5 = "d41d8cd98f00b204e9800998ecf8427e";
+        let chunks = vec![chunk_at("a", md5, 0, 4)];
+        let reuse = FileReuse::new(vec![ReuseEntry {
+            md5: Md5::parse_hex(md5).unwrap(),
+            size: 4,
+            offset: -1,
         }]);
         assert_eq!(sources_for(&chunks, Some(&reuse)), vec![None]);
     }
