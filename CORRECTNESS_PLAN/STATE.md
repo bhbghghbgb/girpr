@@ -22,7 +22,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 11 | Fetch/retry/request-url leaf hardening | N-17, N-18, N-19, N-21 | done | Reviewed and accepted as-is |
 | 12 | Multi-piece upward in-file copies must not corrupt their source | R-01 | done | Reviewed and accepted as-is |
 | 13 | Temp mode fills layout gaps and always reaches full length | R-02 | done | Reviewed and accepted as-is |
-| 14 | Sound salvage rule for overlapping chunk layouts | R-03 | pending | |
+| 14 | Sound salvage rule for overlapping chunk layouts | R-03 | pending review | Fix reported; awaiting checkpoint review |
 | 15 | Declared-size and range validation leftovers | R-04, R-06, R-07 | pending | |
 | 16 | `--check-only --scan` must not trust stale digests blindly | R-05, T-11 | pending | Decision point in task file |
 | 17 | Writer fallbacks, special files, durability decision | R-08…R-11 | pending | Decision point in task file |
@@ -132,6 +132,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-53 | 12 | Table test for backward copy path with short-write handle to pin write_all draining specifically; not done inline | open |
 | FU-54 | 13 | Promotion DigestUnavailable keeps temp (no verdict reached), unlike sketch any-final-gate-failure wording; confirm retention intended at review | dropped |
 | FU-55 | 12–13 review | Strengthen machinery temp-hole test with uncovered tail or pre-seeded stale temp hole so it fails without the fill (currently passes on sparse zeros) | open |
+| FU-56 | 14 | Consider pure earlier-write-union salvage rule (dropping directional shorthand); deliberate behaviour change, not done inline | open |
+| FU-57 | 14 | Historical research doc still describes old salvage rule; left for checkpoint process | open |
 
 ## Standing notes
 
