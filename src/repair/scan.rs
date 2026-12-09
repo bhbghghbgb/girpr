@@ -22,6 +22,11 @@
 //! it was scanned. The temp path still does its own whole-file MD5 over the
 //! finished `{path}_tmp` before promotion — that gate is about the assembled
 //! bytes, not the target verdict.
+//!
+//! The check-only leaf (`--check-only --scan`) applies the same guard before
+//! reusing a scan digest as its answer, and hashes the file fresh when the
+//! stat cannot vouch for the verdict — so a verdict describes the bytes the
+//! check judged, not only the bytes this scan read.
 
 use std::path::Path;
 use std::sync::Arc;

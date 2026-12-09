@@ -1025,9 +1025,9 @@ flowchart TD
 
     START["run_check_only (src/repair/mod.rs)"] --> TIMER["run_units (Purpose::Check) — PhaseTimer check,<br/>one ProgressGuard ticker owned by the executor"]
     TIMER --> LOOP["base GameFile units, at most jobs in flight,<br/>join_iter over spawn_blocking — resolve root.join_validated"]
-    LOOP --> SRC{"--scan verdict available<br/>and plan fingerprint matches?"}
-    SRC -->|yes| USEV["DigestSource::Scanned — reuse the plan-phase MD5,<br/>but re-stat presence and length"]
-    SRC -->|no| USER["DigestSource::Read — util::md5::md5_file_digest on current bytes"]
+    LOOP --> SRC{"--scan verdict available, fingerprint<br/>matches, and fresh stat still<br/>describes the scanned file?"}
+    SRC -->|yes| USEV["DigestSource::Scanned — reuse only while stat matches<br/>scan length + exact mtime, aged past coarse tick"]
+    SRC -->|no| USER["DigestSource::Read — no verdict, or guard rejects it:<br/>hash current bytes after presence + length"]
     USEV --> GATE{"check_one: presence → length → MD5"}
     USER --> GATE
     BAD["CheckFailure: PathEscaped, Unreadable,<br/>Absent, Size, Md5 or Read"]
@@ -1060,9 +1060,14 @@ before the block's warnings — that is the real output order. No lock is taken 
 byte is written on this path; a broken verifier (a task that panics or is lost) is a
 run failure (exit `3`), never a damage verdict.
 
-**Note**: with `--scan`, the plan-phase scan already hashed each file, so a same-length
-content change *after* the scan can be reported intact. A fresh check of current bytes
-must omit `--scan`.
+**Note**: with `--scan`, a verdict is reused only while a fresh stat proves the file
+unchanged since the plan scan — the scan's length and exact mtime, with the mtime
+predating the scan start by more than the 2 s coarse tick (the repair writers' guard).
+A same-length change after the scan and a since-fixed file are therefore hashed fresh
+and judged on current bytes. The residual is the writers': a store that does not
+advance the mtime, a tick coarser than 2 s, a backdating writer, or a backwards clock
+jump can still hide a same-length change. Omit `--scan` to hash every file with no
+such residual.
 
 ---
 
