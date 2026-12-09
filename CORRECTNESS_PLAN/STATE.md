@@ -20,7 +20,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 09 | CDN URL derivation, descriptor hygiene, prefetch edges | N-10, N-15, N-16 | done | Reviewed and accepted as-is |
 | 10 | Sophon fetch small print (a)–(f) | N-20 | done | Fixed in review (patch identity excluded unfetched diff prefix) |
 | 11 | Fetch/retry/request-url leaf hardening | N-17, N-18, N-19, N-21 | done | Reviewed and accepted as-is |
-| 12 | Multi-piece upward in-file copies must not corrupt their source | R-01 | pending | |
+| 12 | Multi-piece upward in-file copies must not corrupt their source | R-01 | pending review | Fix reported; awaiting checkpoint review |
 | 13 | Temp mode fills layout gaps and always reaches full length | R-02 | pending | |
 | 14 | Sound salvage rule for overlapping chunk layouts | R-03 | pending | |
 | 15 | Declared-size and range validation leftovers | R-04, R-06, R-07 | pending | |
@@ -127,6 +127,9 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-48 | 09–10 review | Consider extending byte-exact URL validation to protobuf CDN bases (empty path segments, exotic spellings); impact bounded to failed fetch | open |
 | FU-49 | 09–10 review | Manifest identity uses raw prefix strings; trailing-slash variants fetch twice (wasted work only); could normalize via resolved base URL | open |
 | FU-50 | 11 review | Pin/document clean-base precondition for build_query_url (no query/fragment in base) or handle such bases deliberately; unreachable in-tree | open |
+| FU-51 | 12 | Pin charge-failure landing shape for backward copy walk if that behaviour should be contractual; not done inline | open |
+| FU-52 | 12 | Explicit guard + test for empty-piece-buffer edge in copy_within_bounded instead of emergent short-copy bail; not done inline | open |
+| FU-53 | 12 | Table test for backward copy path with short-write handle to pin write_all draining specifically; not done inline | open |
 
 ## Standing notes
 
