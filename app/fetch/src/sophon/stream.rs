@@ -4,7 +4,8 @@ use girpr_chunk_verify::digest_matches;
 use girpr_digest::{Algorithms, Md5, Sink};
 use prost::Message;
 use std::io::{self, Write};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::bounded::{BodyDeadlines, BodyWaitError, next_piece};
@@ -78,7 +79,11 @@ pub async fn fetch_manifest(
 /// drift. `parse` runs inside the attempt: after the checksum has verified the
 /// decoded bytes, a protobuf failure is final — the next request would fetch
 /// the same bytes. An unverified body is still worth another try, because the
-/// origin may have served a torn one.
+/// origin may have served a torn one — unless the failure is determined by
+/// the descriptor or the ceilings rather than by the download: a checksum
+/// that is not a plausible MD5 spelling can match no body, and a body past a
+/// hard ceiling crosses it again on every attempt. Both are final on the
+/// first attempt.
 pub(crate) async fn fetch_verified_blob<T, F>(
     client: &reqwest::Client,
     backoff: &BackoffPolicy,
@@ -530,6 +535,16 @@ pub(crate) fn ensure_patch_manifest_decoded_counts(
     Ok(())
 }
 
+/// Whether `checksum` could ever equal an observed MD5 hex spelling.
+///
+/// The observed side is always the digest's own hex form — thirty-two hex
+/// digits — so the expected side can match it only when it is itself
+/// thirty-two hex digits, in either case. Anything else (empty, a different
+/// length, a non-hex spelling) mismatches every body identically.
+fn checksum_can_match_md5(checksum: &str) -> bool {
+    checksum.len() == 32 && checksum.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// One attempt at a verified manifest fetch. See [`fetch_verified_blob`] for
 /// the shared policy; the only family-specific part is `parse`.
 async fn try_fetch_verified_blob<T, F>(
@@ -586,22 +601,35 @@ where
         Err(f) => {
             return match f.error {
                 StreamError::Transport(e) | StreamError::Content(e) => Retry::Retry(e),
+                // A body past a hard ceiling crosses it again on every
+                // attempt: final here, exactly as the chunk path classes it.
+                StreamError::OverCap(e) => Retry::Fatal(e),
             };
         }
     };
     tracing::debug!(blob = %id, compressed_bytes = digest.compressed_bytes, "manifest downloaded");
     tracing::debug!(blob = %id, decompressed_bytes = digest.bytes, expect_md5 = %checksum, actual_md5 = %digest.md5, "manifest checksum check");
-    // A checksum mismatch is worth another try: the origin may have served a
-    // torn body, and the next attempt is a fresh one. The case-insensitive
-    // comparison is the same primitive the whole-file gate uses; whether this
-    // failure is retried stays this site's policy.
+    // A checksum mismatch against a well-formed MD5 spelling is worth
+    // another try: the origin may have served a torn body, and the next
+    // attempt is a fresh one. The case-insensitive comparison is the same
+    // primitive the whole-file gate uses; whether this failure is retried
+    // stays this site's policy. A checksum that is not a plausible MD5
+    // spelling at all (empty, or not thirty-two hex digits) can never equal
+    // the observed hex, so every retry would mismatch identically: that
+    // mismatch is final on the first attempt, like the persistent
+    // descriptor mismatch.
     if !digest_matches(checksum, &digest.md5.to_hex()) {
-        return Retry::Retry(anyhow::anyhow!(
+        let err = anyhow::anyhow!(
             "manifest checksum mismatch id={} expect={} got={}",
             id,
             checksum,
             digest.md5
-        ));
+        );
+        return if checksum_can_match_md5(checksum) {
+            Retry::Retry(err)
+        } else {
+            Retry::Fatal(err)
+        };
     }
     match parse(decoded.as_slice(), attempt) {
         Ok(v) => Retry::Done(v),
@@ -657,6 +685,13 @@ pub struct HashingWriter<W: Write> {
     inner: W,
     digest: Sink,
     limit: Option<u64>,
+    /// Set when this writer refuses a write for crossing `limit`. The
+    /// streaming decoder reports its write failures as plain `io` errors,
+    /// indistinguishable from a corrupt frame's, so the refusal is signalled
+    /// out of band for the caller to class it as over-cap rather than
+    /// content. `None` for writers built by [`HashingWriter::new`], whose
+    /// callers only need the refusal itself.
+    exceeded_limit: Option<Arc<AtomicBool>>,
 }
 
 impl<W: Write> HashingWriter<W> {
@@ -670,6 +705,20 @@ impl<W: Write> HashingWriter<W> {
             inner,
             digest: Sink::new(Algorithms::MD5),
             limit,
+            exceeded_limit: None,
+        }
+    }
+
+    /// [`HashingWriter::new`] plus an out-of-band signal, set the moment a
+    /// write is refused for crossing `limit` (see the field). The streaming
+    /// path owns the signal so it can tell a ceiling refusal from a decode
+    /// failure after the decoder has wrapped the write error.
+    fn new_with_limit_signal(inner: W, limit: Option<u64>, signal: Arc<AtomicBool>) -> Self {
+        Self {
+            inner,
+            digest: Sink::new(Algorithms::MD5),
+            limit,
+            exceeded_limit: Some(signal),
         }
     }
 
@@ -697,6 +746,9 @@ impl<W: Write> Write for HashingWriter<W> {
         if let Some(limit) = self.limit
             && self.digest.bytes().saturating_add(buf.len() as u64) > limit
         {
+            if let Some(signal) = &self.exceeded_limit {
+                signal.store(true, Ordering::Relaxed);
+            }
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 format!("more than the {limit} bytes this blob may hold"),
@@ -732,24 +784,30 @@ pub use girpr_digest::RestartableWrite as ChunkSink;
 
 /// Why a streamed body could not be delivered.
 ///
-/// The two kinds are the same *kind* of failure — the body arrived and it is
-/// not what it should be — but the two callers read them differently, and the
-/// difference is deliberate:
+/// The content kinds are the same *kind* of failure — the body arrived and it
+/// is not what it should be — but the two callers read them differently, and
+/// the difference is deliberate:
 ///
-/// - **a chunk** treats it as [`Retry::Fatal`]: the origin answered
-///   definitively with a body that does not decode, and the file-level retry
-///   is what asks for it again. That is what the buffered path did — a bad
-///   frame failed the *file* attempt, not the chunk fetch — so the request
-///   counts do not change;
-/// - **a manifest** treats it as [`Retry::Retry`]: a torn body is worth
-///   another try of the whole fetch, which is what the manifest path has
-///   always done with a decode failure.
+/// - **a chunk** treats content failures as [`Retry::Fatal`]: the origin
+///   answered definitively with a body that does not decode, and the
+///   file-level retry is what asks for it again. That is what the buffered
+///   path did — a bad frame failed the *file* attempt, not the chunk fetch —
+///   so the request counts do not change;
+/// - **a manifest** treats a decode failure as [`Retry::Retry`]: a torn body
+///   is worth another try of the whole fetch, which is what the manifest
+///   path has always done with a decode failure. A body that crosses a hard
+///   ceiling is the exception on both paths: the same blob crosses it again
+///   on every attempt, so [`StreamError::OverCap`] is final for a manifest
+///   exactly as it already was for a chunk.
 #[derive(Debug)]
 enum StreamError {
     /// The transport failed. Worth another try.
     Transport(anyhow::Error),
     /// The body arrived but is not what it should be.
     Content(anyhow::Error),
+    /// The body crossed a hard ceiling (the compressed reservation or the
+    /// decoded limit). Determined by these bytes: final on both paths.
+    OverCap(anyhow::Error),
 }
 
 /// Reusable zstd decompression contexts, shared by the chunk fetches of one
@@ -1030,7 +1088,7 @@ async fn try_stream_chunk<S: ChunkSink>(
             *fetch.consumed = total;
             return match f.error {
                 StreamError::Transport(e) => Retry::Retry(e),
-                StreamError::Content(e) => Retry::Fatal(e),
+                StreamError::Content(e) | StreamError::OverCap(e) => Retry::Fatal(e),
             };
         }
     };
@@ -1129,7 +1187,12 @@ where
     B: AsRef<[u8]>,
     E: std::fmt::Display,
 {
-    let hashing = HashingWriter::new(&mut *sink, expected);
+    // The hashing writer signals a decoded-limit refusal out of band: the
+    // decoder surfaces that refusal and a corrupt frame as the same `io`
+    // error shape, and only the signal tells them apart.
+    let exceeded_limit = Arc::new(AtomicBool::new(false));
+    let hashing =
+        HashingWriter::new_with_limit_signal(&mut *sink, expected, Arc::clone(&exceeded_limit));
     let mut compressed = 0u64;
     let mut dec = zstd::stream::write::Decoder::with_context(hashing, context);
     let started = tokio::time::Instant::now();
@@ -1167,15 +1230,20 @@ where
             && compressed > cap
         {
             return Err(StreamFailure {
-                error: StreamError::Content(anyhow::anyhow!(
+                error: StreamError::OverCap(anyhow::anyhow!(
                     "compressed body exceeded the {cap} bytes reserved for it"
                 )),
                 compressed_bytes: compressed,
             });
         }
         if let Err(e) = dec.write_all(bytes.as_ref()) {
+            let error = anyhow::anyhow!("zstd chunk: {e}");
             return Err(StreamFailure {
-                error: StreamError::Content(anyhow::anyhow!("zstd chunk: {e}")),
+                error: if exceeded_limit.load(Ordering::Relaxed) {
+                    StreamError::OverCap(error)
+                } else {
+                    StreamError::Content(error)
+                },
                 compressed_bytes: compressed,
             });
         }
@@ -1185,9 +1253,16 @@ where
     // pass for a successful download. `finish` reports that as UnexpectedEof
     // and hands the inner writer back so the digest and byte count remain
     // readable.
-    let hashing = dec.finish().map_err(|e| StreamFailure {
-        error: StreamError::Content(anyhow::anyhow!("zstd chunk: {e}")),
-        compressed_bytes: compressed,
+    let hashing = dec.finish().map_err(|e| {
+        let error = anyhow::anyhow!("zstd chunk: {e}");
+        StreamFailure {
+            error: if exceeded_limit.load(Ordering::Relaxed) {
+                StreamError::OverCap(error)
+            } else {
+                StreamError::Content(error)
+            },
+            compressed_bytes: compressed,
+        }
     })?;
     Ok(ChunkDigest {
         compressed_bytes: compressed,
@@ -1741,7 +1816,9 @@ mod tests {
     /// The compressed body is capped at what the caller reserved: a server
     /// that sends more than the manifest's `compressed_size` is cut off rather
     /// than streamed to an unbounded length, and the piece that crossed the
-    /// line is still counted as spent.
+    /// line is still counted as spent. Crossing the reservation is an
+    /// over-cap refusal, classed apart from a corrupt frame so the manifest
+    /// path can make it final instead of re-downloading the same blob.
     #[tokio::test]
     async fn a_body_past_its_reservation_is_refused() {
         let payload: Vec<u8> = (0..8 * 1024).map(|i| (i % 251) as u8).collect();
@@ -1756,7 +1833,7 @@ mod tests {
         )
         .await
         .expect_err("a body past its reservation is a refusal");
-        assert!(matches!(f.error, StreamError::Content(_)), "{f:?}");
+        assert!(matches!(f.error, StreamError::OverCap(_)), "{f:?}");
         assert_eq!(
             f.compressed_bytes,
             compressed.len() as u64,
@@ -1766,7 +1843,9 @@ mod tests {
 
     /// The ceiling is enforced as the bytes go: a body that decodes to more
     /// than the chunk claims is refused, rather than written and complained
-    /// about afterwards.
+    /// about afterwards — and classed over-cap, told apart from the corrupt
+    /// frame a `Content` refusal carries, even though the decoder reports
+    /// both as the same write error shape.
     #[tokio::test]
     async fn a_body_longer_than_its_claim_is_refused() {
         let payload: Vec<u8> = (0..8 * 1024).map(|i| (i % 251) as u8).collect();
@@ -1774,7 +1853,7 @@ mod tests {
         let err = stream(&compressed, Some(1024), Some(compressed.len() as u64))
             .await
             .expect_err("too many bytes is a refusal");
-        assert!(matches!(err, StreamError::Content(_)), "{err:?}");
+        assert!(matches!(err, StreamError::OverCap(_)), "{err:?}");
     }
 
     /// A retry starts the blob over: the sink is asked to restart, and the
@@ -2087,6 +2166,78 @@ mod tests {
         let chain = format!("{err:#}");
         assert!(chain.contains("manifest checksum mismatch"), "{chain}");
         assert!(chain.contains("after 5 attempts"), "{chain}");
+    }
+
+    /// A descriptor checksum that is not a plausible MD5 spelling — empty,
+    /// short, or not hex at all — can never equal the observed hex, so the
+    /// mismatch is final on the first attempt instead of five identical
+    /// re-downloads. A well-formed but wrong spelling (here upper-case, to
+    /// pin that plausibility is case-insensitive hex) keeps the full budget,
+    /// because a torn body may still arrive whole.
+    #[tokio::test]
+    async fn a_manifest_checksum_that_cannot_match_is_final_on_the_first_attempt() {
+        for garbage in [
+            "",
+            "not-a-digest",
+            "abc123",
+            "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+        ] {
+            let server = serve_frame(frame(b"not protobuf"));
+            let mut meta = manifest_meta(&server.uri());
+            meta.manifest.checksum = garbage.into();
+            let err = fetch_manifest(&reqwest::Client::new(), &BackoffPolicy::none(), &meta)
+                .await
+                .expect_err("an unmatchable checksum cannot verify");
+            assert_eq!(
+                server.hits(),
+                1,
+                "checksum {garbage:?} can match no body: one attempt, not the cap"
+            );
+            let chain = format!("{err:#}");
+            assert!(chain.contains("manifest checksum mismatch"), "{chain}");
+            assert!(
+                !chain.contains("after 5 attempts"),
+                "a fatal answer must not be dressed up as exhaustion: {chain}"
+            );
+        }
+
+        let server = serve_frame(frame(b"not protobuf"));
+        let mut meta = manifest_meta(&server.uri());
+        meta.manifest.checksum = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into();
+        let err = fetch_manifest(&reqwest::Client::new(), &BackoffPolicy::none(), &meta)
+            .await
+            .expect_err("a well-formed wrong checksum cannot verify");
+        assert_eq!(
+            server.hits(),
+            ATTEMPTS as usize,
+            "a well-formed wrong checksum keeps the retry budget"
+        );
+        let chain = format!("{err:#}");
+        assert!(chain.contains("manifest checksum mismatch"), "{chain}");
+        assert!(chain.contains("after 5 attempts"), "{chain}");
+    }
+
+    /// A manifest body that decodes past the decoded ceiling crosses it on
+    /// every attempt, so the fetch is final on the first request — the same
+    /// answer the chunk path gives an over-cap body — instead of five
+    /// re-downloads of a blob that cannot shrink. The payload is one byte
+    /// past the ceiling (zeros, so the compressed frame stays small).
+    #[tokio::test]
+    async fn a_manifest_body_past_the_decoded_ceiling_is_final_on_the_first_attempt() {
+        let payload = vec![0u8; (MAX_MANIFEST_BYTES + 1) as usize];
+        let server = serve_frame(frame(&payload));
+        let mut meta = manifest_meta(&server.uri());
+        meta.manifest.checksum = girpr_util_hash::md5::md5_digest(&payload).to_hex();
+        let err = fetch_manifest(&reqwest::Client::new(), &BackoffPolicy::none(), &meta)
+            .await
+            .expect_err("a body past the ceiling cannot be a manifest");
+        assert_eq!(server.hits(), 1, "over-cap is final, not five re-downloads");
+        let chain = format!("{err:#}");
+        assert!(chain.contains("bytes this blob may hold"), "{chain}");
+        assert!(
+            !chain.contains("after 5 attempts"),
+            "a fatal answer must not be dressed up as exhaustion: {chain}"
+        );
     }
 
     #[tokio::test]
