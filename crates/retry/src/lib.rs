@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use backoff::ExponentialBackoffBuilder;
-use backoff::backoff::{Backoff, Zero};
+use backoff::backoff::{Backoff, Stop, Zero};
 
 /// Whether an HTTP status is worth another attempt.
 ///
@@ -57,16 +57,18 @@ pub const RETRY_AFTER_MAX: Duration = Duration::from_secs(30);
 /// before the stated delay and no overlong sleep after it. The HTTP-date
 /// spelling is deliberately not parsed — treating it as unparseable falls back
 /// to the local policy rather than guessing a clock the caller does not own.
+///
+/// The comparison is between whole durations, not whole seconds: a
+/// sub-second `max` therefore honours only `"0"`, the one delta-seconds value
+/// that fits inside it, and a fractional `max` such as 1.5 s honours `"1"`
+/// but not `"2"`.
 pub fn retry_after_delay(header: Option<&str>, max: Duration) -> Option<Duration> {
     let raw = header?.trim();
     if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let secs: u64 = raw.parse().ok()?;
-    if secs > max.as_secs() {
-        return None;
-    }
-    Some(Duration::from_secs(secs))
+    let delay = Duration::from_secs(raw.parse().ok()?);
+    (delay <= max).then_some(delay)
 }
 
 /// A caller-parameterised schedule for the waits between attempts.
@@ -79,7 +81,49 @@ pub struct Schedule {
     factor: f64,
     jitter: f64,
     cap: Duration,
-    zero: bool,
+    kind: ScheduleKind,
+}
+
+/// Which delay sequence a [`Schedule`] builds.
+#[derive(Clone, Debug)]
+enum ScheduleKind {
+    /// The exponential sequence.
+    Exponential,
+    /// Never waits: every delay is exactly zero.
+    Zero,
+    /// Already ended: every delay query answers `None`.
+    Ended,
+}
+
+/// The multiplier an exponential schedule actually uses.
+///
+/// A finite factor of at least `1.0` passes through. Anything else — NaN, an
+/// infinity, or a value below `1.0` that would shrink the delays toward a
+/// zero-wait hot loop (or, for a negative factor, jump about unpredictably) —
+/// is treated as `1.0`: a constant delay at the base, still clamped at the
+/// cap. The constructor is infallible, so nonsense degrades to that safest
+/// reading rather than reaching the backoff engine unexamined.
+fn sane_factor(factor: f64) -> f64 {
+    if factor.is_finite() && factor >= 1.0 {
+        factor
+    } else {
+        1.0
+    }
+}
+
+/// The jitter an exponential schedule actually uses: `0.0` for NaN, otherwise
+/// clamped into `0.0..=1.0`.
+///
+/// The documented spellings are `0.0` (exact) and fractions up to `1.0`
+/// (±100 %); a larger magnitude would spread a delay below zero or past the
+/// cap, and a negative one has no meaning in that contract, so both clamp to
+/// the nearest honest end of the range.
+fn sane_jitter(jitter: f64) -> f64 {
+    if jitter.is_nan() {
+        0.0
+    } else {
+        jitter.clamp(0.0, 1.0)
+    }
 }
 
 impl Schedule {
@@ -90,13 +134,18 @@ impl Schedule {
     /// every delay exact (needed where artifacts must be byte-stable); `0.5`
     /// spreads each delay by ±50 % so loops that start together de-synchronise
     /// through random wait times.
+    ///
+    /// Nonsense numbers are normalised rather than passed on: a factor that
+    /// is not finite or is below `1.0` behaves as `1.0`, and jitter is clamped
+    /// into `0.0..=1.0` with NaN counting as `0.0` (see `sane_factor` /
+    /// `sane_jitter`). Sane inputs are used exactly as given.
     pub fn exponential(base_delay: Duration, factor: f64, jitter: f64, cap: Duration) -> Self {
         Self {
             base_delay,
-            factor,
-            jitter,
+            factor: sane_factor(factor),
+            jitter: sane_jitter(jitter),
             cap,
-            zero: false,
+            kind: ScheduleKind::Exponential,
         }
     }
 
@@ -108,27 +157,44 @@ impl Schedule {
             factor: 1.0,
             jitter: 0.0,
             cap: Duration::ZERO,
-            zero: true,
+            kind: ScheduleKind::Zero,
+        }
+    }
+
+    /// A schedule that has already ended: every delay query answers `None`.
+    ///
+    /// The ended answer is part of the delay contract ([`DelaySequence::next_delay`]),
+    /// so it is constructible here rather than only reachable inside the
+    /// backoff engine. A driver confronted with it stops retrying instead of
+    /// spinning on immediate retries.
+    pub fn ended() -> Self {
+        Self {
+            base_delay: Duration::ZERO,
+            factor: 1.0,
+            jitter: 0.0,
+            cap: Duration::ZERO,
+            kind: ScheduleKind::Ended,
         }
     }
 
     /// The stateful delay sequence for one retry loop.
     pub fn build(&self) -> DelaySequence {
-        if self.zero {
-            return DelaySequence(Box::new(Zero {}));
+        match self.kind {
+            ScheduleKind::Zero => DelaySequence(Box::new(Zero {})),
+            ScheduleKind::Ended => DelaySequence(Box::new(Stop {})),
+            ScheduleKind::Exponential => DelaySequence(Box::new(
+                ExponentialBackoffBuilder::new()
+                    .with_initial_interval(self.base_delay)
+                    .with_multiplier(self.factor)
+                    .with_randomization_factor(self.jitter)
+                    .with_max_interval(self.cap)
+                    // The caller bounds attempts. A wall-clock cutoff would add a
+                    // second bound and a source of nondeterminism for an injected
+                    // sleeper that need not advance real time at all.
+                    .with_max_elapsed_time(None)
+                    .build(),
+            )),
         }
-        DelaySequence(Box::new(
-            ExponentialBackoffBuilder::new()
-                .with_initial_interval(self.base_delay)
-                .with_multiplier(self.factor)
-                .with_randomization_factor(self.jitter)
-                .with_max_interval(self.cap)
-                // The caller bounds attempts. A wall-clock cutoff would add a
-                // second bound and a source of nondeterminism for an injected
-                // sleeper that need not advance real time at all.
-                .with_max_elapsed_time(None)
-                .build(),
-        ))
     }
 }
 
@@ -140,9 +206,14 @@ impl Schedule {
 pub struct DelaySequence(Box<dyn Backoff + Send>);
 
 impl DelaySequence {
-    /// The delay before the next attempt. `None` means the schedule has ended;
-    /// schedules built here never set a finite elapsed-time cap, so a loop that
-    /// bounds its own attempts always gets a delay before a further attempt.
+    /// The delay before the next attempt. `None` means the schedule has ended.
+    ///
+    /// Schedules built from [`Schedule::exponential`] / [`Schedule::zero`]
+    /// never end (no finite elapsed-time cap is set), so a loop gets a delay
+    /// before every further attempt; a [`Schedule::ended`] sequence always
+    /// answers `None`. A loop that sees `None` should stop retrying and keep
+    /// its last error — the shared driver does exactly that — rather than
+    /// treating the ended schedule as a zero wait and spinning.
     pub fn next_delay(&mut self) -> Option<Duration> {
         self.0.next_backoff()
     }
@@ -353,6 +424,21 @@ mod tests {
         let tiny = Duration::from_secs(2);
         assert_eq!(retry_after_delay(Some("2"), tiny), Some(tiny));
         assert_eq!(retry_after_delay(Some("3"), tiny), None);
+        // The comparison is between durations, not whole seconds: inside a
+        // sub-second allowance only "0" fits, and a fractional allowance
+        // honours the whole seconds that fit inside it.
+        let sub_second = Duration::from_millis(500);
+        assert_eq!(
+            retry_after_delay(Some("0"), sub_second),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(retry_after_delay(Some("1"), sub_second), None);
+        let fractional = Duration::from_millis(1500);
+        assert_eq!(
+            retry_after_delay(Some("1"), fractional),
+            Some(Duration::from_secs(1))
+        );
+        assert_eq!(retry_after_delay(Some("2"), fractional), None);
     }
 
     /// The retryable-status rule at its boundaries: `408`/`429` and the whole
@@ -509,5 +595,72 @@ mod tests {
         let unbounded = BudgetedSleep::new(recorder.clone(), None);
         unbounded.sleep(Duration::from_secs(60)).await;
         assert_eq!(recorder.delays()[4], Duration::from_secs(60));
+    }
+
+    /// Nonsense schedule numbers normalise to the safest honest reading
+    /// instead of reaching the backoff engine: a non-finite or sub-`1.0`
+    /// factor is a constant delay (never a shrink to a zero-wait hot loop),
+    /// NaN/negative jitter is exact, and jitter past ±100 % clamps to ±100 %.
+    #[test]
+    fn nonsense_schedule_numbers_degrade_to_safe_delays() {
+        for factor in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -2.0, 0.0, 0.5] {
+            let mut delays = Schedule::exponential(
+                Duration::from_millis(500),
+                factor,
+                0.0,
+                Duration::from_secs(10),
+            )
+            .build();
+            for _ in 0..4 {
+                assert_eq!(
+                    delays.next_delay(),
+                    Some(Duration::from_millis(500)),
+                    "factor {factor} must behave as a constant 1.0 delay"
+                );
+            }
+        }
+        for jitter in [f64::NAN, -0.5, f64::NEG_INFINITY] {
+            let mut delays = Schedule::exponential(
+                Duration::from_millis(500),
+                2.0,
+                jitter,
+                Duration::from_secs(10),
+            )
+            .build();
+            for expected in [
+                Duration::from_millis(500),
+                Duration::from_secs(1),
+                Duration::from_secs(2),
+            ] {
+                assert_eq!(
+                    delays.next_delay(),
+                    Some(expected),
+                    "jitter {jitter} must behave as exact 0.0"
+                );
+            }
+        }
+        // Jitter beyond ±100 % clamps to ±100 % of the current interval.
+        for jitter in [5.0, f64::INFINITY] {
+            let mut delays =
+                Schedule::exponential(Duration::from_secs(1), 1.0, jitter, Duration::from_secs(10))
+                    .build();
+            for _ in 0..8 {
+                let d = delays.next_delay().expect("no elapsed-time cap");
+                assert!(
+                    d <= Duration::from_secs(2) + Duration::from_nanos(1),
+                    "jitter {jitter} clamped to ±100 % of 1 s: {d:?}"
+                );
+            }
+        }
+    }
+
+    /// An ended schedule answers `None` forever; it is the one schedule a
+    /// driver must stop on rather than retry through.
+    #[test]
+    fn ended_schedule_always_answers_none() {
+        let mut delays = Schedule::ended().build();
+        for _ in 0..4 {
+            assert_eq!(delays.next_delay(), None);
+        }
     }
 }
