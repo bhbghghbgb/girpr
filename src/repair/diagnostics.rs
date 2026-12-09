@@ -52,10 +52,11 @@ pub struct RepairDiagnostics {
     pub dead_tail_trimmed: bool,
     /// The trim was deferred because a reuse candidate reaches past the end.
     pub trim_deferred: bool,
-    /// An unexpected I/O failure on the temp reuse path (open, seek, read, or
-    /// a short source) fell back to a download. The expected MD5 mismatch is
-    /// deliberately not counted: it is the ordinary "candidate did not verify"
-    /// outcome, not a failure worth surfacing.
+    /// An unexpected I/O failure on a reuse read — the temp path's reuse
+    /// slice (open, seek, read, or a short source) or the in-place writer's
+    /// staged capture — fell back to a download. The expected MD5 mismatch
+    /// is deliberately not counted: it is the ordinary "candidate did not
+    /// verify" outcome, not a failure worth surfacing.
     pub reuse_io_fallbacks: u64,
 }
 

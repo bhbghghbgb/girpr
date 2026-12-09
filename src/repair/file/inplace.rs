@@ -437,6 +437,11 @@ fn choose_tier<'a>(
 /// hashed while in hand — and is the TOCTOU re-check that keeps the "no byte is
 /// written from an unverified source" invariant. Dropping it in favour of the
 /// older verdict would weaken that guard, so it stays deliberately.
+///
+/// A source that cannot even be read whole (short file, failed seek,
+/// unreservable declared size) is left unstaged — the patch downloads the
+/// chunk — with the failure warned and counted, exactly as the temp path's
+/// reuse read falls back. Only a hash mismatch is silent bookkeeping.
 fn stage_sources(
     file: &PlannedFile,
     sources: &[Option<u64>],
@@ -456,8 +461,25 @@ fn stage_sources(
         }
         let Some(off) = sources[i] else { continue };
         let c = &file.chunks[i];
-        let bytes = util::read_range(handle, off, nonneg(c.uncompressed_size))
-            .with_context(|| format!("capture chunk {} of {}", c.id, file.rel))?;
+        let bytes = match util::read_range(handle, off, nonneg(c.uncompressed_size)) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                // A source that cannot be read whole — a short file, a
+                // failed seek, or a declared size that cannot be reserved —
+                // leaves the chunk unstaged, so the patch downloads it: the
+                // same fallback the temp reuse read takes. The failure stays
+                // visible at WARN and counted, unlike a hash mismatch below,
+                // which is the expected "candidate did not verify" outcome.
+                tracing::warn!(
+                    chunk = %c.id,
+                    file = %file.rel,
+                    error = %format!("{e:#}"),
+                    "staged source cannot be read -> download"
+                );
+                diagnostics::record_reuse_io_fallback();
+                continue;
+            }
+        };
         let h = util::md5::md5_digest(&bytes);
         if !h.matches_hex(&c.uncompressed_md5) {
             tracing::debug!(chunk = %c.id, "staged bytes do not match -> download");
@@ -1348,6 +1370,86 @@ mod tests {
             staged_payload(&chunks, &sources, &ok, &bad),
             u64::MAX,
             "anything past the ceiling saturates"
+        );
+    }
+
+    /// A staged source that cannot be read whole — the file ends inside the
+    /// source range, or the declared size cannot be reserved — falls back to
+    /// a download and is counted, like the temp reuse path's read failures.
+    /// It must not abort the file: the download is the repair the streaming
+    /// path would have made anyway. A hash mismatch stays the expected
+    /// outcome: unstaged, but not counted.
+    #[test]
+    fn an_unreadable_staged_source_falls_back_to_download() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_inplace", "staged_short");
+        let path = dir.join("f.dat");
+        std::fs::write(&path, b"1234").unwrap();
+        let file_for = |size: i64| PlannedFile {
+            rel: "f.dat".into(),
+            size,
+            md5: "m".into(),
+            url_prefix: Arc::from(""),
+            chunks: vec![chunk_at("c0", "whatever", 0, size)],
+        };
+
+        // Short read: 8 declared bytes, 4 on disk.
+        let file = file_for(8);
+        let mut handle = std::fs::File::open(&path).unwrap();
+        crate::repair::diagnostics::take();
+        let captured = stage_sources(
+            &file,
+            &[Some(0)],
+            &[true],
+            &[0],
+            Tier::Staged,
+            8,
+            &mut handle,
+        )
+        .expect("a short staged read falls back instead of failing the file");
+        assert!(
+            captured[0].is_none(),
+            "the unreadable source is left unstaged so the patch downloads it"
+        );
+        assert_eq!(
+            crate::repair::diagnostics::take().reuse_io_fallbacks,
+            1,
+            "the staged read failure is counted like a reuse read failure"
+        );
+
+        // Unreservable size: the declared length cannot be allocated.
+        let file = file_for(i64::MAX);
+        crate::repair::diagnostics::take();
+        let captured = stage_sources(
+            &file,
+            &[Some(0)],
+            &[true],
+            &[0],
+            Tier::Staged,
+            i64::MAX as u64,
+            &mut handle,
+        )
+        .expect("an unreservable staged source falls back instead of failing the file");
+        assert!(captured[0].is_none());
+        assert_eq!(crate::repair::diagnostics::take().reuse_io_fallbacks, 1);
+
+        // Hash mismatch: read whole, wrong bytes — unstaged, not counted.
+        let file = file_for(4);
+        crate::repair::diagnostics::take();
+        let captured = stage_sources(
+            &file,
+            &[Some(0)],
+            &[true],
+            &[0],
+            Tier::Staged,
+            4,
+            &mut handle,
+        )
+        .expect("a mismatching staged source is unstaged, not an error");
+        assert!(captured[0].is_none());
+        assert_eq!(
+            crate::repair::diagnostics::take().reuse_io_fallbacks,
+            0,
+            "a hash mismatch is the expected outcome, not a read failure"
         );
     }
 
