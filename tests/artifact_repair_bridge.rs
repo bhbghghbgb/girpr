@@ -617,7 +617,7 @@ fn capture_args(capture: &Capture) -> Vec<String> {
         "--fail-fast".into(),
     ];
     if capture.is_purge_only() {
-        // `removed`: the files-cleanup without the repair loop. No
+        // `removed`: the files-cleanup without the unit window. No
         // `--max-files` — the repair plan is empty by construction, so the
         // ceiling would be vacuous and `limited=1` would be a lie about it.
         args.push("--purge-only".into());

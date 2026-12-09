@@ -8,7 +8,7 @@
 //! log file.
 //!
 //! This module records the same decisions as plain values while the repair
-//! runs. Records are attributed to the thread that started the repair loop,
+//! runs. Records are attributed to the thread that started the unit window,
 //! not to the thread that happens to poll a file task: file tasks run on the
 //! blocking pool, so a task carries its origin's thread id onto the pool
 //! thread while it runs. Only the test seam reads the record; a shipped run
@@ -89,7 +89,7 @@ fn with_record<R>(f: impl FnOnce(&mut RepairDiagnostics) -> R) -> R {
 
 /// Attribute the current thread's diagnostics to `owner` while this guard is
 /// alive. A file task moved to the blocking pool adopts the thread that
-/// started the repair loop, so a `take` on that thread sees its decisions.
+/// started the unit window, so a `take` on that thread sees its decisions.
 pub(crate) struct DiagnosticsOwner(Option<ThreadId>);
 
 impl DiagnosticsOwner {

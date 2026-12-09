@@ -9,8 +9,9 @@
 //! | begin `REPORT` | [`crate::report`] | step 2.5 |
 //! | manifests + local chunk map | `manifest` | step 3 |
 //! | work list + purge candidates | `plan` | steps 4, 5, 7 |
-//! | `--check-only` verify | `check` | step 6.5 |
-//! | per-file repair | `file` | step 6 |
+//! | repair + `--check-only` unit executor | `jobs` | steps 6, 6.5 |
+//! | per-file repair leaf | `file` | step 6 |
+//! | `--check-only` verify leaf | `check` | step 6.5 |
 //! | post-phase | `post` | step 7 |
 //!
 //! `audio` owns the audio scan-file format used by `metadata` and `post`.
@@ -26,8 +27,8 @@
 //! it runs.
 //!
 //! **Execute** — `create_dir_all` → the stale sweep → `--purge-before` →
-//! `--check-only` → the repair loop → the post-phase. Every write and delete
-//! lives here.
+//! one bounded unit window (repair units, or check-only verification) →
+//! the post-phase. Every write and delete lives here.
 //!
 //! Phase order overall:
 //! 1. prepare `game_dir` (create when missing, unless read-only),
@@ -39,8 +40,9 @@
 //!    for the repair,
 //! 5. `--check-only` returns here, before any download (exit `0` clean / `4`
 //!    damaged),
-//! 6. the repair loop; any failed file returns exit `3` and skips the
-//!    post-phase, so `config.ini` never advances over a damaged install,
+//! 6. one bounded unit window over persistent assets and base files; any failed
+//!    unit returns exit `3` and skips the post-phase, so `config.ini` never
+//!    advances over a damaged install,
 //! 7. post-phase, then the caller prints `SUMMARY`.
 
 // The audio scan-file boundary lives in its own acyclic leaf crate. The alias
@@ -51,6 +53,7 @@
 use girpr_audio as audio;
 pub(crate) mod diagnostics;
 pub(crate) mod file;
+mod jobs;
 pub(crate) mod persistent;
 pub(crate) mod persistent_exec;
 pub mod phases;
@@ -86,12 +89,12 @@ use girpr_lock as lock;
 use crate::config::{RunCtx, RunExit, RunFailure};
 use crate::hyp::HypClient;
 use crate::phase::PhaseTimer;
-use crate::report::{self, Summary};
+use crate::report::{self, Outcome, Summary};
 use crate::sophon::SophonChunkFile;
 use crate::util;
 
 use phases::manifest::ManifestBudget;
-use phases::{manifest, metadata}; // temporary single import; grows in later steps
+use phases::{manifest, metadata};
 
 use scan::ScanReport;
 
@@ -141,13 +144,14 @@ struct PlanPhase {
     /// The metadata the plan was built against; the post-phase and the audio
     /// scan-file write read it.
     meta: Meta,
-    /// The HTTP client the manifests were fetched with. The repair loop reuses
+    /// The HTTP client the manifests were fetched with. The unit executor reuses
     /// it rather than constructing a second one.
     http: reqwest::Client,
-    /// The work list after the fast-resume filter, shared with the repair loop
-    /// and the check-only verifier. `PROGRESS total` from `repair_all` reflects
-    /// this list; `SUMMARY total` stays the full plan's length, which the plan
-    /// half used for purge keep-sets and publishing before this view was made.
+    /// The work list after the fast-resume filter, shared with the unit
+    /// executor and the check-only verifier. The unit window derives the
+    /// all-in `SUMMARY::total` from the units it actually dispatches from this
+    /// view. The full plan is also what the plan half used for purge keep-sets
+    /// and publishing before this view was made.
     filtered_plan: Arc<RepairPlan>,
     /// The up-front purge candidates, when a purge or `--print-plan` asked for
     /// them. Shared rather than cloned: the before pass hands the blocking
@@ -167,11 +171,11 @@ struct PlanPhase {
     /// delete task borrows the same elements instead of cloning them for
     /// `'static`.
     stale: Arc<[String]>,
-    /// The local chunk map, shared with the repair loop and the scan.
+    /// The local chunk map, shared with the unit executor and the scan.
     local_map: Arc<LocalChunkMap>,
     /// The persistent plan and its scope verdict, when the flag was passed.
-    /// The post phase reads it; this commit only lists it (commits 7/8 spend
-    /// bytes and publish the marker block from it).
+    /// The unit executor reads its assets and the post phase publishes the
+    /// marker block from it.
     persistent: Option<Arc<persistent::PersistentState>>,
     /// The fast-resume recorder, `None` when no writable session opted in.
     /// Shared with every file task and the persistent tasks; read once more by
@@ -395,7 +399,7 @@ struct PlanWork {
     /// The unfiltered work list: `SUMMARY total`, purge keep inputs and
     /// `--plan-out` / `--print-plan` all read this, never the filtered view.
     plan: Arc<RepairPlan>,
-    /// The view the scan, the estimate and the repair loop read. Identical to
+    /// The view the scan, the estimate and the unit executor read. Identical to
     /// `plan` unless a reused session's stat guard removed verified rows.
     filtered_plan: Arc<RepairPlan>,
     purge_plan: Option<PurgePlan>,
@@ -787,7 +791,7 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
     // planned files minus the stat-validated (verified, to-be-skipped) ones.
     // The full plan above still answers `SUMMARY total`, the purge keep
     // inputs and plan publishing; only the scan, the estimate, the ceilings
-    // and the repair loop see this view. A plain/fresh/discarded run stats
+    // and the unit executor see this view. A plain/fresh/discarded run stats
     // nothing and shares the full plan's `Arc`, so its numbers are unchanged.
     let (filtered_plan, skipped) = if matches!(session.mode, session::SessionMode::Reuse { .. }) {
         // `--dry-run`, `--check-only` and `--print-plan` never commit a store,
@@ -811,13 +815,12 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
     } else {
         (Arc::clone(&plan), 0)
     };
-    if skipped > 0 {
-        // These files were proved correct in the recorded session: count them
-        // as skipped without reading them. `SUMMARY total` keeps the full
-        // count, set from `plan.len()` below.
-        summary
-            .files_skipped
-            .fetch_add(skipped as u64, Ordering::Relaxed);
+    // These files were proved correct in the recorded session: count them as
+    // skipped without reading them. They are still part of the all-in budget,
+    // which the unit window rebuilds from its dispatch list plus these
+    // pre-counted ticks.
+    for _ in 0..skipped {
+        summary.tick_outcome(Outcome::Skipped);
     }
     // The store reports this figure separately from the ordinary
     // `files_skipped` counter: it is the contribution of the recorded session
@@ -857,8 +860,10 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
 
     // The estimate is a pure computation; the summary values it derives are
     // written once, here, in the same order and under the same conditions as
-    // before. `full_files_total` keeps `SUMMARY total` on the unfiltered plan
-    // while the byte figures describe only the files this run will read.
+    // before. `plan_file_count` keeps the unfiltered base plan while the byte
+    // figures describe only the files this run will read. The unit window
+    // later refines `total` from the units it dispatches; both figures stay on
+    // the base plan here so an early exit (print-plan, ceiling) reports one.
     let (estimate, plan_summary) = estimate_download(
         ctx,
         scan.as_deref(),
@@ -875,7 +880,11 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
     if let Some(damaged_chunks) = plan_summary.damaged_chunks {
         summary.flags.damaged_chunks = Some(damaged_chunks);
     }
-    summary.files_total = plan_summary.files_total;
+    // `plan_files=` is base-only; `total` starts on the same base figure so an
+    // early exit reports it. The unit window replaces `total` with the all-in
+    // tick budget once it knows which units it will dispatch.
+    summary.plan_file_count = plan_summary.plan_file_count;
+    summary.total = plan_summary.plan_file_count;
     summary.flags.limited = plan_summary.limited;
     if ctx.with_persistent {
         let (files, status, omitted) = match persistent.as_deref() {
@@ -1183,7 +1192,7 @@ fn estimate_download(
     ctx: &RunCtx,
     scan: Option<&ScanReport>,
     plan: &Arc<RepairPlan>,
-    full_files_total: u64,
+    plan_file_count: u64,
     game_dir: &Path,
     root: Option<&util::PathRoot>,
     local_map: &Arc<LocalChunkMap>,
@@ -1201,8 +1210,8 @@ fn estimate_download(
             reported_bytes: ctx.limits.download_bytes.map(|_| bytes),
             damaged_chunks: scan.map(|s| s.damaged_chunks),
             // The full work list, not the filtered one: verified files were
-            // counted as skipped above but still belong to `SUMMARY total`.
-            files_total: full_files_total,
+            // counted as skipped above but still belong to the base figure.
+            plan_file_count,
             limited: ctx.limits.is_active(),
         },
     )
@@ -1373,7 +1382,7 @@ async fn execute_phase(
     // manifest and is therefore named as an orphan there. Moving it first lands
     // it at its `StreamingAssets/` counterpart, which the plan expects when
     // that destination is in a manifest, so the purge keeps the moved file and
-    // the repair loop treats it as an ordinary candidate. Read-only runs never
+    // the unit executor treats it as an ordinary base-file candidate. Read-only runs never
     // reach a write; `--purge-only` puts no bytes in place and is not a repair
     // run.
     if let Some(state) = persistent.as_deref()
@@ -1393,18 +1402,23 @@ async fn execute_phase(
         }
         return run_check_only(
             ctx,
-            &game_dir,
-            &meta.config.exe_file_name,
-            root.as_ref(),
-            &filtered_plan,
-            scan,
-            persistent.as_deref(),
+            jobs::UnitInputs {
+                http: http.clone(),
+                game_dir: game_dir.to_path_buf(),
+                root: root.clone(),
+                filtered_plan: Arc::clone(&filtered_plan),
+                local_map: Arc::clone(&local_map),
+                scan,
+                exe_file_name: meta.config.exe_file_name.clone(),
+                persistent: persistent.clone(),
+                recorder: recorder.clone(),
+            },
             summary,
         )
         .await;
     }
 
-    // 5.6 purge-only: every phase but the repair loop.
+    // 5.6 purge-only: every phase but the unit window.
     if ctx.purge_only {
         return run_purge_only(
             ctx,
@@ -1418,45 +1432,36 @@ async fn execute_phase(
         .await;
     }
 
-    // 6a. persistent full-file repair. The master flag gated this state in the
-    // plan half; `--purge-only` returned above and a read-only run only lists
-    // the work (the helper handles that branch itself). Prerequisites and hotfix
-    // bytes land here, before the base repair and the post phase.
+    // 6. one fused, bounded window over persistent assets and base files. The
+    // flat order is the sequential order (every hotfix, then every base
+    // file); with `--jobs > 1` the two kinds overlap. The executor installs the
+    // run's ceilings exactly once, starts the one progress ticker, and returns
+    // an owned `Summary`. Prerequisites are its barrier before any hotfix byte;
+    // `--dry-run` units stop before writes. Everything after the window (flags,
+    // failed-file gate, post, store) stays as it was.
+    let mut units = Vec::new();
     if let Some(state) = persistent.as_deref() {
-        install_run_limits(ctx, &mut summary);
-        summary = persistent_exec::repair(
-            ctx,
-            &http,
-            &game_dir,
-            &meta.config.exe_file_name,
-            state,
-            summary,
-            recorder.as_ref(),
-        )
-        .await;
+        units.extend((0..state.plan.assets.len()).map(jobs::Unit::PersistentAsset));
     }
-
-    // 6. repair files (bounded file parallelism, sequential chunks per file).
-    summary = run_repair(
+    units.extend((0..filtered_plan.len()).map(jobs::Unit::GameFile));
+    summary = jobs::run_units(
         ctx,
-        file::RepairInputs {
+        jobs::UnitInputs {
             http,
             game_dir: game_dir.to_path_buf(),
             root,
-            plan: Arc::clone(&filtered_plan),
+            filtered_plan,
             local_map,
             scan,
-            summary,
+            exe_file_name: meta.config.exe_file_name.clone(),
+            persistent: persistent.clone(),
             recorder: recorder.clone(),
-            jobs: ctx.jobs,
-            chunk_window: ctx.chunk_window,
-            dry_run: ctx.dry_run,
-            output: ctx.output,
-            repair_mode: ctx.repair_mode,
-            backoff: ctx.backoff.clone(),
         },
+        units,
+        jobs::Purpose::Repair,
+        summary,
     )
-    .await;
+    .await?;
     // `apply_run_flags` still fills every flag and records a hard stop in
     // `SUMMARY stopped=`, but a failed file outranks the ceiling as the exit:
     // a damaged install is exit 3 even when a later ceiling also bound.
@@ -1753,54 +1758,36 @@ async fn run_purge_before(
 }
 
 /// Step 5.5: verify only, then return. Nothing is written.
-// Check-only receives the plan's whole result set; bundling it into a struct
-// would only move this one call site's checklist into a throwaway type.
-#[allow(clippy::too_many_arguments)]
+///
+/// Check-only is another purpose of the same unit executor: base files in plan
+/// order, then the one persistent block when the tier is present. The executor
+/// owns the single ticker, folds the counters and emits the ordered `CHECK fail`
+/// lines; the persistent group's plan-phase SUMMARY flags stay as they were.
+/// No lock is taken and no byte is written on this path.
 async fn run_check_only(
     ctx: &RunCtx,
-    game_dir: &Path,
-    exe_file_name: &str,
-    root: Option<&util::PathRoot>,
-    plan: &Arc<RepairPlan>,
-    scan: Option<Arc<ScanReport>>,
-    persistent: Option<&persistent::PersistentState>,
+    inputs: jobs::UnitInputs,
     summary: Summary,
 ) -> Result<(Summary, RunExit), RunFailure> {
-    // The execute-phase root was built after `create_dir_all` and the second
-    // canonicalize, so it is the current form for these files; no per-file
-    // re-resolution is needed.
-    let summary = Arc::new(summary);
-    let mut bad = phases::check::verify_plan(
-        game_dir,
-        root,
-        Arc::clone(plan),
-        Arc::clone(&summary),
-        ctx.output,
-        scan,
-        ctx.jobs,
-    )
-    .await?;
-    // With the flag, the persistent tier is part of "intact". Without it
-    // `persistent` is `None`, so this is a no-op and the unflagged check stays
-    // byte-identical (plan, counters, exit code).
-    if let Some(state) = persistent {
-        bad += phases::check::verify_persistent(game_dir, exe_file_name, state, &summary);
+    let mut units: Vec<jobs::Unit> = (0..inputs.filtered_plan.len())
+        .map(jobs::Unit::GameFile)
+        .collect();
+    if inputs.persistent.is_some() {
+        units.push(jobs::Unit::PersistentBlock);
     }
-    // Success path only. The ticker guard is dropped when `verify_plan`
-    // returns, but its aborted task may still hold the `Arc` clone until the
-    // runtime polls the drop; `try_unwrap` then fails and `snapshot` reads the
-    // same counters. The panic path above returned with `?` before this line,
-    // so it takes no snapshot at all.
-    let summary = Arc::try_unwrap(summary).unwrap_or_else(|a| a.snapshot());
-    let code = if bad == 0 {
-        RunExit::Success
-    } else {
+    let summary = jobs::run_units(ctx, inputs, units, jobs::Purpose::Check, summary).await?;
+    // Both folds (base files and the persistent block) move into
+    // `files_failed`, so the summary's failed count is the check's bad count.
+    // A broken verifier returned `Err` above (exit 3), never a damage verdict.
+    let code = if summary.files_failed.load(Ordering::Relaxed) > 0 {
         RunExit::CheckFailed
+    } else {
+        RunExit::Success
     };
     Ok((summary, code))
 }
 
-/// Step 5.6: `check_only` inverted — every phase but the repair loop.
+/// Step 5.6: `check_only` inverted — every phase but the unit window.
 ///
 /// It **implies** the cleanup (a flag that cleaned up nothing would be a lie),
 /// and `config.ini` is **not** bumped: a cleanup does not put the bytes in
@@ -1836,10 +1823,9 @@ async fn run_purge_only(
 
 /// Install the run's live ceilings on the shared `Summary`.
 ///
-/// Called once before the persistent execute path and again at the entry of the
-/// base repair loop. Setting the same values twice is harmless; doing it before
-/// the persistent path is what makes a hotfix byte subject to the very same
-/// ceiling and hard-stop marker as a base chunk.
+/// Called once, by the unit executor before its first unit, so a hotfix byte and
+/// a base chunk are subject to the same ceiling and hard-stop marker. Check-only
+/// never installs these: its ceiling is a plan-phase preflight.
 fn install_run_limits(ctx: &RunCtx, summary: &mut Summary) {
     summary.set_download_limit(ctx.limits.download_bytes);
     summary.set_verified_download_limit(ctx.limits.verified_download_bytes);
@@ -1847,25 +1833,6 @@ fn install_run_limits(ctx: &RunCtx, summary: &mut Summary) {
     summary.set_verified_write_limit(ctx.limits.verified_write_bytes);
     summary.set_ram_limit(ctx.limits.ram_bytes);
     summary.set_fail_fast(ctx.fail_fast);
-}
-
-/// Step 6: the repair loop.
-///
-/// `repair_all` sizes its `PROGRESS total` from the plan it is handed, which is
-/// the fast-resume-filtered view: verified files are not attempted and do not
-/// appear in that total. `SUMMARY total` was fixed earlier from the full plan,
-/// so the two figures differ only when a session was actually reused.
-async fn run_repair(ctx: &RunCtx, mut inputs: file::RepairInputs) -> Summary {
-    install_run_limits(ctx, &mut inputs.summary);
-    tracing::info!(
-        mode = ctx.repair_mode.as_str(),
-        ram_budget = ?ctx.ram_budget(),
-        "repair mode"
-    );
-    let timer = PhaseTimer::start("repair");
-    let summary = file::repair_all(inputs).await;
-    timer.finish();
-    summary
 }
 
 /// Step 7: the post phase.
@@ -1902,7 +1869,7 @@ async fn run_post(
 /// A failed file wins over a runtime ceiling as the run's exit code.
 ///
 /// The ceiling is still applied and recorded in `SUMMARY stopped=` by the
-/// caller; only the exit class changes. `None` means the repair loop is clear
+/// caller; only the exit class changes. `None` means the unit window is clear
 /// to continue into the post-phase.
 fn failed_file_outranks_limit(files_failed: u64, limit: Option<RunExit>) -> Option<RunExit> {
     if files_failed > 0 {
@@ -1983,7 +1950,7 @@ fn apply_run_flags(ctx: &RunCtx, summary: &mut Summary) -> Option<RunExit> {
 /// Record which ceiling bound the run, keeping the first one that did.
 ///
 /// `SUMMARY`'s `stopped=` names the flag that bound, so a later ceiling (the
-/// post-phase delete budget after a clean repair loop) must not rewrite the
+/// post-phase delete budget after a clean unit window) must not rewrite the
 /// answer the earlier one already gave.
 fn note_stopped(summary: &mut Summary, flag: &'static str) {
     if summary.flags.stopped.is_none() {

@@ -794,7 +794,7 @@ async fn deprecated_files_call_carries_the_per_launcher_channel() {
 }
 
 /// Lay the standard fixture's live files on disk so the sweep is the only
-/// destructive step a case exercises: the repair loop has nothing to write.
+/// destructive step a case exercises: the unit window has nothing to write.
 fn write_live_files(dir: &std::path::Path) {
     let fx = build_fixture();
     for f in &fx.files {
@@ -975,7 +975,7 @@ async fn dry_run_lists_the_patch_delete_and_keeps_the_file() {
     mock.stop();
 }
 
-/// `--purge-only` skips the repair loop but still performs the sweep.
+/// `--purge-only` skips the unit window but still performs the sweep.
 #[tokio::test]
 async fn purge_only_still_performs_the_stale_sweep() {
     let mock = MockServer::start(
@@ -1030,7 +1030,7 @@ async fn max_delete_bytes_does_not_bound_the_stale_sweep() {
     mock.stop();
 }
 
-/// The sweep runs in the execute half before the repair loop: by the time the
+/// The sweep runs in the execute half before the unit window: by the time the
 /// first chunk is about to be written, both stale files are already gone.
 #[tokio::test]
 async fn stale_files_are_gone_before_the_first_chunk_is_written() {

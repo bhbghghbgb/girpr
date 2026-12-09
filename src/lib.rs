@@ -94,7 +94,7 @@ pub use cli::{Args, is_audio_none, normalize_audio_lang, parse_audio_selection};
 pub use config::{RunCtx, RunExit, RunFailure};
 pub use girpr_log::Level;
 pub use girpr_report::{
-    Ceiling, OutputFormat, Record, Summary, SummaryFlags, emit, summary_record,
+    Ceiling, Outcome, OutputFormat, Record, Summary, SummaryFlags, emit, summary_record,
 };
 pub use logging::{flush_log, init_tracing, log_file_announcement};
 pub use repair::run;
@@ -159,6 +159,7 @@ pub mod test_support {
     pub use crate::util::EMPTY_MD5;
     pub use girpr_dispatch::{DispatchInfo, ManifestDescriptor, ManifestKind};
     pub use girpr_lock::{Lock, lock_path, takes_lock};
+    pub use girpr_report::progress_record;
 
     // One refusal type across the product's tests and the path leaf's
     // unit-test-only fixture helpers, so a test can pass its seam value
@@ -286,7 +287,7 @@ pub mod test_support {
     /// reads exactly that run's decisions. A shipped run writes to the same
     /// record but never calls this, so nothing it emits changes.
     ///
-    /// Records are attributed to the thread that started the repair loop, so
+    /// Records are attributed to the thread that started the unit window, so
     /// they survive file tasks being moved onto the blocking pool. A caller
     /// must drain on that same thread, which a current-thread runtime (the
     /// default for `#[tokio::test]`) guarantees.

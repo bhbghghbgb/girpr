@@ -23,8 +23,9 @@ Pointed at such a fixture, `girpr` does exactly what it is specified to do:
 
 - `girpr_repair_plan::build_plan` builds the work list from the **whole live `game` manifest**
   — every common path in the live pair, and many more across the audio fields;
-- `file::repair_all` runs one task per planned file (bounded to the `--jobs`
-  window) and downloads whatever is not intact — a large volume of game data;
+- `repair::jobs::run_units` runs one base-file unit per planned file (and one
+  persistent-asset unit per hotfix under `--with-persistent`) in one `--jobs`
+  window and downloads whatever is not intact — a large volume of game data;
 - `--purge-after` / `--purge-before` delete **everything the live manifest does
   not contain**, which for a fixture that small is most of it.
 
@@ -83,7 +84,7 @@ from records, left untouched in the destination. For `girpr` "both sides" is
 **the repair plan and the purge keep-set**, and the second is the one that is
 easy to forget.
 
-That is stronger than "skip it in the repair loop", and the difference is where
+That is stronger than "skip it in the unit window", and the difference is where
 the bugs are. `plan.expected_rels()` is the *only* manifest-derived input to the
 keep set, so narrowing the plan alone leaves the purge with a **narrower**
 keep-set than an unfiltered run — the worst possible outcome. Every site that
@@ -91,9 +92,9 @@ touches a path by name has to participate:
 
 | site | under a path scope |
 |---|---|
-| `girpr_repair_plan::build_plan` | drop non-matching `rel` **before** the plan exists, so the plan length reported as `files_total` and `expected_rels()` both see the narrowed world |
-| `repair::file::repair_all` | already narrowed; nothing to do |
-| `repair::phases::check::verify_plan` | already narrowed |
+| `girpr_repair_plan::build_plan` | drop non-matching `rel` **before** the plan exists, so the base plan length reported as `plan_file_count` / `plan_files=` and `expected_rels()` both see the narrowed world |
+| `repair::jobs::run_units` (base-file and persistent-asset units) | already narrowed; nothing to do |
+| `repair::jobs::run_units` (`Purpose::Check`) | already narrowed |
 | `repair::purge::plan_purge` / `apply_purge` | hidden paths must be invisible **here too**, or `--purge-*` deletes the fixture |
 | `repair::purge::remove_emptied_dirs` | a directory whose only contents were filtered away must not be swept |
 | `repair::phases::post::spawn_delete_stale` (execute-half stale sweep) | skip any hidden path |
@@ -430,7 +431,7 @@ ceiling it still sets `limited=1`, and its peak is reported as the conditional
    *before* it reaches `if ctx.dry_run { … }`, so a `--dry-run` on a real install
    **full-file MD5s every planned file** — on a full-size install, exactly the cost
    the limitation is meant to avoid.
-   `--print-plan` stops before the repair loop entirely, so it pays none of it.
+   `--print-plan` stops before the unit window entirely, so it pays none of it.
 2. **Plane.** `--dry-run` answers on **stderr / the log file**, via `tracing`.
    Asserting on it means scraping a log with `--log-level debug` turned up. The
    stdout data plane (`REPORT` / `PROGRESS` / `PLAN` / `SUMMARY`) exists
@@ -540,7 +541,7 @@ retried 4xx codes are the exception.
 Together they cover the read and write halves of the cleanup contract — and
 `removed`-class behavior is reachable *only* through the cleanup path.
 
-It runs the phases up to and including the post-phase, skipping the repair loop.
+It runs the phases up to and including the post-phase, skipping the unit window.
 It **implies** the cleanup, so no purge flag is needed: a flag that cleaned up
 nothing would be a lie. It does **not** bump `config.ini`, for the same reason a
 scoped run does not — a cleanup puts no bytes in place, so claiming the newer
@@ -601,7 +602,7 @@ metadata -> manifests -> build_plan (scope filter A1) -> purge plan
                                        exit 5 on violation         exit 0-or-execute
                                                                           |
                                                                           v
-                                                     purge-before -> repair loop -> post
+                                                     purge-before -> one unit window -> post
 ```
 
 **Filter before assert.** The ceilings are checked on the *filtered* plan, so

@@ -74,8 +74,8 @@ pub(super) async fn attempt_inplace(
     // An abandoned attempt settles nothing: the bytes it fetched were spent
     // (the live figure has them) but they are not part of the install, so the
     // reported `download_bytes` — "the bytes of the files that were actually
-    // repaired" — does not count them. The settle happens where the file is
-    // promoted, in `repair_all`.
+    // repaired" — does not count them. The settle happens in the unit
+    // executor's fold once the file is repaired.
     attempt_inplace_inner(ctx, id, file, base, final_path, &mut stats, writes).await
 }
 

@@ -528,7 +528,7 @@ the **shared listener set** (§6.2 for why):
 | `--biz hk4e_global` | matches `MANIFEST.json → biz` | all |
 | `--hyp-base`, `--sophon-base` | the listener's own origins | all |
 | `--include "<the `path` field of `patchmaps/<id>.json>`" | exactly one path | all |
-| `--purge-only` | the files-cleanup, without the repair loop | the purge-only capture (today `removed`) |
+| `--purge-only` | the files-cleanup, without the unit window | the purge-only capture (today `removed`) |
 | `--jobs 1` | one planned file; determinism over throughput | all |
 | `--fail-fast` | a shim fault should stop the run, not spend the budget discovering the same 404 on every remaining file | all |
 | `--output json` | NDJSON, so the driver reads the `plan` and `summary` records by name rather than scraping `key=value` | all |

@@ -30,9 +30,9 @@
 
 use crate::common::{
     BranchFailure, ChunkSpec, ExtraManifestSpec, FileSpec, FixtureLatestManifest, FixtureSpec,
-    GameFixture, LATEST_TAG, Lies, MockOpts, MockServer, build_fixture, build_fixture_spec,
-    ctx_for, field, load_counters, read_game_file, remove_run_lock, run, run_binary, scope,
-    temp_dir, write_game_file,
+    GameFixture, LATEST_TAG, Lies, MockOpts, MockServer, assert_done_within_total, build_fixture,
+    build_fixture_spec, ctx_for, field, load_counters, read_game_file, remove_run_lock, run,
+    run_binary, scope, temp_dir, write_game_file,
 };
 use girpr::RunExit;
 use girpr::test_support::{join_url, summary_record};
@@ -74,7 +74,9 @@ async fn repairs_missing_and_corrupt_files_end_to_end() {
         .await
         .expect("run must succeed");
     assert_eq!(code, RunExit::Success, "repair exit");
-    assert_eq!(summary.files_total, 2);
+    assert_eq!(summary.total, 2);
+    assert_eq!(summary.plan_file_count, 2);
+    assert_done_within_total(&summary);
     let (skipped, repaired, failed, dl, _del) = load_counters(&summary);
     assert_eq!((skipped, repaired, failed), (1, 1, 0));
     assert!(dl > 0, "must have downloaded the bad chunk");
@@ -989,7 +991,9 @@ async fn several_latest_manifests_are_selected_in_build_order() {
     ctx.audio.clear();
     let (summary, code) = run(ctx).await.expect("the multi-manifest run succeeds");
     assert_eq!(code, RunExit::Success);
-    assert_eq!(summary.files_total, 3, "base + shared + beta_only");
+    assert_eq!(summary.total, 3, "base + shared + beta_only");
+    assert_eq!(summary.plan_file_count, 3);
+    assert_done_within_total(&summary);
     assert_eq!(summary.files_repaired.load(Ordering::Relaxed), 3);
 
     // Both selected manifests contributed, and the earlier selection's claim

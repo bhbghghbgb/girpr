@@ -88,7 +88,7 @@ pub type ScanRange<'a> = (u64, u64, &'a str);
 
 /// What one read pass over a file answers.
 ///
-/// The scan exists so the repair loop needs **one** read per file instead of
+/// The scan exists so a repair unit needs **one** read per file instead of
 /// three: the whole-file MD5 (the skip check), the per-chunk verdict ("is
 /// this chunk already correct where it belongs?") and the per-source verdict
 /// ("is this reuse source intact?") all come out of the same pass over the

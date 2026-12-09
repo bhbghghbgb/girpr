@@ -35,4 +35,4 @@ pub use self::emit::{
 pub use self::ledger::{Meter, StoppedBy};
 pub use self::phase::{PhaseTimer, millis_between};
 pub use self::record::{OutputFormat, PROGRESS_INTERVAL_SECS, Record, Val};
-pub use self::summary::{Ceiling, Extra, Summary, SummaryFlags};
+pub use self::summary::{Ceiling, Extra, Outcome, Summary, SummaryFlags};

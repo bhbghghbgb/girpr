@@ -174,7 +174,7 @@ pub struct RunCtx {
     /// plan's numbers are exact rather than upper bounds.
     pub scan: bool,
     /// `--purge-only`: `check_only` inverted. Runs the files-cleanup and the
-    /// post-phase, skips the repair loop.
+    /// post-phase, skips the unit window.
     pub purge_only: bool,
     /// `--fail-fast`: stop the run once one file exhausts its retries.
     pub fail_fast: bool,

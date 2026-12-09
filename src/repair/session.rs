@@ -1189,8 +1189,8 @@ pub fn store(
     let mut db = StateDb::open_create(&ctx.game_dir).map_err(fail)?;
 
     // Snapshot the successful (rel, subsystem) pairs before starting the
-    // batch. The recorder is no longer written after `repair_all` returns, so
-    // one lock covers them.
+    // batch. The recorder is no longer written after the unit window returns,
+    // so one lock covers them.
     let rels = recorder.as_ref().map(|recorder| {
         let guard = recorder.lock().unwrap_or_else(|e| e.into_inner());
         guard
