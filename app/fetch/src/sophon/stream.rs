@@ -1315,8 +1315,24 @@ pub fn url_base(prefix: &str) -> Result<reqwest::Url> {
 /// none of these rules can reject a real id. They only rule out shapes that
 /// let `Url::join` replace the origin, escape the prefix, or inject a query or
 /// fragment. [`join_blob`] checks the joined URL as well.
+///
+/// Two shapes need naming because a literal-only check reads them as
+/// harmless. A lone `.` is a current-directory component: joining it
+/// resolves to the prefix URL itself, so the fetch would name the prefix
+/// rather than a blob below it. And a percent sign never appears in a real
+/// id, while `%2f`/`%5c`/`%2e` spellings of separators and dots pass the
+/// literal checks untouched and are only decoded downstream of the join —
+/// by the origin, or by `Url` itself, which treats `%2e` as a dot segment.
+/// Refusing every `%` closes those spellings and their double-encoded forms
+/// at once, instead of decoding once and hoping nothing downstream decodes
+/// again.
 fn validate_blob_id(id: &str) -> Result<()> {
     anyhow::ensure!(!id.is_empty(), "empty blob id");
+    anyhow::ensure!(id != ".", "blob id {id:?} is a current-directory component");
+    anyhow::ensure!(
+        !id.contains('%'),
+        "blob id {id:?} contains a percent-encoded character"
+    );
     anyhow::ensure!(!id.contains(':'), "blob id {id:?} contains a URL scheme");
     anyhow::ensure!(
         !id.contains('/'),
@@ -1349,6 +1365,13 @@ pub(crate) fn join_blob(base: &reqwest::Url, id: &str) -> Result<reqwest::Url> {
     anyhow::ensure!(
         url.path().starts_with(base.path()),
         "blob id {id:?} would escape the blob path prefix: {url}"
+    );
+    // Under the prefix is not enough: a join that normalises back to the
+    // prefix itself (a lone `.` is the shape) names no blob at all, so the
+    // result must land strictly below the base path, with a segment after it.
+    anyhow::ensure!(
+        url.path().len() > base.path().len(),
+        "blob id {id:?} would not land below the blob path prefix: {url}"
     );
     Ok(url)
 }
@@ -2092,6 +2115,25 @@ mod tests {
                         "x?y=1",
                         "x#frag",
                         "a\\b",
+                        // A lone current-directory component resolves to the
+                        // prefix URL itself, not to a blob below it.
+                        ".",
+                        // Percent-encoded separators and dots survive a
+                        // literal-only check and are decoded downstream of
+                        // the join, so the whole encoded shape is refused:
+                        // encoded slash/backslash, encoded dot segments,
+                        // encoded query/fragment delimiters, and a
+                        // double-encoded separator.
+                        "%2e",
+                        "%2e%2e",
+                        ".%2e",
+                        "a%2fb",
+                        "a%5cb",
+                        "%2fetc",
+                        "x%3fy=1",
+                        "x%23frag",
+                        "%252f",
+                        "a%252fb",
                     ] {
                         assert!(join_url(prefix, id).is_err(), "{id:?} must be refused");
                     }
