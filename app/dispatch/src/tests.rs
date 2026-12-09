@@ -801,6 +801,85 @@ fn version_minor_match_and_mismatch() {
 }
 
 #[test]
+fn pinned_seed_accepts_only_well_formed_version_shapes() {
+    // Canonical and leading-zero spellings resolve by numeric (major, minor),
+    // the same rule `minor_version` applies, for every pinned region.
+    for (biz, version, seed) in [
+        (Region::Hk4eGlobal, "7.2.0", "018bc9560abc707f"),
+        (Region::Hk4eGlobal, "7.2", "018bc9560abc707f"),
+        (Region::Hk4eGlobal, "07.02.00", "018bc9560abc707f"),
+        (Region::Hk4eGlobal, "07.02", "018bc9560abc707f"),
+        (Region::Hk4eGlobal, "7.0.0", "d9f572e5464f160f"),
+        (Region::Hk4eGlobal, "007.00.0", "d9f572e5464f160f"),
+        (Region::Hk4eCn, "7.2.9", "e17f04ce947d859a"),
+        (Region::Hk4eBilibili, "7.2.0", "e17f04ce947d859a"),
+    ] {
+        assert_eq!(
+            pinned_seed(biz, version).expect("pinned seed"),
+            seed,
+            "{version}"
+        );
+        assert_eq!(
+            crate::minor_version(version),
+            Some(match seed {
+                "d9f572e5464f160f" => (7, 0),
+                _ => (7, 2),
+            }),
+            "{version} must mean the same minor to both parsers"
+        );
+    }
+
+    // Empty components, extra components, non-numeric patches, separators
+    // and suffixes, and characters that could smuggle query syntax into the
+    // raw version string are malformed, not a seed hit. The server's
+    // `7.2_live` spelling is a response shape for `minor_version` only; it
+    // is not a queried version shape.
+    for version in [
+        "",
+        "7",
+        "7.",
+        ".7",
+        ".7.2",
+        "7..2",
+        "7.2.",
+        "7.2.0.9",
+        "7.2.x",
+        "7.2.0&evil=1",
+        "7.2.0{2}",
+        "7.2.0#frag",
+        "7.2.0?x=1",
+        "7.2.0 ",
+        " 7.2.0",
+        "7_2_0",
+        "7-2-0",
+        "7.2_live",
+        "7.2-live",
+        "+7.2.0",
+        "7.+2.0",
+    ] {
+        let err = pinned_seed(Region::Hk4eGlobal, version)
+            .expect_err("malformed version must not select a seed");
+        assert!(
+            matches!(err, DispatchError::Metadata(_)),
+            "{version:?} must be a metadata failure: {err:?}"
+        );
+    }
+    assert_eq!(crate::minor_version("7.2_live"), Some((7, 2)));
+    assert_eq!(crate::minor_version("07.02"), Some((7, 2)));
+    assert_eq!(crate::minor_version("+7.2"), None);
+    assert_eq!(crate::minor_version("7..2"), None);
+
+    // Well-formed but uncovered versions still fail closed.
+    for version in ["8.1.0", "07.03.00", "7.1.0"] {
+        assert!(
+            pinned_seed(Region::Hk4eGlobal, version).is_err(),
+            "{version}"
+        );
+    }
+    assert!(pinned_seed(Region::Hk4eCn, "7.0.0").is_err());
+}
+
+#[test]
 fn codename_authority_accepts_bili_cn_codename() {
     check_response_codename(Region::Hk4eGlobal, "hk4e_global").expect("global");
     check_response_codename(Region::Hk4eCn, "hk4e_cn").expect("cn");

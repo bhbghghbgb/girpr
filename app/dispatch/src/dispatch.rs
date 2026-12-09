@@ -102,19 +102,35 @@ pub struct DispatchQuery<'a> {
     pub latest: &'a str,
 }
 
+/// Parse a version component that is a non-empty run of ASCII digits.
+///
+/// Leading zeros are accepted (`"07"` is seven), matching ordinary integer
+/// parsing; an empty component, a sign, or any non-digit is not a numeric
+/// component. This is the one numeric rule shared by [`minor_version`] and
+/// the pinned-seed lookup, so the two never disagree about what a component
+/// means.
+pub(crate) fn parse_numeric_component(component: &str) -> Option<u64> {
+    if component.is_empty() || !component.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    component.parse::<u64>().ok()
+}
+
 /// Split off the numeric `<major>.<minor>` part of a version string.
 ///
 /// The server spells the same version `7.2_live`, so comparing the whole string
-/// to a query's `7.2.0` would be a false disagreement.
+/// to a query's `7.2.0` would be a false disagreement. A suffix after the
+/// minor digits is therefore ignored here; the queried version that feeds
+/// the seed lookup is held to the stricter whole-string shape there.
 pub fn minor_version(version: &str) -> Option<(u64, u64)> {
     let mut parts = version.split('.');
-    let major = parts.next()?.parse::<u64>().ok()?;
+    let major = parse_numeric_component(parts.next()?)?;
     let minor_field = parts.next()?;
     let leading: String = minor_field
         .chars()
         .take_while(|c| c.is_ascii_digit())
         .collect();
-    let minor = leading.parse::<u64>().ok()?;
+    let minor = parse_numeric_component(&leading)?;
     Some((major, minor))
 }
 

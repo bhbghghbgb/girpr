@@ -8,7 +8,7 @@
 //! the release repo.
 
 use crate::crypto::decode_base64;
-use crate::dispatch::BytesFetcher;
+use crate::dispatch::{BytesFetcher, parse_numeric_component};
 use crate::url::{
     channel_id, channel_prefix, dispatch_host, region_id, sub_channel_id, template_for,
 };
@@ -328,24 +328,43 @@ pub fn rsa_key_from_xml(xml: &str) -> Result<PrivateKey> {
     Ok(key)
 }
 
+/// Strict whole-version shape for a queried version: two or three
+/// dot-separated numeric components (`<major>.<minor>[.<patch>]`).
+///
+/// Every component must be a non-empty run of ASCII digits (leading zeros
+/// included, via the shared numeric rule in `dispatch`). An empty component
+/// from a leading, trailing or doubled dot, a fourth component, a `_`/`-`
+/// separator or suffix such as `_live`, and any other character — `&`, `{`,
+/// `#`, `?`, whitespace — makes the version malformed rather than silently
+/// reducing it to its first two numeric-looking pieces. The patch, when
+/// present, is validated but does not select the seed: the seed is pinned
+/// per `<major>.<minor>`.
+fn pinned_version_minor(version: &str) -> Option<(u64, u64)> {
+    let mut parts = version.split('.');
+    let major = parse_numeric_component(parts.next()?)?;
+    let minor = parse_numeric_component(parts.next()?)?;
+    if let Some(patch) = parts.next() {
+        parse_numeric_component(patch)?;
+    }
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor))
+}
+
 /// Versioned seed table (non-user-facing fallback / pin). Both keys and the
 /// three versioned seeds are pinned here; a version not in the table fails
 /// closed, never reuses an older seed.
 pub fn pinned_seed(biz: Region, version: &str) -> Result<&'static str> {
-    let components: Vec<&str> = version
-        .split(['.', '_', '-'])
-        .take(3)
-        .filter(|s| !s.is_empty())
-        .collect();
-    let key = if components.len() >= 2 {
-        format!("{}.{}", components[0], components[1])
-    } else {
-        version.to_owned()
-    };
-    let seed = match (biz, key.as_str()) {
-        (Region::Hk4eGlobal, "7.2") => "018bc9560abc707f",
-        (Region::Hk4eGlobal, "7.0") => "d9f572e5464f160f",
-        (Region::Hk4eCn, "7.2") | (Region::Hk4eBilibili, "7.2") => "e17f04ce947d859a",
+    let minor = pinned_version_minor(version).ok_or_else(|| {
+        DispatchError::Metadata(format!(
+            "malformed version {version:?}: expected <major>.<minor>[.<patch>] numeric components"
+        ))
+    })?;
+    let seed = match (biz, minor) {
+        (Region::Hk4eGlobal, (7, 2)) => "018bc9560abc707f",
+        (Region::Hk4eGlobal, (7, 0)) => "d9f572e5464f160f",
+        (Region::Hk4eCn, (7, 2)) | (Region::Hk4eBilibili, (7, 2)) => "e17f04ce947d859a",
         _ => {
             return Err(DispatchError::Metadata(format!(
                 "no pinned dispatcher seed for {biz} version {version:?}"
