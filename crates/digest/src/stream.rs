@@ -164,7 +164,10 @@ impl Sink {
     }
 
     /// Absorb the next chunk. Chunks must arrive in file order; the split is
-    /// the caller's business, and the digest is the same for any split.
+    /// the caller's business, and the digest is the same for any split. The
+    /// byte count saturates at `u64::MAX` rather than wrapping; reaching it
+    /// takes more bytes than any storage holds, but the counter stays honest
+    /// about having stopped counting instead of going small again.
     pub fn update(&mut self, chunk: &[u8]) {
         if let Some(h) = self.md5.as_mut() {
             h.update(chunk);
@@ -175,7 +178,7 @@ impl Sink {
         if let Some(h) = self.xxhash64.as_mut() {
             h.update(chunk);
         }
-        self.bytes += chunk.len() as u64;
+        self.bytes = self.bytes.saturating_add(chunk.len() as u64);
     }
 
     /// How many bytes have been absorbed so far.
@@ -277,7 +280,7 @@ pub fn copy_with_sink<R: Read>(
         let chunk = &buf[..n];
         forward(chunk)?;
         sink.update(chunk);
-        total += n as u64;
+        total = total.saturating_add(n as u64);
     }
     Ok(total)
 }
@@ -404,6 +407,17 @@ mod tests {
         let second_md5 = super::super::md5_hex(b"second");
         assert_eq!(first.md5_hex().as_deref(), Some(empty_md5.as_str()));
         assert_eq!(second.md5_hex().as_deref(), Some(second_md5.as_str()));
+    }
+
+    /// The byte counter saturates at the top of its range instead of
+    /// wrapping back to a small total.
+    #[test]
+    fn byte_count_saturates_instead_of_wrapping() {
+        let mut sink = Sink::new(Algorithms::NONE);
+        sink.bytes = u64::MAX;
+        sink.update(b"x");
+        assert_eq!(sink.bytes(), u64::MAX);
+        assert_eq!(sink.finish().len(), u64::MAX);
     }
 
     #[test]
