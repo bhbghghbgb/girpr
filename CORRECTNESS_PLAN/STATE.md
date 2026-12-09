@@ -14,7 +14,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 03 | Entry-count bound and content validation for sophon manifests | N-03, N-13 | done | Fixed in review (wire-group count bypass repaired) |
 | 04 | Absolute chunk-size ceiling and streamed-body timeouts | N-11, N-04 | done | Reviewed and accepted as-is |
 | 05 | Hotfix mid-body retry and retry/retcode classification | N-05, N-12, N-14 | pending review | Fix reported; awaiting checkpoint review |
-| 06 | Stop `FuturesOrdered` retention defeating the manifest budget | N-06 | pending | |
+| 06 | Stop `FuturesOrdered` retention defeating the manifest budget | N-06 | pending review | Fix reported; awaiting checkpoint review |
 | 07 | Dispatcher URL construction and strict validation | N-07 | pending | |
 | 08 | `pinned_seed` and stamp resolution strictness | N-08, N-09 | pending | |
 | 09 | CDN URL derivation, descriptor hygiene, prefetch edges | N-10, N-15, N-16 | pending | |
@@ -57,7 +57,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 |---|---|---|---|
 | 1 | 01–02 | done | Both tasks accepted as-is |
 | 2 | 03–04 | done | Task 03 fixed in review; task 04 accepted as-is |
-| 3 | 05–06 | pending | Warning sweep due after this checkpoint |
+| 3 | 05–06 | reviewing | Warning sweep due after this checkpoint |
 | 4 | 07–08 | pending | |
 | 5 | 09–11 | pending | |
 | 6 | 12–13 | pending | |
@@ -98,6 +98,10 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-19 | 05 | Apply same send-error chain preservation to capture tool transport; not done inline | open |
 | FU-20 | 05 | Deterministic unbuildable primary hotfix URL fails without alternate; alternate-on-builder-error is a product choice; not done inline | open |
 | FU-21 | 05 | Historical research doc still describes old classifications; pointer/note for its owner; not done inline | open |
+| FU-22 | 06 | Persistent path releases budget slot early (charge-only retention); revisit only if uniform resident bound wanted; not done inline | open |
+| FU-23 | 06 | Errored siblings free slot immediately and can churn while head blocked; carry permit on error arm only if churn becomes concern | open |
+| FU-24 | 06 | fetch_latest retains consumed manifests until plan built; bounding total needs streaming plan construction; out of scope | open |
+| FU-25 | 06 | Historical research doc still describes old fan-out behaviour; recording resolution there is orchestrator-owned, not done inline | open |
 
 ## Standing notes
 
