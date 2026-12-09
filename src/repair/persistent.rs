@@ -22,6 +22,7 @@ use girpr_dispatch::{
     BaseRevisionFetcher, BytesFetcher, DispatchError, DispatchInfo, DispatchQuery,
     PrefetchingFetcher, query_dispatch,
 };
+use girpr_fetch::bounded::{CappedReadError, read_capped_body};
 use girpr_fetch::persistent::{fetch_all_manifests, parse_manifest};
 use girpr_model::Region;
 use girpr_persistent_plan::{
@@ -92,10 +93,21 @@ pub fn dispatch_failure(e: impl fmt::Display) -> RunFailure {
 /// synchronous `BytesFetcher`/`BaseRevisionFetcher` seam.
 const DISPATCH_GET_DEADLINE: Duration = Duration::from_secs(30);
 
+/// Hard ceiling on one dispatcher GET body, enforced as the pieces arrive.
+///
+/// The files this transport reads are KiB-scale — the master JSON under a
+/// KiB, the stamp table a few KiB, a per-biz preset roughly 13 KiB, and
+/// `base_revision` one short line — so one mebibyte sits far above any of
+/// them while keeping the buffer a hostile origin can force bounded. The
+/// deadline above bounds how long a read may take; this bounds how much it
+/// may hold, which a fast origin would otherwise blow straight through.
+const MAX_DISPATCH_BODY_BYTES: usize = 1 << 20;
+
 struct HttpTransport {
     client: Client,
     handle: Handle,
     deadline: Duration,
+    max_bytes: usize,
 }
 
 impl HttpTransport {
@@ -105,6 +117,7 @@ impl HttpTransport {
             client,
             handle,
             deadline: DISPATCH_GET_DEADLINE,
+            max_bytes: MAX_DISPATCH_BODY_BYTES,
         }
     }
 
@@ -112,6 +125,7 @@ impl HttpTransport {
         let client = self.client.clone();
         let url = url.to_owned();
         let deadline = self.deadline;
+        let max_bytes = self.max_bytes;
         self.handle.block_on(async move {
             let exchange = async {
                 let response = client
@@ -125,11 +139,18 @@ impl HttpTransport {
                         "GET {url}: status {status}"
                     )));
                 }
-                response
-                    .bytes()
-                    .await
-                    .map(|b| b.to_vec())
-                    .map_err(|e| DispatchError::Transport(format!("read body {url}: {e}")))
+                // Capped as the pieces arrive, inside the same whole-exchange
+                // deadline: the buffer stops at the ceiling, and the bytes
+                // are handed over in place with no second full copy.
+                match read_capped_body(response.bytes_stream(), max_bytes).await {
+                    Ok(body) => Ok(body),
+                    Err(CappedReadError::TooLarge { cap }) => Err(DispatchError::Transport(
+                        format!("read body {url}: body exceeds {cap} bytes"),
+                    )),
+                    Err(CappedReadError::Source(e)) => {
+                        Err(DispatchError::Transport(format!("read body {url}: {e}")))
+                    }
+                }
             };
             match tokio::time::timeout(deadline, exchange).await {
                 Ok(result) => result,
@@ -560,6 +581,56 @@ mod tests {
         );
         println!("stalled dispatcher host: deadline=50ms elapsed={elapsed:?}");
         hold.abort();
+    }
+
+    /// One GET through the real transport with an injected byte ceiling,
+    /// driven from a blocking thread exactly as the product drives it. The
+    /// hit count rides along so a test can pin that the refusal came from
+    /// the one scripted answer.
+    async fn transport_get_with_cap(
+        body: &str,
+        cap: usize,
+    ) -> (std::result::Result<Vec<u8>, DispatchError>, usize) {
+        use girpr_loopback_mock::{Reply, ScriptedServer};
+
+        let server = ScriptedServer::start(vec![Reply::new(200, body)]);
+        let handle = Handle::current();
+        let client = Client::new();
+        let url = format!("{}/StandaloneWindows64/base_revision", server.base());
+        let result = spawn_blocking_traced(move || {
+            let mut transport = HttpTransport::new(client, handle);
+            transport.max_bytes = cap;
+            <HttpTransport as BytesFetcher>::get(&transport, &url)
+        })
+        .await
+        .expect("the blocking task joins");
+        let hits = server.hits();
+        (result, hits)
+    }
+
+    /// A body past the transport's byte ceiling is refused as a transport
+    /// error naming the ceiling, from the one scripted answer — the buffer
+    /// stops at the cap instead of growing to whatever the origin sent.
+    #[tokio::test]
+    async fn a_body_past_the_byte_cap_is_refused_as_a_transport_error() {
+        let (result, hits) = transport_get_with_cap("0123456789", 8).await;
+        assert_eq!(hits, 1, "the refusal comes from the single scripted answer");
+        match result {
+            Err(DispatchError::Transport(text)) => assert!(
+                text.contains("body exceeds 8 bytes"),
+                "the ceiling must be the reported cause: {text}"
+            ),
+            other => panic!("an over-cap body stays a transport error: {other:?}"),
+        }
+    }
+
+    /// A body of exactly the ceiling is accepted whole: the refusal is for
+    /// the piece that crosses the line, not the one that reaches it.
+    #[tokio::test]
+    async fn a_body_at_exactly_the_byte_cap_is_accepted() {
+        let (result, hits) = transport_get_with_cap("01234567", 8).await;
+        assert_eq!(hits, 1);
+        assert_eq!(result.expect("at the cap is accepted"), b"01234567");
     }
 
     /// One source of truth for the audio list. The path comes from the
