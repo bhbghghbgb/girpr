@@ -25,7 +25,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 14 | Sound salvage rule for overlapping chunk layouts | R-03 | done | Reviewed and accepted as-is |
 | 15 | Declared-size and range validation leftovers | R-04, R-06, R-07 | done | Fixed in review (negative declared ranges get no scan verdict) |
 | 16 | `--check-only --scan` must not trust stale digests blindly | R-05, T-11 | done | Decision point confirmed at review: reuse scan verdict only behind stat guard, else fresh hash |
-| 17 | Writer fallbacks, special files, durability decision | R-08…R-11 | pending | Decision point in task file |
+| 17 | Writer fallbacks, special files, durability decision | R-08…R-11 | pending review | Separable fixes reported; durability sub-item blocked-on-decision (FU-64); awaiting checkpoint review |
 | 18 | Dangling-link escape in `contained_join` | P-01 | pending | |
 | 19 | Stale sweep: case-folded exemption, keep-set, delete ceiling | P-02, P-09, P-10 | pending | |
 | 20 | Persistent placement/relocation case determinism | P-03, P-14 | pending | |
@@ -140,6 +140,10 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-61 | 16 | Stat-guard hardening (task 31) should cross-reference the shared verdict_is_reusable predicate now also used by check-only | dropped |
 | FU-62 | 16 | Historical research doc finding text for this area; resolved marker convention is checkpoint-owned | open |
 | FU-63 | sweep after ckpt 7 | Host-dependent test skips (symlink privilege) mean some tests do not run on every host; noted by sweep, no action taken | open |
+| FU-64 | 17 | Durability decision: (a) sync_all before promotion (+ parent-dir sync where supported, needs failure policy, fsync cost per file), (b) keep flush+rename and document process-atomic-only in README/REPAIR_FLOW, (c) hybrid temp-only sync + documented in-place residual. Implementing recommendation: (b) — matches resume-by-verification contract and atomic helper precedent; if a promise is wanted prefer (a) for both paths over (c) | open |
+| FU-65 | 17 | Run the three Unix FIFO tests on a Unix host/CI leg (not compiled or run on this host) | open |
+| FU-66 | 17 | Decide whether stat-to-open swap race warrants O_NONBLOCK open on Unix (needs libc/custom-flags dependency decision) | open |
+| FU-67 | 17 | Optionally surface unhandled_fold_outcomes operator-visibly if it ever fires; currently test-seam diagnostics only | open |
 
 ## Standing notes
 
