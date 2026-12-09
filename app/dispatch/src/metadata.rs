@@ -37,6 +37,16 @@ pub const MASTER_KEY_BLOB_SHA256: &str =
     "d69fe7224adfb8afe1bc8b61fcc2dc1fe5e5f94628c60d26cbb07537753bde09";
 pub const MASTER_KEY_BLOB_LEN: usize = 642;
 
+/// Largest decompressed metadata blob accepted from a magic header.
+///
+/// The header is plaintext, so its claimed size cannot size an allocation:
+/// legitimate payloads are the master key DER (606 bytes for the pinned
+/// RSA-1024 blob) and small preset fields, the largest being the dispatcher
+/// key XML at 1,679 chars for a 256-byte RSA key. One mebibyte leaves orders
+/// of magnitude of headroom over any of those shapes while keeping a
+/// tampered claim or a decompression bomb a bounded allocation.
+pub const MAX_DECOMPRESSED_METADATA_BYTES: usize = 1 << 20;
+
 /// A parsed 32-byte magic header plus the still-compressed/encrypted payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MagicBlob {
@@ -91,13 +101,21 @@ pub fn parse_magic_blob(raw: &[u8]) -> Result<MagicBlob> {
 ///
 /// `master` is `None` only for the master key's own flags-`0x1` blob; a flags-
 /// `0x101` field without a master key is an error. Both the compressed and the
-/// decompressed sizes from the header are verified.
+/// decompressed sizes from the header are verified, and the claimed
+/// decompressed size is bounded by [`MAX_DECOMPRESSED_METADATA_BYTES`]
+/// before it can size an allocation or a decompression stream.
 pub fn unwrap_magic_blob(
     raw: &[u8],
     master: Option<&PrivateKey>,
     block_bytes: usize,
 ) -> Result<Vec<u8>> {
     let blob = parse_magic_blob(raw)?;
+    if blob.decompressed_size > MAX_DECOMPRESSED_METADATA_BYTES {
+        return Err(DispatchError::Metadata(format!(
+            "decompressed size {} exceeds maximum {MAX_DECOMPRESSED_METADATA_BYTES}",
+            blob.decompressed_size
+        )));
+    }
     let mut payload = blob.payload;
     if blob.encryption != 0 {
         let key = master.ok_or_else(|| {
@@ -118,10 +136,22 @@ pub fn unwrap_magic_blob(
     let out = match blob.compression {
         0 => payload,
         1 => {
+            // The claimed size was bounded above, so this reserve is at most
+            // the ceiling. Cap the stream one byte past the ceiling as well:
+            // a stream that expands beyond what the header claimed must stop
+            // there instead of allocating its full output first. The exact
+            // claimed length is still verified after the stream ends.
             let mut out = Vec::with_capacity(blob.decompressed_size);
+            let limit = MAX_DECOMPRESSED_METADATA_BYTES as u64 + 1;
             Decompressor::new(payload.as_slice(), 4096)
+                .take(limit)
                 .read_to_end(&mut out)
                 .map_err(|e| DispatchError::Metadata(format!("Brotli decompress failed: {e}")))?;
+            if out.len() > MAX_DECOMPRESSED_METADATA_BYTES {
+                return Err(DispatchError::Metadata(format!(
+                    "Brotli decompression exceeds maximum {MAX_DECOMPRESSED_METADATA_BYTES} bytes"
+                )));
+            }
             out
         }
         other => {
