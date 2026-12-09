@@ -176,7 +176,8 @@ pub fn asset_rel(
 ///
 /// Res swaps the audio-assets and game-res prefixes for a hotfix; data and
 /// silence use the same prefix for both attempts. The alternate is tried by
-/// the downloader on a 404 only — this function only decides the two spellings.
+/// the downloader on a 404, or after the first URL's transport failures
+/// spend its attempt budget — this function only decides the two spellings.
 pub fn asset_urls(
     dispatch: &DispatchInfo,
     source: ManifestKind,

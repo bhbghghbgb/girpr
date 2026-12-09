@@ -312,8 +312,9 @@ decides placement.
 | silence `data_versions` | silence-data/…, silence-data/… | silence-data/…, silence-data/… |
 
 The prefixes come from `DispatchInfo`; the final URL is
-`{prefix}/{folder}/{remoteName}`. The alternate is tried on a 404 only, never on
-a digest failure; `408`/`429`/`5xx` are retried on the same URL.
+`{prefix}/{folder}/{remoteName}`. The alternate is tried on a 404, or after the
+first URL's transport failures spend its attempt budget, never on a digest
+failure; `408`/`429`/`5xx` are retried on the same URL.
 
 **Digest gate.** Size is checked first, then XXH64 when the row carries `hash`,
 otherwise MD5. The result is verified again after the atomic publish.

@@ -9,8 +9,10 @@
 //! - a full-file hotfix downloader streams a body to a temp sibling, gates it
 //!   on size + XXH64/MD5, publishes atomically via `girpr-util-path`, then
 //!   re-reads and re-verifies the published file. The alternate URL is tried
-//!   on a 404 only — never on a digest failure — and retryable statuses
-//!   (408/429/5xx) are retried on the same URL with `girpr-retry`'s backoff.
+//!   on a 404, or after a URL's transport failures (connect, retryable status,
+//!   deadline, mid-body drop) have spent its attempt budget — never on a
+//!   digest failure — and retryable statuses (408/429/5xx) are retried on the
+//!   same URL with `girpr-retry`'s backoff.
 //!
 //! Every boundary an offline test needs is injectable: the reqwest client,
 //! the backoff policy, the URLs, the target path and the attempt count. Tests
@@ -357,6 +359,55 @@ impl fmt::Display for NotFound {
 
 impl std::error::Error for NotFound {}
 
+/// Marker that one URL's whole attempt budget was spent on transport-class
+/// failures — a failed connect, a retryable status, a body deadline or a
+/// connection dropped mid-body. It wraps the attempt's own error as its
+/// source, so the chain still reads `after N attempts` over the cause that
+/// spent the last attempt, and it is how the downloader knows the next URL
+/// may be tried. A decided failure (digest gate, temp write, over-size body,
+/// a non-retryable status) never carries this marker and never switches.
+#[derive(Debug)]
+struct TransportFailure {
+    url: String,
+    source: anyhow::Error,
+}
+
+impl fmt::Display for TransportFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "transport failure at {}", self.url)
+    }
+}
+
+impl std::error::Error for TransportFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.source.as_ref())
+    }
+}
+
+/// A transient answer for `url`, marked as transport-spent (see
+/// [`TransportFailure`]) so exhausting the budget on it may try the next URL.
+fn transport_retry<T>(url: &str, error: anyhow::Error) -> Retry<T> {
+    Retry::Retry(anyhow::Error::new(TransportFailure {
+        url: url.to_owned(),
+        source: error,
+    }))
+}
+
+/// [`transport_retry`] with the responder's bounded wait attached.
+fn transport_retry_with<T>(url: &str, error: anyhow::Error, delay: Option<Duration>) -> Retry<T> {
+    let marked = anyhow::Error::new(TransportFailure {
+        url: url.to_owned(),
+        source: error,
+    });
+    retry_with(marked, delay)
+}
+
+/// Whether an exhausted fetch failed the way [`TransportFailure`] marks:
+/// every attempt on its URL was transient transport trouble.
+fn transport_exhausted(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| cause.is::<TransportFailure>())
+}
+
 /// Typed stop signal from a caller's `before_publish` charge.
 ///
 /// A write ceiling refusing the bytes is not a failed download: the caller has
@@ -384,9 +435,13 @@ struct FetchedTemp {
 ///
 /// `deadlines` bounds every streamed body wait inside the attempt (see
 /// [`next_piece`]): a stall or trickle ends the attempt as a timeout, which
-/// is transport-class and retried on this URL like a connect failure. Every
-/// other stream failure keeps the classification it had before the deadlines
-/// existed.
+/// is transport-class and retried on this URL like a connect failure. A body
+/// stream that fails outright — the connection dropping mid-body — is
+/// transport-class too and retried the same way, mirroring the chunk path.
+/// Only the temp write and the declared-size refusal stay final here; the
+/// digest gate below is final as well. Spending this URL's whole budget on
+/// transport failures marks the error (see [`TransportFailure`]) so the
+/// caller may try the next URL; a decided failure never does.
 async fn fetch_to_temp(
     client: &reqwest::Client,
     backoff: &BackoffPolicy,
@@ -402,7 +457,7 @@ async fn fetch_to_temp(
             Err(e) => {
                 let (err, retryable) = send_failure(e, format!("GET hotfix {url}"));
                 return if retryable {
-                    Retry::Retry(err)
+                    transport_retry(url, err)
                 } else {
                     Retry::Fatal(err)
                 };
@@ -416,7 +471,7 @@ async fn fetch_to_temp(
         if !status.is_success() {
             let e = anyhow!("hotfix status {status} url={url}");
             return if retryable(status.as_u16()) {
-                retry_with(e, delay)
+                transport_retry_with(url, e, delay)
             } else {
                 Retry::Fatal(e)
             };
@@ -436,11 +491,15 @@ async fn fetch_to_temp(
         .await
         {
             Ok(d) => d,
-            // A deadline expiry is the transport giving up, not the origin
-            // answering: worth another try on this URL, exactly like the
-            // connect failures above. The alternate still switches on a
-            // 404 only.
-            Err(HotfixStreamError::Timeout(e)) => return Retry::Retry(e),
+            // A deadline expiry and a body stream that fails outright are
+            // both the transport giving up, not the origin answering: worth
+            // another try on this URL, exactly like the connect failures
+            // above. Spending the budget on either may switch to the
+            // alternate (see `TransportFailure`); the write and size
+            // refusals below stay final for this download.
+            Err(HotfixStreamError::Timeout(e) | HotfixStreamError::Transport(e)) => {
+                return transport_retry(url, e);
+            }
             Err(HotfixStreamError::Failed(e)) => return Retry::Fatal(e),
         };
         let verdict = verify_observed(row, &digest);
@@ -456,17 +515,21 @@ async fn fetch_to_temp(
 
 /// Why a streamed hotfix body stopped short, split by who is to blame.
 ///
-/// A deadline expiry is the transport giving up on a stalled or trickling
-/// origin — worth another try. Everything else (the body stream failing,
-/// the temp write failing, the body crossing the declared size) keeps the
-/// fatal classification it had before the deadlines existed; refining those
-/// is separate work, and folding them into the timeout arm would change
-/// decisions this split exists to keep.
+/// The transport arms are the connection giving up — a deadline expiring on
+/// a stalled or trickling origin, or the body stream failing outright when
+/// the connection drops mid-body. Both are worth another try on this URL,
+/// exactly as a failed connect is, and the chunk path already classes its
+/// mid-body stream failure that way. The remaining arm is local and
+/// decided: the temp write failing, or the body crossing the size the row
+/// declares, which the same bytes would do again on any retry.
 #[derive(Debug)]
 enum HotfixStreamError {
     /// The idle or total deadline expired. Transport-class: retryable.
     Timeout(anyhow::Error),
-    /// The body, the write or the size gate failed. Final for this URL.
+    /// The body stream itself failed (the connection dropped mid-body).
+    /// Transport-class: retryable.
+    Transport(anyhow::Error),
+    /// The temp write or the declared-size gate failed. Final.
     Failed(anyhow::Error),
 }
 
@@ -482,7 +545,9 @@ impl From<anyhow::Error> for HotfixStreamError {
 ///
 /// Each wait for a piece runs under `deadlines` (see [`next_piece`]): a
 /// stall or a sub-idle trickle ends the stream as
-/// [`HotfixStreamError::Timeout`] instead of holding the attempt open.
+/// [`HotfixStreamError::Timeout`] instead of holding the attempt open, and a
+/// piece that arrives as a transport error ends it as
+/// [`HotfixStreamError::Transport`].
 async fn stream_hotfix<S, B, E>(
     mut body: S,
     expected: u64,
@@ -492,7 +557,7 @@ async fn stream_hotfix<S, B, E>(
 where
     S: Stream<Item = std::result::Result<B, E>> + Unpin,
     B: AsRef<[u8]>,
-    E: fmt::Display,
+    E: std::error::Error + Send + Sync + 'static,
 {
     let mut sink = girpr_digest::Sink::new(DIGEST_ALGOS);
     let mut size = 0u64;
@@ -510,13 +575,23 @@ where
             )));
         }
     } {
-        let bytes = piece.map_err(|e| anyhow!("read hotfix body: {e}"))?;
+        // A failed piece means the connection gave up mid-body: the
+        // transport's error, chained under the read context, not a local
+        // refusal — retryable like a deadline expiry above.
+        let bytes = match piece {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                return Err(HotfixStreamError::Transport(
+                    anyhow::Error::new(e).context("read hotfix body"),
+                ));
+            }
+        };
         let chunk = bytes.as_ref();
         let total = size.saturating_add(chunk.len() as u64);
         if total > expected {
-            return Err(
-                anyhow!("hotfix body exceeds the {expected} bytes the manifest declares").into(),
-            );
+            return Err(HotfixStreamError::Failed(anyhow!(
+                "hotfix body exceeds the {expected} bytes the manifest declares"
+            )));
         }
         file.write_all(chunk).context("write hotfix temp")?;
         sink.update(chunk);
@@ -637,8 +712,10 @@ pub fn hotfix_is_intact(row: &PersistentRow, target: &Path) -> bool {
 
 /// Download one full-file hotfix.
 ///
-/// Order: skip if already intact → primary, then alternate on 404 only →
-/// temp sibling → digest gate → clear read-only → atomic publish → re-read.
+/// Order: skip if already intact → primary, then alternate on a 404 or after
+/// the primary's transport failures spend its attempt budget → temp sibling
+/// → digest gate → clear read-only → atomic publish → re-read. A digest
+/// failure, a temp-write failure and an over-size body never switch URLs.
 pub async fn download_hotfix(request: DownloadRequest<'_>) -> Result<DownloadOutcome> {
     let DownloadRequest {
         client,
@@ -668,6 +745,13 @@ pub async fn download_hotfix(request: DownloadRequest<'_>) -> Result<DownloadOut
     std::fs::create_dir_all(parent)
         .with_context(|| format!("create hotfix parent {}", parent.display()))?;
 
+    // Only two failures may move to the next URL: a 404 there, and a budget
+    // spent entirely on transport failures (marked by `fetch_to_temp`). The
+    // last such failure is kept so exhausting every URL reports its cause
+    // instead of a bare availability line; a run where every tried URL
+    // answered 404 keeps the original both-missing wording.
+    let mut every_failure_was_not_found = true;
+    let mut last_failure: Option<anyhow::Error> = None;
     for url in [primary_url, alternate_url] {
         if url.is_empty() {
             continue;
@@ -693,14 +777,24 @@ pub async fn download_hotfix(request: DownloadRequest<'_>) -> Result<DownloadOut
                 );
             }
             Err(e) if e.downcast_ref::<NotFound>().is_some() => {
-                tracing::debug!(url, "primary hotfix 404; trying the alternate only");
+                tracing::debug!(url, "hotfix 404; trying the next url");
+                last_failure = Some(e);
+            }
+            Err(e) if transport_exhausted(&e) => {
+                tracing::debug!(url, "hotfix transport attempts spent; trying the next url");
+                every_failure_was_not_found = false;
+                last_failure = Some(e);
             }
             Err(e) => return Err(e).with_context(|| format!("hotfix download {url}")),
         }
     }
-    bail!(
-        "hotfix unavailable: both primary {primary_url} and alternate {alternate_url} returned 404"
-    )
+    if every_failure_was_not_found {
+        bail!(
+            "hotfix unavailable: both primary {primary_url} and alternate {alternate_url} returned 404"
+        );
+    }
+    Err(last_failure.expect("a transport-spent url left a failure to report"))
+        .context("hotfix download failed on every url")
 }
 
 #[cfg(test)]
@@ -1207,7 +1301,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn retryable_statuses_retry_on_one_url() {
+    async fn a_retryable_status_is_retried_on_the_same_url_until_it_answers() {
         let server =
             ScriptedServer::start(vec![Reply::new(503, "busy"), Reply::new(200, HOTFIX_A)]);
         let dir = TempDir::new("girpr_test_fetch", "retryable_status");
@@ -1222,7 +1316,7 @@ mod tests {
                 .requests()
                 .iter()
                 .all(|r| r.target.starts_with("/primary/")),
-            "a 503 never switches to the alternate"
+            "a 503 that recovers on this url never reaches for the alternate"
         );
     }
 
@@ -1294,6 +1388,11 @@ mod tests {
             "{err:#}"
         );
         assert!(!target(&dir).exists());
+        assert_eq!(
+            server.hits(),
+            1,
+            "an over-size body is decided: no retry and no alternate"
+        );
     }
 
     #[tokio::test]
@@ -1470,12 +1569,14 @@ mod tests {
         assert_eq!(hits.load(Ordering::SeqCst), 2, "one request per attempt");
     }
 
-    /// The boundary the timeout split must not move: a body stream that
-    /// *fails* (the connection drops mid-body) is not a timeout, and keeps
-    /// its existing fatal classification — one request, no retry. The
-    /// production deadlines ride along to prove they do not interfere.
+    /// A body stream that *fails* — the connection drops mid-body — is the
+    /// transport giving up, not the origin answering with a decided body:
+    /// it is retried on this URL like a connect failure and a deadline
+    /// expiry, one fresh request per attempt, and reported only when the
+    /// budget is spent. The production deadlines ride along to prove they
+    /// do not interfere.
     #[tokio::test]
-    async fn a_dropped_hotfix_body_stays_fatal_not_a_timeout() {
+    async fn a_dropped_hotfix_body_is_retried_like_a_connect_failure() {
         let (uri, hits) = dropped_hotfix_origin().await;
         let dir = TempDir::new("girpr_test_fetch", "hotfix_dropped");
         let path = target(&dir);
@@ -1500,13 +1601,71 @@ mod tests {
             "the stream failure is the reported cause: {chain}"
         );
         assert!(
-            !chain.contains("after 2 attempts"),
-            "a fatal answer is not dressed up as exhaustion: {chain}"
+            chain.contains("after 2 attempts"),
+            "a dropped body is retried, not fatal: {chain}"
         );
         assert_eq!(
             hits.load(Ordering::SeqCst),
-            1,
-            "a fatal body is not retried"
+            2,
+            "one fresh request per attempt"
         );
+    }
+
+    /// When the primary spends its whole budget on mid-body drops, the
+    /// download moves to the alternate URL — whose body passes the same
+    /// digest gate before it may publish — instead of failing the file.
+    #[tokio::test]
+    async fn a_primary_that_drops_mid_body_falls_through_to_the_alternate() {
+        let (primary_uri, primary_hits) = dropped_hotfix_origin().await;
+        let server = ScriptedServer::start(vec![Reply::new(200, HOTFIX_A)]);
+        let dir = TempDir::new("girpr_test_fetch", "hotfix_drop_alternate");
+        let path = target(&dir);
+        let http = client();
+        let row = fixture_row();
+        let primary = format!("{primary_uri}/primary/a.blk");
+        let alternate = format!("{}/alternate/a.blk", server.base());
+        let backoff = BackoffPolicy::none();
+        let mut request = DownloadRequest::new(&http, &backoff, &primary, &alternate, &row, &path);
+        request.attempts = 2;
+        let outcome = download_hotfix(request).await.unwrap();
+        assert_eq!(
+            outcome,
+            DownloadOutcome::Written {
+                path: path.clone(),
+                bytes: 64
+            }
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), HOTFIX_A);
+        assert_eq!(
+            primary_hits.load(Ordering::SeqCst),
+            2,
+            "the primary spends its two attempts before the switch"
+        );
+        assert_eq!(server.hits(), 1, "the alternate serves the gated body");
+    }
+
+    /// Both URLs dropping mid-body spends both budgets and reports the
+    /// transport cause, with each origin seeing exactly its own attempts.
+    #[tokio::test]
+    async fn drops_on_both_urls_exhaust_every_attempt_and_report_the_cause() {
+        let (primary_uri, primary_hits) = dropped_hotfix_origin().await;
+        let (alternate_uri, alternate_hits) = dropped_hotfix_origin().await;
+        let dir = TempDir::new("girpr_test_fetch", "hotfix_drop_both");
+        let path = target(&dir);
+        let http = client();
+        let row = fixture_row();
+        let primary = format!("{primary_uri}/primary/a.blk");
+        let alternate = format!("{alternate_uri}/alternate/a.blk");
+        let backoff = BackoffPolicy::none();
+        let mut request = DownloadRequest::new(&http, &backoff, &primary, &alternate, &row, &path);
+        request.attempts = 2;
+        let err = download_hotfix(request).await.unwrap_err();
+        let chain = format!("{err:#}");
+        assert!(chain.contains("read hotfix body"), "{chain}");
+        assert!(chain.contains("after 2 attempts"), "{chain}");
+        assert!(chain.contains("every url"), "{chain}");
+        assert!(!path.exists(), "no gated body, no publish");
+        assert_eq!(primary_hits.load(Ordering::SeqCst), 2);
+        assert_eq!(alternate_hits.load(Ordering::SeqCst), 2);
     }
 }

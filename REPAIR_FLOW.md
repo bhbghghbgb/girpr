@@ -689,7 +689,7 @@ flowchart TD
 
     EXEC["execute: relocate stranded AV before purge-before"] --> PREREQ["prerequisites: create Persistent and StreamingAssets,<br/>remove stale ctable.dat and DXSETUP,<br/>copy ctable.dat → ctable_streaming.dat if different"]
     PREREQ --> U["one unit executor — persistent assets and base files<br/>in one bounded jobs window, one ticker"]
-    U --> DL["unit dispatched by the executor → persistent_exec::download_one per asset:<br/>hotfix_is_intact → skip; else reserve → download (primary URL,<br/>alternate only on 404, stream to NamedTempFile) → size + XXH64/MD5 gate<br/>→ atomic publish → mandatory re-read"]
+    U --> DL["unit dispatched by the executor → persistent_exec::download_one per asset:<br/>hotfix_is_intact → skip; else reserve → download (primary URL,<br/>alternate on 404 or spent transport budget, stream to NamedTempFile) → size + XXH64/MD5 gate<br/>→ atomic publish → mandatory re-read"]
     DL --> FAIL{"asset failed?"}
     FAIL -->|yes| X3["files_failed → exit 3, skip post,<br/>publish NO marker block"]
     FAIL -->|no| POST["post::publish_persistent: mirrors FIRST,<br/>markers LAST, atomic writes"]
