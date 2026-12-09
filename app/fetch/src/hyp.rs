@@ -14,7 +14,7 @@ use girpr_retry::should_retry_status;
 pub use girpr_hyp_wire::terminal_retcode;
 
 use crate::bounded::{CappedReadError, read_capped_body};
-use crate::retry::{BackoffPolicy, Retry, retry, retry_after, retry_with};
+use crate::retry::{BackoffPolicy, Retry, retry, retry_after, retry_with, send_failure};
 use girpr_model::region::Region as Biz;
 use girpr_model::region::{CHANNEL_ENDPOINT, Host};
 use girpr_request_url::build_query_url;
@@ -534,7 +534,12 @@ impl HypClient {
                 }
                 Err(e) => {
                     tracing::debug!(api = "hyp", url = %url, attempt, "http error: {}", e);
-                    Retry::Retry(anyhow::anyhow!("http {}", e))
+                    let (err, retryable) = send_failure(e, format!("http {url}"));
+                    if retryable {
+                        Retry::Retry(err)
+                    } else {
+                        Retry::Fatal(err)
+                    }
                 }
             }
         })
@@ -654,7 +659,12 @@ impl HypClient {
                     }
                     Err(e) => {
                         tracing::debug!(api = "sophon", url = %url, attempt, "http error: {}", e);
-                        Retry::Retry(anyhow::anyhow!("http {}", e))
+                        let (err, retryable) = send_failure(e, format!("http {url}"));
+                        if retryable {
+                            Retry::Retry(err)
+                        } else {
+                            Retry::Fatal(err)
+                        }
                     }
                 }
             }
@@ -1389,6 +1399,79 @@ mod tests {
         assert!(
             err.downcast_ref::<SophonNotFound>().is_some(),
             "the caller needs the not-found marker: {err:#}"
+        );
+    }
+
+    /// A request that cannot even be built — an unparseable URL here — is
+    /// decided by its own spelling, so both JSON paths report it on the first
+    /// attempt instead of spending five identical ones. The failure keeps the
+    /// transport error under its context rather than flattening it to text.
+    #[tokio::test]
+    async fn an_unbuildable_url_is_fatal_on_both_json_paths_and_keeps_its_chain() {
+        let bad = "http://[::1";
+        let client = client_for(Biz::Hk4eGlobal);
+
+        let node_err = client
+            .get_node::<Vec<GameConfig>>(bad, "launch_configs")
+            .await
+            .expect_err("an unparseable url cannot be sent");
+        let chain = format!("{node_err:#}");
+        assert!(chain.contains(&format!("http {bad}")), "{chain}");
+        assert!(
+            !chain.contains("after 5 attempts"),
+            "a decided request must not spend the retry budget: {chain}"
+        );
+        assert!(
+            node_err.chain().count() >= 2,
+            "the transport cause stays under the context: {chain}"
+        );
+
+        let direct_err = client
+            .get_direct::<ChunkBuild>(bad)
+            .await
+            .expect_err("an unparseable url cannot be sent");
+        let chain = format!("{direct_err:#}");
+        assert!(chain.contains(&format!("http {bad}")), "{chain}");
+        assert!(
+            !chain.contains("after 5 attempts"),
+            "a decided request must not spend the retry budget: {chain}"
+        );
+        assert!(
+            direct_err.chain().count() >= 2,
+            "the transport cause stays under the context: {chain}"
+        );
+    }
+
+    /// A redirect chain that never settles is decided by the client's
+    /// redirect policy, so retrying the whole exchange only replays the same
+    /// loop. One attempt runs the bounded redirect chain once — the origin
+    /// sees the initial request plus the policy's follow limit — and then
+    /// stops with the transport error still chained.
+    #[tokio::test]
+    async fn a_redirect_loop_is_fatal_after_one_attempt_and_keeps_its_chain() {
+        use girpr_loopback_mock::{Reply, ScriptedServer};
+
+        let server =
+            ScriptedServer::start(vec![Reply::new(302, "loop").header("location", "/loop")]);
+        let url = format!("{}/loop", server.base());
+        let err = client_for(Biz::Hk4eGlobal)
+            .get_node::<Vec<GameConfig>>(&url, "launch_configs")
+            .await
+            .expect_err("a redirect loop never settles");
+        let chain = format!("{err:#}");
+        assert!(chain.contains(&format!("http {url}")), "{chain}");
+        assert!(
+            !chain.contains("after 5 attempts"),
+            "one policy refusal must not be replayed five times: {chain}"
+        );
+        assert!(
+            err.chain().count() >= 2,
+            "the transport cause stays under the context: {chain}"
+        );
+        let hits = server.hits();
+        assert!(
+            (2..=11).contains(&hits),
+            "one attempt follows the bounded chain once, not five times: {hits} hits"
         );
     }
 

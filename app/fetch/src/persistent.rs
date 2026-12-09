@@ -39,7 +39,7 @@ use girpr_util_path::atomic::write_atomic_with;
 use girpr_util_path::readonly::{ReadOnlyOutcome, clear_readonly};
 use tempfile::NamedTempFile;
 
-use crate::retry::{BackoffPolicy, Retry, retry, retry_after, retry_with};
+use crate::retry::{BackoffPolicy, Retry, retry, retry_after, retry_with, send_failure};
 use crate::sophon::stream::retryable;
 
 /// Attempts per HTTP request. Kept injectable on the download request for
@@ -135,7 +135,14 @@ pub async fn fetch_manifest(
     retry(ATTEMPTS, backoff, |_attempt| async move {
         let resp = match client.get(url).send().await {
             Ok(r) => r,
-            Err(e) => return Retry::Retry(anyhow!("GET manifest {url}: {e}")),
+            Err(e) => {
+                let (err, retryable) = send_failure(e, format!("GET manifest {url}"));
+                return if retryable {
+                    Retry::Retry(err)
+                } else {
+                    Retry::Fatal(err)
+                };
+            }
         };
         let status = resp.status();
         let delay = retry_after(&resp);
@@ -392,7 +399,14 @@ async fn fetch_to_temp(
     retry(attempts, backoff, |_attempt| async move {
         let resp = match client.get(url).send().await {
             Ok(r) => r,
-            Err(e) => return Retry::Retry(anyhow!("GET hotfix {url}: {e}")),
+            Err(e) => {
+                let (err, retryable) = send_failure(e, format!("GET hotfix {url}"));
+                return if retryable {
+                    Retry::Retry(err)
+                } else {
+                    Retry::Fatal(err)
+                };
+            }
         };
         let status = resp.status();
         let delay = retry_after(&resp);
@@ -998,6 +1012,28 @@ mod tests {
         let d = descriptor("http://mock/bad".into(), bad);
         let err = parse_manifest(&d, bad).unwrap_err();
         assert!(format!("{err:#}").contains("manifest line 1"), "{err:#}");
+    }
+
+    /// A manifest URL that cannot be built is decided by its own spelling:
+    /// one attempt, no retry exhaustion, and the transport error stays
+    /// chained under the request context.
+    #[tokio::test]
+    async fn an_unbuildable_manifest_url_is_fatal_and_keeps_its_chain() {
+        let bad = "http://[::1";
+        let d = descriptor(bad.into(), RES);
+        let err = fetch_manifest(&client(), &BackoffPolicy::none(), &d)
+            .await
+            .unwrap_err();
+        let chain = format!("{err:#}");
+        assert!(chain.contains(&format!("GET manifest {bad}")), "{chain}");
+        assert!(
+            !chain.contains("after 5 attempts"),
+            "a decided request must not spend the retry budget: {chain}"
+        );
+        assert!(
+            err.chain().count() >= 2,
+            "the transport cause stays under the context: {chain}"
+        );
     }
 
     /// A body past the hard ceiling is refused as it arrives, on the first

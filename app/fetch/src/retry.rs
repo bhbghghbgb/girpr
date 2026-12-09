@@ -141,6 +141,23 @@ pub fn retry_after(resp: &reqwest::Response) -> Option<Duration> {
     )
 }
 
+/// Classify a failed `send()` and keep its error chain.
+///
+/// The `reqwest` error becomes the source under `context`, so diagnostics see
+/// the transport cause instead of a flattened string. Two kinds are decided
+/// by the request and client configuration rather than by the moment: a
+/// builder error (the request could not be built, for example an unparseable
+/// URL) and a redirect-policy error (the redirect chain did not settle). An
+/// identical retry is answered identically for both, so they are not worth
+/// another attempt. Every other send failure — connect, timeout, request —
+/// may change on a fresh attempt and stays retryable.
+///
+/// Returns the chained error and whether it is worth retrying.
+pub(crate) fn send_failure(error: reqwest::Error, context: String) -> (anyhow::Error, bool) {
+    let retryable = !(error.is_builder() || error.is_redirect());
+    (anyhow::Error::new(error).context(context), retryable)
+}
+
 /// Build a transient answer, attaching the server's wait when it has one.
 pub fn retry_with<T>(error: anyhow::Error, delay: Option<Duration>) -> Retry<T> {
     match delay {

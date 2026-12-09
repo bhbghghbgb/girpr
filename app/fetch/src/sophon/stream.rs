@@ -11,6 +11,7 @@ use crate::bounded::{BodyDeadlines, BodyWaitError, next_piece};
 use crate::hyp::ChunkManifestMeta;
 use crate::retry::{
     BackoffPolicy, Retry, RetryState, retry_after, retry_state, retry_state_with, retry_with,
+    send_failure,
 };
 use crate::sophon::proto::{SophonChunkFile, SophonChunkManifest};
 
@@ -547,7 +548,12 @@ where
     let resp = match client.get(url).send().await {
         Ok(r) => r,
         Err(e) => {
-            return Retry::Retry(anyhow::anyhow!("GET manifest {}: {}", id, e));
+            let (err, retryable) = send_failure(e, format!("GET manifest {id}"));
+            return if retryable {
+                Retry::Retry(err)
+            } else {
+                Retry::Fatal(err)
+            };
         }
     };
     let status = resp.status();
@@ -963,7 +969,14 @@ async fn try_stream_chunk<S: ChunkSink>(
     let id = fetch.id;
     let resp = match fetch.client.get(url).send().await {
         Ok(r) => r,
-        Err(e) => return Retry::Retry(anyhow::anyhow!("GET chunk: {}", e)),
+        Err(e) => {
+            let (err, retryable) = send_failure(e, format!("GET chunk {id}"));
+            return if retryable {
+                Retry::Retry(err)
+            } else {
+                Retry::Fatal(err)
+            };
+        }
     };
     let status = resp.status();
     let delay = retry_after(&resp);
