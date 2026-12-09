@@ -1454,6 +1454,42 @@ async fn a_hole_in_the_coverage_is_zero_filled_and_the_file_verifies() {
     );
 }
 
+/// The same hole through the temp writer: the `_tmp` is assembled from the
+/// downloaded chunks, its hole is zero-filled before promotion, and the
+/// renamed result is the same bytes the in-place writer above produces. No
+/// `_tmp` is left behind.
+#[tokio::test]
+async fn a_hole_in_the_coverage_is_zero_filled_by_the_temp_writer() {
+    let size = 64usize;
+    // [0,64) and [128,192): the gap [64,128) belongs to no chunk.
+    let new = vec![
+        chunk("new_a", 0x41, size, 0),
+        chunk("new_b", 0x42, size, 2 * size as i64),
+    ];
+    let spec = FixtureSpec::new(vec![FileSpec::new("game/hole.dat", new)]);
+    let want = lay_out(&spec.new[0].chunks);
+    // The disk file has stale bytes in the hole.
+    let mut on_disk = vec![0x5Au8; 3 * size];
+    on_disk[..size].copy_from_slice(&want[..size]);
+    on_disk[2 * size..].copy_from_slice(&want[2 * size..]);
+
+    let rig = Rig::start(&spec).await;
+    rig.write("game/hole.dat", &on_disk);
+
+    let run = rig.run_lib(&["--repair-mode", "temp"]).await;
+    assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
+    assert_eq!(run.num("summary", "repaired"), 1);
+    assert_eq!(
+        rig.read("game/hole.dat"),
+        want,
+        "the hole is zero-filled in the temp, so the file's MD5 matches"
+    );
+    assert!(
+        !rig.game().join("game/hole.dat_tmp").exists(),
+        "promotion consumes the temp"
+    );
+}
+
 /// Two manifest lies the decode/digest gates refuse, failing the file.
 ///
 /// - **not a zstd frame** — the decode is the gate: a body that is not a

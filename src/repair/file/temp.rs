@@ -1340,6 +1340,204 @@ mod tests {
         );
     }
 
+    /// A file whose chunks leave a hole between them and a tail past the last
+    /// chunk: `AAAA`, four uncovered bytes, `BBBB`, four uncovered bytes. The
+    /// expected bytes are the chunks at their offsets and zeros everywhere no
+    /// chunk claims — the same bytes the in-place writer produces.
+    fn holed_file() -> (PlannedFile, Vec<u8>) {
+        let a_md5 = util::md5::md5_digest(b"AAAA").to_hex();
+        let b_md5 = util::md5::md5_digest(b"BBBB").to_hex();
+        let want = b"AAAA\x00\x00\x00\x00BBBB\x00\x00\x00\x00".to_vec();
+        let file = PlannedFile {
+            rel: "game/foo.dat".into(),
+            size: want.len() as i64,
+            md5: util::md5::md5_digest(&want).to_hex(),
+            url_prefix: Arc::from(""),
+            chunks: vec![chunk_at("a", &a_md5, 0, 4), chunk_at("b", &b_md5, 8, 4)],
+        };
+        (file, want)
+    }
+
+    /// An interrupted attempt left a `_tmp` holding the chunk bytes, stale
+    /// bytes in the hole, and no tail. Resuming by length keeps the chunks,
+    /// but the hole must be rewritten with zeros and the tail must be there
+    /// for the file to reach its declared length and promote.
+    #[tokio::test]
+    async fn a_resumed_tmp_with_stale_gap_bytes_and_no_tail_is_completed_and_promoted() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "holed_resumed");
+        let final_path = dir.join("foo.dat");
+        let tmp_path = dir.join("foo.dat_tmp");
+        std::fs::write(&final_path, b"old!").unwrap();
+        std::fs::write(&tmp_path, b"AAAAXXXXBBBB").unwrap();
+
+        let (file, want) = holed_file();
+        let ctx = test_ctx();
+        let base = crate::sophon::stream::url_base("http://chunk.test/build").expect("base url");
+        let mut stats = ChunkStats {
+            chunks_total: file.chunks.len() as u64,
+            ..Default::default()
+        };
+        let mut writes = FileWrites::default();
+
+        let repaired = repair_attempt_inner(
+            &ctx,
+            &file,
+            &base,
+            &tmp_path,
+            &final_path,
+            &mut stats,
+            &mut writes,
+        )
+        .await
+        .expect("the resumed tmp is completed to the declared length and promoted");
+
+        assert_eq!(stats.chunks_resumed, 2, "both chunks resume by length");
+        assert_eq!(
+            std::fs::read(&final_path).unwrap(),
+            want,
+            "the hole and the tail are zeros, the chunks keep their bytes"
+        );
+        assert!(!tmp_path.exists(), "promotion consumes the tmp");
+        assert_eq!(
+            writes.settled, 8,
+            "the hole and the tail are written zeros, counted like any write"
+        );
+        assert_eq!(repaired.chunks_resumed, 2);
+    }
+
+    /// The same layout with a fresh `_tmp`: the chunks are copied from verified
+    /// slices of the target, then the hole and the tail are filled. The fill
+    /// lands in the `_tmp`, so it cannot destroy a reuse source in the target.
+    #[tokio::test]
+    async fn a_fresh_tmp_copies_chunks_then_fills_the_hole_and_tail() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "holed_fresh");
+        let final_path = dir.join("foo.dat");
+        let tmp_path = dir.join("foo.dat_tmp");
+        std::fs::write(&final_path, b"AAAAXXXXBBBBYYYY").unwrap();
+
+        let (file, want) = holed_file();
+        let a_md5 = util::md5::md5_digest(b"AAAA").to_hex();
+        let b_md5 = util::md5::md5_digest(b"BBBB").to_hex();
+        let reuse = FileReuse::new(vec![
+            ReuseEntry {
+                md5: Md5::parse_hex(&a_md5).unwrap(),
+                size: 4,
+                offset: 0,
+            },
+            ReuseEntry {
+                md5: Md5::parse_hex(&b_md5).unwrap(),
+                size: 4,
+                offset: 8,
+            },
+        ]);
+        let mut ctx = test_ctx();
+        let mut local_map = LocalChunkMap::new();
+        local_map.insert(file.rel.clone(), reuse);
+        ctx.local_map = Arc::new(local_map);
+
+        let base = crate::sophon::stream::url_base("http://chunk.test/build").expect("base url");
+        let mut stats = ChunkStats {
+            chunks_total: file.chunks.len() as u64,
+            ..Default::default()
+        };
+        repair_attempt_inner(
+            &ctx,
+            &file,
+            &base,
+            &tmp_path,
+            &final_path,
+            &mut stats,
+            &mut FileWrites::default(),
+        )
+        .await
+        .expect("the fresh tmp is completed to the declared length and promoted");
+
+        assert_eq!(stats.chunks_reused, 2, "both chunks come from the target");
+        assert_eq!(
+            std::fs::read(&final_path).unwrap(),
+            want,
+            "the hole and the tail are zeros, the chunks keep their copied bytes"
+        );
+        assert!(!tmp_path.exists(), "promotion consumes the tmp");
+    }
+
+    /// A positive-size file with no chunks at all is zeros from end to end:
+    /// the whole declaration is one uncovered tail, and it still has to reach
+    /// its declared length to promote.
+    #[tokio::test]
+    async fn a_positive_size_file_with_no_chunks_promotes_as_zero_bytes() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "chunkless");
+        let final_path = dir.join("foo.dat");
+        let tmp_path = dir.join("foo.dat_tmp");
+
+        let want = vec![0u8; 8];
+        let file = PlannedFile {
+            rel: "game/foo.dat".into(),
+            size: want.len() as i64,
+            md5: util::md5::md5_digest(&want).to_hex(),
+            url_prefix: Arc::from(""),
+            chunks: Vec::new(),
+        };
+        let ctx = test_ctx();
+        let base = crate::sophon::stream::url_base("http://chunk.test/build").expect("base url");
+        let mut stats = ChunkStats::default();
+        let mut writes = FileWrites::default();
+
+        repair_attempt_inner(
+            &ctx,
+            &file,
+            &base,
+            &tmp_path,
+            &final_path,
+            &mut stats,
+            &mut writes,
+        )
+        .await
+        .expect("a chunkless positive-size file reaches its declared length and promotes");
+
+        assert_eq!(std::fs::read(&final_path).unwrap(), want);
+        assert!(!tmp_path.exists(), "promotion consumes the tmp");
+        assert_eq!(writes.settled, 8, "the uncovered bytes are written zeros");
+    }
+
+    /// A length mismatch at promotion is a verdict about this `_tmp`: leaving
+    /// it in place would let the next attempt resume by length into the same
+    /// short file and fail the same way forever. The tmp is deleted, as on a
+    /// digest mismatch, and the target is never touched.
+    #[test]
+    fn a_length_mismatch_at_promotion_deletes_the_tmp() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "promote_length");
+        let tmp_path = dir.join("foo.dat_tmp");
+        let final_path = dir.join("foo.dat");
+        std::fs::write(&tmp_path, b"AAAA").unwrap();
+        let file = PlannedFile {
+            rel: "game/foo.dat".into(),
+            size: 16,
+            md5: util::md5::md5_digest(b"AAAA").to_hex(),
+            url_prefix: Arc::from(""),
+            chunks: Vec::new(),
+        };
+
+        let err = promote_tmp(
+            &file,
+            &tmp_path,
+            &final_path,
+            &ChunkStats::default(),
+            &FileWrites::default(),
+        )
+        .expect_err("a tmp of the wrong length cannot promote");
+        let chain = format!("{err:#}");
+        assert!(
+            chain.contains("tmp length 4 != expected 16"),
+            "the length verdict is named: {chain}"
+        );
+        assert!(
+            !tmp_path.exists(),
+            "the short tmp is deleted so a retry cannot resume into it"
+        );
+        assert!(!final_path.exists(), "nothing is promoted over the target");
+    }
+
     /// R-3: when the rollback fails as well, the report must name the chunk
     /// failure *and* the rollback. The old `?` returned the rollback error and
     /// dropped the chunk error entirely.
