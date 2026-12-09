@@ -22,9 +22,9 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 11 | Fetch/retry/request-url leaf hardening | N-17, N-18, N-19, N-21 | done | Reviewed and accepted as-is |
 | 12 | Multi-piece upward in-file copies must not corrupt their source | R-01 | done | Reviewed and accepted as-is |
 | 13 | Temp mode fills layout gaps and always reaches full length | R-02 | done | Reviewed and accepted as-is |
-| 14 | Sound salvage rule for overlapping chunk layouts | R-03 | pending review | Fix reported; awaiting checkpoint review |
-| 15 | Declared-size and range validation leftovers | R-04, R-06, R-07 | pending review | Fix reported; awaiting checkpoint review |
-| 16 | `--check-only --scan` must not trust stale digests blindly | R-05, T-11 | pending review | Decision point resolved by implementing session: reuse scan verdict only behind stat guard, else fresh hash; awaiting checkpoint review |
+| 14 | Sound salvage rule for overlapping chunk layouts | R-03 | done | Reviewed and accepted as-is |
+| 15 | Declared-size and range validation leftovers | R-04, R-06, R-07 | done | Fixed in review (negative declared ranges get no scan verdict) |
+| 16 | `--check-only --scan` must not trust stale digests blindly | R-05, T-11 | done | Decision point confirmed at review: reuse scan verdict only behind stat guard, else fresh hash |
 | 17 | Writer fallbacks, special files, durability decision | R-08…R-11 | pending | Decision point in task file |
 | 18 | Dangling-link escape in `contained_join` | P-01 | pending | |
 | 19 | Stale sweep: case-folded exemption, keep-set, delete ceiling | P-02, P-09, P-10 | pending | |
@@ -61,7 +61,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 4 | 07–08 | done | Task 07 fixed in review; task 08 and sweep doc-link fixes accepted |
 | 5 | 09–11 | done | Split into two reviews by area: task 10 fixed in part A review; tasks 09 and 11 accepted as-is |
 | 6 | 12–13 | done | Both tasks accepted as-is |
-| 7 | 14–16 | reviewing | Warning sweep due after this checkpoint |
+| 7 | 14–16 | done | Task 15 fixed in review; tasks 14 and 16 accepted, task 16 decision confirmed; warning sweep due after this checkpoint |
 | 8 | 17–19 | pending | |
 | 9 | 20–22 | pending | |
 | 10 | 23–25 | pending | Warning sweep due after this checkpoint |
@@ -134,10 +134,10 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-55 | 12–13 review | Strengthen machinery temp-hole test with uncovered tail or pre-seeded stale temp hole so it fails without the fill (currently passes on sparse zeros) | open |
 | FU-56 | 14 | Consider pure earlier-write-union salvage rule (dropping directional shorthand); deliberate behaviour change, not done inline | open |
 | FU-57 | 14 | Historical research doc still describes old salvage rule; left for checkpoint process | open |
-| FU-58 | 15 | Decide whether scan_ranges should turn negative dest offset/len into unsatisfiable range instead of clamping to 0; not done inline | open |
-| FU-59 | 15 | Consider dry-run running validate_chunk_ranges read-only so hand-built negative shapes fail identically; not done inline | open |
+| FU-58 | 15 | Decide whether scan_ranges should turn negative dest offset/len into unsatisfiable range instead of clamping to 0; not done inline | dropped |
+| FU-59 | 15 | Consider dry-run running validate_chunk_ranges read-only so hand-built negative shapes fail identically; not done inline | dropped |
 | FU-60 | 15 | Historical research doc still describes pre-fix state; annotate or leave as snapshot per convention | open |
-| FU-61 | 16 | Stat-guard hardening (task 31) should cross-reference the shared verdict_is_reusable predicate now also used by check-only | open |
+| FU-61 | 16 | Stat-guard hardening (task 31) should cross-reference the shared verdict_is_reusable predicate now also used by check-only | dropped |
 | FU-62 | 16 | Historical research doc finding text for this area; resolved marker convention is checkpoint-owned | open |
 
 ## Standing notes
