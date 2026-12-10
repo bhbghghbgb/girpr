@@ -1,0 +1,122 @@
+# Refactor plan — state
+
+Checklist maintained by the orchestrator (see `ORCHESTRATION.md`).
+Statuses: `pending` · `pending review` · `done` · `reverted` · `skipped` ·
+`blocked`. One-line outcome reasons only; no dates, session identifiers,
+commit references, spawning-mechanism notes, or machine-local data
+(ORCHESTRATION.md §8).
+
+## Standing notes
+
+- Never run the built girpr binary with the repo root (or `.`) as
+  `--game-path` — any probe or run must use a fresh temp directory as the
+  game path, with git status checked before and after; if game artifacts
+  unexpectedly appear at the repo root, stop the process writing them and
+  record it here instead of proceeding against the repo root.
+- Observable behavior is preserved unless a task explicitly flags a
+  behavior-adjacent change; byte contracts (stdout records and key order,
+  exit codes, published artifact bytes, wire spellings, stored row bytes,
+  commit timing) are normative. Decision points are recorded as follow-ups
+  for the operator; the orchestrator does not decide them.
+- No references to this plan package or the research report in retained
+  code, comments, tests, docs, or commit messages (both are deleted at
+  cleanup).
+- Persistent context found during orchestration is recorded here (this
+  section), never in conversation only.
+
+## Tasks
+
+| # | Task | Findings | Status | Note |
+|---|---|---|---|---|
+| 01 | Extract the protobuf wire walk into the proto leaf | F1 | pending | |
+| 02 | Swap the extracted wire walk to prost encoding primitives | F1 (optional) | pending | Behavior-adjacent; decision-gated (see task file) |
+| 03 | One settle-download-reservation helper | F4A | pending | |
+| 04 | Session-prepare discard/read helpers | F4F | pending | |
+| 05 | Root-or-contained-join helper | F4E | pending | |
+| 06 | Recorder-gate and fail-fast-fold helpers | F4C, F4D | pending | |
+| 07 | Endpoint-pair and bounded-range helpers | F4G | pending | |
+| 08 | Unify the write-charge pair behind one guard | F4B | pending | Careful: refund semantics pinned by tests |
+| 09 | Unify the three-site publish skeleton | F4H | pending | Careful: partial unify only |
+| 10 | Sink util-counter into the report crate | F6 | pending | |
+| 11 | Merge exit and value-ranges into the cli leaf | F6 | pending | |
+| 12 | Merge retry-driver into the retry leaf | F6 | pending | |
+| 13 | Make the app/ vs crates/ directory convention honest | F6 | pending | Optional; document-or-move decision in task file |
+| 14 | Delete duplicated test copies (hyp-wire, async-join smoke) | F12 | pending | Tests only |
+| 15 | Split repair/mod.rs into plan and execute modules | F3 | pending | Move-only |
+| 16 | Split repair/session.rs along its concern seams | F3 | pending | Move-only |
+| 17 | Split repair/file/temp.rs | F3 | pending | Move-only |
+| 18 | Split repair/file/inplace.rs | F3 | pending | Move-only |
+| 19 | Split repair/phases/post.rs | F3 | pending | Move-only |
+| 20 | Extract the large-function sections in jobs, cli, metadata | F3 | pending | `into_ctx` endpoint sections already extracted by task 07 |
+| 21 | Named types for fetched manifests and endpoint pairs | F5 | pending | |
+| 22 | Canonical audio-code newtype | F5 | pending | |
+| 23 | Enums for the stringly status vocabularies | F5 | pending | Keep the `stopped=` SUMMARY string at the emit boundary |
+| 24 | Extract the shared mtime-nanosecond fold | F9, F12 | pending | Per-caller edge policy stays |
+| 25 | God-struct conversions and long parameter lists | F5 | pending | Gated sub-decisions in task file |
+| 26 | Shared redb batched-write leaf for fast-resume and girsync-cache | F2 | pending | Commit timing and row bytes are contracts |
+| 27 | Split capture test-support by concern | F7 | pending | Test-only crate |
+| 28 | Split sync-cache open.rs registries from init | F7 | pending | Move-only |
+| 29 | Restructure capture emit/index.rs | F7 | pending | Move-only |
+| 30 | Delete the redundant AppendFile wrapper; hash Sink consistency | F7 | pending | |
+| 31 | Shared log-initialization skeleton in the log leaf | F7 | pending | Log bytes are contract |
+| 32 | Reuse the chunk-layout cursor in capture Layout::of | F8, F12 | pending | Careful: A11 refusal bytes are published |
+| 33 | Typed errors for capture assemble | F10 | pending | Display bytes pinned |
+| 34 | Typed errors for capture manifest | F10 | pending | Display bytes pinned |
+| 35 | Typed errors for capture verify/blobs | F10 | pending | Display bytes pinned |
+| 36 | Typed errors for the http/async-join string returns and the app sibling | F10 | pending | |
+| 37 | Trim repeated rationale in manifests, lib.rs docs, nextest config | F11 | pending | Docs only |
+| 38 | Trim repeated paragraphs and stale archaeology in hot files | F11 | pending | Docs only |
+| 39 | Trim derived markdown to links plus diagram-only content | F11 | pending | Docs only |
+
+## Checkpoints
+
+| # | Tasks | Status | Note |
+|---|---|---|---|
+| 1 | 01 | pending | Single large cross-program extraction |
+| 2 | 02 | pending | Behavior-adjacent; decision-gated |
+| 3 | 03–05 | pending | Small pure helpers |
+| 4 | 06–07 | pending | Pure helpers in jobs/cli/config |
+| 5 | 08 | pending | Careful guard unification |
+| 6 | 09 | pending | Careful partial unify |
+| 7 | 10–12 | pending | Dependency-graph sink/merges |
+| 8 | 13–14 | pending | Optional honesty task + tests-only deletions |
+| 9 | 15 | pending | Move-only split |
+| 10 | 16 | pending | Move-only split |
+| 11 | 17 | pending | Move-only split |
+| 12 | 18 | pending | Move-only split |
+| 13 | 19 | pending | Move-only split |
+| 14 | 20 | pending | Section extractions |
+| 15 | 21 | pending | Cross-file named types |
+| 16 | 22 | pending | API newtype |
+| 17 | 23–24 | pending | Small API refactors |
+| 18 | 25 | pending | Gated API pass |
+| 19 | 26 | pending | Single large shared-leaf extraction |
+| 20 | 27 | pending | Test-only split |
+| 21 | 28 | pending | Move-only split |
+| 22 | 29 | pending | Move-only restructure |
+| 23 | 30 | pending | Small print |
+| 24 | 31 | pending | API refactor across three programs |
+| 25 | 32 | pending | Careful A11-contract reuse |
+| 26 | 33 | pending | One typed-error subsystem |
+| 27 | 34 | pending | One typed-error subsystem |
+| 28 | 35 | pending | One typed-error subsystem |
+| 29 | 36 | pending | String-error leftovers |
+| 30 | 37 | pending | Docs trim |
+| 31 | 38 | pending | Docs trim |
+| 32 | 39 + final sweep | pending | Docs trim; final review after follow-ups phase |
+
+## Warning sweeps
+
+| # | Planned point | Status | Note |
+|---|---|---|---|
+| SW-1 | After checkpoint 4 | pending | |
+| SW-2 | After checkpoint 8 | pending | |
+| SW-3 | After checkpoint 14 | pending | |
+| SW-4 | After checkpoint 19 | pending | |
+| SW-5 | After checkpoint 25 | pending | |
+| SW-F | Final (checkpoint 32 / follow-ups phase) | pending | |
+
+## Follow-ups
+
+| ID | Source | Summary | State |
+|---|---|---|---|
