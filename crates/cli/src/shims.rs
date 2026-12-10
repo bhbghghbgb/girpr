@@ -15,7 +15,9 @@ use clap::error::ErrorKind;
 ///
 /// `usage_code` is the caller's own usage status, passed in rather than looked
 /// up here, so no exit code or exit table crosses between programs. Help and
-/// version requests are `0` whatever the caller uses for a usage error.
+/// version requests are `0` whatever the caller uses for a usage error. Help
+/// displayed for missing required arguments is a usage error, as clap itself
+/// treats it (stderr, not stdout): it takes `usage_code`.
 pub fn clap_error_code(kind: ErrorKind, usage_code: u8) -> u8 {
     match kind {
         ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => 0,
@@ -83,6 +85,24 @@ mod tests {
         ] {
             assert_eq!(clap_error_code(kind, 7), 7, "{kind:?}");
         }
+    }
+
+    /// Help shown because required arguments were missing is *not* a
+    /// success: clap sends that kind to stderr with its usage code, unlike
+    /// an explicit `--help` (stdout, `0`). No caller sets
+    /// `arg_required_else_help`, so the kind is unreachable in tree today;
+    /// pinning the mapping here means enabling it later is a conscious
+    /// choice, not a silent exit-code change.
+    #[test]
+    fn help_on_missing_argument_is_the_usage_code_not_zero() {
+        assert_eq!(
+            clap_error_code(ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand, 7),
+            7
+        );
+        assert_eq!(
+            clap_error_code(ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand, 1),
+            1
+        );
     }
 
     #[test]
