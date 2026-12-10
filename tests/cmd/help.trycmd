@@ -25,7 +25,7 @@ Options:
           Resume from the session recorded in `<game-dir>/girpr_fast_resume.redb`: the configuration comes from the record, so no output-affecting flag may be passed. Environmental flags (path, concurrency, endpoints, output and logging) remain settable. A missing or incompatible record is a usage error
 
       --audio <AUDIO>
-          Audio languages to keep (repeatable). If omitted, keeps current selection (falls back to `en-us` if the scan file is missing). Use `--audio none` for game-only (no audio); it overwrites the scan file with an empty list. `none` cannot be mixed with language codes
+          Audio languages to keep (repeatable). If omitted, keeps current selection (falls back to `en-us` if the scan file is missing). Use `--audio none` for game-only (no audio); it overwrites the scan file with an empty list. `none` cannot be mixed with language codes. Surrounding whitespace on a value is ignored
 
       --jobs <JOBS>
           Max concurrent FILES (chunks inside a file are sequential -> HDD friendly). SSD: 4-8, HDD: 1-2. This bounds in-flight file tasks, not tokio worker threads; `--io-threads` is a deprecated alias. Defaults to 4 when omitted; values above 1024 are a usage error.

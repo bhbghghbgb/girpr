@@ -158,7 +158,8 @@ pub struct Args {
     /// Audio languages to keep (repeatable). If omitted, keeps current selection
     /// (falls back to `en-us` if the scan file is missing). Use `--audio none`
     /// for game-only (no audio); it overwrites the scan file with an empty list.
-    /// `none` cannot be mixed with language codes.
+    /// `none` cannot be mixed with language codes. Surrounding whitespace on
+    /// a value is ignored.
     #[arg(long = "audio")]
     pub audio: Vec<String>,
 
@@ -618,10 +619,15 @@ fn excessive_jobs_warning(requested: Option<usize>, available: usize) -> Option<
 
 /// Split the repeatable `--audio` values into a canonical language set.
 ///
-/// Returns `(set, saw_none)`. `none` is the game-only sentinel and is handled
-/// separately from [`normalize_audio_lang`] so it is never confused with an
-/// unknown language code. The second element only feeds logging; the
-/// game-only/empty-set decision is already visible in `set.is_empty()`.
+/// Surrounding whitespace on a value is trimmed before it is matched (the
+/// token primitive in `girpr-audio-language` deliberately leaves trimming to
+/// the caller, and this is that caller), so a padded value means what it
+/// looks like it means; a value that is still unknown after trimming is
+/// refused by the name it was typed under. Returns `(set, saw_none)`.
+/// `none` is the game-only sentinel and is handled separately from
+/// [`normalize_audio_lang`] so it is never confused with an unknown language
+/// code. The second element only feeds logging; the game-only/empty-set
+/// decision is already visible in `set.is_empty()`.
 pub fn parse_audio_selection(values: &[String]) -> Result<(HashSet<String>, bool)> {
     let mut audio = HashSet::new();
     let mut saw_none = false;
@@ -643,18 +649,20 @@ pub fn parse_audio_selection(values: &[String]) -> Result<(HashSet<String>, bool
     Ok((audio, saw_none))
 }
 
-/// `true` for the game-only sentinel (`--audio none`, case-insensitive).
+/// `true` for the game-only sentinel (`--audio none`, case-insensitive and
+/// ignoring surrounding whitespace).
 pub fn is_audio_none(s: &str) -> bool {
-    s.eq_ignore_ascii_case("none")
+    s.trim().eq_ignore_ascii_case("none")
 }
 
 /// Normalize user audio input ("English(US)", "en_us", ...) to sophon matching_field.
 ///
-/// The lower + `_`→`-` step is shared with the capture tool; the alias map,
-/// the `none` sentinel and the unknown-code error stay local, so this tool's
-/// selection decisions do not change.
+/// Surrounding whitespace is trimmed first (the shared token primitive
+/// leaves that to the caller). The lower + `_`→`-` step is shared with the
+/// capture tool; the alias map, the `none` sentinel and the unknown-code
+/// error stay local, so this tool's selection decisions do not change.
 pub fn normalize_audio_lang(s: &str) -> Option<String> {
-    let token = normalize_audio_token(s, CaseFold::Unicode);
+    let token = normalize_audio_token(s.trim(), CaseFold::Unicode);
     match token.as_str() {
         "zh-cn" | "chinese" => Some("zh-cn".to_string()),
         "en-us" | "english" | "english(us)" => Some("en-us".to_string()),
@@ -727,6 +735,49 @@ mod tests {
     fn none_cannot_be_mixed_and_unknown_is_rejected() {
         assert!(sel(&["en-us", "none"]).is_err());
         assert!(sel(&["fr-fr"]).is_err());
+    }
+
+    /// Surrounding whitespace is trimmed before matching, so a padded
+    /// value means what it looks like it means — the sentinel included.
+    /// Trimming changes nothing else: a padded unknown code is still
+    /// refused, a whitespace-only value is not a language, and `none`
+    /// still cannot be mixed with codes once its padding is gone.
+    #[test]
+    fn audio_tokens_are_trimmed_before_matching() {
+        for (padded, want) in [
+            (" en-us", "en-us"),
+            ("en-us ", "en-us"),
+            ("\ten_us\t", "en-us"),
+            (" English(US) ", "en-us"),
+            ("  ja-jp  ", "ja-jp"),
+        ] {
+            assert_eq!(
+                normalize_audio_lang(padded),
+                Some(want.to_string()),
+                "{padded:?}"
+            );
+            let (set, saw_none) = sel(&[padded]).unwrap();
+            assert!(!saw_none, "{padded:?}");
+            assert_eq!(set.len(), 1, "{padded:?}");
+            assert!(set.contains(want), "{padded:?}");
+        }
+
+        for padded in [" none", "NONE ", "\tnone\n", " NoNe "] {
+            assert!(is_audio_none(padded), "{padded:?}");
+            let (set, saw_none) = sel(&[padded]).unwrap();
+            assert!(saw_none, "{padded:?}");
+            assert!(set.is_empty(), "{padded:?}");
+        }
+
+        assert!(sel(&[" fr-fr "]).is_err(), "a padded unknown stays unknown");
+        assert!(sel(&["   "]).is_err(), "whitespace alone is not a language");
+        assert_eq!(normalize_audio_lang("  "), None);
+        assert!(
+            sel(&[" en-us", "none "]).is_err(),
+            "trimmed `none` still mixes"
+        );
+        let err = sel(&[" fr-fr "]).unwrap_err().to_string();
+        assert!(err.contains("unknown audio lang ' fr-fr '"), "{err}");
     }
 
     #[test]
