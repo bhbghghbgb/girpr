@@ -32,7 +32,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 02 | Swap the extracted wire walk to prost encoding primitives | F1 (optional) | blocked | Contract tests reviewed and accepted; swap blocked on operator decision (FU-05) |
 | 03 | One settle-download-reservation helper | F4A | pending review | Settle helper done; reserve pair left unfolded (diverged shapes) |
 | 04 | Session-prepare discard/read helpers | F4F | pending review | Local helpers done; branch mapping and log text preserved |
-| 05 | Root-or-contained-join helper | F4E | pending | |
+| 05 | Root-or-contained-join helper | F4E | pending review | resolve_rel helper done; all eight sites migrated |
 | 06 | Recorder-gate and fail-fast-fold helpers | F4C, F4D | pending | |
 | 07 | Endpoint-pair and bounded-range helpers | F4G | pending | |
 | 08 | Unify the write-charge pair behind one guard | F4B | pending | Careful: refund semantics pinned by tests |
@@ -127,3 +127,4 @@ commit references, spawning-mechanism notes, or machine-local data
 | FU-05 | 02 | OPERATOR DECISION: accept narrowed prost swap (overflow-varint/out-of-range-key abort earlier, depth-counter groups preserved; implementer recommendation), accept broader swap via skip_field (mismatched/deep groups also stop earlier), or defer/reject and keep pinned hand walk? Decoded output unchanged either way; any swap requires updating overflow-continuation pins (broader option also mismatched/deep-group pins; narrowed keeps group pins); out-of-range-key behavior is unpinned and part of the decision; if accepted, add differential corpus check | open |
 | FU-06 | 03 | Unify the reserve+stop pair only under an explicit decision on divergent log level/fields/message and bail-vs-return control flow; behavior-adjacent, not a pure refactor | open |
 | FU-07 | 04 | Unify the repeated discard warn prefix/field in session prepare only if a log-format unification is ever decided independently (structured fields differ per branch) | open |
+| FU-08 | 05 | Name resolve_rel in the README crate-member list and REPAIR_FLOW writer node, which still spell out the old idiom | open |
