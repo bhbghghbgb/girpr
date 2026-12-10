@@ -8,16 +8,35 @@
 //! ```text
 //! [u8 fmt][ postcard FileRec: kind, size, mtime_ns, hashes ]
 //! ```
+//!
+//! Meta row layout:
+//! ```text
+//! [u8 fmt][ postcard Meta: version, case_sensitive ]
+//! ```
 //! `postcard` writes integers as varints and struct fields positionally (no
 //! field names), and [`crate::hash::DigestSet`]'s serde impl writes `hashes` as
 //! a sequence of inline `(name, digest)` pairs — known algorithms in canonical
 //! order, then foreign names sorted by name. The format marker lets a foreign
-//! or older record be refused before decoding, and `Meta` is likewise a
-//! positional two-field `postcard` struct: `[version][case_sensitive]`.
+//! or older record be refused before decoding.
 //!
 //! Algorithm names stay inline rather than behind an id registry, so a cache
 //! written with a new algorithm stays readable by older binaries: an unknown
 //! name decodes into the set and is carried, not dropped.
+//!
+//! ## The meta row's legacy shape
+//!
+//! A `meta` row written before the marker was added to it has no marker byte:
+//! it is the bare `[version][case_sensitive]` pair. Decoding still accepts
+//! that shape, and the split is unambiguous for every version this build can
+//! be handed: a bare row's first byte is its version varint, and the versions
+//! that ever carried a bare row are single-byte varints that are not the
+//! marker value, while a marked row's first byte is the marker. A bare row
+//! claiming version `2` would be read as a marked row instead — and refused,
+//! because what follows it cannot be a whole `Meta` — rather than decoded
+//! under the wrong framing. Encoding always writes the marked shape, so a
+//! cache's meta row becomes marked the first time an open rewrites it; an
+//! open that finds nothing to rewrite leaves the bare row as it was, and
+//! reading it back keeps working.
 
 use anyhow::{Context, Result, bail};
 
@@ -49,15 +68,30 @@ pub(super) fn decode_rec(bytes: &[u8]) -> Result<FileRec> {
     Ok(rec)
 }
 
-/// Encode the `meta` row. Serializing these two fixed fields into a growable
-/// `Vec` cannot fail.
+/// Encode the `meta` row: the format marker, then the positional fields.
+/// Serializing these two fixed fields into a growable `Vec` cannot fail.
 #[allow(clippy::expect_used)] // serializing two fixed fields into a Vec cannot fail
 pub(super) fn encode_meta(m: &Meta) -> Vec<u8> {
-    postcard::to_extend(m, Vec::with_capacity(8)).expect("serialize cache meta")
+    let mut v = Vec::with_capacity(8);
+    v.push(FMT_V2);
+    postcard::to_extend(m, v).expect("serialize cache meta")
 }
 
 /// Decode the `meta` row, refusing truncation and trailing bytes.
+///
+/// A marked row is the shape encoding writes. A row whose first byte is not
+/// the marker is read as the legacy bare shape (see the module docs): the
+/// version gate above this decoder is what then decides whether the version
+/// it claims is one this build accepts.
 pub(super) fn decode_meta(bytes: &[u8]) -> Result<Meta> {
+    let (fmt, rest) = bytes.split_first().context("truncated cache meta")?;
+    let body = if *fmt == FMT_V2 { rest } else { bytes };
+    decode_meta_body(body)
+}
+
+/// Decode one bare `Meta` — the marked row's payload, and the whole of a
+/// legacy bare row — refusing truncation and trailing bytes.
+fn decode_meta_body(bytes: &[u8]) -> Result<Meta> {
     let (m, trailing) = postcard::take_from_bytes(bytes).context("decode cache meta")?;
     if !trailing.is_empty() {
         bail!("corrupt cache meta ({} trailing bytes)", trailing.len());
@@ -118,55 +152,57 @@ mod tests {
     /// **The wire format is a contract between builds**, so it is pinned as
     /// literal bytes rather than as a round trip — a round trip passes for any
     /// two encodings that agree with each other, which is not the property that
-    /// matters here. The expected bytes are built from the same positional
-    /// shape a `postcard` struct has: the marker, the fixed fields, and a
-    /// map-like sequence of `(name, digest)` pairs.
+    /// matters here. The expected bytes are written out byte by byte: the
+    /// marker, `kind` as a length-prefixed string, `size` as a varint,
+    /// `mtime_ns` as a zigzag varint, then the pair count and each
+    /// `(name, digest)` pair as a length-prefixed name and a length-prefixed
+    /// digest. Building the expectation with the codec under test would let a
+    /// codec change move the producer and the expectation together.
     #[test]
-    fn the_wire_format_is_byte_identical_to_what_a_map_produced() {
-        let md5 = [1u8; 16];
-        let sha256 = [2u8; 32];
-        let mut want = vec![FMT_V2];
-        want = postcard::to_extend(
-            &(
-                "file",
-                42u64,
-                123_456_789i64,
-                vec![("md5", &md5[..]), ("sha256", &sha256[..])],
-            ),
-            want,
-        )
-        .unwrap();
+    fn the_wire_format_is_byte_identical_to_literal_bytes() {
+        // [fmt][len "file"]["file"][size 42][zigzag 123456789]
+        // [2 pairs][len "md5"]["md5"][len 16][16 x 0x01]
+        // [len "sha256"]["sha256"][len 32][32 x 0x02]
+        let mut want = vec![
+            0x02, 0x04, b'f', b'i', b'l', b'e', 0x2a, 0xaa, 0xb4, 0xde, 0x75, 0x02, 0x03, b'm',
+            b'd', b'5', 0x10,
+        ];
+        want.extend_from_slice(&[1u8; 16]);
+        want.extend_from_slice(&[0x06, b's', b'h', b'a', b'2', b'5', b'6', 0x20]);
+        want.extend_from_slice(&[2u8; 32]);
+
         assert_eq!(encode_rec(&file_rec()).unwrap(), want);
+        assert_eq!(
+            decode_rec(&want).unwrap(),
+            file_rec(),
+            "and the literal bytes decode back to the same record"
+        );
     }
 
     /// A row with exactly one foreign name writes straight from the arm rather
     /// than through the sorted scratch vector. The bytes must still be the ones
     /// the collect-and-sort path produced: known entries in canonical order,
-    /// then the single foreign entry, all counted by the same varint.
+    /// then the single foreign entry, all counted by the same varint. Pinned
+    /// as literal bytes, like the known-only row above.
     #[test]
-    fn a_single_foreign_name_is_wire_identical_to_a_sorted_vec() {
-        let md5 = [1u8; 16];
-        let sha256 = [2u8; 32];
-        let blake3 = [7u8; 32];
+    fn a_single_foreign_name_is_wire_identical_to_sorted_literal_bytes() {
         let mut rec = file_rec();
-        rec.hashes.insert_named("blake3", &blake3);
+        rec.hashes.insert_named("blake3", &[7u8; 32]);
 
-        let mut want = vec![FMT_V2];
-        want = postcard::to_extend(
-            &(
-                "file",
-                42u64,
-                123_456_789i64,
-                vec![
-                    ("md5", &md5[..]),
-                    ("sha256", &sha256[..]),
-                    ("blake3", &blake3[..]),
-                ],
-            ),
-            want,
-        )
-        .unwrap();
+        // As above, with the count at 3 and a trailing
+        // [len "blake3"]["blake3"][len 32][32 x 0x07] pair.
+        let mut want = vec![
+            0x02, 0x04, b'f', b'i', b'l', b'e', 0x2a, 0xaa, 0xb4, 0xde, 0x75, 0x03, 0x03, b'm',
+            b'd', b'5', 0x10,
+        ];
+        want.extend_from_slice(&[1u8; 16]);
+        want.extend_from_slice(&[0x06, b's', b'h', b'a', b'2', b'5', b'6', 0x20]);
+        want.extend_from_slice(&[2u8; 32]);
+        want.extend_from_slice(&[0x06, b'b', b'l', b'a', b'k', b'e', b'3', 0x20]);
+        want.extend_from_slice(&[7u8; 32]);
+
         assert_eq!(encode_rec(&rec).unwrap(), want);
+        assert_eq!(decode_rec(&want).unwrap(), rec);
     }
 
     /// An unknown name is carried, and it lands **after** the known ones rather
@@ -181,9 +217,12 @@ mod tests {
         let bytes = encode_rec(&rec).unwrap();
 
         // The pair-count varint sits right after the fixed fields and counts
-        // every digest, foreign ones included.
-        let mut prefix = vec![FMT_V2];
-        prefix = postcard::to_extend(&("file", 42u64, 123_456_789i64), prefix).unwrap();
+        // every digest, foreign ones included: marker, length-prefixed
+        // "file", the size varint and the four-byte zigzag mtime.
+        let prefix = [
+            0x02, 0x04, b'f', b'i', b'l', b'e', 0x2a, 0xaa, 0xb4, 0xde, 0x75,
+        ];
+        assert_eq!(&bytes[..prefix.len()], &prefix[..]);
         assert_eq!(
             bytes[prefix.len()],
             3,
@@ -274,9 +313,8 @@ mod tests {
     /// switch to a serde-derived record.
     #[test]
     fn a_closed_record_kind_is_rejected() {
-        let mut bytes = vec![FMT_V2];
-        bytes = postcard::to_extend(&("other", 0u64, 0i64, Vec::<(&str, &[u8])>::new()), bytes)
-            .unwrap();
+        // [fmt][len "other"]["other"][size 0][mtime 0][0 pairs]
+        let bytes = [0x02, 0x05, b'o', b't', b'h', b'e', b'r', 0x00, 0x00, 0x00];
         assert!(decode_rec(&bytes).is_err());
     }
 
@@ -304,6 +342,108 @@ mod tests {
             assert_eq!(back.version, CACHE_VERSION);
             assert_eq!(back.case_sensitive, cs);
         }
+    }
+
+    /// The meta row is pinned as literal bytes like the entry rows:
+    /// `[fmt][varint version][case_sensitive]`. The version is a small
+    /// single-byte varint at the current schema, so the whole row is three
+    /// bytes — and a codec change cannot move this expectation with it.
+    #[test]
+    fn the_meta_row_is_byte_identical_to_literal_bytes() {
+        assert_eq!(
+            encode_meta(&Meta {
+                version: CACHE_VERSION,
+                case_sensitive: true,
+            }),
+            vec![0x02, 0x04, 0x01]
+        );
+        assert_eq!(
+            encode_meta(&Meta {
+                version: CACHE_VERSION,
+                case_sensitive: false,
+            }),
+            vec![0x02, 0x04, 0x00]
+        );
+        assert_eq!(
+            decode_meta(&[0x02, 0x04, 0x01]).unwrap(),
+            Meta {
+                version: CACHE_VERSION,
+                case_sensitive: true,
+            }
+        );
+    }
+
+    /// A meta row written before the marker existed is the bare
+    /// `[version][case_sensitive]` pair, with no marker byte. It still
+    /// decodes — under both versions that ever carried the bare shape — so
+    /// adding the marker does not strand a cache written by an older build;
+    /// the version gate above the decoder decides which versions are
+    /// accepted, and this decoder only hands it the fields.
+    #[test]
+    fn a_meta_row_without_the_marker_still_decodes() {
+        assert_eq!(
+            decode_meta(&[0x04, 0x01]).unwrap(),
+            Meta {
+                version: CACHE_VERSION,
+                case_sensitive: true,
+            },
+            "a bare current-version row"
+        );
+        assert_eq!(
+            decode_meta(&[0x03, 0x00]).unwrap(),
+            Meta {
+                version: 3,
+                case_sensitive: false,
+            },
+            "a bare previous-version row decodes to the version it claims"
+        );
+    }
+
+    /// A marked row whose marker is not the marker is refused rather than
+    /// decoded under the bare framing: `[0x63][4][1]` would be version 99
+    /// with a trailing byte under the bare reading, and either way it is not
+    /// a whole meta row.
+    #[test]
+    fn meta_codec_refuses_a_foreign_marker() {
+        assert!(decode_meta(&[99, 0x04, 0x01]).is_err());
+        assert!(decode_meta(&[]).is_err(), "no bytes at all is truncated");
+        assert!(
+            decode_meta(&[FMT_V2]).is_err(),
+            "a marker with no payload is truncated"
+        );
+    }
+
+    /// **A known name with an unexpected digest length is carried, not
+    /// refused.** It lands in the foreign arm under its name, the typed
+    /// lookup for that algorithm finds nothing, the by-name lookup finds the
+    /// carried bytes, and re-encoding the row reproduces the literal bytes —
+    /// so the row surfaces downstream as a difference to report, never as a
+    /// decode failure. Pinned against literal bytes: marker, "file", 42,
+    /// the zigzag mtime, one pair, "md5", a five-byte digest of 0x09.
+    #[test]
+    fn a_known_name_with_the_wrong_digest_length_is_carried_not_refused() {
+        let mut want = vec![
+            0x02, 0x04, b'f', b'i', b'l', b'e', 0x2a, 0xaa, 0xb4, 0xde, 0x75, 0x01, 0x03, b'm',
+            b'd', b'5', 0x05,
+        ];
+        want.extend_from_slice(&[9u8; 5]);
+
+        let back = decode_rec(&want).unwrap();
+        assert_eq!(
+            back.hashes.get(HashAlg::Md5),
+            None,
+            "the typed slot stays empty: five bytes are not an md5"
+        );
+        assert_eq!(
+            back.hashes.get_named("md5"),
+            Some(&[9u8; 5][..]),
+            "and the by-name lookup finds the carried digest"
+        );
+        assert_eq!(
+            encode_rec(&back).unwrap(),
+            want,
+            "and re-encoding carries it back out verbatim"
+        );
     }
 
     #[test]

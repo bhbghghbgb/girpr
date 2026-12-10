@@ -27,7 +27,7 @@ pub use girsync_cache_names::CACHE_PREFIX;
 pub const CACHE_VERSION: u32 = 4;
 
 /// The `meta` row: the schema, and the case mode the cache was written under.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Meta {
     pub version: u32,
     /// Informational only: the same record works in both case modes.
