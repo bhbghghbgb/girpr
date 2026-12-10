@@ -241,6 +241,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-151 | 38 | Staging trees from killed publishers (no lock file) deliberately never swept; manual cleanup remains | dropped |
 | FU-152 | 39 | POSIX cache with literal-backslash filename exports but cannot re-import (backslash keys refused by design); platform-scoped path grammar only if roundtrip ever matters | dropped |
 | FU-153 | 39 | Stronger claim disposal on removal failure (rename stuck claim aside under working prefix so bound never counts it) | open |
+| FU-187 | FU-153 | Safe reclaim sweep for empty working-prefix leftovers (moved-aside claims are by-hand-removal category) | open |
+| FU-188 | FU-153 | Run girsync integration suite end-to-end (compile-checked only in FU-153 session) | open |
 | FU-154 | 39 | Eagerly rewrite legacy bare meta rows during read/write open fast path so dual-read branch could eventually retire; currently lives until incidental rewrite | dropped |
 | FU-162 | 39–40 review | Depth-cap warning fires for empty directory at cap even when nothing missed; refine only if warning precision matters | dropped |
 | FU-163 | 39–40 review | Claim-drop warning itself not asserted by new test; pinning would need event-capture harness in cache crate tests | dropped |
