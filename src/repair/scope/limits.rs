@@ -72,7 +72,10 @@ pub struct Limits {
     ///
     /// Not a refusal, for the same reason as the download one.
     pub verified_write_bytes: Option<u64>,
-    /// `--max-delete-bytes`: bytes the files-cleanup would delete.
+    /// `--max-delete-bytes`: bytes one delete pass would delete. Each pass
+    /// (the cleanup passes and the stale sweep) is charged on its own
+    /// total, the way the post-repair re-plan is charged separately from
+    /// the up-front plan.
     pub delete_bytes: Option<u64>,
     /// `--max-ram-bytes`: the RAM the in-place repair may stage the bytes
     /// it has to move inside a file.

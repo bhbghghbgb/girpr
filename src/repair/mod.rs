@@ -1383,7 +1383,27 @@ async fn execute_phase(
     // the live chunk manifests still carry. It runs before `--purge-before`
     // and before any repair bytes land, and `--check-only` never reaches it.
     let stale_keep = stale_keep_keys(&purge_keys, &meta, persistent.as_deref());
-    run_stale_sweep(ctx, &game_dir, &stale, stale_keep, &mut summary).await;
+    if run_stale_sweep(ctx, &game_dir, &stale, stale_keep, &mut summary).await {
+        // The sweep's own total tripped `--max-delete-bytes`; the sink
+        // deleted nothing. Refuse here, before any repair byte lands and
+        // before `--purge-before`, with the same limit class the purge
+        // preflight uses — the ceiling the operator asked for bounds this
+        // pass too, so a run that cannot delete within it does not proceed
+        // as if it had.
+        tracing::error!("--max-delete-bytes blocked the stale sweep; nothing in it was deleted");
+        note_stopped(&mut summary, "--max-delete-bytes");
+        return finish_with_store(
+            ctx,
+            session,
+            recorder,
+            &meta,
+            &observations,
+            &manifest_observations,
+            &game_dir,
+            summary,
+            RunExit::Limit,
+        );
+    }
 
     // 5.2a Collapse-parity relocation of stranded non-patch AV files, before
     // any purge. The purge candidates were walked in the plan half, before
@@ -1696,33 +1716,45 @@ fn stale_keep_keys(
 /// The target list was decided in the plan half and is shared by `Arc`, so the
 /// blocking delete task only takes a reference bump. The delete itself is
 /// best-effort — a refused path is warned about and skipped, and a panicked
-/// task is logged by the post module's spawn wrapper — so this step never
-/// changes the run's exit class. Its bytes accumulate into the same
-/// `deleted_extra_bytes` counter as every other cleanup delete and stay outside
-/// `--max-delete-bytes`.
+/// task is logged by the post module's spawn wrapper, so neither changes the
+/// run's exit class. Its bytes accumulate into the same
+/// `deleted_extra_bytes` counter as every other cleanup delete.
+///
+/// The sweep's own candidate total is charged to `--max-delete-bytes` like
+/// every delete pass: a total over the ceiling (or one that cannot be
+/// totalled) deletes nothing and returns `true`, which the caller turns
+/// into the limit exit before any repair byte lands.
 ///
 /// `--check-only` verifies and returns before any delete; `--print-plan` never
 /// reaches the execute half. A dry run reaches the sink, which lists the target
-/// names and returns `0`, so nothing is counted as freed.
+/// names and returns `0`, so nothing is counted as freed — and stops on the
+/// same ceiling a real run would.
 async fn run_stale_sweep(
     ctx: &RunCtx,
     game_dir: &Path,
     stale: &Arc<[String]>,
     keep: Arc<PurgeKeys>,
     summary: &mut Summary,
-) {
+) -> bool {
     if ctx.check_only {
-        return;
+        return false;
     }
-    let deleted = phases::post::spawn_delete_stale(
+    match phases::post::spawn_delete_stale(
         game_dir.to_path_buf(),
         Arc::clone(stale),
         ctx.path_scope.clone(),
         keep,
+        ctx.limits.delete_bytes,
         ctx.dry_run,
     )
-    .await;
-    summary.add_deleted_bytes(deleted);
+    .await
+    {
+        phases::post::StaleOutcome::Deleted(deleted) => {
+            summary.add_deleted_bytes(deleted);
+            false
+        }
+        phases::post::StaleOutcome::Refused => true,
+    }
 }
 
 /// Run a blocking closure on the blocking pool with the caller's tracing

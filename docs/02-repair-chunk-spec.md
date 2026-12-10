@@ -378,7 +378,9 @@ scope, dry run and `--purge-only`.
    present in the live chunk manifests. Both fetches are best-effort (a failure
    only warns), and the sweep is skipped by `--check-only` and `--print-plan`,
    listed under `--dry-run`, and run under `--purge-only`. Its bytes count toward
-   `deleted_extra_bytes` but stay outside `--max-delete-bytes`.
+   `deleted_extra_bytes` and are charged to `--max-delete-bytes` on the sweep's own
+    total; over the ceiling the sweep deletes nothing and the run refuses with the
+    limit exit before repairing.
 2. If audio cache dir ≠ res dir and both configured: move `cache/**/*` → `res/<relative>` (overwrite)
    (Starward parity `GameInstallService.cs`). Only files are moved;
    leftover empty cache dirs are removed by the files-cleanup's emptied-dir sweep

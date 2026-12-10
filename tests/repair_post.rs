@@ -1001,11 +1001,12 @@ async fn purge_only_still_performs_the_stale_sweep() {
     mock.stop();
 }
 
-/// The sweep's bytes use `deleted_extra_bytes` but are never charged to
-/// `--max-delete-bytes`: a ceiling too small even for one stale file does not
-/// stop the sweep or turn the run into a limit.
+/// The sweep's bytes use `deleted_extra_bytes` and are charged to
+/// `--max-delete-bytes` like every other delete pass: a ceiling too small
+/// for the sweep total refuses the run with the limit exit, deletes no
+/// stale file, and records the stop.
 #[tokio::test]
-async fn max_delete_bytes_does_not_bound_the_stale_sweep() {
+async fn max_delete_bytes_bounds_the_stale_sweep() {
     let mock = MockServer::start(
         build_fixture(),
         MockOpts {
@@ -1022,11 +1023,18 @@ async fn max_delete_bytes_does_not_bound_the_stale_sweep() {
     ctx.limits.delete_bytes = Some(1);
     let (summary, code) = run(ctx).await.expect("run with a delete ceiling");
 
-    assert_eq!(code, RunExit::Success, "the sweep is outside the ceiling");
-    assert!(read_game_file(&dir, "stale/patch.dat").is_none());
+    assert_eq!(code, RunExit::Limit, "the sweep total trips the ceiling");
+    assert!(
+        read_game_file(&dir, "stale/patch.dat").is_some(),
+        "a refused sweep deletes nothing"
+    );
     let (_, _, _, _, deleted) = load_counters(&summary);
-    assert_eq!(deleted, 256);
-    assert_eq!(summary.flags.stopped, None, "the ceiling recorded no stop");
+    assert_eq!(deleted, 0, "nothing was counted as freed");
+    assert_eq!(
+        summary.flags.stopped,
+        Some("--max-delete-bytes"),
+        "the ceiling recorded the stop"
+    );
     mock.stop();
 }
 

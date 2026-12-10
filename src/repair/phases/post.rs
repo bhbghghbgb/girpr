@@ -351,23 +351,37 @@ async fn purge_after_pass(
 /// Run the blocking stale sweep on the blocking pool, keeping the step
 /// best-effort: a panicked task is logged and the run carries on, the same way
 /// the audio move does. Returns the bytes it deleted, which is `0` in a dry
-/// run. Called from the execute half before `--purge-before`; the post-phase
-/// no longer owns a delete of its own.
+/// run, or [`StaleOutcome::Refused`] when the delete-bytes ceiling refuses
+/// the sweep. Called from the execute half before `--purge-before`; the
+/// post-phase no longer owns a delete of its own.
 pub(crate) async fn spawn_delete_stale(
     game_dir: PathBuf,
     list: Arc<[String]>,
     scope: PathScope,
     keep: Arc<PurgeKeys>,
+    delete_limit: Option<u64>,
     dry_run: bool,
-) -> u64 {
-    let delete = move || delete_stale(&game_dir, &list, &scope, &keep, dry_run);
+) -> StaleOutcome {
+    let delete = move || delete_stale(&game_dir, &list, &scope, &keep, delete_limit, dry_run);
     match spawn_blocking_traced(delete).await {
-        Ok(bytes) => bytes,
+        Ok(outcome) => outcome,
         Err(e) => {
             tracing::warn!(error = %e, "stale delete task failed; the run carries on");
-            0
+            StaleOutcome::Deleted(0)
         }
     }
+}
+
+/// How the stale sweep ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StaleOutcome {
+    /// The sweep ran (or, in a dry run, listed). The payload is the bytes
+    /// actually deleted, `0` in a dry run.
+    Deleted(u64),
+    /// The delete-bytes ceiling refused the sweep: its candidate total is
+    /// over the limit, or a candidate could not be stat'd so the total is
+    /// unknown. Nothing was deleted and no dry-run line was listed.
+    Refused,
 }
 
 /// Run the blocking audio-cache move on the blocking pool, keeping the step
@@ -453,16 +467,31 @@ pub enum PostOutcome {
 /// `girpr_fetch::sophon::fetch_patch_deletes` — so this gate and the
 /// `contained_join` sink below see one spelling.
 ///
-/// `dry_run` lists instead of deleting, and returns `0` so the caller adds
-/// nothing to the byte counter. A real run returns the bytes it deleted.
+/// `delete_limit` is the operator's `--max-delete-bytes` ceiling for this
+/// pass. The candidates are totalled before anything is deleted — exactly
+/// the bytes this pass would delete, after the scope and keep gates — and a
+/// total over the limit refuses the whole sweep, deleting nothing, with
+/// [`StaleOutcome::Refused`]. That is the files-cleanup's own ceiling
+/// refusal, applied to this pass on its own total. A candidate whose size
+/// is unknown makes the total a lower bound, so with a ceiling set it
+/// refuses the same way rather than deleting against a short figure;
+/// without a ceiling it deletes as before, uncounted.
+///
+/// `dry_run` lists instead of deleting, under the same refusal: a sweep the
+/// ceiling would refuse is not listed as if it would run. A real run
+/// returns the bytes it deleted.
 pub(crate) fn delete_stale(
     game_dir: &Path,
     list: &[String],
     scope: &PathScope,
     keep: &PurgeKeys,
+    delete_limit: Option<u64>,
     dry_run: bool,
-) -> u64 {
-    let mut deleted_bytes = 0u64;
+) -> StaleOutcome {
+    // First pass: decide and stat every candidate, delete nothing. The
+    // ceiling is a promise about an exact delete set, which only exists
+    // once the total is in hand; deleting as we go could not take it back.
+    let mut candidates: Vec<(String, PathBuf, Option<u64>)> = Vec::new();
     for n in list {
         if !scope.is_visible(n) {
             tracing::debug!("stale path out of scope, kept: {n}");
@@ -508,32 +537,64 @@ pub(crate) fn delete_stale(
                 continue;
             }
             StaleStat::Failed(e) => {
-                // A stat failure is not "0 bytes" and not "not a file": the
-                // delete still runs (the entry is server-named and contained),
-                // but the figure is left out of the counter instead of being
-                // under-reported, and the dry-run line says the size is
-                // unknown rather than 0.
+                // A stat failure is not "0 bytes" and not "not a file": with
+                // no ceiling the delete still runs (the entry is
+                // server-named and contained), leaving the figure out of
+                // the counter instead of under-reporting it, and the
+                // dry-run line says the size is unknown rather than 0. With
+                // a ceiling the unknown size refuses the sweep below.
                 tracing::warn!(
                     path = %n,
                     error = %e,
-                    "stale file could not be stat'd; deleting without its size"
+                    "stale file could not be stat'd; its size is unknown"
                 );
                 None
             }
         };
+        candidates.push((n.clone(), p, sz));
+    }
+
+    // Saturating: the sum of on-disk sizes can only exceed `u64::MAX` if the
+    // volume itself could, so the clamp is unreachable and the add is never
+    // allowed to panic on a large install.
+    let total: u64 = candidates
+        .iter()
+        .fold(0u64, |t, (_, _, sz)| t.saturating_add(sz.unwrap_or(0)));
+    let unknown = candidates.iter().any(|(_, _, sz)| sz.is_none());
+    if stale_ceiling_refuses(delete_limit, total, unknown) {
+        // The limit is `Some` exactly in the refusing branches.
+        let limit = delete_limit.unwrap_or_default();
+        if unknown {
+            tracing::error!(
+                "limit exceeded: --max-delete-bytes cannot be enforced for the stale sweep: \
+                 a stale file could not be stat'd, so the sweep byte total is unknown \
+                 (refusing before deleting anything — fix the unreadable path or remove --max-delete-bytes)"
+            );
+        } else {
+            let hit = crate::repair::scope::limits::LimitHit::Exceeded {
+                what: "--max-delete-bytes",
+                key: "stale_bytes",
+                actual: total,
+                limit,
+            };
+            tracing::error!("limit exceeded: {hit}");
+        }
+        return StaleOutcome::Refused;
+    }
+
+    // Second pass: act on the decided set, in list order.
+    let mut deleted_bytes = 0u64;
+    for (n, p, sz) in &candidates {
         if dry_run {
             match sz {
                 Some(sz) => tracing::info!("would delete stale {n} ({sz} bytes)"),
                 None => tracing::info!("would delete stale {n} (size unavailable)"),
             }
         } else {
-            match std::fs::remove_file(&p) {
+            match std::fs::remove_file(p) {
                 Ok(()) => {
                     if let Some(sz) = sz {
-                        // A size the file system reported can never make the
-                        // sum wrap; saturation only documents that a total of
-                        // deleted bytes is allowed to clamp rather than panic.
-                        deleted_bytes = deleted_bytes.saturating_add(sz);
+                        deleted_bytes = deleted_bytes.saturating_add(*sz);
                     }
                     tracing::info!("deleted stale {n}");
                 }
@@ -550,7 +611,19 @@ pub(crate) fn delete_stale(
             }
         }
     }
-    deleted_bytes
+    StaleOutcome::Deleted(deleted_bytes)
+}
+
+/// Whether the stale sweep's decided total trips the delete-bytes ceiling.
+///
+/// No ceiling asked for never refuses. With one, an unknown candidate size
+/// refuses — the total is only a lower bound — and so does a total over the
+/// limit; the boundary itself passes, exactly as the files-cleanup's check.
+fn stale_ceiling_refuses(delete_limit: Option<u64>, total: u64, unknown_size: bool) -> bool {
+    match delete_limit {
+        None => false,
+        Some(limit) => unknown_size || total > limit,
+    }
 }
 
 /// What a stale entry's one `metadata` call said.
@@ -1575,9 +1648,14 @@ mod tests {
                 &["old/legacy.dll".to_string()],
                 &PathScope::default(),
                 &purge_keys(),
+                None,
                 true,
             );
-            assert_eq!(deleted, 0, "a dry run counts no deleted bytes");
+            assert_eq!(
+                deleted,
+                StaleOutcome::Deleted(0),
+                "a dry run counts no deleted bytes"
+            );
         });
 
         assert!(
@@ -1638,9 +1716,13 @@ mod tests {
         .map(|s| s.to_string())
         .collect();
 
-        let deleted = delete_stale(base, &list, &PathScope::default(), &keys, false);
+        let deleted = delete_stale(base, &list, &PathScope::default(), &keys, None, false);
 
-        assert_eq!(deleted, 7, "only the unprotected entry's bytes are counted");
+        assert_eq!(
+            deleted,
+            StaleOutcome::Deleted(7),
+            "only the unprotected entry's bytes are counted"
+        );
         for rel in [
             "config.ini",
             "pkg_version",
@@ -1675,10 +1757,15 @@ mod tests {
             &["CONFIG.INI".to_string()],
             &PathScope::default(),
             &purge_keys(),
+            None,
             false,
         );
 
-        assert_eq!(deleted, 0, "the variant deletes nothing");
+        assert_eq!(
+            deleted,
+            StaleOutcome::Deleted(0),
+            "the variant deletes nothing"
+        );
         assert!(
             base.join("config.ini").exists(),
             "the protected file survives"
@@ -1706,10 +1793,11 @@ mod tests {
             ],
             &scope,
             &purge_keys(),
+            None,
             false,
         );
 
-        assert_eq!(deleted, 5);
+        assert_eq!(deleted, StaleOutcome::Deleted(5));
         assert!(
             !base.join("game/kept.dat").exists(),
             "in scope and unprotected, so deleted"
@@ -1718,6 +1806,109 @@ mod tests {
             base.join("outer.dat").exists(),
             "out of scope, so kept even though nothing protects it"
         );
+    }
+
+    /// The ceiling decision itself: no limit never refuses, the boundary
+    /// passes, one byte over refuses, and an unknown size refuses under any
+    /// limit because the total is only a lower bound.
+    #[test]
+    fn the_stale_ceiling_decision_matches_the_cleanup_boundary() {
+        assert!(!stale_ceiling_refuses(None, u64::MAX, true));
+        assert!(!stale_ceiling_refuses(Some(10), 10, false));
+        assert!(stale_ceiling_refuses(Some(10), 11, false));
+        assert!(stale_ceiling_refuses(Some(10), 0, true));
+        assert!(stale_ceiling_refuses(Some(0), 1, false));
+    }
+
+    /// A stale total over the delete ceiling refuses the whole sweep:
+    /// nothing is deleted — not even the entries that would have fitted —
+    /// and the outcome says so instead of counting a partial delete.
+    #[test]
+    fn a_stale_total_over_the_ceiling_deletes_nothing() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_stale", "ceiling");
+        let base = &*dir;
+        std::fs::write(base.join("a.dat"), b"12345").unwrap();
+        std::fs::write(base.join("b.dat"), b"123456").unwrap();
+        let list = vec!["a.dat".to_string(), "b.dat".to_string()];
+
+        // 5 + 6 = 11 bytes against a 10-byte ceiling.
+        let logs = logs_of(|| {
+            let outcome = delete_stale(
+                base,
+                &list,
+                &PathScope::default(),
+                &purge_keys(),
+                Some(10),
+                false,
+            );
+            assert_eq!(outcome, StaleOutcome::Refused);
+        });
+
+        assert!(
+            logs.contains("--max-delete-bytes exceeded: stale_bytes=11 limit=10"),
+            "the refusal names the flag, the total and the limit: {logs}"
+        );
+        assert!(base.join("a.dat").exists(), "nothing was deleted");
+        assert!(base.join("b.dat").exists(), "nothing was deleted");
+    }
+
+    /// A total exactly at the ceiling deletes normally, and bytes of
+    /// protected or out-of-scope entries never count toward it.
+    #[test]
+    fn a_stale_total_at_the_ceiling_deletes_normally() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_stale", "ceiling_boundary");
+        let base = &*dir;
+        std::fs::write(base.join("a.dat"), b"12345").unwrap();
+        std::fs::write(base.join("b.dat"), b"12345").unwrap();
+        // Protected: never a candidate, so its bytes cannot trip the ceiling.
+        std::fs::write(base.join("config.ini"), b"123456789012345").unwrap();
+        let list = vec![
+            "a.dat".to_string(),
+            "b.dat".to_string(),
+            "config.ini".to_string(),
+        ];
+
+        let outcome = delete_stale(
+            base,
+            &list,
+            &PathScope::default(),
+            &purge_keys(),
+            Some(10),
+            false,
+        );
+
+        assert_eq!(outcome, StaleOutcome::Deleted(10));
+        assert!(!base.join("a.dat").exists());
+        assert!(!base.join("b.dat").exists());
+        assert!(base.join("config.ini").exists());
+    }
+
+    /// A dry run stops on the same ceiling a real run would: it lists no
+    /// would-delete lines and reports the refusal rather than a listing the
+    /// ceiling forbids.
+    #[test]
+    fn a_dry_run_stale_ceiling_refuses_without_listing() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_stale", "ceiling_dry");
+        let base = &*dir;
+        std::fs::write(base.join("a.dat"), b"123456").unwrap();
+
+        let logs = logs_of(|| {
+            let outcome = delete_stale(
+                base,
+                &["a.dat".to_string()],
+                &PathScope::default(),
+                &purge_keys(),
+                Some(5),
+                true,
+            );
+            assert_eq!(outcome, StaleOutcome::Refused);
+        });
+
+        assert!(
+            !logs.contains("would delete stale"),
+            "a refused dry sweep lists nothing: {logs}"
+        );
+        assert!(base.join("a.dat").exists(), "a dry run deletes nothing");
     }
 
     /// A dry run names each audio cache file it would move with the `/` rel the
