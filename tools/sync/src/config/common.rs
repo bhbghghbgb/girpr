@@ -320,10 +320,12 @@ pub struct CommonOpts {
     /// instead of the real `<root>/girpr-cache` file. `File` (default) opens
     /// the real file, which production and cache-focused tests keep.
     ///
-    /// **The field is the answer.** `GIRSYNC_TEST_CACHE=memory` is read once,
-    /// at command start, by [`CommonOpts::try_from`] — the CLI path — and
-    /// nowhere else; a caller that builds these options by hand gets exactly
-    /// what it put here, whatever the environment holds.
+    /// **The field is the answer.** `GIRSYNC_TEST_CACHE=memory` is resolved
+    /// at command start: by [`CommonOpts::try_from`] on the CLI path,
+    /// mirrored by [`TestHooks::from_env`] so an in-process caller can carry
+    /// the choice on its hooks value and have dispatch apply it over that
+    /// resolution. A caller that builds these options (or that value) by
+    /// hand gets exactly what it put there, whatever the environment holds.
     pub test_cache: TestCacheBackend,
 }
 
