@@ -28,8 +28,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 17 | Writer fallbacks, special files, durability decision | R-08…R-11 | done | Fixed in review (non-regular skip/open holes); durability sub-item remains blocked-on-decision (FU-64) |
 | 18 | Dangling-link escape in `contained_join` | P-01 | done | Accepted as-is (review added deeper-parent pin) |
 | 19 | Stale sweep: case-folded exemption, keep-set, delete ceiling | P-02, P-09, P-10 | done | Reviewed and accepted as-is |
-| 20 | Persistent placement/relocation case determinism | P-03, P-14 | pending review | Fix reported; awaiting checkpoint review |
-| 21 | Post-phase scope checks and overwrite safety | P-04, P-05, P-07 | pending review | Fix reported; awaiting checkpoint review |
+| 20 | Persistent placement/relocation case determinism | P-03, P-14 | done | Accepted as-is (code); stale symbol in flow chart fixed in review |
+| 21 | Post-phase scope checks and overwrite safety | P-04, P-05, P-07 | done | Accepted as-is (code); flow chart scope node fixed in review |
 | 22 | Purge keep-set balance: hotfix assets vs over-kept orphans | P-06, P-11 | pending review | Decision point resolved by implementing session: plain purge keeps both placements of on-disk mirror rows, loud warning if no readable mirror covers candidates; awaiting checkpoint review |
 | 23 | Path-shape, `config.ini` and BOM leaf leftovers | P-08, P-12, P-13, P-15, P-16, P-17 | pending | P-17 may close as documented |
 | 24 | Contradictory mode flags are a usage error | C-01 | pending | |
@@ -63,7 +63,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 6 | 12–13 | done | Both tasks accepted as-is |
 | 7 | 14–16 | done | Task 15 fixed in review; tasks 14 and 16 accepted, task 16 decision confirmed; warning sweep done after this checkpoint (zero warnings) |
 | 8 | 17–19 | done | Split into two reviews by area: task 17 fixed and task 18 accepted in part A; task 19 accepted in part B; durability remains FU-64 |
-| 9 | 20–22 | reviewing | Split into two reviews by area: tasks 20–21, then task 22 (batch diff large) |
+| 9 | 20–22 | reviewing | Split into two reviews by area: tasks 20–21 reviewed, task 22 pending (batch diff large) |
 | 10 | 23–25 | pending | Warning sweep due after this checkpoint |
 | 11 | 26–28 | pending | |
 | 12 | 29–30 | pending | Fast-resume core; split if diff is large |
@@ -161,6 +161,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-86 | 22 | Extend mirror coverage to stale sweep on non-purge runs if server stale list naming mirror-listed hotfix path becomes real | open |
 | FU-87 | 22 | Scope marker basename keeps to Persistent dir if classifier ever gains exe-stem knowledge | open |
 | FU-88 | 22 | Run ignored artifact-bridge captures once on mirror-bearing bundle to confirm capture contracts unchanged | open |
+| FU-89 | 20–21 review | Non-UTF-8 AV warning fires before scope/protection checks, can warn about file left anyway; move warning after checks | open |
 | FU-72 | 19 | Refresh stale-sweep ceiling node in REPAIR_FLOW (derived atlas; may be covered by documentation sweep) | open |
 | FU-73 | 19 | Consider charging stale total in plan-phase preflight instead of execute-phase sink; not done inline | open |
 | FU-74 | 19 | Cumulative run-wide delete bound vs per-pass is a contract decision beyond this task; not done inline | open |
