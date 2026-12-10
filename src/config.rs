@@ -204,7 +204,9 @@ pub struct RunCtx {
     /// APIs are fetched from these bases instead of the production CDNs
     /// (e.g. a local mock server in `tests/`). `None` = production, unless
     /// the `GIRPR_HYP_BASE` / `GIRPR_SOPHON_BASE` env vars are set (used by
-    /// binary-level e2e runs; explicit `Some` wins over env).
+    /// binary-level e2e runs; explicit `Some` wins over env). A `Some` value
+    /// is validated by [`Self::api_bases`] — and, on the binary path, already
+    /// in `Args::into_ctx` — as an absolute http(s) base with a host.
     pub hyp_base_override: Option<String>,
     pub sophon_base_override: Option<String>,
     /// `--fast-resume`: record this run's config and verified files, reusing
@@ -218,6 +220,95 @@ pub struct RunCtx {
     /// Retry wait policy: production uses exponential backoff with jitter;
     /// tests use [`BackoffPolicy::none`] so retries are instant.
     pub backoff: BackoffPolicy,
+}
+
+/// Validate one endpoint override as an absolute `http://`/`https://` base
+/// URL with a host, returning the trimmed spelling.
+///
+/// `source` names where the value came from (a flag like `--hyp-base`, or an
+/// environment variable like `GIRPR_HYP_BASE`) so the refusal names it. An
+/// empty or whitespace-only value, a relative or unparsable one, a non-http(s)
+/// scheme, and a missing host are all errors here — at the point the value
+/// enters — rather than a client-construction failure deep in a run.
+pub(crate) fn validate_endpoint_base(source: &str, raw: &str) -> anyhow::Result<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        anyhow::bail!("{source} must not be empty: want an absolute http:// or https:// base URL");
+    }
+    let url = reqwest::Url::parse(trimmed)
+        .map_err(|e| anyhow::anyhow!("{source} {trimmed:?} is not an absolute URL: {e}"))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        anyhow::bail!(
+            "{source} {trimmed:?} must be an http:// or https:// base URL, not {:?}",
+            url.scheme()
+        );
+    }
+    if url.host_str().is_none_or(|host| host.is_empty()) {
+        anyhow::bail!(
+            "{source} {trimmed:?} has no host: want an absolute http:// or https:// base URL"
+        );
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Resolve the env half of one endpoint override from an already-read value.
+///
+/// `None` (the variable is unset) stays `None`. A present value is validated
+/// exactly like a flag: empty/whitespace, garbage and non-UTF-8 values are
+/// errors naming the variable — never a silent fall-through to the production
+/// endpoint, which is what `env::var(..).ok()` would do with a value that is
+/// not valid UTF-8. Reading the variable is kept out of this function so the
+/// resolution itself is testable without mutating the process environment.
+fn endpoint_from_env_value(
+    var: &str,
+    value: Option<std::ffi::OsString>,
+) -> anyhow::Result<Option<String>> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let raw = value.into_string().map_err(|_| {
+        anyhow::anyhow!(
+            "{var} is set but is not valid UTF-8: unset it or give it an absolute \
+             http:// or https:// base URL"
+        )
+    })?;
+    validate_endpoint_base(var, &raw).map(Some)
+}
+
+/// Resolve one effective endpoint base: explicit flag > env var > production
+/// (`None`).
+///
+/// The precedence rule for a present-but-invalid value is an error, never a
+/// fall-through: a flag that is present (even empty) is validated as the flag
+/// and the env var is not consulted at all; with no flag, a present env var
+/// (even empty, whitespace-only, or non-UTF-8) is validated as the variable.
+/// Falling through would silently send a run that asked for a specific (or a
+/// mistyped) endpoint at a different one. Surrounding whitespace on an
+/// otherwise valid base is trimmed by [`validate_endpoint_base`].
+fn resolve_endpoint(
+    flag_value: Option<&String>,
+    flag: &str,
+    env_var: &str,
+) -> anyhow::Result<Option<String>> {
+    match flag_value {
+        Some(raw) => validate_endpoint_base(flag, raw).map(Some),
+        None => endpoint_from_env_value(env_var, std::env::var_os(env_var)),
+    }
+}
+
+/// Validate both effective endpoint overrides (see [`resolve_endpoint`]),
+/// discarding the values: the caller still stores only the flag spelling in
+/// the [`RunCtx`], and the env half is re-resolved by
+/// [`RunCtx::api_bases`] when the client is built. Running this at
+/// config-building time makes a bad flag or env value a usage error before
+/// any file is opened or socket is touched.
+pub(crate) fn validate_api_bases(
+    hyp: Option<&String>,
+    sophon: Option<&String>,
+) -> anyhow::Result<()> {
+    resolve_endpoint(hyp, "--hyp-base", "GIRPR_HYP_BASE")?;
+    resolve_endpoint(sophon, "--sophon-base", "GIRPR_SOPHON_BASE")?;
+    Ok(())
 }
 
 impl RunCtx {
@@ -249,23 +340,166 @@ impl RunCtx {
     }
 
     /// Resolve the effective API bases: explicit override > env var >
-    /// production.
-    pub fn api_bases(&self) -> (Option<String>, Option<String>) {
-        let env = |k: &str| std::env::var(k).ok().filter(|s| !s.is_empty());
-        (
-            self.hyp_base_override
-                .clone()
-                .or_else(|| env("GIRPR_HYP_BASE")),
-            self.sophon_base_override
-                .clone()
-                .or_else(|| env("GIRPR_SOPHON_BASE")),
-        )
+    /// production (`None`).
+    ///
+    /// A present-but-invalid override is a usage failure naming its source
+    /// (see [`resolve_endpoint`]): an empty/whitespace/garbage flag does not
+    /// fall through to the env var, and an empty/whitespace/garbage or
+    /// non-UTF-8 `GIRPR_*_BASE` does not silently become production. When a
+    /// flag is present the env var is not consulted, so an invalid env value
+    /// beside a valid flag cannot fail the run.
+    pub fn api_bases(&self) -> Result<(Option<String>, Option<String>), RunFailure> {
+        Ok((
+            resolve_endpoint(
+                self.hyp_base_override.as_ref(),
+                "--hyp-base",
+                "GIRPR_HYP_BASE",
+            )
+            .map_err(RunFailure::usage)?,
+            resolve_endpoint(
+                self.sophon_base_override.as_ref(),
+                "--sophon-base",
+                "GIRPR_SOPHON_BASE",
+            )
+            .map_err(RunFailure::usage)?,
+        ))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{RunExit, RunFailure};
+    use super::{
+        RunExit, RunFailure, endpoint_from_env_value, resolve_endpoint, validate_endpoint_base,
+    };
+
+    /// A present env value that is not valid UTF-8, as `std::env::var_os`
+    /// would hand it over on this platform.
+    #[cfg(any(windows, unix))]
+    fn non_utf8_value() -> std::ffi::OsString {
+        #[cfg(windows)]
+        {
+            std::os::windows::ffi::OsStringExt::from_wide(&[0xD800])
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::ffi::OsStringExt::from_vec(vec![0xFF])
+        }
+    }
+
+    #[test]
+    fn endpoint_bases_must_be_absolute_http_bases_with_a_host() {
+        for valid in [
+            "http://127.0.0.1:9",
+            "http://127.0.0.1:9/hyp/hyp-connect/api",
+            "https://example.com/api",
+            "http://localhost:8080/x",
+        ] {
+            assert_eq!(
+                validate_endpoint_base("--hyp-base", valid).expect("a valid base"),
+                valid,
+                "{valid:?}"
+            );
+        }
+        // Surrounding whitespace is trimmed, not carried downstream.
+        assert_eq!(
+            validate_endpoint_base("--hyp-base", "  http://127.0.0.1:9/hyp  ")
+                .expect("a padded valid base"),
+            "http://127.0.0.1:9/hyp"
+        );
+        for invalid in [
+            "",
+            "   ",
+            "not-a-url",
+            "127.0.0.1:9",
+            "//127.0.0.1:9/hyp",
+            "ftp://127.0.0.1:9/hyp",
+            "http://",
+            "https://:8080/hyp",
+        ] {
+            let err = validate_endpoint_base("--hyp-base", invalid)
+                .expect_err(&format!("{invalid:?} must be refused"));
+            let text = err.to_string();
+            assert!(text.contains("--hyp-base"), "{invalid:?}: {text}");
+        }
+        let empty = validate_endpoint_base("GIRPR_HYP_BASE", "")
+            .expect_err("an empty env value is refused, not treated as unset")
+            .to_string();
+        assert!(empty.contains("GIRPR_HYP_BASE"), "{empty}");
+        assert!(empty.contains("must not be empty"), "{empty}");
+    }
+
+    #[test]
+    fn env_endpoint_values_are_validated_never_silently_dropped() {
+        // Unset stays unset (production), through the value-level seam the
+        // real env read feeds.
+        assert_eq!(
+            endpoint_from_env_value("GIRPR_HYP_BASE", None).expect("unset is production"),
+            None
+        );
+        for present in ["", "  ", "garbage", "ftp://host/x"] {
+            let err =
+                endpoint_from_env_value("GIRPR_HYP_BASE", Some(std::ffi::OsString::from(present)))
+                    .expect_err(&format!("{present:?} must be refused"));
+            assert!(
+                err.to_string().contains("GIRPR_HYP_BASE"),
+                "{present:?}: {err}"
+            );
+        }
+        assert_eq!(
+            endpoint_from_env_value(
+                "GIRPR_HYP_BASE",
+                Some(std::ffi::OsString::from(" http://127.0.0.1:9 "))
+            )
+            .expect("a padded valid env base"),
+            Some("http://127.0.0.1:9".to_string())
+        );
+    }
+
+    /// A non-UTF-8 `GIRPR_*_BASE` must fail loudly naming the variable; the
+    /// old `var().ok()` reading turned it into the production endpoint.
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn a_non_utf8_env_endpoint_value_is_a_usage_error_naming_the_variable() {
+        let err = endpoint_from_env_value("GIRPR_SOPHON_BASE", Some(non_utf8_value()))
+            .expect_err("a non-UTF-8 env value must not become production");
+        let text = err.to_string();
+        assert!(text.contains("GIRPR_SOPHON_BASE"), "{text}");
+        assert!(text.contains("not valid UTF-8"), "{text}");
+    }
+
+    #[test]
+    fn an_explicit_flag_wins_and_an_invalid_one_never_falls_through() {
+        // A present flag is the value; the env var is not consulted (this
+        // holds whatever the runner's environment contains).
+        let flag = "http://127.0.0.1:9/hyp".to_string();
+        assert_eq!(
+            resolve_endpoint(Some(&flag), "--hyp-base", "GIRPR_HYP_BASE").expect("a valid flag"),
+            Some(flag.clone())
+        );
+        for invalid in ["", "  ", "garbage"] {
+            let bad = invalid.to_string();
+            let err = resolve_endpoint(Some(&bad), "--hyp-base", "GIRPR_HYP_BASE")
+                .expect_err(&format!("{invalid:?} must be refused, not fall through"));
+            assert!(err.to_string().contains("--hyp-base"), "{invalid:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn api_bases_trims_valid_overrides_and_refuses_invalid_ones_as_usage() {
+        let mut ctx = crate::test_support::ctx_default(std::path::PathBuf::from("."));
+        ctx.hyp_base_override = Some(" http://127.0.0.1:9/hyp ".to_string());
+        ctx.sophon_base_override = Some("https://example.com/sophon".to_string());
+        let (hyp, sophon) = ctx.api_bases().expect("valid overrides resolve");
+        assert_eq!(hyp.as_deref(), Some("http://127.0.0.1:9/hyp"));
+        assert_eq!(sophon.as_deref(), Some("https://example.com/sophon"));
+
+        ctx.hyp_base_override = Some(String::new());
+        let failure = ctx
+            .api_bases()
+            .expect_err("an empty flag override must not resolve");
+        assert_eq!(failure.exit_code, RunExit::Usage);
+        assert!(format!("{failure:#}").contains("--hyp-base"), "{failure:#}");
+    }
 
     /// The numbers are the automation contract, so pin the integer each named
     /// variant converts to. [`RunExit::ALL`] is the crate's exhaustive list;

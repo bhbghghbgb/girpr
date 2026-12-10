@@ -14,7 +14,7 @@ use clap::{Args as ClapArgs, Parser, ValueEnum};
 use girpr_audio_language::{CaseFold, normalize_audio_token};
 
 use crate::Biz;
-use crate::config::RunCtx;
+use crate::config::{RunCtx, validate_api_bases, validate_endpoint_base};
 use crate::repair::file::CHUNK_FETCH_WINDOW;
 use crate::repair::scope::Limits;
 use crate::retry::BackoffPolicy;
@@ -335,7 +335,9 @@ pub struct Args {
     pub globals: GlobalArgs,
 
     /// Point the HYP API at this base URL instead of the production CDN.
-    /// Overrides the `GIRPR_HYP_BASE` env var. NOTE: this redirects
+    /// Overrides the `GIRPR_HYP_BASE` env var. Must be an absolute
+    /// `http://`/`https://` URL with a host; an empty or invalid value — flag
+    /// or env var — is a usage error. NOTE: this redirects
     /// `getGameConfigs`/`getGameBranches`/`getBuild`/`getGameDeprecatedFileConfigs`
     /// only — the manifest and chunk URLs come from `url_prefix` inside the
     /// *response bodies*, so a mock server must return bodies pointing at itself.
@@ -343,8 +345,10 @@ pub struct Args {
     pub hyp_base: Option<String>,
 
     /// Point the Sophon `getBuild` API at this base URL. Overrides
-    /// `GIRPR_SOPHON_BASE`. Same caveat as `--hyp-base`: only `getBuild` is
-    /// redirected; manifests and chunks follow `url_prefix` in the bodies.
+    /// `GIRPR_SOPHON_BASE`. Must be an absolute `http://`/`https://` URL with
+    /// a host; an empty or invalid value — flag or env var — is a usage
+    /// error. Same caveat as `--hyp-base`: only `getBuild` is redirected;
+    /// manifests and chunks follow `url_prefix` in the bodies.
     #[arg(long, value_name = "URL")]
     pub sophon_base: Option<String>,
 }
@@ -400,6 +404,14 @@ impl Args {
             } => bail!("--chunk-window must be <= {MAX_CHUNK_WINDOW}"),
             RangeFact::InRange => {}
         }
+        // Endpoint overrides (flag, or the `GIRPR_*_BASE` env var a flag
+        // defers to) must be absolute http(s) bases with a host. Checked
+        // here, before the `--resume` record is opened, so a mistyped base —
+        // including an empty one from an unset script variable — is a usage
+        // error naming its source instead of a client failure deep in a run.
+        // `RunCtx::api_bases` re-resolves the same rule at fetch time for a
+        // hand-built context.
+        validate_api_bases(self.hyp_base.as_ref(), self.sophon_base.as_ref())?;
         // `--resume` takes every output-affecting value from the record. The
         // handle is read-only and dropped here: a rejected record is kept for
         // inspection, and the later repair phases open it again under their
@@ -556,9 +568,16 @@ impl Args {
             output: self.globals.output,
             // Endpoint overrides: explicit flag > GIRPR_*_BASE env > production, resolved
             // by `RunCtx::api_bases`. Omitted flags stay `None`, so the env seam
-            // every offline test already uses is untouched.
-            hyp_base_override: self.hyp_base,
-            sophon_base_override: self.sophon_base,
+            // every offline test already uses is untouched. A present flag was
+            // validated (and trimmed) above; store that spelling.
+            hyp_base_override: match &self.hyp_base {
+                Some(raw) => Some(validate_endpoint_base("--hyp-base", raw)?),
+                None => None,
+            },
+            sophon_base_override: match &self.sophon_base {
+                Some(raw) => Some(validate_endpoint_base("--sophon-base", raw)?),
+                None => None,
+            },
             backoff: BackoffPolicy::real(),
             fast_resume: self.fast_resume,
             resume: self.resume,
@@ -1448,5 +1467,39 @@ mod tests {
         }
         let ctx = parse(&[]).into_ctx().expect("'.' stays valid");
         assert_eq!(ctx.game_dir, PathBuf::from("."));
+    }
+
+    /// A mistyped endpoint base must be refused here, naming the flag that
+    /// carried it — including an empty value from an unset script variable,
+    /// which must not silently win over the env var or fall through to
+    /// production. A valid loopback base (the shape every offline test uses)
+    /// is carried trimmed.
+    #[test]
+    fn invalid_endpoint_base_flags_are_usage_errors_naming_the_flag() {
+        for flag in ["--hyp-base", "--sophon-base"] {
+            for value in [
+                "",
+                "   ",
+                "not-a-url",
+                "127.0.0.1:9",
+                "ftp://host/x",
+                "http://",
+            ] {
+                let err = parse(&[flag, value])
+                    .into_ctx()
+                    .expect_err(&format!("{flag} {value:?} must be refused"))
+                    .to_string();
+                assert!(err.contains(flag), "{flag} {value:?}: {err}");
+            }
+            let ctx = parse(&[flag, " http://127.0.0.1:9/hyp "])
+                .into_ctx()
+                .expect("a valid loopback base");
+            let stored = if flag == "--hyp-base" {
+                ctx.hyp_base_override.as_deref()
+            } else {
+                ctx.sophon_base_override.as_deref()
+            };
+            assert_eq!(stored, Some("http://127.0.0.1:9/hyp"), "{flag}");
+        }
     }
 }

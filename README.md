@@ -772,7 +772,7 @@ cargo build --release
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--game-path <DIR>` | (required) | Install dir (`config.ini`, `*_Data`, …) |
+| `--game-path <DIR>` | (required) | Install dir (`config.ini`, `*_Data`, …). An empty or whitespace-only value is a usage error (exit `1`); spell `.` explicitly to mean the current directory |
 | `--biz <BIZ>` | required unless `--resume` | `hk4e_cn` \| `hk4e_global` \| `hk4e_bilibili`. Under `--resume` the value comes from the recorded fingerprint instead |
 | `--fast-resume` | off | Record this run's output-affecting configuration and verified files in `<game-dir>/girpr_fast_resume.redb`, reusing compatible rows from an earlier session. Composes with every other flag; a later unflagged run discards the record with a warning. Conflicts with `--resume` |
 | `--resume` | off | Resume from the session recorded in `<game-dir>/girpr_fast_resume.redb`: `--biz` and every other output-affecting value come from the record, which is required. Exclusive with all output-affecting flags and with `--fast-resume`; environmental flags (`--game-path`, `--jobs`/`--io-threads`, `--chunk-window`, `--hyp-base`/`--sophon-base`, `--output` and the log flags) remain settable. A missing or incompatible record is a usage error (exit `1`). Live APIs are still queried |
@@ -803,12 +803,16 @@ cargo build --release
 | `--log-file-level <LVL>` | `debug` in a debug build, `info` in a release build | The **log file's** verbosity: `error`/`warn`/`info`/`debug`/`trace`. `GIRPR_LOG_FILE_LEVEL` says otherwise when the flag is absent. Separate from `--log-level` because the console is read while the run happens and the file is read afterwards |
 | `--log-file <FILE>` | `logs/girpr_<timestamp>.log` beside the executable (release builds only) | Where the log file goes. `GIRPR_LOG_FILE` names one when this flag does not; the flag wins. Missing parents are created. An unopenable file is a stderr warning, never a failure |
 | `--no-log-file` | off | Write no log file at all. Turns the default off in a release build, and says so explicitly in a debug build. Cannot be combined with `--log-file`: the two say opposite things about the same file. The console is unaffected |
-| `--hyp-base <URL>` | production | Point the HYP API at another base (overrides `GIRPR_HYP_BASE`) |
-| `--sophon-base <URL>` | production | Point the Sophon `getBuild` and the best-effort `getPatchBuild` stale-sweep call at another base (overrides `GIRPR_SOPHON_BASE`) |
+| `--hyp-base <URL>` | production | Point the HYP API at another base (overrides `GIRPR_HYP_BASE`). Must be an absolute `http://`/`https://` URL with a host; an empty or invalid value is a usage error (exit `1`) |
+| `--sophon-base <URL>` | production | Point the Sophon `getBuild` and the best-effort `getPatchBuild` stale-sweep call at another base (overrides `GIRPR_SOPHON_BASE`). Same validation as `--hyp-base` |
 
 `--hyp-base` / `--sophon-base` redirect the **metadata calls only**. Manifest
 and chunk URLs come from the `url_prefix` inside the response *bodies*, not from
 the configured base, so a local mock must return bodies pointing at itself.
+The same validation applies to `GIRPR_HYP_BASE` / `GIRPR_SOPHON_BASE`: a
+present-but-empty, whitespace-only, non-http(s), or non-UTF-8 env value is a
+usage error naming the variable, never a silent fall-back to production; an
+explicit flag wins and the env var is then not consulted at all.
 
 **`--with-persistent` — opt-in contract.** One **master flag** enables the whole
 dispatcher → manifest → marker chain: the marker block (`base_res_version_hash`,
@@ -1204,7 +1208,9 @@ cargo nextest run --release -p girpr-util-hash --lib --run-ignored only -E 'test
   directory to look at.
 - Binary-level e2e without code changes: set `GIRPR_HYP_BASE` / `GIRPR_SOPHON_BASE`
   env vars, or pass `--hyp-base` / `--sophon-base` (explicit > env > production;
-  resolved in `RunCtx::api_bases`).
+  resolved and validated in `RunCtx::api_bases` — an empty, whitespace-only,
+  non-http(s), or non-UTF-8 value from either source is a usage error naming
+  its source, and a present flag means the env var is not consulted).
 - **What the tests actually drive.** `tests/repair_offline.rs` holds the offline
   integration cases, and most of them call `repair::run(ctx)` **in-process**
   with a hand-built `RunCtx` — that exercises the library, not the flag surface.

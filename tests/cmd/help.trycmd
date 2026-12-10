@@ -139,10 +139,10 @@ Options:
           A release build writes a log file by default and this turns that off; a debug build writes none by default and this says so explicitly. It cannot be combined with `--log-file`: the two say opposite things about the same file, and a usage error says so rather than one of them silently winning.
 
       --hyp-base <URL>
-          Point the HYP API at this base URL instead of the production CDN. Overrides the `GIRPR_HYP_BASE` env var. NOTE: this redirects `getGameConfigs`/`getGameBranches`/`getBuild`/`getGameDeprecatedFileConfigs` only — the manifest and chunk URLs come from `url_prefix` inside the *response bodies*, so a mock server must return bodies pointing at itself
+          Point the HYP API at this base URL instead of the production CDN. Overrides the `GIRPR_HYP_BASE` env var. Must be an absolute `http://`/`https://` URL with a host; an empty or invalid value — flag or env var — is a usage error. NOTE: this redirects `getGameConfigs`/`getGameBranches`/`getBuild`/`getGameDeprecatedFileConfigs` only — the manifest and chunk URLs come from `url_prefix` inside the *response bodies*, so a mock server must return bodies pointing at itself
 
       --sophon-base <URL>
-          Point the Sophon `getBuild` API at this base URL. Overrides `GIRPR_SOPHON_BASE`. Same caveat as `--hyp-base`: only `getBuild` is redirected; manifests and chunks follow `url_prefix` in the bodies
+          Point the Sophon `getBuild` API at this base URL. Overrides `GIRPR_SOPHON_BASE`. Must be an absolute `http://`/`https://` URL with a host; an empty or invalid value — flag or env var — is a usage error. Same caveat as `--hyp-base`: only `getBuild` is redirected; manifests and chunks follow `url_prefix` in the bodies
 
   -h, --help
           Print help (see a summary with '-h')

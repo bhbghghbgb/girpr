@@ -58,14 +58,20 @@ pub struct Meta {
 /// Build the API client, honoring the offline/test endpoint overrides
 /// (explicit > `GIRPR_*_BASE` env > production). Production runs use
 /// [`HypClient::new`].
-fn hyp_client_for(ctx: &RunCtx) -> Result<HypClient> {
-    let (hyp, sophon) = ctx.api_bases();
-    let (default_hyp, default_sophon) = production_bases(ctx.biz.endpoints().0)?;
+///
+/// An invalid override (flag or env) is a usage failure from
+/// [`RunCtx::api_bases`]: it was refused at config time, so it keeps that
+/// exit class here instead of becoming a metadata failure. The production
+/// defaults and the client construction are internal failures — metadata.
+fn hyp_client_for(ctx: &RunCtx) -> Result<HypClient, RunFailure> {
+    let (hyp, sophon) = ctx.api_bases()?;
+    let (default_hyp, default_sophon) =
+        production_bases(ctx.biz.endpoints().0).map_err(RunFailure::metadata)?;
     let backoff = ctx.backoff.clone();
     // One client serves the API routes and every file's chunk fetches. Keep
     // enough idle sockets for the peak window without changing that window.
     let idle = super::super::file::chunk_host_idle_cap(ctx.jobs, ctx.chunk_window);
-    match (hyp, sophon) {
+    let built = match (hyp, sophon) {
         (Some(h), Some(s)) => {
             HypClient::new_with_bases_and_idle(ctx.biz, h, s, backoff.clone(), idle)
         }
@@ -78,7 +84,8 @@ fn hyp_client_for(ctx: &RunCtx) -> Result<HypClient> {
         (None, None) => {
             HypClient::new_with_bases_and_idle(ctx.biz, default_hyp, default_sophon, backoff, idle)
         }
-    }
+    };
+    built.map_err(RunFailure::metadata)
 }
 
 /// Define the variants and the exhaustive list together, so [`LocalRead::ALL`]
@@ -246,7 +253,7 @@ fn clean_config_dir(game_dir: &Path, name: &str, dir: &str) -> Result<String, Ru
 /// second, and the local files are read on the blocking pool while the
 /// network work runs.
 pub async fn fetch(ctx: &RunCtx, game_dir: &Path) -> Result<Meta, RunFailure> {
-    let hyp = hyp_client_for(ctx).map_err(RunFailure::metadata)?;
+    let hyp = hyp_client_for(ctx)?;
 
     // 1. Local state. An absent `config.ini` is a fresh install; an unreadable
     // one is an error, not a fresh install that the post-phase would then

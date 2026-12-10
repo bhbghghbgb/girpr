@@ -157,6 +157,33 @@ fn argument_errors_exit_one_not_two() {
         ], // unknown --output variant
         vec!["--game-path", ".", "--biz", "hk4e_global", "-x"], // unknown flag
         vec!["--game-path", ".", "--biz"],               // missing enum value
+        // Endpoint overrides must be absolute http(s) bases with a host,
+        // refused at validation rather than at client construction.
+        vec![
+            "--game-path",
+            ".",
+            "--biz",
+            "hk4e_global",
+            "--hyp-base",
+            "not-a-url",
+        ],
+        vec!["--game-path", ".", "--biz", "hk4e_global", "--hyp-base", ""],
+        vec![
+            "--game-path",
+            ".",
+            "--biz",
+            "hk4e_global",
+            "--sophon-base",
+            "127.0.0.1:9",
+        ],
+        vec![
+            "--game-path",
+            ".",
+            "--biz",
+            "hk4e_global",
+            "--sophon-base",
+            "ftp://host/x",
+        ],
         vec!["--game-path", ".", "--biz", "hk4e_global", "--jobs", "0"],
         vec!["--game-path", ".", "--biz", "hk4e_global", "--jobs", "abc"],
         vec![
@@ -500,6 +527,128 @@ fn empty_game_path_is_exit_one_and_touches_nothing() {
             "{value:?}: the refused run creates nothing in the working directory"
         );
     }
+}
+
+/// An endpoint override that is empty, whitespace-only, relative, or not
+/// http(s) is refused as a usage error (exit `1`) naming the flag or env var
+/// that carried it — before any network or retry behaviour, not as a
+/// metadata failure (exit `2`) discovered at client construction. The game
+/// path and working directory are fresh scratch dirs.
+#[test]
+fn invalid_endpoint_bases_exit_one_fast_and_name_their_source() {
+    let game = TempDir::new("girpr_bad_base", "game");
+    let game_arg = game.to_string_lossy().into_owned();
+    let log_dir = TempDir::new("girpr_bad_base", "logs");
+    let log = log_dir.join("run.log");
+    let log_arg = log.to_str().expect("the scratch path is utf-8");
+
+    // (label, extra args, env to set, stderr needles)
+    type BadBaseCase<'a> = (
+        &'a str,
+        &'a [&'a str],
+        &'a [(&'a str, &'a str)],
+        &'a [&'a str],
+    );
+    let cases: &[BadBaseCase<'_>] = &[
+        (
+            "garbage --hyp-base flag",
+            &["--hyp-base", "not-a-url"],
+            &[],
+            &["--hyp-base", "not an absolute URL"],
+        ),
+        (
+            "empty --sophon-base flag",
+            &["--sophon-base", ""],
+            &[],
+            &["--sophon-base", "must not be empty"],
+        ),
+        (
+            "relative --hyp-base flag",
+            &["--hyp-base", "127.0.0.1:9"],
+            &[],
+            &["--hyp-base"],
+        ),
+        (
+            "garbage GIRPR_HYP_BASE env",
+            &[],
+            &[("GIRPR_HYP_BASE", "garbage")],
+            &["GIRPR_HYP_BASE", "not an absolute URL"],
+        ),
+        (
+            "empty GIRPR_HYP_BASE env",
+            &[],
+            &[("GIRPR_HYP_BASE", "")],
+            &["GIRPR_HYP_BASE", "must not be empty"],
+        ),
+        (
+            "whitespace GIRPR_SOPHON_BASE env",
+            &[],
+            &[("GIRPR_SOPHON_BASE", "   ")],
+            &["GIRPR_SOPHON_BASE", "must not be empty"],
+        ),
+    ];
+    for (label, extra, env, needles) in cases {
+        let mut command =
+            assert_cmd::Command::cargo_bin("girpr").expect("the girpr binary is built");
+        command
+            .current_dir(&game)
+            // The runner's own GIRPR_*_BASE (if any) must not leak into the
+            // flag cases; the env cases set theirs explicitly below.
+            .env_remove("GIRPR_HYP_BASE")
+            .env_remove("GIRPR_SOPHON_BASE")
+            .args(["--game-path", &game_arg, "--biz", "hk4e_global"])
+            .args(["--log-file", log_arg])
+            .args(*extra);
+        for (key, value) in *env {
+            command.env(key, value);
+        }
+        let started = std::time::Instant::now();
+        let assert = command.assert().code(1);
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_secs(10),
+            "{label}: a bad base must fail before any retry/backoff, took {elapsed:?}"
+        );
+        let stderr = String::from_utf8_lossy(&assert.get_output().stderr).into_owned();
+        for needle in *needles {
+            assert!(
+                stderr.contains(needle),
+                "{label}: refusal names {needle}: {stderr}"
+            );
+        }
+    }
+}
+
+/// A present-but-non-UTF-8 `GIRPR_*_BASE` is a usage error naming the
+/// variable; it must never silently become the production endpoint (which
+/// is what a lossy `var().ok()` read would do). Spawn-level, with the bad
+/// value handed to the child process environment directly.
+#[cfg(any(windows, unix))]
+#[test]
+fn a_non_utf8_env_base_exits_one_naming_the_variable() {
+    #[cfg(windows)]
+    let bad: std::ffi::OsString = std::os::windows::ffi::OsStringExt::from_wide(&[0xD800]);
+    #[cfg(unix)]
+    let bad: std::ffi::OsString = std::os::unix::ffi::OsStringExt::from_vec(vec![0xFF]);
+
+    let game = TempDir::new("girpr_bad_base_utf8", "game");
+    let game_arg = game.to_string_lossy().into_owned();
+    let log_dir = TempDir::new("girpr_bad_base_utf8", "logs");
+    let log = log_dir.join("run.log");
+    let log_arg = log.to_str().expect("the scratch path is utf-8");
+
+    let assert = assert_cmd::Command::cargo_bin("girpr")
+        .expect("the girpr binary is built for integration tests")
+        .current_dir(&game)
+        .env_remove("GIRPR_SOPHON_BASE")
+        .env("GIRPR_HYP_BASE", &bad)
+        .args(["--game-path", &game_arg, "--biz", "hk4e_global"])
+        .args(["--log-file", log_arg])
+        .assert()
+        .code(1);
+    let stderr = String::from_utf8_lossy(&assert.get_output().stderr).into_owned();
+    assert!(stderr.contains("GIRPR_HYP_BASE"), "{stderr}");
+    assert!(stderr.contains("not valid UTF-8"), "{stderr}");
 }
 
 #[test]
