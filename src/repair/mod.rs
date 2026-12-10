@@ -485,7 +485,8 @@ fn reuse_from_latest(local_version: Option<&str>, latest: &str, local_build: boo
 /// the legacy deprecated names and the patch-build deletes are unioned, and any
 /// path still present in a fetched live chunk manifest is subtracted. That
 /// cross-check uses the live manifests, not the patch manifest's own patch
-/// list, and compares exact `clean_rel`-normalised paths. Nothing here decides
+/// list, and compares `clean_rel`-normalised paths under the folded identity
+/// the files-cleanup uses. Nothing here decides
 /// whether a delete happens — it only decides what the sweep may target.
 async fn fetch_plan_network(
     ctx: &RunCtx,
@@ -608,7 +609,8 @@ async fn fetch_plan_network(
     };
     // The live set comes from the chunk manifests that were fetched above, not
     // from the patch manifest's own patch list. Both inputs were normalised at
-    // their fetch boundaries, so the exemption is one exact string comparison.
+    // their fetch boundaries; the exemption folds case exactly as the
+    // filesystem does, like the files-cleanup's own keep sets.
     let stale = build_stale_list(
         deprecated.unwrap_or_default().into(),
         patch_deletes,
@@ -1117,11 +1119,14 @@ async fn load_deprecated(ctx: &RunCtx, meta: &Meta) -> Option<Vec<String>> {
 /// patch manifest's own patch list — so a path the new version still ships is
 /// never swept even if an old tag asks for its deletion.
 ///
-/// Both inputs were normalised with `clean_rel` at their fetch boundaries, so
-/// the exemption is one exact string comparison and no rewrite happens here.
+/// Both inputs were normalised with `clean_rel` at their fetch boundaries.
+/// Identity is the folded [`util::path::path_key`] the files-cleanup uses:
+/// where the filesystem folds case (Windows) a stale spelling that differs
+/// from a live path only in case names the same file, so it is exempt, and
+/// case-variant duplicates of one target collapse to their first sighting.
+/// No rewrite happens here — the surviving spelling is the first sighting.
 /// A live path that cannot be normalised is warned about and dropped from the
 /// keep set: an escape is not a path this run could write into the install.
-/// Duplicate targets keep their first sighting, so each file is named once.
 fn build_stale_list(
     deprecated: Arc<[String]>,
     patch_deletes: Vec<String>,
@@ -1132,7 +1137,7 @@ fn build_stale_list(
         for file in files {
             match util::clean_rel(&file.file) {
                 Ok(rel) => {
-                    live.insert(rel);
+                    live.insert(util::path::path_key(&rel));
                 }
                 Err(e) => {
                     tracing::warn!(
@@ -1147,10 +1152,11 @@ fn build_stale_list(
     let mut seen: HashSet<String> = HashSet::new();
     let mut stale: Vec<String> = Vec::new();
     for path in deprecated.iter().chain(patch_deletes.iter()) {
-        if live.contains(path) {
+        let key = util::path::path_key(path);
+        if live.contains(&key) {
             continue;
         }
-        if seen.insert(path.clone()) {
+        if seen.insert(key) {
             stale.push(path.clone());
         }
     }
@@ -2279,6 +2285,40 @@ mod tests {
             ["old/legacy.dll", "shared.dat", "stale/patch.dat"],
             "both lists contribute, live paths are kept, first sighting wins"
         );
+    }
+
+    /// A stale entry that differs from a live path only in case names the same
+    /// file where the filesystem folds case, so it must be exempt — and two
+    /// stale spellings of one file must be attempted once. On a case-sensitive
+    /// host the variants are distinct paths and each survives on its own.
+    #[test]
+    fn a_case_variant_of_a_live_path_is_exempt_and_deduped() {
+        fn live(rel: &str) -> SophonChunkFile {
+            SophonChunkFile {
+                file: rel.to_string(),
+                ..Default::default()
+            }
+        }
+
+        let deprecated: Vec<String> = vec!["GAME/FOO.DAT".to_string()];
+        let patch = vec!["dup.dat".to_string(), "DUP.DAT".to_string()];
+        let per_manifest = vec![("game".to_string(), vec![live("game/foo.dat")])];
+
+        let stale = build_stale_list(deprecated.into(), patch, &per_manifest);
+
+        if cfg!(windows) {
+            assert_eq!(
+                &stale[..],
+                ["dup.dat"],
+                "the case-variant live path is exempt and the duplicate is attempted once"
+            );
+        } else {
+            assert_eq!(
+                &stale[..],
+                ["GAME/FOO.DAT", "dup.dat", "DUP.DAT"],
+                "on a case-sensitive host each spelling is a distinct path"
+            );
+        }
     }
 
     /// A failed `create_dir_all` is a write-path failure (exit 3), not a bad
