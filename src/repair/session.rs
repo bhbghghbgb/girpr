@@ -406,8 +406,9 @@ pub(crate) fn note_outcome(
 /// What a committed store reports to `SUMMARY`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StoreOutcome {
-    /// `written` for a fresh record, `reused` when no row changed, `updated`
-    /// when rows were added or dropped.
+    /// `written` for a fresh record, `reused` when the batch changes
+    /// nothing that was recorded, `updated` when any row or manifest
+    /// identity it writes differs from the recorded one.
     pub state: &'static str,
     /// Files the recorded session's plan filter skipped without reading.
     pub skipped: u64,
@@ -1562,15 +1563,12 @@ pub fn store(
                 })
                 .collect()
         });
-    // Snapshot the record's own rows before the batch. A reused session can
-    // re-prove a row it already held (an intact hotfix, for instance). That
-    // is not an addition: only a rel that was not in the record before
-    // counts as a new row — and only when it is actually storable above.
-    // The rows also feed the sweep below, which needs each row's recorded
-    // subsystem.
+    // Snapshot the record's own rows before the batch. They feed the sweep
+    // below (each row's recorded subsystem) and the outcome, which compares
+    // the rows this batch will actually write against the rows already
+    // recorded.
     let existing_rows = db.snapshot_files().map_err(fail)?;
     let existing: HashSet<String> = existing_rows.iter().map(|(rel, _)| rel.clone()).collect();
-    let added = storable.iter().any(|(rel, _, _)| !existing.contains(rel));
 
     // A failed patch fetch carries the recorded patch identity forward; every
     // other fresh identity is written as observed. An identity that genuinely
@@ -1652,11 +1650,44 @@ pub fn store(
         .map(|(rel, _)| rel.clone())
         .collect();
 
+    // The outcome is computed from what the batch below will actually write
+    // and remove, all of it derived from the re-snapshot at the top of this
+    // function: a storable row whose recorded row is absent or differs in
+    // stat or subsystem is a change, as is a re-proved row the re-snapshot
+    // could not keep whose proving identity rolled (the recorder loop below
+    // removes it, a removal neither the sweep nor the drop queue covers),
+    // and any manifest identity the batch rewrites or removes. A vanished
+    // new rel is in none of those sets, and a re-proof identical to the
+    // recorded row changes nothing — so the reported state describes the
+    // rows actually written, not the rows the recorder hoped to write.
+    let existing_by_rel: HashMap<&str, &VerifiedRow> = existing_rows
+        .iter()
+        .map(|(rel, row)| (rel.as_str(), row))
+        .collect();
+    let written_changed =
+        storable.iter().any(
+            |(rel, subsystem, rec)| match existing_by_rel.get(rel.as_str()) {
+                None => true,
+                Some(row) => row.subsystem != *subsystem || row.rec != *rec,
+            },
+        );
+    let stored_rels: HashSet<&str> = storable.iter().map(|(rel, _, _)| rel.as_str()).collect();
+    let reproved_removed = rels.as_ref().is_some_and(|rels| {
+        rels.iter().any(|(rel, _, _)| {
+            !stored_rels.contains(rel.as_str())
+                && stale.contains(rel.as_str())
+                && existing.contains(rel)
+        })
+    });
+    let identities_changed = present != recorded_by_key;
+
     let outcome = StoreOutcome {
         state: match session.mode {
             SessionMode::Fresh => "written",
             SessionMode::Reuse { .. }
-                if added
+                if written_changed
+                    || reproved_removed
+                    || identities_changed
                     || !session.dropped_rows.is_empty()
                     || !swept.is_empty()
                     || session.manifest_rolled =>
@@ -2669,6 +2700,233 @@ mod tests {
             .map(|(rel, _)| rel)
             .collect();
         assert_eq!(rows, vec!["b.dat".to_owned()]);
+    }
+
+    /// Seed a record holding one verified row under the given manifest
+    /// observations, so a reuse store starts from a known recorded state.
+    fn seed_record(game_dir: &Path, manifest: &ManifestObservations, rel: &str, row: VerifiedRow) {
+        let mut db = StateDb::open_create(game_dir).unwrap();
+        let mut w = db.begin_write().unwrap();
+        for id in manifest.all() {
+            w.put_manifest(id).unwrap();
+        }
+        w.put_file(rel, row).unwrap();
+        w.commit().unwrap();
+    }
+
+    fn reuse_session(game_dir: &Path, ctx: &RunCtx) -> Session {
+        let mut reuse = Session::new(state_path(game_dir));
+        reuse.mode = SessionMode::Reuse {
+            files: Vec::new(),
+            session_end_ns: 1,
+        };
+        reuse.fingerprint = Some(fingerprint_of(ctx));
+        reuse
+    }
+
+    /// The manifest observations whose identities match the seeded record:
+    /// one chunk identity plus the no-row build identity.
+    fn seeded_manifest(m: &Meta) -> ManifestObservations {
+        let base = manifest_observations_of(m, &[], &TargetObservations::default());
+        ManifestObservations {
+            chunk: vec![identity(ManifestFamily::Chunk, "en-us", "d1")],
+            build: base.build,
+            ..ManifestObservations::default()
+        }
+    }
+
+    /// A new rel the recorder proved but the store-time re-snapshot cannot
+    /// keep (the file vanished) was never written, so it cannot make the
+    /// store an update: the outcome and the recorded rows are both unchanged.
+    #[test]
+    fn a_vanished_new_row_keeps_a_reused_store_reused() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_session", "vanished_new");
+        let game_dir = scratch.as_ref().to_path_buf();
+        let path = write_stamped(&game_dir, "a.dat", b"abcd", 1_700_000_000, 0);
+        let expected = VerifiedRec {
+            size: 4,
+            mtime_ns: mtime_ns_of(&std::fs::metadata(&path).unwrap()).unwrap(),
+        };
+        let ctx = ctx_default(game_dir.clone());
+        let m = meta(None);
+        let manifest = seeded_manifest(&m);
+        seed_record(
+            &game_dir,
+            &manifest,
+            "a.dat",
+            VerifiedRow {
+                rec: expected,
+                subsystem: "chunk:en-us".to_owned(),
+            },
+        );
+
+        let reuse = reuse_session(&game_dir, &ctx);
+        let rec = recorder(&["gone.dat"]);
+        note_outcome(
+            Some(&rec),
+            "gone.dat",
+            RecorderOutcome::Repaired,
+            Some(dummy_snapshot()),
+        );
+        let outcome = store(
+            &ctx,
+            &reuse,
+            Some(rec),
+            &m,
+            &TargetObservations::default(),
+            &manifest,
+            &game_dir,
+        )
+        .unwrap()
+        .expect("a reused session stores");
+        assert_eq!(outcome.state, "reused");
+
+        let db = StateDb::open_existing(&game_dir).unwrap();
+        assert_eq!(
+            db.snapshot_files().unwrap(),
+            vec![(
+                "a.dat".to_owned(),
+                VerifiedRow {
+                    rec: expected,
+                    subsystem: "chunk:en-us".to_owned(),
+                }
+            )],
+            "the recorded row is untouched and the vanished rel was never written"
+        );
+    }
+
+    /// A re-proved row whose gate stat differs from the recorded row is
+    /// written with the new stat: the store is an update, and the recorded
+    /// row carries the new stat afterwards.
+    #[test]
+    fn a_reproved_row_with_a_new_stat_is_an_update() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_session", "restat_update");
+        let game_dir = scratch.as_ref().to_path_buf();
+        let path = write_stamped(&game_dir, "a.dat", b"abcd", 1_700_000_000, 0);
+        let recorded = VerifiedRec {
+            size: 4,
+            mtime_ns: mtime_ns_of(&std::fs::metadata(&path).unwrap()).unwrap(),
+        };
+        let ctx = ctx_default(game_dir.clone());
+        let m = meta(None);
+        let manifest = seeded_manifest(&m);
+        seed_record(
+            &game_dir,
+            &manifest,
+            "a.dat",
+            VerifiedRow {
+                rec: recorded,
+                subsystem: "chunk:en-us".to_owned(),
+            },
+        );
+
+        // The file is re-proved after a rewrite the recorded stat predates.
+        let rewritten = write_stamped(&game_dir, "a.dat", b"abcd", 1_700_000_100, 0);
+        let current = VerifiedRec {
+            size: 4,
+            mtime_ns: mtime_ns_of(&std::fs::metadata(&rewritten).unwrap()).unwrap(),
+        };
+        assert_ne!(current, recorded);
+        let reuse = reuse_session(&game_dir, &ctx);
+        let rec = recorder(&["a.dat"]);
+        note_outcome(
+            Some(&rec),
+            "a.dat",
+            RecorderOutcome::Repaired,
+            gate_snapshot_at(&rewritten),
+        );
+        let outcome = store(
+            &ctx,
+            &reuse,
+            Some(rec),
+            &m,
+            &TargetObservations::default(),
+            &manifest,
+            &game_dir,
+        )
+        .unwrap()
+        .expect("a reused session stores");
+        assert_eq!(outcome.state, "updated");
+
+        let db = StateDb::open_existing(&game_dir).unwrap();
+        assert_eq!(
+            db.snapshot_files().unwrap(),
+            vec![(
+                "a.dat".to_owned(),
+                VerifiedRow {
+                    rec: current,
+                    subsystem: "chunk:en-us".to_owned(),
+                }
+            )]
+        );
+    }
+
+    /// A re-proved row attributed to a different subsystem than the recorded
+    /// row is rewritten under the new provenance: an update, not a reuse.
+    #[test]
+    fn a_reproved_row_under_a_new_subsystem_is_an_update() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_session", "resubsystem_update");
+        let game_dir = scratch.as_ref().to_path_buf();
+        let path = write_stamped(&game_dir, "a.dat", b"abcd", 1_700_000_000, 0);
+        let recorded = VerifiedRec {
+            size: 4,
+            mtime_ns: mtime_ns_of(&std::fs::metadata(&path).unwrap()).unwrap(),
+        };
+        let ctx = ctx_default(game_dir.clone());
+        let m = meta(None);
+        let base = manifest_observations_of(&m, &[], &TargetObservations::default());
+        let manifest = ManifestObservations {
+            chunk: vec![
+                identity(ManifestFamily::Chunk, "en-us", "d1"),
+                identity(ManifestFamily::Chunk, "zh-cn", "d2"),
+            ],
+            build: base.build,
+            ..ManifestObservations::default()
+        };
+        seed_record(
+            &game_dir,
+            &manifest,
+            "a.dat",
+            VerifiedRow {
+                rec: recorded,
+                subsystem: "chunk:en-us".to_owned(),
+            },
+        );
+
+        let reuse = reuse_session(&game_dir, &ctx);
+        let mut owner_map = HashMap::new();
+        owner_map.insert("a.dat".to_owned(), "chunk:zh-cn".to_owned());
+        let rec: Recorder = Arc::new(Mutex::new(SessionRecorder::new(owner_map)));
+        note_outcome(
+            Some(&rec),
+            "a.dat",
+            RecorderOutcome::Repaired,
+            gate_snapshot_at(&path),
+        );
+        let outcome = store(
+            &ctx,
+            &reuse,
+            Some(rec),
+            &m,
+            &TargetObservations::default(),
+            &manifest,
+            &game_dir,
+        )
+        .unwrap()
+        .expect("a reused session stores");
+        assert_eq!(outcome.state, "updated");
+
+        let db = StateDb::open_existing(&game_dir).unwrap();
+        assert_eq!(
+            db.snapshot_files().unwrap(),
+            vec![(
+                "a.dat".to_owned(),
+                VerifiedRow {
+                    rec: recorded,
+                    subsystem: "chunk:zh-cn".to_owned(),
+                }
+            )]
+        );
     }
 
     /// A disappeared identity is removed from the `manifests` table in the
