@@ -41,7 +41,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 30 | Fast-resume corrupt-row discard and sidecar lifecycle | S-02, S-03, S-08 | done | Reviewed and accepted as-is |
 | 31 | Stat-guard hardening within its documented residual | S-04 | pending review | Hardening reported; CONFIG_REVISION bump decision flagged (FU-122) for reviewer; awaiting checkpoint review |
 | 32 | Instance-lock split-brain and TOCTOU surfaces | S-05, S-06 | pending review | Fix reported; awaiting checkpoint review |
-| 33 | Async-join panic payloads and leaf hazards | S-07 | pending | |
+| 33 | Async-join panic payloads and leaf hazards | S-07 | pending review | Fix reported; awaiting checkpoint review |
 | 34 | Counter, `SUMMARY` flag and store-outcome truthfulness | S-09, S-10, S-13 | pending | README contract is authority |
 | 35 | Latent leaf APIs: panics, fallbacks, test-infra leaves | C-07, C-08, S-12, S-15, S-16 | pending | |
 | 36 | Remove wall-clock verdicts from girpr tests | T-01, T-02 (tests), T-05 | pending | |
@@ -69,7 +69,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 10 | 23–25 | done | Split into two reviews by area: tasks 23–24 accepted in part A; task 25 fixed in part B; warning sweep done after this checkpoint (one doc-link fix) |
 | 11 | 26–28 | done | Tasks 26–27 accepted as-is; task 28 fixed in review; sweep doc-link fix accepted |
 | 12 | 29–30 | done | Fast-resume core; split into two reviews by area: task 29 fixed in part A, task 30 accepted in part B |
-| 13 | 31–33 | pending | |
+| 13 | 31–33 | reviewing | Split into two reviews by area: task 31, then tasks 32–33 (batch diff large) |
 | 14 | 34–35 | pending | Warning sweep due after this checkpoint |
 | 15 | 36–37 | pending | |
 | 16 | 38–40 | pending | |
@@ -189,6 +189,9 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-124 | 31 | Junction-directory fixture variant of followed-target test so symlink path executes on Windows hosts without file-symlink privilege | open |
 | FU-125 | 32 | Decide whether old/new build lock contention window (temp-keyed vs install-root) needs transitional dual-lock during upgrade or is acceptable as documented | open |
 | FU-126 | 32 | Run lock symlink-refusal cases on host with symlink privileges (developer mode / Unix CI) to exercise end-to-end | open |
+| FU-127 | 33 | Injectable scan-per-file seam would let girpr-level test pin scan arm payload directly; not done inline | open |
+| FU-128 | 33 | Panicking future constructor may leave caller FnMut state poisoned for later items; doc note if future caller relies on constructor state | open |
+| FU-129 | 33 | Cross-version-stable panic payload naming would need explicit downcast registry; disproportionate, noted only | open |
 | FU-119 | 29 review | Consider restricting StateWrite pinning to construction-time; mid-handle pin and explicit flush can split a pinned batch (production uses safe constructor) | open |
 | FU-102 | 26 | Decide whether space-padded globs should be trimmed (currently literal) | dropped |
 | FU-103 | 26 | Mirror resume-record validation for persistent_dispatch_override/backslash globs to fail early by name; not done inline | dropped |
