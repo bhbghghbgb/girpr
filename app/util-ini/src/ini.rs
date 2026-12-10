@@ -103,17 +103,20 @@ pub fn read_game_version(game_dir: &Path) -> anyhow::Result<Option<String>> {
 /// The key must start the line exactly (no leading whitespace) and be exactly
 /// `game_version`; optional whitespace may surround the first `=`, and the
 /// value is everything after it, trimmed of surrounding whitespace. A later
-/// `=` stays in the value. A line with nothing after `=` is not a match; the
-/// caller keeps the **last** match.
+/// `=` stays in the value. A line with nothing after `=` — or only whitespace
+/// after it — is not a match; the caller keeps the **last** match, so a
+/// whitespace-only value must not shadow an earlier real one with an empty
+/// string.
 fn game_version_line(line: &str) -> Option<String> {
     let (key, rest) = split_first_eq(line)?;
     if key.trim_end() != "game_version" {
         return None;
     }
-    if rest.is_empty() {
+    let value = rest.trim();
+    if value.is_empty() {
         return None;
     }
-    Some(rest.trim().to_string())
+    Some(value.to_string())
 }
 
 /// Split an INI line at its **first** `=`.
@@ -697,7 +700,8 @@ mod tests {
             ("game_version\t=\t1.0.0\t", Some("1.0.0")),
             ("game_version = 1.0.0   ", Some("1.0.0")),
             ("game_version=1=2=3", Some("1=2=3")),
-            ("game_version=   ", Some("")),
+            ("game_version=   ", None),
+            ("game_version=\t ", None),
         ];
         for (line, expected) in cases {
             assert_eq!(
@@ -706,6 +710,33 @@ mod tests {
                 "line {line:?}"
             );
         }
+    }
+
+    /// A trailing whitespace-only `game_version` line is absent, not an
+    /// empty version: with last-match-wins it must not shadow an earlier
+    /// real version, and on its own it reads as no version at all.
+    #[test]
+    fn a_whitespace_only_version_does_not_shadow_a_real_one() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_cfg", "whitespace_version");
+        std::fs::write(
+            dir.join("config.ini"),
+            "[General]\ngame_version=4.0.0\ngame_version=   \n",
+        )
+        .unwrap();
+        assert_eq!(read_game_version(&dir).unwrap().unwrap(), "4.0.0");
+
+        std::fs::write(
+            dir.join("config.ini"),
+            "[General]\ngame_version=4.0.0\ngame_version = \t \n",
+        )
+        .unwrap();
+        assert_eq!(read_game_version(&dir).unwrap().unwrap(), "4.0.0");
+
+        std::fs::write(dir.join("config.ini"), "[General]\ngame_version=   \n").unwrap();
+        assert!(
+            read_game_version(&dir).unwrap().is_none(),
+            "a whitespace-only value is absent, not an empty version"
+        );
     }
 
     /// The helper owns only selection and section tracking. Both callers'
@@ -1567,7 +1598,7 @@ mod tests {
             ("game_version==x", Some("=x")),
             (" game_version=1.0.0", None),
             ("game_version_extra=1.0.0", None),
-            ("game_version=   ", Some("")),
+            ("game_version=   ", None),
         ] {
             assert_eq!(
                 game_version_line(line).as_deref(),
