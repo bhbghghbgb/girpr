@@ -44,8 +44,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 33 | Async-join panic payloads and leaf hazards | S-07 | done | Fixed in review (doc claim corrected) |
 | 34 | Counter, `SUMMARY` flag and store-outcome truthfulness | S-09, S-10, S-13 | done | Fixed in review (stale comments corrected) |
 | 35 | Latent leaf APIs: panics, fallbacks, test-infra leaves | C-07, C-08, S-12, S-15, S-16 | done | Fixed in review (TempDir probe errors, description corrections) |
-| 36 | Remove wall-clock verdicts from girpr tests | T-01, T-02 (tests), T-05 | pending review | Fix reported; awaiting checkpoint review |
-| 37 | Env isolation that holds under both test runners | T-03, T-04 | pending review | Fix reported; awaiting checkpoint review |
+| 36 | Remove wall-clock verdicts from girpr tests | T-01, T-02 (tests), T-05 | done | Reviewed and accepted as-is |
+| 37 | Env isolation that holds under both test runners | T-03, T-04 | done | Fixed in review (stale resolution-site docs corrected) |
 | 38 | Shared test caches: reclamation and key completeness | T-06, T-12 | pending review | Fix reported; awaiting checkpoint review |
 | 39 | Sync cache wire pin, migration, pinned-surprise semantics | T-07…T-09, T-15 | pending review | Fix reported; decision points resolved by implementing session (meta marker via dual-read, no version bump; previous-version migration); awaiting checkpoint review |
 | 40 | Capture gzip bound, fetcher edges, uncovered tool surfaces | T-10, T-13, T-02 (tools), T-14 | pending review | Fix reported; awaiting checkpoint review |
@@ -71,8 +71,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 12 | 29–30 | done | Fast-resume core; split into two reviews by area: task 29 fixed in part A, task 30 accepted in part B |
 | 13 | 31–33 | done | Split into two reviews by area: task 31 fixed in part A (no-bump confirmed); tasks 32–33 fixed in part B |
 | 14 | 34–35 | done | Split into two reviews by area: task 34 fixed in part A, task 35 fixed in part B; warning sweep done after this checkpoint (zero warnings) |
-| 15 | 36–37 | reviewing | |
-| 16 | 38–40 | pending | |
+| 15 | 36–37 | done | Task 36 accepted as-is; task 37 fixed in review |
+| 16 | 38–40 | reviewing | Split into two reviews by area: task 38, then tasks 39–40 (batch diff large) |
 | 17 | 41 + final sweep | pending | Includes follow-ups phase gate (ORCHESTRATION §7) |
 | 18 | 42–43 promoted follow-ups | pending | Batching decided in follow-ups phase (§7) |
 
@@ -207,7 +207,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-144 | 37 | In-process girpr tests via Args::into_ctx read ambient GIRPR_*_BASE in test process and fail under polluted shell; needs production env-injection seam | open |
 | FU-145 | 37 | app/fast-resume unit-test EnvGuard still sets env without lock under threaded cargo test (vars now inert, low risk) | open |
 | FU-146 | 37 | stat_trust run_logged_with still resolves plan through ambient log vars (read, no longer mutated) | open |
-| FU-147 | 37 | Sync README "locked or restored on return" phrasing understates new mechanism (pins removed); doc task alignment | open |
+| FU-147 | 37 | Sync README "locked or restored on return" phrasing understates new mechanism (pins removed); doc task alignment | dropped |
+| FU-158 | 36–37 review | Concurrent-logged-runs case still waits via yield_now spin under 10s deadline; replace with finished-check/park (can fold into FU-142 session) | open |
 | FU-148 | 38 | Artifact-bridge purge case fails pre-existing (verified on pre-change tree): bridge driver combines --print-plan with --purge-only, now a usage conflict; driver and CLI disagree, needs own fix | open |
 | FU-149 | 38 | In-process manifest cache still keyed by path alone relying on per-bundle immutability contract; mid-process same-path replacement would need digest/stat-checked key | open |
 | FU-150 | 38 | Bundle key hashes path-dependency closure only, not Cargo.lock/toolchain/registry versions; pure registry-dep bump changing capture bytes could reuse bundle | open |
