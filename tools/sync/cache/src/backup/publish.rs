@@ -440,10 +440,14 @@ impl PublishGate {
     /// name (or claim) is in place and will stay there until [`Self::release`].
     /// A publisher that ended without reaching the gate closes the channel,
     /// which fails here with that stated rather than a poll budget expiring.
+    /// The wait is bounded by a generous guard so a publisher stuck before
+    /// the gate fails this call instead of hanging the test: the guard is
+    /// orders of magnitude beyond the publish it waits for (copying a few
+    /// bytes), so it is a deadlock stop, not a verdict window.
     pub(crate) fn wait_until_paused(&self) {
         self.reached
-            .recv()
-            .expect("the publisher reached the publish gate (its channel closed first)");
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("the publisher reached the publish gate");
     }
 
     /// Let the paused publisher continue.
