@@ -143,6 +143,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-51 | 12 | Pin charge-failure landing shape for backward copy walk if that behaviour should be contractual; not done inline | dropped |
 | FU-52 | 12 | Explicit guard + test for empty-piece-buffer edge in copy_within_bounded instead of emergent short-copy bail; not done inline | dropped |
 | FU-53 | 12 | Table test for backward copy path with short-write handle to pin write_all draining specifically; not done inline | open |
+| FU-174 | FU-53 | Charge-refusal pin on backward branch (refused charge stops before that piece lands, mirroring forward-path test) | open |
+| FU-175 | FU-53 | Short-writing-handle pin for zero_bounded contiguous write_all run | open |
 | FU-54 | 13 | Promotion DigestUnavailable keeps temp (no verdict reached), unlike sketch any-final-gate-failure wording; confirm retention intended at review | dropped |
 | FU-55 | 12–13 review | Strengthen machinery temp-hole test with uncovered tail or pre-seeded stale temp hole so it fails without the fill (currently passes on sparse zeros) | dropped |
 | FU-56 | 14 | Consider pure earlier-write-union salvage rule (dropping directional shorthand); deliberate behaviour change, not done inline | dropped |
