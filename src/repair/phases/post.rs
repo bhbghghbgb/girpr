@@ -265,6 +265,26 @@ fn publish_bytes(game_dir: &Path, rel: &str, bytes: &[u8], kind: &str) -> Result
         .map_err(RunFailure::write)
 }
 
+/// Raise the run's purge walk facts to include one walk's counts.
+///
+/// The initial plan records its own `purge_errors`/`purge_hidden`; this
+/// post-repair re-plan is a second walk whose failures would otherwise
+/// never reach `SUMMARY`. Each fact takes the larger of the recorded and
+/// the fresh count: a failure only the later walk meets is reported, a
+/// failure both walks met (the same unreadable path, in a `--purge-only`
+/// run) is reported once at its per-walk count rather than twice, and a
+/// clean later walk never erases an earlier walk's failure.
+fn refresh_purge_facts(summary: &mut Summary, plan: &PurgePlan) {
+    if plan.errors > 0 {
+        let recorded = summary.flags.purge_errors.unwrap_or(0).max(plan.errors);
+        summary.flags.purge_errors = Some(recorded);
+    }
+    if plan.hidden > 0 {
+        let recorded = summary.flags.purge_hidden.unwrap_or(0).max(plan.hidden);
+        summary.flags.purge_hidden = Some(recorded);
+    }
+}
+
 /// The post-repair files-cleanup, when `--purge-after` or `--purge-only`
 /// asked for it.
 ///
@@ -276,7 +296,7 @@ async fn purge_after_pass(
     game_dir: &Path,
     purge_keys: Option<Arc<PurgeKeys>>,
     before_purge: Option<&PurgePlan>,
-    summary: &Summary,
+    summary: &mut Summary,
 ) -> Result<Option<PostOutcome>, RunFailure> {
     if !(ctx.purge_after || ctx.purge_only) {
         return Ok(None);
@@ -293,6 +313,10 @@ async fn purge_after_pass(
     let purge_scope = ctx.path_scope.clone();
     let purge_plan =
         spawn_purge_plan(move || purge::plan_purge(&purge_game_dir, &keys, &purge_scope)).await?;
+    // Record this walk's facts before any ceiling refusal: a walk failure
+    // that only the post-repair pass meets must reach `SUMMARY`, not vanish
+    // because the initial plan walked clean.
+    refresh_purge_facts(summary, &purge_plan);
     // The post-repair re-plan is the only purge pass whose candidates were not
     // computed at assert time, so `--max-delete-bytes` is checked against it
     // again here. It can only be *smaller* than the up-front plan — a
@@ -310,6 +334,29 @@ async fn purge_after_pass(
         // ceiling visible in `SUMMARY`, and the exit is the limit class in both
         // modes.
         return Ok(Some(PostOutcome::DeleteCeiling));
+    }
+    // Past the ceiling check, two shapes still deserve a warning rather than
+    // a silent delete. A re-plan that grew past the up-front total deletes
+    // bytes the pre-flight ceiling never bounded (the re-check above only
+    // bounds them when a ceiling was asked for). And with no ceiling set, an
+    // incomplete re-plan deletes against a lower-bound list — the refreshed
+    // `purge_errors` fact above is what keeps that from ever being silent.
+    if let Some(before) = before_purge
+        && purge_plan.total_bytes > before.total_bytes
+    {
+        tracing::warn!(
+            before_bytes = before.total_bytes,
+            after_bytes = purge_plan.total_bytes,
+            "post-repair purge candidates exceed the up-front plan total; \
+             deleting against the post-repair list"
+        );
+    }
+    if purge_plan.errors > 0 && ctx.limits.delete_bytes.is_none() {
+        tracing::warn!(
+            errors = purge_plan.errors,
+            "post-repair purge plan is incomplete, so its byte total is only a \
+             lower bound; deleting against it because no delete ceiling is set"
+        );
     }
     // In a dry run nothing was deleted by the before pass, so its candidates
     // are still on disk and the after walk would name them a second time. Only
@@ -1118,6 +1165,48 @@ mod tests {
     /// outlives a publish without knowing the temp name the crate picked.
     fn entries(path: &Path) -> Vec<String> {
         girpr_tempdir::test_support::entry_names_with(path, |_| true)
+    }
+
+    /// The post-repair re-plan's walk facts reach the flags the initial plan
+    /// set: a later walk's larger failure count replaces the recorded one,
+    /// a clean later walk erases nothing, and a fresh summary takes the
+    /// later walk's counts verbatim.
+    #[test]
+    fn purge_facts_refresh_raises_recorded_counts_to_the_later_walk() {
+        let mut summary = Summary::default();
+        summary.flags.purge_errors = Some(2);
+        summary.flags.purge_hidden = Some(3);
+
+        refresh_purge_facts(
+            &mut summary,
+            &PurgePlan {
+                errors: 5,
+                hidden: 1,
+                ..Default::default()
+            },
+        );
+        assert_eq!(summary.flags.purge_errors, Some(5));
+        assert_eq!(
+            summary.flags.purge_hidden,
+            Some(3),
+            "a clean-er later walk does not erase the earlier hidden count"
+        );
+
+        refresh_purge_facts(&mut summary, &PurgePlan::default());
+        assert_eq!(summary.flags.purge_errors, Some(5));
+        assert_eq!(summary.flags.purge_hidden, Some(3));
+
+        let mut fresh = Summary::default();
+        refresh_purge_facts(
+            &mut fresh,
+            &PurgePlan {
+                errors: 2,
+                hidden: 4,
+                ..Default::default()
+            },
+        );
+        assert_eq!(fresh.flags.purge_errors, Some(2));
+        assert_eq!(fresh.flags.purge_hidden, Some(4));
     }
 
     fn config(cache: &str, res: &str) -> GameConfig {
@@ -2177,10 +2266,16 @@ mod tests {
             ctx.dry_run = true;
             ctx.purge_before = true;
             ctx.purge_after = true;
-            let summary = Summary::new();
-            purge_after_pass(&ctx, base, Some(Arc::clone(&keys)), Some(&before), &summary)
-                .await
-                .unwrap()
+            let mut summary = Summary::new();
+            purge_after_pass(
+                &ctx,
+                base,
+                Some(Arc::clone(&keys)),
+                Some(&before),
+                &mut summary,
+            )
+            .await
+            .unwrap()
         })
         .await;
         assert_eq!(outcome, None, "the pass completed without a ceiling");
@@ -2215,9 +2310,9 @@ mod tests {
         ctx.dry_run = true;
         ctx.purge_after = true;
         ctx.limits.delete_bytes = Some(1);
-        let summary = Summary::new();
+        let mut summary = Summary::new();
 
-        let outcome = purge_after_pass(&ctx, base, Some(purge_keys()), None, &summary)
+        let outcome = purge_after_pass(&ctx, base, Some(purge_keys()), None, &mut summary)
             .await
             .unwrap();
 

@@ -267,6 +267,10 @@ pub(super) async fn run_units(
     );
 
     let mut tallies = Tallies::default();
+    // The check-only persistent block's bad count, carried out of the check
+    // arm so it can be folded into the persistent counters below. Zero when
+    // there is no block (or no persistent tier at all).
+    let mut check_block_bad = 0u64;
     let outcome: Result<(), RunFailure> = match purpose {
         Purpose::Repair => {
             // Lazy index iterator: `--fail-fast` stops new units before they are
@@ -458,6 +462,7 @@ pub(super) async fn run_units(
                 // `files_failed`; adding its count keeps this check's own tally
                 // whole, and the caller reads the same figure to pick exit 4.
                 bad += block_bad;
+                check_block_bad = block_bad;
             }
             debug_assert_eq!(
                 bad,
@@ -481,6 +486,15 @@ pub(super) async fn run_units(
         // run's units all report `DryRun`, so it keeps the plan's measured 0/0.
         summary.flags.persistent_repaired = Some(tallies.persistent_repaired);
         summary.flags.persistent_failed = Some(tallies.persistent_failed);
+    }
+    if matches!(purpose, Purpose::Check) && unit_ctx.persistent.is_some() {
+        // The block's bad count is the check-mode persistent failure count
+        // (assets, mirrors and markers alike — each already moved
+        // `files_failed`). Without this fold the plan's measured zero would
+        // survive a damaged persistent tier, reading `persistent_failed=0`
+        // over assets the check just failed. Nothing was repaired in a
+        // check, so `persistent_repaired` keeps the plan's zero.
+        summary.flags.persistent_failed = Some(check_block_bad);
     }
     outcome?;
     Ok(summary)

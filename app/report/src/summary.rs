@@ -386,7 +386,9 @@ pub struct SummaryFlags {
     pub persistent_files: Option<u64>,
     /// Persistent assets whose digest gate passed this run.
     pub persistent_repaired: Option<u64>,
-    /// Persistent assets that failed this run.
+    /// Persistent work that failed this run: assets in a repair run (plus a
+    /// failed prerequisite barrier), and every bad asset, mirror and marker
+    /// in a check-only run.
     pub persistent_failed: Option<u64>,
     /// `omitted` only when `res_versions_streaming` was absent, so no
     /// `base_res_version_hash` marker could be rendered.

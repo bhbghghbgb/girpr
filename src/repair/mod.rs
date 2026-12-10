@@ -2036,8 +2036,11 @@ fn apply_run_flags(ctx: &RunCtx, summary: &mut Summary) -> Option<RunExit> {
     }
     // A failed persistent file behaves like any other failed file: no marker
     // block is published and the run exits 3. The execute half fills
-    // `persistent_repaired`/`persistent_failed` when it starts downloading.
-    if ctx.with_persistent && summary.files_failed.load(Ordering::Relaxed) > 0 {
+    // `persistent_repaired`/`persistent_failed` from the persistent units
+    // themselves, so the tier is marked failed only when persistent work
+    // actually failed — a base-file failure alone leaves the status the
+    // plan published (`published`, suppressed, listed) untouched.
+    if ctx.with_persistent && summary.flags.persistent_failed.unwrap_or(0) > 0 {
         summary.flags.persistent = Some("failed");
     }
     // A runtime hard stop is the one place the run writes *some* of what it was
@@ -2148,14 +2151,15 @@ fn normalize_deprecated(list: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::{
-        RunExit, Summary, build_stale_list, failed_file_outranks_limit, fetch_deprecated, finish,
-        hash_deprecated_list, normalize_deprecated, note_stopped, phases, prepare_install,
-        reuse_from_latest, spawn_blocking_traced,
+        RunExit, Summary, apply_run_flags, build_stale_list, failed_file_outranks_limit,
+        fetch_deprecated, finish, hash_deprecated_list, normalize_deprecated, note_stopped, phases,
+        prepare_install, reuse_from_latest, spawn_blocking_traced,
     };
     use crate::Biz;
     use crate::hyp::HypClient;
     use crate::retry::BackoffPolicy;
     use crate::sophon::SophonChunkFile;
+    use std::path::PathBuf;
 
     /// A blocking task still reaches the caller's scoped subscriber: the pool
     /// thread has no thread-local dispatcher, and the cleanup passes log the
@@ -2201,6 +2205,34 @@ mod tests {
         note_stopped(&mut summary, "--max-write-bytes");
         note_stopped(&mut summary, "--max-delete-bytes");
         assert_eq!(summary.flags.stopped, Some("--max-write-bytes"));
+    }
+
+    /// `persistent=failed` names persistent work only: a base-file failure
+    /// (global `files_failed > 0` with no persistent failure folded) leaves
+    /// the plan's status word untouched, and a folded persistent failure
+    /// replaces it.
+    #[test]
+    fn a_base_only_failure_does_not_mark_the_persistent_tier_failed() {
+        let mut ctx = crate::test_support::ctx_default(PathBuf::from("game"));
+        ctx.with_persistent = true;
+        let mut summary = Summary::new();
+        summary.flags.persistent = Some("published");
+        summary.flags.persistent_files = Some(1);
+        summary.flags.persistent_repaired = Some(0);
+        summary.flags.persistent_failed = Some(0);
+        summary.tick_outcome(crate::report::Outcome::Failed);
+
+        let limit = apply_run_flags(&ctx, &mut summary);
+        assert!(limit.is_none(), "no ceiling was installed on this summary");
+        assert_eq!(
+            summary.flags.persistent,
+            Some("published"),
+            "a base-only failure is not a persistent failure"
+        );
+
+        summary.flags.persistent_failed = Some(1);
+        apply_run_flags(&ctx, &mut summary);
+        assert_eq!(summary.flags.persistent, Some("failed"));
     }
 
     /// The latest-manifest shortcut needs a usable local build as well as tag

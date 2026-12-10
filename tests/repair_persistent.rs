@@ -1147,6 +1147,7 @@ async fn a_persistent_check_of_an_intact_install_succeeds() {
     let (summary, code) = run(ctx).await.expect("the check completes");
     assert_eq!(code, RunExit::Success, "the published install is intact");
     assert_eq!(summary.flags.persistent, Some("listed"));
+    assert_eq!(summary.flags.persistent_failed, Some(0));
     mock.stop();
 }
 
@@ -1168,6 +1169,11 @@ async fn a_damaged_persistent_file_makes_check_only_exit_four() {
     let (summary, code) = run(ctx).await.expect("the check completes");
     assert_eq!(code, RunExit::CheckFailed);
     assert_eq!(summary.flags.persistent, Some("listed"));
+    assert_eq!(
+        summary.flags.persistent_failed,
+        Some(1),
+        "the damaged asset is folded into the persistent failure count"
+    );
     mock.stop();
 }
 
@@ -1192,6 +1198,11 @@ async fn a_damaged_mirror_makes_check_only_exit_four() {
     let (summary, code) = run(ctx).await.expect("the check completes");
     assert_eq!(code, RunExit::CheckFailed);
     assert_eq!(summary.flags.persistent, Some("listed"));
+    assert_eq!(
+        summary.flags.persistent_failed,
+        Some(1),
+        "the damaged mirror is folded into the persistent failure count"
+    );
     mock.stop();
 }
 
@@ -1213,6 +1224,11 @@ async fn a_damaged_marker_makes_check_only_exit_four() {
     let (summary, code) = run(ctx).await.expect("the check completes");
     assert_eq!(code, RunExit::CheckFailed);
     assert_eq!(summary.flags.persistent, Some("listed"));
+    assert_eq!(
+        summary.flags.persistent_failed,
+        Some(1),
+        "the damaged marker is folded into the persistent failure count"
+    );
     mock.stop();
 }
 
