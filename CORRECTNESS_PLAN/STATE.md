@@ -37,7 +37,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 26 | Glob, audio-token and resume-record validation | C-04, C-05, C-06 | done | Reviewed and accepted as-is |
 | 27 | Help and log text agree with the code | C-09 | done | Reviewed and accepted as-is |
 | 28 | Exit-code classification edges | C-10, S-14 | done | Fixed in review (rustdoc private-link warning) |
-| 29 | Fast-resume commit atomicity; remove test-only env seams | S-01, S-11 | pending review | Fix reported; awaiting checkpoint review |
+| 29 | Fast-resume commit atomicity; remove test-only env seams | S-01, S-11 | done | Fixed in review (rolled row escaping sweep on failed re-stat removed) |
 | 30 | Fast-resume corrupt-row discard and sidecar lifecycle | S-02, S-03, S-08 | pending review | Fix reported; awaiting checkpoint review |
 | 31 | Stat-guard hardening within its documented residual | S-04 | pending | Decision point in task file |
 | 32 | Instance-lock split-brain and TOCTOU surfaces | S-05, S-06 | pending | Threat-model dependent; see task file |
@@ -68,7 +68,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 9 | 20–22 | done | Split into two reviews by area: tasks 20–21 accepted in part A; task 22 fixed in part B, decision confirmed |
 | 10 | 23–25 | done | Split into two reviews by area: tasks 23–24 accepted in part A; task 25 fixed in part B; warning sweep done after this checkpoint (one doc-link fix) |
 | 11 | 26–28 | done | Tasks 26–27 accepted as-is; task 28 fixed in review; sweep doc-link fix accepted |
-| 12 | 29–30 | reviewing | Fast-resume core; split into two reviews by area: task 29, then task 30 (batch diff large) |
+| 12 | 29–30 | reviewing | Fast-resume core; split into two reviews by area: task 29 reviewed, task 30 pending (batch diff large) |
 | 13 | 31–33 | pending | |
 | 14 | 34–35 | pending | Warning sweep due after this checkpoint |
 | 15 | 36–37 | pending | |
@@ -182,6 +182,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-116 | 30 | Reused-session DB swapped between prepare and store relies on sweep + locks; store-time meta identity recheck could harden residual race | open |
 | FU-117 | 30 | sidecar_is_free now unused by facade (kept as tested leaf probe); remove or keep deliberately as leaf surface | open |
 | FU-118 | 30 | Held discards degrade to unlocked deletes on filesystems without file locking; documented accepted limitation | open |
+| FU-119 | 29 review | Consider restricting StateWrite pinning to construction-time; mid-handle pin and explicit flush can split a pinned batch (production uses safe constructor) | open |
 | FU-102 | 26 | Decide whether space-padded globs should be trimmed (currently literal) | dropped |
 | FU-103 | 26 | Mirror resume-record validation for persistent_dispatch_override/backslash globs to fail early by name; not done inline | dropped |
 | FU-104 | 26 | girsync flag docs may want same glob spelling-rules sentence README now carries | dropped |
