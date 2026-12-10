@@ -400,6 +400,26 @@ fn resume_record_error(context: &str, error: girpr_fast_resume::StateError) -> a
     }
 }
 
+/// Refuse a numeric flag value outside its inclusive `[min, max]` range.
+///
+/// The range leaf supplies only the crossed-bound fact; this binary maps it
+/// to its own `bail!` wording (`{name} must be >= {min}` / `<= {max}`),
+/// which `into_ctx`'s callers classify as a usage error. Both bounds are
+/// inclusive, so `min` and `max` themselves pass.
+fn bounded(name: &str, value: usize, min: usize, max: usize) -> Result<()> {
+    match check_in_range(value, min, Some(max)) {
+        RangeFact::OutOfRange {
+            bound: RangeBound::Minimum,
+            ..
+        } => bail!("{name} must be >= {min}"),
+        RangeFact::OutOfRange {
+            bound: RangeBound::Maximum,
+            ..
+        } => bail!("{name} must be <= {max}"),
+        RangeFact::InRange => Ok(()),
+    }
+}
+
 impl Args {
     /// Validate the raw flags into a [`RunCtx`]. Nearly every failure here is
     /// a usage error (exit 1); the one exception is a `--resume` record that
@@ -431,19 +451,7 @@ impl Args {
         }
         let requested_jobs = self.jobs;
         let jobs = requested_jobs.unwrap_or(DEFAULT_JOBS);
-        // The leaf supplies only the crossed-bound fact; this binary maps it to
-        // its own `bail!` wording and keeps its usage-error exit class local.
-        match check_in_range(jobs, 1, Some(MAX_JOBS)) {
-            RangeFact::OutOfRange {
-                bound: RangeBound::Minimum,
-                ..
-            } => bail!("--jobs must be >= 1"),
-            RangeFact::OutOfRange {
-                bound: RangeBound::Maximum,
-                ..
-            } => bail!("--jobs must be <= {MAX_JOBS}"),
-            RangeFact::InRange => {}
-        }
+        bounded("--jobs", jobs, 1, MAX_JOBS)?;
         let available = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(1);
@@ -454,17 +462,7 @@ impl Args {
         // Bounded independently of `--jobs`: the window multiplies the number
         // of in-flight chunk writes *inside* a file, so an unbounded flag would
         // defeat the per-file doctor that keeps HDD writes sequential-ish.
-        match check_in_range(chunk_window, 1, Some(MAX_CHUNK_WINDOW)) {
-            RangeFact::OutOfRange {
-                bound: RangeBound::Minimum,
-                ..
-            } => bail!("--chunk-window must be >= 1"),
-            RangeFact::OutOfRange {
-                bound: RangeBound::Maximum,
-                ..
-            } => bail!("--chunk-window must be <= {MAX_CHUNK_WINDOW}"),
-            RangeFact::InRange => {}
-        }
+        bounded("--chunk-window", chunk_window, 1, MAX_CHUNK_WINDOW)?;
         // Endpoint overrides (flag, or the `GIRPR_*_BASE` value the supplied
         // env source returns for a flag's absence) must be absolute http(s)
         // bases with a host. Resolved and checked here, before the
@@ -925,6 +923,24 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("--jobs must be >= 1"), "{err}");
+    }
+
+    /// Both bounds are inclusive; crossing either one names the flag and
+    /// the bound it crossed, in the wording the flags have always carried.
+    #[test]
+    fn bounded_accepts_its_bounds_and_names_the_crossed_one() {
+        assert!(bounded("--jobs", 1, 1, MAX_JOBS).is_ok());
+        assert!(bounded("--jobs", MAX_JOBS, 1, MAX_JOBS).is_ok());
+        assert_eq!(
+            bounded("--jobs", 0, 1, MAX_JOBS).unwrap_err().to_string(),
+            "--jobs must be >= 1"
+        );
+        assert_eq!(
+            bounded("--chunk-window", MAX_CHUNK_WINDOW + 1, 1, MAX_CHUNK_WINDOW)
+                .unwrap_err()
+                .to_string(),
+            format!("--chunk-window must be <= {MAX_CHUNK_WINDOW}")
+        );
     }
 
     /// `--jobs` and `--io-threads` share one file window and one ceiling: the
