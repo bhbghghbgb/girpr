@@ -38,7 +38,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 27 | Help and log text agree with the code | C-09 | done | Reviewed and accepted as-is |
 | 28 | Exit-code classification edges | C-10, S-14 | done | Fixed in review (rustdoc private-link warning) |
 | 29 | Fast-resume commit atomicity; remove test-only env seams | S-01, S-11 | done | Fixed in review (rolled row escaping sweep on failed re-stat removed) |
-| 30 | Fast-resume corrupt-row discard and sidecar lifecycle | S-02, S-03, S-08 | pending review | Fix reported; awaiting checkpoint review |
+| 30 | Fast-resume corrupt-row discard and sidecar lifecycle | S-02, S-03, S-08 | done | Reviewed and accepted as-is |
 | 31 | Stat-guard hardening within its documented residual | S-04 | pending | Decision point in task file |
 | 32 | Instance-lock split-brain and TOCTOU surfaces | S-05, S-06 | pending | Threat-model dependent; see task file |
 | 33 | Async-join panic payloads and leaf hazards | S-07 | pending | |
@@ -68,7 +68,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 9 | 20–22 | done | Split into two reviews by area: tasks 20–21 accepted in part A; task 22 fixed in part B, decision confirmed |
 | 10 | 23–25 | done | Split into two reviews by area: tasks 23–24 accepted in part A; task 25 fixed in part B; warning sweep done after this checkpoint (one doc-link fix) |
 | 11 | 26–28 | done | Tasks 26–27 accepted as-is; task 28 fixed in review; sweep doc-link fix accepted |
-| 12 | 29–30 | reviewing | Fast-resume core; split into two reviews by area: task 29 reviewed, task 30 pending (batch diff large) |
+| 12 | 29–30 | done | Fast-resume core; split into two reviews by area: task 29 fixed in part A, task 30 accepted in part B |
 | 13 | 31–33 | pending | |
 | 14 | 34–35 | pending | Warning sweep due after this checkpoint |
 | 15 | 36–37 | pending | |
@@ -178,10 +178,12 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-112 | 29 | Generation/epoch marker in future schema revision only if repairing already-split records becomes a requirement; migration design out of scope | open |
 | FU-113 | 29 | tools/sync cache still carries analogous test env seams in shipped binary; same treatment under its own task | open |
 | FU-114 | 29 | Chunk-manifest misalignment leaves fresh identities empty and sweep conservatively drops chunk rows; skipping identity rewrite on misalignment could be considered | open |
-| FU-115 | 30 | StateWrite write paths still collapse storage errors to Corrupt; harmless today (store maps to write class), align if future caller classifies write errors | open |
+| FU-115 | 30 | StateWrite write paths still collapse storage errors to Corrupt; harmless today (store maps to write class), align if future caller classifies write errors | dropped |
 | FU-116 | 30 | Reused-session DB swapped between prepare and store relies on sweep + locks; store-time meta identity recheck could harden residual race | open |
-| FU-117 | 30 | sidecar_is_free now unused by facade (kept as tested leaf probe); remove or keep deliberately as leaf surface | open |
-| FU-118 | 30 | Held discards degrade to unlocked deletes on filesystems without file locking; documented accepted limitation | open |
+| FU-117 | 30 | sidecar_is_free now unused by facade (kept as tested leaf probe); remove or keep deliberately as leaf surface | dropped |
+| FU-118 | 30 | Held discards degrade to unlocked deletes on filesystems without file locking; documented accepted limitation | dropped |
+| FU-120 | 30 review | Absent-sidecar shared open proceeds unlocked; consider re-probing/upgrading lock after open if concurrent readers on hand-placed records become a concern | open |
+| FU-121 | 30 review | validate() plus prepare decode all rows twice per run; thread validated snapshots through only if record sizes make this measurable | open |
 | FU-119 | 29 review | Consider restricting StateWrite pinning to construction-time; mid-handle pin and explicit flush can split a pinned batch (production uses safe constructor) | open |
 | FU-102 | 26 | Decide whether space-padded globs should be trimmed (currently literal) | dropped |
 | FU-103 | 26 | Mirror resume-record validation for persistent_dispatch_override/backslash globs to fail early by name; not done inline | dropped |
