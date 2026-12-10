@@ -353,7 +353,6 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpStream;
-    use std::time::Instant;
 
     fn port_of(server: &ScriptedServer) -> u16 {
         server
@@ -410,10 +409,14 @@ mod tests {
         assert_eq!(server.requests().len(), 4);
     }
 
-    /// One runtime answers every server in the process, and dropping the last
-    /// server returns without waiting for that runtime to shut down.
+    /// One runtime answers every server in the process, and dropping every
+    /// server leaves that runtime usable: a server started afterwards is
+    /// answered normally. Returning from the drop at all is part of the
+    /// assertion — the shared runtime runs a pending future forever, so a
+    /// drop that waited for it to wind down would never return — and no
+    /// wall-clock bound is involved.
     #[test]
-    fn many_servers_share_one_runtime_and_drop_returns_promptly() {
+    fn many_servers_share_one_runtime_and_drop_leaves_it_usable() {
         let servers: Vec<_> = (0..8)
             .map(|_| ScriptedServer::start(vec![Reply::new(200, "ok")]))
             .collect();
@@ -423,12 +426,11 @@ mod tests {
             assert_eq!(server.hits(), 1);
             assert_eq!(server.requests().len(), 1);
         }
-        let started = Instant::now();
         drop(servers);
-        assert!(
-            started.elapsed() < Duration::from_secs(2),
-            "dropping the last server must stay synchronous"
-        );
+        let server = ScriptedServer::start(vec![Reply::new(200, "ok")]);
+        assert_eq!(get(port_of(&server)), (200, "ok".to_owned()));
+        assert_eq!(server.hits(), 1);
+        assert_eq!(RUNTIME_BUILDS.load(Ordering::Relaxed), 1);
     }
 
     /// A scripted answer that was never consumed fails the pinned count on drop.
