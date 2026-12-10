@@ -380,8 +380,7 @@ impl StateDb {
     }
 
     /// Start a batched write handle with explicit thresholds. The durability
-    /// is still the process's, resolved together with the thresholds when the
-    /// handle opens.
+    /// is always [`Durability::Immediate`]; only the thresholds vary.
     pub fn begin_write_with(&mut self, limits: CommitLimits) -> crate::Result<StateWrite<'_>> {
         StateWrite::with_limits(self.handle.writable()?, limits)
     }

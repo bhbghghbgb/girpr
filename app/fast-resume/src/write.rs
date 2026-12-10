@@ -55,26 +55,11 @@ impl Default for CommitLimits {
 }
 
 impl CommitLimits {
-    /// [`Default`], with the test-only environment overrides applied. A small
-    /// fixture can make a commit observable without producing [`COMMIT_BATCH`]
-    /// rows or waiting [`COMMIT_INTERVAL`]. Unset or unparseable values keep the
-    /// default; these are deliberately not CLI flags.
-    pub fn from_env() -> Self {
-        let mut limits = Self::default();
-        if let Some(ops) = env_limit("GIRPR_FAST_RESUME_TEST_COMMIT_OPS") {
-            limits.max_ops = ops;
-        }
-        if let Some(bytes) = env_limit("GIRPR_FAST_RESUME_TEST_COMMIT_BYTES") {
-            limits.max_bytes = bytes;
-        }
-        if let Some(ms) = env_limit("GIRPR_FAST_RESUME_TEST_COMMIT_INTERVAL_MS") {
-            limits.max_interval = Duration::from_millis(ms);
-        }
-        limits
-    }
-
     /// [`Default`] with all three thresholds disabled. Used by the crate's
     /// tests when they want to observe a batch without an accidental commit.
+    /// Test-only construction like this is the seam tests use to make a
+    /// commit observable; no environment variable changes the thresholds a
+    /// production handle runs with.
     #[cfg(test)]
     pub(crate) fn quiet() -> Self {
         Self {
@@ -85,55 +70,21 @@ impl CommitLimits {
     }
 }
 
-/// One override, or `None` when unset. A set-but-unparseable value is reported
-/// and ignored, so a typo is visible instead of silently running at the
-/// production threshold.
-fn env_limit<T: std::str::FromStr>(name: &str) -> Option<T> {
-    let raw = std::env::var(name).ok()?;
-    match raw.trim().parse() {
-        Ok(value) => Some(value),
-        Err(_) => {
-            tracing::warn!(var = name, value = %raw, "ignoring commit-limit override");
-            None
-        }
-    }
-}
-
-/// The durability every production commit uses.
-///
-/// Tests may set `GIRPR_FAST_RESUME_TEST_DURABILITY=none` to skip the per-commit
-/// fsync; redb still flushes on a clean `Database` drop, so a test that reopens
-/// the file sees every row. An unset variable — or any value other than exactly
-/// `none` — keeps durable commits. The value is read when a write starts and
-/// not again while it runs, so every batch of one handle commits the same way.
-fn write_durability() -> Durability {
-    if std::env::var("GIRPR_FAST_RESUME_TEST_DURABILITY").as_deref() == Ok("none") {
-        Durability::None
-    } else {
-        Durability::Immediate
-    }
-}
-
 /// A write's commit policy: the thresholds it batches to and the durability
-/// every one of its transactions commits with. Both are resolved together,
-/// once, when the handle opens.
+/// every one of its transactions commits with. The thresholds are chosen
+/// once, when the handle opens; the durability is always
+/// [`Durability::Immediate`] in production, so no environment or caller
+/// choice can turn a production commit into an undurable one.
 struct CommitPolicy {
     limits: CommitLimits,
     durability: Durability,
 }
 
 impl CommitPolicy {
-    fn from_env() -> Self {
-        Self {
-            limits: CommitLimits::from_env(),
-            durability: write_durability(),
-        }
-    }
-
     fn with_limits(limits: CommitLimits) -> Self {
         Self {
             limits,
-            durability: write_durability(),
+            durability: Durability::Immediate,
         }
     }
 }
@@ -157,7 +108,7 @@ pub struct StateWrite<'a> {
 
 impl<'a> StateWrite<'a> {
     pub(crate) fn new(db: &'a Database) -> crate::Result<Self> {
-        Self::with_policy(db, CommitPolicy::from_env())
+        Self::with_policy(db, CommitPolicy::with_limits(CommitLimits::default()))
     }
 
     pub(crate) fn with_limits(db: &'a Database, limits: CommitLimits) -> crate::Result<Self> {
@@ -402,8 +353,7 @@ impl<'a> StateWrite<'a> {
     }
 
     /// Commit all pending mutations and open the next transaction under the
-    /// same policy. After this returns the rows survive a crash (unless the
-    /// test-only durability switch was lowered).
+    /// same policy. After this returns the rows survive a crash.
     pub fn flush(&mut self) -> crate::Result<()> {
         let ops = self.dirty;
         let bytes = self.bytes_since_commit;
@@ -705,11 +655,74 @@ mod tests {
         w.put_file("a", rec(1)).unwrap();
         w.commit().unwrap();
         assert_eq!(db.snapshot_files().unwrap()[0].1, rec(1));
-        // A fresh handle resolves the process policy again: the seam did not
-        // leak into later writes.
+        // A fresh handle resolves the policy again: the seam did not leak
+        // into later writes.
         let w = db.begin_write().unwrap();
         assert!(matches!(w.durability(), Durability::Immediate));
         w.commit().unwrap();
+    }
+
+    /// Restores the variables it sets on drop, so a case that pins
+    /// environment behaviour cannot leak its values to another case.
+    struct EnvGuard(Vec<(&'static str, Option<std::ffi::OsString>)>);
+
+    impl EnvGuard {
+        #[allow(unsafe_code)] // `set_var` is unsafe in edition 2024; the guard bounds it
+        fn set(pairs: &[(&'static str, &'static str)]) -> Self {
+            let saved = pairs
+                .iter()
+                .map(|(name, value)| {
+                    let previous = std::env::var_os(name);
+                    // SAFETY: each nextest case runs in its own process,
+                    // and the guard restores every value on drop.
+                    unsafe { std::env::set_var(name, value) };
+                    (*name, previous)
+                })
+                .collect();
+            Self(saved)
+        }
+    }
+
+    impl Drop for EnvGuard {
+        #[allow(unsafe_code)] // `set_var`/`remove_var` are unsafe in edition 2024
+        fn drop(&mut self) {
+            for (name, previous) in &self.0 {
+                match previous {
+                    // SAFETY: same bounds as `set`.
+                    Some(value) => unsafe { std::env::set_var(name, value) },
+                    None => unsafe { std::env::remove_var(name) },
+                }
+            }
+        }
+    }
+
+    /// The commit policy is not an environment surface: variables that a
+    /// stray CI environment might carry must not lower the durability or
+    /// move the batch thresholds of a production handle. Tests that need
+    /// small thresholds pass them explicitly instead.
+    #[test]
+    fn environment_variables_do_not_alter_the_commit_policy() {
+        let _guard = EnvGuard::set(&[
+            ("GIRPR_FAST_RESUME_TEST_COMMIT_OPS", "1"),
+            ("GIRPR_FAST_RESUME_TEST_COMMIT_BYTES", "1"),
+            ("GIRPR_FAST_RESUME_TEST_COMMIT_INTERVAL_MS", "0"),
+            ("GIRPR_FAST_RESUME_TEST_DURABILITY", "none"),
+        ]);
+        let fixture = Fixture::new("env-inert");
+        let mut db = fixture.db();
+
+        let mut w = db.begin_write().unwrap();
+        assert!(matches!(w.durability(), Durability::Immediate));
+        assert_eq!(w.policy.limits.max_ops, COMMIT_BATCH);
+        assert_eq!(w.policy.limits.max_bytes, COMMIT_BYTES);
+        assert_eq!(w.policy.limits.max_interval, COMMIT_INTERVAL);
+        w.put_file("a", rec(1)).unwrap();
+        w.put_file("b", rec(1)).unwrap();
+        assert_eq!(w.dirty, 2, "no threshold flushed the batch early");
+        // Dropped without committing, the batch rolls back: the variables
+        // did not turn it into a commit-per-row policy either.
+        drop(w);
+        assert!(db.snapshot_files().unwrap().is_empty());
     }
 
     #[test]
