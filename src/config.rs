@@ -149,15 +149,18 @@ pub struct RunCtx {
     /// conditional key follows, so an unflagged run's line stays
     /// byte-identical.
     pub repair_mode_explicit: bool,
-    /// Concurrent **files**; guaranteed `>= 1`. Chunks inside a file stay
-    /// sequential. This is a file-task window, not the runtime's worker-thread
-    /// count; `--jobs` is the primary spelling and `--io-threads` is a
-    /// deprecated alias.
+    /// Concurrent **files**; guaranteed `>= 1`. A staged disjoint layout
+    /// overlaps up to `chunk_window` chunk writes inside one file, so peak
+    /// in-flight writes can reach `jobs × chunk_window`; ordered and temp
+    /// layouts stay sequential inside a file. This is a file-task window, not
+    /// the runtime's worker-thread count; `--jobs` is the primary spelling and
+    /// `--io-threads` is a deprecated alias.
     pub jobs: usize,
     /// `--chunk-window`: concurrent chunk writes inside one file, bounded to
-    /// `1..=16` and defaulting to `4`. Independent of `--jobs`: changing the
-    /// file window never silently widens the per-file chunk window, so HDD
-    /// hosts keep the historical width until they opt in.
+    /// `1..=16` and defaulting to `4`. Independent of `--jobs` as a setting —
+    /// changing the file window never widens the per-file chunk window — but
+    /// the two multiply into the peak above, so HDD hosts size the product
+    /// (`jobs × chunk_window`), not either flag alone.
     pub chunk_window: usize,
     /// `--with-persistent`: the one master switch for the dispatcher →
     /// manifests → `Persistent/` tier. Off (the default) every persistent call
