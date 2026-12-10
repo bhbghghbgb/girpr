@@ -913,6 +913,16 @@ fn plan_out_help_documents_every_serialized_field() {
         help.contains("mode,extra_bytes"),
         "the --plan-out help omits the serialized fields:\n{help}"
     );
+    // The persistent section is serialized only under `--with-persistent`,
+    // but when it is present the help says so and names its fields.
+    assert!(
+        help.contains("persistent` is present only under `--with-persistent`"),
+        "the --plan-out help omits the optional persistent object:\n{help}"
+    );
+    assert!(
+        help.contains("{files,bytes,scan_excludes_persistent,scope,assets,markers,mirrors}"),
+        "the --plan-out help omits the persistent fields:\n{help}"
+    );
 }
 
 /// The base arguments that reach a decided exit code without a server.

@@ -39,10 +39,14 @@ pub const MAX_JOBS: usize = 1024;
 /// cannot describe a default or ceiling the run does not apply.
 fn jobs_help() -> String {
     format!(
-        "Max concurrent FILES (chunks inside a file are sequential -> HDD friendly). \
-         SSD: 4-8, HDD: 1-2. This bounds in-flight file tasks, not tokio worker \
-         threads; `--io-threads` is a deprecated alias. Defaults to {DEFAULT_JOBS} \
-         when omitted; values above {MAX_JOBS} are a usage error."
+        "Max concurrent FILES. Inside one file, a staged disjoint layout overlaps up to \
+         --chunk-window chunk writes, so peak in-flight writes can reach --jobs × \
+         --chunk-window (defaults {DEFAULT_JOBS} × {CHUNK_FETCH_WINDOW}); ordered and \
+         temp layouts stay sequential inside a file. On HDD size that product, not each \
+         flag alone (e.g. --jobs 1-2 with the default window, or --chunk-window 1). \
+         SSD: 4-8. This bounds in-flight file tasks, not tokio worker threads; \
+         `--io-threads` is a deprecated alias. Defaults to {DEFAULT_JOBS} when omitted; \
+         values above {MAX_JOBS} are a usage error."
     )
 }
 
@@ -68,8 +72,10 @@ fn chunk_window_help() -> String {
     format!(
         "Max concurrent chunk WRITES inside one file (default {CHUNK_FETCH_WINDOW}, \
          max {MAX_CHUNK_WINDOW}). Keep {CHUNK_FETCH_WINDOW} on HDD: overlapping \
-         writes contend for the same disk. Wider windows overlap more decode and \
-         network work on SSD. Values above {MAX_CHUNK_WINDOW} are a usage error."
+         writes contend for the same disk, and writes across files multiply this \
+         one — peak in-flight writes can reach --jobs × --chunk-window, so size \
+         that product on HDD. Wider windows overlap more decode and network work \
+         on SSD. Values above {MAX_CHUNK_WINDOW} are a usage error."
     )
 }
 
@@ -88,11 +94,11 @@ girpr_cli::global_args! {
         global = false;
         output_value_name = "OUTPUT";
         docs = {
-            log_level = "Console verbosity: `error`/`warn`/`info`/`debug`/`trace`.\n\nThe console is for the person watching the run, so it is `info` by\ndefault. `RUST_LOG` *adds* to it: it can turn up other crates\n(`RUST_LOG=reqwest=debug`), but it cannot change this program's own\nlevel, because a flag is what the person running the tool typed.",
-            log_file_level = "Log file verbosity: `error`/`warn`/`info`/`debug`/`trace`.\n\nThe file is for the person reading it afterwards, so it is one step\nlouder than the console: `debug` by default. `GIRPR_LOG_FILE_LEVEL`\nsays otherwise when this flag is absent. The two levels are separate\nbecause they answer separate questions, and a run that wants a quiet\nconsole and a detailed file should not have to choose.",
+            log_level = "Console verbosity: `error`/`warn`/`info`/`debug`/`trace`.\n\nThe console is for the person watching the run, so it is `info` by\ndefault. `RUST_LOG` *adds* to it: it can turn up other crates\n(`RUST_LOG=reqwest=debug`), but it cannot change this program's own\n`girpr=<level>` directive, because the flag's directive is appended\nlast and wins a tie on that target. A more specific directive still\napplies, though: `RUST_LOG=girpr::repair=trace` turns up that module.",
+            log_file_level = "Log file verbosity: `error`/`warn`/`info`/`debug`/`trace`.\n\nThe file is for the person reading it afterwards, so in a debug build\nit defaults one step louder than the console (`debug`); a release\nbuild defaults to `info`, like the console. `GIRPR_LOG_FILE_LEVEL`\nsays otherwise when this flag is absent. The two levels are separate\nbecause they answer separate questions, and a run that wants a quiet\nconsole and a detailed file should not have to choose.",
             log_file = "Where the log file goes.\n\nIn a **release** build the default is `logs/girpr_<timestamp>.log` in a\n`logs/` directory beside the executable; in a **debug** build there is\nno default and the file is written only because this flag named it.\n`GIRPR_LOG_FILE` names one when this flag does not. Missing parent\ndirectories are created. A file that cannot be opened is a stderr\nwarning, never a failure.",
             no_log_file = "Write no log file at all.\n\nThe console is unaffected: this turns off the *file*, which is where a\nrun is read afterwards, and not the console, which is where a run is\nwatched while it happens.\n\nA release build writes a log file by default and this turns that off;\na debug build writes none by default and this says so explicitly.\nIt cannot be combined with `--log-file`: the two say opposite things\nabout the same file, and a usage error says so rather than one of them\nsilently winning.",
-            output = "How stdout is written: one human `key=value` line per record, or one JSON\nobject per line (NDJSON) carrying the same records in the same order. Only\nstdout is affected — diagnostics stay on stderr as `tracing` events either\nway — and `--log-file`, if given, carries the same rendered lines.",
+            output = "How stdout is written: one human `key=value` line per record, or one JSON\nobject per line (NDJSON) carrying the same records in the same order. Only\nstdout is affected — diagnostics stay on stderr as `tracing` events either\nway. `--log-file`, if given, carries each rendered line as the message of\na `tracing` record under the text formatter's timestamp/level/target\nprefix, so its lines are not byte-identical to the stdout lines.",
         };
         possible_values = {
             text = "One human-readable `key=value` line per record: `SUMMARY total=0 …`. The default, and the format every doc example and golden line is written against",
@@ -157,9 +163,11 @@ pub struct Args {
 
     /// Audio languages to keep (repeatable). If omitted, keeps current selection
     /// (falls back to `en-us` if the scan file is missing). Use `--audio none`
-    /// for game-only (no audio); it overwrites the scan file with an empty list.
-    /// `none` cannot be mixed with language codes. Surrounding whitespace on
-    /// a value is ignored.
+    /// for game-only (no audio); in a writable run it overwrites the scan file
+    /// with an empty list. `--dry-run`, `--check-only` and `--print-plan` write
+    /// nothing, so the scan file is left untouched there; `--purge-only`
+    /// without `--dry-run` overwrites it before purging. `none` cannot be
+    /// mixed with language codes. Surrounding whitespace on a value is ignored.
     #[arg(long = "audio")]
     pub audio: Vec<String>,
 
@@ -210,7 +218,9 @@ pub struct Args {
 
     /// Refuse the run (exit 5) if the plan touches more than N files. `0` is a
     /// valid ceiling, not a usage error. Checked *after* `--include`, so it
-    /// means "the files the scope selected".
+    /// means "the files the scope selected". Under `--with-persistent`,
+    /// persistent files join this count, so a base plan that fits on its own
+    /// can still refuse.
     #[arg(long, value_name = "N")]
     pub max_files: Option<u64>,
 
@@ -224,7 +234,9 @@ pub struct Args {
     /// bytes, and hard-stop mid-flight if reuse falls back to more than the
     /// estimate predicted. The estimate counts only what the local chunk map
     /// cannot supply, so a ceiling set to the estimate still stops a run whose
-    /// reuse path breaks. Does not bound metadata or manifest traffic.
+    /// reuse path breaks. Under `--with-persistent`, each persistent file's
+    /// full size joins that figure, so a base plan that fits on its own can
+    /// still refuse. Does not bound metadata or manifest traffic.
     #[arg(long, value_name = "N")]
     pub max_download_bytes: Option<u64>,
 
@@ -322,7 +334,9 @@ pub struct Args {
     pub dry_run: bool,
 
     /// Print the whole plan (`PLAN files=… est_download_bytes=… purge_files=…`)
-    /// to stdout and exit 0 without repairing, purging or bumping anything.
+    /// to stdout and exit 0 without repairing, purging or bumping anything —
+    /// unless a ceiling trips first: ceilings are checked before the plan is
+    /// published, and a tripped one refuses (exit 5) instead.
     /// NOT an offline mode: the plan *is* the manifest, so this still fetches
     /// the API and the manifests, exactly as any other run does.
     /// One run mode only: cannot be combined with `--check-only` or
@@ -333,7 +347,9 @@ pub struct Args {
     /// Also write the per-file plan detail to this file as JSON
     /// `{repair:[{rel,size,chunks_total,est_download_bytes,mode,extra_bytes}],purge:[{rel,size}]}`.
     /// `mode` is `inplace` or `temp`; `extra_bytes` is the extra disk the file
-    /// needs beyond the install.
+    /// needs beyond the install. `persistent` is present only under
+    /// `--with-persistent`, as
+    /// `{files,bytes,scan_excludes_persistent,scope,assets,markers,mirrors}`.
     /// Implies nothing: use it with `--print-plan`, or on its own to dump the
     /// plan of a run that does the work.
     #[arg(long, value_name = "FILE")]
@@ -606,10 +622,11 @@ impl Args {
 /// `--jobs` bounds in-flight file tasks, not worker threads: each file task
 /// does synchronous disk I/O, so admitting more tasks than logical CPUs can
 /// contend for the disk without adding throughput. The runtime itself is sized
-/// to `max(parallelism, jobs + 1)`, so it keeps a worker free for timers and
-/// network polling; this warning is about oversubscription, not starvation. It
-/// is a warning rather than a refusal because an oversized window can still be
-/// a deliberate choice.
+/// from the host alone (`available.max(2).saturating_add(1)` in the binary),
+/// never from `--jobs`: file tasks run on the blocking pool, so a wide file
+/// window neither grows nor starves the worker set, and this warning is about
+/// oversubscription, not starvation. It is a warning rather than a refusal
+/// because an oversized window can still be a deliberate choice.
 ///
 /// `requested` is the flag's value, not the default: `None` means the user did
 /// not ask for a window at all, and the default is never warned about. A small
@@ -889,11 +906,12 @@ mod tests {
         assert!(warning.contains("--jobs 8"), "{warning}");
         assert!(warning.contains("4 logical CPUs"), "{warning}");
         assert!(warning.contains("not worker threads"), "{warning}");
-        // The runtime is sized to `max(parallelism, jobs + 1)`, so a file task
-        // never outnumbers a worker; the warning is about CPU oversubscription.
+        // The runtime is sized from the host alone and file tasks run on the
+        // blocking pool, so the file window is never bounded by the worker
+        // count; the warning is about CPU oversubscription, not starvation.
         assert!(
             !warning.contains("more file tasks than workers"),
-            "the warning must not claim the runtime has fewer workers than the file window: \
+            "the warning must not claim the runtime sizes its workers to the file window: \
              {warning}"
         );
 
@@ -943,6 +961,21 @@ mod tests {
         assert!(
             long.contains(&format!("[default: {DEFAULT_JOBS}]")),
             "the default annotation names the applied default:\n{long}"
+        );
+        // The help states the jobs × chunk-window product honestly: chunks
+        // inside one file are not simply sequential, so the peak in-flight
+        // write count is the two windows multiplied, not either one alone.
+        assert!(
+            long.contains("--jobs × --chunk-window"),
+            "the help names the multiplied peak:\n{long}"
+        );
+        assert!(
+            long.contains(&format!("defaults {DEFAULT_JOBS} × {CHUNK_FETCH_WINDOW}")),
+            "the help names the default product:\n{long}"
+        );
+        assert!(
+            !long.contains("chunks inside a file are sequential"),
+            "the help must not claim chunks inside a file are simply sequential:\n{long}"
         );
     }
 
