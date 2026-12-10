@@ -29,7 +29,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 18 | Dangling-link escape in `contained_join` | P-01 | done | Accepted as-is (review added deeper-parent pin) |
 | 19 | Stale sweep: case-folded exemption, keep-set, delete ceiling | P-02, P-09, P-10 | done | Reviewed and accepted as-is |
 | 20 | Persistent placement/relocation case determinism | P-03, P-14 | pending review | Fix reported; awaiting checkpoint review |
-| 21 | Post-phase scope checks and overwrite safety | P-04, P-05, P-07 | pending | |
+| 21 | Post-phase scope checks and overwrite safety | P-04, P-05, P-07 | pending review | Fix reported; awaiting checkpoint review |
 | 22 | Purge keep-set balance: hotfix assets vs over-kept orphans | P-06, P-11 | pending | Decision point in task file |
 | 23 | Path-shape, `config.ini` and BOM leaf leftovers | P-08, P-12, P-13, P-15, P-16, P-17 | pending | P-17 may close as documented |
 | 24 | Contradictory mode flags are a usage error | C-01 | pending | |
@@ -153,6 +153,10 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-78 | 20 | Apply first-wins folded dedup to plan mirrors if case-colliding mirror descriptors are a concern; not done inline | open |
 | FU-79 | 20 | Byte-exact relocation of non-UTF-8 AV files not implemented (now safely left in place); revisit only if stranded cleanup wanted | open |
 | FU-80 | 20 | Other lossy-rel walk sites (purge/audio keys) left untouched per scope; separate acknowledged concern | open |
+| FU-81 | 21 | Check-only verify_persistent shares refresh helper without scope re-check; aligning check with publish is a contract call | open |
+| FU-82 | 21 | Audio compare-then-publish has inherent TOCTOU window between comparison and rename/persist | open |
+| FU-83 | 21 | Dry run lists would-move for differing existing destination though real run would refuse; alignment optional | open |
+| FU-84 | 21 | Audio move now hashes both files when destination exists; cost only in existing-destination case | open |
 | FU-72 | 19 | Refresh stale-sweep ceiling node in REPAIR_FLOW (derived atlas; may be covered by documentation sweep) | open |
 | FU-73 | 19 | Consider charging stale total in plan-phase preflight instead of execute-phase sink; not done inline | open |
 | FU-74 | 19 | Cumulative run-wide delete bound vs per-pass is a contract decision beyond this task; not done inline | open |
