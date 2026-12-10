@@ -1002,12 +1002,14 @@ something is at the name: if the claim was taken away and another run took the
 name and published there, the copy is not landed on it either, and that run's
 copy is left alone.
 
-Dropping a claim retries a removal that fails transiently a few times and
-then **warns** about one that still fails, rather than failing silently: a
-removal that will not go leaves the claim behind — an empty file under
-`girpr-cache-backup-<ts>` — and the name is one the bound reads as a
-published copy. It counts towards
-the bound, and it can be the one the bound keeps in place of a whole copy.
+Dropping a claim retries a removal that fails transiently a few times; a
+removal that still will not go **renames the claim aside** under the working
+prefix `girpr-cache-partial-<ts>`, so the empty leftover is not a name the
+bound reads as a published copy: it never counts towards the bound and is
+never the one the bound keeps in place of a whole copy. Only a claim that
+can neither be removed nor renamed aside is left behind — an empty file
+under `girpr-cache-backup-<ts>`, which the bound does read as a published
+copy — and that leftover is **warned** about rather than failing silently.
 
 That check and the rename that follows it are two calls, and there is no
 portable rename that is conditional on the name holding this run's claim, so
@@ -1022,7 +1024,11 @@ what it is rather than by what it is called, so a claim taken away in between
 is still removed. The same goes for the claim a file copy drops when its
 rename does not land — the name is asked about again first, so another run's
 published copy is left alone, and the gap between the ask and the removal
-cannot be closed. These gaps are only reachable on a filesystem that cannot
+cannot be closed. Renaming a claim aside after its removal retries fail is
+two calls the same way — the name is asked about again immediately before
+the rename, onto a working name claimed exclusively first, so the rename
+can only ever replace that claimed name — and its gap cannot be closed
+either. These gaps are only reachable on a filesystem that cannot
 lock a file, because the record below keeps a bound — and another publisher —
 off the name until the run opens the folder's cache.
 
@@ -1127,12 +1133,16 @@ leave that copy's record behind — `girpr-cache-hold-backup-<ts>` or
 says nothing: the next bound takes the copy like any other copy and reclaims
 the record with it.
 
-A publish that could not land its copy can leave the **claim** behind — an
-empty file under `girpr-cache-backup-<ts>` — because the claim's removal can
-fail even after its retries (it is warned about when it does). It is tool state and is never mirrored
-as content. The bound reads
-the name as a published copy, so it counts towards the bound and the bound
-reclaims it like any other copy once the folder is over its bound.
+A publish that could not land its copy can leave the **claim** behind,
+because the claim's removal can fail even after its retries. The claim is
+then renamed aside under the working prefix `girpr-cache-partial-<ts>`:
+it is tool state and is never mirrored as content, and no bound ranges
+over a working name, so the bound never counts it. Only a claim that can
+neither be removed nor renamed aside stays where it was — an empty file
+under `girpr-cache-backup-<ts>` — and that leftover is warned about. The
+bound reads that name as a published copy, so it counts towards the bound
+and the bound reclaims it like any other copy once the folder is over its
+bound.
 
 ### `--dry-run`
 

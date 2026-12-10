@@ -445,10 +445,14 @@ on disk. It also means the bound's count is a count of whole copies: it never
 keeps a half-written one in place of a good one.
 
 The one name in a list that can hold no copy at all is a **claim left
-behind**: dropping a claim is best-effort, so a removal that fails leaves an
-empty file under a published prefix, and the bound reads that name as a
-published copy. It counts towards the bound, and it may be the one the bound
-keeps in place of a whole copy.
+behind**: a removal that fails after its retries renames the claim aside
+under the working prefix, where no bound ranges over it, so the leftover
+empty file is never counted as a published copy and never kept by a bound
+in place of a whole copy. Only a claim that can neither be removed nor
+renamed aside stays under a published prefix, where the bound reads that
+name as a published copy: it counts towards the bound, and it may be the
+one the bound keeps in place of a whole copy. That leftover is warned
+about.
 
 **The working name is scratch, and it goes.** A file copy is linked into
 place, so the published name and the working name are two names for one copy,
@@ -467,9 +471,13 @@ is renamed onto a name it claims first there — the name is briefly empty, and
 the copy lands on it as long as the platform's rename can replace what is at
 a name. Where it cannot, the copy never lands there: the publish fails
 loudly, the claim is dropped and the name left free, and the run reports the
-failure rather than a backup that is not on disk. The drop is best-effort:
-its error is ignored, so a removal that fails leaves the claim behind, and
-the name is then not free after all. A file copy does not drop its claim
+failure rather than a backup that is not on disk. The drop's removal is
+retried, and a removal that still fails renames the claim aside under the
+working prefix — onto a name claimed exclusively first, so the rename can
+only replace that claimed name — leaving the published name free and the
+leftover outside every bounded list. Only a claim that can neither be
+removed nor renamed aside stays under the published prefix, and that
+leftover is warned about. A file copy does not drop its claim
 and try again: a rename of a file replaces whatever is at the name, so a
 second try could put the copy over another run's published copy — and the
 only platform whose rename cannot replace anything at all is the one where

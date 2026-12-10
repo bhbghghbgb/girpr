@@ -45,9 +45,10 @@ use super::super::open::{CacheHooks, Claim, PublishHooks};
 /// copies, and a working name is not one of them: a working name is a copy
 /// that is still being made, and a bound that could select it could take the
 /// copy another run is making there — the one thing the publish exists to
-/// prevent. So a working name left behind — a run killed mid-copy, or a
-/// removal that failed after the copy was published — stays in the folder
-/// until it is removed by hand.
+/// prevent. So a working name left behind — a run killed mid-copy, a
+/// removal that failed after the copy was published, or a claim that would
+/// not be removed and was renamed aside (see [`drop_the_claim`]) — stays in
+/// the folder until it is removed by hand.
 pub(crate) const WORK_PREFIX: &str = "girpr-cache-partial-";
 
 impl<H: PublishHooks> FsPublisher<H> {
@@ -269,12 +270,14 @@ pub(crate) enum PublishError {
 /// the name still holds it: a name another run has taken over holds that
 /// run's copy, and that copy is not this run's to remove.
 ///
-/// The removal is retried briefly and a lasting failure is warned about, so
-/// it is not silent — but it stays best-effort in the sense that only the
-/// publish's own failure is reported as the run's failure: a removal that
-/// still fails leaves the claim behind, and the name is then not free
-/// after all. The leftover is an empty file under a published prefix, which
-/// the bound reads as a published copy.
+/// The removal is retried briefly, and a removal that still fails does not
+/// leave the claim under the published name: the claim is renamed aside
+/// under the working prefix, which no bound ranges over, so the published
+/// name is left free and the leftover empty file is never counted as a
+/// published copy. Only a claim that can neither be removed nor renamed
+/// aside stays under the published prefix, and that is warned about so it
+/// is not silent — but either way only the publish's own failure is
+/// reported as the run's failure.
 fn publish_file(work: &Path, cand: &Path) -> Result<(), PublishError> {
     match link_file(work, cand) {
         Ok(()) => {
@@ -333,8 +336,9 @@ fn publish_file(work: &Path, cand: &Path) -> Result<(), PublishError> {
                     // take. It is dropped only while the name still holds
                     // it — a name another run has taken over holds that run's
                     // copy, and that copy is not this run's to remove. The
-                    // removal is retried and its lasting failure warned
-                    // about; a claim that still will not go is left behind.
+                    // removal is retried; a claim that still will not go is
+                    // renamed aside under the working prefix, so no bound
+                    // counts it as a published copy.
                     drop_the_claim(cand, &claim);
                     Err(PublishError::Io(e))
                 }
@@ -557,21 +561,24 @@ fn claim_is_in_place(cand: &Path, claim: &NameClaim) -> bool {
 /// happens between removal attempts too, so a claim taken over while a
 /// removal is being retried is left alone from that attempt on.
 ///
-/// **The removal is retried, then warned about.** A removal that fails
-/// transiently — a sharing lock another process holds for a moment, the
-/// usual shape on a filesystem where removals contend — is tried again a
-/// few times before it is given up on, and giving up is logged rather than
-/// silent. The answer is still about the name and not about the removal: a
-/// removal that fails every time leaves the claim behind — an empty file
-/// under a published prefix — and the bound reads that name as a published
-/// copy: it counts towards the bound, and it may be the one the bound keeps
-/// in place of a whole copy. The publish has already failed loudly by then,
-/// so the warning is the only trace that the *name* is not free.
+/// **A removal that will not go renames the claim aside.** A removal that
+/// fails transiently — a sharing lock another process holds for a moment,
+/// the usual shape on a filesystem where removals contend — is tried again
+/// a few times before it is given up on. Giving up on the removal does not
+/// leave the claim where it is: the claim is renamed under
+/// [`WORK_PREFIX`], a name no bound ranges over, so the leftover empty
+/// file is never counted as a published copy and never kept by a bound in
+/// place of a whole copy, and the published name is left free for the next
+/// run. Only a claim that can neither be removed nor renamed aside stays
+/// under the published prefix, and that leftover is logged rather than
+/// silent: the publish has already failed loudly by then, so the warning
+/// is the only trace that the *name* is not free.
 ///
-/// The ask and the removal are two calls, so a takeover in between is still
-/// in reach: there is no portable call that removes a claim by what it is
-/// rather than by what it is called. The gap is therefore one syscall wide,
-/// and it cannot be closed. It is reachable only where the filesystem cannot
+/// The ask and the removal are two calls, and so are the ask and the rename
+/// aside, so a takeover in between is still in reach either way: there is
+/// no portable call that removes or moves a claim by what it is rather
+/// than by what it is called. The gap is therefore one syscall wide, and
+/// it cannot be closed. It is reachable only where the filesystem cannot
 /// lock a file: a record a live run holds keeps a bound off the name until
 /// the run opens its cache.
 pub(crate) fn drop_the_claim(cand: &Path, claim: &NameClaim) -> bool {
@@ -594,16 +601,97 @@ pub(crate) fn drop_the_claim(cand: &Path, claim: &NameClaim) -> bool {
         }
     }
     if let Some(e) = last_err {
-        warn!(
-            path = %cand.display(),
-            error = %e,
-            "the claim of a copy that did not land could not be removed; the empty claim is left under a published name and counts as a published copy"
-        );
+        // The removal will not go, so the claim is renamed aside under a
+        // working name before it is given up on: the bound ranges over the
+        // published prefixes only, so a claim under a working prefix is
+        // never counted as a published copy, and the published name is
+        // free for the next run either way.
+        match move_the_claim_aside(cand, claim) {
+            // Moved aside: the published name no longer holds the claim.
+            Ok(true) => {}
+            // No longer ours to move: the name was taken over, and what is
+            // there now is not this run's to move.
+            Ok(false) => return false,
+            Err(aside_err) => {
+                warn!(
+                    path = %cand.display(),
+                    error = %e,
+                    aside_error = %aside_err,
+                    "the claim of a copy that did not land could not be removed or moved aside; the empty claim is left under a published name and counts as a published copy"
+                );
+            }
+        }
     }
     true
 }
 
-/// How many times dropping a claim tries the removal before warning.
+/// Rename a claim that would not be removed under a working name.
+///
+/// The destination is **claimed first**, with the same exclusive creation a
+/// working copy uses: a rename replaces whatever is at its destination, so
+/// the rename may only ever land on a name this run claimed and holds
+/// empty — never on a name another run picked, whose copy or claim it
+/// would replace. The name is asked about again immediately before the
+/// rename, so a claim taken over while the destination was being claimed
+/// is left alone; the gap between that ask and the rename is the same
+/// one-syscall gap the removal has.
+///
+/// The rename is within the claim's own folder, onto a name claimed by the
+/// same exclusive create that made the claim itself, so it needs nothing
+/// the claim's creation did not already need: no link and no lock. A
+/// filesystem where even that rename fails keeps the claim where it is,
+/// and the caller warns about the leftover.
+///
+/// The answer is whether the name was moved: `Ok(false)` says the name no
+/// longer held this run's claim when it was asked, so there was nothing
+/// this run's to move.
+fn move_the_claim_aside(cand: &Path, claim: &NameClaim) -> std::io::Result<bool> {
+    if !claim_is_in_place(cand, claim) {
+        return Ok(false);
+    }
+    let parent = cand
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let aside = ClaimedTemp::claim(parent, WORK_PREFIX, "")?.keep()?;
+    if !claim_is_in_place(cand, claim) {
+        let _ = std::fs::remove_file(&aside);
+        return Ok(false);
+    }
+    match rename_claim_aside_file(cand, &aside) {
+        Ok(()) => Ok(true),
+        Err(e) => {
+            let _ = std::fs::remove_file(&aside);
+            Err(e)
+        }
+    }
+}
+
+/// Rename a claim file under its claimed working name.
+///
+/// This is a plain rename within one folder, deliberately not
+/// [`rename_onto`]: that seam models the publish rename failing, and a
+/// claim that would not be removed is moved aside by a rename that really
+/// happens. A rename that fails is not something a test can make the same
+/// way on every platform, so the failure is injected here under
+/// `#[cfg(test)]`: with the switch on, the rename fails the way it fails
+/// when the file will not move.
+fn rename_claim_aside_file(cand: &Path, aside: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    if CLAIM_ASIDE_UNAVAILABLE.with(|f| f.get()) {
+        return Err(std::io::Error::other("this file cannot be renamed aside"));
+    }
+    std::fs::rename(cand, aside)
+}
+
+// The test-only switch that makes renaming a claim aside fail.
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static CLAIM_ASIDE_UNAVAILABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// How many times dropping a claim tries the removal before moving the
+/// claim aside.
 ///
 /// The retry is for the transient shape only — a sharing lock held for a
 /// moment by another process. Three tries with a short pause between them

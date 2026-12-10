@@ -32,13 +32,15 @@
 //! needs no claim, and with a lock the record below keeps a bound off the
 //! claim until the run opens the folder's cache.
 //!
-//! **The drop is retried, then warned about.** A removal that fails
-//! transiently is tried again a few times; a removal that still fails is
-//! logged, and leaves the claim behind — an empty file under a published
-//! prefix — which the bound reads as a published copy: it counts towards
-//! the bound, and it may be the one the bound keeps in place of a whole
-//! copy. The publish itself has already failed loudly by then, so the
-//! warning is what stops the leftover name from being a silent one.
+//! **The drop is retried, and a lasting failure renames the claim aside.**
+//! A removal that fails transiently is tried again a few times; a removal
+//! that still fails renames the claim under the working prefix instead, so
+//! the empty leftover is never counted as a published copy and is never
+//! the one a bound keeps in place of a whole copy. Only a claim that can
+//! neither be removed nor renamed aside is left under a published prefix,
+//! and that leftover is logged: the publish itself has already failed
+//! loudly by then, so the warning is what stops the leftover name from
+//! being a silent one.
 //!
 //! **The ask and the removal are two calls as well**, and there is no
 //! portable call that removes a claim by what it is rather than by what it
@@ -133,9 +135,9 @@ pub(super) use super::backup::copy_aside;
 
 #[cfg(test)]
 pub(super) use super::backup::{
-    CLAIM_REMOVAL_UNAVAILABLE, LINKING_UNAVAILABLE, NameClaim, REMOVAL_UNAVAILABLE,
-    RENAME_UNAVAILABLE, WORK_PREFIX, arm_publish_gate, candidate_name, claim_sibling,
-    drop_the_claim, publish_gate,
+    CLAIM_ASIDE_UNAVAILABLE, CLAIM_REMOVAL_UNAVAILABLE, LINKING_UNAVAILABLE, NameClaim,
+    REMOVAL_UNAVAILABLE, RENAME_UNAVAILABLE, WORK_PREFIX, arm_publish_gate, candidate_name,
+    claim_sibling, drop_the_claim, publish_gate,
 };
 
 /// The cross-process half of a publish, seen by the filesystem mechanics
@@ -1854,20 +1856,18 @@ mod tests {
         );
     }
 
-    /// A publish whose claim cannot be dropped fails, and the empty claim
-    /// is left behind under a published name — warned about, after the
-    /// retries, rather than silently.
+    /// A publish whose claim cannot be removed fails, and the empty claim
+    /// is renamed aside under the working prefix, where no bound counts it.
     ///
     /// The rename does not land, so the publish fails the run either way;
-    /// dropping the claim is the second failure, and it is the one with no
-    /// portable remedy: the removal is retried a few times and then warned
-    /// about, and the claim stays. What remains is the documented shape —
-    /// an empty file under a published prefix, which the bound reads as a
-    /// published copy and counts — left behind by a run that has already
-    /// reported its failure, so the leftover is never the run's only word
-    /// on the matter.
+    /// dropping the claim is the second failure. The removal is retried a
+    /// few times and still will not go, so the claim is renamed aside
+    /// under the working prefix: the published name is free for the next
+    /// run, and the leftover is an empty file no bound ranges over — left
+    /// behind by a run that has already reported its failure, so the
+    /// leftover is never the run's only word on the matter.
     #[test]
-    fn a_publish_whose_claim_cannot_be_dropped_fails_and_leaves_the_empty_claim() {
+    fn a_publish_whose_claim_cannot_be_removed_fails_and_moves_the_empty_claim_aside() {
         let t = girpr_tempdir::TempDir::new("girsync_cache", "claim_stuck");
         let dir = t.subdir("w");
         let db = dir.join("girpr-cache");
@@ -1880,6 +1880,84 @@ mod tests {
         LINKING_UNAVAILABLE.with(|f| f.set(false));
         RENAME_UNAVAILABLE.with(|f| f.set(false));
         CLAIM_REMOVAL_UNAVAILABLE.with(|f| f.set(false));
+
+        assert!(
+            format!("{err:#}").contains("publish"),
+            "the failure names the publish: {err:#}"
+        );
+        let names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with(BACKUP_PREFIX))
+            .collect();
+        assert!(
+            names.is_empty(),
+            "and the claim that would not drop is not left under the published prefix: {names:?}"
+        );
+        let working = working_under(&dir);
+        assert_eq!(
+            working.len(),
+            1,
+            "the claim is renamed aside under the working prefix, and it is the only working name: {working:?}"
+        );
+        assert_eq!(
+            std::fs::read(dir.join(&working[0])).unwrap(),
+            b"",
+            "and it is the empty claim, not a copy"
+        );
+
+        // The bound does not count the claim moved aside. The claim's
+        // published stamp would have been the newest name in the folder,
+        // so a bound that counted it would keep it and take both whole
+        // copies below; keeping the newer whole copy proves the moved
+        // claim spent none of the bound.
+        let older = dir.join(format!("{BACKUP_PREFIX}20240101T000000.000000Z"));
+        let newer = dir.join(format!("{BACKUP_PREFIX}20240102T000000.000000Z"));
+        std::fs::write(&older, b"old").unwrap();
+        std::fs::write(&newer, b"newer").unwrap();
+
+        retain_copies(&db, NonZeroUsize::new(1).unwrap()).unwrap();
+
+        assert!(!older.exists(), "the oldest whole copy is gone");
+        assert!(
+            newer.exists(),
+            "the newest whole copy is kept: the claim moved aside is not one of the N"
+        );
+        assert!(
+            dir.join(&working[0]).exists(),
+            "and the claim moved aside is left alone by the bound"
+        );
+    }
+
+    /// A publish whose claim can neither be removed nor renamed aside
+    /// fails, and the empty claim is left behind under a published name —
+    /// warned about, after the retries and the rename aside, rather than
+    /// silently.
+    ///
+    /// The rename does not land, so the publish fails the run either way;
+    /// dropping the claim is the second failure, and moving it aside is
+    /// the third. With all three out, what remains is the old documented
+    /// shape — an empty file under a published prefix, which the bound
+    /// reads as a published copy and counts — left behind by a run that
+    /// has already reported its failure, so the leftover is never the
+    /// run's only word on the matter.
+    #[test]
+    fn a_publish_whose_claim_cannot_be_disposed_of_fails_and_leaves_the_empty_claim() {
+        let t = girpr_tempdir::TempDir::new("girsync_cache", "claim_stuck_aside");
+        let dir = t.subdir("w");
+        let db = dir.join("girpr-cache");
+        std::fs::write(&db, b"the cache bytes").unwrap();
+
+        LINKING_UNAVAILABLE.with(|f| f.set(true));
+        RENAME_UNAVAILABLE.with(|f| f.set(true));
+        CLAIM_REMOVAL_UNAVAILABLE.with(|f| f.set(true));
+        CLAIM_ASIDE_UNAVAILABLE.with(|f| f.set(true));
+        let err = backup_db(&db).expect_err("a publish that does not land fails");
+        LINKING_UNAVAILABLE.with(|f| f.set(false));
+        RENAME_UNAVAILABLE.with(|f| f.set(false));
+        CLAIM_REMOVAL_UNAVAILABLE.with(|f| f.set(false));
+        CLAIM_ASIDE_UNAVAILABLE.with(|f| f.set(false));
 
         assert!(
             format!("{err:#}").contains("publish"),
