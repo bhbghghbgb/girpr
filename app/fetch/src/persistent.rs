@@ -288,7 +288,24 @@ pub fn parse_manifest(descriptor: &ManifestDescriptor, raw: &[u8]) -> Result<Vec
 // ---------------------------------------------------------------------------
 
 /// Hook charging a publish just before the bytes land; `false` aborts it.
+///
+/// The argument is the verified byte count about to be published. Returning
+/// `true` commits the charge: the caller takes responsibility for exactly
+/// those bytes, and [`PublishRefundHook`] gives them back if the publish
+/// route then fails before any byte lands. Returning `false` refuses the
+/// publish and leaves nothing committed: a charge the hook itself made
+/// before deciding to refuse is the hook's own to undo, because the refund
+/// hook is never called for a refused publish.
 pub type BeforePublishHook = Arc<dyn Fn(u64) -> bool + Send + Sync>;
+/// Hook giving a committed publish charge back when no byte landed.
+///
+/// Invoked once, with the charged byte count, when a publish route fails
+/// before its bytes reach their destination: the atomic publish failing
+/// leaves the target untouched and removes its temp, and a failed temp
+/// `keep()` leaves nothing at the sibling. Never invoked when the charge
+/// was refused, when the publish succeeded, or when the bytes landed but
+/// the mandatory re-read then failed — landed bytes keep their charge.
+pub type PublishRefundHook = Arc<dyn Fn(u64) + Send + Sync>;
 /// Test seam run after a publish, before the mandatory re-read.
 pub type AfterPublishHook = Arc<dyn Fn(&Path) + Send + Sync>;
 
@@ -308,7 +325,16 @@ pub struct DownloadRequest<'a> {
     /// target cannot be opened). Returning `false` aborts with the typed
     /// [`WriteCeilingStopped`] signal. Production charges its write meters
     /// here so a ceiling cannot be crossed by a file that has already landed.
+    /// `true` commits the charge; `false` must leave nothing committed (see
+    /// [`BeforePublishHook`]).
     pub before_publish: Option<BeforePublishHook>,
+    /// Give-back seam paired with `before_publish`: when the charge committed
+    /// but the publish route fails before any byte lands — the atomic publish
+    /// or the temp-sibling `keep()` — this runs once with the charged count
+    /// before the error returns, so the caller's meters only keep bytes that
+    /// landed (see [`PublishRefundHook`]). `None` reports nothing, leaving a
+    /// committed charge in place.
+    pub publish_refund: Option<PublishRefundHook>,
     /// Test seam: runs after the atomic publish, before the mandatory re-read.
     /// Production leaves this `None`.
     pub after_publish: Option<AfterPublishHook>,
@@ -339,6 +365,7 @@ impl<'a> DownloadRequest<'a> {
             target,
             attempts: ATTEMPTS,
             before_publish: None,
+            publish_refund: None,
             after_publish: None,
             consumed: None,
         }
@@ -736,26 +763,47 @@ fn can_open_for_write(path: &Path) -> bool {
     std::fs::OpenOptions::new().write(true).open(path).is_ok()
 }
 
+/// Give a committed charge back through `refund`: the publish route failed
+/// before any byte landed, so no figure may keep the charged bytes.
+fn refund_committed_charge(refund: &Option<PublishRefundHook>, charged: bool, bytes: u64) {
+    if charged && let Some(refund) = refund {
+        refund(bytes);
+    }
+}
+
 /// Publish a verified temp file and re-read the result. The caller's charge,
 /// when present, runs before either publish route; its `after_publish` hook
 /// runs between publish and re-read so a test can corrupt the published bytes
 /// and prove the second gate catches them.
+///
+/// A committed charge is refunded through `publish_refund` exactly when the
+/// publish route fails before landing bytes: the temp `keep()` failing
+/// persists nothing at the sibling, and the atomic publisher removes its
+/// temp and leaves the target untouched on any failure before its rename.
+/// Once bytes have landed — a kept temp sibling, or a published target — a
+/// re-read that cannot open the file or whose digest no longer matches
+/// keeps the charge: the bytes are in the install either way.
 fn publish_verified(
     row: &PersistentRow,
     target: &Path,
     fetched: FetchedTemp,
     before_publish: Option<BeforePublishHook>,
+    publish_refund: Option<PublishRefundHook>,
     after_publish: Option<AfterPublishHook>,
 ) -> Result<DownloadOutcome> {
     let bytes = fetched.digest.size;
     let mut temp = fetched.file;
     // Charge before the bytes land: in the normal path this is immediately
     // before `write_atomic_with`, and in the temp fallback it is before
-    // `keep()` publishes at the sibling. A refusal leaves nothing published.
-    if let Some(charge) = before_publish
-        && !charge(bytes)
-    {
-        return Err(anyhow::Error::new(WriteCeilingStopped));
+    // `keep()` publishes at the sibling. A refusal leaves nothing published
+    // and nothing committed to refund: the charge hook undoes any partial
+    // charge of its own before returning `false`.
+    let mut charged = false;
+    if let Some(charge) = &before_publish {
+        if !charge(bytes) {
+            return Err(anyhow::Error::new(WriteCeilingStopped));
+        }
+        charged = true;
     }
     if target.exists() {
         // A failed clear is not fatal: the verified temp sibling is still a
@@ -769,26 +817,43 @@ fn publish_verified(
         }
     }
     if target.exists() && !can_open_for_write(target) {
-        let (kept, path) = temp
-            .keep()
-            .context("keep verified hotfix at its temp path")?;
+        // Nothing landed at the sibling when `keep()` fails; the error's
+        // temp file is dropped with it, removing the bytes. Give the
+        // committed charge back before returning.
+        let (kept, path) = match temp.keep().context("keep verified hotfix at its temp path") {
+            Ok(pair) => pair,
+            Err(e) => {
+                refund_committed_charge(&publish_refund, charged, bytes);
+                return Err(e);
+            }
+        };
         drop(kept);
+        // The bytes landed at the kept sibling: a re-read failure below
+        // keeps the charge.
         if !verify_path(row, &path)? {
             bail!("verified temp failed its re-read at {}", path.display());
         }
         return Ok(DownloadOutcome::TempFallback { path, bytes });
     }
 
-    write_atomic_with(target, false, |writer| {
+    // The atomic publisher writes beside the target and renames over it; any
+    // failure before the rename removes its temp and leaves the target as it
+    // was, so nothing landed and the committed charge is given back.
+    if let Err(e) = write_atomic_with(target, false, |writer| {
         let file = temp.as_file_mut();
         file.seek(SeekFrom::Start(0))?;
         io::copy(file, writer)?;
         Ok(())
     })
-    .with_context(|| format!("publish hotfix {}", target.display()))?;
+    .with_context(|| format!("publish hotfix {}", target.display()))
+    {
+        refund_committed_charge(&publish_refund, charged, bytes);
+        return Err(e);
+    }
     if let Some(hook) = after_publish {
         hook(target);
     }
+    // The publish landed: a re-read failure below keeps the charge.
     if !verify_path(row, target)? {
         bail!(
             "post-publish re-verify failed for {}; refusing to count the file as done",
@@ -827,6 +892,7 @@ pub async fn download_hotfix(request: DownloadRequest<'_>) -> Result<DownloadOut
         target,
         attempts,
         before_publish,
+        publish_refund,
         after_publish,
         consumed,
     } = request;
@@ -879,6 +945,7 @@ pub async fn download_hotfix(request: DownloadRequest<'_>) -> Result<DownloadOut
                     target,
                     fetched,
                     before_publish.clone(),
+                    publish_refund.clone(),
                     after_publish.clone(),
                 );
             }
@@ -911,7 +978,7 @@ mod tests {
     use girpr_dispatch::ManifestKind;
     use girpr_loopback_mock::{Reply, ScriptedServer};
     use girpr_tempdir::TempDir;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
     use std::time::Instant;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
@@ -1096,6 +1163,62 @@ mod tests {
             &http, backoff, &primary, &alternate, row, path,
         ))
         .await
+    }
+
+    /// Simulated paired write figures behind the charge/refund hooks: the
+    /// charge adds its bytes to both, the refund takes the same bytes back
+    /// off both, exactly as the production meters are charged and given back.
+    struct MeterHooks {
+        live: Arc<AtomicU64>,
+        settled: Arc<AtomicU64>,
+        refunds: Arc<AtomicUsize>,
+        refunded: Arc<AtomicU64>,
+    }
+
+    impl MeterHooks {
+        fn new() -> Self {
+            Self {
+                live: Arc::new(AtomicU64::new(0)),
+                settled: Arc::new(AtomicU64::new(0)),
+                refunds: Arc::new(AtomicUsize::new(0)),
+                refunded: Arc::new(AtomicU64::new(0)),
+            }
+        }
+
+        fn install(&self, request: &mut DownloadRequest<'_>) {
+            let live = Arc::clone(&self.live);
+            let settled = Arc::clone(&self.settled);
+            request.before_publish = Some(Arc::new(move |bytes: u64| {
+                live.fetch_add(bytes, Ordering::SeqCst);
+                settled.fetch_add(bytes, Ordering::SeqCst);
+                true
+            }));
+            let live = Arc::clone(&self.live);
+            let settled = Arc::clone(&self.settled);
+            let refunds = Arc::clone(&self.refunds);
+            let refunded = Arc::clone(&self.refunded);
+            request.publish_refund = Some(Arc::new(move |bytes: u64| {
+                refunds.fetch_add(1, Ordering::SeqCst);
+                refunded.fetch_add(bytes, Ordering::SeqCst);
+                live.fetch_sub(bytes, Ordering::SeqCst);
+                settled.fetch_sub(bytes, Ordering::SeqCst);
+            }));
+        }
+
+        fn figures(&self) -> (u64, u64) {
+            (
+                self.live.load(Ordering::SeqCst),
+                self.settled.load(Ordering::SeqCst),
+            )
+        }
+
+        fn refund_calls(&self) -> usize {
+            self.refunds.load(Ordering::SeqCst)
+        }
+
+        fn refunded_bytes(&self) -> u64 {
+            self.refunded.load(Ordering::SeqCst)
+        }
     }
 
     #[tokio::test]
@@ -1438,16 +1561,26 @@ mod tests {
         let seen = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let calls_charge = Arc::clone(&calls);
         let seen_charge = Arc::clone(&seen);
+        let refunds = Arc::new(AtomicUsize::new(0));
+        let refunds_hook = Arc::clone(&refunds);
         let mut request = DownloadRequest::new(&http, &backoff, &primary, &alternate, &row, &path);
         request.before_publish = Some(Arc::new(move |bytes: u64| {
             calls_charge.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             seen_charge.store(bytes, std::sync::atomic::Ordering::SeqCst);
             true
         }));
+        request.publish_refund = Some(Arc::new(move |_bytes: u64| {
+            refunds_hook.fetch_add(1, Ordering::SeqCst);
+        }));
         let outcome = download_hotfix(request).await.unwrap();
         assert_eq!(outcome, DownloadOutcome::Written { path, bytes: 64 });
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 64);
+        assert_eq!(
+            refunds.load(Ordering::SeqCst),
+            0,
+            "a landed publish never refunds its charge"
+        );
     }
 
     /// A refusal is the typed stop signal, not a download error: nothing is
@@ -1464,10 +1597,15 @@ mod tests {
         let backoff = BackoffPolicy::none();
         let seen = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let seen_charge = Arc::clone(&seen);
+        let refunds = Arc::new(AtomicUsize::new(0));
+        let refunds_hook = Arc::clone(&refunds);
         let mut request = DownloadRequest::new(&http, &backoff, &primary, &alternate, &row, &path);
         request.before_publish = Some(Arc::new(move |bytes: u64| {
             seen_charge.store(bytes, std::sync::atomic::Ordering::SeqCst);
             false
+        }));
+        request.publish_refund = Some(Arc::new(move |_bytes: u64| {
+            refunds_hook.fetch_add(1, Ordering::SeqCst);
         }));
         let err = download_hotfix(request).await.unwrap_err();
         assert_eq!(
@@ -1476,6 +1614,11 @@ mod tests {
             "a ceiling refusal is typed, not a generic download failure"
         );
         assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 64);
+        assert_eq!(
+            refunds.load(Ordering::SeqCst),
+            0,
+            "a refused charge was never committed, so the refund hook stays silent"
+        );
         assert!(!path.exists(), "a refused charge publishes nothing");
         let sibling_dir = dir.join("GenshinImpact_Data/Persistent/blocks/00");
         assert_eq!(
@@ -1976,5 +2119,112 @@ mod tests {
             consumed, 8,
             "two delivered bytes on each of the four dropped attempts"
         );
+    }
+
+    /// The atomic publisher refuses a trailing-dot target before writing
+    /// anything, after the charge committed: no byte landed and no temp
+    /// survives, so the committed charge is given back in full.
+    #[tokio::test]
+    async fn a_failed_atomic_publish_refunds_the_committed_charge() {
+        let server = ScriptedServer::start(vec![Reply::new(200, HOTFIX_A)]);
+        let dir = TempDir::new("girpr_test_fetch", "atomic_refund");
+        // A trailing-dot name is refused lexically by the atomic publisher,
+        // after the charge and before any byte lands.
+        let path = dir.join("11111111.blk.");
+        let http = client();
+        let row = fixture_row();
+        let primary = format!("{}/primary/a.blk", server.base());
+        let alternate = format!("{}/alternate/a.blk", server.base());
+        let backoff = BackoffPolicy::none();
+        let hooks = MeterHooks::new();
+        let mut request = DownloadRequest::new(&http, &backoff, &primary, &alternate, &row, &path);
+        hooks.install(&mut request);
+        let err = download_hotfix(request).await.unwrap_err();
+        let chain = format!("{err:#}");
+        assert!(
+            chain.contains("publish hotfix") && chain.contains("Windows-trailing dot or space"),
+            "{chain}"
+        );
+        assert_eq!(
+            hooks.refund_calls(),
+            1,
+            "the committed charge is given back once"
+        );
+        assert_eq!(hooks.refunded_bytes(), 64);
+        assert_eq!(
+            hooks.figures(),
+            (0, 0),
+            "settled/live return to their pre-charge values when nothing landed"
+        );
+        assert!(
+            !dir.join("11111111.blk").exists(),
+            "the aliased name was not published to"
+        );
+        assert_eq!(
+            std::fs::read_dir(dir.as_ref()).unwrap().count(),
+            0,
+            "no temp survives the failed publish"
+        );
+    }
+
+    /// A publish that landed but fails its re-read keeps the committed
+    /// charge: the bytes are in the install, tampered or not, so neither
+    /// figure gives them back.
+    #[tokio::test]
+    async fn a_re_read_mismatch_after_publish_keeps_the_committed_charge() {
+        let server = ScriptedServer::start(vec![Reply::new(200, HOTFIX_A)]);
+        let dir = TempDir::new("girpr_test_fetch", "reread_keeps_charge");
+        let path = target(&dir);
+        let http = client();
+        let row = fixture_row();
+        let primary = format!("{}/primary/a.blk", server.base());
+        let alternate = format!("{}/alternate/a.blk", server.base());
+        let backoff = BackoffPolicy::none();
+        let hooks = MeterHooks::new();
+        let mut request = DownloadRequest::new(&http, &backoff, &primary, &alternate, &row, &path);
+        hooks.install(&mut request);
+        request.after_publish = Some(Arc::new(|p: &Path| {
+            std::fs::write(p, b"tampered after publish").unwrap();
+        }));
+        let err = download_hotfix(request).await.unwrap_err();
+        assert!(
+            format!("{err:#}").contains("post-publish re-verify"),
+            "{err:#}"
+        );
+        assert_eq!(hooks.refund_calls(), 0, "landed bytes keep their charge");
+        assert_eq!(hooks.figures(), (64, 64));
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"tampered after publish",
+            "the published bytes did land at the target"
+        );
+    }
+
+    /// A kept temp sibling is a landed publish: the charge stands, the
+    /// refund hook never runs, and the verified bytes stay in the sibling.
+    #[tokio::test]
+    async fn a_kept_temp_sibling_keeps_the_committed_charge() {
+        let server = ScriptedServer::start(vec![Reply::new(200, HOTFIX_A)]);
+        let dir = TempDir::new("girpr_test_fetch", "temp_keeps_charge");
+        let path = target(&dir);
+        std::fs::create_dir_all(&path).unwrap();
+        let http = client();
+        let row = fixture_row();
+        let primary = format!("{}/primary/a.blk", server.base());
+        let alternate = format!("{}/alternate/a.blk", server.base());
+        let backoff = BackoffPolicy::none();
+        let hooks = MeterHooks::new();
+        let mut request = DownloadRequest::new(&http, &backoff, &primary, &alternate, &row, &path);
+        hooks.install(&mut request);
+        let outcome = download_hotfix(request).await.unwrap();
+        match outcome {
+            DownloadOutcome::TempFallback { path: temp, bytes } => {
+                assert_eq!(bytes, 64);
+                assert_eq!(std::fs::read(&temp).unwrap(), HOTFIX_A);
+            }
+            other => panic!("expected a temp fallback, got {other:?}"),
+        }
+        assert_eq!(hooks.refund_calls(), 0, "landed bytes keep their charge");
+        assert_eq!(hooks.figures(), (64, 64));
     }
 }
