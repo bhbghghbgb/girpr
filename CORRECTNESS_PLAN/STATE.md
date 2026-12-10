@@ -31,7 +31,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 20 | Persistent placement/relocation case determinism | P-03, P-14 | done | Accepted as-is (code); stale symbol in flow chart fixed in review |
 | 21 | Post-phase scope checks and overwrite safety | P-04, P-05, P-07 | done | Accepted as-is (code); flow chart scope node fixed in review |
 | 22 | Purge keep-set balance: hotfix assets vs over-kept orphans | P-06, P-11 | done | Fixed in review (per-candidate warning); decision confirmed: plain purge keeps both placements of on-disk mirror rows |
-| 23 | Path-shape, `config.ini` and BOM leaf leftovers | P-08, P-12, P-13, P-15, P-16, P-17 | pending | P-17 may close as documented |
+| 23 | Path-shape, `config.ini` and BOM leaf leftovers | P-08, P-12, P-13, P-15, P-16, P-17 | pending review | Fix reported (P-17 closed as documented); awaiting checkpoint review |
 | 24 | Contradictory mode flags are a usage error | C-01 | pending | |
 | 25 | Empty `--game-path` and endpoint-override validation | C-02, C-03 | pending | |
 | 26 | Glob, audio-token and resume-record validation | C-04, C-05, C-06 | pending | |
@@ -163,6 +163,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-88 | 22 | Run ignored artifact-bridge captures once on mirror-bearing bundle to confirm capture contracts unchanged | open |
 | FU-89 | 20–21 review | Non-UTF-8 AV warning fires before scope/protection checks, can warn about file left anyway; move warning after checks | open |
 | FU-90 | 22 review | docs/02 still describes old broad audio/pkg patterns; fold into documentation sweep task | open |
+| FU-91 | 23 | Audit other clear_readonly callers for UX on new IsLink outcome (publisher/persistent-delete ignore silently) | open |
+| FU-92 | 23 | Byte-exact path-key type only if non-UTF-8 install trees become a real concern; pinning test designed to fail loudly against such change | open |
 | FU-72 | 19 | Refresh stale-sweep ceiling node in REPAIR_FLOW (derived atlas; may be covered by documentation sweep) | open |
 | FU-73 | 19 | Consider charging stale total in plan-phase preflight instead of execute-phase sink; not done inline | open |
 | FU-74 | 19 | Cumulative run-wide delete bound vs per-pass is a contract decision beyond this task; not done inline | open |
