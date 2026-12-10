@@ -96,7 +96,9 @@ use crate::util;
 #[cfg(test)]
 use girpr_chunk_cost::nonneg;
 use girpr_repair_policy::{Mode, RepairMode, resolve_mode};
-use girpr_util_io::{PIECE, copy_within_bounded, scratch as scratch_buf, zero_bounded};
+use girpr_util_io::{
+    CopyWithinEnd, PIECE, copy_within_classified, scratch as scratch_buf, zero_bounded,
+};
 
 use super::session::Recorder;
 #[cfg(test)]
@@ -1071,6 +1073,11 @@ fn write_at(
 /// several pieces, the leaf walks backwards so no write lands on source bytes
 /// that are still unread. This call site keeps the ceiling policy:
 /// `reserve_write` before the piece lands and `note_write` after it.
+///
+/// The ending is the leaf's classification: a source that cannot be read
+/// whole comes back as [`CopyWithinEnd::Short`] / [`CopyWithinEnd::Failed`]
+/// for the caller's fallback policy, while a write failure or a refused
+/// charge/settle stays the `Err` it always was.
 fn copy_within(
     ctx: &FileCtx,
     writes: &mut FileWrites,
@@ -1079,12 +1086,12 @@ fn copy_within(
     src: u64,
     dst: u64,
     len: u64,
-) -> Result<()> {
+) -> Result<CopyWithinEnd> {
     if len == 0 {
-        return Ok(());
+        return Ok(CopyWithinEnd::Complete);
     }
     let buf = scratch_buf(scratch, PIECE.min(len as usize));
-    copy_within_bounded(
+    copy_within_classified(
         f,
         src,
         dst,

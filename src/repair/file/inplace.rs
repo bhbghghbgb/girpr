@@ -31,6 +31,7 @@ use girpr_chunk_verify::{
 };
 use girpr_repair_plan::FileId;
 use girpr_repair_policy::RepairMode;
+use girpr_util_io::CopyWithinEnd;
 
 /// Repair one file **in place**.
 ///
@@ -489,6 +490,73 @@ fn stage_sources(
     Ok(captured)
 }
 
+/// What one ordered-tier in-file copy ended with.
+#[derive(Debug)]
+enum OrderedCopy {
+    /// The source was read whole and every piece landed.
+    Copied,
+    /// The source could not be read whole, so the caller downloads the
+    /// chunk instead.
+    SourceUnreadable,
+}
+
+/// Copy one live ordered-tier source from inside the file.
+///
+/// The scan verdict said this source was intact, and the salvage order kept
+/// it alive — but the bytes are read again here, at write time, and that
+/// read can still fail: the file may have been cut short since the scan, or
+/// the storage may refuse it now. A source-side failure therefore takes the
+/// staged tier's fallback exactly: warned, counted as a reuse I/O fallback,
+/// and left for the caller to download — never an aborted attempt. Pieces
+/// that landed before the failure stay charged and settled, and the download
+/// rewrites the whole chunk over them, the same accounting the temp path's
+/// reuse-copy fallback makes.
+///
+/// A write failure or a refused charge/settle is not a source failure and
+/// keeps propagating as the `Err` it always was: no download answers a
+/// destination that cannot be written, and a ceiling refusal must stop.
+fn copy_ordered_source(
+    ctx: &FileCtx,
+    writes: &mut FileWrites,
+    handle: &mut std::fs::File,
+    scratch: &mut Vec<u8>,
+    src: u64,
+    c: &SophonChunk,
+    rel: &str,
+) -> Result<OrderedCopy> {
+    match copy_within(
+        ctx,
+        writes,
+        handle,
+        scratch,
+        src,
+        nonneg(c.offset),
+        nonneg(c.uncompressed_size),
+    )? {
+        CopyWithinEnd::Complete => Ok(OrderedCopy::Copied),
+        CopyWithinEnd::Failed(e) => {
+            tracing::warn!(
+                chunk = %c.id,
+                file = %rel,
+                error = %e,
+                "ordered source cannot be read -> download"
+            );
+            diagnostics::record_reuse_io_fallback();
+            Ok(OrderedCopy::SourceUnreadable)
+        }
+        CopyWithinEnd::Short { have, want } => {
+            tracing::warn!(
+                chunk = %c.id,
+                file = %rel,
+                error = %format!("in-file copy ended after {have} of {want} bytes"),
+                "ordered source cannot be read -> download"
+            );
+            diagnostics::record_reuse_io_fallback();
+            Ok(OrderedCopy::SourceUnreadable)
+        }
+    }
+}
+
 /// The plan-side inputs to [`patch_chunks`]: what is wrong, where its bytes
 /// come from, and the write tier the patch runs in.
 struct Patch<'a> {
@@ -595,31 +663,33 @@ async fn patch_chunks(
             // Already fetched, decoded, written and accounted for by the
             // bounded window.
             continue;
-        } else if let Some(o) = &order
-            && o.live[k]
-            && let Some(src) = sources[i]
-        {
-            // The source survives the order: copy it from inside the file.
-            copy_within(
-                ctx,
-                writes,
-                handle,
-                &mut scratch,
-                src,
-                dst,
-                nonneg(c.uncompressed_size),
-            )?;
-            stats.chunks_reused += 1;
         } else {
-            write_downloaded_chunk(DownloadedChunk {
-                ctx,
-                base,
-                c,
-                out: &mut *handle,
-                stats: &mut *stats,
-                writes: &mut *writes,
-            })
-            .await?;
+            // The source survives the order: copy it from inside the file.
+            // A source that can no longer be read whole falls back to the
+            // download below, exactly as an unstaged staged source does.
+            let mut needs_download = true;
+            if let Some(o) = &order
+                && o.live[k]
+                && let Some(src) = sources[i]
+                && matches!(
+                    copy_ordered_source(ctx, writes, handle, &mut scratch, src, c, &file.rel)?,
+                    OrderedCopy::Copied
+                )
+            {
+                stats.chunks_reused += 1;
+                needs_download = false;
+            }
+            if needs_download {
+                write_downloaded_chunk(DownloadedChunk {
+                    ctx,
+                    base,
+                    c,
+                    out: &mut *handle,
+                    stats: &mut *stats,
+                    writes: &mut *writes,
+                })
+                .await?;
+            }
         }
     }
 
@@ -1515,6 +1585,79 @@ mod tests {
             0,
             "a hash mismatch is the expected outcome, not a read failure"
         );
+    }
+
+    /// An ordered source the scan found intact but that cannot be read whole
+    /// at write time — the file was cut short after the scan, here a source
+    /// starting past the end of the file — falls back to a download and is
+    /// counted, exactly like a staged source that cannot be read. It must
+    /// not abort the attempt. A refused write charge is not a source
+    /// failure: it still propagates, and is not counted.
+    #[test]
+    fn an_unreadable_ordered_source_falls_back_and_a_write_refusal_does_not() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_inplace", "ordered_short");
+        let path = dir.join("f.dat");
+        std::fs::write(&path, b"12345678").unwrap();
+        let mut ctx = test_ctx(None);
+        let mut writes = FileWrites::default();
+        let mut scratch = Vec::new();
+
+        // Unreadable: the source starts past the end of the file, so the
+        // first piece read fails before anything is charged or landed.
+        let mut handle = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        let c = chunk_at("c0", "whatever", 0, 8);
+        crate::repair::diagnostics::take();
+        let outcome =
+            copy_ordered_source(&ctx, &mut writes, &mut handle, &mut scratch, 8, &c, "f.dat")
+                .expect("an unreadable ordered source falls back instead of failing the file");
+        assert!(
+            matches!(outcome, OrderedCopy::SourceUnreadable),
+            "the unreadable source is left for the patch to download"
+        );
+        assert_eq!(
+            crate::repair::diagnostics::take().reuse_io_fallbacks,
+            1,
+            "the ordered read failure is counted like a staged read failure"
+        );
+        assert_eq!(
+            writes.settled, 0,
+            "the failed first read charged and settled nothing"
+        );
+
+        // Readable: the copy lands and settles exactly its own bytes.
+        let c = chunk_at("c1", "whatever", 4, 4);
+        crate::repair::diagnostics::take();
+        let outcome =
+            copy_ordered_source(&ctx, &mut writes, &mut handle, &mut scratch, 0, &c, "f.dat")
+                .expect("a readable ordered source copies");
+        assert!(matches!(outcome, OrderedCopy::Copied));
+        assert_eq!(crate::repair::diagnostics::take().reuse_io_fallbacks, 0);
+        assert_eq!(writes.settled, 4);
+        drop(handle);
+        assert_eq!(&std::fs::read(&path).unwrap()[4..8], b"1234");
+
+        // A refused write charge propagates as the error it always was, and
+        // is not counted as a source fallback.
+        let mut handle = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        Arc::get_mut(&mut ctx.summary)
+            .expect("the test context owns its summary")
+            .set_write_limit(Some(0));
+        crate::repair::diagnostics::take();
+        let err = copy_ordered_source(&ctx, &mut writes, &mut handle, &mut scratch, 0, &c, "f.dat")
+            .expect_err("a refused write charge must not fall back to a download");
+        assert!(
+            format!("{err:#}").contains("write-bytes ceiling reached"),
+            "{err:#}"
+        );
+        assert_eq!(crate::repair::diagnostics::take().reuse_io_fallbacks, 0);
     }
 
     /// A chunk without a salvage source is downloaded, so it is not staged and
