@@ -36,6 +36,7 @@ use super::metadata::Meta;
 use crate::repair::persistent::{self, PersistentState, Suppression};
 use crate::repair::purge;
 use crate::repair::spawn_blocking_traced;
+use girpr_persistent_plan::scope_decision;
 use girpr_repair_plan::{PathScope, PurgeKeys, PurgePlan};
 
 /// Run the post-phase.
@@ -156,7 +157,10 @@ async fn run_inner(
 /// Publish the persistent verification state: mirrors first, then the full
 /// marker block, so the revision claim is the last persistent bytes written.
 ///
-/// The gates are the ones the plan half decided. A read-only
+/// The gates are the ones the plan half decided, plus one re-check: the
+/// refreshed block is judged against the scope again before it is listed or
+/// written, because refresh can add a marker the plan-time guard never saw.
+/// A read-only
 /// run lists one line per file and touches nothing; a suppressed scope withholds
 /// the whole block; `--purge-only` has no state, but the guard here keeps the
 /// invariant local: no bytes in place means no revision claim. Every write is
@@ -191,6 +195,18 @@ fn publish_persistent(
     // stale hash. One shared helper feeds both this publish and check-only.
     let (markers, omitted) =
         persistent::refresh_markers_after_repair(game_dir, exe_file_name, state)?;
+    // The refreshed block can name a marker the plan never rendered — its
+    // source was absent at plan time and the repair created it — so the
+    // plan-time scope guard never saw that path. Re-run the same decision
+    // over the refreshed set before anything is listed or written: a marker
+    // or mirror the scope hides refuses the publish exactly as it does at
+    // plan time, and no part of the block is written ahead of the refusal.
+    if ctx.path_scope.is_active() {
+        let decision = scope_decision(&state.plan, &markers, |rel| ctx.path_scope.is_visible(rel));
+        if let Some(failure) = persistent::scope_usage_failure(&ctx.path_scope, &decision) {
+            return Err(failure);
+        }
+    }
     if omitted != state.base_hash_omitted {
         // The omit status is only decided now: a source that was absent at
         // plan time can have been created by the repair (and vice versa).

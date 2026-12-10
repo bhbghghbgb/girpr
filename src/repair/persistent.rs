@@ -28,6 +28,7 @@ use girpr_persistent_plan::{
     BaseTree, Folder, ManifestInput, MarkerSet, PersistentPlan, ScopeDecision, asset_rel,
     base_res_version_hash_marker, build_plan, scope_decision,
 };
+use girpr_repair_plan::PathScope;
 use reqwest::Client;
 use tokio::runtime::Handle;
 
@@ -400,6 +401,29 @@ pub fn audio_scan_is_persistent(exe_file_name: &str, scan_dir: &str) -> bool {
     }
 }
 
+/// The usage refusal a marker/mirror scope decision maps to.
+///
+/// Shared by the plan guard in [`build`] and the post-phase re-check of the
+/// refreshed marker block: the scope can only judge the markers that exist
+/// at the moment it is asked, so a marker first created by the repair is
+/// judged at publish time by this same refusal. `None` for the `Proceed`
+/// and hotfix-suppression decisions, which are not refusals — a hidden
+/// hotfix suppresses the block instead of refusing the run.
+pub fn scope_usage_failure(scope: &PathScope, decision: &ScopeDecision<'_>) -> Option<RunFailure> {
+    let (kind, path) = match decision {
+        ScopeDecision::MarkersOutOfScope(path) => ("marker", path),
+        ScopeDecision::MirrorOutOfScope(path) => ("mirror", path),
+        ScopeDecision::Proceed | ScopeDecision::HotfixOutOfScope(_) => return None,
+    };
+    Some(RunFailure::usage(anyhow!(
+        "--with-persistent writes the {kind} file at '{path}', which is outside the \
+         active path scope (--include '{}' / --exclude '{}'); include it or drop one \
+         of the two flags",
+        scope.describe_includes(),
+        scope.describe_excludes(),
+    )))
+}
+
 /// Build the plan and apply the two path-scope guards.
 ///
 /// The byte for `base_res_version_hash` is read once by the caller and reused
@@ -442,26 +466,11 @@ pub fn build(
     // from the work list ("filtered-out paths do not exist").
     let scope = &ctx.path_scope;
     let suppression = if scope.is_active() {
-        match scope_decision(&plan, &plan.markers, |rel| scope.is_visible(rel)) {
-            ScopeDecision::Proceed => Suppression::Proceed,
-            ScopeDecision::MarkersOutOfScope(path) => {
-                return Err(RunFailure::usage(anyhow!(
-                    "--with-persistent writes the marker file at '{path}', which is outside the \
-                     active path scope (--include '{}' / --exclude '{}'); include it or drop one \
-                     of the two flags",
-                    scope.describe_includes(),
-                    scope.describe_excludes(),
-                )));
-            }
-            ScopeDecision::MirrorOutOfScope(path) => {
-                return Err(RunFailure::usage(anyhow!(
-                    "--with-persistent writes the mirror file at '{path}', which is outside the \
-                     active path scope (--include '{}' / --exclude '{}'); include it or drop one \
-                     of the two flags",
-                    scope.describe_includes(),
-                    scope.describe_excludes(),
-                )));
-            }
+        let decision = scope_decision(&plan, &plan.markers, |rel| scope.is_visible(rel));
+        if let Some(failure) = scope_usage_failure(scope, &decision) {
+            return Err(failure);
+        }
+        match decision {
             ScopeDecision::HotfixOutOfScope(path) => {
                 tracing::warn!(
                     "persistent hotfix path '{path}' is outside the active path scope; \
@@ -470,6 +479,9 @@ pub fn build(
                 );
                 Suppression::Suppressed
             }
+            // `Proceed`, and the marker/mirror decisions the refusal above
+            // already returned on.
+            _ => Suppression::Proceed,
         }
     } else {
         Suppression::Proceed
