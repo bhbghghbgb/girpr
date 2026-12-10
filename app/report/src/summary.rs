@@ -384,7 +384,10 @@ pub struct SummaryFlags {
     pub persistent: Option<&'static str>,
     /// Planned persistent assets, after the path scope was applied.
     pub persistent_files: Option<u64>,
-    /// Persistent assets whose digest gate passed this run.
+    /// Persistent assets repaired this run: downloaded, passed their
+    /// digest gate and put down — at the target, or at the verified temp
+    /// sibling when the target could not be opened. Already-intact assets
+    /// are skipped and not counted, though their digest check passed.
     pub persistent_repaired: Option<u64>,
     /// Persistent work that failed this run: assets in a repair run (plus a
     /// failed prerequisite barrier), and every bad asset, mirror and marker
