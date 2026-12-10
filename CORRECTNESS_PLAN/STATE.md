@@ -51,7 +51,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 40 | Capture gzip bound, fetcher edges, uncovered tool surfaces | T-10, T-13, T-02 (tools), T-14 | done | Fixed in review (bounded publish-gate wait); stale sub-items confirmed |
 | 41 | Documentation drift sweep and cross-cutting pattern re-grep | D-01…D-11 | done | Fixed in review (pkg_version keep qualification; SUMMARY key-order wording) |
 | 42 | Bound unbounded local whole-file reads | — | pending review | Fix reported; awaiting checkpoint review |
-| 43 | Bound the wait for response headers | — | pending | Promoted by follow-up triage (FU-11) |
+| 43 | Bound the wait for response headers | — | pending review | Fix reported; awaiting checkpoint review |
 | 44 | Linux build break fix and Unix-only test leg | — | pending | Promoted by follow-ups-phase triage (FU-68) |
 | 45 | Ordered-tier copy read-failure fallback symmetry | — | pending | Promoted by follow-ups-phase triage (FU-76) |
 | 46 | Refuse never-matching glob components | — | pending | Promoted by follow-ups-phase triage (FU-101) |
@@ -81,7 +81,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 15 | 36–37 | done | Task 36 accepted as-is; task 37 fixed in review |
 | 16 | 38–40 | done | Split into two reviews by area: task 38 fixed in part A, tasks 39–40 fixed in part B |
 | 17 | 41 + final sweep | reviewing | Task 41 fixed in review; follow-ups phase (§7) triage next, then final sweep |
-| 18 | 42–43 promoted follow-ups | pending | Batching decided in follow-ups phase (§7) |
+| 18 | 42–43 promoted follow-ups | reviewing | Batching decided in follow-ups phase (§7) |
 | 19 | 44–50 promoted follow-ups | pending | Batching decided in follow-ups phase (§7); implement-now follow-ups run as direct sessions before these |
 
 ## Follow-ups
@@ -235,6 +235,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-167 | 41 review | Validate whether LocalChunkMap should be path_key-keyed (exact cleaned rel today; consequence is missed reuse only, MD5 gates protect correctness) | dropped |
 | FU-168 | 42 | Audit capture/sync tools' own local whole-file reads under same defect class; not reachable from product runs, left alone | open |
 | FU-169 | 42 | If res_versions_streaming ever approaches manifest ceiling, switch base-hash source to streamed MD5 and drop cap | open |
+| FU-170 | 43 | Decide whether generic PrefetchingFetcher stamp-collection recv() should gain recv_timeout for fetchers with no own deadline; changes documented serial-GET contract, needs explicit decision | open |
+| FU-171 | 43 | JSON_BODY_IDLE and STREAM_IDLE_TIMEOUT are parallel 30s constants; unifying removes drift risk at cost of coupling separately-documented bounds | open |
 | FU-155 | 40 | Wire io-profile cargo check commands (and manual-tests build) into whatever external gate runs this repo; currently hand-run only. Triage recommendation: keep hand-run until/unless a CI gate is adopted; no in-tree action now | open |
 | FU-156 | 40 | Gate for mutation_control.py would need committed minimal fingerprint fixture; differ smoke test covers core contract meanwhile | dropped |
 | FU-157 | 40 | Observation::retcode() shares integer-only reading; if future probe endpoint emits string retcodes, revisit both sites together | dropped |
