@@ -221,6 +221,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-179 | FU-142 | Copy-gate 30s timeout makes concurrent case take ~31s; injectable test timeout only if suite time matters | open |
 | FU-180 | FU-142 | Repo-wide sweep for other wall-clock verdicts in tests to confirm nothing similar remains; only scoped sites validated | open |
 | FU-143 | 36 | ScriptedServer doc says dropping stops wiremock server before returning, but listener still accepts connections immediately after drop; reconcile wording with async shutdown | open |
+| FU-181 | FU-143 | Committed test pinning dropped ScriptedServer may still answer / port reused, so wiremock pooling changes surface visibly | open |
+| FU-182 | FU-143 | Audit ScriptedServer callers for implicit reliance on port being closed after drop | open |
 | FU-144 | 37 | In-process girpr tests via Args::into_ctx read ambient GIRPR_*_BASE in test process and fail under polluted shell; needs production env-injection seam | open |
 | FU-145 | 37 | app/fast-resume unit-test EnvGuard still sets env without lock under threaded cargo test (vars now inert, low risk) | open |
 | FU-146 | 37 | stat_trust run_logged_with still resolves plan through ambient log vars (read, no longer mutated) | open |
