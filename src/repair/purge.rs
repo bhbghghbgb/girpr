@@ -410,10 +410,9 @@ fn remove_emptied_dirs(dirs: &[PathBuf]) {
 /// `config.ini` lives inside `game_dir` but NEVER appears in Sophon chunk
 /// manifests, and the tool rewrites it after patching — purging it would break
 /// the version bookkeeping. The lock is another root-level file that is not in
-/// the manifest: older runs wrote `girpr.lock` there, and a leftover is
-/// preserved rather than deleted behind the user's back. The run's own lock
-/// lives outside the install ([`girpr_lock`]), so a live run never depends on
-/// this rule; it exists only for the legacy file.
+/// the manifest: a run holds `girpr.lock` there ([`girpr_lock`]) and must
+/// never purge the file it holds — deleting it under the open handle would
+/// let a second run create a fresh file and lock that instead.
 ///
 /// `pkg_version` is the HYP launcher's verification list. It is a
 /// Sophon-tracked base file today, but an install restored by other means may
@@ -457,10 +456,10 @@ pub fn keep_set() -> &'static HashSet<String> {
     KEEP.get_or_init(|| {
         HashSet::from([
             "config.ini".to_string(),
-            // Older runs kept the single-writer lock at the game dir's root and
-            // it is not in the manifest. A leftover must not be eaten by the
-            // sweep: this run's lock is outside the install, so the keep rule
-            // preserves the legacy file without carrying its exclusion.
+            // The single-writer lock lives at the game dir's root and is not
+            // in the manifest. The sweep must not eat it: a run holding it
+            // would keep excluding on an unlinked file while the next run
+            // locks a fresh one.
             girpr_lock::LOCK_FILE.to_string(),
             // The launcher's verification list. Kept at the root only: a
             // nested file with the same name is not that list (docs/01 §6).
@@ -1614,9 +1613,9 @@ mod tests {
 
     #[test]
     fn the_keep_set_is_config_locks_pkg_version_and_the_resume_record() {
-        // The legacy lock file lives at the game dir's root and is not in the
-        // manifest: the cleanup must not eat a leftover. This run's own lock is
-        // outside the install. `pkg_version` is the launcher's verification
+        // The lock file lives at the game dir's root and is not in the
+        // manifest: the cleanup must not eat the file a live run holds.
+        // `pkg_version` is the launcher's verification
         // list and is kept for every run, not only persistent ones. The
         // fast-resume record and its sidecar are internal metadata: a cleanup
         // pass never removes them; the resume layer discards them itself.

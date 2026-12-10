@@ -48,7 +48,7 @@ search and read the owning crate for its current surface.
 | `src/logging.rs` | console layer + file layer, over the shared log policy | `init_tracing`, `flush_log`, `PROJECT` |
 | `crates/log/` | the shared log policy: log file path, log levels, env vars | `LogPlan`, `LogOptions`, `EnvOptions`, `Level`, `filter`, `default_log_path`, `default_file_is_written`, `env_options` |
 | `crates/time/` | the named UTC timestamp formats shared by the byte contracts: the compact sortable stamp, the RFC 3339 spellings and chrono's default, each with its own pinned spelling; no program policy | `compact_stamp`, `compact_stamp_now`, `rfc3339_millis_z`, `rfc3339_millis_z_now`, `write_rfc3339_millis_z`, `write_rfc3339_millis_z_now`, `write_rfc3339_millis_z_now_bytes`, `rfc3339_secs_z`, `rfc3339`, `rfc3339_now` |
-| `app/lock/` | the single-writer run lock, its FNV key and the no-follow body guard; used by the repair and its lock-only test targets, never by the dev tools | `Lock`, `lock_path`, `takes_lock`, `LOCK_FILE` |
+| `app/lock/` | the single-writer run lock at the install root and the no-follow body guard; used by the repair and its lock-only test targets, never by the dev tools | `Lock`, `lock_path`, `takes_lock`, `LOCK_FILE` |
 | `app/audio/` | the audio scan-file read/write and effective-selection boundary; an acyclic leaf the repair depends on directly and its own narrow tests link without the facade | `resolve_effective_audio`, `read_scan_file`, `write_scan_file` |
 | `crates/audio-language/` | the shared audio-token fold and display-name ordering mechanics: the lower + `_`→`-` spelling and the code/display-name table, with the case-folding flavour and the caller's alias map, `none` sentinel and validation passed in | `normalize_audio_token`, `CaseFold`, `AUDIO_LANGUAGES`, `display_name`, `display_name_position`, `code_from_display_name`, `code_from_display_name_with_aliases`, `render_scan_file` |
 | `crates/tempdir/` | the shared scratch-directory policy: a name nothing collides with, a tree removed with the test; program-free test fixtures live in its `test_support` | `TempDir`, `TempDir::new`, `TempDir::absent`, `TempDir::at`, `TempDir::subdir`, `root`, `ROOT` |
@@ -393,7 +393,7 @@ other documents point here rather than restate the values.
   `--print-plan`. A ceiling still trips a `--print-plan` run.
 - purge: `--purge-before` and `--purge-after` run the **same** cleanup, in two
   calls — `purge::plan_purge` decides, `purge::apply_purge` acts —
-  (expected set = live-manifest paths + `config.ini` + the legacy in-install
+  (expected set = live-manifest paths + `config.ini` + the in-install
   `girpr.lock` + the root `pkg_version` + the cleaned blacklist +
   the numbered `audio_lang_<n>` scan list and the closed locale set of
   `Audio_<lang>_pkg_version` names + the verification-state markers
@@ -416,27 +416,32 @@ other documents point here rather than restate the values.
   before the document exists, so it leaves it in place.) Point `--plan-out`
   outside `--game-path` to keep it.
 - single-writer lock: every run that mutates the install takes an OS advisory
-  lock on `{temp}/girpr-{key:016x}.lock`, keyed by a stable FNV-1a hash of the
-  canonical game dir (ASCII case folded on Windows, because the filesystem is).
-  The open handle is the exclusion, so a **scoped** run takes the same lock as
-  an unscoped one and the OS releases a killed run's lock immediately — there
-  is no wall-clock staleness rule. A live holder refuses the second run with
-  **exit `3`** (a write-path failure, not a bad invocation), naming the lock file
-  and the holder from the body when it can be read (an exclusive lock can hide
-  the body on Windows, and the refusal says so). The file is left in place on
+  lock on `{game_dir}/girpr.lock` at the root of the canonical game dir. The
+  location is derived from the install itself, so processes that inherited
+  different temp directories (shells, services, sandboxes) still contend for
+  the same file, and there is no path hash for two installs to collide on. If
+  the game dir cannot be canonicalized the run fails closed instead of
+  keying a lock file by the spelling it was given. The open handle is the
+  exclusion, so a **scoped** run takes the same lock as an unscoped one and
+  the OS releases a killed run's lock immediately — there is no wall-clock
+  staleness rule. A live holder refuses the second run with **exit `3`** (a
+  write-path failure, not a bad invocation), naming the lock file and the
+  holder from the body when it can be read (an exclusive lock can hide the
+  body on Windows, and the refusal says so). The file is left in place on
   exit, so a run that opens it while the lock is being released cannot end up
-  holding a file that is no longer at the path;
-  an unlocked leftover does not block the next run. A read-only run
-  (`--check-only`, `--dry-run`, `--print-plan`) never takes it. Older runs wrote
-  `{game_dir}/girpr.lock`; it is never created now, and a leftover is left
-  alone by the run and the cleanup.
+  holding a file that is no longer at the path; the files-cleanup keeps the
+  name, so a run never deletes the file it holds. An unlocked leftover does
+  not block the next run. A read-only run (`--check-only`, `--dry-run`,
+  `--print-plan`) never takes it. Builds that locked a hashed temp file do
+  not contend with this one, so exclusion holds between builds sharing this
+  location rule.
 - audio: omitted flag = keep scan file (default `en-us` only when the file is **absent**; an unreadable scan file fails the run rather than silently replacing the selection). An empty scan file is the game-only choice, not absence. A non-empty scan file that names no known language is a config error (exit `1`, naming the file and the offending line) rather than an empty selection `--purge-after` would act on. Explicit list/`none` overwrites the scan file atomically, in the execution phase after every plan-half refusal. `none` never mixes with langs.
 - per-file spans: `file{seq,total,task,path}` — `grep 'path=<file>'` groups a file's lifecycle.
 
 **Deliberate simplifications (do NOT "fix" without reading the linked code).**
 S1 no manifest cache in `game_dir` (`sophon/`, `src/repair/phases/manifest.rs`) · S2 same-file-only chunk reuse
 (`src/repair/file/mod.rs`, `sophon::build_local_chunk_map`). Purge keep-set is `config.ini` + the
-legacy in-install `girpr.lock` (`purge::keep_set`); the cleaned blacklist is a separate keep input
+in-install `girpr.lock` (`purge::keep_set`); the cleaned blacklist is a separate keep input
 (`purge::plan_purge`). Version parse is last-match-wins
 (`util::read_game_version`, Starward parity).
 
@@ -1048,7 +1053,7 @@ batched writes through `StateWrite`. The facade reaches it directly, so an edit
 to repair, CLI or report leaves the native `redb`/`postcard` tree cached; no
 CLI flag, API client or repair path crosses into the leaf.
 `app/lock/` holds this binary's single-writer
-run lock — the OS advisory lock, its FNV key and the no-follow body guard; the
+run lock — the OS advisory lock at the install root and the no-follow body guard; the
 repair and the lock-only integration tests depend on it directly, while the dev
 tools never take it, so a repair edit leaves the lock cached. All share the
 test-only scratch-directory policy in `crates/tempdir/`, whose `test_support`

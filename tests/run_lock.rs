@@ -357,16 +357,20 @@ mod run_lock_tests {
     fn cleanup_removes_leftover_locks_and_ignores_absent_runs() {
         {
             // An absent run has no lock to remove; cleanup must not create the
-            // file it did not find.
+            // file it did not find. The install never existed, so there is no
+            // lock path to name: the lookup fails closed rather than keying
+            // the missing spelling.
             let dir = TempDir::new("girpr_it", "run_lock_absent");
             let game = dir.join("never-installed");
-            let path = lock_path(&lock_key_path(&game));
-            assert!(!path.exists(), "the setup has no lock file");
+            assert!(
+                lock_path(&lock_key_path(&game)).is_err(),
+                "a missing install has no lock path"
+            );
 
             remove_run_lock(&game);
             assert!(
-                !path.exists(),
-                "cleanup must not create the file it did not find"
+                !dir.join("never-installed").exists(),
+                "cleanup must not create the install it did not find"
             );
         }
         {

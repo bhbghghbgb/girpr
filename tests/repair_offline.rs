@@ -14,8 +14,8 @@
 //!   overflows, are refused before any write;
 //! - the per-file write counters and the `--repair-mode` group;
 //! - the single-writer lock: a second run is refused, a scoped run takes the
-//!   same lock, read-only modes skip it, and a legacy in-install lock is left
-//!   alone;
+//!   same lock, read-only modes skip it, and a pre-existing in-install lock
+//!   file survives the cleanup;
 //! - the non-chunk download mode is a usage refusal, including when the branch
 //!   call also fails;
 //! - manifest selection: no local build, build-order selection, an ignored
@@ -375,7 +375,7 @@ async fn a_second_run_against_the_same_install_is_refused() {
         "{msg}"
     );
 
-    // A **scoped** run takes the same lock even though the lock's path is
+    // A **scoped** run takes the same lock even though the lock file is
     // outside its include list; otherwise it could write beside the first run.
     let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
     ctx.path_scope = scope(&["game/foo.dat"], &[]);
@@ -434,10 +434,10 @@ async fn read_only_runs_do_not_take_the_lock() {
 }
 
 #[tokio::test]
-async fn a_legacy_in_install_lock_is_left_alone() {
-    // Older runs put the lock at the game dir's root. This run locks outside
-    // the install and must not delete the old file behind the user's back;
-    // the files-cleanup keeps it for the same reason.
+async fn a_preexisting_in_install_lock_survives_the_cleanup() {
+    // The lock file at the game dir's root is the run's own lock, so the
+    // files-cleanup must keep it: deleting the held file would let a second
+    // run create a fresh one and lock that instead.
     let fx = build_fixture();
     let mock = MockServer::start(fx.clone(), MockOpts::default()).await;
     let dir = temp_dir("lock_purge");
@@ -445,16 +445,21 @@ async fn a_legacy_in_install_lock_is_left_alone() {
         write_game_file(&dir, &f.rel, &f.data);
     }
     write_game_file(&dir, "stray/orphan.dat", &[0x5Au8; 64]);
-    let legacy = dir.join("girpr.lock");
-    std::fs::write(&legacy, b"pid=1\n").unwrap();
+    let preexisting = dir.join("girpr.lock");
+    std::fs::write(&preexisting, b"pid=1\n").unwrap();
 
     let mut ctx = ctx_for(dir.to_path_buf(), &mock, 2);
     ctx.purge_after = true;
-    let (_, code) = run(ctx).await.expect("the purge runs");
+    // Call the library entry point directly: the harness `run` removes the
+    // lock file after a run, which would hide whether the cleanup kept it.
+    let (_, code) = girpr::run(ctx).await.expect("the purge runs");
     assert_eq!(code, RunExit::Success);
-    // The old lock is an ordinary unexpected file that the cleanup keeps;
-    // only the new temp-dir lock is the run's own.
-    assert!(legacy.exists(), "the legacy in-install lock is left alone");
+    // The run took this file as its lock and the cleanup kept that name.
+    assert!(
+        preexisting.exists(),
+        "the in-install lock file is left alone"
+    );
+    remove_run_lock(&dir);
     assert!(
         read_game_file(&dir, "stray/orphan.dat").is_none(),
         "the orphan is still purged"

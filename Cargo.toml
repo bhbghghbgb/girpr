@@ -254,8 +254,8 @@ girpr-fs-names = { path = "crates/fs-names" }
 girpr-fs-identity = { path = "crates/fs-identity" }
 # The single-writer run lock. It lives in its own crate so a repair-phase edit
 # leaves it cached, and a lock-only integration test can depend on the lock
-# directly instead of linking this whole facade. The lock policy and its FNV
-# key are unchanged; the leaf owns only the file/identity mechanics it reads.
+# directly instead of linking this whole facade. The lock file lives at the
+# install root; the leaf owns only the file/identity mechanics it reads.
 girpr-lock = { path = "app/lock" }
 # The HYP/Sophon fetch path and the DTOs it decodes. They live in their own
 # crate so an edit to the repair, report or CLI modules below leaves the whole

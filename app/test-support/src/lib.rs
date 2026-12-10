@@ -70,8 +70,8 @@ pub fn load_counters(s: &Summary) -> (u64, u64, u64, u64, u64) {
     )
 }
 
-/// Run the library's entry point, then remove the lock file it leaves in the
-/// shared temp directory. A read-only run takes no lock, so cleanup is skipped
+/// Run the library's entry point, then remove the lock file it leaves at the
+/// install root. A read-only run takes no lock, so cleanup is skipped
 /// for it rather than acquiring a lock just to find the file to delete.
 pub async fn run(ctx: RunCtx) -> Result<(Summary, RunExit), RunFailure> {
     let game_dir = ctx.game_dir.clone();

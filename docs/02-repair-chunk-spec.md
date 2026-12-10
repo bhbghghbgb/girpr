@@ -404,12 +404,11 @@ scope, dry run and `--purge-only`.
 **Files-cleanup** (optional `--purge-after`, same function as Step 5 —
 `GenshinInstall.GetUnusedFileInfoList` parity; no SDK/WPF union):
 1. Build expected set = `{live manifest paths}` ∪ `{config.ini}` ∪
-   `{the legacy in-install girpr.lock}` ∪ `{blacklisted paths}` ∪
+   `{the in-install girpr.lock}` ∪ `{blacklisted paths}` ∪
    `{verification-state names and root pkg_version}`, plus the dispatcher
    persistent paths when `--with-persistent` is set. `config.ini`
-   and the legacy lock are the only metadata keeps: neither appears in a chunk
-   manifest. The run's own lock lives outside `game_dir`, so only a leftover
-   from an older run is kept. `config.ini` lives inside `game_dir` and the tool
+   and the lock are the only metadata keeps: neither appears in a chunk
+   manifest. `config.ini` lives inside `game_dir` and the tool
    rewrites it after patching. The exe needs no keep (the game flags unknown
    exes in the folder, so the tool binary must live elsewhere). `audio_lang_*`
    + `Audio_*_pkg_version` are kept by filename pattern (Collapse
@@ -452,7 +451,7 @@ are already right where they belong, the temp path resumes the `*_tmp` prefix).
 ## 3. Disk-usage argument (why minimal)
 
 - Pre/post files-cleanup bounds "before/after" to exactly the live file set plus
-  the metadata keeps (`config.ini` and a legacy in-install lock) and the blacklist.
+  the metadata keeps (`config.ini` and an in-install lock) and the blacklist.
 - During: transient per active file = the file's **growth** under the in-place path
   (`≤ 1 × file size` under `--repair-mode temp`, where the `_tmp` grows beside the old
   file) plus pipe buffers; no `chunk_collapse/` blob store, no `ldiff/` store, no zip

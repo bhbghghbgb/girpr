@@ -5,11 +5,25 @@
 //! deletes a file the other run has open — and neither run can know about the
 //! other.
 //!
-//! The lock is an **OS advisory lock** on a file outside the install:
-//! `{temp}/girpr-{key:016x}.lock`, where `key` is an FNV-1a hash of the
-//! canonical game directory (ASCII case folded on Windows, because the
-//! filesystem is). Every run that mutates the install takes it, regardless of
-//! the path scope, so a scoped run cannot write beside an unscoped one.
+//! The lock is an **OS advisory lock** on a file at the install root:
+//! `{game_dir}/girpr.lock`, where `game_dir` is the canonical install
+//! directory. Every run that mutates the install takes it, regardless of the
+//! path scope, so a scoped run cannot write beside an unscoped one.
+//!
+//! The file lives inside the install on purpose. Its location is derived
+//! from the target itself, so every process computes the same path: there is
+//! no per-process temp directory to diverge between shells, services and
+//! sandboxes, and no hash of the path for two installs to collide on (or for
+//! another local user to predict and pre-hold in a shared temp directory —
+//! pre-holding now needs write access to the install). A process that
+//! already has write access to the install can still hold the lock and make
+//! other runs refuse (exit 3); that is inherent to an advisory lock and is
+//! the residual denial-of-service surface. The canonical form is required:
+//! when the install directory cannot be canonicalized, taking the lock fails
+//! rather than keying a file by whatever spelling this run happened to use.
+//! Runs of older builds lock a hashed file in the temp directory instead, so
+//! an old and a new build running at the same time do not exclude each other;
+//! the exclusion only holds between builds that share this location rule.
 //!
 //! The open handle holds the lock: the OS releases it when the process dies,
 //! so a killed run never leaves a wall-clock wait behind. The file body names
@@ -19,13 +33,13 @@
 //! leftover file with no holder is harmless: the next `try_lock`
 //! succeeds and overwrites its body. `Drop` only releases the handle; it never
 //! removes the file, because deleting it after unlocking would let a second and
-//! a third run hold two different files for the same key at once.
+//! a third run hold two different files for the same install at once. The
+//! install's own files-cleanup keeps this name, so a run never deletes the
+//! file it holds; deleting it from outside while a run holds it would break
+//! the exclusion the same way a temp-directory cleaner unlinking a held file
+//! would, and is a residual of any path-based lock.
 //!
 //! Read-only runs (`--check-only`, `--dry-run`, `--print-plan`) take no lock.
-//!
-//! Older runs wrote `{game_dir}/girpr.lock`; this one never creates it. If
-//! one is left over it is left alone (and kept by the cleanup) rather than
-//! deleted behind the user's back.
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -33,8 +47,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-/// The in-install lock file older runs created. Kept only so the cleanup
-/// recognizes and preserves it; this module never creates it.
+/// The lock file at the install root. The files-cleanup keeps this name so a
+/// run never deletes the file it holds.
 pub const LOCK_FILE: &str = "girpr.lock";
 
 /// A held lock. The open handle is what excludes; dropping it unlocks.
@@ -52,7 +66,7 @@ impl Lock {
     /// lock can only be held by a live process, so there is no staleness
     /// rule: the OS releases a dead owner's handle.
     pub fn acquire(game_dir: &Path) -> Result<Lock> {
-        Self::acquire_at(lock_path(game_dir))
+        Self::acquire_at(lock_path(game_dir)?)
     }
 
     /// Take the lock for a game dir already known to be canonical.
@@ -66,7 +80,7 @@ impl Lock {
     }
 
     /// The implementation, with the path injected so tests can take two
-    /// locks for one key without depending on the global temp directory.
+    /// locks for one install without depending on the global temp directory.
     fn acquire_at(path: PathBuf) -> Result<Lock> {
         let (mut file, created) =
             open_lock_file(&path).with_context(|| format!("open lock file {}", path.display()))?;
@@ -95,7 +109,7 @@ impl Lock {
         Ok(Lock { path, file })
     }
 
-    /// The lock file's path (in the temp directory, keyed by the game dir).
+    /// The lock file's path (at the install root).
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -110,98 +124,30 @@ pub fn takes_lock(readonly: bool, check_only: bool, print_plan: bool) -> bool {
     !readonly && !check_only && !print_plan
 }
 
-/// Where the lock for `game_dir` lives: the temp directory, keyed by the
-/// canonical path so every spelling of the same install agrees.
-pub fn lock_path(game_dir: &Path) -> PathBuf {
+/// Where the lock for `game_dir` lives: at the root of the canonical install
+/// directory, so every spelling of the same install agrees and no
+/// per-process location (such as the temp directory each process inherits)
+/// can split one install across two lock files.
+///
+/// The canonical form is required. When `game_dir` cannot be canonicalized
+/// this fails instead of falling back to the spelling as given, which would
+/// key different spellings of a missing install to different files.
+pub fn lock_path(game_dir: &Path) -> Result<PathBuf> {
     let canonical = game_dir
         .canonicalize()
-        .unwrap_or_else(|_| game_dir.to_path_buf());
-    lock_path_for_canonical(&canonical)
+        .with_context(|| format!("canonicalize game dir {}", game_dir.display()))?;
+    Ok(lock_path_for_canonical(&canonical))
 }
 
 /// Where the lock for an **already-canonical** game dir lives.
 ///
-/// `game_dir` must be the canonical form: the key is computed from the path as
-/// given, so two spellings of one install must already have been folded into one
-/// before reaching here. The repair facade satisfies that by canonicalizing
-/// once per phase and passing the result on; other callers use [`lock_path`].
+/// `game_dir` must be the canonical form: the lock path is the given
+/// directory joined with [`LOCK_FILE`], so two spellings of one install must
+/// already have been folded into one before reaching here. The repair facade
+/// satisfies that by canonicalizing once per phase and passing the result on;
+/// other callers use [`lock_path`].
 pub fn lock_path_for_canonical(game_dir: &Path) -> PathBuf {
-    std::env::temp_dir().join(format!("girpr-{:016x}.lock", key_for(game_dir)))
-}
-
-/// A stable key for a canonical path.
-///
-/// The lossy spelling keeps every key for a valid UTF-8 path exactly as it was,
-/// which matters because the key names a lock file that may already exist.
-/// `to_string_lossy` replaces invalid bytes and unpaired surrogates, though, so
-/// distinct non-Unicode paths can share a spelling. For those paths only, the
-/// raw encoding is mixed in after a separator: apart from ASCII case it is
-/// injective, so the keys differ, while valid UTF-8 paths keep their old key.
-fn key_for(path: &Path) -> u64 {
-    use std::borrow::Cow;
-    use std::hash::Hasher;
-
-    // `FnvHasher` is 64-bit FNV-1a with the standard offset and prime, fed the
-    // bytes in the order this key has always used, so a valid UTF-8 path keeps
-    // its existing lock filename. FNV-1a folds a slice byte by byte, so one
-    // `write` over the whole spelling gives exactly the old per-byte sequence
-    // without a virtual call and slice construction for each byte. Which bytes
-    // are fed, and ASCII case folding on Windows, stay local policy: the
-    // hasher only mixes the bytes it is given.
-    let lossy = path.as_os_str().to_string_lossy();
-    let mut hasher = fnv::FnvHasher::default();
-
-    #[cfg(windows)]
-    {
-        // Fold the whole spelling before the single write. A stack buffer
-        // covers ordinary paths, so this adds no allocation for them; only a
-        // path longer than the buffer takes the owned fallback.
-        let mut folded = [0u8; 512];
-        let long;
-        let bytes = if lossy.len() <= folded.len() {
-            for (dst, byte) in folded[..lossy.len()].iter_mut().zip(lossy.bytes()) {
-                *dst = byte.to_ascii_lowercase();
-            }
-            &folded[..lossy.len()]
-        } else {
-            long = lossy.to_ascii_lowercase().into_bytes();
-            &long
-        };
-        hasher.write(bytes);
-    }
-    #[cfg(not(windows))]
-    hasher.write(lossy.as_bytes());
-
-    // `to_string_lossy` already said whether the spelling was lossy; a second
-    // `to_str` pass would revalidate the same bytes for no new answer.
-    if matches!(lossy, Cow::Owned(_)) {
-        hasher.write(&[0xff]);
-        #[cfg(unix)]
-        {
-            use std::os::unix::ffi::OsStrExt;
-            hasher.write(path.as_os_str().as_bytes());
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::ffi::OsStrExt;
-            // Unpaired UTF-16 units are rare, so this one allocation is only
-            // paid by paths that actually needed the raw bytes mixed in.
-            let mut units: Vec<u8> = Vec::new();
-            for unit in path.as_os_str().encode_wide() {
-                // Fold a whole ASCII code unit, not each byte of the UTF-16
-                // encoding: folding bytes would merge non-ASCII units whose
-                // low or high byte happens to spell an ASCII letter.
-                let unit = if (u16::from(b'A')..=u16::from(b'Z')).contains(&unit) {
-                    unit + (b'a' - b'A') as u16
-                } else {
-                    unit
-                };
-                units.extend_from_slice(&[(unit & 0xff) as u8, (unit >> 8) as u8]);
-            }
-            hasher.write(&units);
-        }
-    }
-    hasher.finish()
+    game_dir.join(LOCK_FILE)
 }
 
 impl Drop for Lock {
@@ -464,23 +410,25 @@ mod tests {
     fn lock_path_for_canonical_agrees_with_lock_path() {
         let dir = girpr_tempdir::TempDir::new("girpr_test_lock", "canonical");
         let canonical = dir.canonicalize().unwrap();
-        assert_eq!(lock_path_for_canonical(&canonical), lock_path(&canonical));
+        assert_eq!(
+            lock_path_for_canonical(&canonical),
+            lock_path(&canonical).expect("the install dir canonicalizes")
+        );
     }
 
     #[test]
     fn a_fresh_lock_excludes_a_second_run() {
         let dir = girpr_tempdir::TempDir::new("girpr_test_lock", "fresh");
-        let path = lock_path(&dir);
+        let path = lock_path(&dir).expect("the install dir canonicalizes");
         let _clean = LockFileGuard::new(path.clone());
         let lock = Lock::acquire(&dir).expect("the first run takes the lock");
         assert!(lock.path().exists());
-        // The lock lives outside the install, keyed by its canonical path.
-        assert_eq!(lock.path().parent(), Some(std::env::temp_dir().as_path()));
+        // The lock lives at the root of the canonical install dir, so every
+        // process computes the same path for it.
+        let canonical = dir.canonicalize().unwrap();
+        assert_eq!(lock.path(), canonical.join(LOCK_FILE).as_path());
         let name = lock.path().file_name().unwrap().to_string_lossy();
-        assert!(
-            name.starts_with("girpr-") && name.ends_with(".lock"),
-            "{name}"
-        );
+        assert_eq!(name, LOCK_FILE, "{name}");
         // The second run is refused, and the refusal names the file.
         let err = Lock::acquire(&dir).expect_err("the second run is refused");
         let msg = format!("{err:#}");
@@ -509,7 +457,7 @@ mod tests {
     #[test]
     fn a_junk_body_names_an_unknown_holder() {
         let dir = girpr_tempdir::TempDir::new("girpr_test_lock", "body");
-        let path = lock_path(&dir);
+        let path = lock_path(&dir).expect("the install dir canonicalizes");
         let _clean = LockFileGuard::new(path.clone());
         std::fs::write(&path, "not a pid at all").unwrap();
         let msg = format!("{:#}", held(&path));
@@ -519,7 +467,7 @@ mod tests {
     #[test]
     fn an_unreadable_body_says_so() {
         let dir = girpr_tempdir::TempDir::new("girpr_test_lock", "unreadable");
-        let path = lock_path(&dir);
+        let path = lock_path(&dir).expect("the install dir canonicalizes");
         let _clean = LockFileGuard::new(path.clone());
         let msg = format!("{:#}", held(&path));
         // The body may be hidden while the holder owns the file; the refusal
@@ -534,8 +482,10 @@ mod tests {
     fn different_game_dirs_do_not_conflict() {
         let one = girpr_tempdir::TempDir::new("girpr_test_lock", "dir_one");
         let two = girpr_tempdir::TempDir::new("girpr_test_lock", "dir_two");
-        let _clean_one = LockFileGuard::new(lock_path(&one));
-        let _clean_two = LockFileGuard::new(lock_path(&two));
+        let _clean_one =
+            LockFileGuard::new(lock_path(&one).expect("the install dir canonicalizes"));
+        let _clean_two =
+            LockFileGuard::new(lock_path(&two).expect("the install dir canonicalizes"));
         let first = Lock::acquire(&one).expect("the first install is locked");
         let second = Lock::acquire(&two).expect("another install is independent");
         assert_ne!(first.path(), second.path());
@@ -544,7 +494,7 @@ mod tests {
     #[test]
     fn dropping_releases_the_lock_and_keeps_the_file() {
         let dir = girpr_tempdir::TempDir::new("girpr_test_lock", "release");
-        let path = lock_path(&dir);
+        let path = lock_path(&dir).expect("the install dir canonicalizes");
         let _clean = LockFileGuard::new(path.clone());
         {
             let lock = Lock::acquire(&dir).expect("the lock is taken");
@@ -562,7 +512,7 @@ mod tests {
         let dir = girpr_tempdir::TempDir::new("girpr_test_lock", "dead");
         // A killed run leaves its body behind, but the OS has released the
         // handle: there is no mtime rule and no wall-clock wait.
-        let path = lock_path(&dir);
+        let path = lock_path(&dir).expect("the install dir canonicalizes");
         let _clean = LockFileGuard::new(path.clone());
         std::fs::write(&path, "pid=1\nstarted=2000-01-01T00:00:00Z\n").unwrap();
         let lock = Lock::acquire(&dir).expect("an unlocked leftover is harmless");
@@ -579,7 +529,7 @@ mod tests {
     #[test]
     fn a_preexisting_foreign_file_is_not_truncated() {
         let dir = girpr_tempdir::TempDir::new("girpr_test_lock", "foreign");
-        let path = lock_path(&dir);
+        let path = lock_path(&dir).expect("the install dir canonicalizes");
         let _clean = LockFileGuard::new(path.clone());
         std::fs::write(&path, "this is not a lock body").unwrap();
         let lock = Lock::acquire(&dir).expect("the path can still be locked");
@@ -605,7 +555,7 @@ mod tests {
         let dir = girpr_tempdir::TempDir::new("girpr_test_lock", "symlink");
         let target = dir.join("user-written.txt");
         std::fs::write(&target, "user data").unwrap();
-        let path = lock_path(&dir);
+        let path = lock_path(&dir).expect("the install dir canonicalizes");
         let _clean = LockFileGuard::new(path.clone());
         if let Err(e) = try_symlink_dir(&target, &path) {
             // The shared decision: a proven host refusal skips the case, and
@@ -637,7 +587,7 @@ mod tests {
             let dir = girpr_tempdir::TempDir::new("girpr_test_lock", tag);
             let target = dir.join("user-written.txt");
             std::fs::write(&target, body).unwrap();
-            let path = lock_path(&dir);
+            let path = lock_path(&dir).expect("the install dir canonicalizes");
             let _clean = LockFileGuard::new(path.clone());
             std::fs::hard_link(&target, &path).expect("create the second name");
             let err = Lock::acquire(&dir).expect_err("a hard-linked file is refused");
@@ -676,7 +626,7 @@ mod tests {
         let dir = girpr_tempdir::TempDir::new("girpr_test_lock", "hardlink_foreign");
         let target = dir.join("user-written.txt");
         std::fs::write(&target, "this is not a lock body").unwrap();
-        let path = lock_path(&dir);
+        let path = lock_path(&dir).expect("the install dir canonicalizes");
         let _clean = LockFileGuard::new(path.clone());
         std::fs::hard_link(&target, &path).expect("create the second name");
         let lock = Lock::acquire(&dir).expect("there is no body of ours to overwrite");
@@ -704,7 +654,7 @@ mod tests {
         let dir = girpr_tempdir::TempDir::new("girpr_test_lock", "swapped");
         let target = dir.join("user-written.txt");
         std::fs::write(&target, "user data").unwrap();
-        let path = lock_path(&dir);
+        let path = lock_path(&dir).expect("the install dir canonicalizes");
         let _clean = LockFileGuard::new(path.clone());
         if let Err(e) = try_symlink_dir(&target, &path) {
             // The shared decision: a proven host refusal skips the case, and
@@ -754,7 +704,7 @@ mod tests {
         let target = dir.join("other.txt");
         std::fs::write(&held, b"pid=1\nstarted=2000-01-01T00:00:00Z\n").unwrap();
         std::fs::write(&target, b"other data").unwrap();
-        let path = lock_path(&dir);
+        let path = lock_path(&dir).expect("the install dir canonicalizes");
         let _clean = LockFileGuard::new(path.clone());
 
         // A symlink at the lock path resolves to `held`, so the handle names
@@ -815,181 +765,50 @@ mod tests {
         assert!(!takes_lock(false, false, true));
     }
 
-    #[cfg(windows)]
     #[test]
-    fn the_key_folds_ascii_case_on_windows() {
+    fn spelling_variants_of_one_install_share_one_lock_file() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_lock", "spellings");
+        std::fs::create_dir(dir.join("sub")).expect("a subdir for the dotdot spelling");
+        let canonical = dir.canonicalize().unwrap();
+        let expected = canonical.join(LOCK_FILE);
+        assert_eq!(lock_path(&dir).expect("the plain spelling"), expected);
         assert_eq!(
-            key_for(Path::new(r"C:\Game")),
-            key_for(Path::new(r"c:\game"))
+            lock_path(&dir.join(".")).expect("the dot spelling"),
+            expected
         );
-        assert_ne!(
-            key_for(Path::new(r"C:\Game")),
-            key_for(Path::new(r"D:\Game"))
-        );
-    }
-
-    /// The hash of the lossy spelling alone: the key every valid UTF-8 path
-    /// had before raw bytes were mixed in for non-Unicode paths. Written out
-    /// rather than calling `key_for`, so a path that wrongly mixes in its raw
-    /// bytes cannot silently change both the key and its reference.
-    fn lossy_key(path: &Path) -> u64 {
-        use std::hash::Hasher;
-        let mut hasher = fnv::FnvHasher::default();
-        for byte in path.as_os_str().to_string_lossy().bytes() {
-            #[cfg(windows)]
-            let byte = byte.to_ascii_lowercase();
-            hasher.write(&[byte]);
-        }
-        hasher.finish()
-    }
-
-    /// The full key, folded one byte at a time exactly as it was before the
-    /// single-write change. Keeping this reference byte-for-byte makes a
-    /// regression in either the lossy spelling or the mixed-in raw bytes fail
-    /// the test rather than quietly renaming a lock file.
-    fn byte_at_a_time_key(path: &Path) -> u64 {
-        use std::hash::Hasher;
-        let mut hasher = fnv::FnvHasher::default();
-        for byte in path.as_os_str().to_string_lossy().bytes() {
-            #[cfg(windows)]
-            let byte = byte.to_ascii_lowercase();
-            hasher.write(&[byte]);
-        }
-        if path.to_str().is_none() {
-            hasher.write(&[0xff]);
-            #[cfg(unix)]
-            {
-                use std::os::unix::ffi::OsStrExt;
-                for &byte in path.as_os_str().as_bytes() {
-                    hasher.write(&[byte]);
-                }
-            }
-            #[cfg(windows)]
-            {
-                use std::os::windows::ffi::OsStrExt;
-                for unit in path.as_os_str().encode_wide() {
-                    let unit = if (u16::from(b'A')..=u16::from(b'Z')).contains(&unit) {
-                        unit + (b'a' - b'A') as u16
-                    } else {
-                        unit
-                    };
-                    hasher.write(&[(unit & 0xff) as u8, (unit >> 8) as u8]);
-                }
-            }
-        }
-        hasher.finish()
-    }
-
-    /// Folding the bytes in one write must give the same key on ordinary,
-    /// non-Unicode and long spellings alike.
-    #[test]
-    fn the_key_bytes_survive_the_single_write_fold() {
-        #[cfg(windows)]
-        {
-            use std::ffi::OsString;
-            use std::os::windows::ffi::OsStringExt;
-            let mut wide: Vec<u16> = r"C:\Games\A very long path that exceeds a short buffer"
-                .encode_utf16()
-                .collect();
-            while wide.len() < 900 {
-                wide.push(b'x' as u16);
-            }
-            wide.push(0xd841); // unpaired surrogate: lossy spelling + raw bytes
-            let mut cases = vec![
-                PathBuf::from(r"C:\Games\A Short Path"),
-                PathBuf::from(OsString::from_wide(&wide)),
-            ];
-            let mut lossy: Vec<u16> = r"C:\Games\lossy".encode_utf16().collect();
-            lossy.push(0xd800);
-            cases.push(PathBuf::from(OsString::from_wide(&lossy)));
-            for path in &cases {
-                assert_eq!(
-                    key_for(path),
-                    byte_at_a_time_key(path),
-                    "{}",
-                    path.display()
-                );
-            }
-        }
-        #[cfg(unix)]
-        {
-            use std::ffi::OsStr;
-            use std::os::unix::ffi::OsStrExt;
-            let long = format!("/tmp/{}", "a-very-long-component/".repeat(80));
-            for path in [
-                PathBuf::from("/tmp/girpr game"),
-                PathBuf::from(long),
-                PathBuf::from(OsStr::from_bytes(b"/tmp/game-\x80")),
-            ] {
-                assert_eq!(
-                    key_for(&path),
-                    byte_at_a_time_key(&path),
-                    "{}",
-                    path.display()
-                );
-            }
-        }
-        #[cfg(not(any(unix, windows)))]
-        {
-            let path = Path::new("/tmp/girpr game");
-            assert_eq!(key_for(path), byte_at_a_time_key(path));
-        }
-    }
-
-    #[test]
-    fn utf8_paths_keep_their_existing_key() {
-        for path in [
-            Path::new("/tmp/girpr game"),
-            Path::new("/tmp/jeu d'ete"),
-            Path::new(r"C:\Games\Jeu d'ete"),
-        ] {
-            assert_eq!(
-                key_for(path),
-                lossy_key(path),
-                "a valid UTF-8 path keeps its key: {}",
-                path.display()
-            );
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn distinct_non_utf8_paths_do_not_share_a_key() {
-        use std::ffi::OsStr;
-        use std::os::unix::ffi::OsStrExt;
-
-        let one = Path::new(OsStr::from_bytes(b"/tmp/game-\x80"));
-        let two = Path::new(OsStr::from_bytes(b"/tmp/game-\x81"));
-        assert_eq!(one.to_string_lossy(), two.to_string_lossy());
-        assert_ne!(key_for(one), key_for(two));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn distinct_non_utf16_paths_do_not_share_a_key() {
-        use std::ffi::OsString;
-        use std::os::windows::ffi::OsStringExt;
-
-        let spelled = |base: &str, unit: u16| {
-            let mut wide: Vec<u16> = base.encode_utf16().collect();
-            wide.push(unit);
-            PathBuf::from(OsString::from_wide(&wide))
-        };
-        let one = spelled(r"C:\game", 0xd800);
-        let two = spelled(r"C:\game", 0xd801);
-        assert_eq!(one.to_string_lossy(), two.to_string_lossy());
-        assert_ne!(key_for(&one), key_for(&two));
-        // Surrogate units whose low byte is an ASCII letter must not be folded
-        // together: only a whole ASCII code unit is case-insensitive.
-        let three = spelled(r"C:\game", 0xd841);
-        let four = spelled(r"C:\game", 0xd861);
-        assert_eq!(three.to_string_lossy(), four.to_string_lossy());
-        assert_ne!(key_for(&three), key_for(&four));
-        // A non-Unicode path still folds the ASCII spelling of its valid part,
-        // so one install reached by two case spellings keeps one key.
         assert_eq!(
-            key_for(&spelled(r"C:\GAME", 0xd800)),
-            key_for(&spelled(r"c:\game", 0xd800))
+            lock_path(&dir.join("sub").join("..")).expect("the dotdot spelling"),
+            expected
         );
+        assert_eq!(lock_path_for_canonical(&canonical), expected);
+    }
+
+    #[test]
+    fn the_lock_lives_at_the_install_root_not_in_the_temp_dir() {
+        // The location is derived from the install itself, so processes that
+        // inherited different temp directories still compute this one path.
+        let dir = girpr_tempdir::TempDir::new("girpr_test_lock", "rooted");
+        let path = lock_path(&dir).expect("the install dir canonicalizes");
+        assert_eq!(path, dir.canonicalize().unwrap().join(LOCK_FILE));
+        assert_ne!(path.parent(), Some(std::env::temp_dir().as_path()));
+    }
+
+    #[test]
+    fn a_missing_install_fails_closed_instead_of_keying_a_spelling() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_lock", "missing");
+        let missing = dir.join("never-created");
+        assert!(
+            lock_path(&missing).is_err(),
+            "no raw-spelling fallback for a path that cannot be canonicalized"
+        );
+        assert!(
+            Lock::acquire(&missing).is_err(),
+            "taking the lock fails closed for a missing install"
+        );
+        assert!(
+            Lock::acquire_canonical(&missing).is_err(),
+            "the canonical form cannot open a file under a missing install"
+        );
+        assert!(!missing.exists(), "a refused lock creates no install dir");
     }
 }

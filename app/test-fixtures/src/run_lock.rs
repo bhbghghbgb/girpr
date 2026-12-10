@@ -1,8 +1,9 @@
 //! Test-side cleanup of the single-writer lock file a run leaves behind.
 //!
-//! A run deliberately keeps its unlocked lock file in the shared temp directory
-//! so an opener cannot be unlinked; a test is not another run, and every case
-//! uses a unique install, so the file would otherwise accumulate one per case.
+//! A run deliberately keeps its unlocked lock file at the install root so an
+//! opener cannot be unlinked; a test is not another run, and every case uses
+//! a unique install, so removing it here keeps later cases from seeing a
+//! leftover lock in a reused directory.
 //!
 //! The helpers live here once, in a library, and reach the binaries through
 //! the thin shim at `tests/common/run_lock.rs`. This module deliberately does
@@ -88,19 +89,24 @@ pub fn lock_key_path(game_dir: &Path) -> PathBuf {
 
 /// Remove the unlocked lock file a run against `game_dir` leaves behind.
 ///
-/// The path is keyed by the canonical game dir, and [`lock_path`] is the
-/// public way to learn it without creating it. Acquire only after the run has
-/// returned, and only when the file is already there: a run that failed before
-/// execution never took the lock, and acquiring to find the path would briefly
-/// create the very file this removes. A lock the run failed to release makes
-/// the acquire fail, leaving the file for the reader to see.
+/// The path is the canonical game dir joined with the lock file name, and
+/// [`lock_path`] is the public way to learn it without creating it. Acquire
+/// only after the run has returned, and only when the file is already there:
+/// a run that failed before execution never took the lock, and acquiring to
+/// find the path would briefly create the very file this removes. A lock the
+/// run failed to release makes the acquire fail, leaving the file for the
+/// reader to see. When the install itself is gone its lock file went with
+/// it, and [`lock_path`] fails closed instead of naming a spelling.
 ///
 /// Prefer [`remove_run_lock_for_args`] when the run's arguments are available:
 /// a read-only run never took a lock, and acquiring to find the path would
 /// briefly create the very file this removes.
 pub fn remove_run_lock(game_dir: &Path) {
     let key_path = lock_key_path(game_dir);
-    if !lock_path(&key_path).exists() {
+    let Ok(path) = lock_path(&key_path) else {
+        return;
+    };
+    if !path.exists() {
         return;
     }
     if let Ok(lock) = Lock::acquire(&key_path) {

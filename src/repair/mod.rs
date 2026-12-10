@@ -1683,8 +1683,8 @@ fn prepare_install(
 ///
 /// Two runs against one install can write conflicting bytes into the same
 /// file, so every run that mutates the install takes the lock. The lock lives
-/// outside the install, keyed by the canonical game dir, so a path scope cannot
-/// hide it from one run while another run mutates the same files.
+/// at the root of the canonical game dir, so a path scope cannot hide it from
+/// one run while another run mutates the same files.
 fn acquire_lock(
     ctx: &RunCtx,
     game_dir: &Path,

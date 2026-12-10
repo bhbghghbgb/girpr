@@ -180,7 +180,7 @@ Collapse (`Hi3Helper.Sophon/*`, `InstallManagerBase.Sophon*.cs`, `GenshinInstall
     marks `*deletefiles*` entries + `*.diff/*_tmp/*.hdiff` (`Check.cs`) as `Unused`, deleted in
     `Repair.cs` during `RepairAssetTypeGeneric`.
 - **Files-cleanup scope for this tool (Collapse-handling, no SDK/WPF/dispatcher)**:
-  expected set = `{live chunk-manifest paths} ∪ {config.ini} ∪ {the legacy
+  expected set = `{live chunk-manifest paths} ∪ {config.ini} ∪ {the
   in-install girpr.lock} ∪ {cleaned blacklist paths} ∪ {verification-state names
   and root pkg_version}`, plus dispatcher persistent paths under
   `--with-persistent`, plus filename-pattern keeps for `audio_lang_*` +
@@ -224,7 +224,7 @@ Reasons:
 
 The resulting tool:
 - Runs the same files-cleanup before or after (`--purge-before` / `--purge-after`);
-  dry-run lists bytes. Expected set per §3: `config.ini`, a legacy in-install
+  dry-run lists bytes. Expected set per §3: `config.ini`, an in-install
   `girpr.lock`, manifest membership, blacklisted paths, verification-state names
   and root `pkg_version`, and the `audio_lang_*` / `Audio_*_pkg_version` pattern.
 - Bounds file parallelism (`--jobs`); inside a file the ordered and overlapping tiers stay

@@ -3,7 +3,7 @@ name = "girpr-lock"
 version.workspace = true
 edition.workspace = true
 # Built with the stable Rust toolchain selected at the workspace root.
-description = "The single-writer run lock and its key policy, used by the girpr product and its lock-only tests"
+description = "The single-writer run lock, used by the girpr product and its lock-only tests"
 
 [lib]
 name = "girpr_lock"
@@ -13,9 +13,6 @@ path = "src/lib.rs"
 workspace = true
 
 [dependencies]
-# 64-bit FNV-1a for the lock key: a specified, stable algorithm, unlike
-# `DefaultHasher`. The byte selection and ASCII case folding stay local.
-fnv = { workspace = true }
 anyhow = { workspace = true }
 # The RFC 3339 `started` field in the lock body names the run to look at; the
 # spelling is one of the time leaf's named formats.
@@ -25,8 +22,7 @@ girpr-time = { path = "../../crates/time" }
 girpr-fs-identity = { path = "../../crates/fs-identity" }
 
 [dev-dependencies]
-# The scratch dirs the lock tests take two locks in without touching the global
-# temp directory's key namespace.
+# The scratch dirs the lock tests take two locks in.
 girpr-tempdir = { path = "../../crates/tempdir" }
 # The fixture refusal type and the symlink classifiers the host-dependent lock
 # cases use, so a host that cannot create a link skips out loud. They come from

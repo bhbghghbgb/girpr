@@ -54,7 +54,7 @@ src/repair/phases/check.rs   # --check-only verification leaf (check_one, verify
 src/repair/file/mod.rs       # per-file repair: the in-place tiers, the temp mode, reuse vs download (step 6)
 src/repair/reuse.rs   # the salvage order: which reuse source survives, in which direction (salvage_order_refs in production; salvage_order is test-only)
 src/repair/scan.rs    # the --scan pass: the plan's exact download estimate and damaged-chunk count
-app/lock/          # the single-writer lock (outside the install)
+app/lock/          # the single-writer lock (at the install root)
 app/audio/            # audio scan-file read/write + effective selection (acyclic leaf)
 src/repair/phases/post.rs    # deprecated/stale delete, audio cache->res move, purge-after, persistent mirrors + markers, config.ini bump (step 7)
 tests/repair_offline.rs   # offline integration/e2e against a local mock server
@@ -116,11 +116,11 @@ the final `SUMMARY key=value` (NDJSON with `--output json`) go to stdout and are
 | Exact plan figures (`--scan`) | `repair::scan::scan_plan` — reads each planned file, parallel over `jobs`, giving the download estimate and the damaged-chunk count (4) | — |
 | Deprecated-file list (fetched in the plan phase, per-launcher `channel`/`sub_channel`) | `hyp::HypClient::deprecated_files` → `hyp_url(api, with_channel)` (2.6) | Starward |
 | Files-cleanup before | `repair::purge::plan_purge` → `apply_purge` when `--purge-before` (5) → `deleted_extra_bytes` | Collapse-handling (`GetUnusedFileInfoList` parity) |
-| Single-writer lock | `girpr_lock::Lock::acquire` — an OS advisory lock on `{temp}/girpr-{key:016x}.lock`, keyed by an FNV-1a hash of the canonical game dir; a live lock refuses the run with exit 3 (5, taken in the execute phase) | — |
+| Single-writer lock | `girpr_lock::Lock::acquire` — an OS advisory lock on `{game_dir}/girpr.lock` at the root of the canonical game dir, so every process computes the same path; a live lock refuses the run with exit 3 (5, taken in the execute phase) | — |
 | One heterogeneous unit executor | `repair::jobs::run_units` — persistent-asset units (`persistent_exec::download_one`) and base-file units (`file::repair_one_file`) in one bounded `--jobs` window with one ticker; a base unit does one scan (whole-file MD5 + per-chunk verdicts) → stage the bytes that must move → write only the wrong chunks: staged copy, else `GET chunk_prefix/id` → zstd decode **streamed straight into the file**, digested on the way past → trim → final md5 (6) | Starward's chunk repair; the in-place write is what the launcher does too |
 | Check-only | `repair::jobs::run_units` with `Purpose::Check`: base `GameFile` checks via `check::check_one`, then one `PersistentBlock` via `check::verify_persistent` (6.5) | Starward |
 | Post deletes/config | `repair::phases::post::run` — deprecated delete + audio cache→res + `util::write_config_ini` (7) | Collapse-handling (section-preserving `config.ini` bump; `game_biz` force is a Starward carryover) |
-| Files-cleanup after | `repair::purge::plan_purge` → `apply_purge` when `--purge-after` (7) → `deleted_extra_bytes` | Collapse-handling (`GetUnusedFileInfoList` parity: expected = live manifest paths + `config.ini` + the legacy in-install `girpr.lock` + the cleaned blacklist + verification-state names) |
+| Files-cleanup after | `repair::purge::plan_purge` → `apply_purge` when `--purge-after` (7) → `deleted_extra_bytes` | Collapse-handling (`GetUnusedFileInfoList` parity: expected = live manifest paths + `config.ini` + the in-install `girpr.lock` + the cleaned blacklist + verification-state names) |
 | Summary | `report::summary_record` + `report::emit`, emitted by `main` (8) | — |
 
 Every reference-project claim in the Provenance column follows the citation convention owned by

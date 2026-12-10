@@ -1383,7 +1383,6 @@ name = "girpr-lock"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "fnv",
  "girpr-fs-identity",
  "girpr-tempdir",
  "girpr-time",
