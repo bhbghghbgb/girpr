@@ -50,11 +50,18 @@ pub fn game_version_from_text(
 ) -> Option<String> {
     let mut in_general = false;
     let mut last = None;
-    for (_, line) in non_blank_lines(text, BomPolicy::Keep) {
+    // One leading BOM is stripped, as in the config-list readers: U+FEFF is
+    // not whitespace, so a BOM'd first `game_version=` line (or a BOM'd
+    // `[General]` header) would otherwise be invisible to this scan.
+    for (_, line) in non_blank_lines(text, BomPolicy::Strip) {
         if section == SectionRequirement::GeneralOnly {
             let header = line.trim();
             if header.starts_with('[') {
-                in_general = header.trim_matches(|c| c == '[' || c == ']').trim() == "General";
+                // A trailing `;`/`#` comment after the closing bracket does
+                // not change which section the header names.
+                let header = header.split([';', '#']).next().unwrap_or(header);
+                in_general =
+                    header.trim().trim_matches(|c| c == '[' || c == ']').trim() == "General";
                 continue;
             }
             if !in_general {
@@ -514,6 +521,11 @@ fn ensure_general(sections: &mut Vec<SectionOut>) -> usize {
 /// start of a multi-line key, so this keeps the old fail-closed shape while
 /// leaving section/key/value tokenisation to the library.
 fn strip_ignored_lines(text: &str) -> String {
+    // A leading BOM is an encoding marker, not part of the first line:
+    // U+FEFF is not whitespace, so without this a BOM'd `[section]` header
+    // is not recognised as one and its keys land in the previous section
+    // (and a BOM'd first key keeps the BOM glued to its name).
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut kept = String::with_capacity(text.len());
     for line in text.lines() {
         let trimmed = line.trim();
@@ -527,6 +539,21 @@ fn strip_ignored_lines(text: &str) -> String {
                 kept.push('\n');
             }
             continue;
+        }
+        if trimmed.starts_with('[') {
+            // A header with a trailing comment (`[Launcher] ; note`) names
+            // the same section as the bare header. Emit only the header
+            // part, so the comment is dropped like every other comment and
+            // the following keys stay in this section instead of migrating
+            // to the previous one.
+            if let Some(comment) = trimmed.find([';', '#']) {
+                let header = trimmed[..comment].trim_end();
+                if header.len() > 2 && header.ends_with(']') {
+                    kept.push_str(header);
+                    kept.push('\n');
+                    continue;
+                }
+            }
         }
         let Some((key, _)) = trimmed.split_once('=') else {
             continue;
@@ -810,6 +837,92 @@ mod tests {
             ),
             None
         );
+    }
+
+    /// A BOM is not whitespace: a BOM'd first `game_version=` line is a
+    /// match for the whole-file reader, and a BOM'd `[General]` header
+    /// opens the section for the `[General]`-only reader.
+    #[test]
+    fn a_bomd_first_version_line_and_header_are_seen() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_cfg", "bom_version");
+        std::fs::write(dir.join("config.ini"), "\u{feff}game_version=4.0.0\n").unwrap();
+        assert_eq!(read_game_version(&dir).unwrap().unwrap(), "4.0.0");
+
+        let trimmed_key = |line: &str| {
+            let (key, value) = line.split_once('=')?;
+            if key.trim() != "game_version" {
+                return None;
+            }
+            Some(value.trim().to_string())
+        };
+        assert_eq!(
+            game_version_from_text(
+                "\u{feff}[General]\ngame_version=7.0.0\n",
+                Selection::First,
+                SectionRequirement::GeneralOnly,
+                trimmed_key,
+            ),
+            Some("7.0.0".to_string()),
+            "a BOM'd [General] header still opens the section"
+        );
+        // A comment after the closing bracket names the same section, and
+        // a comment-suffixed non-General header still closes it.
+        assert_eq!(
+            game_version_from_text(
+                "[General] ; main section\ngame_version=7.0.0\n[Other] # note\ngame_version=8.8.8\n",
+                Selection::Last,
+                SectionRequirement::GeneralOnly,
+                trimmed_key,
+            ),
+            Some("7.0.0".to_string()),
+            "a trailing comment does not change the section a header names"
+        );
+    }
+
+    /// Rewriting a BOM'd or comment-suffixed config keeps every section
+    /// where it was: the header is recognised, the marker/comment is gone,
+    /// and no key migrates into the previous section.
+    #[test]
+    fn config_bump_preserves_bomd_and_comment_suffixed_sections() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_cfg", "bom_sections");
+        std::fs::write(
+            dir.join("config.ini"),
+            "\u{feff}[General]\ngame_version=4.0.0\n\
+             [Launcher] ; launcher section\nlog_level=3\n",
+        )
+        .unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
+        assert!(
+            !text.contains('\u{feff}'),
+            "the BOM is not rewritten: {text:?}"
+        );
+        assert_eq!(text.matches("[General]").count(), 1, "{text}");
+        assert_eq!(text.matches("[Launcher]").count(), 1, "{text}");
+        assert!(
+            !text.contains("launcher section"),
+            "the trailing comment is dropped: {text}"
+        );
+        let launcher_at = text.find("[Launcher]").unwrap();
+        let log_at = text.find("log_level=3").unwrap();
+        assert!(
+            log_at > launcher_at,
+            "log_level stays in [Launcher], after its header: {text}"
+        );
+        assert_eq!(read_game_version(&dir).unwrap().unwrap(), "5.1.0");
+
+        // A BOM'd header-less first key keeps its name (no BOM glued to it)
+        // and lands in [General] like any header-less key.
+        std::fs::write(
+            dir.join("config.ini"),
+            "\u{feff}fps=60\ngame_version=1.0.0\n",
+        )
+        .unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
+        assert!(!text.contains('\u{feff}'), "{text:?}");
+        assert!(text.contains("fps=60"), "{text}");
+        assert!(text.contains("game_version=5.1.0"), "{text}");
     }
 
     #[test]
