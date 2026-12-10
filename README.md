@@ -1192,17 +1192,24 @@ cargo nextest run --release -p girpr-util-hash --lib --run-ignored only -E 'test
   dev tool it is a failed developer run, and those paths may assert. There is no
   `unsafe` in `tools/sync/leaves/src/hardlink.rs`: its link-count and file-identity
   facts come from the shared `girpr-fs-identity` leaf, which uses the
-  `same-file`/`winapi-util` seams. The deliberate `unsafe` is the test that
-  sets an environment variable in `tools/sync/tests/cli_dispatch.rs`, annotated
-  at its item.
+  `same-file`/`winapi-util` seams. No test in these crates mutates the process
+  environment: spawned children get a cleared environment plus explicit pins,
+  and in-process runs carry their test settings as data. The workspace's one
+  deliberate `unsafe` environment setter is the fast-resume unit-test guard in
+  `app/fast-resume/src/write.rs`, annotated at its item, which restores every
+  variable it sets on drop.
 
 - **`cargo nextest run` is not `cargo test`.** Nextest runs each test in its
   own process; plain `cargo test` runs the tests of a binary as concurrent
   threads in one process. **The suite is deliberately safe under both.** Do not
   rely on process isolation: scratch trees get random names, shared fixtures
   are published under a file lock, process-global test seams are thread-local
-  or locked, and environment variables are set on spawned children or restored
-  on return. Several things follow from the runner difference.
+  or carried as data, spawned binaries start from a cleared environment with
+  only spawn mechanics and explicit pins forwarded, and in-process runs carry
+  their log and test settings on hooks and options values rather than mutating
+  the process environment (the one remaining process-environment setter, a
+  fast-resume unit-test guard, restores its variables on drop). Several things
+  follow from the runner difference.
   - A `#[ignore]`d test is skipped unless `--run-ignored only` (or
     `--run-ignored all`) says otherwise — same rule as `cargo test -- --ignored`,
     different spelling. nextest also accepts libtest's `-- --ignored`, but the
@@ -1286,9 +1293,14 @@ cargo nextest run --release -p girpr-util-hash --lib --run-ignored only -E 'test
   resume, and what a malformed manifest does — plus the facts the run
   reports on its data plane (the live and the settled byte figures agree,
   `local_manifest` says `ok` or `unavailable`, the scope contains the run, and
-  the trace log's download records agree with the server's request log). They
-  run the **real binary** against the mock, because several of those decisions
-  are only visible on the `--output json` records.
+  the trace log's download records agree with the server's request log). Most
+  cases drive the library in-process against the mock — `run_lib` maps each
+  flag spelling onto a hand-built `RunCtx` by hand, so those spellings bypass
+  clap validation — and assert on the public `Summary` record and the
+  structured repair diagnostics. `--output json` rendering and flag wiring are
+  pinned in `tests/cli_contract.rs`. One case still runs the **real binary**
+  against the mock, because the trace log's per-chunk download records are a
+  process-level artifact only a spawned binary produces.
   The fixtures are **described**, not hardcoded: `app/test-fixtures` takes a
   `FixtureSpec` — the new side, the old side and the bytes on disk — so a
   uniform shift, a mixed shift, a shrinking file, a file with a hole in its
