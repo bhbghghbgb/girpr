@@ -134,6 +134,30 @@ fn the_two_help_strings_that_were_stale_match_the_code() {
     );
 }
 
+/// The `--log-file-level` help names the build-dependent default the log
+/// policy actually resolves (`crates/log`'s `default_file_level`): `debug`
+/// in a debug build, `info` in a release build. A flat "Defaults to
+/// `debug`" was wrong for every release build, which is the build a reader
+/// of `--help` is most likely running.
+#[test]
+fn the_log_file_level_help_names_the_build_dependent_default() {
+    let r = assert_code(&["capture", "--help"], 0);
+    let help = r.stdout.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        help.contains(
+            "in a debug build it defaults one step louder than the console (`debug`); \
+             a release build defaults to `info`, like the console"
+        ),
+        "--log-file-level help names both build defaults:\n{}",
+        r.stdout
+    );
+    assert!(
+        !help.contains("Defaults to `debug`;"),
+        "--log-file-level help must not claim a flat debug default:\n{}",
+        r.stdout
+    );
+}
+
 /// Every argument-level failure is `1`, never clap's default `2` — `2` means
 /// "network or API failure" here, and a flag typo must not be indistinguishable
 /// from a CDN outage.

@@ -77,12 +77,7 @@ girpr_cli::global_args! {
         output_value_name = "FORMAT";
         docs = {
             log_level = "stderr verbosity: `error`/`warn`/`info`/`debug`/`trace`.\n\n`RUST_LOG` *adds* to it: it can turn up other crates\n(`RUST_LOG=reqwest=debug`), but it cannot change this program's own\nlevel, because a flag is what the person running the tool typed.",
-            // NOTE: the "Defaults to `debug`" wording below is published
-            // `--help` bytes, so it is a contract and must not be edited here.
-            // The *effective* default is build-dependent; its owner is
-            // `crates/log/src/plan.rs::default_file_level`, mirrored in
-            // `docs/00-spec.md` §7. Point readers there, not at the help text.
-            log_file_level = "Log file verbosity: `error`/`warn`/`info`/`debug`/`trace`.\n\nDefaults to `debug`; `GIRCAP_LOG_FILE_LEVEL` says otherwise when this\nflag is absent. The file is one step louder than the console by\ndefault, because the file is read afterwards and the console is read\nwhile it happens.",
+            log_file_level = "Log file verbosity: `error`/`warn`/`info`/`debug`/`trace`.\n\nThe file is for the person reading it afterwards, so in a debug build\nit defaults one step louder than the console (`debug`); a release\nbuild defaults to `info`, like the console. `GIRCAP_LOG_FILE_LEVEL`\nsays otherwise when this flag is absent. The two levels are separate\nbecause they answer separate questions.",
             log_file = "Where the log file goes.\n\nIn a **release** build the default is `logs/gircap_<timestamp>.log` in a\n`logs/` directory beside the executable; in a **debug** build there is\nno default and the file is written only because this flag named it.\n`GIRCAP_LOG_FILE` names one when this flag does not. The file is\nappended to, as JSON lines.",
             no_log_file = "Write no log file at all.\n\nThe console is unaffected: this turns off the *file*, which is where a\ncapture is read afterwards, and not the console, which is where it is\nwatched while it happens.\n\nA release build writes a log file by default and this turns that off;\na debug build writes none by default and this says so explicitly. It\ncannot be combined with `--log-file`: the two say opposite things about\nthe same file, and a usage error says so rather than one of them\nsilently winning.",
             output = "How the single stdout summary is rendered.",

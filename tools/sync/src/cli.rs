@@ -23,7 +23,7 @@ girpr_cli::global_args! {
         output_value_name = "OUTPUT";
         docs = {
             log_level = "Console log level: trace|debug|info|warn|error.\n\n`RUST_LOG` *adds* to it: it can turn up other crates\n(`RUST_LOG=redb=debug`), but it cannot change this program's own\nlevel, because a flag is what the person running the tool typed.",
-            log_file_level = "Log file level: trace|debug|info|warn|error.\n\nDefaults to `debug`; `GIRSYNC_LOG_FILE_LEVEL` says otherwise when this\nflag is absent. The file is one step louder than the console by\ndefault, because the file is read afterwards and the console is read\nwhile it happens.",
+            log_file_level = "Log file level: trace|debug|info|warn|error.\n\nIn a debug build it defaults one step louder than the console (`debug`);\na release build defaults to `info`, like the console.\n`GIRSYNC_LOG_FILE_LEVEL` says otherwise when this flag is absent. The two\nlevels are separate because they answer separate questions.",
             log_file = "Where the log file goes.\n\nIn a **release** build the default is `logs/girsync_<timestamp>.log` in\na `logs/` directory beside the executable; in a **debug** build there is\nno default and the file is written only because this flag named it.\n`GIRSYNC_LOG_FILE` names one when this flag does not. The file is\nappended to, as JSON lines.",
             no_log_file = "Write no log file at all.\n\nThe console is unaffected: this turns off the *file*, which is where a\nrun is read afterwards, and not the console, which is where it is\nwatched while it happens.\n\nA release build writes a log file by default and this turns that off;\na debug build writes none by default and this says so explicitly. It\ncannot be combined with `--log-file`: the two say opposite things about\nthe same file, and a usage error says so rather than one of them\nsilently winning.",
             output = "How stdout reports are written: text (one human line per record) or json\n(one JSON object per line, same records and same order).\n\nOnly stdout is affected. Diagnostics go to stderr as `tracing` events\neither way, so `--output json` yields a stream of JSON records on stdout\nwith no human chatter mixed in. The log file is a third, separate\nstream: it is JSON too, but it is written beside the run rather than\ninto it.",
@@ -396,4 +396,30 @@ pub enum Cmd {
         #[command(flatten)]
         common: CommonArgs,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    /// The `--log-file-level` help names the build-dependent default the
+    /// shared log policy resolves: `debug` in a debug build, `info` in a
+    /// release build. A flat "Defaults to `debug`" was wrong for every
+    /// release build.
+    #[test]
+    fn the_log_file_level_help_names_the_build_dependent_default() {
+        let help = super::Cli::command().render_long_help().to_string();
+        let flat: String = help.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            flat.contains(
+                "In a debug build it defaults one step louder than the console \
+                 (`debug`); a release build defaults to `info`, like the console"
+            ),
+            "--log-file-level help names both build defaults:\n{help}"
+        );
+        assert!(
+            !flat.contains("Defaults to `debug`;"),
+            "--log-file-level help must not claim a flat debug default:\n{help}"
+        );
+    }
 }
