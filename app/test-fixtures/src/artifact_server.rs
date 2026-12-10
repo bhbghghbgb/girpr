@@ -855,7 +855,10 @@ fn last_two(path: &str) -> Option<(String, String)> {
 ///    content-derived, so two bundles can never share an entry, and the
 ///    bytes are a function of the bundle alone: no mutable state leaks
 ///    between captures, so per-capture isolation (`docs/05` §6.2) is
-///    unchanged.
+///    unchanged. Publishing a new entry sweeps the superseded ones (see
+///    [`sweep_published_manifests`]), so the cache holds the current
+///    revision of each archive instead of one entry per revision ever
+///    published.
 ///
 /// The published files live under the Cargo target tree's ignored `tmp/`
 /// directory, next to the test binaries that use them — never in the bundle,
@@ -975,12 +978,73 @@ fn shared_manifest_bytes(path: &Path, source: &[u8], cache_dir: &Path) -> Vec<u8
 
     let result = match std::fs::read(&published) {
         Ok(bytes) if bytes.len() == source.len() && crate::md5hex(&bytes) == digest => bytes,
-        _ => publish_manifest(&published, source),
+        _ => {
+            let bytes = publish_manifest(&published, source);
+            // A publish is where a superseded entry was created — the
+            // previous revision of some archive — so it is also where the
+            // cache is reclaimed (see `sweep_published_manifests`).
+            sweep_published_manifests(cache_dir, &key);
+            bytes
+        }
     };
     guard
         .unlock()
         .unwrap_or_else(|e| panic!("unlock {}: {e}", lock_path.display()));
     result
+}
+
+/// Reclaim superseded published manifests in `cache_dir`, keeping
+/// `keep_key` and every entry another process is using.
+///
+/// Each entry is consulted and removed only under its own per-key lock,
+/// taken without blocking: the lock is held exclusively by whoever is
+/// publishing or checking that entry, so a successful try-lock proves no
+/// process is mid-read or mid-publish on it. A process blocked on that
+/// lock when its entry is swept is not harmed — it acquires the lock,
+/// rechecks the published copy under it, finds it gone, and republishes
+/// from the source bytes it already read. Staging files of a swept key
+/// (a killed publisher's leftovers) go with it; files that are not cache
+/// entries are never touched.
+fn sweep_published_manifests(cache_dir: &Path, keep_key: &str) {
+    let Ok(entries) = std::fs::read_dir(cache_dir) else {
+        return;
+    };
+    let mut names: Vec<String> = Vec::new();
+    for entry in entries.flatten() {
+        if entry.file_type().is_ok_and(|t| t.is_file()) {
+            names.push(entry.file_name().to_string_lossy().into_owned());
+        }
+    }
+    let mut keys: Vec<&str> = Vec::new();
+    for name in &names {
+        if let Some(key) = name.strip_suffix(".lock")
+            && key != keep_key
+        {
+            keys.push(key);
+        }
+    }
+    for key in keys {
+        let lock_path = cache_dir.join(format!("{key}.lock"));
+        let Ok(guard) = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+        else {
+            continue;
+        };
+        if guard.try_lock_exclusive().is_err() {
+            continue;
+        }
+        let _ = std::fs::remove_file(cache_dir.join(key));
+        let staging_prefix = format!("{key}.tmp.");
+        for name in &names {
+            if name.starts_with(&staging_prefix) {
+                let _ = std::fs::remove_file(cache_dir.join(name));
+            }
+        }
+        let _ = std::fs::remove_file(&lock_path);
+        let _ = guard.unlock();
+    }
 }
 
 /// Publish `bytes` by rename while the caller holds the key's lock. The
@@ -1266,6 +1330,96 @@ mod tests {
             source,
             "and the published copy is repaired from the source"
         );
+    }
+
+    /// Publishing a replacement revision reclaims the entry it superseded:
+    /// after a same-path replacement publishes, only the current entry
+    /// (and its lock) remains in the cache.
+    #[test]
+    fn publishing_a_replacement_reclaims_the_superseded_entry() {
+        let scratch = TempDir::new("girpr_artifact_manifests", "reclaimed");
+        let cache_dir = scratch.join("cache");
+        let source_path = scratch.join("bundle/manifests/7.1.0/game.manifest.zst");
+
+        let first = vec![b'a'; SHARED_CACHE_MIN_BYTES as usize + 3];
+        shared_manifest_bytes(&source_path, &first, &cache_dir);
+        let first_published = published_path(&cache_dir, &source_path, &first);
+        assert!(first_published.is_file());
+
+        let mut second = first.clone();
+        let middle = second.len() / 2;
+        second[middle] = b'b';
+        shared_manifest_bytes(&source_path, &second, &cache_dir);
+
+        assert!(
+            !first_published.exists(),
+            "the superseded entry is reclaimed when its replacement publishes"
+        );
+        let remaining: Vec<String> = std::fs::read_dir(&cache_dir)
+            .expect("the cache dir")
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            remaining.len(),
+            2,
+            "only the current entry and its lock remain: {remaining:?}"
+        );
+    }
+
+    /// The sweep itself: an entry another process is publishing or
+    /// checking — its lock held — survives, an unlocked entry and its
+    /// staging leftovers are reclaimed, and a file that is not a cache
+    /// entry is never touched.
+    #[test]
+    fn the_sweep_keeps_held_entries_and_reclaims_the_rest() {
+        let scratch = TempDir::new("girpr_artifact_manifests", "sweep");
+        let cache_dir = scratch.join("cache");
+        std::fs::create_dir_all(&cache_dir).expect("create the cache dir");
+
+        let write_entry = |key: &str, bytes: &[u8]| {
+            std::fs::write(cache_dir.join(key), bytes).expect("published bytes");
+            std::fs::write(cache_dir.join(format!("{key}.lock")), b"").expect("lock file");
+        };
+        write_entry("keepcurrent00001", b"current");
+        write_entry("stalerevision001", b"stale");
+        std::fs::write(cache_dir.join("stalerevision001.tmp.999"), b"partial")
+            .expect("staging leftover");
+        write_entry("heldrevision0001", b"held");
+        std::fs::write(cache_dir.join("notes.txt"), b"not a cache entry")
+            .expect("an unrelated file");
+
+        let held = std::fs::File::open(cache_dir.join("heldrevision0001.lock"))
+            .expect("open the held lock");
+        held.lock_exclusive().expect("hold the entry's lock");
+
+        sweep_published_manifests(&cache_dir, "keepcurrent00001");
+
+        assert!(
+            cache_dir.join("keepcurrent00001").is_file(),
+            "the kept entry"
+        );
+        assert!(
+            cache_dir.join("heldrevision0001").is_file(),
+            "an entry in use by another process survives"
+        );
+        assert!(
+            !cache_dir.join("stalerevision001").exists(),
+            "the unlocked superseded entry is reclaimed"
+        );
+        assert!(
+            !cache_dir.join("stalerevision001.lock").exists(),
+            "its lock file goes with it"
+        );
+        assert!(
+            !cache_dir.join("stalerevision001.tmp.999").exists(),
+            "and its staging leftover"
+        );
+        assert!(
+            cache_dir.join("notes.txt").is_file(),
+            "a file that is not a cache entry is untouched"
+        );
+        drop(held);
     }
 
     /// The key itself: identical inputs keep the entry, a different digest
