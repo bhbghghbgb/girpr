@@ -143,8 +143,9 @@ impl LocalRead {
     /// The join failure for this read, with the read's label as context.
     ///
     /// The rendering goes through the shared leaf so a panicking read keeps
-    /// its own message: `JoinError`'s `Display` drops the panic payload, which
-    /// is the one text that says why the read failed.
+    /// its own message under this read's label: `JoinError`'s `Display` uses
+    /// the runtime's generic task label (and drops a non-string payload),
+    /// which is not the text that says why the read failed.
     fn join_failure(self, error: JoinError) -> RunFailure {
         let wording =
             girpr_async_join::Wording::new(self.label(), girpr_async_join::DEFAULT_FALLBACK);
@@ -637,7 +638,7 @@ mod tests {
     }
 
     /// A panicking read keeps the payload that says why it failed: `JoinError`'s
-    /// `Display` would only say that a task panicked.
+    /// `Display` would spell it with the runtime's generic task label instead.
     #[tokio::test]
     async fn a_panicking_local_read_keeps_its_payload() {
         let task = tokio::spawn(async { panic!("local read exploded") });
