@@ -133,7 +133,13 @@ fn uncreated_path(prefix: &str, tag: &str) -> PathBuf {
             .to_os_string();
         drop(probe);
         let candidate = root().join(name);
-        if std::fs::symlink_metadata(&candidate).is_err() {
+        // Only `NotFound` proves the name is free: any other metadata error
+        // leaves it unknown, so probe again rather than hand out a name that
+        // may already be taken.
+        if matches!(
+            std::fs::symlink_metadata(&candidate),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound
+        ) {
             return candidate;
         }
     }
@@ -150,8 +156,9 @@ fn uncreated_path(prefix: &str, tag: &str) -> PathBuf {
 pub struct TempDir {
     path: PathBuf,
     // `Some` only for trees created by `new`: tempfile's own guard removes
-    // them when this field drops. `absent` and `at` are not tempfile-owned, so
-    // they keep the small best-effort cleanup in `Drop` below.
+    // them when it drops (explicitly, in `Drop` below). `absent` and `at`
+    // are not tempfile-owned, so they keep the small best-effort cleanup
+    // there too.
     created: Option<tempfile::TempDir>,
 }
 
@@ -215,13 +222,15 @@ impl TempDir {
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir_all(&path);
         // `symlink_metadata`, not `exists`: a broken symlink at the path is
-        // also not clear, and `exists` reports it absent.
-        let cleared: Result<(), std::io::Error> = if std::fs::symlink_metadata(&path).is_ok() {
-            Err(std::io::Error::other(
+        // also not clear, and `exists` reports it absent. Only `NotFound`
+        // proves the path is clear; any other metadata error is reported
+        // as-is rather than read as clear.
+        let cleared: Result<(), std::io::Error> = match std::fs::symlink_metadata(&path) {
+            Ok(_) => Err(std::io::Error::other(
                 "the path still exists after removal (a file may still be open)",
-            ))
-        } else {
-            Ok(())
+            )),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
         };
         cleared.expect("clear the chosen TempDir path");
         Self {
@@ -260,9 +269,9 @@ impl Deref for TempDir {
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        // Trees from `new` are removed by tempfile's guard when the `created`
-        // field drops (after this method returns). `at`/`absent` paths are not
-        // tempfile-owned, so remove them here — best effort, because on Windows
+        // Trees from `new` are removed by tempfile's guard, dropped
+        // explicitly below. `at`/`absent` paths are not tempfile-owned, so
+        // remove them here — best effort, because on Windows
         // a file the test left open refuses the delete, and a leftover in the
         // temp dir is a far smaller problem than a test that cannot report its
         // own failure over it. Both shapes are tried: the path is a tree in
@@ -270,17 +279,24 @@ impl Drop for TempDir {
         if self.created.is_none() {
             let _ = std::fs::remove_dir_all(&self.path);
             let _ = std::fs::remove_file(&self.path);
-            // Still best-effort — a Drop must not fail the test that is
-            // already unwinding — but a leak is not silent any more: say
-            // what was left and where, in the test log. A never-created
-            // `absent` path does not exist here, so it stays quiet.
-            if std::fs::symlink_metadata(&self.path).is_ok() {
-                eprintln!(
-                    "WARN TempDir could not remove {} when its guard dropped; \
-                     the tree is left behind for manual removal",
-                    self.path.display()
-                );
-            }
+        } else {
+            // Drop the tempfile guard explicitly here, rather than letting
+            // the field drop after this method returns, so a tree it could
+            // not remove (a file the test left open on Windows, say) can be
+            // reported below instead of leaking silently.
+            let created = self.created.take();
+            drop(created);
+        }
+        // Still best-effort — a Drop must not fail the test that is already
+        // unwinding — but a leak is not silent any more: say what was left
+        // and where, in the test log. A never-created `absent` path does not
+        // exist here, so it stays quiet.
+        if std::fs::symlink_metadata(&self.path).is_ok() {
+            eprintln!(
+                "WARN TempDir could not remove {} when its guard dropped; \
+                 the tree is left behind for manual removal",
+                self.path.display()
+            );
         }
     }
 }
