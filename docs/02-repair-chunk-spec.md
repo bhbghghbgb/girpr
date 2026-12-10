@@ -410,11 +410,14 @@ scope, dry run and `--purge-only`.
    `girpr_fast_resume.redb` and its sidecar `girpr_fast_resume.redb-lock`}` ∪
    `{blacklisted paths}` ∪
    `{verification-state names and root pkg_version}`, plus the dispatcher
-   persistent paths when `--with-persistent` is set. `config.ini`, the lock,
-   root `pkg_version` and the fast-resume record pair are the metadata keeps:
-   none appears in a chunk manifest. `config.ini` lives inside `game_dir` and the tool
-   rewrites it after patching. The exe needs no keep (the game flags unknown
-   exes in the folder, so the tool binary must live elsewhere). The numbered
+   persistent paths when `--with-persistent` is set. `config.ini`, the lock
+   and the fast-resume record pair are metadata keeps that never appear in a
+   chunk manifest; root `pkg_version` is kept as well, although it is a
+   Sophon-tracked base file today, because an install restored by other means
+   may carry one that is not in the current plan. `config.ini` lives inside
+   `game_dir` and the tool rewrites it after patching. The exe needs no keep
+   (the game flags unknown exes in the folder, so the tool binary must live
+   elsewhere). The numbered
    `audio_lang_<n>` scan list and the closed locale set of
    `Audio_<lang>_pkg_version` names are kept by filename pattern (Collapse
    `GenshinInstall.cs`, narrowed to those spellings);
