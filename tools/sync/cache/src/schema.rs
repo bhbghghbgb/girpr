@@ -23,8 +23,21 @@ pub use girsync_cache_names::CACHE_PREFIX;
 /// The current layout adds the eight-byte xxhash64 slot to the two earlier
 /// versions carried. The version gate is what refuses an older cache cleanly
 /// and points at the rebuild instead of letting a decoder misread its rows
-/// under the old vocabulary.
+/// under the old vocabulary — with one exception, below.
 pub const CACHE_VERSION: u32 = 4;
+
+/// The previous schema version, still readable.
+///
+/// Version 4's only change from version 3 is that `xxhash64` gained a typed
+/// slot in [`crate::hash::DigestSet`]; the wire shape did not change, because
+/// digests travel as inline `(name, digest)` pairs either way. A version-3
+/// row therefore decodes under the version-4 codec to exactly the digests it
+/// was written with, and a version-3 cache is *migrated* rather than refused:
+/// a read/write open rewrites its `meta` row at the current version, and a
+/// read-only open reads it without rewriting anything. Every other version
+/// is refused, because a layout change cannot be told apart from corruption
+/// by inspection.
+pub(crate) const PREVIOUS_READABLE_VERSION: u32 = 3;
 
 /// The `meta` row: the schema, and the case mode the cache was written under.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

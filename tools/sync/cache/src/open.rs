@@ -120,7 +120,7 @@ use crate::helpers::ts_now;
 
 use super::db::{CacheDb, ReadableCache, redb_builder};
 use super::lock::{TryLock, acquire as acquire_lock};
-use super::schema::{CACHE_VERSION, FileRec, Meta};
+use super::schema::{CACHE_VERSION, FileRec, Meta, PREVIOUS_READABLE_VERSION};
 use super::wire::decode_meta;
 use super::{META_KEY, META_TBL};
 
@@ -415,7 +415,7 @@ pub fn open_db(db_path: &Path, case_sensitive: bool, mode: CacheOpen) -> Result<
                     db_path.display()
                 );
             };
-            require_current_version(meta.version, db_path, "cache")?;
+            require_supported_version(meta.version, db_path, "cache")?;
             if meta.case_sensitive != case_sensitive {
                 // A read/write open would quietly rewrite meta to match. It is
                 // documented as informational, so the disagreement is not a
@@ -1276,12 +1276,16 @@ pub(super) fn read_meta(db: &impl ReadableCache) -> Result<Option<Meta>> {
     }
 }
 
-/// Refuse a cache this build cannot interpret, whatever the open mode: a wrong
-/// version means every row would be decoded under the wrong assumptions.
-pub(super) fn require_current_version(version: u32, db_path: &Path, label: &str) -> Result<()> {
-    if version != CACHE_VERSION {
+/// Refuse a cache this build cannot interpret, whatever the open mode: a
+/// wrong version means every row would be decoded under the wrong
+/// assumptions. The previous readable version (see
+/// `PREVIOUS_READABLE_VERSION` in [`super::schema`]) is accepted here and
+/// left to the caller: a read/write open migrates it, a read-only open
+/// simply reads it.
+pub(super) fn require_supported_version(version: u32, db_path: &Path, label: &str) -> Result<()> {
+    if version != CACHE_VERSION && version != PREVIOUS_READABLE_VERSION {
         bail!(
-            "unsupported {label} version {} in {} (want {CACHE_VERSION}; use --ignore-cache to rebuild)",
+            "unsupported {label} version {} in {} (want {CACHE_VERSION} or {PREVIOUS_READABLE_VERSION}; use --ignore-cache to rebuild)",
             version,
             db_path.display()
         );

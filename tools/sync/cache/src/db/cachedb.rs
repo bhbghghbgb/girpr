@@ -15,9 +15,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::{Handle, ReadableCache, SharedCache, memory_registry, redb_builder};
 use crate::open::{
-    is_table_missing, open_read_only, read_meta, read_meta_bytes, require_current_version,
+    is_table_missing, open_read_only, read_meta, read_meta_bytes, require_supported_version,
 };
-use crate::schema::{CACHE_VERSION, FileRec, Meta};
+use crate::schema::{CACHE_VERSION, FileRec, Meta, PREVIOUS_READABLE_VERSION};
 use crate::wire::{decode_meta, decode_rec, encode_meta};
 use crate::write::{CacheWrite, CommitLimits, CommitPolicy};
 use crate::{ENTRIES, META_KEY, META_TBL};
@@ -106,15 +106,18 @@ fn preflight(db: &Database) -> Result<Preflight> {
     })
 }
 
-/// Refuse a cache this build cannot interpret, in the read/write path's words.
+/// Refuse a cache this build cannot interpret, in the read/write path's
+/// words.
 ///
 /// The read-only path words the same refusal with the file's path in it (see
-/// [`require_current_version`]); this is the read/write open's wording, and it
-/// does not change.
-fn require_current_version_for_write(version: u32) -> Result<()> {
-    if version != CACHE_VERSION {
+/// [`require_supported_version`]); this is the read/write open's wording, and
+/// it does not change. The previous readable version passes this gate too:
+/// the write path below migrates it by rewriting the row at the current
+/// version, so interpreting it and migrating it are the same act here.
+fn require_supported_version_for_write(version: u32) -> Result<()> {
+    if version != CACHE_VERSION && version != PREVIOUS_READABLE_VERSION {
         bail!(
-            "unsupported cache version {} (want {CACHE_VERSION}; use --ignore-cache to rebuild)",
+            "unsupported cache version {} (want {CACHE_VERSION} or {PREVIOUS_READABLE_VERSION}; use --ignore-cache to rebuild)",
             version
         );
     }
@@ -380,16 +383,22 @@ impl CacheDb {
                 meta: Some(meta),
                 entries_present,
             } => {
-                require_current_version_for_write(meta.version)?;
-                if entries_present && meta.case_sensitive == case_sensitive {
+                require_supported_version_for_write(meta.version)?;
+                if meta.version == CACHE_VERSION
+                    && entries_present
+                    && meta.case_sensitive == case_sensitive
+                {
                     // The row already says what this run needs it to say, and
                     // the cache is whole, so there is nothing to write. The
                     // file is left exactly as it was: no write transaction,
-                    // no commit.
+                    // no commit. A previous-version row never takes this
+                    // path, however well its case mode matches: migrating it
+                    // is a write, and the write path below makes it.
                     return Ok(());
                 }
-                // The case mode disagrees, or the cache is missing a table:
-                // the write path below fixes both.
+                // The case mode disagrees, the version is the readable
+                // previous one, or the cache is missing a table: the write
+                // path below fixes it.
             }
         }
 
@@ -435,9 +444,12 @@ impl CacheDb {
                 }
                 Some(raw) => {
                     let m = decode_meta_for_write(&raw)?;
-                    require_current_version_for_write(m.version)?;
+                    require_supported_version_for_write(m.version)?;
                     // NOTE: case_sensitive is informational only (see open_db).
-                    if m.case_sensitive != case_sensitive {
+                    // A previous-version row is rewritten at the current
+                    // version here — that rewrite is the migration, and the
+                    // entries keep their bytes until a row is next written.
+                    if m.version != CACHE_VERSION || m.case_sensitive != case_sensitive {
                         meta.insert(
                             META_KEY,
                             encode_meta(&Meta {
@@ -586,7 +598,7 @@ impl CacheDb {
             .ok_or_else(|| {
                 anyhow::anyhow!("record {} has no meta (corrupt?)", db_path.display())
             })?;
-        require_current_version(meta.version, db_path, "record")?;
+        require_supported_version(meta.version, db_path, "record")?;
         Ok(Self::with_handle(Handle::ReadOnly(db)))
     }
 
@@ -960,7 +972,8 @@ mod tests {
     use super::*;
     use crate::open::{CacheOpen, open_db, read_meta};
     use crate::schema::CACHE_PREFIX;
-    use crate::wire::encode_meta;
+    use crate::schema::PREVIOUS_READABLE_VERSION;
+    use crate::wire::{encode_meta, encode_rec};
     use crate::write::CommitLimits;
     use crate::{CACHE_VERSION, ENTRIES, FileRec, META_KEY, META_TBL, Meta};
     use redb::TableHandle;
@@ -1813,11 +1826,118 @@ mod tests {
         assert_eq!(
             err.to_string(),
             format!(
-                "unsupported cache version {} (want {CACHE_VERSION}; use --ignore-cache to rebuild)",
+                "unsupported cache version {} (want {CACHE_VERSION} or {PREVIOUS_READABLE_VERSION}; use --ignore-cache to rebuild)",
                 CACHE_VERSION + 1
             ),
             "the refusal says what it always said, remedy included"
         );
+    }
+
+    /// A cache file whose `meta` row is exactly `meta_bytes` — written raw,
+    /// not through the current encoder, so the row can be a shape no open of
+    /// this build would write today — holding one ordinary entry row.
+    fn seeded_with_raw_meta(tag: &str, meta_bytes: &[u8]) -> (girpr_tempdir::TempDir, PathBuf) {
+        let dir = girpr_tempdir::TempDir::new("girsync_ro", tag);
+        let p = dir.join(CACHE_PREFIX);
+        let db = redb_builder().create(&p).unwrap();
+        let txn = db.begin_write().unwrap();
+        {
+            let mut e = txn.open_table(ENTRIES).unwrap();
+            e.insert("a.txt", encode_rec(&file_rec()).unwrap().as_slice())
+                .unwrap();
+        }
+        {
+            let mut m = txn.open_table(META_TBL).unwrap();
+            m.insert(META_KEY, meta_bytes).unwrap();
+        }
+        txn.commit().unwrap();
+        drop(db);
+        (dir, p)
+    }
+
+    /// The raw `meta` row bytes of an open cache, read without decoding.
+    fn raw_meta(cache: &CacheDb) -> Vec<u8> {
+        let txn = cache.db.begin_read().unwrap();
+        read_meta_bytes(&txn)
+            .unwrap()
+            .expect("the meta row is there")
+    }
+
+    /// A previous-version cache is migrated by a read/write open, not
+    /// refused.
+    ///
+    /// The fixture's meta row is the bare `[3][true]` pair a version-3 build
+    /// wrote — no marker, the version the earlier schema carried. The open
+    /// rewrites it at the current version in the current marked shape, and
+    /// the entry row written bytes-first is still there afterwards: the
+    /// migration touches the meta row and leaves the entries to be rewritten
+    /// row by row, under the same wire shape either version reads.
+    #[test]
+    fn a_previous_version_cache_is_migrated_by_a_read_write_open() {
+        let (_dir, p) = seeded_with_raw_meta("migrate3", &[0x03, 0x01]);
+        let c = open_db(
+            &p,
+            true,
+            CacheOpen::ReadWrite {
+                ignore_cache: false,
+                backup_first: false,
+                retain: None,
+            },
+        )
+        .expect("a previous-version cache opens for writing");
+        let meta = c.meta().unwrap();
+        assert_eq!(meta.version, CACHE_VERSION, "the open migrated the version");
+        assert!(meta.case_sensitive);
+        assert_eq!(
+            c.get("a.txt").unwrap(),
+            Some(file_rec()),
+            "and the row the previous version wrote is still readable"
+        );
+        assert_eq!(
+            raw_meta(&c),
+            vec![0x02, 0x04, 0x01],
+            "and the row on disk is now the current marked shape"
+        );
+    }
+
+    /// A previous-version cache opens read-only, and is left exactly as it
+    /// was: readable is not the same as rewritten, and a read-only open has
+    /// no write to rewrite it with.
+    #[test]
+    fn a_previous_version_cache_opens_read_only_without_being_rewritten() {
+        let (_dir, p) = seeded_with_raw_meta("readonly3", &[0x03, 0x01]);
+        {
+            let c = open_db(&p, true, CacheOpen::ReadOnly).expect("a previous-version cache opens");
+            assert_eq!(c.meta().unwrap().version, PREVIOUS_READABLE_VERSION);
+            assert_eq!(c.get("a.txt").unwrap(), Some(file_rec()));
+            assert_eq!(
+                raw_meta(&c),
+                vec![0x03, 0x01],
+                "the read-only open left the bare previous-version row alone"
+            );
+        }
+        let record = CacheDb::open_record(&p).expect("a record opens at the previous version");
+        assert_eq!(record.meta().unwrap().version, PREVIOUS_READABLE_VERSION);
+    }
+
+    /// A current-version cache whose meta row predates the marker — the bare
+    /// `[4][true]` pair — still opens for writing and reads its rows: the
+    /// marker did not strand caches written before it existed.
+    #[test]
+    fn a_bare_current_version_meta_row_still_opens() {
+        let (_dir, p) = seeded_with_raw_meta("bare4", &[0x04, 0x01]);
+        let c = open_db(
+            &p,
+            true,
+            CacheOpen::ReadWrite {
+                ignore_cache: false,
+                backup_first: false,
+                retain: None,
+            },
+        )
+        .expect("a bare current-version row opens");
+        assert_eq!(c.meta().unwrap().version, CACHE_VERSION);
+        assert_eq!(c.get("a.txt").unwrap(), Some(file_rec()));
     }
 
     /// The fast path's whole point: an open whose `meta` row already matches
