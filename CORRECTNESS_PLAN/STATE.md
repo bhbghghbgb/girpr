@@ -206,7 +206,9 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-127 | 33 | Injectable scan-per-file seam would let girpr-level test pin scan arm payload directly; not done inline | dropped |
 | FU-128 | 33 | Panicking future constructor may leave caller FnMut state poisoned for later items; doc note if future caller relies on constructor state | dropped |
 | FU-129 | 33 | Cross-version-stable panic payload naming would need explicit downcast registry; disproportionate, noted only | dropped |
-| FU-131 | 32–33 review | Route remaining direct JoinError formatting sites outside async-join window through join_failure for consistent label/non-string marker; low severity | open |
+| FU-131 | 32-33 review | Route remaining direct JoinError formatting sites outside async-join window through join_failure for consistent label/non-string marker; low severity | open |
+| FU-177 | FU-131 | Decide whether discard-only JoinError sites (fast-resume stat guard, metadata drain) should log lost task via join_failure instead of silent safe-direction treatment | open |
+| FU-178 | FU-131 | Consider grep/test guard against formatting JoinError with Display outside leaf so new sites don't reintroduce generic-label text | open |
 | FU-132 | 32–33 review | Optionally require path facts in post-write lock-body re-verification on unix/windows; closes deleted-path-plus-relink contrivance needing install write access | dropped |
 | FU-133 | 34 | Refund write-meter charges when publish fails after successful pre-publish charge (IO failure in publish_verified); needs charged-bytes plumbing | open |
 | FU-134 | 34 | Audit persistent_repaired field doc ("assets whose digest gate passed") vs repair tally counting only downloaded-and-published assets | open |
