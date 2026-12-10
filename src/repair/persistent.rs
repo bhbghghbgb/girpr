@@ -11,7 +11,6 @@
 //! unflagged run never constructs a transport, never calls this provider and
 //! never grows a `SUMMARY` key.
 
-use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
@@ -298,23 +297,26 @@ impl PersistentState {
     }
 }
 
-/// The unfiltered Sophon `rel -> md5` map: the force rule must compare against
-/// the whole base manifest, even under a scope that hides that rel.
-pub fn base_md5_map(
+/// The unfiltered Sophon `rel -> md5` entries in manifest order: the force
+/// rule must compare against the whole base manifest, even under a scope
+/// that hides that rel. Duplicates are kept in order — the plan's folded
+/// index resolves collisions first-entry-wins, which needs the order a map
+/// would discard.
+pub fn base_md5_entries(
     per_manifest: &[(String, Vec<crate::sophon::SophonChunkFile>)],
-) -> HashMap<String, String> {
-    let mut map = HashMap::new();
+) -> Vec<(String, String)> {
+    let mut entries = Vec::new();
     for (_, files) in per_manifest {
         for f in files {
             if f.is_folder || f.file.is_empty() {
                 continue;
             }
             if let Ok(rel) = util::clean_rel(&f.file) {
-                map.insert(rel, f.md5.clone());
+                entries.push((rel, f.md5.clone()));
             }
         }
     }
-    map
+    entries
 }
 
 /// Read the base marker's source, if it exists. Only `NotFound` is an
@@ -412,7 +414,7 @@ pub fn build(
     audio_scan_dir: &str,
     dispatch: &DispatchInfo,
     fetched: Vec<ManifestInput>,
-    base_md5: &HashMap<String, String>,
+    base_entries: &[(String, String)],
     base_hash_source: Option<&[u8]>,
 ) -> std::result::Result<PersistentState, RunFailure> {
     // Verify the two paths name one file before assuming parity. The
@@ -425,8 +427,14 @@ pub fn build(
         );
     }
 
-    let mut plan = build_plan(exe_file_name, dispatch, base_md5, fetched, base_hash_source)
-        .map_err(|e| RunFailure::metadata(anyhow!("persistent plan: {e}")))?;
+    let mut plan = build_plan(
+        exe_file_name,
+        dispatch,
+        base_entries,
+        fetched,
+        base_hash_source,
+    )
+    .map_err(|e| RunFailure::metadata(anyhow!("persistent plan: {e}")))?;
 
     // The path-scope guards inspect the **unfiltered** dispatcher set: a hotfix the
     // scope hides still makes a revision claim false even though the work list
@@ -655,6 +663,80 @@ mod tests {
             "",
             "GenshinImpact_Data/Persistent/audio_lang_14"
         ));
+    }
+
+    /// The base entries keep manifest order, duplicates included, so the
+    /// folded index's first-entry-wins rule sees the same order every run.
+    /// A case-variant second entry never replaces the first entry's MD5.
+    #[test]
+    fn base_entries_keep_manifest_order_for_the_folded_first_win() {
+        use crate::sophon::SophonChunkFile;
+        use girpr_persistent_plan::placement::PlacementDecision;
+
+        fn file(file: &str, md5: &str, is_folder: bool) -> SophonChunkFile {
+            SophonChunkFile {
+                file: file.into(),
+                chunks: vec![],
+                is_folder,
+                size: 1,
+                md5: md5.into(),
+            }
+        }
+
+        let per_manifest = vec![
+            (
+                "http://a".to_owned(),
+                vec![
+                    file("Game/Foo.dat", "11111111111111111111111111111111", false),
+                    file("Game/Dir", "", true),
+                    file("", "22222222222222222222222222222222", false),
+                ],
+            ),
+            (
+                "http://b".to_owned(),
+                vec![
+                    file("GAME/FOO.DAT", "22222222222222222222222222222222", false),
+                    file("Game/Bar.dat", "33333333333333333333333333333333", false),
+                ],
+            ),
+        ];
+
+        let entries = base_md5_entries(&per_manifest);
+        assert_eq!(
+            entries,
+            vec![
+                (
+                    "Game/Foo.dat".to_owned(),
+                    "11111111111111111111111111111111".to_owned()
+                ),
+                (
+                    "GAME/FOO.DAT".to_owned(),
+                    "22222222222222222222222222222222".to_owned()
+                ),
+                (
+                    "Game/Bar.dat".to_owned(),
+                    "33333333333333333333333333333333".to_owned()
+                ),
+            ],
+            "folders and empty names are skipped; order and duplicates stay"
+        );
+        assert_eq!(
+            base_md5_entries(&per_manifest),
+            entries,
+            "deriving the entries again yields the identical order"
+        );
+
+        let index = girpr_persistent_plan::BaseIndex::new(&entries);
+        assert_eq!(
+            index.placement_for("game/foo.dat", "11111111111111111111111111111111"),
+            PlacementDecision::Omit,
+            "the first entry in manifest order supplies the folded MD5"
+        );
+        assert_eq!(
+            index.placement_for("game/foo.dat", "22222222222222222222222222222222"),
+            PlacementDecision::Keep(BaseTree::Persistent),
+            "the later case-variant entry never replaces the first"
+        );
     }
 
     fn test_state(source: Option<&[u8]>) -> PersistentState {

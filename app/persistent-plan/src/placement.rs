@@ -74,30 +74,38 @@ pub enum PlacementDecision {
     Keep(BaseTree),
 }
 
-/// A case-folded index over the unfiltered Sophon base map.
+/// A case-folded index over the unfiltered Sophon base entries.
 ///
 /// The old lookup re-folded every base rel for every dispatcher row (O(rows ×
 /// base_files)). Building this index once makes each row one fold and one hash
 /// lookup (O(base_files + rows)). The key is the Windows-style fold of the rel
 /// ([`rel_key`]), applied on every host. When two base paths fold to the same
-/// key, the first one in the map's iteration order wins — the same entry the
-/// old linear `.iter().find()` returned.
+/// key, the first one in entry order wins. Entries arrive as an ordered list
+/// (manifest order), never a hash map: a map's iteration order depends on its
+/// random seed, so folding one would let the winning MD5 — and with it the
+/// Omit-vs-ForcePersistent decision — flip between runs for case-colliding
+/// rels that carry different MD5s. The caller's order is the only input order,
+/// so the decision is the same on every run for the same entries.
 pub struct BaseIndex<'a> {
     md5_by_folded: HashMap<String, &'a str>,
 }
 
 impl<'a> BaseIndex<'a> {
-    /// Fold every base rel once and index its MD5.
-    pub fn new(base_md5_by_rel: &'a HashMap<String, String>) -> Self {
-        Self::from_entries(base_md5_by_rel.iter())
+    /// Fold every base entry once, in slice order, and index its MD5.
+    pub fn new(base_entries: &'a [(String, String)]) -> Self {
+        Self::from_entries(
+            base_entries
+                .iter()
+                .map(|(rel, md5)| (rel.as_str(), md5.as_str())),
+        )
     }
 
-    fn from_entries(entries: impl IntoIterator<Item = (&'a String, &'a String)>) -> Self {
+    fn from_entries(entries: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
         let mut md5_by_folded = HashMap::new();
         for (rel, md5) in entries {
-            // `or_insert` pins first folded match wins: a later collision never
-            // replaces the entry the linear scan would have found first.
-            md5_by_folded.entry(rel_key(rel)).or_insert(md5.as_str());
+            // `or_insert` pins the first folded match in entry order: a later
+            // collision never replaces the entry that came first.
+            md5_by_folded.entry(rel_key(rel)).or_insert(md5);
         }
         Self { md5_by_folded }
     }
@@ -120,9 +128,9 @@ impl<'a> BaseIndex<'a> {
 pub fn placement_for(
     rel: &str,
     row_md5: &str,
-    base_md5_by_rel: &HashMap<String, String>,
+    base_entries: &[(String, String)],
 ) -> PlacementDecision {
-    BaseIndex::new(base_md5_by_rel).placement_for(rel, row_md5)
+    BaseIndex::new(base_entries).placement_for(rel, row_md5)
 }
 
 /// Turn `meta.config.exe_file_name` into the `<exe>_Data` directory name.
@@ -260,19 +268,16 @@ mod tests {
         }
     }
 
-    fn map(entries: &[(&str, &str)]) -> HashMap<String, String> {
-        entries
+    fn entries(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect()
     }
 
-    // The reference the indexed lookup must agree with, entry for entry.
-    fn linear_placement(
-        rel: &str,
-        row_md5: &str,
-        base: &HashMap<String, String>,
-    ) -> PlacementDecision {
+    // The reference the indexed lookup must agree with, entry for entry: the
+    // first entry in slice order whose folded rel matches.
+    fn linear_placement(rel: &str, row_md5: &str, base: &[(String, String)]) -> PlacementDecision {
         let base_md5 = base
             .iter()
             .find(|(key, _)| rel_key(key) == rel_key(rel))
@@ -285,7 +290,7 @@ mod tests {
     }
 
     #[test]
-    fn folded_index_keeps_the_first_collision_in_iteration_order() {
+    fn folded_index_keeps_the_first_collision_in_entry_order() {
         let a = "GenshinImpact_Data/Persistent/blocks/00/A.blk".to_owned();
         let b = "genshinimpact_data/persistent/blocks/00/a.blk".to_owned();
         assert_eq!(
@@ -297,7 +302,10 @@ mod tests {
         let md5_b = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned();
         let query = "GENSHINIMPACT_DATA/PERSISTENT/BLOCKS/00/A.BLK";
 
-        let first_a = BaseIndex::from_entries(vec![(&a, &md5_a), (&b, &md5_b)]);
+        let first_a = BaseIndex::from_entries(vec![
+            (a.as_str(), md5_a.as_str()),
+            (b.as_str(), md5_b.as_str()),
+        ]);
         assert_eq!(
             first_a.placement_for(query, &md5_a),
             PlacementDecision::Omit,
@@ -309,7 +317,10 @@ mod tests {
             "a later collision never replaces the first"
         );
 
-        let first_b = BaseIndex::from_entries(vec![(&b, &md5_b), (&a, &md5_a)]);
+        let first_b = BaseIndex::from_entries(vec![
+            (b.as_str(), md5_b.as_str()),
+            (a.as_str(), md5_a.as_str()),
+        ]);
         assert_eq!(
             first_b.placement_for(query, &md5_a),
             PlacementDecision::Keep(BaseTree::Persistent)
@@ -323,22 +334,24 @@ mod tests {
     #[test]
     fn folded_index_agrees_with_the_linear_scan_on_collisions() {
         let query = "GenshinImpact_Data/Persistent/blocks/00/A.blk";
-        // Fresh maps get fresh RandomState seeds, so 64 rounds exercise many
-        // different iteration orders for the colliding pair.
-        for _ in 0..64 {
-            let mut base = HashMap::new();
-            base.insert(
-                query.to_owned(),
-                "11111111111111111111111111111111".to_owned(),
-            );
-            base.insert(
+        // The colliding pair arrives in a fixed entry order (manifest order).
+        // Rebuilding the index from fresh copies of the same ordered entries
+        // must decide identically every time: no hash seed is an input, so
+        // nothing can flip the winner between runs.
+        let ordered = entries(&[
+            (query, "11111111111111111111111111111111"),
+            ("unrelated/path", "33333333333333333333333333333333"),
+        ]);
+        let mut with_upper = ordered.clone();
+        with_upper.insert(
+            1,
+            (
                 query.to_uppercase(),
                 "22222222222222222222222222222222".to_owned(),
-            );
-            base.insert(
-                "unrelated/path".to_owned(),
-                "33333333333333333333333333333333".into(),
-            );
+            ),
+        );
+        for _ in 0..64 {
+            let base = with_upper.clone();
             let index = BaseIndex::new(&base);
             for row_md5 in [
                 "11111111111111111111111111111111",
@@ -352,6 +365,20 @@ mod tests {
                 );
             }
         }
+        // Reversing the entry order reverses the winner: order, not spelling
+        // or hash iteration, decides the collision.
+        let mut reversed = with_upper.clone();
+        reversed.reverse();
+        let index = BaseIndex::new(&reversed);
+        assert_eq!(
+            index.placement_for(query, "22222222222222222222222222222222"),
+            PlacementDecision::Omit,
+            "with the uppercase entry first, its MD5 is the folded winner"
+        );
+        assert_eq!(
+            index.placement_for(query, "11111111111111111111111111111111"),
+            PlacementDecision::Keep(BaseTree::Persistent)
+        );
     }
 
     #[test]
@@ -359,14 +386,14 @@ mod tests {
         // The policy is the literal `true`, not a `cfg!(windows)` branch, so
         // every host derives the same folded key.
         assert_eq!(rel_key("AbC/DeF.blk"), "abc/def.blk");
-        let base = map(&[("abc/def.blk", "same")]);
+        let base = entries(&[("abc/def.blk", "same")]);
         assert_eq!(
             BaseIndex::new(&base).placement_for("ABC/DEF.BLK", "same"),
             PlacementDecision::Omit,
             "an upper-case query matches a lower-case base on every host"
         );
         // Folding is ASCII-only: a non-ASCII look-alike stays a distinct key.
-        let kelvin = map(&[("k", "same")]);
+        let kelvin = entries(&[("k", "same")]);
         assert_eq!(
             BaseIndex::new(&kelvin).placement_for("\u{212A}", "same"),
             PlacementDecision::Keep(BaseTree::StreamingAssets)
@@ -376,12 +403,12 @@ mod tests {
     #[test]
     fn force_rule_same_different_and_missing_base() {
         let md5 = "b2d3f56bc197fd985d5965079b5e7148";
-        let same = map(&[("GenshinImpact_Data/Persistent/blocks/00/a.blk", md5)]);
-        let different = map(&[(
+        let same = entries(&[("GenshinImpact_Data/Persistent/blocks/00/a.blk", md5)]);
+        let different = entries(&[(
             "GenshinImpact_Data/Persistent/blocks/00/a.blk",
             "5117f4269ca5456f8dd0e47ddd3e0832",
         )]);
-        let absent = map(&[("some/other/path", md5)]);
+        let absent = entries(&[("some/other/path", md5)]);
         let rel = "GenshinImpact_Data/Persistent/blocks/00/a.blk";
 
         assert_eq!(

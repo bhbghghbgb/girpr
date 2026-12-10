@@ -715,7 +715,7 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
     // scope hides is still a hotfix. No byte is spent and no file is written.
     let persistent = match meta.dispatch.as_ref() {
         Some(dispatch) => {
-            let base_md5 = persistent::base_md5_map(&per_manifest);
+            let base_entries = persistent::base_md5_entries(&per_manifest);
             let source = persistent::read_base_hash_source(game_dir, &meta.config.exe_file_name)?;
             let state = persistent::build(
                 ctx,
@@ -724,7 +724,7 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
                 &meta.config.audio_pkg_scan_dir,
                 dispatch,
                 persistent_fetched,
-                &base_md5,
+                &base_entries,
                 source.as_deref(),
             )?;
             // The authoritative (post-scope) asset rels are the ones the

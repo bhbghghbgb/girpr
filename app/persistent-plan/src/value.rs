@@ -92,7 +92,8 @@ pub struct MarkerSet {
 /// The complete, read-only result of the plan half.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PersistentPlan {
-    /// Sorted and deduped by cleaned rel (the first row for a rel wins).
+    /// Sorted and deduped by folded rel (the first row in manifest order for
+    /// a folded rel wins, including case-only variants).
     pub assets: Vec<PersistentAsset>,
     /// Raw, already-verified manifest bytes paired with their mirror rel.
     /// Sorted by rel. The plan half never writes them.
