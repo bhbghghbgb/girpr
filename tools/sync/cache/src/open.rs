@@ -32,11 +32,13 @@
 //! needs no claim, and with a lock the record below keeps a bound off the
 //! claim until the run opens the folder's cache.
 //!
-//! **The drop is best-effort.** The error of the removal is ignored, so a
-//! removal that fails leaves the claim behind — an empty file under a
-//! published prefix — and the bound reads that name as a published copy: it
-//! counts towards the bound, and it may be the one the bound keeps in place
-//! of a whole copy.
+//! **The drop is retried, then warned about.** A removal that fails
+//! transiently is tried again a few times; a removal that still fails is
+//! logged, and leaves the claim behind — an empty file under a published
+//! prefix — which the bound reads as a published copy: it counts towards
+//! the bound, and it may be the one the bound keeps in place of a whole
+//! copy. The publish itself has already failed loudly by then, so the
+//! warning is what stops the leftover name from being a silent one.
 //!
 //! **The ask and the removal are two calls as well**, and there is no
 //! portable call that removes a claim by what it is rather than by what it
@@ -131,8 +133,9 @@ pub(super) use super::backup::copy_aside;
 
 #[cfg(test)]
 pub(super) use super::backup::{
-    LINKING_UNAVAILABLE, NameClaim, REMOVAL_UNAVAILABLE, RENAME_UNAVAILABLE, WORK_PREFIX,
-    arm_publish_gate, candidate_name, claim_sibling, drop_the_claim, publish_gate,
+    CLAIM_REMOVAL_UNAVAILABLE, LINKING_UNAVAILABLE, NameClaim, REMOVAL_UNAVAILABLE,
+    RENAME_UNAVAILABLE, WORK_PREFIX, arm_publish_gate, candidate_name, claim_sibling,
+    drop_the_claim, publish_gate,
 };
 
 /// The cross-process half of a publish, seen by the filesystem mechanics
@@ -1845,6 +1848,59 @@ mod tests {
         assert!(
             names.is_empty(),
             "and the claim is gone, so the name is free for the next run: {names:?}"
+        );
+        assert!(
+            working_under(&dir).is_empty(),
+            "and the working copy does not sit there looking like a backup"
+        );
+    }
+
+    /// A publish whose claim cannot be dropped fails, and the empty claim
+    /// is left behind under a published name — warned about, after the
+    /// retries, rather than silently.
+    ///
+    /// The rename does not land, so the publish fails the run either way;
+    /// dropping the claim is the second failure, and it is the one with no
+    /// portable remedy: the removal is retried a few times and then warned
+    /// about, and the claim stays. What remains is the documented shape —
+    /// an empty file under a published prefix, which the bound reads as a
+    /// published copy and counts — left behind by a run that has already
+    /// reported its failure, so the leftover is never the run's only word
+    /// on the matter.
+    #[test]
+    fn a_publish_whose_claim_cannot_be_dropped_fails_and_leaves_the_empty_claim() {
+        let t = girpr_tempdir::TempDir::new("girsync_cache", "claim_stuck");
+        let dir = t.subdir("w");
+        let db = dir.join("girpr-cache");
+        std::fs::write(&db, b"the cache bytes").unwrap();
+
+        LINKING_UNAVAILABLE.with(|f| f.set(true));
+        RENAME_UNAVAILABLE.with(|f| f.set(true));
+        CLAIM_REMOVAL_UNAVAILABLE.with(|f| f.set(true));
+        let err = backup_db(&db).expect_err("a publish that does not land fails");
+        LINKING_UNAVAILABLE.with(|f| f.set(false));
+        RENAME_UNAVAILABLE.with(|f| f.set(false));
+        CLAIM_REMOVAL_UNAVAILABLE.with(|f| f.set(false));
+
+        assert!(
+            format!("{err:#}").contains("publish"),
+            "the failure names the publish: {err:#}"
+        );
+        let names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with(BACKUP_PREFIX))
+            .collect();
+        assert_eq!(
+            names.len(),
+            1,
+            "the claim that would not drop is left under the published prefix: {names:?}"
+        );
+        assert_eq!(
+            std::fs::read(dir.join(&names[0])).unwrap(),
+            b"",
+            "and it is the empty claim, not a copy"
         );
         assert!(
             working_under(&dir).is_empty(),

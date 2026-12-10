@@ -1002,8 +1002,9 @@ something is at the name: if the claim was taken away and another run took the
 name and published there, the copy is not landed on it either, and that run's
 copy is left alone.
 
-Dropping a claim is **best-effort**: the error of the removal is ignored, so
-a removal that fails leaves the claim behind — an empty file under
+Dropping a claim retries a removal that fails transiently a few times and
+then **warns** about one that still fails, rather than failing silently: a
+removal that will not go leaves the claim behind — an empty file under
 `girpr-cache-backup-<ts>` — and the name is one the bound reads as a
 published copy. It counts towards
 the bound, and it can be the one the bound keeps in place of a whole copy.
@@ -1127,8 +1128,8 @@ says nothing: the next bound takes the copy like any other copy and reclaims
 the record with it.
 
 A publish that could not land its copy can leave the **claim** behind — an
-empty file under `girpr-cache-backup-<ts>` — because dropping a claim is
-best-effort and the removal can fail. It is tool state and is never mirrored
+empty file under `girpr-cache-backup-<ts>` — because the claim's removal can
+fail even after its retries (it is warned about when it does). It is tool state and is never mirrored
 as content. The bound reads
 the name as a published copy, so it counts towards the bound and the bound
 reclaims it like any other copy once the folder is over its bound.

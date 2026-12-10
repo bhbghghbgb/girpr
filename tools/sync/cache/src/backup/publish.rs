@@ -269,10 +269,12 @@ pub(crate) enum PublishError {
 /// the name still holds it: a name another run has taken over holds that
 /// run's copy, and that copy is not this run's to remove.
 ///
-/// The drop is best-effort — its error is ignored — so a removal that fails
-/// leaves the claim behind, and the name is then not free after all. The
-/// leftover is an empty file under a published prefix, which the bound reads
-/// as a published copy.
+/// The removal is retried briefly and a lasting failure is warned about, so
+/// it is not silent — but it stays best-effort in the sense that only the
+/// publish's own failure is reported as the run's failure: a removal that
+/// still fails leaves the claim behind, and the name is then not free
+/// after all. The leftover is an empty file under a published prefix, which
+/// the bound reads as a published copy.
 fn publish_file(work: &Path, cand: &Path) -> Result<(), PublishError> {
     match link_file(work, cand) {
         Ok(()) => {
@@ -331,8 +333,8 @@ fn publish_file(work: &Path, cand: &Path) -> Result<(), PublishError> {
                     // take. It is dropped only while the name still holds
                     // it — a name another run has taken over holds that run's
                     // copy, and that copy is not this run's to remove. The
-                    // drop is best-effort, so a removal that fails leaves the
-                    // claim behind.
+                    // removal is retried and its lasting failure warned
+                    // about; a claim that still will not go is left behind.
                     drop_the_claim(cand, &claim);
                     Err(PublishError::Io(e))
                 }
@@ -506,14 +508,20 @@ fn claim_is_in_place(cand: &Path, claim: &NameClaim) -> bool {
 ///
 /// The name is asked about **again** before the claim goes: a name another
 /// run has taken over holds that run's copy, and that copy is not this run's
-/// to remove — the copy is the one its run is about to report.
+/// to remove — the copy is the one its run is about to report. The re-ask
+/// happens between removal attempts too, so a claim taken over while a
+/// removal is being retried is left alone from that attempt on.
 ///
-/// **The removal is best-effort.** The answer is about the name and not
-/// about the removal: the error of the removal is ignored, and the claim is
-/// reported as dropped either way. A removal that fails therefore leaves
-/// the claim behind — an empty file under a published prefix — and the bound
-/// reads that name as a published copy: it counts towards the bound, and it
-/// may be the one the bound keeps in place of a whole copy.
+/// **The removal is retried, then warned about.** A removal that fails
+/// transiently — a sharing lock another process holds for a moment, the
+/// usual shape on a filesystem where removals contend — is tried again a
+/// few times before it is given up on, and giving up is logged rather than
+/// silent. The answer is still about the name and not about the removal: a
+/// removal that fails every time leaves the claim behind — an empty file
+/// under a published prefix — and the bound reads that name as a published
+/// copy: it counts towards the bound, and it may be the one the bound keeps
+/// in place of a whole copy. The publish has already failed loudly by then,
+/// so the warning is the only trace that the *name* is not free.
 ///
 /// The ask and the removal are two calls, so a takeover in between is still
 /// in reach: there is no portable call that removes a claim by what it is
@@ -525,8 +533,58 @@ pub(crate) fn drop_the_claim(cand: &Path, claim: &NameClaim) -> bool {
     if !claim_is_in_place(cand, claim) {
         return false;
     }
-    let _ = std::fs::remove_file(cand);
+    let mut last_err = None;
+    for attempt in 0..CLAIM_REMOVAL_ATTEMPTS {
+        match remove_claim_file(cand) {
+            Ok(()) => return true,
+            // Already gone: dropped, by us or by whoever took the name away.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return true,
+            Err(e) => last_err = Some(e),
+        }
+        if attempt + 1 < CLAIM_REMOVAL_ATTEMPTS {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            if !claim_is_in_place(cand, claim) {
+                return false;
+            }
+        }
+    }
+    if let Some(e) = last_err {
+        warn!(
+            path = %cand.display(),
+            error = %e,
+            "the claim of a copy that did not land could not be removed; the empty claim is left under a published name and counts as a published copy"
+        );
+    }
     true
+}
+
+/// How many times dropping a claim tries the removal before warning.
+///
+/// The retry is for the transient shape only — a sharing lock held for a
+/// moment by another process. Three tries with a short pause between them
+/// cover that shape without turning a permanently unremovable claim into a
+/// wait: the publish has already failed, so the claim's removal is owed
+/// seconds at most, never an unbounded spin.
+const CLAIM_REMOVAL_ATTEMPTS: u32 = 3;
+
+/// Remove a claim file.
+///
+/// A removal that fails is not something a test can make the same way on
+/// every platform, so the failure is injected here under `#[cfg(test)]`:
+/// with the switch on, the removal fails the way it fails when the file
+/// will not go.
+fn remove_claim_file(path: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    if CLAIM_REMOVAL_UNAVAILABLE.with(|f| f.get()) {
+        return Err(std::io::Error::other("this file cannot be removed"));
+    }
+    std::fs::remove_file(path)
+}
+
+// The test-only switch that makes removing a claim fail.
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static CLAIM_REMOVAL_UNAVAILABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The error a publish fails with when its claim was taken away.

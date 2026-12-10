@@ -18,6 +18,7 @@ pub(super) use publish::{copy_aside, remove_cache_path};
 
 #[cfg(test)]
 pub(super) use publish::{
-    LINKING_UNAVAILABLE, NameClaim, REMOVAL_UNAVAILABLE, RENAME_UNAVAILABLE, WORK_PREFIX,
-    arm_publish_gate, candidate_name, claim_sibling, drop_the_claim, publish_gate,
+    CLAIM_REMOVAL_UNAVAILABLE, LINKING_UNAVAILABLE, NameClaim, REMOVAL_UNAVAILABLE,
+    RENAME_UNAVAILABLE, WORK_PREFIX, arm_publish_gate, candidate_name, claim_sibling,
+    drop_the_claim, publish_gate,
 };
