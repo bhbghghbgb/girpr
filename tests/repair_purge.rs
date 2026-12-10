@@ -547,7 +547,9 @@ async fn purge_only_check_only_pair(mock: &MockServer, root: &std::path::Path) {
 /// but the install still carries the mirrors an earlier persistent run (or
 /// the game itself) published. Rows listed there are expected files in
 /// either tree, so their bytes survive; an unlisted neighbour under
-/// `Persistent/` is still an orphan and purges.
+/// `Persistent/` is still an orphan and purges, and the run warns that no
+/// readable mirror lists it — partial mirror coverage does not silence
+/// the warning for the candidates it does not cover.
 #[tokio::test]
 async fn a_plain_purge_only_keeps_hotfix_files_listed_in_the_on_disk_mirrors() {
     let fx = build_fixture();
@@ -589,8 +591,13 @@ async fn a_plain_purge_only_keeps_hotfix_files_listed_in_the_on_disk_mirrors() {
 
     let mut ctx = ctx_for(dir.to_path_buf(), &mock, 2);
     ctx.purge_only = true;
-    let (_summary, code) = run(ctx).await.expect("plain purge-only runs");
+    let (result, logs) = logs_of(run(ctx)).await;
+    let (_summary, code) = result.expect("plain purge-only runs");
     assert_eq!(code, RunExit::Success);
+    assert!(
+        logs.contains("not listed in any readable Persistent mirror"),
+        "the unlisted Persistent orphan is named even though other rows are mirrored: {logs}"
+    );
     for rel in [
         "GenshinImpact_Data/Persistent/AssetBundles/blocks/00/11111111.blk",
         "GenshinImpact_Data/StreamingAssets/AudioAssets/English(US)/VO_TEST.pck",

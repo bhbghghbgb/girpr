@@ -776,6 +776,10 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
     let persistent_selected = persistent
         .as_ref()
         .is_some_and(|p| !p.plan.assets.is_empty());
+    // A run with no live dispatcher set proves its hotfix rels from the
+    // on-disk mirrors instead; the purge planner uses this to warn about
+    // Persistent candidates no mirror lists.
+    let mirrored_keep = persistent.is_none();
     let (plan, purge_keys, purge_plan) = plan_work_and_purge(
         ctx,
         summary,
@@ -785,6 +789,7 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
         purge_wanted,
         persistent_expected,
         persistent_selected,
+        mirrored_keep,
     )
     .await?;
 
@@ -986,6 +991,7 @@ async fn plan_work_and_purge(
     purge_wanted: bool,
     persistent_expected: Arc<[String]>,
     persistent_selected: bool,
+    mirrored_keep: bool,
 ) -> Result<(Arc<RepairPlan>, Option<Arc<PurgeKeys>>, Option<PurgePlan>), RunFailure> {
     let scope = &ctx.path_scope;
     let timer = PhaseTimer::start("plan");
@@ -1046,13 +1052,13 @@ async fn plan_work_and_purge(
         let keys_plan = Arc::clone(&plan);
         let blacklist = meta.blacklist.clone();
         let purge_scope = ctx.path_scope.clone();
-        // A plain run whose extended set is empty had no readable mirror to
-        // prove hotfix rels from (a flagged run's set always carries its
-        // markers). If the walk still finds candidates under `Persistent/`,
-        // they may be hotfix files from an earlier run that this cleanup
-        // cannot see; that is warned about from the finished plan below,
-        // once, before anything is deleted.
-        let extended_empty = persistent_expected.is_empty();
+        // A plain (mirror-sourced) run proves hotfix rels only for the rows
+        // a readable mirror lists. If the walk finds candidates under
+        // `Persistent/`, they are by construction unlisted, and they may be
+        // hotfix files from an earlier run that this cleanup cannot see;
+        // that is warned about from the finished plan below, once, before
+        // anything is deleted. A flagged run's live set is authoritative,
+        // so it never warns.
         let persistent_prefix = girpr_persistent_plan::data_dir_name(&meta.config.exe_file_name)
             .ok()
             .map(|d| format!("{d}/Persistent/").to_ascii_lowercase());
@@ -1085,7 +1091,7 @@ async fn plan_work_and_purge(
         if plan.hidden > 0 {
             summary.flags.purge_hidden = Some(plan.hidden);
         }
-        if extended_empty && let Some(prefix) = &persistent_prefix {
+        if mirrored_keep && let Some(prefix) = &persistent_prefix {
             let threatened = plan
                 .files
                 .iter()
