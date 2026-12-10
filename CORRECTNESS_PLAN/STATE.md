@@ -257,7 +257,9 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-198 | 45 | Temp path copy_reuse_pieces short/read fallbacks do not increment reuse_io_fallbacks (debug log only), unlike capture-stage failures; symmetry look | dropped |
 | FU-199 | 45 | Retire copy_within_bounded compat wrapper in favour of classified form alone only if leaf treated as purely internal | open |
 | FU-200 | 46 | Refuse components that can only match "/" through character classes alone ([/] whole component; dot-only family handled in checkpoint 19A review); needs class-member analysis | open |
-| FU-215 | 44–47 review | Strengthen env-inert pinning test to assert case-only rename landed with corrected casing, not exit 0 alone for rename pins | open |
+| FU-215 | 44-47 review | Strengthen env-inert pinning test to assert case-only rename landed with corrected casing, not exit 0 alone for rename pins | open |
+| FU-216 | final sweep | Consider CI step running cargo doc with warnings denied (6 private-link warnings were invisible to build/clippy); no CI exists in-tree today | open |
+| FU-217 | final sweep | All-features combinations not swept in final sweep (default + release covered); separate sweep only if feature-combination coverage wanted | open |
 | FU-201 | 46 | Align scanner escaped-] handling inside character class with globset parser if exotic escaped-bracket classes ever matter | open |
 | FU-202 | 46 | Full-expansion validator for partially dead brace alternates whose boundary merge depends on neighbouring group choice; current check uses raw neighbouring character | open |
 | FU-203 | 47 | Explicit (non-env) durability choice in cache write policy only if suite wall-time becomes a problem | open |
