@@ -353,6 +353,17 @@ impl Args {
     /// Validate the raw flags into a [`RunCtx`]. Every failure here is a usage
     /// error (exit 1), so the caller only has to pick the exit code.
     pub fn into_ctx(self) -> Result<RunCtx> {
+        // An empty `--game-path` is not "the current directory": joining onto
+        // an empty base yields the relative path itself, so an unset script
+        // variable would aim reads, purge and repair at the process's working
+        // directory. Clap already refuses a truly empty argv value; this also
+        // refuses a whitespace-only value (a path of spaces is not an install)
+        // and a hand-built `Args`. Naming the current directory stays
+        // available, spelled explicitly as `.`. Checked before anything that
+        // opens a file under the game path (the `--resume` record included).
+        if self.game_path.to_string_lossy().trim().is_empty() {
+            bail!("--game-path must not be empty (pass '.' explicitly for the current directory)");
+        }
         let requested_jobs = self.jobs;
         let jobs = requested_jobs.unwrap_or(DEFAULT_JOBS);
         // The leaf supplies only the crossed-bound fact; this binary maps it to
@@ -1399,5 +1410,43 @@ mod tests {
             .to_string();
         assert!(err.contains("bad glob '['"), "{err}");
         assert!(scratch.join(girpr_fast_resume::STATE_FILE).is_file());
+    }
+
+    /// An empty `--game-path` joins every relative read onto the current
+    /// directory (`Path::new("").join(x) == x`), so an unset script variable
+    /// would aim a repair at wherever the process happens to run. It is a
+    /// usage error — at the clap layer for a truly empty argv value, and in
+    /// `into_ctx` for a whitespace-only value (which clap accepts as a path
+    /// of spaces) and for a hand-built `Args`. Spelling `.` explicitly stays
+    /// the way to name the current directory.
+    #[test]
+    fn empty_and_whitespace_game_paths_are_usage_errors() {
+        for value in ["", "   ", "\t "] {
+            match Args::try_parse_from(["girpr", "--game-path", value, "--biz", "hk4e_global"]) {
+                Err(_) => {} // clap refuses the truly empty value itself
+                Ok(args) => {
+                    let err = args
+                        .into_ctx()
+                        .expect_err("whitespace-only path is refused");
+                    assert!(
+                        err.to_string().contains("--game-path must not be empty"),
+                        "{value:?}: {err}"
+                    );
+                }
+            }
+        }
+        for value in ["", "   "] {
+            let mut args = parse(&[]);
+            args.game_path = PathBuf::from(value);
+            let err = args
+                .into_ctx()
+                .expect_err("a hand-built empty path is refused");
+            assert!(
+                err.to_string().contains("--game-path must not be empty"),
+                "{value:?}: {err}"
+            );
+        }
+        let ctx = parse(&[]).into_ctx().expect("'.' stays valid");
+        assert_eq!(ctx.game_dir, PathBuf::from("."));
     }
 }

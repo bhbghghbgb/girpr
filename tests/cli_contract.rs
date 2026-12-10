@@ -143,8 +143,10 @@ fn argument_help(command: &clap::Command, flag: &str) -> String {
 fn argument_errors_exit_one_not_two() {
     // clap's default is 2, which is the documented "metadata/network" code.
     let cases: Vec<Vec<&str>> = vec![
-        vec!["--biz", "hk4e_global"],               // missing --game-path
-        vec!["--game-path", ".", "--biz", "bogus"], // unknown enum value
+        vec!["--biz", "hk4e_global"],                    // missing --game-path
+        vec!["--game-path", "", "--biz", "hk4e_global"], // empty --game-path
+        vec!["--game-path", "   ", "--biz", "hk4e_global"], // whitespace-only --game-path
+        vec!["--game-path", ".", "--biz", "bogus"],      // unknown enum value
         vec![
             "--game-path",
             ".",
@@ -154,7 +156,7 @@ fn argument_errors_exit_one_not_two() {
             "xml",
         ], // unknown --output variant
         vec!["--game-path", ".", "--biz", "hk4e_global", "-x"], // unknown flag
-        vec!["--game-path", ".", "--biz"],          // missing enum value
+        vec!["--game-path", ".", "--biz"],               // missing enum value
         vec!["--game-path", ".", "--biz", "hk4e_global", "--jobs", "0"],
         vec!["--game-path", ".", "--biz", "hk4e_global", "--jobs", "abc"],
         vec![
@@ -451,6 +453,53 @@ fn jobs_keeps_the_compatibility_alias_and_documents_the_applied_default() {
         help.contains(&format!("[default: {applied}]")),
         "the --jobs help does not show the applied default:\n{help}"
     );
+}
+
+/// An empty or whitespace-only `--game-path` is a usage error (exit `1`)
+/// before anything touches the filesystem: joining onto an empty base aims
+/// every relative path at the working directory, so the run must refuse
+/// rather than guess. The working directory here is a fresh scratch dir holding
+/// one sentinel — never this repository — and it must come through untouched.
+#[test]
+fn empty_game_path_is_exit_one_and_touches_nothing() {
+    let cwd = TempDir::new("girpr_empty_game_path", "cwd");
+    std::fs::write(cwd.join("keep.txt"), b"keep").expect("seed the sentinel file");
+    let log_dir = TempDir::new("girpr_empty_game_path", "logs");
+    let log = log_dir.join("run.log");
+    let log_arg = log.to_str().expect("the scratch path is utf-8");
+
+    for (value, needle) in [
+        ("", "--game-path"),
+        ("   ", "--game-path must not be empty"),
+    ] {
+        assert_cmd::Command::cargo_bin("girpr")
+            .expect("the girpr binary is built for integration tests")
+            .current_dir(&cwd)
+            .args(["--game-path", value, "--biz", "hk4e_global"])
+            .args(["--log-file", log_arg])
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains(needle));
+        assert_eq!(
+            std::fs::read(cwd.join("keep.txt")).expect("the sentinel survives"),
+            b"keep",
+            "{value:?}: the working directory must not be modified"
+        );
+        let mut entries: Vec<_> = std::fs::read_dir(cwd.to_path_buf())
+            .expect("the scratch dir reads back")
+            .filter_map(|entry| {
+                entry
+                    .ok()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+            })
+            .collect();
+        entries.sort();
+        assert_eq!(
+            entries,
+            ["keep.txt"],
+            "{value:?}: the refused run creates nothing in the working directory"
+        );
+    }
 }
 
 #[test]
