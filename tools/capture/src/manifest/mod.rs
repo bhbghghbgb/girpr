@@ -382,12 +382,266 @@ impl CapturedManifest {
     }
 }
 
+/// Hard ceilings on the entry counts one decoded chunk manifest may carry.
+///
+/// The decompressed-size ceiling bounds decompressed *bytes*, not entries,
+/// and the two differ by the struct each entry becomes: an empty chunk entry
+/// is two wire bytes but a whole `SophonChunk` of heap, so a body inside the
+/// byte ceiling could otherwise decode toward gigabytes of retained structs
+/// before any count is ever looked at.
+///
+/// The values mirror the ceilings the repair tool enforces on its fetch side,
+/// sized well above the largest measured manifest — build 7.1.0's `game`
+/// manifest declares 2,744 files and 113,610 chunks in its `getBuild` stats —
+/// while keeping one manifest's retained structs to roughly a hundred MiB.
+/// They are counted on the wire before decoding (see
+/// [`ensure_chunk_manifest_entry_counts`]), so a body over a cap is refused
+/// without the proportional allocation, and re-checked on the decoded value
+/// as a belt over whatever the wire walk could not see.
+const MAX_MANIFEST_FILES: usize = 1 << 18;
+const MAX_MANIFEST_CHUNKS: usize = 1 << 20;
+
+/// One field of a protobuf wire walk: its number, wire type, and — for a
+/// length-delimited field — the payload slice it names.
+struct WireField<'a> {
+    number: u64,
+    wire_type: u64,
+    payload: &'a [u8],
+}
+
+/// Read one base-128 varint at `pos`, advancing past it.
+///
+/// Ten bytes is the most an `int64` varint can occupy; a longer run, or one
+/// cut off by the end of the buffer, is malformed and stops the walk. The
+/// caller treats a stopped walk as "let the decoder report it" rather than
+/// as its own error (see [`next_wire_field`]).
+fn read_wire_varint(bytes: &[u8], pos: &mut usize) -> Option<u64> {
+    let mut value = 0u64;
+    for i in 0..10 {
+        let byte = *bytes.get(*pos)?;
+        *pos += 1;
+        // The tenth byte contributes only its lowest bit at shift 63; any
+        // higher bits it carries would overflow the `u64`, so mask to the
+        // one bit that fits. A length built from such a varint then fails
+        // its bounds check below and stops the walk the same way.
+        let bits = if i == 9 {
+            u64::from(byte & 0x01)
+        } else {
+            u64::from(byte & 0x7f) << (7 * i)
+        };
+        value |= bits;
+        if byte & 0x80 == 0 {
+            return Some(value);
+        }
+    }
+    None
+}
+
+/// The next field in a wire-format walk, or `None` at the end of the buffer
+/// or at the first malformed field.
+///
+/// Malformed covers a truncated varint, a length that runs past the buffer,
+/// a zero field number, and a wire type outside the six scalar kinds. The
+/// walk stops there and the caller stops counting: every entry counted so
+/// far was already checked against its cap, and the protobuf decoder —
+/// which runs next and reports the malformed bytes properly — can only
+/// allocate for the entries the walk already bounded before it reaches the
+/// same bad field. That deferral keeps one error wording for undecodable
+/// bytes instead of a second one invented here.
+///
+/// Groups are the one shape the decoder *resumes* after: it skips a group's
+/// contents and keeps decoding the fields that follow, so a walk that merely
+/// stopped at a start-group tag would leave every entry after the group
+/// uncounted while the decoder allocated a struct for each. Group contents
+/// are therefore skipped here the same way (see [`skip_wire_group`]) and the
+/// walk continues behind them; a stray end-group, which the decoder refuses,
+/// stops the walk like any other malformed field.
+fn next_wire_field<'a>(bytes: &'a [u8], pos: &mut usize) -> Option<WireField<'a>> {
+    loop {
+        let field = read_wire_field(bytes, pos)?;
+        match field.wire_type {
+            // Start group: skip its contents and read the field behind it.
+            3 => skip_wire_group(bytes, pos)?,
+            // An end group with no open group is malformed; stop and defer.
+            4 => return None,
+            _ => return Some(field),
+        }
+    }
+}
+
+/// Skip one group's contents, up to and including its matching end-group
+/// tag, tracking nesting as a depth counter.
+///
+/// End-group field numbers are not matched against their start tags: a
+/// mismatched end group is malformed and the decoder refuses the message
+/// there, so treating it as the group's end can only make the walk count
+/// entries the decoder will never allocate — over-counting malformed input,
+/// never under-counting decodable input. A counter (rather than a stack of
+/// open tags) keeps the skip allocation-free however deeply groups nest.
+fn skip_wire_group(bytes: &[u8], pos: &mut usize) -> Option<()> {
+    let mut depth = 1usize;
+    while depth > 0 {
+        let field = read_wire_field(bytes, pos)?;
+        match field.wire_type {
+            3 => depth += 1,
+            4 => depth -= 1,
+            _ => {}
+        }
+    }
+    Some(())
+}
+
+/// Read one raw field off the wire, group tags included: start- and
+/// end-group fields carry no payload slice. Everything the walk cannot make
+/// sense of — a truncated varint, a length running past the buffer, a zero
+/// field number, a reserved wire type — is `None`, and callers treat that
+/// as "stop the walk and let the decoder report it" (see
+/// [`next_wire_field`]).
+fn read_wire_field<'a>(bytes: &'a [u8], pos: &mut usize) -> Option<WireField<'a>> {
+    let tag = read_wire_varint(bytes, pos)?;
+    let (number, wire_type) = (tag >> 3, tag & 0x07);
+    if number == 0 {
+        return None;
+    }
+    let payload: &'a [u8] = match wire_type {
+        // Varint: read and discard.
+        0 => {
+            read_wire_varint(bytes, pos)?;
+            &[]
+        }
+        // Fixed 64-bit and fixed 32-bit: skip the bytes.
+        1 => {
+            let end = pos.checked_add(8)?;
+            bytes.get(*pos..end)?;
+            *pos = end;
+            &[]
+        }
+        // Length-delimited: the payload is the slice the length names.
+        2 => {
+            let len = usize::try_from(read_wire_varint(bytes, pos)?).ok()?;
+            let end = pos.checked_add(len)?;
+            let payload = bytes.get(*pos..end)?;
+            *pos = end;
+            payload
+        }
+        5 => {
+            let end = pos.checked_add(4)?;
+            bytes.get(*pos..end)?;
+            *pos = end;
+            &[]
+        }
+        // Group tags carry no payload; the caller decides what they mean.
+        3 | 4 => &[],
+        // The reserved wire types 6 and 7 are not fields this walk (or the
+        // decoder) accepts; stop and defer.
+        _ => return None,
+    };
+    Some(WireField {
+        number,
+        wire_type,
+        payload,
+    })
+}
+
+/// Count a chunk manifest's file and chunk entries on the wire, before any
+/// struct is allocated for them.
+///
+/// Only the two repeated message fields are descended into — `chuncks`
+/// (field 1 of the manifest) and `chunks` (field 2 of a file entry); every
+/// other field is skipped by length, so a string payload is never mistaken
+/// for structure. Counting stops at the first malformed field for the
+/// reason [`next_wire_field`] gives.
+fn ensure_chunk_manifest_entry_counts_with_caps(
+    raw: &[u8],
+    max_files: usize,
+    max_chunks: usize,
+) -> Result<(), String> {
+    let mut files = 0usize;
+    let mut chunks = 0usize;
+    let mut pos = 0usize;
+    while let Some(field) = next_wire_field(raw, &mut pos) {
+        if field.number != 1 || field.wire_type != 2 {
+            continue;
+        }
+        files += 1;
+        if files > max_files {
+            return Err(format!(
+                "manifest file entry count {files} exceeds the maximum of {max_files}"
+            ));
+        }
+        let mut inner = 0usize;
+        while let Some(chunk_field) = next_wire_field(field.payload, &mut inner) {
+            if chunk_field.number != 2 || chunk_field.wire_type != 2 {
+                continue;
+            }
+            chunks += 1;
+            if chunks > max_chunks {
+                return Err(format!(
+                    "manifest chunk entry count {chunks} exceeds the maximum of {max_chunks}"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// [`ensure_chunk_manifest_entry_counts_with_caps`] at the production caps.
+fn ensure_chunk_manifest_entry_counts(raw: &[u8]) -> Result<(), String> {
+    ensure_chunk_manifest_entry_counts_with_caps(raw, MAX_MANIFEST_FILES, MAX_MANIFEST_CHUNKS)
+}
+
+/// The decoded half of the count bound: the same caps applied to the value
+/// prost actually built, in case the wire walk stopped early on a field it
+/// declined to interpret.
+fn ensure_chunk_manifest_decoded_counts(manifest: &SophonChunkManifest) -> Result<(), String> {
+    if manifest.chuncks.len() > MAX_MANIFEST_FILES {
+        return Err(format!(
+            "manifest file entry count {} exceeds the maximum of {MAX_MANIFEST_FILES}",
+            manifest.chuncks.len()
+        ));
+    }
+    let chunks = manifest
+        .chuncks
+        .iter()
+        .map(|f| f.chunks.len())
+        .fold(0usize, usize::saturating_add);
+    if chunks > MAX_MANIFEST_CHUNKS {
+        return Err(format!(
+            "manifest chunk entry count {chunks} exceeds the maximum of {MAX_MANIFEST_CHUNKS}"
+        ));
+    }
+    Ok(())
+}
+
+/// Count on the wire, then decode, then re-check the decoded counts — the
+/// one decode of a chunk manifest this tool performs.
+///
+/// The count runs first so an over-cap body is refused before prost
+/// allocates a struct per entry; the trailing bytes of a bomb are never
+/// decoded at all, which is why its error names the count rather than a
+/// protobuf failure inside the same body. A count error keeps its own
+/// wording (no `protobuf decode:` prefix) so an operator can tell a
+/// too-many-entries body from undecodable bytes; the caller wraps both in
+/// the same shape error the decode failure already used.
+fn decode_chunk_manifest(raw: &[u8]) -> Result<SophonChunkManifest, String> {
+    ensure_chunk_manifest_entry_counts(raw)?;
+    use prost::Message as _;
+    let m = SophonChunkManifest::decode(raw).map_err(|e| format!("protobuf decode: {e}"))?;
+    ensure_chunk_manifest_decoded_counts(&m)?;
+    Ok(m)
+}
+
 /// Fetch one manifest, verify it, and decode it.
 ///
 /// The order is load-bearing: the archive is hashed **as served** before it is
 /// decompressed, because a blob that is not the one the CDN claims would
 /// otherwise be decompressed and diffed before anyone noticed, and a manifest
 /// that decodes cleanly is exactly the shape of thing that can be subtly wrong.
+///
+/// The decode itself is `decode_chunk_manifest`: the file and chunk entry
+/// counts are bounded on the wire before prost allocates a struct per entry
+/// (see `MAX_MANIFEST_FILES` / `MAX_MANIFEST_CHUNKS`), so the byte ceiling
+/// above is not the only thing standing between a hostile body and the heap.
 pub async fn capture(
     fetcher: &Fetcher,
     build: &GetBuild,
@@ -478,9 +732,10 @@ pub async fn capture(
     };
 
     let entries = {
-        use prost::Message as _;
-        let mut m = proto::SophonChunkManifest::decode(decompressed.as_slice())
-            .map_err(|e| ApiError::shape(&url, format!("protobuf decode: {e}")))?;
+        // Counted on the wire before the decode inside `decode_chunk_manifest`,
+        // so an over-cap body is refused in this same shape class without the
+        // proportional allocation — see `MAX_MANIFEST_FILES`.
+        let mut m = decode_chunk_manifest(&decompressed).map_err(|e| ApiError::shape(&url, e))?;
         // A digest is an identity, not a spelling, and `girpr` compares them
         // case-insensitively. Normalising here — the one place a manifest
         // enters the crate — makes every later comparison agree with the tool
