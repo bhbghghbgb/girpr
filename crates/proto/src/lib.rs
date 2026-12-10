@@ -11,7 +11,7 @@
 //! This crate re-exports the message types generated at build time by
 //! `prost-build` from the vendored, pinned `proto/Sophon.proto`. prost owns the
 //! tags, field names and `alloc` Vec/String shapes; `serde::Serialize` is
-//! derived on every generated type. Alongside the types, the [`walk`] module
+//! derived on every generated type. Alongside the types, the `walk` module
 //! owns the one pre-decode pass both programs run over a chunk manifest's
 //! encoded bytes — counting its file and chunk entries against the caps, so
 //! neither allocates a struct per entry past them — and returns its refusal

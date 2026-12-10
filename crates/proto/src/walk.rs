@@ -131,7 +131,7 @@ fn read_wire_varint(bytes: &[u8], pos: &mut usize) -> Option<u64> {
 /// contents and keeps decoding the fields that follow, so a walk that merely
 /// stopped at a start-group tag would leave every entry after the group
 /// uncounted while the decoder allocated a struct for each. Group contents
-/// are therefore skipped here the same way (see [`skip_wire_group`]) and the
+/// are therefore skipped here the same way (see `skip_wire_group`) and the
 /// walk continues behind them; a stray end-group, which the decoder refuses,
 /// stops the walk like any other malformed field.
 pub fn next_wire_field<'a>(bytes: &'a [u8], pos: &mut usize) -> Option<WireField<'a>> {
