@@ -536,12 +536,12 @@ the **shared listener set** (§6.2 for why):
 | `--biz hk4e_global` | matches `MANIFEST.json → biz` | all |
 | `--hyp-base`, `--sophon-base` | the listener's own origins | all |
 | `--include "<the `path` field of `patchmaps/<id>.json>`" | exactly one path | all |
-| `--purge-only` | the files-cleanup, without the unit window | the purge-only capture (today `removed`) |
+| `--purge-only` | the files-cleanup, without the unit window | the real run of the purge-only capture (today `removed`); never the `--print-plan` pre-pass — the two are mutually exclusive run modes, and `--print-plan` plans the purge candidates on its own |
 | `--jobs 1` | one planned file; determinism over throughput | all |
 | `--fail-fast` | a shim fault should stop the run, not spend the budget discovering the same 404 on every remaining file | all |
 | `--output json` | NDJSON, so the driver reads the `plan` and `summary` records by name rather than scraping `key=value` | all |
 | `--log-file <scratch>/girpr.log` | keeps the trace log out of the build directory; the pre-pass gets its own file (§4.7) | all |
-| `--repair-mode inplace` | the mode is **asked for**, so the run's path is the one the claim is about rather than the one the mode resolver happens to pick | all but `removed` |
+| `--repair-mode inplace` | the mode is **asked for**, so the run's path is the one the claim is about rather than the one the mode resolver happens to pick | the real run, all but `removed` |
 
 **Every capture gets `--include`, `removed` included.** `--purge-only --include
 <that path>` is precisely the request that deletes a path the new manifest

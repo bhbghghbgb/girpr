@@ -604,16 +604,11 @@ fn base_args(game: &Path, bundle: &Bundle, o: &Origins, log: &Path) -> Vec<Strin
     ]
 }
 
-/// The flags one capture's runs carry, on top of [`base_args`].
-///
-/// The repair mode is asked for explicitly, so the run's path is the one the
-/// claim is about rather than the one the mode resolver happens to pick. The
-/// **staged** tier is the default, and that is what the claim needs: the
-/// staged tier keeps every source alive, so the chunks the repair asks for
-/// are exactly the chunks the patch says have no local source. The ordered
-/// tier is `girpr`'s business, and it is tested on a crafted fixture.
+/// The flags both of one capture's runs carry, on top of [`base_args`]: the
+/// path scope and the fail-fast stop. The run-mode flag is not here — it
+/// belongs on the real run only (see [`mode_args`]).
 fn capture_args(capture: &Capture) -> Vec<String> {
-    let mut args = vec![
+    vec![
         // Exactly one path: the patchmap's own `path` field. A path with a
         // space in it is carried verbatim — the glob is a path, not a
         // pattern.
@@ -622,17 +617,34 @@ fn capture_args(capture: &Capture) -> Vec<String> {
         // A shim fault should stop the run, not spend the budget discovering
         // the same 404 on every remaining file.
         "--fail-fast".into(),
-    ];
+    ]
+}
+
+/// The run-mode flag one capture's **real run** carries.
+///
+/// It belongs on the real run only: `--purge-only` and `--print-plan` are
+/// mutually exclusive run modes, so the `--print-plan` pre-pass must not
+/// carry `--purge-only`. The pre-pass does not need it — `--print-plan`
+/// already walks the purge candidates, so a `removed` capture still plans
+/// `files=0` with the scoped path among its candidates, and the scoped
+/// `--include` is what clears the scope check for an empty repair plan.
+///
+/// For the repair captures the repair mode is asked for explicitly, so the
+/// run's path is the one the claim is about rather than the one the mode
+/// resolver happens to pick. The **staged** tier is the default, and that is
+/// what the claim needs: the staged tier keeps every source alive, so the
+/// chunks the repair asks for are exactly the chunks the patch says have no
+/// local source. The ordered tier is `girpr`'s business, and it is tested on
+/// a crafted fixture.
+fn mode_args(capture: &Capture) -> Vec<String> {
     if capture.is_purge_only() {
         // `removed`: the files-cleanup without the unit window. No
         // `--max-files` — the repair plan is empty by construction, so the
         // ceiling would be vacuous and `limited=1` would be a lie about it.
-        args.push("--purge-only".into());
+        vec!["--purge-only".into()]
     } else {
-        args.push("--repair-mode".into());
-        args.push("inplace".into());
+        vec!["--repair-mode".into(), "inplace".into()]
     }
-    args
 }
 
 /// Drive one capture end to end and assert the **cross-tool claim**.
@@ -649,7 +661,10 @@ async fn drive_capture(handle: &SuiteRun, capture: &Capture) {
     // `--print-plan` returns before `create_dir_all`, so it costs no disk and
     // separates the two failure modes that otherwise arrive tangled in one red
     // run: when `files=1` fails the glob is wrong; when the real run's
-    // `download_bytes` fails, the reuse is wrong.
+    // `download_bytes` fails, the reuse is wrong. The run-mode flag stays
+    // off this run (see `mode_args`): `--print-plan` and `--purge-only` are
+    // mutually exclusive, and `--print-plan` plans the purge candidates on
+    // its own.
     let mut pre = base_args(
         &scratch.game(),
         &bundle,
@@ -672,8 +687,8 @@ async fn drive_capture(handle: &SuiteRun, capture: &Capture) {
     assert_eq!(
         plan.num("plan", "scoped"),
         1,
-        "every capture is scoped, `removed` included: src/repair/mod.rs 4.2 makes \
-         `--purge-only --include <path>` the request that deletes it\n{}",
+        "every capture is scoped, `removed` included: a scoped `--include <path>` \
+         selects the path in both plans, the repair plan and the purge walk\n{}",
         plan.stdout
     );
 
@@ -685,6 +700,7 @@ async fn drive_capture(handle: &SuiteRun, capture: &Capture) {
         &scratch.log_file(),
     );
     args.extend(capture_args(capture));
+    args.extend(mode_args(capture));
     let run = girpr(&args).await;
 
     // ---- the preconditions ----------------------------------------------
