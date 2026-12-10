@@ -30,9 +30,9 @@ commit references, spawning-mechanism notes, or machine-local data
 |---|---|---|---|---|
 | 01 | Extract the protobuf wire walk into the proto leaf | F1 | done | Reviewed; two small doc defects fixed in review |
 | 02 | Swap the extracted wire walk to prost encoding primitives | F1 (optional) | blocked | Contract tests reviewed and accepted; swap blocked on operator decision (FU-05) |
-| 03 | One settle-download-reservation helper | F4A | pending review | Settle helper done; reserve pair left unfolded (diverged shapes) |
-| 04 | Session-prepare discard/read helpers | F4F | pending review | Local helpers done; branch mapping and log text preserved |
-| 05 | Root-or-contained-join helper | F4E | pending review | resolve_rel helper done; all eight sites migrated |
+| 03 | One settle-download-reservation helper | F4A | done | Reviewed; settle doc bound restored in review; reserve-pair non-fold confirmed |
+| 04 | Session-prepare discard/read helpers | F4F | done | Reviewed and accepted as-is; deviations confirmed |
+| 05 | Root-or-contained-join helper | F4E | done | Reviewed and accepted as-is; placement confirmed |
 | 06 | Recorder-gate and fail-fast-fold helpers | F4C, F4D | pending | |
 | 07 | Endpoint-pair and bounded-range helpers | F4G | pending | |
 | 08 | Unify the write-charge pair behind one guard | F4B | pending | Careful: refund semantics pinned by tests |
@@ -74,7 +74,7 @@ commit references, spawning-mechanism notes, or machine-local data
 |---|---|---|---|
 | 1 | 01 | done | Extraction verified; reviewer doc fixes on top, no coverage lost |
 | 2 | 02 | done | Contract tests accepted as-is; blocked swap outcome confirmed, no logic changed |
-| 3 | 03–05 | pending | Small pure helpers |
+| 3 | 03–05 | done | All verified; one reviewer doc fix in 03, nothing reverted |
 | 4 | 06–07 | pending | Pure helpers in jobs/cli/config |
 | 5 | 08 | pending | Careful guard unification |
 | 6 | 09 | pending | Careful partial unify |
@@ -125,6 +125,6 @@ commit references, spawning-mechanism notes, or machine-local data
 | FU-03 | 01 review | Doc wording sweep: a few surfaces still describe the proto leaf as types-only (shared-leaf map, capture manifest entry, capture spec leaf row) | open |
 | FU-04 | 01 review | Narrow the caps-validation helper's public surface if it remains used only by leaf tests | open |
 | FU-05 | 02 | OPERATOR DECISION: accept narrowed prost swap (overflow-varint/out-of-range-key abort earlier, depth-counter groups preserved; implementer recommendation), accept broader swap via skip_field (mismatched/deep groups also stop earlier), or defer/reject and keep pinned hand walk? Decoded output unchanged either way; any swap requires updating overflow-continuation pins (broader option also mismatched/deep-group pins; narrowed keeps group pins); out-of-range-key behavior is unpinned and part of the decision; if accepted, add differential corpus check | open |
-| FU-06 | 03 | Unify the reserve+stop pair only under an explicit decision on divergent log level/fields/message and bail-vs-return control flow; behavior-adjacent, not a pure refactor | open |
-| FU-07 | 04 | Unify the repeated discard warn prefix/field in session prepare only if a log-format unification is ever decided independently (structured fields differ per branch) | open |
-| FU-08 | 05 | Name resolve_rel in the README crate-member list and REPAIR_FLOW writer node, which still spell out the old idiom | open |
+| FU-06 | 03 | Unify the reserve+stop pair only under an explicit decision on divergent log level/fields/message and bail-vs-return control flow; behavior-adjacent, not a pure refactor; reviewer recommends leaving deferred (~5 lines) | open |
+| FU-07 | 04 | Unify the repeated discard warn prefix/field in session prepare only if a log-format unification is ever decided independently (structured fields differ per branch); fold into any future log-format pass, low priority | open |
+| FU-08 | 05 | Name resolve_rel in the README crate-member list and REPAIR_FLOW writer node, which still spell out the old idiom; merge into the later docs-trim sweep rather than standalone | open |
