@@ -8,9 +8,10 @@
 //! `Serialize` sits alongside `prost::Message` so the full decode can be dumped
 //! without a second struct to keep in step. The field names *are* the dump's key
 //! names, which means a rename here silently renames the artifact — so the dump
-//! test asserts the exact key set. The wire types themselves now live in the
-//! logic-free `girpr-proto` leaf; both programs decode that one byte layout.
-//! Everything that is *capture* behaviour — measurement, validation and digest
+//! test asserts the exact key set. The wire types themselves live in the
+//! `girpr-proto` leaf, with the pre-decode entry-count walk that bounds both
+//! programs' decodes; both programs decode that one byte layout. Everything
+//! that is *capture* behaviour — measurement, validation and digest
 //! normalisation — stays here as extension traits, so no program logic moved
 //! into the leaf.
 
@@ -20,9 +21,9 @@ pub use girpr_proto::{SophonChunk, SophonChunkFile, SophonChunkManifest};
 
 /// Capture's measurements and validation of one decoded file entry.
 ///
-/// An extension trait, not an inherent impl: the wire type is shared and the
-/// leaf must stay logic-free. Methods here describe how *this tool* reads a
-/// manifest, not how the message is encoded.
+/// An extension trait, not an inherent impl: the wire type is shared, and
+/// this trait is where *this tool's* reading of it lives — how the message
+/// is measured and validated here, not how it is encoded.
 pub trait SophonChunkFileExt {
     /// The file this entry describes, or `""` for a folder entry that carries no
     /// path of its own.

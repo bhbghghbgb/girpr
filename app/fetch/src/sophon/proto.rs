@@ -8,9 +8,10 @@
 //! message SophonChunkManifest { repeated SophonChunkFile chuncks = 1; }
 //!
 //! The three wire types now live in `girpr-proto` so this binary and `gircap`
-//! decode one byte layout. The leaf owns only the protobuf tags and field names
-//! (`chuncks`, the opaque tag 6); this module keeps the repair binary's own
-//! wrapper. Nothing about how a manifest is fetched or used moved out.
+//! decode one byte layout. The leaf owns the protobuf tags and field names
+//! (`chuncks`, the opaque tag 6) and the pre-decode entry-count walk; this
+//! module keeps the repair binary's own wrapper. Nothing about how a manifest
+//! is fetched or used moved out.
 
 use crate::hyp::ChunkManifestMeta;
 

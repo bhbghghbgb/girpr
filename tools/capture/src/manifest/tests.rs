@@ -1,4 +1,5 @@
 use super::*;
+use girpr_proto::{MAX_MANIFEST_CHUNKS, MAX_MANIFEST_FILES};
 
 fn chunk(offset: i64, usize_: i64) -> SophonChunk {
     SophonChunk {
@@ -584,13 +585,6 @@ fn wire_len_field(number: u64, payload: &[u8], out: &mut Vec<u8>) {
     out.extend_from_slice(payload);
 }
 
-/// Append one group field (start tag, raw contents, end tag) to `out`.
-fn wire_group(number: u64, contents: &[u8], out: &mut Vec<u8>) {
-    wire_varint((number << 3) | 3, out);
-    out.extend_from_slice(contents);
-    wire_varint((number << 3) | 4, out);
-}
-
 /// One file entry holding `empty_chunks` empty chunk entries: two wire bytes
 /// apiece, the cheapest entry a body can carry.
 fn chunk_bomb_raw(empty_chunks: usize) -> Vec<u8> {
@@ -610,137 +604,6 @@ fn file_bomb_raw(count: usize) -> Vec<u8> {
         wire_len_field(1, &[], &mut raw);
     }
     raw
-}
-
-/// The wire walk counts both repeated fields against their caps, accepts a
-/// normally encoded manifest, and stops quietly at malformed bytes so the
-/// decoder keeps the one error wording for them. The production caps are
-/// pinned by their numbers, not by the constants that hold them: a drift in
-/// either constant is a behaviour change this test exists to catch.
-#[test]
-fn entry_counts_are_bounded_on_the_wire_before_decode() {
-    use prost::Message as _;
-    let raw = chunk_bomb_raw(4);
-    assert_eq!(raw.len(), 10, "four empty chunks are 2 wire bytes each");
-    assert!(
-        ensure_chunk_manifest_entry_counts_with_caps(&raw, 8, 4).is_ok(),
-        "exactly at the cap is admitted"
-    );
-    let err = ensure_chunk_manifest_entry_counts_with_caps(&raw, 8, 3)
-        .expect_err("one past the chunk cap is refused");
-    assert!(err.contains("chunk entry count 4"), "{err}");
-    assert!(err.contains("maximum of 3"), "{err}");
-
-    let err = ensure_chunk_manifest_entry_counts_with_caps(&file_bomb_raw(2), 1, 8)
-        .expect_err("one past the file cap is refused");
-    assert!(err.contains("file entry count 2"), "{err}");
-    assert!(err.contains("maximum of 1"), "{err}");
-
-    // Exactly at the production caps is admitted on the wire; one past is
-    // refused with the production numbers. Only the walk runs here — the
-    // bodies are never decoded, so this costs the wire bytes, not the
-    // structs they would become.
-    assert!(ensure_chunk_manifest_entry_counts(&chunk_bomb_raw(MAX_MANIFEST_CHUNKS)).is_ok());
-    assert!(ensure_chunk_manifest_entry_counts(&file_bomb_raw(MAX_MANIFEST_FILES)).is_ok());
-    let err = ensure_chunk_manifest_entry_counts(&chunk_bomb_raw(MAX_MANIFEST_CHUNKS + 1))
-        .expect_err("one past the production chunk cap is refused");
-    assert!(err.contains("chunk entry count 1048577"), "{err}");
-    assert!(err.contains("maximum of 1048576"), "{err}");
-    let err = ensure_chunk_manifest_entry_counts(&file_bomb_raw(MAX_MANIFEST_FILES + 1))
-        .expect_err("one past the production file cap is refused");
-    assert!(err.contains("file entry count 262145"), "{err}");
-    assert!(err.contains("maximum of 262144"), "{err}");
-
-    // A normally encoded manifest passes at the production caps, and
-    // malformed bytes stop the walk without an error of its own: the decoder
-    // that runs next is the one that reports them.
-    let manifest = SophonChunkManifest {
-        chuncks: vec![file("a/b.dat", vec![chunk(0, 20)], 20)],
-    };
-    assert!(ensure_chunk_manifest_entry_counts(&manifest.encode_to_vec()).is_ok());
-    assert!(
-        ensure_chunk_manifest_entry_counts(b"\x0f").is_ok(),
-        "a malformed walk stops and defers to the decoder"
-    );
-    assert!(
-        SophonChunkManifest::decode(&b"\x0f"[..]).is_err(),
-        "and the decoder does refuse those bytes"
-    );
-}
-
-/// The decoder skips a group's contents and resumes decoding behind it,
-/// allocating a struct for every entry there — so the walk skips the group
-/// too and keeps counting, at every level it counts: behind a group inside a
-/// file entry, behind one between file entries, and behind nested groups. A
-/// stray end group stops the walk quietly and leaves the refusal to the
-/// decoder, like any other malformed field.
-#[test]
-fn entry_counts_continue_behind_skipped_groups() {
-    use prost::Message as _;
-    // One file entry whose chunks sit behind a group: four chunks past a cap
-    // of three is refused, at the cap admitted — and the decoder really does
-    // decode those chunks, which is why they are counted.
-    let mut group_contents = Vec::new();
-    wire_varint(1 << 3, &mut group_contents); // wire type 0
-    wire_varint(7, &mut group_contents);
-    let mut file = Vec::new();
-    wire_group(99, &group_contents, &mut file);
-    for _ in 0..4 {
-        wire_len_field(2, &[], &mut file);
-    }
-    let mut raw = Vec::new();
-    wire_len_field(1, &file, &mut raw);
-    assert!(
-        ensure_chunk_manifest_entry_counts_with_caps(&raw, 8, 4).is_ok(),
-        "exactly at the cap behind a group is admitted"
-    );
-    let err = ensure_chunk_manifest_entry_counts_with_caps(&raw, 8, 3)
-        .expect_err("chunks behind a group are counted");
-    assert!(err.contains("chunk entry count 4"), "{err}");
-    let decoded =
-        SophonChunkManifest::decode(&raw[..]).expect("the decoder resumes after the group");
-    assert_eq!(decoded.chuncks[0].chunks.len(), 4);
-
-    // A group between file entries: the second file is counted too.
-    let mut raw = Vec::new();
-    wire_len_field(1, &[], &mut raw);
-    wire_group(99, &[], &mut raw);
-    wire_len_field(1, &[], &mut raw);
-    let err = ensure_chunk_manifest_entry_counts_with_caps(&raw, 1, 8)
-        .expect_err("a file behind a top-level group is counted");
-    assert!(err.contains("file entry count 2"), "{err}");
-
-    // Nested groups: entries behind both closes are counted.
-    let mut inner = Vec::new();
-    wire_group(98, &[], &mut inner);
-    let mut file = Vec::new();
-    wire_group(99, &inner, &mut file);
-    for _ in 0..2 {
-        wire_len_field(2, &[], &mut file);
-    }
-    let mut raw = Vec::new();
-    wire_len_field(1, &file, &mut raw);
-    let err = ensure_chunk_manifest_entry_counts_with_caps(&raw, 8, 1)
-        .expect_err("chunks behind nested groups are counted");
-    assert!(err.contains("chunk entry count 2"), "{err}");
-
-    // A stray end group is malformed: the walk stops without an error of its
-    // own and the decoder refuses the bytes.
-    let mut file = Vec::new();
-    wire_varint((99 << 3) | 4, &mut file);
-    for _ in 0..4 {
-        wire_len_field(2, &[], &mut file);
-    }
-    let mut raw = Vec::new();
-    wire_len_field(1, &file, &mut raw);
-    assert!(
-        ensure_chunk_manifest_entry_counts_with_caps(&raw, 8, 1).is_ok(),
-        "a stray end group stops the walk and defers to the decoder"
-    );
-    assert!(
-        SophonChunkManifest::decode(&raw[..]).is_err(),
-        "and the decoder does refuse those bytes"
-    );
 }
 
 /// An over-cap body is refused with the count error before the decoder runs —
@@ -776,57 +639,6 @@ fn a_count_bomb_is_refused_before_decode() {
     );
 }
 
-/// The decoded re-check applies the same caps to the value prost built, in
-/// case the wire walk stopped early on a field it declined to interpret.
-/// Exactly at a cap is admitted; one past is refused, by number.
-#[test]
-fn decoded_counts_are_rechecked_on_the_decoded_value() {
-    let empty_chunk = SophonChunk {
-        id: String::new(),
-        uncompressed_md5: String::new(),
-        offset: 0,
-        compressed_size: 0,
-        uncompressed_size: 0,
-        unknown_field6: 0,
-        compressed_md5: String::new(),
-    };
-    let empty_file = SophonChunkFile {
-        file: String::new(),
-        chunks: Vec::new(),
-        is_folder: false,
-        size: 0,
-        md5: String::new(),
-    };
-
-    let at_cap = SophonChunkManifest {
-        chuncks: vec![empty_file.clone(); MAX_MANIFEST_FILES],
-    };
-    assert!(ensure_chunk_manifest_decoded_counts(&at_cap).is_ok());
-    let over = SophonChunkManifest {
-        chuncks: vec![empty_file.clone(); MAX_MANIFEST_FILES + 1],
-    };
-    let err = ensure_chunk_manifest_decoded_counts(&over)
-        .expect_err("one past the production file cap is refused");
-    assert!(err.contains("file entry count 262145"), "{err}");
-    assert!(err.contains("maximum of 262144"), "{err}");
-
-    let mut at_cap_file = empty_file.clone();
-    at_cap_file.chunks = vec![empty_chunk.clone(); MAX_MANIFEST_CHUNKS];
-    let at_cap = SophonChunkManifest {
-        chuncks: vec![at_cap_file],
-    };
-    assert!(ensure_chunk_manifest_decoded_counts(&at_cap).is_ok());
-    let mut over_file = empty_file;
-    over_file.chunks = vec![empty_chunk; MAX_MANIFEST_CHUNKS + 1];
-    let over = SophonChunkManifest {
-        chuncks: vec![over_file],
-    };
-    let err = ensure_chunk_manifest_decoded_counts(&over)
-        .expect_err("one past the production chunk cap is refused");
-    assert!(err.contains("chunk entry count 1048577"), "{err}");
-    assert!(err.contains("maximum of 1048576"), "{err}");
-}
-
 /// A normally encoded manifest decodes through the bounded path unchanged:
 /// the count-and-recheck wrapping must not alter what the decoder builds.
 #[test]
@@ -837,48 +649,4 @@ fn a_normal_manifest_decodes_through_the_bounded_path() {
     };
     let got = decode_chunk_manifest(&want.encode_to_vec()).expect("decodes");
     assert_eq!(got, want);
-}
-
-/// The tenth byte of a varint contributes its lowest bit at shift 63, not at
-/// shift 0: masking without the shift would read a length near 2^63 as a
-/// handful of bytes and let the walk continue inside a payload the decoder
-/// never treats as that slice. A length built from such a varint runs past
-/// the buffer, so the walk stops and the decoder reports the bytes.
-#[test]
-fn a_tenth_varint_byte_lands_at_shift_sixty_three() {
-    // Low seven bits set (5), the next eight bytes inert continuations, and
-    // a tenth byte of 0x01: the value is (1 << 63) | 5.
-    let mut raw = vec![0x85];
-    raw.extend(std::iter::repeat_n(0x80, 8));
-    raw.push(0x01);
-    let mut pos = 0;
-    assert_eq!(
-        read_wire_varint(&raw, &mut pos),
-        Some((1u64 << 63) | 5),
-        "the tenth byte's bit lands at shift 63"
-    );
-    assert_eq!(pos, raw.len());
-
-    // Higher bits in the tenth byte are masked away, leaving the same value:
-    // they would overflow the `u64` if they landed anywhere.
-    let mut raw = vec![0x85];
-    raw.extend(std::iter::repeat_n(0x80, 8));
-    raw.push(0x7f);
-    let mut pos = 0;
-    assert_eq!(read_wire_varint(&raw, &mut pos), Some((1u64 << 63) | 5));
-
-    // As a field length the value stops the walk quietly (the decoder then
-    // refuses the bytes) instead of slicing a short payload out of the
-    // bytes that follow and counting inside it.
-    let mut raw = vec![0x0a]; // field 1, length-delimited
-    raw.push(0x85);
-    raw.extend(std::iter::repeat_n(0x80, 8));
-    raw.push(0x01);
-    raw.extend_from_slice(&[0x12, 0x00, 0x12, 0x00, 0x12, 0x00]);
-    assert!(
-        ensure_chunk_manifest_entry_counts_with_caps(&raw, 8, 1).is_ok(),
-        "the huge length stops the walk and defers to the decoder"
-    );
-    let err = decode_chunk_manifest(&raw).expect_err("the decoder refuses the huge length");
-    assert!(err.contains("protobuf decode"), "{err}");
 }

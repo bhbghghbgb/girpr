@@ -27,9 +27,9 @@
 //!
 //! [`normalize_hex`] is the one way to lower a digest spelling at that decode
 //! boundary; its mechanics live in `girpr-digest` beside the other hex helpers
-//! and are re-exported here. It is not in `girpr-proto`: the wire leaf stays
-//! logic-free, because renaming or normalising a field there changes dump
-//! bytes. What each program *does* with a normalised digest — which fields it
+//! and are re-exported here. It is not in `girpr-proto`: the wire leaf holds
+//! only wire mechanics, because renaming or normalising a field there
+//! changes dump bytes. What each program *does* with a normalised digest — which fields it
 //! publishes, and which chunk it fetches first on a collision — stays local.
 
 use girpr_digest::Md5;
