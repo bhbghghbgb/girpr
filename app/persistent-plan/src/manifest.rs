@@ -8,7 +8,9 @@
 //!
 //! Nothing here touches the network or the filesystem: the fetch module
 //! supplies verified bytes, and this module turns them into values or a typed
-//! [`ParseError`] naming the offending line.
+//! [`ParseError`] naming the offending line. One leading UTF-8 BOM is
+//! stripped before the first row, so it cannot fail an otherwise-valid
+//! manifest; every other row validation is unchanged.
 
 use girpr_digest::{Md5, parse_xxhash64_hex};
 use girpr_line_reader::{BomPolicy, non_blank_lines};
@@ -56,9 +58,11 @@ struct WireRow {
 pub fn parse_rows(bytes: &[u8]) -> Result<Vec<PersistentRow>, ParseError> {
     let text = std::str::from_utf8(bytes).map_err(|e| ParseError::NotUtf8(e.to_string()))?;
     let mut rows = Vec::new();
-    // The manifest wire shape has no BOM convention, so `Keep` is deliberate:
-    // a leading U+FEFF is part of the first row and fails it, as before.
-    for (line_number, line) in non_blank_lines(text, BomPolicy::Keep) {
+    // One leading BOM is stripped, as in the audio and config-list readers:
+    // U+FEFF is not whitespace or JSON, so keeping it would fail the first
+    // row and abort the whole manifest over an encoding marker. A BOM-only
+    // body is then blank, like any other all-blank body.
+    for (line_number, line) in non_blank_lines(text, BomPolicy::Strip) {
         let line = line.trim();
         let wire: WireRow = serde_json::from_str(line).map_err(|e| ParseError::Row {
             line: line_number,
@@ -175,6 +179,35 @@ mod tests {
                 "expected {fragment:?}: {err}"
             );
         }
+    }
+
+    #[test]
+    fn a_leading_bom_is_stripped_before_the_first_row() {
+        let mut bytes = b"\xef\xbb\xbf".to_vec();
+        bytes.extend_from_slice(
+            b"{\"remoteName\":\"a.blk\",\"md5\":\"d41d8cd98f00b204e9800998ecf8427e\",\"fileSize\":1}\n\
+              {\"remoteName\":\"b.blk\",\"md5\":\"d41d8cd98f00b204e9800998ecf8427e\",\"fileSize\":2}\n",
+        );
+        let rows = parse_rows(&bytes).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].remote_name, "a.blk");
+        assert_eq!(rows[1].remote_name, "b.blk");
+
+        // The BOM is stripped, not the row validation: a bad first row after
+        // a BOM still fails as line 1, and a BOM-only body is blank.
+        let mut bad = b"\xef\xbb\xbf".to_vec();
+        bad.extend_from_slice(b"not json\n");
+        let err = parse_rows(&bad).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("manifest line 1: invalid JSON row"),
+            "{err}"
+        );
+        assert_eq!(parse_rows(b"\xef\xbb\xbf").unwrap_err(), ParseError::Empty);
+        assert_eq!(
+            parse_rows(b"\xef\xbb\xbf\n\n").unwrap_err(),
+            ParseError::Empty
+        );
     }
 
     #[test]
