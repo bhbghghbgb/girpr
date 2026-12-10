@@ -87,6 +87,21 @@ impl PurgeKeys {
         }
     }
 
+    /// Fold only the manifest-external keep inputs, with no expected set.
+    ///
+    /// For a sink whose target list was already subtracted against the live
+    /// manifests when it was built: the expected-set exemption has already
+    /// happened there, and only the server-keep, blacklist and pattern rules
+    /// remain to apply at the sink. [`Self::extend_expected`] can still add
+    /// paths (for example the persistent tier's) that must survive.
+    pub fn without_expected(server_keep: &HashSet<String>, blacklist: &HashSet<String>) -> Self {
+        Self {
+            expected: HashSet::new(),
+            server_keep: server_keep.iter().map(|r| path_key(r)).collect(),
+            blacklist: blacklist.iter().map(|r| path_key(r)).collect(),
+        }
+    }
+
     /// Add more paths that must survive the cleanup, keyed the same way as
     /// the base plan's rels. Used by the persistent tier: a hotfix path, a
     /// manifest mirror or a verification marker is just as expected as a base
@@ -108,5 +123,38 @@ impl PurgeKeys {
     /// The launcher's blacklist, keyed with [`path_key`].
     pub fn blacklist(&self) -> &HashSet<String> {
         &self.blacklist
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The manifest-external fold keys both inputs and starts with no
+    /// expected set; extending it adds keyed expected paths.
+    #[test]
+    fn without_expected_folds_only_the_external_keeps() {
+        let server_keep: HashSet<String> = ["Config.INI".to_string()].into_iter().collect();
+        let blacklist: HashSet<String> = ["Mods/Blacklisted.dat".to_string()].into_iter().collect();
+        let mut keys = PurgeKeys::without_expected(&server_keep, &blacklist);
+
+        assert!(keys.expected().is_empty(), "no expected set was folded");
+        assert!(
+            keys.server_keep().contains(&path_key("config.ini")),
+            "the server keep is keyed: {:?}",
+            keys.server_keep()
+        );
+        assert!(
+            keys.blacklist().contains(&path_key("mods/blacklisted.dat")),
+            "the blacklist is keyed: {:?}",
+            keys.blacklist()
+        );
+
+        keys.extend_expected(["Hotfix/File.blk"]);
+        assert!(
+            keys.expected().contains(&path_key("hotfix/file.blk")),
+            "an extended expected path is keyed: {:?}",
+            keys.expected()
+        );
     }
 }

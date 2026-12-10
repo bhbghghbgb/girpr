@@ -1382,7 +1382,8 @@ async fn execute_phase(
     // legacy deprecated files and the patch-build deletes, minus every path
     // the live chunk manifests still carry. It runs before `--purge-before`
     // and before any repair bytes land, and `--check-only` never reaches it.
-    run_stale_sweep(ctx, &game_dir, &stale, &mut summary).await;
+    let stale_keep = stale_keep_keys(&purge_keys, &meta, persistent.as_deref());
+    run_stale_sweep(ctx, &game_dir, &stale, stale_keep, &mut summary).await;
 
     // 5.2a Collapse-parity relocation of stranded non-patch AV files, before
     // any purge. The purge candidates were walked in the plan half, before
@@ -1664,6 +1665,31 @@ fn write_explicit_audio(
     Ok(())
 }
 
+/// The keep keys the stale sink classifies against.
+///
+/// A purge-enabled run already folded the full set — expected rels, server
+/// keeps and blacklist, with the persistent tier's paths extended in — so
+/// share it. A run with no purge flag never folded one, and folding the
+/// expected set only for the sweep would charge every plain run the
+/// manifest-sized fold the purge planning deliberately skips: the sweep
+/// target was already subtracted against the live manifests when it was
+/// built, so only the manifest-external keeps are folded here, plus the
+/// persistent tier's expected paths when that tier produced a plan.
+fn stale_keep_keys(
+    purge_keys: &Option<Arc<PurgeKeys>>,
+    meta: &Meta,
+    persistent: Option<&persistent::PersistentState>,
+) -> Arc<PurgeKeys> {
+    if let Some(keys) = purge_keys {
+        return Arc::clone(keys);
+    }
+    let mut keys = PurgeKeys::without_expected(purge::keep_set(), &meta.blacklist);
+    if let Some(state) = persistent {
+        keys.extend_expected(state.plan.expected_rels.iter().map(String::as_str));
+    }
+    Arc::new(keys)
+}
+
 /// Step 5.15: the stale sweep, before `--purge-before` and before any repair
 /// byte lands.
 ///
@@ -1682,6 +1708,7 @@ async fn run_stale_sweep(
     ctx: &RunCtx,
     game_dir: &Path,
     stale: &Arc<[String]>,
+    keep: Arc<PurgeKeys>,
     summary: &mut Summary,
 ) {
     if ctx.check_only {
@@ -1691,6 +1718,7 @@ async fn run_stale_sweep(
         game_dir.to_path_buf(),
         Arc::clone(stale),
         ctx.path_scope.clone(),
+        keep,
         ctx.dry_run,
     )
     .await;

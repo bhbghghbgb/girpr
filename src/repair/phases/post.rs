@@ -357,9 +357,11 @@ pub(crate) async fn spawn_delete_stale(
     game_dir: PathBuf,
     list: Arc<[String]>,
     scope: PathScope,
+    keep: Arc<PurgeKeys>,
     dry_run: bool,
 ) -> u64 {
-    match spawn_blocking_traced(move || delete_stale(&game_dir, &list, &scope, dry_run)).await {
+    let delete = move || delete_stale(&game_dir, &list, &scope, &keep, dry_run);
+    match spawn_blocking_traced(delete).await {
         Ok(bytes) => bytes,
         Err(e) => {
             tracing::warn!(error = %e, "stale delete task failed; the run carries on");
@@ -437,6 +439,15 @@ pub enum PostOutcome {
 /// failed, or every path is still live) simply means there is nothing to do.
 /// A path outside the active scope does not exist, so it is not deleted either.
 ///
+/// The scope gate runs first, exactly as the files-cleanup's rule 0 does.
+/// Past it, the same keep rules the cleanup applies run over the folded
+/// [`PurgeKeys`]: the expected set, the server keeps (`config.ini`,
+/// `pkg_version`, the lock and the resume record), the launcher blacklist,
+/// and the audio/verification filename patterns. The list is server data,
+/// so a name it carries for one of those files — absent from every live
+/// manifest, which is how it entered the list — survives the sweep just as
+/// it survives a cleanup.
+///
 /// All names were normalised to the `/` form before they entered the list —
 /// the legacy list in `repair::fetch_deprecated`, the patch-build deletes in
 /// `girpr_fetch::sophon::fetch_patch_deletes` — so this gate and the
@@ -448,12 +459,24 @@ pub(crate) fn delete_stale(
     game_dir: &Path,
     list: &[String],
     scope: &PathScope,
+    keep: &PurgeKeys,
     dry_run: bool,
 ) -> u64 {
     let mut deleted_bytes = 0u64;
     for n in list {
         if !scope.is_visible(n) {
             tracing::debug!("stale path out of scope, kept: {n}");
+            continue;
+        }
+        if purge::classify_purge_path_visible(
+            n,
+            true,
+            keep.expected(),
+            keep.server_keep(),
+            keep.blacklist(),
+        ) == purge::PurgeVerdict::Keep
+        {
+            tracing::debug!("stale path is protected, kept: {n}");
             continue;
         }
         let p = match util::contained_join(game_dir, n) {
@@ -1551,6 +1574,7 @@ mod tests {
                 base,
                 &["old/legacy.dll".to_string()],
                 &PathScope::default(),
+                &purge_keys(),
                 true,
             );
             assert_eq!(deleted, 0, "a dry run counts no deleted bytes");
@@ -1564,6 +1588,135 @@ mod tests {
             std::fs::read(base.join("old/legacy.dll")).unwrap(),
             b"12345",
             "a dry run deletes nothing"
+        );
+    }
+
+    /// A server stale entry naming a protected file must not delete it: the
+    /// sink applies the same keep rules as the files-cleanup (server keeps,
+    /// root verification list, verification markers, blacklist, expected
+    /// set), while an unprotected entry in the same list is still deleted
+    /// and counted.
+    #[test]
+    fn protected_names_survive_the_stale_sink() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_stale", "protected");
+        let base = &*dir;
+        for rel in [
+            "config.ini",
+            "pkg_version",
+            "GenshinImpact_Data/Persistent/res_versions_persist",
+            "mods/blacklisted.dat",
+            "live/kept.dat",
+            "stale/drop.dat",
+        ] {
+            let path = base.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"keep").unwrap();
+        }
+        std::fs::write(base.join("stale/drop.dat"), b"1234567").unwrap();
+
+        let blacklist: HashSet<String> = ["mods/blacklisted.dat".to_string()].into_iter().collect();
+        let plan = girpr_repair_plan::RepairPlan::from_files(
+            "5.0",
+            vec![girpr_repair_plan::PlannedFile {
+                rel: "live/kept.dat".to_string(),
+                size: 4,
+                md5: String::new(),
+                url_prefix: Arc::from(""),
+                chunks: vec![],
+            }],
+        );
+        let keys = PurgeKeys::new(&plan, purge::keep_set(), &blacklist);
+        let list: Vec<String> = [
+            "config.ini",
+            "pkg_version",
+            "GenshinImpact_Data/Persistent/res_versions_persist",
+            "mods/blacklisted.dat",
+            "live/kept.dat",
+            "stale/drop.dat",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+
+        let deleted = delete_stale(base, &list, &PathScope::default(), &keys, false);
+
+        assert_eq!(deleted, 7, "only the unprotected entry's bytes are counted");
+        for rel in [
+            "config.ini",
+            "pkg_version",
+            "GenshinImpact_Data/Persistent/res_versions_persist",
+            "mods/blacklisted.dat",
+            "live/kept.dat",
+        ] {
+            assert!(
+                base.join(rel).exists(),
+                "{rel} is protected and must survive"
+            );
+        }
+        assert!(
+            !base.join("stale/drop.dat").exists(),
+            "the unprotected entry is deleted"
+        );
+    }
+
+    /// On a host whose filesystem folds case, a protected name spelled in
+    /// another case is the same file and survives; the keys are folded, so
+    /// the sink meets it. Pinned Windows-only because elsewhere the variant
+    /// names a different (here absent) path.
+    #[cfg(windows)]
+    #[test]
+    fn a_case_variant_of_a_protected_name_survives_the_stale_sink() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_stale", "protected_case");
+        let base = &*dir;
+        std::fs::write(base.join("config.ini"), b"keep").unwrap();
+
+        let deleted = delete_stale(
+            base,
+            &["CONFIG.INI".to_string()],
+            &PathScope::default(),
+            &purge_keys(),
+            false,
+        );
+
+        assert_eq!(deleted, 0, "the variant deletes nothing");
+        assert!(
+            base.join("config.ini").exists(),
+            "the protected file survives"
+        );
+    }
+
+    /// The scope gate stays first: an out-of-scope entry is kept whether or
+    /// not a keep rule protects it, and an in-scope unprotected entry is
+    /// deleted.
+    #[test]
+    fn an_out_of_scope_stale_entry_is_kept_whatever_the_keep_rules_say() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_stale", "protected_scope");
+        let base = &*dir;
+        std::fs::create_dir_all(base.join("game")).unwrap();
+        std::fs::write(base.join("game/kept.dat"), b"12345").unwrap();
+        std::fs::write(base.join("outer.dat"), b"12345").unwrap();
+        let scope = PathScope::new(&["game/*".to_string()], &[]).unwrap();
+
+        let deleted = delete_stale(
+            base,
+            &[
+                "game/kept.dat".to_string(),
+                "outer.dat".to_string(),
+                "config.ini".to_string(),
+            ],
+            &scope,
+            &purge_keys(),
+            false,
+        );
+
+        assert_eq!(deleted, 5);
+        assert!(
+            !base.join("game/kept.dat").exists(),
+            "in scope and unprotected, so deleted"
+        );
+        assert!(
+            base.join("outer.dat").exists(),
+            "out of scope, so kept even though nothing protects it"
         );
     }
 
