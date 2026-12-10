@@ -361,10 +361,25 @@ pub fn any_component_has_windows_trailing_dot_or_space(path: &Path) -> bool {
 /// even when the tree grows during a run: a directory that appears later only
 /// shortens the "missing tail" a cached parent carries, and either spelling
 /// stays under (or outside) the resolved base.
+///
+/// A cached spelling is not trusted blindly, though: a directory that was
+/// plain when its resolution was cached and is replaced by a link afterwards
+/// would otherwise keep vouching for joins through the live spelling the
+/// caller writes to. Each cache hit therefore re-checks the components from
+/// the base down to the parent, and a component that is now a link (the base
+/// itself excepted when it already was one at construction, which the cached
+/// resolved base already accounts for) discards the entry and resolves the
+/// parent afresh. That bounds the window to the gap between a join returning
+/// and the caller's own write to the returned path, which no check over a
+/// path spelling can close; the cache adds nothing to it.
 #[derive(Debug, Clone)]
 pub struct PathRoot {
     base: PathBuf,
     resolved: PathBuf,
+    /// Whether the base spelling itself was a link when this root was built,
+    /// so a cache re-check does not discard every entry under a base the
+    /// caller legitimately reached through one.
+    base_is_link: bool,
     /// One resolution per parent directory, shared by every clone of the root.
     parents: Arc<Mutex<HashMap<PathBuf, PathBuf>>>,
 }
@@ -377,6 +392,7 @@ impl PathRoot {
         Ok(Self {
             base: base.to_path_buf(),
             resolved,
+            base_is_link: spelling_is_link(base),
             parents: Arc::new(Mutex::new(HashMap::new())),
         })
     }
@@ -386,13 +402,16 @@ impl PathRoot {
     /// The caller must have obtained `base` from a successful `canonicalize`
     /// (or know it is one, e.g. the canonicalizing half of a phase that just
     /// resolved it). Skipping the resolution here avoids a second canonicalize
-    /// of a path whose canonical form is already in hand. Passing a non-canonical
-    /// base would make the containment comparison use a non-canonical reference,
-    /// so this is a separate, narrowly-scoped constructor rather than a default.
+    /// of a path whose canonical form is already in hand (one
+    /// `symlink_metadata` still records whether the spelling itself is a
+    /// link, for the cache re-check). Passing a non-canonical base would make
+    /// the containment comparison use a non-canonical reference, so this is a
+    /// separate, narrowly-scoped constructor rather than a default.
     pub fn new_canonical(base: &Path) -> Self {
         Self {
             base: base.to_path_buf(),
             resolved: base.to_path_buf(),
+            base_is_link: spelling_is_link(base),
             parents: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -432,14 +451,27 @@ impl PathRoot {
     /// lifetime. `resolve_existing_prefix` resolves the nearest existing
     /// ancestor and re-appends the missing tail, so an absent parent is handled
     /// exactly as it is for the whole joined path.
+    ///
+    /// A cache hit is re-checked against the live tree first (see
+    /// [`Self::cached_parent_is_stale`]): only a hit whose components are
+    /// still plain is reused, and a stale entry is discarded and resolved
+    /// afresh, so a directory swapped for a link mid-run is seen by the next
+    /// join through it.
     fn resolve_parent(&self, parent: &Path) -> Result<PathBuf> {
-        if let Some(hit) = self
+        let hit = self
             .parents
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(parent)
-        {
-            return Ok(hit.clone());
+            .cloned();
+        if let Some(hit) = hit {
+            if !self.cached_parent_is_stale(parent) {
+                return Ok(hit);
+            }
+            self.parents
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(parent);
         }
         let resolved = resolve_existing_prefix(parent)
             .with_context(|| format!("resolve {}", parent.display()))?;
@@ -448,6 +480,43 @@ impl PathRoot {
             .unwrap_or_else(|e| e.into_inner())
             .insert(parent.to_path_buf(), resolved.clone());
         Ok(resolved)
+    }
+
+    /// Whether the live tree under the base no longer matches what a cached
+    /// parent resolution vouched for, because a component from the base down
+    /// to `parent` is now a link.
+    ///
+    /// The walk is shallow to deep and stops at the first component with no
+    /// entry: nothing below a missing component can be a live link entry,
+    /// while a dangling link *at* the missing-looking depth is itself an
+    /// entry and is caught before the walk stops. The base itself counts
+    /// only when it was not already a link at construction; a base reached
+    /// through a link legitimately has its resolved form cached, and
+    /// re-resolving it on every hit would discard the cache without
+    /// changing the answer.
+    fn cached_parent_is_stale(&self, parent: &Path) -> bool {
+        let mut prefix = self.base.clone();
+        let mut prefixes = vec![prefix.clone()];
+        if let Ok(below) = parent.strip_prefix(&self.base) {
+            for comp in below.components() {
+                if let Component::Normal(name) = comp {
+                    prefix.push(name);
+                    prefixes.push(prefix.clone());
+                }
+            }
+        }
+        for (index, prefix) in prefixes.iter().enumerate() {
+            let Ok(md) = std::fs::symlink_metadata(prefix) else {
+                break;
+            };
+            if entry_is_link(prefix, &md) {
+                if index == 0 && self.base_is_link {
+                    continue;
+                }
+                return true;
+            }
+        }
+        false
     }
 
     /// The filesystem half of [`join`](Self::join) and
@@ -585,6 +654,12 @@ fn entry_is_link(path: &Path, md: &std::fs::Metadata) -> bool {
     #[cfg(not(windows))]
     let _ = path;
     false
+}
+
+/// Whether `path` itself is a link, for a caller that has only the spelling
+/// (root construction). A path with no entry is not a link.
+fn spelling_is_link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|md| entry_is_link(path, &md))
 }
 
 /// Canonicalize `path` as far as it exists, then append the missing tail.
@@ -1502,6 +1577,91 @@ mod tests {
         std::fs::remove_file(&leaf_link).unwrap();
         assert!(contained_join(&dir, "game/evil.dat").is_ok());
         assert!(!target.exists());
+    }
+
+    /// A cached parent resolution is a spelling, not a promise about the
+    /// live tree: a directory that was real when its resolution was cached
+    /// and is replaced by a junction afterwards must not keep vouching for
+    /// joins through it, whether the junction points at an existing outside
+    /// directory or at one that does not exist yet. The same holds for a
+    /// parent that was missing when cached and appears as a junction.
+    #[cfg(windows)]
+    #[test]
+    fn a_cached_parent_is_rechecked_when_a_directory_becomes_a_junction() {
+        let outside = girpr_tempdir::TempDir::new("girpr_test_path_root", "swap_out");
+        let dir = girpr_tempdir::TempDir::new("girpr_test_path_root", "swap_in");
+        std::fs::create_dir_all(dir.join("game")).unwrap();
+        let root = PathRoot::new(&dir).unwrap();
+        // Warm the cache for the parent while `game` is a real directory.
+        assert!(root.join("game/a.dat").is_ok());
+
+        std::fs::remove_dir(dir.join("game")).unwrap();
+        let game_link = dir.join("game");
+        try_junction_dir(&outside, &game_link).expect("this host already created one junction");
+        let got = root.join("game/a.dat");
+        assert!(
+            got.is_err(),
+            "a cached parent must not vouch for a junction swapped in afterwards: {got:?}"
+        );
+
+        // The dangling spelling of the same swap.
+        std::fs::remove_dir(&game_link).unwrap();
+        let missing_target = outside.join("not-created");
+        try_junction_dir(&missing_target, &game_link)
+            .expect("this host already created one junction");
+        let got = root.join("game/a.dat");
+        assert!(
+            got.is_err(),
+            "a cached parent must not vouch for a dangling junction: {got:?}"
+        );
+        assert!(!missing_target.exists());
+
+        // With the link gone the parent is genuinely missing again, and the
+        // failed joins left no poisoned cache entry behind.
+        std::fs::remove_dir(&game_link).unwrap();
+        assert!(root.join("game/a.dat").is_ok());
+
+        // A parent missing when cached, then created as a junction.
+        assert!(root.join("newsub/a.dat").is_ok());
+        let newsub_link = dir.join("newsub");
+        try_junction_dir(&outside, &newsub_link).expect("this host already created one junction");
+        let got = root.join("newsub/a.dat");
+        assert!(
+            got.is_err(),
+            "a cached missing parent must not vouch for a junction created afterwards: {got:?}"
+        );
+    }
+
+    /// The base itself is a checked component when it was not a link at
+    /// construction: replacing it with a junction afterwards invalidates
+    /// the cached parents under it.
+    #[cfg(windows)]
+    #[test]
+    fn a_cached_parent_is_rechecked_when_the_base_becomes_a_junction() {
+        let outside = girpr_tempdir::TempDir::new("girpr_test_path_root", "swap_base_out");
+        let base_dir = girpr_tempdir::TempDir::new("girpr_test_path_root", "swap_base_in");
+        let base = base_dir.to_path_buf();
+        let root = PathRoot::new(&base).unwrap();
+        assert!(root.join("a.dat").is_ok());
+
+        // The tempdir owns `base`; emptying it first lets the root's own
+        // spelling be swapped for a junction without making the fixture
+        // unremovable.
+        let link_parent = base.parent().unwrap().to_path_buf();
+        let link = link_parent.join(base.file_name().unwrap());
+        assert_eq!(link, base);
+        std::fs::remove_dir(&base).unwrap();
+        try_junction_dir(&outside, &link).expect("this host already created one junction");
+        let got = root.join("a.dat");
+        assert!(
+            got.is_err(),
+            "a cached host root must not vouch after its base became a junction: {got:?}"
+        );
+        std::fs::remove_dir(&link).unwrap();
+        // The fixture's directory is the caller's to leave absent; the
+        // tempdir guard tolerates the path it tracks being the link just
+        // removed only if it still exists, so recreate it empty.
+        std::fs::create_dir(&base).unwrap();
     }
 
     /// T-2: `file_len` used `.ok()`, so every `metadata` error looked absent.
