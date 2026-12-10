@@ -52,10 +52,10 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 41 | Documentation drift sweep and cross-cutting pattern re-grep | D-01…D-11 | done | Fixed in review (pkg_version keep qualification; SUMMARY key-order wording) |
 | 42 | Bound unbounded local whole-file reads | — | done | Fixed in review (interrupted reads retried in capped reader) |
 | 43 | Bound the wait for response headers | — | done | Accepted as-is; already-bounded sub-items confirmed |
-| 44 | Linux build break fix and Unix-only test leg | — | pending review | Build breaks fixed; Unix test execution blocked-on-environment (compile-checked only where possible); awaiting checkpoint review |
-| 45 | Ordered-tier copy read-failure fallback symmetry | — | pending review | Fix reported; awaiting checkpoint review |
-| 46 | Refuse never-matching glob components | — | pending review | Fix reported; awaiting checkpoint review |
-| 47 | Remove test env seams from the shipped sync binary | — | pending review | Fix reported; awaiting checkpoint review |
+| 44 | Linux build break fix and Unix-only test leg | — | done | Accepted as-is; Unix execution blocked-on-environment confirmed (compile-only where possible) |
+| 45 | Ordered-tier copy read-failure fallback symmetry | — | done | Reviewed and accepted as-is |
+| 46 | Refuse never-matching glob components | — | done | Fixed in review (dot-only classes judged as dot component; POSIX classes scanned whole) |
+| 47 | Remove test env seams from the shipped sync binary | — | done | Reviewed and accepted as-is |
 | 48 | Refund write-meter charges after a failed publish | — | pending review | Fix reported; awaiting checkpoint review |
 | 49 | Env-injection seam for checked-form construction | — | pending review | Fix reported; awaiting checkpoint review |
 | 50 | Test-cache lock-file lifecycle design | — | pending review | Fix reported; awaiting checkpoint review |
@@ -82,7 +82,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 16 | 38–40 | done | Split into two reviews by area: task 38 fixed in part A, tasks 39–40 fixed in part B |
 | 17 | 41 + final sweep | reviewing | Task 41 fixed in review; follow-ups phase (§7) triage next, then final sweep |
 | 18 | 42–43 promoted follow-ups | done | Task 42 fixed in review; task 43 accepted, skips confirmed |
-| 19 | 44–50 promoted follow-ups | reviewing | Batching decided in follow-ups phase (§7); split into two reviews by area: tasks 44–47, then tasks 48–50 (batch diff large) |
+| 19 | 44–50 promoted follow-ups | reviewing | Batching decided in follow-ups phase (§7); split into two reviews by area: tasks 44–47 reviewed, tasks 48–50 pending (batch diff large) |
 | 20 | Implement-now follow-ups batch | done | Split into two reviews by area: FU-7 fixed in part A, rest accepted; FU-153 fixed in part B, rest accepted |
 
 ## Follow-ups
@@ -254,9 +254,10 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-195 | 44 | Run Unix-only tests on a real Linux host (util-path/lock nextest; girpr fifo cases in scan/check/temp) — not executed here, no Unix host/WSL/Docker available; root-crate Linux check also needs x86_64-linux-gnu-gcc for aws-lc-sys | open |
 | FU-196 | 44 | Consider CI leg (none exists in-tree) running Linux all-targets check plus Unix test commands so Unix-gated tests execute reproducibly | open |
 | FU-197 | 45 | Full Rig-level ordered-tier truncation test would need new fixture hook; helper-level test covers decision boundary meanwhile | open |
-| FU-198 | 45 | Temp path copy_reuse_pieces short/read fallbacks do not increment reuse_io_fallbacks (debug log only), unlike capture-stage failures; symmetry look | open |
+| FU-198 | 45 | Temp path copy_reuse_pieces short/read fallbacks do not increment reuse_io_fallbacks (debug log only), unlike capture-stage failures; symmetry look | dropped |
 | FU-199 | 45 | Retire copy_within_bounded compat wrapper in favour of classified form alone only if leaf treated as purely internal | open |
-| FU-200 | 46 | Refuse components that can only match ".", ".." or "/" through character classes alone ([.], a/[.]/b, [/]); needs class-member analysis | open |
+| FU-200 | 46 | Refuse components that can only match "/" through character classes alone ([/] whole component; dot-only family handled in checkpoint 19A review); needs class-member analysis | open |
+| FU-215 | 44–47 review | Strengthen env-inert pinning test to assert case-only rename landed with corrected casing, not exit 0 alone for rename pins | open |
 | FU-201 | 46 | Align scanner escaped-] handling inside character class with globset parser if exotic escaped-bracket classes ever matter | open |
 | FU-202 | 46 | Full-expansion validator for partially dead brace alternates whose boundary merge depends on neighbouring group choice; current check uses raw neighbouring character | open |
 | FU-203 | 47 | Explicit (non-env) durability choice in cache write policy only if suite wall-time becomes a problem | open |
