@@ -114,12 +114,25 @@ fn serve_blob_once(
 ///
 /// The server thread reports its outcome instead of panicking: the accept
 /// deadline expiring (the fetcher never connected — a regression in the
-/// code under test, not a slow machine) and a write to a client that has
-/// already gone away both come back as `Err` text, and [`expect_served`]
-/// turns either into a test failure that names it. The old inline servers
-/// `unwrap()`ed their writes, so a deadline expiry surfaced as a
-/// broken-pipe panic from a thread nobody was looking at.
+/// code under test, not a slow machine), the read deadline expiring (the
+/// fetcher connected and stalled mid-request), and a write to a client
+/// that has already gone away all come back as `Err` text, and
+/// [`expect_served`] turns any of them into a test failure that names it.
+/// The old inline servers `unwrap()`ed their writes, so a deadline expiry
+/// surfaced as a broken-pipe panic from a thread nobody was looking at.
 fn serve_once(head: Vec<u8>, body: Vec<u8>) -> (u16, std::thread::JoinHandle<Result<(), String>>) {
+    serve_once_with_timeout(head, body, std::time::Duration::from_secs(5))
+}
+
+/// [`serve_once`] with the deadline spelled out, so a stalled-client test
+/// can pin the read timeout in milliseconds instead of waiting out the
+/// full accept deadline. Both waits use it: accepting a connection, and
+/// reading the request from a client that connected but stalls.
+fn serve_once_with_timeout(
+    head: Vec<u8>,
+    body: Vec<u8>,
+    timeout: std::time::Duration,
+) -> (u16, std::thread::JoinHandle<Result<(), String>>) {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
 
@@ -127,16 +140,15 @@ fn serve_once(head: Vec<u8>, body: Vec<u8>) -> (u16, std::thread::JoinHandle<Res
     let port = listener.local_addr().unwrap().port();
     listener.set_nonblocking(true).expect("nonblocking accept");
     let handle = std::thread::spawn(move || {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + timeout;
         let (mut stream, _) = loop {
             match listener.accept() {
                 Ok(pair) => break pair,
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     if std::time::Instant::now() >= deadline {
-                        return Err(
-                            "timed out after 5s waiting for the fetcher to connect to the mock"
-                                .to_string(),
-                        );
+                        return Err(format!(
+                            "timed out after {timeout:?} waiting for the fetcher to connect to the mock"
+                        ));
                     }
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
@@ -151,17 +163,37 @@ fn serve_once(head: Vec<u8>, body: Vec<u8>) -> (u16, std::thread::JoinHandle<Res
         stream
             .set_nonblocking(false)
             .map_err(|e| format!("blocking stream: {e}"))?;
+        // Blocking again must not mean unbounded: a client that connects
+        // and stalls mid-request would otherwise leave this thread parked
+        // in a read forever. The read timeout carries the same deadline
+        // as the accept loop above, and expiry is reported below as a
+        // named `Err` like an accept expiry, not as a hang.
+        stream
+            .set_read_timeout(Some(timeout))
+            .map_err(|e| format!("setting the read timeout: {e}"))?;
         let mut reader = BufReader::new(
             stream
                 .try_clone()
                 .map_err(|e| format!("cloning the stream: {e}"))?,
         );
+        // An expired socket read timeout arrives as `WouldBlock` on some
+        // platforms and `TimedOut` on others; both name the stall. Any
+        // other read failure is reported as itself.
+        let read_err = |e: std::io::Error| match e.kind() {
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => format!(
+                "timed out after {timeout:?} waiting for the fetcher to send its request to the mock"
+            ),
+            _ => format!("reading the mock request: {e}"),
+        };
         let mut line = String::new();
-        reader.read_line(&mut line).ok();
+        reader.read_line(&mut line).map_err(read_err)?;
         loop {
             let mut h = String::new();
-            if reader.read_line(&mut h).unwrap_or(0) == 0 || h.trim().is_empty() {
-                break;
+            match reader.read_line(&mut h) {
+                Ok(0) => break,
+                Ok(_) if h.trim().is_empty() => break,
+                Ok(_) => {}
+                Err(e) => return Err(read_err(e)),
             }
         }
         stream
@@ -183,6 +215,49 @@ fn expect_served(server: std::thread::JoinHandle<Result<(), String>>, what: &str
         Ok(Err(e)) => panic!("{what}: {e}"),
         Err(payload) => panic!("{what}: the mock server thread panicked: {payload:?}"),
     }
+}
+
+/// A client that connects and stalls mid-request must be timed out by the
+/// mock, not hang its thread: the server thread comes back with the named
+/// timeout — the same shape as an accept expiry — while the stalled
+/// socket is still open. The join is bounded so that, if the read timeout
+/// ever regresses, this fails by name in seconds instead of hanging the
+/// suite the way the stall itself would.
+#[test]
+fn a_client_that_stalls_mid_request_is_timed_out_rather_than_hanging_the_mock() {
+    use std::io::Write;
+    use std::net::TcpStream;
+
+    let (port, server) = serve_once_with_timeout(
+        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+        Vec::new(),
+        std::time::Duration::from_millis(250),
+    );
+
+    // Connect, send a request line and one header, then stall: no blank
+    // line ever follows, and the socket stays open for the whole wait.
+    let mut client = TcpStream::connect(("127.0.0.1", port)).expect("connect to the mock");
+    client
+        .write_all(b"GET /cdn/chunk HTTP/1.1\r\nHost: 127.0.0.1\r\n")
+        .expect("send the start of the request");
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(server.join());
+    });
+    let joined = rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the mock must time out a stalled client, not hang on it");
+    let outcome = joined.expect("the mock server thread must not panic");
+    let err = outcome.expect_err("a stalled request must be reported, not served");
+    assert!(
+        err.contains("timed out after 250ms waiting for the fetcher to send its request"),
+        "the stall is named as a timeout: {err}"
+    );
+
+    // Only now, after the timeout has been reported while it was open, is
+    // the stalled socket closed.
+    drop(client);
 }
 
 /// The two builds' files declaring the same chunk, which gives the want its
