@@ -127,7 +127,7 @@ impl EntryLine {
     /// registry here just as it is in the wire format.
     ///
     /// The path and the digest list are checked before either is used: a path
-    /// no walk could have produced (see [`validate_path`]) and a digest list
+    /// no walk could have produced (see `validate_path`) and a digest list
     /// naming one algorithm twice — under two spellings of a known name, or
     /// the same foreign spelling — are refused, because both would otherwise
     /// be written into the cache silently: the path as a row nothing can
