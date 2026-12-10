@@ -83,7 +83,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 17 | 41 + final sweep | reviewing | Task 41 fixed in review; follow-ups phase (§7) triage next, then final sweep |
 | 18 | 42–43 promoted follow-ups | done | Task 42 fixed in review; task 43 accepted, skips confirmed |
 | 19 | 44–50 promoted follow-ups | pending | Batching decided in follow-ups phase (§7); implement-now follow-ups run as direct sessions before these |
-| 20 | Implement-now follow-ups batch | reviewing | Split into two reviews by area: FU-7/53/99/131/134/142/143 reviewed (FU-7 fixed in review), FU-145/146/148/153/164/165 pending (batch diff large) |
+| 20 | Implement-now follow-ups batch | done | Split into two reviews by area: FU-7 fixed in part A, rest accepted; FU-153 fixed in part B, rest accepted |
 
 ## Follow-ups
 
@@ -225,13 +225,13 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-181 | FU-143 | Committed test pinning dropped ScriptedServer may still answer / port reused, so wiremock pooling changes surface visibly | open |
 | FU-182 | FU-143 | Audit ScriptedServer callers for implicit reliance on port being closed after drop | open |
 | FU-144 | 37 | In-process girpr tests via Args::into_ctx read ambient GIRPR_*_BASE in test process and fail under polluted shell; needs production env-injection seam | open |
-| FU-145 | 37 | app/fast-resume unit-test EnvGuard still sets env without lock under threaded cargo test (vars now inert, low risk) | open |
-| FU-146 | 37 | stat_trust run_logged_with still resolves plan through ambient log vars (read, no longer mutated) | open |
+| FU-145 | 37 | app/fast-resume unit-test EnvGuard still sets env without lock under threaded cargo test (vars now inert, low risk) | done |
+| FU-146 | 37 | stat_trust run_logged_with still resolves plan through ambient log vars (read, no longer mutated) | done |
 | FU-183 | FU-146 | Move two other test sites still resolving plans through production girsync::plan path (sync.rs, cli_dispatch.rs) onto explicit seam for consistency | open |
 | FU-184 | FU-146 | No committed regression test for polluted-env plan resolution (in-process env setting unsafe under threaded tests); proof was external polluted run | open |
 | FU-147 | 37 | Sync README "locked or restored on return" phrasing understates new mechanism (pins removed); doc task alignment | dropped |
 | FU-158 | 36–37 review | Concurrent-logged-runs case still waits via yield_now spin under 10s deadline; replace with finished-check/park (can fold into FU-142 session) (merged into FU-142) | dropped |
-| FU-148 | 38 | Artifact-bridge purge case fails pre-existing (verified on pre-change tree): bridge driver combines --print-plan with --purge-only, now a usage conflict; driver and CLI disagree, needs own fix | open |
+| FU-148 | 38 | Artifact-bridge purge case fails pre-existing (verified on pre-change tree): bridge driver combines --print-plan with --purge-only, now a usage conflict; driver and CLI disagree, needs own fix | done |
 | FU-185 | FU-148 | Strengthen bridge removed pre-pass assertion to also check purge_files=1 (spec example) so purge walk asserted directly | open |
 | FU-186 | FU-148 | Cheap non-ignored test that bridge pre-pass argv never contains run-mode flag, catching regression class without expensive bundle run | open |
 | FU-149 | 38 | In-process manifest cache still keyed by path alone relying on per-bundle immutability contract; mid-process same-path replacement would need digest/stat-checked key | dropped |
@@ -241,18 +241,19 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-161 | 38 review | Line-based manifest parser would miss multi-line/table-form path deps; consider pinning full dependency closure list if manifests restyle | dropped |
 | FU-151 | 38 | Staging trees from killed publishers (no lock file) deliberately never swept; manual cleanup remains | dropped |
 | FU-152 | 39 | POSIX cache with literal-backslash filename exports but cannot re-import (backslash keys refused by design); platform-scoped path grammar only if roundtrip ever matters | dropped |
-| FU-153 | 39 | Stronger claim disposal on removal failure (rename stuck claim aside under working prefix so bound never counts it) | open |
-| FU-187 | FU-153 | Safe reclaim sweep for empty working-prefix leftovers (moved-aside claims are by-hand-removal category) | open |
+| FU-153 | 39 | Stronger claim disposal on removal failure (rename stuck claim aside under working prefix so bound never counts it) | done |
+| FU-187 | FU-153 | Safe reclaim sweep for empty working-prefix leftovers (moved-aside claims are by-hand-removal category) | dropped |
 | FU-188 | FU-153 | Run girsync integration suite end-to-end (compile-checked only in FU-153 session) | open |
 | FU-154 | 39 | Eagerly rewrite legacy bare meta rows during read/write open fast path so dual-read branch could eventually retire; currently lives until incidental rewrite | dropped |
 | FU-162 | 39–40 review | Depth-cap warning fires for empty directory at cap even when nothing missed; refine only if warning precision matters | dropped |
 | FU-163 | 39–40 review | Claim-drop warning itself not asserted by new test; pinning would need event-capture harness in cache crate tests | dropped |
-| FU-164 | 39-40 review | Shared raw-socket helper has accept deadline but no read timeout; stalled client hangs server thread; one-place fix if desired | open |
+| FU-164 | 39-40 review | Shared raw-socket helper has accept deadline but no read timeout; stalled client hangs server thread; one-place fix if desired | done |
 | FU-189 | FU-164 | Audit other raw-socket TcpListener test helpers in capture crate for same unbounded blocking read after accept | open |
-| FU-190 | FU-164 | Absolute (not per-read) deadline if trickle-stall should also be bounded; current fix is per-read inactivity | open |
+| FU-190 | FU-164 | Absolute (not per-read) deadline if trickle-stall should also be bounded; current fix is per-read inactivity | dropped |
+| FU-194 | FU-146 review | Align logged_plan empty/whitespace handling and warning wording with env_options if that seam is next touched; pre-existing divergence from extraction | open |
 | FU-191 | FU-164 | Symmetric write timeout on mock response write for client that sends request but never reads | open |
-| FU-165 | 41 | Validate whether plan filter exact-string blacklist lookup (mirrored in manifest validator) should be path_key-keyed like purge keep set | open |
-| FU-192 | FU-165 | Check whether RepairPlan::filter exact-string keep lookup should also meet callers under path_key; keep set built from plan rels may already be consistent | open |
+| FU-165 | 41 | Validate whether plan filter exact-string blacklist lookup (mirrored in manifest validator) should be path_key-keyed like purge keep set | done |
+| FU-192 | FU-165 | Check whether RepairPlan::filter exact-string keep lookup should also meet callers under path_key; keep set built from plan rels may already be consistent | dropped |
 | FU-193 | FU-7 review | Apply tenth-varint-byte <<63 shift fix to pre-existing product fetch wire walk (app/fetch sophon stream read_wire_varint) with pinning test; capture copy already fixed | open |
 | FU-166 | 41 | Validate whether fast-resume recorder exact-string row sets behave correctly if manifest changes a path's case between sessions | dropped |
 | FU-167 | 41 review | Validate whether LocalChunkMap should be path_key-keyed (exact cleaned rel today; consequence is missed reuse only, MD5 gates protect correctness) | dropped |
