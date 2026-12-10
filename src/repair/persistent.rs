@@ -176,6 +176,22 @@ impl BaseRevisionFetcher for HttpTransport {
     }
 }
 
+/// A dispatcher-query task's join failure, with its recovered payload.
+///
+/// The rendering goes through the shared leaf so a panicking query keeps its
+/// own message under this site's label: the task error's `Display` uses the
+/// runtime's generic task label (and drops a non-string payload), which is
+/// not the text that says why the query failed. [`dispatch_failure`] still
+/// owns the pinned prefix and the metadata class, exactly as before.
+fn query_join_failure(error: tokio::task::JoinError) -> RunFailure {
+    let wording =
+        girpr_async_join::Wording::new("dispatcher query", girpr_async_join::DEFAULT_FALLBACK);
+    dispatch_failure(anyhow!(
+        "query task failed: {}",
+        girpr_async_join::join_failure(error, &wording)
+    ))
+}
+
 /// Query `query_cur_region` with `meta.latest` (never the local version).
 ///
 /// The query itself is synchronous, so it runs on the blocking pool with the
@@ -193,7 +209,7 @@ pub async fn query(
         let query =
             spawn_blocking_traced(move || override_.query(biz, &latest).map_err(dispatch_failure))
                 .await;
-        return query.map_err(|e| dispatch_failure(anyhow!("query task failed: {e}")))?;
+        return query.map_err(query_join_failure)?;
     }
     let client = http.clone();
     let query = spawn_blocking_traced(move || {
@@ -214,7 +230,7 @@ pub async fn query(
         .map_err(dispatch_failure)
     })
     .await;
-    query.map_err(|e| dispatch_failure(anyhow!("query task failed: {e}")))?
+    query.map_err(query_join_failure)?
 }
 
 // ---------------------------------------------------------------------------
@@ -629,6 +645,40 @@ mod tests {
             "{failure:#}"
         );
         assert!(format!("{failure:#}").contains("bad seed"), "{failure:#}");
+    }
+
+    /// A lost dispatcher-query task keeps the pinned prefix and the metadata
+    /// class, and reports the payload under this site's label: a string
+    /// payload as-is, a non-string payload marked with the fallback and its
+    /// type rather than the generic task label.
+    #[tokio::test]
+    async fn a_lost_query_task_keeps_its_payload_under_the_pinned_prefix() {
+        let task = tokio::spawn(async { panic!("dispatcher exploded") });
+        let error = task.await.expect_err("the task panicked");
+        let failure = query_join_failure(error);
+        assert_eq!(failure.exit_code, RunExit::Metadata);
+        let text = format!("{failure:#}");
+        assert!(
+            text.starts_with(
+                "dispatcher query failed: query task failed: \
+                 the dispatcher query task panicked:"
+            ),
+            "the failure keeps its prefix and label: {text}"
+        );
+        assert!(
+            text.contains("dispatcher exploded"),
+            "the payload is kept, not the generic task label: {text}"
+        );
+
+        let task = tokio::spawn(async { std::panic::panic_any(42u32) });
+        let error = task.await.expect_err("the task panicked");
+        let failure = query_join_failure(error);
+        assert_eq!(failure.exit_code, RunExit::Metadata);
+        let text = format!("{failure:#}");
+        assert!(
+            text.contains(girpr_async_join::DEFAULT_FALLBACK) && text.contains("TypeId"),
+            "a non-string payload is marked, not silently the fallback: {text}"
+        );
     }
 
     /// The synchronous decoder drives real GETs on the runtime handle from a

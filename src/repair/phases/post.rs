@@ -431,10 +431,25 @@ pub(crate) async fn spawn_delete_stale(
     dry_run: bool,
 ) -> StaleOutcome {
     let delete = move || delete_stale(&game_dir, &list, &scope, &keep, delete_limit, dry_run);
+    run_stale_delete(delete).await
+}
+
+/// Run the blocking stale sweep itself, keeping a lost task best-effort.
+///
+/// Split from [`spawn_delete_stale`] so the lost-task rendering and the
+/// [`StaleOutcome::Deleted`] folding are testable without a filesystem that
+/// can make the sweep panic. A lost task is logged with its recovered
+/// payload and folded to `Deleted(0)`, exactly as before.
+async fn run_stale_delete(delete: impl FnOnce() -> StaleOutcome + Send + 'static) -> StaleOutcome {
     match spawn_blocking_traced(delete).await {
         Ok(outcome) => outcome,
         Err(e) => {
-            tracing::warn!(error = %e, "stale delete task failed; the run carries on");
+            let wording =
+                girpr_async_join::Wording::new("stale delete", girpr_async_join::DEFAULT_FALLBACK);
+            tracing::warn!(
+                error = %girpr_async_join::join_failure(e, &wording),
+                "stale delete task failed; the run carries on"
+            );
             StaleOutcome::Deleted(0)
         }
     }
@@ -462,11 +477,20 @@ async fn spawn_audio_move(
     scope: PathScope,
     dry_run: bool,
 ) {
-    if let Err(e) =
-        spawn_blocking_traced(move || move_audio_cache(&game_dir, &config, &scope, dry_run)).await
-    {
+    run_audio_move(move || move_audio_cache(&game_dir, &config, &scope, dry_run)).await
+}
+
+/// Run the blocking audio-cache move itself, keeping a lost task best-effort.
+///
+/// Split from [`spawn_audio_move`] so the lost-task rendering is testable
+/// without a filesystem that can make the move panic. A lost task is logged
+/// with its recovered payload and the phase carries on, exactly as before.
+async fn run_audio_move(work: impl FnOnce() + Send + 'static) {
+    if let Err(e) = spawn_blocking_traced(work).await {
+        let wording =
+            girpr_async_join::Wording::new("audio cache move", girpr_async_join::DEFAULT_FALLBACK);
         tracing::warn!(
-            error = %e,
+            error = %girpr_async_join::join_failure(e, &wording),
             "audio cache move task failed; the post-phase carries on"
         );
     }
@@ -475,11 +499,26 @@ async fn spawn_audio_move(
 /// Run the blocking purge delete on the blocking pool. The plan is moved, not
 /// cloned, so the worker threads only pay for the filesystem work.
 async fn spawn_apply_purge(plan: PurgePlan, dry_run: bool) -> Result<u64, RunFailure> {
-    spawn_blocking_traced(move || purge::apply_purge(&plan, dry_run))
+    run_purge_delete(move || purge::apply_purge(&plan, dry_run)).await
+}
+
+/// Run the blocking purge delete on its task and give its join failure the
+/// run's write class.
+///
+/// Split from [`spawn_apply_purge`] so the exit-class decision is testable
+/// without a filesystem that can make the delete panic, the same split
+/// [`spawn_purge_plan`] already had.
+async fn run_purge_delete(
+    delete: impl FnOnce() -> Result<u64> + Send + 'static,
+) -> Result<u64, RunFailure> {
+    let wording =
+        girpr_async_join::Wording::new("cleanup delete", girpr_async_join::DEFAULT_FALLBACK);
+    spawn_blocking_traced(delete)
         .await
         .map_err(|e| {
             RunFailure::write(anyhow::anyhow!(
-                "cleanup delete task failed during the post-repair cleanup: {e}"
+                "cleanup delete task failed during the post-repair cleanup: {}",
+                girpr_async_join::join_failure(e, &wording)
             ))
         })?
         .map_err(RunFailure::write)
@@ -493,9 +532,12 @@ async fn spawn_apply_purge(plan: PurgePlan, dry_run: bool) -> Result<u64, RunFai
 async fn spawn_purge_plan(
     planning: impl FnOnce() -> PurgePlan + Send + 'static,
 ) -> Result<PurgePlan, RunFailure> {
+    let wording =
+        girpr_async_join::Wording::new("purge planning", girpr_async_join::DEFAULT_FALLBACK);
     spawn_blocking_traced(planning).await.map_err(|e| {
         RunFailure::write(anyhow::anyhow!(
-            "purge planning task failed before the post-repair cleanup: {e}"
+            "purge planning task failed before the post-repair cleanup: {}",
+            girpr_async_join::join_failure(e, &wording)
         ))
     })
 }
@@ -2335,15 +2377,143 @@ mod tests {
 
     /// A post-repair re-plan that cannot complete is the same write-class
     /// failure in a dry run as in a real one; the dry run did not cause it.
+    /// The panicking task's own payload is the reason reported, under this
+    /// site's label and prefix.
     #[tokio::test]
     async fn a_failed_post_purge_plan_is_a_write_failure_for_a_dry_run() {
         let failure = spawn_purge_plan(|| panic!("injected purge planning failure"))
             .await
             .expect_err("a panicked planning task is a failure");
         assert_eq!(failure.exit_code, crate::config::RunExit::Write);
+        let text = failure.source.to_string();
         assert!(
-            failure.source.to_string().contains("post-repair cleanup"),
+            text.contains("post-repair cleanup"),
             "the failure names the pass: {failure}"
+        );
+        assert!(
+            text.starts_with(
+                "purge planning task failed before the post-repair cleanup: \
+                 the purge planning task panicked:"
+            ),
+            "the failure keeps its prefix and label: {text}"
+        );
+        assert!(
+            text.contains("injected purge planning failure"),
+            "the payload is kept, not the generic task label: {text}"
+        );
+    }
+
+    /// A planning task that panics with a non-string payload is marked with
+    /// the fallback and its payload type, never silently the bare fallback.
+    #[tokio::test]
+    async fn a_non_string_post_purge_plan_panic_is_marked() {
+        let failure = spawn_purge_plan(|| std::panic::panic_any(42u32))
+            .await
+            .expect_err("a panicked planning task is a failure");
+        assert_eq!(failure.exit_code, crate::config::RunExit::Write);
+        let text = failure.source.to_string();
+        assert!(
+            text.starts_with("purge planning task failed before the post-repair cleanup:"),
+            "the failure keeps its prefix: {text}"
+        );
+        assert!(
+            text.contains("the purge planning task panicked:"),
+            "the failure keeps its label: {text}"
+        );
+        assert!(
+            text.contains(girpr_async_join::DEFAULT_FALLBACK),
+            "the non-string payload is marked with the fallback: {text}"
+        );
+        assert!(
+            text.contains("TypeId"),
+            "the payload type is marked: {text}"
+        );
+    }
+
+    /// A cleanup delete task that panics is the same write-class failure,
+    /// with the payload kept under this site's label and prefix.
+    #[tokio::test]
+    async fn a_failed_cleanup_delete_is_a_write_failure_keeping_its_payload() {
+        let failure = run_purge_delete(|| panic!("injected cleanup delete failure"))
+            .await
+            .expect_err("a panicked delete task is a failure");
+        assert_eq!(failure.exit_code, crate::config::RunExit::Write);
+        let text = failure.source.to_string();
+        assert!(
+            text.starts_with(
+                "cleanup delete task failed during the post-repair cleanup: \
+                 the cleanup delete task panicked:"
+            ),
+            "the failure keeps its prefix and label: {text}"
+        );
+        assert!(
+            text.contains("injected cleanup delete failure"),
+            "the payload is kept, not the generic task label: {text}"
+        );
+
+        let failure = run_purge_delete(|| std::panic::panic_any(42u32))
+            .await
+            .expect_err("a panicked delete task is a failure");
+        assert_eq!(failure.exit_code, crate::config::RunExit::Write);
+        let text = failure.source.to_string();
+        assert!(
+            text.contains(girpr_async_join::DEFAULT_FALLBACK) && text.contains("TypeId"),
+            "a non-string payload is marked, not silently the fallback: {text}"
+        );
+    }
+
+    /// A lost stale-delete task is logged with its payload and folded to
+    /// `Deleted(0)`: the sweep stays best-effort, exactly as before.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_lost_stale_delete_is_logged_with_its_payload_and_carries_on() {
+        let (outcome, logs) = girpr_log::test_support::logs_of_async(run_stale_delete(|| {
+            panic!("injected stale delete failure")
+        }))
+        .await;
+        assert_eq!(outcome, StaleOutcome::Deleted(0));
+        assert!(
+            logs.contains("stale delete task failed; the run carries on"),
+            "the warning keeps its message: {logs}"
+        );
+        assert!(
+            logs.contains("the stale delete task panicked: injected stale delete failure"),
+            "the payload is kept under this site's label: {logs}"
+        );
+
+        let (outcome, logs) = girpr_log::test_support::logs_of_async(run_stale_delete(|| {
+            std::panic::panic_any(42u32)
+        }))
+        .await;
+        assert_eq!(outcome, StaleOutcome::Deleted(0));
+        assert!(
+            logs.contains(girpr_async_join::DEFAULT_FALLBACK) && logs.contains("TypeId"),
+            "a non-string payload is marked, not silently the fallback: {logs}"
+        );
+    }
+
+    /// A lost audio-move task is logged with its payload and the phase
+    /// carries on, exactly as before.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_lost_audio_move_is_logged_with_its_payload_and_carries_on() {
+        let ((), logs) = girpr_log::test_support::logs_of_async(run_audio_move(|| {
+            panic!("injected audio move failure")
+        }))
+        .await;
+        assert!(
+            logs.contains("audio cache move task failed; the post-phase carries on"),
+            "the warning keeps its message: {logs}"
+        );
+        assert!(
+            logs.contains("the audio cache move task panicked: injected audio move failure"),
+            "the payload is kept under this site's label: {logs}"
+        );
+
+        let ((), logs) =
+            girpr_log::test_support::logs_of_async(run_audio_move(|| std::panic::panic_any(42u32)))
+                .await;
+        assert!(
+            logs.contains(girpr_async_join::DEFAULT_FALLBACK) && logs.contains("TypeId"),
+            "a non-string payload is marked, not silently the fallback: {logs}"
         );
     }
 

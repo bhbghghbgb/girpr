@@ -688,6 +688,22 @@ struct PlanInputs<'a> {
     manifest_observations: &'a mut session::ManifestObservations,
 }
 
+/// The disk-planning task's join failure, with its recovered payload under
+/// this site's label and prefix.
+///
+/// The rendering goes through the shared leaf so a panicking task keeps its
+/// own message: the task error's `Display` uses the runtime's generic task
+/// label (and drops a non-string payload), which is not the text that says
+/// why the disk pass failed. The write class is unchanged.
+fn disk_planning_join_failure(error: tokio::task::JoinError) -> RunFailure {
+    let wording =
+        girpr_async_join::Wording::new("disk planning", girpr_async_join::DEFAULT_FALLBACK);
+    RunFailure::write(anyhow::anyhow!(
+        "disk planning task failed before any write: {}",
+        girpr_async_join::join_failure(error, &wording)
+    ))
+}
+
 /// Step 4: the work list, the purge candidates, the scan, the download
 /// estimate, and the scope-of-work ceilings. The stale sweep target is decided
 /// in step 3 and only carried through here.
@@ -955,11 +971,7 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
     // it. Await it here, still before anything is written, so its figures are
     // ready to publish without a second stat pass.
     let disk = match disk_handle {
-        Some(handle) => Some(handle.await.map_err(|e| {
-            RunFailure::write(anyhow::anyhow!(
-                "disk planning task failed before any write: {e}"
-            ))
-        })?),
+        Some(handle) => Some(handle.await.map_err(disk_planning_join_failure)?),
         None => None,
     };
 
@@ -974,6 +986,18 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
         disk,
         persistent,
     }))
+}
+
+/// The purge-planning task's join failure, with its recovered payload under
+/// this site's label and prefix. The write class is unchanged; see
+/// [`disk_planning_join_failure`] for why the rendering goes through the leaf.
+fn purge_planning_join_failure(error: tokio::task::JoinError) -> RunFailure {
+    let wording =
+        girpr_async_join::Wording::new("purge planning", girpr_async_join::DEFAULT_FALLBACK);
+    RunFailure::write(anyhow::anyhow!(
+        "purge planning task failed before any delete: {}",
+        girpr_async_join::join_failure(error, &wording)
+    ))
 }
 
 /// Step 4.0: the work list and, when a purge will happen, its candidates.
@@ -1077,11 +1101,7 @@ async fn plan_work_and_purge(
             (keys, plan)
         })
         .await
-        .map_err(|e| {
-            RunFailure::write(anyhow::anyhow!(
-                "purge planning task failed before any delete: {e}"
-            ))
-        })?;
+        .map_err(purge_planning_join_failure)?;
         // Surface the walk's own counters on the caller thread from the
         // finished plan, never from a rayon worker (those carry a thread-local
         // dispatcher). They are independent of any ceiling: a lower-bound
@@ -1837,6 +1857,18 @@ where
     girpr_async_join::spawn_blocking_with(move || tracing::dispatcher::set_default(&dispatcher), f)
 }
 
+/// The purge-delete task's join failure, with its recovered payload under
+/// this site's label and prefix. The write class is unchanged; see
+/// [`disk_planning_join_failure`] for why the rendering goes through the leaf.
+fn purge_delete_join_failure(error: tokio::task::JoinError) -> RunFailure {
+    let wording =
+        girpr_async_join::Wording::new("purge delete", girpr_async_join::DEFAULT_FALLBACK);
+    RunFailure::write(anyhow::anyhow!(
+        "purge delete task failed before the repair: {}",
+        girpr_async_join::join_failure(error, &wording)
+    ))
+}
+
 /// Step 5.2: the up-front files-cleanup.
 ///
 /// The plan built in step 4.1 is executed here to free space for the repair
@@ -1860,11 +1892,7 @@ async fn run_purge_before(
         let dry = ctx.dry_run;
         let bytes = spawn_blocking_traced(move || purge::apply_purge(&pp, dry))
             .await
-            .map_err(|e| {
-                RunFailure::write(anyhow::anyhow!(
-                    "purge delete task failed before the repair: {e}"
-                ))
-            })?
+            .map_err(purge_delete_join_failure)?
             .map_err(RunFailure::write)?;
         summary.add_deleted_bytes(bytes);
         timer.finish();
@@ -2151,9 +2179,10 @@ fn normalize_deprecated(list: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::{
-        RunExit, Summary, apply_run_flags, build_stale_list, failed_file_outranks_limit,
-        fetch_deprecated, finish, hash_deprecated_list, normalize_deprecated, note_stopped, phases,
-        prepare_install, reuse_from_latest, spawn_blocking_traced,
+        RunExit, Summary, apply_run_flags, build_stale_list, disk_planning_join_failure,
+        failed_file_outranks_limit, fetch_deprecated, finish, hash_deprecated_list,
+        normalize_deprecated, note_stopped, phases, prepare_install, purge_delete_join_failure,
+        purge_planning_join_failure, reuse_from_latest, spawn_blocking_traced,
     };
     use crate::Biz;
     use crate::hyp::HypClient;
@@ -2195,6 +2224,87 @@ mod tests {
             .expect("the blocking closure ran before its handle was awaited");
 
         handle.await.expect("the blocking task finishes");
+    }
+
+    /// Each single-task join site outside the bounded window keeps its
+    /// existing prefix and write class, and reports the lost task's payload
+    /// under its own label: a string payload as-is, a non-string payload
+    /// marked with the fallback and its type. A cancelled task is reported
+    /// as cancelled, never as a panic.
+    #[tokio::test]
+    async fn single_task_join_failures_keep_their_prefix_label_and_write_class() {
+        type JoinFailure = fn(tokio::task::JoinError) -> crate::config::RunFailure;
+        let sites: [(&str, JoinFailure, &str, &str); 3] = [
+            (
+                "disk planning",
+                disk_planning_join_failure,
+                "disk planning task failed before any write:",
+                "the disk planning task panicked:",
+            ),
+            (
+                "purge planning",
+                purge_planning_join_failure,
+                "purge planning task failed before any delete:",
+                "the purge planning task panicked:",
+            ),
+            (
+                "purge delete",
+                purge_delete_join_failure,
+                "purge delete task failed before the repair:",
+                "the purge delete task panicked:",
+            ),
+        ];
+
+        for (site, join_failure, prefix, label) in sites {
+            // A string panic keeps its payload, under the site's prefix and label.
+            let task = tokio::spawn(async move { panic!("{site} exploded") });
+            let error = task.await.expect_err("the task panicked");
+            let failure = join_failure(error);
+            assert_eq!(failure.exit_code, RunExit::Write, "{site}");
+            let text = format!("{failure:#}");
+            assert!(
+                text.starts_with(&format!("{prefix} {label}")),
+                "{site}: the failure keeps its prefix and label: {text}"
+            );
+            assert!(
+                text.contains(&format!("{site} exploded")),
+                "{site}: the payload is kept, not the generic task label: {text}"
+            );
+
+            // A non-string panic is marked with the fallback and its payload type.
+            let task = tokio::spawn(async { std::panic::panic_any(42u32) });
+            let error = task.await.expect_err("the task panicked");
+            let failure = join_failure(error);
+            assert_eq!(failure.exit_code, RunExit::Write, "{site}");
+            let text = format!("{failure:#}");
+            assert!(
+                text.starts_with(&format!("{prefix} {label}")),
+                "{site}: the failure keeps its prefix and label: {text}"
+            );
+            assert!(
+                text.contains(girpr_async_join::DEFAULT_FALLBACK) && text.contains("TypeId"),
+                "{site}: a non-string payload is marked, not silently the fallback: {text}"
+            );
+        }
+
+        // A cancelled task is not a panic, and keeps the same write class.
+        let task = tokio::spawn(std::future::pending::<()>());
+        task.abort();
+        let error = task.await.expect_err("an aborted task fails to join");
+        let failure = disk_planning_join_failure(error);
+        assert_eq!(failure.exit_code, RunExit::Write);
+        let text = format!("{failure:#}");
+        assert!(
+            text.starts_with(
+                "disk planning task failed before any write: \
+                 the disk planning task was cancelled:"
+            ),
+            "a cancelled task is not reported as a panic: {text}"
+        );
+        assert!(
+            !text.contains("the disk planning task panicked"),
+            "a cancelled task is not reported as a panic: {text}"
+        );
     }
 
     /// `SUMMARY`'s `stopped=` names the **first** ceiling to bind: a later
