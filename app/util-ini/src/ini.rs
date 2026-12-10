@@ -8,6 +8,24 @@ use ini::Ini;
 use girpr_line_reader::{BomPolicy, non_blank_lines};
 use girpr_util_path::atomic::write_atomic;
 use girpr_util_path::clean_rel;
+use girpr_util_path::{BoundedReadError, read_capped_to_string};
+
+/// Hard ceiling on a config text file, enforced as the pieces arrive.
+///
+/// These files are launcher bookkeeping — hundreds of bytes for
+/// `config.ini`, a short JSON line per entry for the lists — so one
+/// mebibyte sits orders of magnitude above any of them while keeping what
+/// a replaced or planted file can force a reader to hold bounded. A file
+/// past the line is the unreadable error these readers already return,
+/// never a truncated parse.
+const MAX_CONFIG_BYTES: usize = 1 << 20;
+
+/// Read a config text file whole, up to [`MAX_CONFIG_BYTES`] — the one
+/// bounded reader every site below shares, so absence stays `NotFound`
+/// inside the error and the cap is the same line everywhere.
+fn read_bounded_text(path: &Path) -> Result<String, BoundedReadError> {
+    read_capped_to_string(path, MAX_CONFIG_BYTES)
+}
 
 /// Which matching `game_version` line wins.
 ///
@@ -92,9 +110,11 @@ pub fn game_version_from_text(
 /// `docs/01` owns the pinned-checkout/head-tree caveat.
 pub fn read_game_version(game_dir: &Path) -> anyhow::Result<Option<String>> {
     let p = game_dir.join("config.ini");
-    let text = match std::fs::read_to_string(&p) {
+    let text = match read_bounded_text(&p) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(BoundedReadError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(None);
+        }
         Err(e) => return Err(e).with_context(|| format!("read {}", p.display())),
     };
     Ok(game_version_from_text(
@@ -285,9 +305,9 @@ fn json_kind(v: &serde_json::Value) -> &'static str {
 
 /// The shared absent/error split for the launcher's JSON-lines config files.
 fn read_config_list(path: &Path, what: &str) -> anyhow::Result<Option<String>> {
-    match std::fs::read_to_string(path) {
+    match read_bounded_text(path) {
         Ok(text) => Ok(Some(text)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(BoundedReadError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e).with_context(|| format!("read {what} file {}", path.display())),
     }
 }
@@ -416,12 +436,12 @@ pub fn write_config_ini(
     channel: (&str, &str, &str),
 ) -> Result<()> {
     let path = game_dir.join("config.ini");
-    // One read: `exists()` then `read_to_string` would stat twice and leave a
-    // TOCTOU window. Absent is the documented fresh-install input; any other
-    // read error is refused rather than silently treated as an empty config.
-    let text = match std::fs::read_to_string(&path) {
+    // One read: `exists()` then a read would stat twice and leave a TOCTOU
+    // window. Absent is the documented fresh-install input; any other read
+    // error is refused rather than silently treated as an empty config.
+    let text = match read_bounded_text(&path) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+        Err(BoundedReadError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
             // `NotFound` covers both "no config.ini yet" (fresh install, a
             // supported input) and a game dir that is missing or not a
             // directory. This writer only updates an existing install, so the
@@ -441,7 +461,7 @@ pub fn write_config_ini(
             }
             String::new()
         }
-        Err(e) => {
+        Err(BoundedReadError::Io(e)) => {
             // Some platforms answer `ENOTDIR` for `<non-directory>/config.ini`
             // instead of `NotFound`; name the real condition there too rather
             // than passing the nested read through as an unreadable file.
@@ -457,6 +477,12 @@ pub fn write_config_ini(
                 return Err(refusal);
             }
             return Err(e.into());
+        }
+        // Past the ceiling the file is refused unreadable, naming the path
+        // and the line — the existing config.ini on disk is left untouched,
+        // because a truncated parse must never be rewritten as the config.
+        Err(e) => {
+            return Err(anyhow::anyhow!("read {}: {e}", path.display()));
         }
     };
     let mut sections = collect_sections(&parse_ini(&text)?);
@@ -694,6 +720,71 @@ mod tests {
         )
         .unwrap();
         assert_eq!(read_game_version(&dir).unwrap().unwrap(), "5.1.0");
+    }
+
+    /// Exactly at the ceiling a config still reads (and a writer still
+    /// rewrites it); one byte past it every reader refuses with the
+    /// ceiling named, and the writer leaves the oversized file untouched
+    /// rather than rewriting a truncated parse over it. The oversized
+    /// fixtures are sparse: the read, not the write, is what is capped.
+    #[test]
+    fn a_config_past_the_cap_is_unreadable_not_truncated() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_cfg", "config_cap");
+        let head = "[General]\ngame_version=9.9.0\n;";
+        let pad = MAX_CONFIG_BYTES - head.len() - 1;
+        let at_cap = format!("{head}{}\n", "x".repeat(pad));
+        assert_eq!(at_cap.len(), MAX_CONFIG_BYTES);
+        std::fs::write(dir.join("config.ini"), &at_cap).unwrap();
+        assert_eq!(
+            read_game_version(&dir).unwrap().unwrap(),
+            "9.9.0",
+            "exactly at the cap is read whole"
+        );
+        write_config_ini(&dir, "9.10.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        let rewritten = std::fs::read_to_string(dir.join("config.ini")).unwrap();
+        assert!(
+            rewritten.contains("game_version=9.10.0"),
+            "a config at the cap is still rewritten: {rewritten:.80}"
+        );
+
+        let sparse = |path: &std::path::Path| {
+            let f = std::fs::File::create(path).unwrap();
+            f.set_len(MAX_CONFIG_BYTES as u64 + 1).unwrap();
+        };
+        sparse(&dir.join("config.ini"));
+        let err = read_game_version(&dir).expect_err("one byte past the cap is refused");
+        let text = format!("{err:#}");
+        assert!(
+            text.contains(&format!("exceeds {MAX_CONFIG_BYTES} bytes")),
+            "{text}"
+        );
+
+        let err = write_config_ini(&dir, "9.11.0", "hk4e_global", ("1", "0", "hyp_hoyoverse"))
+            .expect_err("the writer refuses the oversized config too");
+        let text = format!("{err:#}");
+        assert!(
+            text.contains(&format!("exceeds {MAX_CONFIG_BYTES} bytes")),
+            "{text}"
+        );
+        assert_eq!(
+            std::fs::metadata(dir.join("config.ini")).unwrap().len(),
+            MAX_CONFIG_BYTES as u64 + 1,
+            "the oversized config is left untouched, not rewritten truncated"
+        );
+
+        let list = dir.join("blacklist.json");
+        sparse(&list);
+        let err = read_blacklist(&list).expect_err("the shared reader caps the lists too");
+        let text = format!("{err:#}");
+        assert!(
+            text.contains(&format!("exceeds {MAX_CONFIG_BYTES} bytes")),
+            "{text}"
+        );
+        assert_eq!(
+            read_blacklist(&dir.join("missing.json")).unwrap(),
+            None,
+            "absence is still absence, not over-cap"
+        );
     }
 
     /// The line scan keeps the documented shape: no leading whitespace

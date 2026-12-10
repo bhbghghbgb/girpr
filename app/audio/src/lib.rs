@@ -29,6 +29,15 @@ use anyhow::{Context, Result};
 use girpr_audio_language::{code_from_display_name_with_aliases, render_scan_file};
 use girpr_line_reader::{BomPolicy, non_blank_lines};
 
+/// Hard ceiling on the scan file, enforced as the pieces arrive.
+///
+/// The writer produces at most the four display names — tens of bytes — so
+/// one mebibyte sits orders of magnitude above any file this tool or the
+/// game writes, while keeping what a replaced or planted scan file can
+/// force the reader to hold bounded. A file past the line is the unreadable
+/// error this reader already returns, never a truncated selection.
+const MAX_SCAN_FILE_BYTES: usize = 1 << 20;
+
 /// Decide the effective audio set for this run.
 ///
 /// Explicit `--audio` (including `none` = game-only) wins and overwrites the
@@ -83,13 +92,27 @@ pub fn resolve_effective_audio(
 ///   replace the user's selection with `en-us`; treating the second as
 ///   game-only would drop the selected language from the purge keep set.
 pub fn read_scan_file(game_dir: &Path, scan_dir: &str) -> Result<Option<HashSet<String>>> {
+    read_scan_file_capped(game_dir, scan_dir, MAX_SCAN_FILE_BYTES)
+}
+
+/// [`read_scan_file`] with its byte cap named, for tests that pin the
+/// refusal at a cap a fixture can reach.
+fn read_scan_file_capped(
+    game_dir: &Path,
+    scan_dir: &str,
+    cap: usize,
+) -> Result<Option<HashSet<String>>> {
     if scan_dir.is_empty() {
         return Ok(None);
     }
     let p = girpr_util_path::contained_join(game_dir, scan_dir).context("audio scan file path")?;
-    let text = match std::fs::read_to_string(&p) {
+    let text = match girpr_util_path::read_capped_to_string(&p, cap) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(girpr_util_path::BoundedReadError::Io(e))
+            if e.kind() == std::io::ErrorKind::NotFound =>
+        {
+            return Ok(None);
+        }
         Err(e) => {
             return Err(e).with_context(|| format!("read audio scan file {}", p.display()));
         }
@@ -220,6 +243,33 @@ mod tests {
             read_scan_file(&d, "missing.txt").unwrap(),
             None,
             "a missing file is absence"
+        );
+    }
+
+    /// At exactly the cap the scan file reads normally; one byte past it is
+    /// the unreadable error this reader already returns — naming the
+    /// ceiling — never a truncated selection. Absence is still absence.
+    #[test]
+    fn a_scan_file_past_the_cap_is_unreadable_not_truncated() {
+        let d = dir("scan_cap");
+        std::fs::write(d.join("scan.txt"), "English(US)").unwrap();
+        let set = read_scan_file_capped(&d, "scan.txt", "English(US)".len())
+            .unwrap()
+            .unwrap();
+        assert_eq!(set, HashSet::from(["en-us".to_string()]));
+
+        std::fs::write(d.join("scan.txt"), "English(US)\nChinese").unwrap();
+        let err = read_scan_file_capped(&d, "scan.txt", "English(US)".len())
+            .expect_err("one byte past the cap is refused");
+        let text = format!("{err:#}");
+        assert!(
+            text.contains("read audio scan file") && text.contains("exceeds 11 bytes"),
+            "{text}"
+        );
+        assert_eq!(
+            read_scan_file_capped(&d, "missing.txt", 11).unwrap(),
+            None,
+            "absence is not over-cap"
         );
     }
 
