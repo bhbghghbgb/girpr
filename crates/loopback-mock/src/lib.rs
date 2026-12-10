@@ -200,14 +200,18 @@ where
 
 /// A canned server on its own ephemeral loopback port.
 ///
-/// Dropping it stops the underlying wiremock server before returning: no
-/// listener or background task outlives the test that started it. A server
-/// built by [`ScriptedServer::start_expecting`] also verifies its exact hit
-/// count on drop.
+/// Dropping it drops the underlying wiremock server, but that does not stop
+/// its listener before returning: wiremock pools the server started here,
+/// and the listener can keep answering on the same port after the drop. Do
+/// not rely on the port being closed — or on a dropped server having stopped
+/// answering — once drop has returned. A server built by
+/// [`ScriptedServer::start_expecting`] also verifies its exact hit count on
+/// drop.
 pub struct ScriptedServer {
     base: String,
-    // Kept for its `Drop`: wiremock shuts the server down and verifies its
-    // (empty) expectation set when this field is dropped.
+    // Kept for its `Drop`: dropping it verifies wiremock's (empty)
+    // expectation set, then returns the pooled server to wiremock's pool
+    // without stopping its listener.
     _server: MockServer,
     journal: Arc<Mutex<Vec<RecordedRequest>>>,
     expected: Option<u64>,
@@ -345,8 +349,9 @@ impl Drop for ScriptedServer {
                 "unexpected number of requests reached the mock"
             );
         }
-        // `self.server` is dropped next: wiremock shuts the server down and
-        // verifies its own expectations (none are registered here).
+        // `self._server` is dropped next: wiremock verifies its own
+        // expectations (none are registered here) and returns the pooled
+        // server to its pool; its listener is not stopped by the drop.
     }
 }
 
