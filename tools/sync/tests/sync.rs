@@ -1535,7 +1535,6 @@ fn install_f24_subscriber() {
 
 /// Run `girsync sync` in-process with an injected commit policy, capturing the
 /// tracing events its phases emit via the global F24 layer.
-#[allow(unsafe_code)] // `set_var` is unsafe in edition 2024; the restore guard bounds it
 fn run_copy_commit_captured(
     src: &Path,
     dst: &Path,
@@ -1560,10 +1559,13 @@ fn run_copy_commit_captured(
     ];
     let cli = Cli::try_parse_from(argv).expect("valid CLI args");
     let plan = girsync::plan(girsync::logging::Level::Error, None, None, true);
-    let hooks = TestHooks::default().with_commit(limits);
+    // The file backend rides on the hooks value: no process variable is
+    // pinned for it, so a sibling run under threaded `cargo test` cannot
+    // flip this run's backend between resolution and cache open.
+    let hooks = TestHooks::default()
+        .with_commit(limits)
+        .with_test_cache(TestCacheBackend::File);
 
-    let _restore_cache = common::RestoreTestCache::capture();
-    unsafe { std::env::set_var("GIRSYNC_TEST_CACHE", "file") };
     *F24_CAPTURE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
     let out = girsync::run_captured_with_hooks(cli, &plan, hooks).expect("run_captured");
     let events = F24_CAPTURE

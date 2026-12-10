@@ -32,7 +32,8 @@ use crate::rw::RwLimits;
 /// inject a failure, a gate or a small threshold as data.
 ///
 /// [`Default`] is all-off: no failure, no gate, no injected commit policy, no
-/// heartbeat override, and `no_fsync` false (a copied file is flushed). That is
+/// heartbeat override, no cache-backend override, and `no_fsync` false (a
+/// copied file is flushed). That is
 /// the safe answer for a hand-built hook value. [`TestHooks::from_env`] is what
 /// the CLI uses, and it preserves the old environment behaviour — including
 /// `.config/nextest-test-env` setting `GIRSYNC_TEST_NO_FSYNC` and
@@ -70,6 +71,12 @@ pub struct TestHooks {
     /// in from the knob exposed on [`ScanMode`]. `None` leaves the period to
     /// the environment (and the production constant when that is unset).
     pub heartbeat_entries: Option<usize>,
+    /// The test-only cache backend (`GIRSYNC_TEST_CACHE`). `Some` replaces
+    /// the backend resolved from the environment when the command's options
+    /// are built, so an in-process caller carries its choice as data instead
+    /// of pinning a process variable a sibling could observe or overwrite.
+    /// `None` leaves the environment's answer in place.
+    pub test_cache: Option<TestCacheBackend>,
 }
 
 impl TestHooks {
@@ -98,6 +105,17 @@ impl TestHooks {
             gate_copy: std::env::var("GIRSYNC_TEST_GATE_COPY").ok(),
             commit: CommitLimits::from_env_opt(),
             heartbeat_entries: positive("GIRSYNC_TEST_HEARTBEAT_ENTRIES"),
+            // The same rule the option builder applies, so a hooks value
+            // resolved here and the environment agree by construction; an
+            // in-process caller that wants the other backend overrides it
+            // with `with_test_cache` rather than rewriting the variable.
+            test_cache: Some(
+                if std::env::var("GIRSYNC_TEST_CACHE").as_deref() == Ok("memory") {
+                    TestCacheBackend::Memory
+                } else {
+                    TestCacheBackend::File
+                },
+            ),
         }
     }
 
@@ -152,6 +170,12 @@ impl TestHooks {
     /// Fix the walk's heartbeat period.
     pub fn with_heartbeat_entries(mut self, entries: usize) -> Self {
         self.heartbeat_entries = Some(entries);
+        self
+    }
+
+    /// Choose the test-only cache backend for the run.
+    pub fn with_test_cache(mut self, backend: TestCacheBackend) -> Self {
+        self.test_cache = Some(backend);
         self
     }
 }
@@ -511,7 +535,10 @@ impl TryFrom<CommonArgs> for CommonOpts {
         // through, and two cache opens in one run cannot disagree. The
         // subprocess suites set `GIRSYNC_TEST_CACHE=memory` on the *child*,
         // and the child runs the CLI — which comes through here — so they
-        // still get the in-memory backend.
+        // still get the in-memory backend. An in-process caller instead
+        // carries the choice on its [`TestHooks`] value, which dispatch
+        // applies over this resolution; `from_env` reads the same rule, so
+        // the two routes agree.
         //
         // Anything other than exactly `memory` means the real file, which is
         // what production uses and what the cache-focused suites need.

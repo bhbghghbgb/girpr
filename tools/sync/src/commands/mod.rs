@@ -196,9 +196,17 @@ fn log_ctx(cli: &Cli, plan: &girpr_log::LogPlan, sink: ReportSink) -> LogCtx {
 /// second file: the default path carries a timestamp, and two timestamps are
 /// two files.
 pub fn run(cli: Cli, plan: &girpr_log::LogPlan) -> Result<i32> {
-    let log = log_ctx(&cli, plan, ReportSink::Stdout);
     // The binary's one source of hooks is the environment, as it always was.
-    dispatch(cli, &log, &TestHooks::from_env())
+    run_with_hooks(cli, plan, TestHooks::from_env())
+}
+
+/// [`run`] with the hooks injected as a value instead of resolved from the
+/// environment — the stdout-reporting twin of [`run_captured_with_hooks`],
+/// for a caller that drives the dispatch in-process and wants its records
+/// on stdout exactly as the binary renders them.
+pub fn run_with_hooks(cli: Cli, plan: &girpr_log::LogPlan, hooks: TestHooks) -> Result<i32> {
+    let log = log_ctx(&cli, plan, ReportSink::Stdout);
+    dispatch(cli, &log, &hooks)
 }
 
 /// Run a command in-process and capture what a process test would otherwise
@@ -247,12 +255,26 @@ pub fn run_captured_with_hooks(
 /// layer works with compiled patterns and checked algorithm lists. `hooks` is
 /// the resolved test seam, threaded to the one command that reads it (`sync`);
 /// the other commands ignore it.
+/// The options `TryFrom` built, with the hooks' cache backend applied over
+/// the environment's resolution when the caller injected one. The override
+/// is the whole point of carrying the backend on [`TestHooks`]: an
+/// in-process run states its backend as data, so no process variable is
+/// pinned for it and a sibling run cannot flip it between resolution and
+/// open.
+fn with_cache_override(common: CommonOpts, hooks: &TestHooks) -> CommonOpts {
+    let mut common = common;
+    if let Some(backend) = hooks.test_cache {
+        common.test_cache = backend;
+    }
+    common
+}
+
 fn dispatch(cli: Cli, log: &LogCtx, hooks: &TestHooks) -> Result<i32> {
     match cli.cmd {
         Cmd::Update { dir, common } => cmd_update(
             UpdateOpts {
                 dir,
-                common: CommonOpts::try_from(common)?,
+                common: with_cache_override(CommonOpts::try_from(common)?, hooks),
             },
             log,
         ),
@@ -266,7 +288,7 @@ fn dispatch(cli: Cli, log: &LogCtx, hooks: &TestHooks) -> Result<i32> {
                 src,
                 dst,
                 trust: trust.into(),
-                common: CommonOpts::try_from(common)?,
+                common: with_cache_override(CommonOpts::try_from(common)?, hooks),
             },
             log,
         ),
@@ -278,7 +300,7 @@ fn dispatch(cli: Cli, log: &LogCtx, hooks: &TestHooks) -> Result<i32> {
             CompareSelfOpts {
                 dir,
                 no_trust_cached_hashes,
-                common: CommonOpts::try_from(common)?,
+                common: with_cache_override(CommonOpts::try_from(common)?, hooks),
             },
             log,
         ),
@@ -296,7 +318,7 @@ fn dispatch(cli: Cli, log: &LogCtx, hooks: &TestHooks) -> Result<i32> {
                 trust: trust.into(),
                 missing_only,
                 keep_extra,
-                common: CommonOpts::try_from(common)?,
+                common: with_cache_override(CommonOpts::try_from(common)?, hooks),
             },
             log,
             hooks,

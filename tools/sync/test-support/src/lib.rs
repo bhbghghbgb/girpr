@@ -571,46 +571,16 @@ fn capture_plan() -> girsync::girpr_log::LogPlan {
 /// Run a parsed CLI in-process, capturing the records, exit code and error
 /// string a process test used to read off the binary's stdout/stderr.
 ///
-/// `GIRSYNC_TEST_CACHE=file` is pinned here: a spawned child got a fresh
-/// in-memory cache per process, but the memory registry is shared across
-/// in-process runs on the same paths. Forcing the file backend keeps each run's
-/// cache local to its fixture and makes the result independent of an ambient
-/// `GIRSYNC_TEST_CACHE`. Nextest gives each test its own process, so the
-/// `set_var` cannot reach a sibling there.
-///
-/// `RestoreTestCache` puts the old value back on return (including on panic),
-/// so the pin cannot leak to a sibling under threaded `cargo test` as it could
-/// when nextest's process isolation was the only guarantee. The helper still
-/// does not take `TEST_ENV_LOCK`: a sibling could change the backend between
-/// the pin and the parse, but no test hook sits in that window, and holding the
-/// lock across the whole run made `output.rs`'s forced-overlap test wait until
-/// its deadline.
-#[allow(unsafe_code, dead_code)] // `set_var` is unsafe in edition 2024; the restore guard bounds it
+/// The file cache backend is carried on the hooks value: a spawned child got
+/// a fresh in-memory cache per process, but the memory registry is shared
+/// across in-process runs on the same paths, so forcing the file backend
+/// keeps each run's cache local to its fixture. Carrying the choice as data
+/// — rather than pinning `GIRSYNC_TEST_CACHE` in the process environment —
+/// makes the result independent of an ambient variable and of any sibling
+/// test running alongside under threaded `cargo test`: there is no window
+/// between pinning and opening for another run to flip.
 pub fn run_cli(cli: Cli) -> RunOutcome {
     run_cli_with_hooks(cli, TestHooks::from_env())
-}
-
-/// Restores `GIRSYNC_TEST_CACHE` on drop, so a backend pin cannot leak to a
-/// sibling test under threaded `cargo test`. Nextest's process isolation made
-/// the leak harmless; this guard keeps the same per-test property without it.
-pub struct RestoreTestCache(Option<std::ffi::OsString>);
-
-impl RestoreTestCache {
-    pub fn capture() -> Self {
-        Self(std::env::var_os("GIRSYNC_TEST_CACHE"))
-    }
-}
-
-impl Drop for RestoreTestCache {
-    #[allow(unsafe_code)] // `set_var`/`remove_var` are unsafe in edition 2024; test-only code
-    fn drop(&mut self) {
-        unsafe {
-            match self.0.take() {
-                Some(previous) => std::env::set_var("GIRSYNC_TEST_CACHE", previous),
-                None => std::env::remove_var("GIRSYNC_TEST_CACHE"),
-            }
-        }
-    }
 }
 
 /// [`run_cli`] against the shared in-memory test cache.
@@ -621,21 +591,22 @@ impl Drop for RestoreTestCache {
 /// 1 MB redb file. Rows a command writes stay visible to the next command on
 /// the same path in this process, just as a file cache would — call
 /// [`forget_memory_cache`] between two runs that must start cold.
-#[allow(unsafe_code, dead_code)] // `set_var` is unsafe in edition 2024; the restore guard bounds it
+#[allow(dead_code)]
 pub fn run_cli_mem(cli: Cli) -> RunOutcome {
     run_cli_with_hooks_mem(cli, TestHooks::from_env())
 }
 
-/// [`run_cli_with_hooks`] against the shared in-memory test cache.
-///
-/// Same bounded `cargo test` exposure as [`run_cli`]: the backend pin is not
-/// locked, but it is restored on return and no race has been reproduced.
-/// Widening the lock broke the `output.rs` overlap test.
-#[allow(unsafe_code, dead_code)] // `set_var` is unsafe in edition 2024; the restore guard bounds it
+/// [`run_cli_with_hooks`] against the shared in-memory test cache: the
+/// backend is the hooks override, so a sibling under threaded `cargo test`
+/// cannot flip it mid-run.
+#[allow(dead_code)]
 pub fn run_cli_with_hooks_mem(cli: Cli, hooks: TestHooks) -> RunOutcome {
-    let _restore = RestoreTestCache::capture();
-    unsafe { std::env::set_var("GIRSYNC_TEST_CACHE", "memory") };
-    girsync::run_captured_with_hooks(cli, &capture_plan(), hooks).expect("run_captured")
+    girsync::run_captured_with_hooks(
+        cli,
+        &capture_plan(),
+        hooks.with_test_cache(TestCacheBackend::Memory),
+    )
+    .expect("run_captured")
 }
 
 /// Drop the shared in-memory cache at `dir`, so the next memory-backed command
@@ -651,11 +622,15 @@ pub fn forget_memory_cache(dir: &Path) -> bool {
 /// This is the seam the failure-path cases use instead of spawning a child just
 /// to set a `GIRSYNC_TEST_*` variable: the hooks are data, so two runs in one
 /// process can ask for different failures without a `OnceLock` or a subprocess.
-#[allow(unsafe_code, dead_code)] // `set_var` is unsafe in edition 2024; the restore guard bounds it
+/// The file backend rides on the same value (see [`run_cli`]).
+#[allow(dead_code)]
 pub fn run_cli_with_hooks(cli: Cli, hooks: TestHooks) -> RunOutcome {
-    let _restore = RestoreTestCache::capture();
-    unsafe { std::env::set_var("GIRSYNC_TEST_CACHE", "file") };
-    girsync::run_captured_with_hooks(cli, &capture_plan(), hooks).expect("run_captured")
+    girsync::run_captured_with_hooks(
+        cli,
+        &capture_plan(),
+        hooks.with_test_cache(TestCacheBackend::File),
+    )
+    .expect("run_captured")
 }
 
 /// Parse arguments (as passed to `Command::args`, without a program name) and

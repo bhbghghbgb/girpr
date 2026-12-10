@@ -80,8 +80,6 @@ use girsync::{CommonOpts, cmd_compare, cmd_compare_self, cmd_sync, cmd_update};
 /// even under `cargo test`.) The local callsite keepers below cover the window
 /// after this rebuild in which a sibling could otherwise cache a callsite as
 /// `never()` again.
-// `set_var` is unsafe in edition 2024; the restore guard bounds its lifetime.
-#[allow(unsafe_code)]
 fn run_logged(args: &[String]) -> (i32, String) {
     let (code, stderr, ()) = run_logged_with(args, || {});
     (code, stderr)
@@ -126,7 +124,6 @@ fn keep_callsites_interested() {
 /// registered dispatcher — the condition under which `tracing` caches that new
 /// callsite as `Interest::never()` and silently drops the event. See
 /// [`scoped_warn_capture_sees_a_callsite_registered_by_a_sibling_thread`].
-#[allow(unsafe_code)]
 fn run_logged_with<T>(args: &[String], inside: impl FnOnce() -> T) -> (i32, String, T) {
     use clap::Parser;
     use girsync::cli::Cli;
@@ -144,23 +141,24 @@ fn run_logged_with<T>(args: &[String], inside: impl FnOnce() -> T) -> (i32, Stri
         cli.no_log_file,
     );
     // A spawned child got a fresh cache per process; keep the in-memory
-    // registry from leaking across runs that share a path. The guard restores
-    // the previous value on return so a sibling under threaded `cargo test`
-    // cannot inherit this backend choice.
-    let _restore_cache = common::RestoreTestCache::capture();
-    unsafe { std::env::set_var("GIRSYNC_TEST_CACHE", "file") };
+    // registry from leaking across runs that share a path. The backend rides
+    // on the hooks value, so a sibling under threaded `cargo test` cannot
+    // flip it between this run's resolution and its cache open.
+    let hooks =
+        girsync::TestHooks::from_env().with_test_cache(girsync::cache::TestCacheBackend::File);
     // Force the WARN callsite to register before installing the scoped
     // subscriber. Callsite registration is a one-time, process-global event: if
     // a sibling thread performs it after our rebuild, it would cache the site
     // as `never()` against `NoSubscriber` and the WARN would be lost again.
-    let _ = girsync::run_captured(make_cli(), &plan).expect("pre-register callsite");
+    let _ = girsync::run_captured_with_hooks(make_cli(), &plan, hooks.clone())
+        .expect("pre-register callsite");
     let console = common::SharedBuffer::default();
     let (subscriber, _guard) = girsync::subscriber_for(&plan, console.clone());
     let (out, value) = tracing::subscriber::with_default(subscriber, || {
         keep_callsites_interested();
         tracing::callsite::rebuild_interest_cache();
         let value = inside();
-        let out = girsync::run_captured(cli, &plan).expect("run_captured");
+        let out = girsync::run_captured_with_hooks(cli, &plan, hooks).expect("run_captured");
         (out, value)
     });
     (out.code, console.text(), value)
