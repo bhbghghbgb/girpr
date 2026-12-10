@@ -1,0 +1,337 @@
+//! Bounded local file reads and streamed comparisons.
+//!
+//! A whole-file local read must not allocate in proportion to whatever a
+//! file on disk happens to contain: a replaced or planted file could be
+//! gigabytes. So a read the caller intends to hold whole passes a byte cap
+//! and refuses the piece that crosses it instead of appending it — the
+//! buffer never grows past the cap, however large the file is. A comparison
+//! the caller only needs as a yes/no answer never holds either side whole:
+//! it streams both sides in fixed-size pieces and stops at the first
+//! difference. The expected side of a comparison against in-memory bytes
+//! bounds the read by construction: at most the expected length plus one
+//! piece is ever read from disk.
+//!
+//! The cap is the caller's checked size for the file it expects (a
+//! manifest ceiling, a config bound); over-cap is reported, never a silent
+//! truncation, so each caller maps it onto its own error class.
+
+use std::fmt;
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::Path;
+
+/// The piece every read here moves at a time: fixed, so memory stays flat
+/// however large the file on disk is.
+const PIECE: usize = 8 * 1024;
+
+/// Why a capped whole-file read stopped short.
+#[derive(Debug)]
+pub enum BoundedReadError {
+    /// The file crossed the caller's cap. The crossing piece was not
+    /// appended, so nothing past the cap is retained.
+    TooLarge { cap: usize },
+    /// The underlying open/read failed. The concrete error is kept so a
+    /// caller can still tell absence (`NotFound`) from any other failure.
+    Io(io::Error),
+}
+
+impl fmt::Display for BoundedReadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooLarge { cap } => write!(f, "file exceeds {cap} bytes"),
+            Self::Io(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for BoundedReadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::TooLarge { .. } => None,
+            Self::Io(e) => Some(e),
+        }
+    }
+}
+
+impl From<io::Error> for BoundedReadError {
+    fn from(e: io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+/// Read a file whole, refusing to retain more than `cap` bytes.
+///
+/// A file of exactly `cap` bytes is accepted; the first piece that would
+/// take the total past it is refused instead of appended. An empty file
+/// reads as empty at any cap, including zero.
+pub fn read_capped(path: &Path, cap: usize) -> Result<Vec<u8>, BoundedReadError> {
+    let mut file = File::open(path)?;
+    let mut out: Vec<u8> = Vec::new();
+    let mut buf = [0u8; PIECE];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            return Ok(out);
+        }
+        // `out.len() <= cap` is the loop invariant, so this subtraction
+        // cannot underflow, and the crossing piece is refused before it is
+        // copied into the buffer.
+        if n > cap - out.len() {
+            return Err(BoundedReadError::TooLarge { cap });
+        }
+        out.extend_from_slice(&buf[..n]);
+    }
+}
+
+/// [`read_capped`] as text, with the same UTF-8 validity rule
+/// `read_to_string` applies: invalid UTF-8 is an `InvalidData` I/O error,
+/// never a lossy conversion.
+pub fn read_capped_to_string(path: &Path, cap: usize) -> Result<String, BoundedReadError> {
+    let bytes = read_capped(path, cap)?;
+    String::from_utf8(bytes)
+        .map_err(|e| BoundedReadError::Io(io::Error::new(io::ErrorKind::InvalidData, e)))
+}
+
+/// Whether the file at `path` is byte-for-byte `expected`.
+///
+/// Only the expected length plus one piece is ever read: a longer file is
+/// refused as soon as a piece takes the read past the expected end, and a
+/// shorter one as soon as the stream ends. A missing or unreadable file is
+/// the caller's `Err` to classify, like any other open failure.
+pub fn file_equals_bytes(path: &Path, expected: &[u8]) -> io::Result<bool> {
+    let mut file = File::open(path)?;
+    let mut buf = [0u8; PIECE];
+    let mut offset = 0usize;
+    loop {
+        let n = fill(&mut file, &mut buf)?;
+        if n == 0 {
+            return Ok(offset == expected.len());
+        }
+        if n > expected.len() - offset {
+            return Ok(false);
+        }
+        if buf[..n] != expected[offset..offset + n] {
+            return Ok(false);
+        }
+        offset += n;
+    }
+}
+
+/// Whether two files carry the same bytes, streamed piece by piece so
+/// neither side is ever held whole. The read stops at the first differing
+/// piece; an open failure on either side propagates, first file first.
+pub fn files_equal(a: &Path, b: &Path) -> io::Result<bool> {
+    let mut fa = File::open(a)?;
+    let mut fb = File::open(b)?;
+    readers_equal(&mut fa, &mut fb)
+}
+
+/// [`files_equal`] over readers the caller already holds open. Each side is
+/// read in [`PIECE`] pieces through [`fill`], so a short read from an
+/// interruptible source is completed rather than mistaken for a difference
+/// of length.
+pub fn readers_equal(a: &mut dyn Read, b: &mut dyn Read) -> io::Result<bool> {
+    let mut bufa = [0u8; PIECE];
+    let mut bufb = [0u8; PIECE];
+    loop {
+        let na = fill(a, &mut bufa)?;
+        let nb = fill(b, &mut bufb)?;
+        if na != nb {
+            return Ok(false);
+        }
+        if na == 0 {
+            return Ok(true);
+        }
+        if bufa[..na] != bufb[..nb] {
+            return Ok(false);
+        }
+    }
+}
+
+/// Fill `buf` as far as the reader will go, returning how many bytes were
+/// read (zero only at end of stream). An interrupted read is retried, as
+/// `read_exact` retries it, so the count means "this much of the stream",
+/// not "this much arrived in one syscall".
+fn fill(r: &mut dyn Read, buf: &mut [u8]) -> io::Result<usize> {
+    let mut done = 0;
+    while done < buf.len() {
+        match r.read(&mut buf[done..]) {
+            Ok(0) => break,
+            Ok(n) => done += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(done)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    fn write(dir: &Path, name: &str, bytes: &[u8]) -> std::path::PathBuf {
+        let p = dir.join(name);
+        std::fs::write(&p, bytes).unwrap();
+        p
+    }
+
+    /// A patterned byte string longer than one read piece, so the piece
+    /// boundaries are exercised as well as the ends.
+    fn long_pattern(len: usize) -> Vec<u8> {
+        (0..len).map(|i| (i % 251) as u8).collect()
+    }
+
+    #[test]
+    fn a_file_at_exactly_the_cap_is_accepted_whole() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_bounded_path", "at_cap");
+        let p = write(&dir, "f.bin", b"abcd");
+        assert_eq!(read_capped(&p, 4).unwrap(), b"abcd");
+        // Across pieces: exactly the cap, with the last piece short.
+        let data = long_pattern(PIECE + 16);
+        let p = write(&dir, "g.bin", &data);
+        assert_eq!(read_capped(&p, data.len()).unwrap(), data);
+    }
+
+    #[test]
+    fn the_piece_that_crosses_the_cap_is_refused() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_bounded_path", "over_cap");
+        let p = write(&dir, "f.bin", b"abcd");
+        match read_capped(&p, 3) {
+            Err(BoundedReadError::TooLarge { cap }) => assert_eq!(cap, 3),
+            other => panic!("past the cap is refused: {other:?}"),
+        }
+        // One piece larger than the cap is refused whole, not truncated.
+        let p = write(&dir, "g.bin", b"abcde");
+        assert!(matches!(
+            read_capped(&p, 4),
+            Err(BoundedReadError::TooLarge { cap: 4 })
+        ));
+        // Crossing in a later piece, past one whole piece of file.
+        let data = long_pattern(PIECE + 16);
+        let p = write(&dir, "h.bin", &data);
+        assert!(matches!(
+            read_capped(&p, data.len() - 1),
+            Err(BoundedReadError::TooLarge { .. })
+        ));
+    }
+
+    #[test]
+    fn an_empty_file_is_accepted_even_at_a_zero_cap() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_bounded_path", "empty");
+        let p = write(&dir, "f.bin", b"");
+        assert_eq!(read_capped(&p, 0).unwrap(), Vec::<u8>::new());
+        let p = write(&dir, "g.bin", b"x");
+        assert!(matches!(
+            read_capped(&p, 0),
+            Err(BoundedReadError::TooLarge { cap: 0 })
+        ));
+    }
+
+    #[test]
+    fn absence_stays_an_io_error_so_callers_can_tell_it_apart() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_bounded_path", "absent");
+        match read_capped(&dir.join("missing.bin"), 16) {
+            Err(BoundedReadError::Io(e)) => {
+                assert_eq!(e.kind(), io::ErrorKind::NotFound)
+            }
+            other => panic!("a missing file stays NotFound: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_text_reader_refuses_over_cap_and_invalid_utf8() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_bounded_path", "text");
+        let p = write(&dir, "f.txt", b"abcd");
+        assert_eq!(read_capped_to_string(&p, 4).unwrap(), "abcd");
+        assert!(matches!(
+            read_capped_to_string(&p, 3),
+            Err(BoundedReadError::TooLarge { cap: 3 })
+        ));
+        let p = write(&dir, "g.txt", &[0xff, 0xfe]);
+        match read_capped_to_string(&p, 16) {
+            Err(BoundedReadError::Io(e)) => {
+                assert_eq!(e.kind(), io::ErrorKind::InvalidData)
+            }
+            other => panic!("invalid UTF-8 stays InvalidData: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn file_equals_bytes_compares_without_holding_the_file() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_bounded_path", "equals_bytes");
+        let data = long_pattern(PIECE + 16);
+        let p = write(&dir, "f.bin", &data);
+        assert!(file_equals_bytes(&p, &data).unwrap(), "identical");
+        // One byte different, in the last piece.
+        let mut changed = data.clone();
+        *changed.last_mut().unwrap() ^= 0xff;
+        assert!(!file_equals_bytes(&p, &changed).unwrap());
+        // Shorter and longer files are just not equal.
+        assert!(!file_equals_bytes(&p, &data[..data.len() - 1]).unwrap());
+        let mut longer = data.clone();
+        longer.push(0);
+        assert!(!file_equals_bytes(&p, &longer).unwrap());
+        // The empty expectations.
+        let empty = write(&dir, "e.bin", b"");
+        assert!(file_equals_bytes(&empty, b"").unwrap());
+        assert!(!file_equals_bytes(&empty, b"x").unwrap());
+        assert!(!file_equals_bytes(&p, b"").unwrap());
+        // Absence propagates as the open error.
+        let err = file_equals_bytes(&dir.join("missing.bin"), b"").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn files_equal_streams_both_sides() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_bounded_path", "files_equal");
+        let data = long_pattern(PIECE * 2 + 7);
+        let a = write(&dir, "a.bin", &data);
+        let b = write(&dir, "b.bin", &data);
+        assert!(files_equal(&a, &b).unwrap(), "identical, several pieces");
+
+        let mut changed = data.clone();
+        changed[PIECE + 3] ^= 0xff;
+        let c = write(&dir, "c.bin", &changed);
+        assert!(
+            !files_equal(&a, &c).unwrap(),
+            "a difference in a later piece"
+        );
+
+        let shorter = write(&dir, "d.bin", &data[..data.len() - 1]);
+        assert!(!files_equal(&a, &shorter).unwrap(), "same prefix, shorter");
+        assert!(!files_equal(&shorter, &a).unwrap(), "same prefix, longer");
+
+        let empty_a = write(&dir, "e.bin", b"");
+        let empty_b = write(&dir, "f.bin", b"");
+        assert!(files_equal(&empty_a, &empty_b).unwrap(), "both empty");
+
+        let err = files_equal(&a, &dir.join("missing.bin")).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn readers_equal_survives_one_byte_reads() {
+        struct Dribble<'a> {
+            inner: &'a [u8],
+        }
+        impl Read for Dribble<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                if self.inner.is_empty() || buf.is_empty() {
+                    return Ok(0);
+                }
+                buf[0] = self.inner[0];
+                self.inner = &self.inner[1..];
+                Ok(1)
+            }
+        }
+        let data = long_pattern(100);
+        let mut a = Dribble { inner: &data };
+        let mut b = Cursor::new(data.clone());
+        assert!(readers_equal(&mut a, &mut b).unwrap());
+        let short = long_pattern(99);
+        let mut a = Dribble { inner: &short };
+        let mut b = Cursor::new(long_pattern(100));
+        assert!(!readers_equal(&mut a, &mut b).unwrap());
+    }
+}

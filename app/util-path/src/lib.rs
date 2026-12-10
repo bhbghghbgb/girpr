@@ -6,6 +6,9 @@
 //!   with thin views, lexical + filesystem checks and `/`-form rel spellings.
 //! - [`atomic`] — `write_atomic`: temp-sibling-then-rename publishing for every
 //!   artifact girpr writes.
+//! - [`bounded`] — `read_capped`, `file_equals_bytes`, `files_equal`: local
+//!   whole-file reads that refuse the piece past a caller-chosen cap, and
+//!   streamed comparisons that never hold a file whole.
 //! - [`readonly`] — `clear_readonly` and `ReadOnlyOutcome`: the stat → check →
 //!   clear → set_permissions sequence for one file, with the error policy left
 //!   to the caller.
@@ -22,6 +25,7 @@
 //! tests through the `test-support` feature.
 
 pub mod atomic;
+pub mod bounded;
 pub mod path;
 pub mod readonly;
 
@@ -36,6 +40,10 @@ pub mod junction_support;
 #[cfg(any(test, feature = "test-support"))]
 pub mod symlink_support;
 
+pub use self::bounded::{
+    BoundedReadError, file_equals_bytes, files_equal, read_capped, read_capped_to_string,
+    readers_equal,
+};
 pub use self::path::{
     FileLen, MetadataFact, PathRoot, classify_metadata, clean_rel, contained_join, file_len,
 };
