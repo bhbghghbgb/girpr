@@ -1014,7 +1014,6 @@ const PUBLISHED_MANIFESTS_KEPT: usize = 8;
 /// from the source bytes it already read. Staging files of a swept key
 /// (a killed publisher's leftovers) go with it; files that are not cache
 /// entries are never touched.
-
 fn sweep_published_manifests(cache_dir: &Path, keep_key: &str) {
     let Ok(entries) = std::fs::read_dir(cache_dir) else {
         return;
