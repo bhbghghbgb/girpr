@@ -2985,6 +2985,31 @@ mod tests {
         ));
     }
 
+    /// The documented residual, pinned without a link fixture: the
+    /// cross-session guard is the stat alone, so different bytes at the
+    /// same size presenting the recorded stamp still survive it. A future
+    /// hardening that detects this must update this test and the residual
+    /// wording together.
+    #[test]
+    fn stat_guard_residual_same_size_and_stamp_replacement_survives() {
+        let dir = girpr_tempdir::TempDir::new("girpr_session", "stat_residual");
+        let mtime_ns = 1_700_000_000_123_456_700;
+        let path = write_stamped(&dir, "a.dat", b"abcd", 1_700_000_000, 123_456_700);
+        let rec = VerifiedRec { size: 4, mtime_ns };
+        let session_end_ns = mtime_ns + 3_000_000_000;
+        assert!(row_survives_stat(
+            &rec,
+            std::fs::metadata(&path),
+            session_end_ns
+        ));
+        write_stamped(&dir, "a.dat", b"wxyz", 1_700_000_000, 123_456_700);
+        assert!(
+            row_survives_stat(&rec, std::fs::metadata(&path), session_end_ns),
+            "documented residual: a same-size replacement presenting the \
+             recorded stamp is not detected by the stat guard"
+        );
+    }
+
     #[test]
     fn stat_guard_drops_a_row_within_one_coarse_tick_of_session_end() {
         let mtime_ns = 1_700_000_000_000_000_000i64;
