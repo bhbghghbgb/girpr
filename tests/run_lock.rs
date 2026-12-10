@@ -44,7 +44,7 @@ fn ctx_for(flags: &[&str]) -> RunCtx {
     let mut argv = vec!["girpr", "--game-path", ".", "--biz", "hk4e_global"];
     argv.extend_from_slice(flags);
     Args::parse_from(argv)
-        .into_ctx()
+        .into_ctx(&|_| None)
         .expect("test flags must parse")
 }
 

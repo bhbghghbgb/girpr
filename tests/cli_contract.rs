@@ -105,12 +105,15 @@ fn bin_name() -> String {
 /// validation (also exit 1). Both are "usage" failures; this returns the
 /// explanation for either, or `None` when the arguments are actually accepted.
 /// It lets the argument-classification cases run without spawning a process.
+/// The construction is given an empty endpoint env source, so the runner
+/// shell's own `GIRPR_*_BASE` (if any) cannot leak into the classification;
+/// the cases that exercise those variables spawn the binary instead.
 fn usage_rejection(args: &[&str]) -> Option<String> {
     let name = bin_name();
     let argv = std::iter::once(name.as_str()).chain(args.iter().copied());
     match Args::try_parse_from(argv) {
         Err(e) => Some(e.to_string()),
-        Ok(a) => a.into_ctx().err().map(|e| e.to_string()),
+        Ok(a) => a.into_ctx(&|_| None).err().map(|e| e.to_string()),
     }
 }
 
@@ -486,7 +489,7 @@ fn jobs_keeps_the_compatibility_alias_and_documents_the_applied_default() {
     // The help stored on this argument must show the default the run actually
     // applies — not a neighbour's `[default: …]` in a flat help plane.
     let applied = Args::parse_from(["girpr", "--game-path", ".", "--biz", "hk4e_global"])
-        .into_ctx()
+        .into_ctx(&|_| None)
         .expect("the defaults are a valid configuration")
         .jobs;
     let help = argument_help(&command, "jobs");
@@ -706,7 +709,7 @@ fn an_oversized_jobs_is_exit_one_instead_of_a_runtime_failure() {
 fn chunk_window_defaults_to_four_and_is_bounded() {
     let base = ["--game-path", ".", "--biz", "hk4e_global"];
     let default = Args::parse_from(["girpr"].into_iter().chain(base))
-        .into_ctx()
+        .into_ctx(&|_| None)
         .expect("the defaults are valid");
     assert_eq!(default.chunk_window, 4);
 
@@ -716,7 +719,7 @@ fn chunk_window_defaults_to_four_and_is_bounded() {
             .chain(base)
             .chain(["--chunk-window", "8"]),
     )
-    .into_ctx()
+    .into_ctx(&|_| None)
     .expect("eight is in range");
     assert_eq!(raised.chunk_window, 8);
 
@@ -726,7 +729,7 @@ fn chunk_window_defaults_to_four_and_is_bounded() {
             .chain(base)
             .chain(["--chunk-window", "16"]),
     )
-    .into_ctx()
+    .into_ctx(&|_| None)
     .expect("the exact maximum is in range");
     assert_eq!(ceiling.chunk_window, 16);
 
@@ -761,7 +764,7 @@ fn chunk_window_defaults_to_four_and_is_bounded() {
 #[test]
 fn with_persistent_is_an_opt_in_flag_with_its_own_help() {
     let off = Args::parse_from(["girpr", "--game-path", ".", "--biz", "hk4e_global"])
-        .into_ctx()
+        .into_ctx(&|_| None)
         .expect("the default is valid");
     assert!(!off.with_persistent);
     assert!(off.persistent_dispatch_override.is_none());
@@ -773,7 +776,7 @@ fn with_persistent_is_an_opt_in_flag_with_its_own_help() {
         "hk4e_global",
         "--with-persistent",
     ])
-    .into_ctx()
+    .into_ctx(&|_| None)
     .expect("the flag is valid");
     assert!(on.with_persistent);
     assert!(on.persistent_dispatch_override.is_none());
@@ -1327,7 +1330,9 @@ fn exit_five_is_a_refusal_not_an_argument_error() {
         "--fail-fast",
         "--purge-only",
     ]);
-    let ctx = args.into_ctx().expect("0 is a ceiling, not a usage error");
+    let ctx = args
+        .into_ctx(&|_| None)
+        .expect("0 is a ceiling, not a usage error");
     assert_eq!(ctx.limits.files, Some(0));
     assert_eq!(ctx.limits.delete_bytes, Some(0));
     assert_eq!(ctx.limits.download_bytes, Some(0));
@@ -1352,7 +1357,9 @@ fn a_zero_ram_budget_is_a_budget_not_a_usage_error() {
         "--max-ram-bytes",
         "0",
     ]);
-    let ctx = args.into_ctx().expect("0 is a budget, not a usage error");
+    let ctx = args
+        .into_ctx(&|_| None)
+        .expect("0 is a budget, not a usage error");
     assert_eq!(ctx.ram_budget(), Some(0));
     assert!(ctx.limits.is_active());
 }

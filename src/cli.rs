@@ -14,7 +14,7 @@ use clap::{Args as ClapArgs, Parser, ValueEnum};
 use girpr_audio_language::{AUDIO_LANGUAGES, CaseFold, normalize_audio_token};
 
 use crate::Biz;
-use crate::config::{RunCtx, validate_api_bases, validate_endpoint_base};
+use crate::config::{RunCtx, endpoint_from_env_value, validate_endpoint_base};
 use crate::repair::file::CHUNK_FETCH_WINDOW;
 use crate::repair::scope::Limits;
 use crate::retry::BackoffPolicy;
@@ -405,7 +405,19 @@ impl Args {
     /// a usage error (exit 1); the one exception is a `--resume` record that
     /// cannot be opened or read for I/O reasons, which arrives typed (see
     /// `resume_record_error`) for the caller to recover.
-    pub fn into_ctx(self) -> Result<RunCtx> {
+    ///
+    /// `env_source` supplies the `GIRPR_*_BASE` environment values as data:
+    /// it is asked for a variable by name and returns its value, if set.
+    /// The production entry point passes the process environment
+    /// (`std::env::var_os`); in-process callers pass an empty or controlled
+    /// source, so an ambient shell export cannot change (or fail) a
+    /// construction it was never part of. A variable is only ever asked
+    /// about when the matching flag is absent — a present flag is the
+    /// value, and the source is not consulted for that endpoint at all.
+    pub fn into_ctx(
+        self,
+        env_source: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    ) -> Result<RunCtx> {
         // An empty `--game-path` is not "the current directory": joining onto
         // an empty base yields the relative path itself, so an unset script
         // variable would aim reads, purge and repair at the process's working
@@ -453,14 +465,32 @@ impl Args {
             } => bail!("--chunk-window must be <= {MAX_CHUNK_WINDOW}"),
             RangeFact::InRange => {}
         }
-        // Endpoint overrides (flag, or the `GIRPR_*_BASE` env var a flag
-        // defers to) must be absolute http(s) bases with a host. Checked
-        // here, before the `--resume` record is opened, so a mistyped base —
-        // including an empty one from an unset script variable — is a usage
-        // error naming its source instead of a client failure deep in a run.
-        // `RunCtx::api_bases` re-resolves the same rule at fetch time for a
-        // hand-built context.
-        validate_api_bases(self.hyp_base.as_ref(), self.sophon_base.as_ref())?;
+        // Endpoint overrides (flag, or the `GIRPR_*_BASE` value the supplied
+        // env source returns for a flag's absence) must be absolute http(s)
+        // bases with a host. Resolved and checked here, before the
+        // `--resume` record is opened, so a mistyped base — including an
+        // empty one from an unset script variable — is a usage error naming
+        // its source instead of a client failure deep in a run. The flag
+        // spelling and the env-resolved spelling are stored separately, and
+        // the env source is consulted only where the flag is absent, so the
+        // values are read exactly once, here, and `RunCtx::api_bases`
+        // resolves the same precedence from the stored values at fetch time.
+        let hyp_base_override = match &self.hyp_base {
+            Some(raw) => Some(validate_endpoint_base("--hyp-base", raw)?),
+            None => None,
+        };
+        let hyp_base_env_override = match &self.hyp_base {
+            Some(_) => None,
+            None => endpoint_from_env_value("GIRPR_HYP_BASE", env_source("GIRPR_HYP_BASE"))?,
+        };
+        let sophon_base_override = match &self.sophon_base {
+            Some(raw) => Some(validate_endpoint_base("--sophon-base", raw)?),
+            None => None,
+        };
+        let sophon_base_env_override = match &self.sophon_base {
+            Some(_) => None,
+            None => endpoint_from_env_value("GIRPR_SOPHON_BASE", env_source("GIRPR_SOPHON_BASE"))?,
+        };
         // `--resume` takes every output-affecting value from the record. The
         // handle is read-only and dropped here: a rejected record is kept for
         // inspection, and the later repair phases open it again under their
@@ -625,18 +655,14 @@ impl Args {
             purge_after: resumed!(purge_after),
             purge_before: resumed!(purge_before),
             output: self.globals.output,
-            // Endpoint overrides: explicit flag > GIRPR_*_BASE env > production, resolved
-            // by `RunCtx::api_bases`. Omitted flags stay `None`, so the env seam
-            // every offline test already uses is untouched. A present flag was
-            // validated (and trimmed) above; store that spelling.
-            hyp_base_override: match &self.hyp_base {
-                Some(raw) => Some(validate_endpoint_base("--hyp-base", raw)?),
-                None => None,
-            },
-            sophon_base_override: match &self.sophon_base {
-                Some(raw) => Some(validate_endpoint_base("--sophon-base", raw)?),
-                None => None,
-            },
+            // Endpoint overrides: explicit flag > supplied `GIRPR_*_BASE`
+            // env value > production, resolved by `RunCtx::api_bases` from
+            // the spellings validated (and trimmed) above, before the
+            // `--resume` record was opened.
+            hyp_base_override,
+            sophon_base_override,
+            hyp_base_env_override,
+            sophon_base_env_override,
             backoff: BackoffPolicy::real(),
             fast_resume: self.fast_resume,
             resume: self.resume,
@@ -894,7 +920,10 @@ mod tests {
 
     #[test]
     fn zero_jobs_is_a_usage_error() {
-        let err = parse(&["--jobs", "0"]).into_ctx().unwrap_err().to_string();
+        let err = parse(&["--jobs", "0"])
+            .into_ctx(&|_| None)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("--jobs must be >= 1"), "{err}");
     }
 
@@ -907,15 +936,17 @@ mod tests {
             // Both spellings carry the same explicit file window.
             let args = parse(&[flag, "8"]);
             assert_eq!(args.jobs, Some(8), "{flag}");
-            assert_eq!(args.into_ctx().unwrap().jobs, 8, "{flag}");
+            assert_eq!(args.into_ctx(&|_| None).unwrap().jobs, 8, "{flag}");
 
             // The largest accepted value still reaches the file window unchanged.
-            let ctx = parse(&[flag, &MAX_JOBS.to_string()]).into_ctx().unwrap();
+            let ctx = parse(&[flag, &MAX_JOBS.to_string()])
+                .into_ctx(&|_| None)
+                .unwrap();
             assert_eq!(ctx.jobs, MAX_JOBS, "{flag}");
 
             for jobs in [MAX_JOBS + 1, usize::MAX] {
                 let err = parse(&[flag, &jobs.to_string()])
-                    .into_ctx()
+                    .into_ctx(&|_| None)
                     .unwrap_err()
                     .to_string();
                 assert!(
@@ -942,7 +973,10 @@ mod tests {
              {warning}"
         );
 
-        assert_eq!(parse(&["--jobs", "1000"]).into_ctx().unwrap().jobs, 1000);
+        assert_eq!(
+            parse(&["--jobs", "1000"]).into_ctx(&|_| None).unwrap().jobs,
+            1000
+        );
     }
 
     #[test]
@@ -1011,7 +1045,7 @@ mod tests {
         assert_eq!(DEFAULT_JOBS, 4, "the documented default stays 4");
         let args = parse(&[]);
         assert_eq!(args.jobs, None, "the default is not an explicit value");
-        let ctx = args.into_ctx().unwrap();
+        let ctx = args.into_ctx(&|_| None).unwrap();
         assert!(!ctx.audio_explicit);
         assert!(ctx.audio.is_empty());
         assert_eq!(ctx.jobs, DEFAULT_JOBS);
@@ -1022,7 +1056,7 @@ mod tests {
         // The default is `auto`, and the *absence* of the flag is tracked
         // separately: the `SUMMARY repair_mode=` key is emitted only when
         // the flag was passed.
-        let ctx = parse(&[]).into_ctx().unwrap();
+        let ctx = parse(&[]).into_ctx(&|_| None).unwrap();
         assert_eq!(ctx.repair_mode, RepairMode::Auto);
         assert!(!ctx.repair_mode_explicit);
     }
@@ -1035,7 +1069,7 @@ mod tests {
             ("temp", RepairMode::Temp),
             ("discard", RepairMode::Discard),
         ] {
-            let ctx = parse(&["--repair-mode", flag]).into_ctx().unwrap();
+            let ctx = parse(&["--repair-mode", flag]).into_ctx(&|_| None).unwrap();
             assert_eq!(ctx.repair_mode, want, "{flag}");
             assert!(ctx.repair_mode_explicit, "{flag}");
             assert_eq!(ctx.repair_mode.as_str(), flag);
@@ -1061,10 +1095,12 @@ mod tests {
 
     #[test]
     fn the_ram_budget_is_none_unless_it_was_asked_for() {
-        let ctx = parse(&[]).into_ctx().unwrap();
+        let ctx = parse(&[]).into_ctx(&|_| None).unwrap();
         assert_eq!(ctx.ram_budget(), None);
 
-        let ctx = parse(&["--max-ram-bytes", "1048576"]).into_ctx().unwrap();
+        let ctx = parse(&["--max-ram-bytes", "1048576"])
+            .into_ctx(&|_| None)
+            .unwrap();
         assert_eq!(ctx.ram_budget(), Some(1_048_576));
         assert!(ctx.limits.is_active());
     }
@@ -1191,7 +1227,7 @@ mod tests {
         assert!(!args.fast_resume);
         assert!(!args.resume);
         assert_eq!(args.biz, Some(Biz::Hk4eGlobal));
-        let ctx = args.into_ctx().unwrap();
+        let ctx = args.into_ctx(&|_| None).unwrap();
         assert!(!ctx.fast_resume);
         assert!(!ctx.resume);
 
@@ -1225,7 +1261,7 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{flag:?} must compose with --fast-resume: {e}"));
             assert!(args.fast_resume, "{flag:?}");
             assert!(!args.resume, "{flag:?}");
-            let ctx = args.into_ctx().unwrap();
+            let ctx = args.into_ctx(&|_| None).unwrap();
             assert!(ctx.fast_resume, "{flag:?}");
             assert!(!ctx.resume, "{flag:?}");
         }
@@ -1241,7 +1277,7 @@ mod tests {
         let args = Args::try_parse_from(argv).expect("the non-mode flags compose together");
         assert!(args.fast_resume);
         assert!(!args.resume);
-        let ctx = args.into_ctx().unwrap();
+        let ctx = args.into_ctx(&|_| None).unwrap();
         assert!(ctx.fast_resume);
         assert!(!ctx.resume);
         assert_eq!(ctx.biz, Biz::Hk4eCn);
@@ -1339,7 +1375,7 @@ mod tests {
             }
         }
         for mode in ["--check-only", "--purge-only", "--print-plan"] {
-            let ctx = parse(&[mode]).into_ctx().unwrap();
+            let ctx = parse(&[mode]).into_ctx(&|_| None).unwrap();
             assert!(mode_bit(&ctx, mode), "{mode} alone sets its own bit");
             assert_eq!(
                 [ctx.check_only, ctx.purge_only, ctx.print_plan]
@@ -1352,12 +1388,12 @@ mod tests {
             assert!(!ctx.dry_run, "{mode} alone is not a dry run");
 
             // `--dry-run` genuinely composes with each single mode.
-            let ctx = parse(&["--dry-run", mode]).into_ctx().unwrap();
+            let ctx = parse(&["--dry-run", mode]).into_ctx(&|_| None).unwrap();
             assert!(mode_bit(&ctx, mode), "--dry-run {mode} keeps the mode bit");
             assert!(ctx.dry_run, "--dry-run {mode} keeps the dry-run bit");
         }
         // No mode at all is the ordinary repair run, dry or not.
-        let ctx = parse(&["--dry-run"]).into_ctx().unwrap();
+        let ctx = parse(&["--dry-run"]).into_ctx(&|_| None).unwrap();
         assert!(!ctx.check_only && !ctx.purge_only && !ctx.print_plan);
         assert!(ctx.dry_run);
     }
@@ -1385,7 +1421,9 @@ mod tests {
         let dir = scratch.to_string_lossy().into_owned();
         let args = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
             .expect("no output-affecting flags are needed");
-        let ctx = args.into_ctx().expect("the seeded record is compatible");
+        let ctx = args
+            .into_ctx(&|_| None)
+            .expect("the seeded record is compatible");
         assert!(ctx.resume);
         assert!(!ctx.fast_resume);
         assert_eq!(ctx.biz, Biz::Hk4eGlobal);
@@ -1419,7 +1457,7 @@ mod tests {
         let dir = scratch.to_string_lossy().into_owned();
         let resumed = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
             .expect("resume needs no output flags")
-            .into_ctx()
+            .into_ctx(&|_| None)
             .expect("the seeded record is compatible");
         assert!(
             resumed.plan_out_requested,
@@ -1431,7 +1469,9 @@ mod tests {
         );
 
         // The CLI path derives the same bit from the flag's presence.
-        let flagged = parse(&["--plan-out", "plan.json"]).into_ctx().unwrap();
+        let flagged = parse(&["--plan-out", "plan.json"])
+            .into_ctx(&|_| None)
+            .unwrap();
         assert!(flagged.plan_out_requested);
         assert_eq!(
             flagged.plan_out,
@@ -1468,7 +1508,7 @@ mod tests {
             let dir = scratch.to_string_lossy().into_owned();
             let err = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
                 .expect("the record itself parses")
-                .into_ctx()
+                .into_ctx(&|_| None)
                 .expect_err("contradictory recorded modes must be refused")
                 .to_string();
             assert!(
@@ -1490,7 +1530,7 @@ mod tests {
         let dir = scratch.to_string_lossy().into_owned();
         let ctx = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
             .expect("the record itself parses")
-            .into_ctx()
+            .into_ctx(&|_| None)
             .expect("a single recorded mode with --dry-run resumes");
         assert!(ctx.check_only && ctx.dry_run);
         assert!(!ctx.purge_only && !ctx.print_plan);
@@ -1504,7 +1544,7 @@ mod tests {
         let dir = missing.to_string_lossy().into_owned();
         let err = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
             .unwrap()
-            .into_ctx()
+            .into_ctx(&|_| None)
             .unwrap_err()
             .to_string();
         assert!(err.contains("--resume cannot open"), "{err}");
@@ -1521,7 +1561,7 @@ mod tests {
         let dir = corrupt.to_string_lossy().into_owned();
         let err = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
             .unwrap()
-            .into_ctx()
+            .into_ctx(&|_| None)
             .unwrap_err()
             .to_string();
         assert!(err.contains("--resume cannot open"), "{err}");
@@ -1545,7 +1585,7 @@ mod tests {
             let dir = scratch.to_string_lossy().into_owned();
             let err = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
                 .unwrap()
-                .into_ctx()
+                .into_ctx(&|_| None)
                 .unwrap_err()
                 .to_string();
             assert!(err.contains(reason), "{err}");
@@ -1559,7 +1599,7 @@ mod tests {
         let dir = scratch.to_string_lossy().into_owned();
         let err = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
             .unwrap()
-            .into_ctx()
+            .into_ctx(&|_| None)
             .unwrap_err()
             .to_string();
         assert!(err.contains("recorded biz 'unknown_channel'"), "{err}");
@@ -1579,7 +1619,7 @@ mod tests {
             let dir = dir.to_string_lossy().into_owned();
             Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
                 .unwrap()
-                .into_ctx()
+                .into_ctx(&|_| None)
                 .expect_err("the record cannot be loaded")
         };
 
@@ -1644,7 +1684,7 @@ mod tests {
             "0",
         ])
         .unwrap()
-        .into_ctx()
+        .into_ctx(&|_| None)
         .unwrap_err()
         .to_string();
         assert!(err.contains("--jobs must be >= 1"), "{err}");
@@ -1657,7 +1697,7 @@ mod tests {
         let dir = scratch.to_string_lossy().into_owned();
         let err = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
             .unwrap()
-            .into_ctx()
+            .into_ctx(&|_| None)
             .unwrap_err()
             .to_string();
         assert!(err.contains("unknown audio lang"), "{err}");
@@ -1669,7 +1709,7 @@ mod tests {
         let dir = scratch.to_string_lossy().into_owned();
         let err = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
             .unwrap()
-            .into_ctx()
+            .into_ctx(&|_| None)
             .unwrap_err()
             .to_string();
         assert!(err.contains("bad glob '['"), "{err}");
@@ -1684,7 +1724,7 @@ mod tests {
         let dir = scratch.to_string_lossy().into_owned();
         Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
             .expect("the record itself parses")
-            .into_ctx()
+            .into_ctx(&|_| None)
     }
 
     /// A hand-built record can pair a value with the explicitness bit that
@@ -1748,7 +1788,7 @@ mod tests {
             let dir = scratch.to_string_lossy().into_owned();
             let err = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
                 .expect("the record itself parses")
-                .into_ctx()
+                .into_ctx(&|_| None)
                 .expect_err(&format!("{label} must be refused"))
                 .to_string();
             for want in wants {
@@ -1856,14 +1896,14 @@ mod tests {
             ],
         ];
         for extra in cases {
-            let typed = parse(extra).into_ctx().unwrap();
+            let typed = parse(extra).into_ctx(&|_| None).unwrap();
             let fp = fingerprint_of(&typed);
             let scratch = girpr_tempdir::TempDir::new("girpr_cli_resume", "roundtrip");
             seed_state(&scratch, &fp, STATE_VERSION, CONFIG_REVISION);
             let dir = scratch.to_string_lossy().into_owned();
             let resumed = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
                 .expect("resume needs no output flags")
-                .into_ctx()
+                .into_ctx(&|_| None)
                 .unwrap_or_else(|e| panic!("{extra:?} must resume: {e}"));
             assert_eq!(fingerprint_of(&resumed), fp, "{extra:?}");
             assert!(
@@ -1887,7 +1927,7 @@ mod tests {
                 Err(_) => {} // clap refuses the truly empty value itself
                 Ok(args) => {
                     let err = args
-                        .into_ctx()
+                        .into_ctx(&|_| None)
                         .expect_err("whitespace-only path is refused");
                     assert!(
                         err.to_string().contains("--game-path must not be empty"),
@@ -1900,14 +1940,14 @@ mod tests {
             let mut args = parse(&[]);
             args.game_path = PathBuf::from(value);
             let err = args
-                .into_ctx()
+                .into_ctx(&|_| None)
                 .expect_err("a hand-built empty path is refused");
             assert!(
                 err.to_string().contains("--game-path must not be empty"),
                 "{value:?}: {err}"
             );
         }
-        let ctx = parse(&[]).into_ctx().expect("'.' stays valid");
+        let ctx = parse(&[]).into_ctx(&|_| None).expect("'.' stays valid");
         assert_eq!(ctx.game_dir, PathBuf::from("."));
     }
 
@@ -1928,13 +1968,13 @@ mod tests {
                 "http://",
             ] {
                 let err = parse(&[flag, value])
-                    .into_ctx()
+                    .into_ctx(&|_| None)
                     .expect_err(&format!("{flag} {value:?} must be refused"))
                     .to_string();
                 assert!(err.contains(flag), "{flag} {value:?}: {err}");
             }
             let ctx = parse(&[flag, " http://127.0.0.1:9/hyp "])
-                .into_ctx()
+                .into_ctx(&|_| None)
                 .expect("a valid loopback base");
             let stored = if flag == "--hyp-base" {
                 ctx.hyp_base_override.as_deref()
@@ -1943,5 +1983,113 @@ mod tests {
             };
             assert_eq!(stored, Some("http://127.0.0.1:9/hyp"), "{flag}");
         }
+    }
+
+    /// The supplied env values are the env half of the endpoint resolution:
+    /// with no flags they are validated, trimmed and carried on the context
+    /// for `api_bases` to resolve below any flag; a present flag means the
+    /// source is not asked about that endpoint at all.
+    #[test]
+    fn supplied_env_values_resolve_below_flags_and_are_asked_once_each() {
+        use std::cell::Cell;
+        use std::ffi::OsString;
+
+        let asked = Cell::new(0usize);
+        let source = |name: &str| {
+            asked.set(asked.get() + 1);
+            match name {
+                "GIRPR_HYP_BASE" => Some(OsString::from(" http://127.0.0.1:9/hyp ")),
+                "GIRPR_SOPHON_BASE" => Some(OsString::from("https://example.com/sophon")),
+                _ => None,
+            }
+        };
+
+        let ctx = parse(&[])
+            .into_ctx(&source)
+            .expect("valid supplied env values");
+        assert_eq!(asked.get(), 2, "one lookup per endpoint, at construction");
+        assert_eq!(ctx.hyp_base_override, None);
+        assert_eq!(ctx.sophon_base_override, None);
+        assert_eq!(
+            ctx.hyp_base_env_override.as_deref(),
+            Some("http://127.0.0.1:9/hyp"),
+            "the supplied env value is carried trimmed"
+        );
+        assert_eq!(
+            ctx.sophon_base_env_override.as_deref(),
+            Some("https://example.com/sophon")
+        );
+        let (hyp, sophon) = ctx.api_bases().expect("the supplied env values resolve");
+        assert_eq!(hyp.as_deref(), Some("http://127.0.0.1:9/hyp"));
+        assert_eq!(sophon.as_deref(), Some("https://example.com/sophon"));
+
+        asked.set(0);
+        let flagged = parse(&[
+            "--hyp-base",
+            "http://127.0.0.1:9/flagged-hyp",
+            "--sophon-base",
+            "http://127.0.0.1:9/flagged-sophon",
+        ])
+        .into_ctx(&source)
+        .expect("valid flags");
+        assert_eq!(asked.get(), 0, "present flags are not asked about the env");
+        assert_eq!(flagged.hyp_base_env_override, None);
+        assert_eq!(flagged.sophon_base_env_override, None);
+        let (hyp, sophon) = flagged.api_bases().expect("the flags resolve");
+        assert_eq!(hyp.as_deref(), Some("http://127.0.0.1:9/flagged-hyp"));
+        assert_eq!(sophon.as_deref(), Some("http://127.0.0.1:9/flagged-sophon"));
+    }
+
+    /// A present-but-invalid supplied env value is a usage error naming the
+    /// variable — never production, and never a fall-through — while the
+    /// same value beside a valid flag for that endpoint is not consulted.
+    #[test]
+    fn supplied_invalid_env_values_are_usage_errors_naming_the_variable() {
+        use std::ffi::OsString;
+
+        for (var, value) in [
+            ("GIRPR_HYP_BASE", "garbage"),
+            ("GIRPR_HYP_BASE", ""),
+            ("GIRPR_SOPHON_BASE", "   "),
+            ("GIRPR_SOPHON_BASE", "ftp://host/x"),
+        ] {
+            let source = |name: &str| (name == var).then(|| OsString::from(value));
+            let err = parse(&[])
+                .into_ctx(&source)
+                .expect_err(&format!("{var}={value:?} must be refused"))
+                .to_string();
+            assert!(err.contains(var), "{var}={value:?}: {err}");
+
+            let flag = if var == "GIRPR_HYP_BASE" {
+                "--hyp-base"
+            } else {
+                "--sophon-base"
+            };
+            let ctx = parse(&[flag, "http://127.0.0.1:9/hyp"])
+                .into_ctx(&source)
+                .expect("a valid flag beside an invalid env value is not refused for it");
+            let (hyp, sophon) = ctx.api_bases().expect("the flagged endpoint resolves");
+            let resolved = if var == "GIRPR_HYP_BASE" { hyp } else { sophon };
+            assert_eq!(resolved.as_deref(), Some("http://127.0.0.1:9/hyp"), "{var}");
+        }
+    }
+
+    /// A present-but-non-UTF-8 supplied env value is a usage error naming
+    /// the variable; it must not silently become production.
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn a_non_utf8_supplied_env_value_is_a_usage_error_naming_the_variable() {
+        #[cfg(windows)]
+        let bad: std::ffi::OsString = std::os::windows::ffi::OsStringExt::from_wide(&[0xD800]);
+        #[cfg(unix)]
+        let bad: std::ffi::OsString = std::os::unix::ffi::OsStringExt::from_vec(vec![0xFF]);
+
+        let source = |name: &str| (name == "GIRPR_HYP_BASE").then(|| bad.clone());
+        let err = parse(&[])
+            .into_ctx(&source)
+            .expect_err("a non-UTF-8 supplied env value must be refused")
+            .to_string();
+        assert!(err.contains("GIRPR_HYP_BASE"), "{err}");
+        assert!(err.contains("not valid UTF-8"), "{err}");
     }
 }

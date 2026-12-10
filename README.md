@@ -557,7 +557,8 @@ codes); `audio_explicit`; `include` / `exclude` (compiled canonical globs);
 `persistent_dispatch_override`, a hidden test seam that production never sets
 so a test cannot silently reuse a production record. Not recorded and not
 compared: `game_dir`, `jobs`, `chunk_window`, `backoff`, `hyp_base_override`,
-`sophon_base_override`, `output`, `plan_out`'s path and all four log settings
+`sophon_base_override`, `hyp_base_env_override`, `sophon_base_env_override`,
+`output`, `plan_out`'s path and all four log settings
 (the last four are read in `src/main.rs` before `into_ctx`). Changing any of
 those between sessions never rejects a resume or invalidates a record. A
 state file is a record of a session, not a second hand-maintained config
@@ -1274,7 +1275,8 @@ cargo nextest run --release -p girpr-util-hash --lib --run-ignored only -E 'test
   directory to look at.
 - Binary-level e2e without code changes: set `GIRPR_HYP_BASE` / `GIRPR_SOPHON_BASE`
   env vars, or pass `--hyp-base` / `--sophon-base` (explicit > env > production;
-  resolved and validated in `RunCtx::api_bases` — an empty, whitespace-only,
+  the binary hands `Args::into_ctx` the process environment, which resolves
+  and validates the values once and stores them for `RunCtx::api_bases` — an empty, whitespace-only,
   non-http(s), or non-UTF-8 value from either source is a usage error naming
   its source, and a present flag means the env var is not consulted).
 - **What the tests actually drive.** `tests/repair_offline.rs` holds the offline

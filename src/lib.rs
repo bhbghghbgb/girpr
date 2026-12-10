@@ -173,8 +173,10 @@ pub mod test_support {
     /// `Args::into_ctx` validation and carries none of that constructor's
     /// warning/exit ordering; callers that need the mock's endpoints set the
     /// two `*_base_override` fields afterwards, keeping that replay at the
-    /// call site. Jobs default to `1`, endpoint overrides to `None`, and retry
-    /// backoff to `none()` so a failed fetch is retried immediately.
+    /// call site. Jobs default to `1`, endpoint overrides (flag and
+    /// supplied-env alike) to `None` — a hand-built context never inherits
+    /// the process environment — and retry backoff to `none()` so a failed
+    /// fetch is retried immediately.
     pub fn ctx_default(game_dir: std::path::PathBuf) -> crate::RunCtx {
         crate::RunCtx {
             game_dir,
@@ -202,6 +204,8 @@ pub mod test_support {
             output: crate::report::OutputFormat::Text,
             hyp_base_override: None,
             sophon_base_override: None,
+            hyp_base_env_override: None,
+            sophon_base_env_override: None,
             fast_resume: false,
             resume: false,
             backoff: BackoffPolicy::none(),

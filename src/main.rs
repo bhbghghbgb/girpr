@@ -36,7 +36,10 @@ fn main() -> ExitCode {
         eprintln!("{line}");
     }
 
-    let ctx = match args.into_ctx() {
+    // The one production env read: the process environment is handed to
+    // `into_ctx` as the endpoint source, which resolves and validates the
+    // `GIRPR_*_BASE` values there; nothing downstream re-reads them.
+    let ctx = match args.into_ctx(&|name: &str| std::env::var_os(name)) {
         Ok(c) => c,
         Err(e) => {
             // Post-parse validation failures are usage errors

@@ -164,7 +164,7 @@ flowchart TD
     PC -->|any other parse error| E1A["e.print() + process::exit(1)<br/>NO log file, NO SUMMARY"]
     PC -->|Ok Args| LOG["init_tracing(...) — src/logging.rs<br/>girpr_log::LogPlan → install::subscriber_for<br/>stderr layer + optional file layer, try_init + guard"]
     LOG --> ANN["log_file_announcement → eprintln if caller named a file"]
-    ANN --> CTX{"args.into_ctx() — src/cli.rs<br/>girpr_value_ranges checks jobs, audio aliases and none,<br/>glob compile, ceilings, repair mode, backoff"}
+    ANN --> CTX{"args.into_ctx(process env) — src/cli.rs<br/>girpr_value_ranges checks jobs, audio aliases and none,<br/>glob compile, ceilings, repair mode, backoff, endpoint bases"}
     CTX -->|Err| E1B["ERROR ... + flush_log() → exit 1"]
     CTX -->|Ok RunCtx| RT["worker_threads(max(2,avail)+1)<br/>tokio multi-thread runtime build"]
     RT -->|build Err| E1C["exit 1"]
