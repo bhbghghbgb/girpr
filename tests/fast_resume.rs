@@ -453,6 +453,120 @@ async fn bumped_state_or_config_revision_discards_with_a_warning() {
     mock.stop();
 }
 
+/// A whole record overwritten with garbage is not a database at all.
+/// `--fast-resume` warns, discards it and writes a fresh record;
+/// `--resume` keeps the documented usage error and keeps the bytes.
+#[tokio::test]
+async fn a_garbage_record_discards_under_fast_resume_and_errors_under_resume() {
+    let fx = build_fixture();
+    let mock = MockServer::start(fx.clone(), MockOpts::default()).await;
+
+    let fast_dir = temp_dir("fr_garbage_fast");
+    for f in &fx.files {
+        write_old(&fast_dir, &f.rel, &f.data);
+    }
+    let mut seed = common::ctx_for(fast_dir.to_path_buf(), &mock, 1);
+    seed.fast_resume = true;
+    let (_, code) = run(seed).await.expect("seed");
+    assert_eq!(code, RunExit::Success);
+    std::fs::write(state(&fast_dir), b"not a database").unwrap();
+
+    let game = fast_dir.to_string_lossy().into_owned();
+    let args = vec![
+        "--game-path",
+        &game,
+        "--biz",
+        "hk4e_global",
+        "--fast-resume",
+        "--jobs",
+        "1",
+        "--hyp-base",
+        &mock.hyp_base,
+        "--sophon-base",
+        &mock.sophon_base,
+    ];
+    let (code, out, err) = run_binary(&args, &[]).await;
+    assert_eq!(code, 0, "the garbage record starts fresh: {err}");
+    assert!(
+        summary_line(&out).contains("resume_state=written"),
+        "a fresh record is written: {}",
+        summary_line(&out)
+    );
+    let db = StateDb::open_existing(&fast_dir).expect("the fresh record is valid");
+    assert_eq!(db.read_meta().unwrap().schema, STATE_VERSION);
+
+    let resume_dir = temp_dir("fr_garbage_resume");
+    for f in &fx.files {
+        write_old(&resume_dir, &f.rel, &f.data);
+    }
+    let mut seed = common::ctx_for(resume_dir.to_path_buf(), &mock, 1);
+    seed.fast_resume = true;
+    let (_, code) = run(seed).await.expect("seed");
+    assert_eq!(code, RunExit::Success);
+    std::fs::write(state(&resume_dir), b"not a database").unwrap();
+
+    let game = resume_dir.to_string_lossy().into_owned();
+    let args = vec![
+        "--game-path",
+        &game,
+        "--resume",
+        "--jobs",
+        "1",
+        "--hyp-base",
+        &mock.hyp_base,
+        "--sophon-base",
+        &mock.sophon_base,
+    ];
+    let (code, _, err) = run_binary(&args, &[]).await;
+    assert_eq!(code, 1, "--resume keeps its usage error: {err}");
+    assert_eq!(
+        std::fs::read(state(&resume_dir)).unwrap(),
+        b"not a database",
+        "the garbage record is kept for inspection"
+    );
+    mock.stop();
+}
+
+/// A `--check-only --fast-resume` run writes nothing — including the
+/// sidecar a read-only probe used to create when none was present.
+#[tokio::test]
+async fn a_check_only_probe_creates_no_sidecar() {
+    let fx = build_fixture();
+    let mock = MockServer::start(fx.clone(), MockOpts::default()).await;
+    let dir = temp_dir("fr_check_only_sidecar");
+    for f in &fx.files {
+        write_old(&dir, &f.rel, &f.data);
+    }
+    let mut seed = common::ctx_for(dir.to_path_buf(), &mock, 1);
+    seed.fast_resume = true;
+    let (_, code) = run(seed).await.expect("seed");
+    assert_eq!(code, RunExit::Success);
+    // A check-only run never stores a record, so seed the recorded
+    // check_only bit the way the plan-scan case flips print_plan.
+    edit_meta(&dir, |m| m.fingerprint.check_only = true);
+    std::fs::remove_file(sidecar(&dir)).unwrap();
+
+    let game = dir.to_string_lossy().into_owned();
+    let args = vec![
+        "--game-path",
+        &game,
+        "--biz",
+        "hk4e_global",
+        "--fast-resume",
+        "--check-only",
+        "--jobs",
+        "1",
+        "--hyp-base",
+        &mock.hyp_base,
+        "--sophon-base",
+        &mock.sophon_base,
+    ];
+    let (code, _, err) = run_binary(&args, &[]).await;
+    assert_eq!(code, 0, "the check-only probe succeeds: {err}");
+    assert!(!sidecar(&dir).exists(), "the probe created no sidecar");
+    mock.stop();
+}
+
 #[derive(Clone, Copy)]
 enum OptIn {
     Fast,

@@ -22,7 +22,7 @@ use girpr_dispatch::{DispatchInfo, ManifestDescriptor, ManifestKind};
 use girpr_fast_resume::{
     CONFIG_REVISION, DispatchIdentity, Fingerprint, ManifestFamily, ManifestIdentity, MetaRows,
     STATE_VERSION, StateDb, StateError, TargetIdentity, VerifiedRec, VerifiedRow,
-    lock_sidecar_path, sidecar_is_free, state_path,
+    discard_state_record, lock_sidecar_path, state_path,
 };
 
 use crate::config::{RunCtx, RunFailure};
@@ -471,24 +471,33 @@ impl Session {
         &self.manifests
     }
 
-    /// A live target roll: warn, best-effort-discard the record, and make sure
-    /// neither the scan nor the store treats this run as a resume.
+    /// A live target roll: warn, discard the record under its sidecar lock,
+    /// and make sure neither the scan nor the store treats this run as a
+    /// resume.
     ///
-    /// A failed delete is a warning, never a run failure: the record may already
-    /// be gone, and the run against the new target must proceed either way. The
-    /// whole record is gone, so its manifest identities and partial-roll flag
-    /// are cleared too.
-    pub fn note_target_roll(&mut self) {
+    /// Returns whether the old record is actually gone. A failed or refused
+    /// delete (the sidecar held by another run, a file that cannot be
+    /// removed) is a warning, never a run failure: the run against the new
+    /// target must proceed either way, but it must proceed *discarded* —
+    /// the caller may only start a fresh record via [`fresh_after_roll`]
+    /// when this returned `true`, because a fresh store over a surviving
+    /// record would merge the old target's rows into the new record. When
+    /// the record was discarded, its manifest identities and partial-roll
+    /// flag are cleared too.
+    ///
+    /// [`fresh_after_roll`]: Session::fresh_after_roll
+    pub fn note_target_roll(&mut self) -> bool {
         tracing::warn!(
             path = %self.state_path.display(),
             "fast-resume record discarded: the live target rolled"
         );
-        discard_best_effort(&self.state_path);
+        let discarded = discard_best_effort(&self.state_path);
         self.mode = SessionMode::Discarded;
         self.target = None;
         self.manifests.clear();
         self.manifest_rolled = false;
         self.rolled = true;
+        discarded
     }
 
     /// Invalidate only the rows proved by the named manifest keys.
@@ -525,7 +534,8 @@ impl Session {
 
     /// `--fast-resume` starts a fresh record for the *new* target after a roll.
     ///
-    /// The old record is already gone; the verified rows, the stat-guard drop
+    /// Call only when [`note_target_roll`](Session::note_target_roll) actually
+    /// discarded the old record: the verified rows, the stat-guard drop
     /// queue and the recorded identity all describe the old target and must be
     /// dropped. The fingerprint stays: the CLI flags still describe this run,
     /// so the fresh record is written with the same fingerprint at the store.
@@ -970,6 +980,41 @@ pub(crate) fn record_failure(message: String, error: &StateError) -> RunFailure 
     }
 }
 
+/// Is this failure evidence that the stored bytes themselves are unusable —
+/// the failure class `--fast-resume` answers with warn + discard + fresh,
+/// while `--resume` keeps its usage error?
+///
+/// That is every unusable-record variant, plus the two I/O kinds the
+/// database layer uses for a file that is not a database (see
+/// [`record_failure`]). A genuine I/O failure (permission, disk, …) and a
+/// busy sidecar are *not* evidence about the recorded verdicts: they reach
+/// [`record_failure`] as the write class and the record is kept.
+pub(crate) fn is_unusable_record(error: &StateError) -> bool {
+    match error {
+        StateError::Corrupt(_)
+        | StateError::VersionMismatch { .. }
+        | StateError::ConfigRevisionMismatch { .. } => true,
+        StateError::Io(e) => matches!(
+            e.kind(),
+            io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
+        ),
+        StateError::Busy => false,
+    }
+}
+
+/// Discard the record at prepare time, where proceeding fresh depends on
+/// the old record being gone. A failure to discard is a write-class run
+/// failure naming the discard, never a silent fresh start over the
+/// surviving record.
+fn discard_strict(session: &Session) -> Result<(), RunFailure> {
+    discard_state_record(&session.state_path).map_err(|e| {
+        RunFailure::write(anyhow!(
+            "cannot discard the fast-resume record at {}: {e}",
+            session.state_path.display()
+        ))
+    })
+}
+
 /// Called from `run()` after argument validation and before `plan_phase`.
 ///
 /// The plain run only discards; the two opt-ins open the record read-only, take
@@ -1015,7 +1060,7 @@ pub fn prepare(ctx: &RunCtx) -> Result<Session, RunFailure> {
                 expected,
                 "discarded the fast-resume record: unsupported state version"
             );
-            discard_best_effort(&session.state_path);
+            discard_strict(&session)?;
             return fresh(session, current);
         }
         Err(StateError::ConfigRevisionMismatch { found, expected }) if ctx.fast_resume => {
@@ -1025,7 +1070,7 @@ pub fn prepare(ctx: &RunCtx) -> Result<Session, RunFailure> {
                 expected,
                 "discarded the fast-resume record: incompatible config revision"
             );
-            discard_best_effort(&session.state_path);
+            discard_strict(&session)?;
             return fresh(session, current);
         }
         Err(StateError::Corrupt(reason)) if ctx.fast_resume => {
@@ -1034,7 +1079,26 @@ pub fn prepare(ctx: &RunCtx) -> Result<Session, RunFailure> {
                 %reason,
                 "discarded the fast-resume record: the database could not be decoded"
             );
-            discard_best_effort(&session.state_path);
+            discard_strict(&session)?;
+            return fresh(session, current);
+        }
+        // A whole file that is not a database at all arrives as I/O of the
+        // corrupt-record kinds, not as `Corrupt`: under `--fast-resume` it
+        // takes the same warn + discard + fresh path, while `--resume`
+        // classifies it usage below (`record_failure` owns that mapping).
+        Err(StateError::Io(e))
+            if ctx.fast_resume
+                && matches!(
+                    e.kind(),
+                    io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
+                ) =>
+        {
+            tracing::warn!(
+                path = %session.state_path.display(),
+                error = %e,
+                "discarded the fast-resume record: the database could not be decoded"
+            );
+            discard_strict(&session)?;
             return fresh(session, current);
         }
         // Busy or a real I/O error is an environment failure (write class,
@@ -1053,15 +1117,33 @@ pub fn prepare(ctx: &RunCtx) -> Result<Session, RunFailure> {
         }
     };
 
-    let meta_rows = db.read_meta().map_err(|e| {
-        record_failure(
-            format!(
-                "cannot read the fast-resume record at {}: {e}",
-                session.state_path.display()
-            ),
-            &e,
-        )
-    })?;
+    // The open already decoded every row, so a failure here is a race (the
+    // file changed under the shared sidecar) or a storage failure. An
+    // unusable-record failure still takes the `--fast-resume` discard path
+    // below; a genuine I/O failure keeps the write class either way and
+    // keeps the record.
+    let meta_rows = match db.read_meta() {
+        Ok(rows) => rows,
+        Err(e) if ctx.fast_resume && is_unusable_record(&e) => {
+            tracing::warn!(
+                path = %session.state_path.display(),
+                error = %e,
+                "discarded the fast-resume record: the database could not be decoded"
+            );
+            drop(db);
+            discard_strict(&session)?;
+            return fresh(session, current);
+        }
+        Err(e) => {
+            return Err(record_failure(
+                format!(
+                    "cannot read the fast-resume record at {}: {e}",
+                    session.state_path.display()
+                ),
+                &e,
+            ));
+        }
+    };
 
     if ctx.fast_resume {
         let differences = current.differences(&meta_rows.fingerprint);
@@ -1089,36 +1171,60 @@ pub fn prepare(ctx: &RunCtx) -> Result<Session, RunFailure> {
         }
     }
 
-    let files = db
-        .snapshot_files()
-        .map_err(|e| {
-            record_failure(
+    let files = match db.snapshot_files() {
+        Ok(rows) => rows
+            .into_iter()
+            .map(|(rel, row)| VerifiedFile {
+                rel,
+                rec: row.rec,
+                subsystem: row.subsystem,
+            })
+            .collect(),
+        Err(e) if ctx.fast_resume && is_unusable_record(&e) => {
+            tracing::warn!(
+                path = %session.state_path.display(),
+                error = %e,
+                "discarded the fast-resume record: the database could not be decoded"
+            );
+            drop(db);
+            discard_strict(&session)?;
+            return fresh(session, current);
+        }
+        Err(e) => {
+            return Err(record_failure(
                 format!(
                     "cannot read verified rows from the fast-resume record at {}: {e}",
                     session.state_path.display()
                 ),
                 &e,
-            )
-        })?
-        .into_iter()
-        .map(|(rel, row)| VerifiedFile {
-            rel,
-            rec: row.rec,
-            subsystem: row.subsystem,
-        })
-        .collect();
+            ));
+        }
+    };
     // Load the manifest identities from the same open handle, before the
     // shared sidecar is dropped. The plan phase compares these with fresh
     // identities to invalidate one manifest's rows without dropping the rest.
-    let manifests = db.snapshot_manifests().map_err(|e| {
-        record_failure(
-            format!(
-                "cannot read manifest identities from the fast-resume record at {}: {e}",
-                session.state_path.display()
-            ),
-            &e,
-        )
-    })?;
+    let manifests = match db.snapshot_manifests() {
+        Ok(rows) => rows,
+        Err(e) if ctx.fast_resume && is_unusable_record(&e) => {
+            tracing::warn!(
+                path = %session.state_path.display(),
+                error = %e,
+                "discarded the fast-resume record: the database could not be decoded"
+            );
+            drop(db);
+            discard_strict(&session)?;
+            return fresh(session, current);
+        }
+        Err(e) => {
+            return Err(record_failure(
+                format!(
+                    "cannot read manifest identities from the fast-resume record at {}: {e}",
+                    session.state_path.display()
+                ),
+                &e,
+            ));
+        }
+    };
     // Close the shared sidecar before any later writer needs the exclusive one.
     drop(db);
 
@@ -1162,17 +1268,20 @@ fn reuse(
     Ok(session)
 }
 
-/// Remove the database and its sidecar, warning on any real failure.
-fn discard_best_effort(path: &Path) {
-    for candidate in [path.to_path_buf(), lock_sidecar_path(path)] {
-        match std::fs::remove_file(&candidate) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => tracing::warn!(
-                path = %candidate.display(),
+/// Remove the database and its sidecar under the sidecar lock, warning on
+/// any failure and reporting whether the record is actually gone. This is
+/// the discard a whole-record roll performs: the caller may only proceed
+/// as if discarded when this returned `true`.
+fn discard_best_effort(path: &Path) -> bool {
+    match discard_state_record(path) {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::warn!(
+                path = %path.display(),
                 error = %e,
                 "could not discard the fast-resume record"
-            ),
+            );
+            false
         }
     }
 }
@@ -1181,21 +1290,33 @@ fn discard_best_effort(path: &Path) {
 /// succeeded. Called by `run()` only on its `Ok` return; a fatal `Err` skips it
 /// so the record stays available for inspection.
 ///
-/// A sidecar held by another run is never forced: the other run still owns the
-/// state, so this run warns and leaves both files in place. A real delete
-/// failure is a warning too — discarding is best-effort and cannot fail a run.
+/// The sidecar lock is held exclusively across the delete itself, so no
+/// other run can open the record in between and have it unlinked under it.
+/// A sidecar held by another run is never forced: the other run still owns
+/// the state, so this run warns and leaves both files in place. A real
+/// delete failure is a warning too — a plain run stores nothing, so a
+/// surviving record can merge into nothing. (The discards a fresh start
+/// depends on are strict instead: see [`discard_strict`].)
 pub fn finish_pending_discard(session: &Session) {
     if !session.pending_discard {
         return;
     }
-    if !sidecar_is_free(&session.state_path) {
-        tracing::warn!(
-            path = %session.state_path.display(),
-            "did not discard the fast-resume record: its sidecar is held by another run"
-        );
-        return;
+    match discard_state_record(&session.state_path) {
+        Ok(()) => {}
+        Err(StateError::Busy) => {
+            tracing::warn!(
+                path = %session.state_path.display(),
+                "did not discard the fast-resume record: its sidecar is held by another run"
+            );
+        }
+        Err(e) => {
+            tracing::warn!(
+                path = %session.state_path.display(),
+                error = %e,
+                "could not discard the fast-resume record"
+            );
+        }
     }
-    discard_best_effort(&session.state_path);
 }
 
 /// Commit the session record. Called only from `execute_phase`, while the
@@ -1272,7 +1393,17 @@ pub fn store(
     // writes the new identities and drops the rows they invalidate, so the
     // table never carries a new digest beside stale rows through a crash.
     let recorded_manifests = db.snapshot_manifests().map_err(fail)?;
-    let identities = carried_manifest_identities(manifest_observations, &recorded_manifests);
+    // A fresh record starts from nothing this run observed: it must not
+    // carry a patch identity forward from whatever record happens to sit
+    // at the path (a discarded-then-swapped file would otherwise smuggle
+    // the old target's identity into the new record). A reused record
+    // carries its recorded patch identity forward as before.
+    let fresh_session = matches!(session.mode, SessionMode::Fresh);
+    let identities = if fresh_session {
+        manifest_observations.all().into_iter().cloned().collect()
+    } else {
+        carried_manifest_identities(manifest_observations, &recorded_manifests)
+    };
     let present: HashMap<String, String> = identities
         .iter()
         .map(|id| (id.key(), id.digest.clone()))
@@ -1290,7 +1421,9 @@ pub fn store(
     // Rows to drop in this batch beyond the drops the plan phase already
     // queued: every recorded row this run did not re-prove whose subsystem
     // is not recorded with an unchanged digest — because the identity is
-    // gone from the table, or because the fresh digest rolled. Keeping
+    // gone from the table, or because the fresh digest rolled — and, for a
+    // fresh session, every recorded row at the path without exception.
+    // Keeping
     // such a row would let a later run trust a verdict whose proving
     // manifest this record no longer holds; dropping it costs one extra
     // verification. Rows the recorder re-proved keep their place (they are
@@ -1305,6 +1438,15 @@ pub fn store(
         .filter(|(rel, row)| {
             if reproved.contains(rel.as_str()) || queued.contains(rel.as_str()) {
                 return false;
+            }
+            // A fresh session clears every row already at the path, even
+            // one whose subsystem digest is unchanged: the discard that
+            // preceded it may have failed or the file may have been swapped
+            // in since prepare, and a fresh record must never inherit rows
+            // this run did not prove. Rows re-proved above are rewritten
+            // with a fresh stat by the recorder loop below.
+            if fresh_session {
+                return true;
             }
             !matches!(
                 (
@@ -3159,5 +3301,163 @@ mod tests {
         let session = prepare(&ctx).expect("a wrongly-versioned record starts fresh");
         assert!(matches!(session.mode, SessionMode::Fresh));
         assert!(!path.exists(), "the incompatible record was discarded");
+    }
+
+    /// A whole file that is not a database arrives as corrupt-record I/O at
+    /// open. Under `--fast-resume` it takes the warn + discard + fresh path
+    /// (the `--resume` usage arm is pinned above); the garbage is gone.
+    #[test]
+    fn prepare_garbage_record_under_fast_resume_starts_fresh() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_session", "prepare_garbage_fresh");
+        let game_dir = scratch.as_ref().to_path_buf();
+        let path = state_path(&game_dir);
+        std::fs::write(&path, b"not a database").unwrap();
+
+        let mut ctx = ctx_default(game_dir.clone());
+        ctx.fast_resume = true;
+        let session = prepare(&ctx).expect("a garbage record starts fresh");
+        assert!(matches!(session.mode, SessionMode::Fresh));
+        assert!(!path.exists(), "the garbage record was discarded");
+    }
+
+    /// A discard prepare depends on must actually remove the record: when
+    /// it cannot, the run fails in the write class naming the discard
+    /// instead of starting fresh over the surviving record.
+    #[test]
+    fn discard_strict_failure_is_a_write_failure() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_session", "discard_strict");
+        let dir_path = scratch.as_ref().join("record.redb");
+        std::fs::create_dir(&dir_path).unwrap();
+        let session = Session::new(dir_path);
+        let failure =
+            discard_strict(&session).expect_err("an undeletable record cannot be discarded");
+        assert_eq!(failure.exit_code, crate::config::RunExit::Write);
+        assert!(
+            format!("{failure:#}").contains("cannot discard the fast-resume record"),
+            "{failure:#}"
+        );
+    }
+
+    /// A roll whose discard fails stays discarded and reports that nothing
+    /// was discarded, so the caller cannot start a fresh record over the
+    /// surviving old one; the run itself still proceeds.
+    #[test]
+    fn a_roll_whose_discard_fails_stays_discarded() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_session", "roll_undeletable");
+        let dir_path = scratch.as_ref().join("record.redb");
+        std::fs::create_dir(&dir_path).unwrap();
+        let mut session = Session::new(dir_path);
+        session.mode = SessionMode::Reuse {
+            files: Vec::new(),
+            session_end_ns: 1,
+        };
+
+        assert!(
+            !session.note_target_roll(),
+            "an undeletable record was not discarded"
+        );
+        assert!(matches!(session.mode, SessionMode::Discarded));
+        assert!(
+            !session.should_store(),
+            "a surviving record is never stored over"
+        );
+        assert!(session.rolled);
+    }
+
+    /// A `--check-only --fast-resume` probe writes nothing: preparing
+    /// against a record whose sidecar was removed must not recreate it.
+    #[test]
+    fn prepare_check_only_probe_creates_no_sidecar() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_session", "prepare_check_only");
+        let game_dir = scratch.as_ref().to_path_buf();
+        let mut ctx = ctx_default(game_dir.clone());
+        ctx.fast_resume = true;
+        ctx.check_only = true;
+        {
+            let mut db = StateDb::open_create(&game_dir).unwrap();
+            let mut w = db.begin_write().unwrap();
+            w.put_meta_schema(STATE_VERSION).unwrap();
+            w.put_meta_config_revision(CONFIG_REVISION).unwrap();
+            w.put_meta_fingerprint(&fingerprint_of(&ctx)).unwrap();
+            w.put_meta_target(&target_identity_of(
+                &ctx,
+                &meta(None),
+                &TargetObservations::default(),
+            ))
+            .unwrap();
+            w.put_meta_session_end_ns(1).unwrap();
+            w.commit().unwrap();
+        }
+        let sidecar = lock_sidecar_path(&state_path(&game_dir));
+        std::fs::remove_file(&sidecar).unwrap();
+
+        let session = prepare(&ctx).expect("a check-only probe reads the record");
+        assert!(matches!(session.mode, SessionMode::Reuse { .. }));
+        assert!(
+            !sidecar.exists(),
+            "a read-only probe must not create the sidecar"
+        );
+    }
+
+    /// A fresh store over a record that survived (failed discard, or a
+    /// file swapped in between prepare and store) inherits nothing: rows
+    /// are cleared even when their subsystem digest is unchanged, and a
+    /// recorded patch identity is not carried into the fresh record.
+    #[test]
+    fn fresh_store_clears_a_surviving_record() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_session", "fresh_clears");
+        let game_dir = scratch.as_ref().to_path_buf();
+        let ctx = ctx_default(game_dir.clone());
+        let chunk = identity(ManifestFamily::Chunk, "en-us", "d1");
+        {
+            let mut db = StateDb::open_create(&game_dir).unwrap();
+            let mut w = db.begin_write().unwrap();
+            w.put_manifest(&chunk).unwrap();
+            w.put_manifest(&identity(ManifestFamily::Patch, "patch", "p-old"))
+                .unwrap();
+            w.put_file(
+                "stale.dat",
+                VerifiedRow {
+                    rec: VerifiedRec {
+                        size: 1,
+                        mtime_ns: 2,
+                    },
+                    subsystem: "chunk:en-us".into(),
+                },
+            )
+            .unwrap();
+            w.commit().unwrap();
+        }
+
+        let mut fresh = Session::new(state_path(&game_dir));
+        fresh.mode = SessionMode::Fresh;
+        fresh.fingerprint = Some(fingerprint_of(&ctx));
+        let observations = ManifestObservations {
+            chunk: vec![chunk.clone()],
+            ..ManifestObservations::default()
+        };
+        let outcome = store(
+            &ctx,
+            &fresh,
+            None,
+            &meta(None),
+            &TargetObservations::default(),
+            &observations,
+            &game_dir,
+        )
+        .unwrap()
+        .expect("a fresh session stores");
+        assert_eq!(outcome.state, "written");
+
+        let db = StateDb::open_existing(&game_dir).unwrap();
+        assert!(
+            db.snapshot_files().unwrap().is_empty(),
+            "no row from the surviving record reaches the fresh record"
+        );
+        assert_eq!(
+            db.snapshot_manifests().unwrap(),
+            vec![chunk],
+            "only the freshly observed identity is recorded"
+        );
     }
 }

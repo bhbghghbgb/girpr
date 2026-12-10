@@ -345,8 +345,13 @@ other documents point here rather than restate the values.
   output-affecting flag or with `--fast-resume`; a record I/O failure —
   opening, reading or writing the record (permission, disk, a sidecar held
   by another run) — is write class `3` at prepare and store alike, and the
-  record is kept. A failed record delete is a warning only, never a run
-  failure. **No exit code was added** — the existing table above is exhaustive.
+  record is kept. A failed record delete is a warning only on a plain run,
+  and on a whole-record roll it leaves the run discarded (nothing is
+  written, so nothing stale can merge); but a discard at prepare that a
+  `--fast-resume` fresh start depends on — a version/config-revision
+  mismatch, a corrupt or non-database record — must succeed, and its
+  failure is write class `3` naming the discard. **No exit code was added**
+  — the existing table above is exhaustive.
 - `getGameConfigs.default_download_mode` must be `DOWNLOAD_MODE_CHUNK`; anything
   else (including `DOWNLOAD_MODE_FILE` / `DOWNLOAD_MODE_LDIFF`, which need the
   7z/hdiff paths v1 lacks) exits `1` instead of failing later at `getBuild`.
@@ -513,10 +518,14 @@ manifests table: key "<family>:<subsystem>" -> postcard ManifestIdentity
 
 `STATE_VERSION` guards the database layout and `CONFIG_REVISION` guards the
 meaning of the fingerprint fields; both are checked from one meta snapshot
-before any row is trusted. An unknown value of either, or a corrupt database,
-is discarded with a warning and replaced by a fresh run under `--fast-resume`;
-under `--resume` an unusable record is a usage error and is kept for
-inspection. An ordinary program update alone does not invalidate a record.
+before any row is trusted, and every `files`/`manifests` row is decoded at
+open, so an undecodable row fails there rather than mid-run. An unknown
+value of either, a corrupt database, or a file that is not a database at
+all, is discarded with a warning and replaced by a fresh run under
+`--fast-resume` (a discard that cannot remove the record fails the run in
+the write class instead of starting fresh over it); under `--resume` an
+unusable record is a usage error and is kept for inspection. An ordinary
+program update alone does not invalidate a record.
 Writes go through one `StateWrite` handle: mutations are batched on a count,
 a byte total or a time interval (`COMMIT_BATCH`, `COMMIT_BYTES`,
 `COMMIT_INTERVAL`) and committed durably, and read-your-own-writes applies
@@ -525,8 +534,11 @@ manifest identities, row removals and newly verified rows commit in one
 transaction or not at all — a crash cannot leave a new manifest digest
 recorded beside the stale rows it invalidated. Reads use one
 `ReadTransaction` for a whole stat-validation
-pass. `discard_best_effort` closes the handle and sidecar before removing the
-files.
+pass. `discard_state_record` holds the sidecar lock exclusively across the
+delete — database first, sidecar second — so no other run can open the
+record in between and have it unlinked under it; probes and read-only
+opens never create the sidecar (an absent sidecar is simply free), so a
+`--check-only --fast-resume` run writes nothing.
 
 **Fingerprint — recorded versus environmental.** `Fingerprint::differences`
 names every field that changed, so a mismatch says which flag to fix rather
@@ -575,11 +587,14 @@ configuration difference is a usage error under `--resume` and a rejected reuse
 under `--fast-resume`; either way the record is kept. `identity_differences`
 counts only positive evidence: a skipped or failed best-effort deprecated-list
 fetch is absence of evidence and never a roll. A positive difference makes
-`Session::note_target_roll` warn ("live target rolled"), best-effort discard
-the record and run normally against the new target: `--resume` loses its
-configuration along with the record and must be re-issued as a normal flagged
-run; `--fast-resume` writes a fresh record under the lock and reports
-`resume_state=discarded`. A metadata/network failure, a ceiling refusal or a
+`Session::note_target_roll` warn ("live target rolled"), discard the record
+under its sidecar lock and run normally against the new target: `--resume`
+loses its configuration along with the record and must be re-issued as a
+normal flagged run; `--fast-resume` writes a fresh record under the lock
+and reports `resume_state=discarded`. If that discard cannot remove the
+record (sidecar held, undeletable file), the run still proceeds against
+the new target but stays discarded — no fresh record is written over the
+surviving one. A metadata/network failure, a ceiling refusal or a
 record I/O error never deletes evidence.
 
 *The per-manifest gate.* The latest build id, the patch-build fields and the
@@ -664,8 +679,8 @@ rises. That figure is reported only after a successful record commit.
 | `--fast-resume`, no record | Fresh run; write a record before `execute_phase` returns (under the lock) |
 | `--fast-resume`, record compatible | Load verified rows, apply the stat guard and the per-manifest gate, skip survivors, update rows |
 | `--fast-resume`, config mismatch | Exit `1`, name the differing fields, **keep** the record |
-| `--fast-resume`, `STATE_VERSION` / `CONFIG_REVISION` mismatch or corrupt database | Warn, discard, fresh run |
-| `--fast-resume`, whole-record target identity rolled | Warn, discard, then write a fresh record for the new target under the install lock; `SUMMARY` reports `resume_state=discarded` |
+| `--fast-resume`, `STATE_VERSION` / `CONFIG_REVISION` mismatch, corrupt database (incl. a non-database file or an undecodable row) | Warn, discard, fresh run; a discard that cannot remove the record is exit `3`, never a fresh start over it |
+| `--fast-resume`, whole-record target identity rolled | Warn, discard, then write a fresh record for the new target under the install lock; `SUMMARY` reports `resume_state=discarded`. A failed discard stays discarded and writes nothing |
 | `--fast-resume` / `--resume`, manifest identity changed or required manifest disappeared | Warn with the subsystem key, drop only its rows, keep the record and config; `SUMMARY` reports `resume_state=updated` (also when no row changed) |
 | `--fast-resume` / `--resume`, new manifest | Add an identity row; invalidate nothing |
 | `--resume`, valid record | Use recorded config; still query live APIs; apply both identity gates and the stat guard; skip survivors |

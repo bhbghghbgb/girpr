@@ -114,7 +114,7 @@ pub fn lock_sidecar_path(state_path: &Path) -> PathBuf {
 
 /// Whether the state sidecar can be taken exclusively right now.
 ///
-/// The facade's deferred discard asks this before removing a record: a sidecar
+/// A caller deciding whether a discard may proceed asks this first: a sidecar
 /// held by another run means that run still owns the state, so the delete must
 /// be skipped (with a warning) rather than forced. An I/O error on the probe is
 /// also answered `false` — absence of evidence is not a licence to delete.

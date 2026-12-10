@@ -1250,7 +1250,7 @@ stateDiagram-v2
 
     state "plain run — neither opt-in" as Plain
     state "SessionMode::Plain" as PlainMode
-    state "discard_best_effort + tracing::warn! (stderr only)" as Discard
+    state "discard_state_record under the sidecar lock + tracing::warn! (stderr only)" as Discard
     state "StateDb::open_existing → read_meta / snapshot_files" as Load
     state "fingerprint_of + Fingerprint::differences" as Fp
     state "SessionMode::Fresh" as Fresh
@@ -1282,7 +1282,7 @@ stateDiagram-v2
     Fp --> Usage1: --fast-resume config mismatch, or --resume record no longer matches
 
     Reuse --> Roll: identity_differences after fetch_plan_network
-    Roll --> Discarded: whole-record roll: warn + discard_best_effort (a delete failure is a warning)
+    Roll --> Discarded: whole-record roll: warn + discard under the sidecar lock (a failed delete warns and stays Discarded — no fresh record)
     Roll --> ManifestRoll: no whole-record roll
     ManifestRoll --> Partial: changed digest or disappeared required key → note_manifest_roll warns with the subsystem
     ManifestRoll --> Guard: no manifest identity change (a new key only adds an identity row)
@@ -1294,7 +1294,7 @@ stateDiagram-v2
     Store --> Outcome: resume_state and resume_skipped appended to SUMMARY
     Store --> WriteFail: open or commit failure
     Discarded --> Reported: resume_state=discarded resume_skipped=0 on the SUMMARY
-    Reported --> FreshRecord: --fast-resume re-records the NEW target under the lock
+    Reported --> FreshRecord: --fast-resume re-records the NEW target under the lock (only when the discard removed the record)
     Reported --> Finish: --resume wrote no record; CLI flags required again
     FreshRecord --> Finish
     Outcome --> Finish

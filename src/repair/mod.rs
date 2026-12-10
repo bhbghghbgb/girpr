@@ -280,7 +280,7 @@ async fn plan_phase(
                 fields = %differences.join(", "),
                 "fast-resume record discarded: the live target rolled"
             );
-            session.note_target_roll();
+            let discarded = session.note_target_roll();
             // The roll is a flag-only `SUMMARY` key on an opted-in run. Set it
             // here as well as in `finish_with_store` so a plan-half exit (a
             // ceiling, or `--print-plan`) reports the discard too.
@@ -291,7 +291,10 @@ async fn plan_phase(
             // `--fast-resume` records the new target; its CLI config is still
             // current. `--resume` must stay discarded: its config came from
             // the record just deleted and has to be re-supplied next time.
-            if ctx.fast_resume {
+            // A roll whose discard failed (sidecar held, undeletable file)
+            // also stays discarded: starting fresh over the surviving
+            // record is exactly the merge this guard exists to prevent.
+            if ctx.fast_resume && discarded {
                 session.fresh_after_roll();
             }
         }
