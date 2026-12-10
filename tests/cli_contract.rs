@@ -668,8 +668,8 @@ fn zero_jobs_is_exit_one_and_the_message_names_the_flag() {
 fn an_oversized_jobs_is_exit_one_instead_of_a_runtime_failure() {
     // A value this large would ask the runtime for that many threads. It must
     // be refused while the flag is being checked — named as a usage error, not
-    // surfaced later as "failed to start runtime" (exit 1 either way, but the
-    // latter reads like an environment problem and does not name the flag).
+    // surfaced later as "failed to start runtime", which is an environment
+    // failure (exit 3) and does not name the flag.
     //
     // This is the one jobs-boundary case kept as a real spawn: it pins the exact
     // stderr text, including the `usage error: ` prefix that main.rs adds and

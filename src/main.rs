@@ -68,17 +68,33 @@ fn main() -> ExitCode {
     {
         Ok(rt) => rt,
         Err(e) => {
-            // A runtime that cannot start is an environment failure, not a
-            // repair failure: `RunExit::Usage` like any other usage-level error.
-            eprintln!("ERROR failed to start runtime: {e:#}");
+            // A runtime that cannot start (resource exhaustion, host thread
+            // limits) is an environment failure, not a usage error: the
+            // caller did nothing wrong. It takes the write class, the
+            // documented status for failures outside the request.
+            let (status, message) = runtime_start_failure(e);
+            eprintln!("ERROR {message}");
             flush_log();
-            return exit_code(RunExit::Usage);
+            return exit_code(status);
         }
     };
 
     let code = runtime.block_on(run(ctx));
     flush_log();
     exit_code(code)
+}
+
+/// Classify a failure to build the async runtime.
+///
+/// Resource exhaustion while starting worker threads is an environment
+/// failure: it is named as such and takes the write class (`3`), the status
+/// reserved for failures that are not a bad request, not metadata/network,
+/// and not a caller-requested ceiling.
+fn runtime_start_failure(e: std::io::Error) -> (RunExit, String) {
+    (
+        RunExit::Write,
+        format!("failed to start runtime (environment/resource failure): {e:#}"),
+    )
 }
 
 /// Map a documented exit status to what the process returns.
@@ -160,7 +176,7 @@ fn parse_args() -> Args {
 
 #[cfg(test)]
 mod tests {
-    use super::{exit_code, worker_threads};
+    use super::{exit_code, runtime_start_failure, worker_threads};
     use girpr::RunExit;
     use std::process::ExitCode;
 
@@ -176,6 +192,22 @@ mod tests {
                 "worker_threads({available})"
             );
         }
+    }
+
+    #[test]
+    fn a_runtime_that_cannot_start_is_an_environment_failure_not_usage() {
+        // Injected at the mapping point: actually exhausting host threads to
+        // make the builder fail is neither portable nor kind to the runner.
+        let (status, message) = runtime_start_failure(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "cannot spawn worker thread",
+        ));
+        assert_eq!(status, RunExit::Write);
+        assert_eq!(exit_code(status), ExitCode::from(3));
+        assert!(message.contains("failed to start runtime"), "{message}");
+        assert!(message.contains("environment/resource"), "{message}");
+        assert!(message.contains("cannot spawn worker thread"), "{message}");
+        assert!(!message.contains("usage"), "{message}");
     }
 
     #[test]

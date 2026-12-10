@@ -313,7 +313,8 @@ other documents point here rather than restate the values.
   (including a malformed manifest path or chunk range, refused at plan time
   before any mode runs) ·
   `3` write/verify (per-file `Ok(summary,3)` with `SUMMARY`, or fatal `Err` with `FATAL` only —
-  including a live lock held by another run and a failed game-dir creation) ·
+  including a live lock held by another run and a failed game-dir creation; a failure to
+  start the async runtime is also `3`, as an environment failure rather than a usage error) ·
   `4` check-only found damage · `5` a manually requested enforcement limit was
   exceeded. A **refusal** writes nothing at all; a **runtime hard stop** writes
   part of the work, and the next run re-verifies and continues (`SUMMARY
