@@ -25,8 +25,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 14 | Sound salvage rule for overlapping chunk layouts | R-03 | done | Reviewed and accepted as-is |
 | 15 | Declared-size and range validation leftovers | R-04, R-06, R-07 | done | Fixed in review (negative declared ranges get no scan verdict) |
 | 16 | `--check-only --scan` must not trust stale digests blindly | R-05, T-11 | done | Decision point confirmed at review: reuse scan verdict only behind stat guard, else fresh hash |
-| 17 | Writer fallbacks, special files, durability decision | R-08…R-11 | pending review | Separable fixes reported; durability sub-item blocked-on-decision (FU-64); awaiting checkpoint review |
-| 18 | Dangling-link escape in `contained_join` | P-01 | pending review | Fix reported; awaiting checkpoint review |
+| 17 | Writer fallbacks, special files, durability decision | R-08…R-11 | done | Fixed in review (non-regular skip/open holes); durability sub-item remains blocked-on-decision (FU-64) |
+| 18 | Dangling-link escape in `contained_join` | P-01 | done | Accepted as-is (review added deeper-parent pin) |
 | 19 | Stale sweep: case-folded exemption, keep-set, delete ceiling | P-02, P-09, P-10 | pending review | Fix reported; awaiting checkpoint review |
 | 20 | Persistent placement/relocation case determinism | P-03, P-14 | pending | |
 | 21 | Post-phase scope checks and overwrite safety | P-04, P-05, P-07 | pending | |
@@ -62,7 +62,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 5 | 09–11 | done | Split into two reviews by area: task 10 fixed in part A review; tasks 09 and 11 accepted as-is |
 | 6 | 12–13 | done | Both tasks accepted as-is |
 | 7 | 14–16 | done | Task 15 fixed in review; tasks 14 and 16 accepted, task 16 decision confirmed; warning sweep done after this checkpoint (zero warnings) |
-| 8 | 17–19 | reviewing | Split into two reviews by area: tasks 17–18, then task 19 (batch diff large) |
+| 8 | 17–19 | reviewing | Split into two reviews by area: tasks 17–18 reviewed, task 19 pending (batch diff large) |
 | 9 | 20–22 | pending | |
 | 10 | 23–25 | pending | Warning sweep due after this checkpoint |
 | 11 | 26–28 | pending | |
@@ -143,11 +143,13 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-64 | 17 | Durability decision: (a) sync_all before promotion (+ parent-dir sync where supported, needs failure policy, fsync cost per file), (b) keep flush+rename and document process-atomic-only in README/REPAIR_FLOW, (c) hybrid temp-only sync + documented in-place residual. Implementing recommendation: (b) — matches resume-by-verification contract and atomic helper precedent; if a promise is wanted prefer (a) for both paths over (c) | open |
 | FU-65 | 17 | Run the three Unix FIFO tests on a Unix host/CI leg (not compiled or run on this host) | open |
 | FU-66 | 17 | Decide whether stat-to-open swap race warrants O_NONBLOCK open on Unix (needs libc/custom-flags dependency decision) | open |
-| FU-67 | 17 | Optionally surface unhandled_fold_outcomes operator-visibly if it ever fires; currently test-seam diagnostics only | open |
+| FU-67 | 17 | Optionally surface unhandled_fold_outcomes operator-visibly if it ever fires; currently test-seam diagnostics only | dropped |
 | FU-68 | 18 | Run Unix dangling-symlink test on Unix host/CI; also fix pre-existing Linux-target tracing break in atomic.rs if that target is meant to build (reported pre-existing, untouched) | open |
 | FU-69 | 18 | Consider dangling-link check in atomic-write guard as defence in depth for direct callers bypassing contained join; not done inline | open |
 | FU-70 | 18 | Ancestor-above-base swaps for canonical roots remain documented residual; handle-based open redesign would close join-to-write gap | open |
-| FU-71 | 18 | Cache re-check adds per-component stats on hits; timing sanity check only if join throughput becomes measurable | open |
+| FU-71 | 18 | Cache re-check adds per-component stats on hits; timing sanity check only if join throughput becomes measurable | dropped |
+| FU-76 | 17–18 review | Ordered-tier copy_within read failures still abort attempt (retry) unlike staged fallback; consider symmetry later | open |
+| FU-77 | 17–18 review | promote_tmp opens temp path without stat-first check; uniformity only if temp path ever externally replaced | open |
 | FU-72 | 19 | Refresh stale-sweep ceiling node in REPAIR_FLOW (derived atlas; may be covered by documentation sweep) | open |
 | FU-73 | 19 | Consider charging stale total in plan-phase preflight instead of execute-phase sink; not done inline | open |
 | FU-74 | 19 | Cumulative run-wide delete bound vs per-pass is a contract decision beyond this task; not done inline | open |
