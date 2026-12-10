@@ -399,9 +399,26 @@ fn crate_input_files(crate_dir: &Path) -> Vec<PathBuf> {
 /// never depends on directory iteration order, and the bytes come from the
 /// one source tree every process reads — the bundle is published under a
 /// cross-process file lock, so all processes must agree on the key.
+///
+/// The workspace-root files are hashed first: the root manifest declares the
+/// inherited registry requirements, the lockfile pins the exact registry
+/// versions those requirements resolved to, and the toolchain file pins the
+/// compiler. A bump confined to the lockfile (no path crate's manifest
+/// changes) can still change the bytes `capture` writes, so it must change
+/// the key exactly as a path-crate edit does. Absent files are skipped, so
+/// a tree without them hashes on its crates alone.
 fn inputs_key(base: &Path, dirs: &[PathBuf]) -> u64 {
     use std::hash::Hasher;
     let mut hasher = fnv::FnvHasher::default();
+    for name in ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"] {
+        let file = base.join(name);
+        if let Ok(content) = std::fs::read(&file) {
+            hasher.write(name.as_bytes());
+            hasher.write(&[0]);
+            hasher.write(&content);
+            hasher.write(&[0]);
+        }
+    }
     for dir in dirs {
         for file in crate_input_files(dir) {
             let rel = file.strip_prefix(base).unwrap_or(&file);
@@ -451,7 +468,7 @@ fn workspace_root(start: &Path) -> PathBuf {
 fn bundle_source_key() -> String {
     // The format byte is part of the source key: a bundle published under an
     // older fixture layout or fingerprint rule is rebuilt, not reused.
-    const FORMAT: u32 = 5;
+    const FORMAT: u32 = 6;
     let support_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     // This crate sits at `tools/capture/test-support`; the capture package root
     // is its parent. Deriving it here keeps the key identical in every test
@@ -2539,6 +2556,37 @@ mod tests {
             "a dev-only crate is not linked into the capture, so its change \
              cannot reach the bundle"
         );
+    }
+
+    /// The registry side of the closure is pinned at the workspace root: a
+    /// lockfile-only bump (no path crate's manifest changes), an edit to the
+    /// root manifest's inherited requirements, or a toolchain change each
+    /// change the key, so the next capture is rebuilt instead of reusing a
+    /// bundle the previously resolved registry wrote.
+    #[test]
+    fn a_change_in_the_workspace_root_files_changes_the_key() {
+        let (_scratch, ws) = fixture_tree();
+        let mut previous = key_of(&ws);
+        for (rel, content) in [
+            (
+                "Cargo.lock",
+                "version = 4\n\n[[package]]\nname = \"zstd\"\n",
+            ),
+            (
+                "Cargo.toml",
+                "[workspace]\n[workspace.dependencies]\nzstd = \"0.14\"\n",
+            ),
+            ("rust-toolchain.toml", "[toolchain]\nchannel = \"1.90\"\n"),
+            (
+                "Cargo.lock",
+                "version = 4\n\n[[package]]\nname = \"zstd\"\nversion = \"0.14.6\"\n",
+            ),
+        ] {
+            write(&ws, rel, content);
+            let now = key_of(&ws);
+            assert_ne!(now, previous, "changing {rel} must change the key");
+            previous = now;
+        }
     }
 
     /// The real tree: the walk over this workspace's own manifests reaches
