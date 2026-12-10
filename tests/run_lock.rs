@@ -21,8 +21,11 @@ use girpr_tempdir::TempDir;
 
 const MODE_FLAGS: [&str; 4] = ["--dry-run", "--check-only", "--print-plan", "--purge-only"];
 
-/// Every subset of the mode flags, so the tests pin every combination a
-/// run can select rather than a few hand-picked booleans.
+/// Every selectable subset of the mode flags, so the tests pin every
+/// combination a run can select rather than a few hand-picked booleans.
+/// `--check-only`, `--purge-only` and `--print-plan` are mutually exclusive
+/// at parse time, so subsets carrying two of them cannot be built through
+/// `Args` any more; `--dry-run` still composes with each single mode.
 fn mode_sets() -> Vec<Vec<&'static str>> {
     (0..1 << MODE_FLAGS.len())
         .map(|mask| {
@@ -31,8 +34,9 @@ fn mode_sets() -> Vec<Vec<&'static str>> {
                 .enumerate()
                 .filter(|(index, _)| mask & (1 << index) != 0)
                 .map(|(_, flag)| *flag)
-                .collect()
+                .collect::<Vec<_>>()
         })
+        .filter(|flags| flags.iter().filter(|flag| **flag != "--dry-run").count() <= 1)
         .collect()
 }
 
