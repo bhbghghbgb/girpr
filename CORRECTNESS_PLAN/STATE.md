@@ -31,8 +31,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 20 | Persistent placement/relocation case determinism | P-03, P-14 | done | Accepted as-is (code); stale symbol in flow chart fixed in review |
 | 21 | Post-phase scope checks and overwrite safety | P-04, P-05, P-07 | done | Accepted as-is (code); flow chart scope node fixed in review |
 | 22 | Purge keep-set balance: hotfix assets vs over-kept orphans | P-06, P-11 | done | Fixed in review (per-candidate warning); decision confirmed: plain purge keeps both placements of on-disk mirror rows |
-| 23 | Path-shape, `config.ini` and BOM leaf leftovers | P-08, P-12, P-13, P-15, P-16, P-17 | pending review | Fix reported (P-17 closed as documented); awaiting checkpoint review |
-| 24 | Contradictory mode flags are a usage error | C-01 | pending review | Fix reported; awaiting checkpoint review |
+| 23 | Path-shape, `config.ini` and BOM leaf leftovers | P-08, P-12, P-13, P-15, P-16, P-17 | done | Reviewed and accepted as-is (P-17 closed as documented) |
+| 24 | Contradictory mode flags are a usage error | C-01 | done | Reviewed and accepted as-is |
 | 25 | Empty `--game-path` and endpoint-override validation | C-02, C-03 | pending review | Fix reported; awaiting checkpoint review |
 | 26 | Glob, audio-token and resume-record validation | C-04, C-05, C-06 | pending | |
 | 27 | Help and log text agree with the code | C-09 | pending | |
@@ -64,7 +64,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 7 | 14–16 | done | Task 15 fixed in review; tasks 14 and 16 accepted, task 16 decision confirmed; warning sweep done after this checkpoint (zero warnings) |
 | 8 | 17–19 | done | Split into two reviews by area: task 17 fixed and task 18 accepted in part A; task 19 accepted in part B; durability remains FU-64 |
 | 9 | 20–22 | done | Split into two reviews by area: tasks 20–21 accepted in part A; task 22 fixed in part B, decision confirmed |
-| 10 | 23–25 | reviewing | Split into two reviews by area: tasks 23–24, then task 25 (batch diff large); warning sweep due after this checkpoint |
+| 10 | 23–25 | reviewing | Split into two reviews by area: tasks 23–24 reviewed, task 25 pending (batch diff large); warning sweep due after this checkpoint |
 | 11 | 26–28 | pending | |
 | 12 | 29–30 | pending | Fast-resume core; split if diff is large |
 | 13 | 31–33 | pending | |
@@ -163,10 +163,11 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-88 | 22 | Run ignored artifact-bridge captures once on mirror-bearing bundle to confirm capture contracts unchanged | open |
 | FU-89 | 20–21 review | Non-UTF-8 AV warning fires before scope/protection checks, can warn about file left anyway; move warning after checks | open |
 | FU-90 | 22 review | docs/02 still describes old broad audio/pkg patterns; fold into documentation sweep task | open |
-| FU-91 | 23 | Audit other clear_readonly callers for UX on new IsLink outcome (publisher/persistent-delete ignore silently) | open |
+| FU-91 | 23 | Audit other clear_readonly callers for UX on new IsLink outcome (publisher/persistent-delete ignore silently) | dropped |
 | FU-92 | 23 | Byte-exact path-key type only if non-UTF-8 install trees become a real concern; pinning test designed to fail loudly against such change | open |
 | FU-93 | 24 | Broader resume-record cross-field validation (recorded explicitness bits vs values); remaining territory beyond mode conflicts | open |
-| FU-94 | 24 | Consider pipeline-level mode guard for direct RunCtx library callers if library contract wants invariant there | open |
+| FU-94 | 24 | Consider pipeline-level mode guard for direct RunCtx library callers if library contract wants invariant there | dropped |
+| FU-99 | 23–24 review | Pin combined BOM-plus-comment-suffixed [General] header case in config.ini tests permanently (probed passing in review) | open |
 | FU-95 | 24 | Historical research doc still describes old no-conflict behaviour; annotate as superseded rather than rewrite | open |
 | FU-96 | 25 | Reject query/fragment in endpoint base; absolute+host rule currently admits them producing nonsense joins | open |
 | FU-97 | 25 | Scrub GIRPR_HYP_BASE/GIRPR_SOPHON_BASE from test runner env; eager reading can fail in-process CLI tests opaquely | open |
