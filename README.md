@@ -197,10 +197,11 @@ other documents point here rather than restate the values.
   emitted **only** when its flag is active, so an unflagged run's `SUMMARY` is
   byte-identical to one that never passes them. That promise is about **flags**,
   not about installs whose contents changed: verification-state files
-  (`Persistent/*_persist`, `*_revision`, `ChannelName`, `ScriptVersion`,
-  `PatchDone`, `base_res_version_hash`, `cache_versions_*`, `ctable*` and the
-  root `pkg_version`) are kept for every run, so they never appear in
-  `deleted_extra_bytes`. No flag is involved.
+  (`Persistent/*_versions_persist`, names ending `_revision` plus
+  `res_revision_eternal`, `ChannelName`, `ScriptVersion`, `PatchDone`,
+  `base_res_version_hash`, `cache_versions*`, `ctable.dat`,
+  `ctable_streaming.dat` and the root `pkg_version`) are kept for every
+  run, so they never appear in `deleted_extra_bytes`. No flag is involved.
   An **always-on stale-file sweep** runs in the prerequisite phase: it
   deletes the union of the `getGameDeprecatedFileConfigs` names and every
   delete tag in the selected `getPatchBuild` patch manifests, minus any path
@@ -386,9 +387,11 @@ other documents point here rather than restate the values.
   calls — `purge::plan_purge` decides, `purge::apply_purge` acts —
   (expected set = live-manifest paths + `config.ini` + the legacy in-install
   `girpr.lock` + the root `pkg_version` + the cleaned blacklist +
-  `audio_lang_*`/`Audio_*_pkg_version` patterns + the verification-state markers
-  `*_persist`, `*_revision`, `ChannelName`, `ScriptVersion`, `PatchDone`,
-  `base_res_version_hash`, `cache_versions_*`, `ctable*`, all kept for every
+  the numbered `audio_lang_<n>` scan list and the closed locale set of
+  `Audio_<lang>_pkg_version` names + the verification-state markers
+  `*_versions_persist`, names ending `_revision` plus `res_revision_eternal`,
+  `ChannelName`, `ScriptVersion`, `PatchDone`, `base_res_version_hash`,
+  `cache_versions*`, `ctable.dat`, `ctable_streaming.dat`, all kept for every
   run;
   **everything not kept by the rules purges**, incl. temps, exe, logs,
   `ScreenShot/`, `*versions_remote*` and `VideoAssets/*.tmp`). The whole plan is

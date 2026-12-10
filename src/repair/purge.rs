@@ -416,9 +416,11 @@ fn remove_emptied_dirs(dirs: &[PathBuf]) {
 /// launcher-side re-check (docs/01 §6). It is kept for **all** runs, not only
 /// persistent ones.
 ///
-/// The rest of the verification state (`*_persist`, `*_revision`, the marker
-/// names, `cache_versions_*`, `ctable*`, `audio_lang_*`,
-/// `Audio_*_pkg_version`) is matched by filename in rule 5 of
+/// The rest of the verification state (`*_versions_persist`, names ending
+/// `_revision`, the marker names, `cache_versions_*`, the two `ctable`
+/// database names, the numbered `audio_lang_<n>` scan list and the closed
+/// locale set of `Audio_*_pkg_version` names) is matched by filename in
+/// rule 5 of
 /// [`classify_purge_path_visible`], not here, because its parent directory
 /// varies by channel and exe stem. Everything else (exe, res-category /
 /// audio-scan bookkeeping, `ScreenShot/`, logs, temps) is intentionally NOT
@@ -516,12 +518,15 @@ pub fn classify_purge_path(
 /// 3. Blacklist membership (the launcher's `blacklist_dir`): a blacklisted
 ///    path is excluded from the work list but is still part of the expected
 ///    install, so the cleanup must never delete it (docs/01).
-/// 4. Collapse audio pkg-version parity (`audio_lang_*` + case-insensitive
-///    `Audio_*_pkg_version`, the ignore-list block of `GenshinInstall.GetUnusedFileInfoList`).
-///    v1 matches broadly by pattern rather than per-`audio_lang_14`-line exact regexes.
-/// 5. Verification-state markers and Sophon bookkeeping (`*_persist`,
-///    `*_revision`, `ChannelName`, `ScriptVersion`, `PatchDone`,
-///    `base_res_version_hash`, `cache_versions_*`, `ctable*`). Matched by
+/// 4. Collapse audio pkg-version parity (the numbered `audio_lang_<n>`
+///    scan list + the closed locale set of case-insensitive
+///    `Audio_<lang>_pkg_version` names, the ignore-list block of
+///    `GenshinInstall.GetUnusedFileInfoList`).
+/// 5. Verification-state markers and Sophon bookkeeping
+///    (`*_versions_persist`, names ending `_revision` plus
+///    `res_revision_eternal`, `ChannelName`, `ScriptVersion`, `PatchDone`,
+///    `base_res_version_hash`, `cache_versions_*`, `ctable.dat`,
+///    `ctable_streaming.dat`). Matched by
 ///    filename because their parent dir varies by channel and exe stem.
 ///    `*versions_remote*` and `VideoAssets/*.tmp` are explicitly NOT kept:
 ///    they are stale game-generated download state (docs/01 §6).
@@ -574,9 +579,18 @@ pub fn classify_purge_path_visible(
     PurgeVerdict::Purge
 }
 
-/// Collapse `GenshinInstall.GetUnusedFileInfoList` ignore-list parity: `audio_lang_14` (any
-/// `audio_lang_*`) plus `Audio_<lang>_pkg_version` (matched case-insensitively
-/// — on disk it is `Audio_English_pkg_version`, i.e. capital A).
+/// Collapse `GenshinInstall.GetUnusedFileInfoList` ignore-list parity: the
+/// numbered audio scan list (`audio_lang_14`) plus `Audio_<lang>_pkg_version`
+/// for the closed locale set (matched case-insensitively — on disk it is
+/// `Audio_English_pkg_version`, i.e. capital A).
+///
+/// The scan list is narrowed to a digit suffix: `audio_lang_14` is the file
+/// the game config names, and a numbered sibling would be the same kind of
+/// file, while `audio_lang_notes.txt` is somebody else's orphan. The
+/// pkg-version names are the exact closed set the locale list can produce
+/// (Chinese, English, Japanese, Korean, with the `English(US)` spelling
+/// Collapse writes); an `audio_…_pkg_version` name outside that set is not
+/// a voice-over bookkeeping file.
 ///
 /// The rejection from [`is_verification_state_file`] is repeated here because
 /// this rule runs first: `VideoAssets/*.tmp` and `*versions_remote*` are stale
@@ -587,15 +601,24 @@ fn is_audio_version_file(file_name: &str) -> bool {
     if lower.contains("versions_remote") || lower.ends_with(".tmp") {
         return false;
     }
-    lower.starts_with("audio_lang_")
-        || (lower.starts_with("audio_") && lower.ends_with("_pkg_version"))
+    if let Some(suffix) = lower.strip_prefix("audio_lang_") {
+        return !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit());
+    }
+    matches!(
+        lower.as_str(),
+        "audio_chinese_pkg_version"
+            | "audio_english_pkg_version"
+            | "audio_english(us)_pkg_version"
+            | "audio_japanese_pkg_version"
+            | "audio_korean_pkg_version"
+    )
 }
 
 /// Verification-state markers and Sophon bookkeeping that the game reads.
 ///
 /// Matched on the file name, not the full rel path: `<exe>_Data/Persistent/`
-/// moves with the game's exe stem, and the same `*_revision` / `*_persist`
-/// names occur in both the base and hotfix trees. Without this rule a marker
+/// moves with the game's exe stem, and the same revision / mirror names
+/// occur in both the base and hotfix trees. Without this rule a marker
 /// absent from the live Sophon manifest is deleted by `--purge-after` /
 /// `--purge-only`, and the game re-verifies at next launch (docs/01 §6).
 ///
@@ -608,23 +631,38 @@ fn is_verification_state_file(file_name: &str) -> bool {
     if lower.contains("versions_remote") || lower.ends_with(".tmp") {
         return false;
     }
-    // The three dispatcher mirrors (`res_versions_persist`,
-    // `data_versions_persist`, `silence_data_versions_persist`) plus every
-    // future `*_persist` marker.
-    if lower.ends_with("_persist") {
+    // The dispatcher mirrors are generated as `{kind}_versions_persist`, so
+    // that suffix is the whole mirror family; a bare `*_persist` name is not
+    // a mirror and purges like any other orphan.
+    if lower.ends_with("_versions_persist") {
         return true;
     }
-    // `res_revision_eternal` carries the token mid-name, so `contains`.
-    if lower.contains("_revision") {
+    // Revision markers end the name with the token; `res_revision_eternal`
+    // is the one marker that carries it mid-name, so it is named exactly.
+    // A name that merely contains `_revision` (`notes_revision.txt`) is an
+    // orphan. Cost accepted: any file whose name ends in `_revision`
+    // survives, because every real marker ends that way and a future one
+    // would too.
+    if lower.ends_with("_revision") || lower == "res_revision_eternal" {
         return true;
     }
+    // The plain-text markers match by basename because their parent
+    // directory moves with the exe stem. Cost accepted: a stray file that
+    // happens to share one of these exact names survives in any directory.
     if matches!(
         lower.as_str(),
         "channelname" | "scriptversion" | "patchdone" | "base_res_version_hash"
     ) {
         return true;
     }
-    lower.starts_with("cache_versions") || lower.starts_with("ctable")
+    // `cache_versions` follows the versions-manifest naming family, whose
+    // variants are the pattern (`cache_versions_streaming` is the one on
+    // disk), so the family stays broad. Cost accepted: any other
+    // `cache_versions_*` orphan survives too. The only ctable files are
+    // the two database copies, so those two names are exact.
+    lower == "cache_versions"
+        || lower.starts_with("cache_versions_")
+        || matches!(lower.as_str(), "ctable.dat" | "ctable_streaming.dat")
 }
 
 fn file_name(rel: &str) -> &str {
@@ -1231,6 +1269,106 @@ mod tests {
                 classify_purge_path_visible(
                     rel,
                     scope.is_visible(rel),
+                    keys.expected(),
+                    keys.server_keep(),
+                    keys.blacklist(),
+                ),
+                want,
+                "{rel}"
+            );
+        }
+    }
+
+    /// The basename patterns (rules 4 and 5) side by side: the protected
+    /// names they exist for, and the leak spellings that merely resemble
+    /// them. Protected rows name files the game, the launcher or this tool
+    /// actually writes; leak rows are arbitrary user files whose names only
+    /// share a token with those. Three rows are pinned `Keep` on purpose —
+    /// their comment names the space cost being accepted.
+    #[test]
+    fn the_name_patterns_keep_their_protected_names_and_purge_their_leaks() {
+        let keys = keys_for(&plan_of("game.dat"), &no_blacklist());
+        for (rel, want) in [
+            // Revision markers end the name with the token; only
+            // `res_revision_eternal` carries it mid-name.
+            (
+                "GenshinImpact_Data/Persistent/res_revision",
+                PurgeVerdict::Keep,
+            ),
+            (
+                "GenshinImpact_Data/Persistent/res_revision_eternal",
+                PurgeVerdict::Keep,
+            ),
+            (
+                "GenshinImpact_Data/Persistent/base_revision",
+                PurgeVerdict::Keep,
+            ),
+            (
+                "GenshinImpact_Data/Persistent/data_revision",
+                PurgeVerdict::Keep,
+            ),
+            ("notes_revision.txt", PurgeVerdict::Purge),
+            ("notes_revision_backup.dat", PurgeVerdict::Purge),
+            ("my_revision_notes", PurgeVerdict::Purge),
+            // Pinned cost: a file whose name merely ends in `_revision`
+            // survives, because every real revision marker ends that way
+            // and the classifier cannot tell a future marker from a stray.
+            ("anything_revision", PurgeVerdict::Keep),
+            // Mirrors are generated as `{kind}_versions_persist`; a bare
+            // `*_persist` name is not a mirror.
+            (
+                "GenshinImpact_Data/Persistent/res_versions_persist",
+                PurgeVerdict::Keep,
+            ),
+            (
+                "GenshinImpact_Data/Persistent/audio_versions_persist",
+                PurgeVerdict::Keep,
+            ),
+            ("backup_persist", PurgeVerdict::Purge),
+            ("mods/thing_persist", PurgeVerdict::Purge),
+            // The audio scan list is a numbered file (`audio_lang_14`).
+            ("audio_lang_14", PurgeVerdict::Keep),
+            (
+                "GenshinImpact_Data/Persistent/audio_lang_14",
+                PurgeVerdict::Keep,
+            ),
+            ("audio_lang_notes.txt", PurgeVerdict::Purge),
+            ("audio_lang_", PurgeVerdict::Purge),
+            // Audio pkg-version files exist only for the closed locale
+            // set, in either of the two English spellings on disk.
+            ("Audio_English_pkg_version", PurgeVerdict::Keep),
+            ("Audio_English(US)_pkg_version", PurgeVerdict::Keep),
+            ("Audio_Korean_pkg_version", PurgeVerdict::Keep),
+            ("audio_notes_pkg_version", PurgeVerdict::Purge),
+            ("Audio_French_pkg_version", PurgeVerdict::Purge),
+            // The only ctable files are the two database copies.
+            ("ctable.dat", PurgeVerdict::Keep),
+            (
+                "GenshinImpact_Data/StreamingAssets/ctable_streaming.dat",
+                PurgeVerdict::Keep,
+            ),
+            ("ctable_notes.txt", PurgeVerdict::Purge),
+            ("ctable_backup.dat", PurgeVerdict::Purge),
+            // The cache-versions family is kept broad (see the rule
+            // comment): the exact name and the `_`-joined family.
+            ("cache_versions", PurgeVerdict::Keep),
+            (
+                "GenshinImpact_Data/Persistent/cache_versions_streaming",
+                PurgeVerdict::Keep,
+            ),
+            ("cache_versionsXYZ", PurgeVerdict::Purge),
+            // Pinned cost: any other `cache_versions_*` orphan survives.
+            ("cache_versions_notes", PurgeVerdict::Keep),
+            // Pinned cost: the plain-text markers match by basename in any
+            // directory, because their parent moves with the exe stem and
+            // the classifier has no exe knowledge; a stray file that
+            // happens to be named `ChannelName` survives anywhere.
+            ("mods/ChannelName", PurgeVerdict::Keep),
+        ] {
+            assert_eq!(
+                classify_purge_path_visible(
+                    rel,
+                    true,
                     keys.expected(),
                     keys.server_keep(),
                     keys.blacklist(),
