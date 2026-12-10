@@ -27,6 +27,7 @@ use reqwest::Client;
 use walkdir::WalkDir;
 
 use super::file::settle_download_reservation;
+use super::note_failed;
 use super::persistent::PersistentState;
 use crate::config::{RunCtx, RunFailure};
 use crate::report::{Outcome, StoppedBy, Summary};
@@ -158,10 +159,7 @@ pub(super) async fn download_one(
                 error = %format!("{e:#}"),
                 "persistent file failed its download or digest gate"
             );
-            summary.tick_outcome(Outcome::Failed);
-            if summary.fail_fast() {
-                summary.abort();
-            }
+            note_failed(summary, || {});
             AssetOutcome::Failed
         }
     }

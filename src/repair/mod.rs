@@ -2104,6 +2104,21 @@ fn note_stopped(summary: &mut Summary, flag: &'static str) {
     }
 }
 
+/// Count one failed unit, run its extra tally, and abort a fail-fast run.
+///
+/// The failed unit is honestly counted first; `tally` then records whatever
+/// only this caller knows (a persistent asset's failed tally, say) before
+/// `--fail-fast` stops new work. The per-site log line stays with the caller:
+/// its wording is the caller's, and it is emitted before this fold so the
+/// abort still follows the line that explains it.
+fn note_failed(summary: &Summary, tally: impl FnOnce()) {
+    summary.tick_outcome(Outcome::Failed);
+    tally();
+    if summary.fail_fast() {
+        summary.abort();
+    }
+}
+
 /// Turn a post-phase outcome into the run's exit code, and say which ceiling
 /// bound.
 ///
@@ -2181,14 +2196,16 @@ mod tests {
     use super::{
         RunExit, Summary, apply_run_flags, build_stale_list, disk_planning_join_failure,
         failed_file_outranks_limit, fetch_deprecated, finish, hash_deprecated_list,
-        normalize_deprecated, note_stopped, phases, prepare_install, purge_delete_join_failure,
-        purge_planning_join_failure, reuse_from_latest, spawn_blocking_traced,
+        normalize_deprecated, note_failed, note_stopped, phases, prepare_install,
+        purge_delete_join_failure, purge_planning_join_failure, reuse_from_latest,
+        spawn_blocking_traced,
     };
     use crate::Biz;
     use crate::hyp::HypClient;
     use crate::retry::BackoffPolicy;
     use crate::sophon::SophonChunkFile;
     use std::path::PathBuf;
+    use std::sync::atomic::Ordering;
 
     /// A blocking task still reaches the caller's scoped subscriber: the pool
     /// thread has no thread-local dispatcher, and the cleanup passes log the
@@ -2315,6 +2332,24 @@ mod tests {
         note_stopped(&mut summary, "--max-write-bytes");
         note_stopped(&mut summary, "--max-delete-bytes");
         assert_eq!(summary.flags.stopped, Some("--max-write-bytes"));
+    }
+
+    /// A failed unit is counted and tallied exactly once; the run aborts only
+    /// when fail-fast is armed, so other failures let the window continue.
+    #[test]
+    fn note_failed_counts_tallies_and_aborts_only_on_fail_fast() {
+        let summary = Summary::new();
+        let mut tallied = false;
+        note_failed(&summary, || tallied = true);
+        assert!(tallied, "the caller's tally runs with the tick");
+        assert_eq!(summary.files_failed.load(Ordering::Relaxed), 1);
+        assert!(!summary.aborted(), "no abort without fail-fast");
+
+        let mut fast = Summary::new();
+        fast.set_fail_fast(true);
+        note_failed(&fast, || {});
+        assert_eq!(fast.files_failed.load(Ordering::Relaxed), 1);
+        assert!(fast.aborted(), "fail-fast aborts after the tick");
     }
 
     /// `persistent=failed` names persistent work only: a base-file failure

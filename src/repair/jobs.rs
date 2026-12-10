@@ -24,6 +24,7 @@ use tracing::Instrument;
 use super::diagnostics::{DiagnosticsOwner, record_unhandled_fold_outcome};
 use super::file::{self, ChunkStats, FileCtx, Repaired};
 use super::install_run_limits;
+use super::note_failed;
 use super::persistent::PersistentState;
 use super::persistent_exec::{self, AssetOutcome};
 use super::phases::check::{self, CheckOutcome, DigestSource};
@@ -328,29 +329,25 @@ pub(super) async fn run_units(
                     // and the live counter fold stay the same as for an ordinary
                     // unit error.
                     Err(girpr_async_join::JoinOutcome::Failed(e)) => {
-                        summary.tick_outcome(Outcome::Failed);
-                        if matches!(units[idx], Unit::PersistentAsset(_)) {
-                            tallies.persistent_failed += 1;
-                        }
                         tracing::error!(
                             error = %girpr_async_join::join_failure(e, &wording),
                             "repair task failed"
                         );
-                        if summary.fail_fast() {
-                            summary.abort();
-                        }
+                        note_failed(&summary, || {
+                            if matches!(units[idx], Unit::PersistentAsset(_)) {
+                                tallies.persistent_failed += 1;
+                            }
+                        });
                     }
                     Err(girpr_async_join::JoinOutcome::Lost { why }) => {
-                        summary.tick_outcome(Outcome::Failed);
-                        if matches!(units[idx], Unit::PersistentAsset(_)) {
-                            tallies.persistent_failed += 1;
-                        }
                         let why =
                             why.unwrap_or_else(|| "the repair unit did not report".to_string());
                         tracing::error!(error = %why, "repair task did not report");
-                        if summary.fail_fast() {
-                            summary.abort();
-                        }
+                        note_failed(&summary, || {
+                            if matches!(units[idx], Unit::PersistentAsset(_)) {
+                                tallies.persistent_failed += 1;
+                            }
+                        });
                     }
                 }
             }
@@ -711,11 +708,8 @@ fn fold(
         }
         (Unit::GameFile(_), UnitOutcome::DryRun | UnitOutcome::Stopped) => {}
         (Unit::GameFile(_), UnitOutcome::Failed(e)) => {
-            summary.tick_outcome(Outcome::Failed);
             tracing::error!("repair failed: {e:#}");
-            if summary.fail_fast() {
-                summary.abort();
-            }
+            note_failed(summary, || {});
         }
         // `download_one` already moved `files_skipped` for an intact target.
         (Unit::PersistentAsset(_), UnitOutcome::Skipped) => {}
