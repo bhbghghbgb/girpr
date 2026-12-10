@@ -41,7 +41,10 @@ use girpr_util_path::atomic::write_atomic_with;
 use girpr_util_path::readonly::{ReadOnlyOutcome, clear_readonly};
 use tempfile::NamedTempFile;
 
-use crate::retry::{BackoffPolicy, Retry, retry, retry_after, retry_with, send_failure};
+use crate::retry::{
+    BackoffPolicy, Retry, RetryState, retry, retry_after, retry_state, retry_state_with,
+    retry_with, send_failure,
+};
 use crate::sophon::stream::retryable;
 
 /// Attempts per HTTP request. Kept injectable on the download request for
@@ -278,6 +281,13 @@ pub struct DownloadRequest<'a> {
     /// Test seam: runs after the atomic publish, before the mandatory re-read.
     /// Production leaves this `None`.
     pub after_publish: Option<AfterPublishHook>,
+    /// Wire bytes this download spent, when the caller asks for them. Every
+    /// attempt's received count is added here — including partial bodies of
+    /// attempts that then fail, and bodies from a URL that is then switched
+    /// away from — so the caller can settle a reservation by what actually
+    /// crossed the wire rather than by what the manifest promised. `None`
+    /// (the default) reports nothing.
+    pub consumed: Option<&'a mut u64>,
 }
 
 impl<'a> DownloadRequest<'a> {
@@ -299,6 +309,7 @@ impl<'a> DownloadRequest<'a> {
             attempts: ATTEMPTS,
             before_publish: None,
             after_publish: None,
+            consumed: None,
         }
     }
 }
@@ -386,20 +397,34 @@ impl std::error::Error for TransportFailure {
 
 /// A transient answer for `url`, marked as transport-spent (see
 /// [`TransportFailure`]) so exhausting the budget on it may try the next URL.
-fn transport_retry<T>(url: &str, error: anyhow::Error) -> Retry<T> {
-    Retry::Retry(anyhow::Error::new(TransportFailure {
-        url: url.to_owned(),
-        source: error,
-    }))
+/// Carries the shared wire-byte counter to the next attempt.
+fn transport_retry_state<'a, T>(
+    url: &str,
+    consumed: &'a mut u64,
+    error: anyhow::Error,
+) -> RetryState<T, &'a mut u64> {
+    retry_state_with(
+        consumed,
+        anyhow::Error::new(TransportFailure {
+            url: url.to_owned(),
+            source: error,
+        }),
+        None,
+    )
 }
 
-/// [`transport_retry`] with the responder's bounded wait attached.
-fn transport_retry_with<T>(url: &str, error: anyhow::Error, delay: Option<Duration>) -> Retry<T> {
+/// [`transport_retry_state`] with the responder's bounded wait attached.
+fn transport_retry_with_state<'a, T>(
+    url: &str,
+    consumed: &'a mut u64,
+    error: anyhow::Error,
+    delay: Option<Duration>,
+) -> RetryState<T, &'a mut u64> {
     let marked = anyhow::Error::new(TransportFailure {
         url: url.to_owned(),
         source: error,
     });
-    retry_with(marked, delay)
+    retry_state_with(consumed, marked, delay)
 }
 
 /// Whether an exhausted fetch failed the way [`TransportFailure`] marks:
@@ -441,7 +466,9 @@ struct FetchedTemp {
 /// Only the temp write and the declared-size refusal stay final here; the
 /// digest gate below is final as well. Spending this URL's whole budget on
 /// transport failures marks the error (see [`TransportFailure`]) so the
-/// caller may try the next URL; a decided failure never does.
+/// caller may try the next URL; a decided failure never does. `consumed`
+/// accumulates the body bytes received across every attempt, failed ones
+/// included: a partial body crossed the wire even though it never gated.
 async fn fetch_to_temp(
     client: &reqwest::Client,
     backoff: &BackoffPolicy,
@@ -450,66 +477,88 @@ async fn fetch_to_temp(
     parent: &Path,
     attempts: u32,
     deadlines: BodyDeadlines,
+    consumed: &mut u64,
 ) -> Result<FetchedTemp> {
-    retry(attempts, backoff, |_attempt| async move {
-        let resp = match client.get(url).send().await {
-            Ok(r) => r,
-            Err(e) => {
-                let (err, retryable) = send_failure(e, format!("GET hotfix {url}"));
-                return if retryable {
-                    transport_retry(url, err)
+    // The wire-byte counter rides the retry state by reference, so every
+    // attempt's received count lands in the caller's total even on the
+    // `Done`/`Fatal` answers that drop the state — the same shape the chunk
+    // path uses for its consumed count.
+    retry_state(
+        attempts,
+        backoff,
+        consumed,
+        |consumed, _attempt| async move {
+            let resp = match client.get(url).send().await {
+                Ok(r) => r,
+                Err(e) => {
+                    let (err, retryable) = send_failure(e, format!("GET hotfix {url}"));
+                    return if retryable {
+                        transport_retry_state(url, consumed, err)
+                    } else {
+                        RetryState::Fatal(err)
+                    };
+                }
+            };
+            let status = resp.status();
+            let delay = retry_after(&resp);
+            if status.as_u16() == 404 {
+                return RetryState::Fatal(NotFound(url.to_owned()).into());
+            }
+            if !status.is_success() {
+                let e = anyhow!("hotfix status {status} url={url}");
+                return if retryable(status.as_u16()) {
+                    transport_retry_with_state(url, consumed, e, delay)
                 } else {
-                    Retry::Fatal(err)
+                    RetryState::Fatal(e)
                 };
             }
-        };
-        let status = resp.status();
-        let delay = retry_after(&resp);
-        if status.as_u16() == 404 {
-            return Retry::Fatal(NotFound(url.to_owned()).into());
-        }
-        if !status.is_success() {
-            let e = anyhow!("hotfix status {status} url={url}");
-            return if retryable(status.as_u16()) {
-                transport_retry_with(url, e, delay)
-            } else {
-                Retry::Fatal(e)
+            let mut temp = match NamedTempFile::new_in(parent) {
+                Ok(t) => t,
+                Err(e) => {
+                    return RetryState::Fatal(anyhow!(
+                        "create hotfix temp in {}: {e}",
+                        parent.display()
+                    ));
+                }
             };
-        }
-        let mut temp = match NamedTempFile::new_in(parent) {
-            Ok(t) => t,
-            Err(e) => {
-                return Retry::Fatal(anyhow!("create hotfix temp in {}: {e}", parent.display()));
+            let mut received = 0u64;
+            let digest = match stream_hotfix(
+                resp.bytes_stream(),
+                row.file_size,
+                temp.as_file_mut(),
+                deadlines,
+                &mut received,
+            )
+            .await
+            {
+                Ok(d) => d,
+                // A deadline expiry and a body stream that fails outright are
+                // both the transport giving up, not the origin answering: worth
+                // another try on this URL, exactly like the connect failures
+                // above. Spending the budget on either may switch to the
+                // alternate (see `TransportFailure`); the write and size
+                // refusals below stay final for this download. The bytes this
+                // attempt already received crossed the wire either way and are
+                // folded into the shared counter before the retry answer.
+                Err(HotfixStreamError::Timeout(e) | HotfixStreamError::Transport(e)) => {
+                    *consumed = consumed.saturating_add(received);
+                    return transport_retry_state(url, consumed, e);
+                }
+                Err(HotfixStreamError::Failed(e)) => {
+                    *consumed = consumed.saturating_add(received);
+                    return RetryState::Fatal(e);
+                }
+            };
+            *consumed = consumed.saturating_add(received);
+            let verdict = verify_observed(row, &digest);
+            if !verdict.is_ok() {
+                // A digest failure never switches to the alternate: the body came
+                // from this URL and is definitively wrong for this row.
+                return RetryState::Fatal(anyhow!("hotfix gate at {url}: {verdict}"));
             }
-        };
-        let digest = match stream_hotfix(
-            resp.bytes_stream(),
-            row.file_size,
-            temp.as_file_mut(),
-            deadlines,
-        )
-        .await
-        {
-            Ok(d) => d,
-            // A deadline expiry and a body stream that fails outright are
-            // both the transport giving up, not the origin answering: worth
-            // another try on this URL, exactly like the connect failures
-            // above. Spending the budget on either may switch to the
-            // alternate (see `TransportFailure`); the write and size
-            // refusals below stay final for this download.
-            Err(HotfixStreamError::Timeout(e) | HotfixStreamError::Transport(e)) => {
-                return transport_retry(url, e);
-            }
-            Err(HotfixStreamError::Failed(e)) => return Retry::Fatal(e),
-        };
-        let verdict = verify_observed(row, &digest);
-        if !verdict.is_ok() {
-            // A digest failure never switches to the alternate: the body came
-            // from this URL and is definitively wrong for this row.
-            return Retry::Fatal(anyhow!("hotfix gate at {url}: {verdict}"));
-        }
-        Retry::Done(FetchedTemp { file: temp, digest })
-    })
+            RetryState::Done(FetchedTemp { file: temp, digest })
+        },
+    )
     .await
 }
 
@@ -547,12 +596,15 @@ impl From<anyhow::Error> for HotfixStreamError {
 /// stall or a sub-idle trickle ends the stream as
 /// [`HotfixStreamError::Timeout`] instead of holding the attempt open, and a
 /// piece that arrives as a transport error ends it as
-/// [`HotfixStreamError::Transport`].
+/// [`HotfixStreamError::Transport`]. `received` counts every piece that
+/// arrived, including one the declared-size refusal then turns away: the
+/// piece crossed the wire before the refusal saw it.
 async fn stream_hotfix<S, B, E>(
     mut body: S,
     expected: u64,
     file: &mut File,
     deadlines: BodyDeadlines,
+    received: &mut u64,
 ) -> Result<ObservedDigest, HotfixStreamError>
 where
     S: Stream<Item = std::result::Result<B, E>> + Unpin,
@@ -587,6 +639,7 @@ where
             }
         };
         let chunk = bytes.as_ref();
+        *received = received.saturating_add(chunk.len() as u64);
         let total = size.saturating_add(chunk.len() as u64);
         if total > expected {
             return Err(HotfixStreamError::Failed(anyhow!(
@@ -727,7 +780,11 @@ pub async fn download_hotfix(request: DownloadRequest<'_>) -> Result<DownloadOut
         attempts,
         before_publish,
         after_publish,
+        consumed,
     } = request;
+    // A caller that did not ask for the count gets a sink it never reads.
+    let mut unreported = 0u64;
+    let consumed = consumed.unwrap_or(&mut unreported);
 
     if hotfix_is_intact(row, target) {
         return Ok(DownloadOutcome::Skipped {
@@ -764,6 +821,7 @@ pub async fn download_hotfix(request: DownloadRequest<'_>) -> Result<DownloadOut
             parent,
             attempts,
             BodyDeadlines::production(row.file_size),
+            &mut *consumed,
         )
         .await
         {
@@ -1535,6 +1593,7 @@ mod tests {
         std::fs::create_dir_all(&parent).unwrap();
         let row = fixture_row();
         let deadlines = BodyDeadlines::new(Duration::from_millis(60), Duration::from_secs(60));
+        let mut consumed = 0u64;
         let err = tokio::time::timeout(
             Duration::from_secs(5),
             fetch_to_temp(
@@ -1545,6 +1604,7 @@ mod tests {
                 &parent,
                 2,
                 deadlines,
+                &mut consumed,
             ),
         )
         .await
@@ -1561,6 +1621,10 @@ mod tests {
             "a timeout is retried, not fatal: {chain}"
         );
         assert_eq!(hits.load(Ordering::SeqCst), 2, "one request per attempt");
+        assert_eq!(
+            consumed, 4,
+            "the two bytes each stalled attempt received crossed the wire twice"
+        );
     }
 
     /// The total bound's half of the same contract: bytes arriving well
@@ -1575,6 +1639,7 @@ mod tests {
         std::fs::create_dir_all(&parent).unwrap();
         let row = fixture_row();
         let deadlines = BodyDeadlines::new(Duration::from_millis(100), Duration::from_millis(45));
+        let mut consumed = 0u64;
         let err = tokio::time::timeout(
             Duration::from_secs(5),
             fetch_to_temp(
@@ -1585,6 +1650,7 @@ mod tests {
                 &parent,
                 2,
                 deadlines,
+                &mut consumed,
             ),
         )
         .await
@@ -1601,6 +1667,10 @@ mod tests {
             "a timeout is retried, not fatal: {chain}"
         );
         assert_eq!(hits.load(Ordering::SeqCst), 2, "one request per attempt");
+        assert!(
+            consumed > 0,
+            "the trickled bytes crossed the wire before the total bound ended each attempt"
+        );
     }
 
     /// A body stream that *fails* — the connection drops mid-body — is the
@@ -1617,6 +1687,7 @@ mod tests {
         let parent = path.parent().unwrap().to_path_buf();
         std::fs::create_dir_all(&parent).unwrap();
         let row = fixture_row();
+        let mut consumed = 0u64;
         let err = fetch_to_temp(
             &client(),
             &BackoffPolicy::none(),
@@ -1625,6 +1696,7 @@ mod tests {
             &parent,
             2,
             BodyDeadlines::production(row.file_size),
+            &mut consumed,
         )
         .await
         .map(|_| ())
@@ -1642,6 +1714,10 @@ mod tests {
             hits.load(Ordering::SeqCst),
             2,
             "one fresh request per attempt"
+        );
+        assert_eq!(
+            consumed, 4,
+            "the two bytes each dropped attempt delivered are counted, twice"
         );
     }
 
@@ -1661,6 +1737,8 @@ mod tests {
         let backoff = BackoffPolicy::none();
         let mut request = DownloadRequest::new(&http, &backoff, &primary, &alternate, &row, &path);
         request.attempts = 2;
+        let mut consumed = 0u64;
+        request.consumed = Some(&mut consumed);
         let outcome = download_hotfix(request).await.unwrap();
         assert_eq!(
             outcome,
@@ -1676,6 +1754,11 @@ mod tests {
             "the primary spends its two attempts before the switch"
         );
         assert_eq!(server.hits(), 1, "the alternate serves the gated body");
+        assert_eq!(
+            consumed, 68,
+            "the primary's two dropped two-byte attempts and the alternate's \
+             whole gated body all crossed the wire"
+        );
     }
 
     /// Both URLs dropping mid-body spends both budgets and reports the
@@ -1693,6 +1776,8 @@ mod tests {
         let backoff = BackoffPolicy::none();
         let mut request = DownloadRequest::new(&http, &backoff, &primary, &alternate, &row, &path);
         request.attempts = 2;
+        let mut consumed = 0u64;
+        request.consumed = Some(&mut consumed);
         let err = download_hotfix(request).await.unwrap_err();
         let chain = format!("{err:#}");
         assert!(chain.contains("read hotfix body"), "{chain}");
@@ -1701,5 +1786,9 @@ mod tests {
         assert!(!path.exists(), "no gated body, no publish");
         assert_eq!(primary_hits.load(Ordering::SeqCst), 2);
         assert_eq!(alternate_hits.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            consumed, 8,
+            "two delivered bytes on each of the four dropped attempts"
+        );
     }
 }

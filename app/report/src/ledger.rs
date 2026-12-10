@@ -285,6 +285,26 @@ impl Meter {
         try_charge(&self.settled, n, u64::MAX).next <= limit
     }
 
+    /// Give `n` settled bytes back: they were charged for bytes that then
+    /// did not land, so they never passed from charge to fact.
+    ///
+    /// The only caller is a pre-publish charge whose own ceiling verdict
+    /// refuses the publish it was charging for: the settle committed (that
+    /// is how the verdict was reached) but no byte landed, so leaving the
+    /// charge in would report bytes from a gated source that are not in
+    /// the install. A refund larger than the settled figure saturates at
+    /// zero and warns, on the same rule as [`Self::refund_live`].
+    pub fn refund_settled(&self, n: u64) {
+        let outcome = try_refund(&self.settled, n);
+        if outcome.saturated {
+            tracing::warn!(
+                refund = n,
+                settled = outcome.previous,
+                "settled refund exceeds the settled byte figure; saturating at zero"
+            );
+        }
+    }
+
     /// The bytes the run has spent.
     pub fn live(&self) -> u64 {
         self.live.load(Ordering::Relaxed)
@@ -443,6 +463,23 @@ impl Summary {
         self.write.settle(n)
     }
 
+    /// Give a live write charge back: the bytes it reserved never landed.
+    ///
+    /// Reserved before a publish that a ceiling then refused, so nothing
+    /// reached the install and the live figure must not keep them.
+    pub fn refund_live_write_bytes(&self, n: u64) {
+        self.write.refund_live(n);
+    }
+
+    /// Give a settled write charge back: the bytes it counted never landed.
+    ///
+    /// See [`Meter::refund_settled`]: the charge that tripped the verified
+    /// ceiling is what proved the ceiling bound, and the publish it gated
+    /// is then refused, so the settled figure keeps none of those bytes.
+    pub fn refund_settled_write_bytes(&self, n: u64) {
+        self.write.refund_settled(n);
+    }
+
     /// Trip the runtime **write** hard stop. The marker says *which* ceiling
     /// bound — that distinction is the entire point of the `stopped=` key.
     pub fn stop_writes(&self) {
@@ -574,6 +611,23 @@ mod tests {
         assert_eq!(m.live(), 0, "the refund saturates instead of wrapping");
         assert!(
             logs.contains("refund") && logs.contains("1000"),
+            "the attempted refund is reported: {logs}"
+        );
+    }
+
+    /// A settled refund gives back exactly the bytes charged for a publish
+    /// that never landed, and an oversized one saturates at zero with a
+    /// warning instead of wrapping.
+    #[test]
+    fn a_settled_refund_takes_back_only_what_was_charged() {
+        let m = Meter::new();
+        m.settle(60);
+        m.refund_settled(25);
+        assert_eq!(m.settled(), 35);
+        let logs = girpr_log::test_support::logs_of(|| m.refund_settled(1000));
+        assert_eq!(m.settled(), 0, "the refund saturates instead of wrapping");
+        assert!(
+            logs.contains("settled refund") && logs.contains("1000"),
             "the attempted refund is reported: {logs}"
         );
     }

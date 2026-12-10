@@ -41,7 +41,9 @@ pub(super) enum AssetOutcome {
 }
 
 /// One asset: skip when intact, reserve download bytes, then download, gate
-/// and charge write bytes **before** the publish.
+/// and charge write bytes **before** the publish. A charge the publish then
+/// refuses is given back, and the download reservation settles against the
+/// bytes that actually crossed the wire, whatever the outcome.
 ///
 /// A ceiling stop does **not** add a file failure: `stopped=` is the run's
 /// reason (exit 5), exactly as it is for a base file that hit a live ceiling.
@@ -103,6 +105,12 @@ pub(super) async fn download_one(
             return false;
         }
         if !shared.note_write_bytes(bytes) {
+            // The settle committed — that is how the crossing was measured —
+            // but returning false refuses the publish, so no byte lands.
+            // Both charges are given back: neither figure may keep bytes
+            // that are not in the install. The stop marker still trips.
+            shared.refund_settled_write_bytes(bytes);
+            shared.refund_live_write_bytes(bytes);
             shared.stop(StoppedBy::VerifiedWrite);
             tracing::error!(
                 path = %rel,
@@ -121,8 +129,16 @@ pub(super) async fn download_one(
         &target,
     );
     request.before_publish = Some(charge_writes);
+    // The wire bytes this attempt spent, across every retry and URL switch.
+    // The reservation above is settled against this on every outcome: a
+    // failure before any body arrives refunds it whole, a partial body
+    // keeps only what crossed, and a gated body keeps its size — the same
+    // settle-by-consumed rule the base chunk path follows.
+    let mut consumed = 0u64;
+    request.consumed = Some(&mut consumed);
     match download_hotfix(request).await {
         Ok(outcome) => {
+            settle_download_reservation(summary, asset.size, consumed);
             let bytes = outcome.bytes();
             if outcome.wrote() {
                 if !summary.settle_download_bytes(bytes) {
@@ -138,7 +154,8 @@ pub(super) async fn download_one(
                 AssetOutcome::Repaired
             } else {
                 // A concurrent task may have published the same rel first.
-                summary.adjust_download_bytes(-(i64::try_from(bytes).unwrap_or(i64::MAX)));
+                // This call spent no wire bytes, so the settle above already
+                // refunded the whole reservation.
                 summary.tick_outcome(Outcome::Skipped);
                 AssetOutcome::Skipped
             }
@@ -146,9 +163,13 @@ pub(super) async fn download_one(
         Err(e) if e.downcast_ref::<WriteCeilingStopped>().is_some() => {
             // The charge callback already tripped the matching hard-stop
             // marker. No bytes were published, so this is not a failed file.
+            // The body did cross the wire, so its reservation settles by
+            // consumed like every other outcome.
+            settle_download_reservation(summary, asset.size, consumed);
             AssetOutcome::Stopped
         }
         Err(e) => {
+            settle_download_reservation(summary, asset.size, consumed);
             tracing::error!(
                 path = %asset.rel,
                 error = %format!("{e:#}"),
@@ -160,6 +181,41 @@ pub(super) async fn download_one(
             }
             AssetOutcome::Failed
         }
+    }
+}
+
+/// Fold the bytes a hotfix download really spent into the live meter.
+///
+/// The reservation was the manifest's declared size, taken before the
+/// request so the ceiling holds with assets in flight. `consumed` is what
+/// crossed the wire across every attempt and URL switch: zero when the
+/// failure came before any body, the partial count when a body died
+/// mid-stream or fell short, the full size for a gated body. Only the
+/// part of the reservation that never arrived is refunded — a chunk path
+/// settles the same way, and a failure that refunded its whole
+/// reservation would report a transport that delivered half a body as
+/// one that delivered nothing. A body already in flight can push the
+/// live figure past its ceiling between reservations (repeated partial
+/// attempts spend more than one reservation); the stop trips here, as
+/// soon as the real figure is known.
+fn settle_download_reservation(summary: &Summary, reserved: u64, consumed: u64) {
+    use std::cmp::Ordering;
+
+    let delta = match consumed.cmp(&reserved) {
+        Ordering::Greater => i64::try_from(consumed - reserved).unwrap_or(i64::MAX),
+        Ordering::Less => -i64::try_from(reserved - consumed).unwrap_or(i64::MAX),
+        Ordering::Equal => 0,
+    };
+    summary.adjust_download_bytes(delta);
+    if let Some(limit) = summary.max_download_bytes()
+        && summary.download.live() > limit
+    {
+        summary.stop(StoppedBy::Download);
+        tracing::warn!(
+            limit,
+            have = summary.download.live(),
+            "download-bytes ceiling crossed by a persistent body already in flight -> stopping the run"
+        );
     }
 }
 
@@ -582,11 +638,17 @@ mod tests {
 
         assert_eq!(outcome, AssetOutcome::Stopped);
         assert_eq!(summary.stopped_by(), StoppedBy::VerifiedWrite);
-        // `settle` counts what was charged even when it crossed the ceiling,
-        // so the meter still reports 64 — but no bytes were published.
-        assert_eq!(summary.write.settled(), 64);
+        // The settle that crossed the ceiling is given back when the publish
+        // is refused: the settled figure counts bytes that landed from a
+        // gated source, and no byte landed here. The live charge goes back
+        // with it, for the same reason.
+        assert_eq!(summary.write.settled(), 0);
+        assert_eq!(summary.write.live(), 0);
         assert_eq!(summary.files_failed.load(Ordering::Relaxed), 0);
         assert!(!target_of_checked(dir.as_ref(), &a).unwrap().exists());
+        // The body did cross the wire before the publish was refused, so the
+        // download spend stands.
+        assert_eq!(summary.download.live(), 64);
     }
 
     /// At the boundary the charge succeeds exactly once and the file lands.
@@ -614,6 +676,91 @@ mod tests {
         assert_eq!(summary.write.settled(), 64);
         assert_eq!(summary.files_repaired.load(Ordering::Relaxed), 1);
         assert_eq!(summary.files_failed.load(Ordering::Relaxed), 0);
+    }
+
+    /// A failure before any body arrives (both URLs missing) refunds the
+    /// whole reservation: nothing crossed the wire, so the spent figure and
+    /// every later ceiling read must not carry the declared size.
+    #[tokio::test]
+    async fn a_missing_hotfix_refunds_the_whole_download_reservation() {
+        let server = ScriptedServer::start(vec![Reply::new(404, ""), Reply::new(404, "")]);
+        let dir = TempDir::new("girpr_persistent_exec", "missing_refund");
+        let a = asset(&server);
+        let summary = Arc::new(Summary::default());
+
+        let outcome = download_one(
+            &BackoffPolicy::none(),
+            &Client::new(),
+            dir.as_ref(),
+            &a,
+            &summary,
+        )
+        .await;
+
+        assert_eq!(outcome, AssetOutcome::Failed);
+        assert_eq!(server.hits(), 2, "primary then alternate");
+        assert_eq!(summary.download.live(), 0, "no byte crossed the wire");
+        assert_eq!(summary.download.settled(), 0);
+        assert_eq!(summary.files_failed.load(Ordering::Relaxed), 1);
+    }
+
+    /// A body that arrives short settles by what crossed the wire, not by
+    /// the reservation: the 32 received bytes stay spent and the rest of
+    /// the reservation is refunded.
+    #[tokio::test]
+    async fn a_short_hotfix_body_settles_by_what_crossed_the_wire() {
+        let server = ScriptedServer::start(vec![Reply::new(200, &[0xabu8; 32])]);
+        let dir = TempDir::new("girpr_persistent_exec", "short_body");
+        let a = asset(&server);
+        let summary = Arc::new(Summary::default());
+
+        let outcome = download_one(
+            &BackoffPolicy::none(),
+            &Client::new(),
+            dir.as_ref(),
+            &a,
+            &summary,
+        )
+        .await;
+
+        assert_eq!(outcome, AssetOutcome::Failed);
+        assert_eq!(
+            summary.download.live(),
+            32,
+            "only the received half of the reservation stays spent"
+        );
+        assert_eq!(
+            summary.download.settled(),
+            0,
+            "nothing gated, nothing settled"
+        );
+        assert_eq!(summary.files_failed.load(Ordering::Relaxed), 1);
+    }
+
+    /// A full-size body that fails its digest gate spent the whole
+    /// reservation: every byte crossed the wire, so nothing is refunded —
+    /// and nothing settles, because no byte passed the gate.
+    #[tokio::test]
+    async fn a_corrupt_hotfix_body_keeps_its_whole_reservation_spent() {
+        let server = ScriptedServer::start(vec![Reply::new(200, &[0xabu8; 64])]);
+        let dir = TempDir::new("girpr_persistent_exec", "corrupt_body");
+        let a = asset(&server);
+        let summary = Arc::new(Summary::default());
+
+        let outcome = download_one(
+            &BackoffPolicy::none(),
+            &Client::new(),
+            dir.as_ref(),
+            &a,
+            &summary,
+        )
+        .await;
+
+        assert_eq!(outcome, AssetOutcome::Failed);
+        assert_eq!(summary.download.live(), 64);
+        assert_eq!(summary.download.settled(), 0);
+        assert_eq!(summary.files_failed.load(Ordering::Relaxed), 1);
+        assert!(!target_of_checked(dir.as_ref(), &a).unwrap().exists());
     }
 
     #[test]
