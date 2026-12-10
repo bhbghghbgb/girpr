@@ -28,7 +28,9 @@ fn main() -> ExitCode {
     // saw the timestamped default, so acknowledge it outside the tracing layers:
     // a `tracing::info!` would be filtered out of stderr by the very
     // `--log-level` the caller chose, and an unfiltered run means a caller who
-    // lost the log can still find it.
+    // lost the log can still find it. A file that could not be opened was
+    // already warned about on raw stderr and cleared from the plan, so this
+    // echo stays silent for it rather than naming a file never written to.
     if let Some(line) = log_file_announcement(&plan) {
         eprintln!("{line}");
     }

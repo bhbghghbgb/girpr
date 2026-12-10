@@ -8,8 +8,10 @@
 //! layers, their formats, and the writer behind the file.
 //!
 //! Design (automation contract, see README):
-//! - Console (stderr) is filtered by `--log-level`, optionally replaced by
-//!   `RUST_LOG`.
+//! - Console (stderr) is filtered by `--log-level`, with `RUST_LOG`
+//!   prepended: the flag's own directive is appended last and wins a tie
+//!   on the same target, while a more specific `RUST_LOG` directive (for
+//!   this program or another crate) still applies.
 //! - The file is filtered by `--log-file-level`, which defaults to `debug` in
 //!   a debug build and `info` in a release build (see
 //!   [`girpr_log::default_file_level`]). The two levels are separate because
@@ -90,9 +92,10 @@ static WORKER_GUARD: Mutex<Option<WorkerGuard>> = Mutex::new(None);
 /// the build's file default can answer for it), `log_file` is `--log-file`
 /// (`None` for the timestamped default), and `no_log_file` is `--no-log-file`.
 ///
-/// The returned plan is what was *asked for*, not what was opened: a file
-/// that could not be opened is a stderr warning, and this stays infallible so
-/// an unwritable log never costs a run its exit code.
+/// The returned plan names the file only when that file was opened: a file
+/// that could not be opened is a stderr warning and is cleared from the
+/// plan, so neither announcement names a file the run is not writing to.
+/// This stays infallible so an unwritable log never costs a run its exit code.
 pub fn init_tracing(
     console_level: Level,
     file_level: Option<Level>,
@@ -138,7 +141,10 @@ fn init_tracing_with(
     // its own text format, its warning destination and — crucially — its guard
     // policy. `open_or_warn` is passed in so the degradation path keeps both
     // its injectable sink and its exact bytes. A plan with no file never calls
-    // it, and a file that cannot be opened leaves a console-only stack.
+    // it, and a file that cannot be opened leaves a console-only stack; the
+    // closure records that so the plan handed back (and announced) below no
+    // longer names the file.
+    let mut open_failed = false;
     let (subscriber, guard) = girpr_log::install::subscriber_for(
         &plan,
         ConsoleSpec {
@@ -150,7 +156,13 @@ fn init_tracing_with(
         },
         FileFormat::Text,
         SpanFields::NONE,
-        |path| open_or_warn(Some(path), warnings),
+        |path| {
+            let opened = open_or_warn(Some(path), warnings);
+            if opened.is_none() {
+                open_failed = true;
+            }
+            opened
+        },
     );
 
     // A subscriber that is already installed would swallow the file layer
@@ -168,6 +180,7 @@ fn init_tracing_with(
         }
     }
 
+    let plan = drop_unopened_file(plan, open_failed);
     girpr_log::announce_log_file!(plan, module_path!());
     plan
 }
@@ -191,6 +204,22 @@ fn open_or_warn(path: Option<&Path>, warnings: &mut dyn Write) -> Option<std::fs
             None
         }
     }
+}
+
+/// Clear a file that was asked for but could not be opened from the plan.
+///
+/// The failed open has already been warned about on the raw-stderr sink,
+/// with the same prominence the success echo gets. Clearing the path keeps
+/// both announcements — the in-file record and the caller's raw-stderr
+/// echo, which renders from this plan — from naming a file the run is not
+/// writing to. A plan whose file opened, or that never had one, passes
+/// through unchanged.
+fn drop_unopened_file(mut plan: LogPlan, open_failed: bool) -> LogPlan {
+    if open_failed {
+        plan.file = None;
+        plan.file_named = false;
+    }
+    plan
 }
 
 /// Register the guard the accepted subscriber's appender writes through.
@@ -268,9 +297,10 @@ mod tests {
         assert_eq!(log_file_announcement(&default), None);
     }
 
-    /// A file that cannot be opened degrades to a warning, not a failed run.
+    /// A file that cannot be opened degrades to a warning, not a failed run,
+    /// and is not announced as the log file afterwards.
     #[test]
-    fn an_unopenable_log_file_warns_and_keeps_the_plan() {
+    fn an_unopenable_log_file_warns_and_is_not_announced() {
         let scratch = TempDir::new("girpr_logging", "unopenable");
         let blocker = scratch.join("not_a_dir");
         std::fs::write(&blocker, b"x").expect("blocker file");
@@ -288,8 +318,11 @@ mod tests {
             "the warning names the file it could not open:\n{warnings}"
         );
 
-        // The decision did not move: an unopenable path is still the named
-        // file, so the caller still gets the echo they asked for.
+        // Resolving a plan still names the file that was asked for; the
+        // failed open is what clears it, before either announcement reads
+        // the plan. The warning above already reached raw stderr with the
+        // same prominence the success echo gets, so nothing may announce
+        // the path as the log file now.
         let plan = LogPlan::resolve(
             "girpr",
             LogOptions {
@@ -299,8 +332,21 @@ mod tests {
             EnvOptions::default(),
         );
         assert_eq!(plan.file_path(), Some(bad.as_path()));
+        let unopened = drop_unopened_file(plan, true);
+        assert_eq!(unopened.file_path(), None);
+        assert_eq!(log_file_announcement(&unopened), None);
+
+        // A file that opened keeps its name and its echo.
+        let opened = LogPlan::resolve(
+            "girpr",
+            LogOptions {
+                log_file: Some(bad.clone()),
+                ..Default::default()
+            },
+            EnvOptions::default(),
+        );
         assert_eq!(
-            log_file_announcement(&plan).as_deref(),
+            log_file_announcement(&drop_unopened_file(opened, false)).as_deref(),
             Some(format!("log file: {}", bad.display()).as_str())
         );
     }
