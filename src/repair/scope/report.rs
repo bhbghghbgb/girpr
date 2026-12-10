@@ -57,7 +57,12 @@ pub struct FileDisk {
 ///
 /// The per-file table is what the two modes really differ on, and it is what
 /// the `--plan-out` document carries.
-#[derive(Debug, Clone, Default)]
+/// Deliberately no `Default`: an empty disk plan cannot cover a non-empty
+/// repair plan, and [`PlanDocument::new`] reads one entry per planned file.
+/// The only constructors are [`DiskPlan::new`] (one entry per planned file,
+/// in plan order) and the crate-private `from_figures` it folds through, so
+/// coverage is a property of construction rather than a caller obligation.
+#[derive(Debug, Clone)]
 pub struct DiskPlan {
     /// The bytes a repair of the whole plan writes into the install.
     pub est_write_bytes: u64,
@@ -139,7 +144,11 @@ impl DiskPlan {
         requested: RepairMode,
         jobs: usize,
     ) -> Self {
-        let mut out = DiskPlan::default();
+        let mut out = DiskPlan {
+            est_write_bytes: 0,
+            est_extra_bytes: 0,
+            per_file: Vec::new(),
+        };
         let mut peak = 0u64;
         for ((_, f), figure) in plan.iter().zip(figures) {
             let (len, in_place, path) = match figure {
@@ -421,9 +430,13 @@ impl<'a> PlanDocument<'a> {
     /// over-approximation for the missing file, never to zero.
     ///
     /// `disk` must cover every file in `plan`: both are built from the same
-    /// plan by the publisher, and a missing entry is a caller bug that would
-    /// otherwise print another file's figures at this position.
-    #[allow(clippy::expect_used)] // a disk plan from `DiskPlan::new` covers the whole plan
+    /// plan by the publisher (`DiskPlan` has no `Default` and no other public
+    /// constructor, so a covering table is the only kind a caller outside
+    /// this module can build). A missing entry — reachable only from a
+    /// hand-built table inside this module — falls back to the unresolved
+    /// figure (`inplace`/`0`, the same one `from_figures` records for an
+    /// unresolvable path) instead of printing another file's figures at
+    /// this position or panicking.
     pub fn new(
         plan: &'a RepairPlan,
         purge: Option<&'a PurgePlan>,
@@ -433,15 +446,10 @@ impl<'a> PlanDocument<'a> {
         // `disk` and `plan` share one source: the publisher builds the disk
         // plan with `DiskPlan::new`, which pushes exactly one entry per file
         // from `plan.iter()`, in plan order. Coverage is therefore an
-        // invariant of that construction rather than a caller obligation.
-        // The release `expect` below still refuses a hand-built `DiskPlan`
-        // that breaks it, instead of silently shifting another file's figures
-        // onto this position.
-        debug_assert_eq!(
-            disk.per_file.len(),
-            plan.len(),
-            "the disk plan covers every file in the plan"
-        );
+        // invariant of that construction rather than a caller obligation;
+        // the fallback below keeps a hand-built short table (constructible
+        // only inside this module) from panicking or shifting figures in
+        // any profile.
         Self {
             persistent: None,
             repair: plan
@@ -452,9 +460,10 @@ impl<'a> PlanDocument<'a> {
                         // shared fold clamps and saturates the server sizes.
                         projected_download_bytes(f.chunks.iter().map(|c| (c.compressed_size, true)))
                     });
-                    let d = disk
-                        .for_id(id)
-                        .expect("the disk plan covers every file in the plan");
+                    let d = disk.for_id(id).unwrap_or(FileDisk {
+                        mode: "inplace",
+                        extra_bytes: 0,
+                    });
                     RepairEntry {
                         rel: &f.rel,
                         size: f.size,
@@ -586,6 +595,41 @@ mod tests {
         }
     }
 
+    /// A zeroed disk plan for the totals tests, which read only the two
+    /// aggregate figures. `DiskPlan` has no `Default` any more (an empty
+    /// plan cannot cover a repair plan), so the totals tests build the
+    /// zero they mean.
+    fn zero_disk() -> DiskPlan {
+        DiskPlan {
+            est_write_bytes: 0,
+            est_extra_bytes: 0,
+            per_file: Vec::new(),
+        }
+    }
+
+    /// A disk table shorter than the plan cannot panic the document: the
+    /// covered file keeps its figure, and uncovered files fall back to the
+    /// unresolved `inplace`/`0` figure instead of borrowing a neighbour's.
+    #[test]
+    fn a_short_disk_table_falls_back_per_file_instead_of_panicking() {
+        let plan = plan();
+        let short = DiskPlan {
+            est_write_bytes: 0,
+            est_extra_bytes: 0,
+            per_file: vec![FileDisk {
+                mode: "temp",
+                extra_bytes: 11,
+            }],
+        };
+        let doc = PlanDocument::new(&plan, None, &[30, 30, 0], &short);
+        assert_eq!(doc.repair.len(), 3);
+        assert_eq!(doc.repair[0].mode, "temp");
+        assert_eq!(doc.repair[0].extra_bytes, 11);
+        assert_eq!(doc.repair[1].mode, "inplace");
+        assert_eq!(doc.repair[1].extra_bytes, 0);
+        assert_eq!(doc.repair[2].mode, "inplace");
+    }
+
     /// An injected per-file figure for the pure `from_figures` seam. The
     /// display path is irrelevant here: none of these figures is unreadable,
     /// so the warning that uses it never fires.
@@ -614,7 +658,7 @@ mod tests {
             Some(&purge_plan()),
             60,
             true,
-            &DiskPlan::default(),
+            &zero_disk(),
             None,
             None,
         );
@@ -625,7 +669,7 @@ mod tests {
              purge_files=1 purge_bytes=4096 max_chunk_bytes=30 scoped=1"
         );
         // No purge flag: the purge fields are zero, not absent.
-        let t = PlanTotals::new(&plan(), None, 60, false, &DiskPlan::default(), None, None);
+        let t = PlanTotals::new(&plan(), None, 60, false, &zero_disk(), None, None);
         assert_eq!(
             plan_record(&t).text(),
             "PLAN files=3 est_download_bytes=60 est_write_bytes=0 est_extra_bytes=0 \
@@ -642,7 +686,7 @@ mod tests {
             Some(&purge_plan()),
             60,
             true,
-            &DiskPlan::default(),
+            &zero_disk(),
             None,
             None,
         );
@@ -666,7 +710,7 @@ mod tests {
 
     #[test]
     fn a_plan_that_is_not_scoped_reports_zero_not_a_boolean() {
-        let t = PlanTotals::new(&plan(), None, 60, false, &DiskPlan::default(), None, None);
+        let t = PlanTotals::new(&plan(), None, 60, false, &zero_disk(), None, None);
         let v: serde_json::Value = serde_json::from_str(&plan_record(&t).json()).unwrap();
         assert_eq!(v["scoped"], 0);
         assert!(!v["scoped"].is_boolean(), "{v}");
@@ -682,7 +726,7 @@ mod tests {
             None,
             60,
             false,
-            &DiskPlan::default(),
+            &zero_disk(),
             None,
             None,
         ));
@@ -704,7 +748,7 @@ mod tests {
             None,
             60,
             false,
-            &DiskPlan::default(),
+            &zero_disk(),
             None,
             Some(section.clone()),
         ));
@@ -741,14 +785,14 @@ mod tests {
     fn max_chunk_bytes_is_the_largest_compressed_chunk() {
         // Peak RAM per active chunk is roughly compressed + uncompressed, and
         // peak transient disk is jobs x that.
-        let t = PlanTotals::new(&plan(), None, 60, false, &DiskPlan::default(), None, None);
+        let t = PlanTotals::new(&plan(), None, 60, false, &zero_disk(), None, None);
         assert_eq!(t.max_chunk_bytes, 30);
         let t = PlanTotals::new(
             &RepairPlan::from_files("9.9", vec![]),
             None,
             0,
             false,
-            &DiskPlan::default(),
+            &zero_disk(),
             None,
             None,
         );
