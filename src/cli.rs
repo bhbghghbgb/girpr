@@ -401,7 +401,7 @@ impl Args {
     /// Validate the raw flags into a [`RunCtx`]. Nearly every failure here is
     /// a usage error (exit 1); the one exception is a `--resume` record that
     /// cannot be opened or read for I/O reasons, which arrives typed (see
-    /// [`resume_record_error`]) for the caller to recover.
+    /// `resume_record_error`) for the caller to recover.
     pub fn into_ctx(self) -> Result<RunCtx> {
         // An empty `--game-path` is not "the current directory": joining onto
         // an empty base yields the relative path itself, so an unset script
