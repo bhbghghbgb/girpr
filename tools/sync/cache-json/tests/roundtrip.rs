@@ -175,6 +175,67 @@ fn import_refuses_bad_streams_without_touching_the_destination() {
             "repeats path",
         ),
         (
+            "empty path",
+            format!("{meta}\n{}\n", entry("")),
+            "empty cache path",
+        ),
+        (
+            "parent component",
+            format!("{meta}\n{}\n", entry("../evil.txt")),
+            "parent component",
+        ),
+        (
+            "interior parent component",
+            format!("{meta}\n{}\n", entry("a/../b.txt")),
+            "parent component",
+        ),
+        (
+            "current-directory component",
+            format!("{meta}\n{}\n", entry("./a.txt")),
+            "`.` component",
+        ),
+        (
+            "absolute path",
+            format!("{meta}\n{}\n", entry("/evil.txt")),
+            "absolute cache path",
+        ),
+        (
+            "drive-prefixed path",
+            format!("{meta}\n{}\n", entry("C:/evil.txt")),
+            "absolute cache path",
+        ),
+        (
+            "backslash path",
+            format!(
+                "{meta}\n{{\"type\":\"entry\",\"path\":\"a\\\\b.txt\",\"kind\":\"file\",\"size\":1,\"mtime_ns\":2,\"hashes\":[]}}\n"
+            ),
+            "backslash",
+        ),
+        (
+            "empty component",
+            format!("{meta}\n{}\n", entry("a//b.txt")),
+            "empty component",
+        ),
+        (
+            "trailing separator",
+            format!("{meta}\n{}\n", entry("a/")),
+            "empty component",
+        ),
+        (
+            "duplicate algorithm name",
+            format!(
+                "{meta}\n{{\"type\":\"entry\",\"path\":\"a.txt\",\"kind\":\"file\",\"size\":1,\"mtime_ns\":2,\"hashes\":[[\"md5\",\"00000000000000000000000000000000\"],[\"md5\",\"11111111111111111111111111111111\"]]}}\n"
+            ),
+            "duplicate digest for algorithm",
+        ),
+        (
+            "duplicate algorithm name under another spelling",
+            format!(
+                "{meta}\n{{\"type\":\"entry\",\"path\":\"a.txt\",\"kind\":\"file\",\"size\":1,\"mtime_ns\":2,\"hashes\":[[\"md5\",\"00000000000000000000000000000000\"],[\"MD5\",\"11111111111111111111111111111111\"]]}}\n"
+            ),
+            "duplicate digest for algorithm",
+        ),
+        (
             "malformed line",
             format!("{meta}\n{}\n{{oops}}\n", entry("a.txt")),
             "line 3",
@@ -226,6 +287,33 @@ fn import_refuses_bad_streams_without_touching_the_destination() {
         .filter(|n| n.starts_with(JSON_TEMP_PREFIX))
         .collect();
     assert!(leftovers.is_empty(), "no import temporary was left behind");
+}
+
+/// Dotted names are not dot components: `a..b`, `.hidden` and a trailing
+/// dot are spellings a walk can produce, and only a whole component that is
+/// `.` or `..` is refused.
+#[test]
+fn import_accepts_dotted_names_that_are_not_dot_components() {
+    let dir = TempDir::new("girsync_cache_json", "dotted_names");
+    let dst = dir.join("imported-cache");
+    let meta = r#"{"type":"meta","version":4,"case_sensitive":true}"#;
+    let entry = |path: &str| {
+        format!(
+            r#"{{"type":"entry","path":"{path}","kind":"file","size":1,"mtime_ns":2,"hashes":[]}}"#
+        )
+    };
+    let stream = format!(
+        "{meta}\n{}\n{}\n{}\n",
+        entry("a..b"),
+        entry(".hidden/file.txt"),
+        entry("dir.with.dots/x.")
+    );
+    let stats = import_cache(Cursor::new(stream), &dst, false).unwrap();
+    assert_eq!(stats.entries, 3);
+    let after = CacheDb::open_record(&dst).unwrap();
+    assert!(after.get("a..b").unwrap().is_some());
+    assert!(after.get(".hidden/file.txt").unwrap().is_some());
+    assert!(after.get("dir.with.dots/x.").unwrap().is_some());
 }
 
 #[test]

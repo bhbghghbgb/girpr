@@ -163,8 +163,10 @@ pub fn export_cache<W: Write>(cache_path: &Path, mut out: W) -> Result<ExportSta
 /// Import NDJSON from `input` into a new redb cache at `cache_path`.
 ///
 /// The first line must be the meta line; the rest are entry lines. A missing
-/// or duplicate meta, a foreign version, a malformed line, a duplicate path
-/// and an invalid kind are all refused with the offending line number. Nothing
+/// or duplicate meta, a foreign version, a malformed line, a duplicate path,
+/// an impossible path (empty, absolute, backslashed, or carrying a `.`/`..`
+/// component), a duplicate algorithm name and an invalid kind are all
+/// refused with the offending line number. Nothing
 /// at `cache_path` is touched until the whole stream has been written, and
 /// then it is replaced in one rename. Set `force` to replace an existing file.
 pub fn import_cache<R: BufRead>(input: R, cache_path: &Path, force: bool) -> Result<ImportStats> {
