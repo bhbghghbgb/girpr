@@ -537,7 +537,17 @@ compared: `game_dir`, `jobs`, `chunk_window`, `backoff`, `hyp_base_override`,
 (the last four are read in `src/main.rs` before `into_ctx`). Changing any of
 those between sessions never rejects a resume or invalidates a record. A
 state file is a record of a session, not a second hand-maintained config
-surface.
+surface. On `--resume` the record is also checked for cross-field
+consistency before any of it takes effect: a selection recorded with
+`audio_explicit=false`, a non-default `repair_mode` recorded with
+`repair_mode_explicit=false`, non-canonical recorded audio, an unknown
+recorded repair mode and contradictory recorded run modes are usage errors
+(exit `1`) naming the fields, and the record is kept. Those pairings are
+ones a checked command line never writes — omitting `--audio` records an
+empty list with the bit clear, `--audio none` records an empty list with
+it set, and only the default `auto` is recorded with its bit clear.
+`plan_out_requested` needs no such rule: the bit records only that
+`--plan-out` was present, which composes with every other recorded field.
 
 **Target identity and a live roll.** Only the first gate discards the whole
 record; the second is scoped to one manifest.

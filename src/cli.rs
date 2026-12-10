@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 use clap::{Args as ClapArgs, Parser, ValueEnum};
-use girpr_audio_language::{CaseFold, normalize_audio_token};
+use girpr_audio_language::{AUDIO_LANGUAGES, CaseFold, normalize_audio_token};
 
 use crate::Biz;
 use crate::config::{RunCtx, validate_api_bases, validate_endpoint_base};
@@ -504,6 +504,14 @@ impl Args {
             Some(fp) => fp.repair_mode_explicit,
             None => self.repair_mode.is_some(),
         };
+        // Per-field parsing above trusts each recorded field on its own, so
+        // the combinations a checked command line can never produce are
+        // refused here, before any of them takes effect: a recorded field
+        // must not be able to smuggle in a meaning its explicitness bit
+        // denies. See `validate_recorded_consistency`.
+        if let Some(fp) = fp {
+            validate_recorded_consistency(fp, repair_mode)?;
+        }
         // The remaining output-affecting fields have the same names and
         // semantics in `Fingerprint` and in `Args`; one rule covers them all.
         macro_rules! resumed {
@@ -615,6 +623,66 @@ fn excessive_jobs_warning(requested: Option<usize>, available: usize) -> Option<
              adding throughput. --jobs bounds concurrent files, not worker threads"
         )
     })
+}
+
+/// Cross-field consistency of a recorded fingerprint — the combinations no
+/// product-written record can contain, because of how the checked command
+/// line derives each pair:
+///
+/// - `audio` with `audio_explicit=false` is never written: omitting
+///   `--audio` records an empty list with the bit clear (autodetect), and
+///   any typed selection — `--audio none` included — records the bit set.
+///   Resuming the smuggled shape would parse the codes, then ignore them
+///   and autodetect instead, silently doing neither thing the record says.
+/// - A non-default `repair_mode` with `repair_mode_explicit=false` is never
+///   written: the default `auto` is what an unflagged run records (bit
+///   clear, no `SUMMARY repair_mode=` key), and any typed mode — `auto`
+///   included — records the bit set. Resuming the smuggled shape would
+///   apply the mode while suppressing the key that reports it.
+/// - `audio` itself is stored as sorted canonical codes. Parseable but
+///   non-canonical spellings (`"none"`, an alias, upper case, a padded
+///   token, duplicates, wrong order) are not a product-written record —
+///   nothing a later `fingerprint_of` reproduces — so they are refused
+///   here by name instead of being silently rewritten into a different
+///   record than the one that was resumed.
+///
+/// `plan_out_requested` needs no rule of its own: the bit records only that
+/// `--plan-out` was present, which composes with every other recorded
+/// field, so both values are producible beside any of them.
+fn validate_recorded_consistency(
+    fp: &girpr_fast_resume::Fingerprint,
+    repair_mode: RepairMode,
+) -> Result<()> {
+    if !fp.audio_explicit && !fp.audio.is_empty() {
+        bail!(
+            "--resume cannot use recorded audio {:?} with audio_explicit=false: a \
+             recorded selection is explicit; false beside a non-empty list would \
+             silently run as autodetect and ignore the recorded codes",
+            fp.audio
+        );
+    }
+    if !fp.repair_mode_explicit && repair_mode != RepairMode::Auto {
+        bail!(
+            "--resume cannot use recorded repair mode '{}' with \
+             repair_mode_explicit=false: only the default 'auto' is recorded \
+             without the explicit bit; a non-default mode recorded that way \
+             would apply while suppressing its SUMMARY key",
+            fp.repair_mode
+        );
+    }
+    let canonical = fp
+        .audio
+        .iter()
+        .all(|a| AUDIO_LANGUAGES.iter().any(|(code, _)| code == a));
+    let sorted_unique = fp.audio.windows(2).all(|pair| pair[0] < pair[1]);
+    if !canonical || !sorted_unique {
+        bail!(
+            "--resume cannot use recorded audio {:?}: recorded audio must be \
+             sorted canonical codes, as a product-written record stores them",
+            fp.audio
+        );
+    }
+    Ok(())
 }
 
 /// Split the repeatable `--audio` values into a canonical language set.
@@ -1487,6 +1555,203 @@ mod tests {
             .to_string();
         assert!(err.contains("bad glob '['"), "{err}");
         assert!(scratch.join(girpr_fast_resume::STATE_FILE).is_file());
+    }
+
+    /// Resume a record seeded from `fp` in a fresh scratch install.
+    fn resume_from(fp: &girpr_fast_resume::Fingerprint) -> Result<RunCtx> {
+        use girpr_fast_resume::{CONFIG_REVISION, STATE_VERSION};
+        let scratch = girpr_tempdir::TempDir::new("girpr_cli_resume", "consistency");
+        seed_state(&scratch, fp, STATE_VERSION, CONFIG_REVISION);
+        let dir = scratch.to_string_lossy().into_owned();
+        Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
+            .expect("the record itself parses")
+            .into_ctx()
+    }
+
+    /// A hand-built record can pair a value with the explicitness bit that
+    /// denies it in ways no checked command line produces: a selection
+    /// recorded as not explicit would be parsed and then ignored in favour
+    /// of autodetect, and a non-default repair mode recorded as not
+    /// explicit would apply while suppressing the `SUMMARY` key that
+    /// reports it. Both are usage errors naming the pair, and the refused
+    /// record stays on disk for inspection — the same discipline as
+    /// contradictory recorded run modes.
+    #[test]
+    fn inconsistent_recorded_explicit_bits_are_usage_errors() {
+        use girpr_fast_resume::{CONFIG_REVISION, STATE_VERSION};
+
+        let mut cases: Vec<(&str, girpr_fast_resume::Fingerprint, Vec<&str>)> = Vec::new();
+
+        let mut fp = recorded_fingerprint();
+        fp.audio = vec!["en-us".to_string()];
+        fp.audio_explicit = false;
+        cases.push((
+            "selection recorded as not explicit",
+            fp,
+            vec!["recorded audio", "audio_explicit=false", "autodetect"],
+        ));
+
+        for mode in ["temp", "inplace", "discard"] {
+            let mut fp = recorded_fingerprint();
+            fp.repair_mode = mode.to_string();
+            fp.repair_mode_explicit = false;
+            cases.push((
+                "non-default mode recorded as not explicit",
+                fp,
+                vec!["recorded repair mode", mode, "repair_mode_explicit=false"],
+            ));
+        }
+
+        // Parseable, but not the sorted canonical form a product-written
+        // record stores: each would be silently rewritten into a different
+        // fingerprint than the one that was resumed.
+        for audio in [
+            vec!["none".to_string()],
+            vec!["english".to_string()],
+            vec!["EN-US".to_string()],
+            vec![" en-us".to_string()],
+            vec!["en-us".to_string(), "en-us".to_string()],
+            vec!["ja-jp".to_string(), "en-us".to_string()],
+        ] {
+            let mut fp = recorded_fingerprint();
+            fp.audio_explicit = true;
+            fp.audio = audio;
+            cases.push((
+                "non-canonical recorded audio",
+                fp,
+                vec!["recorded audio", "canonical"],
+            ));
+        }
+
+        for (label, fp, wants) in cases {
+            let scratch = girpr_tempdir::TempDir::new("girpr_cli_resume", "inconsistent");
+            seed_state(&scratch, &fp, STATE_VERSION, CONFIG_REVISION);
+            let dir = scratch.to_string_lossy().into_owned();
+            let err = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
+                .expect("the record itself parses")
+                .into_ctx()
+                .expect_err(&format!("{label} must be refused"))
+                .to_string();
+            for want in wants {
+                assert!(err.contains(want), "{label}: expected {want:?} in {err}");
+            }
+            assert!(
+                scratch.join(girpr_fast_resume::STATE_FILE).is_file(),
+                "{label}: a refused record is kept for inspection"
+            );
+        }
+    }
+
+    /// A recorded repair mode is a known value or the record is refused by
+    /// name — exact lowercase spellings only, the same case rule the typed
+    /// flag applies through its value enum.
+    #[test]
+    fn an_unknown_recorded_repair_mode_is_a_usage_error() {
+        for mode in ["sideways", "TEMP", "", "temp "] {
+            let mut fp = recorded_fingerprint();
+            fp.repair_mode = mode.to_string();
+            fp.repair_mode_explicit = true;
+            let err = resume_from(&fp)
+                .expect_err(&format!("recorded mode {mode:?} must be refused"))
+                .to_string();
+            assert!(
+                err.contains(&format!("recorded repair mode '{mode}'")),
+                "{mode:?}: {err}"
+            );
+        }
+    }
+
+    /// Every explicitness pairing a checked command line can produce is
+    /// accepted with the meaning it was written with: no `--audio`
+    /// (empty, bit clear) is autodetect, `--audio none` (empty, bit set)
+    /// is explicit game-only, a selection is explicit, an unflagged
+    /// `--repair-mode` is the default with the bit clear, and a typed
+    /// `--repair-mode auto` is the default with the bit set.
+    #[test]
+    fn every_producible_explicitness_pairing_resumes() {
+        let mut fp = recorded_fingerprint();
+        fp.audio = Vec::new();
+        fp.audio_explicit = false;
+        let ctx = resume_from(&fp).expect("autodetect resumes");
+        assert!(!ctx.audio_explicit && ctx.audio.is_empty());
+
+        let mut fp = recorded_fingerprint();
+        fp.audio = Vec::new();
+        fp.audio_explicit = true;
+        let ctx = resume_from(&fp).expect("explicit game-only resumes");
+        assert!(ctx.audio_explicit && ctx.audio.is_empty());
+
+        let mut fp = recorded_fingerprint();
+        fp.audio = vec!["en-us".to_string(), "ja-jp".to_string()];
+        fp.audio_explicit = true;
+        let ctx = resume_from(&fp).expect("an explicit selection resumes");
+        assert!(ctx.audio_explicit);
+        assert_eq!(ctx.audio.len(), 2);
+        assert!(ctx.audio.contains("en-us") && ctx.audio.contains("ja-jp"));
+
+        for (mode, explicit, want) in [
+            ("auto", false, RepairMode::Auto),
+            ("auto", true, RepairMode::Auto),
+            ("inplace", true, RepairMode::Inplace),
+            ("temp", true, RepairMode::Temp),
+            ("discard", true, RepairMode::Discard),
+        ] {
+            let mut fp = recorded_fingerprint();
+            fp.repair_mode = mode.to_string();
+            fp.repair_mode_explicit = explicit;
+            let ctx = resume_from(&fp).unwrap_or_else(|e| panic!("{mode}/{explicit}: {e}"));
+            assert_eq!(ctx.repair_mode, want, "{mode}/{explicit}");
+            assert_eq!(ctx.repair_mode_explicit, explicit, "{mode}/{explicit}");
+        }
+    }
+
+    /// A record written from a checked command line resumes unchanged:
+    /// `fingerprint_of` of the resumed config is the record that was
+    /// seeded, field for field — `plan_out_requested` included, whose
+    /// path is the one thing deliberately not restored. This is the
+    /// round-trip `prepare` re-validates, so every pairing above is
+    /// exercised here in the form the product actually writes.
+    #[test]
+    fn product_written_records_round_trip_through_resume_unchanged() {
+        use crate::repair::session::fingerprint_of;
+        use girpr_fast_resume::{CONFIG_REVISION, STATE_VERSION};
+
+        let cases: &[&[&str]] = &[
+            &[],
+            &["--audio", "none"],
+            &["--audio", "ja-jp", "--audio", "en-us"],
+            &["--repair-mode", "auto"],
+            &["--repair-mode", "temp"],
+            &["--plan-out", "plan.json"],
+            &[
+                "--audio",
+                "en-us",
+                "--repair-mode",
+                "discard",
+                "--include",
+                "./game/*.dat",
+                "--exclude",
+                "game//skip.dat",
+                "--plan-out",
+                "plan.json",
+            ],
+        ];
+        for extra in cases {
+            let typed = parse(extra).into_ctx().unwrap();
+            let fp = fingerprint_of(&typed);
+            let scratch = girpr_tempdir::TempDir::new("girpr_cli_resume", "roundtrip");
+            seed_state(&scratch, &fp, STATE_VERSION, CONFIG_REVISION);
+            let dir = scratch.to_string_lossy().into_owned();
+            let resumed = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
+                .expect("resume needs no output flags")
+                .into_ctx()
+                .unwrap_or_else(|e| panic!("{extra:?} must resume: {e}"));
+            assert_eq!(fingerprint_of(&resumed), fp, "{extra:?}");
+            assert!(
+                scratch.join(girpr_fast_resume::STATE_FILE).is_file(),
+                "{extra:?}: a successful resume keeps the record"
+            );
+        }
     }
 
     /// An empty `--game-path` joins every relative read onto the current
