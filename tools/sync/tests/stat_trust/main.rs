@@ -81,7 +81,7 @@ use girsync::{CommonOpts, cmd_compare, cmd_compare_self, cmd_sync, cmd_update};
 /// after this rebuild in which a sibling could otherwise cache a callsite as
 /// `never()` again.
 fn run_logged(args: &[String]) -> (i32, String) {
-    let (code, stderr, ()) = run_logged_with(args, || {});
+    let (code, stderr, ()) = run_logged_with(args, &[], || {});
     (code, stderr)
 }
 
@@ -124,7 +124,20 @@ fn keep_callsites_interested() {
 /// registered dispatcher — the condition under which `tracing` caches that new
 /// callsite as `Interest::never()` and silently drops the event. See
 /// [`scoped_warn_capture_sees_a_callsite_registered_by_a_sibling_thread`].
-fn run_logged_with<T>(args: &[String], inside: impl FnOnce() -> T) -> (i32, String, T) {
+///
+/// `env` carries the log settings for this run as data (the log seams
+/// `common::logged_plan` honours; `&[]` at the current call sites, so the
+/// plan's log settings are exactly the parsed CLI fields plus the defaults).
+/// The plan is resolved through that explicit seam rather than the
+/// production plan path, which reads `GIRSYNC_LOG_FILE`,
+/// `GIRSYNC_LOG_FILE_LEVEL` and `RUST_LOG` from the process environment: a
+/// polluted test shell must not be able to redirect this helper's log file
+/// or change its file level.
+fn run_logged_with<T>(
+    args: &[String],
+    env: &[(&str, &str)],
+    inside: impl FnOnce() -> T,
+) -> (i32, String, T) {
     use clap::Parser;
     use girsync::cli::Cli;
 
@@ -134,12 +147,7 @@ fn run_logged_with<T>(args: &[String], inside: impl FnOnce() -> T) -> (i32, Stri
         Cli::try_parse_from(argv).expect("valid CLI args")
     };
     let cli = make_cli();
-    let plan = girsync::plan(
-        cli.log_level,
-        cli.log_file_level,
-        cli.log_file.as_deref(),
-        cli.no_log_file,
-    );
+    let plan = common::logged_plan(&cli, env);
     // A spawned child got a fresh cache per process; keep the in-memory
     // registry from leaking across runs that share a path. The backend rides
     // on the hooks value, so a sibling under threaded `cargo test` cannot
@@ -193,7 +201,7 @@ fn scoped_warn_capture_sees_a_callsite_registered_by_a_sibling_thread() {
     let d = dir.display().to_string();
 
     let (_code, stderr, ()) =
-        run_logged_with(&["update".to_string(), "--dir".to_string(), d], || {
+        run_logged_with(&["update".to_string(), "--dir".to_string(), d], &[], || {
             // Register the callsite from a thread with no subscriber, after the
             // scoped Dispatch and the rebuild are installed. No new Dispatch is
             // created after this, so nothing heals the cached interest.

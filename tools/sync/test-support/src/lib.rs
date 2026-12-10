@@ -822,6 +822,46 @@ fn keep_callsites_interested() {
     });
 }
 
+/// Resolve a log plan from a parsed CLI and explicit log settings.
+///
+/// `env` carries the log seams as data (`GIRSYNC_LOG_FILE`,
+/// `GIRSYNC_LOG_FILE_LEVEL`, `RUST_LOG`); each one goes into an
+/// [`EnvOptions`](girsync::girpr_log::EnvOptions) and the plan is resolved
+/// through the same `LogPlan::resolve` the shared runner uses, so the plan
+/// is a function of `cli` and `env` alone. Nothing is read from the process
+/// environment for the plan: an ambient shell export of the log variables
+/// cannot redirect the log file or change its level. Keys other than the
+/// three log seams are ignored here — the `GIRSYNC_TEST_*` hooks are
+/// [`run_args_logged`]'s to apply (and to refuse unknown keys over).
+pub fn logged_plan(cli: &Cli, env: &[(&str, &str)]) -> girsync::girpr_log::LogPlan {
+    let mut env_opts = girsync::girpr_log::EnvOptions::default();
+    for (key, value) in env {
+        match *key {
+            "GIRSYNC_LOG_FILE" => env_opts.log_file = Some(PathBuf::from(value)),
+            "GIRSYNC_LOG_FILE_LEVEL" => match Level::parse(value) {
+                Ok(level) => env_opts.file_level = Some(level),
+                Err(e) => env_opts
+                    .warnings
+                    .push(format!("GIRSYNC_LOG_FILE_LEVEL: {e}")),
+            },
+            "RUST_LOG" => env_opts.rust_log = Some((*value).to_string()),
+            _ => {}
+        }
+    }
+
+    girsync::girpr_log::install::emit_env_warnings(&mut std::io::stderr(), "WARN", &env_opts);
+    girsync::girpr_log::LogPlan::resolve(
+        "girsync",
+        girsync::girpr_log::LogOptions {
+            console_level: cli.log_level,
+            file_level: cli.log_file_level,
+            log_file: cli.log_file.clone(),
+            no_log_file: cli.no_log_file,
+        },
+        env_opts,
+    )
+}
+
 /// Parse argv and run the CLI in-process under a scoped copy of the binary's
 /// tracing stack, with the console rendered into a returned buffer.
 ///
@@ -851,18 +891,11 @@ where
     let argv = girpr_cli::argv_with_program("girsync", args);
     let cli = Cli::try_parse_from(argv).expect("valid CLI args");
 
-    let mut env_opts = girsync::girpr_log::EnvOptions::default();
     let mut hooks = TestHooks::from_env().with_test_cache(TestCacheBackend::File);
     for (key, value) in env {
         match *key {
-            "GIRSYNC_LOG_FILE" => env_opts.log_file = Some(PathBuf::from(value)),
-            "GIRSYNC_LOG_FILE_LEVEL" => match Level::parse(value) {
-                Ok(level) => env_opts.file_level = Some(level),
-                Err(e) => env_opts
-                    .warnings
-                    .push(format!("GIRSYNC_LOG_FILE_LEVEL: {e}")),
-            },
-            "RUST_LOG" => env_opts.rust_log = Some((*value).to_string()),
+            // The log seams are resolved as data by `logged_plan` below.
+            "GIRSYNC_LOG_FILE" | "GIRSYNC_LOG_FILE_LEVEL" | "RUST_LOG" => {}
             "GIRSYNC_TEST_CACHE" => {
                 hooks = hooks.with_test_cache(if *value == "memory" {
                     TestCacheBackend::Memory
@@ -902,17 +935,7 @@ where
         }
     }
 
-    girsync::girpr_log::install::emit_env_warnings(&mut std::io::stderr(), "WARN", &env_opts);
-    let plan = girsync::girpr_log::LogPlan::resolve(
-        "girsync",
-        girsync::girpr_log::LogOptions {
-            console_level: cli.log_level,
-            file_level: cli.log_file_level,
-            log_file: cli.log_file.clone(),
-            no_log_file: cli.no_log_file,
-        },
-        env_opts,
-    );
+    let plan = logged_plan(&cli, env);
     let console = SharedBuffer::default();
     let (subscriber, _guard) = girsync::subscriber_for(&plan, console.clone());
     let out = tracing::subscriber::with_default(subscriber, || {
