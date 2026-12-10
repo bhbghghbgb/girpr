@@ -358,7 +358,7 @@ pub fn sync_mtime(source: &Path, target: &Path) {
 const SPAWN_FORWARDED: &[&str] = &["PATH", "SystemRoot", "GIRPR_TEST_NO_FSYNC"];
 
 /// The environment for a spawned binary under test: the forwarded parent
-/// variables ([`SPAWN_FORWARDED`]) plus `pins`, which replace any forwarded
+/// variables (`SPAWN_FORWARDED`) plus `pins`, which replace any forwarded
 /// variable they name. Nothing else from `parent` survives.
 ///
 /// Pure, so the forwarding rule is pinned against a synthetic parent rather
