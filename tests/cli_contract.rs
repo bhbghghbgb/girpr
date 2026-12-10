@@ -712,6 +712,16 @@ fn chunk_window_defaults_to_four_and_is_bounded() {
     .expect("eight is in range");
     assert_eq!(raised.chunk_window, 8);
 
+    let ceiling = Args::parse_from(
+        ["girpr"]
+            .into_iter()
+            .chain(base)
+            .chain(["--chunk-window", "16"]),
+    )
+    .into_ctx()
+    .expect("the exact maximum is in range");
+    assert_eq!(ceiling.chunk_window, 16);
+
     let zero = base
         .iter()
         .copied()
