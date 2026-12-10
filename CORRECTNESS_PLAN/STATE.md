@@ -47,7 +47,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 36 | Remove wall-clock verdicts from girpr tests | T-01, T-02 (tests), T-05 | pending review | Fix reported; awaiting checkpoint review |
 | 37 | Env isolation that holds under both test runners | T-03, T-04 | pending review | Fix reported; awaiting checkpoint review |
 | 38 | Shared test caches: reclamation and key completeness | T-06, T-12 | pending review | Fix reported; awaiting checkpoint review |
-| 39 | Sync cache wire pin, migration, pinned-surprise semantics | T-07…T-09, T-15 | pending | Decision points in task file |
+| 39 | Sync cache wire pin, migration, pinned-surprise semantics | T-07…T-09, T-15 | pending review | Fix reported; decision points resolved by implementing session (meta marker via dual-read, no version bump; previous-version migration); awaiting checkpoint review |
 | 40 | Capture gzip bound, fetcher edges, uncovered tool surfaces | T-10, T-13, T-02 (tools), T-14 | pending | |
 | 41 | Documentation drift sweep and cross-cutting pattern re-grep | D-01…D-11 | pending | Runs last on purpose |
 | 42 | Bound unbounded local whole-file reads | — | pending | Promoted by follow-up triage (FU-3) |
@@ -212,6 +212,9 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-149 | 38 | In-process manifest cache still keyed by path alone relying on per-bundle immutability contract; mid-process same-path replacement would need digest/stat-checked key | open |
 | FU-150 | 38 | Bundle key hashes path-dependency closure only, not Cargo.lock/toolchain/registry versions; pure registry-dep bump changing capture bytes could reuse bundle | open |
 | FU-151 | 38 | Staging trees from killed publishers (no lock file) deliberately never swept; manual cleanup remains | open |
+| FU-152 | 39 | POSIX cache with literal-backslash filename exports but cannot re-import (backslash keys refused by design); platform-scoped path grammar only if roundtrip ever matters | open |
+| FU-153 | 39 | Stronger claim disposal on removal failure (rename stuck claim aside under working prefix so bound never counts it) | open |
+| FU-154 | 39 | Eagerly rewrite legacy bare meta rows during read/write open fast path so dual-read branch could eventually retire; currently lives until incidental rewrite | open |
 | FU-139 | 35 | Consider whether sync copy guard should treat unmeasured link count on no-primitive platforms as fail-closed; leaf reports inert count today | open |
 | FU-140 | 34 review | Hard-stop stderr log line prints settled figure at stop time; after verified-write refund wording can read as crossing amount; consider figure-neutral log wording | open |
 | FU-119 | 29 review | Consider restricting StateWrite pinning to construction-time; mid-handle pin and explicit flush can split a pinned batch (production uses safe constructor) | open |
