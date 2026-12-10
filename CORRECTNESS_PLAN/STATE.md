@@ -83,7 +83,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 17 | 41 + final sweep | reviewing | Task 41 fixed in review; follow-ups phase (§7) triage next, then final sweep |
 | 18 | 42–43 promoted follow-ups | done | Task 42 fixed in review; task 43 accepted, skips confirmed |
 | 19 | 44–50 promoted follow-ups | pending | Batching decided in follow-ups phase (§7); implement-now follow-ups run as direct sessions before these |
-| 20 | Implement-now follow-ups batch | reviewing | Split into two reviews by area: FU-7/53/99/131/134/142/143, then FU-145/146/148/153/164/165 (batch diff large) |
+| 20 | Implement-now follow-ups batch | reviewing | Split into two reviews by area: FU-7/53/99/131/134/142/143 reviewed (FU-7 fixed in review), FU-145/146/148/153/164/165 pending (batch diff large) |
 
 ## Follow-ups
 
@@ -95,7 +95,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-4 | 02 | Optional Content-Length early reject for capped bodies (bandwidth only, not memory); not done inline | dropped |
 | FU-5 | 01–02 review | Complete the dispatcher transport cap sizing comment enumeration (dispatcher query envelope also traverses it); doc-only, not done inline | dropped |
 | FU-6 | 01–02 review | Watch JSON wrapper cap headroom if the deprecated-files list grows toward it; clean fatal on breach, revisit per-route sizing only then | dropped |
-| FU-7 | 03 | Apply entry-count bound to capture tool's chunk/patch protobuf decode; not done inline | open |
+| FU-7 | 03 | Apply entry-count bound to capture tool's chunk/patch protobuf decode; not done inline | done |
 | FU-172 | FU-7 | Wire-walk now exists in both programs with different error types; extract to mechanics leaf only if a third consumer needs it | open |
 | FU-173 | FU-7 | Fetch-level integration test (loopback zstd bomb through capture()) would pin network wiring end to end; ordering currently pinned at decode seam | open |
 | FU-8 | 03 | Consider charging manifest entry counts (not only hint bytes) in fan-out budget; not done inline | dropped |
@@ -143,7 +143,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-50 | 11 review | Pin/document clean-base precondition for build_query_url (no query/fragment in base) or handle such bases deliberately; unreachable in-tree | dropped |
 | FU-51 | 12 | Pin charge-failure landing shape for backward copy walk if that behaviour should be contractual; not done inline | dropped |
 | FU-52 | 12 | Explicit guard + test for empty-piece-buffer edge in copy_within_bounded instead of emergent short-copy bail; not done inline | dropped |
-| FU-53 | 12 | Table test for backward copy path with short-write handle to pin write_all draining specifically; not done inline | open |
+| FU-53 | 12 | Table test for backward copy path with short-write handle to pin write_all draining specifically; not done inline | done |
 | FU-174 | FU-53 | Charge-refusal pin on backward branch (refused charge stops before that piece lands, mirroring forward-path test) | open |
 | FU-175 | FU-53 | Short-writing-handle pin for zero_bounded contiguous write_all run | open |
 | FU-54 | 13 | Promotion DigestUnavailable keeps temp (no verdict reached), unlike sketch any-final-gate-failure wording; confirm retention intended at review | dropped |
@@ -183,7 +183,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-92 | 23 | Lossy path-key residual umbrella: byte-exact path-key type only if non-UTF-8 install trees become a real concern (pinning test already designed to fail loudly); includes byte-exact AV relocation for non-UTF-8 names (currently safely left in place) and the other lossy-rel walk sites in purge/audio keys | dropped |
 | FU-93 | 24 | Broader resume-record cross-field validation (recorded explicitness bits vs values); remaining territory beyond mode conflicts | dropped |
 | FU-94 | 24 | Consider pipeline-level mode guard for direct RunCtx library callers if library contract wants invariant there | dropped |
-| FU-99 | 23-24 review | Pin combined BOM-plus-comment-suffixed [General] header case in config.ini tests permanently (probed passing in review) | open |
+| FU-99 | 23-24 review | Pin combined BOM-plus-comment-suffixed [General] header case in config.ini tests permanently (probed passing in review) | done |
 | FU-176 | FU-99 | Extend writer pin to #-suffixed BOM'd [General] header for symmetry with reader test (writer covers ";" only) | open |
 | FU-95 | 24 | Historical research doc still describes old no-conflict behaviour; annotate as superseded rather than rewrite | dropped |
 | FU-96 | 25 | Reject query/fragment in endpoint base; absolute+host rule currently admits them producing nonsense joins | dropped |
@@ -207,21 +207,21 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-127 | 33 | Injectable scan-per-file seam would let girpr-level test pin scan arm payload directly; not done inline | dropped |
 | FU-128 | 33 | Panicking future constructor may leave caller FnMut state poisoned for later items; doc note if future caller relies on constructor state | dropped |
 | FU-129 | 33 | Cross-version-stable panic payload naming would need explicit downcast registry; disproportionate, noted only | dropped |
-| FU-131 | 32-33 review | Route remaining direct JoinError formatting sites outside async-join window through join_failure for consistent label/non-string marker; low severity | open |
+| FU-131 | 32-33 review | Route remaining direct JoinError formatting sites outside async-join window through join_failure for consistent label/non-string marker; low severity | done |
 | FU-177 | FU-131 | Decide whether discard-only JoinError sites (fast-resume stat guard, metadata drain) should log lost task via join_failure instead of silent safe-direction treatment | open |
 | FU-178 | FU-131 | Consider grep/test guard against formatting JoinError with Display outside leaf so new sites don't reintroduce generic-label text | open |
 | FU-132 | 32–33 review | Optionally require path facts in post-write lock-body re-verification on unix/windows; closes deleted-path-plus-relink contrivance needing install write access | dropped |
 | FU-133 | 34 | Refund write-meter charges when publish fails after successful pre-publish charge (IO failure in publish_verified); needs charged-bytes plumbing | open |
-| FU-134 | 34 | Audit persistent_repaired field doc ("assets whose digest gate passed") vs repair tally counting only downloaded-and-published assets | open |
+| FU-134 | 34 | Audit persistent_repaired field doc ("assets whose digest gate passed") vs repair tally counting only downloaded-and-published assets | done |
 | FU-135 | 34 | Split verify_persistent return into asset-bad vs mirror/marker-bad only if machine consumers need asset-only counts; currently counts all three, documented | dropped |
 | FU-136 | 35 | If lock-identity work revisits same-file handles, give held-handle Identity a way to express zero-index unknown case; incl. girsync held-handle identity (same zero-index equality) | dropped |
 | FU-137 | 35 | Manual/out-of-band sweeper for leftover test temp dirs from killed runs, and async TempDir cleanup for large trees, only if test latency justifies | dropped |
 | FU-138 | 35 | Key diagnostics records by run rather than thread only if same-thread second run without take ever needs distinguishing | dropped |
 | FU-141 | 35 review | Optionally warn/debug-assert when disk table shorter than plan it documents; today falls back silently per file (in-module/cloned-plan only) | dropped |
-| FU-142 | 36 | Remove wall-clock spin waits from tests (cli_contract elapsed asserts; sync output.rs yield_now poll replaced with park/sleep poll) | open |
+| FU-142 | 36 | Remove wall-clock spin waits from tests (cli_contract elapsed asserts; sync output.rs yield_now poll replaced with park/sleep poll) | done |
 | FU-179 | FU-142 | Copy-gate 30s timeout makes concurrent case take ~31s; injectable test timeout only if suite time matters | open |
 | FU-180 | FU-142 | Repo-wide sweep for other wall-clock verdicts in tests to confirm nothing similar remains; only scoped sites validated | open |
-| FU-143 | 36 | ScriptedServer doc says dropping stops wiremock server before returning, but listener still accepts connections immediately after drop; reconcile wording with async shutdown | open |
+| FU-143 | 36 | ScriptedServer doc says dropping stops wiremock server before returning, but listener still accepts connections immediately after drop; reconcile wording with async shutdown | done |
 | FU-181 | FU-143 | Committed test pinning dropped ScriptedServer may still answer / port reused, so wiremock pooling changes surface visibly | open |
 | FU-182 | FU-143 | Audit ScriptedServer callers for implicit reliance on port being closed after drop | open |
 | FU-144 | 37 | In-process girpr tests via Args::into_ctx read ambient GIRPR_*_BASE in test process and fail under polluted shell; needs production env-injection seam | open |
@@ -253,6 +253,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-191 | FU-164 | Symmetric write timeout on mock response write for client that sends request but never reads | open |
 | FU-165 | 41 | Validate whether plan filter exact-string blacklist lookup (mirrored in manifest validator) should be path_key-keyed like purge keep set | open |
 | FU-192 | FU-165 | Check whether RepairPlan::filter exact-string keep lookup should also meet callers under path_key; keep set built from plan rels may already be consistent | open |
+| FU-193 | FU-7 review | Apply tenth-varint-byte <<63 shift fix to pre-existing product fetch wire walk (app/fetch sophon stream read_wire_varint) with pinning test; capture copy already fixed | open |
 | FU-166 | 41 | Validate whether fast-resume recorder exact-string row sets behave correctly if manifest changes a path's case between sessions | dropped |
 | FU-167 | 41 review | Validate whether LocalChunkMap should be path_key-keyed (exact cleaned rel today; consequence is missed reuse only, MD5 gates protect correctness) | dropped |
 | FU-168 | 42 | Audit capture/sync tools' own local whole-file reads under same defect class; not reachable from product runs, left alone | open |
