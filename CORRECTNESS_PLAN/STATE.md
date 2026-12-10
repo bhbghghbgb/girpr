@@ -27,7 +27,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 16 | `--check-only --scan` must not trust stale digests blindly | R-05, T-11 | done | Decision point confirmed at review: reuse scan verdict only behind stat guard, else fresh hash |
 | 17 | Writer fallbacks, special files, durability decision | R-08…R-11 | pending review | Separable fixes reported; durability sub-item blocked-on-decision (FU-64); awaiting checkpoint review |
 | 18 | Dangling-link escape in `contained_join` | P-01 | pending review | Fix reported; awaiting checkpoint review |
-| 19 | Stale sweep: case-folded exemption, keep-set, delete ceiling | P-02, P-09, P-10 | pending | |
+| 19 | Stale sweep: case-folded exemption, keep-set, delete ceiling | P-02, P-09, P-10 | pending review | Fix reported; awaiting checkpoint review |
 | 20 | Persistent placement/relocation case determinism | P-03, P-14 | pending | |
 | 21 | Post-phase scope checks and overwrite safety | P-04, P-05, P-07 | pending | |
 | 22 | Purge keep-set balance: hotfix assets vs over-kept orphans | P-06, P-11 | pending | Decision point in task file |
@@ -62,7 +62,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 5 | 09–11 | done | Split into two reviews by area: task 10 fixed in part A review; tasks 09 and 11 accepted as-is |
 | 6 | 12–13 | done | Both tasks accepted as-is |
 | 7 | 14–16 | done | Task 15 fixed in review; tasks 14 and 16 accepted, task 16 decision confirmed; warning sweep done after this checkpoint (zero warnings) |
-| 8 | 17–19 | pending | |
+| 8 | 17–19 | reviewing | Split into two reviews by area: tasks 17–18, then task 19 (batch diff large) |
 | 9 | 20–22 | pending | |
 | 10 | 23–25 | pending | Warning sweep due after this checkpoint |
 | 11 | 26–28 | pending | |
@@ -148,6 +148,10 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-69 | 18 | Consider dangling-link check in atomic-write guard as defence in depth for direct callers bypassing contained join; not done inline | open |
 | FU-70 | 18 | Ancestor-above-base swaps for canonical roots remain documented residual; handle-based open redesign would close join-to-write gap | open |
 | FU-71 | 18 | Cache re-check adds per-component stats on hits; timing sanity check only if join throughput becomes measurable | open |
+| FU-72 | 19 | Refresh stale-sweep ceiling node in REPAIR_FLOW (derived atlas; may be covered by documentation sweep) | open |
+| FU-73 | 19 | Consider charging stale total in plan-phase preflight instead of execute-phase sink; not done inline | open |
+| FU-74 | 19 | Cumulative run-wide delete bound vs per-pass is a contract decision beyond this task; not done inline | open |
+| FU-75 | 19 | clear_readonly leaf still follows symlinks for other callers; only the two delete sites guard locally | open |
 
 ## Standing notes
 
