@@ -53,7 +53,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 42 | Bound unbounded local whole-file reads | — | done | Fixed in review (interrupted reads retried in capped reader) |
 | 43 | Bound the wait for response headers | — | done | Accepted as-is; already-bounded sub-items confirmed |
 | 44 | Linux build break fix and Unix-only test leg | — | pending review | Build breaks fixed; Unix test execution blocked-on-environment (compile-checked only where possible); awaiting checkpoint review |
-| 45 | Ordered-tier copy read-failure fallback symmetry | — | pending | Promoted by follow-ups-phase triage (FU-76) |
+| 45 | Ordered-tier copy read-failure fallback symmetry | — | pending review | Fix reported; awaiting checkpoint review |
 | 46 | Refuse never-matching glob components | — | pending | Promoted by follow-ups-phase triage (FU-101) |
 | 47 | Remove test env seams from the shipped sync binary | — | pending | Promoted by follow-ups-phase triage (FU-113) |
 | 48 | Refund write-meter charges after a failed publish | — | pending | Promoted by follow-ups-phase triage (FU-133) |
@@ -253,6 +253,9 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-194 | FU-146 review | Align logged_plan empty/whitespace handling and warning wording with env_options if that seam is next touched; pre-existing divergence from extraction | open |
 | FU-195 | 44 | Run Unix-only tests on a real Linux host (util-path/lock nextest; girpr fifo cases in scan/check/temp) — not executed here, no Unix host/WSL/Docker available; root-crate Linux check also needs x86_64-linux-gnu-gcc for aws-lc-sys | open |
 | FU-196 | 44 | Consider CI leg (none exists in-tree) running Linux all-targets check plus Unix test commands so Unix-gated tests execute reproducibly | open |
+| FU-197 | 45 | Full Rig-level ordered-tier truncation test would need new fixture hook; helper-level test covers decision boundary meanwhile | open |
+| FU-198 | 45 | Temp path copy_reuse_pieces short/read fallbacks do not increment reuse_io_fallbacks (debug log only), unlike capture-stage failures; symmetry look | open |
+| FU-199 | 45 | Retire copy_within_bounded compat wrapper in favour of classified form alone only if leaf treated as purely internal | open |
 | FU-191 | FU-164 | Symmetric write timeout on mock response write for client that sends request but never reads | open |
 | FU-165 | 41 | Validate whether plan filter exact-string blacklist lookup (mirrored in manifest validator) should be path_key-keyed like purge keep set | done |
 | FU-192 | FU-165 | Check whether RepairPlan::filter exact-string keep lookup should also meet callers under path_key; keep set built from plan rels may already be consistent | dropped |
