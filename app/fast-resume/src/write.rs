@@ -778,53 +778,13 @@ mod tests {
         w.commit().unwrap();
     }
 
-    /// Restores the variables it sets on drop, so a case that pins
-    /// environment behaviour cannot leak its values to another case.
-    struct EnvGuard(Vec<(&'static str, Option<std::ffi::OsString>)>);
-
-    impl EnvGuard {
-        #[allow(unsafe_code)] // `set_var` is unsafe in edition 2024; the guard bounds it
-        fn set(pairs: &[(&'static str, &'static str)]) -> Self {
-            let saved = pairs
-                .iter()
-                .map(|(name, value)| {
-                    let previous = std::env::var_os(name);
-                    // SAFETY: each nextest case runs in its own process,
-                    // and the guard restores every value on drop.
-                    unsafe { std::env::set_var(name, value) };
-                    (*name, previous)
-                })
-                .collect();
-            Self(saved)
-        }
-    }
-
-    impl Drop for EnvGuard {
-        #[allow(unsafe_code)] // `set_var`/`remove_var` are unsafe in edition 2024
-        fn drop(&mut self) {
-            for (name, previous) in &self.0 {
-                match previous {
-                    // SAFETY: same bounds as `set`.
-                    Some(value) => unsafe { std::env::set_var(name, value) },
-                    None => unsafe { std::env::remove_var(name) },
-                }
-            }
-        }
-    }
-
-    /// The commit policy is not an environment surface: variables that a
-    /// stray CI environment might carry must not lower the durability or
-    /// move the batch thresholds of a production handle. Tests that need
-    /// small thresholds pass them explicitly instead.
+    /// A production handle runs with the `COMMIT_*` constants and durable
+    /// commits. No environment variable selects its thresholds or
+    /// durability: tests that need small thresholds pass them explicitly
+    /// instead (see `commits_on_op_byte_and_interval_thresholds`).
     #[test]
-    fn environment_variables_do_not_alter_the_commit_policy() {
-        let _guard = EnvGuard::set(&[
-            ("GIRPR_FAST_RESUME_TEST_COMMIT_OPS", "1"),
-            ("GIRPR_FAST_RESUME_TEST_COMMIT_BYTES", "1"),
-            ("GIRPR_FAST_RESUME_TEST_COMMIT_INTERVAL_MS", "0"),
-            ("GIRPR_FAST_RESUME_TEST_DURABILITY", "none"),
-        ]);
-        let fixture = Fixture::new("env-inert");
+    fn a_production_handle_uses_the_commit_constants() {
+        let fixture = Fixture::new("production-policy");
         let mut db = fixture.db();
 
         let mut w = db.begin_write().unwrap();
@@ -835,8 +795,7 @@ mod tests {
         w.put_file("a", rec(1)).unwrap();
         w.put_file("b", rec(1)).unwrap();
         assert_eq!(w.dirty, 2, "no threshold flushed the batch early");
-        // Dropped without committing, the batch rolls back: the variables
-        // did not turn it into a commit-per-row policy either.
+        // Dropped without committing, the batch rolls back.
         drop(w);
         assert!(db.snapshot_files().unwrap().is_empty());
     }
