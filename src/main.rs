@@ -6,7 +6,8 @@ use std::process::ExitCode;
 use clap::Parser;
 
 use girpr::{
-    Args, RunCtx, RunExit, flush_log, init_tracing, log_file_announcement, run as repair_run,
+    Args, RunCtx, RunExit, RunFailure, flush_log, init_tracing, log_file_announcement,
+    run as repair_run,
 };
 // The binary is a direct consumer of the report plane, not just of the facade's
 // re-export: an edit to repair leaves this crate and its tests cached.
@@ -39,11 +40,20 @@ fn main() -> ExitCode {
         Ok(c) => c,
         Err(e) => {
             // Post-parse validation failures are usage errors
-            // (`RunExit::Usage`, README / docs/02 §1).
-            tracing::error!("usage error: {e:#}");
-            eprintln!("ERROR {e:#}");
+            // (`RunExit::Usage`, README / docs/02 §1), with one typed
+            // exception: a `--resume` record that cannot be opened or read
+            // for I/O reasons arrives as a `RunFailure` inside the error
+            // and keeps the write class it was raised with.
+            let failure = RunFailure::from_context_error(e);
+            let label = if failure.exit_code == RunExit::Usage {
+                "usage error"
+            } else {
+                "error"
+            };
+            tracing::error!("{label}: {:#}", failure.source);
+            eprintln!("ERROR {:#}", failure.source);
             flush_log();
-            return exit_code(RunExit::Usage);
+            return exit_code(failure.exit_code);
         }
     };
 

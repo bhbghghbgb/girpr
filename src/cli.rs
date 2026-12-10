@@ -377,9 +377,31 @@ pub struct Args {
     pub sophon_base: Option<String>,
 }
 
+/// Build the error for a `--resume` record that could not be opened or read.
+///
+/// A missing record is the documented usage error (exit 1). Every other
+/// failure goes through the shared record classification: a corrupt or
+/// wrongly-versioned record is usage, while an I/O failure (permission,
+/// disk, a sidecar held by another run) is typed as the write class inside
+/// the error so the caller can recover it — the same split the repair
+/// phases apply when they open the record again.
+fn resume_record_error(context: &str, error: girpr_fast_resume::StateError) -> anyhow::Error {
+    use girpr_fast_resume::StateError;
+    if matches!(&error, StateError::Io(e) if e.kind() == std::io::ErrorKind::NotFound) {
+        anyhow::anyhow!("{context}: {error}")
+    } else {
+        anyhow::Error::new(crate::repair::session::record_failure(
+            format!("{context}: {error}"),
+            &error,
+        ))
+    }
+}
+
 impl Args {
-    /// Validate the raw flags into a [`RunCtx`]. Every failure here is a usage
-    /// error (exit 1), so the caller only has to pick the exit code.
+    /// Validate the raw flags into a [`RunCtx`]. Nearly every failure here is
+    /// a usage error (exit 1); the one exception is a `--resume` record that
+    /// cannot be opened or read for I/O reasons, which arrives typed (see
+    /// [`resume_record_error`]) for the caller to recover.
     pub fn into_ctx(self) -> Result<RunCtx> {
         // An empty `--game-path` is not "the current directory": joining onto
         // an empty base yields the relative path itself, so an unset script
@@ -442,10 +464,12 @@ impl Args {
         // own lock. Plain and `--fast-resume` runs never touch the file here.
         let recorded = if self.resume {
             let db = girpr_fast_resume::StateDb::open_existing(&self.game_path)
-                .map_err(|e| anyhow::anyhow!("--resume cannot open the recorded session: {e}"))?;
+                .map_err(|e| resume_record_error("--resume cannot open the recorded session", e))?;
             Some(
                 db.read_meta()
-                    .map_err(|e| anyhow::anyhow!("--resume cannot read the recorded session: {e}"))?
+                    .map_err(|e| {
+                        resume_record_error("--resume cannot read the recorded session", e)
+                    })?
                     .fingerprint,
             )
         } else {
@@ -1536,6 +1560,65 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("recorded biz 'unknown_channel'"), "{err}");
+    }
+
+    /// A resume record that cannot be opened for I/O reasons — a sidecar
+    /// held by another open, or one that cannot be created — is an
+    /// environment failure carrying the write class, while a missing
+    /// record stays the documented usage error. The message naming the
+    /// operation survives either way, and the record is kept.
+    #[test]
+    fn resume_record_io_failures_are_write_class_and_missing_stays_usage() {
+        use crate::config::{RunExit, RunFailure};
+        use girpr_fast_resume::{CONFIG_REVISION, STATE_VERSION, StateDb};
+
+        let recovered = |dir: &std::path::Path| {
+            let dir = dir.to_string_lossy().into_owned();
+            Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
+                .unwrap()
+                .into_ctx()
+                .expect_err("the record cannot be loaded")
+        };
+
+        // Missing: documented usage, recovered as such.
+        let missing = girpr_tempdir::TempDir::new("girpr_cli_resume", "io_missing");
+        let failure = RunFailure::from_context_error(recovered(missing.as_ref()));
+        assert_eq!(failure.exit_code, RunExit::Usage);
+        assert!(
+            format!("{failure:#}").contains("--resume cannot open"),
+            "{failure:#}"
+        );
+
+        let fp = recorded_fingerprint();
+
+        // Busy: another open holds the sidecar exclusively.
+        let busy = girpr_tempdir::TempDir::new("girpr_cli_resume", "io_busy");
+        seed_state(busy.as_ref(), &fp, STATE_VERSION, CONFIG_REVISION);
+        let held = StateDb::open_create(busy.as_ref()).unwrap();
+        let failure = RunFailure::from_context_error(recovered(busy.as_ref()));
+        assert_eq!(failure.exit_code, RunExit::Write);
+        assert!(
+            format!("{failure:#}").contains("--resume cannot open"),
+            "{failure:#}"
+        );
+        drop(held);
+        assert!(busy.join(girpr_fast_resume::STATE_FILE).is_file());
+
+        // I/O: a directory stands where the sidecar lock file belongs, so
+        // opening it fails before the database is even read.
+        let io = girpr_tempdir::TempDir::new("girpr_cli_resume", "io_sidecar");
+        seed_state(io.as_ref(), &fp, STATE_VERSION, CONFIG_REVISION);
+        let sidecar =
+            girpr_fast_resume::lock_sidecar_path(&girpr_fast_resume::state_path(io.as_ref()));
+        std::fs::remove_file(&sidecar).unwrap();
+        std::fs::create_dir(&sidecar).unwrap();
+        let failure = RunFailure::from_context_error(recovered(io.as_ref()));
+        assert_eq!(failure.exit_code, RunExit::Write);
+        assert!(
+            format!("{failure:#}").contains("--resume cannot open"),
+            "{failure:#}"
+        );
+        assert!(io.join(girpr_fast_resume::STATE_FILE).is_file());
     }
 
     #[test]

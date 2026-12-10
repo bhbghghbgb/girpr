@@ -42,7 +42,10 @@ define_exit_table! {
         Usage = 1,
         /// Metadata, manifest, or network failure.
         Metadata = 2,
-        /// A write or verification failure.
+        /// A write or verification failure, or an environment failure that
+        /// is neither a bad request nor a metadata/network failure (the
+        /// async runtime could not start, or the resume record could not
+        /// be opened, read or written for I/O reasons).
         Write = 3,
         /// `--check-only` found damage.
         CheckFailed = 4,
@@ -108,6 +111,21 @@ impl RunFailure {
         Self {
             exit_code: RunExit::Write,
             source: e.into(),
+        }
+    }
+
+    /// Recover the typed failure a context-building error carries, if any.
+    ///
+    /// `Args::into_ctx` reports through `anyhow` because nearly every
+    /// failure there is a usage error, but the `--resume` record load can
+    /// fail for I/O reasons that are not the caller's fault; that one arm
+    /// is raised as a typed `RunFailure` inside the `anyhow` error so its
+    /// class survives to the process boundary. An error carrying no typed
+    /// failure is a usage error, which is what every other arm is.
+    pub fn from_context_error(e: anyhow::Error) -> Self {
+        match e.downcast::<Self>() {
+            Ok(failure) => failure,
+            Err(e) => Self::usage(e),
         }
     }
 }
@@ -528,6 +546,26 @@ mod tests {
         for (number, status) in RunExit::ALL.into_iter().enumerate() {
             assert_eq!(status.code(), number as i32, "{status:?}");
         }
+    }
+
+    #[test]
+    fn a_context_error_recovers_its_typed_class_or_defaults_to_usage() {
+        // A plain context-building error is a usage error; the message is
+        // the caller's, unchanged.
+        let plain = RunFailure::from_context_error(anyhow::anyhow!("--jobs must be >= 1"));
+        assert_eq!(plain.exit_code, RunExit::Usage);
+        assert_eq!(format!("{plain:#}"), "--jobs must be >= 1");
+
+        // A typed failure raised inside the context error (the resume
+        // record's I/O arm) keeps its class instead of flattening to usage.
+        let typed = RunFailure::from_context_error(anyhow::Error::new(RunFailure::write(
+            anyhow::anyhow!("--resume cannot open the recorded session: denied"),
+        )));
+        assert_eq!(typed.exit_code, RunExit::Write);
+        assert!(
+            format!("{typed:#}").contains("--resume cannot open"),
+            "{typed:#}"
+        );
     }
 
     #[test]
