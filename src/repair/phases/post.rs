@@ -775,6 +775,57 @@ fn copy_publish_with(
     Ok(())
 }
 
+/// How a destination file that already exists compares with the cache
+/// source about to replace it.
+#[derive(Debug, PartialEq, Eq)]
+enum ExistingTarget {
+    /// Nothing is in the way: the ordinary move applies. A non-file at the
+    /// destination (a directory, say) also lands here, so the rename/copy
+    /// failure path reports it exactly as it did before this comparison.
+    Absent,
+    /// Both files hold the same bytes: the destination is already correct
+    /// and the source is a duplicate.
+    Identical,
+    /// The sizes differ, or the sizes match and the digests do not.
+    Different,
+    /// The destination exists as a file but the comparison itself failed
+    /// (an unreadable source stat, a hashing read error): unproven bytes
+    /// must not replace it either.
+    Unverifiable(String),
+}
+
+/// Compare `target`, when a file already sits there, with `src`.
+///
+/// Size first — a length mismatch settles it without a read — then the
+/// whole-file MD5, the identity every other verified byte in the install is
+/// judged by. Only an existing file is read at all, so the ordinary move
+/// into an empty destination pays one stat.
+fn existing_target(src: &Path, target: &Path) -> ExistingTarget {
+    let target_meta = match std::fs::metadata(target) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return ExistingTarget::Absent,
+        Err(e) => return ExistingTarget::Unverifiable(e.to_string()),
+    };
+    if !target_meta.is_file() {
+        return ExistingTarget::Absent;
+    }
+    let src_meta = match std::fs::metadata(src) {
+        Ok(m) => m,
+        Err(e) => return ExistingTarget::Unverifiable(e.to_string()),
+    };
+    if src_meta.len() != target_meta.len() {
+        return ExistingTarget::Different;
+    }
+    match (
+        util::md5::md5_file_digest(src),
+        util::md5::md5_file_digest(target),
+    ) {
+        (Ok(a), Ok(b)) if a == b => ExistingTarget::Identical,
+        (Ok(_), Ok(_)) => ExistingTarget::Different,
+        (Err(e), _) | (_, Err(e)) => ExistingTarget::Unverifiable(format!("{e:#}")),
+    }
+}
+
 /// Move `audio_pkg_cache_dir/**/*` into `audio_pkg_res_dir`, Starward parity
 /// (`GameInstallService.ExecuteUpdateTaskAsnyc` / `ExecuteRepairTaskAsync`;
 /// `rg -n 'ExecuteUpdateTaskAsnyc|ExecuteRepairTaskAsync'
@@ -787,7 +838,9 @@ fn copy_publish_with(
 ///
 /// A scoped run does not relocate audio: a file whose source or destination is
 /// outside the scope is left alone, since moving it is a mutation of a path the
-/// scope may not have admitted.
+/// scope may not have admitted. A file already sitting at the destination was
+/// verified in place, so it is never replaced with uncompared cache bytes: an
+/// identical source deduplicates, a differing one is kept and warned about.
 ///
 /// `dry_run` logs the move and does none of it. The listing spells each entry
 /// with the same `/` rel the scope keys, not the host separator, so a nested
@@ -795,7 +848,8 @@ fn copy_publish_with(
 ///
 /// The summary line at the end is **derived from the outcomes**, not emitted
 /// because the function was reached: `moved` counts the sources that are gone
-/// from the cache (renamed, or copied and then removed) and `kept` counts the
+/// from the cache (renamed, copied and then removed, or deduplicated against
+/// an identical destination) and `kept` counts the
 /// ones still there. An empty cache and a move that was refused both end
 /// without a success claim.
 fn move_audio_cache(
@@ -943,6 +997,51 @@ fn move_audio_cache_with_mkdir(
                 "audio cache move: destination refused; source kept"
             );
             continue;
+        }
+        // A file already at the destination was repaired and verified in
+        // place; the cache source was not. Neither publish path may replace
+        // it with uncompared bytes — the rename replaces it silently where
+        // the host allows that, and the copy fallback replaces it by
+        // design — so the comparison runs before both. Identical bytes
+        // deduplicate (the source goes, the destination is untouched);
+        // different or unverifiable bytes keep both files and warn.
+        match existing_target(src, &target) {
+            ExistingTarget::Absent => {}
+            ExistingTarget::Identical => {
+                match std::fs::remove_file(src) {
+                    Ok(()) => moved += 1,
+                    Err(e) => {
+                        kept += 1;
+                        tracing::warn!(
+                            src = %src.display(),
+                            target = %target.display(),
+                            error = %e,
+                            "audio cache move: destination already holds the same bytes, \
+                             but the duplicate source could not be removed"
+                        );
+                    }
+                }
+                continue;
+            }
+            ExistingTarget::Different => {
+                kept += 1;
+                tracing::warn!(
+                    src = %src.display(),
+                    target = %target.display(),
+                    "audio cache move: destination exists with different bytes; source kept"
+                );
+                continue;
+            }
+            ExistingTarget::Unverifiable(e) => {
+                kept += 1;
+                tracing::warn!(
+                    src = %src.display(),
+                    target = %target.display(),
+                    error = %e,
+                    "audio cache move: destination bytes could not be compared; source kept"
+                );
+                continue;
+            }
         }
         // `rename` first (cheap, same volume); fall back to copy+remove when
         // the file is in use or the rename is otherwise refused.
