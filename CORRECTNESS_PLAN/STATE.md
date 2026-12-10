@@ -30,7 +30,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 19 | Stale sweep: case-folded exemption, keep-set, delete ceiling | P-02, P-09, P-10 | done | Reviewed and accepted as-is |
 | 20 | Persistent placement/relocation case determinism | P-03, P-14 | done | Accepted as-is (code); stale symbol in flow chart fixed in review |
 | 21 | Post-phase scope checks and overwrite safety | P-04, P-05, P-07 | done | Accepted as-is (code); flow chart scope node fixed in review |
-| 22 | Purge keep-set balance: hotfix assets vs over-kept orphans | P-06, P-11 | pending review | Decision point resolved by implementing session: plain purge keeps both placements of on-disk mirror rows, loud warning if no readable mirror covers candidates; awaiting checkpoint review |
+| 22 | Purge keep-set balance: hotfix assets vs over-kept orphans | P-06, P-11 | done | Fixed in review (per-candidate warning); decision confirmed: plain purge keeps both placements of on-disk mirror rows |
 | 23 | Path-shape, `config.ini` and BOM leaf leftovers | P-08, P-12, P-13, P-15, P-16, P-17 | pending | P-17 may close as documented |
 | 24 | Contradictory mode flags are a usage error | C-01 | pending | |
 | 25 | Empty `--game-path` and endpoint-override validation | C-02, C-03 | pending | |
@@ -63,7 +63,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 6 | 12–13 | done | Both tasks accepted as-is |
 | 7 | 14–16 | done | Task 15 fixed in review; tasks 14 and 16 accepted, task 16 decision confirmed; warning sweep done after this checkpoint (zero warnings) |
 | 8 | 17–19 | done | Split into two reviews by area: task 17 fixed and task 18 accepted in part A; task 19 accepted in part B; durability remains FU-64 |
-| 9 | 20–22 | reviewing | Split into two reviews by area: tasks 20–21 reviewed, task 22 pending (batch diff large) |
+| 9 | 20–22 | done | Split into two reviews by area: tasks 20–21 accepted in part A; task 22 fixed in part B, decision confirmed |
 | 10 | 23–25 | pending | Warning sweep due after this checkpoint |
 | 11 | 26–28 | pending | |
 | 12 | 29–30 | pending | Fast-resume core; split if diff is large |
@@ -79,7 +79,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 |---|---|---|---|
 | FU-1 | 01 | Authenticate the magic header itself (extend pin coverage); larger design change, not done inline — ceiling bounds tampering meanwhile | open |
 | FU-2 | 01 | Consider a bound on the raw compressed metadata blob at the fetch layer if metadata responses outgrow current shapes; not done inline | dropped |
-| FU-3 | 02 | Repo-wide audit for remaining whole-body buffering outside the capped sites; not done inline | open |
+| FU-3 | 02 | Repo-wide audit for remaining whole-body buffering outside the capped sites, incl. unbounded on-disk mirror read; not done inline | open |
 | FU-4 | 02 | Optional Content-Length early reject for capped bodies (bandwidth only, not memory); not done inline | dropped |
 | FU-5 | 01–02 review | Complete the dispatcher transport cap sizing comment enumeration (dispatcher query envelope also traverses it); doc-only, not done inline | open |
 | FU-6 | 01–02 review | Watch JSON wrapper cap headroom if the deprecated-files list grows toward it; clean fatal on breach, revisit per-route sizing only then | open |
@@ -162,6 +162,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-87 | 22 | Scope marker basename keeps to Persistent dir if classifier ever gains exe-stem knowledge | open |
 | FU-88 | 22 | Run ignored artifact-bridge captures once on mirror-bearing bundle to confirm capture contracts unchanged | open |
 | FU-89 | 20–21 review | Non-UTF-8 AV warning fires before scope/protection checks, can warn about file left anyway; move warning after checks | open |
+| FU-90 | 22 review | docs/02 still describes old broad audio/pkg patterns; fold into documentation sweep task | open |
 | FU-72 | 19 | Refresh stale-sweep ceiling node in REPAIR_FLOW (derived atlas; may be covered by documentation sweep) | open |
 | FU-73 | 19 | Consider charging stale total in plan-phase preflight instead of execute-phase sink; not done inline | open |
 | FU-74 | 19 | Cumulative run-wide delete bound vs per-pass is a contract decision beyond this task; not done inline | open |
