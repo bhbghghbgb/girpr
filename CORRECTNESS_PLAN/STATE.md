@@ -34,7 +34,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 23 | Path-shape, `config.ini` and BOM leaf leftovers | P-08, P-12, P-13, P-15, P-16, P-17 | done | Reviewed and accepted as-is (P-17 closed as documented) |
 | 24 | Contradictory mode flags are a usage error | C-01 | done | Reviewed and accepted as-is |
 | 25 | Empty `--game-path` and endpoint-override validation | C-02, C-03 | done | Fixed in review (query/fragment/port-0 endpoint bases refused) |
-| 26 | Glob, audio-token and resume-record validation | C-04, C-05, C-06 | pending | |
+| 26 | Glob, audio-token and resume-record validation | C-04, C-05, C-06 | pending review | Fix reported; awaiting checkpoint review |
 | 27 | Help and log text agree with the code | C-09 | pending | |
 | 28 | Exit-code classification edges | C-10, S-14 | pending | |
 | 29 | Fast-resume commit atomicity; remove test-only env seams | S-01, S-11 | pending | Large; expect several commits |
@@ -171,6 +171,10 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-95 | 24 | Historical research doc still describes old no-conflict behaviour; annotate as superseded rather than rewrite | open |
 | FU-96 | 25 | Reject query/fragment in endpoint base; absolute+host rule currently admits them producing nonsense joins | dropped |
 | FU-100 | 25 review | Decide deliberately on userinfo-bearing endpoint bases (credentials in flag/env risk exposure via process lists/logs): reject or document as supported | open |
+| FU-101 | 26 | Consider refusing .. components and brace-alternate spellings that can never match in shared glob compiler | open |
+| FU-102 | 26 | Decide whether space-padded globs should be trimmed (currently literal) | open |
+| FU-103 | 26 | Mirror resume-record validation for persistent_dispatch_override/backslash globs to fail early by name; not done inline | open |
+| FU-104 | 26 | girsync flag docs may want same glob spelling-rules sentence README now carries | open |
 | FU-97 | 25 | Scrub GIRPR_HYP_BASE/GIRPR_SOPHON_BASE from test runner env; eager reading can fail in-process CLI tests opaquely | open |
 | FU-98 | 25 | HypClient re-parse of bases at construction now unreachable for validated input; harmless defence in depth, noted only | open |
 | FU-72 | 19 | Refresh stale-sweep ceiling node in REPAIR_FLOW (derived atlas; may be covered by documentation sweep) | open |
