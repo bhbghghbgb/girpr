@@ -46,7 +46,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 35 | Latent leaf APIs: panics, fallbacks, test-infra leaves | C-07, C-08, S-12, S-15, S-16 | done | Fixed in review (TempDir probe errors, description corrections) |
 | 36 | Remove wall-clock verdicts from girpr tests | T-01, T-02 (tests), T-05 | done | Reviewed and accepted as-is |
 | 37 | Env isolation that holds under both test runners | T-03, T-04 | done | Fixed in review (stale resolution-site docs corrected) |
-| 38 | Shared test caches: reclamation and key completeness | T-06, T-12 | pending review | Fix reported; awaiting checkpoint review |
+| 38 | Shared test caches: reclamation and key completeness | T-06, T-12 | done | Fixed in review (registry-side bundle key, mid-sweep vanish skip, lockless manifest reclaim) |
 | 39 | Sync cache wire pin, migration, pinned-surprise semantics | T-07…T-09, T-15 | pending review | Fix reported; decision points resolved by implementing session (meta marker via dual-read, no version bump; previous-version migration); awaiting checkpoint review |
 | 40 | Capture gzip bound, fetcher edges, uncovered tool surfaces | T-10, T-13, T-02 (tools), T-14 | pending review | Fix reported; awaiting checkpoint review |
 | 41 | Documentation drift sweep and cross-cutting pattern re-grep | D-01…D-11 | pending | Runs last on purpose |
@@ -72,7 +72,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 13 | 31–33 | done | Split into two reviews by area: task 31 fixed in part A (no-bump confirmed); tasks 32–33 fixed in part B |
 | 14 | 34–35 | done | Split into two reviews by area: task 34 fixed in part A, task 35 fixed in part B; warning sweep done after this checkpoint (zero warnings) |
 | 15 | 36–37 | done | Task 36 accepted as-is; task 37 fixed in review |
-| 16 | 38–40 | reviewing | Split into two reviews by area: task 38, then tasks 39–40 (batch diff large) |
+| 16 | 38–40 | reviewing | Split into two reviews by area: task 38 reviewed, tasks 39–40 pending (batch diff large) |
 | 17 | 41 + final sweep | pending | Includes follow-ups phase gate (ORCHESTRATION §7) |
 | 18 | 42–43 promoted follow-ups | pending | Batching decided in follow-ups phase (§7) |
 
@@ -211,7 +211,10 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-158 | 36–37 review | Concurrent-logged-runs case still waits via yield_now spin under 10s deadline; replace with finished-check/park (can fold into FU-142 session) | open |
 | FU-148 | 38 | Artifact-bridge purge case fails pre-existing (verified on pre-change tree): bridge driver combines --print-plan with --purge-only, now a usage conflict; driver and CLI disagree, needs own fix | open |
 | FU-149 | 38 | In-process manifest cache still keyed by path alone relying on per-bundle immutability contract; mid-process same-path replacement would need digest/stat-checked key | open |
-| FU-150 | 38 | Bundle key hashes path-dependency closure only, not Cargo.lock/toolchain/registry versions; pure registry-dep bump changing capture bytes could reuse bundle | open |
+| FU-150 | 38 | Bundle key hashes path-dependency closure only, not Cargo.lock/toolchain/registry versions; pure registry-dep bump changing capture bytes could reuse bundle | dropped |
+| FU-159 | 38 review | Lock-file lifecycle design decision for both test caches (sweeps unlink lock files; lockless bundle reclaim unsafe by pathname; needs own task) | open |
+| FU-160 | 38 review | Cross-process manifest hit now reads+hashes source and published copies; revisit only if bridge latency matters | open |
+| FU-161 | 38 review | Line-based manifest parser would miss multi-line/table-form path deps; consider pinning full dependency closure list if manifests restyle | open |
 | FU-151 | 38 | Staging trees from killed publishers (no lock file) deliberately never swept; manual cleanup remains | open |
 | FU-152 | 39 | POSIX cache with literal-backslash filename exports but cannot re-import (backslash keys refused by design); platform-scoped path grammar only if roundtrip ever matters | open |
 | FU-153 | 39 | Stronger claim disposal on removal failure (rename stuck claim aside under working prefix so bound never counts it) | open |
