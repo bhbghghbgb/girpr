@@ -49,7 +49,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 38 | Shared test caches: reclamation and key completeness | T-06, T-12 | done | Fixed in review (registry-side bundle key, mid-sweep vanish skip, lockless manifest reclaim) |
 | 39 | Sync cache wire pin, migration, pinned-surprise semantics | T-07…T-09, T-15 | done | Fixed in review (zero depth-cap warning); decision points confirmed (meta dual-read no bump; previous-version migration) |
 | 40 | Capture gzip bound, fetcher edges, uncovered tool surfaces | T-10, T-13, T-02 (tools), T-14 | done | Fixed in review (bounded publish-gate wait); stale sub-items confirmed |
-| 41 | Documentation drift sweep and cross-cutting pattern re-grep | D-01…D-11 | pending | Runs last on purpose |
+| 41 | Documentation drift sweep and cross-cutting pattern re-grep | D-01…D-11 | pending review | Fix reported; awaiting checkpoint review |
 | 42 | Bound unbounded local whole-file reads | — | pending | Promoted by follow-up triage (FU-3) |
 | 43 | Bound the wait for response headers | — | pending | Promoted by follow-up triage (FU-11) |
 
@@ -73,7 +73,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 14 | 34–35 | done | Split into two reviews by area: task 34 fixed in part A, task 35 fixed in part B; warning sweep done after this checkpoint (zero warnings) |
 | 15 | 36–37 | done | Task 36 accepted as-is; task 37 fixed in review |
 | 16 | 38–40 | done | Split into two reviews by area: task 38 fixed in part A, tasks 39–40 fixed in part B |
-| 17 | 41 + final sweep | pending | Includes follow-ups phase gate (ORCHESTRATION §7) |
+| 17 | 41 + final sweep | reviewing | Includes follow-ups phase gate (ORCHESTRATION §7); final sweep and follow-ups phase still to come after this review |
 | 18 | 42–43 promoted follow-ups | pending | Batching decided in follow-ups phase (§7) |
 
 ## Follow-ups
@@ -222,6 +222,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-162 | 39–40 review | Depth-cap warning fires for empty directory at cap even when nothing missed; refine only if warning precision matters | open |
 | FU-163 | 39–40 review | Claim-drop warning itself not asserted by new test; pinning would need event-capture harness in cache crate tests | open |
 | FU-164 | 39–40 review | Shared raw-socket helper has accept deadline but no read timeout; stalled client hangs server thread; one-place fix if desired | open |
+| FU-165 | 41 | Validate whether plan filter exact-string blacklist lookup (mirrored in manifest validator) should be path_key-keyed like purge keep set | open |
+| FU-166 | 41 | Validate whether fast-resume recorder exact-string row sets behave correctly if manifest changes a path's case between sessions | open |
 | FU-155 | 40 | Wire io-profile cargo check commands (and manual-tests build) into whatever external gate runs this repo; currently hand-run only | open |
 | FU-156 | 40 | Gate for mutation_control.py would need committed minimal fingerprint fixture; differ smoke test covers core contract meanwhile | open |
 | FU-157 | 40 | Observation::retcode() shares integer-only reading; if future probe endpoint emits string retcodes, revisit both sites together | open |
