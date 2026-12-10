@@ -509,7 +509,7 @@ flowchart TD
     classDef data fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef exit fill:#ffebee,stroke:#c62828,color:#b71c1c
 
-    IN["PlanInputs: per_manifest, meta, blacklist, scope,<br/>purge flags, limits, scan, persistent"] --> PS["persistent::build + base_md5_map + read_base_hash_source<br/>scope_decision → Proceed or Suppressed<br/>collect persistent expected_rels"]
+    IN["PlanInputs: per_manifest, meta, blacklist, scope,<br/>purge flags, limits, scan, persistent"] --> PS["persistent::build + base_md5_entries + read_base_hash_source<br/>scope_decision → Proceed or Suppressed<br/>collect persistent expected_rels"]
     PS --> PW["plan_work_and_purge (src/repair/mod.rs)<br/>PhaseTimer plan"]
     PW --> BP["girpr_repair_plan::build_plan<br/>drop folders, clean_rel, blacklist, scope filter,<br/>dedup first-manifest-wins, sort chunks by offset,<br/>validate_chunk_ranges (exit 2), drop empty chunks,<br/>warn on gaps/overlaps, sort by rel, fingerprint"]
     BP --> SCOPE1["check_scope_selection for unpurged runs<br/>unless persistent_selected (src/repair/mod.rs)<br/>an --include matching nothing → usage exit 1"]
@@ -731,9 +731,9 @@ flowchart TD
     DRY -->|no| APPLY["purge::apply_purge → deleted_extra_bytes"]
     LIST --> PUB
     APPLY --> PUB
-    PUB["3. publish_persistent — only under flag,<br/>not purge-only, not suppressed<br/>refresh_markers_after_repair re-reads base hash,<br/>then mirrors first and markers last"]
+    PUB["3. publish_persistent — only under flag,<br/>not purge-only, not suppressed<br/>refresh_markers_after_repair re-reads base hash,<br/>scope re-check of the refreshed block,<br/>then mirrors first and markers last"]
     PUB --> PUBERR{"publish error?"}
-    PUBERR -->|yes| X3["RunFailure::write → FATAL exit 3<br/>version bump never reached"]
+    PUBERR -->|yes| X3["RunFailure::write → FATAL exit 3<br/>or refreshed-block scope refusal → usage exit 1<br/>version bump never reached"]
     PUBERR -->|no| DRY2{"--dry-run?"}
     DRY2 -->|yes| NOBUMP1["log 'not bumping config.ini'<br/>PostOutcome::DeletedNothing"]
     DRY2 -->|no| SCOPE{"path scope active?"}
