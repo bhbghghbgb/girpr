@@ -130,14 +130,29 @@ where
     }
 }
 
+/// One lost slot: the recovered payload, logged, at the item's own index.
+fn lost_outcome<R, E>(
+    i: usize,
+    payload: &(dyn Any + Send),
+    wording: &Wording,
+) -> (usize, Result<R, JoinOutcome<E>>) {
+    let why = panic_message(payload, wording);
+    let task = &wording.task;
+    tracing::error!(item = i, error = %why, "a {task} task did not report");
+    (i, Err(JoinOutcome::Lost { why: Some(why) }))
+}
+
 /// The bounded window, yielding each `(index, outcome)` as it completes.
 ///
 /// `f` is called once per index and returns that index with its own result. The
 /// library bounds how many futures are polled at once (`jobs.max(1)`, so a zero
 /// bound is one), and a panic in a buffered future is caught at its boundary
-/// and turned into [`JoinOutcome::Lost`] with the payload recovered. A caller
-/// that folds as completions arrive keeps its own failure policy and its own
-/// cancellation behaviour: dropping this stream drops the buffered futures.
+/// and turned into [`JoinOutcome::Lost`] with the payload recovered. A panic
+/// that escapes while `f` is *constructing* an item's future is caught the
+/// same way, so a misbehaving constructor loses only its own slot instead of
+/// aborting the caller polling the stream. A caller that folds as
+/// completions arrive keeps its own failure policy and its own cancellation
+/// behaviour: dropping this stream drops the buffered futures.
 fn window<I, R, E, F, Fut>(
     indices: I,
     jobs: usize,
@@ -153,18 +168,17 @@ where
 {
     futures_util::stream::iter(indices)
         .map(move |i| {
-            let work = f(i);
             let wording = wording.clone();
-            async move {
-                match AssertUnwindSafe(work).catch_unwind().await {
-                    Ok((i, result)) => (i, result.map_err(JoinOutcome::Failed)),
-                    Err(payload) => {
-                        let why = panic_message(payload.as_ref(), &wording);
-                        let task = &wording.task;
-                        tracing::error!(item = i, error = %why, "a {task} task did not report");
-                        (i, Err(JoinOutcome::Lost { why: Some(why) }))
+            match std::panic::catch_unwind(AssertUnwindSafe(|| f(i))) {
+                Ok(work) => futures_util::future::Either::Left(async move {
+                    match AssertUnwindSafe(work).catch_unwind().await {
+                        Ok((returned, result)) => (returned, result.map_err(JoinOutcome::Failed)),
+                        Err(payload) => lost_outcome(i, payload.as_ref(), &wording),
                     }
-                }
+                }),
+                Err(payload) => futures_util::future::Either::Right(futures_util::future::ready(
+                    lost_outcome(i, payload.as_ref(), &wording),
+                )),
             }
         })
         .buffer_unordered(jobs.max(1))
@@ -352,6 +366,28 @@ mod tests {
                 assert!(why.contains("the probe task panicked"), "{why}");
             }
             _ => panic!("the middle item did not report with its cause"),
+        }
+        assert_eq!(got[2].as_ref().ok(), Some(&20), "the rest still runs");
+    }
+
+    #[tokio::test]
+    async fn a_panicking_future_constructor_keeps_its_slot_and_cause() {
+        let got = join_indices(3, 2, wording(), |i| {
+            if i == 1 {
+                panic!("constructor exploded for item 1");
+            }
+            async move { (i, Ok::<usize, String>(i * 10)) }
+        })
+        .await;
+        assert_eq!(got[0].as_ref().ok(), Some(&0));
+        match &got[1] {
+            Err(JoinOutcome::Lost { why: Some(why) }) => {
+                assert!(why.contains("constructor exploded for item 1"), "{why}");
+                assert!(why.contains("the probe task panicked"), "{why}");
+            }
+            other => {
+                panic!("the item whose constructor panicked was not lost with its cause: {other:?}")
+            }
         }
         assert_eq!(got[2].as_ref().ok(), Some(&20), "the rest still runs");
     }
