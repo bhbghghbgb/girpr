@@ -753,7 +753,10 @@ question a budget asks.
   any ceiling: the first makes the delete total only a lower bound and is read
   from the finished plan on the caller thread, never a rayon worker; the
   second counts paths the scope hid from the walk (paths, not bytes). Both are
-  emitted only when non-zero.
+  emitted only when non-zero. When the post-repair pass re-plans, its walk
+  raises the recorded counts, so a failure only that walk meets is reported
+  too — and with no delete ceiling set, an incomplete or enlarged re-plan
+  deletes only with a warning naming the lower bound.
 - **`download_bytes` is not a scope addition.** It is a fixed key and the
   settled download figure, on every `SUMMARY` line because it is the run's
   headline number (§1.2).
