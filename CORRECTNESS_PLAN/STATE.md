@@ -226,6 +226,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-144 | 37 | In-process girpr tests via Args::into_ctx read ambient GIRPR_*_BASE in test process and fail under polluted shell; needs production env-injection seam | open |
 | FU-145 | 37 | app/fast-resume unit-test EnvGuard still sets env without lock under threaded cargo test (vars now inert, low risk) | open |
 | FU-146 | 37 | stat_trust run_logged_with still resolves plan through ambient log vars (read, no longer mutated) | open |
+| FU-183 | FU-146 | Move two other test sites still resolving plans through production girsync::plan path (sync.rs, cli_dispatch.rs) onto explicit seam for consistency | open |
+| FU-184 | FU-146 | No committed regression test for polluted-env plan resolution (in-process env setting unsafe under threaded tests); proof was external polluted run | open |
 | FU-147 | 37 | Sync README "locked or restored on return" phrasing understates new mechanism (pins removed); doc task alignment | dropped |
 | FU-158 | 36–37 review | Concurrent-logged-runs case still waits via yield_now spin under 10s deadline; replace with finished-check/park (can fold into FU-142 session) (merged into FU-142) | dropped |
 | FU-148 | 38 | Artifact-bridge purge case fails pre-existing (verified on pre-change tree): bridge driver combines --print-plan with --purge-only, now a usage conflict; driver and CLI disagree, needs own fix | open |
