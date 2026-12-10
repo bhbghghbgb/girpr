@@ -28,7 +28,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 17 | Writer fallbacks, special files, durability decision | R-08…R-11 | done | Fixed in review (non-regular skip/open holes); durability sub-item remains blocked-on-decision (FU-64) |
 | 18 | Dangling-link escape in `contained_join` | P-01 | done | Accepted as-is (review added deeper-parent pin) |
 | 19 | Stale sweep: case-folded exemption, keep-set, delete ceiling | P-02, P-09, P-10 | done | Reviewed and accepted as-is |
-| 20 | Persistent placement/relocation case determinism | P-03, P-14 | pending | |
+| 20 | Persistent placement/relocation case determinism | P-03, P-14 | pending review | Fix reported; awaiting checkpoint review |
 | 21 | Post-phase scope checks and overwrite safety | P-04, P-05, P-07 | pending | |
 | 22 | Purge keep-set balance: hotfix assets vs over-kept orphans | P-06, P-11 | pending | Decision point in task file |
 | 23 | Path-shape, `config.ini` and BOM leaf leftovers | P-08, P-12, P-13, P-15, P-16, P-17 | pending | P-17 may close as documented |
@@ -150,6 +150,9 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-71 | 18 | Cache re-check adds per-component stats on hits; timing sanity check only if join throughput becomes measurable | dropped |
 | FU-76 | 17–18 review | Ordered-tier copy_within read failures still abort attempt (retry) unlike staged fallback; consider symmetry later | open |
 | FU-77 | 17–18 review | promote_tmp opens temp path without stat-first check; uniformity only if temp path ever externally replaced | open |
+| FU-78 | 20 | Apply first-wins folded dedup to plan mirrors if case-colliding mirror descriptors are a concern; not done inline | open |
+| FU-79 | 20 | Byte-exact relocation of non-UTF-8 AV files not implemented (now safely left in place); revisit only if stranded cleanup wanted | open |
+| FU-80 | 20 | Other lossy-rel walk sites (purge/audio keys) left untouched per scope; separate acknowledged concern | open |
 | FU-72 | 19 | Refresh stale-sweep ceiling node in REPAIR_FLOW (derived atlas; may be covered by documentation sweep) | open |
 | FU-73 | 19 | Consider charging stale total in plan-phase preflight instead of execute-phase sink; not done inline | open |
 | FU-74 | 19 | Cumulative run-wide delete bound vs per-pass is a contract decision beyond this task; not done inline | open |
