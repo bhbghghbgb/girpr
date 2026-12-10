@@ -550,21 +550,30 @@ fn bundle_complete(dir: &Path) -> bool {
     dir.join("MANIFEST.json").is_file() && dir.join("verify/checksums.json").is_file()
 }
 
-/// Prove `dir` is this cache's own tree — a non-symlink directory directly
-/// under `root` whose name is `key` — before anything deletes it.
+/// Whether `dir` is this cache's own tree — a non-symlink directory directly
+/// under `root` whose name is `key`.
 ///
 /// The paths this cache removes are built from the root and a key derived
 /// from the variant and the source fingerprint, so a path without exactly
-/// that shape is not this cache's to remove. Refusing loudly here is what
-/// keeps a future path-computation mistake from deleting some other tree
-/// that happens to sit where the cache expected its own.
-fn assert_cache_tree(root: &Path, key: &str, dir: &Path) {
-    let shaped = dir.parent() == Some(root)
+/// that shape is not this cache's to remove.
+fn is_cache_tree(root: &Path, key: &str, dir: &Path) -> bool {
+    dir.parent() == Some(root)
         && dir.file_name().is_some_and(|n| n == key)
         && key.starts_with(SHARED_BUNDLE_PREFIX)
-        && std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_dir());
+        && std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_dir())
+}
+
+/// Prove `dir` is this cache's own tree before anything deletes it.
+///
+/// Refusing loudly here is what keeps a future path-computation mistake on
+/// the publisher's own revision from deleting some other tree that happens
+/// to sit where the cache expected its own. The sweep uses the predicate
+/// instead: a sibling that vanished or changed shape since the scan is
+/// simply skipped there, never a reason to fail the caller whose entry
+/// triggered the sweep.
+fn assert_cache_tree(root: &Path, key: &str, dir: &Path) {
     assert!(
-        shaped,
+        is_cache_tree(root, key, dir),
         "refusing to remove {}: not a shared-bundle tree of this cache under {}",
         dir.display(),
         root.display()
@@ -659,7 +668,12 @@ fn sweep_stale_bundles(root: &Path, current_key: &str) {
             continue;
         };
         let dir = root.join(&name);
-        assert_cache_tree(root, &name, &dir);
+        // Another sweeper may have reclaimed this sibling between the scan
+        // and the lock, or the path may have changed shape entirely: skip
+        // it rather than fail a caller that only wanted its own bundle.
+        if !is_cache_tree(root, &name, &dir) {
+            continue;
+        }
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_file(&lock);
         let _ = guard.unlock();
@@ -2677,6 +2691,11 @@ mod tests {
         let ours = root.join(key);
         std::fs::create_dir_all(&ours).expect("create the cache tree");
         assert_cache_tree(&root, key, &ours);
+        assert!(is_cache_tree(&root, key, &ours));
+        assert!(
+            !is_cache_tree(&root, key, &root.join("gircap-shared-default-5-missing")),
+            "a tree that is already gone is not shaped like ours"
+        );
 
         let elsewhere = scratch.join(key);
         std::fs::create_dir_all(&elsewhere).expect("create the lookalike");
