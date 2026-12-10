@@ -1042,6 +1042,17 @@ impl MockServer {
     }
 }
 
+impl Drop for MockServer {
+    /// Stop the accept loop when the server goes out of scope, so a test
+    /// that never calls [`MockServer::stop`] — or that panics before it
+    /// can — does not leave the listener running until runtime teardown.
+    /// Aborting an already-aborted or finished handle is a no-op, so this
+    /// composes with an explicit `stop()`.
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 struct Responses {
     configs: Vec<u8>,
     branches: Vec<u8>,
