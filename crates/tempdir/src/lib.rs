@@ -48,6 +48,11 @@
 //! the temp directory" becomes "what is under `girpr-test/`", instead of a
 //! question about the history of a machine.
 //!
+//! Nothing sweeps that root automatically: recognising a leftover as ours
+//! is not a licence to delete everything under the root, which would take
+//! trees a concurrent run is still writing. A killed run's leftovers are
+//! removed by hand, once no run is live.
+//!
 //! ## Using it
 //!
 //! ```no_run
@@ -96,8 +101,8 @@ pub const ROOT: &str = "girpr-test";
 /// The path of the shared root: `<temp>/girpr-test`.
 ///
 /// The root itself is **not** created here. [`TempDir::new`] creates it on the
-/// way down, and a caller who only ever asks for an absent path has no reason
-/// to leave a directory behind.
+/// way down, and [`TempDir::absent`]'s name probe creates it too, so the name
+/// it hands out is known free under the root (see `uncreated_path`).
 pub fn root() -> PathBuf {
     std::env::temp_dir().join(ROOT)
 }
@@ -105,23 +110,33 @@ pub fn root() -> PathBuf {
 /// A unique path that does not exist, for [`TempDir::absent`].
 ///
 /// The random name comes from `tempfile`, so there is no hand-rolled counter.
-/// A throwaway file in the system temp dir supplies the name; it is removed
-/// immediately and only its name is reused under [`root()`], which this helper
-/// deliberately leaves untouched.
+/// The probe file is created *under [`root()`]* with create-new semantics,
+/// so the name it supplies was free there — not merely free in the system
+/// temp dir, where a leftover under the root could already own it. The probe
+/// is removed immediately and only its name is reused. No API that returns
+/// a path without creating it can hold the name against every later actor;
+/// this guarantees the name was free under the root when reserved and is
+/// still free when handed out.
 #[allow(clippy::expect_used)] // a name that cannot be generated is a test-setup failure
 fn uncreated_path(prefix: &str, tag: &str) -> PathBuf {
+    std::fs::create_dir_all(root()).expect("create the temp root");
     let name_prefix = format!("{prefix}-{tag}-");
-    let probe = Builder::new()
-        .prefix(&name_prefix)
-        .tempfile()
-        .expect("generate a unique temp name");
-    let name = probe
-        .path()
-        .file_name()
-        .expect("the probe has a last component")
-        .to_os_string();
-    drop(probe);
-    root().join(name)
+    loop {
+        let probe = Builder::new()
+            .prefix(&name_prefix)
+            .tempfile_in(root())
+            .expect("generate a unique temp name");
+        let name = probe
+            .path()
+            .file_name()
+            .expect("the probe has a last component")
+            .to_os_string();
+        drop(probe);
+        let candidate = root().join(name);
+        if std::fs::symlink_metadata(&candidate).is_err() {
+            return candidate;
+        }
+    }
 }
 
 /// A scratch directory, removed when the value goes out of scope.
@@ -189,13 +204,26 @@ impl TempDir {
     /// **Anything already at the path is removed first**, whether it is a
     /// directory or a file. The directory is **not** created: the caller chose
     /// this path precisely because the code under test picks it, and making it
-    /// is the code under test's job.
+    /// is the code under test's job. If what was there cannot be removed —
+    /// a file still open on Windows, say — this panics as a test-setup
+    /// failure rather than handing back a path it promised was clear.
+    #[allow(clippy::expect_used)] // a chosen path that cannot be cleared is a test-setup failure
     pub fn at(path: PathBuf) -> Self {
         // `remove_dir_all` refuses a file and `remove_file` refuses a
         // directory, so both are tried: the promise is that the path is
         // clear, not that one of the two shapes was there.
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir_all(&path);
+        // `symlink_metadata`, not `exists`: a broken symlink at the path is
+        // also not clear, and `exists` reports it absent.
+        let cleared: Result<(), std::io::Error> = if std::fs::symlink_metadata(&path).is_ok() {
+            Err(std::io::Error::other(
+                "the path still exists after removal (a file may still be open)",
+            ))
+        } else {
+            Ok(())
+        };
+        cleared.expect("clear the chosen TempDir path");
         Self {
             path,
             created: None,
@@ -242,6 +270,17 @@ impl Drop for TempDir {
         if self.created.is_none() {
             let _ = std::fs::remove_dir_all(&self.path);
             let _ = std::fs::remove_file(&self.path);
+            // Still best-effort — a Drop must not fail the test that is
+            // already unwinding — but a leak is not silent any more: say
+            // what was left and where, in the test log. A never-created
+            // `absent` path does not exist here, so it stays quiet.
+            if std::fs::symlink_metadata(&self.path).is_ok() {
+                eprintln!(
+                    "WARN TempDir could not remove {} when its guard dropped; \
+                     the tree is left behind for manual removal",
+                    self.path.display()
+                );
+            }
         }
     }
 }
@@ -338,6 +377,36 @@ mod tests {
     fn an_absent_directory_is_not_created() {
         let dir = TempDir::absent("girpr_tempdir_test", "not_there");
         assert!(!dir.path.exists(), "the path must not exist yet");
+        assert_eq!(
+            dir.parent(),
+            Some(root().as_path()),
+            "and its name was reserved free under the shared root"
+        );
+    }
+
+    /// A chosen path that cannot be cleared (a file still open on Windows
+    /// refuses removal) is a loud test-setup failure, not a guard over a
+    /// path that was promised clear.
+    #[cfg(windows)]
+    #[test]
+    fn a_chosen_path_that_cannot_be_cleared_panics() {
+        let path = uncreated_path("girpr_tempdir_test", "chosen_open");
+        std::fs::write(&path, b"stale").expect("write a stale file");
+        // A handle opened with no sharing at all: removal refuses it, which
+        // a plain read handle (sharing delete) would not guarantee.
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let open = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .expect("open the stale file exclusively");
+        let path_for_at = path.clone();
+        let outcome = std::panic::catch_unwind(move || {
+            let _guard = TempDir::at(path_for_at);
+        });
+        assert!(outcome.is_err(), "an uncleared path must refuse the guard");
+        drop(open);
+        let _ = std::fs::remove_file(&path);
     }
 
     /// `at` takes the path the caller chose, and clears whatever was there —
