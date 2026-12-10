@@ -310,11 +310,9 @@ pub async fn scan_plan(
     // The bounded window and the lost-task payload are the shared leaf's job;
     // this phase keeps its own policy: scan failures are collected on the
     // report, never turned into a damage verdict.
-    let mut stream = girpr_async_join::join_iter(
-        0..total_files,
-        jobs,
-        girpr_async_join::Wording::new("scan", girpr_async_join::DEFAULT_FALLBACK),
-        move |idx| {
+    let wording = girpr_async_join::Wording::new("scan", girpr_async_join::DEFAULT_FALLBACK);
+    let mut stream =
+        girpr_async_join::join_iter(0..total_files, jobs, wording.clone(), move |idx| {
             let plan = Arc::clone(&plan);
             let game_dir = game_dir.to_path_buf();
             let local_map = Arc::clone(&local_map);
@@ -332,8 +330,7 @@ pub async fn scan_plan(
                 .await;
                 (idx, result)
             }
-        },
-    );
+        });
 
     let mut out = ScanReport {
         scanned_at,
@@ -351,7 +348,16 @@ pub async fn scan_plan(
                 // estimated in full, see `est_download_bytes`), but the reason
                 // must be collected and surfaced: a partial scan is not a
                 // clean one.
-                out.failures.push((idx, format!("scan task failed: {e:#}")));
+                // Recovered through the leaf, like the lost-task reason
+                // below: the reason the scan task wrote is collected on the
+                // report instead of a generic task label.
+                out.failures.push((
+                    idx,
+                    format!(
+                        "scan task failed: {}",
+                        girpr_async_join::join_failure(e, &wording)
+                    ),
+                ));
                 continue;
             }
             Err(girpr_async_join::JoinOutcome::Lost { why }) => {

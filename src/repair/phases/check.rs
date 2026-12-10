@@ -138,52 +138,48 @@ where
     let mut outcomes: Vec<(usize, CheckOutcome)> = Vec::with_capacity(plan.len());
     // The window comes from the shared leaf; this phase keeps its own failure
     // policy: a broken verifier is a fatal run failure, never a damage verdict.
-    let mut checks = girpr_async_join::join_iter(
-        0..plan.len(),
-        jobs,
-        girpr_async_join::Wording::new("check", girpr_async_join::DEFAULT_FALLBACK),
-        |idx| {
-            let plan = Arc::clone(&plan);
-            let game_dir = game_dir.clone();
-            let root = root.clone();
-            let scan = scan.clone();
-            let check = Arc::clone(&check);
-            async move {
-                // Raw `spawn_blocking` is enough here: the closure only reads
-                // and returns a `CheckOutcome`, and every `CHECK fail` line is
-                // emitted by the ordered fold below, on the caller's thread. A
-                // closure that logged per file would need
-                // `spawn_blocking_traced` to carry a scoped dispatcher.
-                let result = tokio::task::spawn_blocking(move || {
-                    let f = &plan.files()[idx];
-                    // Resolve once. A containment failure is a *diagnostic*:
-                    // `build_plan` already refused an escaping rel, so this is
-                    // defence in depth, and it must not be mislabelled as a
-                    // size mismatch (which is what `.ok()` did here). The run's
-                    // cached root saves the per-file base resolution when it has
-                    // one; `None` keeps the old `contained_join` fallback.
-                    let path = root.map_or_else(
-                        || util::contained_join(&game_dir, &f.rel),
-                        |root| root.join_validated(&f.rel),
-                    );
-                    let scanned_at = scan.as_deref().and_then(|s| s.scanned_at);
-                    match scan.as_deref().and_then(|s| s.get(&plan, FileId::new(idx))) {
-                        Some(v) => check(
-                            f,
-                            &path,
-                            DigestSource::Scanned {
-                                verdict: v,
-                                scanned_at,
-                            },
-                        ),
-                        None => check(f, &path, DigestSource::Read),
-                    }
-                })
-                .await;
-                (idx, result)
-            }
-        },
-    );
+    let wording = girpr_async_join::Wording::new("check", girpr_async_join::DEFAULT_FALLBACK);
+    let mut checks = girpr_async_join::join_iter(0..plan.len(), jobs, wording.clone(), |idx| {
+        let plan = Arc::clone(&plan);
+        let game_dir = game_dir.clone();
+        let root = root.clone();
+        let scan = scan.clone();
+        let check = Arc::clone(&check);
+        async move {
+            // Raw `spawn_blocking` is enough here: the closure only reads
+            // and returns a `CheckOutcome`, and every `CHECK fail` line is
+            // emitted by the ordered fold below, on the caller's thread. A
+            // closure that logged per file would need
+            // `spawn_blocking_traced` to carry a scoped dispatcher.
+            let result = tokio::task::spawn_blocking(move || {
+                let f = &plan.files()[idx];
+                // Resolve once. A containment failure is a *diagnostic*:
+                // `build_plan` already refused an escaping rel, so this is
+                // defence in depth, and it must not be mislabelled as a
+                // size mismatch (which is what `.ok()` did here). The run's
+                // cached root saves the per-file base resolution when it has
+                // one; `None` keeps the old `contained_join` fallback.
+                let path = root.map_or_else(
+                    || util::contained_join(&game_dir, &f.rel),
+                    |root| root.join_validated(&f.rel),
+                );
+                let scanned_at = scan.as_deref().and_then(|s| s.scanned_at);
+                match scan.as_deref().and_then(|s| s.get(&plan, FileId::new(idx))) {
+                    Some(v) => check(
+                        f,
+                        &path,
+                        DigestSource::Scanned {
+                            verdict: v,
+                            scanned_at,
+                        },
+                    ),
+                    None => check(f, &path, DigestSource::Read),
+                }
+            })
+            .await;
+            (idx, result)
+        }
+    });
     // Fold each finished task into the live counters immediately. The ordered
     // pass below still owns the failure log, so its order stays deterministic.
     while let Some((idx, result)) = checks.next().await {
@@ -210,8 +206,13 @@ where
                 // teardown — the output and exit class above are already
                 // decided. Cutting it short would need a cancellation check
                 // threaded through the read itself, which is a wider change
-                // than this failure path justifies.
-                return Err(RunFailure::write(anyhow::anyhow!("check task failed: {e}")));
+                // than this failure path justifies. The payload is recovered
+                // through the leaf, so the reason the verifier wrote reaches
+                // the fatal error instead of a generic task label.
+                return Err(RunFailure::write(anyhow::anyhow!(
+                    "check task failed: {}",
+                    girpr_async_join::join_failure(e, &wording)
+                )));
             }
             Err(girpr_async_join::JoinOutcome::Lost { why }) => {
                 // The leaf recovered the payload; the same fatal class applies
@@ -1059,6 +1060,12 @@ mod tests {
             0,
             "the file was never shown to be damaged"
         );
+        let text = err.to_string();
+        assert!(
+            text.contains("injected check-task panic"),
+            "the fatal error carries the panicked verifier's own payload: {text}"
+        );
+        assert!(text.contains("the check task panicked"), "{text}");
     }
 
     /// The test-double failure shape is logged by the same warn site as a real

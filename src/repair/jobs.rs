@@ -402,7 +402,13 @@ pub(super) async fn run_units(
                     Err(girpr_async_join::JoinOutcome::Failed(e)) => {
                         // A panicked or cancelled verifier is a bug, not a
                         // damage verdict. Exit 3; the file was never shown bad.
-                        return Err(RunFailure::write(anyhow::anyhow!("check task failed: {e}")));
+                        // The payload is recovered through the leaf, like the
+                        // repair arm: a verifier that panicked with a reason
+                        // surfaces that reason in the fatal error.
+                        return Err(RunFailure::write(anyhow::anyhow!(
+                            "check task failed: {}",
+                            girpr_async_join::join_failure(e, &wording)
+                        )));
                     }
                     Err(girpr_async_join::JoinOutcome::Lost { why }) => {
                         // The leaf recovered the payload when a future never
@@ -951,6 +957,15 @@ mod tests {
             err.exit_code,
             crate::RunExit::CheckFailed,
             "the unproved file never became a damage verdict"
+        );
+        let text = err.to_string();
+        assert!(
+            text.contains("the check unit task panicked"),
+            "the fatal error names the panicked task with its payload: {text}"
+        );
+        assert!(
+            text.contains("index out of bounds"),
+            "the fatal error carries the payload itself, not a generic label: {text}"
         );
     }
 

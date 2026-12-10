@@ -684,28 +684,27 @@ where
         next += 1;
         Some(idx)
     });
-    let mut tasks = girpr_async_join::join_iter(
-        indices,
-        limit,
-        girpr_async_join::Wording::new("repair file", girpr_async_join::DEFAULT_FALLBACK),
-        move |idx| {
-            let handle = handle.clone();
-            let dispatcher = dispatcher.clone();
-            let fut = spawn(idx);
-            let setup = move || {
-                let _dispatch = tracing::dispatcher::set_default(&dispatcher);
-                let _diag = crate::repair::diagnostics::DiagnosticsOwner::adopt(diag_owner);
-                (_dispatch, _diag)
-            };
-            let result = girpr_async_join::spawn_blocking_with(setup, move || handle.block_on(fut));
-            async move { (idx, result.await) }
-        },
-    );
+    let wording = girpr_async_join::Wording::new("repair file", girpr_async_join::DEFAULT_FALLBACK);
+    let mut tasks = girpr_async_join::join_iter(indices, limit, wording.clone(), move |idx| {
+        let handle = handle.clone();
+        let dispatcher = dispatcher.clone();
+        let fut = spawn(idx);
+        let setup = move || {
+            let _dispatch = tracing::dispatcher::set_default(&dispatcher);
+            let _diag = crate::repair::diagnostics::DiagnosticsOwner::adopt(diag_owner);
+            (_dispatch, _diag)
+        };
+        let result = girpr_async_join::spawn_blocking_with(setup, move || handle.block_on(fut));
+        async move { (idx, result.await) }
+    });
 
     while let Some((_idx, result)) = tasks.next().await {
         let (error, panicked) = match result {
             Ok(()) => continue,
-            Err(girpr_async_join::JoinOutcome::Failed(e)) => (format!("{e}"), e.is_panic()),
+            Err(girpr_async_join::JoinOutcome::Failed(e)) => {
+                let panicked = e.is_panic();
+                (girpr_async_join::join_failure(e, &wording), panicked)
+            }
             Err(girpr_async_join::JoinOutcome::Lost { why }) => (
                 why.unwrap_or_else(|| "the repair file task did not report".to_string()),
                 true,
@@ -1317,11 +1316,16 @@ mod tests {
     async fn a_panicked_file_task_is_counted_as_a_failure() {
         let mut summary = Summary::new();
         summary.set_fail_fast(true);
-        join_file_tasks(2, 2, &summary, |idx| async move {
-            if idx == 1 {
-                panic!("injected file-task panic");
-            }
-        })
+        let ((), logs) = girpr_log::test_support::logs_of_async(join_file_tasks(
+            2,
+            2,
+            &summary,
+            |idx| async move {
+                if idx == 1 {
+                    panic!("injected file-task panic");
+                }
+            },
+        ))
         .await;
         assert_eq!(
             summary.files_failed.load(Ordering::Relaxed),
@@ -1329,6 +1333,11 @@ mod tests {
             "the panicked task must be the failed file"
         );
         assert!(summary.aborted(), "fail-fast must trip on the join error");
+        assert!(
+            logs.contains("the repair file task panicked")
+                && logs.contains("injected file-task panic"),
+            "the logged failure carries the payload, not a generic label: {logs}"
+        );
     }
 
     /// N-7: the join loop must observe a panic as soon as its task finishes.
