@@ -5,7 +5,10 @@
 A standalone dev tool that reads a girsync redb cache (`girpr-cache`) and writes
 it as **newline-delimited JSON**, and builds a new redb cache from that same
 format. It is a text view of the current cache schema — not a migration tool for
-old caches. Unknown schema versions are refused on both sides.
+old caches. The current schema version only is accepted on both sides,
+previous readable versions included: migration is the cache open's business
+(see `girsync`'s README), and a stream or cache stamped with any other
+version is refused here.
 
 It serves [`girsync`](../README.md), which owns the command synopsis and the
 operator-facing view of this format; this file owns the wire shape and the
@@ -52,7 +55,9 @@ another:
   `case_sensitive` is written back into the new cache's `meta` row.
 - Each **entry line** carries the `/`-separated relative path that keys the
   row, the closed `kind` (`"file"` or `"dir"`), the raw `size` and `mtime_ns`
-  (nanoseconds since the epoch), and its digests.
+  (nanoseconds since the epoch), and its digests. The path is the cache's own
+  grammar: no empty path, nothing absolute or drive-prefixed, no backslash,
+  and no `.`/`..` or empty component — dotted names such as `a..b` are fine.
 - Digests are `(algorithm name, lowercase hex)` pairs in a **list**, not a map.
   The cache carries algorithm names inline: a name this build does not know is
   preserved verbatim, and a known name with an unexpected digest length is kept
@@ -61,7 +66,9 @@ another:
   deterministic.
 
 Import refuses a malformed line, a line that is not an object of the expected
-shape, a second meta line, a duplicate path and an invalid `kind` or hex digest.
+shape, a second meta line, a duplicate path, an impossible path (the shapes
+above), a digest list naming one algorithm twice, and an invalid `kind` or
+hex digest.
 Each error names its line number. A blank line is an error too; the trailing
 newline after the last object does not produce one.
 

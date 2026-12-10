@@ -1240,10 +1240,13 @@ fixture is guarded so neither equality can pass vacuously by hashing nothing.
   = a format-marker byte followed by a positional `postcard` `FileRec`: `kind`,
   `size`, `mtime_ns` (ns since epoch), then `hashes` as a list of inline
   `(algorithm name, raw-digest bytes)` pairs — not a map and not hex. The
-  `meta` table holds one row, under one key, containing a positional `postcard`
-  `Meta` of `version` and `case_sensitive`. The marker constant, the field order
+  `meta` table holds one row, under one key, containing the same marker byte
+  followed by a positional `postcard` `Meta` of `version` and `case_sensitive`.
+  A `meta` row written before the marker existed (the bare pair, under either
+  of the two versions that carried it) still decodes; encoding always writes
+  the marked shape. The marker constant, the field order
   and the pair layout belong to `tools/sync/cache` (`wire.rs`, `schema.rs`) and
-  are pinned by that crate's tests; this paragraph is a reader's summary, not a
+  are pinned by that crate's literal-byte tests; this paragraph is a reader's summary, not a
   second wire spec.
   `girpr-cache*` (DB file, backups, olds, and the records that say a copy is in
   use) is always excluded from scans — at **any depth**, since a nested root or
@@ -1257,6 +1260,10 @@ fixture is guarded so neither equality can pass vacuously by hashing nothing.
   leaves the tool's own residue behind rather than a file that looks like
   content.
   Unsupported cache versions are rejected; rebuild with `--ignore-cache`.
+  The one readable older version is the previous schema, whose only change
+  since is a typed digest slot the inline-pairs wire shape makes transparent:
+  a read/write open migrates its `meta` row to the current version and a
+  read-only open reads it as it stands.
   Algorithm names are stored **inline, as text** — deliberately, so a cache written
   by a newer build with an algorithm this one has never heard of stays readable: the
   unknown digest is carried through scans and written back rather than dropped.
@@ -1271,12 +1278,14 @@ fixture is guarded so neither equality can pass vacuously by hashing nothing.
   platform to address is capped at the largest count whose bytes still fit.
 - **Read-only vs read/write opens.** `open_db` takes a `CacheOpen`:
   `ReadWrite` may create the file, back it up, and reconcile `meta`;
-  `ReadOnly` requires an existing, current-version cache and never opens it for
+  `ReadOnly` requires an existing, readable-version cache and never opens it for
   writing, so the file comes out byte-identical and every write method on the
   handle fails. A read-only open cannot rewrite `meta` when the recorded
   `case_sensitive` flag disagrees with the run's mode; since that flag is
-  informational, it warns and continues rather than refusing the cache. A wrong
-  schema version is still fatal in both modes. Record sides and `sync --dry-run`
+  informational, it warns and continues rather than refusing the cache. Any
+  other schema version is still fatal in both modes — the previous readable
+  version is the one exception: a read/write open migrates it (see above) and
+  a read-only open reads it without rewriting. Record sides and `sync --dry-run`
   both use read-only opens.
 - **One cache per run.** A read/write open locks its file exclusively, so a run
   must never name the same cache twice. `compare` and `sync` both reject a

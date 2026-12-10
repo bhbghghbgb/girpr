@@ -214,7 +214,7 @@ const HOLD_PREFIX: &str = "girpr-cache-hold-";
 ///
 /// A read/write open is a *participant* in the run: it may create the file,
 /// back it up, and rewrite `meta`. A read-only open is an *observer*: it
-/// requires the file to already be a valid current-version cache and never
+/// requires the file to already be a valid readable-version cache and never
 /// opens it for writing, so the file comes out byte-identical.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CacheOpen {

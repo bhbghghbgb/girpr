@@ -134,8 +134,8 @@ pub fn export_cache<W: Write>(cache_path: &Path, mut out: W) -> Result<ExportSta
     let cache = girsync_cache::CacheDb::open_record(cache_path)?;
     let meta = cache.meta()?;
     if meta.version != CACHE_VERSION {
-        // `open_record` already refuses a foreign version; this is the same
-        // gate at the boundary that defines the text form, so an export can
+        // `open_record` accepts the previous readable version as well; this
+        // gate is the text form's own current-only rule, so an export can
         // never emit a meta line this import would refuse.
         bail!(
             "unsupported cache version {} (want {CACHE_VERSION})",
