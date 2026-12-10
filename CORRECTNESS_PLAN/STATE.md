@@ -33,7 +33,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 22 | Purge keep-set balance: hotfix assets vs over-kept orphans | P-06, P-11 | done | Fixed in review (per-candidate warning); decision confirmed: plain purge keeps both placements of on-disk mirror rows |
 | 23 | Path-shape, `config.ini` and BOM leaf leftovers | P-08, P-12, P-13, P-15, P-16, P-17 | done | Reviewed and accepted as-is (P-17 closed as documented) |
 | 24 | Contradictory mode flags are a usage error | C-01 | done | Reviewed and accepted as-is |
-| 25 | Empty `--game-path` and endpoint-override validation | C-02, C-03 | pending review | Fix reported; awaiting checkpoint review |
+| 25 | Empty `--game-path` and endpoint-override validation | C-02, C-03 | done | Fixed in review (query/fragment/port-0 endpoint bases refused) |
 | 26 | Glob, audio-token and resume-record validation | C-04, C-05, C-06 | pending | |
 | 27 | Help and log text agree with the code | C-09 | pending | |
 | 28 | Exit-code classification edges | C-10, S-14 | pending | |
@@ -64,7 +64,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 7 | 14–16 | done | Task 15 fixed in review; tasks 14 and 16 accepted, task 16 decision confirmed; warning sweep done after this checkpoint (zero warnings) |
 | 8 | 17–19 | done | Split into two reviews by area: task 17 fixed and task 18 accepted in part A; task 19 accepted in part B; durability remains FU-64 |
 | 9 | 20–22 | done | Split into two reviews by area: tasks 20–21 accepted in part A; task 22 fixed in part B, decision confirmed |
-| 10 | 23–25 | reviewing | Split into two reviews by area: tasks 23–24 reviewed, task 25 pending (batch diff large); warning sweep due after this checkpoint |
+| 10 | 23–25 | done | Split into two reviews by area: tasks 23–24 accepted in part A; task 25 fixed in part B; warning sweep due after this checkpoint |
 | 11 | 26–28 | pending | |
 | 12 | 29–30 | pending | Fast-resume core; split if diff is large |
 | 13 | 31–33 | pending | |
@@ -126,7 +126,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-47 | 11 | push_pair on URL ending in bare ? or & still yields ?&k=v; left outside sketched scope | open |
 | FU-48 | 09–10 review | Consider extending byte-exact URL validation to protobuf CDN bases (empty path segments, exotic spellings); impact bounded to failed fetch | open |
 | FU-49 | 09–10 review | Manifest identity uses raw prefix strings; trailing-slash variants fetch twice (wasted work only); could normalize via resolved base URL | open |
-| FU-50 | 11 review | Pin/document clean-base precondition for build_query_url (no query/fragment in base) or handle such bases deliberately; unreachable in-tree | open |
+| FU-50 | 11 review | Pin/document clean-base precondition for build_query_url (no query/fragment in base) or handle such bases deliberately; unreachable in-tree | dropped |
 | FU-51 | 12 | Pin charge-failure landing shape for backward copy walk if that behaviour should be contractual; not done inline | dropped |
 | FU-52 | 12 | Explicit guard + test for empty-piece-buffer edge in copy_within_bounded instead of emergent short-copy bail; not done inline | dropped |
 | FU-53 | 12 | Table test for backward copy path with short-write handle to pin write_all draining specifically; not done inline | open |
@@ -169,7 +169,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-94 | 24 | Consider pipeline-level mode guard for direct RunCtx library callers if library contract wants invariant there | dropped |
 | FU-99 | 23–24 review | Pin combined BOM-plus-comment-suffixed [General] header case in config.ini tests permanently (probed passing in review) | open |
 | FU-95 | 24 | Historical research doc still describes old no-conflict behaviour; annotate as superseded rather than rewrite | open |
-| FU-96 | 25 | Reject query/fragment in endpoint base; absolute+host rule currently admits them producing nonsense joins | open |
+| FU-96 | 25 | Reject query/fragment in endpoint base; absolute+host rule currently admits them producing nonsense joins | dropped |
+| FU-100 | 25 review | Decide deliberately on userinfo-bearing endpoint bases (credentials in flag/env risk exposure via process lists/logs): reject or document as supported | open |
 | FU-97 | 25 | Scrub GIRPR_HYP_BASE/GIRPR_SOPHON_BASE from test runner env; eager reading can fail in-process CLI tests opaquely | open |
 | FU-98 | 25 | HypClient re-parse of bases at construction now unreachable for validated input; harmless defence in depth, noted only | open |
 | FU-72 | 19 | Refresh stale-sweep ceiling node in REPAIR_FLOW (derived atlas; may be covered by documentation sweep) | open |
