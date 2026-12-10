@@ -494,6 +494,31 @@ impl Args {
             None => self.plan_out.is_some(),
         };
         let plan_out = if fp.is_some() { None } else { self.plan_out };
+        // The three run modes are mutually exclusive (clap refuses them
+        // together on the command line), but the checked form must not let
+        // a recorded fingerprint smuggle the combination back in: a record
+        // written before the conflict existed, or built by hand, must be a
+        // usage error here rather than precedence-resolving in the pipeline.
+        // `--dry-run` is not a run mode and still composes with each one.
+        let check_only = resumed!(check_only);
+        let purge_only = resumed!(purge_only);
+        let print_plan = resumed!(print_plan);
+        let modes: Vec<&str> = [
+            (check_only, "--check-only"),
+            (purge_only, "--purge-only"),
+            (print_plan, "--print-plan"),
+        ]
+        .iter()
+        .filter(|(set, _)| *set)
+        .map(|(_, name)| *name)
+        .collect();
+        if modes.len() > 1 {
+            bail!(
+                "{} cannot be combined: --check-only, --purge-only and --print-plan are \
+                 mutually exclusive run modes",
+                modes.join(", ")
+            );
+        }
         Ok(RunCtx {
             game_dir: self.game_path,
             biz,
@@ -507,12 +532,12 @@ impl Args {
             chunk_window,
             with_persistent: resumed!(with_persistent),
             persistent_dispatch_override: None,
-            check_only: resumed!(check_only),
+            check_only,
             scan: resumed!(scan),
-            purge_only: resumed!(purge_only),
+            purge_only,
             fail_fast: resumed!(fail_fast),
             dry_run: resumed!(dry_run),
-            print_plan: resumed!(print_plan),
+            print_plan,
             plan_out,
             plan_out_requested,
             purge_after: resumed!(purge_after),
@@ -1196,6 +1221,64 @@ mod tests {
             flagged.plan_out,
             Some(std::path::PathBuf::from("plan.json"))
         );
+    }
+
+    #[test]
+    fn a_record_with_contradictory_run_modes_is_a_usage_error_and_is_kept() {
+        use girpr_fast_resume::{CONFIG_REVISION, STATE_VERSION};
+
+        // A record carrying two run modes at once can never come from a
+        // checked command line, but a hand-built or pre-existing record
+        // must not smuggle the combination past the parser: resuming it is
+        // a usage error naming the modes, and the record stays on disk.
+        for (first, second) in [
+            ("check_only", "purge_only"),
+            ("check_only", "print_plan"),
+            ("purge_only", "print_plan"),
+        ] {
+            let scratch = girpr_tempdir::TempDir::new("girpr_cli_resume", "modes");
+            let mut fp = recorded_fingerprint();
+            match first {
+                "check_only" => fp.check_only = true,
+                "purge_only" => fp.purge_only = true,
+                _ => fp.print_plan = true,
+            }
+            match second {
+                "check_only" => fp.check_only = true,
+                "purge_only" => fp.purge_only = true,
+                _ => fp.print_plan = true,
+            }
+            seed_state(&scratch, &fp, STATE_VERSION, CONFIG_REVISION);
+            let dir = scratch.to_string_lossy().into_owned();
+            let err = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
+                .expect("the record itself parses")
+                .into_ctx()
+                .err()
+                .expect("contradictory recorded modes must be refused")
+                .to_string();
+            assert!(
+                err.contains("mutually exclusive"),
+                "{first}/{second}: {err}"
+            );
+            assert!(
+                scratch.join(girpr_fast_resume::STATE_FILE).is_file(),
+                "{first}/{second}: a refused record is kept for inspection"
+            );
+        }
+
+        // One recorded mode, with or without `--dry-run`, still resumes.
+        let scratch = girpr_tempdir::TempDir::new("girpr_cli_resume", "modes_ok");
+        let mut fp = recorded_fingerprint();
+        fp.check_only = true;
+        fp.dry_run = true;
+        seed_state(&scratch, &fp, STATE_VERSION, CONFIG_REVISION);
+        let dir = scratch.to_string_lossy().into_owned();
+        let ctx = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
+            .expect("the record itself parses")
+            .into_ctx()
+            .expect("a single recorded mode with --dry-run resumes");
+        assert!(ctx.check_only && ctx.dry_run);
+        assert!(!ctx.purge_only && !ctx.print_plan);
     }
 
     #[test]
