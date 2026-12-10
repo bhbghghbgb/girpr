@@ -143,7 +143,10 @@ pub fn walk_live_with(
     let mut heartbeat = Heartbeat::new(move |count, _| count % heartbeat_period == 0);
     // Set when a directory stands exactly at the cap: yielded, but not
     // descended, so the walk below it is truncated rather than complete.
-    let mut truncated = false;
+    // A cap of zero puts the root itself at the cap — yielded as depth 0
+    // and skipped by the loop below, but descended no further — so it
+    // starts set rather than waiting for a directory the walk never sees.
+    let mut truncated = max_depth == 0;
     // Counted as the entries are pushed, so the walk does not walk its own
     // output a second time to find out how many files it saw. A dir is the
     // other half of the count, and the two add up to the entries.

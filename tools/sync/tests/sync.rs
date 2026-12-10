@@ -14,7 +14,9 @@ use common::{
 use girsync::cache::{
     CACHE_PREFIX, CacheOpen, CommitLimits, TestCacheBackend, load_all_records, open_db,
 };
-use girsync::{BackupPolicy, TestHooks, cmd_compare, cmd_compare_self, cmd_sync, cmd_update};
+use girsync::{
+    BackupPolicy, SyncOpts, TestHooks, cmd_compare, cmd_compare_self, cmd_sync, cmd_update,
+};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -1606,13 +1608,13 @@ fn run_copy_commit_captured(
 /// tracing events it emits via the global F24 layer, and return its exit
 /// code with the captured events. The twin of [`run_copy_commit_captured`]
 /// for a case whose assertion is on a log event rather than on records.
-fn run_sync_captured(src: &Path, dst: &Path) -> (i32, Vec<F24Event>) {
+fn run_sync_captured(opts: SyncOpts) -> (i32, Vec<F24Event>) {
     let _run_guard = F24_RUN_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     *F24_CAPTURE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
     let _arm_guard = F24ArmGuard;
-    let code = cmd_sync(sync_mem(src.to_path_buf(), dst.to_path_buf()), &log()).unwrap();
+    let code = cmd_sync(opts, &log()).unwrap();
     let events = F24_CAPTURE
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -1726,7 +1728,8 @@ fn the_copy_phase_commits_its_cache_rows_while_it_copies() {
 /// shallow file is asserted present in the same fixture so "the deep file
 /// is absent" cannot pass because the run did nothing at all, and a shallow
 /// tree in the same capture shape asserts the warning stays silent when
-/// nothing stood at the cap.
+/// nothing stood at the cap. A zero cap is the boundary case: the root
+/// itself stands at the cap, so the warning fires with nothing walked.
 #[test]
 fn run_sync_max_depth_skips_deeper_files_and_warns() {
     assert!(
@@ -1741,7 +1744,7 @@ fn run_sync_max_depth_skips_deeper_files_and_warns() {
     let deep = "d1/d2/d3/d4/d5/d6/d7/d8/d9/d10/deep.txt";
     wfile(&src, deep, b"deep");
 
-    let (code, events) = run_sync_captured(&src, &dst);
+    let (code, events) = run_sync_captured(sync_mem(src.clone(), dst.clone()));
     assert_eq!(code, 0, "a file beyond the cap is not a run failure");
     assert_eq!(rfile(&dst, "top.txt"), b"top", "the shallow file is copied");
     assert!(
@@ -1758,13 +1761,33 @@ fn run_sync_max_depth_skips_deeper_files_and_warns() {
     // The same run over a tree with nothing at the cap warns about nothing.
     let (_t2, shallow_src, shallow_dst) = dirs("maxdepth_shallow");
     wfile(&shallow_src, "top.txt", b"top");
-    let (code, events) = run_sync_captured(&shallow_src, &shallow_dst);
+    let (code, events) = run_sync_captured(sync_mem(shallow_src.clone(), shallow_dst.clone()));
     assert_eq!(code, 0);
     assert!(
         !events
             .iter()
             .any(|e| e.message == "scan truncated at max depth"),
         "a tree with no directory at the cap earns no truncation warning: {events:?}"
+    );
+
+    // A cap of zero puts the root itself at the cap: nothing below it is
+    // walked, the run is still a success, and the truncation warning fires
+    // even though no yielded directory ever stood at the cap.
+    let (_t3, zero_src, zero_dst) = dirs("maxdepth_zero");
+    wfile(&zero_src, "top.txt", b"top");
+    let mut zero = sync_mem(zero_src.clone(), zero_dst.clone());
+    zero.common.max_depth = 0;
+    let (code, events) = run_sync_captured(zero);
+    assert_eq!(code, 0, "a zero cap is not a run failure");
+    assert!(
+        !zero_dst.join("top.txt").exists(),
+        "nothing below a zero cap is mirrored"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e.message == "scan truncated at max depth"),
+        "a zero cap warns that the root stood at it: {events:?}"
     );
 }
 
