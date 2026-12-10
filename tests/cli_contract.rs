@@ -260,6 +260,58 @@ fn argument_errors_exit_one_not_two() {
             "--repair-mode",
             "sideways",
         ],
+        // Contradictory run modes are a usage error, both orders and the
+        // triple; `--dry-run` does not rescue a contradictory pair.
+        vec![
+            "--game-path",
+            ".",
+            "--biz",
+            "hk4e_global",
+            "--check-only",
+            "--purge-only",
+        ],
+        vec![
+            "--game-path",
+            ".",
+            "--biz",
+            "hk4e_global",
+            "--purge-only",
+            "--check-only",
+        ],
+        vec![
+            "--game-path",
+            ".",
+            "--biz",
+            "hk4e_global",
+            "--check-only",
+            "--print-plan",
+        ],
+        vec![
+            "--game-path",
+            ".",
+            "--biz",
+            "hk4e_global",
+            "--print-plan",
+            "--purge-only",
+        ],
+        vec![
+            "--game-path",
+            ".",
+            "--biz",
+            "hk4e_global",
+            "--check-only",
+            "--purge-only",
+            "--print-plan",
+        ],
+        vec![
+            "--game-path",
+            ".",
+            "--biz",
+            "hk4e_global",
+            "--dry-run",
+            "--check-only",
+            "--purge-only",
+        ],
     ];
     for args in cases {
         let explanation =
@@ -274,6 +326,61 @@ fn argument_errors_exit_one_not_two() {
     run(&["--game-path", ".", "--biz", "hk4e_global", "-x"])
         .code(1)
         .stderr(predicate::str::is_empty().not());
+}
+
+/// Combined run modes are different operations, not composable switches:
+/// every conflicting pair (both orders), the triple, and a contradictory
+/// pair riding on `--dry-run` exit `1` at parse time — clap's `2` would land
+/// in the metadata slot — and the install is left byte-for-byte alone. The
+/// game path is an explicit scratch directory, never this repository.
+#[test]
+fn contradictory_run_modes_exit_one_and_touch_nothing() {
+    let combos: &[&[&str]] = &[
+        &["--check-only", "--purge-only"],
+        &["--purge-only", "--check-only"],
+        &["--check-only", "--print-plan"],
+        &["--print-plan", "--check-only"],
+        &["--purge-only", "--print-plan"],
+        &["--print-plan", "--purge-only"],
+        &["--check-only", "--purge-only", "--print-plan"],
+        &["--dry-run", "--check-only", "--print-plan"],
+    ];
+    for combo in combos {
+        let game = TempDir::new("girpr_mode_conflict", "game");
+        std::fs::write(game.join("keep.txt"), b"keep").expect("seed the sentinel file");
+        let game_arg = game.to_string_lossy().into_owned();
+        let mut args = vec!["--game-path", game_arg.as_str(), "--biz", "hk4e_global"];
+        args.extend_from_slice(combo);
+        let assert = run(&args).code(1);
+        let output = assert.get_output();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(
+            stderr.contains("cannot be used with"),
+            "{combo:?} must be refused as a conflict:\n{stderr}"
+        );
+        for flag in combo.iter().copied().filter(|flag| *flag != "--dry-run") {
+            assert!(
+                stderr.contains(flag),
+                "{combo:?}: refusal names {flag}:\n{stderr}"
+            );
+        }
+        let kept = std::fs::read(game.join("keep.txt")).expect("the sentinel survives");
+        assert_eq!(kept, b"keep", "{combo:?} must not modify the install");
+        let mut entries: Vec<_> = std::fs::read_dir(game.to_path_buf())
+            .expect("the game dir reads back")
+            .filter_map(|entry| {
+                entry
+                    .ok()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+            })
+            .collect();
+        entries.sort();
+        assert_eq!(
+            entries,
+            ["keep.txt"],
+            "{combo:?} creates nothing in the install"
+        );
+    }
 }
 
 #[test]
@@ -1672,6 +1779,65 @@ async fn the_json_and_text_planes_agree_on_check_only() {
     assert_eq!(run.code, 4, "a damaged install is exit 4:\n{}", run.stderr);
     assert_one_terminal_summary(&run);
     assert_golden(&run, &[("report", REPORT_KEYS), ("summary", SUMMARY_KEYS)]);
+    mock.stop();
+}
+
+/// `--dry-run` genuinely composes with each single run mode: paired with
+/// one mode it runs exactly that mode's plane and writes nothing, while
+/// paired with two modes it is the conflict case above.
+#[tokio::test]
+async fn dry_run_still_composes_with_each_single_run_mode() {
+    let mock = MockServer::start(build_fixture(), MockOpts::default()).await;
+    let dir = temp_dir("golden_dry_modes");
+
+    // `--print-plan --dry-run`: the plan plane of `--print-plan` alone.
+    reseed_install(&dir);
+    let run = run_data_plane(&dir, &mock, &["--print-plan", "--dry-run"]).await;
+    assert_eq!(run.code, 0, "print-plan + dry-run exits 0:\n{}", run.stderr);
+    assert_golden(
+        &run,
+        &[
+            ("report", REPORT_KEYS),
+            ("plan", PLAN_KEYS),
+            ("summary", SUMMARY_KEYS),
+        ],
+    );
+    assert!(!dir.join("config.ini").exists(), "dry-run writes nothing");
+
+    // `--check-only --dry-run`: the damaged install is still reported
+    // damaged (exit 4), and the damage is left exactly as found.
+    reseed_install(&dir);
+    let run = run_data_plane(&dir, &mock, &["--check-only", "--dry-run"]).await;
+    assert_eq!(run.code, 4, "check-only + dry-run exits 4:\n{}", run.stderr);
+    assert_golden(&run, &[("report", REPORT_KEYS), ("summary", SUMMARY_KEYS)]);
+    let clean = build_fixture().files[0].data.clone();
+    let on_disk = std::fs::read(dir.join(&build_fixture().files[0].rel)).expect("seeded file");
+    assert_ne!(on_disk, clean, "check-only + dry-run repairs nothing");
+    assert!(!dir.join("config.ini").exists(), "dry-run writes nothing");
+
+    // `--purge-only --dry-run`: the cleanup runs in listing form only — an
+    // orphan the purge would delete is still there afterwards.
+    reseed_install(&dir);
+    write_game_file(&dir, "orphan_extra.dat", b"orphan");
+    let run = run_data_plane(&dir, &mock, &["--purge-only", "--dry-run"]).await;
+    assert_eq!(run.code, 0, "purge-only + dry-run exits 0:\n{}", run.stderr);
+    // The purge SUMMARY carries the conditional `config_bumped` key the
+    // repair-shaped golden does not, so pin its exact key list directly.
+    let events: Vec<&str> = run
+        .records
+        .iter()
+        .map(|(event, _)| event.as_str())
+        .collect();
+    assert_eq!(events, ["report", "summary"], "{}", run.stdout);
+    let mut summary_keys: Vec<&str> = SUMMARY_KEYS.to_vec();
+    summary_keys.push("config_bumped");
+    assert_eq!(key_list(&run.records[1].1), summary_keys, "{}", run.stdout);
+    assert!(
+        dir.join("orphan_extra.dat").is_file(),
+        "purge-only + dry-run lists the cleanup without deleting"
+    );
+    assert!(!dir.join("config.ini").exists(), "dry-run writes nothing");
+
     mock.stop();
 }
 
