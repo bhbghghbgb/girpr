@@ -425,7 +425,7 @@ fn read_wire_varint(bytes: &[u8], pos: &mut usize) -> Option<u64> {
         // one bit that fits. A length built from such a varint then fails
         // its bounds check below and stops the walk the same way.
         let bits = if i == 9 {
-            u64::from(byte & 0x01)
+            u64::from(byte & 0x01) << 63
         } else {
             u64::from(byte & 0x7f) << (7 * i)
         };
