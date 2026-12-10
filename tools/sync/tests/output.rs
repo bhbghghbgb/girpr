@@ -674,15 +674,19 @@ fn concurrent_logged_runs_do_not_share_the_file_level() {
 
     // Wait until the aggressor's run has opened its src cache — the first
     // filesystem act of a sync, before the copy gate — so it is in flight
-    // for the rest of the gated wait.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while !aggressor_cache.exists() {
+    // for the rest of the gated wait. The park only paces the re-checks: the
+    // wait ends on the cache file appearing or on the aggressor finishing
+    // without it, never on a clock.
+    loop {
+        if aggressor_cache.exists() {
+            break;
+        }
         assert!(
-            std::time::Instant::now() < deadline,
-            "the aggressor never opened its cache at {}",
+            !aggressor.is_finished(),
+            "the aggressor finished without opening its cache at {}",
             aggressor_cache.display()
         );
-        std::thread::yield_now();
+        std::thread::park_timeout(std::time::Duration::from_millis(10));
     }
 
     let t = temp_root("out_env_race_victim");
