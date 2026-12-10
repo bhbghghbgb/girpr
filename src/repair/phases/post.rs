@@ -2309,4 +2309,295 @@ mod tests {
             "a changed marker must reach the publisher"
         );
     }
+
+    /// An exclusion naming only the destination subtree must bind the move:
+    /// the source stays in the cache, no destination is created, and the
+    /// summary reports the file as kept. A dry run under the same scope does
+    /// not list the move at all, and an in-scope run still moves the file.
+    #[test]
+    fn an_out_of_scope_audio_destination_keeps_the_cache_source() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_audio_move", "dest_scope");
+        let base = &*dir;
+        std::fs::create_dir_all(base.join("Audio/cache/sub")).unwrap();
+        let src = base.join("Audio/cache/sub/a.pck");
+        std::fs::write(&src, b"cache bytes").unwrap();
+        let scope =
+            PathScope::new(&[], &["Audio/res/sub/*".to_string()]).expect("the glob compiles");
+
+        let dry_logs =
+            logs_of(|| move_audio_cache(base, &config("Audio/cache", "Audio/res"), &scope, true));
+        assert!(
+            !dry_logs.contains("would move audio cache"),
+            "an excluded destination is not listed as a would-move: {dry_logs}"
+        );
+        assert!(src.exists(), "a dry run keeps the source in place");
+
+        let logs =
+            logs_of(|| move_audio_cache(base, &config("Audio/cache", "Audio/res"), &scope, false));
+        assert_eq!(
+            std::fs::read(&src).unwrap(),
+            b"cache bytes",
+            "the excluded destination leaves the source in the cache"
+        );
+        assert!(
+            !base.join("Audio/res/sub/a.pck").exists(),
+            "nothing may be moved into the excluded subtree"
+        );
+        assert!(
+            logs.contains("audio cache -> res")
+                && logs.contains("moved=0")
+                && logs.contains("kept=1"),
+            "the skipped move is reported as kept: {logs}"
+        );
+
+        // The same file under no scope still moves: the guard binds only the
+        // excluded destination.
+        move_audio_cache(
+            base,
+            &config("Audio/cache", "Audio/res"),
+            &PathScope::default(),
+            false,
+        );
+        assert!(!src.exists(), "the in-scope move relocates the source");
+        assert_eq!(
+            std::fs::read(base.join("Audio/res/sub/a.pck")).unwrap(),
+            b"cache bytes"
+        );
+    }
+
+    /// A cache file whose bytes differ from the res file at its destination
+    /// must not overwrite it: the verified res bytes survive, the cache
+    /// source stays, and neither the rename nor the copy runs. The rename is
+    /// injected as refused so the copy-fallback path is the one that would
+    /// have overwritten.
+    #[test]
+    fn a_cache_file_with_different_bytes_does_not_overwrite_an_existing_res_file() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_audio_move", "differing_bytes");
+        let base = &*dir;
+        std::fs::create_dir_all(base.join("Audio/cache")).unwrap();
+        std::fs::create_dir_all(base.join("Audio/res")).unwrap();
+        let src = base.join("Audio/cache/a.pck");
+        let target = base.join("Audio/res/a.pck");
+        // Same length, different bytes: the size alone cannot tell them apart.
+        std::fs::write(&src, b"stale cache!").unwrap();
+        std::fs::write(&target, b"verified res").unwrap();
+
+        let renamed = std::cell::Cell::new(false);
+        let copied = std::cell::Cell::new(false);
+        let logs = logs_of(|| {
+            move_audio_cache_with(
+                base,
+                &config("Audio/cache", "Audio/res"),
+                &PathScope::default(),
+                false,
+                |_, _| {
+                    renamed.set(true);
+                    Err(std::io::Error::other("injected rename refusal"))
+                },
+                |from, to| {
+                    copied.set(true);
+                    std::fs::copy(from, to)
+                },
+            )
+        });
+
+        assert_eq!(
+            std::fs::read(&target).unwrap(),
+            b"verified res",
+            "the existing res file keeps its verified bytes"
+        );
+        assert_eq!(
+            std::fs::read(&src).unwrap(),
+            b"stale cache!",
+            "the differing cache source is left in place"
+        );
+        assert!(
+            !renamed.get(),
+            "the refused overwrite never reaches the rename"
+        );
+        assert!(
+            !copied.get(),
+            "the refused overwrite never reaches the copy"
+        );
+        assert!(
+            logs.contains("destination exists with different bytes")
+                && logs.contains("audio cache -> res")
+                && logs.contains("moved=0")
+                && logs.contains("kept=1"),
+            "the refusal is warned about and reported as kept: {logs}"
+        );
+    }
+
+    /// A cache file byte-identical to the res file at its destination is a
+    /// duplicate: the res file is left alone, the source is removed, and the
+    /// move counts as moved without a copy.
+    #[test]
+    fn a_cache_file_identical_to_the_res_file_is_deduplicated() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_audio_move", "identical_bytes");
+        let base = &*dir;
+        std::fs::create_dir_all(base.join("Audio/cache")).unwrap();
+        std::fs::create_dir_all(base.join("Audio/res")).unwrap();
+        let src = base.join("Audio/cache/a.pck");
+        let target = base.join("Audio/res/a.pck");
+        std::fs::write(&src, b"same bytes").unwrap();
+        std::fs::write(&target, b"same bytes").unwrap();
+
+        let copied = std::cell::Cell::new(false);
+        let logs = logs_of(|| {
+            move_audio_cache_with(
+                base,
+                &config("Audio/cache", "Audio/res"),
+                &PathScope::default(),
+                false,
+                |_, _| Err(std::io::Error::other("injected rename refusal")),
+                |from, to| {
+                    copied.set(true);
+                    std::fs::copy(from, to)
+                },
+            )
+        });
+
+        assert!(!src.exists(), "the duplicate cache source is removed");
+        assert_eq!(
+            std::fs::read(&target).unwrap(),
+            b"same bytes",
+            "the destination keeps its bytes"
+        );
+        assert!(!copied.get(), "a duplicate needs no copy");
+        assert!(
+            logs.contains("audio cache -> res")
+                && logs.contains("moved=1")
+                && logs.contains("kept=0"),
+            "the deduplicated source is reported as moved: {logs}"
+        );
+    }
+
+    /// A persistent plan whose base-hash source was absent at plan time, so
+    /// no base-hash marker was rendered for the plan-time scope guard.
+    fn omitting_base_hash_state() -> PersistentState {
+        use crate::test_support::{ManifestKind, persistent_dispatch};
+        use girpr_persistent_plan::PersistentPlan;
+
+        let dispatch = persistent_dispatch(
+            "http://127.0.0.1:1",
+            "GenshinImpact",
+            [
+                (ManifestKind::Res, "res.ndjson", b""),
+                (ManifestKind::Data, "data.ndjson", b""),
+                (ManifestKind::Silence, "silence.ndjson", b""),
+            ],
+        );
+        let markers =
+            girpr_persistent_plan::render_markers("GenshinImpact.exe", &dispatch, None).unwrap();
+        PersistentState {
+            dispatch,
+            plan: PersistentPlan {
+                assets: vec![],
+                mirrors: vec![],
+                markers,
+                expected_rels: Arc::from(Vec::new()),
+                total_bytes: 0,
+            },
+            suppression: Suppression::Proceed,
+            status: "published",
+            base_hash_omitted: true,
+        }
+    }
+
+    fn write_streaming_source(dir: &Path, bytes: &[u8]) {
+        let parent = dir.join("GenshinImpact_Data/StreamingAssets");
+        std::fs::create_dir_all(&parent).unwrap();
+        std::fs::write(parent.join("res_versions_streaming"), bytes).unwrap();
+    }
+
+    /// The repair created the base-hash source, so the refreshed marker block
+    /// gains `base_res_version_hash` after the plan-time guard saw none. A
+    /// scope excluding only that marker must still refuse the publish: the
+    /// usage error fires and no marker or mirror is written.
+    #[test]
+    fn a_refreshed_base_hash_marker_outside_the_scope_is_not_published() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_persistent_publish", "scope_refresh");
+        let base = &*dir;
+        write_streaming_source(base, b"created by repair");
+        let state = omitting_base_hash_state();
+        let mut ctx = purge_ctx(base.to_path_buf());
+        ctx.path_scope = PathScope::new(
+            &[],
+            &["GenshinImpact_Data/Persistent/base_res_version_hash".to_string()],
+        )
+        .expect("the glob compiles");
+        let mut summary = Summary::new();
+
+        let err = publish_persistent(
+            &ctx,
+            base,
+            "GenshinImpact.exe",
+            Some(&state),
+            false,
+            &mut summary,
+        )
+        .expect_err("an excluded refreshed marker refuses the publish");
+
+        assert_eq!(err.exit_code, crate::config::RunExit::Usage);
+        let text = format!("{err:#}");
+        assert!(text.contains("base_res_version_hash"), "{text}");
+        assert!(text.contains("outside the active path scope"), "{text}");
+        assert!(
+            !base
+                .join("GenshinImpact_Data/Persistent/base_res_version_hash")
+                .exists(),
+            "the excluded marker must not be published"
+        );
+        assert!(
+            !base
+                .join("GenshinImpact_Data/Persistent/PatchDone")
+                .exists(),
+            "no part of the marker block is published ahead of the refusal"
+        );
+    }
+
+    /// The same refreshed block under a scope that admits the marker is
+    /// published whole, and a dry run of the same publish writes nothing.
+    #[test]
+    fn a_refreshed_base_hash_marker_in_scope_is_published_and_a_dry_run_writes_nothing() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_persistent_publish", "scope_refresh_ok");
+        let base = &*dir;
+        let source = b"created by repair";
+        write_streaming_source(base, source);
+        let state = omitting_base_hash_state();
+        let ctx = purge_ctx(base.to_path_buf());
+        let mut summary = Summary::new();
+        let marker = base.join("GenshinImpact_Data/Persistent/base_res_version_hash");
+
+        publish_persistent(
+            &ctx,
+            base,
+            "GenshinImpact.exe",
+            Some(&state),
+            true,
+            &mut summary,
+        )
+        .expect("a dry publish lists only");
+        assert!(!marker.exists(), "a dry run publishes no marker");
+
+        publish_persistent(
+            &ctx,
+            base,
+            "GenshinImpact.exe",
+            Some(&state),
+            false,
+            &mut summary,
+        )
+        .expect("an in-scope refreshed block publishes");
+        assert_eq!(
+            std::fs::read_to_string(&marker).unwrap(),
+            girpr_digest::md5_hex(source),
+            "the refreshed marker hashes the post-repair source"
+        );
+        assert!(
+            base.join("GenshinImpact_Data/Persistent/PatchDone")
+                .exists(),
+            "the rest of the block publishes with it"
+        );
+    }
 }
