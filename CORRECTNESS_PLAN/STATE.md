@@ -45,7 +45,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 34 | Counter, `SUMMARY` flag and store-outcome truthfulness | S-09, S-10, S-13 | done | Fixed in review (stale comments corrected) |
 | 35 | Latent leaf APIs: panics, fallbacks, test-infra leaves | C-07, C-08, S-12, S-15, S-16 | done | Fixed in review (TempDir probe errors, description corrections) |
 | 36 | Remove wall-clock verdicts from girpr tests | T-01, T-02 (tests), T-05 | pending review | Fix reported; awaiting checkpoint review |
-| 37 | Env isolation that holds under both test runners | T-03, T-04 | pending | |
+| 37 | Env isolation that holds under both test runners | T-03, T-04 | pending review | Fix reported; awaiting checkpoint review |
 | 38 | Shared test caches: reclamation and key completeness | T-06, T-12 | pending | |
 | 39 | Sync cache wire pin, migration, pinned-surprise semantics | T-07…T-09, T-15 | pending | Decision points in task file |
 | 40 | Capture gzip bound, fetcher edges, uncovered tool surfaces | T-10, T-13, T-02 (tools), T-14 | pending | |
@@ -204,6 +204,10 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-141 | 35 review | Optionally warn/debug-assert when disk table shorter than plan it documents; today falls back silently per file (in-module/cloned-plan only) | open |
 | FU-142 | 36 | tests/cli_contract bad-base cases still assert elapsed <10s on binary spawns; same defect class, bound looks removable (exit code + stderr already pin) | open |
 | FU-143 | 36 | ScriptedServer doc says dropping stops wiremock server before returning, but listener still accepts connections immediately after drop; reconcile wording with async shutdown | open |
+| FU-144 | 37 | In-process girpr tests via Args::into_ctx read ambient GIRPR_*_BASE in test process and fail under polluted shell; needs production env-injection seam | open |
+| FU-145 | 37 | app/fast-resume unit-test EnvGuard still sets env without lock under threaded cargo test (vars now inert, low risk) | open |
+| FU-146 | 37 | stat_trust run_logged_with still resolves plan through ambient log vars (read, no longer mutated) | open |
+| FU-147 | 37 | Sync README "locked or restored on return" phrasing understates new mechanism (pins removed); doc task alignment | open |
 | FU-139 | 35 | Consider whether sync copy guard should treat unmeasured link count on no-primitive platforms as fail-closed; leaf reports inert count today | open |
 | FU-140 | 34 review | Hard-stop stderr log line prints settled figure at stop time; after verified-write refund wording can read as crossing amount; consider figure-neutral log wording | open |
 | FU-119 | 29 review | Consider restricting StateWrite pinning to construction-time; mid-handle pin and explicit flush can split a pinned batch (production uses safe constructor) | open |
