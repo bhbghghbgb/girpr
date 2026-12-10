@@ -39,7 +39,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 28 | Exit-code classification edges | C-10, S-14 | done | Fixed in review (rustdoc private-link warning) |
 | 29 | Fast-resume commit atomicity; remove test-only env seams | S-01, S-11 | done | Fixed in review (rolled row escaping sweep on failed re-stat removed) |
 | 30 | Fast-resume corrupt-row discard and sidecar lifecycle | S-02, S-03, S-08 | done | Reviewed and accepted as-is |
-| 31 | Stat-guard hardening within its documented residual | S-04 | pending | Decision point in task file |
+| 31 | Stat-guard hardening within its documented residual | S-04 | pending review | Hardening reported; CONFIG_REVISION bump decision flagged (FU-122) for reviewer; awaiting checkpoint review |
 | 32 | Instance-lock split-brain and TOCTOU surfaces | S-05, S-06 | pending | Threat-model dependent; see task file |
 | 33 | Async-join panic payloads and leaf hazards | S-07 | pending | |
 | 34 | Counter, `SUMMARY` flag and store-outcome truthfulness | S-09, S-10, S-13 | pending | README contract is authority |
@@ -184,6 +184,9 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-118 | 30 | Held discards degrade to unlocked deletes on filesystems without file locking; documented accepted limitation | dropped |
 | FU-120 | 30 review | Absent-sidecar shared open proceeds unlocked; consider re-probing/upgrading lock after open if concurrent readers on hand-placed records become a concern | open |
 | FU-121 | 30 review | validate() plus prepare decode all rows twice per run; thread validated snapshots through only if record sizes make this measurable | open |
+| FU-122 | 31 | Decision: bump CONFIG_REVISION to purge legacy rows recorded for changed-between-gate-and-store bytes? Options: (A) bump (discard all records under fast-resume, error under resume; one full re-verification per user), (B) no bump (implemented; legacy 0/MAX/non-regular rows never trusted, remaining exposure is between-gate-and-store class + preserved-stamp residual), (C) bump STATE_VERSION (misuses layout gate, not recommended). Implementing recommendation: (B) now, (A) explicit reviewer/product decision | open |
+| FU-123 | 31 | Record followed-file identity across sessions (STATE_VERSION layout change, discard-on-open migration) to close preserved-stamp replacement residual cross-session; revisit true change-time signal if sound portable source appears | open |
+| FU-124 | 31 | Junction-directory fixture variant of followed-target test so symlink path executes on Windows hosts without file-symlink privilege | open |
 | FU-119 | 29 review | Consider restricting StateWrite pinning to construction-time; mid-handle pin and explicit flush can split a pinned batch (production uses safe constructor) | open |
 | FU-102 | 26 | Decide whether space-padded globs should be trimmed (currently literal) | dropped |
 | FU-103 | 26 | Mirror resume-record validation for persistent_dispatch_override/backslash globs to fail early by name; not done inline | dropped |
