@@ -405,7 +405,7 @@ impl CacheDb {
         // The policy is resolved when the write starts, like every other
         // write's. This one is a single transaction that commits once, so it
         // has no thresholds to batch to and uses only the durability.
-        let policy = CommitPolicy::from_env();
+        let policy = CommitPolicy::with_limits(CommitLimits::default());
         let mut txn = db.begin_write().context("begin write (meta)")?;
         txn.set_durability(policy.durability())
             .context("set cache write durability")?;
@@ -920,14 +920,13 @@ impl CacheDb {
     /// periodic auto-commit) for mutations to become durable. Fails on a
     /// read-only cache.
     ///
-    /// The thresholds are [`CommitLimits::default()`] with the test-only
-    /// `GIRSYNC_TEST_COMMIT_*` overrides applied; use
+    /// The thresholds are [`CommitLimits::default()`]; use
     /// [`begin_write_with`](Self::begin_write_with) to choose them explicitly.
+    /// No environment variable moves them.
     ///
     /// **The write's commit policy is resolved here, once.** The thresholds
-    /// and the durability are read together when the handle opens, and every
-    /// transaction the handle commits uses them — so the handle's policy does
-    /// not change under it.
+    /// are fixed when the handle opens, and every transaction the handle
+    /// commits uses them — so the handle's policy does not change under it.
     pub fn begin_write(&self) -> Result<CacheWrite<'_>> {
         CacheWrite::new(self.writable()?)
     }
@@ -935,9 +934,8 @@ impl CacheDb {
     /// Start a batched write handle with custom commit thresholds (see
     /// [`CommitLimits`]). Fails on a read-only cache.
     ///
-    /// The durability is still the process's: the thresholds are the
-    /// caller's, and the rest of the policy is resolved with them, when the
-    /// handle opens.
+    /// The durability is always `Durability::Immediate`: only the thresholds
+    /// vary, and they are fixed when the handle opens.
     pub fn begin_write_with(&self, limits: CommitLimits) -> Result<CacheWrite<'_>> {
         CacheWrite::with_limits(self.writable()?, limits)
     }

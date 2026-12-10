@@ -57,68 +57,21 @@ impl Default for CommitLimits {
     }
 }
 
-impl CommitLimits {
-    /// [`Default`], with the test-only environment overrides applied.
-    ///
-    /// A test that needs a threshold to trip should not have to produce
-    /// [`COMMIT_BATCH`] rows, [`COMMIT_BYTES`] of content, or wait
-    /// [`COMMIT_INTERVAL`]. `GIRSYNC_TEST_COMMIT_OPS`,
-    /// `GIRSYNC_TEST_COMMIT_BYTES`, and `GIRSYNC_TEST_COMMIT_INTERVAL_MS`
-    /// (milliseconds) override the three thresholds instead. They are read
-    /// when a write starts — together with the durability, as one policy (see
-    /// `CommitPolicy`) — and not on every mutation, and an unset or
-    /// unparseable value leaves the default in place.
-    ///
-    /// Deliberately not CLI flags: they exist so a small fixture can make a
-    /// commit observable, not to tune a real run.
-    pub fn from_env() -> Self {
-        let mut limits = Self::default();
-        if let Some(ops) = env_limit("GIRSYNC_TEST_COMMIT_OPS") {
-            limits.max_ops = ops;
-        }
-        if let Some(bytes) = env_limit("GIRSYNC_TEST_COMMIT_BYTES") {
-            limits.max_bytes = bytes;
-        }
-        if let Some(ms) = env_limit("GIRSYNC_TEST_COMMIT_INTERVAL_MS") {
-            limits.max_interval = Duration::from_millis(ms);
-        }
-        limits
-    }
-
-    /// [`Some`] with the environment's overrides when any `GIRSYNC_TEST_COMMIT_*`
-    /// variable is set, and [`None`] when none is. This lets a resolved
-    /// a caller's TestHooks leave the commit policy to the
-    /// environment (its `None`) while still carrying an explicit policy when a
-    /// caller injects one.
-    pub fn from_env_opt() -> Option<Self> {
-        let any = [
-            "GIRSYNC_TEST_COMMIT_OPS",
-            "GIRSYNC_TEST_COMMIT_BYTES",
-            "GIRSYNC_TEST_COMMIT_INTERVAL_MS",
-        ]
-        .iter()
-        .any(|name| std::env::var(name).is_ok());
-        any.then(Self::from_env)
-    }
-}
-
 /// A write's commit policy: the thresholds it batches to, and the durability
 /// every transaction of it commits with.
 ///
-/// **The two are resolved together, once, when the write starts.** The
-/// thresholds are the test-only `GIRSYNC_TEST_COMMIT_*` overrides and the
-/// durability is the test-only `GIRSYNC_TEST_DURABILITY` switch, and one
-/// function reads both, at one moment — so the two cannot disagree about
-/// when they were read, and a switch cannot answer for half of a policy.
+/// **The policy is resolved once, when the write starts.** The thresholds are
+/// the caller's — the production defaults, or an explicit
+/// [`CommitLimits`] from `begin_write_with` — and the durability is always
+/// [`redb::Durability::Immediate`]: no environment variable and no caller
+/// choice can turn a commit into an undurable one. One constructor fixes
+/// both halves at the one moment the handle opens, so the two cannot
+/// disagree about when they were decided.
 ///
-/// **The policy does not change under a running write.** A handle that asked
-/// the environment again for each transaction it opens would commit some of
-/// its batches one way and the rest another: the durability switch exists to
-/// make a whole run's commits cheap, and a handle that changed its mind half
-/// way through would leave the run's own cache half durable and half not. So
-/// a handle keeps the policy it opened with, and every transaction it
-/// commits — including the ones it opens after a threshold trips — commits
-/// under it.
+/// **The policy does not change under a running write.** A handle keeps the
+/// policy it opened with, and every transaction it commits — including the
+/// ones it opens after a threshold trips — commits under it, so a run's
+/// cache is never half durable and half not.
 pub(crate) struct CommitPolicy {
     /// The thresholds a batched write commits on.
     limits: CommitLimits,
@@ -127,45 +80,21 @@ pub(crate) struct CommitPolicy {
 }
 
 impl CommitPolicy {
-    /// The policy of a write, with the test-only overrides applied.
-    ///
-    /// The thresholds and the durability are read here, together, once.
-    pub(crate) fn from_env() -> Self {
-        Self {
-            limits: CommitLimits::from_env(),
-            durability: super::write_durability(),
-        }
-    }
-
     /// The policy of a write whose thresholds the caller chose.
     ///
-    /// The durability is still the process's: it is read here, with the
-    /// thresholds, so a write's whole policy is decided in one place.
+    /// The durability is always [`redb::Durability::Immediate`]; it is fixed
+    /// here, with the thresholds, so a write's whole policy is decided in
+    /// one place.
     pub(crate) fn with_limits(limits: CommitLimits) -> Self {
         Self {
             limits,
-            durability: super::write_durability(),
+            durability: redb::Durability::Immediate,
         }
     }
 
     /// The durability every transaction of this write commits with.
     pub(crate) fn durability(&self) -> redb::Durability {
         self.durability
-    }
-}
-
-/// One `GIRSYNC_TEST_COMMIT_*` override, or `None` when it is unset.
-///
-/// A set-but-unparseable value is reported and ignored, so a typo is visible in
-/// the log instead of silently running the test at the production thresholds.
-fn env_limit<T: std::str::FromStr>(name: &str) -> Option<T> {
-    let raw = std::env::var(name).ok()?;
-    match raw.trim().parse() {
-        Ok(value) => Some(value),
-        Err(_) => {
-            tracing::warn!(var = name, value = %raw, "ignoring commit-limit override");
-            None
-        }
     }
 }
 
@@ -186,7 +115,7 @@ pub struct CacheWrite<'a> {
 
 impl<'a> CacheWrite<'a> {
     pub(super) fn new(db: &'a Database) -> Result<Self> {
-        Self::with_policy(db, CommitPolicy::from_env())
+        Self::with_policy(db, CommitPolicy::with_limits(CommitLimits::default()))
     }
 
     pub(super) fn with_limits(db: &'a Database, limits: CommitLimits) -> Result<Self> {
@@ -352,12 +281,9 @@ impl<'a> CacheWrite<'a> {
     }
 
     /// Commit all pending mutations. This is the `flush()` analogue: after
-    /// it returns, the mutations survive a process kill — unless the
-    /// test-only `GIRSYNC_TEST_DURABILITY=none` switch lowered the write's
-    /// durability. In that case they survive a clean exit (redb flushes on
-    /// `Database` drop) but not a kill. Production always keeps
-    /// [`Durability::Immediate`](redb::Durability::Immediate); see
-    /// `write_durability`.
+    /// it returns, the mutations survive a process kill. Every transaction
+    /// commits with [`redb::Durability::Immediate`]; no environment variable
+    /// lowers it.
     pub fn commit(mut self) -> Result<()> {
         let txn = self.txn.take().context("write txn gone")?;
         txn.commit().context("commit cache")?;
@@ -404,43 +330,27 @@ mod tests {
         }
     }
 
-    /// **A write's commit policy is decided when the write starts.**
+    /// **A production handle runs with the `COMMIT_*` constants and durable
+    /// commits.**
     ///
-    /// The durability switch is read once per write and not again while that
-    /// write runs: a batched write handle reads it when it opens, and the
-    /// transaction it opens after a threshold trips does not read it again. A
-    /// handle that asked the environment again for each of its transactions
-    /// would commit some of its batches one way and the rest another.
-    ///
-    /// The count is the switch's own: the policy is the only thing that
-    /// reads it, so the number of readings is the number of writes that
-    /// resolved a policy.
+    /// No environment variable selects a handle's thresholds or durability:
+    /// a test that needs a threshold to trip passes it explicitly through
+    /// `begin_write_with` (see the threshold cases below), and every
+    /// transaction — including the one a handle opens after a threshold
+    /// trips — commits with `Durability::Immediate`.
     #[test]
-    fn a_write_reads_the_durability_switch_once_and_keeps_it() {
+    fn a_production_handle_uses_the_commit_constants() {
         let c = CacheDb::open_temp(true).unwrap();
 
-        let before = crate::durability_reads();
-        let mut w = c
-            .begin_write_with(CommitLimits {
-                max_ops: 1,
-                ..quiet_limits()
-            })
-            .unwrap();
-        assert_eq!(
-            crate::durability_reads() - before,
-            1,
-            "the handle reads the switch once, when it opens"
+        let default = c.begin_write_with(CommitLimits::default()).unwrap();
+        assert_eq!(default.policy.limits.max_ops, COMMIT_BATCH);
+        assert_eq!(default.policy.limits.max_bytes, COMMIT_BYTES);
+        assert_eq!(default.policy.limits.max_interval, COMMIT_INTERVAL);
+        assert!(
+            matches!(default.policy.durability(), redb::Durability::Immediate),
+            "a production commit is durable"
         );
-
-        // The op-count threshold trips on this put, so the handle commits and
-        // opens another transaction.
-        w.put("a", &file_rec()).unwrap();
-        assert_eq!(
-            crate::durability_reads() - before,
-            1,
-            "the transaction the handle opened after the threshold does not read the switch again"
-        );
-        w.commit().unwrap();
+        default.commit().unwrap();
     }
 
     #[test]

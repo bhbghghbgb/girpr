@@ -65,7 +65,7 @@ pub struct TestHooks {
     /// The `<wait>:<on>` copy rendezvous (`GIRSYNC_TEST_GATE_COPY`).
     pub gate_copy: Option<String>,
     /// The injected commit policy for the copy phase's batched cache write.
-    /// `None` leaves it to the environment (see `CommitLimits::from_env_opt`).
+    /// `None` leaves the copy phase on the production commit constants.
     pub commit: Option<CommitLimits>,
     /// The walk's heartbeat period (`GIRSYNC_TEST_HEARTBEAT_ENTRIES`), folded
     /// in from the knob exposed on [`ScanMode`]. `None` leaves the period to
@@ -103,7 +103,7 @@ impl TestHooks {
             fail_rename_step1: std::env::var("GIRSYNC_TEST_FAIL_RENAME_STEP1").ok(),
             fail_rename_step2: std::env::var("GIRSYNC_TEST_FAIL_RENAME_STEP2").ok(),
             gate_copy: std::env::var("GIRSYNC_TEST_GATE_COPY").ok(),
-            commit: CommitLimits::from_env_opt(),
+            commit: None,
             heartbeat_entries: positive("GIRSYNC_TEST_HEARTBEAT_ENTRIES"),
             // The same rule the option builder applies, so a hooks value
             // resolved here and the environment agree by construction; an
