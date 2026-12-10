@@ -1369,6 +1369,19 @@ fn executable_name_with_no_stem_is_refused() {
 }
 
 #[test]
+fn every_region_has_its_own_recorded_template() {
+    for (region, template) in DEFAULT_URL_TEMPLATES {
+        assert_eq!(template_for(region), template, "{region:?}");
+    }
+    let templates: Vec<&str> = DEFAULT_URL_TEMPLATES.iter().map(|(_, t)| *t).collect();
+    for (i, a) in templates.iter().enumerate() {
+        for b in &templates[i + 1..] {
+            assert_ne!(a, b, "each region's recorded template is its own");
+        }
+    }
+}
+
+#[test]
 fn no_network_constants_are_referenced_by_path_only() {
     // A compile-time check that the committed fixtures stay in the tree: the
     // include_str! constants above are the only way tests see sample bytes.

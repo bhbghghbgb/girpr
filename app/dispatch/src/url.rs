@@ -14,25 +14,22 @@ use crate::{DispatchError, Result};
 use girpr_model::Region;
 use girpr_request_url::encode_value;
 
-/// The global template from `metadata_summary.json`. The CN and Bilibili
-/// templates are recorded in full as well; all three are used by the offline
-/// tests as the fail-closed defaults when a template is missing.
+/// The global template from `metadata_summary.json`.
+const GLOBAL_TEMPLATE: &str = "https://{0}.yuanshen.com/query_cur_region?version={1}&lang=1&platform=3&binary=1\
+     &time=260&channel_id=1&sub_channel_id=1&account_type=1&dispatchSeed={2}&key_id=5";
+/// The CN template recorded in full; used by the offline tests as a
+/// fail-closed default when a template is missing.
+const CN_TEMPLATE: &str = "https://cngfdispatch.yuanshen.com/query_cur_region?version={1}&lang=2&platform=3&binary=1\
+     &time=561&channel_id=1&sub_channel_id=1&account_type=1&dispatchSeed={2}&key_id=4";
+/// The Bilibili template recorded in full, likewise.
+const BILIBILI_TEMPLATE: &str = "https://cnqddispatch.yuanshen.com/query_cur_region?version={1}&lang=2&platform=3&binary=1\
+     &time=561&channel_id=14&sub_channel_id=0&account_type=0&dispatchSeed={2}&key_id=4";
+
+/// The per-region template table, in [`template_for`]'s terms.
 pub const DEFAULT_URL_TEMPLATES: [(Region, &str); 3] = [
-    (
-        Region::Hk4eGlobal,
-        "https://{0}.yuanshen.com/query_cur_region?version={1}&lang=1&platform=3&binary=1\
-         &time=260&channel_id=1&sub_channel_id=1&account_type=1&dispatchSeed={2}&key_id=5",
-    ),
-    (
-        Region::Hk4eCn,
-        "https://cngfdispatch.yuanshen.com/query_cur_region?version={1}&lang=2&platform=3&binary=1\
-         &time=561&channel_id=1&sub_channel_id=1&account_type=1&dispatchSeed={2}&key_id=4",
-    ),
-    (
-        Region::Hk4eBilibili,
-        "https://cnqddispatch.yuanshen.com/query_cur_region?version={1}&lang=2&platform=3&binary=1\
-         &time=561&channel_id=14&sub_channel_id=0&account_type=0&dispatchSeed={2}&key_id=4",
-    ),
+    (Region::Hk4eGlobal, GLOBAL_TEMPLATE),
+    (Region::Hk4eCn, CN_TEMPLATE),
+    (Region::Hk4eBilibili, BILIBILI_TEMPLATE),
 ];
 
 /// Collapse parity (pinned checkout): `PresetConfig.GetRegServerNameID` in
@@ -325,10 +322,16 @@ pub fn validate_dispatcher_url(url: &str, biz: Region, version: &str, seed: &str
     Ok(())
 }
 
+/// The recorded default template for `biz`.
+///
+/// An exhaustive match, not a table lookup with a fallback: a future
+/// `Region` variant fails to compile here until its template is recorded,
+/// instead of silently reusing the global template for a region it does
+/// not describe.
 pub fn template_for(biz: Region) -> &'static str {
-    DEFAULT_URL_TEMPLATES
-        .iter()
-        .find(|(region, _)| *region == biz)
-        .map(|(_, template)| *template)
-        .unwrap_or(DEFAULT_URL_TEMPLATES[0].1)
+    match biz {
+        Region::Hk4eGlobal => GLOBAL_TEMPLATE,
+        Region::Hk4eCn => CN_TEMPLATE,
+        Region::Hk4eBilibili => BILIBILI_TEMPLATE,
+    }
 }
