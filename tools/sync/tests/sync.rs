@@ -1433,18 +1433,20 @@ fn rows_for_a_subtree_a_copy_wiped_are_dropped() {
     }
 }
 
-// --- F24: in-process capture of the copy-phase commit ordering ----------------
+// --- In-process capture of the copy-phase commit ordering -------------------
 //
 // A scoped subscriber (`common::run_args_logged`) cannot capture these trace
 // events reliably under plain, threaded `cargo test`: tracing caches callsite
 // interest process-globally and ANDs it across every live `Dispatch`, so sibling
-// tests leave the commit/copy-done callsites at `never()`. The F23 narrow fix
+// tests leave the commit/copy-done callsites at `never()`. The narrow fix
 // (pre-register + rebuild) is stable in the quiet `stat_trust` binary but was
 // verified to flake here. Instead one process-global subscriber is installed for
 // this binary; it captures every event's message and a couple of distinguishing
-// fields while a global buffer is armed. Rows are filtered by an op threshold
-// injected as a `TestHooks` value unique to this test, so concurrent tests cannot
-// pollute the capture.
+// fields while a global buffer is armed. Captured runs serialize on
+// `F24_RUN_LOCK`, so two of them can never arm, run and drain the one buffer
+// concurrently; rows are still filtered by an op threshold injected as a
+// `TestHooks` value unique to the capturing test, so events from sibling runs
+// in between cannot be misattributed to it.
 
 #[derive(Default, Clone, Debug)]
 struct F24Event {
@@ -1521,16 +1523,34 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for F24CaptureLayer {
     }
 }
 
-static F24_SUBSCRIBER: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+/// Serializes captured runs: the buffer is process-global, so arm → run →
+/// drain is one critical section, however many tests in this binary capture.
+static F24_RUN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn install_f24_subscriber() {
+/// Disarms the capture buffer on drop, including on the panic path, so a
+/// failed captured run cannot leave the layer collecting into a stale buffer.
+struct F24ArmGuard;
+
+impl Drop for F24ArmGuard {
+    fn drop(&mut self) {
+        *F24_CAPTURE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
+static F24_SUBSCRIBER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Install the capture layer as the process-global subscriber, once. Returns
+/// whether this layer is the installed one: `false` means a sibling already
+/// installed a different global subscriber, in which case capture would
+/// silently collect nothing and the caller must say so instead.
+fn install_f24_subscriber() -> bool {
     use tracing_subscriber::prelude::*;
-    F24_SUBSCRIBER.get_or_init(|| {
+    *F24_SUBSCRIBER.get_or_init(|| {
         tracing::subscriber::set_global_default(
             tracing_subscriber::registry().with(F24CaptureLayer),
         )
-        .expect("install the F24 capture subscriber");
-    });
+        .is_ok()
+    })
 }
 
 /// Run `girsync sync` in-process with an injected commit policy, capturing the
@@ -1566,7 +1586,13 @@ fn run_copy_commit_captured(
         .with_commit(limits)
         .with_test_cache(TestCacheBackend::File);
 
+    // Arm, run and drain under the run lock: a second captured run in this
+    // binary waits here instead of resetting or draining this one's buffer.
+    let _run_guard = F24_RUN_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     *F24_CAPTURE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
+    let _arm_guard = F24ArmGuard;
     let out = girsync::run_captured_with_hooks(cli, &plan, hooks).expect("run_captured");
     let events = F24_CAPTURE
         .lock()
@@ -1598,13 +1624,17 @@ fn run_copy_commit_captured(
 /// to hash, the scan and the pre-drop each auto-commit before the copy phase, and
 /// nothing after it does — so the last matching commit is the copy phase's.
 ///
-/// Potential flake under plain `cargo test`: `set_global_default` can only
-/// succeed once per process, and this test's `expect` panics if a sibling test
-/// in this binary installed one first. No other case in this target does today.
-/// The global subscriber also makes callsite registration consult the registry
-/// rather than a single quiet thread, so the `never()` poisoning that defeats
-/// scoped capture elsewhere does not apply here; the unique `ops`/`total`
-/// values remain what keeps the shared buffer from being misattributed.
+/// Under plain `cargo test` the capture runs serialised on `F24_RUN_LOCK`
+/// (see `run_copy_commit_captured`), and installation reports whether this
+/// layer won the one process-global slot: if a sibling test in this binary
+/// ever installs a different global subscriber first, this case fails naming
+/// that, rather than collecting nothing and failing on an empty capture.
+/// No other case in this target installs one today. The global subscriber
+/// also makes callsite registration consult the registry rather than a
+/// single quiet thread, so the `never()` poisoning that defeats scoped
+/// capture elsewhere does not apply here; the unique `ops`/`total` values
+/// remain what keeps the shared buffer from being misattributed to sibling
+/// runs whose events land while the buffer is armed.
 #[test]
 fn the_copy_phase_commits_its_cache_rows_while_it_copies() {
     // An op threshold of 7 and 23 copies: both the scan and the copy phase cross
@@ -1626,7 +1656,12 @@ fn the_copy_phase_commits_its_cache_rows_while_it_copies() {
         wfile(&src, &format!("f{i:04}.bin"), b"");
     }
 
-    install_f24_subscriber();
+    assert!(
+        install_f24_subscriber(),
+        "a different process-global tracing subscriber was already installed \
+         in this test binary, so the capture layer is not listening; this case \
+         needs its own binary or the other install removed"
+    );
     let (out, events) = run_copy_commit_captured(&src, &dst, limits);
     assert_eq!(out.code, 0, "sync failed: {:?}", out.error);
     let recs = common::values(&out);
