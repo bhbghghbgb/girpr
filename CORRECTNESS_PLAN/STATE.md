@@ -55,7 +55,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 44 | Linux build break fix and Unix-only test leg | — | pending review | Build breaks fixed; Unix test execution blocked-on-environment (compile-checked only where possible); awaiting checkpoint review |
 | 45 | Ordered-tier copy read-failure fallback symmetry | — | pending review | Fix reported; awaiting checkpoint review |
 | 46 | Refuse never-matching glob components | — | pending review | Fix reported; awaiting checkpoint review |
-| 47 | Remove test env seams from the shipped sync binary | — | pending | Promoted by follow-ups-phase triage (FU-113) |
+| 47 | Remove test env seams from the shipped sync binary | — | pending review | Fix reported; awaiting checkpoint review |
 | 48 | Refund write-meter charges after a failed publish | — | pending | Promoted by follow-ups-phase triage (FU-133) |
 | 49 | Env-injection seam for checked-form construction | — | pending | Promoted by follow-ups-phase triage (FU-144) |
 | 50 | Test-cache lock-file lifecycle design | — | pending | Promoted by follow-ups-phase triage (FU-159) |
@@ -259,6 +259,9 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-200 | 46 | Refuse components that can only match ".", ".." or "/" through character classes alone ([.], a/[.]/b, [/]); needs class-member analysis | open |
 | FU-201 | 46 | Align scanner escaped-] handling inside character class with globset parser if exotic escaped-bracket classes ever matter | open |
 | FU-202 | 46 | Full-expansion validator for partially dead brace alternates whose boundary merge depends on neighbouring group choice; current check uses raw neighbouring character | open |
+| FU-203 | 47 | Explicit (non-env) durability choice in cache write policy only if suite wall-time becomes a problem | open |
+| FU-204 | 47 | Decide whether GIRSYNC_CACHE_SIZE_MIB should become injected option like other seams, for uniformity (currently documented production tuning var, deliberately left) | open |
+| FU-205 | 47 | Remove vestigial _envs parameters from tests/sync.rs binary-runner helpers (already inert) | open |
 | FU-191 | FU-164 | Symmetric write timeout on mock response write for client that sends request but never reads | open |
 | FU-165 | 41 | Validate whether plan filter exact-string blacklist lookup (mirrored in manifest validator) should be path_key-keyed like purge keep set | done |
 | FU-192 | FU-165 | Check whether RepairPlan::filter exact-string keep lookup should also meet callers under path_key; keep set built from plan rels may already be consistent | dropped |
