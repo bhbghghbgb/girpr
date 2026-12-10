@@ -319,12 +319,14 @@ async fn purge_after_pass(
     refresh_purge_facts(summary, &purge_plan);
     // The post-repair re-plan is the only purge pass whose candidates were not
     // computed at assert time, so `--max-delete-bytes` is checked against it
-    // again here. It can only be *smaller* than the up-front plan — a
-    // successful repair promotes every `*_tmp` it creates, and a run that
-    // leaves one behind has already failed (`3`) or stopped (`5`), both of
-    // which skip this phase. That is a property of the pipeline, not a
-    // property of the ceiling, so the check is here rather than assumed:
-    // deletion is the one irreversible act in the tool. The same check refuses
+    // again here. A successful repair promotes every `*_tmp` it creates (a
+    // run that leaves one behind has already failed (`3`) or stopped (`5`),
+    // both of which skip this phase), so the re-plan is usually smaller —
+    // but bytes can also appear during the run, so growth past the up-front
+    // total is warned about below rather than assumed away. The check is
+    // here rather than assumed either way: deletion is the one irreversible
+    // act in the tool, and with no ceiling set the re-check bounds nothing.
+    // The same check refuses
     // an incomplete plan (`purge.errors > 0`) when a ceiling is set, because
     // its byte total is only a lower bound.
     if let Some(hit) = ctx.limits.check_delete(&purge_plan) {

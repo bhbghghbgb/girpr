@@ -453,8 +453,11 @@ impl Summary {
     /// serves a corrupt chunk reports the same number, because the corrupt
     /// chunk never passed a gate and contributes nothing.
     ///
-    /// It is charged at the write sites and never taken back, so it is
-    /// cumulative across attempts — the same as the counter it replaces.
+    /// It is charged at the write sites and is cumulative across attempts —
+    /// the same as the counter it replaces — except for one give-back: a
+    /// pre-publish charge whose own ceiling verdict refuses the publish is
+    /// returned by [`Self::refund_settled_write_bytes`], because those bytes
+    /// never landed.
     ///
     /// The return value says whether the settled figure is still within the
     /// *verified* ceiling; `false` means it bound, and the caller trips the
