@@ -20,7 +20,7 @@ use girpr_fetch::persistent::{
     DownloadOutcome, DownloadRequest, WriteCeilingStopped, download_hotfix, hotfix_is_intact,
 };
 use girpr_persistent_plan::{PersistentAsset, PersistentRow, data_dir_name};
-use girpr_util_path::atomic::write_atomic;
+use girpr_util_path::atomic::write_atomic_with;
 use girpr_util_path::readonly::{ReadOnlyOutcome, clear_readonly};
 use reqwest::Client;
 use walkdir::WalkDir;
@@ -287,20 +287,34 @@ pub(super) fn prerequisites(game_dir: &Path, exe_file_name: &str) -> Result<(), 
     let target = join(game_dir, &format!("{streaming_tree}/ctable_streaming.dat"))
         .map_err(RunFailure::write)?;
     if source.is_file() {
-        let bytes = std::fs::read(&source)
-            .with_context(|| format!("read {}", source.display()))
-            .map_err(RunFailure::write)?;
-        let differs = match std::fs::read(&target) {
-            Ok(existing) => existing != bytes,
+        // Prove the source readable first, with the read error this block
+        // has always raised. The comparison and the copy then stream both
+        // sides in pieces: a legitimate `ctable.dat` is tens of megabytes,
+        // and a replaced one need not be, so neither side is ever held
+        // whole in memory here.
+        drop(
+            std::fs::File::open(&source)
+                .with_context(|| format!("read {}", source.display()))
+                .map_err(RunFailure::write)?,
+        );
+        let differs = match util::files_equal(&source, &target) {
+            Ok(equal) => !equal,
+            // The source was just proved readable, so absence here is the
+            // target's: a missing target differs, as it always has.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
             Err(e) => {
                 return Err(RunFailure::write(anyhow!("read {}: {e}", target.display())));
             }
         };
         if differs {
-            write_atomic(&target, &bytes, false)
-                .with_context(|| format!("copy ctable.dat to {}", target.display()))
-                .map_err(RunFailure::write)?;
+            write_atomic_with(&target, false, |writer| {
+                let mut file = std::fs::File::open(&source)
+                    .with_context(|| format!("read {}", source.display()))?;
+                std::io::copy(&mut file, writer)?;
+                Ok(())
+            })
+            .with_context(|| format!("copy ctable.dat to {}", target.display()))
+            .map_err(RunFailure::write)?;
         }
     }
 
@@ -451,19 +465,30 @@ fn move_non_patch_av(
 /// Move `source` to `dest`, replacing a differing destination atomically.
 /// `Ok(false)` means the two already carried the same bytes and only the
 /// stranded source was removed.
+///
+/// Both sides stream in pieces: a stranded AV file is a game audio/video
+/// payload that need not fit in memory, so the equality check compares
+/// readers and the copy streams through the atomic publisher instead of
+/// either side being held whole. The source is proved readable first, so
+/// its read error still propagates with nothing moved; any failure to read
+/// the destination as equal — missing, unreadable or simply different —
+/// takes the copy path, exactly as a destination read error did when both
+/// sides were buffered.
 fn move_file(source: &Path, dest: &Path) -> anyhow::Result<bool> {
-    let bytes = std::fs::read(source).with_context(|| format!("read {}", source.display()))?;
-    let equal = match std::fs::read(dest) {
-        Ok(existing) => existing == bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-        Err(_) => false,
-    };
+    drop(std::fs::File::open(source).with_context(|| format!("read {}", source.display()))?);
+    let equal = util::files_equal(source, dest).unwrap_or(false);
     if !equal {
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("create {}", parent.display()))?;
         }
-        write_atomic(dest, &bytes, false).with_context(|| format!("write {}", dest.display()))?;
+        write_atomic_with(dest, false, |writer| {
+            let mut file = std::fs::File::open(source)
+                .with_context(|| format!("read {}", source.display()))?;
+            std::io::copy(&mut file, writer)?;
+            Ok(())
+        })
+        .with_context(|| format!("write {}", dest.display()))?;
     }
     std::fs::remove_file(source).with_context(|| format!("remove {}", source.display()))?;
     Ok(!equal)
@@ -972,6 +997,106 @@ mod tests {
         assert!(
             std::fs::metadata(&stale).unwrap().permissions().readonly(),
             "a failed clear leaves the permission alone; the caller only warns"
+        );
+    }
+
+    /// A patterned payload with a tail past any one-piece buffer, so the
+    /// streamed paths are exercised across pieces, not just at the ends.
+    fn patterned(len: usize) -> Vec<u8> {
+        (0..len).map(|i| (i % 251) as u8).collect()
+    }
+
+    /// A stranded AV copy larger than one piece moves by streaming: a
+    /// destination differing only in its last byte is replaced whole, byte
+    /// for byte, and the source is gone.
+    #[test]
+    fn a_stranded_av_file_streams_to_a_differing_destination() {
+        let dir = TempDir::new("girpr_persistent_exec", "av_stream_move");
+        let src = dir.join("src.pck");
+        let dest = dir.join("sub/dest.pck");
+        let data = patterned(300_000);
+        std::fs::write(&src, &data).unwrap();
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        let mut differing = data.clone();
+        *differing.last_mut().unwrap() ^= 0xff;
+        std::fs::write(&dest, &differing).unwrap();
+
+        assert!(
+            move_file(&src, &dest).unwrap(),
+            "a differing dest is replaced"
+        );
+        assert_eq!(std::fs::read(&dest).unwrap(), data);
+        assert!(!src.exists(), "the stranded source was moved");
+    }
+
+    /// An AV destination already carrying the same bytes is kept as it is:
+    /// only the stranded source is removed.
+    #[test]
+    fn an_equal_av_destination_is_kept_and_only_the_source_removed() {
+        let dir = TempDir::new("girpr_persistent_exec", "av_stream_equal");
+        let src = dir.join("src.pck");
+        let dest = dir.join("dest.pck");
+        let data = patterned(300_000);
+        std::fs::write(&src, &data).unwrap();
+        std::fs::write(&dest, &data).unwrap();
+
+        assert!(!move_file(&src, &dest).unwrap(), "nothing was copied");
+        assert_eq!(std::fs::read(&dest).unwrap(), data);
+        assert!(!src.exists(), "the stranded source was removed");
+    }
+
+    /// With no destination at all, the streamed copy creates it (and its
+    /// parent) whole.
+    #[test]
+    fn a_missing_av_destination_receives_the_streamed_copy() {
+        let dir = TempDir::new("girpr_persistent_exec", "av_stream_missing");
+        let src = dir.join("src.usm");
+        let dest = dir.join("deep/nested/dest.usm");
+        let data = patterned(70_000);
+        std::fs::write(&src, &data).unwrap();
+
+        assert!(
+            move_file(&src, &dest).unwrap(),
+            "a fresh copy counts as moved"
+        );
+        assert_eq!(std::fs::read(&dest).unwrap(), data);
+        assert!(!src.exists());
+    }
+
+    /// The `ctable.dat` copy-back streams a source of any size: a differing
+    /// target receives the whole patterned source, and an equal target,
+    /// recognisable by its aged mtime, is never rewritten.
+    #[test]
+    fn prerequisites_stream_the_ctable_copy_and_keep_an_equal_target() {
+        let dir = TempDir::new("girpr_persistent_exec", "ctable_stream");
+        let streaming = dir.join("GenshinImpact_Data/StreamingAssets");
+        std::fs::create_dir_all(&streaming).unwrap();
+        let data = patterned(200_000);
+        std::fs::write(streaming.join("ctable.dat"), &data).unwrap();
+        std::fs::write(streaming.join("ctable_streaming.dat"), b"stale").unwrap();
+
+        prerequisites(dir.as_ref(), "GenshinImpact.exe").unwrap();
+        assert_eq!(
+            std::fs::read(streaming.join("ctable_streaming.dat")).unwrap(),
+            data,
+            "the differing target received the streamed source"
+        );
+
+        // Age the now-equal target: a second pass must leave it untouched.
+        let Some(old) =
+            crate::test_support::stamp_ago(std::time::Duration::from_secs(24 * 60 * 60))
+        else {
+            crate::clock_support::skip_pre_epoch("the fixture's age, a day before the clock");
+            return;
+        };
+        let target = streaming.join("ctable_streaming.dat");
+        girpr_tempdir::test_support::set_mtime(&target, old);
+        let recorded = std::fs::metadata(&target).unwrap().modified().unwrap();
+        prerequisites(dir.as_ref(), "GenshinImpact.exe").unwrap();
+        assert_eq!(
+            std::fs::metadata(&target).unwrap().modified().unwrap(),
+            recorded,
+            "an equal target is never rewritten"
         );
     }
 }
