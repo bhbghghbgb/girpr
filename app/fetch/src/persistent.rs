@@ -58,7 +58,12 @@ const MANIFEST_BODY_DEADLINE: Duration = Duration::from_secs(30);
 /// the gate; this is only the guard against an unbounded hostile response.
 /// The capped read enforces it as the pieces arrive, so the buffer never
 /// crosses it however fast the origin streams.
-const MAX_MANIFEST_BYTES: usize = 16 << 20;
+///
+/// The on-disk mirrors are byte-identical to these bodies, so the local
+/// reads of a mirror (and of the same-shape streaming manifest the
+/// base-hash marker hashes) share this ceiling: a mirror a fetch could
+/// never have accepted is refused locally too, at the same line.
+pub const MAX_MANIFEST_BYTES: usize = 16 << 20;
 /// Both algorithms in one pass: the row decides which one gates, but the
 /// downloader always has the other one available for the re-read report.
 const DIGEST_ALGOS: Algorithms = Algorithms::new(true, false, true);

@@ -250,9 +250,12 @@ fn publish_bytes(game_dir: &Path, rel: &str, bytes: &[u8], kind: &str) -> Result
         .with_context(|| format!("publish persistent {kind} {rel}"))
         .map_err(RunFailure::write)?;
     // A clean run would otherwise create a temp, write, flush and rename every
-    // mirror and marker even though its bytes are already correct. Read first;
-    // a missing or unreadable target takes the same atomic publish as before.
-    if std::fs::read(&target).is_ok_and(|on_disk| on_disk.as_slice() == bytes) {
+    // mirror and marker even though its bytes are already correct. Compare
+    // first; a missing or unreadable target takes the same atomic publish as
+    // before. The comparison streams against the bytes to publish — at most
+    // their length plus one piece of the target is read — so a replaced
+    // target of any size is refused as "different" without being held whole.
+    if util::file_equals_bytes(&target, bytes).unwrap_or(false) {
         return Ok(());
     }
     if let Some(parent) = target.parent() {
@@ -2404,6 +2407,30 @@ mod tests {
         assert!(
             std::fs::metadata(&target).unwrap().modified().unwrap() > old,
             "a changed marker must reach the publisher"
+        );
+    }
+
+    /// A target longer than the bytes to publish — the right prefix with a
+    /// long tail behind it — is different, not a prefix match: it is
+    /// republished to exactly the expected bytes. The comparison reads at
+    /// most the expected length plus one piece, so the tail's size never
+    /// decides how much is held.
+    #[test]
+    fn a_longer_persistent_target_is_republished_to_the_expected_bytes() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_persistent_publish", "longer");
+        let game_dir = &*dir;
+        let rel = "GenshinImpact_Data/Persistent/res_versions_persist";
+        let target = game_dir.join(rel);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let mut long = b"verified manifest bytes".to_vec();
+        long.extend(std::iter::repeat_n(b'x', 1 << 20));
+        std::fs::write(&target, &long).unwrap();
+
+        publish_bytes(game_dir, rel, b"verified manifest bytes", "mirror").unwrap();
+        assert_eq!(
+            std::fs::read(&target).unwrap(),
+            b"verified manifest bytes",
+            "the long tail is replaced, not kept as a prefix match"
         );
     }
 

@@ -44,7 +44,7 @@ use crate::util;
 use crate::repair::persistent::{self, PersistentState};
 use girpr_chunk_cost::nonneg;
 use girpr_chunk_verify::{Verdict, WholeFileVerdict, verify_whole_file};
-use girpr_fetch::persistent::{hotfix_is_intact, verify_manifest_bytes};
+use girpr_fetch::persistent::{MAX_MANIFEST_BYTES, hotfix_is_intact, verify_manifest_bytes};
 use girpr_persistent_plan::PersistentRow;
 use girpr_repair_plan::PlannedFile;
 
@@ -388,7 +388,10 @@ pub fn verify_persistent(
     }
     for (rel, _) in &state.plan.mirrors {
         let intact = match util::contained_join(game_dir, rel) {
-            Ok(target) => match std::fs::read(&target) {
+            // Capped at the manifest ceiling while streaming: a mirror the
+            // fetch path could never have accepted is damage here, and its
+            // bytes are never held whole to learn that.
+            Ok(target) => match util::read_capped(&target, MAX_MANIFEST_BYTES) {
                 Ok(bytes) => state
                     .dispatch
                     .manifest_digests
@@ -412,8 +415,11 @@ pub fn verify_persistent(
     }
     for marker in &markers {
         let intact = match util::contained_join(game_dir, &marker.path) {
+            // Compared against the expected value only: at most its length
+            // plus one piece of the on-disk file is ever read, however long
+            // a replaced marker file is.
             Ok(target) => {
-                std::fs::read(&target).is_ok_and(|bytes| bytes == marker.value.as_bytes())
+                util::file_equals_bytes(&target, marker.value.as_bytes()).unwrap_or(false)
             }
             Err(e) => {
                 tracing::warn!(
@@ -1903,5 +1909,138 @@ mod tests {
             outcome.ok,
             "an aged scan start admits the verdict unchanged"
         );
+    }
+
+    /// A persistent state carrying only the mirrors and markers the test
+    /// names, over a dispatcher whose descriptors are built from `bodies`.
+    fn persistent_state_with(
+        bodies: [(crate::test_support::ManifestKind, &'static str, &[u8]); 3],
+        mirrors: Vec<(String, Vec<u8>)>,
+        markers: Vec<girpr_persistent_plan::MarkerSet>,
+    ) -> PersistentState {
+        use girpr_persistent_plan::PersistentPlan;
+        PersistentState {
+            dispatch: crate::test_support::persistent_dispatch(
+                "http://127.0.0.1:1",
+                "GenshinImpact",
+                bodies,
+            ),
+            plan: PersistentPlan {
+                assets: vec![],
+                mirrors,
+                markers,
+                expected_rels: Arc::from(Vec::new()),
+                total_bytes: 0,
+            },
+            suppression: persistent::Suppression::Proceed,
+            status: "listed",
+            base_hash_omitted: true,
+        }
+    }
+
+    /// A mirror replaced by a file one byte past the manifest ceiling is
+    /// damage — the verdict a wrong-sized mirror already gets — without the
+    /// oversized bytes ever being held whole to reach it. The sparse file
+    /// keeps the fixture itself cheap: the read, not the write, is capped.
+    #[test]
+    fn an_oversized_mirror_is_damage_without_being_read_whole() {
+        use crate::test_support::ManifestKind;
+        let dir = girpr_tempdir::TempDir::new("girpr_test_check", "mirror_over_cap");
+        let base = &*dir;
+        let rel = "GenshinImpact_Data/Persistent/res_versions_persist";
+        let state = persistent_state_with(
+            [
+                (ManifestKind::Res, "res.ndjson", b""),
+                (ManifestKind::Data, "data.ndjson", b""),
+                (ManifestKind::Silence, "silence.ndjson", b""),
+            ],
+            vec![(rel.to_string(), vec![])],
+            vec![],
+        );
+        let target = base.join(rel);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let f = std::fs::File::create(&target).unwrap();
+        f.set_len(MAX_MANIFEST_BYTES as u64 + 1).unwrap();
+        drop(f);
+
+        let summary = Summary::default();
+        let bad = verify_persistent(base, "GenshinImpact.exe", &state, &summary);
+        assert_eq!(bad, 1, "an over-ceiling mirror is damage");
+        assert_eq!(summary.files_failed.load(Ordering::Relaxed), 1);
+        assert_eq!(summary.files_skipped.load(Ordering::Relaxed), 0);
+    }
+
+    /// A mirror of exactly the manifest ceiling still verifies: the refusal
+    /// is for the byte that crosses the line, not the one that reaches it.
+    #[test]
+    fn a_mirror_at_exactly_the_manifest_ceiling_verifies() {
+        use crate::test_support::ManifestKind;
+        let dir = girpr_tempdir::TempDir::new("girpr_test_check", "mirror_at_cap");
+        let base = &*dir;
+        let body = vec![0u8; MAX_MANIFEST_BYTES];
+        let rel = "GenshinImpact_Data/Persistent/res_versions_persist";
+        let state = persistent_state_with(
+            [
+                (ManifestKind::Res, "res.ndjson", &body),
+                (ManifestKind::Data, "data.ndjson", b""),
+                (ManifestKind::Silence, "silence.ndjson", b""),
+            ],
+            vec![(rel.to_string(), vec![])],
+            vec![],
+        );
+        let target = base.join(rel);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let f = std::fs::File::create(&target).unwrap();
+        f.set_len(MAX_MANIFEST_BYTES as u64).unwrap();
+        drop(f);
+
+        let summary = Summary::default();
+        let bad = verify_persistent(base, "GenshinImpact.exe", &state, &summary);
+        assert_eq!(bad, 0, "a mirror at exactly the ceiling is intact");
+        assert_eq!(summary.files_skipped.load(Ordering::Relaxed), 1);
+    }
+
+    /// A marker file longer than its expected value is damage, found by
+    /// comparing against the value only — the tail past the value is never
+    /// read whole. The exact value still verifies clean.
+    #[test]
+    fn a_marker_longer_than_its_value_is_damage() {
+        use crate::test_support::ManifestKind;
+        let dir = girpr_tempdir::TempDir::new("girpr_test_check", "marker_longer");
+        let base = &*dir;
+        let marker = girpr_persistent_plan::MarkerSet {
+            path: "GenshinImpact_Data/Persistent/res_revision".to_string(),
+            value: "49530578".to_string(),
+        };
+        let state = persistent_state_with(
+            [
+                (ManifestKind::Res, "res.ndjson", b""),
+                (ManifestKind::Data, "data.ndjson", b""),
+                (ManifestKind::Silence, "silence.ndjson", b""),
+            ],
+            vec![],
+            vec![marker.clone()],
+        );
+        let target = base.join(&marker.path);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+
+        std::fs::write(&target, b"49530578").unwrap();
+        let summary = Summary::default();
+        assert_eq!(
+            verify_persistent(base, "GenshinImpact.exe", &state, &summary),
+            0,
+            "the exact value is intact"
+        );
+
+        let mut long = b"49530578".to_vec();
+        long.extend(std::iter::repeat_n(b'x', 1 << 20));
+        std::fs::write(&target, &long).unwrap();
+        let summary = Summary::default();
+        assert_eq!(
+            verify_persistent(base, "GenshinImpact.exe", &state, &summary),
+            1,
+            "value plus a long tail is damage, not a prefix match"
+        );
+        assert_eq!(summary.files_failed.load(Ordering::Relaxed), 1);
     }
 }

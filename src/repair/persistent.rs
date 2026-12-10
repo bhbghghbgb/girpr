@@ -22,7 +22,7 @@ use girpr_dispatch::{
     PrefetchingFetcher, query_dispatch,
 };
 use girpr_fetch::bounded::{CappedReadError, read_capped_body};
-use girpr_fetch::persistent::{fetch_all_manifests, parse_manifest};
+use girpr_fetch::persistent::{MAX_MANIFEST_BYTES, fetch_all_manifests, parse_manifest};
 use girpr_model::Region;
 use girpr_persistent_plan::{
     BaseTree, Folder, ManifestInput, ManifestKind, MarkerSet, PersistentPlan, ScopeDecision,
@@ -323,9 +323,24 @@ pub fn base_md5_entries(
 /// Read the base marker's source, if it exists. Only `NotFound` is an
 /// omission; an unreadable file is a metadata failure rather than a silently
 /// wrong hash.
+///
+/// The read is capped at the manifest ceiling while streaming: the source
+/// is a manifest of the same shape the fetch path caps at
+/// [`MAX_MANIFEST_BYTES`], and a replaced or planted file past that line is
+/// refused as unreadable instead of being held whole to hash.
 pub fn read_base_hash_source(
     game_dir: &Path,
     exe_file_name: &str,
+) -> std::result::Result<Option<Vec<u8>>, RunFailure> {
+    read_base_hash_source_capped(game_dir, exe_file_name, MAX_MANIFEST_BYTES)
+}
+
+/// [`read_base_hash_source`] with its byte cap named, for tests that pin the
+/// refusal at a cap a fixture can reach.
+fn read_base_hash_source_capped(
+    game_dir: &Path,
+    exe_file_name: &str,
+    cap: usize,
 ) -> std::result::Result<Option<Vec<u8>>, RunFailure> {
     let data_dir = girpr_persistent_plan::data_dir_name(exe_file_name)
         .map_err(|e| RunFailure::metadata(anyhow!("persistent plan: {e}")))?;
@@ -333,9 +348,9 @@ pub fn read_base_hash_source(
     let path = util::contained_join(game_dir, &rel)
         .with_context(|| format!("resolve {rel}"))
         .map_err(RunFailure::metadata)?;
-    match std::fs::read(&path) {
+    match util::read_capped(&path, cap) {
         Ok(bytes) => Ok(Some(bytes)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(util::BoundedReadError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(RunFailure::metadata(anyhow!("read {rel}: {e}"))),
     }
 }
@@ -358,8 +373,18 @@ pub fn read_base_hash_source(
 /// Best effort by design: a missing mirror is the ordinary state of an
 /// install that never took hotfixes and contributes nothing; a mirror that
 /// exists but cannot be read or parsed is named in a warning and skipped,
-/// so one damaged mirror never blocks the other two or the run.
+/// so one damaged mirror never blocks the other two or the run. Each read
+/// is capped at the manifest ceiling while streaming — the mirrors are
+/// byte-identical to the fetched bodies that ceiling already bounds, so an
+/// oversized local replacement is skipped like any other unreadable mirror
+/// instead of being held whole to parse.
 pub fn mirrored_expected_rels(game_dir: &Path, exe_file_name: &str) -> Vec<String> {
+    mirrored_expected_rels_capped(game_dir, exe_file_name, MAX_MANIFEST_BYTES)
+}
+
+/// [`mirrored_expected_rels`] with its per-mirror byte cap named, for tests
+/// that pin the skip at a cap a fixture can reach.
+fn mirrored_expected_rels_capped(game_dir: &Path, exe_file_name: &str, cap: usize) -> Vec<String> {
     let data_dir = match girpr_persistent_plan::data_dir_name(exe_file_name) {
         Ok(d) => d,
         Err(e) => {
@@ -381,9 +406,11 @@ pub fn mirrored_expected_rels(game_dir: &Path, exe_file_name: &str) -> Vec<Strin
                 continue;
             }
         };
-        let bytes = match std::fs::read(&path) {
+        let bytes = match util::read_capped(&path, cap) {
             Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(util::BoundedReadError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                continue;
+            }
             Err(e) => {
                 tracing::warn!("cannot read the on-disk mirror {rel} for the purge keep set: {e}");
                 continue;
@@ -997,6 +1024,86 @@ mod tests {
             markers
                 .iter()
                 .all(|m| !m.path.contains("base_res_version_hash"))
+        );
+    }
+
+    /// A base-hash source at exactly the cap is read whole; one byte past
+    /// it is the metadata failure an unreadable source already is, naming
+    /// the ceiling — never a silently truncated hash input.
+    #[test]
+    fn a_base_hash_source_past_the_cap_is_a_metadata_failure() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_persistent", "hash_cap");
+        let at_cap = b"12345678";
+        write_source(&dir, at_cap);
+        assert_eq!(
+            read_base_hash_source_capped(&dir, "GenshinImpact.exe", at_cap.len())
+                .unwrap()
+                .as_deref(),
+            Some(at_cap.as_slice()),
+            "exactly at the cap is accepted"
+        );
+
+        write_source(&dir, b"123456789");
+        let err = read_base_hash_source_capped(&dir, "GenshinImpact.exe", at_cap.len())
+            .expect_err("one byte past the cap is refused");
+        assert_eq!(err.exit_code, RunExit::Metadata);
+        let text = format!("{err:#}");
+        assert!(
+            text.contains("res_versions_streaming") && text.contains("exceeds 8 bytes"),
+            "{text}"
+        );
+    }
+
+    /// An absent source is still an omission at any cap, not a failure: the
+    /// cap must not turn a fresh install into an unreadable one.
+    #[test]
+    fn an_absent_base_hash_source_is_still_an_omission() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_persistent", "hash_absent_cap");
+        assert_eq!(
+            read_base_hash_source_capped(&dir, "GenshinImpact.exe", 8)
+                .unwrap()
+                .as_deref(),
+            None
+        );
+    }
+
+    /// A mirror past the cap is skipped with the warning an unreadable
+    /// mirror already gets, naming the mirror and the ceiling, while a
+    /// mirror at exactly the cap still contributes its rows.
+    #[test]
+    fn an_oversized_mirror_is_skipped_like_any_unreadable_mirror() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_persistent", "mirror_cap");
+        // The res mirror is two rows (past the cap); the data mirror is one
+        // row of exactly the cap.
+        write_mirror(
+            &dir,
+            "res_versions_persist",
+            format!("{BLK_ROW}{PCK_ROW}").as_bytes(),
+        );
+        write_mirror(&dir, "data_versions_persist", ROOT_ROW.as_bytes());
+
+        let cap = ROOT_ROW.len();
+        let rels = std::cell::RefCell::new(Vec::new());
+        let logs = crate::repair::test_support::logs_of(|| {
+            *rels.borrow_mut() = mirrored_expected_rels_capped(&dir, "GenshinImpact.exe", cap);
+        });
+        let rels = rels.into_inner();
+
+        assert_eq!(
+            rels,
+            vec![
+                "GenshinImpact_Data/Persistent/config.json",
+                "GenshinImpact_Data/StreamingAssets/config.json",
+            ],
+            "only the at-cap mirror contributes: {rels:?}"
+        );
+        assert!(
+            logs.contains("GenshinImpact_Data/Persistent/res_versions_persist"),
+            "the warning names the oversized mirror: {logs}"
+        );
+        assert!(
+            logs.contains(&format!("exceeds {cap} bytes")),
+            "the warning names the ceiling: {logs}"
         );
     }
 }
