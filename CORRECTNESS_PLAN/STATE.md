@@ -80,7 +80,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 14 | 34–35 | done | Split into two reviews by area: task 34 fixed in part A, task 35 fixed in part B; warning sweep done after this checkpoint (zero warnings) |
 | 15 | 36–37 | done | Task 36 accepted as-is; task 37 fixed in review |
 | 16 | 38–40 | done | Split into two reviews by area: task 38 fixed in part A, tasks 39–40 fixed in part B |
-| 17 | 41 + final sweep | reviewing | Task 41 fixed in review; follow-ups phase (§7) triage next, then final sweep |
+| 17 | 41 + final sweep | done | Task 41 fixed in review; follow-ups phase complete (implement-now batch, promoted tasks 42–50, final sweep, final review fixed tenth-byte divergence); cleanup next |
 | 18 | 42–43 promoted follow-ups | done | Task 42 fixed in review; task 43 accepted, skips confirmed |
 | 19 | 44–50 promoted follow-ups | done | Split into two reviews by area: tasks 44–47 in part A (46 fixed), tasks 48–50 accepted in part B |
 | 20 | Implement-now follow-ups batch | done | Split into two reviews by area: FU-7 fixed in part A, rest accepted; FU-153 fixed in part B, rest accepted |
@@ -243,7 +243,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-152 | 39 | POSIX cache with literal-backslash filename exports but cannot re-import (backslash keys refused by design); platform-scoped path grammar only if roundtrip ever matters | dropped |
 | FU-153 | 39 | Stronger claim disposal on removal failure (rename stuck claim aside under working prefix so bound never counts it) | done |
 | FU-187 | FU-153 | Safe reclaim sweep for empty working-prefix leftovers (moved-aside claims are by-hand-removal category) | dropped |
-| FU-188 | FU-153 | Run girsync integration suite end-to-end (compile-checked only in FU-153 session) | open |
+| FU-188 | FU-153 | Run girsync integration suite end-to-end (compile-checked only in FU-153 session) | done |
 | FU-154 | 39 | Eagerly rewrite legacy bare meta rows during read/write open fast path so dual-read branch could eventually retire; currently lives until incidental rewrite | dropped |
 | FU-162 | 39–40 review | Depth-cap warning fires for empty directory at cap even when nothing missed; refine only if warning precision matters | dropped |
 | FU-163 | 39–40 review | Claim-drop warning itself not asserted by new test; pinning would need event-capture harness in cache crate tests | dropped |
@@ -277,7 +277,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-191 | FU-164 | Symmetric write timeout on mock response write for client that sends request but never reads | open |
 | FU-165 | 41 | Validate whether plan filter exact-string blacklist lookup (mirrored in manifest validator) should be path_key-keyed like purge keep set | done |
 | FU-192 | FU-165 | Check whether RepairPlan::filter exact-string keep lookup should also meet callers under path_key; keep set built from plan rels may already be consistent | dropped |
-| FU-193 | FU-7 review | Apply tenth-varint-byte <<63 shift fix to pre-existing product fetch wire walk (app/fetch sophon stream read_wire_varint) with pinning test; capture copy already fixed | open |
+| FU-193 | FU-7 review | Apply tenth-varint-byte <<63 shift fix to pre-existing product fetch wire walk (app/fetch sophon stream read_wire_varint) with pinning test; capture copy already fixed | done |
 | FU-166 | 41 | Validate whether fast-resume recorder exact-string row sets behave correctly if manifest changes a path's case between sessions | dropped |
 | FU-167 | 41 review | Validate whether LocalChunkMap should be path_key-keyed (exact cleaned rel today; consequence is missed reuse only, MD5 gates protect correctness) | dropped |
 | FU-168 | 42 | Audit capture/sync tools' own local whole-file reads under same defect class; not reachable from product runs, left alone | open |
