@@ -20,6 +20,22 @@ reading bundles and, for the probe driver, running the `gircap` binary.
 | `zz_probe_arm.rs` | the same, plus the mock arming that produces degraded inputs |
 | `mockpatch.py` | teaches the loopback mock to misbehave; anchored, refuses to half-apply |
 
+## What checks each file
+
+Nothing here is checked by being imported — the crate's gate reaches these
+scripts only as subprocesses, and only two of them:
+
+| file | checked by |
+|---|---|
+| `case_coverage.py` | gated against the artifact it measures, in `tests/case_coverage.rs` (skipped, visibly, when no python is on PATH) |
+| `bundle_differ.py` | smoke-gated in `tests/differ_smoke.rs`: volatile scrubbing reads identical, a content change is caught and named; the full mutation proof is `mutation_control.py`, hand-run (below) |
+| `mutation_control.py` | hand-run only — it needs a cached probe fingerprint under `GIRCAP_PROBE_HOME`, which is external state the gate does not have |
+| `search.py`, `probe.ps1`, `zz_probe*.rs`, `mockpatch.py` | hand-run drivers: they walk git history or patch a mock in a scratch copy, and are exercised only when someone runs a probe by hand |
+
+The hand-run rows are not silent gaps to mistake for coverage: if a change
+here matters, the run that proves it is the probe itself, and
+`mutation_control.py` says so before its first assertion.
+
 ## Running it
 
 ```powershell

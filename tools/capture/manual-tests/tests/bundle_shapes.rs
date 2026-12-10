@@ -43,14 +43,37 @@ use serde_json::Value;
 /// `CARGO_BIN_EXE_gircap` into its tests. The hand-run command builds gircap in
 /// the repository target directory first; resolve it from the manifest path (or
 /// an explicit `CARGO_TARGET_DIR`) rather than guessing from `current_exe()`.
+///
+/// A relative `CARGO_TARGET_DIR` is resolved against the repository root,
+/// never against the test process's working directory — cargo documents it
+/// as relative to the workspace it was invoked from, and a relative value
+/// silently pointing at some other directory's `debug/` is how this package
+/// bit-rotted unnoticed. A missing binary fails here, by name and with the
+/// build command, instead of as an opaque spawn error in the first test.
 fn bin() -> PathBuf {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let target = std::env::var_os("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target"));
-    target
+    let target = match std::env::var_os("CARGO_TARGET_DIR") {
+        Some(dir) => {
+            let dir = PathBuf::from(dir);
+            if dir.is_absolute() {
+                dir
+            } else {
+                root.join(dir)
+            }
+        }
+        None => root.join("target"),
+    };
+    let bin = target
         .join("debug")
-        .join(format!("gircap{}", std::env::consts::EXE_SUFFIX))
+        .join(format!("gircap{}", std::env::consts::EXE_SUFFIX));
+    assert!(
+        bin.is_file(),
+        "gircap binary not found at {} — build it first with \
+         `cargo build -p gircap --bin gircap` (or point CARGO_TARGET_DIR at \
+         the target directory that holds it)",
+        bin.display()
+    );
+    bin
 }
 
 /// A scratch root that is removed when the test ends, whatever happens.

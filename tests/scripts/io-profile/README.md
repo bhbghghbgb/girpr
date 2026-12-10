@@ -72,7 +72,16 @@ is checked on the same pinned stable toolchain as the rest of the workspace:
 cargo check --locked `
     --manifest-path tests/scripts/io-profile/iot-bench/Cargo.toml `
     --target-dir target/io-profile/iot-bench-target
+cargo check --locked `
+    --manifest-path tests/scripts/io-profile/iotime/Cargo.toml `
+    --target-dir target/io-profile/iotime-target
 ```
+
+**Neither tool is part of the gate.** Both are standalone workspaces outside
+the repository workspace, so `cargo nextest run --workspace` (and every
+crate's own suite) never builds or runs them; they are checked only by the
+two `cargo check` commands above, by hand, when one of them is edited. A
+bit-rotted profiler fails those checks loudly — nothing else notices.
 
 The `--target-dir` keeps this check's output beside the microbenchmark build
 above, outside `tests/scripts/io-profile/`, so tools walking `tests/` do not

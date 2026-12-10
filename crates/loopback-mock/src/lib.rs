@@ -230,7 +230,9 @@ impl ScriptedServer {
     /// regardless of arrival order. Each route repeats for every hit, so a
     /// retried request sees the same answer; unrouted targets get a recorded
     /// 404. This is the form a concurrent fan-out needs: body selection must
-    /// not depend on which request the origin happens to see first.
+    /// not depend on which request the origin happens to see first. A target
+    /// listed twice is answered by its first registration every time — do
+    /// not script two bodies for one target expecting a choice between them.
     pub fn start_routed(routes: Vec<(&str, Reply)>) -> Self {
         assert!(
             !routes.is_empty(),
@@ -367,9 +369,17 @@ mod tests {
     /// Status and body of one raw GET, so the script can be pinned without
     /// taking a dependency on an HTTP client in this leaf.
     fn get(base_port: u16) -> (u16, String) {
+        get_path(base_port, "/x")
+    }
+
+    /// [`get`] for an explicit target, query string included.
+    fn get_path(base_port: u16, path: &str) -> (u16, String) {
         let mut stream = TcpStream::connect(("127.0.0.1", base_port)).expect("connect");
         stream
-            .write_all(b"GET /x HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .write_all(
+                format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                    .as_bytes(),
+            )
             .expect("write request");
         let mut bytes = Vec::new();
         stream.read_to_end(&mut bytes).expect("read response");
@@ -431,6 +441,60 @@ mod tests {
         assert_eq!(get(port_of(&server)), (200, "ok".to_owned()));
         assert_eq!(server.hits(), 1);
         assert_eq!(RUNTIME_BUILDS.load(Ordering::Relaxed), 1);
+    }
+
+    /// Routed replies are chosen by exact target, not arrival order, and
+    /// each route repeats: the second hit on `/b` gets `/b`'s body again,
+    /// however the requests were interleaved.
+    #[test]
+    fn routed_replies_follow_the_target_not_the_arrival_order() {
+        let server = ScriptedServer::start_routed(vec![
+            ("/a", Reply::new(201, "for-a")),
+            ("/b?x=1", Reply::new(202, "for-b")),
+        ]);
+        let port = port_of(&server);
+        assert_eq!(get_path(port, "/b?x=1"), (202, "for-b".to_owned()));
+        assert_eq!(get_path(port, "/a"), (201, "for-a".to_owned()));
+        assert_eq!(get_path(port, "/b?x=1"), (202, "for-b".to_owned()));
+        assert_eq!(server.hits(), 3);
+        let recorded = server.requests();
+        let targets: Vec<&str> = recorded.iter().map(|r| r.target.as_str()).collect();
+        assert_eq!(targets, vec!["/b?x=1", "/a", "/b?x=1"]);
+    }
+
+    /// An unrouted target gets the recorded 404 fallthrough: the miss is
+    /// journalled like any other request, so a test can see that the
+    /// request arrived and matched nothing.
+    #[test]
+    fn a_routed_miss_is_a_recorded_404() {
+        let server = ScriptedServer::start_routed(vec![("/a", Reply::new(200, "for-a"))]);
+        let port = port_of(&server);
+        let (status, _) = get_path(port, "/nowhere");
+        assert_eq!(status, 404);
+        assert_eq!(server.hits(), 1);
+        assert_eq!(server.requests()[0].target, "/nowhere");
+        // And the routed target still answers after a miss.
+        assert_eq!(get_path(port, "/a"), (200, "for-a".to_owned()));
+    }
+
+    /// Duplicate targets: both routes are mounted, and the first
+    /// registration answers every time (wiremock tries equal-priority
+    /// mocks in registration order). Callers must not script two bodies
+    /// for one target and expect either to be chosen deliberately — this
+    /// pins the de facto behaviour so a wiremock change is a visible test
+    /// change rather than a silent swap of scripted bodies.
+    #[test]
+    fn duplicate_routed_targets_answer_from_one_route() {
+        let server = ScriptedServer::start_routed(vec![
+            ("/dup", Reply::new(201, "first")),
+            ("/dup", Reply::new(202, "second")),
+        ]);
+        let port = port_of(&server);
+        let first = get_path(port, "/dup");
+        let second = get_path(port, "/dup");
+        assert_eq!(first, second, "one route answers both hits");
+        assert_eq!(first, (201, "first".to_owned()));
+        assert_eq!(server.hits(), 2);
     }
 
     /// A scripted answer that was never consumed fails the pinned count on drop.

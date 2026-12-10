@@ -216,6 +216,25 @@ filter = """
 """
 success-output = "immediate"
 
+# The two python gates report a host-dependent skip on stderr and then pass
+# (no python on PATH means the instrument was not checked), so their skip
+# lines must be visible under the plain gate too: a silent pass would read
+# as coverage the run never had. The filters name package and binary, for
+# the same reason the groups above do.
+[[profile.default.overrides]]
+filter = """
+    package(=gircap)
+    and binary(=case_coverage)
+"""
+success-output = "immediate"
+
+[[profile.default.overrides]]
+filter = """
+    package(=gircap)
+    and binary(=differ_smoke)
+"""
+success-output = "immediate"
+
 # The bridge cases are `#[ignore]`d and run by hand, and `gircap` is an
 # optional sibling binary. When it is not built, `assert_bundle_verifies`
 # prints the same kind of host-dependent skip and the case still passes. Nextest

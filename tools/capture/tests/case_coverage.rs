@@ -29,7 +29,10 @@
 //!
 //! **Python is optional.** The gate needs it, and a developer without it gets
 //! a note rather than a failure — but the note says what was *not* checked, so
-//! a skipped gate is never mistaken for a green one.
+//! a skipped gate is never mistaken for a green one. The note goes to stderr
+//! and this binary is named in a `success-output` override in
+//! `.config/nextest.toml`, so the skip stays visible under the gate instead
+//! of being discarded with the passing output.
 
 mod common;
 
@@ -162,7 +165,7 @@ fn totals_of(bundle: &Path) -> Vec<(String, serde_json::Value)> {
 #[test]
 fn the_instrument_reproduces_the_patchmaps_own_arithmetic() {
     let Some(py) = python() else {
-        println!(
+        eprintln!(
             "note: no python on this machine, so the instrument was not checked against \
              the artifact; the gate is skipped, not passed"
         );
@@ -252,7 +255,7 @@ fn the_instrument_reproduces_the_patchmaps_own_arithmetic() {
 #[test]
 fn the_instrument_reproduces_the_crates_class_populations() {
     let Some(py) = python() else {
-        println!(
+        eprintln!(
             "note: no python on this machine, so the instrument was not checked against \
              the crate; the gate is skipped, not passed"
         );
