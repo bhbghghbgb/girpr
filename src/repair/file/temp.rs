@@ -885,7 +885,9 @@ pub(super) async fn write_downloaded_chunk<W: Write + Seek>(
     };
     // What the fetch really spent, across every attempt: the checks below run
     // after the stream ends, so on failure the bytes of the attempt that died
-    // mid-body would otherwise be lost. They crossed the wire, and the
+    // mid-body would otherwise be lost. A chunk can therefore spend up to
+    // ATTEMPTS × reserved in this call, and up to ATTEMPTS × MAX_ATTEMPTS
+    // partial bodies per chunk per run. They crossed the wire, and the
     // ceiling is a ceiling: a settle that pushes the live figure past it trips
     // the stop right there, even if this was the run's last chunk.
     let mut consumed = 0u64;
