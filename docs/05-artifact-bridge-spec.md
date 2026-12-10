@@ -471,10 +471,10 @@ Both layers hold bytes that are a function of the bundle alone, so nothing
 about per-capture isolation is lost by sharing them: the publish is a
 write-to-temp-then-rename, so a killed process cannot leave a truncated
 entry, and a digest check rejects a damaged one. Publishing a new entry
-reclaims superseded ones — an entry is removed only while its own lock is
-held exclusively, which proves no other process is publishing or checking
-it — so the cache holds the current revision of each archive rather than
-one entry per revision ever published. The server module
+reclaims entries past the newest few — an entry is removed only while its
+own lock is held exclusively, which proves no other process is publishing
+or checking it — so the cache stays bounded at a bundle's worth of
+archives rather than growing one entry per revision ever published. The server module
 is compiled into the bridge binary and into the `contracts` binary (whose
 `artifact_server` module is `tests/artifact_server.rs`), so each binary has its
 own static, but the published files are shared across those binaries and across

@@ -993,8 +993,17 @@ fn shared_manifest_bytes(path: &Path, source: &[u8], cache_dir: &Path) -> Vec<u8
     result
 }
 
+/// How many published entries the sweep keeps in total, the just-published
+/// one included. A bundle publishes four archives (two fields, two builds),
+/// so keeping the newest few entries keeps a whole current bundle cached
+/// without letting superseded revisions accumulate one entry per revision
+/// forever — and without the thrash of deleting the sibling archives a
+/// bundle published moments earlier.
+const PUBLISHED_MANIFESTS_KEPT: usize = 8;
+
 /// Reclaim superseded published manifests in `cache_dir`, keeping
-/// `keep_key` and every entry another process is using.
+/// `keep_key`, the newest [`PUBLISHED_MANIFESTS_KEPT`] entries in total,
+/// and every entry another process is using.
 ///
 /// Each entry is consulted and removed only under its own per-key lock,
 /// taken without blocking: the lock is held exclusively by whoever is
@@ -1005,25 +1014,35 @@ fn shared_manifest_bytes(path: &Path, source: &[u8], cache_dir: &Path) -> Vec<u8
 /// from the source bytes it already read. Staging files of a swept key
 /// (a killed publisher's leftovers) go with it; files that are not cache
 /// entries are never touched.
+
 fn sweep_published_manifests(cache_dir: &Path, keep_key: &str) {
     let Ok(entries) = std::fs::read_dir(cache_dir) else {
         return;
     };
     let mut names: Vec<String> = Vec::new();
+    let mut ranked: Vec<(String, Option<std::time::SystemTime>)> = Vec::new();
     for entry in entries.flatten() {
-        if entry.file_type().is_ok_and(|t| t.is_file()) {
-            names.push(entry.file_name().to_string_lossy().into_owned());
+        if !entry.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
         }
-    }
-    let mut keys: Vec<&str> = Vec::new();
-    for name in &names {
-        if let Some(key) = name.strip_suffix(".lock")
-            && key != keep_key
-        {
-            keys.push(key);
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some(key) = name.strip_suffix(".lock") {
+            let modified = entry.metadata().ok().and_then(|m| m.modified().ok());
+            ranked.push((key.to_string(), modified));
         }
+        names.push(name);
     }
-    for key in keys {
+    // Newest first, name as the deterministic tie-break; the current entry
+    // is kept outright and does not consume a kept slot.
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
+    let eligible: Vec<String> = ranked
+        .iter()
+        .map(|(key, _)| key)
+        .filter(|key| key.as_str() != keep_key)
+        .skip(PUBLISHED_MANIFESTS_KEPT - 1)
+        .cloned()
+        .collect();
+    for key in &eligible {
         let lock_path = cache_dir.join(format!("{key}.lock"));
         let Ok(guard) = std::fs::OpenOptions::new()
             .read(true)
@@ -1332,29 +1351,41 @@ mod tests {
         );
     }
 
-    /// Publishing a replacement revision reclaims the entry it superseded:
-    /// after a same-path replacement publishes, only the current entry
-    /// (and its lock) remains in the cache.
+    /// Publishing revision after revision at the same path bounds the
+    /// cache at the newest few entries: the oldest superseded entry is
+    /// reclaimed, the current one is present, and exactly the kept number
+    /// of entries (each with its lock) remains — a whole bundle's worth
+    /// of sibling archives included, not thrashed away by each publish.
     #[test]
-    fn publishing_a_replacement_reclaims_the_superseded_entry() {
+    fn publishing_revisions_bounds_the_cache_at_the_newest_entries() {
         let scratch = TempDir::new("girpr_artifact_manifests", "reclaimed");
         let cache_dir = scratch.join("cache");
         let source_path = scratch.join("bundle/manifests/7.1.0/game.manifest.zst");
 
-        let first = vec![b'a'; SHARED_CACHE_MIN_BYTES as usize + 3];
-        shared_manifest_bytes(&source_path, &first, &cache_dir);
-        let first_published = published_path(&cache_dir, &source_path, &first);
-        assert!(first_published.is_file());
-
-        let mut second = first.clone();
-        let middle = second.len() / 2;
-        second[middle] = b'b';
-        shared_manifest_bytes(&source_path, &second, &cache_dir);
-
+        let size = SHARED_CACHE_MIN_BYTES as usize + 3;
+        let mut first_published = None;
+        let mut last_published = None;
+        for revision in 0..PUBLISHED_MANIFESTS_KEPT + 2 {
+            let mut bytes = vec![b'a'; size];
+            bytes[0] = b'a' + u8::try_from(revision).expect("a revision index");
+            assert_eq!(
+                shared_manifest_bytes(&source_path, &bytes, &cache_dir),
+                bytes
+            );
+            let published = published_path(&cache_dir, &source_path, &bytes);
+            if first_published.is_none() {
+                first_published = Some(published.clone());
+            }
+            last_published = Some(published);
+        }
+        let first_published = first_published.expect("a first revision");
+        let last_published = last_published.expect("a last revision");
         assert!(
             !first_published.exists(),
-            "the superseded entry is reclaimed when its replacement publishes"
+            "the oldest superseded entry is reclaimed"
         );
+        assert!(last_published.is_file(), "the current entry is present");
+
         let remaining: Vec<String> = std::fs::read_dir(&cache_dir)
             .expect("the cache dir")
             .flatten()
@@ -1362,15 +1393,15 @@ mod tests {
             .collect();
         assert_eq!(
             remaining.len(),
-            2,
-            "only the current entry and its lock remain: {remaining:?}"
+            2 * PUBLISHED_MANIFESTS_KEPT,
+            "exactly the kept entries and their locks remain: {remaining:?}"
         );
     }
 
     /// The sweep itself: an entry another process is publishing or
-    /// checking — its lock held — survives, an unlocked entry and its
-    /// staging leftovers are reclaimed, and a file that is not a cache
-    /// entry is never touched.
+    /// checking — its lock held — survives even past the kept count, an
+    /// unlocked entry beyond it and its staging leftovers are reclaimed,
+    /// and a file that is not a cache entry is never touched.
     #[test]
     fn the_sweep_keeps_held_entries_and_reclaims_the_rest() {
         let scratch = TempDir::new("girpr_artifact_manifests", "sweep");
@@ -1381,15 +1412,31 @@ mod tests {
             std::fs::write(cache_dir.join(key), bytes).expect("published bytes");
             std::fs::write(cache_dir.join(format!("{key}.lock")), b"").expect("lock file");
         };
+        // Creation order is oldest-to-newest, and the names sort the same
+        // way, so the ranking is independent of mtime granularity. The
+        // held entry is the oldest; two unlocked entries sit between it
+        // and the kept newest few.
+        write_entry("a-heldrevision001", b"held");
+        for key in [
+            "b-stalerevision01",
+            "c-stalerevision01",
+            "d-keptrevision001",
+            "e-keptrevision001",
+            "f-keptrevision001",
+            "g-keptrevision001",
+            "h-keptrevision001",
+            "i-keptrevision001",
+            "j-keptrevision001",
+        ] {
+            write_entry(key, b"entry");
+        }
         write_entry("keepcurrent00001", b"current");
-        write_entry("stalerevision001", b"stale");
-        std::fs::write(cache_dir.join("stalerevision001.tmp.999"), b"partial")
+        std::fs::write(cache_dir.join("b-stalerevision01.tmp.999"), b"partial")
             .expect("staging leftover");
-        write_entry("heldrevision0001", b"held");
         std::fs::write(cache_dir.join("notes.txt"), b"not a cache entry")
             .expect("an unrelated file");
 
-        let held = std::fs::File::open(cache_dir.join("heldrevision0001.lock"))
+        let held = std::fs::File::open(cache_dir.join("a-heldrevision001.lock"))
             .expect("open the held lock");
         held.lock_exclusive().expect("hold the entry's lock");
 
@@ -1400,19 +1447,25 @@ mod tests {
             "the kept entry"
         );
         assert!(
-            cache_dir.join("heldrevision0001").is_file(),
-            "an entry in use by another process survives"
+            cache_dir.join("a-heldrevision001").is_file(),
+            "an entry in use by another process survives past the kept count"
         );
         assert!(
-            !cache_dir.join("stalerevision001").exists(),
-            "the unlocked superseded entry is reclaimed"
+            cache_dir.join("j-keptrevision001").is_file(),
+            "the newest entries survive"
         );
+        for reclaimed in ["b-stalerevision01", "c-stalerevision01"] {
+            assert!(
+                !cache_dir.join(reclaimed).exists(),
+                "{reclaimed} is reclaimed"
+            );
+            assert!(
+                !cache_dir.join(format!("{reclaimed}.lock")).exists(),
+                "its lock file goes with it"
+            );
+        }
         assert!(
-            !cache_dir.join("stalerevision001.lock").exists(),
-            "its lock file goes with it"
-        );
-        assert!(
-            !cache_dir.join("stalerevision001.tmp.999").exists(),
+            !cache_dir.join("b-stalerevision01.tmp.999").exists(),
             "and its staging leftover"
         );
         assert!(
