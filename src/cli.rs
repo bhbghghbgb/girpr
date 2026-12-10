@@ -284,8 +284,10 @@ pub struct Args {
     #[arg(long)]
     pub with_persistent: bool,
 
-    /// Only verify (size+md5) and report; writes nothing
-    #[arg(long)]
+    /// Only verify (size+md5) and report; writes nothing.
+    /// One run mode only: cannot be combined with `--purge-only` or
+    /// `--print-plan` (`--dry-run` still composes).
+    #[arg(long, conflicts_with_all = ["purge_only", "print_plan"])]
     pub check_only: bool,
 
     /// Make the install match the live manifest without repairing anything:
@@ -293,7 +295,9 @@ pub struct Args {
     /// inverse of `--check-only` ("is it intact?" → "make it match").
     /// `config.ini` is **not** bumped — a cleanup does not put the bytes in
     /// place, so claiming the newer version would desync the launcher.
-    #[arg(long)]
+    /// One run mode only: cannot be combined with `--check-only` or
+    /// `--print-plan` (`--dry-run` still composes).
+    #[arg(long, conflicts_with_all = ["check_only", "print_plan"])]
     pub purge_only: bool,
 
     /// Stop the run as soon as one file exhausts its retries: no further files
@@ -313,7 +317,9 @@ pub struct Args {
     /// to stdout and exit 0 without repairing, purging or bumping anything.
     /// NOT an offline mode: the plan *is* the manifest, so this still fetches
     /// the API and the manifests, exactly as any other run does.
-    #[arg(long)]
+    /// One run mode only: cannot be combined with `--check-only` or
+    /// `--purge-only` (`--dry-run` still composes).
+    #[arg(long, conflicts_with_all = ["check_only", "purge_only"])]
     pub print_plan: bool,
 
     /// Also write the per-file plan detail to this file as JSON
@@ -964,12 +970,34 @@ mod tests {
     #[test]
     fn fast_resume_composes_with_every_output_affecting_flag() {
         // Build argv here (rather than with `parse`) because the flag list
-        // includes `--biz` itself.
+        // includes `--biz` itself. Each flag composes with `--fast-resume`
+        // on its own; the three run modes (`--check-only`, `--purge-only`,
+        // `--print-plan`) exclude each other, so they are exercised one at a
+        // time rather than all in a single argv.
+        for flag in OUTPUT_AFFECTING_FLAGS {
+            let mut argv = vec!["girpr", "--game-path", ".", "--fast-resume"];
+            if flag[0] != "--biz" {
+                argv.extend_from_slice(&["--biz", "hk4e_cn"]);
+            }
+            argv.extend_from_slice(flag);
+            let args = Args::try_parse_from(&argv)
+                .unwrap_or_else(|e| panic!("{flag:?} must compose with --fast-resume: {e}"));
+            assert!(args.fast_resume, "{flag:?}");
+            assert!(!args.resume, "{flag:?}");
+            let ctx = args.into_ctx().unwrap();
+            assert!(ctx.fast_resume, "{flag:?}");
+            assert!(!ctx.resume, "{flag:?}");
+        }
+        // Everything except the mutually exclusive run modes still composes
+        // in a single argv (`--dry-run` included, as it composes with each
+        // single mode).
         let mut argv = vec!["girpr", "--game-path", ".", "--fast-resume"];
         for flag in OUTPUT_AFFECTING_FLAGS {
-            argv.extend_from_slice(flag);
+            if !["--check-only", "--purge-only", "--print-plan"].contains(&flag[0]) {
+                argv.extend_from_slice(flag);
+            }
         }
-        let args = Args::try_parse_from(argv).expect("every flag composes with --fast-resume");
+        let args = Args::try_parse_from(argv).expect("the non-mode flags compose together");
         assert!(args.fast_resume);
         assert!(!args.resume);
         let ctx = args.into_ctx().unwrap();
@@ -1022,6 +1050,75 @@ mod tests {
         // never appears in the fingerprint. A second occurrence would be a
         // clap conflict, so this case uses a bare argv instead of `try_resume`.
         assert!(Args::try_parse_from(["girpr", "--resume", "--game-path", "other"]).is_ok());
+    }
+
+    /// `--check-only`, `--purge-only` and `--print-plan` are three different
+    /// operations, not three switches on one operation: combining any two
+    /// must be a parse-time usage error, never a silent precedence win for
+    /// whichever phase happens to run first.
+    #[test]
+    fn contradictory_run_modes_are_a_parse_conflict() {
+        let pairs: &[&[&str]] = &[
+            &["--check-only", "--purge-only"],
+            &["--purge-only", "--check-only"],
+            &["--check-only", "--print-plan"],
+            &["--print-plan", "--check-only"],
+            &["--purge-only", "--print-plan"],
+            &["--print-plan", "--purge-only"],
+            &["--check-only", "--purge-only", "--print-plan"],
+            &["--print-plan", "--purge-only", "--check-only"],
+            // `--dry-run` composing does not rescue a contradictory pair.
+            &["--dry-run", "--check-only", "--purge-only"],
+            &["--dry-run", "--purge-only", "--print-plan"],
+            &["--dry-run", "--check-only", "--print-plan"],
+        ];
+        for combo in pairs {
+            let mut argv = vec!["girpr", "--game-path", ".", "--biz", "hk4e_global"];
+            argv.extend_from_slice(combo);
+            let err = Args::try_parse_from(argv)
+                .expect_err(&format!("{combo:?} are contradictory run modes"));
+            assert_eq!(err.kind(), ErrorKind::ArgumentConflict, "{combo:?}: {err}");
+            let message = err.to_string();
+            assert!(
+                combo.iter().any(|flag| message.contains(flag)),
+                "{combo:?} must be named in the refusal: {message}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_run_mode_alone_and_dry_run_with_each_single_mode_still_parse() {
+        // The mode bit each flag sets; the other two must stay clear.
+        fn mode_bit(ctx: &RunCtx, mode: &str) -> bool {
+            match mode {
+                "--check-only" => ctx.check_only,
+                "--purge-only" => ctx.purge_only,
+                "--print-plan" => ctx.print_plan,
+                other => panic!("not a run mode: {other}"),
+            }
+        }
+        for mode in ["--check-only", "--purge-only", "--print-plan"] {
+            let ctx = parse(&[mode]).into_ctx().unwrap();
+            assert!(mode_bit(&ctx, mode), "{mode} alone sets its own bit");
+            assert_eq!(
+                [ctx.check_only, ctx.purge_only, ctx.print_plan]
+                    .iter()
+                    .filter(|bit| **bit)
+                    .count(),
+                1,
+                "{mode} alone sets no other run mode"
+            );
+            assert!(!ctx.dry_run, "{mode} alone is not a dry run");
+
+            // `--dry-run` genuinely composes with each single mode.
+            let ctx = parse(&["--dry-run", mode]).into_ctx().unwrap();
+            assert!(mode_bit(&ctx, mode), "--dry-run {mode} keeps the mode bit");
+            assert!(ctx.dry_run, "--dry-run {mode} keeps the dry-run bit");
+        }
+        // No mode at all is the ordinary repair run, dry or not.
+        let ctx = parse(&["--dry-run"]).into_ctx().unwrap();
+        assert!(!ctx.check_only && !ctx.purge_only && !ctx.print_plan);
+        assert!(ctx.dry_run);
     }
 
     #[test]

@@ -88,10 +88,10 @@ Options:
           Query the dispatcher and include the `Persistent/` update in the plan. Opt-in: without it no dispatcher or persistent request is made and the `PLAN`, `SUMMARY` and exit codes stay byte-identical. Read-only modes list the persistent work without writing markers or mirrors; `--purge-only` does no persistent work at all
 
       --check-only
-          Only verify (size+md5) and report; writes nothing
+          Only verify (size+md5) and report; writes nothing. One run mode only: cannot be combined with `--purge-only` or `--print-plan` (`--dry-run` still composes)
 
       --purge-only
-          Make the install match the live manifest without repairing anything: runs the files-cleanup and the post-phase, skips the unit window. The inverse of `--check-only` ("is it intact?" → "make it match"). `config.ini` is **not** bumped — a cleanup does not put the bytes in place, so claiming the newer version would desync the launcher
+          Make the install match the live manifest without repairing anything: runs the files-cleanup and the post-phase, skips the unit window. The inverse of `--check-only` ("is it intact?" → "make it match"). `config.ini` is **not** bumped — a cleanup does not put the bytes in place, so claiming the newer version would desync the launcher. One run mode only: cannot be combined with `--check-only` or `--print-plan` (`--dry-run` still composes)
 
       --fail-fast
           Stop the run as soon as one file exhausts its retries: no further files are started, and a file gets one attempt instead of five. Without it a failing file spends a bounded retry-sleep budget (5 s shared by its file and chunk retries), so a plan of a few thousand failing files can still hang for hours before reaching its SUMMARY. Counters stay honest: the file that failed still counts as failed, exit `3`
@@ -100,7 +100,7 @@ Options:
           Print actions without writing anything
 
       --print-plan
-          Print the whole plan (`PLAN files=… est_download_bytes=… purge_files=…`) to stdout and exit 0 without repairing, purging or bumping anything. NOT an offline mode: the plan *is* the manifest, so this still fetches the API and the manifests, exactly as any other run does
+          Print the whole plan (`PLAN files=… est_download_bytes=… purge_files=…`) to stdout and exit 0 without repairing, purging or bumping anything. NOT an offline mode: the plan *is* the manifest, so this still fetches the API and the manifests, exactly as any other run does. One run mode only: cannot be combined with `--check-only` or `--purge-only` (`--dry-run` still composes)
 
       --plan-out <FILE>
           Also write the per-file plan detail to this file as JSON `{repair:[{rel,size,chunks_total,est_download_bytes,mode,extra_bytes}],purge:[{rel,size}]}`. `mode` is `inplace` or `temp`; `extra_bytes` is the extra disk the file needs beyond the install. Implies nothing: use it with `--print-plan`, or on its own to dump the plan of a run that does the work
