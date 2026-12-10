@@ -2200,6 +2200,34 @@ mod tests {
         );
     }
 
+    /// A publish that landed but whose file cannot be opened at the re-read
+    /// is the same landed arm seen from the other side: the charge stands.
+    #[tokio::test]
+    async fn a_re_read_open_failure_after_publish_keeps_the_committed_charge() {
+        let server = ScriptedServer::start(vec![Reply::new(200, HOTFIX_A)]);
+        let dir = TempDir::new("girpr_test_fetch", "reread_open_keeps_charge");
+        let path = target(&dir);
+        let http = client();
+        let row = fixture_row();
+        let primary = format!("{}/primary/a.blk", server.base());
+        let alternate = format!("{}/alternate/a.blk", server.base());
+        let backoff = BackoffPolicy::none();
+        let hooks = MeterHooks::new();
+        let mut request = DownloadRequest::new(&http, &backoff, &primary, &alternate, &row, &path);
+        hooks.install(&mut request);
+        request.after_publish = Some(Arc::new(|p: &Path| {
+            std::fs::remove_file(p).unwrap();
+        }));
+        let err = download_hotfix(request).await.unwrap_err();
+        assert!(
+            format!("{err:#}").contains("for verify"),
+            "the re-read open failure is the reported cause: {err:#}"
+        );
+        assert_eq!(hooks.refund_calls(), 0, "landed bytes keep their charge");
+        assert_eq!(hooks.figures(), (64, 64));
+        assert!(!path.exists(), "the hook removed the published file");
+    }
+
     /// A kept temp sibling is a landed publish: the charge stands, the
     /// refund hook never runs, and the verified bytes stay in the sibling.
     #[tokio::test]
