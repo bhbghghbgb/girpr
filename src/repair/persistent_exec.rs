@@ -709,7 +709,7 @@ mod tests {
     /// the reservation is refunded.
     #[tokio::test]
     async fn a_short_hotfix_body_settles_by_what_crossed_the_wire() {
-        let server = ScriptedServer::start(vec![Reply::new(200, &[0xabu8; 32])]);
+        let server = ScriptedServer::start(vec![Reply::new(200, [0xabu8; 32])]);
         let dir = TempDir::new("girpr_persistent_exec", "short_body");
         let a = asset(&server);
         let summary = Arc::new(Summary::default());
@@ -742,7 +742,7 @@ mod tests {
     /// and nothing settles, because no byte passed the gate.
     #[tokio::test]
     async fn a_corrupt_hotfix_body_keeps_its_whole_reservation_spent() {
-        let server = ScriptedServer::start(vec![Reply::new(200, &[0xabu8; 64])]);
+        let server = ScriptedServer::start(vec![Reply::new(200, [0xabu8; 64])]);
         let dir = TempDir::new("girpr_persistent_exec", "corrupt_body");
         let a = asset(&server);
         let summary = Arc::new(Summary::default());

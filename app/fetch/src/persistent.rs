@@ -469,6 +469,7 @@ struct FetchedTemp {
 /// caller may try the next URL; a decided failure never does. `consumed`
 /// accumulates the body bytes received across every attempt, failed ones
 /// included: a partial body crossed the wire even though it never gated.
+#[allow(clippy::too_many_arguments)] // one attempt's inputs plus its wire-byte counter
 async fn fetch_to_temp(
     client: &reqwest::Client,
     backoff: &BackoffPolicy,
