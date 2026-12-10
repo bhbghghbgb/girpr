@@ -52,7 +52,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::common::{
     ChunkSpec, FileSpec, FixtureSpec, Lies, MockOpts, MockServer, build_fixture_spec, ctx_for,
@@ -1845,14 +1845,49 @@ fn overlap_dispatch(
     info
 }
 
+/// The gate between the mock hook holding the first chunk body and the test
+/// that observes the hotfix route while it is held.
+///
+/// `held` is set by the hook, `released` by the test, and `run_done` by the
+/// run thread when the run ends — whichever the test is waiting on, a
+/// notification wakes it.
+struct OverlapGate {
+    held: bool,
+    released: bool,
+    run_done: bool,
+}
+
+/// Releases the held chunk body when dropped, so a failed assertion in the
+/// observing test still lets the hook and the run it is stalling finish
+/// instead of leaving them parked on the gate forever.
+struct ReleaseHeldChunk(Arc<(Mutex<OverlapGate>, Condvar)>);
+
+impl ReleaseHeldChunk {
+    fn release(&self) {
+        let (lock, cv) = &*self.0;
+        let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
+        state.released = true;
+        cv.notify_all();
+    }
+}
+
+impl Drop for ReleaseHeldChunk {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
 /// One run of the fused window: one base chunk that has to be fetched and one
 /// hotfix that has to be downloaded. The base chunk's first body is held at a
 /// condvar so it stays outstanding while the test observes the hotfix route.
 ///
-/// No wall-clock sleep decides the outcome: the hook signals when it is
-/// holding the chunk, and the test releases it only after the observation it
-/// is asserting. The deadlines are hang guards that fail a stuck seam instead
-/// of hanging the suite; they are never a timing assertion.
+/// No wall-clock duration decides the outcome: the hook signals when it is
+/// holding the chunk and then waits until the test releases it, the wait for
+/// that signal also ends if the run finishes without reaching the chunk, and
+/// the overlap observation waits until the hotfix request is recorded or the
+/// run finishes. A seam that neither reaches the chunk nor finishes hangs
+/// the case, where the runner reports it slow; no deadline is allowed to
+/// declare pass or fail.
 async fn overlap_case(jobs: usize) {
     const HOTFIX_A: &[u8] =
         include_bytes!("fixtures/persistent_inputs/samples/fixtures/hotfix_a.blk");
@@ -1862,22 +1897,26 @@ async fn overlap_case(jobs: usize) {
         vec![chunk("overlap_chunk", 0x41, 64, 0)],
     )]);
 
-    // (the first chunk body is stalled, the test has released it)
-    let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
-    let deadline = Instant::now() + Duration::from_secs(20);
+    // (the first chunk body is stalled, the test has released it, the run
+    // has finished)
+    let gate = Arc::new((
+        Mutex::new(OverlapGate {
+            held: false,
+            released: false,
+            run_done: false,
+        }),
+        Condvar::new(),
+    ));
+    let release = ReleaseHeldChunk(Arc::clone(&gate));
     let hook_gate = Arc::clone(&gate);
     let opts = MockOpts {
         on_first_chunk: Some(Arc::new(move || {
             let (lock, cv) = &*hook_gate;
             let mut state = lock.lock().unwrap();
-            state.0 = true;
+            state.held = true;
             cv.notify_all();
-            while !state.1 {
-                let left = deadline.saturating_duration_since(Instant::now());
-                if left.is_zero() {
-                    break;
-                }
-                state = cv.wait_timeout(state, left).unwrap().0;
+            while !state.released {
+                state = cv.wait(state).unwrap();
             }
         })),
         ..Default::default()
@@ -1889,7 +1928,7 @@ async fn overlap_case(jobs: usize) {
         Reply::new(200, body.clone()),
         Reply::new(200, body.clone()),
     ]);
-    let hotfix = ScriptedServer::start(vec![Reply::new(200, HOTFIX_A)]);
+    let hotfix = Arc::new(ScriptedServer::start(vec![Reply::new(200, HOTFIX_A)]));
     let mut ctx = ctx_for(rig.game(), &rig.mock, jobs);
     ctx.with_persistent = true;
     ctx.persistent_dispatch_override = Some(persistent_override(overlap_dispatch(
@@ -1900,29 +1939,38 @@ async fn overlap_case(jobs: usize) {
     // `girpr::run` is not `Send` (its manifest fetch holds a boxed future), so
     // the run gets its own thread and current-thread runtime. The mock servers
     // live on their own runtimes, so the stalled chunk does not stall the run.
+    let run_gate = Arc::clone(&gate);
     let run = std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap();
-        rt.block_on(crate::common::run(ctx))
+        let result = rt.block_on(crate::common::run(ctx));
+        // Wake any waiter still observing the gate: a run that ends without
+        // the chunk (or the hotfix) ever being reached is an outcome the
+        // waiters below decide on, not one they hang on.
+        let (lock, cv) = &*run_gate;
+        lock.lock().unwrap().run_done = true;
+        cv.notify_all();
+        result
     });
 
     // Wait for the stall signal, not for a duration. The waiter runs on the
     // blocking pool so it cannot starve the runtime driving the mock and the
-    // repair tasks.
+    // repair tasks, and it also ends if the run finishes without ever
+    // reaching the chunk — which the assertion then reports.
     let waiter = Arc::clone(&gate);
-    tokio::task::spawn_blocking(move || {
+    let held = tokio::task::spawn_blocking(move || {
         let (lock, cv) = &*waiter;
         let mut state = lock.lock().unwrap();
-        while !state.0 {
-            let left = deadline.saturating_duration_since(Instant::now());
-            assert!(!left.is_zero(), "the base chunk body was never reached");
-            state = cv.wait_timeout(state, left).unwrap().0;
+        while !state.held && !state.run_done {
+            state = cv.wait(state).unwrap();
         }
+        state.held
     })
     .await
     .unwrap();
+    assert!(held, "the base chunk body was never reached");
 
     if jobs == 1 {
         // The sequential order: every persistent unit finished (and its
@@ -1942,21 +1990,40 @@ async fn overlap_case(jobs: usize) {
         // unit has started and its request is observable. A sequential list
         // cannot produce this observation because the base chunk never opens
         // until the hotfix unit is finished.
-        while hotfix.hits() == 0 {
-            assert!(
-                Instant::now() < deadline,
-                "jobs>=2: no hotfix request while the base chunk is held"
-            );
-            std::thread::yield_now();
-        }
+        //
+        // The waiter parks on the gate condvar instead of spinning: the
+        // short timeout there is only the poll interval for re-checking the
+        // hotfix server's hit counter, which has no signal of its own, and
+        // gate changes (the run finishing) wake it immediately. Parking
+        // keeps this thread from starving the hotfix server thread it is
+        // waiting for. The observation ends when a hit is recorded or the
+        // run finishes without one; the assertion decides on that outcome.
+        let waiter = Arc::clone(&gate);
+        let observed = {
+            let hotfix = Arc::clone(&hotfix);
+            tokio::task::spawn_blocking(move || {
+                let (lock, cv) = &*waiter;
+                let mut state = lock.lock().unwrap();
+                loop {
+                    if hotfix.hits() > 0 {
+                        return true;
+                    }
+                    if state.run_done || state.released {
+                        return false;
+                    }
+                    state = cv.wait_timeout(state, Duration::from_millis(1)).unwrap().0;
+                }
+            })
+            .await
+            .unwrap()
+        };
+        assert!(
+            observed,
+            "jobs>=2: no hotfix request while the base chunk is held"
+        );
     }
 
-    {
-        let (lock, cv) = &*gate;
-        let mut state = lock.lock().unwrap();
-        state.1 = true;
-        cv.notify_all();
-    }
+    release.release();
 
     let (summary, code) = run.join().unwrap().expect("the fused run completes");
     assert_eq!(
