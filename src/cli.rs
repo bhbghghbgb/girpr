@@ -203,16 +203,19 @@ pub struct Args {
     /// `config.ini` is not bumped. With no `--include`, every path is admitted.
     /// A leading `./` or `/` and doubled separators are read as the canonical
     /// relative path; an empty glob or one ending in `/` is a usage error —
-    /// write `dir` or `dir/**`.
+    /// write `dir` or `dir/**`. A `..` component (including inside a
+    /// `{...}` alternate) is a usage error too, as is a `{...}` alternate
+    /// with an empty or `.` component.
     #[arg(long = "include", value_name = "GLOB")]
     pub include: Vec<String>,
 
     /// Treat paths matching this glob as nonexistent (repeatable). Beats
     /// `--include`. e.g. `--exclude "*_tmp"` protects in-flight temp files.
     /// The same spelling rules as `--include`: redundant separators are read
-    /// as the canonical relative path, and an empty glob or one ending in
+    /// as the canonical relative path, an empty glob or one ending in
     /// `/` is a usage error rather than an exclude that silently hides
-    /// nothing.
+    /// nothing, and a `..` component is a usage error too (including
+    /// inside a `{...}` alternate).
     #[arg(long = "exclude", value_name = "GLOB")]
     pub exclude: Vec<String>,
 

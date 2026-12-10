@@ -90,6 +90,21 @@ impl Compiled {
 /// refusal names both spellings. The one trailing-separator spelling kept
 /// is a pattern made only of `**` components: it matches everything today
 /// and the stripped spelling matches everything too.
+///
+/// A `..` component is refused instead of dropped: no canonical relative
+/// path has one, and resolving it against the components before it is path
+/// arithmetic, not glob matching. The same refusal applies inside a
+/// `{...}` alternate, and so does a standalone empty or `.` component
+/// there: `{./a,b}` and `{a//b,c}` name alternates the matcher could only
+/// ever match against a non-canonical string, so the whole pattern is
+/// refused rather than silently narrowed to its surviving alternates. An
+/// alternate whose first or last component merges into the surrounding
+/// text is not standalone — `x{./a,b}` names `x./a` — and keeps matching.
+///
+/// Only separators outside `[...]` and `{...}` separate components, so a
+/// `/` or `.` inside a character class is a class member and the class is
+/// preserved exactly as written (`x[a/./b]z` still matches `x.z`); the
+/// contents of a class or a brace group are never rewritten.
 pub fn compile(list: &[String], backslash: Backslash) -> Result<Vec<Compiled>> {
     let escape = matches!(backslash, Backslash::Escape);
     list.iter()
@@ -98,7 +113,7 @@ pub fn compile(list: &[String], backslash: Backslash) -> Result<Vec<Compiled>> {
                 Backslash::Separator => Cow::Owned(girpr_fs_names::forward_slash(s, true)),
                 Backslash::Escape => Cow::Borrowed(s.as_str()),
             };
-            let normalized = normalize_pattern(&separated, s)?;
+            let normalized = normalize_pattern(&separated, s, escape)?;
             let build = |case_sensitive: bool, subtree: bool| -> Result<GlobSet> {
                 let mut builder = GlobSetBuilder::new();
                 let globs = if subtree {
@@ -128,23 +143,45 @@ pub fn compile(list: &[String], backslash: Backslash) -> Result<Vec<Compiled>> {
 
 /// Reduce one separator-normalized pattern to the canonical spelling the
 /// matcher sees, or refuse it. `written` is the pattern as the user wrote
-/// it, and is what every refusal names. Dropping empty and `.` components
-/// is a component-level rewrite of the `/` spelling only: a component that
-/// merely contains a `.` or a separator inside a glob construct (`.hidden`,
-/// `*.dat`, `[a/b]`) is not an empty or `.` component and is kept.
-fn normalize_pattern(pattern: &str, written: &str) -> Result<String> {
-    let components: Vec<&str> = pattern
-        .split('/')
-        .filter(|component| !component.is_empty() && *component != ".")
+/// it, and is what every refusal names.
+///
+/// Splitting is construct-aware: only a separator outside every `[...]`
+/// class and `{...}` group separates components here, so the contents of a
+/// class or a group pass through exactly as written. In particular a `/`
+/// or `.` inside `[...]` is a class member, not a component: `[a/./b]` is
+/// one component and is kept whole, never rewritten to `[a/b]`. Outside
+/// those constructs empty and `.` components are dropped; a standalone
+/// `..` component is refused (see [`validate_brace_alternates`] for the
+/// same check inside a group).
+fn normalize_pattern(pattern: &str, written: &str, escape: bool) -> Result<String> {
+    validate_brace_alternates(pattern, escape, Boundary::Edge, Boundary::Edge, written, 0)?;
+    let (components, trailing) = split_components(pattern, escape);
+    for component in &components {
+        if literal_text(component, escape).as_deref() == Some("..") {
+            anyhow::bail!(
+                "bad glob '{written}': a '..' component can never match a \
+                 relative path"
+            );
+        }
+    }
+    let kept: Vec<&str> = components
+        .iter()
+        .filter(|component| {
+            !matches!(
+                literal_text(component, escape).as_deref(),
+                Some("") | Some(".")
+            )
+        })
+        .map(String::as_str)
         .collect();
-    if components.is_empty() {
+    if kept.is_empty() {
         anyhow::bail!(
             "bad glob '{written}': matches nothing (nothing is left once leading \
              separators and '.' components are removed)"
         );
     }
-    let joined = components.join("/");
-    if pattern.ends_with('/') && !components.iter().all(|component| *component == "**") {
+    let joined = kept.join("/");
+    if trailing && !kept.iter().all(|component| *component == "**") {
         let hint = if joined.ends_with("**") {
             format!("write '{joined}' instead")
         } else {
@@ -159,6 +196,247 @@ fn normalize_pattern(pattern: &str, written: &str) -> Result<String> {
         );
     }
     Ok(joined)
+}
+
+/// What sits next to a fragment in the string it expands into: the edge of
+/// the pattern, a `/` separator, or other text a first/last component
+/// would merge into.
+#[derive(Clone, Copy, PartialEq)]
+enum Boundary {
+    Edge,
+    Slash,
+    Other,
+}
+
+fn byte_at(chars: &[(usize, char)], text_len: usize, index: usize) -> usize {
+    chars.get(index).map_or(text_len, |(byte, _)| *byte)
+}
+
+/// The index just past the `]` closing the class that starts at `start`
+/// (the `[`), or the end of the pattern when it never closes — globset
+/// reports that, so scanning simply stops there. A `]` right after `[`
+/// (optionally after the `!`/`^` negation) is a member, not the close, and
+/// in escape mode `\x` never closes or opens anything.
+fn class_end(chars: &[(usize, char)], start: usize, escape: bool) -> usize {
+    let mut i = start + 1;
+    if i < chars.len() && matches!(chars[i].1, '!' | '^') {
+        i += 1;
+    }
+    if i < chars.len() && chars[i].1 == ']' {
+        i += 1;
+    }
+    while i < chars.len() {
+        match chars[i].1 {
+            '\\' if escape => i += 2,
+            ']' => return i + 1,
+            _ => i += 1,
+        }
+    }
+    chars.len()
+}
+
+/// The group that starts at `start` (the `{`): the index just past its
+/// closing `}`, and the char ranges of its alternates. `None` when the
+/// group never closes — globset reports that. Commas inside a nested
+/// group or a class do not split alternates.
+fn group_scan(
+    chars: &[(usize, char)],
+    start: usize,
+    escape: bool,
+) -> Option<(usize, Vec<(usize, usize)>)> {
+    let mut depth = 0usize;
+    let mut alternate_start = start + 1;
+    let mut alternates = Vec::new();
+    let mut i = start;
+    while i < chars.len() {
+        match chars[i].1 {
+            '\\' if escape => i += 2,
+            '[' => i = class_end(chars, i, escape),
+            '{' => {
+                depth += 1;
+                i += 1;
+            }
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    alternates.push((alternate_start, i));
+                    return Some((i + 1, alternates));
+                }
+                i += 1;
+            }
+            ',' if depth == 1 => {
+                alternates.push((alternate_start, i));
+                alternate_start = i + 1;
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// Split `text` into components on the separators that sit outside every
+/// class and group directly in `text`, plus whether the last separator is
+/// the final character (a trailing separator). In escape mode `\/` also
+/// separates: the character it matches is `/`, so it separates components
+/// of the matched path too.
+fn split_components(text: &str, escape: bool) -> (Vec<String>, bool) {
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut components = Vec::new();
+    let mut start = 0usize;
+    let mut trailing = false;
+    let mut i = 0usize;
+    while i < chars.len() {
+        let c = chars[i].1;
+        let separator = match c {
+            '/' => Some(1),
+            '\\' if escape && chars.get(i + 1).is_some_and(|(_, next)| *next == '/') => Some(2),
+            _ => None,
+        };
+        if let Some(width) = separator {
+            components.push(text[start..chars[i].0].to_string());
+            i += width;
+            start = byte_at(&chars, text.len(), i);
+            trailing = i >= chars.len();
+            continue;
+        }
+        match c {
+            '\\' if escape => i += 2,
+            '[' => i = class_end(&chars, i, escape),
+            '{' => {
+                i = group_scan(&chars, i, escape).map_or(chars.len(), |(end, _)| end);
+            }
+            _ => i += 1,
+        }
+        trailing = false;
+    }
+    components.push(text[start..].to_string());
+    (components, trailing)
+}
+
+/// The literal string a component matches when it contains no glob
+/// construct, with escapes in escape mode resolved (`\.` is a literal
+/// `.`). `None` for a component holding a `*`, `?`, `[` or `{`: such a
+/// component is kept exactly as written and is never an empty, `.` or
+/// `..` component, whatever a construct inside it could match.
+fn literal_text(component: &str, escape: bool) -> Option<String> {
+    let mut literal = String::new();
+    let mut chars = component.chars();
+    while let Some(c) = chars.next() {
+        if escape && c == '\\' {
+            literal.push(chars.next().unwrap_or('\\'));
+        } else if matches!(c, '*' | '?' | '[' | '{') {
+            return None;
+        } else {
+            literal.push(c);
+        }
+    }
+    Some(literal)
+}
+
+fn boundary_before(text: &str, byte_start: usize, fallback: Boundary) -> Boundary {
+    if byte_start == 0 {
+        fallback
+    } else if text[..byte_start].ends_with('/') {
+        Boundary::Slash
+    } else {
+        Boundary::Other
+    }
+}
+
+fn boundary_after(text: &str, byte_end: usize, fallback: Boundary, escape: bool) -> Boundary {
+    if byte_end == text.len() {
+        fallback
+    } else if text[byte_end..].starts_with('/') || (escape && text[byte_end..].starts_with("\\/")) {
+        Boundary::Slash
+    } else {
+        Boundary::Other
+    }
+}
+
+/// Refuse every brace alternate that can never match a canonical relative
+/// path: one holding a standalone `..` component, or a standalone empty
+/// or `.` component (a leading, trailing or doubled separator, a `./`
+/// component, or an empty alternate between separators). "Standalone"
+/// means the component is a whole component of the expanded path: the
+/// first component merges into the preceding text when that text does not
+/// end at a separator, and the last merges likewise, so `x{./a,b}` (which
+/// names `x./a`) and `x{..,a}` (which names `x..`) are kept. Nested groups
+/// are checked with the boundaries of the alternate holding them, so
+/// `{{./a,b},c}` is refused for the same reason `{./a,b}` is.
+fn validate_brace_alternates(
+    text: &str,
+    escape: bool,
+    left: Boundary,
+    right: Boundary,
+    written: &str,
+    depth: usize,
+) -> Result<()> {
+    // Absurd nesting is left to globset rather than recursed into without
+    // bound; realistic patterns never approach this.
+    if depth > 64 {
+        return Ok(());
+    }
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut i = 0usize;
+    while i < chars.len() {
+        match chars[i].1 {
+            '\\' if escape => i += 2,
+            '[' => i = class_end(&chars, i, escape),
+            '{' => {
+                let Some((end, alternates)) = group_scan(&chars, i, escape) else {
+                    // Unclosed: globset names the pattern when it builds it.
+                    return Ok(());
+                };
+                let group_left = boundary_before(text, chars[i].0, left);
+                let group_right =
+                    boundary_after(text, byte_at(&chars, text.len(), end), right, escape);
+                for (start, stop) in alternates {
+                    let alternate = &text
+                        [byte_at(&chars, text.len(), start)..byte_at(&chars, text.len(), stop)];
+                    validate_alternate(alternate, escape, group_left, group_right, written, depth)?;
+                }
+                i = end;
+            }
+            _ => i += 1,
+        }
+    }
+    Ok(())
+}
+
+fn validate_alternate(
+    alternate: &str,
+    escape: bool,
+    left: Boundary,
+    right: Boundary,
+    written: &str,
+    depth: usize,
+) -> Result<()> {
+    let (components, _) = split_components(alternate, escape);
+    let last = components.len() - 1;
+    for (index, component) in components.iter().enumerate() {
+        let Some(literal) = literal_text(component, escape) else {
+            continue;
+        };
+        let standalone_left = index > 0 || left != Boundary::Other;
+        let standalone_right = index < last || right != Boundary::Other;
+        if !standalone_left || !standalone_right {
+            continue;
+        }
+        if literal == ".." {
+            anyhow::bail!(
+                "bad glob '{written}': brace alternate '{alternate}' has a '..' \
+                 component, which can never match a relative path"
+            );
+        }
+        if literal.is_empty() || literal == "." {
+            anyhow::bail!(
+                "bad glob '{written}': brace alternate '{alternate}' has an empty \
+                 or '.' component, which can never match a relative path"
+            );
+        }
+    }
+    validate_brace_alternates(alternate, escape, left, right, written, depth + 1)
 }
 
 /// True when any of `patterns` matches `rel` itself.
@@ -343,8 +621,189 @@ mod tests {
     /// fingerprint a caller records, so a resumed run sees the same rows.
     #[test]
     fn the_written_spelling_survives_normalization() {
-        let patterns = compiled(&["./game/*.dat", "game\\foo.dat"], Backslash::Separator);
+        let patterns = compiled(
+            &["./game/*.dat", "game\\foo.dat", "{a,b}", "[a/./b]"],
+            Backslash::Separator,
+        );
         assert_eq!(patterns[0].written(), "./game/*.dat");
         assert_eq!(patterns[1].written(), "game\\foo.dat");
+        assert_eq!(patterns[2].written(), "{a,b}");
+        assert_eq!(patterns[3].written(), "[a/./b]");
+    }
+
+    /// A `..` component can never match a canonical relative path — it
+    /// only ever matched the non-canonical spelling itself — so it is
+    /// refused in both backslash modes, wherever it sits. Names that
+    /// merely start or end with dots are ordinary components and keep
+    /// matching.
+    #[test]
+    fn dotdot_components_are_refused_in_both_backslash_modes() {
+        for backslash in [Backslash::Separator, Backslash::Escape] {
+            for glob in [
+                "..",
+                "../a",
+                "a/../b",
+                "a/..",
+                "./../a",
+                "a/../../b",
+                "../",
+                "a/../",
+            ] {
+                let err = compile(&[glob.to_string()], backslash).unwrap_err();
+                let msg = format!("{err:#}");
+                assert!(msg.contains(&format!("bad glob '{glob}'")), "{glob}: {msg}");
+                assert!(msg.contains("'..' component"), "{glob}: {msg}");
+            }
+            for (glob, path) in [
+                ("...", "..."),
+                ("..hidden", "..hidden"),
+                ("a/...", "a/..."),
+                ("a/..b", "a/..b"),
+                ("a/b..", "a/b.."),
+                (".hidden", ".hidden"),
+            ] {
+                let patterns = compiled(&[glob], backslash);
+                assert!(
+                    matches_any(&patterns, path, true),
+                    "{glob:?} ({backslash:?}) must match {path:?}"
+                );
+            }
+        }
+    }
+
+    /// A brace alternate holding a standalone empty, `.` or `..`
+    /// component can only match a non-canonical string, so the whole
+    /// pattern is refused instead of silently narrowing to the surviving
+    /// alternates — at any nesting depth, and in both backslash modes.
+    #[test]
+    fn brace_alternates_that_can_never_match_are_refused_in_both_backslash_modes() {
+        for backslash in [Backslash::Separator, Backslash::Escape] {
+            for glob in [
+                "{./a,b}",
+                "{a,./b}",
+                "{../a,b}",
+                "{a/../b,c}",
+                "{.,a}",
+                "{..,a}",
+                "{a,..}",
+                "{,a}",
+                "{a,}",
+                "{a//b,c}",
+                "{/a,b}",
+                "{a/,b}",
+                "x/{./a,b}",
+                "{./a,./b}",
+                "{a/./b,c}",
+                "{{./a,b},c}",
+                "{a,{../b,c}}",
+                "{..}",
+                "{.}",
+                "{/a}",
+                "{a/}",
+                "{./a}",
+                "{}",
+                "a/{x/,y}",
+                "a/{,b}",
+                "a/{,b}/c",
+                "x{a/,b}",
+            ] {
+                let err = compile(&[glob.to_string()], backslash).unwrap_err();
+                let msg = format!("{err:#}");
+                assert!(msg.contains(&format!("bad glob '{glob}'")), "{glob}: {msg}");
+                assert!(msg.contains("brace alternate"), "{glob}: {msg}");
+            }
+        }
+    }
+
+    /// Alternates whose edge components merge into the surrounding text
+    /// are not standalone: `x{./a,b}` names `x./a`, `x{..,a}` names
+    /// `x..`, and `{a/,b}x` names `a/x`. Those keep matching exactly as
+    /// written.
+    #[test]
+    fn brace_alternates_merging_with_surrounding_text_match() {
+        for backslash in [Backslash::Separator, Backslash::Escape] {
+            for (glob, paths) in [
+                ("{a,b}", &["a", "b"][..]),
+                ("{a/b,c/d}", &["a/b", "c/d"][..]),
+                ("{a,b}/c", &["a/c", "b/c"][..]),
+                ("{{a,b},c}", &["a", "b", "c"][..]),
+                ("{a,{b,c}}", &["a", "b", "c"][..]),
+                ("{.hidden,b}", &[".hidden", "b"][..]),
+                ("{a,...}", &["a", "..."][..]),
+                ("{[a/b],c}", &["a", "b", "c"][..]),
+                ("x{/b,a}", &["x/b", "xa"][..]),
+                ("x{./a,b}", &["x./a", "xb"][..]),
+                ("x{..,a}", &["x..", "xa"][..]),
+                ("x{.,a}", &["x.", "xa"][..]),
+                ("{a/,b}x", &["a/x", "bx"][..]),
+                ("{café,thé}", &["café", "thé"][..]),
+            ] {
+                let patterns = compiled(&[glob], backslash);
+                for path in paths {
+                    assert!(
+                        matches_any(&patterns, path, true),
+                        "{glob:?} ({backslash:?}) must match {path:?}"
+                    );
+                }
+                assert!(
+                    !matches_any(&patterns, "zzz", true),
+                    "{glob:?} ({backslash:?})"
+                );
+            }
+        }
+    }
+
+    /// A `/` or `.` inside a character class is a class member, not a
+    /// component separator, so normalization preserves the class exactly:
+    /// `x[a/./b]z` keeps its `.` member instead of being rewritten to
+    /// `x[a/b]z`. A class may also match the separator itself.
+    #[test]
+    fn character_class_contents_are_preserved_exactly() {
+        for backslash in [Backslash::Separator, Backslash::Escape] {
+            let patterns = compiled(&["x[a/./b]z"], backslash);
+            for path in ["x.z", "x/z", "xaz", "xbz"] {
+                assert!(
+                    matches_any(&patterns, path, true),
+                    "x[a/./b]z ({backslash:?}) must match {path:?}"
+                );
+            }
+            assert!(!matches_any(&patterns, "xez", true), "{backslash:?}");
+
+            let patterns = compiled(&["x[./]y"], backslash);
+            assert!(matches_any(&patterns, "x.y", true), "{backslash:?}");
+            assert!(matches_any(&patterns, "x/y", true), "{backslash:?}");
+
+            let patterns = compiled(&["a/[b/c]/d"], backslash);
+            assert!(matches_any(&patterns, "a/b/d", true), "{backslash:?}");
+            assert!(matches_any(&patterns, "a/c/d", true), "{backslash:?}");
+
+            // A `]` immediately after `[` is a member of the class.
+            let patterns = compiled(&["[]a]"], backslash);
+            assert!(matches_any(&patterns, "a", true), "{backslash:?}");
+            assert!(matches_any(&patterns, "]", true), "{backslash:?}");
+        }
+        // In escape mode an escaped `/` inside a class still has `/` as a
+        // member, and an escaped `[` is a member rather than a new class.
+        let patterns = compiled(&["[\\[]"], Backslash::Escape);
+        assert!(matches_any(&patterns, "[", true));
+        let patterns = compiled(&["x[\\/]y"], Backslash::Escape);
+        assert!(matches_any(&patterns, "x/y", true));
+    }
+
+    /// In escape mode a component is judged by the character its escapes
+    /// match: `\./b` is the `.` component normalization drops, `\../b` is
+    /// the refused `..` component, and `\/` separates components.
+    #[test]
+    fn escaped_components_are_read_by_the_character_they_match() {
+        let patterns = compiled(&["a\\/b", "a/\\./b", "\\./a"], Backslash::Escape);
+        assert!(matches_any(&patterns[..1], "a/b", true));
+        assert!(matches_any(&patterns[1..2], "a/b", true));
+        assert!(matches_any(&patterns[2..], "a", true));
+
+        for glob in ["a/\\../b", "\\../a"] {
+            let err = compile(&[glob.to_string()], Backslash::Escape).unwrap_err();
+            let msg = format!("{err:#}");
+            assert!(msg.contains("'..' component"), "{glob}: {msg}");
+        }
     }
 }

@@ -217,12 +217,23 @@ mod tests {
     }
 
     /// The shared compiler refuses the spellings that can never match a
-    /// canonical relative path — empty, and ending in `/` — and reads the
-    /// redundant-separator spellings (`./`, leading `/`, `//`) as the path
-    /// they name, so an exclude written either way hides what it names.
+    /// canonical relative path — empty, ending in `/`, holding a `..`
+    /// component, or holding a brace alternate with a standalone empty,
+    /// `.` or `..` component — and reads the redundant-separator
+    /// spellings (`./`, leading `/`, `//`) as the path they name, so an
+    /// exclude written either way hides what it names.
     #[test]
     fn never_matching_shapes_are_refused_and_separator_spellings_match() {
-        for bad in ["", "link/", "."] {
+        for bad in [
+            "",
+            "link/",
+            ".",
+            "..",
+            "../link",
+            "link/../x.txt",
+            "{./link,other}",
+            "{../link,other}",
+        ] {
             assert!(
                 compile_patterns(&[bad.to_string()]).is_err(),
                 "{bad:?} must be refused"
@@ -234,6 +245,29 @@ mod tests {
             assert_eq!(filter.is_excluded("link"), !want_hidden, "{glob}");
             assert!(filter.is_excluded("link/x.txt"), "{glob}");
         }
+    }
+
+    /// Brace alternates and character classes keep matching what they
+    /// name: an excluded alternate list hides either directory (and its
+    /// subtree), and a `/` or `.` inside `[...]` is a class member, so
+    /// `x[a/./b]z` hides `x.z` rather than being rewritten without it.
+    #[test]
+    fn brace_and_character_class_spellings_match() {
+        let filter = Filter::new(vec![], patterns(&["{link,other}"]), true);
+        assert!(filter.is_excluded("link"));
+        assert!(filter.is_excluded("other"));
+        assert!(filter.is_excluded("link/x.txt"));
+        assert!(!filter.is_excluded("linkage/x.txt"));
+
+        let filter = Filter::new(patterns(&["{a,b}/*.txt"]), vec![], true);
+        assert!(!filter.is_excluded("a/x.txt"));
+        assert!(!filter.is_excluded("b/x.txt"));
+        assert!(filter.is_excluded("c/x.txt"));
+
+        let filter = Filter::new(vec![], patterns(&["x[a/./b]z"]), true);
+        assert!(filter.is_excluded("x.z"));
+        assert!(filter.is_excluded("x/z"));
+        assert!(!filter.is_excluded("xez"));
     }
 
     /// An excluded directory is a subtree, and the separator is the boundary:
