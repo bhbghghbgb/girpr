@@ -50,8 +50,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 39 | Sync cache wire pin, migration, pinned-surprise semantics | T-07…T-09, T-15 | done | Fixed in review (zero depth-cap warning); decision points confirmed (meta dual-read no bump; previous-version migration) |
 | 40 | Capture gzip bound, fetcher edges, uncovered tool surfaces | T-10, T-13, T-02 (tools), T-14 | done | Fixed in review (bounded publish-gate wait); stale sub-items confirmed |
 | 41 | Documentation drift sweep and cross-cutting pattern re-grep | D-01…D-11 | done | Fixed in review (pkg_version keep qualification; SUMMARY key-order wording) |
-| 42 | Bound unbounded local whole-file reads | — | pending review | Fix reported; awaiting checkpoint review |
-| 43 | Bound the wait for response headers | — | pending review | Fix reported; awaiting checkpoint review |
+| 42 | Bound unbounded local whole-file reads | — | done | Fixed in review (interrupted reads retried in capped reader) |
+| 43 | Bound the wait for response headers | — | done | Accepted as-is; already-bounded sub-items confirmed |
 | 44 | Linux build break fix and Unix-only test leg | — | pending | Promoted by follow-ups-phase triage (FU-68) |
 | 45 | Ordered-tier copy read-failure fallback symmetry | — | pending | Promoted by follow-ups-phase triage (FU-76) |
 | 46 | Refuse never-matching glob components | — | pending | Promoted by follow-ups-phase triage (FU-101) |
@@ -81,7 +81,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 15 | 36–37 | done | Task 36 accepted as-is; task 37 fixed in review |
 | 16 | 38–40 | done | Split into two reviews by area: task 38 fixed in part A, tasks 39–40 fixed in part B |
 | 17 | 41 + final sweep | reviewing | Task 41 fixed in review; follow-ups phase (§7) triage next, then final sweep |
-| 18 | 42–43 promoted follow-ups | reviewing | Batching decided in follow-ups phase (§7) |
+| 18 | 42–43 promoted follow-ups | done | Task 42 fixed in review; task 43 accepted, skips confirmed |
 | 19 | 44–50 promoted follow-ups | pending | Batching decided in follow-ups phase (§7); implement-now follow-ups run as direct sessions before these |
 
 ## Follow-ups
@@ -90,7 +90,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 |---|---|---|---|
 | FU-1 | 01 | Authenticate the magic header itself (extend pin coverage); larger design change, not done inline — ceiling bounds tampering meanwhile | dropped |
 | FU-2 | 01 | Consider a bound on the raw compressed metadata blob at the fetch layer if metadata responses outgrow current shapes; not done inline | dropped |
-| FU-3 | 02 | Repo-wide audit for remaining whole-body buffering outside the capped sites, incl. unbounded on-disk mirror read (src/repair/persistent.rs std::fs::read, also base-hash source and mirror read in check); cap or stream each site found. Promoted to task 42 per follow-up triage | open |
+| FU-3 | 02 | Repo-wide audit for remaining whole-body buffering outside the capped sites, incl. unbounded on-disk mirror read (src/repair/persistent.rs std::fs::read, also base-hash source and mirror read in check); cap or stream each site found. Promoted to task 42 per follow-up triage | done |
 | FU-4 | 02 | Optional Content-Length early reject for capped bodies (bandwidth only, not memory); not done inline | dropped |
 | FU-5 | 01–02 review | Complete the dispatcher transport cap sizing comment enumeration (dispatcher query envelope also traverses it); doc-only, not done inline | dropped |
 | FU-6 | 01–02 review | Watch JSON wrapper cap headroom if the deprecated-files list grows toward it; clean fatal on breach, revisit per-route sizing only then | dropped |
@@ -98,7 +98,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-8 | 03 | Consider charging manifest entry counts (not only hint bytes) in fan-out budget; not done inline | dropped |
 | FU-9 | 03 | Plan-layer defence in depth for hand-built plans (non-manifest entry points); belongs with declared-size validation work | dropped |
 | FU-10 | 03 | Revisit exact-range-conflict refusal if overlapping-layout salvage changes the writer rule; not done inline | dropped |
-| FU-11 | 04 | Bound the wait for response headers (and stamp collection, which shares the surface) with the same idle bound as streamed bodies; the product client sets only connect_timeout today, so send() can wait unbounded. Promoted to task 43 per follow-up triage | open |
+| FU-11 | 04 | Bound the wait for response headers (and stamp collection, which shares the surface) with the same idle bound as streamed bodies; the product client sets only connect_timeout today, so send() can wait unbounded. Promoted to task 43 per follow-up triage | done |
 | FU-12 | 04 | Revisit hotfix non-timeout stream failures staying fatal (mid-body drops); classification refinement left untouched | dropped |
 | FU-13 | 04 | Consider plan-time over-ceiling chunk refusal as defence in depth; stream boundary now enforces | dropped |
 | FU-14 | 04 | Consider scaling manifest total deadline from compressed-size hint if ever plumbed through; not done inline | dropped |
@@ -234,9 +234,9 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-166 | 41 | Validate whether fast-resume recorder exact-string row sets behave correctly if manifest changes a path's case between sessions | dropped |
 | FU-167 | 41 review | Validate whether LocalChunkMap should be path_key-keyed (exact cleaned rel today; consequence is missed reuse only, MD5 gates protect correctness) | dropped |
 | FU-168 | 42 | Audit capture/sync tools' own local whole-file reads under same defect class; not reachable from product runs, left alone | open |
-| FU-169 | 42 | If res_versions_streaming ever approaches manifest ceiling, switch base-hash source to streamed MD5 and drop cap | open |
-| FU-170 | 43 | Decide whether generic PrefetchingFetcher stamp-collection recv() should gain recv_timeout for fetchers with no own deadline; changes documented serial-GET contract, needs explicit decision | open |
-| FU-171 | 43 | JSON_BODY_IDLE and STREAM_IDLE_TIMEOUT are parallel 30s constants; unifying removes drift risk at cost of coupling separately-documented bounds | open |
+| FU-169 | 42 | If res_versions_streaming ever approaches manifest ceiling, switch base-hash source to streamed MD5 and drop cap | dropped |
+| FU-170 | 43 | Decide whether generic PrefetchingFetcher stamp-collection recv() should gain recv_timeout for fetchers with no own deadline; changes documented serial-GET contract, needs explicit decision | dropped |
+| FU-171 | 43 | JSON_BODY_IDLE and STREAM_IDLE_TIMEOUT are parallel 30s constants; unifying removes drift risk at cost of coupling separately-documented bounds | dropped |
 | FU-155 | 40 | Wire io-profile cargo check commands (and manual-tests build) into whatever external gate runs this repo; currently hand-run only. Triage recommendation: keep hand-run until/unless a CI gate is adopted; no in-tree action now | open |
 | FU-156 | 40 | Gate for mutation_control.py would need committed minimal fingerprint fixture; differ smoke test covers core contract meanwhile | dropped |
 | FU-157 | 40 | Observation::retcode() shares integer-only reading; if future probe endpoint emits string retcodes, revisit both sites together | dropped |
