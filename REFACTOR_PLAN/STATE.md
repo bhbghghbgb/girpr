@@ -28,7 +28,7 @@ commit references, spawning-mechanism notes, or machine-local data
 
 | # | Task | Findings | Status | Note |
 |---|---|---|---|---|
-| 01 | Extract the protobuf wire walk into the proto leaf | F1 | pending | |
+| 01 | Extract the protobuf wire walk into the proto leaf | F1 | pending review | Implemented; awaiting checkpoint 1 review |
 | 02 | Swap the extracted wire walk to prost encoding primitives | F1 (optional) | pending | Behavior-adjacent; decision-gated (see task file) |
 | 03 | One settle-download-reservation helper | F4A | pending | |
 | 04 | Session-prepare discard/read helpers | F4F | pending | |
@@ -120,3 +120,4 @@ commit references, spawning-mechanism notes, or machine-local data
 
 | ID | Source | Summary | State |
 |---|---|---|---|
+| FU-01 | 01 | Consolidate the duplicated wire-encoder test helpers (leaf/fetch/capture tests), not done inline because remaining caller tests still need them | open |
