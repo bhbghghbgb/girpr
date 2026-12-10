@@ -383,10 +383,10 @@ fn path_facts(_path: &Path) -> Option<PathFacts> {
 
 /// The refusal for a lock that a live process holds.
 fn held(path: &Path) -> anyhow::Error {
-    match std::fs::read_to_string(path) {
-        Ok(body) => {
-            let pid = field(&body, "pid").unwrap_or("?");
-            match field(&body, "started") {
+    match read_held_body(path) {
+        Some(body) => {
+            let pid = pid_field(&body);
+            match started_field(&body) {
                 Some(started) => anyhow::anyhow!(
                     "another girpr run holds {} (pid {}, started {}); refusing to run",
                     path.display(),
@@ -400,12 +400,66 @@ fn held(path: &Path) -> anyhow::Error {
                 ),
             }
         }
-        Err(_) => anyhow::anyhow!(
+        None => anyhow::anyhow!(
             "another girpr run holds {} (its body is unreadable, possibly because \
              an exclusive lock hides it); refusing to run",
             path.display()
         ),
     }
+}
+
+/// How much of a held lock's body the refusal reads. A body this module
+/// writes is two short lines; anything beyond this cap is not ours to parse,
+/// and the cap keeps a planted huge file (or a symlink swapped in after the
+/// type check) from forcing an unbounded read on the refusal path.
+const HELD_BODY_MAX: u64 = 4096;
+
+/// Read the head of a held lock's body without following a link to it.
+///
+/// The path must name a regular file itself — a symlink, directory or any
+/// other shape reads as unreadable rather than being followed. The read is
+/// bounded by [`HELD_BODY_MAX`] even if the path is swapped in between the
+/// check and the open. `None` covers every failure, including a platform
+/// that cannot report the path facts: the refusal then simply cannot name
+/// the holder, which is display-only information.
+fn read_held_body(path: &Path) -> Option<String> {
+    let facts = path_facts(path)?;
+    if !facts.regular_file {
+        return None;
+    }
+    let file = File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(HELD_BODY_MAX).read_to_end(&mut bytes).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The `pid` field, echoed only when it is a plain decimal process id.
+///
+/// The body of a held lock may have been written by anyone who could create
+/// the file, so its text is display-only: anything that is not digits is
+/// reported as an unknown holder instead of being spelled out.
+fn pid_field(body: &str) -> &str {
+    field(body, "pid")
+        .filter(|value| {
+            !value.is_empty()
+                && value.len() <= 10
+                && value.bytes().all(|byte| byte.is_ascii_digit())
+        })
+        .unwrap_or("?")
+}
+
+/// The `started` field, echoed only when it has the shape of the timestamp
+/// this module writes: digits and the RFC 3339 separators of
+/// [`girpr_time::rfc3339_now`], at most that spelling's length. Anything
+/// else is omitted from the refusal rather than repeated.
+fn started_field(body: &str) -> Option<&str> {
+    field(body, "started").filter(|value| {
+        !value.is_empty()
+            && value.len() <= 40
+            && value
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'T' | b'Z' | b':' | b'-' | b'+' | b'.'))
+    })
 }
 
 /// One `name=value` field from a lock body.
@@ -523,6 +577,116 @@ mod tests {
         assert!(msg.contains("an exclusive lock hides it"), "{msg}");
         assert!(msg.contains("refusing to run"), "{msg}");
         assert!(msg.contains(path.to_string_lossy().as_ref()), "{msg}");
+    }
+
+    #[test]
+    fn attacker_controlled_body_text_is_not_echoed() {
+        // The body is whoever created the file, so a pid that is not decimal
+        // and a started stamp with anything but timestamp characters (here a
+        // terminal escape) must not be spelled out in the refusal.
+        let dir = girpr_tempdir::TempDir::new("girpr_test_lock", "attacker_body");
+        let path = lock_path(&dir).expect("the install dir canonicalizes");
+        let _clean = LockFileGuard::new(path.clone());
+        std::fs::write(&path, "pid=../../evil\nstarted=\u{1b}[31mboom\n").unwrap();
+        let msg = format!("{:#}", held(&path));
+        assert!(msg.contains("pid ?"), "an undecimal pid is unknown: {msg}");
+        assert!(!msg.contains("evil"), "the pid text is not echoed: {msg}");
+        assert!(
+            !msg.contains("boom"),
+            "the started text is not echoed: {msg}"
+        );
+        assert!(
+            !msg.contains('\u{1b}'),
+            "no escape reaches the display: {msg}"
+        );
+        assert!(!msg.contains("started"), "no started stamp is named: {msg}");
+    }
+
+    #[test]
+    fn a_huge_body_is_named_from_its_head_only() {
+        // A multi-megabyte body must not be read whole merely to refuse the
+        // run: the refusal names the holder from the bounded head it reads.
+        let dir = girpr_tempdir::TempDir::new("girpr_test_lock", "huge_body");
+        let path = lock_path(&dir).expect("the install dir canonicalizes");
+        let _clean = LockFileGuard::new(path.clone());
+        let mut body = b"pid=424242\nstarted=2026-10-14T10:15:00+00:00\n".to_vec();
+        body.resize(1024 * 1024, b'x');
+        std::fs::write(&path, &body).unwrap();
+        let msg = format!("{:#}", held(&path));
+        assert!(msg.contains("pid 424242"), "{msg}");
+        assert!(msg.contains("started 2026-10-14T10:15:00+00:00"), "{msg}");
+        assert!(
+            msg.len() < 512,
+            "the refusal stays a one-line message, not the body: {} bytes",
+            msg.len()
+        );
+    }
+
+    /// A lock path that is a symlink to a large file must read as unreadable,
+    /// not be followed into its target.
+    ///
+    /// The case needs a symlink, and a host that provably refuses one cannot
+    /// confirm the refusal, so the case is skipped with the reason rather
+    /// than failed — unless `GIRPR_TEST_REQUIRE_SYMLINK` says it must run.
+    /// Every other failure is a broken test environment and fails loudly.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_lock_path_is_not_followed_for_the_refusal() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_lock", "held_symlink");
+        let target = dir.join("big.txt");
+        let mut body = b"pid=424242\n".to_vec();
+        body.resize(1024 * 1024, b'x');
+        std::fs::write(&target, &body).unwrap();
+        let path = lock_path(&dir).expect("the install dir canonicalizes");
+        let _clean = LockFileGuard::new(path.clone());
+        if let Err(e) = try_symlink_dir(&target, &path) {
+            symlink_fixture_decision(e, require_symlink(), FixtureRefusal::Host);
+            return;
+        }
+        let msg = format!("{:#}", held(&path));
+        assert!(msg.contains("body is unreadable"), "{msg}");
+        assert!(
+            !msg.contains("424242"),
+            "the symlink target's pid is not read: {msg}"
+        );
+    }
+
+    /// A lock path that is a symlink to a large file must read as unreadable,
+    /// not be followed into its target.
+    ///
+    /// The case needs a file symlink, which Windows without developer mode
+    /// refuses. A proven host refusal skips (or fails when
+    /// `GIRPR_TEST_REQUIRE_SYMLINK` is set); every other failure is a broken
+    /// environment and fails loudly.
+    #[cfg(windows)]
+    #[test]
+    fn a_symlinked_lock_path_is_not_followed_for_the_refusal() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_lock", "held_symlink");
+        let target = dir.join("big.txt");
+        let mut body = b"pid=424242\n".to_vec();
+        body.resize(1024 * 1024, b'x');
+        std::fs::write(&target, &body).unwrap();
+        let path = lock_path(&dir).expect("the install dir canonicalizes");
+        let _clean = LockFileGuard::new(path.clone());
+        if let Err(e) = std::os::windows::fs::symlink_file(&target, &path) {
+            if matches!(e.raw_os_error(), Some(1314) | Some(1201)) {
+                girpr_util_path::test_support::skip_fixture_refusal(
+                    FixtureRefusal::Host,
+                    "a file symlink",
+                    "GIRPR_TEST_REQUIRE_SYMLINK",
+                    e,
+                    require_symlink(),
+                );
+                return;
+            }
+            panic!("could not create the test file symlink: {e}");
+        }
+        let msg = format!("{:#}", held(&path));
+        assert!(msg.contains("body is unreadable"), "{msg}");
+        assert!(
+            !msg.contains("424242"),
+            "the symlink target's pid is not read: {msg}"
+        );
     }
 
     #[test]
