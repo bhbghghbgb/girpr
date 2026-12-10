@@ -148,7 +148,11 @@ pub fn data_dir_name(exe_file_name: &str) -> Result<String> {
     } else {
         exe_file_name
     };
-    if stem.is_empty() || stem.contains(['/', '\\', ':', '.', ' ']) || stem == ".." {
+    if stem.is_empty()
+        || stem.contains(['/', '\\', ':', '.', ' '])
+        || stem.chars().any(char::is_control)
+        || stem == ".."
+    {
         return Err(PlanError::ExeName(exe_file_name.into()));
     }
     Ok(format!("{stem}_Data"))
@@ -488,8 +492,20 @@ mod tests {
 
     #[test]
     fn exe_stem_validation_refuses_paths() {
-        for name in ["", "dir/game.exe", "dir\\game.exe", "..", "C:game.exe"] {
-            assert!(data_dir_name(name).is_err(), "{name}");
+        for name in [
+            "",
+            "dir/game.exe",
+            "dir\\game.exe",
+            "..",
+            "C:game.exe",
+            "Gen\tshin.exe",
+            "Gen\nshin.exe",
+            "Gen\rshin.exe",
+            "Gen\u{0}shin.exe",
+            "Genshin\t.exe",
+            "Genshin.exe\n",
+        ] {
+            assert!(data_dir_name(name).is_err(), "{name:?}");
         }
         assert_eq!(
             data_dir_name("GenshinImpact.exe").unwrap(),

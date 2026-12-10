@@ -105,8 +105,9 @@ pub fn file_len(path: &Path) -> FileLen {
 /// path, and `..` walks out of it. This refuses all of those spellings before
 /// any sink sees them:
 ///
-/// - empty, a drive prefix (`C:`), a root (`/x`, `\\server\share`), or any
-///   `ParentDir` component;
+/// - empty, a drive prefix (`C:`), a root (`/x`, `\\server\share`), any
+///   `ParentDir` component, or a control character (a tab, newline or NUL
+///   inside a component is bad metadata, not a name to normalise);
 /// - anything that names no file (only `.` components);
 /// - a trailing separator (`game/`): every caller expects the rel to name one
 ///   object, and a spelling that also says "directory" cannot be both;
@@ -989,6 +990,10 @@ mod tests {
             "a\\",
             "a/./",
             "game/./",
+            "a\tb.dat",
+            "a\nb.dat",
+            "a\rb.dat",
+            "a\u{0}b.dat",
             "NUL",
             "nul",
             "Game/Aux.txt",

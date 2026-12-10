@@ -64,7 +64,9 @@ pub enum Normalization {
     Strict,
     /// Rewrite `\` to `/`, drop `.` components and collapse empty ones, then
     /// validate and return the cleaned `/`-spelled form for the caller to
-    /// store.
+    /// store. Control characters are refused under this rule too: they are
+    /// not part of a printable path spelling, and a value carrying one would
+    /// otherwise pass here and fail only where it is later joined or written.
     Normalizing,
 }
 
@@ -102,9 +104,11 @@ pub fn validate(value: &str, policy: &ShapePolicy<'_>) -> Result<String, ShapePr
     }
     let normalizing = policy.normalization == Normalization::Normalizing;
 
-    // A strict spelling is printable text; a normalising caller carries the
-    // value as data and only joins the cleaned result to a path.
-    if !normalizing && value.chars().any(char::is_control) {
+    // A path spelling is printable text under either rule. Normalising
+    // rewrites separators and drops `.`/empty components; it does not make a
+    // tab, newline or NUL inside a component into a usable name, so a
+    // control character is refused here rather than at a later sink.
+    if value.chars().any(char::is_control) {
         return Err(ShapeProblem::Control);
     }
 
@@ -296,6 +300,42 @@ mod tests {
                 "{input:?}"
             );
         }
+    }
+
+    /// Control characters are refused under the normalizing rule as well,
+    /// with the same reason (and the same early position in the fixed order)
+    /// as under the strict rule: normalising separators does not make a tab,
+    /// newline or NUL inside a component a usable name. An ordinary space
+    /// inside a component stays legal.
+    #[test]
+    fn normalizing_refuses_control_characters() {
+        for bad in [
+            "a\tb.dat",
+            "a\nb.dat",
+            "a\rb.dat",
+            "a\u{0}b.dat",
+            "a\u{7f}b.dat",
+        ] {
+            assert_eq!(
+                validate(bad, &normalizing()),
+                Err(ShapeProblem::Control),
+                "{bad:?}"
+            );
+            assert_eq!(
+                validate(bad, &strict()),
+                Err(ShapeProblem::Control),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            validate("a/../\tb.dat", &normalizing()),
+            Err(ShapeProblem::Control),
+            "control is reported before any later rule, as under Strict"
+        );
+        assert_eq!(
+            validate("a/b c.dat", &normalizing()).as_deref(),
+            Ok("a/b c.dat")
+        );
     }
 
     /// The normalizing spelling still refuses traversal, absolute and drive
