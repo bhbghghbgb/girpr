@@ -284,7 +284,11 @@ and `file_size`; `isPatch`, `category` and `localName` are parsed but ignored.
 A `PersistentAsset` carries the cleaned rel, base-tree placement, digest, and
 primary/alternate URLs. `PersistentPlan` holds the deduped assets, the raw
 manifest bytes with their mirror destinations, the marker paths and the
-expected rels that join the purge keep set.
+expected rels that join the purge keep set. Dedup is by case-folded rel with
+the first row in manifest order winning (case-only variants included), and
+the base-map comparison likewise takes the first base entry in manifest
+order for a folded rel, so colliding spellings decide identically on every
+run.
 
 **Placement.** Map `remoteName` to a folder by suffix:
 
@@ -395,6 +399,9 @@ source is a launcher artifact absent on Sophon/torrent-only installs, and an int
 Then move stranded non-patch `.pck`/`.usm`/`.cuepoint` files from
 `Persistent/` back to `StreamingAssets/` *before* `--purge-before`, so a file
 whose destination is in a manifest survives the purge and is repaired normally.
+Protection compares folded rels, so a case-variant spelling of a planned
+hotfix stays put; a file whose name is not valid UTF-8 is left in place with
+a warning rather than copied onto a lossy name.
 Stranded-AV relocation is skipped in read-only modes and `--purge-only`.
 
 Persistent assets and base files share **one bounded `--jobs` window** driven by

@@ -296,8 +296,14 @@ pub(crate) fn relocate_stranded_av(
 /// `StreamingAssets/` counterpart.
 ///
 /// `plan.expected_rels` is the **unfiltered** expected set, so a hotfix hidden
-/// by an active scope is still protected. A hidden source or destination is
-/// left alone rather than silently rewritten.
+/// by an active scope is still protected. The protection compares folded
+/// rels, like the plan's own dedup: a hotfix whose on-disk spelling differs
+/// only in case from the expected rel is still a hotfix, never a stranded
+/// copy to move over its `StreamingAssets/` counterpart. A hidden source or
+/// destination is left alone rather than silently rewritten, and a name that
+/// is not valid UTF-8 is left in place with a warning: no destination can be
+/// named byte-exactly for it, so its source is never removed for a lossy
+/// copy.
 fn move_non_patch_av(
     ctx: &RunCtx,
     game_dir: &Path,
@@ -312,6 +318,14 @@ fn move_non_patch_av(
             return;
         }
     };
+    // Folded once for the whole walk: protection is a folded-key comparison,
+    // so the on-disk spelling's case never decides it.
+    let expected_folded: std::collections::HashSet<String> = state
+        .plan
+        .expected_rels
+        .iter()
+        .map(|r| girpr_persistent_plan::placement::rel_key(r))
+        .collect();
     for entry in WalkDir::new(&root).into_iter().filter_map(|e| e.ok()) {
         if !entry.file_type().is_file() {
             continue;
@@ -328,13 +342,27 @@ fn move_non_patch_av(
         if !is_av {
             continue;
         }
+        // A name that is not valid UTF-8 has no byte-exact destination
+        // spelling: refuse the move and leave the file untouched rather than
+        // copying it onto a lossy replacement-character name and removing
+        // the byte-exact source.
+        if path
+            .strip_prefix(game_dir)
+            .is_ok_and(|rel_path| rel_path.to_str().is_none())
+        {
+            tracing::warn!(
+                path = %path.display(),
+                "leaving a non-patch persistent AV file in place: its name is not valid UTF-8"
+            );
+            continue;
+        }
         let Ok(rel) = rel_from(game_dir, path) else {
             continue;
         };
         if !ctx.path_scope.is_visible(&rel) {
             continue;
         }
-        if state.plan.expected_rels.iter().any(|r| r == &rel) {
+        if expected_folded.contains(&girpr_persistent_plan::placement::rel_key(&rel)) {
             continue;
         }
         let Some(rest) = rel.strip_prefix(&format!("{persistent_tree}/")) else {
@@ -404,9 +432,16 @@ fn join(game_dir: &Path, rel: &str) -> anyhow::Result<PathBuf> {
     util::contained_join(game_dir, rel).with_context(|| format!("resolve {rel}"))
 }
 
+/// The cleaned `/` rel of an on-disk path, or an error when the path is not
+/// under `game_dir` or its name is not valid UTF-8. Strict on purpose: the
+/// caller rebuilds a destination from this rel and removes the source, so a
+/// lossy spelling would rename the file onto different bytes.
 fn rel_from(game_dir: &Path, path: &Path) -> anyhow::Result<String> {
     let rel = path.strip_prefix(game_dir)?;
-    let rel = girpr_fs_names::forward_slash(&rel.to_string_lossy(), true);
+    let rel = rel
+        .to_str()
+        .ok_or_else(|| anyhow!("path is not valid UTF-8: {}", path.display()))?;
+    let rel = girpr_fs_names::forward_slash(rel, true);
     util::clean_rel(&rel)
 }
 
@@ -597,6 +632,165 @@ mod tests {
         assert_eq!(row.file_size, 64);
         assert_eq!(row.hash, Some(0xf7c6_7301_db67_13f0));
         assert_eq!(row.md5, asset.md5);
+    }
+
+    fn state_with_expected(expected: &[&str]) -> PersistentState {
+        use crate::test_support::persistent_dispatch;
+        use girpr_persistent_plan::PersistentPlan;
+        let dispatch = persistent_dispatch(
+            "http://127.0.0.1:1",
+            "GenshinImpact",
+            [
+                (ManifestKind::Res, "res.ndjson", b""),
+                (ManifestKind::Data, "data.ndjson", b""),
+                (ManifestKind::Silence, "silence.ndjson", b""),
+            ],
+        );
+        PersistentState {
+            dispatch,
+            plan: PersistentPlan {
+                assets: vec![],
+                mirrors: vec![],
+                markers: vec![],
+                expected_rels: Arc::from(
+                    expected.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>(),
+                ),
+                total_bytes: 0,
+            },
+            suppression: crate::repair::persistent::Suppression::Proceed,
+            status: "published",
+            base_hash_omitted: true,
+        }
+    }
+
+    /// The expected rel protects the on-disk file it folds to, even when the
+    /// on-disk spelling differs only in case: a genuine hotfix is never
+    /// treated as stranded and moved over its StreamingAssets counterpart.
+    #[test]
+    fn a_case_variant_hotfix_on_disk_is_not_relocated() {
+        let dir = TempDir::new("girpr_persistent_exec", "case_variant_hotfix");
+        let state = state_with_expected(&[
+            "GenshinImpact_Data/Persistent/AudioAssets/English(US)/vo_test.pck",
+        ]);
+        let src = dir.join("GenshinImpact_Data/Persistent/AudioAssets/English(US)/VO_TEST.pck");
+        let dest =
+            dir.join("GenshinImpact_Data/StreamingAssets/AudioAssets/English(US)/VO_TEST.pck");
+        std::fs::create_dir_all(src.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::write(&src, b"hotfix").unwrap();
+        std::fs::write(&dest, b"base").unwrap();
+        let ctx = crate::test_support::ctx_default(dir.as_ref().to_path_buf());
+        move_non_patch_av(
+            &ctx,
+            dir.as_ref(),
+            "GenshinImpact_Data/Persistent",
+            "GenshinImpact_Data/StreamingAssets",
+            &state,
+        );
+        assert_eq!(
+            std::fs::read(&src).unwrap(),
+            b"hotfix",
+            "case-variant hotfix stays"
+        );
+        assert_eq!(
+            std::fs::read(&dest).unwrap(),
+            b"base",
+            "streaming counterpart untouched"
+        );
+    }
+
+    /// A genuinely stranded copy — no expected rel folds to it — still moves
+    /// back to StreamingAssets, replacing a differing destination.
+    #[test]
+    fn a_genuinely_stranded_av_copy_is_still_relocated() {
+        let dir = TempDir::new("girpr_persistent_exec", "stranded_av");
+        let state = state_with_expected(&[
+            "GenshinImpact_Data/Persistent/AudioAssets/English(US)/other.pck",
+        ]);
+        let src = dir.join("GenshinImpact_Data/Persistent/AudioAssets/English(US)/Stranded.PCK");
+        let dest =
+            dir.join("GenshinImpact_Data/StreamingAssets/AudioAssets/English(US)/Stranded.PCK");
+        std::fs::create_dir_all(src.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::write(&src, b"stranded").unwrap();
+        std::fs::write(&dest, b"old").unwrap();
+        let ctx = crate::test_support::ctx_default(dir.as_ref().to_path_buf());
+        move_non_patch_av(
+            &ctx,
+            dir.as_ref(),
+            "GenshinImpact_Data/Persistent",
+            "GenshinImpact_Data/StreamingAssets",
+            &state,
+        );
+        assert!(
+            !src.exists(),
+            "the stranded source was moved, not left behind"
+        );
+        assert_eq!(
+            std::fs::read(&dest).unwrap(),
+            b"stranded",
+            "the destination carries the stranded bytes"
+        );
+    }
+
+    /// A name that is not valid UTF-8 cannot be spelled as a byte-exact
+    /// destination, so the file is left in place with a warning: no lossy
+    /// replacement-character copy is made and the source is never removed.
+    /// A host that cannot create such a name skips the case, unless
+    /// `GIRPR_TEST_REQUIRE_NON_UTF8` makes the refusal a failure.
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn a_non_utf8_av_name_is_left_in_place_with_a_warning() {
+        let dir = TempDir::new("girpr_persistent_exec", "non_utf8_av");
+        let state = state_with_expected(&[]);
+        #[cfg(unix)]
+        let name = {
+            use std::os::unix::ffi::OsStrExt;
+            std::ffi::OsStr::from_bytes(b"bad\xff.pck").to_os_string()
+        };
+        #[cfg(windows)]
+        let name = {
+            use std::os::windows::ffi::OsStringExt;
+            std::ffi::OsString::from_wide(&[0x62, 0x61, 0x64, 0xD800, 0x2E, 0x70, 0x63, 0x6B])
+        };
+        let parent = dir.join("GenshinImpact_Data/Persistent/AudioAssets");
+        std::fs::create_dir_all(&parent).unwrap();
+        let src = parent.join(&name);
+        if let Err(e) = std::fs::write(&src, b"stranded-bytes") {
+            crate::test_support::skip_fixture_refusal(
+                crate::test_support::FixtureRefusal::Host,
+                "a non-UTF-8 name",
+                "GIRPR_TEST_REQUIRE_NON_UTF8",
+                e,
+                std::env::var_os("GIRPR_TEST_REQUIRE_NON_UTF8").is_some(),
+            );
+            return;
+        }
+        let ctx = crate::test_support::ctx_default(dir.as_ref().to_path_buf());
+        let logs = crate::repair::test_support::logs_of(|| {
+            move_non_patch_av(
+                &ctx,
+                dir.as_ref(),
+                "GenshinImpact_Data/Persistent",
+                "GenshinImpact_Data/StreamingAssets",
+                &state,
+            );
+        });
+        assert!(
+            logs.contains("leaving a non-patch persistent AV file in place")
+                && logs.contains("not valid UTF-8"),
+            "the refusal is warned about: {logs}"
+        );
+        assert_eq!(
+            std::fs::read(&src).unwrap(),
+            b"stranded-bytes",
+            "source stays byte-exact: {logs}"
+        );
+        let lossy_dest = dir.join("GenshinImpact_Data/StreamingAssets/AudioAssets/bad\u{fffd}.pck");
+        assert!(
+            !lossy_dest.exists(),
+            "no U+FFFD destination was created: {logs}"
+        );
     }
 
     /// A forced permission-write failure only warns here: the cleanup caller
