@@ -1906,6 +1906,11 @@ mod tests {
             b"",
             "and it is the empty claim, not a copy"
         );
+        assert!(
+            working[0][WORK_PREFIX.len()..].starts_with(|c: char| c.is_ascii_digit()),
+            "and it carries the start stamp like every working name: {}",
+            working[0]
+        );
 
         // The bound does not count the claim moved aside. The claim's
         // published stamp would have been the newest name in the folder,

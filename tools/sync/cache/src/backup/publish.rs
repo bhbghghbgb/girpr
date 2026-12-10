@@ -653,7 +653,8 @@ fn move_the_claim_aside(cand: &Path, claim: &NameClaim) -> std::io::Result<bool>
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let aside = ClaimedTemp::claim(parent, WORK_PREFIX, "")?.keep()?;
+    let aside_prefix = format!("{WORK_PREFIX}{}", helpers::ts_now());
+    let aside = ClaimedTemp::claim(parent, &aside_prefix, "")?.keep()?;
     if !claim_is_in_place(cand, claim) {
         let _ = std::fs::remove_file(&aside);
         return Ok(false);
