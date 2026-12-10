@@ -394,7 +394,8 @@ pub struct SummaryFlags {
     /// `base_res_version_hash` marker could be rendered.
     pub persistent_base_hash: Option<&'static str>,
     /// What a fast-resume session did with its state record: `written`,
-    /// `reused` or `updated`. Absent on an unflagged run.
+    /// `reused`, `updated`, or `discarded` for a whole-record roll. Absent on
+    /// an unflagged run.
     pub resume_state: Option<&'static str>,
     /// Files whose recorded verification still held, so no bytes were read
     /// for them again. Absent on an unflagged run.

@@ -51,9 +51,13 @@
 //! cargo nextest run -p girpr --run-ignored only -E 'binary(artifact_repair_bridge)'
 //! ```
 //!
-//! No `--no-capture` or `--test-threads` flag is needed: each capture gets its
-//! own scratch tree (§6.3) and its own listeners (§6.2), so the cases are
-//! parallel-safe, and the `[[profile.default.overrides]]` in
+//! No `--no-capture` or `--test-threads` flag is needed, for two different
+//! reasons under the two runners: under nextest each case is its own process;
+//! under threaded `cargo test` the cases share one verified bundle and one
+//! four-listener set (the `Suite` fixture below, built once per process) and
+//! serialize against it with `RUN_LOCK`, while each case still gets its own
+//! scratch tree, so its writes and its checkpointed fetch log stay its own.
+//! The `[[profile.default.overrides]]` in
 //! `.config/nextest.toml` whose `filter` names these six cases sets
 //! `success-output = "immediate"`, so the precondition and per-capture lines
 //! are printed even though the cases pass.

@@ -1532,8 +1532,11 @@ step with them.
 Nextest runs **each test in its own process**; plain `cargo test` runs a
 binary's tests as concurrent threads in one. The suite is deliberately safe
 under both: scratch trees get random names, in-memory caches are path-keyed,
-and process-global env pins and log capture are locked or restored on return.
-Do not rely on process isolation when adding a case.
+spawned binaries start from a cleared environment with explicit pins
+forwarded, and in-process runs carry their log and test settings as data
+(hooks and log options) rather than pinning process-global environment
+variables; log capture is scoped to the run. Do not rely on process
+isolation when adding a case.
 
 **Doctests are not run**: nextest has no doctest support at all. This crate has
 none, so nothing is lost.

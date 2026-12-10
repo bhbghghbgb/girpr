@@ -114,7 +114,8 @@ rg -n 'pub fn plan_purge|pub fn apply_purge' src/repair/purge.rs
 rg -n 'pub struct Meter|fn reserve_|fn settle_' app/report/src/ledger.rs
 
 # 12-13  persistent tier and post phase
-rg -n 'fn query|fn build\b|fn fetch_all_manifests|fn parse_manifest' src/repair/persistent.rs
+rg -n 'fn query|fn build\b' src/repair/persistent.rs
+rg -n 'fn fetch_all_manifests|fn parse_manifest' app/fetch/src/persistent.rs
 rg -n 'async fn download_one|fn relocate_stranded_av|fn prerequisites' src/repair/persistent_exec.rs
 rg -n 'pub async fn run\b|fn move_audio_cache|fn purge_after_pass|fn publish_persistent|write_config_ini' src/repair/phases/post.rs app/util-ini/src
 
@@ -550,7 +551,7 @@ flowchart TD
     START["execute_phase(ctx, PlanPhase, Summary)"] --> PREP["5. prepare_install (src/repair/mod.rs)<br/>create_dir_all unless readonly, re-canonicalize, rebuild PathRoot<br/>failure → RunFailure::write, FATAL exit 3, NO SUMMARY"]
     PREP --> LOCK["acquire_lock (src/repair/mod.rs)<br/>girpr_lock::takes_lock = !readonly and !check_only and !print_plan<br/>OS advisory lock on {game_dir}/girpr.lock<br/>held by another run → FATAL exit 3"]
     LOCK --> AUDIO["5.1 write_explicit_audio — explicit --audio only, non-readonly"]
-    AUDIO --> STALE["5.15 run_stale_sweep → post::delete_stale<br/>best effort, skipped by --check-only"]
+    AUDIO --> STALE["5.15 run_stale_sweep → post::delete_stale<br/>best effort, skipped by --check-only; over --max-delete-bytes on its own total it deletes nothing and the run refuses exit 5 before any repair"]
     STALE --> REL["5.2a persistent_exec::relocate_stranded_av<br/>stranded .pck/.usm/.cuepoint back to StreamingAssets<br/>BEFORE purge-before"]
     REL --> PURGE["5.2 run_purge_before → purge::apply_purge<br/>PhaseTimer purge-before, skipped by --check-only"]
     PURGE --> CHK{"--check-only?"}
@@ -592,7 +593,7 @@ flowchart TD
     WALK --> RULES{"classify_purge_path_visible — ordered rules"}
     RULES -->|"0. out of path scope"| KEEP["KEEP — out-of-scope paths do not exist"]
     RULES -->|"1. in live manifest expected set"| KEEP
-    RULES -->|"2. server keep: config.ini, girpr.lock, pkg_version"| KEEP
+    RULES -->|"2. server keep: config.ini, girpr.lock, pkg_version, fast-resume record + sidecar"| KEEP
     RULES -->|"3. launcher blacklist"| KEEP
     RULES -->|"4. audio_lang_&lt;n&gt; or Audio_&lt;lang&gt;_pkg_version (closed locale set)"| KEEP
     RULES -->|"5. verification-state markers<br/>*_versions_persist, *_revision + res_revision_eternal, ChannelName,<br/>ScriptVersion, PatchDone, base_res_version_hash, cache_versions*,<br/>ctable.dat, ctable_streaming.dat"| KEEP

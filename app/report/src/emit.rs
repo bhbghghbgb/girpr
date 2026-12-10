@@ -32,11 +32,11 @@ use girpr_report_core::write_record_line;
 /// Emit one record to **both** stdout and the log in the run's chosen plane, so
 /// unattended runs keep it regardless of which stream is captured.
 ///
-/// The log carries the rendered line rather than the record, so a log file
-/// written under `--output text` reads like the stdout a human saw, and one
-/// written under `--output json` is parseable by the same code that reads
-/// stdout. That is the point of logging it at all: the two streams carry the
-/// same data plane, not merely the same facts.
+/// The log carries the rendered line as a `tracing` event message rather than
+/// the record, so both streams carry the same data plane. The file layer's
+/// text formatter prefixes each event (timestamp, level, target), so a
+/// log-file line is not byte-identical to the stdout line and a JSON-mode log
+/// file is not a bare NDJSON stream; only stdout is.
 /// NOTE(design-intent): the dual emission is deliberate (automation contract,
 /// see README).
 pub fn emit(record: &Record, format: OutputFormat) {

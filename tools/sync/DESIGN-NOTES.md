@@ -809,8 +809,8 @@ prune.** Reachable only with `--case-sensitive` on a case-insensitive filesystem
 derives its present set from the plan and the dst map rather than asking the
 filesystem, so it cannot see this without case-folding the prune against the plan
 — in the one mode that deliberately does not case-fold. `compare-self` builds a
-cold cache, so it cannot be misled. Pinned as an `#[ignore]`d test with the reason
-in `tests/sync.rs`.
+cold cache, so it cannot be misled. No test pins this case; it is reachable
+only on a case-insensitive filesystem driven with `--case-sensitive`.
 
 **A src file rewritten *during* its own copy is not caught.** dst is then a
 faithful copy of a src that no longer exists, and the pair compares clean. The
