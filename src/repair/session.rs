@@ -1202,6 +1202,15 @@ pub fn prepare(ctx: &RunCtx) -> Result<Session, RunFailure> {
     }
 
     let current = fingerprint_of(ctx);
+
+    // The discard-and-start-fresh tail shared by the branches below. Each
+    // branch keeps its own warning (and fields) and says explicitly whether
+    // it discards or propagates; this only runs the discard itself.
+    fn discard_fresh(session: Session, current: Fingerprint) -> Result<Session, RunFailure> {
+        discard_strict(&session)?;
+        fresh(session, current)
+    }
+
     let db = match StateDb::open_existing(&ctx.game_dir) {
         Ok(db) => db,
         Err(StateError::Io(e)) if e.kind() == io::ErrorKind::NotFound => {
@@ -1223,8 +1232,7 @@ pub fn prepare(ctx: &RunCtx) -> Result<Session, RunFailure> {
                 expected,
                 "discarded the fast-resume record: unsupported state version"
             );
-            discard_strict(&session)?;
-            return fresh(session, current);
+            return discard_fresh(session, current);
         }
         Err(StateError::ConfigRevisionMismatch { found, expected }) if ctx.fast_resume => {
             tracing::warn!(
@@ -1233,8 +1241,7 @@ pub fn prepare(ctx: &RunCtx) -> Result<Session, RunFailure> {
                 expected,
                 "discarded the fast-resume record: incompatible config revision"
             );
-            discard_strict(&session)?;
-            return fresh(session, current);
+            return discard_fresh(session, current);
         }
         Err(StateError::Corrupt(reason)) if ctx.fast_resume => {
             tracing::warn!(
@@ -1242,8 +1249,7 @@ pub fn prepare(ctx: &RunCtx) -> Result<Session, RunFailure> {
                 %reason,
                 "discarded the fast-resume record: the database could not be decoded"
             );
-            discard_strict(&session)?;
-            return fresh(session, current);
+            return discard_fresh(session, current);
         }
         // A whole file that is not a database at all arrives as I/O of the
         // corrupt-record kinds, not as `Corrupt`: under `--fast-resume` it
@@ -1261,8 +1267,7 @@ pub fn prepare(ctx: &RunCtx) -> Result<Session, RunFailure> {
                 error = %e,
                 "discarded the fast-resume record: the database could not be decoded"
             );
-            discard_strict(&session)?;
-            return fresh(session, current);
+            return discard_fresh(session, current);
         }
         // Busy or a real I/O error is an environment failure (write class,
         // like the same failure at store time); any other unusable record
@@ -1280,33 +1285,40 @@ pub fn prepare(ctx: &RunCtx) -> Result<Session, RunFailure> {
         }
     };
 
+    // One read of the opened record, mapped like the open above: the rows
+    // on success; warn + drop the handle + discard-and-fresh for an
+    // unusable record under `--fast-resume`; the record-kept failure
+    // otherwise. The context named at each call site is the read's part of
+    // that failure's message.
+    macro_rules! read_or_discard {
+        ($read:expr, $context:literal) => {
+            match $read {
+                Ok(rows) => rows,
+                Err(e) if ctx.fast_resume && is_unusable_record(&e) => {
+                    tracing::warn!(
+                        path = %session.state_path.display(),
+                        error = %e,
+                        "discarded the fast-resume record: the database could not be decoded"
+                    );
+                    drop(db);
+                    return discard_fresh(session, current);
+                }
+                Err(e) => {
+                    return Err(record_failure(
+                        format!("{} at {}: {e}", $context, session.state_path.display()),
+                        &e,
+                    ));
+                }
+            }
+        };
+    }
+
     // The open already decoded every row, so a failure here is a race (the
     // file changed under the shared sidecar) or a storage failure. An
     // unusable-record failure still takes the `--fast-resume` discard path
     // below; a genuine I/O failure keeps the write class either way and
     // keeps the record.
-    let meta_rows = match db.read_meta() {
-        Ok(rows) => rows,
-        Err(e) if ctx.fast_resume && is_unusable_record(&e) => {
-            tracing::warn!(
-                path = %session.state_path.display(),
-                error = %e,
-                "discarded the fast-resume record: the database could not be decoded"
-            );
-            drop(db);
-            discard_strict(&session)?;
-            return fresh(session, current);
-        }
-        Err(e) => {
-            return Err(record_failure(
-                format!(
-                    "cannot read the fast-resume record at {}: {e}",
-                    session.state_path.display()
-                ),
-                &e,
-            ));
-        }
-    };
+    let meta_rows = read_or_discard!(db.read_meta(), "cannot read the fast-resume record");
 
     if ctx.fast_resume {
         let differences = current.differences(&meta_rows.fingerprint);
@@ -1334,60 +1346,24 @@ pub fn prepare(ctx: &RunCtx) -> Result<Session, RunFailure> {
         }
     }
 
-    let files = match db.snapshot_files() {
-        Ok(rows) => rows
-            .into_iter()
-            .map(|(rel, row)| VerifiedFile {
-                rel,
-                rec: row.rec,
-                subsystem: row.subsystem,
-            })
-            .collect(),
-        Err(e) if ctx.fast_resume && is_unusable_record(&e) => {
-            tracing::warn!(
-                path = %session.state_path.display(),
-                error = %e,
-                "discarded the fast-resume record: the database could not be decoded"
-            );
-            drop(db);
-            discard_strict(&session)?;
-            return fresh(session, current);
-        }
-        Err(e) => {
-            return Err(record_failure(
-                format!(
-                    "cannot read verified rows from the fast-resume record at {}: {e}",
-                    session.state_path.display()
-                ),
-                &e,
-            ));
-        }
-    };
+    let files = read_or_discard!(
+        db.snapshot_files(),
+        "cannot read verified rows from the fast-resume record"
+    )
+    .into_iter()
+    .map(|(rel, row)| VerifiedFile {
+        rel,
+        rec: row.rec,
+        subsystem: row.subsystem,
+    })
+    .collect();
     // Load the manifest identities from the same open handle, before the
     // shared sidecar is dropped. The plan phase compares these with fresh
     // identities to invalidate one manifest's rows without dropping the rest.
-    let manifests = match db.snapshot_manifests() {
-        Ok(rows) => rows,
-        Err(e) if ctx.fast_resume && is_unusable_record(&e) => {
-            tracing::warn!(
-                path = %session.state_path.display(),
-                error = %e,
-                "discarded the fast-resume record: the database could not be decoded"
-            );
-            drop(db);
-            discard_strict(&session)?;
-            return fresh(session, current);
-        }
-        Err(e) => {
-            return Err(record_failure(
-                format!(
-                    "cannot read manifest identities from the fast-resume record at {}: {e}",
-                    session.state_path.display()
-                ),
-                &e,
-            ));
-        }
-    };
+    let manifests = read_or_discard!(
+        db.snapshot_manifests(),
+        "cannot read manifest identities from the fast-resume record"
+    );
     // Close the shared sidecar before any later writer needs the exclusive one.
     drop(db);
 
