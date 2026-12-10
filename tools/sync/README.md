@@ -1401,7 +1401,8 @@ fixture is guarded so neither equality can pass vacuously by hashing nothing.
   keeps a link above an included path visible to the plan. Glob case-sensitivity
   follows the case mode.
 - **Symlinks** are followed (`--max-depth`, default 10, applies to the whole walk —
-  raise for deep trees). Dangling links abort. Link targets outside the root are
+  raise for deep trees; a directory at the cap is not descended, and the walk
+  warns when one stood there). Dangling links abort. Link targets outside the root are
   followed and materialized as plain files/dirs. On Windows only the redirecting
   reparse tags (symbolic link, junction) are links; other reparse points (cloud
   placeholders, dedup, AppExecLink) are ordinary entries and are copied and
@@ -1667,7 +1668,10 @@ them; `--dry-run` costs the same again.
 - Backups/olds accumulate by default; `--backup-retain N` bounds them, or clean
   them by hand. They are `girpr-cache*` names, so a scan never treats them as
   content — see "Backups and failures" and "Core semantics".
-- `--max-depth 10` silently skips deeper files — set higher for real game trees.
+- `--max-depth 10` skips deeper files and the run still exits `0` — the walk
+  warns (`scan truncated at max depth`, on the log channel) when a directory
+  stood at the cap, but nothing on stdout says a file was skipped; set the
+  cap higher for real game trees.
 - **A record that cannot digest an undecided pair exits `3`.** The easiest way to
   hit this: a lazy `sync` (or any run that decided a pair by presence) leaves a
   stat-only row in a folder's cache, and the next `compare`/`compare-self` against

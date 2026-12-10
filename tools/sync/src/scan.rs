@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result, bail};
 use std::path::Path;
-use tracing::{debug, info, trace};
+use tracing::{debug, info, trace, warn};
 
 use girsync_leaves::heartbeat::Heartbeat;
 
@@ -109,6 +109,15 @@ pub fn walk_live(root: &Path, max_depth: usize) -> Result<Vec<LiveEnt>> {
 /// does not have to know which fields an event carries to say where it came
 /// from.
 ///
+/// A directory at exactly `max_depth` is yielded but not descended, so
+/// whatever sits below it is never seen. If any directory stood at the cap,
+/// the walk warns (`scan truncated at max depth`, naming the root and the
+/// cap) before its done event: the truncation is a property of the walk the
+/// caller chose, visible on the log channel rather than only in the flags
+/// that caused it. The walk still succeeds — the cap is a bound the caller
+/// set, not an error — and nothing is added to stdout, whose records are
+/// settlements about the entries that were seen.
+///
 /// The "scan done" event carries what the walk saw — the entries it pushed and
 /// the files and directories among them — and those counts are the walk's own,
 /// not the effective map's. They are also returned to the caller as the walk's
@@ -132,6 +141,9 @@ pub fn walk_live_with(
     // period is copied into the trigger once, resolved above for the whole
     // walk, and the `GIRSYNC_TEST_HEARTBEAT_ENTRIES` hook is untouched.
     let mut heartbeat = Heartbeat::new(move |count, _| count % heartbeat_period == 0);
+    // Set when a directory stands exactly at the cap: yielded, but not
+    // descended, so the walk below it is truncated rather than complete.
+    let mut truncated = false;
     // Counted as the entries are pushed, so the walk does not walk its own
     // output a second time to find out how many files it saw. A dir is the
     // other half of the count, and the two add up to the entries.
@@ -199,6 +211,13 @@ pub fn walk_live_with(
                 // heartbeat; the event's wording and fields stay here.
                 trace!(path = %ent.path().display(), rel = %rel, "scan entry");
                 if ft.is_dir() {
+                    // A directory at the cap is the walk's own boundary:
+                    // walkdir yields it and descends no further, so entries
+                    // below it are unseen — the truncation the warning after
+                    // the loop reports.
+                    if ent.depth() == max_depth {
+                        truncated = true;
+                    }
                     out.push(LiveEnt {
                         rel,
                         is_dir: true,
@@ -248,6 +267,13 @@ pub fn walk_live_with(
     // are not files are the directories. One subtraction, and the two cannot
     // drift apart.
     let dirs = out.len() - files;
+    if truncated {
+        warn!(
+            root = %root.display(),
+            max_depth,
+            "scan truncated at max depth"
+        );
+    }
     info!(
         root = %root.display(),
         entries = out.len(),

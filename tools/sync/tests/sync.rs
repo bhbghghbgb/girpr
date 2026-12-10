@@ -1602,6 +1602,25 @@ fn run_copy_commit_captured(
     (out, events)
 }
 
+/// Run `girsync sync` in-process against the memory cache, capturing the
+/// tracing events it emits via the global F24 layer, and return its exit
+/// code with the captured events. The twin of [`run_copy_commit_captured`]
+/// for a case whose assertion is on a log event rather than on records.
+fn run_sync_captured(src: &Path, dst: &Path) -> (i32, Vec<F24Event>) {
+    let _run_guard = F24_RUN_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *F24_CAPTURE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
+    let _arm_guard = F24ArmGuard;
+    let code = cmd_sync(sync_mem(src.to_path_buf(), dst.to_path_buf()), &log()).unwrap();
+    let events = F24_CAPTURE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+        .unwrap_or_default();
+    (code, events)
+}
+
 /// **The copy phase commits its cache rows while it is still copying.**
 ///
 /// `CacheWrite`'s `CommitLimits` are only a bound on the work an interrupted run
@@ -1695,30 +1714,57 @@ fn the_copy_phase_commits_its_cache_rows_while_it_copies() {
     );
 }
 
-/// **`--max-depth` silently skips deeper files, and `sync` calls that success.**
+/// **`--max-depth` skips deeper files, calls that success — and warns.**
 ///
-/// The walk is unit-tested at a small cap; this is the end-to-end half, and the
-/// half that matters: a real game tree deeper than the default 10 gets a green
-/// run and an incomplete mirror, with nothing on stdout saying a file was
-/// skipped. The shallow file is asserted present in the same fixture so "the
-/// deep file is absent" cannot pass because the run did nothing at all.
+/// The walk is unit-tested at a small cap; this is the end-to-end half, and
+/// the half that matters: a real game tree deeper than the default 10 gets a
+/// green run and an incomplete mirror. The run still exits 0 and still puts
+/// nothing about the truncation on stdout — stdout records settlements
+/// about the entries that were seen — but the walk warns on the log channel
+/// (`scan truncated at max depth`) when a directory stood at the cap, so a
+/// reader of the run can tell a complete mirror from a bounded one. The
+/// shallow file is asserted present in the same fixture so "the deep file
+/// is absent" cannot pass because the run did nothing at all, and a shallow
+/// tree in the same capture shape asserts the warning stays silent when
+/// nothing stood at the cap.
 #[test]
-fn run_sync_max_depth_skips_deeper_files() {
+fn run_sync_max_depth_skips_deeper_files_and_warns() {
+    assert!(
+        install_f24_subscriber(),
+        "a different process-global tracing subscriber was already installed \
+         in this test binary, so the capture layer is not listening; this case \
+         needs its own binary or the other install removed"
+    );
     let (_t, src, dst) = dirs("maxdepth");
     wfile(&src, "top.txt", b"top");
     // Depth 11 (ten directories, then the file); the default cap is 10.
     let deep = "d1/d2/d3/d4/d5/d6/d7/d8/d9/d10/deep.txt";
     wfile(&src, deep, b"deep");
 
-    assert_eq!(
-        cmd_sync(sync_mem(src.clone(), dst.clone()), &log()).unwrap(),
-        0,
-        "a file beyond the cap is not a run failure"
-    );
+    let (code, events) = run_sync_captured(&src, &dst);
+    assert_eq!(code, 0, "a file beyond the cap is not a run failure");
     assert_eq!(rfile(&dst, "top.txt"), b"top", "the shallow file is copied");
     assert!(
         !dst.join(deep).exists(),
         "the depth-11 file is beyond the default cap and is not mirrored"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e.message == "scan truncated at max depth"),
+        "the walk warns that a directory stood at the cap: {events:?}"
+    );
+
+    // The same run over a tree with nothing at the cap warns about nothing.
+    let (_t2, shallow_src, shallow_dst) = dirs("maxdepth_shallow");
+    wfile(&shallow_src, "top.txt", b"top");
+    let (code, events) = run_sync_captured(&shallow_src, &shallow_dst);
+    assert_eq!(code, 0);
+    assert!(
+        !events
+            .iter()
+            .any(|e| e.message == "scan truncated at max depth"),
+        "a tree with no directory at the cap earns no truncation warning: {events:?}"
     );
 }
 
