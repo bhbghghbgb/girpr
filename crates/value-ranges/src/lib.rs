@@ -52,6 +52,14 @@ pub enum RangeFact<T> {
 /// range gets exactly one answer and knows which bound its own wording should
 /// name.
 ///
+/// Bounds are expected to be coherent (`min <= max` when a maximum is
+/// present). An incoherent range is empty — no value is inside it — and the
+/// minimum-first order decides which bound a value below the minimum is
+/// reported against, even when it also exceeds the maximum. A comparison
+/// that cannot be ordered (a NaN value or bound, for a float caller) never
+/// reports [`RangeFact::InRange`]: the value fails at the first bound it
+/// cannot be ordered against.
+///
 /// ```
 /// use girpr_value_ranges::{RangeBound, RangeFact, check_in_range};
 ///
@@ -68,21 +76,31 @@ pub enum RangeFact<T> {
 /// assert_eq!(check_in_range(1_u64, 1, None), RangeFact::InRange);
 /// ```
 pub fn check_in_range<T: PartialOrd + Copy>(value: T, min: T, max: Option<T>) -> RangeFact<T> {
-    if value < min {
-        return RangeFact::OutOfRange {
-            value,
-            bound: RangeBound::Minimum,
-            limit: min,
-        };
+    use std::cmp::Ordering;
+
+    // An unordered comparison (NaN) fails the bound it cannot be ordered
+    // against, rather than falling through both `<`/`>` checks into InRange.
+    match value.partial_cmp(&min) {
+        Some(Ordering::Greater | Ordering::Equal) => {}
+        _ => {
+            return RangeFact::OutOfRange {
+                value,
+                bound: RangeBound::Minimum,
+                limit: min,
+            };
+        }
     }
-    if let Some(max) = max
-        && value > max
-    {
-        return RangeFact::OutOfRange {
-            value,
-            bound: RangeBound::Maximum,
-            limit: max,
-        };
+    if let Some(max) = max {
+        match value.partial_cmp(&max) {
+            Some(Ordering::Greater) | None => {
+                return RangeFact::OutOfRange {
+                    value,
+                    bound: RangeBound::Maximum,
+                    limit: max,
+                };
+            }
+            Some(Ordering::Less | Ordering::Equal) => {}
+        }
     }
     RangeFact::InRange
 }
@@ -144,6 +162,77 @@ mod tests {
             }
             other => panic!("unexpected fact: {other:?}"),
         }
+    }
+
+    /// A NaN value or bound is never in range: unordered comparisons fail at
+    /// the first bound they cannot be ordered against instead of passing
+    /// both `<` and `>` checks.
+    #[test]
+    fn an_unordered_value_is_never_in_range() {
+        match check_in_range(f64::NAN, 1.0, Some(64.0)) {
+            RangeFact::OutOfRange {
+                value,
+                bound: RangeBound::Minimum,
+                limit,
+            } => {
+                assert!(value.is_nan());
+                assert_eq!(limit, 1.0);
+            }
+            other => panic!("unexpected fact: {other:?}"),
+        }
+        // A NaN minimum fails the minimum check; a NaN maximum, with the
+        // minimum passed, fails the maximum check.
+        assert!(matches!(
+            check_in_range(5.0, f64::NAN, Some(64.0)),
+            RangeFact::OutOfRange {
+                bound: RangeBound::Minimum,
+                ..
+            }
+        ));
+        assert!(matches!(
+            check_in_range(5.0, 1.0, Some(f64::NAN)),
+            RangeFact::OutOfRange {
+                bound: RangeBound::Maximum,
+                ..
+            }
+        ));
+        assert!(matches!(
+            check_in_range(f32::NAN, 1.0, None),
+            RangeFact::OutOfRange {
+                bound: RangeBound::Minimum,
+                ..
+            }
+        ));
+    }
+
+    /// An incoherent range (`min > max`) is empty: no value is inside it,
+    /// and the minimum-first order names the bound for values below the
+    /// minimum even when they also exceed the maximum. Callers pass
+    /// coherent bounds; this pins what a caller that does not gets.
+    #[test]
+    fn an_incoherent_range_contains_nothing() {
+        for value in [0.0, 5.0, 15.0] {
+            assert!(
+                !matches!(check_in_range(value, 10.0, Some(1.0)), RangeFact::InRange),
+                "{value} must not be in an empty range"
+            );
+        }
+        assert!(matches!(
+            check_in_range(5.0, 10.0, Some(1.0)),
+            RangeFact::OutOfRange {
+                bound: RangeBound::Minimum,
+                limit: 10.0,
+                ..
+            }
+        ));
+        assert!(matches!(
+            check_in_range(15.0, 10.0, Some(1.0)),
+            RangeFact::OutOfRange {
+                bound: RangeBound::Maximum,
+                limit: 1.0,
+                ..
+            }
+        ));
     }
 
     /// The predicate works for every unsigned width the three callers use.
