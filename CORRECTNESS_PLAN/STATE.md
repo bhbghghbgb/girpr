@@ -48,7 +48,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 37 | Env isolation that holds under both test runners | T-03, T-04 | pending review | Fix reported; awaiting checkpoint review |
 | 38 | Shared test caches: reclamation and key completeness | T-06, T-12 | pending review | Fix reported; awaiting checkpoint review |
 | 39 | Sync cache wire pin, migration, pinned-surprise semantics | T-07…T-09, T-15 | pending review | Fix reported; decision points resolved by implementing session (meta marker via dual-read, no version bump; previous-version migration); awaiting checkpoint review |
-| 40 | Capture gzip bound, fetcher edges, uncovered tool surfaces | T-10, T-13, T-02 (tools), T-14 | pending | |
+| 40 | Capture gzip bound, fetcher edges, uncovered tool surfaces | T-10, T-13, T-02 (tools), T-14 | pending review | Fix reported; awaiting checkpoint review |
 | 41 | Documentation drift sweep and cross-cutting pattern re-grep | D-01…D-11 | pending | Runs last on purpose |
 | 42 | Bound unbounded local whole-file reads | — | pending | Promoted by follow-up triage (FU-3) |
 | 43 | Bound the wait for response headers | — | pending | Promoted by follow-up triage (FU-11) |
@@ -71,7 +71,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 12 | 29–30 | done | Fast-resume core; split into two reviews by area: task 29 fixed in part A, task 30 accepted in part B |
 | 13 | 31–33 | done | Split into two reviews by area: task 31 fixed in part A (no-bump confirmed); tasks 32–33 fixed in part B |
 | 14 | 34–35 | done | Split into two reviews by area: task 34 fixed in part A, task 35 fixed in part B; warning sweep done after this checkpoint (zero warnings) |
-| 15 | 36–37 | pending | |
+| 15 | 36–37 | reviewing | |
 | 16 | 38–40 | pending | |
 | 17 | 41 + final sweep | pending | Includes follow-ups phase gate (ORCHESTRATION §7) |
 | 18 | 42–43 promoted follow-ups | pending | Batching decided in follow-ups phase (§7) |
@@ -215,6 +215,9 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-152 | 39 | POSIX cache with literal-backslash filename exports but cannot re-import (backslash keys refused by design); platform-scoped path grammar only if roundtrip ever matters | open |
 | FU-153 | 39 | Stronger claim disposal on removal failure (rename stuck claim aside under working prefix so bound never counts it) | open |
 | FU-154 | 39 | Eagerly rewrite legacy bare meta rows during read/write open fast path so dual-read branch could eventually retire; currently lives until incidental rewrite | open |
+| FU-155 | 40 | Wire io-profile cargo check commands (and manual-tests build) into whatever external gate runs this repo; currently hand-run only | open |
+| FU-156 | 40 | Gate for mutation_control.py would need committed minimal fingerprint fixture; differ smoke test covers core contract meanwhile | open |
+| FU-157 | 40 | Observation::retcode() shares integer-only reading; if future probe endpoint emits string retcodes, revisit both sites together | open |
 | FU-139 | 35 | Consider whether sync copy guard should treat unmeasured link count on no-primitive platforms as fail-closed; leaf reports inert count today | open |
 | FU-140 | 34 review | Hard-stop stderr log line prints settled figure at stop time; after verified-write refund wording can read as crossing amount; consider figure-neutral log wording | open |
 | FU-119 | 29 review | Consider restricting StateWrite pinning to construction-time; mid-handle pin and explicit flush can split a pinned batch (production uses safe constructor) | open |
