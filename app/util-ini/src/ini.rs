@@ -970,6 +970,35 @@ mod tests {
         );
     }
 
+    /// A BOM'd `[General]` header carrying a trailing comment opens the
+    /// section for the `[General]`-only reader, for either comment marker.
+    #[test]
+    fn a_bomd_comment_suffixed_general_header_opens_the_section() {
+        let trimmed_key = |line: &str| {
+            let (key, value) = line.split_once('=')?;
+            if key.trim() != "game_version" {
+                return None;
+            }
+            Some(value.trim().to_string())
+        };
+        for comment in [';', '#'] {
+            let text = format!(
+                "\u{feff}[General] {comment} main section\ngame_version=7.0.0\n\
+                 [Other] {comment} note\ngame_version=8.8.8\n"
+            );
+            assert_eq!(
+                game_version_from_text(
+                    &text,
+                    Selection::Last,
+                    SectionRequirement::GeneralOnly,
+                    trimmed_key,
+                ),
+                Some("7.0.0".to_string()),
+                "a BOM'd comment-suffixed [General] header ({comment}) still opens the section"
+            );
+        }
+    }
+
     /// Rewriting a BOM'd or comment-suffixed config keeps every section
     /// where it was: the header is recognised, the marker/comment is gone,
     /// and no key migrates into the previous section.
@@ -1014,6 +1043,50 @@ mod tests {
         assert!(!text.contains('\u{feff}'), "{text:?}");
         assert!(text.contains("fps=60"), "{text}");
         assert!(text.contains("game_version=5.1.0"), "{text}");
+    }
+
+    /// Rewriting a config whose `[General]` header is both BOM'd and
+    /// comment-suffixed keeps every section and key where it was: the
+    /// header is recognised, the BOM and the comment are gone, and no key
+    /// migrates into another section.
+    #[test]
+    fn config_bump_preserves_a_bomd_comment_suffixed_general_header() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_cfg", "bom_comment_general");
+        std::fs::write(
+            dir.join("config.ini"),
+            "\u{feff}[General] ; main section\ngame_version=4.0.0\ncustom_key=keepme\n\
+             [Launcher] ; launcher section\nlog_level=3\n",
+        )
+        .unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
+        assert!(
+            !text.contains('\u{feff}'),
+            "the BOM is not rewritten: {text:?}"
+        );
+        assert_eq!(text.matches("[General]").count(), 1, "{text}");
+        assert_eq!(text.matches("[Launcher]").count(), 1, "{text}");
+        assert!(
+            !text.contains("main section"),
+            "the trailing comment on [General] is dropped: {text}"
+        );
+        assert!(
+            !text.contains("launcher section"),
+            "the trailing comment on [Launcher] is dropped: {text}"
+        );
+        let general_at = text.find("[General]").unwrap();
+        let custom_at = text.find("custom_key=keepme").unwrap();
+        let launcher_at = text.find("[Launcher]").unwrap();
+        let log_at = text.find("log_level=3").unwrap();
+        assert!(
+            general_at < custom_at && custom_at < launcher_at,
+            "custom_key stays in [General], before [Launcher]: {text}"
+        );
+        assert!(
+            log_at > launcher_at,
+            "log_level stays in [Launcher], after its header: {text}"
+        );
+        assert_eq!(read_game_version(&dir).unwrap().unwrap(), "5.1.0");
     }
 
     #[test]
