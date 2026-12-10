@@ -400,6 +400,134 @@ mod tests {
         }
     }
 
+    /// The backward walk for an upward overlapping multi-piece copy writes
+    /// each piece with `write_all` directly on the seekable handle, rather
+    /// than through `copy_bounded`'s positioned adapter. A handle that only
+    /// accepts part of a piece per `write` must still land every byte:
+    /// `write_all` drains the remainder at the advancing cursor, and each
+    /// piece is charged and settled once, in backward piece order.
+    #[test]
+    fn a_backward_copy_drains_short_writes_and_matches_the_source_snapshot() {
+        struct ShortWritingCursor {
+            inner: Cursor<Vec<u8>>,
+            max_per_write: usize,
+            write_calls: usize,
+        }
+        impl Read for ShortWritingCursor {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                self.inner.read(buf)
+            }
+        }
+        impl Write for ShortWritingCursor {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.write_calls += 1;
+                let n = buf.len().min(self.max_per_write);
+                self.inner.write(&buf[..n])
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                self.inner.flush()
+            }
+        }
+        impl Seek for ShortWritingCursor {
+            fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+                self.inner.seek(pos)
+            }
+        }
+
+        let original: Vec<u8> = (0..64).map(|i| ((i * 7 + 1) % 256) as u8).collect();
+        // (piece length, source, destination, length, max bytes per write).
+        // Every case takes the backward branch: the destination is above the
+        // source, the ranges overlap, and the copy spans several pieces.
+        let cases = [
+            (4usize, 0u64, 1u64, 12u64, 1usize), // dst one byte above the source
+            (4, 0, 2, 12, 2),
+            (4, 0, 9, 12, 3),  // destination near the end of the source range
+            (4, 5, 6, 10, 1),  // length not a whole number of pieces
+            (8, 3, 11, 24, 2), // a shift of exactly one piece, still overlapping
+            (8, 0, 8, 20, 3),
+            (3, 5, 7, 10, 2), // tail piece smaller than the per-write cap
+            (5, 2, 9, 13, 2),
+            (2, 0, 1, 7, 1),
+            (7, 4, 5, 15, 3),
+        ];
+        for (piece_len, src, dst, len, max_per_write) in cases {
+            assert!(
+                dst > src && dst - src < len && len > piece_len as u64,
+                "case must take the backward branch: piece={piece_len} src={src} dst={dst} len={len}"
+            );
+            assert!(
+                max_per_write < piece_len,
+                "case must short-write whole pieces: piece={piece_len} cap={max_per_write}"
+            );
+            let mut rw = ShortWritingCursor {
+                inner: Cursor::new(original.clone()),
+                max_per_write,
+                write_calls: 0,
+            };
+            let mut piece = vec![0u8; piece_len];
+            let charged = std::cell::RefCell::new(Vec::new());
+            let settled = std::cell::RefCell::new(Vec::new());
+            copy_within_bounded(
+                &mut rw,
+                src,
+                dst,
+                len,
+                &mut piece,
+                |n| {
+                    charged.borrow_mut().push(n);
+                    Ok(())
+                },
+                |n| {
+                    settled.borrow_mut().push(n);
+                    Ok(())
+                },
+            )
+            .unwrap();
+            let write_calls = rw.write_calls;
+            let mut want = original.clone();
+            want[dst as usize..(dst + len) as usize]
+                .copy_from_slice(&original[src as usize..(src + len) as usize]);
+            assert_eq!(
+                rw.inner.into_inner(),
+                want,
+                "piece={piece_len} src={src} dst={dst} len={len} cap={max_per_write}"
+            );
+
+            // Piece sizes in the order the backward walk lands them: whole
+            // pieces from the end of the range, then any tail piece.
+            let mut expected = Vec::new();
+            let mut remaining = len;
+            while remaining > 0 {
+                let n = remaining.min(piece_len as u64);
+                expected.push(n);
+                remaining -= n;
+            }
+            let expected_calls: usize = expected
+                .iter()
+                .map(|&n| (n as usize).div_ceil(max_per_write))
+                .sum();
+            assert_eq!(
+                write_calls, expected_calls,
+                "write_all drains each piece at the capped handle: \
+                 piece={piece_len} src={src} dst={dst} len={len} cap={max_per_write}"
+            );
+            assert!(
+                write_calls > expected.len(),
+                "partial writes really happened: piece={piece_len} cap={max_per_write}"
+            );
+            assert_eq!(
+                charged.into_inner(),
+                expected,
+                "each piece is charged once, in backward order"
+            );
+            assert_eq!(
+                settled.into_inner(),
+                expected,
+                "each piece is settled once, paired with its charge"
+            );
+        }
+    }
+
     #[test]
     fn a_bounded_copy_reports_a_short_source_and_a_read_error_apart() {
         struct Failing;
