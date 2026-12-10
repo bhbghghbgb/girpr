@@ -7,7 +7,7 @@ use crate::emit::{
     ProgressGuard, ReportProvenance, progress_record, report_record, summary_record, write_line,
 };
 use crate::record::{OutputFormat, Record};
-use crate::summary::{Extra, Summary, SummaryFlags, conditional_extras};
+use crate::summary::{Extra, Outcome, Summary, SummaryFlags, conditional_extras};
 
 /// The two planes are two renderings of one field list. This is the
 /// property the whole module exists to guarantee, so it is pinned on a
@@ -89,6 +89,52 @@ fn progress_record_counts_done_as_the_three_outcomes() {
     assert_eq!(v["event"], "progress");
     assert_eq!(v["done"], 6);
     assert_eq!(v["total"], 10);
+}
+
+/// The tallies the fold moves saturate at the top of the range instead of
+/// wrapping to a small figure: an outcome tick, the in-place/temp file
+/// counts, the kept-bytes tally, and the `done` sum over them.
+#[test]
+fn outcome_ticks_and_tallies_saturate_instead_of_wrapping() {
+    let s = Summary {
+        files_skipped: AtomicU64::new(u64::MAX),
+        files_inplace: AtomicU64::new(u64::MAX),
+        files_temp: AtomicU64::new(u64::MAX),
+        kept_bytes: AtomicU64::new(u64::MAX - 1),
+        ..Summary::default()
+    };
+    s.tick_outcome(Outcome::Skipped);
+    assert_eq!(s.files_skipped.load(Ordering::Relaxed), u64::MAX);
+    s.add_inplace_file();
+    s.add_temp_file();
+    assert_eq!(s.files_inplace.load(Ordering::Relaxed), u64::MAX);
+    assert_eq!(s.files_temp.load(Ordering::Relaxed), u64::MAX);
+    s.add_kept_bytes(2);
+    assert_eq!(s.kept_bytes.load(Ordering::Relaxed), u64::MAX);
+    assert_eq!(s.done(), u64::MAX, "the done sum saturates too");
+}
+
+/// `done` on a progress line is the sum of the three counters on that same
+/// line — derived from the one loaded triple, so it saturates with them
+/// instead of wrapping past them.
+#[test]
+fn progress_done_is_the_saturating_sum_of_the_loaded_counters() {
+    let s = Summary {
+        total: 10,
+        files_skipped: AtomicU64::new(u64::MAX),
+        files_repaired: AtomicU64::new(1),
+        files_failed: AtomicU64::new(2),
+        ..Summary::default()
+    };
+    let rec = progress_record(&s);
+    assert_eq!(
+        rec.text(),
+        format!(
+            "PROGRESS done={} total=10 skipped={} repaired=1 failed=2 download_bytes=0",
+            u64::MAX,
+            u64::MAX
+        )
+    );
 }
 
 /// One public `total` means all the work in the run: `SUMMARY total` and

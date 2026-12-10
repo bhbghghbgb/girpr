@@ -698,15 +698,15 @@ fn fold(
             summary.tick_outcome(Outcome::Repaired);
             match stats.mode {
                 girpr_repair_policy::Mode::Inplace => {
-                    summary.files_inplace.fetch_add(1, Ordering::Relaxed);
+                    summary.add_inplace_file();
                 }
                 girpr_repair_policy::Mode::Temp => {
-                    summary.files_temp.fetch_add(1, Ordering::Relaxed);
+                    summary.add_temp_file();
                 }
             }
             let kept =
                 nonneg(ctx.file.plan.files()[*idx].size).saturating_sub(stats.settled_writes);
-            summary.kept_bytes.fetch_add(kept, Ordering::Relaxed);
+            summary.add_kept_bytes(kept);
         }
         (Unit::GameFile(_), UnitOutcome::DryRun | UnitOutcome::Stopped) => {}
         (Unit::GameFile(_), UnitOutcome::Failed(e)) => {

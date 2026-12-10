@@ -180,11 +180,12 @@ impl Summary {
     ///
     /// All three counters are read `Relaxed`; the ticker only needs a
     /// consistent-enough snapshot for a progress line, never an ordering
-    /// guarantee.
+    /// guarantee. The sum saturates rather than wrapping.
     pub fn done(&self) -> u64 {
-        self.files_skipped.load(Ordering::Relaxed)
-            + self.files_repaired.load(Ordering::Relaxed)
-            + self.files_failed.load(Ordering::Relaxed)
+        self.files_skipped
+            .load(Ordering::Relaxed)
+            .saturating_add(self.files_repaired.load(Ordering::Relaxed))
+            .saturating_add(self.files_failed.load(Ordering::Relaxed))
     }
 
     /// Move exactly one outcome tick, into the counter named by `outcome`.
@@ -197,7 +198,7 @@ impl Summary {
             Outcome::Repaired => &self.files_repaired,
             Outcome::Failed => &self.files_failed,
         };
-        counter.fetch_add(1, Ordering::Relaxed);
+        add_saturating(counter, 1);
     }
 
     /// Plain-value copy, for handing a shared `Summary` back to the caller.
@@ -239,6 +240,25 @@ impl Summary {
     /// For every reachable input the result is the exact sum.
     pub fn add_deleted_bytes(&self, bytes: u64) {
         add_saturating(&self.deleted_extra_bytes, bytes);
+    }
+
+    /// Count one file repaired in place. Saturating, on the same rule as
+    /// [`Self::add_deleted_bytes`]: a tally that wraps would read as a
+    /// small count again, which no ceiling or report can afford.
+    pub fn add_inplace_file(&self) {
+        add_saturating(&self.files_inplace, 1);
+    }
+
+    /// Count one file repaired through `{path}_tmp`. Saturating, like
+    /// [`Self::add_inplace_file`].
+    pub fn add_temp_file(&self) {
+        add_saturating(&self.files_temp, 1);
+    }
+
+    /// Add bytes the repair did not have to write to the kept tally.
+    /// Saturating, like [`Self::add_deleted_bytes`].
+    pub fn add_kept_bytes(&self, bytes: u64) {
+        add_saturating(&self.kept_bytes, bytes);
     }
 
     /// Publish the check's damaged-chunk tally, then mark it measured.

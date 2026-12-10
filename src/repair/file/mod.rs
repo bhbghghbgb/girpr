@@ -561,10 +561,10 @@ async fn file_task(ctx: Arc<FileCtx>, idx: usize, total_files: usize) {
                 // this is the number that says it.
                 match stats.mode {
                     Mode::Inplace => {
-                        ctx.summary.files_inplace.fetch_add(1, Ordering::Relaxed);
+                        ctx.summary.add_inplace_file();
                     }
                     Mode::Temp => {
-                        ctx.summary.files_temp.fetch_add(1, Ordering::Relaxed);
+                        ctx.summary.add_temp_file();
                     }
                 }
                 // The bytes that did not have to be written: the file's
@@ -579,7 +579,7 @@ async fn file_task(ctx: Arc<FileCtx>, idx: usize, total_files: usize) {
                 // abandoned attempt wrote is in the install, so it is
                 // not a byte the repair did not have to touch.
                 let kept = nonneg(ctx.plan.files()[idx].size).saturating_sub(stats.settled_writes);
-                ctx.summary.kept_bytes.fetch_add(kept, Ordering::Relaxed);
+                ctx.summary.add_kept_bytes(kept);
             }
             Ok(Repaired::DryRun) | Ok(Repaired::Stopped) => {}
             Err(e) => {

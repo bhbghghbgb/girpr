@@ -63,12 +63,16 @@ pub fn emit(record: &Record, format: OutputFormat) {
 /// the denominator too; `plan_files` alone stays base-only. An unflagged run
 /// therefore keeps a byte-identical `PROGRESS` line.
 pub fn progress_record(sum: &Summary) -> Record {
+    // One load of the triple, and `done` derived from those very values:
+    // reloading through `done()` under concurrent ticks could print a
+    // `done` that is not the sum of the three counters on the same line.
     let skipped = sum.files_skipped.load(Ordering::Relaxed);
     let repaired = sum.files_repaired.load(Ordering::Relaxed);
     let failed = sum.files_failed.load(Ordering::Relaxed);
+    let done = skipped.saturating_add(repaired).saturating_add(failed);
     let dl = sum.download.settled();
     Record::keyed("PROGRESS")
-        .put("done", sum.done())
+        .put("done", done)
         .put("total", sum.total)
         .put("skipped", skipped)
         .put("repaired", repaired)
