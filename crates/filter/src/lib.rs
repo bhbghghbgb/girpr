@@ -104,7 +104,12 @@ impl Compiled {
 /// Only separators outside `[...]` and `{...}` separate components, so a
 /// `/` or `.` inside a character class is a class member and the class is
 /// preserved exactly as written (`x[a/./b]z` still matches `x.z`); the
-/// contents of a class or a brace group are never rewritten.
+/// contents of a class or a brace group are never rewritten. The one
+/// class judged by what it matches is a class matching only `.` (`[.]`,
+/// `[..]`): as a whole component it is the `.` component those rules
+/// name — dropped at the top level, refused inside a brace alternate —
+/// while embedded in other text (`x[.]z`) it is preserved like any
+/// other class.
 pub fn compile(list: &[String], backslash: Backslash) -> Result<Vec<Compiled>> {
     let escape = matches!(backslash, Backslash::Escape);
     list.iter()
@@ -216,7 +221,10 @@ fn byte_at(chars: &[(usize, char)], text_len: usize, index: usize) -> usize {
 /// (the `[`), or the end of the pattern when it never closes — globset
 /// reports that, so scanning simply stops there. A `]` right after `[`
 /// (optionally after the `!`/`^` negation) is a member, not the close, and
-/// in escape mode `\x` never closes or opens anything.
+/// in escape mode `\x` never closes or opens anything. A POSIX class
+/// inside the class (`[:alpha:]`, optionally negated as `[:^alpha:]`) is
+/// skipped whole: its `]` does not close the outer class, so a `/` or `.`
+/// after it is still a class member, not a component boundary.
 fn class_end(chars: &[(usize, char)], start: usize, escape: bool) -> usize {
     let mut i = start + 1;
     if i < chars.len() && matches!(chars[i].1, '!' | '^') {
@@ -228,11 +236,43 @@ fn class_end(chars: &[(usize, char)], start: usize, escape: bool) -> usize {
     while i < chars.len() {
         match chars[i].1 {
             '\\' if escape => i += 2,
+            '[' => {
+                i = posix_end(chars, i).unwrap_or(i + 1);
+            }
             ']' => return i + 1,
             _ => i += 1,
         }
     }
     chars.len()
+}
+
+/// If a POSIX class (`[:name:]` or `[:^name:]`, the name a run of ASCII
+/// letters) starts at `start` (its inner `[`), the index just past its
+/// closing `:]`; `None` otherwise, so an ordinary `[` member is scanned
+/// one character at a time as globset reads it.
+fn posix_end(chars: &[(usize, char)], start: usize) -> Option<usize> {
+    let mut i = start + 1;
+    if chars.get(i).is_some_and(|(_, c)| *c == '^') {
+        i += 1;
+    }
+    if !chars.get(i).is_some_and(|(_, c)| *c == ':') {
+        return None;
+    }
+    i += 1;
+    let name_start = i;
+    while chars.get(i).is_some_and(|(_, c)| c.is_ascii_alphabetic()) {
+        i += 1;
+    }
+    if i == name_start {
+        return None;
+    }
+    if chars.get(i).is_some_and(|(_, c)| *c == ':')
+        && chars.get(i + 1).is_some_and(|(_, c)| *c == ']')
+    {
+        Some(i + 2)
+    } else {
+        None
+    }
 }
 
 /// The group that starts at `start` (the `{`): the index just past its
@@ -316,22 +356,87 @@ fn split_components(text: &str, escape: bool) -> (Vec<String>, bool) {
 
 /// The literal string a component matches when it contains no glob
 /// construct, with escapes in escape mode resolved (`\.` is a literal
-/// `.`). `None` for a component holding a `*`, `?`, `[` or `{`: such a
-/// component is kept exactly as written and is never an empty, `.` or
-/// `..` component, whatever a construct inside it could match.
+/// `.`). `None` for a component holding a `*`, `?`, `{`, or a character
+/// class that can match anything but `.`: such a component is kept
+/// exactly as written and is never an empty, `.` or `..` component,
+/// whatever a construct inside it could match. The one class judged by
+/// what it matches is a class matching only `.` (`[.]`, `[..]`, `[.-.]`):
+/// it contributes the literal `.`, so `[.]` is the `.` component and
+/// `[.][.]` is the `..` component, while a class embedded in other text
+/// (`x[.]z`, matching `x.z`) simply contributes its `.` to a literal no
+/// caller mistakes for a dot component.
 fn literal_text(component: &str, escape: bool) -> Option<String> {
+    let chars: Vec<(usize, char)> = component.char_indices().collect();
     let mut literal = String::new();
-    let mut chars = component.chars();
-    while let Some(c) = chars.next() {
+    let mut i = 0usize;
+    while i < chars.len() {
+        let c = chars[i].1;
         if escape && c == '\\' {
-            literal.push(chars.next().unwrap_or('\\'));
-        } else if matches!(c, '*' | '?' | '[' | '{') {
+            literal.push(chars.get(i + 1).map_or('\\', |(_, next)| *next));
+            i += 2;
+        } else if c == '[' {
+            let end = class_end(&chars, i, escape);
+            let class = &component[chars[i].0..byte_at(&chars, component.len(), end)];
+            if !dot_only_class(class, escape) {
+                return None;
+            }
+            literal.push('.');
+            i = end;
+        } else if matches!(c, '*' | '?' | '{') {
             return None;
         } else {
             literal.push(c);
+            i += 1;
         }
     }
     Some(literal)
+}
+
+/// True when `class` — one whole `[...]` — matches the single character
+/// `.` and nothing else: a positive class whose every member is `.` or a
+/// `.`-to-`.` range. A negated class, a POSIX class, a member that is
+/// not `.`, or text that is not exactly one closed class is false, so
+/// the component is kept exactly as written.
+fn dot_only_class(class: &str, escape: bool) -> bool {
+    let chars: Vec<(usize, char)> = class.char_indices().collect();
+    if chars.len() < 2 || chars[0].1 != '[' || class_end(&chars, 0, escape) != chars.len() {
+        return false;
+    }
+    // A negated class also matches characters other than `.`.
+    if matches!(chars[1].1, '!' | '^') {
+        return false;
+    }
+    let raw: Vec<char> = chars[1..chars.len() - 1].iter().map(|(_, c)| *c).collect();
+    // Members as (character, was-escaped); an unescaped `-` between two
+    // members is a range operator, a leading or trailing one is a member.
+    let mut tokens: Vec<(char, bool)> = Vec::new();
+    let mut i = 0usize;
+    while i < raw.len() {
+        if escape && raw[i] == '\\' && i + 1 < raw.len() {
+            tokens.push((raw[i + 1], true));
+            i += 2;
+        } else {
+            tokens.push((raw[i], false));
+            i += 1;
+        }
+    }
+    let mut any = false;
+    let mut i = 0usize;
+    while i < tokens.len() {
+        if i + 2 < tokens.len() && tokens[i + 1] == ('-', false) {
+            if tokens[i].0 != '.' || tokens[i + 2].0 != '.' {
+                return false;
+            }
+            i += 3;
+        } else {
+            if tokens[i].0 != '.' {
+                return false;
+            }
+            i += 1;
+        }
+        any = true;
+    }
+    any
 }
 
 fn boundary_before(text: &str, byte_start: usize, fallback: Boundary) -> Boundary {
@@ -788,6 +893,82 @@ mod tests {
         assert!(matches_any(&patterns, "[", true));
         let patterns = compiled(&["x[\\/]y"], Backslash::Escape);
         assert!(matches_any(&patterns, "x/y", true));
+    }
+
+    /// A character class matching only `.` is the `.` component it
+    /// matches: dropped at the top level like a written `.`, refused
+    /// inside a brace alternate like one, and two of them side by side
+    /// are the `..` component. A class that can match anything else —
+    /// another member, a negation, a `-` member — is preserved exactly,
+    /// as is a dot-only class embedded in other text.
+    #[test]
+    fn dot_only_classes_are_the_dot_component_they_match() {
+        for backslash in [Backslash::Separator, Backslash::Escape] {
+            for glob in ["[.]", "[..]", "[.-.]"] {
+                let err = compile(&[glob.to_string()], backslash).unwrap_err();
+                assert!(
+                    format!("{err:#}").contains(&format!("bad glob '{glob}'")),
+                    "{glob:?} ({backslash:?}): {err:#}"
+                );
+            }
+            let err = compile(&["[.][.]".to_string()], backslash).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("'..' component"),
+                "[.][.] ({backslash:?}): {err:#}"
+            );
+            for (glob, path) in [("[.]/a", "a"), ("a/[.]/b", "a/b"), ("a/[..]/b", "a/b")] {
+                let patterns = compiled(&[glob], backslash);
+                assert!(
+                    matches_any(&patterns, path, true),
+                    "{glob:?} ({backslash:?}) must match {path:?}"
+                );
+            }
+            for glob in ["{[.],a}", "{[..],a}", "{a,[.]}", "{[.][.],a}"] {
+                let err = compile(&[glob.to_string()], backslash).unwrap_err();
+                let msg = format!("{err:#}");
+                assert!(
+                    msg.contains("brace alternate"),
+                    "{glob:?} ({backslash:?}): {msg}"
+                );
+            }
+            for (glob, path) in [
+                ("x[.]z", "x.z"),
+                ("[a.]", "a"),
+                ("[!.]", "a"),
+                ("x[-.]z", "x-z"),
+            ] {
+                let patterns = compiled(&[glob], backslash);
+                assert!(
+                    matches_any(&patterns, path, true),
+                    "{glob:?} ({backslash:?}) must match {path:?}"
+                );
+            }
+        }
+        // In escape mode an escaped dot is still the dot member.
+        let err = compile(&["[\\.]".to_string()], Backslash::Escape).unwrap_err();
+        assert!(format!("{err:#}").contains("bad glob '[\\.]'"), "{err:#}");
+        // In separator mode the written backslash is a separator first,
+        // so `[\\.]` arrives as the class `[./]` and keeps both members.
+        let patterns = compiled(&["[\\.]"], Backslash::Separator);
+        assert!(matches_any(&patterns, ".", true));
+        assert!(matches_any(&patterns, "/", true));
+    }
+
+    /// A POSIX class inside a class is one class when components are
+    /// scanned: the `/` and `.` members after `[[:alpha:]]` stay members,
+    /// so the pattern is a single class matching a letter, `/`, `.` or
+    /// `x` — not a `..` component between separators.
+    #[test]
+    fn posix_classes_are_one_class_when_scanning() {
+        for backslash in [Backslash::Separator, Backslash::Escape] {
+            let patterns = compiled(&["[[:alpha:]/../x]"], backslash);
+            assert!(matches_any(&patterns, "a", true), "{backslash:?}");
+            assert!(matches_any(&patterns, "x", true), "{backslash:?}");
+            assert!(!matches_any(&patterns, "5", true), "{backslash:?}");
+            let patterns = compiled(&["x[[:digit:]]y"], backslash);
+            assert!(matches_any(&patterns, "x5y", true), "{backslash:?}");
+            assert!(!matches_any(&patterns, "xay", true), "{backslash:?}");
+        }
     }
 
     /// In escape mode a component is judged by the character its escapes
