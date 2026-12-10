@@ -1000,7 +1000,7 @@ sequenceDiagram
         end
     end
     SF-->>W: ChunkDigest — size and MD5 gate in write_downloaded_chunk (src/repair/file/temp.rs)
-    W->>W: settle_reservation(real consumed), then note_write — both in the writer (src/repair/file/temp.rs)
+    W->>W: settle_download_reservation(real consumed), then note_write — both in src/repair/file/mod.rs
     Note over W: digest known only after the LAST byte landed,<br/>the whole-file MD5 is the real gate
 ```
 

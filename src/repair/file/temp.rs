@@ -2,7 +2,8 @@
 //!
 //! Moved byte-for-byte from `file.rs`. Uses `super::{ChunkStats, FileCtx,
 //! FileWrites, Inplace, Mode, PlannedFile, COPY_BUF, note_write,
-//! reserve_write}` and crate paths for `StoppedBy`, `sophon`, `util`.
+//! reserve_write, settle_download_reservation}` and crate paths for
+//! `StoppedBy`, `sophon`, `util`.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -12,7 +13,7 @@ use girpr_chunk_cost::nonneg;
 
 use super::{
     COPY_BUF, ChunkStats, FileCtx, FileId, FileWrites, Inplace, Mode, PlannedFile, note_write,
-    reserve_write, reusable_verdict, zero_fill,
+    reserve_write, reusable_verdict, settle_download_reservation, zero_fill,
 };
 use girpr_chunk_verify::{WholeFileVerdict, digest_matches, verify_whole_file};
 use girpr_util_io::{Capture, CopyEnd, capture_bounded, copy_bounded, scratch as scratch_buf};
@@ -906,14 +907,14 @@ pub(super) async fn write_downloaded_chunk<W: Write + Seek>(
     {
         Ok(d) => d,
         Err(e) => {
-            settle_reservation(ctx, reserved, consumed);
+            settle_download_reservation(&ctx.summary, reserved, consumed, "a body");
             return Err(e).with_context(|| format!("chunk {}", c.id));
         }
     };
     // The body may not exceed its reservation (`stream_chunk_to` refuses one
     // that does), and a failed attempt's partial body is in `consumed` too, so
     // the live figure is what crossed the wire rather than the manifest's claim.
-    settle_reservation(ctx, reserved, consumed);
+    settle_download_reservation(&ctx.summary, reserved, consumed, "a body");
     let actual = digest.compressed_bytes;
     stats.download_bytes += actual;
     tracing::trace!(chunk = %c.id, compressed_bytes = actual, decompressed_bytes = digest.bytes, "chunk decoded");
@@ -956,46 +957,8 @@ fn settle_seek_failure(
     chunk: &str,
     error: std::io::Error,
 ) -> anyhow::Error {
-    settle_reservation(ctx, reserved, 0);
+    settle_download_reservation(&ctx.summary, reserved, 0, "a body");
     anyhow::Error::new(error).context(format!("seek to chunk {chunk} offset"))
-}
-
-/// Fold the bytes a fetch really spent into the live download meter.
-///
-/// The reservation was the manifest's `compressed_size`; `consumed` is what
-/// crossed the wire for this chunk in this call. `stream_chunk_to` retries up
-/// to `ATTEMPTS` times and each attempt can deliver a partial body before it
-/// fails, so a failed chunk is charged for those bodies and refunded only the
-/// part of the reservation that never arrived. A chunk can therefore spend up
-/// to `ATTEMPTS × reserved` in one call, and — because a file is attempted up
-/// to `MAX_ATTEMPTS` times — up to `ATTEMPTS × MAX_ATTEMPTS` partial bodies per
-/// chunk per run.
-///
-/// The reservation before the *next* fetch is what normally stops the run, but
-/// a partial body can push the live figure over the line between two
-/// reservations — including on the last chunk of the run. The bytes are
-/// already spent, so the stop is tripped here, as soon as the real figure is
-/// known. The overrun is bounded by the body that was already in flight: it is
-/// the bytes of the piece that crossed the line, not a whole new reservation.
-fn settle_reservation(ctx: &FileCtx, reserved: u64, consumed: u64) {
-    use std::cmp::Ordering;
-
-    let delta = match consumed.cmp(&reserved) {
-        Ordering::Greater => i64::try_from(consumed - reserved).unwrap_or(i64::MAX),
-        Ordering::Less => -i64::try_from(reserved - consumed).unwrap_or(i64::MAX),
-        Ordering::Equal => 0,
-    };
-    ctx.summary.adjust_download_bytes(delta);
-    if let Some(limit) = ctx.summary.max_download_bytes()
-        && ctx.summary.download.live() > limit
-    {
-        ctx.summary.stop(StoppedBy::Download);
-        tracing::warn!(
-            limit,
-            have = ctx.summary.download.live(),
-            "download-bytes ceiling crossed by a body already in flight -> stopping the run"
-        );
-    }
 }
 
 /// Delete a `_tmp` the final gate has refused, so the next attempt cannot

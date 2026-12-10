@@ -26,6 +26,7 @@ use girpr_util_path::readonly::{ReadOnlyOutcome, clear_readonly};
 use reqwest::Client;
 use walkdir::WalkDir;
 
+use super::file::settle_download_reservation;
 use super::persistent::PersistentState;
 use crate::config::{RunCtx, RunFailure};
 use crate::report::{Outcome, StoppedBy, Summary};
@@ -120,7 +121,7 @@ pub(super) async fn download_one(
     request.consumed = Some(&mut consumed);
     match download_hotfix(request).await {
         Ok(outcome) => {
-            settle_download_reservation(summary, asset.size, consumed);
+            settle_download_reservation(summary, asset.size, consumed, "a persistent body");
             let bytes = outcome.bytes();
             if outcome.wrote() {
                 if !summary.settle_download_bytes(bytes) {
@@ -147,11 +148,11 @@ pub(super) async fn download_one(
             // marker. No bytes were published, so this is not a failed file.
             // The body did cross the wire, so its reservation settles by
             // consumed like every other outcome.
-            settle_download_reservation(summary, asset.size, consumed);
+            settle_download_reservation(summary, asset.size, consumed, "a persistent body");
             AssetOutcome::Stopped
         }
         Err(e) => {
-            settle_download_reservation(summary, asset.size, consumed);
+            settle_download_reservation(summary, asset.size, consumed, "a persistent body");
             tracing::error!(
                 path = %asset.rel,
                 error = %format!("{e:#}"),
@@ -207,41 +208,6 @@ fn write_charge_hooks(summary: &Arc<Summary>, rel: &str) -> (BeforePublishHook, 
         shared.refund_live_write_bytes(bytes);
     });
     (charge, refund)
-}
-
-/// Fold the bytes a hotfix download really spent into the live meter.
-///
-/// The reservation was the manifest's declared size, taken before the
-/// request so the ceiling holds with assets in flight. `consumed` is what
-/// crossed the wire across every attempt and URL switch: zero when the
-/// failure came before any body, the partial count when a body died
-/// mid-stream or fell short, the full size for a gated body. Only the
-/// part of the reservation that never arrived is refunded — a chunk path
-/// settles the same way, and a failure that refunded its whole
-/// reservation would report a transport that delivered half a body as
-/// one that delivered nothing. A body already in flight can push the
-/// live figure past its ceiling between reservations (repeated partial
-/// attempts spend more than one reservation); the stop trips here, as
-/// soon as the real figure is known.
-fn settle_download_reservation(summary: &Summary, reserved: u64, consumed: u64) {
-    use std::cmp::Ordering;
-
-    let delta = match consumed.cmp(&reserved) {
-        Ordering::Greater => i64::try_from(consumed - reserved).unwrap_or(i64::MAX),
-        Ordering::Less => -i64::try_from(reserved - consumed).unwrap_or(i64::MAX),
-        Ordering::Equal => 0,
-    };
-    summary.adjust_download_bytes(delta);
-    if let Some(limit) = summary.max_download_bytes()
-        && summary.download.live() > limit
-    {
-        summary.stop(StoppedBy::Download);
-        tracing::warn!(
-            limit,
-            have = summary.download.live(),
-            "download-bytes ceiling crossed by a persistent body already in flight -> stopping the run"
-        );
-    }
 }
 
 fn row_of(asset: &PersistentAsset) -> PersistentRow {

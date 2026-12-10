@@ -1035,6 +1035,55 @@ fn reserve_write(ctx: &FileCtx, n: u64) -> Result<()> {
     anyhow::bail!("write-bytes ceiling reached")
 }
 
+/// Fold the bytes a fetch really spent into the live download meter.
+///
+/// The reservation was the manifest's declared size, taken before the fetch
+/// so the ceiling holds with jobs in flight. `consumed` is what crossed the
+/// wire for this fetch across every attempt: zero when the failure came
+/// before any body, the partial count when a body died mid-stream, and the
+/// full size for a gated body. Only the part of the reservation that never
+/// arrived is refunded, so a failed attempt is charged for the bodies it
+/// delivered rather than reported as delivering nothing; repeated partial
+/// attempts can also spend more than one reservation, which the positive
+/// delta keeps.
+///
+/// The reservation before the *next* fetch is what normally stops the run,
+/// but a body already in flight can push the live figure over the line
+/// between two reservations — including on the last fetch of the run. The
+/// bytes are already spent, so the stop is tripped here, as soon as the real
+/// figure is known. The overrun is bounded by the body that was already in
+/// flight: it is the bytes of the piece that crossed the line, not a whole
+/// new reservation.
+///
+/// `context` names that body in the warning ("a body" for a base chunk, "a
+/// persistent body" for a hotfix), so each caller's wording is unchanged.
+pub(super) fn settle_download_reservation(
+    summary: &Summary,
+    reserved: u64,
+    consumed: u64,
+    context: &str,
+) {
+    use std::cmp::Ordering;
+
+    let delta = match consumed.cmp(&reserved) {
+        Ordering::Greater => i64::try_from(consumed - reserved).unwrap_or(i64::MAX),
+        Ordering::Less => -i64::try_from(reserved - consumed).unwrap_or(i64::MAX),
+        Ordering::Equal => 0,
+    };
+    summary.adjust_download_bytes(delta);
+    if let Some(limit) = summary.max_download_bytes()
+        && summary.download.live() > limit
+    {
+        summary.stop(StoppedBy::Download);
+        tracing::warn!(
+            limit,
+            have = summary.download.live(),
+            "download-bytes ceiling crossed by {} already in flight -> stopping the run",
+            context
+        );
+    }
+}
+
 /// Write `bytes` at `offset` and settle them.
 ///
 /// The reservation is the caller's: the three write paths reserve at
@@ -1437,6 +1486,69 @@ mod tests {
             peak.load(Ordering::SeqCst) <= jobs,
             "at most {jobs} file tasks may be alive at once, saw {}",
             peak.load(Ordering::SeqCst)
+        );
+    }
+
+    /// Settling folds the real wire count back in: a short body refunds the
+    /// rest of its reservation, an exact body leaves it, and only a live
+    /// figure past the limit trips the download stop.
+    #[test]
+    fn settling_a_download_reservation_folds_the_real_count_and_trips_only_past_the_limit() {
+        let mut summary = Summary::new();
+        summary.set_download_limit(Some(100));
+        assert!(summary.reserve_download_bytes(80));
+        settle_download_reservation(&summary, 80, 30, "a body");
+        assert_eq!(
+            summary.download.live(),
+            30,
+            "the unarrived part is refunded"
+        );
+        assert_eq!(summary.stopped_by(), StoppedBy::None);
+
+        let mut summary = Summary::new();
+        summary.set_download_limit(Some(100));
+        assert!(summary.reserve_download_bytes(100));
+        settle_download_reservation(&summary, 100, 100, "a body");
+        assert_eq!(summary.download.live(), 100);
+        assert_eq!(
+            summary.stopped_by(),
+            StoppedBy::None,
+            "a live figure exactly at the limit is admitted"
+        );
+
+        let mut summary = Summary::new();
+        summary.set_download_limit(Some(100));
+        assert!(summary.reserve_download_bytes(80));
+        let logs = crate::repair::test_support::logs_of(|| {
+            settle_download_reservation(&summary, 80, 120, "a body");
+        });
+        assert_eq!(summary.download.live(), 120, "the excess is charged");
+        assert_eq!(summary.stopped_by(), StoppedBy::Download);
+        assert!(
+            logs.contains(
+                "download-bytes ceiling crossed by a body already in flight -> stopping the run"
+            ),
+            "the base-chunk wording is unchanged: {logs}"
+        );
+    }
+
+    /// The persistent caller keeps its own warning word through the same
+    /// settle: the body that crossed the line is named as a persistent body.
+    #[test]
+    fn settling_a_persistent_reservation_keeps_the_persistent_wording() {
+        let mut summary = Summary::new();
+        summary.set_download_limit(Some(100));
+        assert!(summary.reserve_download_bytes(80));
+        let logs = crate::repair::test_support::logs_of(|| {
+            settle_download_reservation(&summary, 80, 120, "a persistent body");
+        });
+        assert_eq!(summary.download.live(), 120);
+        assert_eq!(summary.stopped_by(), StoppedBy::Download);
+        assert!(
+            logs.contains(
+                "download-bytes ceiling crossed by a persistent body already in flight -> stopping the run"
+            ),
+            "the persistent wording is unchanged: {logs}"
         );
     }
 }
