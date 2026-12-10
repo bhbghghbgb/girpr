@@ -628,20 +628,20 @@ fn keep_callsites_interested() {
     });
 }
 
-/// Two in-process runs in one binary must not see each other's
-/// `GIRSYNC_LOG_FILE_LEVEL`. The helper sets that variable before it resolves a
-/// plan and removes it only after the whole run, so a sibling that resolves its
-/// plan in that window inherits the other run's file level.
+/// Two in-process runs in one binary must not see each other's file level.
+/// The aggressor's `error` level is data in its own plan resolution — the
+/// helper writes nothing to the process environment — so a victim resolving
+/// its plan while the aggressor is mid-run keeps its own default level.
 ///
 /// The overlap is forced, not timed: the aggressor asks for a copy gate that
 /// nothing releases (`wait.bin` waits for `on.bin` to fail, and `on.bin`
-/// succeeds), so its `error` file level stays set until the gate times out. The
-/// test waits until that variable is observable before starting the victim, so
-/// the victim resolves its plan inside the setter's window rather than by
-/// chance. With the env serialized, the victim instead waits for the aggressor
-/// to clear the variable and then resolves its own default `debug` level.
+/// succeeds), so the aggressor stays in flight until the gate times out. The
+/// test waits until the aggressor's run is observably inside its copy phase
+/// — its src cache file exists, and caches open before any copy is gated —
+/// before starting the victim, so the victim's plan resolves while the
+/// aggressor's run is genuinely in flight rather than by chance.
 #[test]
-fn concurrent_logged_runs_do_not_share_the_file_level_environment() {
+fn concurrent_logged_runs_do_not_share_the_file_level() {
     keep_callsites_interested();
     tracing::callsite::rebuild_interest_cache();
 
@@ -651,6 +651,7 @@ fn concurrent_logged_runs_do_not_share_the_file_level_environment() {
     wfile(&gate_src, "on.bin", b"the gate is never released");
     wfile(&gate_src, "wait.bin", b"waits for on.bin to fail");
 
+    let aggressor_cache = gate_src.join("girpr-cache");
     let aggressor = std::thread::spawn(move || {
         let args = vec![
             "sync".to_string(),
@@ -671,13 +672,15 @@ fn concurrent_logged_runs_do_not_share_the_file_level_environment() {
         out
     });
 
-    // Wait until the aggressor has set the variable; from here it is held for
-    // the whole of its gated run.
+    // Wait until the aggressor's run has opened its src cache — the first
+    // filesystem act of a sync, before the copy gate — so it is in flight
+    // for the rest of the gated wait.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while std::env::var("GIRSYNC_LOG_FILE_LEVEL").as_deref() != Ok("error") {
+    while !aggressor_cache.exists() {
         assert!(
             std::time::Instant::now() < deadline,
-            "the aggressor never set GIRSYNC_LOG_FILE_LEVEL"
+            "the aggressor never opened its cache at {}",
+            aggressor_cache.display()
         );
         std::thread::yield_now();
     }
@@ -700,13 +703,13 @@ fn concurrent_logged_runs_do_not_share_the_file_level_environment() {
     assert_eq!(
         reports,
         out.records.len(),
-        "a sibling's GIRSYNC_LOG_FILE_LEVEL=error must not silence this run's \
+        "a concurrent run's error file level must not silence this run's \
          debug report events: {}",
         serde_json::to_string(&logged_events).unwrap()
     );
 
-    // The gate's timeout releases the env; keep the join so no setter survives
-    // this test and perturbs a later one.
+    // The gate's timeout ends the aggressor; keep the join so no gated run
+    // survives this test into a later one.
     let _ = aggressor.join();
 }
 

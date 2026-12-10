@@ -790,22 +790,6 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for SharedBuffer {
     }
 }
 
-/// Serializes the process-global environment mutation done by the in-process
-/// runners below.
-///
-/// A test binary links one copy of this crate, so this lock spans every
-/// `run_args_logged` call in that binary. `cargo test` runs sibling tests on
-/// several threads in one process; without the lock, one caller's log-level
-/// setting can change another caller's resolution before either returns.
-///
-/// It deliberately does **not** cover `run_cli_with_hooks` and
-/// `run_cli_with_hooks_mem`: they pin `GIRSYNC_TEST_CACHE` but now restore it on
-/// return, and holding the lock across their entire run made `output.rs`'s
-/// forced-overlap test wait behind other callers until its deadline expired.
-/// The lock makes the log-level mutation safe under threaded `cargo test` as
-/// well as under nextest's process isolation.
-static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 /// Keep two level-enabling dispatchers registered for the whole test binary.
 ///
 /// The girsync consequence: under threaded `cargo test` a fresh callsite first
@@ -845,32 +829,90 @@ fn keep_callsites_interested() {
 /// log: the plan is resolved from the same CLI as `main` resolves it, the layer
 /// stack is the one [`girsync::subscriber_for`] builds, and the non-blocking
 /// file guard is held in a binding that outlives the `with_default` closure so
-/// the log file's tail is flushed before this returns. `env` lists any variable
-/// the plan must see (`RUST_LOG`, `<PROJECT>_LOG_FILE_LEVEL`); each is removed
-/// afterwards so a second run in the same test starts clean. The lock is held
-/// across the whole set → resolve → run → remove sequence, so no sibling in
-/// this test binary can resolve its own plan against a half-applied `env`.
-#[allow(unsafe_code, dead_code)] // `set_var`/`remove_var` are unsafe in edition 2024; `TEST_ENV_LOCK` serializes them
+/// the log file's tail is flushed before this returns.
+///
+/// `env` lists the variables this run must see, carried as data: the log
+/// seams (`GIRSYNC_LOG_FILE`, `GIRSYNC_LOG_FILE_LEVEL`, `RUST_LOG`) go into
+/// the plan's [`EnvOptions`](girsync::girpr_log::EnvOptions), and the
+/// `GIRSYNC_TEST_*` seams go onto the hooks value. Nothing is written to the
+/// process environment, so two logged runs in flight at once under threaded
+/// `cargo test` cannot resolve against each other's settings, and an ambient
+/// shell export of the log variables does not reach the plan either — the
+/// runner's own hooks still arrive through [`TestHooks::from_env`]. A key
+/// outside the supported set panics: a fixture naming one is broken, and
+/// silently running without it would assert on a run nobody asked for. The
+/// cache backend defaults to the file (see [`run_cli`]); a
+/// `GIRSYNC_TEST_CACHE` pin overrides it.
 pub fn run_args_logged<I, S>(args: I, env: &[(&str, &str)]) -> (RunOutcome, SharedBuffer)
 where
     I: IntoIterator<Item = S>,
     S: Into<std::ffi::OsString> + Clone,
 {
-    let _env_guard = TEST_ENV_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let argv = girpr_cli::argv_with_program("girsync", args);
     let cli = Cli::try_parse_from(argv).expect("valid CLI args");
+
+    let mut env_opts = girsync::girpr_log::EnvOptions::default();
+    let mut hooks = TestHooks::from_env().with_test_cache(TestCacheBackend::File);
     for (key, value) in env {
-        unsafe { std::env::set_var(key, value) };
+        match *key {
+            "GIRSYNC_LOG_FILE" => env_opts.log_file = Some(PathBuf::from(value)),
+            "GIRSYNC_LOG_FILE_LEVEL" => match Level::parse(value) {
+                Ok(level) => env_opts.file_level = Some(level),
+                Err(e) => env_opts
+                    .warnings
+                    .push(format!("GIRSYNC_LOG_FILE_LEVEL: {e}")),
+            },
+            "RUST_LOG" => env_opts.rust_log = Some((*value).to_string()),
+            "GIRSYNC_TEST_CACHE" => {
+                hooks = hooks.with_test_cache(if *value == "memory" {
+                    TestCacheBackend::Memory
+                } else {
+                    TestCacheBackend::File
+                });
+            }
+            "GIRSYNC_TEST_FAIL_COPY" => hooks.fail_copy = Some((*value).to_string()),
+            "GIRSYNC_TEST_FAIL_FLUSH" => hooks.fail_flush = Some((*value).to_string()),
+            "GIRSYNC_TEST_FAIL_RENAME" => {
+                hooks.fail_rename_before_claim = Some((*value).to_string());
+            }
+            "GIRSYNC_TEST_FAIL_RENAME_STEP1" => {
+                hooks.fail_rename_step1 = Some((*value).to_string());
+            }
+            "GIRSYNC_TEST_FAIL_RENAME_STEP2" => {
+                hooks.fail_rename_step2 = Some((*value).to_string());
+            }
+            "GIRSYNC_TEST_GATE_COPY" => hooks = hooks.with_gate_copy(value),
+            "GIRSYNC_TEST_NO_FSYNC" => {
+                hooks.no_fsync = matches!(*value, "1" | "true" | "yes" | "on");
+            }
+            "GIRSYNC_TEST_HEARTBEAT_ENTRIES" => {
+                hooks = hooks.with_heartbeat_entries(
+                    value
+                        .parse()
+                        .expect("a GIRSYNC_TEST_HEARTBEAT_ENTRIES pin is a number"),
+                );
+            }
+            other => panic!(
+                "run_args_logged: unsupported environment key {other:?}; supported keys are \
+                 GIRSYNC_LOG_FILE, GIRSYNC_LOG_FILE_LEVEL, RUST_LOG and the GIRSYNC_TEST_* \
+                 hooks (cache, fail-copy/flush/rename, gate, no-fsync, heartbeat) — a commit \
+                 policy, durability or cache-size pin belongs on the hooks value or the \
+                 spawned child's environment, not here"
+            ),
+        }
     }
-    let plan = plan(
-        cli.log_level,
-        cli.log_file_level,
-        cli.log_file.as_deref(),
-        cli.no_log_file,
+
+    girsync::girpr_log::install::emit_env_warnings(&mut std::io::stderr(), "WARN", &env_opts);
+    let plan = girsync::girpr_log::LogPlan::resolve(
+        "girsync",
+        girsync::girpr_log::LogOptions {
+            console_level: cli.log_level,
+            file_level: cli.log_file_level,
+            log_file: cli.log_file.clone(),
+            no_log_file: cli.no_log_file,
+        },
+        env_opts,
     );
-    unsafe { std::env::set_var("GIRSYNC_TEST_CACHE", "file") };
     let console = SharedBuffer::default();
     let (subscriber, _guard) = girsync::subscriber_for(&plan, console.clone());
     let out = tracing::subscriber::with_default(subscriber, || {
@@ -878,10 +920,7 @@ where
         // Heal callsites a sibling registered under `NoSubscriber` before this
         // subscriber was installed; the keepers protect fresh ones after it.
         tracing::callsite::rebuild_interest_cache();
-        girsync::run_captured(cli, &plan).expect("run_captured")
+        girsync::run_captured_with_hooks(cli, &plan, hooks).expect("run_captured")
     });
-    for (key, _) in env {
-        unsafe { std::env::remove_var(key) };
-    }
     (out, console)
 }
