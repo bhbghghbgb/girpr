@@ -100,7 +100,26 @@ fn entry(path: &str, chunks: Vec<SophonChunk>) -> SophonChunkFile {
 ///
 /// `declared` is the `Content-Length` promised; `body` is what is actually
 /// written. A body shorter than the declaration is a truncated CDN read.
-fn serve_blob_once(declared: usize, body: Vec<u8>) -> (u16, std::thread::JoinHandle<()>) {
+fn serve_blob_once(
+    declared: usize,
+    body: Vec<u8>,
+) -> (u16, std::thread::JoinHandle<Result<(), String>>) {
+    let head =
+        format!("HTTP/1.1 200 OK\r\nContent-Length: {declared}\r\nConnection: close\r\n\r\n");
+    serve_once(head.into_bytes(), body)
+}
+
+/// [`serve_blob_once`] over a caller-built head, for the answers whose
+/// status line is not a plain 200.
+///
+/// The server thread reports its outcome instead of panicking: the accept
+/// deadline expiring (the fetcher never connected — a regression in the
+/// code under test, not a slow machine) and a write to a client that has
+/// already gone away both come back as `Err` text, and [`expect_served`]
+/// turns either into a test failure that names it. The old inline servers
+/// `unwrap()`ed their writes, so a deadline expiry surfaced as a
+/// broken-pipe panic from a thread nobody was looking at.
+fn serve_once(head: Vec<u8>, body: Vec<u8>) -> (u16, std::thread::JoinHandle<Result<(), String>>) {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
 
@@ -114,11 +133,14 @@ fn serve_blob_once(declared: usize, body: Vec<u8>) -> (u16, std::thread::JoinHan
                 Ok(pair) => break pair,
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     if std::time::Instant::now() >= deadline {
-                        return;
+                        return Err(
+                            "timed out after 5s waiting for the fetcher to connect to the mock"
+                                .to_string(),
+                        );
                     }
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
-                Err(e) => panic!("accept: {e}"),
+                Err(e) => return Err(format!("accept: {e}")),
             }
         };
         // The accept loop needs a nonblocking listener so a regression that
@@ -126,8 +148,14 @@ fn serve_blob_once(declared: usize, body: Vec<u8>) -> (u16, std::thread::JoinHan
         // can inherit that, and a mock that reads before the client has sent
         // its request would then answer and close mid-send. Back to blocking
         // so the request is read first and the reply cannot race it.
-        stream.set_nonblocking(false).expect("blocking stream");
-        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        stream
+            .set_nonblocking(false)
+            .map_err(|e| format!("blocking stream: {e}"))?;
+        let mut reader = BufReader::new(
+            stream
+                .try_clone()
+                .map_err(|e| format!("cloning the stream: {e}"))?,
+        );
         let mut line = String::new();
         reader.read_line(&mut line).ok();
         loop {
@@ -136,13 +164,25 @@ fn serve_blob_once(declared: usize, body: Vec<u8>) -> (u16, std::thread::JoinHan
                 break;
             }
         }
-        let head =
-            format!("HTTP/1.1 200 OK\r\nContent-Length: {declared}\r\nConnection: close\r\n\r\n");
-        stream.write_all(head.as_bytes()).unwrap();
-        stream.write_all(&body).unwrap();
-        stream.flush().unwrap();
+        stream
+            .write_all(&head)
+            .and_then(|()| stream.write_all(&body))
+            .and_then(|()| stream.flush())
+            .map_err(|e| format!("writing the mock response: {e}"))?;
+        Ok(())
     });
     (port, handle)
+}
+
+/// Join a [`serve_once`] server and fail with its own report: a deadline
+/// expiry or a failed write is the test's failure, named as such, rather
+/// than a thread panic detached from the assertion it belonged to.
+fn expect_served(server: std::thread::JoinHandle<Result<(), String>>, what: &str) {
+    match server.join() {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => panic!("{what}: {e}"),
+        Err(payload) => panic!("{what}: the mock server thread panicked: {payload:?}"),
+    }
 }
 
 /// The two builds' files declaring the same chunk, which gives the want its
@@ -729,58 +769,16 @@ async fn a_chunk_the_cdn_will_not_serve_is_one_failure_with_its_reason_in_the_ro
 /// a failed fetch — three contradictory accounts of one body.
 #[tokio::test]
 async fn an_undecodable_body_is_stored_and_measured_rather_than_a_failed_fetch() {
-    use std::io::{BufRead, BufReader, Write};
-    use std::net::TcpListener;
-
     let xml = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error>\n  \
                     <Code>NoSuchKey</Code>\n  <Message>The specified key does not \
                     exist.</Message>\n</Error>\n"
         .to_vec();
 
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
-    let port = listener.local_addr().unwrap().port();
-    listener.set_nonblocking(true).expect("nonblocking accept");
-    let served = xml.clone();
-    let server = std::thread::spawn(move || {
-        // Bounded rather than a blocking `accept`: a future regression that
-        // makes the fetch fail before connecting must fail the assertions,
-        // not hang the suite on `join`.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        let (mut stream, _) = loop {
-            match listener.accept() {
-                Ok(pair) => break pair,
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    if std::time::Instant::now() >= deadline {
-                        return;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-                Err(e) => panic!("accept: {e}"),
-            }
-        };
-        // The accept loop needs a nonblocking listener so a regression that
-        // never connects cannot hang the suite. An accepted socket on Windows
-        // can inherit that, and a mock that reads before the client has sent
-        // its request would then answer and close mid-send. Back to blocking
-        // so the request is read first and the reply cannot race it.
-        stream.set_nonblocking(false).expect("blocking stream");
-        let mut reader = BufReader::new(stream.try_clone().unwrap());
-        let mut line = String::new();
-        reader.read_line(&mut line).ok();
-        loop {
-            let mut h = String::new();
-            if reader.read_line(&mut h).unwrap_or(0) == 0 || h.trim().is_empty() {
-                break;
-            }
-        }
-        let head = format!(
-            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            served.len()
-        );
-        stream.write_all(head.as_bytes()).unwrap();
-        stream.write_all(&served).unwrap();
-        stream.flush().unwrap();
-    });
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        xml.len()
+    );
+    let (port, server) = serve_once(head.into_bytes(), xml.clone());
 
     let c = chunk(b"a chunk the CDN will not serve", 0, 0x5a5a);
     let p = FilePair {
@@ -811,7 +809,7 @@ async fn an_undecodable_body_is_stored_and_measured_rather_than_a_failed_fetch()
     let (entries, errors) = store
         .fill(&fetcher, &std::sync::Arc::from(w.as_slice()), 1)
         .await;
-    server.join().expect("the mock served the body");
+    expect_served(server, "the mock served the body");
 
     assert!(
         errors.is_empty(),
@@ -858,51 +856,10 @@ async fn an_undecodable_body_is_stored_and_measured_rather_than_a_failed_fetch()
 /// fetches. Only a *failed* fetch's zero-byte temp is removed.
 #[tokio::test]
 async fn a_successful_empty_body_is_stored_and_measured_as_undecodable() {
-    use std::io::{BufRead, BufReader, Write};
-    use std::net::TcpListener;
-
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
-    let port = listener.local_addr().unwrap().port();
-    listener.set_nonblocking(true).expect("nonblocking accept");
-    let server = std::thread::spawn(move || {
-        // Bounded rather than a blocking `accept`: a future regression that
-        // makes the fetch fail before connecting must fail the assertions,
-        // not hang the suite on `join`.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        let (mut stream, _) = loop {
-            match listener.accept() {
-                Ok(pair) => break pair,
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    if std::time::Instant::now() >= deadline {
-                        return;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-                Err(e) => panic!("accept: {e}"),
-            }
-        };
-        // The accept loop needs a nonblocking listener so a regression that
-        // never connects cannot hang the suite. An accepted socket on Windows
-        // can inherit that, and a mock that reads before the client has sent
-        // its request would then answer and close mid-send. Back to blocking
-        // so the request is read first and the reply cannot race it.
-        stream.set_nonblocking(false).expect("blocking stream");
-        let mut reader = BufReader::new(stream.try_clone().unwrap());
-        let mut line = String::new();
-        reader.read_line(&mut line).ok();
-        loop {
-            let mut h = String::new();
-            if reader.read_line(&mut h).unwrap_or(0) == 0 || h.trim().is_empty() {
-                break;
-            }
-        }
-        // A successful answer that simply carries nothing: the origin was
-        // reached and said "no bytes", which is a fact worth a row.
-        stream
-            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-            .unwrap();
-        stream.flush().unwrap();
-    });
+    let (port, server) = serve_once(
+        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+        Vec::new(),
+    );
 
     let c = chunk(b"a chunk the CDN answers with an empty body", 0, 0x5c5c);
     let p = FilePair {
@@ -933,7 +890,7 @@ async fn a_successful_empty_body_is_stored_and_measured_as_undecodable() {
     let (entries, errors) = store
         .fill(&fetcher, &std::sync::Arc::from(w.as_slice()), 1)
         .await;
-    server.join().expect("the mock served the empty body");
+    expect_served(server, "the mock served the empty body");
 
     assert!(
         errors.is_empty(),
@@ -985,56 +942,15 @@ async fn a_successful_empty_body_is_stored_and_measured_as_undecodable() {
 /// reader can compare them with a later capture.
 #[tokio::test]
 async fn a_truncated_response_keeps_its_prefix_and_marks_the_row_partial() {
-    use std::io::{BufRead, BufReader, Write};
-    use std::net::TcpListener;
-
     let payload = b"a chunk the CDN will stop serving half way through".repeat(64);
     let full = zstd::encode_all(payload.as_slice(), 1).expect("encode");
     let prefix_len = full.len() / 2;
     let prefix = full[..prefix_len].to_vec();
     let declared = full.len();
 
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
-    let port = listener.local_addr().unwrap().port();
-    listener.set_nonblocking(true).expect("nonblocking accept");
-    let served = prefix.clone();
-    let server = std::thread::spawn(move || {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        let (mut stream, _) = loop {
-            match listener.accept() {
-                Ok(pair) => break pair,
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    if std::time::Instant::now() >= deadline {
-                        return;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-                Err(e) => panic!("accept: {e}"),
-            }
-        };
-        // The accept loop needs a nonblocking listener so a regression that
-        // never connects cannot hang the suite. An accepted socket on Windows
-        // can inherit that, and a mock that reads before the client has sent
-        // its request would then answer and close mid-send. Back to blocking
-        // so the request is read first and the reply cannot race it.
-        stream.set_nonblocking(false).expect("blocking stream");
-        let mut reader = BufReader::new(stream.try_clone().unwrap());
-        let mut line = String::new();
-        reader.read_line(&mut line).ok();
-        loop {
-            let mut h = String::new();
-            if reader.read_line(&mut h).unwrap_or(0) == 0 || h.trim().is_empty() {
-                break;
-            }
-        }
-        // The declaration promises the whole body; the connection closes
-        // after the prefix, which is the real shape of a truncated CDN read.
-        let head =
-            format!("HTTP/1.1 200 OK\r\nContent-Length: {declared}\r\nConnection: close\r\n\r\n");
-        stream.write_all(head.as_bytes()).unwrap();
-        stream.write_all(&served).unwrap();
-        stream.flush().unwrap();
-    });
+    let head =
+        format!("HTTP/1.1 200 OK\r\nContent-Length: {declared}\r\nConnection: close\r\n\r\n");
+    let (port, server) = serve_once(head.into_bytes(), prefix.clone());
 
     let c = chunk(&payload, 0, 0x5b5b);
     let p = FilePair {
@@ -1063,7 +979,7 @@ async fn a_truncated_response_keeps_its_prefix_and_marks_the_row_partial() {
     let (entries, errors) = store
         .fill(&fetcher, &std::sync::Arc::from(w.as_slice()), 1)
         .await;
-    server.join().expect("the mock served the prefix");
+    expect_served(server, "the mock served the prefix");
 
     assert_eq!(errors.len(), 1, "the failed fetch is reported once");
     assert_eq!(entries.len(), 1, "and its bytes still have a row");
@@ -1145,12 +1061,8 @@ async fn a_complete_older_source_wins_over_a_truncated_newer_one() {
     let (entries, errors) = store
         .fill(&fetcher, &std::sync::Arc::from(w.as_slice()), 1)
         .await;
-    new_server
-        .join()
-        .expect("the newest server served its prefix");
-    old_server
-        .join()
-        .expect("the older server served the whole body");
+    expect_served(new_server, "the newest server served its prefix");
+    expect_served(old_server, "the older server served the whole body");
 
     assert!(
         errors.is_empty(),
@@ -1241,12 +1153,8 @@ async fn the_longest_prefix_wins_when_no_source_completes() {
     let (entries, errors) = store
         .fill(&fetcher, &std::sync::Arc::from(w.as_slice()), 1)
         .await;
-    new_server
-        .join()
-        .expect("the newest server served its prefix");
-    old_server
-        .join()
-        .expect("the older server served its prefix");
+    expect_served(new_server, "the newest server served its prefix");
+    expect_served(old_server, "the older server served its prefix");
 
     assert_eq!(errors.len(), 1, "only the published failure is reported");
     let props = &entries[0].props;
@@ -1334,12 +1242,8 @@ async fn a_shorter_later_prefix_keeps_the_newest_candidate() {
     let (entries, errors) = store
         .fill(&fetcher, &std::sync::Arc::from(w.as_slice()), 1)
         .await;
-    new_server
-        .join()
-        .expect("the newest server served its prefix");
-    old_server
-        .join()
-        .expect("the older server served its prefix");
+    expect_served(new_server, "the newest server served its prefix");
+    expect_served(old_server, "the older server served its prefix");
 
     assert_eq!(errors.len(), 1, "only the published failure is reported");
     let props = &entries[0].props;
@@ -1422,9 +1326,7 @@ async fn a_zero_byte_failure_after_a_prefix_keeps_the_prefix() {
     let (entries, errors) = store
         .fill(&fetcher, &std::sync::Arc::from(w.as_slice()), 1)
         .await;
-    new_server
-        .join()
-        .expect("the newest server served its prefix");
+    expect_served(new_server, "the newest server served its prefix");
 
     assert_eq!(errors.len(), 1, "only the published failure is reported");
     let props = &entries[0].props;

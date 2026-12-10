@@ -404,13 +404,25 @@ std::thread_local! {
 // thread installs a one-shot receiver here; `pause_publish` blocks on it
 // until the main test has observed the claim and released its sender. There
 // is no wall-clock sleep, so the race window is exact and costs no dead time.
+//
+// The gate is two one-shot channels, not one: the publisher also signals
+// when it has *reached* the pause, and the test waits on that signal
+// ([`PublishGate::wait_until_paused`]) instead of polling the folder for
+// the name. Polling made the test's verdict a 1-second wall-clock budget —
+// a starved publishing thread that simply had not got there yet read as a
+// missing publish.
 #[cfg(test)]
 std::thread_local! {
-    static PUBLISH_GATE: std::cell::RefCell<Option<std::sync::mpsc::Receiver<()>>> =
-        const { std::cell::RefCell::new(None) };
+    static PUBLISH_GATE: std::cell::RefCell<
+        Option<(
+            std::sync::mpsc::Receiver<()>,
+            std::sync::mpsc::Sender<()>,
+        )>,
+    > = const { std::cell::RefCell::new(None) };
 }
 
-/// The send half of a one-shot publish gate, held by the test.
+/// The send half of a one-shot publish gate, held by the test, plus the
+/// receive half of the publisher's reached signal.
 ///
 /// The main test releases it once it has observed the claim. If the test
 /// panics or returns before releasing, dropping this sender closes the
@@ -419,10 +431,21 @@ std::thread_local! {
 #[cfg(test)]
 pub(crate) struct PublishGate {
     tx: Option<std::sync::mpsc::Sender<()>>,
+    reached: std::sync::mpsc::Receiver<()>,
 }
 
 #[cfg(test)]
 impl PublishGate {
+    /// Block until the publisher signals it is paused at the gate — the
+    /// name (or claim) is in place and will stay there until [`Self::release`].
+    /// A publisher that ended without reaching the gate closes the channel,
+    /// which fails here with that stated rather than a poll budget expiring.
+    pub(crate) fn wait_until_paused(&self) {
+        self.reached
+            .recv()
+            .expect("the publisher reached the publish gate (its channel closed first)");
+    }
+
     /// Let the paused publisher continue.
     pub(crate) fn release(&mut self) {
         if let Some(tx) = self.tx.take() {
@@ -431,26 +454,44 @@ impl PublishGate {
     }
 }
 
-/// Create a one-shot gate. The receiver arms the publishing thread; the
-/// returned sender is kept by the test to release it once the claim is seen.
+/// Create a one-shot gate. The receiver and the reached sender arm the
+/// publishing thread; the returned [`PublishGate`] is kept by the test to
+/// wait for the pause and release it once the claim is seen.
 #[cfg(test)]
-pub(crate) fn publish_gate() -> (std::sync::mpsc::Receiver<()>, PublishGate) {
+pub(crate) fn publish_gate() -> (
+    std::sync::mpsc::Receiver<()>,
+    std::sync::mpsc::Sender<()>,
+    PublishGate,
+) {
     let (tx, rx) = std::sync::mpsc::channel();
-    (rx, PublishGate { tx: Some(tx) })
+    let (reached_tx, reached_rx) = std::sync::mpsc::channel();
+    (
+        rx,
+        reached_tx,
+        PublishGate {
+            tx: Some(tx),
+            reached: reached_rx,
+        },
+    )
 }
 
-/// Install the receive half of a publish gate in this (publishing) thread.
+/// Install the gate halves in this (publishing) thread.
 #[cfg(test)]
-pub(crate) fn arm_publish_gate(rx: std::sync::mpsc::Receiver<()>) {
-    PUBLISH_GATE.with(|f| *f.borrow_mut() = Some(rx));
+pub(crate) fn arm_publish_gate(
+    rx: std::sync::mpsc::Receiver<()>,
+    reached: std::sync::mpsc::Sender<()>,
+) {
+    PUBLISH_GATE.with(|f| *f.borrow_mut() = Some((rx, reached)));
 }
 
 /// Hold a publish still until the test releases its gate, so a test can look
 /// at the folder deterministically in the middle of one.
 #[cfg(test)]
 fn pause_publish() {
-    let rx = PUBLISH_GATE.with(|f| f.borrow_mut().take());
-    if let Some(rx) = rx {
+    let gate = PUBLISH_GATE.with(|f| f.borrow_mut().take());
+    if let Some((rx, reached)) = gate {
+        // Signal first: from here on the name/claim is observable and held.
+        let _ = reached.send(());
         // A message releases us; a dropped sender (a test that panicked
         // before releasing) makes `recv` return Err and releases us too.
         // Either way there is no fixed sleep and no way to hang here.

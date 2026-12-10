@@ -1506,13 +1506,14 @@ mod tests {
         let db = dir.join("girpr-cache");
         std::fs::write(&db, b"the cache bytes").unwrap();
 
-        let (rx, mut gate) = publish_gate();
+        let (rx, reached, mut gate) = publish_gate();
         let handle = std::thread::spawn(move || {
-            arm_publish_gate(rx);
+            arm_publish_gate(rx, reached);
             backup_db(&db)
         });
 
-        let published = wait_for_published(&dir);
+        gate.wait_until_paused();
+        let published = published_name(&dir);
         assert_eq!(
             std::fs::read(&published).unwrap(),
             b"the cache bytes",
@@ -1566,29 +1567,25 @@ mod tests {
         );
     }
 
-    /// The published copy in `dir`, once it is there.
+    /// The published name in `dir`, at a moment the publish is held still.
     ///
-    /// A publish is over in microseconds, so a test that looks at the folder
-    /// in the middle of one relies on the publish being held still: the name
-    /// is then there long enough to be found.
-    fn wait_for_published(dir: &Path) -> PathBuf {
-        for _ in 0..100 {
-            if let Some(found) = std::fs::read_dir(dir)
-                .unwrap()
-                .filter_map(|e| e.ok())
-                .map(|e| e.path())
-                .find(|p| {
-                    p.file_name()
-                        .unwrap()
-                        .to_string_lossy()
-                        .starts_with(BACKUP_PREFIX)
-                })
-            {
-                return found;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        panic!("the publish did not create a name");
+    /// Callers wait for the gate's reached signal first
+    /// (`wait_until_paused`), so the name is already there
+    /// and stays: this is a state assertion, not a poll. A poll with a
+    /// wall-clock budget made a merely slow publisher thread read as a
+    /// publish that never created its name.
+    fn published_name(dir: &Path) -> PathBuf {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .find(|p| {
+                p.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with(BACKUP_PREFIX)
+            })
+            .expect("the paused publish has created its name")
     }
 
     /// A working copy that cannot be removed is left behind, and the run
@@ -1646,18 +1643,19 @@ mod tests {
         let db = dir.join("girpr-cache");
         std::fs::write(&db, b"the cache bytes").unwrap();
 
-        let (rx, mut gate) = publish_gate();
+        let (rx, reached, mut gate) = publish_gate();
         let handle = std::thread::spawn(move || {
             LINKING_UNAVAILABLE.with(|f| f.set(true));
             LOCKING_UNAVAILABLE.with(|f| f.set(true));
-            arm_publish_gate(rx);
+            arm_publish_gate(rx, reached);
             backup_db(&db)
         });
 
         // The claim: an empty file under a published name. The publish is
         // paused here, so the claim is removed while it is still the
         // publisher's before it is released to check the claim.
-        let claim = wait_for_published(&dir);
+        gate.wait_until_paused();
+        let claim = published_name(&dir);
         assert!(claim.is_file(), "the claim is an empty file");
         std::fs::remove_file(&claim).unwrap();
 
@@ -1696,18 +1694,19 @@ mod tests {
         let db = dir.join("girpr-cache");
         std::fs::write(&db, b"the cache bytes").unwrap();
 
-        let (rx, mut gate) = publish_gate();
+        let (rx, reached, mut gate) = publish_gate();
         let handle = std::thread::spawn(move || {
             LINKING_UNAVAILABLE.with(|f| f.set(true));
             LOCKING_UNAVAILABLE.with(|f| f.set(true));
-            arm_publish_gate(rx);
+            arm_publish_gate(rx, reached);
             backup_db(&db)
         });
 
         // The claim: an empty file under a published name. The publish is
         // paused here, so the claim is removed and the name taken over while
         // it is still the publisher's before it is released to check.
-        let claim = wait_for_published(&dir);
+        gate.wait_until_paused();
+        let claim = published_name(&dir);
         assert!(claim.is_file(), "the claim is an empty file");
         std::fs::remove_file(&claim).unwrap();
 

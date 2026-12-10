@@ -3,7 +3,7 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn the_record_claims_exactly_the_headers_the_client_is_configured_with() {
     // **The defect in one assertion.** A record that names headers the client
@@ -180,17 +180,21 @@ fn at_least_one_attempt_is_always_made() {
 }
 
 /// `ZeroSleep` is the sleeper the test-only hook selects, and its whole contract
-/// is that it returns immediately no matter what delay it is handed. Asserting
-/// that with a timeout pins the contract in-process: if it ever starts waiting,
-/// the timeout fires and the retry test's speed guarantee is exposed.
+/// is that it returns immediately no matter what delay it is handed. The
+/// assertion is a first-poll state check, not a timer verdict: the future
+/// handed a 60-second delay must be `Ready` on its first poll, with no
+/// clock involved — a 100 ms timeout around it raced a scheduler pause
+/// and failed a sleeper that had in fact returned at once.
 async fn zero_sleep_returns_immediately_even_for_a_long_delay() {
+    use std::task::{Context, Poll, Waker};
     let sleeper = ZeroSleep;
-    tokio::time::timeout(
-        Duration::from_millis(100),
-        sleeper.sleep(Duration::from_secs(60)),
-    )
-    .await
-    .expect("ZeroSleep must never wait, even for a 60 second delay");
+    let mut fut = Box::pin(sleeper.sleep(Duration::from_secs(60)));
+    match fut.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(()) => {}
+        Poll::Pending => {
+            panic!("ZeroSleep must never wait, even for a 60 second delay")
+        }
+    }
 }
 
 /// The whole retry policy in one test: a `404` is not worth retrying, a
@@ -1009,26 +1013,30 @@ async fn waiting_for_a_retry_yields_the_runtime_rather_than_blocking_it() {
     // that worker for its whole duration — which is what makes `--jobs 64` on
     // a 4-core box stall with every worker asleep.
     //
-    // The margin is wide relative to the work: a blocking sleep would hold the
-    // only worker for the waiter's full second, so the 10 ms timer could not
-    // fire until then. Yielding, it takes ~10 ms. The waiter is deliberately
-    // detached — the runtime is dropped with this test — so the suite does not
-    // pay its second. A wide margin matters more under plain `cargo test`,
-    // where sibling tests share this process and add scheduling jitter that
-    // nextest's per-test process does not.
-    let _waiter = tokio::spawn(async {
-        RealSleep.sleep(Duration::from_secs(1)).await;
+    // The assertion is completion order, not elapsed time: a 10 ms sleep
+    // must complete while the long waiter is still asleep. If the waiter
+    // held the only worker, the 10 ms sleep could not even start until the
+    // waiter finished, so it would be recorded first. The waiter's ten
+    // seconds is the margin a scheduling pause would have to exceed to
+    // blur the order — and it costs the suite nothing, because the waiter
+    // is detached and the runtime drops it at the end of the aggregate
+    // test. (The old form asserted the 10 ms sleep took <200 ms of wall
+    // clock, which a loaded machine could violate without any blocking.)
+    use std::sync::atomic::AtomicBool;
+    let finished = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&finished);
+    let _waiter = tokio::spawn(async move {
+        RealSleep.sleep(Duration::from_secs(10)).await;
+        flag.store(true, Ordering::SeqCst);
     });
-    // Let the waiter reach its sleep before starting the clock.
+    // Let the waiter reach its sleep before starting ours.
     tokio::task::yield_now().await;
-    let started = Instant::now();
     tokio::time::sleep(Duration::from_millis(10)).await;
-    let elapsed = started.elapsed();
 
     assert!(
-        elapsed < Duration::from_millis(200),
-        "a 10 ms sleep took {elapsed:?} while one task waited a second: \
-             the waiter is holding the only worker"
+        !finished.load(Ordering::SeqCst),
+        "the 10 ms sleep completed only after the long waiter finished: \
+             the waiter held the only worker"
     );
 }
 

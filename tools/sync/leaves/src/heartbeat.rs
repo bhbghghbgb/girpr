@@ -21,6 +21,11 @@ pub struct Heartbeat<F> {
     start: Instant,
     last: Instant,
     trigger: F,
+    /// Where "now" comes from. Real time in production; a fake clock in
+    /// this crate's tests, so the time-budget verdicts are state assertions
+    /// about the gaps the trigger was handed, never wall-clock races
+    /// against a scheduler pause.
+    clock: fn() -> Instant,
 }
 
 impl<F> Heartbeat<F>
@@ -32,11 +37,24 @@ where
     /// Both clocks start here, at construction, which is where the loop that
     /// owns this heartbeat starts its own work.
     pub fn new(trigger: F) -> Self {
-        let now = Instant::now();
+        Self::with_clock(trigger, Instant::now)
+    }
+
+    /// [`Heartbeat::new`] with an injected clock. Test-only: the fake clock
+    /// lets a test advance "now" by hand, so a budget assertion cannot flake
+    /// on a >budget scheduling pause between two ticks.
+    #[cfg(test)]
+    pub(crate) fn new_with_clock(trigger: F, clock: fn() -> Instant) -> Self {
+        Self::with_clock(trigger, clock)
+    }
+
+    fn with_clock(trigger: F, clock: fn() -> Instant) -> Self {
+        let now = clock();
         Self {
             start: now,
             last: now,
             trigger,
+            clock,
         }
     }
 
@@ -51,10 +69,11 @@ where
     /// field; `None` says this iteration emits nothing. The caller renders the
     /// event — with its own name, fields and level — only on `Some`.
     pub fn tick(&mut self, count: usize) -> Option<f64> {
-        let since_last = self.last.elapsed();
+        let now = (self.clock)();
+        let since_last = now.duration_since(self.last);
         if (self.trigger)(count, since_last) {
-            self.last = Instant::now();
-            Some(self.start.elapsed().as_secs_f64())
+            self.last = now;
+            Some(now.duration_since(self.start).as_secs_f64())
         } else {
             None
         }
@@ -94,27 +113,63 @@ mod tests {
         assert_eq!(fired, vec![2, 3, 4]);
     }
 
+    // The fake clock for the time-budget tests: "now" is a base instant
+    // plus an offset the test advances by hand. Thread-local so parallel
+    // test threads never share an offset, and reset by `fake_clock_at_zero`
+    // at the start of every test that uses it.
+    std::thread_local! {
+        static FAKE_BASE: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+        static FAKE_OFFSET: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
+    }
+
+    fn fake_now() -> Instant {
+        let base = FAKE_BASE.with(|b| b.get()).expect("the fake clock was set");
+        base + FAKE_OFFSET.with(|o| o.get())
+    }
+
+    /// Start the fake clock at zero on this thread.
+    fn fake_clock_at_zero() {
+        FAKE_BASE.with(|b| b.set(Some(Instant::now())));
+        FAKE_OFFSET.with(|o| o.set(Duration::ZERO));
+    }
+
+    /// Advance the fake clock by `by`.
+    fn advance_fake(by: Duration) {
+        FAKE_OFFSET.with(|o| o.set(o.get() + by));
+    }
+
     /// The duration the trigger sees is the gap since the last tick, and a
     /// tick rearms it: a budget that just fired does not fire again on the
     /// very next iteration because of the gap that preceded it.
+    ///
+    /// The gaps are advanced by hand on a fake clock, so the verdicts are
+    /// exact: with a real clock this test raced a scheduler pause — a
+    /// pause past 30 ms between the first two ticks fired the budget early
+    /// and failed a correct heartbeat.
     #[test]
     fn a_time_budget_measures_since_the_last_tick_and_rearms() {
+        fake_clock_at_zero();
         let gaps = RefCell::new(Vec::new());
-        let mut hb = Heartbeat::new(|count, since_last| {
-            gaps.borrow_mut().push(since_last);
-            count == 1 || since_last >= Duration::from_millis(30)
-        });
+        let mut hb = Heartbeat::new_with_clock(
+            |count, since_last| {
+                gaps.borrow_mut().push(since_last);
+                count == 1 || since_last >= Duration::from_millis(30)
+            },
+            fake_now,
+        );
         assert!(hb.tick(1).is_some(), "the count trigger fires");
         assert!(
             hb.tick(2).is_none(),
             "no budget has elapsed since that tick"
         );
-        std::thread::sleep(Duration::from_millis(40));
+        advance_fake(Duration::from_millis(40));
         assert!(hb.tick(3).is_some(), "the budget fires after the gap");
         assert!(hb.tick(4).is_none(), "the budget rearmed on the last tick");
         let gaps = gaps.borrow();
-        assert!(
-            gaps[1] < gaps[2],
+        assert_eq!(gaps[1], Duration::ZERO, "gap at tick 2: {:?}", gaps[1]);
+        assert_eq!(
+            gaps[2],
+            Duration::from_millis(40),
             "the second gap is measured from the reset: {:?} vs {:?}",
             gaps[1],
             gaps[2]
@@ -126,11 +181,12 @@ mod tests {
     /// trigger fired it.
     #[test]
     fn a_tick_reports_elapsed_since_construction() {
-        let mut hb = Heartbeat::new(|count, _| count == 1 || count == 2);
-        std::thread::sleep(Duration::from_millis(20));
+        fake_clock_at_zero();
+        let mut hb = Heartbeat::new_with_clock(|count, _| count == 1 || count == 2, fake_now);
+        advance_fake(Duration::from_millis(20));
         let first = hb.tick(1).expect("the count trigger fires");
         let second = hb.tick(2).expect("the count trigger fires again");
-        assert!(first > 0.0, "some time passed before the first tick");
+        assert_eq!(first, 0.02, "elapsed is measured from construction");
         assert!(second >= first, "elapsed grows rather than restarting");
     }
 }
