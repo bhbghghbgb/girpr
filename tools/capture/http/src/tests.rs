@@ -1690,6 +1690,96 @@ async fn a_body_that_is_not_a_wrapper_is_an_error_not_a_silent_pass() {
     assert_eq!(mock.hits().await, 1);
 }
 
+/// A `302` the client follows is recorded as a redirect to the landing URL:
+/// `final_url` says where it ended and `redirected` says it moved. Every
+/// other recording assertion in this suite is the `false` half; this is the
+/// loopback case that exercises the `true` half through the real client.
+async fn a_followed_redirect_is_recorded_with_its_final_url() {
+    use girpr_loopback_mock::{Reply, ScriptedServer};
+    let server = ScriptedServer::start(vec![
+        Reply::new(302, b"").header("location", "/target"),
+        Reply::new(200, b"landed"),
+    ]);
+    let f = fetcher(1, Arc::new(RecordingSleep::default()));
+    let got = f
+        .get(&format!("{}/start", server.uri()), Kind::Chunk, None)
+        .await
+        .expect("the redirect is followed to the 200");
+    assert_eq!(got.body, b"landed");
+    let row = recorded(&f);
+    assert!(row.redirected, "a followed 302 must record redirected=true");
+    assert!(
+        row.final_url.ends_with("/target"),
+        "final_url names the landing URL: {}",
+        row.final_url
+    );
+    assert_eq!(row.status, 200);
+    assert_eq!(server.hits(), 2, "one request to /start and one to /target");
+}
+
+/// An `observe` whose body fails mid-read records an **empty** body priced
+/// at the bytes that arrived. Deliberate (see `Fetcher::observe`): the
+/// status and content-type are the observation; a partial body would be
+/// recorded as if it were whole. This pins both halves — the artifact
+/// contains no body bytes, and the log does not price the attempt at zero
+/// or at the promised length.
+async fn an_observed_body_that_fails_mid_read_is_empty_but_priced() {
+    let sent = b"partial observation body";
+    let mock = spawn_answers(vec![Answer {
+        status: 200,
+        body: sent,
+        // Promise more than is sent, then hang up: a mid-body close.
+        claim: Some(sent.len() * 10),
+        omit_length: false,
+    }]);
+    let f = fetcher(1, Arc::new(RecordingSleep::default()));
+    let obs = f
+        .observe(&url(&mock, "/probe"), Kind::Probe)
+        .await
+        .expect("a read failure is an empty observation, not an error");
+    assert_eq!(obs.status, 200);
+    assert!(
+        obs.body.is_empty(),
+        "no partial body is recorded as the observation: {:?}",
+        String::from_utf8_lossy(&obs.body)
+    );
+    let row = recorded(&f);
+    assert_eq!(
+        row.bytes_in,
+        sent.len() as u64,
+        "the bytes that arrived are still priced"
+    );
+}
+
+/// A string-spelled `retcode` is not an API wrapper (see `get_json`): it is
+/// refused by the same check that refuses a missing one, for `"0"` and for
+/// a failure code alike. The integer spelling is the only acceptance.
+async fn a_string_retcode_is_refused_as_not_a_wrapper() {
+    let mock = spawn(
+        vec![
+            (
+                200,
+                br#"{"retcode":"0","message":"OK","data":{}}"#.as_slice(),
+            ),
+            (
+                200,
+                br#"{"retcode":"-202","message":"not found","data":null}"#.as_slice(),
+            ),
+        ],
+        &[],
+    )
+    .await;
+    let f = fetcher(1, Arc::new(RecordingSleep::default()));
+    for _ in 0..2 {
+        let err = f.get_json(&url(&mock, "/g"), Kind::Api).await.unwrap_err();
+        assert!(
+            err.to_string().contains("no `retcode`"),
+            "a string retcode is not a wrapper retcode: {err}"
+        );
+    }
+    assert_eq!(mock.hits().await, 2, "neither string spelling was accepted");
+}
+
 async fn the_log_is_written_to_disk_as_ndjson() {
     let dir = girpr_tempdir::TempDir::new("gircap-http", "written_to_disk_as_ndjson");
     let path = dir.join("api").join("requests.ndjson");
@@ -1705,6 +1795,51 @@ async fn the_log_is_written_to_disk_as_ndjson() {
     let v: serde_json::Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
     assert_eq!(v["kind"], "api");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Redirect detection compares normalised URLs: host/scheme case and a
+/// default port are spelling, a path-case change is a different resource.
+/// The old whole-string case-insensitive compare conflated the two.
+fn redirect_detection_compares_normalised_urls() {
+    use crate::fetcher::was_redirected;
+    // Same URL, however spelled.
+    assert!(!was_redirected(
+        "http://example.com/x",
+        "http://example.com/x"
+    ));
+    assert!(!was_redirected(
+        "http://EXAMPLE.com/x",
+        "http://example.com/x"
+    ));
+    assert!(!was_redirected(
+        "HTTP://example.com/x",
+        "http://example.com/x"
+    ));
+    assert!(!was_redirected(
+        "http://example.com:80/x",
+        "http://example.com/x"
+    ));
+    // A different destination, including one that differs only by case in
+    // the path or query — those are case-sensitive and must count.
+    assert!(was_redirected(
+        "http://example.com/X",
+        "http://example.com/x"
+    ));
+    assert!(was_redirected(
+        "http://example.com/x?A=1",
+        "http://example.com/x?a=1"
+    ));
+    assert!(was_redirected(
+        "http://example.com/x",
+        "http://example.com/y"
+    ));
+    assert!(was_redirected(
+        "http://example.com/x",
+        "https://example.com/x"
+    ));
+    // Unparseable stand-ins (an in-memory transport) compare exactly.
+    assert!(!was_redirected("/x", "/x"));
+    assert!(was_redirected("/x", "/X"));
 }
 
 fn kinds_are_wire_spelled() {
@@ -1804,6 +1939,10 @@ fn record_and_log_cases() {
         a_poisoned_request_log_still_takes_records,
     );
     check_sync_case("kinds_are_wire_spelled", kinds_are_wire_spelled);
+    check_sync_case(
+        "redirect_detection_compares_normalised_urls",
+        redirect_detection_compares_normalised_urls,
+    );
 }
 
 /// The inline stamp must render exactly the JSON string the owned `String`
@@ -1962,6 +2101,21 @@ async fn fetch_and_body_cases() {
     check_async_case(
         "a_body_that_is_not_a_wrapper_is_an_error_not_a_silent_pass",
         a_body_that_is_not_a_wrapper_is_an_error_not_a_silent_pass(),
+    )
+    .await;
+    check_async_case(
+        "a_followed_redirect_is_recorded_with_its_final_url",
+        a_followed_redirect_is_recorded_with_its_final_url(),
+    )
+    .await;
+    check_async_case(
+        "an_observed_body_that_fails_mid_read_is_empty_but_priced",
+        an_observed_body_that_fails_mid_read_is_empty_but_priced(),
+    )
+    .await;
+    check_async_case(
+        "a_string_retcode_is_refused_as_not_a_wrapper",
+        a_string_retcode_is_refused_as_not_a_wrapper(),
     )
     .await;
     check_async_case(

@@ -120,6 +120,29 @@ pub fn body_failure(
         }
     }
 }
+/// Whether landing at `final_url` means the request was redirected from
+/// `request`.
+///
+/// Both URLs are compared in **normalised** form — parsed, so scheme and
+/// host case and a default port spell one way — never as raw strings. The
+/// previous whole-string case-insensitive compare got both directions
+/// wrong: a host-case-only difference (the same origin, spelled differently
+/// by a redirector or by `reqwest`'s own normalisation) read as "no
+/// redirect" only by accident of ignoring case everywhere, and a
+/// **path**-case change — a different resource, because paths are
+/// case-sensitive — also read as "no redirect". Normalised comparison
+/// keeps the first as the same URL and catches the second.
+///
+/// A URL that does not parse (an in-memory transport's stand-in) falls back
+/// to exact string equality: with no parser there is no normal form to
+/// compare, and guessing at case rules is how the old compare went wrong.
+pub(crate) fn was_redirected(request: &str, final_url: &str) -> bool {
+    match (reqwest::Url::parse(request), reqwest::Url::parse(final_url)) {
+        (Ok(req), Ok(fin)) => req != fin,
+        _ => final_url != request,
+    }
+}
+
 /// The length a response declares, when that declaration alone is over `cap`.
 ///
 /// The cheap half of the ceiling, shared so a successful body and an error body
@@ -652,7 +675,7 @@ impl Fetcher {
             })?;
         let status = resp.status;
         let final_url = resp.final_url.clone();
-        let redirected = !final_url.eq_ignore_ascii_case(url);
+        let redirected = was_redirected(url, &final_url);
         // One traversal of the header map: `header_map` already builds the
         // `content-type` entry for the record, so read it from there rather than
         // looking it up in `resp.headers` a second time. For the single-valued
@@ -868,6 +891,15 @@ impl Fetcher {
     /// The `retcode` check is here rather than at each call site so that no
     /// endpoint can be read without it. A `200` carrying `retcode -202` is the
     /// documented way this API says *no such tag*.
+    ///
+    /// **The integer spelling is the contract, deliberately.** `retcode` must
+    /// be a JSON number: a string `"0"` is refused as "not an API wrapper",
+    /// matching the shared envelope the repair client decodes (`retcode` is
+    /// an `i64` there, with no string tolerance). The number-or-string
+    /// tolerance this API needs applies to its size fields, not to the field
+    /// that decides whether the answer is an answer at all — accepting both
+    /// spellings here would let capture read a wrapper the repair binary
+    /// refuses, and the bundle would certify a shape its consumer rejects.
     pub async fn get_json(
         &self,
         url: &str,
@@ -968,8 +1000,9 @@ impl Fetcher {
         let final_url = resp.final_url.clone();
         // reqwest does not expose a redirect count, so "did anything redirect"
         // is answered by comparing where the request went with where it landed.
-        // It is a comparison, not a hop count, and is recorded as such.
-        let redirected = !final_url.eq_ignore_ascii_case(url);
+        // It is a comparison, not a hop count, and is recorded as such — in
+        // normalised form, so only a real change of destination counts.
+        let redirected = was_redirected(url, &final_url);
         let resp_headers = header_map(&resp.headers);
 
         // `2xx`, which includes `206` — a `Range` response is a success, not a
