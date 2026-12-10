@@ -28,7 +28,7 @@ use super::persistent::PersistentState;
 use super::persistent_exec::{self, AssetOutcome};
 use super::phases::check::{self, CheckOutcome, DigestSource};
 use super::scan::ScanReport;
-use super::session::{Recorder, RecorderOutcome, gate_snapshot_for, note_outcome};
+use super::session::{Recorder, RecorderOutcome, note_gated_outcome};
 use crate::config::{RunCtx, RunFailure};
 use crate::phase::PhaseTimer;
 use crate::report::{Outcome, OutputFormat, ProgressGuard, StoppedBy, Summary};
@@ -588,19 +588,13 @@ async fn dispatch_unit(ctx: Arc<UnitCtx>, purpose: Purpose, unit: Unit) -> UnitO
                 Ok(Repaired::Stopped) => RecorderOutcome::Stopped,
                 Err(_) => RecorderOutcome::Failed,
             };
-            // Snapshot the gated file now, while it is still the file the
-            // gate just proved: the store re-checks this snapshot instead
-            // of recording whatever the path holds when it gets there. An
-            // unflagged run (no recorder) pays no stat for this.
-            let snapshot = match recorded {
-                RecorderOutcome::Skipped | RecorderOutcome::Repaired
-                    if ctx.file.recorder.is_some() =>
-                {
-                    gate_snapshot_for(&ctx.file.game_dir, ctx.file.root.as_ref(), &rel)
-                }
-                _ => None,
-            };
-            note_outcome(ctx.file.recorder.as_ref(), &rel, recorded, snapshot);
+            note_gated_outcome(
+                ctx.file.recorder.as_ref(),
+                &ctx.file.game_dir,
+                ctx.file.root.as_ref(),
+                &rel,
+                recorded,
+            );
             match outcome {
                 Ok(Repaired::Skipped) => UnitOutcome::Skipped,
                 Ok(Repaired::Repaired(stats)) => {
@@ -633,26 +627,22 @@ async fn dispatch_unit(ctx: Arc<UnitCtx>, purpose: Purpose, unit: Unit) -> UnitO
             .await;
             match outcome {
                 AssetOutcome::Skipped => {
-                    let snapshot = ctx.file.recorder.as_ref().and_then(|_| {
-                        gate_snapshot_for(&ctx.game_dir, ctx.file.root.as_ref(), &asset.rel)
-                    });
-                    note_outcome(
+                    note_gated_outcome(
                         ctx.file.recorder.as_ref(),
+                        &ctx.game_dir,
+                        ctx.file.root.as_ref(),
                         &asset.rel,
                         RecorderOutcome::Skipped,
-                        snapshot,
                     );
                     UnitOutcome::Skipped
                 }
                 AssetOutcome::Repaired => {
-                    let snapshot = ctx.file.recorder.as_ref().and_then(|_| {
-                        gate_snapshot_for(&ctx.game_dir, ctx.file.root.as_ref(), &asset.rel)
-                    });
-                    note_outcome(
+                    note_gated_outcome(
                         ctx.file.recorder.as_ref(),
+                        &ctx.game_dir,
+                        ctx.file.root.as_ref(),
                         &asset.rel,
                         RecorderOutcome::Repaired,
-                        snapshot,
                     );
                     // No per-file stats: `download_one` already folded the
                     // download bytes and the file counters itself.

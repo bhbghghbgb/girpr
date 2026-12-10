@@ -403,6 +403,28 @@ pub(crate) fn note_outcome(
     }
 }
 
+/// Snapshot a passed gate and fold its outcome into the recorder.
+///
+/// The snapshot is taken now, while the file is still the one the gate just
+/// proved: the store re-checks this snapshot instead of recording whatever
+/// the path holds when it gets there. Only a passed gate earns a snapshot,
+/// and an unflagged run (no recorder) pays no stat for this.
+pub(crate) fn note_gated_outcome(
+    recorder: Option<&Recorder>,
+    game_dir: &Path,
+    root: Option<&util::PathRoot>,
+    rel: &str,
+    outcome: RecorderOutcome,
+) {
+    let snapshot = match outcome {
+        RecorderOutcome::Skipped | RecorderOutcome::Repaired if recorder.is_some() => {
+            gate_snapshot_for(game_dir, root, rel)
+        }
+        _ => None,
+    };
+    note_outcome(recorder, rel, outcome, snapshot);
+}
+
 /// What a committed store reports to `SUMMARY`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StoreOutcome {
@@ -2429,6 +2451,50 @@ mod tests {
         assert_eq!(
             recorder.lock().unwrap().rels,
             HashMap::from([("b.dat".to_owned(), dummy_gate())])
+        );
+    }
+
+    #[test]
+    fn note_gated_outcome_snapshots_a_passed_gate_for_the_recorder() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_session", "gated_outcome");
+        let game_dir = scratch.as_ref().to_path_buf();
+        let path = write_stamped(&game_dir, "a.dat", b"abcd", 1_700_000_000, 0);
+        write_stamped(&game_dir, "b.dat", b"wxyz", 1_700_000_000, 0);
+        let recorder = recorder(&["a.dat", "b.dat"]);
+
+        note_gated_outcome(
+            Some(&recorder),
+            &game_dir,
+            None,
+            "a.dat",
+            RecorderOutcome::Repaired,
+        );
+        // A gate that did not pass verifies nothing: no row, even though the
+        // file on disk could be snapshotted.
+        note_gated_outcome(
+            Some(&recorder),
+            &game_dir,
+            None,
+            "b.dat",
+            RecorderOutcome::DryRun,
+        );
+        // No recorder: no stat is owed and nothing is recorded, not even for
+        // a rel with no file behind it.
+        note_gated_outcome(
+            None,
+            &game_dir,
+            None,
+            "missing.dat",
+            RecorderOutcome::Skipped,
+        );
+
+        let guard = recorder.lock().unwrap();
+        assert_eq!(guard.rels.len(), 1, "only the passed gate earns a row");
+        let gate = &guard.rels["a.dat"];
+        assert_eq!(gate.subsystem, "chunk:en-us");
+        assert_eq!(
+            gate.snapshot,
+            gate_snapshot_at(&path).expect("the gated file snapshots cleanly")
         );
     }
 
