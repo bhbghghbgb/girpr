@@ -231,6 +231,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-147 | 37 | Sync README "locked or restored on return" phrasing understates new mechanism (pins removed); doc task alignment | dropped |
 | FU-158 | 36–37 review | Concurrent-logged-runs case still waits via yield_now spin under 10s deadline; replace with finished-check/park (can fold into FU-142 session) (merged into FU-142) | dropped |
 | FU-148 | 38 | Artifact-bridge purge case fails pre-existing (verified on pre-change tree): bridge driver combines --print-plan with --purge-only, now a usage conflict; driver and CLI disagree, needs own fix | open |
+| FU-185 | FU-148 | Strengthen bridge removed pre-pass assertion to also check purge_files=1 (spec example) so purge walk asserted directly | open |
+| FU-186 | FU-148 | Cheap non-ignored test that bridge pre-pass argv never contains run-mode flag, catching regression class without expensive bundle run | open |
 | FU-149 | 38 | In-process manifest cache still keyed by path alone relying on per-bundle immutability contract; mid-process same-path replacement would need digest/stat-checked key | dropped |
 | FU-150 | 38 | Bundle key hashes path-dependency closure only, not Cargo.lock/toolchain/registry versions; pure registry-dep bump changing capture bytes could reuse bundle | dropped |
 | FU-159 | 38 review | Lock-file lifecycle design decision for both test caches (sweeps unlink lock files; lockless bundle reclaim unsafe by pathname; needs own task) | open |
