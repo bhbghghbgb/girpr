@@ -508,7 +508,9 @@ fn bundle_source_key() -> String {
 /// for as long as it lives. That is what bounds the cache safely: a stale
 /// revision is reclaimed only by taking its lock exclusively, which a live
 /// reader's shared lock refuses, so reclamation can never delete the tree
-/// a parallel test process is reading (see [`sweep_stale_bundles`]).
+/// a parallel test process is reading (see [`sweep_stale_bundles`]). The
+/// lock file itself is never removed, so the lock a handle holds is always
+/// the one reachable by pathname.
 pub struct SharedBundle {
     bundle: PathBuf,
     /// The shared lock held for this revision; released when the handle drops.
@@ -624,41 +626,50 @@ fn try_lock_unused(lock: &Path) -> Option<std::fs::File> {
 /// revision survives. A process that has opened a revision's lock file but
 /// not yet locked it is not harmed either — it re-checks completeness
 /// under the lock it then takes and rebuilds what the sweep removed.
-/// Lock files whose tree is already gone are reclaimed the same way, so
-/// the lock litter is bounded with the trees.
+///
+/// Lock files are never removed, not even when their tree is reclaimed or
+/// already gone. Unlinking one strands a holder that opened it but has not
+/// locked yet on an unlinked inode: it then takes its lock unopposed while
+/// the next opener creates a fresh inode at the pathname and takes that
+/// one, and two publishers for one revision collide on the publish rename.
+/// Keeping every lock file costs one empty file per revision ever
+/// published, which is the litter that keeps the pathname lock the only
+/// lock there is.
+///
+/// A directory with no lock file never enters the ranking either. It is a
+/// builder's staging tree, possibly live in another process, or a tree
+/// published by a holder of an unlinked lock, which a returned handle may
+/// still be reading — reclaiming it by pathname, however old it looks,
+/// could delete the tree under that reader. A publication creates its
+/// lock file before the rename and the sweep never removes it, so a
+/// lockless tree is left for the manual cleanup of the shared temp root
+/// once no run is live.
 fn sweep_stale_bundles(root: &Path, current_key: &str) {
     let Ok(entries) = std::fs::read_dir(root) else {
         return;
     };
     let mut candidates: Vec<(String, Option<std::time::SystemTime>)> = Vec::new();
-    let mut orphan_locks: Vec<String> = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(stem) = name.strip_suffix(".lock") else {
-            if !name.starts_with(SHARED_BUNDLE_PREFIX) || name == current_key {
-                continue;
-            }
-            // A directory with no lock file is not a published revision —
-            // it is a builder's staging tree, possibly live in another
-            // process — and never enters the ranking.
-            let lock = root.join(format!("{name}.lock"));
-            if std::fs::symlink_metadata(&lock).is_err() {
-                continue;
-            }
-            let modified = std::fs::symlink_metadata(entry.path())
-                .ok()
-                .filter(|m| m.file_type().is_dir())
-                .and_then(|m| m.modified().ok());
-            if modified.is_some() {
-                candidates.push((name, modified));
-            }
+        // Lock files are permanent (see above) and are not revisions.
+        if name.ends_with(".lock") {
             continue;
-        };
-        if stem.starts_with(SHARED_BUNDLE_PREFIX)
-            && stem != current_key
-            && std::fs::symlink_metadata(root.join(stem)).is_err()
-        {
-            orphan_locks.push(stem.to_string());
+        }
+        if !name.starts_with(SHARED_BUNDLE_PREFIX) || name == current_key {
+            continue;
+        }
+        // A directory with no lock file is not a published revision and
+        // never enters the ranking (see above).
+        let lock = root.join(format!("{name}.lock"));
+        if std::fs::symlink_metadata(&lock).is_err() {
+            continue;
+        }
+        let modified = std::fs::symlink_metadata(entry.path())
+            .ok()
+            .filter(|m| m.file_type().is_dir())
+            .and_then(|m| m.modified().ok());
+        if modified.is_some() {
+            candidates.push((name, modified));
         }
     }
 
@@ -675,15 +686,7 @@ fn sweep_stale_bundles(root: &Path, current_key: &str) {
             continue;
         }
         let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_file(&lock);
         let _ = guard.unlock();
-    }
-    for stem in orphan_locks {
-        let lock = root.join(format!("{stem}.lock"));
-        if let Some(guard) = try_lock_unused(&lock) {
-            let _ = std::fs::remove_file(&lock);
-            let _ = guard.unlock();
-        }
     }
 }
 
@@ -2718,7 +2721,7 @@ mod tests {
     /// The sweep leaves exactly the kept set: the current revision, the
     /// newest stale siblings, any revision another holder's lock protects,
     /// and anything that is not a published revision at all. An unlocked
-    /// stale revision and an orphan lock file are reclaimed.
+    /// stale revision's tree is reclaimed; lock files never are.
     #[test]
     fn the_sweep_leaves_exactly_the_kept_set() {
         let scratch = TempDir::new("gircap-inputs-key", "sweep");
@@ -2779,12 +2782,13 @@ mod tests {
             "the unlocked stale revision is reclaimed"
         );
         assert!(
-            !root.join(format!("{stale}.lock")).exists(),
-            "its lock file goes with it"
+            root.join(format!("{stale}.lock")).exists(),
+            "its lock file stays: unlinking it would strand a holder that \
+             opened it but has not locked yet on an unlinked inode"
         );
         assert!(
-            !root.join(format!("{orphan}.lock")).exists(),
-            "an unlocked orphan lock is reclaimed"
+            root.join(format!("{orphan}.lock")).exists(),
+            "a lock file whose tree is already gone stays for the same reason"
         );
         assert!(
             root.join(format!("{held_orphan}.lock")).exists(),
@@ -2793,5 +2797,59 @@ mod tests {
 
         drop(held_lock);
         drop(in_use_lock);
+    }
+
+    /// The holder that has opened its lock file but not yet locked it when a
+    /// sweep reclaims its revision: the lock it then takes must still be the
+    /// lock the next opener finds by pathname, or two publishers for one
+    /// revision each believe they hold it exclusively and collide on the
+    /// publish rename. The sweep may take the tree — no lock was held — but
+    /// it must leave the lock file in place.
+    #[test]
+    fn a_holder_that_opened_before_the_sweep_still_excludes_the_next_opener() {
+        let scratch = TempDir::new("gircap-inputs-key", "sweep-waiter");
+        let root = scratch.join("root");
+        std::fs::create_dir_all(&root).expect("create the root");
+
+        let current = "gircap-shared-default-5-current-1111";
+        let waiter = "gircap-shared-default-5-a-waiter";
+        let kept_newer = "gircap-shared-default-5-b-kept";
+        let kept_newest = "gircap-shared-default-5-c-kept";
+        for name in [current, waiter, kept_newer, kept_newest] {
+            std::fs::create_dir_all(root.join(name)).expect("create a revision");
+            std::fs::write(root.join(format!("{name}.lock")), b"").expect("its lock file");
+        }
+
+        // The waiter has its handle but holds no lock yet, exactly as a
+        // parallel process between open and lock would.
+        let waiter_lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(root.join(format!("{waiter}.lock")))
+            .expect("open the waiter's lock");
+
+        sweep_stale_bundles(&root, current);
+
+        assert!(
+            !root.join(waiter).exists(),
+            "the unlocked stale tree is reclaimed"
+        );
+        assert!(
+            root.join(format!("{waiter}.lock")).exists(),
+            "its lock file stays, so the waiter's handle is the pathname lock"
+        );
+
+        waiter_lock
+            .lock_exclusive()
+            .expect("the waiter takes its lock");
+        let next = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(root.join(format!("{waiter}.lock")))
+            .expect("open the lock by pathname");
+        assert!(
+            next.try_lock_exclusive().is_err(),
+            "the next opener must find the waiter's lock held, not a fresh inode"
+        );
     }
 }
