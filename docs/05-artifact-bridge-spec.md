@@ -460,13 +460,21 @@ archive's own path — `<bundle>/manifests/<tag>/<field>.manifest.zst`, the
 `(bundle, tag, field)` triple spelled as a path, so only the `.manifest.zst`
 archives are ever in it. A second, on-disk layer reaches across processes,
 which a static cannot: on a miss it publishes the archive's bytes once under
-an exclusive file lock, keyed by a stable fingerprint of the archive's path,
-size and modification time rather than by a test or capture name, under the
-ignored `<target>/tmp/` tree. Later processes read that published copy instead
-of the bundle's. Both layers hold bytes that are a function of the bundle
-alone, so nothing about per-capture isolation is lost by sharing them: the
-publish is a write-to-temp-then-rename, so a killed process cannot leave a
-truncated entry, and a length check rejects a damaged one. The server module
+an exclusive file lock, keyed by a stable fingerprint of the archive's path
+and a digest of its bytes rather than by a test or capture name, under the
+ignored `<target>/tmp/` tree. Path, size and modification time would not
+tell a same-size replacement inside the mtime granularity from the archive
+it replaced, so the digest is taken over the bytes the process read and a
+published copy is served only when its length and digest both match the
+source. Later processes read that published copy instead of the bundle's.
+Both layers hold bytes that are a function of the bundle alone, so nothing
+about per-capture isolation is lost by sharing them: the publish is a
+write-to-temp-then-rename, so a killed process cannot leave a truncated
+entry, and a digest check rejects a damaged one. Publishing a new entry
+reclaims superseded ones — an entry is removed only while its own lock is
+held exclusively, which proves no other process is publishing or checking
+it — so the cache holds the current revision of each archive rather than
+one entry per revision ever published. The server module
 is compiled into the bridge binary and into the `contracts` binary (whose
 `artifact_server` module is `tests/artifact_server.rs`), so each binary has its
 own static, but the published files are shared across those binaries and across
