@@ -49,9 +49,9 @@ impl Wording {
 
 /// The payload's own message, when it carries one.
 ///
-/// Neither `JoinError`'s `Display` nor a caught-unwind box includes the text the
-/// failing task wrote; that text is the reason an operator needs. `&str` and
-/// `String` are the two payloads `panic!` produces.
+/// A caught-unwind box holds the failing task's text only as an erased
+/// payload; that text is the reason an operator needs, and it has to be
+/// downcast out. `&str` and `String` are the two payloads `panic!` produces.
 pub fn panic_text_opt(payload: &(dyn Any + Send)) -> Option<String> {
     payload
         .downcast_ref::<&str>()
@@ -60,8 +60,16 @@ pub fn panic_text_opt(payload: &(dyn Any + Send)) -> Option<String> {
 }
 
 /// [`panic_text_opt`] with the caller's fallback for a payload with no message.
+///
+/// A payload that is neither `&str` nor `String` (a `panic_any` payload) has
+/// no message to recover. It is marked with the caller's fallback plus the
+/// payload's [`TypeId`](std::any::TypeId), so it cannot be mistaken for the
+/// plain fallback and two different payload types do not read alike. A type
+/// *name* is not recoverable from an erased payload; the `TypeId` is the
+/// strongest type identity it still carries.
 pub fn panic_text(payload: &(dyn Any + Send), fallback: &str) -> String {
-    panic_text_opt(payload).unwrap_or_else(|| fallback.to_string())
+    panic_text_opt(payload)
+        .unwrap_or_else(|| format!("{fallback} (payload type: {:?})", payload.type_id()))
 }
 
 /// A caught payload's message with the task label attached.
@@ -75,8 +83,9 @@ pub fn panic_message(payload: &(dyn Any + Send), wording: &Wording) -> String {
 
 /// The most useful text a [`tokio::task::JoinError`] carries.
 ///
-/// **`JoinError`'s `Display` does not include the panic payload.** A
-/// cancellation is not a panic and must not be reported as one.
+/// **`JoinError`'s `Display` uses the runtime's generic task label, not the
+/// caller's wording, and carries no payload text at all for a non-string
+/// payload.** A cancellation is not a panic and must not be reported as one.
 pub fn join_failure(error: tokio::task::JoinError, wording: &Wording) -> String {
     if !error.is_panic() {
         return format!("the {} task was cancelled: {error}", wording.task);
@@ -355,17 +364,51 @@ mod tests {
     }
 
     #[test]
-    fn a_non_string_payload_uses_the_callers_fallback() {
+    fn a_non_string_payload_is_marked_with_its_type() {
         let payload = std::panic::catch_unwind(|| std::panic::panic_any(42u32))
             .expect_err("the payload is not a string");
-        assert_eq!(
-            panic_text(payload.as_ref(), "custom fallback"),
-            "custom fallback"
+        let text = panic_text(payload.as_ref(), "custom fallback");
+        assert!(
+            text.starts_with("custom fallback"),
+            "the caller's fallback wording still leads: {text}"
         );
-        assert_eq!(
-            panic_message(payload.as_ref(), &Wording::new("probe", "custom fallback")),
-            "the probe task panicked: custom fallback"
+        assert!(
+            text.contains("TypeId"),
+            "the non-string payload is marked, not silently the fallback: {text}"
         );
+        let message = panic_message(payload.as_ref(), &Wording::new("probe", "custom fallback"));
+        assert!(
+            message.starts_with("the probe task panicked: custom fallback"),
+            "{message}"
+        );
+        assert!(message.contains("TypeId"), "{message}");
+
+        let other = std::panic::catch_unwind(|| std::panic::panic_any(42u64))
+            .expect_err("the payload is not a string");
+        assert_ne!(
+            text,
+            panic_text(other.as_ref(), "custom fallback"),
+            "different payload types are marked differently"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_non_string_panic_in_a_task_is_marked_in_its_lost_slot() {
+        let got = join_indices(2, 1, wording(), |i| async move {
+            if i == 0 {
+                std::panic::panic_any(42u32);
+            }
+            (i, Ok::<usize, String>(i))
+        })
+        .await;
+        match &got[0] {
+            Err(JoinOutcome::Lost { why: Some(why) }) => {
+                assert!(why.contains("a non-string panic payload"), "{why}");
+                assert!(why.contains("TypeId"), "{why}");
+            }
+            other => panic!("the non-string panic was not lost with its marker: {other:?}"),
+        }
+        assert_eq!(got[1].as_ref().ok(), Some(&1));
     }
 
     #[tokio::test]

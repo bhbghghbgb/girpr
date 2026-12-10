@@ -21,10 +21,11 @@ fn wording(task: &str) -> Wording {
 
 /// The most useful text a [`tokio::task::JoinError`] carries.
 ///
-/// **`JoinError`'s `Display` does not include the panic payload.** It says only
-/// that the task panicked, so a message the failing task wrote — the reason an
-/// operator actually needs — has to be downcast out of [`into_panic`]. A
-/// cancellation is not a panic and must not be reported as one.
+/// **`JoinError`'s `Display` uses the runtime's generic task label, not the
+/// caller's wording, and carries no payload text at all for a non-string
+/// payload.** The message the failing task wrote — the reason an operator
+/// actually needs — is recovered by downcasting [`into_panic`], as the leaf
+/// does. A cancellation is not a panic and must not be reported as one.
 ///
 /// [`into_panic`]: tokio::task::JoinError::into_panic
 pub fn join_failure(e: tokio::task::JoinError, task: &str) -> String {
