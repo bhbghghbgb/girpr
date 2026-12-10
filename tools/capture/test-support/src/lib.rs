@@ -226,50 +226,213 @@ fn fnv1a(bytes: impl IntoIterator<Item = u8>) -> u64 {
     hasher.finish()
 }
 
-/// Collect every Rust source file under `dir` (recursively) into `out`.
+/// Resolve `.` and `..` in `path` lexically, without touching the filesystem.
 ///
-/// `WalkDir` owns the traversal. `sort_by_file_name` gives a depth-first,
-/// per-directory order so the fingerprint never depends on the filesystem's
-/// enumeration order.
-fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    for entry in walkdir::WalkDir::new(dir)
+/// The dependency walk joins relative `path =` values onto manifest
+/// directories, so the same crate is reached as e.g. `crates/log` from one
+/// manifest and `../log` from another. Lexical normalisation collapses those
+/// spellings to one directory identity, which is what makes every test
+/// process agree on the input set — and therefore on the key.
+fn normalize_path(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(component.as_os_str());
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// Whether a `Cargo.toml` section header names a (non-dev) dependency table.
+///
+/// `[dev-dependencies]` is excluded on purpose: a dev-only crate never
+/// reaches the capture code that writes the bundle, so hashing it would
+/// rebuild bundles for changes that cannot affect their bytes.
+fn is_dependency_section(section: &str) -> bool {
+    (section == "dependencies"
+        || section == "build-dependencies"
+        || section.ends_with(".dependencies")
+        || section.ends_with(".build-dependencies"))
+        && !section.contains("dev-dependencies")
+}
+
+/// The `path =` values in one manifest's dependency sections, as written.
+///
+/// The manifests in this workspace spell path dependencies on the line that
+/// names the crate (`leaf = { path = "../leaf" }`), which is all this scan
+/// needs: it follows the line, not a full TOML parse. A multi-line entry
+/// would be missed here and then caught by the real-tree pin test below,
+/// which names the crates the walk must reach.
+fn manifest_path_dependencies(manifest_dir: &Path) -> Vec<PathBuf> {
+    let manifest = manifest_dir.join("Cargo.toml");
+    let text = std::fs::read_to_string(&manifest)
+        .unwrap_or_else(|e| panic!("read {}: {e}", manifest.display()));
+    let mut in_dependencies = false;
+    let mut out = Vec::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if let Some(section) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            in_dependencies = is_dependency_section(section.trim());
+            continue;
+        }
+        if !in_dependencies || line.starts_with('#') {
+            continue;
+        }
+        // The crate name itself may contain `path` (`girpr-util-path`), so
+        // scan occurrences until one is the key: `path` then `=` then a
+        // quoted value.
+        let mut search_from = 0;
+        let mut value_found = None;
+        while let Some(eq) = line[search_from..].find("path") {
+            let after_key = &line[search_from + eq + "path".len()..];
+            let after_key = after_key.trim_start();
+            if let Some(value) = after_key
+                .strip_prefix('=')
+                .map(str::trim_start)
+                .and_then(|v| v.strip_prefix('"'))
+                .and_then(|v| v.split_once('"'))
+                .map(|(v, _)| v)
+            {
+                value_found = Some(value);
+                break;
+            }
+            search_from += eq + "path".len();
+        }
+        let Some(value) = value_found else {
+            continue;
+        };
+        if value.is_empty() {
+            continue;
+        }
+        out.push(manifest_dir.join(value));
+    }
+    out
+}
+
+/// Every crate directory whose bytes can reach the shared bundle, starting
+/// from `starts` and following path dependencies transitively.
+///
+/// The bundle is written by the capture code, which is linked from the
+/// capture crate, its HTTP and hash crates, and the shared leaves below
+/// them — plus this fixture crate, whose world the capture is taken
+/// against. Discovery follows the manifests themselves rather than a
+/// hand-kept list, so adding a leaf to the capture graph widens the key
+/// automatically instead of silently leaving the new crate unhashed.
+fn input_crate_dirs(starts: &[PathBuf]) -> Vec<PathBuf> {
+    let mut seen: std::collections::BTreeSet<PathBuf> = std::collections::BTreeSet::new();
+    let mut stack: Vec<PathBuf> = starts.iter().map(|d| normalize_path(d)).collect();
+    while let Some(dir) = stack.pop() {
+        if !seen.insert(dir.clone()) {
+            continue;
+        }
+        for dep in manifest_path_dependencies(&dir) {
+            stack.push(normalize_path(&dep));
+        }
+    }
+    seen.into_iter().collect()
+}
+
+/// The files of one crate that can affect compiled behaviour: everything
+/// under `src/`, the build script, any `.proto` schema a build script
+/// compiles, and the manifest itself.
+///
+/// Test and example trees are excluded — they are not compiled into the
+/// bundle — as are nested crates under this crate's directory, which enter
+/// the key as their own entries when the walk reaches them as dependencies.
+fn crate_input_files(crate_dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in walkdir::WalkDir::new(crate_dir.join("src"))
         .sort_by_file_name()
         .into_iter()
         .filter_map(Result::ok)
     {
-        if entry.file_type().is_file() && entry.path().extension().is_some_and(|e| e == "rs") {
-            out.push(entry.into_path());
+        if entry.file_type().is_file() {
+            files.push(entry.into_path());
         }
     }
+    for name in ["Cargo.toml", "build.rs"] {
+        let file = crate_dir.join(name);
+        if file.is_file() {
+            files.push(file);
+        }
+    }
+    // Schemas a build script compiles (the Sophon wire types are generated
+    // from a vendored `.proto`) reach the bundle exactly as source does.
+    fn is_nested_crate(dir: &Path, root: &Path) -> bool {
+        dir != root && dir.join("Cargo.toml").is_file()
+    }
+    for entry in walkdir::WalkDir::new(crate_dir)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_entry(|e| {
+            if !e.file_type().is_dir() || e.depth() == 0 {
+                return true;
+            }
+            let name = e.file_name().to_string_lossy();
+            name != "tests" && name != "target" && !is_nested_crate(e.path(), crate_dir)
+        })
+        .filter_map(Result::ok)
+    {
+        let path = entry.path();
+        if entry.file_type().is_file() && path.extension().is_some_and(|e| e == "proto") {
+            files.push(path.to_path_buf());
+        }
+    }
+    files.sort();
+    files.dedup();
+    files
 }
 
-/// Fingerprint of the capture product source: every `.rs` under `src/` plus the
-/// crate manifest, keyed by relative path and content.
+/// Fingerprint of the input crates in `dirs`, keyed by path relative to
+/// `base` and content.
 ///
-/// The shared bundle is a capture of the current product code, so a change to
-/// what `capture` writes must invalidate it even when the test-side world is
-/// untouched. Paths are sorted so the hash never depends on directory iteration
-/// order, and the bytes come from the one source tree every process reads — the
-/// bundle is published under a cross-process file lock, so all processes must
-/// agree on the key.
-fn capture_source_key(manifest_dir: &Path) -> u64 {
-    let mut files = Vec::new();
-    collect_rs_files(&manifest_dir.join("src"), &mut files);
-    files.push(manifest_dir.join("Cargo.toml"));
-    files.sort();
-
-    let mut bytes = Vec::new();
-    for file in files {
-        let rel = file
-            .strip_prefix(manifest_dir)
-            .expect("under the crate root");
-        bytes.extend_from_slice(rel.to_string_lossy().as_bytes());
-        bytes.push(0); // separator so path bytes cannot blend into content
-        let content =
-            std::fs::read(&file).unwrap_or_else(|e| panic!("read {}: {e}", file.display()));
-        bytes.extend_from_slice(&content);
+/// The shared bundle is a capture of the current product code, so a change
+/// to anything that reaches what `capture` writes must invalidate it even
+/// when the test-side world is untouched. Paths are sorted so the hash
+/// never depends on directory iteration order, and the bytes come from the
+/// one source tree every process reads — the bundle is published under a
+/// cross-process file lock, so all processes must agree on the key.
+fn inputs_key(base: &Path, dirs: &[PathBuf]) -> u64 {
+    use std::hash::Hasher;
+    let mut hasher = fnv::FnvHasher::default();
+    for dir in dirs {
+        for file in crate_input_files(dir) {
+            let rel = file.strip_prefix(base).unwrap_or(&file);
+            hasher.write(rel.to_string_lossy().as_bytes());
+            hasher.write(&[0]); // separator so path bytes cannot blend into content
+            let content =
+                std::fs::read(&file).unwrap_or_else(|e| panic!("read {}: {e}", file.display()));
+            hasher.write(&content);
+            hasher.write(&[0]);
+        }
     }
-    fnv1a(bytes)
+    hasher.finish()
+}
+
+/// The workspace root: the first ancestor of `start` whose manifest
+/// declares a workspace.
+fn workspace_root(start: &Path) -> PathBuf {
+    let mut dir = Some(start);
+    while let Some(current) = dir {
+        let manifest = current.join("Cargo.toml");
+        if let Ok(text) = std::fs::read_to_string(&manifest)
+            && text
+                .lines()
+                .map(str::trim)
+                .any(|l| l == "[workspace]" || l.starts_with("[workspace."))
+        {
+            return current.to_path_buf();
+        }
+        dir = current.parent();
+    }
+    panic!("no workspace manifest above {}", start.display());
 }
 
 /// A stable key for the tree a variant is built from.
@@ -279,26 +442,31 @@ fn capture_source_key(manifest_dir: &Path) -> u64 {
 /// added) the bundle is rebuilt rather than reusing a capture of the old world —
 /// a stale bundle is self-consistent, so `verify` would not notice it and only
 /// the assertions that assume the current world would silently drift. The
-/// second is over the capture product source, so a change to what `capture`
-/// writes invalidates the bundle even when the world is untouched. The format
-/// byte lets a future change to this fixture force a rebuild without touching
-/// either source.
+/// second is over every input crate the capture is linked from — the
+/// capture crate, its HTTP and hash crates, and each shared leaf in the
+/// path-dependency closure, manifests and build scripts included — so a
+/// change to what `capture` writes invalidates the bundle even when the
+/// world is untouched. The format byte lets a future change to this fixture
+/// force a rebuild without touching either source.
 fn bundle_source_key() -> String {
     // The format byte is part of the source key: a bundle published under an
     // older fixture layout or fingerprint rule is rebuilt, not reused.
-    const FORMAT: u32 = 4;
+    const FORMAT: u32 = 5;
+    let support_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     // This crate sits at `tools/capture/test-support`; the capture package root
     // is its parent. Deriving it here keeps the key identical in every test
     // process regardless of which binary reached the shim.
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let capture_dir = support_dir
         .parent()
         .expect("test-support crate sits under tools/capture");
     let world = fnv1a(
-        std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs"))
+        std::fs::read(support_dir.join("src/lib.rs"))
             .expect("read the shared fixture's own source"),
     );
-    let capture = capture_source_key(manifest_dir);
-    format!("{FORMAT}-{world:016x}-{capture:016x}")
+    let base = workspace_root(support_dir);
+    let dirs = input_crate_dirs(&[capture_dir.to_path_buf(), support_dir.to_path_buf()]);
+    let inputs = inputs_key(&base, &dirs);
+    format!("{FORMAT}-{world:016x}-{inputs:016x}")
 }
 
 /// A path into one capture written to a stable location on disk and shared by
@@ -2057,4 +2225,177 @@ fn respond(table: &Table, path: &str, query: &str, tag: Option<&str>) -> Option<
 /// because that is the spelling the recorded request URLs use.
 fn query_param(query: &str, key: &str) -> Option<String> {
     girpr_request_url::decoded_query_value(query, key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(root: &Path, rel: &str, content: &str) {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("create dirs");
+        std::fs::write(&path, content).expect("write fixture file");
+    }
+
+    /// A crate tree in a temp copy: a capture crate over a leaf, an `http`
+    /// crate and a leaf's own `hash` leaf, plus a dev-only crate nothing
+    /// shipped links. The names mirror the real layout's roles without
+    /// touching the real tree.
+    fn fixture_tree() -> (TempDir, PathBuf) {
+        let scratch = TempDir::new("gircap-inputs-key", "tree");
+        let ws = scratch.join("ws");
+        write(
+            &ws,
+            "capture/Cargo.toml",
+            "[package]\nname = \"capture\"\n[dependencies]\nleaf = { path = \"../leaf\" }\nhttp = { path = \"../http\" }\ngirpr-util-path = { path = \"../utilpath\" }\n[dev-dependencies]\ndevonly = { path = \"../devonly\" }\n",
+        );
+        write(&ws, "capture/src/lib.rs", "pub fn capture() {}\n");
+        write(
+            &ws,
+            "http/Cargo.toml",
+            "[package]\nname = \"http\"\n[dependencies]\n",
+        );
+        write(&ws, "http/src/lib.rs", "pub fn http() {}\n");
+        write(
+            &ws,
+            "leaf/Cargo.toml",
+            "[package]\nname = \"leaf\"\n[dependencies]\nhash = { path = \"../hash\" }\n",
+        );
+        write(&ws, "leaf/src/lib.rs", "pub fn leaf() {}\n");
+        write(&ws, "leaf/build.rs", "fn main() {}\n");
+        write(&ws, "leaf/schema.proto", "syntax = \"proto3\";\n");
+        write(
+            &ws,
+            "hash/Cargo.toml",
+            "[package]\nname = \"hash\"\n[dependencies]\n",
+        );
+        write(&ws, "hash/src/lib.rs", "pub fn hash() {}\n");
+        write(
+            &ws,
+            "utilpath/Cargo.toml",
+            "[package]\nname = \"util-path\"\n[dependencies]\n",
+        );
+        write(&ws, "utilpath/src/lib.rs", "pub fn util_path() {}\n");
+        write(
+            &ws,
+            "devonly/Cargo.toml",
+            "[package]\nname = \"devonly\"\n[dependencies]\n",
+        );
+        write(&ws, "devonly/src/lib.rs", "pub fn devonly() {}\n");
+        (scratch, ws)
+    }
+
+    fn key_of(ws: &Path) -> u64 {
+        let dirs = input_crate_dirs(&[ws.join("capture")]);
+        inputs_key(ws, &dirs)
+    }
+
+    /// The walk reaches every crate the capture is linked from — direct
+    /// deps, the crate whose name contains `path`, and a leaf's own leaf —
+    /// and stops at dev-only crates, whose bytes never reach a bundle.
+    #[test]
+    fn the_walk_reaches_the_linked_crates_and_stops_at_dev_only_ones() {
+        let (_scratch, ws) = fixture_tree();
+        let dirs = input_crate_dirs(&[ws.join("capture")]);
+        let names: Vec<String> = dirs
+            .iter()
+            .filter_map(|d| d.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .collect();
+        for expected in ["capture", "leaf", "http", "hash", "utilpath"] {
+            assert!(names.iter().any(|n| n == expected), "{names:?}");
+        }
+        assert!(
+            !names.iter().any(|n| n == "devonly"),
+            "a dev-only crate is not a bundle input: {names:?}"
+        );
+    }
+
+    /// Changing any linked crate — an HTTP transport crate, a digest leaf
+    /// below a leaf, a build script, a schema a build script compiles, a
+    /// manifest — changes the key, so the next capture is rebuilt instead
+    /// of reusing a bundle the old code wrote. A change confined to a
+    /// dev-only crate does not.
+    #[test]
+    fn a_change_in_any_linked_crate_changes_the_key() {
+        let (_scratch, ws) = fixture_tree();
+        let mut previous = key_of(&ws);
+        for (rel, content) in [
+            ("http/src/lib.rs", "pub fn http() { /* changed */ }\n"),
+            ("hash/src/lib.rs", "pub fn hash() { /* changed */ }\n"),
+            ("leaf/schema.proto", "syntax = \"proto3\"; // changed\n"),
+            ("leaf/build.rs", "fn main() { /* changed */ }\n"),
+            (
+                "leaf/Cargo.toml",
+                "[package]\nname = \"leaf\"\nversion = \"0\"\n[dependencies]\nhash = { path = \"../hash\" }\n",
+            ),
+            ("capture/src/lib.rs", "pub fn capture() { /* changed */ }\n"),
+        ] {
+            write(&ws, rel, content);
+            let now = key_of(&ws);
+            assert_ne!(now, previous, "changing {rel} must change the key");
+            previous = now;
+        }
+        write(
+            &ws,
+            "devonly/src/lib.rs",
+            "pub fn devonly() { /* changed */ }\n",
+        );
+        assert_eq!(
+            key_of(&ws),
+            previous,
+            "a dev-only crate is not linked into the capture, so its change \
+             cannot reach the bundle"
+        );
+    }
+
+    /// The real tree: the walk over this workspace's own manifests reaches
+    /// the crates whose bytes the bundle is made of. This pins the scan
+    /// against the manifest spellings in use — a `path` key on the naming
+    /// line, a crate whose name contains `path` — so a manifest restyle
+    /// that the scan stopped understanding fails here instead of silently
+    /// shrinking the key.
+    #[test]
+    fn the_walk_over_the_real_tree_reaches_the_capture_inputs() {
+        let support_dir = Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf();
+        let capture_dir = support_dir
+            .parent()
+            .expect("test-support sits under tools/capture")
+            .to_path_buf();
+        let dirs = input_crate_dirs(&[capture_dir, support_dir]);
+        let names: Vec<String> = dirs
+            .iter()
+            .filter_map(|d| d.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .collect();
+        for expected in [
+            "capture",
+            "http",
+            "hash",
+            "test-support",
+            "log",
+            "report-core",
+            "proto",
+            "time",
+            "digest",
+            "tempdir",
+            "util-path",
+            "util-ini",
+        ] {
+            assert!(
+                names.iter().any(|n| n == expected),
+                "the input walk must reach {expected}: {names:?}"
+            );
+        }
+        for dir in &dirs {
+            assert!(
+                dir.join("Cargo.toml").is_file(),
+                "every walked dir is a crate: {}",
+                dir.display()
+            );
+            assert!(
+                dir.join("src").is_dir(),
+                "every walked crate has sources: {}",
+                dir.display()
+            );
+        }
+    }
 }
