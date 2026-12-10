@@ -170,11 +170,9 @@ fn scan_for_bundles(root: &Path) -> Vec<PathBuf> {
 /// asking the tool that owns the layout.
 fn gircap_list(root: &Path) -> Option<Vec<PathBuf>> {
     let exe = gircap_exe()?;
-    let out = std::process::Command::new(exe)
-        .args(["list", "--root"])
-        .arg(root)
-        .output()
-        .ok()?;
+    let mut cmd = std::process::Command::new(exe);
+    common::clear_spawn_env(&mut cmd, &[]);
+    let out = cmd.args(["list", "--root"]).arg(root).output().ok()?;
     if !out.status.success() {
         return None;
     }
@@ -274,7 +272,12 @@ async fn assert_bundle_verifies(bundle: &Bundle) {
         );
         return;
     };
-    let out = tokio::process::Command::new(&exe)
+    let mut cmd = tokio::process::Command::new(&exe);
+    cmd.env_clear();
+    for (k, v) in common::cleared_spawn_envs(std::env::vars_os(), &[]) {
+        cmd.env(k, v);
+    }
+    let out = cmd
         .args(["verify", "--artifact"])
         .arg(&bundle.root)
         .output()

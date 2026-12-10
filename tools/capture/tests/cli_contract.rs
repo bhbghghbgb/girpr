@@ -24,6 +24,7 @@
 use std::process::Command;
 
 use girpr_tempdir::TempDir;
+use girpr_tempdir::test_support::clear_spawn_env;
 
 /// The binary under test. Cargo points this at the built `gircap` executable
 /// for this package's integration tests, under both `cargo test` and
@@ -68,8 +69,14 @@ struct Run {
     stderr: String,
 }
 
+/// Every spawn in this file runs on the cleared spawn environment: a shell
+/// that exported `GIRCAP_LOG_FILE`, `GIRCAP_LOG_FILE_LEVEL` or `RUST_LOG`
+/// must not change a spawned run under either runner. A case that needs one
+/// of those variables pins it explicitly (see the `RUST_LOG` cases below).
 fn run_owned(argv: &[String]) -> Run {
-    let out = Command::new(bin())
+    let mut cmd = Command::new(bin());
+    clear_spawn_env(&mut cmd, &[]);
+    let out = cmd
         .args(argv)
         .output()
         .unwrap_or_else(|e| panic!("running {argv:?}: {e}"));
@@ -180,7 +187,9 @@ fn a_non_unicode_output_path_reports_instead_of_panicking() {
         OsString::from_wide(&[0xD800]),
     ];
     argv.extend(OFFLINE.iter().map(OsString::from));
-    let out = Command::new(bin())
+    let mut cmd = Command::new(bin());
+    clear_spawn_env(&mut cmd, &[]);
+    let out = cmd
         .args(&argv)
         .output()
         .expect("the binary spawns with a non-Unicode argument");
@@ -463,11 +472,9 @@ fn rust_log_does_not_reach_the_log_file() {
     let log = dir.join("run.ndjson");
 
     let argv = offline_capture(&["--log-level", "error", "--log-file", log.to_str().unwrap()]);
-    let out = Command::new(bin())
-        .args(&argv)
-        .env("RUST_LOG", "warn")
-        .output()
-        .expect("spawn");
+    let mut cmd = Command::new(bin());
+    clear_spawn_env(&mut cmd, &[("RUST_LOG", "warn")]);
+    let out = cmd.args(&argv).output().expect("spawn");
     assert_eq!(out.status.code(), Some(2));
 
     let text = std::fs::read_to_string(&log).expect("log written");
@@ -484,11 +491,9 @@ fn rust_log_does_not_reach_the_log_file() {
 /// level is `--log-level`, and `RUST_LOG` only adds to it.
 #[test]
 fn an_unrelated_rust_log_does_not_silence_the_capture() {
-    let out = Command::new(bin())
-        .args(offline_capture(&[]))
-        .env("RUST_LOG", "reqwest=debug")
-        .output()
-        .expect("spawn");
+    let mut cmd = Command::new(bin());
+    clear_spawn_env(&mut cmd, &[("RUST_LOG", "reqwest=debug")]);
+    let out = cmd.args(offline_capture(&[])).output().expect("spawn");
     assert_eq!(out.status.code(), Some(2));
 
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();

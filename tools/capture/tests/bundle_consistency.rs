@@ -78,7 +78,9 @@ struct Run {
 }
 
 fn run(args: &[&str]) -> Run {
-    let out = Command::new(bin())
+    let mut cmd = Command::new(bin());
+    girpr_tempdir::test_support::clear_spawn_env(&mut cmd, &[]);
+    let out = cmd
         .args(args)
         .output()
         .unwrap_or_else(|e| panic!("running {args:?}: {e}"));

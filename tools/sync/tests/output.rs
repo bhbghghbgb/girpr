@@ -39,16 +39,13 @@ impl Run {
 }
 
 fn run(args: &[String]) -> Run {
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_girsync"))
-        .args(args)
-        .env("GIRSYNC_TEST_CACHE", "memory")
-        // A sibling `run_args_logged` may be holding a process-wide
-        // `GIRSYNC_LOG_FILE_LEVEL` for its gated run; a child spawned alongside
-        // it must not inherit that level. Nextest's process isolation made
-        // this impossible; threaded `cargo test` does not.
-        .env_remove("GIRSYNC_LOG_FILE_LEVEL")
-        .output()
-        .expect("spawn girsync");
+    // The child runs on the cleared spawn environment with the cache backend
+    // pinned, so neither a shell export nor a sibling in-process run's
+    // settings can reach it: `GIRSYNC_LOG_FILE(_LEVEL)` and `RUST_LOG` are
+    // dropped unless a case pins them.
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_girsync"));
+    common::clear_spawn_env(&mut cmd, &[("GIRSYNC_TEST_CACHE", "memory")]);
+    let out = cmd.args(args).output().expect("spawn girsync");
     Run {
         code: out.status.code().expect("girsync exits with a code"),
         records: parse_ndjson(&out.stdout),
@@ -728,10 +725,13 @@ fn an_unrelated_rust_log_adds_to_the_console_without_silencing_it() {
     // by `init_tracing` itself, which a scoped `subscriber_for` (builds the
     // stack but does not run `init_tracing`) cannot render. Falling back keeps
     // that assertion exact rather than rewriting it around a different event.
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_girsync"))
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_girsync"));
+    common::clear_spawn_env(
+        &mut cmd,
+        &[("RUST_LOG", "redb=debug"), ("GIRSYNC_TEST_CACHE", "memory")],
+    );
+    let out = cmd
         .args(compare_args(&src, &dst, &[]))
-        .env("RUST_LOG", "redb=debug")
-        .env("GIRSYNC_TEST_CACHE", "memory")
         .output()
         .expect("spawn girsync");
     assert_eq!(out.status.code(), Some(4));
@@ -746,10 +746,13 @@ fn an_unrelated_rust_log_adds_to_the_console_without_silencing_it() {
     );
 
     // And the flag still decides that level, even with the environment set.
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_girsync"))
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_girsync"));
+    common::clear_spawn_env(
+        &mut cmd,
+        &[("RUST_LOG", "redb=debug"), ("GIRSYNC_TEST_CACHE", "memory")],
+    );
+    let out = cmd
         .args(compare_args(&src, &dst, &["--log-level", "debug"]))
-        .env("RUST_LOG", "redb=debug")
-        .env("GIRSYNC_TEST_CACHE", "memory")
         .output()
         .expect("spawn girsync");
     assert_eq!(out.status.code(), Some(4));

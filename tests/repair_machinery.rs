@@ -245,11 +245,12 @@ impl Rig {
             level.as_str().into(),
         ];
         all.extend(args.iter().map(|s| s.to_string()));
-        let out = tokio::process::Command::new(env!("CARGO_BIN_EXE_girpr"))
-            .args(&all)
-            .output()
-            .await
-            .expect("spawn girpr");
+        let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_girpr"));
+        cmd.env_clear();
+        for (k, v) in crate::common::cleared_spawn_envs(std::env::vars_os(), &[]) {
+            cmd.env(k, v);
+        }
+        let out = cmd.args(&all).output().await.expect("spawn girpr");
         crate::common::remove_run_lock_for_args(&all);
         let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
         let stderr = String::from_utf8_lossy(&out.stderr).into_owned();

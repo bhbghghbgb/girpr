@@ -339,3 +339,134 @@ pub fn sync_mtime(source: &Path, target: &Path) {
         .set_modified(mtime)
         .unwrap();
 }
+
+// ---------------------------------------------------------------------------
+// The environment a spawned binary under test gets
+// ---------------------------------------------------------------------------
+
+/// The parent variables a spawned binary under test inherits.
+///
+/// `PATH` and `SystemRoot` are process-spawn mechanics, not program inputs:
+/// the child is launched by absolute path, but helper lookups and OS loaders
+/// still consult them. The three `*_TEST_*` names are the test runner's own
+/// hooks (`.config/nextest-test-env`): they reach spawned suites deliberately,
+/// because the suites that spawn binaries may not lower their own fsyncs the
+/// way an in-process suite injects hooks. Everything else — endpoint
+/// overrides, log-file variables, `RUST_LOG`, any other shell export — stays
+/// behind: a shell that exported one must not change what a spawned binary's
+/// run does. A case that needs such a variable names it as a pin instead.
+const SPAWN_FORWARDED: &[&str] = &[
+    "PATH",
+    "SystemRoot",
+    "GIRPR_TEST_NO_FSYNC",
+    "GIRSYNC_TEST_DURABILITY",
+    "GIRSYNC_TEST_NO_FSYNC",
+];
+
+/// The environment for a spawned binary under test: the forwarded parent
+/// variables ([`SPAWN_FORWARDED`]) plus `pins`, which replace any forwarded
+/// variable they name. Nothing else from `parent` survives.
+///
+/// Pure, so the forwarding rule is pinned against a synthetic parent rather
+/// than against whatever shell happened to launch the test runner — under
+/// either runner the parent is the runner's own environment, which is
+/// exactly what must not leak through.
+pub fn cleared_spawn_envs<I>(
+    parent: I,
+    pins: &[(&str, &str)],
+) -> Vec<(std::ffi::OsString, std::ffi::OsString)>
+where
+    I: IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+{
+    let forwarded = |name: &std::ffi::OsStr| {
+        name.to_str()
+            .is_some_and(|n| SPAWN_FORWARDED.iter().any(|f| f.eq_ignore_ascii_case(n)))
+    };
+    let mut out: Vec<(std::ffi::OsString, std::ffi::OsString)> =
+        parent.into_iter().filter(|(k, _)| forwarded(k)).collect();
+    for (key, value) in pins {
+        out.retain(|(k, _)| !k.to_string_lossy().eq_ignore_ascii_case(key));
+        out.push((
+            std::ffi::OsString::from(*key),
+            std::ffi::OsString::from(*value),
+        ));
+    }
+    out
+}
+
+/// Clear `cmd`'s environment and refill it with [`cleared_spawn_envs`] over
+/// this process's environment — the `std::process::Command` form of the
+/// rule. A caller with a `tokio` command applies the same vector itself.
+pub fn clear_spawn_env(cmd: &mut std::process::Command, pins: &[(&str, &str)]) {
+    cmd.env_clear();
+    for (key, value) in cleared_spawn_envs(std::env::vars_os(), pins) {
+        cmd.env(key, value);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+
+    /// The forwarding rule, stated against a synthetic parent: spawn
+    /// mechanics and the runner's test hooks survive, program inputs do not,
+    /// and a pin replaces what it names instead of sitting beside it.
+    #[test]
+    fn cleared_spawn_envs_forward_only_spawn_mechanics_and_pins() {
+        let parent = [
+            ("GIRPR_HYP_BASE", "garbage-not-a-url"),
+            ("GIRPR_SOPHON_BASE", "garbage-not-a-url"),
+            ("GIRPR_LOG_FILE", "somewhere.log"),
+            ("GIRPR_LOG_FILE_LEVEL", "error"),
+            ("GIRCAP_LOG_FILE", "somewhere.log"),
+            ("GIRSYNC_LOG_FILE_LEVEL", "error"),
+            ("GIRSYNC_TEST_CACHE", "memory"),
+            ("GIRSYNC_CACHE_SIZE_MIB", "4096"),
+            ("RUST_LOG", "debug"),
+            ("PATH", "/usr/bin"),
+            ("SystemRoot", r"C:\Windows"),
+            ("GIRPR_TEST_NO_FSYNC", "1"),
+            ("GIRSYNC_TEST_DURABILITY", "none"),
+            ("GIRSYNC_TEST_NO_FSYNC", "1"),
+            ("SOME_SHELL_EXPORT", "1"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (OsString::from(k), OsString::from(v)))
+        .collect::<Vec<_>>();
+
+        let got = cleared_spawn_envs(parent.clone(), &[("RUST_LOG", "warn")]);
+        assert_eq!(
+            got,
+            vec![
+                (OsString::from("PATH"), OsString::from("/usr/bin")),
+                (OsString::from("SystemRoot"), OsString::from(r"C:\Windows")),
+                (OsString::from("GIRPR_TEST_NO_FSYNC"), OsString::from("1")),
+                (
+                    OsString::from("GIRSYNC_TEST_DURABILITY"),
+                    OsString::from("none")
+                ),
+                (OsString::from("GIRSYNC_TEST_NO_FSYNC"), OsString::from("1")),
+                (OsString::from("RUST_LOG"), OsString::from("warn")),
+            ],
+            "only spawn mechanics and the runner's hooks are forwarded; \
+             every program input stays behind unless a case pins it"
+        );
+
+        // A pin that names a forwarded variable replaces it, in place of a
+        // second entry the child would resolve unpredictably.
+        let got = cleared_spawn_envs(parent, &[("path", "/pinned")]);
+        let paths: Vec<&OsString> = got
+            .iter()
+            .filter(|(k, _)| k.to_string_lossy().eq_ignore_ascii_case("PATH"))
+            .map(|(k, _)| k)
+            .collect();
+        assert_eq!(paths.len(), 1, "one PATH entry, got {got:?}");
+        assert!(
+            got.iter().any(|(k, v)| {
+                k.to_string_lossy().eq_ignore_ascii_case("PATH") && v == "/pinned"
+            }),
+            "the pin wins over the forwarded parent value: {got:?}"
+        );
+    }
+}

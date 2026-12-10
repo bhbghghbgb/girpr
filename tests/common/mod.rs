@@ -27,7 +27,7 @@ pub use girpr_test_fixtures::{
 // Console captures are compared as plain text. The escape grammar belongs to
 // the tempdir test-support leaf; re-exporting it here keeps every call site's
 // `common::strip_ansi(..)` spelling unchanged.
-pub use girpr_tempdir::test_support::{set_mtime, strip_ansi};
+pub use girpr_tempdir::test_support::{clear_spawn_env, cleared_spawn_envs, set_mtime, strip_ansi};
 
 // The facade-coupled glue, also compiled once in its library.
 pub use girpr_test_support::{
@@ -77,6 +77,11 @@ pub enum StdoutPolicy {
 /// library tests inject `RunCtx::hyp_base_override` directly, which proves
 /// nothing about whether a flag reaches `HypClient`.
 ///
+/// The child's environment is cleared first and refilled by
+/// [`cleared_spawn_envs`]: the caller's `env` pairs are pins on a controlled
+/// base, so a shell that exported `GIRPR_HYP_BASE`, `GIRPR_LOG_FILE` or
+/// `RUST_LOG` cannot change what a spawned run does under either runner.
+///
 /// Async on purpose: a blocking `Command` inside `#[tokio::test]` would occupy
 /// the single runtime thread the mock server needs to answer on. `A` is generic
 /// so both the `&[&str]` call sites and the ones that build `Vec<String>` argv
@@ -87,10 +92,11 @@ pub async fn run_binary_with<A: AsRef<str> + AsRef<std::ffi::OsStr>>(
     stdout_policy: StdoutPolicy,
 ) -> (i32, String, String) {
     let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_girpr"));
-    cmd.args(args);
-    for (k, v) in env {
+    cmd.env_clear();
+    for (k, v) in cleared_spawn_envs(std::env::vars_os(), env) {
         cmd.env(k, v);
     }
+    cmd.args(args);
     let (status, stdout, stderr) = match stdout_policy {
         StdoutPolicy::Captured => {
             let out = cmd.output().await.expect("run girpr");

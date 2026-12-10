@@ -39,9 +39,21 @@ use girpr_tempdir::TempDir;
 use predicates::prelude::*;
 
 use crate::common::{
-    MockOpts, MockServer, PLAN_SCAN_BYTES_KEY, StdoutPolicy, build_fixture, read_game_file,
-    run_binary_with, strip_ansi, temp_dir, write_game_file,
+    MockOpts, MockServer, PLAN_SCAN_BYTES_KEY, StdoutPolicy, build_fixture, cleared_spawn_envs,
+    read_game_file, run_binary_with, strip_ansi, temp_dir, write_game_file,
 };
+
+/// Give `command` the cleared spawn environment ([`cleared_spawn_envs`],
+/// with the caller's `pins` on top): a shell that exported `GIRPR_HYP_BASE`,
+/// `GIRPR_LOG_FILE` or `RUST_LOG` must not change a spawned run's behaviour
+/// under either runner, and a case that needs one of those variables names
+/// it as a pin instead of relying on the ambient export.
+fn apply_cleared_env(command: &mut assert_cmd::Command, pins: &[(&str, &str)]) {
+    command.env_clear();
+    for (k, v) in cleared_spawn_envs(std::env::vars_os(), pins) {
+        command.env(k, v);
+    }
+}
 
 /// Spawn the binary and hand its captured output to the caller's assertions.
 ///
@@ -52,8 +64,10 @@ use crate::common::{
 fn run(args: &[&str]) -> Assert {
     let scratch = TempDir::new("girpr_cli", "post_parse");
     let log = scratch.join("run.log");
-    assert_cmd::Command::cargo_bin("girpr")
-        .expect("the girpr binary is built for integration tests")
+    let mut command = assert_cmd::Command::cargo_bin("girpr")
+        .expect("the girpr binary is built for integration tests");
+    apply_cleared_env(&mut command, &[]);
+    command
         .args(args)
         .args([
             "--log-file",
@@ -499,8 +513,10 @@ fn empty_game_path_is_exit_one_and_touches_nothing() {
         ("", "--game-path"),
         ("   ", "--game-path must not be empty"),
     ] {
-        assert_cmd::Command::cargo_bin("girpr")
-            .expect("the girpr binary is built for integration tests")
+        let mut command = assert_cmd::Command::cargo_bin("girpr")
+            .expect("the girpr binary is built for integration tests");
+        apply_cleared_env(&mut command, &[]);
+        command
             .current_dir(&cwd)
             .args(["--game-path", value, "--biz", "hk4e_global"])
             .args(["--log-file", log_arg])
@@ -596,18 +612,15 @@ fn invalid_endpoint_bases_exit_one_fast_and_name_their_source() {
     for (label, extra, env, needles) in cases {
         let mut command =
             assert_cmd::Command::cargo_bin("girpr").expect("the girpr binary is built");
+        // The runner's own GIRPR_*_BASE (if any) must not leak into the
+        // flag cases: the cleared spawn environment drops both, and the env
+        // cases set theirs explicitly as pins below.
+        apply_cleared_env(&mut command, env);
         command
             .current_dir(&game)
-            // The runner's own GIRPR_*_BASE (if any) must not leak into the
-            // flag cases; the env cases set theirs explicitly below.
-            .env_remove("GIRPR_HYP_BASE")
-            .env_remove("GIRPR_SOPHON_BASE")
             .args(["--game-path", &game_arg, "--biz", "hk4e_global"])
             .args(["--log-file", log_arg])
             .args(*extra);
-        for (key, value) in *env {
-            command.env(key, value);
-        }
         let started = std::time::Instant::now();
         let assert = command.assert().code(1);
         let elapsed = started.elapsed();
@@ -643,10 +656,11 @@ fn a_non_utf8_env_base_exits_one_naming_the_variable() {
     let log = log_dir.join("run.log");
     let log_arg = log.to_str().expect("the scratch path is utf-8");
 
-    let assert = assert_cmd::Command::cargo_bin("girpr")
-        .expect("the girpr binary is built for integration tests")
+    let mut command = assert_cmd::Command::cargo_bin("girpr")
+        .expect("the girpr binary is built for integration tests");
+    apply_cleared_env(&mut command, &[]);
+    let assert = command
         .current_dir(&game)
-        .env_remove("GIRPR_SOPHON_BASE")
         .env("GIRPR_HYP_BASE", &bad)
         .args(["--game-path", &game_arg, "--biz", "hk4e_global"])
         .args(["--log-file", log_arg])
@@ -1259,8 +1273,10 @@ fn log_levels_and_rust_log_are_applied_to_the_two_sinks() {
 fn the_log_file_announcement_reaches_the_process() {
     let scratch = TempDir::new("girpr_cli_logfile", "process_smoke");
     let name = "girpr-process-smoke.log";
-    let assert = assert_cmd::Command::cargo_bin("girpr")
-        .expect("the girpr binary is built for integration tests")
+    let mut command = assert_cmd::Command::cargo_bin("girpr")
+        .expect("the girpr binary is built for integration tests");
+    apply_cleared_env(&mut command, &[]);
+    let assert = command
         .args(LOG_BASE_ARGS)
         .args(["--log-file", name, "--log-level", "error"])
         .current_dir(&scratch)
