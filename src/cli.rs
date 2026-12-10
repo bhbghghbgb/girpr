@@ -1253,8 +1253,7 @@ mod tests {
             let err = Args::try_parse_from(["girpr", "--game-path", dir.as_str(), "--resume"])
                 .expect("the record itself parses")
                 .into_ctx()
-                .err()
-                .expect("contradictory recorded modes must be refused")
+                .expect_err("contradictory recorded modes must be refused")
                 .to_string();
             assert!(
                 err.contains("mutually exclusive"),
