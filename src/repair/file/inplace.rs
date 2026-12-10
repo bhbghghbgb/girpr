@@ -1309,6 +1309,37 @@ mod tests {
         }
     }
 
+    /// A dry run opens the target read-only, and a read-only open of a
+    /// special file blocks: a present non-regular target is refused before
+    /// the open, so the attempt falls back instead of parking the slot.
+    /// A directory is the portable stand-in; the FIFO itself is pinned on
+    /// Unix in the scan and temp suites.
+    #[test]
+    fn a_dry_run_never_opens_a_non_regular_target() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_inplace", "dry_run_non_regular");
+        let target = dir.join("foo.dat");
+        std::fs::create_dir_all(&target).unwrap();
+        let file = PlannedFile {
+            rel: "foo.dat".into(),
+            size: 10,
+            md5: Md5::EMPTY.to_hex(),
+            url_prefix: Arc::from(""),
+            chunks: Vec::new(),
+        };
+        let mut ctx = test_ctx(None);
+        ctx.dry_run = true;
+        match open_and_scan(&ctx, FileId::new(0), &file, &target, &[], &[], &[]) {
+            Ok(OpenScan::Finished(Inplace::Unavailable(reason))) => {
+                assert!(
+                    reason.contains("not a regular file"),
+                    "the reason names the refusal: {reason}"
+                );
+            }
+            Ok(_) => panic!("a directory must not open for a dry run"),
+            Err(e) => panic!("a non-regular target falls back, not fails: {e:#}"),
+        }
+    }
+
     /// A target that disappeared between the open and the delete still gives
     /// discard mode what it asked for.
     #[test]

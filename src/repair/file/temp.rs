@@ -100,9 +100,15 @@ pub(super) async fn attempt_temp(
     //
     // The stat is only paid when a scan report exists. Without one the guard
     // cannot produce a verdict, so the common repair case goes straight to the
-    // single-handle gate below instead of paying a wasted stat first.
+    // single-handle gate below instead of paying a wasted stat first. A
+    // present non-regular target is never reused: its length/mtime can
+    // coincide with an intact scan (a special file's mtime is whatever it
+    // is), and the single-handle gate below is what reports it as present
+    // but unreadable, so the file is repaired through the rename.
     if ctx.scan.is_some()
-        && let Some(verdict) = reusable_verdict(ctx, file_id, file, std::fs::metadata(final_path))
+        && let stat @ Ok(_) = std::fs::metadata(final_path)
+        && stat.as_ref().is_ok_and(|m| m.is_file())
+        && let Some(verdict) = reusable_verdict(ctx, file_id, file, stat)
     {
         // The reused verdict skips only on a full declaration match: its
         // scanned length must be the declared size, as the fresh gate below
@@ -2779,6 +2785,67 @@ mod tests {
             "a same-length wrong-digest target must go to repair, not skip"
         );
         assert!(!tmp.exists(), "dry run never opens a temp file");
+    }
+
+    /// A non-regular target is never skipped from a reused verdict, even
+    /// when a directory's length and mtime coincide with an intact scan at
+    /// the declared zero size: the verdict guard proves only that the stat
+    /// still matches, and a directory is not the declared file. The gate
+    /// reports the path as present but unreadable and the file needs repair.
+    #[tokio::test]
+    async fn a_non_regular_target_is_not_skipped_from_a_reused_verdict() {
+        use crate::repair::scan::ScanReport;
+        use crate::test_support::stamp_ago;
+        use girpr_chunk_verify::Verdict;
+
+        let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "verdict_non_regular");
+        let path = dir.join("f.dat");
+        let tmp = dir.join("f.dat_tmp");
+        std::fs::create_dir_all(&path).unwrap();
+        let Some(stamp) = stamp_ago(std::time::Duration::from_secs(24 * 60 * 60)) else {
+            return;
+        };
+        std::fs::set_times(&path, std::fs::FileTimes::new().set_modified(stamp)).unwrap();
+        let recorded = std::fs::metadata(&path).unwrap().modified().unwrap();
+
+        let file = PlannedFile {
+            rel: "f.dat".into(),
+            size: 0,
+            md5: Md5::EMPTY.to_hex(),
+            url_prefix: Arc::from(""),
+            chunks: Vec::new(),
+        };
+        let verdict = Verdict {
+            file_md5: Md5::EMPTY,
+            dest_ok: Vec::new(),
+            source_ok: Vec::new(),
+            file_len: 0,
+            modified: Some(recorded),
+        };
+        let plan = RepairPlan::from_files("", vec![file.clone()]);
+        let report =
+            ScanReport::for_test_at(&plan, vec![Some(verdict)], std::time::SystemTime::now());
+        let mut ctx = test_ctx();
+        ctx.plan = Arc::new(plan);
+        ctx.scan = Some(Arc::new(report));
+        ctx.dry_run = true;
+
+        let base = crate::sophon::stream::url_base("http://chunk.test/build").expect("base url");
+        let outcome = attempt_temp(
+            &ctx,
+            FileId::new(0),
+            &file,
+            &base,
+            &tmp,
+            &path,
+            &mut FileWrites::default(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            matches!(outcome, Inplace::DryRun),
+            "a non-regular target must go to repair, not skip from a reused verdict"
+        );
     }
 
     /// The gate's length probe and its hash read the same handle. A file

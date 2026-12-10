@@ -28,8 +28,22 @@ pub(super) fn open_inplace(ctx: &FileCtx, path: &std::path::Path) -> Result<Opti
     if ctx.dry_run {
         // A dry run changes nothing: no file is created and no attribute is
         // cleared. Reading is all it needs.
-        if !path.exists() {
-            return Ok(None);
+        // Stat before opening, as at the other read sites: a read-only open
+        // of a special file blocks until a writer appears, so a present
+        // non-regular target fails here instead of parking the slot. The
+        // error travels as an unopenable target, and the caller reports the
+        // dry run through the fallback path.
+        match std::fs::metadata(path) {
+            Ok(m) if !m.is_file() => {
+                anyhow::bail!("{} is not a regular file", path.display());
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(None);
+            }
+            Err(e) => {
+                return Err(e).with_context(|| format!("open {}", path.display()));
+            }
         }
         let f = File::open(path).with_context(|| format!("open {}", path.display()))?;
         return Ok(Some(f));

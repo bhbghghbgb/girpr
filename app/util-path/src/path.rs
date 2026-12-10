@@ -504,6 +504,23 @@ impl PathRoot {
                     prefixes.push(prefix.clone());
                 }
             }
+        } else {
+            // The parent does not spell under the base (a case-fold or a
+            // trailing separator can make the spellings differ): walk the
+            // parent's own prefixes from the base's depth down, so a link
+            // swapped in at any depth still discards the entry.
+            let base_depth = self.base.components().count();
+            let mut cur = PathBuf::new();
+            for (depth, comp) in parent.components().enumerate() {
+                if comp.as_os_str().is_empty() {
+                    cur.push(comp.as_os_str());
+                    continue;
+                }
+                cur.push(comp.as_os_str());
+                if depth + 1 > base_depth {
+                    prefixes.push(cur.clone());
+                }
+            }
         }
         for (index, prefix) in prefixes.iter().enumerate() {
             let Ok(md) = std::fs::symlink_metadata(prefix) else {
@@ -1630,6 +1647,30 @@ mod tests {
             got.is_err(),
             "a cached missing parent must not vouch for a junction created afterwards: {got:?}"
         );
+    }
+
+    /// A deeper cached parent is rechecked from the base down, not only at
+    /// its own last component: replacing the top directory of a cached
+    /// two-level parent with a junction discards the deeper entry too.
+    #[cfg(windows)]
+    #[test]
+    fn a_cached_deeper_parent_is_rechecked_when_its_top_becomes_a_junction() {
+        let outside = girpr_tempdir::TempDir::new("girpr_test_path_root", "swap_deep_out");
+        let dir = girpr_tempdir::TempDir::new("girpr_test_path_root", "swap_deep_in");
+        std::fs::create_dir_all(dir.join("game/sub")).unwrap();
+        let root = PathRoot::new(&dir).unwrap();
+        assert!(root.join("game/sub/a.dat").is_ok());
+
+        std::fs::remove_dir(dir.join("game/sub")).unwrap();
+        std::fs::remove_dir(dir.join("game")).unwrap();
+        let game_link = dir.join("game");
+        try_junction_dir(&outside, &game_link).expect("this host already created one junction");
+        let got = root.join("game/sub/a.dat");
+        assert!(
+            got.is_err(),
+            "a cached deeper parent must not vouch after its top became a junction: {got:?}"
+        );
+        assert!(!outside.join("sub").exists());
     }
 
     /// The base itself is a checked component when it was not a link at
