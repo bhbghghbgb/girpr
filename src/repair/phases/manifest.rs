@@ -235,7 +235,10 @@ impl<'a> ManifestFetches<'a> {
 /// two layers must stay in step; if the plan build's filters move, this
 /// mirror moves with them.
 struct LatestManifestContent<'a> {
-    blacklist: &'a HashSet<String>,
+    /// The blacklist, keyed with `path_key` like the plan build's filter and
+    /// the purge keep set, so all three answer to one spelling rule where
+    /// the filesystem folds case.
+    blacklist: HashSet<String>,
     scope: &'a PathScope,
     seen_paths: HashSet<String>,
     /// Chunk id -> the identity every entry carrying that id must agree on:
@@ -245,9 +248,12 @@ struct LatestManifestContent<'a> {
 }
 
 impl<'a> LatestManifestContent<'a> {
-    fn new(blacklist: &'a HashSet<String>, scope: &'a PathScope) -> Self {
+    fn new(blacklist: &HashSet<String>, scope: &'a PathScope) -> Self {
         Self {
-            blacklist,
+            blacklist: blacklist
+                .iter()
+                .map(|r| crate::util::path::path_key(r))
+                .collect(),
             scope,
             seen_paths: HashSet::new(),
             chunk_identities: HashMap::new(),
@@ -266,9 +272,10 @@ impl<'a> LatestManifestContent<'a> {
             let Ok(rel) = crate::util::clean_rel(&f.file) else {
                 continue;
             };
-            if self.blacklist.contains(&rel)
+            let key = crate::util::path::path_key(&rel);
+            if self.blacklist.contains(&key)
                 || !self.scope.is_visible(&rel)
-                || !self.seen_paths.insert(crate::util::path::path_key(&rel))
+                || !self.seen_paths.insert(key)
             {
                 continue;
             }
@@ -1487,6 +1494,24 @@ mod tests {
         validator
             .validate(&[bad()])
             .expect("a blacklisted entry cannot refuse the run");
+
+        // A case variant of the blacklisted path, spelled neither as the
+        // blacklist entry nor in its folded form: it is excluded exactly
+        // where `path_key` folds, and judged like any other entry on a
+        // case-sensitive host.
+        let variant_blacklist: HashSet<String> = ["GAME/BAD.DAT".to_string()].into_iter().collect();
+        let mut validator = LatestManifestContent::new(&variant_blacklist, &open_scope);
+        let variant = vfile("Game/Bad.Dat", 64, vec![vchunk("c1", "junk", 0, -1, 64)]);
+        if cfg!(windows) {
+            validator
+                .validate(&[variant])
+                .expect("a case-variant blacklisted entry cannot refuse the run");
+        } else {
+            assert!(
+                validator.validate(&[variant]).is_err(),
+                "a distinct case-sensitive path is judged, not excluded"
+            );
+        }
 
         let scope = PathScope::new(&["game/keep.dat".to_string()], &[]).expect("scope compiles");
         let empty_blacklist = HashSet::new();

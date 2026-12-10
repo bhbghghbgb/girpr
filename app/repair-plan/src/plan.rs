@@ -418,8 +418,11 @@ pub fn validate_chunk_ranges(file: &PlannedFile) -> Result<()> {
 ///
 /// A blacklisted path leaves the **work list** here but does not leave the
 /// expected install: the facade's `purge::plan_purge` receives the same
-/// blacklist as a keep input, so a correctly spelled entry can never be
-/// deleted by `--purge-*` (docs/01: blacklisted entries are never deleted).
+/// blacklist as a keep input, so a blacklisted entry can never be deleted
+/// by `--purge-*` (docs/01: blacklisted entries are never deleted). The
+/// blacklist is keyed with `path_key`, the same fold the purge keep set
+/// uses, so exclusion and keeping answer to one spelling rule where the
+/// filesystem folds case.
 ///
 /// A path outside `scope` is dropped **here**, before the plan exists, so
 /// `plan_file_count`, the unit executor and `expected_rels()` all see the same
@@ -431,6 +434,10 @@ pub fn build_plan(
     latest_tag: &str,
     scope: &PathScope,
 ) -> Result<RepairPlan> {
+    // Fold the blacklist once, mirroring `PurgeKeys`, so a manifest entry
+    // spelled in a different case than the blacklist entry names the same
+    // blacklisted file wherever the filesystem folds case.
+    let blacklist_keys: HashSet<String> = blacklist.iter().map(|r| path_key(r)).collect();
     let mut files: Vec<PlannedFile> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     for (url_prefix, list) in per_manifest {
@@ -450,8 +457,12 @@ pub fn build_plan(
             // Windows paths are case-insensitive, and the path scope is
             // matched case-insensitively too. Two manifest spellings that
             // differ only in case therefore name **one** file; planning both
-            // would hand the same target to two workers at once.
-            if blacklist.contains(&rel) || !scope.is_visible(&rel) || !seen.insert(path_key(&rel)) {
+            // would hand the same target to two workers at once. The
+            // blacklist meets the rel under the same `path_key` fold, so a
+            // case-variant spelling is excluded exactly where the purge
+            // keep set would keep its on-disk file.
+            let key = path_key(&rel);
+            if blacklist_keys.contains(&key) || !scope.is_visible(&rel) || !seen.insert(key) {
                 continue;
             }
             // The chunk list is made **ascending by offset** here, once,
@@ -790,16 +801,34 @@ mod tests {
                 size: 1,
                 md5: "m".into(),
             },
+            // A case variant of a blacklisted entry, spelled neither as the
+            // blacklist entry nor in its folded form: it is the same file
+            // only where `path_key` folds, so it leaves the plan exactly
+            // there and stays on a case-sensitive host.
+            SophonChunkFile {
+                file: "Case.Dat".into(),
+                chunks: vec![],
+                is_folder: false,
+                size: 1,
+                md5: "m".into(),
+            },
         ];
         let per = vec![("http://x".to_string(), files)];
-        let bl: HashSet<String> = ["drop.dat".to_string()].into_iter().collect();
+        let bl: HashSet<String> = ["drop.dat".to_string(), "CASE.DAT".to_string()]
+            .into_iter()
+            .collect();
         let plan = build_plan(per, &bl, "5.0", &PathScope::default()).unwrap();
+        let expected: Vec<&str> = if cfg!(windows) {
+            vec!["a.dat", "b.dat"]
+        } else {
+            vec!["Case.Dat", "a.dat", "b.dat"]
+        };
         assert_eq!(
             plan.files
                 .iter()
                 .map(|f| f.rel.as_str())
                 .collect::<Vec<_>>(),
-            vec!["a.dat", "b.dat"]
+            expected
         );
         assert_eq!(plan.latest(), "5.0");
         assert_eq!(plan.files[0].url_prefix.as_ref(), "http://x");
