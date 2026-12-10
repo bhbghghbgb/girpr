@@ -52,6 +52,13 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 41 | Documentation drift sweep and cross-cutting pattern re-grep | D-01…D-11 | done | Fixed in review (pkg_version keep qualification; SUMMARY key-order wording) |
 | 42 | Bound unbounded local whole-file reads | — | pending | Promoted by follow-up triage (FU-3) |
 | 43 | Bound the wait for response headers | — | pending | Promoted by follow-up triage (FU-11) |
+| 44 | Linux build break fix and Unix-only test leg | — | pending | Promoted by follow-ups-phase triage (FU-68) |
+| 45 | Ordered-tier copy read-failure fallback symmetry | — | pending | Promoted by follow-ups-phase triage (FU-76) |
+| 46 | Refuse never-matching glob components | — | pending | Promoted by follow-ups-phase triage (FU-101) |
+| 47 | Remove test env seams from the shipped sync binary | — | pending | Promoted by follow-ups-phase triage (FU-113) |
+| 48 | Refund write-meter charges after a failed publish | — | pending | Promoted by follow-ups-phase triage (FU-133) |
+| 49 | Env-injection seam for checked-form construction | — | pending | Promoted by follow-ups-phase triage (FU-144) |
+| 50 | Test-cache lock-file lifecycle design | — | pending | Promoted by follow-ups-phase triage (FU-159) |
 
 ## Checkpoints
 
@@ -75,6 +82,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 16 | 38–40 | done | Split into two reviews by area: task 38 fixed in part A, tasks 39–40 fixed in part B |
 | 17 | 41 + final sweep | reviewing | Task 41 fixed in review; follow-ups phase (§7) triage next, then final sweep |
 | 18 | 42–43 promoted follow-ups | pending | Batching decided in follow-ups phase (§7) |
+| 19 | 44–50 promoted follow-ups | pending | Batching decided in follow-ups phase (§7); implement-now follow-ups run as direct sessions before these |
 
 ## Follow-ups
 
@@ -147,7 +155,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-65 | 17 | Run the three Unix FIFO tests on a Unix host/CI leg (not compiled or run on this host) (merged into FU-68) | dropped |
 | FU-66 | 17 | Decide whether stat-to-open swap race warrants O_NONBLOCK open on Unix (needs libc/custom-flags dependency decision) | dropped |
 | FU-67 | 17 | Optionally surface unhandled_fold_outcomes operator-visibly if it ever fires; currently test-seam diagnostics only | dropped |
-| FU-68 | 18 | Fix the Linux-target build break in app/util-path/src/atomic.rs (tracing unresolved on Unix), then run the Unix-only tests that cannot compile or run on this Windows host: FIFO tests (scan/check/temp) and the dangling-symlink test, on a Unix host/CI leg | open |
+| FU-68 | 18 | Run Unix-only/privileged-host tests on a suitable host (FIFO, dangling-symlink, lock symlink-refusal cases) after fixing the Linux build break in app/util-path/src/atomic.rs (tracing unresolved on Unix). Promoted to task 44 per follow-ups triage | open |
 | FU-69 | 18 | Consider dangling-link check in atomic-write guard as defence in depth for direct callers bypassing contained join; not done inline | dropped |
 | FU-70 | 18 | Ancestor-above-base swaps for canonical roots remain documented residual; handle-based open redesign would close join-to-write gap | dropped |
 | FU-71 | 18 | Cache re-check adds per-component stats on hits; timing sanity check only if join throughput becomes measurable | dropped |
@@ -167,70 +175,70 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-89 | 20–21 review | Non-UTF-8 AV warning fires before scope/protection checks, can warn about file left anyway; move warning after checks | dropped |
 | FU-90 | 22 review | docs/02 still describes old broad audio/pkg patterns; fold into documentation sweep task | dropped |
 | FU-91 | 23 | Audit other clear_readonly callers for UX on new IsLink outcome (publisher/persistent-delete ignore silently) | dropped |
-| FU-92 | 23 | Lossy path-key residual umbrella: byte-exact path-key type only if non-UTF-8 install trees become a real concern (pinning test already designed to fail loudly); includes byte-exact AV relocation for non-UTF-8 names (currently safely left in place) and the other lossy-rel walk sites in purge/audio keys | open |
+| FU-92 | 23 | Lossy path-key residual umbrella: byte-exact path-key type only if non-UTF-8 install trees become a real concern (pinning test already designed to fail loudly); includes byte-exact AV relocation for non-UTF-8 names (currently safely left in place) and the other lossy-rel walk sites in purge/audio keys | dropped |
 | FU-93 | 24 | Broader resume-record cross-field validation (recorded explicitness bits vs values); remaining territory beyond mode conflicts | dropped |
 | FU-94 | 24 | Consider pipeline-level mode guard for direct RunCtx library callers if library contract wants invariant there | dropped |
 | FU-99 | 23–24 review | Pin combined BOM-plus-comment-suffixed [General] header case in config.ini tests permanently (probed passing in review) | open |
 | FU-95 | 24 | Historical research doc still describes old no-conflict behaviour; annotate as superseded rather than rewrite | dropped |
 | FU-96 | 25 | Reject query/fragment in endpoint base; absolute+host rule currently admits them producing nonsense joins | dropped |
-| FU-100 | 25 review | Decide deliberately on userinfo-bearing endpoint bases (credentials in flag/env risk exposure via process lists/logs): reject or document as supported | open |
+| FU-100 | 25 review | Decide deliberately on userinfo-bearing endpoint bases (credentials in flag/env risk exposure via process lists/logs): reject or document as supported. Triage recommendation: reject | open |
 | FU-101 | 26 | Consider refusing .. components and brace-alternate spellings that can never match in shared glob compiler; incl. fixing glob normalization doc overclaim about character classes | open |
-| FU-112 | 29 | Generation/epoch marker in future schema revision only if repairing already-split records becomes a requirement; migration design out of scope | open |
+| FU-112 | 29 | Generation/epoch marker in future schema revision only if repairing already-split records becomes a requirement; migration design out of scope | dropped |
 | FU-113 | 29 | tools/sync cache still carries analogous test env seams in shipped binary; same treatment under its own task | open |
-| FU-114 | 29 | Chunk-manifest misalignment leaves fresh identities empty and sweep conservatively drops chunk rows; skipping identity rewrite on misalignment could be considered | open |
+| FU-114 | 29 | Chunk-manifest misalignment leaves fresh identities empty and sweep conservatively drops chunk rows; skipping identity rewrite on misalignment could be considered | dropped |
 | FU-115 | 30 | StateWrite write paths still collapse storage errors to Corrupt; harmless today (store maps to write class), align if future caller classifies write errors | dropped |
-| FU-116 | 30 | Reused-session DB swapped between prepare and store relies on sweep + locks; store-time meta identity recheck could harden residual race | open |
+| FU-116 | 30 | Reused-session DB swapped between prepare and store relies on sweep + locks; store-time meta identity recheck could harden residual race | dropped |
 | FU-117 | 30 | sidecar_is_free now unused by facade (kept as tested leaf probe); remove or keep deliberately as leaf surface | dropped |
 | FU-118 | 30 | Held discards degrade to unlocked deletes on filesystems without file locking; documented accepted limitation | dropped |
-| FU-120 | 30 review | Absent-sidecar shared open proceeds unlocked; consider re-probing/upgrading lock after open if concurrent readers on hand-placed records become a concern | open |
-| FU-121 | 30 review | validate() plus prepare decode all rows twice per run; thread validated snapshots through only if record sizes make this measurable | open |
+| FU-120 | 30 review | Absent-sidecar shared open proceeds unlocked; consider re-probing/upgrading lock after open if concurrent readers on hand-placed records become a concern | dropped |
+| FU-121 | 30 review | validate() plus prepare decode all rows twice per run; thread validated snapshots through only if record sizes make this measurable | dropped |
 | FU-122 | 31 | Decision: bump CONFIG_REVISION to purge legacy rows recorded for changed-between-gate-and-store bytes? Options: (A) bump (discard all records under fast-resume, error under resume; one full re-verification per user), (B) no bump (implemented; legacy 0/MAX/non-regular rows never trusted, remaining exposure is between-gate-and-store class + preserved-stamp residual), (C) bump STATE_VERSION (misuses layout gate, not recommended). Implementing recommendation: (B) now, (A) explicit reviewer/product decision | dropped |
-| FU-123 | 31 | Record followed-file identity across sessions (STATE_VERSION layout change, discard-on-open migration) to close preserved-stamp replacement residual cross-session; revisit true change-time signal if sound portable source appears; prefer handle-coherent stat+identity reads on Windows if pursued | open |
+| FU-123 | 31 | Record followed-file identity across sessions (STATE_VERSION layout change, discard-on-open migration) to close preserved-stamp replacement residual cross-session; revisit true change-time signal if sound portable source appears; prefer handle-coherent stat+identity reads on Windows if pursued | dropped |
 | FU-124 | 31 | Junction-directory fixture variant of followed-target test so symlink path executes on Windows hosts without file-symlink privilege | dropped |
-| FU-130 | 31 review | Store outcome wording: recorder-loop stale removals not counted in updated determination, resume_state can report reused for a changed record; cosmetic | open |
-| FU-125 | 32 | Decide whether old/new build lock contention window (temp-keyed vs install-root) needs transitional dual-lock during upgrade or is acceptable as documented | open |
-| FU-126 | 32 | Run lock symlink-refusal cases on host with symlink privileges (developer mode / Unix CI) to exercise end-to-end | open |
+| FU-130 | 31 review | Store outcome wording: recorder-loop stale removals not counted in updated determination, resume_state can report reused for a changed record; cosmetic | dropped |
+| FU-125 | 32 | Decide whether old/new build lock contention window (temp-keyed vs install-root) needs transitional dual-lock during upgrade or is acceptable as documented. Triage recommendation: accept/document | open |
+| FU-126 | 32 | Run lock symlink-refusal cases on host with symlink privileges (developer mode / Unix CI) to exercise end-to-end (merged into FU-68) | dropped |
 | FU-127 | 33 | Injectable scan-per-file seam would let girpr-level test pin scan arm payload directly; not done inline | dropped |
-| FU-128 | 33 | Panicking future constructor may leave caller FnMut state poisoned for later items; doc note if future caller relies on constructor state | open |
+| FU-128 | 33 | Panicking future constructor may leave caller FnMut state poisoned for later items; doc note if future caller relies on constructor state | dropped |
 | FU-129 | 33 | Cross-version-stable panic payload naming would need explicit downcast registry; disproportionate, noted only | dropped |
 | FU-131 | 32–33 review | Route remaining direct JoinError formatting sites outside async-join window through join_failure for consistent label/non-string marker; low severity | open |
-| FU-132 | 32–33 review | Optionally require path facts in post-write lock-body re-verification on unix/windows; closes deleted-path-plus-relink contrivance needing install write access | open |
+| FU-132 | 32–33 review | Optionally require path facts in post-write lock-body re-verification on unix/windows; closes deleted-path-plus-relink contrivance needing install write access | dropped |
 | FU-133 | 34 | Refund write-meter charges when publish fails after successful pre-publish charge (IO failure in publish_verified); needs charged-bytes plumbing | open |
 | FU-134 | 34 | Audit persistent_repaired field doc ("assets whose digest gate passed") vs repair tally counting only downloaded-and-published assets | open |
-| FU-135 | 34 | Split verify_persistent return into asset-bad vs mirror/marker-bad only if machine consumers need asset-only counts; currently counts all three, documented | open |
-| FU-136 | 35 | If lock-identity work revisits same-file handles, give held-handle Identity a way to express zero-index unknown case; incl. girsync held-handle identity (same zero-index equality) | open |
-| FU-137 | 35 | Manual/out-of-band sweeper for leftover test temp dirs from killed runs, and async TempDir cleanup for large trees, only if test latency justifies | open |
+| FU-135 | 34 | Split verify_persistent return into asset-bad vs mirror/marker-bad only if machine consumers need asset-only counts; currently counts all three, documented | dropped |
+| FU-136 | 35 | If lock-identity work revisits same-file handles, give held-handle Identity a way to express zero-index unknown case; incl. girsync held-handle identity (same zero-index equality) | dropped |
+| FU-137 | 35 | Manual/out-of-band sweeper for leftover test temp dirs from killed runs, and async TempDir cleanup for large trees, only if test latency justifies | dropped |
 | FU-138 | 35 | Key diagnostics records by run rather than thread only if same-thread second run without take ever needs distinguishing | dropped |
-| FU-141 | 35 review | Optionally warn/debug-assert when disk table shorter than plan it documents; today falls back silently per file (in-module/cloned-plan only) | open |
-| FU-142 | 36 | tests/cli_contract bad-base cases still assert elapsed <10s on binary spawns; same defect class, bound looks removable (exit code + stderr already pin) | open |
+| FU-141 | 35 review | Optionally warn/debug-assert when disk table shorter than plan it documents; today falls back silently per file (in-module/cloned-plan only) | dropped |
+| FU-142 | 36 | Remove wall-clock spin waits from tests (cli_contract elapsed asserts; sync output.rs yield_now poll replaced with park/sleep poll) | open |
 | FU-143 | 36 | ScriptedServer doc says dropping stops wiremock server before returning, but listener still accepts connections immediately after drop; reconcile wording with async shutdown | open |
 | FU-144 | 37 | In-process girpr tests via Args::into_ctx read ambient GIRPR_*_BASE in test process and fail under polluted shell; needs production env-injection seam | open |
 | FU-145 | 37 | app/fast-resume unit-test EnvGuard still sets env without lock under threaded cargo test (vars now inert, low risk) | open |
 | FU-146 | 37 | stat_trust run_logged_with still resolves plan through ambient log vars (read, no longer mutated) | open |
 | FU-147 | 37 | Sync README "locked or restored on return" phrasing understates new mechanism (pins removed); doc task alignment | dropped |
-| FU-158 | 36–37 review | Concurrent-logged-runs case still waits via yield_now spin under 10s deadline; replace with finished-check/park (can fold into FU-142 session) | open |
+| FU-158 | 36–37 review | Concurrent-logged-runs case still waits via yield_now spin under 10s deadline; replace with finished-check/park (can fold into FU-142 session) (merged into FU-142) | dropped |
 | FU-148 | 38 | Artifact-bridge purge case fails pre-existing (verified on pre-change tree): bridge driver combines --print-plan with --purge-only, now a usage conflict; driver and CLI disagree, needs own fix | open |
-| FU-149 | 38 | In-process manifest cache still keyed by path alone relying on per-bundle immutability contract; mid-process same-path replacement would need digest/stat-checked key | open |
+| FU-149 | 38 | In-process manifest cache still keyed by path alone relying on per-bundle immutability contract; mid-process same-path replacement would need digest/stat-checked key | dropped |
 | FU-150 | 38 | Bundle key hashes path-dependency closure only, not Cargo.lock/toolchain/registry versions; pure registry-dep bump changing capture bytes could reuse bundle | dropped |
 | FU-159 | 38 review | Lock-file lifecycle design decision for both test caches (sweeps unlink lock files; lockless bundle reclaim unsafe by pathname; needs own task) | open |
-| FU-160 | 38 review | Cross-process manifest hit now reads+hashes source and published copies; revisit only if bridge latency matters | open |
-| FU-161 | 38 review | Line-based manifest parser would miss multi-line/table-form path deps; consider pinning full dependency closure list if manifests restyle | open |
-| FU-151 | 38 | Staging trees from killed publishers (no lock file) deliberately never swept; manual cleanup remains | open |
-| FU-152 | 39 | POSIX cache with literal-backslash filename exports but cannot re-import (backslash keys refused by design); platform-scoped path grammar only if roundtrip ever matters | open |
+| FU-160 | 38 review | Cross-process manifest hit now reads+hashes source and published copies; revisit only if bridge latency matters | dropped |
+| FU-161 | 38 review | Line-based manifest parser would miss multi-line/table-form path deps; consider pinning full dependency closure list if manifests restyle | dropped |
+| FU-151 | 38 | Staging trees from killed publishers (no lock file) deliberately never swept; manual cleanup remains | dropped |
+| FU-152 | 39 | POSIX cache with literal-backslash filename exports but cannot re-import (backslash keys refused by design); platform-scoped path grammar only if roundtrip ever matters | dropped |
 | FU-153 | 39 | Stronger claim disposal on removal failure (rename stuck claim aside under working prefix so bound never counts it) | open |
 | FU-154 | 39 | Eagerly rewrite legacy bare meta rows during read/write open fast path so dual-read branch could eventually retire; currently lives until incidental rewrite | dropped |
-| FU-162 | 39–40 review | Depth-cap warning fires for empty directory at cap even when nothing missed; refine only if warning precision matters | open |
-| FU-163 | 39–40 review | Claim-drop warning itself not asserted by new test; pinning would need event-capture harness in cache crate tests | open |
+| FU-162 | 39–40 review | Depth-cap warning fires for empty directory at cap even when nothing missed; refine only if warning precision matters | dropped |
+| FU-163 | 39–40 review | Claim-drop warning itself not asserted by new test; pinning would need event-capture harness in cache crate tests | dropped |
 | FU-164 | 39–40 review | Shared raw-socket helper has accept deadline but no read timeout; stalled client hangs server thread; one-place fix if desired | open |
 | FU-165 | 41 | Validate whether plan filter exact-string blacklist lookup (mirrored in manifest validator) should be path_key-keyed like purge keep set | open |
-| FU-166 | 41 | Validate whether fast-resume recorder exact-string row sets behave correctly if manifest changes a path's case between sessions | open |
-| FU-167 | 41 review | Validate whether LocalChunkMap should be path_key-keyed (exact cleaned rel today; consequence is missed reuse only, MD5 gates protect correctness) | open |
-| FU-155 | 40 | Wire io-profile cargo check commands (and manual-tests build) into whatever external gate runs this repo; currently hand-run only | open |
-| FU-156 | 40 | Gate for mutation_control.py would need committed minimal fingerprint fixture; differ smoke test covers core contract meanwhile | open |
-| FU-157 | 40 | Observation::retcode() shares integer-only reading; if future probe endpoint emits string retcodes, revisit both sites together | open |
-| FU-139 | 35 | Consider whether sync copy guard should treat unmeasured link count on no-primitive platforms as fail-closed; leaf reports inert count today | open |
-| FU-140 | 34 review | Hard-stop stderr log line prints settled figure at stop time; after verified-write refund wording can read as crossing amount; consider figure-neutral log wording | open |
-| FU-119 | 29 review | Consider restricting StateWrite pinning to construction-time; mid-handle pin and explicit flush can split a pinned batch (production uses safe constructor) | open |
+| FU-166 | 41 | Validate whether fast-resume recorder exact-string row sets behave correctly if manifest changes a path's case between sessions | dropped |
+| FU-167 | 41 review | Validate whether LocalChunkMap should be path_key-keyed (exact cleaned rel today; consequence is missed reuse only, MD5 gates protect correctness) | dropped |
+| FU-155 | 40 | Wire io-profile cargo check commands (and manual-tests build) into whatever external gate runs this repo; currently hand-run only. Triage recommendation: keep hand-run until/unless a CI gate is adopted; no in-tree action now | open |
+| FU-156 | 40 | Gate for mutation_control.py would need committed minimal fingerprint fixture; differ smoke test covers core contract meanwhile | dropped |
+| FU-157 | 40 | Observation::retcode() shares integer-only reading; if future probe endpoint emits string retcodes, revisit both sites together | dropped |
+| FU-139 | 35 | Consider whether sync copy guard should treat unmeasured link count on no-primitive platforms as fail-closed; leaf reports inert count today. Triage recommendation: fail-closed | open |
+| FU-140 | 34 review | Hard-stop stderr log line prints settled figure at stop time; after verified-write refund wording can read as crossing amount; consider figure-neutral log wording | dropped |
+| FU-119 | 29 review | Consider restricting StateWrite pinning to construction-time; mid-handle pin and explicit flush can split a pinned batch (production uses safe constructor) | dropped |
 | FU-102 | 26 | Decide whether space-padded globs should be trimmed (currently literal) | dropped |
 | FU-103 | 26 | Mirror resume-record validation for persistent_dispatch_override/backslash globs to fail early by name; not done inline | dropped |
 | FU-104 | 26 | girsync flag docs may want same glob spelling-rules sentence README now carries | dropped |
