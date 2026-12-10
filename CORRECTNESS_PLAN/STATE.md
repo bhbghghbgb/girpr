@@ -64,8 +64,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 7 | 14–16 | done | Task 15 fixed in review; tasks 14 and 16 accepted, task 16 decision confirmed; warning sweep done after this checkpoint (zero warnings) |
 | 8 | 17–19 | done | Split into two reviews by area: task 17 fixed and task 18 accepted in part A; task 19 accepted in part B; durability remains FU-64 |
 | 9 | 20–22 | done | Split into two reviews by area: tasks 20–21 accepted in part A; task 22 fixed in part B, decision confirmed |
-| 10 | 23–25 | done | Split into two reviews by area: tasks 23–24 accepted in part A; task 25 fixed in part B; warning sweep due after this checkpoint |
-| 11 | 26–28 | pending | |
+| 10 | 23–25 | done | Split into two reviews by area: tasks 23–24 accepted in part A; task 25 fixed in part B; warning sweep done after this checkpoint (one doc-link fix) |
+| 11 | 26–28 | pending | Review also covers the preceding warning-sweep doc-link fix |
 | 12 | 29–30 | pending | Fast-resume core; split if diff is large |
 | 13 | 31–33 | pending | |
 | 14 | 34–35 | pending | Warning sweep due after this checkpoint |
