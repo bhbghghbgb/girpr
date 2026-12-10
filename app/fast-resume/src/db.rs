@@ -12,7 +12,7 @@
 
 use redb::{
     Builder, Database, DatabaseError, Durability, ReadOnlyDatabase, ReadOnlyTable, ReadTransaction,
-    ReadableDatabase, ReadableTable, StorageError, TableDefinition,
+    ReadableDatabase, ReadableTable, StorageError, TableDefinition, TableError, TransactionError,
 };
 use serde::de::DeserializeOwned;
 use std::fmt;
@@ -55,9 +55,9 @@ impl Handle {
     fn begin_read(&self) -> crate::Result<ReadTransaction> {
         match self {
             Handle::ReadOnly(db) => ReadableDatabase::begin_read(db)
-                .map_err(|e| StateError::Corrupt(format!("begin state read: {e}"))),
+                .map_err(|e| transaction_error("begin state read", e)),
             Handle::Writable(db) => ReadableDatabase::begin_read(db)
-                .map_err(|e| StateError::Corrupt(format!("begin state read: {e}"))),
+                .map_err(|e| transaction_error("begin state read", e)),
         }
     }
 
@@ -80,6 +80,10 @@ pub(crate) enum SidecarLock {
     Taken,
     /// This filesystem has no file locking, so there is no marker to take.
     Unsupported,
+    /// A non-creating probe found no sidecar file at all. Nothing is held —
+    /// and nothing was created — which callers read as "free": a writer
+    /// always creates the sidecar before it can hold anything.
+    Absent,
 }
 
 /// An open state database: the redb handle, the guard that keeps its sidecar
@@ -114,23 +118,67 @@ pub fn lock_sidecar_path(state_path: &Path) -> PathBuf {
 /// held by another run means that run still owns the state, so the delete must
 /// be skipped (with a warning) rather than forced. An I/O error on the probe is
 /// also answered `false` — absence of evidence is not a licence to delete.
+/// The probe never creates the sidecar: an absent sidecar is simply free, so
+/// a read-only run pointing this at a fresh install writes nothing.
 pub fn sidecar_is_free(state_path: &Path) -> bool {
     matches!(
-        try_lock_sidecar(state_path, false),
-        Ok(SidecarLock::Held(_)) | Ok(SidecarLock::Unsupported)
+        try_lock_sidecar(state_path, false, false),
+        Ok(SidecarLock::Held(_)) | Ok(SidecarLock::Unsupported) | Ok(SidecarLock::Absent)
     )
 }
 
-/// Try to take the sidecar lock without waiting. The file is created if
-/// absent; an empty sidecar leaves nothing in it that could go stale. The OS
-/// drops the lock when the process ends, including when it is killed.
-pub(crate) fn try_lock_sidecar(state_path: &Path, shared: bool) -> crate::Result<SidecarLock> {
-    let file = OpenOptions::new()
+/// Remove a record at `state_path` and its sidecar while holding the
+/// sidecar lock exclusively, so no other run can open the record between
+/// the decision to discard and the delete.
+///
+/// The database is removed first and the sidecar second, both under the
+/// lock: a run that reaches the sidecar afterwards finds no lock to take
+/// and no database to open, and a run refused while the lock is held has
+/// opened nothing that this delete can unlink under it. A sidecar held by
+/// another run answers [`StateError::Busy`] and removes nothing; a delete
+/// failure answers the I/O error with whatever could not be removed left
+/// in place. A record that is already absent is success and creates
+/// nothing. On a filesystem without file locking there is no lock to
+/// hold, and the deletes proceed unlocked exactly as before.
+pub fn discard_state_record(state_path: &Path) -> crate::Result<()> {
+    let sidecar = lock_sidecar_path(state_path);
+    if !state_path.exists() && !sidecar.exists() {
+        return Ok(());
+    }
+    let lock = match try_lock_sidecar(state_path, false, true)? {
+        SidecarLock::Held(file) => Some(file),
+        SidecarLock::Taken => return Err(StateError::Busy),
+        SidecarLock::Unsupported | SidecarLock::Absent => None,
+    };
+    remove_if_exists(state_path)?;
+    remove_if_exists(&sidecar)?;
+    drop(lock);
+    Ok(())
+}
+
+/// Try to take the sidecar lock without waiting. When `create` is set the
+/// file is created if absent; an empty sidecar leaves nothing in it that
+/// could go stale. A probe that must not write passes `create = false` and
+/// gets [`SidecarLock::Absent`] for a missing file instead of creating one.
+/// The OS drops the lock when the process ends, including when it is killed.
+pub(crate) fn try_lock_sidecar(
+    state_path: &Path,
+    shared: bool,
+    create: bool,
+) -> crate::Result<SidecarLock> {
+    let file = match OpenOptions::new()
         .read(true)
         .write(true)
-        .create(true)
+        .create(create)
         .truncate(false)
-        .open(lock_sidecar_path(state_path))?;
+        .open(lock_sidecar_path(state_path))
+    {
+        Ok(file) => file,
+        Err(e) if !create && e.kind() == io::ErrorKind::NotFound => {
+            return Ok(SidecarLock::Absent);
+        }
+        Err(e) => return Err(StateError::Io(e)),
+    };
     match if shared {
         file.try_lock_shared()
     } else {
@@ -165,6 +213,36 @@ fn corrupt<E: fmt::Display>(context: &str, e: E) -> StateError {
     StateError::Corrupt(format!("{context}: {e}"))
 }
 
+/// Classify a storage failure from a read path. A genuine I/O error (a disk
+/// that cannot be read, a permission refusal) stays [`StateError::Io`] so the
+/// caller can class it as an environment failure; everything else means the
+/// stored bytes cannot be trusted and stays corrupt. The I/O kind still
+/// separates the two inside `Io`: the database layer reports a file that is
+/// not a database (bad header, truncated) as `InvalidData`/`UnexpectedEof`.
+fn storage_error(context: &str, e: StorageError) -> StateError {
+    match e {
+        StorageError::Io(io) => StateError::Io(io),
+        other => StateError::Corrupt(format!("{context}: {other}")),
+    }
+}
+
+/// [`storage_error`] for a table-open failure: a missing or mistyped table is
+/// corruption, a storage failure keeps the classification above.
+fn table_error(context: &str, e: TableError) -> StateError {
+    match e {
+        TableError::Storage(storage) => storage_error(context, storage),
+        other => StateError::Corrupt(format!("{context}: {other}")),
+    }
+}
+
+/// [`storage_error`] for a read-transaction failure.
+fn transaction_error(context: &str, e: TransactionError) -> StateError {
+    match e {
+        TransactionError::Storage(storage) => storage_error(context, storage),
+        other => StateError::Corrupt(format!("{context}: {other}")),
+    }
+}
+
 /// Open a table that must exist. A missing table in an existing record is
 /// corruption, not a fresh database — only `open_create` is allowed to create
 /// one.
@@ -174,7 +252,7 @@ fn required_table(
     name: &str,
 ) -> crate::Result<ReadOnlyTable<&'static str, &'static [u8]>> {
     txn.open_table(definition)
-        .map_err(|e| corrupt(&format!("open {name} table"), e))
+        .map_err(|e| table_error(&format!("open {name} table"), e))
 }
 
 /// One meta row's bytes. Absence is corruption: a record is either whole or
@@ -184,7 +262,7 @@ fn meta_bytes(
     key: &str,
 ) -> crate::Result<Vec<u8>> {
     tbl.get(key)
-        .map_err(|e| corrupt(&format!("read meta row {key}"), e))?
+        .map_err(|e| storage_error(&format!("read meta row {key}"), e))?
         .ok_or_else(|| StateError::Corrupt(format!("state has no meta row {key:?}")))
         .map(|raw| raw.value().to_vec())
 }
@@ -227,17 +305,22 @@ fn read_meta_of(handle: &Handle) -> crate::Result<MetaRows> {
 }
 
 /// Confirm a record is a whole one this build may read: all three tables
-/// exist and the two gates agree. The table check and the meta read are
-/// separate transactions but both happen before the handle is handed to a
-/// caller. A v1 record has no `manifests` table, so it is refused here.
-fn validate(handle: &Handle) -> crate::Result<()> {
+/// exist, the two gates agree, and every `files`/`manifests` row decodes.
+/// The table check and the meta read are separate transactions but both
+/// happen before the handle is handed to a caller. A v1 record has no
+/// `manifests` table, so it is refused here; a record with one undecodable
+/// row is refused here too, so the failure surfaces at open — where the
+/// caller can discard-and-start-fresh — and not mid-run at snapshot time.
+fn validate(db: &StateDb) -> crate::Result<()> {
     {
-        let txn = handle.begin_read()?;
+        let txn = db.handle.begin_read()?;
         let _ = required_table(&txn, META_TBL, "meta")?;
         let _ = required_table(&txn, FILES_TBL, "files")?;
         let _ = required_table(&txn, MANIFESTS_TBL, "manifests")?;
     }
-    let _ = read_meta_of(handle)?;
+    let _ = read_meta_of(&db.handle)?;
+    let _ = db.snapshot_files()?;
+    let _ = db.snapshot_manifests()?;
     Ok(())
 }
 
@@ -255,10 +338,13 @@ impl StateDb {
                 format!("resume state {} not found", path.display()),
             )));
         }
-        let lock = match try_lock_sidecar(&path, true)? {
+        // A read-only open is a probe, not a writer: it must not create the
+        // sidecar. An absent sidecar simply means no writer ever created
+        // one, so this open proceeds without a shared lock.
+        let lock = match try_lock_sidecar(&path, true, false)? {
             SidecarLock::Held(file) => Some(file),
             SidecarLock::Taken => return Err(StateError::Busy),
-            SidecarLock::Unsupported => None,
+            SidecarLock::Unsupported | SidecarLock::Absent => None,
         };
         let db = builder()
             .open_read_only(&path)
@@ -268,7 +354,7 @@ impl StateDb {
             lock,
             path,
         };
-        validate(&db.handle)?;
+        validate(&db)?;
         Ok(db)
     }
 
@@ -280,10 +366,10 @@ impl StateDb {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let lock = match try_lock_sidecar(&path, false)? {
+        let lock = match try_lock_sidecar(&path, false, true)? {
             SidecarLock::Held(file) => Some(file),
             SidecarLock::Taken => return Err(StateError::Busy),
-            SidecarLock::Unsupported => None,
+            SidecarLock::Unsupported | SidecarLock::Absent => None,
         };
         let db = builder()
             .create(&path)
@@ -329,8 +415,11 @@ impl StateDb {
         let txn = self.handle.begin_read()?;
         let tbl = required_table(&txn, FILES_TBL, "files")?;
         let mut rows = Vec::new();
-        for kv in tbl.iter().map_err(|e| corrupt("iterate file rows", e))? {
-            let (key, value) = kv.map_err(|e| corrupt("read file row", e))?;
+        for kv in tbl
+            .iter()
+            .map_err(|e| storage_error("iterate file rows", e))?
+        {
+            let (key, value) = kv.map_err(|e| storage_error("read file row", e))?;
             let row = decode_row(value.value())
                 .map_err(|e| StateError::Corrupt(format!("file row {:?}: {e}", key.value())))?;
             rows.push((key.value().to_string(), row));
@@ -349,9 +438,9 @@ impl StateDb {
         let mut rows = Vec::new();
         for kv in tbl
             .iter()
-            .map_err(|e| corrupt("iterate manifest rows", e))?
+            .map_err(|e| storage_error("iterate manifest rows", e))?
         {
-            let (key, value) = kv.map_err(|e| corrupt("read manifest row", e))?;
+            let (key, value) = kv.map_err(|e| storage_error("read manifest row", e))?;
             let identity = decode_row(value.value())
                 .map_err(|e| StateError::Corrupt(format!("manifest row {:?}: {e}", key.value())))?;
             rows.push(identity);
@@ -359,18 +448,23 @@ impl StateDb {
         Ok(rows)
     }
 
-    /// Close the handle and sidecar, then remove both files.
+    /// Close the handle, then remove both files while still holding the
+    /// sidecar lock.
     ///
-    /// A record is discarded only after the handle is dropped, so nothing
-    /// outlives the file on Windows. Not-found is success: a caller that
-    /// discards a record which another path already removed has still achieved
-    /// the goal. Delete failures are best-effort at the call site by contract.
+    /// The database handle is dropped first, so nothing outlives the file
+    /// on Windows; the sidecar lock is held across both deletes (database
+    /// first, sidecar second), so another run cannot open the record in
+    /// between and have it unlinked under it. Not-found is success: a
+    /// caller that discards a record which another path already removed
+    /// has still achieved the goal. A delete failure is reported, with
+    /// the sidecar left in place whenever the database could not be
+    /// removed.
     pub fn discard(self) -> crate::Result<()> {
         let Self { handle, lock, path } = self;
         drop(handle);
-        drop(lock);
         remove_if_exists(&path)?;
         remove_if_exists(&lock_sidecar_path(&path))?;
+        drop(lock);
         Ok(())
     }
 
@@ -520,7 +614,7 @@ mod tests {
         let mut db = fixture.db();
         seed(&mut db);
         drop(db);
-        let held = try_lock_sidecar(&state_path(&fixture.0), false).unwrap();
+        let held = try_lock_sidecar(&state_path(&fixture.0), false, true).unwrap();
         assert!(matches!(held, SidecarLock::Held(_)));
         assert!(matches!(
             StateDb::open_existing(&fixture.0),
@@ -687,6 +781,168 @@ mod tests {
                 },
             ]
         );
+    }
+
+    /// Write one row's bytes directly, bypassing the row codec, so a test can
+    /// plant the truncated/garbage row a crashed or torn write would leave.
+    fn insert_raw_row(
+        dir: &Path,
+        definition: TableDefinition<&'static str, &'static [u8]>,
+        key: &str,
+        bytes: &[u8],
+    ) {
+        let db = builder().create(state_path(dir)).unwrap();
+        let txn = db.begin_write().unwrap();
+        {
+            let mut tbl = txn.open_table(definition).unwrap();
+            tbl.insert(key, bytes).unwrap();
+        }
+        txn.commit().unwrap();
+    }
+
+    #[test]
+    fn a_corrupt_file_row_is_rejected_at_open() {
+        let fixture = Fixture::new("corrupt_file_row");
+        let mut db = fixture.db();
+        seed(&mut db);
+        drop(db);
+        insert_raw_row(&fixture.0, FILES_TBL, "bad.dat", b"garbage");
+        assert!(
+            matches!(
+                StateDb::open_existing(&fixture.0),
+                Err(StateError::Corrupt(_))
+            ),
+            "an undecodable file row must refuse the open, not surface later"
+        );
+    }
+
+    #[test]
+    fn a_corrupt_manifest_row_is_rejected_at_open() {
+        let fixture = Fixture::new("corrupt_manifest_row");
+        let mut db = fixture.db();
+        seed(&mut db);
+        drop(db);
+        insert_raw_row(&fixture.0, MANIFESTS_TBL, "chunk:x", b"garbage");
+        assert!(
+            matches!(
+                StateDb::open_existing(&fixture.0),
+                Err(StateError::Corrupt(_))
+            ),
+            "an undecodable manifest row must refuse the open, not surface later"
+        );
+    }
+
+    #[test]
+    fn a_whole_file_garbage_record_is_invalid_data_io() {
+        let fixture = Fixture::new("garbage_file");
+        std::fs::write(state_path(&fixture.0), b"not a database").unwrap();
+        match StateDb::open_existing(&fixture.0) {
+            Err(StateError::Io(e)) => assert!(
+                matches!(
+                    e.kind(),
+                    io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
+                ),
+                "garbage bytes arrive as corrupt-record I/O, got {e:?}"
+            ),
+            Err(e) => panic!("expected Io garbage, got {e:?}"),
+            Ok(_) => panic!("expected Io garbage, got Ok"),
+        }
+    }
+
+    #[test]
+    fn probing_an_absent_sidecar_creates_no_file() {
+        let fixture = Fixture::new("probe_absent");
+        let path = state_path(&fixture.0);
+        assert!(sidecar_is_free(&path), "an absent sidecar is free");
+        assert!(
+            !lock_sidecar_path(&path).exists(),
+            "the probe must not create the sidecar it only asks about"
+        );
+    }
+
+    #[test]
+    fn a_shared_open_creates_no_sidecar_when_absent() {
+        let fixture = Fixture::new("shared_no_create");
+        let mut db = fixture.db();
+        seed(&mut db);
+        drop(db);
+        let sidecar = lock_sidecar_path(&state_path(&fixture.0));
+        std::fs::remove_file(&sidecar).unwrap();
+        let db = StateDb::open_existing(&fixture.0).expect("a shared open needs no sidecar file");
+        assert!(
+            !sidecar.exists(),
+            "a read-only open must not create the sidecar"
+        );
+        drop(db);
+    }
+
+    #[test]
+    fn storage_io_survives_the_read_path_classification() {
+        let denied = || {
+            StorageError::Io(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "the disk refused the read",
+            ))
+        };
+        assert!(matches!(
+            storage_error("read", denied()),
+            StateError::Io(e) if e.kind() == io::ErrorKind::PermissionDenied
+        ));
+        assert!(matches!(
+            table_error("open", TableError::Storage(denied())),
+            StateError::Io(e) if e.kind() == io::ErrorKind::PermissionDenied
+        ));
+        assert!(matches!(
+            transaction_error("begin", TransactionError::Storage(denied())),
+            StateError::Io(e) if e.kind() == io::ErrorKind::PermissionDenied
+        ));
+        assert!(matches!(
+            storage_error("read", StorageError::Corrupted("bad page".into())),
+            StateError::Corrupt(_)
+        ));
+        assert!(matches!(
+            table_error("open", TableError::TableDoesNotExist("files".into())),
+            StateError::Corrupt(_)
+        ));
+    }
+
+    #[test]
+    fn discard_state_record_removes_both_files_under_the_lock() {
+        let fixture = Fixture::new("discard_record");
+        let mut db = fixture.db();
+        seed(&mut db);
+        drop(db);
+        let path = state_path(&fixture.0);
+        discard_state_record(&path).unwrap();
+        assert!(!path.exists());
+        assert!(!lock_sidecar_path(&path).exists());
+        // Discarding an absent record is success and creates nothing.
+        discard_state_record(&path).unwrap();
+        assert!(!lock_sidecar_path(&path).exists());
+    }
+
+    #[test]
+    fn discard_state_record_refuses_while_another_open_holds_the_sidecar() {
+        let fixture = Fixture::new("discard_held");
+        let held = fixture.db();
+        let path = state_path(&fixture.0);
+        assert!(matches!(discard_state_record(&path), Err(StateError::Busy)));
+        assert!(path.exists(), "a held record is never forced");
+        drop(held);
+        discard_state_record(&path).unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn discard_state_record_reports_an_undeletable_record() {
+        let fixture = Fixture::new("discard_undeletable");
+        let path = state_path(&fixture.0);
+        std::fs::create_dir(&path).unwrap();
+        assert!(
+            matches!(discard_state_record(&path), Err(StateError::Io(_))),
+            "a record that cannot be removed is an error, not a silent pass"
+        );
+        assert!(path.is_dir(), "the undeletable record is left in place");
     }
 
     #[test]
