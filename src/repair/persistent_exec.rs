@@ -17,7 +17,8 @@ use std::sync::atomic::Ordering;
 
 use anyhow::{Context, anyhow};
 use girpr_fetch::persistent::{
-    DownloadOutcome, DownloadRequest, WriteCeilingStopped, download_hotfix, hotfix_is_intact,
+    BeforePublishHook, DownloadOutcome, DownloadRequest, PublishRefundHook, WriteCeilingStopped,
+    download_hotfix, hotfix_is_intact,
 };
 use girpr_persistent_plan::{PersistentAsset, PersistentRow, data_dir_name};
 use girpr_util_path::atomic::write_atomic_with;
@@ -42,8 +43,10 @@ pub(super) enum AssetOutcome {
 
 /// One asset: skip when intact, reserve download bytes, then download, gate
 /// and charge write bytes **before** the publish. A charge the publish then
-/// refuses is given back, and the download reservation settles against the
-/// bytes that actually crossed the wire, whatever the outcome.
+/// refuses is given back by the charge hook itself, and a committed charge
+/// whose publish fails before any byte lands is given back by the paired
+/// refund hook; the download reservation settles against the bytes that
+/// actually crossed the wire, whatever the outcome.
 ///
 /// A ceiling stop does **not** add a file failure: `stopped=` is the run's
 /// reason (exit 5), exactly as it is for a base file that hit a live ceiling.
@@ -95,31 +98,9 @@ pub(super) async fn download_one(
     // Charging after `download_hotfix` returns would let `--jobs N` land N
     // files before the first reservation — `--max-write-bytes 0` still wrote
     // one. Both meters are charged here, with separate checks, so a refused
-    // live reservation no longer skips the settled one.
-    let rel = asset.rel.clone();
-    let shared = Arc::clone(summary);
-    let charge_writes: Arc<dyn Fn(u64) -> bool + Send + Sync> = Arc::new(move |bytes: u64| {
-        if !shared.reserve_write_bytes(bytes) {
-            shared.stop(StoppedBy::Write);
-            tracing::error!(path = %rel, "--max-write-bytes stopped persistent repair");
-            return false;
-        }
-        if !shared.note_write_bytes(bytes) {
-            // The settle committed — that is how the crossing was measured —
-            // but returning false refuses the publish, so no byte lands.
-            // Both charges are given back: neither figure may keep bytes
-            // that are not in the install. The stop marker still trips.
-            shared.refund_settled_write_bytes(bytes);
-            shared.refund_live_write_bytes(bytes);
-            shared.stop(StoppedBy::VerifiedWrite);
-            tracing::error!(
-                path = %rel,
-                "--max-verified-write-bytes stopped persistent repair"
-            );
-            return false;
-        }
-        true
-    });
+    // live reservation no longer skips the settled one. The paired refund
+    // hook gives a committed charge back when the publish strands it.
+    let (charge_writes, refund_writes) = write_charge_hooks(summary, &asset.rel);
     let mut request = DownloadRequest::new(
         http,
         backoff,
@@ -129,6 +110,7 @@ pub(super) async fn download_one(
         &target,
     );
     request.before_publish = Some(charge_writes);
+    request.publish_refund = Some(refund_writes);
     // The wire bytes this attempt spent, across every retry and URL switch.
     // The reservation above is settled against this on every outcome: a
     // failure before any body arrives refunds it whole, a partial body
@@ -182,6 +164,49 @@ pub(super) async fn download_one(
             AssetOutcome::Failed
         }
     }
+}
+
+/// The write-meter hooks for one hotfix publish, built as a pair so a
+/// committed charge always has its give-back beside it: the charge hook
+/// commits both write figures before the bytes land, and the refund hook
+/// takes both back off when the publish route fails before landing any.
+///
+/// The charge hook keeps the refusal shape the refund hook does not cover:
+/// a live-ceiling refusal commits nothing, and a verified-ceiling refusal
+/// gives its own committed charges back before returning `false` — the
+/// settle is what measured the crossing, but no byte lands, so neither
+/// figure may keep it. The stop marker still trips either way.
+fn write_charge_hooks(summary: &Arc<Summary>, rel: &str) -> (BeforePublishHook, PublishRefundHook) {
+    let rel = rel.to_owned();
+    let shared = Arc::clone(summary);
+    let charge: BeforePublishHook = Arc::new(move |bytes: u64| {
+        if !shared.reserve_write_bytes(bytes) {
+            shared.stop(StoppedBy::Write);
+            tracing::error!(path = %rel, "--max-write-bytes stopped persistent repair");
+            return false;
+        }
+        if !shared.note_write_bytes(bytes) {
+            // The settle committed — that is how the crossing was measured —
+            // but returning false refuses the publish, so no byte lands.
+            // Both charges are given back: neither figure may keep bytes
+            // that are not in the install. The stop marker still trips.
+            shared.refund_settled_write_bytes(bytes);
+            shared.refund_live_write_bytes(bytes);
+            shared.stop(StoppedBy::VerifiedWrite);
+            tracing::error!(
+                path = %rel,
+                "--max-verified-write-bytes stopped persistent repair"
+            );
+            return false;
+        }
+        true
+    });
+    let shared = Arc::clone(summary);
+    let refund: PublishRefundHook = Arc::new(move |bytes: u64| {
+        shared.refund_settled_write_bytes(bytes);
+        shared.refund_live_write_bytes(bytes);
+    });
+    (charge, refund)
 }
 
 /// Fold the bytes a hotfix download really spent into the live meter.
@@ -701,6 +726,75 @@ mod tests {
         assert_eq!(summary.write.settled(), 64);
         assert_eq!(summary.files_repaired.load(Ordering::Relaxed), 1);
         assert_eq!(summary.files_failed.load(Ordering::Relaxed), 0);
+    }
+
+    /// The paired refund hook takes a committed charge back off both write
+    /// figures and nothing else: the production half of a publish that
+    /// landed nothing, with the download meters untouched.
+    #[test]
+    fn a_refunded_write_charge_returns_both_write_figures_to_zero() {
+        let summary = Arc::new(Summary::default());
+        let (charge, refund) = write_charge_hooks(&summary, "x/a.blk");
+        assert!(charge(64), "no ceiling refuses the charge");
+        assert_eq!(summary.write.live(), 64);
+        assert_eq!(summary.write.settled(), 64);
+        refund(64);
+        assert_eq!(summary.write.live(), 0, "the live charge is given back");
+        assert_eq!(
+            summary.write.settled(),
+            0,
+            "the settled charge is given back with it"
+        );
+        assert_eq!(
+            summary.download.live(),
+            0,
+            "download spend is not the refund's"
+        );
+        assert_eq!(summary.download.settled(), 0);
+    }
+
+    /// A directory at the target cannot be opened for writing, so the
+    /// verified bytes land at the kept temp sibling instead: a landed
+    /// publish, whose write charges stand and whose download spend settles
+    /// by the wire bytes as usual.
+    #[tokio::test]
+    async fn a_temp_sibling_hotfix_keeps_its_write_charges() {
+        let server = ScriptedServer::start(vec![Reply::new(200, HOTFIX_A)]);
+        let dir = TempDir::new("girpr_persistent_exec", "temp_sibling");
+        let a = asset(&server);
+        let target = target_of_checked(dir.as_ref(), &a).unwrap();
+        std::fs::create_dir_all(&target).unwrap();
+        let summary = Arc::new(Summary::default());
+
+        let outcome = download_one(
+            &BackoffPolicy::none(),
+            &Client::new(),
+            dir.as_ref(),
+            &a,
+            &summary,
+        )
+        .await;
+
+        assert_eq!(outcome, AssetOutcome::Repaired);
+        assert_eq!(
+            summary.write.live(),
+            64,
+            "the kept sibling landed the bytes"
+        );
+        assert_eq!(summary.write.settled(), 64);
+        assert_eq!(summary.download.live(), 64);
+        assert_eq!(summary.download.settled(), 64);
+        assert_eq!(summary.files_repaired.load(Ordering::Relaxed), 1);
+        let parent = target.parent().unwrap();
+        let kept: Vec<_> = std::fs::read_dir(parent)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.is_file())
+            .collect();
+        assert_eq!(kept.len(), 1, "one kept temp sibling: {kept:?}");
+        assert_eq!(std::fs::read(&kept[0]).unwrap(), HOTFIX_A);
+        assert!(target.is_dir(), "the unopenable target is left untouched");
     }
 
     /// A failure before any body arrives (both URLs missing) refunds the

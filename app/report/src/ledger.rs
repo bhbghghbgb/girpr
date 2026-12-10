@@ -288,9 +288,11 @@ impl Meter {
     /// Give `n` settled bytes back: they were charged for bytes that then
     /// did not land, so they never passed from charge to fact.
     ///
-    /// The only caller is a pre-publish charge whose own ceiling verdict
-    /// refuses the publish it was charging for: the settle committed (that
-    /// is how the verdict was reached) but no byte landed, so leaving the
+    /// Both callers give back a pre-publish charge whose bytes never
+    /// landed: the charge hook itself when its own ceiling verdict refuses
+    /// the publish it was charging for (the settle committed — that is how
+    /// the verdict was reached), and the publish refund hook when the
+    /// publish route then fails before any byte lands. Leaving either
     /// charge in would report bytes from a gated source that are not in
     /// the install. A refund larger than the settled figure saturates at
     /// zero and warns, on the same rule as [`Self::refund_live`].
@@ -454,10 +456,11 @@ impl Summary {
     /// chunk never passed a gate and contributes nothing.
     ///
     /// It is charged at the write sites and is cumulative across attempts —
-    /// the same as the counter it replaces — except for one give-back: a
-    /// pre-publish charge whose own ceiling verdict refuses the publish is
-    /// returned by [`Self::refund_settled_write_bytes`], because those bytes
-    /// never landed.
+    /// the same as the counter it replaces — except for its give-backs,
+    /// both for pre-publish charges whose bytes never landed: a charge
+    /// whose own ceiling verdict refuses the publish, and a committed
+    /// charge whose publish route fails before landing, each returned by
+    /// [`Self::refund_settled_write_bytes`].
     ///
     /// The return value says whether the settled figure is still within the
     /// *verified* ceiling; `false` means it bound, and the caller trips the
@@ -468,7 +471,8 @@ impl Summary {
 
     /// Give a live write charge back: the bytes it reserved never landed.
     ///
-    /// Reserved before a publish that a ceiling then refused, so nothing
+    /// Reserved before a publish that a ceiling then refused, or before a
+    /// publish route that then failed before landing anything, so nothing
     /// reached the install and the live figure must not keep them.
     pub fn refund_live_write_bytes(&self, n: u64) {
         self.write.refund_live(n);
@@ -476,9 +480,10 @@ impl Summary {
 
     /// Give a settled write charge back: the bytes it counted never landed.
     ///
-    /// See [`Meter::refund_settled`]: the charge that tripped the verified
-    /// ceiling is what proved the ceiling bound, and the publish it gated
-    /// is then refused, so the settled figure keeps none of those bytes.
+    /// See [`Meter::refund_settled`]: both give-back paths refund a
+    /// pre-publish charge whose bytes never landed — the refusal whose
+    /// settle proved the verified ceiling bound, and the committed charge
+    /// a failed publish stranded — so the settled figure keeps none of them.
     pub fn refund_settled_write_bytes(&self, n: u64) {
         self.write.refund_settled(n);
     }
