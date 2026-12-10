@@ -42,7 +42,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 31 | Stat-guard hardening within its documented residual | S-04 | done | Fixed in review (host-independent residual pin); CONFIG_REVISION no-bump decision confirmed |
 | 32 | Instance-lock split-brain and TOCTOU surfaces | S-05, S-06 | done | Fixed in review (fresh lock file re-verified before body write) |
 | 33 | Async-join panic payloads and leaf hazards | S-07 | done | Fixed in review (doc claim corrected) |
-| 34 | Counter, `SUMMARY` flag and store-outcome truthfulness | S-09, S-10, S-13 | pending | README contract is authority |
+| 34 | Counter, `SUMMARY` flag and store-outcome truthfulness | S-09, S-10, S-13 | pending review | Fix reported; awaiting checkpoint review |
 | 35 | Latent leaf APIs: panics, fallbacks, test-infra leaves | C-07, C-08, S-12, S-15, S-16 | pending | |
 | 36 | Remove wall-clock verdicts from girpr tests | T-01, T-02 (tests), T-05 | pending | |
 | 37 | Env isolation that holds under both test runners | T-03, T-04 | pending | |
@@ -195,6 +195,9 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-129 | 33 | Cross-version-stable panic payload naming would need explicit downcast registry; disproportionate, noted only | dropped |
 | FU-131 | 32–33 review | Route remaining direct JoinError formatting sites outside async-join window through join_failure for consistent label/non-string marker; low severity | open |
 | FU-132 | 32–33 review | Optionally require path facts in post-write lock-body re-verification on unix/windows; closes deleted-path-plus-relink contrivance needing install write access | open |
+| FU-133 | 34 | Refund write-meter charges when publish fails after successful pre-publish charge (IO failure in publish_verified); needs charged-bytes plumbing | open |
+| FU-134 | 34 | Audit persistent_repaired field doc ("assets whose digest gate passed") vs repair tally counting only downloaded-and-published assets | open |
+| FU-135 | 34 | Split verify_persistent return into asset-bad vs mirror/marker-bad only if machine consumers need asset-only counts; currently counts all three, documented | open |
 | FU-119 | 29 review | Consider restricting StateWrite pinning to construction-time; mid-handle pin and explicit flush can split a pinned batch (production uses safe constructor) | open |
 | FU-102 | 26 | Decide whether space-padded globs should be trimmed (currently literal) | dropped |
 | FU-103 | 26 | Mirror resume-record validation for persistent_dispatch_override/backslash globs to fail early by name; not done inline | dropped |
