@@ -13,7 +13,7 @@ use girpr_retry::should_retry_status;
 // classifier from `hyp`, even though the definition lives in the wire leaf.
 pub use girpr_hyp_wire::terminal_retcode;
 
-use crate::bounded::{CappedReadError, read_capped_body};
+use crate::bounded::{CappedReadError, HeaderWaitError, await_response_headers, read_capped_body};
 use crate::retry::{
     BackoffPolicy, Retry, retry, retry_after, retry_with, send_failure, status_failure,
 };
@@ -50,7 +50,11 @@ const MAX_JSON_BODY_BYTES: usize = 1 << 20;
 /// and manifest bodies go through `sophon::stream`, where the streamed-body
 /// deadlines scale with each body's own wire cap instead of this fixed
 /// window. The name is kept for continuity; the bound here is a fixed window
-/// from the start of the read.
+/// from the start of the read. The same window also bounds the wait for
+/// response headers at each `send()` (see
+/// [`crate::bounded::await_response_headers`]), so an origin that accepts the
+/// connection and never answers ends the attempt at the same bound instead
+/// of holding it open.
 const JSON_BODY_IDLE: Duration = Duration::from_secs(30);
 
 /// Kept-alive connections per host when the caller has no concurrency to size
@@ -78,9 +82,10 @@ pub struct HypClient {
     /// Retry wait policy: production uses exponential backoff with jitter,
     /// tests use [`BackoffPolicy::none`] so retries are instant.
     backoff: BackoffPolicy,
-    /// Deadline for the two buffered JSON body reads. Production uses
-    /// [`JSON_BODY_IDLE`]; the field exists so a test can stall a loopback body
-    /// and exercise the deadline in milliseconds. It bounds the small buffered
+    /// Deadline for the two buffered JSON body reads and for the wait for
+    /// response headers at each send. Production uses [`JSON_BODY_IDLE`];
+    /// the field exists so a test can stall a loopback body or headers and
+    /// exercise the deadline in milliseconds. It bounds the small buffered
     /// bodies only; streamed downloads carry their own size-scaled deadlines.
     json_body_idle: Duration,
     /// Byte ceiling for the two buffered JSON body reads, enforced as the
@@ -433,7 +438,11 @@ impl HypClient {
         let deadline = self.json_body_idle;
         let max_body = self.json_body_max;
         retry(5, &self.backoff, |attempt| async move {
-            match self.client.get(url).send().await {
+            // The send waits for response headers, so it runs under the same
+            // bound as the body read below: a headerless stall is a
+            // transport-class retry, exactly like a body timeout.
+            let sent = await_response_headers(deadline, self.client.get(url).send()).await;
+            match sent {
                 Ok(resp) => {
                     let status = resp.status();
                     // Read the bounded server wait before the body is consumed.
@@ -539,7 +548,13 @@ impl HypClient {
                         }
                     }
                 }
-                Err(e) => {
+                Err(HeaderWaitError::TimedOut(d)) => {
+                    tracing::debug!(api = "hyp", url = %url, attempt, "http error: timed out after {d:?} waiting for response headers");
+                    Retry::Retry(anyhow::anyhow!(
+                        "send timed out after {d:?} waiting for response headers url={url}"
+                    ))
+                }
+                Err(HeaderWaitError::Send(e)) => {
                     tracing::debug!(api = "hyp", url = %url, attempt, "http error: {}", e);
                     let (err, retryable) = send_failure(e, format!("http {url}"));
                     if retryable {
@@ -573,7 +588,13 @@ impl HypClient {
             // closure stays `FnMut` and every retry sends the same verb.
             let method = method.clone();
             async move {
-                match self.client.request(method, url).send().await {
+                // Same header bound as the HYP route above: the send waits
+                // for response headers, so it runs under the same window as
+                // the body read, and a headerless stall retries like one.
+                let sent =
+                    await_response_headers(deadline, self.client.request(method, url).send())
+                        .await;
+                match sent {
                     Ok(r) => {
                         let status = r.status();
                         let delay = retry_after(&r);
@@ -687,7 +708,13 @@ impl HypClient {
                             }
                         }
                     }
-                    Err(e) => {
+                    Err(HeaderWaitError::TimedOut(d)) => {
+                        tracing::debug!(api = "sophon", url = %url, attempt, "http error: timed out after {d:?} waiting for response headers");
+                        Retry::Retry(anyhow::anyhow!(
+                            "send timed out after {d:?} waiting for response headers url={url}"
+                        ))
+                    }
+                    Err(HeaderWaitError::Send(e)) => {
                         tracing::debug!(api = "sophon", url = %url, attempt, "http error: {}", e);
                         let (err, retryable) = send_failure(e, format!("http {url}"));
                         if retryable {
@@ -967,6 +994,36 @@ mod tests {
         (uri, hits)
     }
 
+    /// A loopback origin that accepts the connection, reads the request, then
+    /// never sends response headers: it holds the socket open in silence until
+    /// the timed-out client closes its side. Each connection gets its own task
+    /// so retries open fresh sockets while an earlier stalled one is still held.
+    async fn stalled_headers_origin() -> (String, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let uri = format!("http://{}", listener.local_addr().unwrap());
+        let hits = Arc::new(AtomicUsize::new(0));
+        let accepted = Arc::clone(&hits);
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let hits = Arc::clone(&accepted);
+                tokio::spawn(async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    let mut request = [0u8; 1024];
+                    let _ = socket.read(&mut request).await;
+                    // No response is ever written: the client's send can only
+                    // finish by hitting its header deadline, which drops the
+                    // connection and ends this read.
+                    let mut probe = [0u8; 1];
+                    let _ = socket.read(&mut probe).await;
+                });
+            }
+        });
+        (uri, hits)
+    }
+
     /// A loopback origin that never completes its body but keeps it *arriving*:
     /// it announces a 4 KiB body, then sends one byte every `gap` — far inside
     /// the injected deadline — and stops after `cap` bytes. A resetting per-byte
@@ -1057,6 +1114,104 @@ mod tests {
             hits.load(Ordering::SeqCst) >= 1,
             "the loopback origin must have seen a request"
         );
+    }
+
+    /// An origin that accepts the connection but never sends response headers
+    /// ends each attempt at the same injected bound the body read uses, in
+    /// both JSON paths: the failure is transport-class, so it is retried
+    /// through the whole five-attempt loop and reported with the bound, not
+    /// held open indefinitely. The other side of the bound: headers that
+    /// arrive inside it — here, delayed fifty milliseconds against a two-second
+    /// bound — still succeed on the first attempt.
+    #[tokio::test]
+    async fn both_json_paths_time_out_waiting_for_response_headers() {
+        use girpr_loopback_mock::{Reply, ScriptedServer};
+
+        let deadline = Duration::from_millis(60);
+
+        let (node_uri, node_hits) = stalled_headers_origin().await;
+        let mut client = client_for(Biz::Hk4eGlobal);
+        client.json_body_idle = deadline;
+        let node_err = tokio::time::timeout(Duration::from_secs(5), async {
+            client
+                .get_node::<Vec<GameConfig>>(&node_uri, "launch_configs")
+                .await
+        })
+        .await
+        .expect("the stalled headers must hit the injected deadline")
+        .expect_err("a headerless response cannot succeed");
+        let chain = format!("{node_err:#}");
+        assert!(
+            chain.contains("waiting for response headers"),
+            "the header wait must be the reported cause: {chain}"
+        );
+        assert!(
+            chain.contains("timed out after 60ms"),
+            "the attempt must end at the bound: {chain}"
+        );
+        assert!(
+            chain.contains("after 5 attempts"),
+            "a header timeout is retried, not fatal: {chain}"
+        );
+        assert_eq!(
+            node_hits.load(Ordering::SeqCst),
+            5,
+            "one fresh connection per attempt"
+        );
+
+        let (direct_uri, direct_hits) = stalled_headers_origin().await;
+        let mut client = client_for(Biz::Hk4eGlobal);
+        client.json_body_idle = deadline;
+        let direct_err = tokio::time::timeout(Duration::from_secs(5), async {
+            client.get_direct::<ChunkBuild>(&direct_uri).await
+        })
+        .await
+        .expect("the stalled headers must hit the injected deadline")
+        .expect_err("a headerless response cannot succeed");
+        let chain = format!("{direct_err:#}");
+        assert!(
+            chain.contains("waiting for response headers"),
+            "the header wait must be the reported cause: {chain}"
+        );
+        assert!(
+            chain.contains("after 5 attempts"),
+            "a header timeout is retried, not fatal: {chain}"
+        );
+        assert_eq!(
+            direct_hits.load(Ordering::SeqCst),
+            5,
+            "one fresh connection per attempt"
+        );
+
+        // Headers that arrive inside the bound are unchanged: a slow but
+        // steady answer succeeds on the first attempt in both paths.
+        let slow = Duration::from_millis(50);
+        let node_server = ScriptedServer::start(vec![Reply::delayed(
+            200,
+            r#"{"retcode":0,"message":"OK","data":{"launch_configs":[]}}"#,
+            slow,
+        )]);
+        let mut client = client_for(Biz::Hk4eGlobal);
+        client.json_body_idle = Duration::from_secs(2);
+        let list: Vec<GameConfig> = client
+            .get_node(&node_server.uri(), "launch_configs")
+            .await
+            .expect("headers inside the bound still succeed");
+        assert!(list.is_empty());
+        assert_eq!(node_server.hits(), 1, "no retry was spent");
+
+        let direct_server = ScriptedServer::start(vec![Reply::delayed(
+            200,
+            r#"{"retcode":0,"message":"OK","data":{}}"#,
+            slow,
+        )]);
+        let mut client = client_for(Biz::Hk4eGlobal);
+        client.json_body_idle = Duration::from_secs(2);
+        client
+            .get_direct::<ChunkBuild>(&direct_server.uri())
+            .await
+            .expect("headers inside the bound still succeed");
+        assert_eq!(direct_server.hits(), 1, "no retry was spent");
     }
 
     /// `JSON_BODY_IDLE` is a fixed deadline on the buffered body, not a

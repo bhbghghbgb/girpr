@@ -34,7 +34,10 @@ use girpr_chunk_verify::{WholeFileVerdict, verify_whole_file};
 use girpr_digest::{Algorithms, DigestBytes, Md5, hash_reader};
 use girpr_dispatch::ManifestDescriptor;
 
-use crate::bounded::{BodyDeadlines, BodyWaitError, CappedReadError, next_piece, read_capped_body};
+use crate::bounded::{
+    BodyDeadlines, BodyWaitError, CappedReadError, HeaderWaitError, await_response_headers,
+    next_piece, read_capped_body,
+};
 use crate::budget::{Budgeted, ManifestBudget, ManifestPriority};
 use girpr_persistent_plan::{ObservedDigest, PersistentRow, parse_rows, verify_observed};
 use girpr_util_path::atomic::write_atomic_with;
@@ -50,9 +53,12 @@ use crate::sophon::stream::retryable;
 /// Attempts per HTTP request. Kept injectable on the download request for
 /// tests that count alternate switches rather than spend backoff.
 const ATTEMPTS: u32 = 5;
-/// Deadline on a small buffered manifest body read. Large full-file bodies
-/// are streamed instead, under the size-scaled streamed-body deadlines
-/// ([`BodyDeadlines::production`]) rather than this fixed window.
+/// Deadline on a small buffered manifest body read, and on the wait for
+/// response headers at the send that precedes it: a headerless stall ends
+/// the attempt at the same bound instead of holding it open. Large
+/// full-file bodies are streamed instead, under the size-scaled
+/// streamed-body deadlines ([`BodyDeadlines::production`]) rather than this
+/// fixed window.
 const MANIFEST_BODY_DEADLINE: Duration = Duration::from_secs(30);
 /// Hard ceiling on a raw manifest body. The descriptor's `expected_size` is
 /// the gate; this is only the guard against an unbounded hostile response.
@@ -141,11 +147,31 @@ pub async fn fetch_manifest(
     backoff: &BackoffPolicy,
     descriptor: &ManifestDescriptor,
 ) -> Result<FetchedManifest> {
+    fetch_manifest_with_header_deadline(client, backoff, descriptor, MANIFEST_BODY_DEADLINE).await
+}
+
+/// [`fetch_manifest`] with the wait for response headers named, for tests
+/// that stall headers at a loopback origin instead of spending the
+/// production bound. The body read keeps [`MANIFEST_BODY_DEADLINE`].
+async fn fetch_manifest_with_header_deadline(
+    client: &reqwest::Client,
+    backoff: &BackoffPolicy,
+    descriptor: &ManifestDescriptor,
+    header_deadline: Duration,
+) -> Result<FetchedManifest> {
     let url = descriptor.url.as_str();
     retry(ATTEMPTS, backoff, |_attempt| async move {
-        let resp = match client.get(url).send().await {
+        // The send waits for response headers, so it runs under the header
+        // deadline: a headerless stall is transport-class and retried,
+        // exactly like a body-read timeout below.
+        let resp = match await_response_headers(header_deadline, client.get(url).send()).await {
             Ok(r) => r,
-            Err(e) => {
+            Err(HeaderWaitError::TimedOut(d)) => {
+                return Retry::Retry(anyhow!(
+                    "GET manifest {url} timed out after {d:?} waiting for response headers"
+                ));
+            }
+            Err(HeaderWaitError::Send(e)) => {
                 let (err, retryable) = send_failure(e, format!("GET manifest {url}"));
                 return if retryable {
                     Retry::Retry(err)
@@ -464,8 +490,10 @@ struct FetchedTemp {
 /// Stream one attempt into a fresh temp sibling and gate it before returning.
 ///
 /// `deadlines` bounds every streamed body wait inside the attempt (see
-/// [`next_piece`]): a stall or trickle ends the attempt as a timeout, which
-/// is transport-class and retried on this URL like a connect failure. A body
+/// [`next_piece`]) and the wait for response headers at the send that
+/// precedes it (see [`await_response_headers`]): a stall or trickle ends
+/// the attempt as a timeout, which is transport-class and retried on this
+/// URL like a connect failure. A body
 /// stream that fails outright — the connection dropping mid-body — is
 /// transport-class too and retried the same way, mirroring the chunk path.
 /// Only the temp write and the declared-size refusal stay final here; the
@@ -494,9 +522,23 @@ async fn fetch_to_temp(
         backoff,
         consumed,
         |consumed, _attempt| async move {
-            let resp = match client.get(url).send().await {
+            // The send waits for response headers, so it runs under the
+            // same idle bound as the streamed body waits below: a
+            // headerless stall is transport-class, retried on this URL and
+            // marked transport-spent exactly like a body deadline expiry.
+            let resp = match await_response_headers(deadlines.idle(), client.get(url).send()).await
+            {
                 Ok(r) => r,
-                Err(e) => {
+                Err(HeaderWaitError::TimedOut(d)) => {
+                    return transport_retry_state(
+                        url,
+                        consumed,
+                        anyhow!(
+                            "GET hotfix {url} timed out after {d:?} waiting for response headers"
+                        ),
+                    );
+                }
+                Err(HeaderWaitError::Send(e)) => {
                     let (err, retryable) = send_failure(e, format!("GET hotfix {url}"));
                     return if retryable {
                         transport_retry_state(url, consumed, err)
@@ -1010,6 +1052,37 @@ mod tests {
         (uri, hits)
     }
 
+    /// A loopback origin that accepts the connection, reads the request, then
+    /// never sends response headers: it holds the socket open in silence until
+    /// the timed-out client closes its side. Each connection gets its own task
+    /// so a retried attempt opens a fresh socket while an earlier stalled one
+    /// is still held.
+    async fn stalled_headers_origin() -> (String, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let uri = format!("http://{}", listener.local_addr().unwrap());
+        let hits = Arc::new(AtomicUsize::new(0));
+        let accepted = Arc::clone(&hits);
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let hits = Arc::clone(&accepted);
+                tokio::spawn(async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    let mut request = [0u8; 1024];
+                    let _ = socket.read(&mut request).await;
+                    // No response is ever written: the client's send can only
+                    // finish by hitting its header deadline, which drops the
+                    // connection and ends this read.
+                    let mut probe = [0u8; 1];
+                    let _ = socket.read(&mut probe).await;
+                });
+            }
+        });
+        (uri, hits)
+    }
+
     async fn download(
         server: &ScriptedServer,
         row: &PersistentRow,
@@ -1194,6 +1267,62 @@ mod tests {
             err.chain().count() >= 2,
             "the transport cause stays under the context: {chain}"
         );
+    }
+
+    /// An origin that accepts the connection but never sends response headers
+    /// ends each attempt at the named header deadline: transport-class, so
+    /// the whole attempt budget is spent and the bound is the reported
+    /// cause. Headers arriving inside the bound succeed unchanged.
+    #[tokio::test]
+    async fn a_headerless_manifest_response_times_out_and_is_retried() {
+        let (uri, hits) = stalled_headers_origin().await;
+        let d = descriptor(format!("{uri}/res.ndjson"), RES);
+        let err = tokio::time::timeout(
+            Duration::from_secs(5),
+            fetch_manifest_with_header_deadline(
+                &client(),
+                &BackoffPolicy::none(),
+                &d,
+                Duration::from_millis(60),
+            ),
+        )
+        .await
+        .expect("the stalled headers must hit the named deadline")
+        .expect_err("a headerless response cannot be verified");
+        let chain = format!("{err:#}");
+        assert!(
+            chain.contains("waiting for response headers"),
+            "the header wait must be the reported cause: {chain}"
+        );
+        assert!(
+            chain.contains("timed out after 60ms"),
+            "the attempt must end at the bound: {chain}"
+        );
+        assert!(
+            chain.contains("after 5 attempts"),
+            "a header timeout is retried, not fatal: {chain}"
+        );
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            5,
+            "one fresh connection per attempt"
+        );
+
+        // Headers that arrive inside the bound are unchanged: a slow but
+        // steady answer verifies and parses on the first attempt.
+        let server =
+            ScriptedServer::start(vec![Reply::delayed(200, RES, Duration::from_millis(50))]);
+        let d = descriptor(format!("{}/res.ndjson", server.base()), RES);
+        let fetched = fetch_manifest_with_header_deadline(
+            &client(),
+            &BackoffPolicy::none(),
+            &d,
+            Duration::from_secs(2),
+        )
+        .await
+        .expect("headers inside the bound still succeed");
+        assert_eq!(fetched.raw, RES);
+        assert_eq!(server.hits(), 1, "no retry was spent");
     }
 
     /// A bare redirect (a `3xx` with no `Location`) is not a success on the
@@ -1631,6 +1760,57 @@ mod tests {
             consumed, 4,
             "the two bytes each stalled attempt received crossed the wire twice"
         );
+    }
+
+    /// An origin that accepts the connection but never sends response headers
+    /// ends each attempt at the injected idle bound — the same bound the
+    /// streamed body waits under — and the attempt is *retried* like a body
+    /// stall, marked transport-spent so the alternate URL may be tried once
+    /// this URL's budget is spent. Nothing crossed the wire, so the shared
+    /// consumed count stays at zero. The outer guard only proves the wait
+    /// ended bounded; the injected idle deadline is the mechanism.
+    #[tokio::test]
+    async fn a_headerless_hotfix_response_times_out_and_is_retried() {
+        let (uri, hits) = stalled_headers_origin().await;
+        let dir = TempDir::new("girpr_test_fetch", "hotfix_header_stall");
+        let path = target(&dir);
+        let parent = path.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&parent).unwrap();
+        let row = fixture_row();
+        let deadlines = BodyDeadlines::new(Duration::from_millis(60), Duration::from_secs(60));
+        let mut consumed = 0u64;
+        let err = tokio::time::timeout(
+            Duration::from_secs(5),
+            fetch_to_temp(
+                &client(),
+                &BackoffPolicy::none(),
+                &uri,
+                &row,
+                &parent,
+                2,
+                deadlines,
+                &mut consumed,
+            ),
+        )
+        .await
+        .expect("the injected idle deadline ends every attempt")
+        .map(|_| ())
+        .expect_err("a headerless response cannot be gated");
+        let chain = format!("{err:#}");
+        assert!(
+            chain.contains("waiting for response headers"),
+            "the header wait must be the reported cause: {chain}"
+        );
+        assert!(
+            chain.contains("after 2 attempts"),
+            "a header timeout is retried, not fatal: {chain}"
+        );
+        assert!(
+            chain.contains("transport failure"),
+            "spending the budget this way may switch to the alternate: {chain}"
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 2, "one request per attempt");
+        assert_eq!(consumed, 0, "no body bytes crossed the wire");
     }
 
     /// The total bound's half of the same contract: bytes arriving well

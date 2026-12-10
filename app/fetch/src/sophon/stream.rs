@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::bounded::{BodyDeadlines, BodyWaitError, next_piece};
+use crate::bounded::{
+    BodyDeadlines, BodyWaitError, HeaderWaitError, await_response_headers, next_piece,
+};
 use crate::hyp::ChunkManifestMeta;
 use crate::retry::{
     BackoffPolicy, Retry, RetryState, retry_after, retry_state, retry_state_with, retry_with,
@@ -96,6 +98,38 @@ pub(crate) async fn fetch_verified_blob<T, F>(
 where
     F: Fn(&[u8], u32) -> Result<T>,
 {
+    // The manifest families share the streamed bodies' idle bound for the
+    // wait for response headers, exactly as their body waits do.
+    fetch_verified_blob_with_header_deadline(
+        client,
+        backoff,
+        url_prefix,
+        id,
+        checksum,
+        reported_size,
+        BodyDeadlines::production(MAX_MANIFEST_COMPRESSED).idle(),
+        parse,
+    )
+    .await
+}
+
+/// [`fetch_verified_blob`] with the wait for response headers named, for
+/// tests that stall headers at a loopback origin instead of spending the
+/// production bound.
+#[allow(clippy::too_many_arguments)] // the shared inputs plus the named header deadline
+async fn fetch_verified_blob_with_header_deadline<T, F>(
+    client: &reqwest::Client,
+    backoff: &BackoffPolicy,
+    url_prefix: &str,
+    id: &str,
+    checksum: &str,
+    reported_size: i64,
+    header_deadline: Duration,
+    parse: F,
+) -> Result<T>
+where
+    F: Fn(&[u8], u32) -> Result<T>,
+{
     // Resolve the prefix once, at the manifest boundary. The API's prefixes end
     // in the build id, not in `/`, and `Url::join` replaces a base's last path
     // segment; a trailing slash makes it append the blob below the prefix.
@@ -115,8 +149,17 @@ where
         backoff,
         decoded,
         |mut decoded, attempt| async move {
-            match try_fetch_verified_blob(client, url, id, checksum, attempt, &mut decoded, parse)
-                .await
+            match try_fetch_verified_blob(
+                client,
+                url,
+                id,
+                checksum,
+                attempt,
+                header_deadline,
+                &mut decoded,
+                parse,
+            )
+            .await
             {
                 Retry::Done(v) => RetryState::Done(v),
                 Retry::Fatal(e) => {
@@ -547,12 +590,14 @@ fn checksum_can_match_md5(checksum: &str) -> bool {
 
 /// One attempt at a verified manifest fetch. See [`fetch_verified_blob`] for
 /// the shared policy; the only family-specific part is `parse`.
+#[allow(clippy::too_many_arguments)] // one attempt's inputs plus its header deadline
 async fn try_fetch_verified_blob<T, F>(
     client: &reqwest::Client,
     url: &str,
     id: &str,
     checksum: &str,
     attempt: u32,
+    header_deadline: Duration,
     decoded: &mut Vec<u8>,
     parse: F,
 ) -> Retry<T>
@@ -560,9 +605,17 @@ where
     F: Fn(&[u8], u32) -> Result<T>,
 {
     tracing::debug!(blob = %id, url = %url, "GET manifest");
-    let resp = match client.get(url).send().await {
+    // The send waits for response headers, so it runs under the header
+    // deadline: a headerless stall is transport-class and retried, exactly
+    // like the body stalls `stream_body` reports below.
+    let resp = match await_response_headers(header_deadline, client.get(url).send()).await {
         Ok(r) => r,
-        Err(e) => {
+        Err(HeaderWaitError::TimedOut(d)) => {
+            return Retry::Retry(anyhow::anyhow!(
+                "GET manifest {id} timed out after {d:?} waiting for response headers url={url}"
+            ));
+        }
+        Err(HeaderWaitError::Send(e)) => {
             let (err, retryable) = send_failure(e, format!("GET manifest {id}"));
             return if retryable {
                 Retry::Retry(err)
@@ -949,6 +1002,20 @@ pub struct ChunkFetch<'a, S: ChunkSink> {
 /// into a blocking closure. A caller that cannot provide a blocking context
 /// must bridge the sink side itself rather than poll this future on a worker.
 pub async fn stream_chunk_to<S: ChunkSink>(fetch: ChunkFetch<'_, S>) -> Result<ChunkDigest> {
+    // The wait for response headers carries the same idle bound as the
+    // streamed body pieces, scaled from this chunk's own wire cap exactly
+    // as `stream_body_with_context` scales its deadlines.
+    let header_deadline = BodyDeadlines::production(fetch.max_compressed).idle();
+    stream_chunk_to_with_header_deadline(fetch, header_deadline).await
+}
+
+/// [`stream_chunk_to`] with the wait for response headers named, for tests
+/// that stall headers at a loopback origin instead of spending the
+/// production bound.
+async fn stream_chunk_to_with_header_deadline<S: ChunkSink>(
+    fetch: ChunkFetch<'_, S>,
+    header_deadline: Duration,
+) -> Result<ChunkDigest> {
     let ChunkFetch {
         client,
         backoff,
@@ -987,7 +1054,7 @@ pub async fn stream_chunk_to<S: ChunkSink>(fetch: ChunkFetch<'_, S>) -> Result<C
                     consumed: &mut *consumed,
                     sink: &mut *sink,
                 };
-                try_stream_chunk(&mut fetch, url, attempt).await
+                try_stream_chunk(&mut fetch, url, attempt, header_deadline).await
             };
                 match result {
                     Retry::Done(d) => RetryState::Done(d),
@@ -1023,11 +1090,20 @@ async fn try_stream_chunk<S: ChunkSink>(
     fetch: &mut ChunkFetch<'_, S>,
     url: &str,
     attempt: u32,
+    header_deadline: Duration,
 ) -> Retry<ChunkDigest> {
     let id = fetch.id;
-    let resp = match fetch.client.get(url).send().await {
+    // The send waits for response headers, so it runs under the header
+    // deadline: a headerless stall is transport-class and retried, exactly
+    // like the body stalls the streamed read below reports.
+    let resp = match await_response_headers(header_deadline, fetch.client.get(url).send()).await {
         Ok(r) => r,
-        Err(e) => {
+        Err(HeaderWaitError::TimedOut(d)) => {
+            return Retry::Retry(anyhow::anyhow!(
+                "GET chunk {id} timed out after {d:?} waiting for response headers url={url}"
+            ));
+        }
+        Err(HeaderWaitError::Send(e)) => {
             let (err, retryable) = send_failure(e, format!("GET chunk {id}"));
             return if retryable {
                 Retry::Retry(err)
@@ -1421,6 +1497,40 @@ mod tests {
     /// A canned origin that gives every attempt the same compressed frame.
     fn serve_frame(compressed: Vec<u8>) -> ScriptedServer {
         ScriptedServer::start(vec![Reply::new(200, compressed)])
+    }
+
+    /// A loopback origin that accepts the connection, reads the request, then
+    /// never sends response headers: it holds the socket open in silence until
+    /// the timed-out client closes its side. Each connection gets its own task
+    /// so retries open fresh sockets while an earlier stalled one is still held.
+    async fn stalled_headers_origin() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        use std::sync::atomic::AtomicUsize;
+        use tokio::io::AsyncReadExt;
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let uri = format!("http://{}", listener.local_addr().unwrap());
+        let hits = Arc::new(AtomicUsize::new(0));
+        let accepted = Arc::clone(&hits);
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let hits = Arc::clone(&accepted);
+                tokio::spawn(async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    let mut request = [0u8; 1024];
+                    let _ = socket.read(&mut request).await;
+                    // No response is ever written: the client's send can only
+                    // finish by hitting its header deadline, which drops the
+                    // connection and ends this read.
+                    let mut probe = [0u8; 1];
+                    let _ = socket.read(&mut probe).await;
+                });
+            }
+        });
+        (uri, hits)
     }
 
     /// The body as the transport delivers it: pieces, not one buffer.
@@ -2680,6 +2790,164 @@ mod tests {
         })
         .await;
         (result, sink, consumed)
+    }
+
+    /// An origin that accepts the connection but never sends response headers
+    /// ends each manifest attempt at the named header deadline:
+    /// transport-class, so the whole attempt budget is spent and the bound
+    /// is the reported cause. Headers arriving inside the bound succeed
+    /// unchanged, checksum and parse included.
+    #[tokio::test]
+    async fn a_headerless_manifest_response_times_out_and_is_retried() {
+        let (uri, hits) = stalled_headers_origin().await;
+        let client = reqwest::Client::new();
+        let err = tokio::time::timeout(
+            Duration::from_secs(5),
+            fetch_verified_blob_with_header_deadline(
+                &client,
+                &BackoffPolicy::none(),
+                &uri,
+                "manifest1",
+                "00000000000000000000000000000000",
+                0,
+                Duration::from_millis(60),
+                |raw: &[u8], _attempt: u32| -> Result<usize> { Ok(raw.len()) },
+            ),
+        )
+        .await
+        .expect("the stalled headers must hit the named deadline")
+        .expect_err("a headerless response cannot be decoded");
+        let chain = format!("{err:#}");
+        assert!(
+            chain.contains("waiting for response headers"),
+            "the header wait must be the reported cause: {chain}"
+        );
+        assert!(
+            chain.contains("timed out after 60ms"),
+            "the attempt must end at the bound: {chain}"
+        );
+        assert!(
+            chain.contains("after 5 attempts"),
+            "a header timeout is retried, not fatal: {chain}"
+        );
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            5,
+            "one fresh connection per attempt"
+        );
+
+        // Headers that arrive inside the bound are unchanged: a slow but
+        // steady answer verifies and parses on the first attempt.
+        let payload = vec![9u8; 4096];
+        let compressed = frame(&payload);
+        let checksum = girpr_util_hash::md5::md5_digest(&payload).to_hex();
+        let server = ScriptedServer::start(vec![Reply::delayed(
+            200,
+            compressed,
+            Duration::from_millis(50),
+        )]);
+        let decoded_len = fetch_verified_blob_with_header_deadline(
+            &client,
+            &BackoffPolicy::none(),
+            &server.uri(),
+            "manifest1",
+            &checksum,
+            payload.len() as i64,
+            Duration::from_secs(2),
+            |raw: &[u8], _attempt: u32| -> Result<usize> { Ok(raw.len()) },
+        )
+        .await
+        .expect("headers inside the bound still succeed");
+        assert_eq!(decoded_len, payload.len());
+        assert_eq!(server.hits(), 1, "no retry was spent");
+    }
+
+    /// An origin that accepts the connection but never sends response headers
+    /// ends each chunk attempt at the named header deadline:
+    /// transport-class, so the whole attempt budget is spent, nothing is
+    /// written to the sink and nothing is charged as consumed. Headers
+    /// arriving inside the bound succeed unchanged.
+    #[tokio::test]
+    async fn a_headerless_chunk_response_times_out_and_is_retried() {
+        let (uri, hits) = stalled_headers_origin().await;
+        let client = reqwest::Client::new();
+        let backoff = BackoffPolicy::none();
+        let pool = DecodePool::new();
+        let base = url_base(&uri).expect("the stalled origin resolves");
+        let mut sink: Vec<u8> = Vec::new();
+        let mut consumed = 0u64;
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            stream_chunk_to_with_header_deadline(
+                ChunkFetch {
+                    client: &client,
+                    backoff: &backoff,
+                    base: &base,
+                    id: "chunk1",
+                    decoders: &pool,
+                    expected: 4096,
+                    max_compressed: 4096,
+                    consumed: &mut consumed,
+                    sink: &mut sink,
+                },
+                Duration::from_millis(60),
+            ),
+        )
+        .await
+        .expect("the stalled headers must hit the named deadline");
+        let err = result.expect_err("a headerless response cannot be a chunk");
+        let chain = format!("{err:#}");
+        assert!(
+            chain.contains("waiting for response headers"),
+            "the header wait must be the reported cause: {chain}"
+        );
+        assert!(
+            chain.contains("timed out after 60ms"),
+            "the attempt must end at the bound: {chain}"
+        );
+        assert!(
+            chain.contains("after 5 attempts"),
+            "a header timeout is retried, not fatal: {chain}"
+        );
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            5,
+            "one fresh connection per attempt"
+        );
+        assert_eq!(consumed, 0, "no body bytes crossed the wire");
+        assert!(sink.is_empty(), "nothing was written");
+
+        // Headers that arrive inside the bound are unchanged: a slow but
+        // steady answer downloads on the first attempt.
+        let payload = vec![7u8; 4096];
+        let compressed = frame(&payload);
+        let server = ScriptedServer::start(vec![Reply::delayed(
+            200,
+            compressed.clone(),
+            Duration::from_millis(50),
+        )]);
+        let base = url_base(&server.uri()).expect("the slow origin resolves");
+        let mut sink: Vec<u8> = Vec::new();
+        let mut consumed = 0u64;
+        let digest = stream_chunk_to_with_header_deadline(
+            ChunkFetch {
+                client: &client,
+                backoff: &backoff,
+                base: &base,
+                id: "chunk1",
+                decoders: &pool,
+                expected: payload.len() as u64,
+                max_compressed: compressed.len() as u64,
+                consumed: &mut consumed,
+                sink: &mut sink,
+            },
+            Duration::from_secs(2),
+        )
+        .await
+        .expect("headers inside the bound still succeed");
+        assert_eq!(sink, payload, "the sink got the decoded bytes");
+        assert_eq!(digest.compressed_bytes, compressed.len() as u64);
+        assert_eq!(server.hits(), 1, "no retry was spent");
     }
 
     /// The ceiling check itself: exactly at a ceiling is admitted, one byte

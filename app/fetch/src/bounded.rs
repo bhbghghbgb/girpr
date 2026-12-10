@@ -13,6 +13,7 @@
 //! memory holds.
 
 use std::fmt;
+use std::future::Future;
 use std::time::Duration;
 
 use futures_util::{Stream, StreamExt};
@@ -123,6 +124,14 @@ impl BodyDeadlines {
         Self { idle, total }
     }
 
+    /// The idle bound: how long one wait may go quiet before the attempt
+    /// ends. The wait for response headers uses this same bound (see
+    /// [`await_response_headers`]), so a headerless stall is bounded exactly
+    /// like a stalled body piece.
+    pub(crate) fn idle(self) -> Duration {
+        self.idle
+    }
+
     /// Production deadlines for a body whose wire bytes are capped at
     /// `wire_cap`: the idle bound, and a total of one idle bound plus one
     /// second per [`STREAM_MIN_RATE_BYTES_PER_SEC`] wire bytes, saturated
@@ -161,6 +170,43 @@ impl fmt::Display for BodyWaitError {
             Self::Idle(idle) => write!(f, "no bytes for {idle:?}"),
             Self::Total(total) => write!(f, "exceeded its {total:?} total deadline"),
         }
+    }
+}
+
+/// Why waiting for response headers stopped short.
+#[derive(Debug)]
+pub(crate) enum HeaderWaitError<E> {
+    /// The send itself failed; the transport error is the caller's to
+    /// classify, exactly as an unbounded `send()` failure was.
+    Send(E),
+    /// No response headers arrived within the bound. A transport-class
+    /// stall, like a body deadline expiry: retryable wherever body
+    /// deadlines already are.
+    TimedOut(Duration),
+}
+
+/// Run a `send()` future under `deadline` and hand back its response.
+///
+/// A `send()` future completes when the response headers arrive, so this
+/// bounds the wait for headers with the same idle bound the streamed bodies
+/// use: an origin that accepts the connection and then stays quiet ends the
+/// attempt instead of holding its slot open. The client's own connect
+/// timeout still applies inside the send and fires first (every production
+/// deadline here is wider than the connect timeout), and cancelling the
+/// send on expiry drops the connection, so a retry starts fresh. Body
+/// waits are untouched: they keep their own idle/total deadlines once the
+/// headers are in.
+pub(crate) async fn await_response_headers<Fut, T, E>(
+    deadline: Duration,
+    send: Fut,
+) -> Result<T, HeaderWaitError<E>>
+where
+    Fut: Future<Output = Result<T, E>>,
+{
+    match tokio::time::timeout(deadline, send).await {
+        Ok(Ok(response)) => Ok(response),
+        Ok(Err(error)) => Err(HeaderWaitError::Send(error)),
+        Err(_) => Err(HeaderWaitError::TimedOut(deadline)),
     }
 }
 
