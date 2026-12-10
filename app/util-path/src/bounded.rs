@@ -66,10 +66,23 @@ impl From<io::Error> for BoundedReadError {
 /// reads as empty at any cap, including zero.
 pub fn read_capped(path: &Path, cap: usize) -> Result<Vec<u8>, BoundedReadError> {
     let mut file = File::open(path)?;
+    read_capped_from(&mut file, cap)
+}
+
+/// [`read_capped`] over a reader the caller already holds, so the piece
+/// loop can be exercised against readers a real file never imitates.
+fn read_capped_from<R: Read>(reader: &mut R, cap: usize) -> Result<Vec<u8>, BoundedReadError> {
     let mut out: Vec<u8> = Vec::new();
     let mut buf = [0u8; PIECE];
     loop {
-        let n = file.read(&mut buf)?;
+        // An interrupted read is retried, as the whole-file read this
+        // replaces retried it, rather than surfacing as a spurious
+        // unreadable file.
+        let n = match reader.read(&mut buf) {
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(BoundedReadError::Io(e)),
+        };
         if n == 0 {
             return Ok(out);
         }
@@ -333,5 +346,53 @@ mod tests {
         let mut a = Dribble { inner: &short };
         let mut b = Cursor::new(long_pattern(100));
         assert!(!readers_equal(&mut a, &mut b).unwrap());
+    }
+
+    #[test]
+    fn an_interrupted_read_is_retried_not_reported_unreadable() {
+        struct Flaky<'a> {
+            inner: &'a [u8],
+            interruptions_left: usize,
+        }
+        impl Read for Flaky<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                if self.interruptions_left > 0 {
+                    self.interruptions_left -= 1;
+                    return Err(io::Error::from(io::ErrorKind::Interrupted));
+                }
+                if self.inner.is_empty() || buf.is_empty() {
+                    return Ok(0);
+                }
+                let n = self.inner.len().min(buf.len());
+                buf[..n].copy_from_slice(&self.inner[..n]);
+                self.inner = &self.inner[n..];
+                // Interrupt again between pieces, as a signal arriving
+                // mid-read would.
+                self.interruptions_left = 1;
+                Ok(n)
+            }
+        }
+        let data = long_pattern(100);
+        let mut flaky = Flaky {
+            inner: &data,
+            interruptions_left: 2,
+        };
+        assert_eq!(
+            read_capped_from(&mut flaky, data.len()).unwrap(),
+            data,
+            "interruptions are retried until the stream ends"
+        );
+
+        let mut flaky = Flaky {
+            inner: &data,
+            interruptions_left: 1,
+        };
+        assert!(
+            matches!(
+                read_capped_from(&mut flaky, data.len() - 1),
+                Err(BoundedReadError::TooLarge { .. })
+            ),
+            "the cap still refuses the crossing piece after a retry"
+        );
     }
 }
