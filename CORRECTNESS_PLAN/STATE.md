@@ -43,7 +43,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 32 | Instance-lock split-brain and TOCTOU surfaces | S-05, S-06 | done | Fixed in review (fresh lock file re-verified before body write) |
 | 33 | Async-join panic payloads and leaf hazards | S-07 | done | Fixed in review (doc claim corrected) |
 | 34 | Counter, `SUMMARY` flag and store-outcome truthfulness | S-09, S-10, S-13 | pending review | Fix reported; awaiting checkpoint review |
-| 35 | Latent leaf APIs: panics, fallbacks, test-infra leaves | C-07, C-08, S-12, S-15, S-16 | pending | |
+| 35 | Latent leaf APIs: panics, fallbacks, test-infra leaves | C-07, C-08, S-12, S-15, S-16 | pending review | Fix reported; awaiting checkpoint review |
 | 36 | Remove wall-clock verdicts from girpr tests | T-01, T-02 (tests), T-05 | pending | |
 | 37 | Env isolation that holds under both test runners | T-03, T-04 | pending | |
 | 38 | Shared test caches: reclamation and key completeness | T-06, T-12 | pending | |
@@ -70,7 +70,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 11 | 26–28 | done | Tasks 26–27 accepted as-is; task 28 fixed in review; sweep doc-link fix accepted |
 | 12 | 29–30 | done | Fast-resume core; split into two reviews by area: task 29 fixed in part A, task 30 accepted in part B |
 | 13 | 31–33 | done | Split into two reviews by area: task 31 fixed in part A (no-bump confirmed); tasks 32–33 fixed in part B |
-| 14 | 34–35 | pending | Warning sweep due after this checkpoint |
+| 14 | 34–35 | reviewing | Split into two reviews by area: task 34, then task 35 (batch diff large); warning sweep due after this checkpoint |
 | 15 | 36–37 | pending | |
 | 16 | 38–40 | pending | |
 | 17 | 41 + final sweep | pending | Includes follow-ups phase gate (ORCHESTRATION §7) |
@@ -198,6 +198,10 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-133 | 34 | Refund write-meter charges when publish fails after successful pre-publish charge (IO failure in publish_verified); needs charged-bytes plumbing | open |
 | FU-134 | 34 | Audit persistent_repaired field doc ("assets whose digest gate passed") vs repair tally counting only downloaded-and-published assets | open |
 | FU-135 | 34 | Split verify_persistent return into asset-bad vs mirror/marker-bad only if machine consumers need asset-only counts; currently counts all three, documented | open |
+| FU-136 | 35 | If lock-identity work revisits same-file handles, give held-handle Identity a way to express zero-index unknown case | open |
+| FU-137 | 35 | Manual/out-of-band sweeper for leftover test temp dirs from killed runs, and async TempDir cleanup for large trees, only if test latency justifies | open |
+| FU-138 | 35 | Key diagnostics records by run rather than thread only if same-thread second run without take ever needs distinguishing | open |
+| FU-139 | 35 | Consider whether sync copy guard should treat unmeasured link count on no-primitive platforms as fail-closed; leaf reports inert count today | open |
 | FU-119 | 29 review | Consider restricting StateWrite pinning to construction-time; mid-handle pin and explicit flush can split a pinned batch (production uses safe constructor) | open |
 | FU-102 | 26 | Decide whether space-padded globs should be trimmed (currently literal) | dropped |
 | FU-103 | 26 | Mirror resume-record validation for persistent_dispatch_override/backslash globs to fail early by name; not done inline | dropped |
