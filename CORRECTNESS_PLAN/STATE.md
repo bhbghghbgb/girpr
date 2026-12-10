@@ -57,7 +57,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 46 | Refuse never-matching glob components | — | pending review | Fix reported; awaiting checkpoint review |
 | 47 | Remove test env seams from the shipped sync binary | — | pending review | Fix reported; awaiting checkpoint review |
 | 48 | Refund write-meter charges after a failed publish | — | pending review | Fix reported; awaiting checkpoint review |
-| 49 | Env-injection seam for checked-form construction | — | pending | Promoted by follow-ups-phase triage (FU-144) |
+| 49 | Env-injection seam for checked-form construction | — | pending review | Fix reported; awaiting checkpoint review |
 | 50 | Test-cache lock-file lifecycle design | — | pending | Promoted by follow-ups-phase triage (FU-159) |
 
 ## Checkpoints
@@ -265,6 +265,9 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-206 | 48 | Fault-injection seam for temp keep() failure only if that arm ever needs direct pin; currently by construction | open |
 | FU-207 | 48 | Fold charge+refund into single request field so callers cannot set charge hook without refund pair; today pairing by contract | open |
 | FU-208 | 48 | Landed-but-unverified publishes keep both figures by contract judgment; settled-only refund would be deliberate contract change | open |
+| FU-209 | 49 | Export named empty env-source helper (e.g. no_env) so external in-process callers don't spell &\|_\| None | open |
+| FU-210 | 49 | Tracing log plan still reads own env vars in log crate from main; supplied-source treatment there would be separate larger seam | open |
+| FU-211 | 49 | Wording refresh: docs/04 and REPAIR_FLOW fetch-time label for api_bases resolution (env now means stored supplied value) | open |
 | FU-191 | FU-164 | Symmetric write timeout on mock response write for client that sends request but never reads | open |
 | FU-165 | 41 | Validate whether plan filter exact-string blacklist lookup (mirrored in manifest validator) should be path_key-keyed like purge keep set | done |
 | FU-192 | FU-165 | Check whether RepairPlan::filter exact-string keep lookup should also meet callers under path_key; keep set built from plan rels may already be consistent | dropped |
