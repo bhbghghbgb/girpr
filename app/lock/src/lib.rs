@@ -261,14 +261,16 @@ fn may_write_body(path: &Path, file: &mut File, created: bool) -> Result<bool> {
 /// verified handle, then re-verify.
 ///
 /// The body is formatted before the check so the check and the truncate are
-/// adjacent syscalls, and [`verify_body_still_ours`] runs after the write so
-/// a second name (or a swapped path) that appeared during the write refuses
-/// the run instead of leaving this holder's pid body reachable under a name
-/// the guard never approved. A name created in the narrow window between the
-/// check and the truncate still receives the write before the re-verify can
-/// see it; the re-verify at least refuses to proceed as the single writer,
-/// and creating such a name needs write access to the directory the lock
-/// file lives in.
+/// adjacent syscalls. A file this call created skipped that check, so it
+/// gets the same re-verification before the truncate instead.
+/// [`verify_body_still_ours`] also runs after the write, so a second name
+/// (or a swapped path) that appeared during the write refuses the run
+/// instead of leaving this holder's pid body reachable under a name the
+/// guard never approved. A name created in the narrow window between the
+/// last check and the truncate still receives the write before the
+/// post-write re-verify can see it; that re-verify at least refuses to
+/// proceed as the single writer, and creating such a name needs write
+/// access to the directory the lock file lives in.
 fn write_body(path: &Path, file: &mut File, created: bool) -> Result<()> {
     let body = format!(
         "pid={}\nstarted={}\n",
@@ -277,6 +279,13 @@ fn write_body(path: &Path, file: &mut File, created: bool) -> Result<()> {
     );
     if !may_write_body(path, file, created)? {
         return Ok(());
+    }
+    if created {
+        // A file this call created skipped the check above, so give the
+        // truncate the same identity re-verification first: a second name
+        // that appeared since `create_new` refuses the run here, before any
+        // byte is written through the shared file.
+        verify_body_still_ours(path, file)?;
     }
     if file.set_len(0).is_ok() && file.seek(SeekFrom::Start(0)).is_ok() {
         let _ = file.write_all(body.as_bytes());
@@ -883,10 +892,11 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_file_that_gains_a_second_name_is_refused_after_the_write() {
-        // A file this call created skips the pre-write identity check, so the
-        // post-write re-verify is what refuses a second name that appeared
-        // while the body was being written.
+    fn a_fresh_file_that_gains_a_second_name_is_refused_before_the_write() {
+        // A file this call created skips the body check, so the write runs
+        // its own identity re-verification before truncating: a second name
+        // that appeared since the file was created refuses the write before
+        // any byte lands through the shared file.
         let dir = girpr_tempdir::TempDir::new("girpr_test_lock", "fresh_link");
         let path = lock_path(&dir).expect("the install dir canonicalizes");
         let _clean = LockFileGuard::new(path.clone());
@@ -899,10 +909,15 @@ mod tests {
         let other = dir.join("user-written.txt");
         std::fs::hard_link(&path, &other).expect("create the second name");
 
-        let err =
-            write_body(&path, &mut file, true).expect_err("the re-verify refuses the second name");
+        let err = write_body(&path, &mut file, true)
+            .expect_err("the pre-write re-verify refuses the second name");
         let msg = format!("{err:#}");
         assert!(msg.contains("hard links"), "{msg}");
+        assert_eq!(
+            std::fs::read(&other).expect("the other name is still there"),
+            b"",
+            "nothing was written through the shared file"
+        );
     }
 
     /// A path that is swapped for a regular file after it was opened must not be
