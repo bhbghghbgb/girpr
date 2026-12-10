@@ -246,7 +246,10 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-154 | 39 | Eagerly rewrite legacy bare meta rows during read/write open fast path so dual-read branch could eventually retire; currently lives until incidental rewrite | dropped |
 | FU-162 | 39–40 review | Depth-cap warning fires for empty directory at cap even when nothing missed; refine only if warning precision matters | dropped |
 | FU-163 | 39–40 review | Claim-drop warning itself not asserted by new test; pinning would need event-capture harness in cache crate tests | dropped |
-| FU-164 | 39–40 review | Shared raw-socket helper has accept deadline but no read timeout; stalled client hangs server thread; one-place fix if desired | open |
+| FU-164 | 39-40 review | Shared raw-socket helper has accept deadline but no read timeout; stalled client hangs server thread; one-place fix if desired | open |
+| FU-189 | FU-164 | Audit other raw-socket TcpListener test helpers in capture crate for same unbounded blocking read after accept | open |
+| FU-190 | FU-164 | Absolute (not per-read) deadline if trickle-stall should also be bounded; current fix is per-read inactivity | open |
+| FU-191 | FU-164 | Symmetric write timeout on mock response write for client that sends request but never reads | open |
 | FU-165 | 41 | Validate whether plan filter exact-string blacklist lookup (mirrored in manifest validator) should be path_key-keyed like purge keep set | open |
 | FU-166 | 41 | Validate whether fast-resume recorder exact-string row sets behave correctly if manifest changes a path's case between sessions | dropped |
 | FU-167 | 41 review | Validate whether LocalChunkMap should be path_key-keyed (exact cleaned rel today; consequence is missed reuse only, MD5 gates protect correctness) | dropped |
