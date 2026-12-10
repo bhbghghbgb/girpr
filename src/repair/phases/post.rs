@@ -591,7 +591,19 @@ pub(crate) fn delete_stale(
                 None => tracing::info!("would delete stale {n} (size unavailable)"),
             }
         } else {
-            match std::fs::remove_file(p) {
+            // Clear a read-only bit on this one file first, so the bytes
+            // counted below are the bytes actually freed; a dry run never
+            // reaches here and clears nothing. A failed clear is warned
+            // about and the unlink is still attempted.
+            let (result, clear_err) = purge::remove_file_clearing_readonly(p);
+            if let Some(e) = clear_err {
+                tracing::warn!(
+                    path = %n,
+                    error = %e,
+                    "could not clear read-only before deleting the stale file; the delete is still attempted"
+                );
+            }
+            match result {
                 Ok(()) => {
                     if let Some(sz) = sz {
                         deleted_bytes = deleted_bytes.saturating_add(*sz);
@@ -1909,6 +1921,68 @@ mod tests {
             "a refused dry sweep lists nothing: {logs}"
         );
         assert!(base.join("a.dat").exists(), "a dry run deletes nothing");
+    }
+
+    fn set_readonly(path: &Path) {
+        let mut permissions = std::fs::metadata(path).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(path, permissions).unwrap();
+    }
+
+    /// A read-only stale file is deleted and counted: its bit is cleared
+    /// before the unlink, so the bytes the sweep reports are the bytes it
+    /// actually freed. Where the bit does not block unlinking this pins the
+    /// counting; where it does (Windows) it pins the delete.
+    #[test]
+    fn a_read_only_stale_file_is_deleted_and_counted() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_stale", "readonly");
+        let base = &*dir;
+        std::fs::write(base.join("old.dll"), b"12345").unwrap();
+        set_readonly(&base.join("old.dll"));
+
+        let outcome = delete_stale(
+            base,
+            &["old.dll".to_string()],
+            &PathScope::default(),
+            &purge_keys(),
+            None,
+            false,
+        );
+
+        assert_eq!(outcome, StaleOutcome::Deleted(5));
+        assert!(
+            !base.join("old.dll").exists(),
+            "the read-only file is deleted"
+        );
+    }
+
+    /// A dry run clears nothing: the read-only bit is part of deleting, and
+    /// the listing must leave the file exactly as it found it.
+    #[test]
+    fn a_dry_run_leaves_a_read_only_stale_file_read_only() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_stale", "readonly_dry");
+        let base = &*dir;
+        std::fs::write(base.join("old.dll"), b"12345").unwrap();
+        set_readonly(&base.join("old.dll"));
+
+        let outcome = delete_stale(
+            base,
+            &["old.dll".to_string()],
+            &PathScope::default(),
+            &purge_keys(),
+            None,
+            true,
+        );
+
+        assert_eq!(outcome, StaleOutcome::Deleted(0));
+        assert!(base.join("old.dll").exists());
+        assert!(
+            std::fs::metadata(base.join("old.dll"))
+                .unwrap()
+                .permissions()
+                .readonly(),
+            "a dry run must not clear the bit"
+        );
     }
 
     /// A dry run names each audio cache file it would move with the `/` rel the

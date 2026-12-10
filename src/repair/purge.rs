@@ -280,9 +280,39 @@ fn mark_kept_ancestors(file: &Path, game_dir: &Path, out: &mut HashSet<PathBuf>)
     }
 }
 
+/// Unlink one decided file, clearing its read-only bit first.
+///
+/// The clear is the same contained, per-path one the persistent
+/// prerequisites use, applied only to the file about to be removed and
+/// only when that path itself is a regular file — a link is unlinked
+/// without touching its target. Where the host refuses to unlink a
+/// read-only file, this is what makes the planned total the deleted total;
+/// a failed clear is still attempted, and the caller reports the unlink's
+/// own outcome. Returns the unlink result and, when the clear failed to
+/// apply, that error so the caller can log it on its own thread.
+pub(crate) fn remove_file_clearing_readonly(
+    path: &Path,
+) -> (std::io::Result<()>, Option<std::io::Error>) {
+    let is_regular = std::fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_file())
+        .unwrap_or(false);
+    let clear_err = if is_regular {
+        match crate::util::readonly::clear_readonly(path) {
+            crate::util::readonly::ReadOnlyOutcome::SetFailed(e) => Some(e),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    (std::fs::remove_file(path), clear_err)
+}
+
 /// Execute a decided [`PurgePlan`]. Returns the number of bytes actually
 /// deleted, which is always `0` in dry-run (the candidates are only logged,
-/// and the sweep is skipped entirely).
+/// and the sweep is skipped entirely). A real run clears each candidate's
+/// read-only bit before unlinking it ([`remove_file_clearing_readonly`]),
+/// so a read-only orphan is deleted and counted instead of overstating
+/// what the plan freed; a dry run clears nothing.
 ///
 /// A dry run always ends with the per-pass `purge dry-run: N bytes would be
 /// freed` line, **including** `N = 0` for a plan with no candidates. The zero
@@ -313,12 +343,19 @@ pub fn apply_purge(plan: &PurgePlan, dry_run: bool) -> Result<u64> {
     let outcomes = plan
         .files
         .par_iter()
-        .map(|c| std::fs::remove_file(&c.path))
+        .map(|c| remove_file_clearing_readonly(&c.path))
         .collect::<Vec<_>>();
     // Emit in plan order, not completion order, so a rerun's log is comparable.
     // Logging here (not in a worker) also keeps it on the caller's dispatcher.
     let mut deleted_bytes = 0u64;
-    for (c, outcome) in plan.files.iter().zip(outcomes) {
+    for (c, (outcome, clear_err)) in plan.files.iter().zip(outcomes) {
+        if let Some(e) = clear_err {
+            tracing::warn!(
+                path = %c.path.display(),
+                error = %e,
+                "cleanup could not clear read-only before deleting a candidate; the delete is still attempted"
+            );
+        }
         match outcome {
             Ok(()) => {
                 deleted_bytes = deleted_bytes.saturating_add(c.bytes);
@@ -851,6 +888,62 @@ mod tests {
         assert_eq!(bytes, 4);
         assert!(!dir.join("login.dat").exists());
         assert!(dir.join("game.dat").exists());
+    }
+
+    fn set_readonly(path: &Path) {
+        let mut permissions = std::fs::metadata(path).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(path, permissions).unwrap();
+    }
+
+    /// A read-only orphan must actually be deleted — its bit is cleared
+    /// before the unlink — so the counted bytes match what the plan said
+    /// would be freed. On a host where the bit does not block unlinking
+    /// this pins the counting; where it does (Windows) it pins the delete.
+    #[test]
+    fn a_read_only_orphan_is_deleted_and_counted() {
+        let dir = TempDir::new("girpr_test_purge", "readonly");
+        std::fs::write(dir.join("game.dat"), b"keep").unwrap();
+        std::fs::write(dir.join("login.dat"), b"drop").unwrap();
+        set_readonly(&dir.join("login.dat"));
+        assert!(
+            std::fs::metadata(dir.join("login.dat"))
+                .unwrap()
+                .permissions()
+                .readonly(),
+            "the fixture is read-only"
+        );
+
+        let bytes = purge_now(&dir, &plan_of("game.dat"), false);
+
+        assert_eq!(bytes, 4, "the read-only orphan's bytes are counted freed");
+        assert!(
+            !dir.join("login.dat").exists(),
+            "the read-only orphan is deleted"
+        );
+        assert!(dir.join("game.dat").exists());
+    }
+
+    /// A dry run touches nothing, including the read-only bit: clearing it
+    /// is part of deleting, and a listing must not mutate the file it lists.
+    #[test]
+    fn a_dry_run_leaves_a_read_only_orphan_read_only() {
+        let dir = TempDir::new("girpr_test_purge", "readonly_dry");
+        std::fs::write(dir.join("game.dat"), b"keep").unwrap();
+        std::fs::write(dir.join("login.dat"), b"drop").unwrap();
+        set_readonly(&dir.join("login.dat"));
+
+        let bytes = purge_now(&dir, &plan_of("game.dat"), true);
+
+        assert_eq!(bytes, 0);
+        assert!(dir.join("login.dat").exists());
+        assert!(
+            std::fs::metadata(dir.join("login.dat"))
+                .unwrap()
+                .permissions()
+                .readonly(),
+            "a dry run must not clear the bit"
+        );
     }
 
     /// The delete stage fans syscalls out on rayon workers, but the purge log
