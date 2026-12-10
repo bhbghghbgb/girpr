@@ -1261,7 +1261,7 @@ stateDiagram-v2
     state "partial roll: changed / disappeared required identity; record and config kept" as Partial
     state "stat_validated_rels → row_survives_stat / mtime_predates_session_end" as Guard
     state "RepairPlan::filter → scan::scan_plan → jobs::run_units (base units)" as Filtered
-    state "note_outcome → SessionRecorder::note (Skipped or Repaired)" as Record
+    state "note_outcome → SessionRecorder::note (Skipped or Repaired, with gate snapshot)" as Record
     state "session::store via finish_with_store (pinned StateWrite, Durability::Immediate)" as Store
     state "StoreOutcome — written, reused, updated or discarded (updated also covers a scoped roll)" as Outcome
     state "resume_state=discarded resume_skipped=0 (whole roll only)" as Reported
@@ -1302,14 +1302,17 @@ stateDiagram-v2
     Usage1 --> [*]: record kept for inspection
 
     note right of Guard
-        exact size plus exact mtime_ns; a recorded mtime
-        within COARSE_MTIME_TICK_NS of session_end is re-read
+        regular followed file, exact size plus exact
+        known-nonzero mtime_ns; a recorded mtime within
+        COARSE_MTIME_TICK_NS of session_end is re-read
     end note
     note right of Store
         success, per-file 3 and runtime 5 all persist;
         a fatal Err(RunFailure) leaves the record untouched.
-        Meta, identities, removals and rows commit in one
-        pinned transaction or none
+        Rows land only when the file still matches the
+        snapshot taken at its gate. Meta, identities,
+        removals and rows commit in one pinned
+        transaction or none
     end note
 ```
 

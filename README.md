@@ -89,7 +89,7 @@ search and read the owning crate for its current surface.
 | `src/repair/file/mod.rs` | per-file repair leaf: in-place patch, the temp mode, reuse vs download; consumes the mode from `app/repair-policy/`; the whole-plan driver is a test helper | `repair_one_file`, `FileCtx`, `ChunkStats`, `Repaired` (`repair_all` is test-only) |
 | `src/repair/reuse.rs` | the salvage order: which source survives, in which direction; `salvage_order_refs` is the borrowed production entry point, `salvage_order` is the test-only owned form | `salvage_order_refs`, `sources_for`, `Order` |
 | `src/repair/scan.rs` | the `--scan` pass: the plan's exact numbers; consumes the verdict and remap from `app/chunk-verify/` and the filtered plan from `app/repair-plan/` | `scan_plan`, `ScanReport` |
-| `src/repair/session.rs` | facade-side fast resume: record prepare/validation, live-identity comparison, the stat guard and the verified-row recorder/store | `Session`, `SessionMode`, `SessionRecorder`, `RecorderOutcome`, `note_outcome`, `prepare`, `store`, `fingerprint_of`, `target_identity_of`, `identity_differences`, `stat_validated_rels`, `row_survives_stat`, `mtime_predates_session_end`, `discard_best_effort`, `COARSE_MTIME_TICK_NS` |
+| `src/repair/session.rs` | facade-side fast resume: record prepare/validation, live-identity comparison, the stat guard and the verified-row recorder/store | `Session`, `SessionMode`, `SessionRecorder`, `RecorderOutcome`, `note_outcome`, `prepare`, `store`, `fingerprint_of`, `target_identity_of`, `identity_differences`, `stat_validated_rels`, `row_survives_stat`, `GateSnapshot`, `gate_snapshot_at`, `mtime_predates_session_end`, `discard_best_effort`, `COARSE_MTIME_TICK_NS` |
 | `src/repair/phases/post.rs` | deprecated/audio/`config.ini` + cleanup-after | `run` |
 | `src/repair/scope/mod.rs` | scope-of-work facade: the ceiling tier; the path-scope value lives in `app/repair-plan/` | `Limits`, `LimitHit` |
 | `src/repair/scope/limits.rs` | the pre-flight ceiling predicates over the two plan values (pure) | `Limits::check_preflight`, `Preflight`, `LimitHit::describe` |
@@ -638,27 +638,44 @@ changes *because* patching progresses).
 
 **Which repair outcomes earn a row.** `SessionRecorder::note` accepts only
 `RecorderOutcome::Skipped` (a planned file already correct) and
-`RecorderOutcome::Repaired` (a final whole-file MD5 gate passed). `DryRun`,
-`Stopped`, failed attempts, check-only verdicts (read-only runs never write a
-record), and hotfix files whose persistent verification did not pass are not
-recorded. Persistent assets whose own `hotfix_is_intact` /
-`verify_manifest_bytes` check passed are recorded like base files, since
-`with_persistent` is part of the fingerprint. The set deduplicates: one path
-earns one row no matter how many attempts proved it.
+`RecorderOutcome::Repaired` (a final whole-file MD5 gate passed), and only
+together with a gate snapshot of the file taken when that gate passed (see
+**The stat guard**). `DryRun`, `Stopped`, failed attempts, check-only
+verdicts (read-only runs never write a record), hotfix files whose
+persistent verification did not pass, and gates whose file could not be
+snapshotted are not recorded. Persistent assets whose own
+`hotfix_is_intact` / `verify_manifest_bytes` check passed are recorded like
+base files, since `with_persistent` is part of the fingerprint. The set
+deduplicates: one path earns one row no matter how many attempts proved it.
 
-**The stat guard.** A row is trusted on a later run only while its size **and**
-exact-nanosecond mtime still match. On resume, `stat_validated_rels` stats
-every verified path on the blocking pool, `jobs` wide, following symlinks;
-a missing file, a failed stat, a size or mtime difference, or a recorded mtime
-too close to `session_end` to rule out a same-tick rewrite
-(`mtime_predates_session_end`, whose tolerance is `COARSE_MTIME_TICK_NS` in
-`src/repair/session.rs`) makes the
-file unverified — it goes back into the plan and, in writable modes, its row
-is queued for removal in one transaction. No hash is taken just to re-check a
-verified row. The residual is the one `reusable_verdict` already documents:
-a store that never advances mtime, a tick coarser than `COARSE_MTIME_TICK_NS`,
-or a writer
-that backdates mtime can still hide a same-size content change.
+**The stat guard.** A row is trusted on a later run only while the followed
+file is a regular file whose size **and** exact-nanosecond mtime still
+match, and the recorded mtime is a known, nonzero stamp. On resume,
+`stat_validated_rels` stats every verified path on the blocking pool,
+`jobs` wide, following symlinks — so the target a link names is the file
+judged, exactly as the writers' own stats judge it; a missing file, a
+failed stat, a non-regular target, an unknown mtime (unreadable,
+pre-epoch or past the `i64` nanosecond range: never folded to a number,
+never recorded, never matched), a recorded `0`, a size or mtime
+difference, or a recorded mtime too close to `session_end` to rule out a
+same-tick rewrite (`mtime_predates_session_end`, whose tolerance is
+`COARSE_MTIME_TICK_NS` in `src/repair/session.rs`) makes the file
+unverified — it goes back into the plan and, in writable modes, its row
+is queued for removal in one transaction. No hash is taken just to re-check
+a verified row. At the other end, each gate's snapshot (size, mtime and,
+where the platform reports one, the followed file's identity) is taken
+when the gate passes and re-checked under the install lock at store time:
+a file that vanished, was replaced or changed since its gate is not
+recorded with its then-current stat, so a row can never describe bytes
+this run did not gate. The residual is the one `reusable_verdict` already
+documents, narrowed to what neither half can see: a same-size replacement
+that also presents the recorded mtime — a store that never advances
+mtime, a tick coarser than `COARSE_MTIME_TICK_NS`, a writer that backdates
+mtime, a timestamp-preserving copy or restore, or a symlink retargeted at
+a file with the same size and stamp (file identity is not recorded across
+sessions) — can still hide a content change. Within one run the store-time
+snapshot check additionally catches a replacement file, preserved stamp
+or not, whenever the platform reports an identity for both reads.
 
 **Filtered plan versus full plan.** The surviving verified rels are applied as
 a filter *before* the scan and the unit window: `RepairPlan::filter` produces
@@ -704,11 +721,13 @@ is skipped with a warning. A failed delete is a warning, never a run failure.
 on every normal `execute_phase` return, while the single-writer install lock is
 still held; success, the per-file exit `3` and a runtime exit `5` all persist,
 while a fatal `Err(RunFailure)` and the early `--check-only` / `--purge-only` /
-`--print-plan` returns never write a record. A crash between a file's gate and
+`--print-plan` returns never write a record. The store re-snapshots each
+gated file under that lock and writes its row only when the snapshot still
+matches the one taken at the gate. A crash between a file's gate and
 the commit loses a row — one extra verification next time — and can never
-record a file whose gate did not pass. Storing from `run()` afterwards would be
-unprotected against a concurrent run, so the lock placement is part of the
-contract.
+record a file whose gate did not pass, nor one that changed since it did.
+Storing from `run()` afterwards would be unprotected against a concurrent
+run, so the lock placement is part of the contract.
 
 **Non-goals and residual.** The record is binary and internal: no human-readable
 form, no JSON export, no diagnostic or log fields. There is no byte-range
@@ -827,7 +846,7 @@ cargo build --release
 | `--max-ram-bytes <N>` | (no limit) | Cap the RAM the in-place repair may stage the bytes it has to move *inside* a file. A file that cannot get its reservation is written in the other direction instead — the same file, with less reuse. `0` means "stage nothing at all" |
 | `--scan` | off | Read the whole install once, in the plan phase, so the plan's numbers are exact: the bytes the repair will really download, the chunks that are damaged, and the bytes the scan read. Costs a full read of every planned file. Under `--check-only`, a scan verdict is reused only while a fresh stat proves the file unchanged since the scan; see `--check-only` |
 | `--with-persistent` | off | Opt in to the dispatcher + `Persistent/` tier: query the dispatcher, mirror the persistent manifests, download hotfix full files over HTTP and publish the marker block, then bump `config.ini` last. Without it no dispatcher/persistent request is made and `PLAN`, `SUMMARY` and exit codes stay byte-identical. Read-only modes list the work without writing markers; `--purge-only` queries the dispatcher only to widen the purge keep set and publishes no markers. Stranded non-patch `.pck`/`.usm`/`.cuepoint` files under `Persistent/` are moved back to `StreamingAssets/` before `--purge-before`, so a file whose destination is in a manifest survives the purge and is repaired normally. See the contract below; the two delivery paths are in [`docs/01`](docs/01-repair-findings-and-verdict.md) §6 and the design in [`docs/03`](docs/03-repair-rust-implementation-plan.md) §7 |
-| `--check-only` | off | Verify size+MD5; writes nothing. Under `--with-persistent` it also checks persistent files and the marker block. A malformed manifest chunk range is refused at plan time (exit `2`) before the check, so it cannot be reported intact. With `--scan`, a file is answered from its scan verdict only while a fresh stat still matches that verdict — the scan's length and exact mtime, with the mtime more than the 2 s coarse tick older than the scan start; any other file (changed length or mtime, a missing scan or recorded time, or a file modified too close to the scan) is hashed as it stands, so a same-length change after the scan and a since-fixed file are judged on current bytes. Residual: a store that does not advance the mtime, a tick coarser than 2 s, a writer that backdates the mtime, or a backwards clock jump can still hide a same-length change behind a matching stat — omit `--scan` to hash every file with no such residual. One run mode only: combining it with `--purge-only` or `--print-plan` is a usage error (exit `1`); `--dry-run` still composes with it |
+| `--check-only` | off | Verify size+MD5; writes nothing. Under `--with-persistent` it also checks persistent files and the marker block. A malformed manifest chunk range is refused at plan time (exit `2`) before the check, so it cannot be reported intact. With `--scan`, a file is answered from its scan verdict only while a fresh stat still matches that verdict — the followed file is regular and still shows the scan's length and exact mtime, with the mtime more than the 2 s coarse tick older than the scan start; any other file (a non-regular target, changed length or mtime, a missing scan or recorded time, or a file modified too close to the scan) is hashed as it stands (a non-regular target is never hashed and fails as unreadable), so a same-length change after the scan and a since-fixed file are judged on current bytes. Residual: a store that does not advance the mtime, a tick coarser than 2 s, a writer that backdates the mtime, or a backwards clock jump can still hide a same-length change behind a matching stat — omit `--scan` to hash every file with no such residual. One run mode only: combining it with `--purge-only` or `--print-plan` is a usage error (exit `1`); `--dry-run` still composes with it |
 | `--purge-only` | off | Make the install match the manifest: files-cleanup + post-phase, **no unit window** (it *implies* the cleanup, so no purge flag is needed). The inverse of `--check-only`. Does not bump `config.ini`. One run mode only: combining it with `--check-only` or `--print-plan` is a usage error (exit `1`); `--dry-run` still composes with it |
 | `--fail-fast` | off | Cap each file at a single attempt and abort the run on the first failed file; no further files are started and in-flight files are dropped. Only worth setting when retries are likely: `girpr` retries `408`, `429` and `5xx` only, so an ordinary 4xx such as a chunk 404 is asked once with no backoff; the two retried 4xx codes are the exception |
 | `--dry-run` | off | Log actions, including the stale sweep, audio-cache move, cleanup and persistent work; writes nothing |
