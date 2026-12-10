@@ -60,6 +60,11 @@ pub(super) fn open_inplace(ctx: &FileCtx, path: &std::path::Path) -> Result<Opti
                 ReadOnlyOutcome::Cleared => {
                     tracing::debug!(path = %path.display(), "read-only attribute cleared");
                 }
+                // A link is never cleared through to its target. The open
+                // below decides: it follows a contained link to a writable
+                // target, and fails (propagated) when the target is the
+                // read-only one that could not be cleared here.
+                ReadOnlyOutcome::IsLink => {}
                 ReadOnlyOutcome::NotReadOnly => {}
                 // Unlike the publisher and the prerequisite cleanup, the
                 // in-place path cannot proceed without this one attribute:

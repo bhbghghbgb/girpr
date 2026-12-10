@@ -5,6 +5,12 @@
 //! mutation and reports what it did as [`ReadOnlyOutcome`]. Logging, fallbacks
 //! and failure fatality stay at the call sites: a publisher that can use a
 //! temp sibling warns and continues, while an in-place writer propagates.
+//!
+//! A link argument is refused outright: the entry itself is inspected with
+//! `symlink_metadata`, never followed to its target, so clearing through a
+//! symlink or junction can never change the target's permissions. Callers
+//! that gate links locally keep their own behaviour; any other caller gets
+//! [`ReadOnlyOutcome::IsLink`] and decides what follows.
 
 use std::cell::Cell;
 use std::path::Path;
@@ -58,8 +64,11 @@ fn apply_set_permissions(path: &Path, permissions: std::fs::Permissions) -> std:
 /// What clearing the read-only bit on one path did.
 #[derive(Debug)]
 pub enum ReadOnlyOutcome {
-    /// `metadata` failed, so no permission change was attempted.
+    /// `symlink_metadata` failed, so no permission change was attempted.
     StatFailed(std::io::Error),
+    /// The path itself is a symlink or junction; nothing was changed and
+    /// the link was not followed to its target.
+    IsLink,
     /// The file was not read-only; nothing was changed.
     NotReadOnly,
     /// The read-only bit was cleared and the new permissions were applied.
@@ -74,11 +83,21 @@ pub enum ReadOnlyOutcome {
 /// change to any other file's permissions. The new permissions are the ones
 /// read from this file with just the read-only bit cleared, so no mode bit
 /// beyond that attribute is altered.
+///
+/// A path that is itself a link (a symlink on either platform family, or a
+/// junction on Windows, which `FileType::is_symlink` also reports) is
+/// refused as [`ReadOnlyOutcome::IsLink`]: `set_permissions` follows links,
+/// so clearing through one would change the target's bit while naming the
+/// link. The refusal happens before any target is statted, so it covers a
+/// dangling link exactly as it covers a link to a read-only file.
 pub fn clear_readonly(path: &Path) -> ReadOnlyOutcome {
-    let meta = match std::fs::metadata(path) {
+    let meta = match std::fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(e) => return ReadOnlyOutcome::StatFailed(e),
     };
+    if meta.file_type().is_symlink() {
+        return ReadOnlyOutcome::IsLink;
+    }
     let mut permissions = meta.permissions();
     if !permissions.readonly() {
         return ReadOnlyOutcome::NotReadOnly;
@@ -190,5 +209,113 @@ mod tests {
             matches!(clear_readonly(&path), ReadOnlyOutcome::Cleared),
             "the guard restores production behaviour on drop"
         );
+    }
+
+    /// Create a file symlink at `link` pointing at `target`, with the
+    /// platform's own call so a refusal carries its own code.
+    fn try_symlink_file(target: &Path, link: &Path) -> std::io::Result<()> {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(target, link)
+        }
+        #[cfg(windows)]
+        {
+            std::os::windows::fs::symlink_file(target, link)
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = (target, link);
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "file symlinks are not supported on this platform",
+            ))
+        }
+    }
+
+    /// A symlink argument is refused and its target's bit is untouched: the
+    /// leaf inspects the link itself and never follows it. A dangling link
+    /// is refused the same way, before any target stat could fail.
+    #[test]
+    fn a_symlink_argument_is_refused_without_touching_its_target() {
+        use crate::symlink_support::{require_symlink, symlink_fixture_decision};
+        use crate::test_support::FixtureRefusal;
+
+        let d = dir("symlink_refused");
+        let target = make_file(&d, "target.blk", true);
+        let link = d.join("link.blk");
+        if let Err(e) = try_symlink_file(&target, &link) {
+            symlink_fixture_decision(e, require_symlink(), FixtureRefusal::Host);
+            return;
+        }
+
+        let outcome = clear_readonly(&link);
+        assert!(matches!(outcome, ReadOnlyOutcome::IsLink), "{outcome:?}");
+        assert!(
+            std::fs::metadata(&target).unwrap().permissions().readonly(),
+            "the target's read-only bit is untouched through the link"
+        );
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the link itself is still there"
+        );
+
+        let dangling = d.join("dangling.blk");
+        if let Err(e) = try_symlink_file(&d.join("missing.blk"), &dangling) {
+            symlink_fixture_decision(e, require_symlink(), FixtureRefusal::Host);
+            return;
+        }
+        assert!(
+            matches!(clear_readonly(&dangling), ReadOnlyOutcome::IsLink),
+            "a dangling link is refused as a link, not as a failed stat"
+        );
+        std::fs::remove_file(&link).unwrap();
+        std::fs::remove_file(&dangling).unwrap();
+    }
+
+    /// A junction argument is a link too: refused without its target
+    /// directory's bit being cleared. Junctions need no privilege, so this
+    /// case runs where a file symlink cannot be created on Windows.
+    #[cfg(windows)]
+    #[test]
+    // Test cleanup only: the target directory is made removable again after
+    // the refusal has been asserted.
+    #[allow(clippy::permissions_set_readonly_false)]
+    fn a_junction_argument_is_refused_without_touching_its_target() {
+        use crate::junction_support::{
+            junction_fixture_decision, require_junction, try_junction_dir,
+        };
+        use crate::test_support::FixtureRefusal;
+
+        let d = dir("junction_refused");
+        let target = d.join("target-dir");
+        std::fs::create_dir(&target).unwrap();
+        let mut permissions = std::fs::metadata(&target).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&target, permissions).unwrap();
+        let link = d.join("link-dir");
+        if let Err(e) = try_junction_dir(&target, &link) {
+            junction_fixture_decision(e, require_junction(), FixtureRefusal::Host);
+            let mut permissions = std::fs::metadata(&target).unwrap().permissions();
+            permissions.set_readonly(false);
+            let _ = std::fs::set_permissions(&target, permissions);
+            return;
+        }
+
+        let outcome = clear_readonly(&link);
+        assert!(matches!(outcome, ReadOnlyOutcome::IsLink), "{outcome:?}");
+        assert!(
+            std::fs::metadata(&target).unwrap().permissions().readonly(),
+            "the junction target's read-only bit is untouched"
+        );
+
+        // Remove the junction itself, then make the target removable so the
+        // temp-dir cleanup can take the tree down.
+        std::fs::remove_dir(&link).unwrap();
+        let mut permissions = std::fs::metadata(&target).unwrap().permissions();
+        permissions.set_readonly(false);
+        std::fs::set_permissions(&target, permissions).unwrap();
     }
 }
