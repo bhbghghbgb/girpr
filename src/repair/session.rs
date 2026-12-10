@@ -933,6 +933,43 @@ fn dispatch_identity(dispatch: &DispatchInfo) -> DispatchIdentity {
     }
 }
 
+/// Classify a failure to open or read the fast-resume record.
+///
+/// An I/O failure (permission, a vanished or unreadable file, a full disk)
+/// and a busy sidecar are environment failures: the caller did nothing
+/// wrong, and the same failure while storing the record is already the
+/// write class, so reading it must agree. A record that is present but
+/// unusable — corrupt bytes, an unknown state version or config revision —
+/// stays a usage error: under `--resume` that is the documented class for
+/// a missing/corrupt/incompatible record, and the record is kept either
+/// way. Callers intercept the no-record case (a not-found at open) before
+/// this classification; it is never routed here.
+///
+/// Two I/O kinds are corrupt-record evidence, not disk failures: the
+/// database layer reports a file that is not a database (a bad header, an
+/// empty or truncated file) as `InvalidData`/`UnexpectedEof` I/O errors.
+/// Genuine operating-system failures carry their own kinds (permission,
+/// storage full, read-only file system, …), so the kind is what separates
+/// "the bytes cannot be trusted" from "the disk cannot be reached".
+pub(crate) fn record_failure(message: String, error: &StateError) -> RunFailure {
+    match error {
+        StateError::Io(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
+            ) =>
+        {
+            RunFailure::usage(anyhow::Error::msg(message))
+        }
+        StateError::Io(_) | StateError::Busy => RunFailure::write(anyhow::Error::msg(message)),
+        StateError::Corrupt(_)
+        | StateError::VersionMismatch { .. }
+        | StateError::ConfigRevisionMismatch { .. } => {
+            RunFailure::usage(anyhow::Error::msg(message))
+        }
+    }
+}
+
 /// Called from `run()` after argument validation and before `plan_phase`.
 ///
 /// The plain run only discards; the two opt-ins open the record read-only, take
@@ -1000,23 +1037,30 @@ pub fn prepare(ctx: &RunCtx) -> Result<Session, RunFailure> {
             discard_best_effort(&session.state_path);
             return fresh(session, current);
         }
-        // Busy, a real I/O error, or any unusable record under `--resume`: the
-        // CLI has already refused those once, and here they stay usage errors.
-        // Nothing is deleted — an I/O failure is not evidence that the recorded
-        // verdicts are wrong, so the file is kept for inspection.
+        // Busy or a real I/O error is an environment failure (write class,
+        // like the same failure at store time); any other unusable record
+        // under `--resume` stays a usage error. Nothing is deleted — an I/O
+        // failure is not evidence that the recorded verdicts are wrong, so
+        // the file is kept for inspection either way.
         Err(e) => {
-            return Err(RunFailure::usage(anyhow!(
-                "cannot use the fast-resume record at {}: {e}",
-                session.state_path.display()
-            )));
+            return Err(record_failure(
+                format!(
+                    "cannot use the fast-resume record at {}: {e}",
+                    session.state_path.display()
+                ),
+                &e,
+            ));
         }
     };
 
     let meta_rows = db.read_meta().map_err(|e| {
-        RunFailure::usage(anyhow!(
-            "cannot read the fast-resume record at {}: {e}",
-            session.state_path.display()
-        ))
+        record_failure(
+            format!(
+                "cannot read the fast-resume record at {}: {e}",
+                session.state_path.display()
+            ),
+            &e,
+        )
     })?;
 
     if ctx.fast_resume {
@@ -1048,10 +1092,13 @@ pub fn prepare(ctx: &RunCtx) -> Result<Session, RunFailure> {
     let files = db
         .snapshot_files()
         .map_err(|e| {
-            RunFailure::usage(anyhow!(
-                "cannot read verified rows from the fast-resume record at {}: {e}",
-                session.state_path.display()
-            ))
+            record_failure(
+                format!(
+                    "cannot read verified rows from the fast-resume record at {}: {e}",
+                    session.state_path.display()
+                ),
+                &e,
+            )
         })?
         .into_iter()
         .map(|(rel, row)| VerifiedFile {
@@ -1064,10 +1111,13 @@ pub fn prepare(ctx: &RunCtx) -> Result<Session, RunFailure> {
     // shared sidecar is dropped. The plan phase compares these with fresh
     // identities to invalidate one manifest's rows without dropping the rest.
     let manifests = db.snapshot_manifests().map_err(|e| {
-        RunFailure::usage(anyhow!(
-            "cannot read manifest identities from the fast-resume record at {}: {e}",
-            session.state_path.display()
-        ))
+        record_failure(
+            format!(
+                "cannot read manifest identities from the fast-resume record at {}: {e}",
+                session.state_path.display()
+            ),
+            &e,
+        )
     })?;
     // Close the shared sidecar before any later writer needs the exclusive one.
     drop(db);
@@ -2809,5 +2859,171 @@ mod tests {
         assert!(matches!(session.mode, SessionMode::Reuse { .. }));
         assert_eq!(session.recorded_manifests(), &[id]);
         assert!(!session.manifest_rolled);
+    }
+
+    /// Every record-error arm keeps its class: I/O and busy are the write
+    /// class (the store path's class for the same failures), a corrupt or
+    /// wrongly-versioned record is usage, and the caller's message naming
+    /// the path and operation survives either way.
+    #[test]
+    fn record_failures_split_io_and_busy_from_unusable_records() {
+        let cases = [
+            (
+                StateError::Io(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "the record cannot be opened",
+                )),
+                crate::config::RunExit::Write,
+            ),
+            (StateError::Busy, crate::config::RunExit::Write),
+            // A file that is not a database (bad header, empty, truncated)
+            // arrives dressed as I/O of these kinds; it is corrupt-record
+            // evidence, so it keeps the usage class.
+            (
+                StateError::Io(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Not a redb database: magic number mismatch",
+                )),
+                crate::config::RunExit::Usage,
+            ),
+            (
+                StateError::Io(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "failed to fill whole buffer",
+                )),
+                crate::config::RunExit::Usage,
+            ),
+            (
+                StateError::Corrupt("bad row".into()),
+                crate::config::RunExit::Usage,
+            ),
+            (
+                StateError::VersionMismatch {
+                    found: 99,
+                    expected: STATE_VERSION,
+                },
+                crate::config::RunExit::Usage,
+            ),
+            (
+                StateError::ConfigRevisionMismatch {
+                    found: 99,
+                    expected: CONFIG_REVISION,
+                },
+                crate::config::RunExit::Usage,
+            ),
+        ];
+        for (error, expected) in cases {
+            let failure = record_failure("cannot read the record at X".into(), &error);
+            assert_eq!(failure.exit_code, expected, "{error}");
+            assert_eq!(
+                format!("{failure:#}"),
+                "cannot read the record at X",
+                "{error}"
+            );
+        }
+    }
+
+    /// A record whose sidecar another open holds is an environment failure,
+    /// not a bad invocation: the same refusal when storing the record is
+    /// exit 3, so preparing must agree. The record itself is untouched.
+    #[test]
+    fn prepare_busy_record_is_a_write_failure_and_keeps_the_record() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_session", "prepare_busy");
+        let game_dir = scratch.as_ref().to_path_buf();
+        drop(StateDb::open_create(&game_dir).unwrap());
+        let held = StateDb::open_create(&game_dir).unwrap();
+
+        let mut ctx = ctx_default(game_dir.clone());
+        ctx.fast_resume = true;
+        let failure = prepare(&ctx)
+            .err()
+            .expect("a held record cannot be prepared");
+        assert_eq!(failure.exit_code, crate::config::RunExit::Write);
+        assert!(
+            format!("{failure:#}").contains("cannot use the fast-resume record"),
+            "{failure:#}"
+        );
+        drop(held);
+        assert!(state_path(&game_dir).is_file(), "the record is kept");
+    }
+
+    /// A sidecar that cannot be opened for I/O reasons (here a directory
+    /// stands where the lock file belongs) is likewise a write-class
+    /// failure at prepare time, matching the store path.
+    #[test]
+    fn prepare_record_io_failure_is_a_write_failure_and_keeps_the_record() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_session", "prepare_io");
+        let game_dir = scratch.as_ref().to_path_buf();
+        drop(StateDb::open_create(&game_dir).unwrap());
+        let sidecar = lock_sidecar_path(&state_path(&game_dir));
+        std::fs::remove_file(&sidecar).unwrap();
+        std::fs::create_dir(&sidecar).unwrap();
+
+        let mut ctx = ctx_default(game_dir.clone());
+        ctx.fast_resume = true;
+        let failure = prepare(&ctx)
+            .err()
+            .expect("an unreadable record cannot be prepared");
+        assert_eq!(failure.exit_code, crate::config::RunExit::Write);
+        assert!(
+            format!("{failure:#}").contains("cannot use the fast-resume record"),
+            "{failure:#}"
+        );
+        assert!(state_path(&game_dir).is_file(), "the record is kept");
+    }
+
+    /// Under `--resume` an unusable record stays a usage error and is kept:
+    /// a corrupt database and an unknown state version are record defects,
+    /// not environment failures.
+    #[test]
+    fn prepare_unusable_record_under_resume_is_a_usage_failure() {
+        for (tag, bump_version) in [("corrupt", false), ("version", true)] {
+            let scratch = girpr_tempdir::TempDir::new("girpr_session", tag);
+            let game_dir = scratch.as_ref().to_path_buf();
+            let path = state_path(&game_dir);
+            if bump_version {
+                let mut db = StateDb::open_create(&game_dir).unwrap();
+                let mut w = db.begin_write().unwrap();
+                w.put_meta_schema(STATE_VERSION + 1).unwrap();
+                w.commit().unwrap();
+                drop(db);
+            } else {
+                std::fs::write(&path, b"not a database").unwrap();
+            }
+
+            let mut ctx = ctx_default(game_dir.clone());
+            ctx.resume = true;
+            let failure = prepare(&ctx)
+                .err()
+                .expect("an unusable record cannot be prepared");
+            assert_eq!(failure.exit_code, crate::config::RunExit::Usage, "{tag}");
+            assert!(
+                format!("{failure:#}").contains("cannot use the fast-resume record"),
+                "{tag}: {failure:#}"
+            );
+            assert!(path.is_file(), "{tag}: the record is kept");
+        }
+    }
+
+    /// A wrongly-versioned record under `--fast-resume` is discarded with a
+    /// warning and the run starts fresh, exactly as before: the exit-class
+    /// split changes classification, not the discard lifecycle.
+    #[test]
+    fn prepare_wrong_version_under_fast_resume_starts_fresh() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_session", "prepare_version_fresh");
+        let game_dir = scratch.as_ref().to_path_buf();
+        let path = state_path(&game_dir);
+        {
+            let mut db = StateDb::open_create(&game_dir).unwrap();
+            let mut w = db.begin_write().unwrap();
+            w.put_meta_schema(STATE_VERSION + 1).unwrap();
+            w.commit().unwrap();
+        }
+
+        let mut ctx = ctx_default(game_dir.clone());
+        ctx.fast_resume = true;
+        let session = prepare(&ctx).expect("a wrongly-versioned record starts fresh");
+        assert!(matches!(session.mode, SessionMode::Fresh));
+        assert!(!path.exists(), "the incompatible record was discarded");
     }
 }

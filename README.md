@@ -342,8 +342,10 @@ other documents point here rather than restate the values.
   warning. No `SUMMARY` key and a byte-identical `SUMMARY` line. Usage class
   `1` covers a config mismatch under `--fast-resume`, a missing/corrupt/
   incompatible record under `--resume`, and combining `--resume` with any
-  output-affecting flag or with `--fast-resume`; a record write/commit failure
-  is write class `3`. A failed record delete is a warning only, never a run
+  output-affecting flag or with `--fast-resume`; a record I/O failure —
+  opening, reading or writing the record (permission, disk, a sidecar held
+  by another run) — is write class `3` at prepare and store alike, and the
+  record is kept. A failed record delete is a warning only, never a run
   failure. **No exit code was added** — the existing table above is exhaustive.
 - `getGameConfigs.default_download_mode` must be `DOWNLOAD_MODE_CHUNK`; anything
   else (including `DOWNLOAD_MODE_FILE` / `DOWNLOAD_MODE_LDIFF`, which need the
