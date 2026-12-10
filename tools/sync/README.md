@@ -1551,40 +1551,44 @@ isolation when adding a case.
 **Doctests are not run**: nextest has no doctest support at all. This crate has
 none, so nothing is lost.
 
-The suite has a handful of test-only switches of its own, and **every one of
-them is default-off**: an unset variable means production behaviour, and a case
-opts in by naming it.
+The suite has a handful of test-only hooks of its own, carried as data on
+the `TestHooks` value an in-process caller injects, and **every one of
+them is off by default**: the shipped binary runs with the all-off
+default, and no environment variable reaches any of them — a shell export
+or a runner setting named like one of the old switches changes nothing in
+a shipped run (pinned in `tests/output.rs`). A case opts in by building
+the hook value it wants.
 
-| switch | what it does |
+| hook (`TestHooks` field) | what it does |
 | --- | --- |
-| `GIRSYNC_TEST_CACHE=memory` | a folder's cache opens against redb's shared in-memory backend instead of the `girpr-cache` file, so a case that asserts a verdict rather than the cache file pays no cache-file create + fsync per command |
-| `GIRSYNC_TEST_FAIL_COPY=<rel>` | the copy of `<rel>` fails before it opens its destination, so nothing is written |
-| `GIRSYNC_TEST_FAIL_FLUSH=<rel>` | the flush after that copy's write fails, so the copy fails at the flush rather than at the write |
-| `GIRSYNC_TEST_NO_FSYNC=1` | the per-file `sync_all` after a copy is skipped — the runner sets it for the whole suite |
-| `GIRSYNC_TEST_FAIL_RENAME=<rel>` | the case-fixing rename of `<rel>` fails before the temporary is claimed |
-| `GIRSYNC_TEST_FAIL_RENAME_STEP1=<rel>` | the same rename fails after the claim, so the file placeholder exists |
-| `GIRSYNC_TEST_FAIL_RENAME_STEP2=<rel>` | the same rename fails after step 1, so the entry is in the temporary |
-| `GIRSYNC_TEST_GATE_COPY=<wait>:<on>` | the copy of `<wait>` does not begin until the copy of `<on>` has **failed** |
-| `GIRSYNC_TEST_HEARTBEAT_ENTRIES=<n>` | lowers the walk's heartbeat period so a small fixture can trip the `scan progress: walk` event; an unset, non-numeric or zero value leaves the production period in place |
-| `GIRSYNC_TEST_COMMIT_OPS=<n>` | the cache commits after `n` operations instead of the configured batch size |
-| `GIRSYNC_TEST_COMMIT_BYTES=<n>` | the cache commits after `n` bytes of `put` content instead of the configured byte threshold |
-| `GIRSYNC_TEST_COMMIT_INTERVAL_MS=<n>` | the cache commits after `n` milliseconds since the last commit instead of the configured interval |
-| `GIRSYNC_TEST_DURABILITY=none` | a cache write commits without its per-commit fsync — the runner sets it for the whole suite |
+| `test_cache: Memory` | a folder's cache opens against redb's shared in-memory backend instead of the `girpr-cache` file, so a case that asserts a verdict rather than the cache file pays no cache-file create + fsync per command |
+| `fail_copy: <rel>` | the copy of `<rel>` fails before it opens its destination, so nothing is written |
+| `fail_flush: <rel>` | the flush after that copy's write fails, so the copy fails at the flush rather than at the write |
+| `no_fsync: true` | the per-file `sync_all` after a copy is skipped — the in-process test harness sets it explicitly for speed; the bytes, checks and cache records are unchanged |
+| `fail_rename_before_claim: <rel>` | the case-fixing rename of `<rel>` fails before the temporary is claimed |
+| `fail_rename_step1: <rel>` | the same rename fails after the claim, so the file placeholder exists |
+| `fail_rename_step2: <rel>` | the same rename fails after step 1, so the entry is in the temporary |
+| `gate_copy: <wait>:<on>` | the copy of `<wait>` does not begin until the copy of `<on>` has **failed** |
+| `heartbeat_entries: <n>` | lowers the walk's heartbeat period so a small fixture can trip the `scan progress: walk` event; unset leaves the production period of 2,000 in place |
+| `commit: CommitLimits { max_ops, max_bytes, max_interval }` | the copy phase's cache commits at the injected thresholds instead of the production constants; a test that needs a commit policy elsewhere passes its limits to `begin_write_with` directly |
+
+There is no durability hook: every cache commit is
+`Durability::Immediate`, in production and in tests alike.
 
 `<rel>` is the path **inside the mirror**: `/`-separated, relative to the root,
 never absolute. The copy and flush hooks name the path the plan copies — with
 src's casing — and the rename hooks name the **dst** path as it is on disk
 before the rename, since that is the path the pass moves.
 
-**One switch per failure point, and the switch names what fails.** The copy
-path has its own failure points, each with a switch: `FAIL_COPY` (the copy
-itself) and `FAIL_FLUSH` (the flush after the write). The case-fixing rename has
-one switch per stage: `FAIL_RENAME` (before the temporary is claimed),
-`FAIL_RENAME_STEP1` (after the claim) and `FAIL_RENAME_STEP2` (after step 1).
+**One hook per failure point, and the hook names what fails.** The copy
+path has its own failure points, each with a hook: `fail_copy` (the copy
+itself) and `fail_flush` (the flush after the write). The case-fixing rename has
+one hook per stage: `fail_rename_before_claim` (before the temporary is claimed),
+`fail_rename_step1` (after the claim) and `fail_rename_step2` (after step 1).
 Each stage leaves a different thing behind — nothing, a file placeholder to
 remove, an entry to roll back — so they are armed separately. Only the rename
-fails there, so its switches share that name and carry the point in the suffix;
-the stage is in the **switch's name** and never in its value, so every failure
+fails there, so its hooks share that name and carry the point in the suffix;
+the stage is in the **hook's name** and never in its value, so every failure
 hook's value stays a plain relative path.
 
 **The gate's value is split on the first colon**, and the two halves are paths
@@ -1599,31 +1603,31 @@ no gate at all, and **the log says so**: the value and the fact that it names
 no copy are in a warning, so a typo in a gated test is visible rather than
 silent.
 
-Each switch is read where it belongs, and the answer cannot change under a
-run. `GIRSYNC_TEST_CACHE` is resolved **once, at command start**, and the
-run's options carry the answer from there — so a subprocess suite sets it on
-the child process and the child uses it for every cache it opens, while a
-caller that builds the options itself gets exactly what it asked for. The
-failure and gate hooks are read once per process, and the **commit policy** —
-the commit limits and the durability together — is read **once, when a cache
-write starts**: a batched write handle resolves it when it is opened and
-keeps it, so every transaction it commits commits the same way, and the
-open's own one-off `meta` write resolves a policy of its own when it runs.
+Each hook is resolved where it belongs, and the answer cannot change under a
+run. The cache backend is resolved **once, at command start**, and the
+run's options carry the answer from there: the CLI path always resolves
+the real file, while an in-process caller carries its choice on its
+`TestHooks` value (or builds its options by hand) and gets exactly what it
+asked for. The failure and gate hooks ride the same injected value, and
+the **commit policy** is fixed **once, when a cache write starts**: a
+batched write handle resolves its thresholds when it is opened — the
+production constants, or the caller's explicit limits — and keeps them,
+so every transaction it commits commits the same way, and the open's own
+one-off `meta` write resolves a policy of its own when it runs. The
+durability half of that policy is always `Durability::Immediate`.
 
-A value that is not the one named means the production behaviour: the real
-cache file, a durable commit, the default commit thresholds, and no injected
-failure. The fsync switch is the one that takes any unambiguous truthy value
-— `1`, `true`, `yes` or `on` — and every other value is an exact match. A
-couple of values are the exceptions, and are reported in the log and ignored: a
-commit limit that cannot be parsed, and a copy gate that names no copy — so a
-typo is visible rather than silent.
+The all-off default means the production behaviour: the real cache file,
+a durable commit, the default commit thresholds, and no injected
+failure. A copy gate that names no copy is the one value reported in the
+log and ignored — so a typo is visible rather than silent.
 
-The runner sets the following for every test process — `GIRSYNC_TEST_DURABILITY=none`
-and `GIRSYNC_TEST_NO_FSYNC=1` — and it does it in `.config/nextest-test-env`,
-which the workspace's nextest setup copies into the environment of every test
-process. That is why a case that wants the **flush** hook has to turn the
-fsync switch back off (`GIRSYNC_TEST_NO_FSYNC=0`): the flush only happens when
-the switch is off.
+The in-process test harness (`run_cli` and its siblings in the test
+support crate) injects the flush skip explicitly for speed, so both test
+runners run those cases the same way and no runner-exported variable is
+inherited. A case that wants the **flush** hook turns that skip off
+(`with_no_fsync(false)`): the flush only happens when the skip is off.
+Spawned-binary cases run the real binary on a cleared environment; the
+binary reads no hook variable, so they open the real cache file.
 
 ### Benchmarks
 

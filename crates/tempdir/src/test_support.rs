@@ -348,20 +348,14 @@ pub fn sync_mtime(source: &Path, target: &Path) {
 ///
 /// `PATH` and `SystemRoot` are process-spawn mechanics, not program inputs:
 /// the child is launched by absolute path, but helper lookups and OS loaders
-/// still consult them. The three `*_TEST_*` names are the test runner's own
-/// hooks (`.config/nextest-test-env`): they reach spawned suites deliberately,
+/// still consult them. `GIRPR_TEST_NO_FSYNC` is the test runner's own hook
+/// (`.config/nextest-test-env`): it reaches spawned suites deliberately,
 /// because the suites that spawn binaries may not lower their own fsyncs the
 /// way an in-process suite injects hooks. Everything else — endpoint
 /// overrides, log-file variables, `RUST_LOG`, any other shell export — stays
 /// behind: a shell that exported one must not change what a spawned binary's
 /// run does. A case that needs such a variable names it as a pin instead.
-const SPAWN_FORWARDED: &[&str] = &[
-    "PATH",
-    "SystemRoot",
-    "GIRPR_TEST_NO_FSYNC",
-    "GIRSYNC_TEST_DURABILITY",
-    "GIRSYNC_TEST_NO_FSYNC",
-];
+const SPAWN_FORWARDED: &[&str] = &["PATH", "SystemRoot", "GIRPR_TEST_NO_FSYNC"];
 
 /// The environment for a spawned binary under test: the forwarded parent
 /// variables ([`SPAWN_FORWARDED`]) plus `pins`, which replace any forwarded
@@ -430,6 +424,8 @@ mod tests {
             ("GIRSYNC_TEST_DURABILITY", "none"),
             ("GIRSYNC_TEST_NO_FSYNC", "1"),
             ("SOME_SHELL_EXPORT", "1"),
+            // The runner forwards no sync test hook: the sync binary reads
+            // none, so the two above stay behind like every shell export.
         ]
         .into_iter()
         .map(|(k, v)| (OsString::from(k), OsString::from(v)))
@@ -442,11 +438,6 @@ mod tests {
                 (OsString::from("PATH"), OsString::from("/usr/bin")),
                 (OsString::from("SystemRoot"), OsString::from(r"C:\Windows")),
                 (OsString::from("GIRPR_TEST_NO_FSYNC"), OsString::from("1")),
-                (
-                    OsString::from("GIRSYNC_TEST_DURABILITY"),
-                    OsString::from("none")
-                ),
-                (OsString::from("GIRSYNC_TEST_NO_FSYNC"), OsString::from("1")),
                 (OsString::from("RUST_LOG"), OsString::from("warn")),
             ],
             "only spawn mechanics and the runner's hooks are forwarded; \

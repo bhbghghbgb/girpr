@@ -1,6 +1,6 @@
 //! The copy/verify machinery: `copy_one` (stream copy + digest + verify) and
 //! its helpers — the destination guards, `copy_and_digest`, `verify_digests`,
-//! and the test-only `test_no_fsync` hook — plus their unit tests.
+//! and the injected flush hooks — plus their unit tests.
 
 use anyhow::{Context, Result, bail};
 use std::io::{self, Write};
@@ -80,9 +80,8 @@ fn verify_digests(path: &Path, algos: &AlgoSet, src: &DigestSet, dst: &DigestSet
 /// error (exit 3), and the pre-drop has already removed the row, so a rerun
 /// recopies.
 ///
-/// `hooks.fail_flush` names the relative path whose flush must fail — the same
-/// fault the old `GIRSYNC_TEST_FAIL_FLUSH` variable injected, but carried as
-/// data so an in-process caller can reach it without a child.
+/// `hooks.fail_flush` names the relative path whose flush must fail,
+/// carried as data so an in-process caller can reach it without a child.
 fn flush_file(fout: &std::fs::File, rel: &str, hooks: &TestHooks) -> io::Result<()> {
     if hooks.fail_flush.as_deref() == Some(rel) {
         return Err(io::Error::other(format!(

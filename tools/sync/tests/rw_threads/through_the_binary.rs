@@ -44,10 +44,7 @@ fn sync_reports_the_same_actions_under_every_rw_setting() {
     for (i, flags) in flag_spellings().into_iter().enumerate() {
         let dst = t.subdir(&format!("dst_{i}"));
         clone_tree(&dst_template, &dst);
-        let (code, recs) = run_env(
-            &argv("sync", &src, &dst, &flags),
-            &[("GIRSYNC_TEST_CACHE", "memory")],
-        );
+        let (code, recs) = run_env(&argv("sync", &src, &dst, &flags), &[]);
         assert_eq!(code, 0, "{flags:?} exited {code}");
 
         let got = acts(&recs);

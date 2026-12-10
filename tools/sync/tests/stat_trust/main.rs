@@ -152,8 +152,9 @@ fn run_logged_with<T>(
     // registry from leaking across runs that share a path. The backend rides
     // on the hooks value, so a sibling under threaded `cargo test` cannot
     // flip it between this run's resolution and its cache open.
-    let hooks =
-        girsync::TestHooks::from_env().with_test_cache(girsync::cache::TestCacheBackend::File);
+    let hooks = girsync::TestHooks::default()
+        .with_no_fsync(true)
+        .with_test_cache(girsync::cache::TestCacheBackend::File);
     // Force the WARN callsite to register before installing the scoped
     // subscriber. Callsite registration is a one-time, process-global event: if
     // a sibling thread performs it after our rebuild, it would cache the site

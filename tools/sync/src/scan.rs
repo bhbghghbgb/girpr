@@ -17,38 +17,17 @@ use crate::util::{check_mixed_case_keys, elapsed_s, is_cache_rel, mtime_ns_of, s
 /// rather than a rule: a tree of exactly this many entries produces exactly
 /// one heartbeat, and a tree of fewer produces none.
 ///
-/// This is the **production** period. `heartbeat_entries` layers a test-only
-/// env hook over it so a small fixture can trip the heartbeat; with the hook
-/// unset, the walk uses this constant and behaves exactly as before.
+/// This is the **production** period, and the walk's period unless a caller
+/// injects one through [`crate::config::ScanMode`]: no environment variable
+/// lowers it.
 pub const HEARTBEAT_ENTRIES: usize = 2000;
 
-/// The heartbeat period for this process.
-///
-/// The test-only `GIRSYNC_TEST_HEARTBEAT_ENTRIES` hook lowers the period inside
-/// a spawned child so a fixture of a handful of files can trip the heartbeat
-/// and be counted, instead of the ~2,000 the production period needs. An unset,
-/// non-numeric, or zero value leaves [`HEARTBEAT_ENTRIES`] in place, so the hook
-/// is default-off and production is unchanged. Deliberately not `cfg(test)`:
-/// the slow suites spawn the real binary and set the variable on the child.
+/// The heartbeat period for a walk whose caller injected none: the
+/// production constant. A fixture that needs the heartbeat to trip on a
+/// handful of files injects a period on its [`crate::config::ScanMode`]
+/// instead of reaching for the environment.
 pub(crate) fn heartbeat_entries() -> usize {
-    heartbeat_entries_from(
-        std::env::var("GIRSYNC_TEST_HEARTBEAT_ENTRIES")
-            .ok()
-            .as_deref(),
-    )
-}
-
-/// The pure part of [`heartbeat_entries`], so the parse/filter contract can be
-/// unit-tested without relying on the ambient environment being unset (plain,
-/// threaded `cargo test` runs many tests in one process; nextest gives each test
-/// its own). An unset, non-numeric or
-/// zero value falls back to the production period; only a positive integer
-/// overrides it. This is exactly the chain [`heartbeat_entries`] used before
-/// the extraction, so production behaviour is unchanged.
-fn heartbeat_entries_from(raw: Option<&str>) -> usize {
-    raw.and_then(|v| v.parse::<usize>().ok())
-        .filter(|&n| n > 0)
-        .unwrap_or(HEARTBEAT_ENTRIES)
+    HEARTBEAT_ENTRIES
 }
 
 /// One entry as found on disk, before any cache consultation.
@@ -83,10 +62,7 @@ pub struct LiveEnt {
 /// heartbeat period.
 ///
 /// Resolves `heartbeat_entries` once per walk and delegates to
-/// [`walk_live_with`]. With the test hook unset that is [`HEARTBEAT_ENTRIES`],
-/// so every existing caller behaves exactly as it did before the seam; the
-/// child-process suites that set `GIRSYNC_TEST_HEARTBEAT_ENTRIES` keep that
-/// fallback.
+/// [`walk_live_with`]: the production period, [`HEARTBEAT_ENTRIES`].
 pub fn walk_live(root: &Path, max_depth: usize) -> Result<Vec<LiveEnt>> {
     walk_live_with(root, max_depth, heartbeat_entries())
 }
@@ -100,7 +76,7 @@ pub fn walk_live(root: &Path, max_depth: usize) -> Result<Vec<LiveEnt>> {
 /// The period is a parameter rather than a read of the environment so a caller
 /// that already holds a resolved period — a [`crate::config::ScanMode`], see
 /// [`crate::config::ScanMode::with_heartbeat_entries`] — can trip the heartbeat
-/// with a small fixture. [`walk_live`] is the environment-driven default path.
+/// with a small fixture. [`walk_live`] is the production-period default path.
 /// A period of `0` is treated as `1`, so the modulo below cannot divide by zero.
 ///
 /// The walk reports itself in three events, and each of them names it: `scan
@@ -133,13 +109,13 @@ pub fn walk_live_with(
     let t0 = std::time::Instant::now();
     let mut out = Vec::new();
     // Resolved once per walk, so a walk cannot change its heartbeat period
-    // halfway through. The caller passes either the environment-resolved
-    // period (`walk_live`) or one injected through `ScanMode`.
+    // halfway through. The caller passes either the production period
+    // (`walk_live`) or one injected through `ScanMode`.
     let heartbeat_period = heartbeat_entries.max(1);
     // The shared heartbeat owns the rearming clock; this caller's trigger is
     // the pure count period, so the clock plays no part in the decision. The
     // period is copied into the trigger once, resolved above for the whole
-    // walk, and the `GIRSYNC_TEST_HEARTBEAT_ENTRIES` hook is untouched.
+    // walk.
     let mut heartbeat = Heartbeat::new(move |count, _| count % heartbeat_period == 0);
     // Set when a directory stands exactly at the cap: yielded, but not
     // descended, so the walk below it is truncated rather than complete.
@@ -301,39 +277,14 @@ pub fn check_mixed_case(live: &[LiveEnt], label: &str, case_sensitive: bool) -> 
 mod tests {
     use super::*;
 
-    /// The production heartbeat period is the default: with the test hook unset
-    /// the walk uses 2,000 entries, so a small fixture does not silently turn the
-    /// heartbeat into a per-entry event. The nextest harness sets no
-    /// `GIRSYNC_TEST_HEARTBEAT_ENTRIES` (see `.config/nextest-test-env`), so each
-    /// test process sees the default; pin it here against a hook leaking into the
-    /// shared environment or against a change to the constant itself.
+    /// The production heartbeat period is the default: the walk uses 2,000
+    /// entries unless a caller injects a period on its scan mode, so a small
+    /// fixture does not silently turn the heartbeat into a per-entry event.
+    /// Pin the constant and the default resolver against a change to either.
     #[test]
     fn the_heartbeat_period_defaults_to_the_production_2000() {
         assert_eq!(HEARTBEAT_ENTRIES, 2000);
-        assert_eq!(
-            heartbeat_entries(),
-            2000,
-            "GIRSYNC_TEST_HEARTBEAT_ENTRIES must be unset for this test"
-        );
-    }
-
-    /// The hook's parse/filter contract, in-process: unset, non-numeric and
-    /// zero (and negative) all leave the production period in place; only a
-    /// positive integer overrides it. Testing the pure helper means these
-    /// branches do not depend on the ambient env being unset (which would race
-    /// with the other tests sharing this process).
-    #[test]
-    fn heartbeat_entries_from_defaults_except_for_a_positive_override() {
-        for unset_or_bad in [None, Some("abc"), Some(""), Some("0"), Some("-1")] {
-            assert_eq!(
-                heartbeat_entries_from(unset_or_bad),
-                2000,
-                "{unset_or_bad:?} must keep the production period"
-            );
-        }
-        assert_eq!(heartbeat_entries_from(Some("1")), 1);
-        assert_eq!(heartbeat_entries_from(Some("7")), 7);
-        assert_eq!(heartbeat_entries_from(Some("2000")), 2000);
+        assert_eq!(heartbeat_entries(), 2000);
     }
 
     /// Pruning is asserted as the *set* of surviving rels, which is the property

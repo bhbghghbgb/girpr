@@ -39,12 +39,13 @@ impl Run {
 }
 
 fn run(args: &[String]) -> Run {
-    // The child runs on the cleared spawn environment with the cache backend
-    // pinned, so neither a shell export nor a sibling in-process run's
-    // settings can reach it: `GIRSYNC_LOG_FILE(_LEVEL)` and `RUST_LOG` are
-    // dropped unless a case pins them.
+    // The child runs on the cleared spawn environment, so neither a shell
+    // export nor a sibling in-process run's settings can reach it:
+    // `GIRSYNC_LOG_FILE(_LEVEL)` and `RUST_LOG` are dropped unless a case
+    // pins them. The shipped binary reads no test-hook variable, so the
+    // child always opens the real cache file.
     let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_girsync"));
-    common::clear_spawn_env(&mut cmd, &[("GIRSYNC_TEST_CACHE", "memory")]);
+    common::clear_spawn_env(&mut cmd, &[]);
     let out = cmd.args(args).output().expect("spawn girsync");
     Run {
         code: out.status.code().expect("girsync exits with a code"),
@@ -733,10 +734,7 @@ fn an_unrelated_rust_log_adds_to_the_console_without_silencing_it() {
     // stack but does not run `init_tracing`) cannot render. Falling back keeps
     // that assertion exact rather than rewriting it around a different event.
     let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_girsync"));
-    common::clear_spawn_env(
-        &mut cmd,
-        &[("RUST_LOG", "redb=debug"), ("GIRSYNC_TEST_CACHE", "memory")],
-    );
+    common::clear_spawn_env(&mut cmd, &[("RUST_LOG", "redb=debug")]);
     let out = cmd
         .args(compare_args(&src, &dst, &[]))
         .output()
@@ -754,10 +752,7 @@ fn an_unrelated_rust_log_adds_to_the_console_without_silencing_it() {
 
     // And the flag still decides that level, even with the environment set.
     let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_girsync"));
-    common::clear_spawn_env(
-        &mut cmd,
-        &[("RUST_LOG", "redb=debug"), ("GIRSYNC_TEST_CACHE", "memory")],
-    );
+    common::clear_spawn_env(&mut cmd, &[("RUST_LOG", "redb=debug")]);
     let out = cmd
         .args(compare_args(&src, &dst, &["--log-level", "debug"]))
         .output()
@@ -1127,6 +1122,104 @@ fn a_sync_run_counts_each_side_separately() {
     );
     assert_eq!(dst_scan["fields"]["files"], 1);
     assert_eq!(dst_scan["fields"]["dirs"], 0);
+}
+
+/// **The shipped binary ignores every test-hook environment variable.**
+///
+/// Each former switch is pinned at its most disruptive value on the child:
+/// a copy and a flush that must fail, rename stages that must fail, a gate
+/// that waits for a copy that never fails, an in-memory cache, a
+/// one-entry heartbeat, one-operation commits and undurable commits. A
+/// shipped run that honoured any of them would exit 3, time the gate out,
+/// leave no cache file, or narrate a heartbeat per entry. The run instead
+/// copies every file, renames the case-only pair, opens both cache files
+/// and keeps the production heartbeat period — the assertions below are
+/// the ones each switch would have broken, so the case cannot pass by the
+/// pins silently not reaching the child: they ride the same cleared spawn
+/// environment `run` uses, with the pins replacing what it forwards.
+#[test]
+fn the_shipped_binary_ignores_the_test_environment() {
+    let t = temp_root("out_env_inert");
+    let src = t.subdir("src");
+    let dst = t.subdir("dst");
+    wfile(&src, "a.txt", b"payload");
+    wfile(&src, "wait.bin", b"waits");
+    wfile(&src, "on.bin", b"opens");
+    // The case-only pair the rename-failure pins name: identical bytes and
+    // mtimes under different casing, so the rename pass is the only work
+    // the pair needs.
+    wfile(&src, "Case.txt", b"same");
+    wfile(&dst, "case.txt", b"same");
+    sync_mtime(&src.join("Case.txt"), &dst.join("case.txt"));
+    let logfile = t.subdir("logs").join("run.json");
+
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_girsync"));
+    common::clear_spawn_env(
+        &mut cmd,
+        &[
+            ("GIRSYNC_TEST_FAIL_COPY", "a.txt"),
+            ("GIRSYNC_TEST_FAIL_FLUSH", "a.txt"),
+            ("GIRSYNC_TEST_FAIL_RENAME", "case.txt"),
+            ("GIRSYNC_TEST_FAIL_RENAME_STEP1", "case.txt"),
+            ("GIRSYNC_TEST_FAIL_RENAME_STEP2", "case.txt"),
+            ("GIRSYNC_TEST_GATE_COPY", "wait.bin:on.bin"),
+            ("GIRSYNC_TEST_NO_FSYNC", "1"),
+            ("GIRSYNC_TEST_CACHE", "memory"),
+            ("GIRSYNC_TEST_HEARTBEAT_ENTRIES", "1"),
+            ("GIRSYNC_TEST_COMMIT_OPS", "1"),
+            ("GIRSYNC_TEST_COMMIT_BYTES", "1"),
+            ("GIRSYNC_TEST_COMMIT_INTERVAL_MS", "0"),
+            ("GIRSYNC_TEST_DURABILITY", "none"),
+        ],
+    );
+    let out = cmd
+        .args([
+            "sync",
+            "--src",
+            &src.display().to_string(),
+            "--dst",
+            &dst.display().to_string(),
+            "--output",
+            "json",
+            "--log-file",
+            &logfile.display().to_string(),
+        ])
+        .output()
+        .expect("spawn girsync");
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "no pinned variable may fail, gate or rename-fail the run:\n{stderr}\n{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+
+    // The copies the failure, flush and gate pins named all landed.
+    for rel in ["a.txt", "wait.bin", "on.bin"] {
+        assert_eq!(
+            std::fs::read(dst.join(rel)).expect("the copy landed"),
+            std::fs::read(src.join(rel)).unwrap(),
+            "{rel} was copied with its bytes"
+        );
+    }
+    // The cache backend pin did not take: both folders hold the real file.
+    assert!(
+        src.join("girpr-cache").is_file(),
+        "src's cache is the real file, not the in-memory backend"
+    );
+    assert!(
+        dst.join("girpr-cache").is_file(),
+        "dst's cache is the real file, not the in-memory backend"
+    );
+
+    // The heartbeat pin did not take: a one-entry period would have
+    // narrated `scan progress: walk` for every entry of this small tree.
+    let logged = parse_ndjson(&std::fs::read(&logfile).expect("the run wrote its log"));
+    assert!(
+        events_with(&logged, "scan progress: walk").is_empty(),
+        "no walk heartbeat on a handful of entries: {}",
+        serde_json::to_string(&logged).unwrap()
+    );
 }
 
 /// The directory the executable is in — where the default log file lands.

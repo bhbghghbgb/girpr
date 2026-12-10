@@ -196,8 +196,9 @@ fn log_ctx(cli: &Cli, plan: &girpr_log::LogPlan, sink: ReportSink) -> LogCtx {
 /// second file: the default path carries a timestamp, and two timestamps are
 /// two files.
 pub fn run(cli: Cli, plan: &girpr_log::LogPlan) -> Result<i32> {
-    // The binary's one source of hooks is the environment, as it always was.
-    run_with_hooks(cli, plan, TestHooks::from_env())
+    // The shipped binary runs with every hook off: no environment variable
+    // selects a failure, a gate, a flush skip or a cache backend for it.
+    run_with_hooks(cli, plan, TestHooks::default())
 }
 
 /// [`run`] with the hooks injected as a value instead of resolved from the
@@ -215,21 +216,21 @@ pub fn run_with_hooks(cli: Cli, plan: &girpr_log::LogPlan, hooks: TestHooks) -> 
 ///
 /// This shares the dispatch, the reporter and the exit-code mapping with
 /// [`run`] and `main`, so a value asserted here cannot drift from the binary's.
-/// Parse-error callers build the `Cli` with [`clap::Parser::try_parse_from`]. Hooks come
-/// from the environment, the same fallback the binary uses.
+/// Parse-error callers build the `Cli` with [`clap::Parser::try_parse_from`]. Hooks are
+/// the all-off [`Default`], the same ones the binary runs with.
 pub fn run_captured(cli: Cli, plan: &girpr_log::LogPlan) -> Result<RunOutcome> {
-    run_captured_with_hooks(cli, plan, TestHooks::from_env())
+    run_captured_with_hooks(cli, plan, TestHooks::default())
 }
 
-/// [`run_captured`] with the process-global hooks injected as a value.
+/// [`run_captured`] with the test hooks injected as a value.
 ///
-/// A test that used to spawn a child just to set a `GIRSYNC_TEST_*` variable
-/// passes a [`TestHooks`] here instead; the failure points and error strings
-/// the command produces are the ones the env hook produced, but no child and
-/// no process-global state are involved. Hooks not set on `hooks` stay at their
-/// safe [`Default`] values rather than leaking from the environment — so start
-/// from [`TestHooks::from_env`] and override the ones a case cares about when
-/// it also wants the runner's inherited hooks (e.g. `NO_FSYNC`).
+/// A caller that needs a failure point, a gate or a flush skip passes a
+/// [`TestHooks`] here; the failure points and error strings the command
+/// produces are the ones the injected hook produces, with no child and no
+/// process-global state involved. Hooks not set on `hooks` stay at their
+/// safe [`Default`] values — so start from [`TestHooks::default`] and set
+/// the ones a case cares about, including a flush skip for speed, when it
+/// wants them.
 pub fn run_captured_with_hooks(
     cli: Cli,
     plan: &girpr_log::LogPlan,

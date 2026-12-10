@@ -520,8 +520,9 @@ impl CacheDb {
     /// registry by the cache path gives that without touching the filesystem, so
     /// the assertions (which read rows) stay exactly what they were.
     ///
-    /// Only ever reached through [`super::TestCacheBackend::Memory`] or
-    /// `GIRSYNC_TEST_CACHE=memory`; production opens files.
+    /// Only ever reached through an explicit
+    /// [`super::TestCacheBackend::Memory`] in the caller's options;
+    /// production opens files.
     pub fn open_memory_cache(db_path: &Path, case_sensitive: bool) -> Result<Self> {
         let shared = {
             let mut caches = memory_registry().lock().unwrap_or_else(|e| e.into_inner());

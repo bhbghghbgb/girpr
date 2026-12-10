@@ -32,34 +32,25 @@ experimental = ["setup-scripts"]
 
 # Test-only hooks, all default-off in production:
 #
-# * `GIRSYNC_TEST_DURABILITY=none` — cache write transactions skip their
-#   per-commit fsync. Production always commits with `Durability::Immediate`
-#   (see `tools/sync/cache/src/lib.rs::write_durability`); redb still flushes on
-#   a clean `Database` drop, so a test that reopens the cache file sees every
-#   row.
-# * `GIRSYNC_TEST_NO_FSYNC=1` — `copy_one` skips its per-file `sync_all` after
-#   writing (see `tools/sync/src/commands/sync/apply/copy.rs::test_no_fsync`).
-#   The bytes, size/mtime checks and cache records are unchanged.
 # * `GIRPR_TEST_NO_FSYNC=1` — `write_config_ini` skips its `sync_all` before the
 #   rename (see `app/util-ini/src/ini.rs::test_no_fsync`). The temp-file write
 #   and rename are unchanged.
-# * `GIRSYNC_TEST_HEARTBEAT_ENTRIES=<n>` — lowers the walk's heartbeat period
-#   from its production 2000 (see `tools/sync/src/scan.rs::heartbeat_entries`),
-#   so a small fixture can trip the heartbeat. Unlike the hooks above this is
-#   not inherited globally: the one test that pins the heartbeat sets it on its
-#   spawned child, so every other run keeps the production period.
 #
-# Production defaults to durable: an unset variable (or a non-truthy value)
-# leaves every flush in place. These are deliberately not `cfg(test)`: the
-# slowest suites spawn the real binaries, and child processes inherit the
-# variables.
+# The sync binary reads no test-hook environment variable: its commit
+# thresholds and durability are fixed, its heartbeat keeps the production
+# period, and its failure/gate/cache hooks are injected as data by
+# in-process tests (the `TestHooks` value), never exported. Production
+# defaults to durable: an unset variable (or a non-truthy value) leaves
+# every flush in place. The remaining `GIRPR_TEST_NO_FSYNC` hook is
+# deliberately not `cfg(test)`: the slowest suites spawn the real binaries,
+# and child processes inherit the variable.
 #
 # The globally-inherited hooks are listed in exactly one place,
 # `.config/nextest-test-env`, and the setup commands below only copy that file
 # to `$NEXTEST_ENV`. Adding a globally-inherited hook means editing the env
 # file, not the commands. `.gitattributes` pins the file to LF: a CRLF checkout
-# would leave a trailing `\r` in every value, and `GIRSYNC_TEST_DURABILITY`
-# would not equal `"none"`.
+# would leave a trailing `\r` in every value, and `GIRPR_TEST_NO_FSYNC`
+# would not equal `"1"`.
 #
 # One script per platform. The Windows script uses `cmd.exe` instead of
 # PowerShell, whose startup alone cost ~1.7 s on every `cargo nextest run`.

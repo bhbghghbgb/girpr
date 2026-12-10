@@ -470,8 +470,8 @@ const GATE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 /// A rendezvous between two copies of one run.
 ///
 /// **Test-only, default off.** The gate is asked for by the `<wait>:<on>`
-/// specification on [`TestHooks::gate_copy`](crate::config::TestHooks::gate_copy)
-/// (resolved from `GIRSYNC_TEST_GATE_COPY` for a CLI run): the copy of `<wait>`
+/// specification on [`TestHooks::gate_copy`](crate::config::TestHooks::gate_copy):
+/// the copy of `<wait>`
 /// does not begin until the copy of `<on>` has **failed**. A run that asks for
 /// no gate never waits, so this is a switch that is off in production and says
 /// nothing a user can meet.
@@ -551,9 +551,8 @@ impl CopyGate {
 /// never stated.
 ///
 /// **A specification that names no gate is reported.** The value is in the
-/// log beside the fact that it names no copy, so a typo in a test-only switch
-/// is visible rather than silent — the way the commit-limit overrides report
-/// a limit they cannot read.
+/// log beside the fact that it names no copy, so a typo in a test hook
+/// is visible rather than silent.
 ///
 /// The report is what makes the refusal safe to rely on: a test that asked
 /// for a barrier and did not get one has lost the ordering it was written
@@ -563,7 +562,7 @@ impl CopyGate {
 fn gate_from_spec(spec: &str) -> Option<Arc<CopyGate>> {
     let Some((wait, on)) = gate_paths(spec) else {
         tracing::warn!(
-            var = "GIRSYNC_TEST_GATE_COPY",
+            hook = "gate_copy",
             value = %spec,
             "ignoring copy-gate specification: it does not name two relative paths"
         );
@@ -1080,10 +1079,9 @@ mod tests {
     /// the test without the ordering it was written for, and a test without
     /// its ordering is a race rather than a failure. So a malformed value is
     /// not silently "no gate": it is in the log, beside the fact that it
-    /// names no copy — the way the commit-limit overrides report a limit they
-    /// cannot read.
+    /// names no copy.
     ///
-    /// The case pins the log line a reader sees: the switch the value came
+    /// The case pins the log line a reader sees: the hook the value came
     /// from, and the value itself.
     #[test]
     fn a_malformed_gate_specification_is_reported() {
@@ -1097,8 +1095,8 @@ mod tests {
             "the log says the specification was ignored: {log}"
         );
         assert!(
-            log.contains("GIRSYNC_TEST_GATE_COPY"),
-            "the log names the switch the value came from: {log}"
+            log.contains("gate_copy"),
+            "the log names the hook the value came from: {log}"
         );
         assert!(log.contains("aaa.bin"), "the log names the value: {log}");
     }

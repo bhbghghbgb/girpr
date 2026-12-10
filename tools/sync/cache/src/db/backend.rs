@@ -133,10 +133,9 @@ pub(crate) fn memory_registry() -> &'static Mutex<HashMap<PathBuf, SharedCache>>
 /// real `<root>/girpr-cache` redb file. `Memory` serves
 /// [`super::CacheDb::open_temp`] instead, so semantic tests that assert sync
 /// results — not the cache file itself — pay no 1 MB create + fsync per
-/// command. Deliberately not exposed on the CLI; the `GIRSYNC_TEST_CACHE`
-/// variable is resolved at command start, when the run's options are
-/// built, and every later reader asks for the field that resolution
-/// produced.
+/// command. Deliberately not exposed on the CLI; the choice is resolved
+/// when the run's options are built, and every later reader asks for the
+/// field that resolution produced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TestCacheBackend {
     #[default]

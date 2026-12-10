@@ -294,9 +294,8 @@ pub fn scan_stat_only(
         heartbeat_entries,
     } = mode;
 
-    // An injected period wins; otherwise resolve the environment hook exactly
-    // as `walk_live` always did, so production and the child-process suites
-    // that set `GIRSYNC_TEST_HEARTBEAT_ENTRIES` keep their former behaviour.
+    // An injected period wins; otherwise the production period answers, as
+    // `walk_live` resolves it.
     let heartbeat_period = heartbeat_entries.unwrap_or_else(crate::scan::heartbeat_entries);
     let live = walk_live_with(root, max_depth, heartbeat_period)?;
     check_mixed_case(&live, &root.display().to_string(), case_sensitive)?;

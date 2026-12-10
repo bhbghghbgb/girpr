@@ -21,104 +21,52 @@ use crate::planner::{HashMode, StatTrust};
 use crate::report::{OutputFormat, Report, ReportSink};
 use crate::rw::RwLimits;
 
-/// The process-global test hooks, gathered into one value that a caller can
-/// inject instead of reaching for the environment.
+/// The test hooks, gathered into one value that a caller injects as data.
 ///
-/// Every field here was once read straight from a `GIRSYNC_TEST_*` variable,
-/// and several were `OnceLock`-cached, which is why a test that needed one had
-/// to spawn a child. Resolving them once into a struct — from the environment
-/// for a production/CLI run, or built by hand for an in-process test — removes
-/// that reason: a caller that already drives a command in-process can now
-/// inject a failure, a gate or a small threshold as data.
+/// A caller that drives a command in-process injects a failure, a gate or a
+/// small threshold on this value; nothing here is read from the process
+/// environment, so no variable a shell or a test runner exports can reach a
+/// shipped run through it, and two runs in one process cannot see each
+/// other's hooks.
 ///
 /// [`Default`] is all-off: no failure, no gate, no injected commit policy, no
 /// heartbeat override, no cache-backend override, and `no_fsync` false (a
 /// copied file is flushed). That is
-/// the safe answer for a hand-built hook value. [`TestHooks::from_env`] is what
-/// the CLI uses, and it preserves the old environment behaviour — including
-/// `.config/nextest-test-env` setting `GIRSYNC_TEST_NO_FSYNC` and
-/// `GIRSYNC_TEST_DURABILITY` — by reading the same variables the old hook sites
-/// read.
-///
-/// The production code paths read only these fields, never `std::env`, so an
-/// injected value cannot be blocked by a stale `OnceLock` and two runs in one
-/// process cannot see each other's hooks.
+/// the answer the shipped binary uses for every run, and the safe answer for
+/// a hand-built hook value.
 #[derive(Debug, Clone, Default)]
 pub struct TestHooks {
-    /// Relative path whose copy must fail before it writes anything
-    /// (`GIRSYNC_TEST_FAIL_COPY`). `None` matches nothing.
+    /// Relative path whose copy must fail before it writes anything.
+    /// `None` matches nothing.
     pub fail_copy: Option<String>,
-    /// Relative path whose post-copy flush must fail
-    /// (`GIRSYNC_TEST_FAIL_FLUSH`). `None` matches nothing.
+    /// Relative path whose post-copy flush must fail. `None` matches
+    /// nothing.
     pub fail_flush: Option<String>,
-    /// Skip the per-file `sync_all` after a copy (`GIRSYNC_TEST_NO_FSYNC`).
+    /// Skip the per-file `sync_all` after a copy.
     pub no_fsync: bool,
     /// Relative path whose case-fix rename fails before its temporary is
-    /// claimed (`GIRSYNC_TEST_FAIL_RENAME`).
+    /// claimed.
     pub fail_rename_before_claim: Option<String>,
-    /// Relative path whose case-fix rename fails at step 1
-    /// (`GIRSYNC_TEST_FAIL_RENAME_STEP1`).
+    /// Relative path whose case-fix rename fails at step 1.
     pub fail_rename_step1: Option<String>,
-    /// Relative path whose case-fix rename fails at step 2
-    /// (`GIRSYNC_TEST_FAIL_RENAME_STEP2`).
+    /// Relative path whose case-fix rename fails at step 2.
     pub fail_rename_step2: Option<String>,
-    /// The `<wait>:<on>` copy rendezvous (`GIRSYNC_TEST_GATE_COPY`).
+    /// The `<wait>:<on>` copy rendezvous.
     pub gate_copy: Option<String>,
     /// The injected commit policy for the copy phase's batched cache write.
     /// `None` leaves the copy phase on the production commit constants.
     pub commit: Option<CommitLimits>,
-    /// The walk's heartbeat period (`GIRSYNC_TEST_HEARTBEAT_ENTRIES`), folded
-    /// in from the knob exposed on [`ScanMode`]. `None` leaves the period to
-    /// the environment (and the production constant when that is unset).
+    /// The walk's heartbeat period, folded in from the knob exposed on
+    /// [`ScanMode`]. `None` leaves the period at the production constant.
     pub heartbeat_entries: Option<usize>,
-    /// The test-only cache backend (`GIRSYNC_TEST_CACHE`). `Some` replaces
-    /// the backend resolved from the environment when the command's options
-    /// are built, so an in-process caller carries its choice as data instead
-    /// of pinning a process variable a sibling could observe or overwrite.
-    /// `None` leaves the environment's answer in place.
+    /// The test-only cache backend. `Some` replaces the backend the
+    /// command's options carry, so an in-process caller carries its choice
+    /// as data instead of pinning a process variable a sibling could
+    /// observe or overwrite. `None` leaves the options' answer in place.
     pub test_cache: Option<TestCacheBackend>,
 }
 
 impl TestHooks {
-    /// Resolve the hooks from the environment — the fallback that keeps the
-    /// CLI and `.config/nextest-test-env` working exactly as before.
-    pub fn from_env() -> Self {
-        let truthy = |name: &str| {
-            matches!(
-                std::env::var(name).as_deref(),
-                Ok("1") | Ok("true") | Ok("yes") | Ok("on")
-            )
-        };
-        let positive = |name: &str| {
-            std::env::var(name)
-                .ok()
-                .and_then(|v| v.parse::<usize>().ok())
-                .filter(|&n| n > 0)
-        };
-        Self {
-            fail_copy: std::env::var("GIRSYNC_TEST_FAIL_COPY").ok(),
-            fail_flush: std::env::var("GIRSYNC_TEST_FAIL_FLUSH").ok(),
-            no_fsync: truthy("GIRSYNC_TEST_NO_FSYNC"),
-            fail_rename_before_claim: std::env::var("GIRSYNC_TEST_FAIL_RENAME").ok(),
-            fail_rename_step1: std::env::var("GIRSYNC_TEST_FAIL_RENAME_STEP1").ok(),
-            fail_rename_step2: std::env::var("GIRSYNC_TEST_FAIL_RENAME_STEP2").ok(),
-            gate_copy: std::env::var("GIRSYNC_TEST_GATE_COPY").ok(),
-            commit: None,
-            heartbeat_entries: positive("GIRSYNC_TEST_HEARTBEAT_ENTRIES"),
-            // The same rule the option builder applies, so a hooks value
-            // resolved here and the environment agree by construction; an
-            // in-process caller that wants the other backend overrides it
-            // with `with_test_cache` rather than rewriting the variable.
-            test_cache: Some(
-                if std::env::var("GIRSYNC_TEST_CACHE").as_deref() == Ok("memory") {
-                    TestCacheBackend::Memory
-                } else {
-                    TestCacheBackend::File
-                },
-            ),
-        }
-    }
-
     /// Fail the copy of `rel`.
     pub fn with_fail_copy(mut self, rel: &str) -> Self {
         self.fail_copy = Some(rel.to_string());
@@ -320,12 +268,12 @@ pub struct CommonOpts {
     /// instead of the real `<root>/girpr-cache` file. `File` (default) opens
     /// the real file, which production and cache-focused tests keep.
     ///
-    /// **The field is the answer.** `GIRSYNC_TEST_CACHE=memory` is resolved
-    /// at command start: by [`CommonOpts::try_from`] on the CLI path,
-    /// mirrored by [`TestHooks::from_env`] so an in-process caller can carry
-    /// the choice on its hooks value and have dispatch apply it over that
-    /// resolution. A caller that builds these options (or that value) by
-    /// hand gets exactly what it put there, whatever the environment holds.
+    /// **The field is the answer.** The CLI path resolves `File` in
+    /// [`CommonOpts::try_from`]; an in-process caller either builds these
+    /// options with the backend it wants, or carries the choice on its
+    /// [`TestHooks`] value and has dispatch apply it over this field. A
+    /// caller that builds these options (or that value) by hand gets exactly
+    /// what it put there, whatever the environment holds.
     pub test_cache: TestCacheBackend,
 }
 
@@ -532,23 +480,14 @@ impl TryFrom<CommonArgs> for CommonOpts {
         }
         // The test-only cache backend, resolved once, here, at command start.
         //
-        // This is the only place the environment is read for it: every later
-        // reader asks the field, so a run cannot change its mind halfway
-        // through, and two cache opens in one run cannot disagree. The
-        // subprocess suites set `GIRSYNC_TEST_CACHE=memory` on the *child*,
-        // and the child runs the CLI — which comes through here — so they
-        // still get the in-memory backend. An in-process caller instead
-        // carries the choice on its [`TestHooks`] value, which dispatch
-        // applies over this resolution; `from_env` reads the same rule, so
-        // the two routes agree.
-        //
-        // Anything other than exactly `memory` means the real file, which is
-        // what production uses and what the cache-focused suites need.
-        let test_cache = if std::env::var("GIRSYNC_TEST_CACHE").as_deref() == Ok("memory") {
-            TestCacheBackend::Memory
-        } else {
-            TestCacheBackend::File
-        };
+        // The CLI path always opens the real file: no environment variable
+        // selects the backend for a shipped run. Every later reader asks
+        // the field, so a run cannot change its mind halfway through, and
+        // two cache opens in one run cannot disagree. An in-process caller
+        // that wants the in-memory backend carries the choice on its
+        // [`TestHooks`] value, which dispatch applies over this resolution,
+        // or builds these options by hand with the backend it wants.
+        let test_cache = TestCacheBackend::File;
         Ok(Self {
             algos,
             hash_mode,
@@ -639,8 +578,7 @@ pub struct ScanMode {
     /// The walk's heartbeat period, when a caller injects one.
     ///
     /// `None` (the production default from [`ScanMode::new`]) leaves the period
-    /// to the environment, which with the test hook unset is
-    /// [`crate::scan::HEARTBEAT_ENTRIES`]. `Some(n)` fixes it for this mode so a small fixture
+    /// at [`crate::scan::HEARTBEAT_ENTRIES`]. `Some(n)` fixes it for this mode so a small fixture
     /// can trip the heartbeat. It is a *period*, not a count: the walk treats
     /// `Some(0)` as `1`, so the modulo cannot divide by zero.
     pub heartbeat_entries: Option<usize>,
@@ -650,9 +588,8 @@ impl ScanMode {
     /// Both decisions are explicit: neither has a default, so a caller cannot
     /// omit the dry-run half and silently persist a run meant to write nothing.
     ///
-    /// The heartbeat period is left to the environment (`None`), so production
-    /// and the child-process suites that set `GIRSYNC_TEST_HEARTBEAT_ENTRIES`
-    /// keep exactly the behaviour this constructor always had.
+    /// The heartbeat period is unset (`None`), so the walk uses the
+    /// production constant unless a caller fixes one on the mode.
     pub const fn new(no_trust_cached_hashes: bool, dry_run: bool) -> Self {
         Self {
             no_trust_cached_hashes,
@@ -661,10 +598,10 @@ impl ScanMode {
         }
     }
 
-    /// Fix this mode's walk heartbeat period, overriding the environment.
+    /// Fix this mode's walk heartbeat period.
     ///
-    /// The production path never calls this: `None` keeps the environment
-    /// fallback (and therefore [`crate::scan::HEARTBEAT_ENTRIES`] when unset). A test that
+    /// The production path never calls this: `None` keeps the production
+    /// constant ([`crate::scan::HEARTBEAT_ENTRIES`]). A test that
     /// injects a small period reads the counters off the returned
     /// [`crate::effective::SideScan`] instead of parsing log events.
     pub fn with_heartbeat_entries(mut self, heartbeat_entries: usize) -> Self {

@@ -133,12 +133,12 @@ const PLAN_DEBUG_PREVIEW: usize = 32;
 
 /// Mirror `src` onto `dst`. Returns the process exit code.
 ///
-/// The environment-driven entry point: hooks come from the same `GIRSYNC_TEST_*`
-/// variables the binary has always read. A caller driving the CLI in-process
-/// with injected hooks uses [`cmd_sync_with_hooks`] (reached through
+/// The entry point with every hook off, the one the binary's dispatch
+/// reaches. A caller driving the CLI in-process with injected hooks uses
+/// [`cmd_sync_with_hooks`] (reached through
 /// [`crate::run_captured_with_hooks`]).
 pub fn cmd_sync(opts: SyncOpts, log: &LogCtx) -> Result<i32> {
-    cmd_sync_with_hooks(opts, log, &TestHooks::from_env())
+    cmd_sync_with_hooks(opts, log, &TestHooks::default())
 }
 
 /// Mirror `src` onto `dst` with the process-global hooks injected as a value.
@@ -251,11 +251,11 @@ pub fn cmd_sync_with_hooks(opts: SyncOpts, log: &LogCtx, hooks: &TestHooks) -> R
     // here would produce a second timestamped pair mid-run. `open_folder_cache`
     // is also the only thing that decides how a dry run opens a cache, so this
     // stays a plain call rather than a second policy.
-    // The heartbeat period was exposed on `ScanMode`. The resolved
+    // The heartbeat period was exposed on `ScanMode`. The injected
     // `TestHooks` carries the same value; fix it on the mode only when a caller
-    // injected one, otherwise leave `None` so the environment (and, with it
-    // unset, the production period) still answers. This is the one heartbeat
-    // knob — there is no second period field to keep in step.
+    // injected one, otherwise leave `None` so the production period answers.
+    // This is the one heartbeat knob — there is no second period field to
+    // keep in step.
     let scan_mode = |no_trust_cached_hashes| {
         let mut mode = ScanMode::new(no_trust_cached_hashes, dry_run);
         if let Some(entries) = hooks.heartbeat_entries {

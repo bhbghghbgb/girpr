@@ -77,9 +77,10 @@ fn md5_in_file(path: &Path, rel: &str) -> Vec<u8> {
 /// the signature for the process-based helpers below; this in-process path keeps
 /// the file cache for the cases that read the cache file the run left.
 fn run_binary_raw(src: &Path, dst: &Path, extra: &[&str], _envs: &[(&str, &str)]) -> RawRun {
-    // The environment fallback keeps the runner's inherited hooks (NO_FSYNC,
-    // DURABILITY) for every case that does not inject its own.
-    run_binary_raw_with_hooks(src, dst, extra, TestHooks::from_env())
+    // The flush skip is explicit data here, so the suite's speed does not
+    // depend on a runner-exported variable and both runners run these cases
+    // the same way. Cases about the flush itself inject their own hooks.
+    run_binary_raw_with_hooks(src, dst, extra, TestHooks::default().with_no_fsync(true))
 }
 
 /// The in-process form of [`run_binary_raw`] with hooks injected as data. This
@@ -130,7 +131,7 @@ fn run_binary_mem(src: &Path, dst: &Path, extra: &[&str], envs: &[(&str, &str)])
 
 /// [`run_binary_raw`] against the shared in-memory cache.
 fn run_binary_raw_mem(src: &Path, dst: &Path, extra: &[&str], _envs: &[(&str, &str)]) -> RawRun {
-    run_binary_raw_with_hooks_mem(src, dst, extra, TestHooks::from_env())
+    run_binary_raw_with_hooks_mem(src, dst, extra, TestHooks::default().with_no_fsync(true))
 }
 
 /// [`run_binary_raw_with_hooks`] against the shared in-memory cache.
@@ -1967,8 +1968,8 @@ fn a_failed_flush_aborts_before_the_copy_is_cached() {
     let (_t, src, dst) = dirs("flush_fail");
     wfile(&src, "a.bin", b"payload");
 
-    // `no_fsync` is explicitly false because the workspace's nextest setup
-    // turns the flush off for speed; this case is about the flush itself. The
+    // `no_fsync` is explicitly false because the harness default skips the
+    // flush for speed; this case is about the flush itself. The
     // on-disk cache rows are read via `recs(&dst)`, and the harness pins the
     // file backend for in-process runs.
     let out = run_binary_raw_with_hooks(

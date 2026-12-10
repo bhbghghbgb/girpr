@@ -770,18 +770,18 @@ That is a **false clean**, the worst outcome this tool can produce, and the
 failure mode of a regression here is invisible: the counters look fine, the rows
 look fine, only the verdict is wrong.
 
-**Do not fold the rename failure hooks into one.** `GIRSYNC_TEST_FAIL_RENAME`,
-`GIRSYNC_TEST_FAIL_RENAME_STEP1` and `GIRSYNC_TEST_FAIL_RENAME_STEP2` are separate
-switches because the case-fixing rename has distinct failure points, and each leaves
+**Do not fold the rename failure hooks into one.** `fail_rename_before_claim`,
+`fail_rename_step1` and `fail_rename_step2` are separate hooks
+because the case-fixing rename has distinct failure points, and each leaves
 something different behind — nothing, a file placeholder, an entry to roll back.
-One switch with a stage value would put that stage in the *value*, and the value
+One hook with a stage value would put that stage in the *value*, and the value
 is a path everywhere else in the family, so the family would carry different kinds of
-value to parse and one rule to state twice. The stage in the switch's **name**
+value to parse and one rule to state twice. The stage in the hook's **name**
 keeps every failure hook's value a plain relative path.
 
-It also keeps them separately armable. Each stage reads its own variable
-and holds its own path, so a test can name a stage and a path per variable; a
-single variable would hold one stage and one path at a time. The compound value
+It also keeps them separately armable. Each stage reads its own field
+and holds its own path, so a test can name a stage and a path per hook; a
+single field would hold one stage and one path at a time. The compound value
 the copy gate already uses (`<wait>:<on>`) shows what the alternative costs: a
 stage vocabulary of its own, a split, and a malformed value that asks for
 nothing, all of it beside the rule the paths already have.
@@ -927,12 +927,12 @@ order — as the diff's `digest-differs` tag already names it.
 **The commit thresholds and the durability are one policy.** A cache write
 resolves both when it starts — a batched write handle when it is opened, the
 open's own one-off `meta` write when it runs — and keeps them for as long as
-the write lasts. They are test-only switches and they look like independent
-knobs; they are not, because a write that committed some of its
-batches one way and the rest another would leave a run's own cache half
-durable and half not, which is the opposite of what the durability switch is
-for. The thresholds exist so that a small fixture can make a commit
-observable, and the durability exists so that a whole suite's commits are
-cheap; neither is for changing a policy half way through a write. So one
-function reads both, at one moment, and a handle's later transactions take the
-policy it opened with rather than asking the environment again.
+the write lasts. The thresholds are the caller's explicit limits (the
+production constants by default) and the durability is always
+`Durability::Immediate`; neither is an environment knob any longer, because
+a write that committed some of its batches one way and the rest another
+would leave a run's own cache half durable and half not. The thresholds
+exist so that a small fixture can make a commit observable; neither half
+is for changing a policy half way through a write. So one constructor
+fixes both, at one moment, and a handle's later transactions take the
+policy it opened with.

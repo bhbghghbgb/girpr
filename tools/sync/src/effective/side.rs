@@ -239,10 +239,10 @@ pub fn open_folder_cache(
     // girpr-cache* on disk) keep TestCacheBackend::File and the real file.
     //
     // The backend was decided once, at command start, and travels on
-    // `common`: `CommonOpts::try_from` reads `GIRSYNC_TEST_CACHE` there, so
-    // the subprocess suites - which set it on the child process - still get
-    // the memory backend, and a caller that builds its options by hand gets
-    // exactly what it asked for.
+    // `common`: the CLI path resolves the real file, and a caller that
+    // builds its options by hand (or carries the choice on its test hooks,
+    // which dispatch applies over the field) gets exactly what it asked
+    // for.
     if common.test_cache == TestCacheBackend::Memory {
         info!(path = %db_path.display(), "test: using an in-memory cache");
         // Path-keyed and shared: a suite that runs two commands against one

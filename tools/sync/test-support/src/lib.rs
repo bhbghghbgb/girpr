@@ -575,12 +575,14 @@ fn capture_plan() -> girsync::girpr_log::LogPlan {
 /// a fresh in-memory cache per process, but the memory registry is shared
 /// across in-process runs on the same paths, so forcing the file backend
 /// keeps each run's cache local to its fixture. Carrying the choice as data
-/// — rather than pinning `GIRSYNC_TEST_CACHE` in the process environment —
-/// makes the result independent of an ambient variable and of any sibling
+/// makes the result independent of any ambient variable and of any sibling
 /// test running alongside under threaded `cargo test`: there is no window
-/// between pinning and opening for another run to flip.
+/// between pinning and opening for another run to flip. The flush skip is
+/// likewise explicit data here, so the suite's speed does not depend on a
+/// runner-exported variable and both runners run in-process cases the
+/// same way.
 pub fn run_cli(cli: Cli) -> RunOutcome {
-    run_cli_with_hooks(cli, TestHooks::from_env())
+    run_cli_with_hooks(cli, TestHooks::default().with_no_fsync(true))
 }
 
 /// [`run_cli`] against the shared in-memory test cache.
@@ -593,7 +595,7 @@ pub fn run_cli(cli: Cli) -> RunOutcome {
 /// [`forget_memory_cache`] between two runs that must start cold.
 #[allow(dead_code)]
 pub fn run_cli_mem(cli: Cli) -> RunOutcome {
-    run_cli_with_hooks_mem(cli, TestHooks::from_env())
+    run_cli_with_hooks_mem(cli, TestHooks::default().with_no_fsync(true))
 }
 
 /// [`run_cli_with_hooks`] against the shared in-memory test cache: the
@@ -620,7 +622,7 @@ pub fn forget_memory_cache(dir: &Path) -> bool {
 /// exit code and error string exactly as [`run_cli`] does.
 ///
 /// This is the seam the failure-path cases use instead of spawning a child just
-/// to set a `GIRSYNC_TEST_*` variable: the hooks are data, so two runs in one
+/// to set a hook variable: the hooks are data, so two runs in one
 /// process can ask for different failures without a `OnceLock` or a subprocess.
 /// The file backend rides on the same value (see [`run_cli`]).
 #[allow(dead_code)]
@@ -831,7 +833,7 @@ fn keep_callsites_interested() {
 /// is a function of `cli` and `env` alone. Nothing is read from the process
 /// environment for the plan: an ambient shell export of the log variables
 /// cannot redirect the log file or change its level. Keys other than the
-/// three log seams are ignored here — the `GIRSYNC_TEST_*` hooks are
+/// three log seams are ignored here — the test hooks are
 /// [`run_args_logged`]'s to apply (and to refuse unknown keys over).
 pub fn logged_plan(cli: &Cli, env: &[(&str, &str)]) -> girsync::girpr_log::LogPlan {
     let mut env_opts = girsync::girpr_log::EnvOptions::default();
@@ -874,15 +876,16 @@ pub fn logged_plan(cli: &Cli, env: &[(&str, &str)]) -> girsync::girpr_log::LogPl
 /// `env` lists the variables this run must see, carried as data: the log
 /// seams (`GIRSYNC_LOG_FILE`, `GIRSYNC_LOG_FILE_LEVEL`, `RUST_LOG`) go into
 /// the plan's [`EnvOptions`](girsync::girpr_log::EnvOptions), and the
-/// `GIRSYNC_TEST_*` seams go onto the hooks value. Nothing is written to the
+/// test-hook seams go onto the hooks value. Nothing is written to the
 /// process environment, so two logged runs in flight at once under threaded
 /// `cargo test` cannot resolve against each other's settings, and an ambient
-/// shell export of the log variables does not reach the plan either — the
-/// runner's own hooks still arrive through [`TestHooks::from_env`]. A key
+/// shell export of the log variables does not reach the plan either. The
+/// base hooks are explicit data (the flush skip of [`run_cli`], file
+/// backend); nothing is inherited from the process environment. A key
 /// outside the supported set panics: a fixture naming one is broken, and
 /// silently running without it would assert on a run nobody asked for. The
-/// cache backend defaults to the file (see [`run_cli`]); a
-/// `GIRSYNC_TEST_CACHE` pin overrides it.
+/// cache backend defaults to the file (see [`run_cli`]); a cache pin in
+/// `env` overrides it.
 pub fn run_args_logged<I, S>(args: I, env: &[(&str, &str)]) -> (RunOutcome, SharedBuffer)
 where
     I: IntoIterator<Item = S>,
@@ -891,7 +894,9 @@ where
     let argv = girpr_cli::argv_with_program("girsync", args);
     let cli = Cli::try_parse_from(argv).expect("valid CLI args");
 
-    let mut hooks = TestHooks::from_env().with_test_cache(TestCacheBackend::File);
+    let mut hooks = TestHooks::default()
+        .with_no_fsync(true)
+        .with_test_cache(TestCacheBackend::File);
     for (key, value) in env {
         match *key {
             // The log seams are resolved as data by `logged_plan` below.
@@ -927,10 +932,9 @@ where
             }
             other => panic!(
                 "run_args_logged: unsupported environment key {other:?}; supported keys are \
-                 GIRSYNC_LOG_FILE, GIRSYNC_LOG_FILE_LEVEL, RUST_LOG and the GIRSYNC_TEST_* \
-                 hooks (cache, fail-copy/flush/rename, gate, no-fsync, heartbeat) — a commit \
-                 policy, durability or cache-size pin belongs on the hooks value or the \
-                 spawned child's environment, not here"
+                 GIRSYNC_LOG_FILE, GIRSYNC_LOG_FILE_LEVEL, RUST_LOG and the test-hook \
+                 names (cache, fail-copy/flush/rename, gate, no-fsync, heartbeat) — a commit \
+                 policy or cache-size pin belongs on the hooks value, not here"
             ),
         }
     }

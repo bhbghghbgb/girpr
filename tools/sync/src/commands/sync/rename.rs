@@ -18,7 +18,7 @@ use crate::util::folded_keys;
 /// The point of a case-fix step a test hook asks to fail at.
 ///
 /// [`TestHooks::fail_rename_before_claim`](crate::config::TestHooks::fail_rename_before_claim)
-/// fails before the temporary is claimed (from `GIRSYNC_TEST_FAIL_RENAME`).
+/// fails before the temporary is claimed.
 /// `fail_rename_step1` fails after the claim (so the file placeholder exists)
 /// and `fail_rename_step2` after step 1 (so the entry is in the temporary). The
 /// three are separately named because they exercise three different cleanup
