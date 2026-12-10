@@ -11,11 +11,15 @@
 //! This crate re-exports the message types generated at build time by
 //! `prost-build` from the vendored, pinned `proto/Sophon.proto`. prost owns the
 //! tags, field names and `alloc` Vec/String shapes; `serde::Serialize` is
-//! derived on every generated type. The crate holds no method, no policy and no
-//! logic of either program. `gircap` keeps its measurement, validation and
-//! normalisation helpers as extension impls in its own crate; `girpr` keeps its
-//! `WantedManifest` wrapper locally. Nothing here decides when a manifest is
-//! fetched, validated, dumped or assembled.
+//! derived on every generated type. Alongside the types, the [`walk`] module
+//! owns the one pre-decode pass both programs run over a chunk manifest's
+//! encoded bytes — counting its file and chunk entries against the caps, so
+//! neither allocates a struct per entry past them — and returns its refusal
+//! as a typed [`EntryCountError`] each caller words in its own idiom. `gircap`
+//! keeps its measurement, validation and normalisation helpers as extension
+//! impls in its own crate; `girpr` keeps its `WantedManifest` wrapper locally.
+//! Nothing here decides when a manifest is fetched, validated, dumped or
+//! assembled.
 //!
 //! ## Field names are byte-critical
 //!
@@ -38,6 +42,14 @@ mod generated {
 }
 
 pub use generated::*;
+
+mod walk;
+
+pub use walk::{
+    EntryCountError, MAX_MANIFEST_CHUNKS, MAX_MANIFEST_FILES, WireField,
+    ensure_chunk_manifest_decoded_counts, ensure_chunk_manifest_entry_counts,
+    ensure_chunk_manifest_entry_counts_with_caps, next_wire_field,
+};
 
 // The wire-surface regressions live in `tests/generated_surface.rs`, not in
 // this lib target: editing test code must not invalidate the generated types
