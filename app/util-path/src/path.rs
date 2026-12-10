@@ -265,6 +265,24 @@ pub fn join_rel(dir_rel: &str, name: &Path) -> String {
 /// equality rather than a guess. [`contained_join`] owns the filesystem
 /// decision.
 ///
+/// Two residual edges are accepted, and pinned by test rather than fixed:
+///
+/// - **Lossy collapse.** This key takes a `&str`, and a caller that derives
+///   that string from an on-disk name ([`rel_from_base`], [`join_rel`]) gets
+///   the lossy spelling: distinct names that are not UTF-8 can collapse to
+///   the same U+FFFD spelling (two names differing only in invalid bytes)
+///   and therefore to the same key. A plan dedup can then drop one of two
+///   distinct files, and a purge keep-set can keep or delete by the wrong
+///   name. The byte-exact path half ([`rel_pair_from_base`]) keeps a move
+///   itself on the right bytes; only the comparison key is lossy.
+/// - **Non-ASCII case on Windows.** ASCII folds above, but e.g. `Ä`/`ä` stay
+///   distinct keys even where NTFS would resolve them to one file, so a
+///   keep-set built from the server spelling can miss the on-disk variant.
+///
+/// Fixing either needs a byte-exact (encoded-bytes) key type threaded
+/// through every plan/purge comparison, not a tweak to this fold; until
+/// that exists, both edges stay exactly as documented here.
+///
 /// The choice is compile-time (`cfg!`), so both branches are type-checked on
 /// every host. Keep them in sync: a change to the Windows fold must be
 /// reflected in the Unix branch, or the platforms stop answering the same
@@ -1272,6 +1290,53 @@ mod tests {
             assert_eq!(mixed, "Game/Ä.DAT");
         }
         assert_ne!(path_key("Ä"), path_key("ä"));
+    }
+
+    /// The documented residual on the lossy side: two distinct names that
+    /// are not UTF-8 can spell to the same lossy rel and therefore share a
+    /// key, while their byte-exact path halves stay distinct. Pinning the
+    /// collapse (rather than asserting it away) is what keeps a future
+    /// byte-exact key change honest: it must update this test on purpose.
+    #[test]
+    fn lossy_spellings_of_distinct_non_utf8_names_share_a_key() {
+        let base = Path::new("Game");
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let first = base.join(std::ffi::OsStr::from_bytes(b"bad\xff.pck"));
+            let second = base.join(std::ffi::OsStr::from_bytes(b"bad\xfe.pck"));
+            let (first_key, first_rel) = rel_pair_from_base(&first, base).unwrap();
+            let (second_key, second_rel) = rel_pair_from_base(&second, base).unwrap();
+            assert_ne!(
+                first_rel.as_os_str().as_bytes(),
+                second_rel.as_os_str().as_bytes(),
+                "the on-disk names are distinct"
+            );
+            assert_eq!(first_key, "bad\u{fffd}.pck");
+            assert_eq!(second_key, first_key);
+            assert_eq!(path_key(&first_key), path_key(&second_key));
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::{OsStrExt, OsStringExt};
+            let name = |surrogate: u16| {
+                std::ffi::OsString::from_wide(&[
+                    0x62, 0x61, 0x64, surrogate, 0x2E, 0x70, 0x63, 0x6B,
+                ])
+            };
+            let first = base.join(name(0xD800));
+            let second = base.join(name(0xD801));
+            let (first_key, first_rel) = rel_pair_from_base(&first, base).unwrap();
+            let (second_key, second_rel) = rel_pair_from_base(&second, base).unwrap();
+            assert_ne!(
+                first_rel.as_os_str().encode_wide().collect::<Vec<u16>>(),
+                second_rel.as_os_str().encode_wide().collect::<Vec<u16>>(),
+                "the on-disk names are distinct"
+            );
+            assert_eq!(first_key, "bad\u{fffd}.pck");
+            assert_eq!(second_key, first_key);
+            assert_eq!(path_key(&first_key), path_key(&second_key));
+        }
     }
 
     #[test]
