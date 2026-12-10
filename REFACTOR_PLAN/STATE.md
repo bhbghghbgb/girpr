@@ -33,8 +33,8 @@ commit references, spawning-mechanism notes, or machine-local data
 | 03 | One settle-download-reservation helper | F4A | done | Reviewed; settle doc bound restored in review; reserve-pair non-fold confirmed |
 | 04 | Session-prepare discard/read helpers | F4F | done | Reviewed and accepted as-is; deviations confirmed |
 | 05 | Root-or-contained-join helper | F4E | done | Reviewed and accepted as-is; placement confirmed |
-| 06 | Recorder-gate and fail-fast-fold helpers | F4C, F4D | pending review | Both helpers done; test-seam sites left untouched; log/counter interleave deviation for review |
-| 07 | Endpoint-pair and bounded-range helpers | F4G | pending review | bounded + endpoint_pair done; pair/lazy-lookup deviation for review |
+| 06 | Recorder-gate and fail-fast-fold helpers | F4C, F4D | done | Reviewed and accepted as-is; interleave change and test-seam non-migration confirmed sound |
+| 07 | Endpoint-pair and bounded-range helpers | F4G | done | Reviewed and accepted as-is; re-validation preserved |
 | 08 | Unify the write-charge pair behind one guard | F4B | pending | Careful: refund semantics pinned by tests |
 | 09 | Unify the three-site publish skeleton | F4H | pending | Careful: partial unify only |
 | 10 | Sink util-counter into the report crate | F6 | pending | |
@@ -75,7 +75,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 1 | 01 | done | Extraction verified; reviewer doc fixes on top, no coverage lost |
 | 2 | 02 | done | Contract tests accepted as-is; blocked swap outcome confirmed, no logic changed |
 | 3 | 03–05 | done | All verified; one reviewer doc fix in 03, nothing reverted |
-| 4 | 06–07 | pending | Pure helpers in jobs/cli/config |
+| 4 | 06–07 | done | Accepted as-is; no fix or revert commits |
 | 5 | 08 | pending | Careful guard unification |
 | 6 | 09 | pending | Careful partial unify |
 | 7 | 10–12 | pending | Dependency-graph sink/merges |
@@ -128,5 +128,6 @@ commit references, spawning-mechanism notes, or machine-local data
 | FU-06 | 03 | Unify the reserve+stop pair only under an explicit decision on divergent log level/fields/message and bail-vs-return control flow; behavior-adjacent, not a pure refactor; reviewer recommends leaving deferred (~5 lines) | open |
 | FU-07 | 04 | Unify the repeated discard warn prefix/field in session prepare only if a log-format unification is ever decided independently (structured fields differ per branch); fold into any future log-format pass, low priority | open |
 | FU-08 | 05 | Name resolve_rel in the README crate-member list and REPAIR_FLOW writer node, which still spell out the old idiom; merge into the later docs-trim sweep rather than standalone | open |
-| FU-09 | 06 | OPERATOR/BEHAVIOR DECISION: should the persistent_exec path-refused arm arm fail-fast like the download-error arm, despite a comment claiming it already does? Not a pure refactor | open |
-| FU-10 | 07 | Narrow validate_endpoint_base / endpoint_from_env_value visibility now that their uses are inside config.rs | open |
+| FU-09 | 06 | OPERATOR/BEHAVIOR DECISION: should the persistent_exec path-refused arm arm fail-fast like the download-error arm, despite a comment claiming it already does? Not a pure refactor; reviewer recommends making it fail-fast (alternative: correct the comments), operator decides | open |
+| FU-10 | 07 | Make validate_endpoint_base and endpoint_from_env_value private (fn): only remaining callers are endpoint_pair and in-module tests in config.rs; endpoint_pair stays pub(crate) for cli.rs | open |
+| FU-11 | 06 review | The file/mod.rs test driver still duplicates recorder/fail-fast folds; revisit migrating it to production helpers only if that seam is reworked for another reason, not as standalone churn | open |
