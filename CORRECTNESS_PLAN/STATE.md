@@ -95,6 +95,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-5 | 01–02 review | Complete the dispatcher transport cap sizing comment enumeration (dispatcher query envelope also traverses it); doc-only, not done inline | dropped |
 | FU-6 | 01–02 review | Watch JSON wrapper cap headroom if the deprecated-files list grows toward it; clean fatal on breach, revisit per-route sizing only then | dropped |
 | FU-7 | 03 | Apply entry-count bound to capture tool's chunk/patch protobuf decode; not done inline | open |
+| FU-172 | FU-7 | Wire-walk now exists in both programs with different error types; extract to mechanics leaf only if a third consumer needs it | open |
+| FU-173 | FU-7 | Fetch-level integration test (loopback zstd bomb through capture()) would pin network wiring end to end; ordering currently pinned at decode seam | open |
 | FU-8 | 03 | Consider charging manifest entry counts (not only hint bytes) in fan-out budget; not done inline | dropped |
 | FU-9 | 03 | Plan-layer defence in depth for hand-built plans (non-manifest entry points); belongs with declared-size validation work | dropped |
 | FU-10 | 03 | Revisit exact-range-conflict refusal if overlapping-layout salvage changes the writer rule; not done inline | dropped |
