@@ -39,7 +39,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 28 | Exit-code classification edges | C-10, S-14 | done | Fixed in review (rustdoc private-link warning) |
 | 29 | Fast-resume commit atomicity; remove test-only env seams | S-01, S-11 | done | Fixed in review (rolled row escaping sweep on failed re-stat removed) |
 | 30 | Fast-resume corrupt-row discard and sidecar lifecycle | S-02, S-03, S-08 | done | Reviewed and accepted as-is |
-| 31 | Stat-guard hardening within its documented residual | S-04 | pending review | Hardening reported; CONFIG_REVISION bump decision flagged (FU-122) for reviewer; awaiting checkpoint review |
+| 31 | Stat-guard hardening within its documented residual | S-04 | done | Fixed in review (host-independent residual pin); CONFIG_REVISION no-bump decision confirmed |
 | 32 | Instance-lock split-brain and TOCTOU surfaces | S-05, S-06 | pending review | Fix reported; awaiting checkpoint review |
 | 33 | Async-join panic payloads and leaf hazards | S-07 | pending review | Fix reported; awaiting checkpoint review |
 | 34 | Counter, `SUMMARY` flag and store-outcome truthfulness | S-09, S-10, S-13 | pending | README contract is authority |
@@ -69,7 +69,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 10 | 23–25 | done | Split into two reviews by area: tasks 23–24 accepted in part A; task 25 fixed in part B; warning sweep done after this checkpoint (one doc-link fix) |
 | 11 | 26–28 | done | Tasks 26–27 accepted as-is; task 28 fixed in review; sweep doc-link fix accepted |
 | 12 | 29–30 | done | Fast-resume core; split into two reviews by area: task 29 fixed in part A, task 30 accepted in part B |
-| 13 | 31–33 | reviewing | Split into two reviews by area: task 31, then tasks 32–33 (batch diff large) |
+| 13 | 31–33 | reviewing | Split into two reviews by area: task 31 reviewed, tasks 32–33 pending (batch diff large) |
 | 14 | 34–35 | pending | Warning sweep due after this checkpoint |
 | 15 | 36–37 | pending | |
 | 16 | 38–40 | pending | |
@@ -184,9 +184,10 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-118 | 30 | Held discards degrade to unlocked deletes on filesystems without file locking; documented accepted limitation | dropped |
 | FU-120 | 30 review | Absent-sidecar shared open proceeds unlocked; consider re-probing/upgrading lock after open if concurrent readers on hand-placed records become a concern | open |
 | FU-121 | 30 review | validate() plus prepare decode all rows twice per run; thread validated snapshots through only if record sizes make this measurable | open |
-| FU-122 | 31 | Decision: bump CONFIG_REVISION to purge legacy rows recorded for changed-between-gate-and-store bytes? Options: (A) bump (discard all records under fast-resume, error under resume; one full re-verification per user), (B) no bump (implemented; legacy 0/MAX/non-regular rows never trusted, remaining exposure is between-gate-and-store class + preserved-stamp residual), (C) bump STATE_VERSION (misuses layout gate, not recommended). Implementing recommendation: (B) now, (A) explicit reviewer/product decision | open |
-| FU-123 | 31 | Record followed-file identity across sessions (STATE_VERSION layout change, discard-on-open migration) to close preserved-stamp replacement residual cross-session; revisit true change-time signal if sound portable source appears | open |
-| FU-124 | 31 | Junction-directory fixture variant of followed-target test so symlink path executes on Windows hosts without file-symlink privilege | open |
+| FU-122 | 31 | Decision: bump CONFIG_REVISION to purge legacy rows recorded for changed-between-gate-and-store bytes? Options: (A) bump (discard all records under fast-resume, error under resume; one full re-verification per user), (B) no bump (implemented; legacy 0/MAX/non-regular rows never trusted, remaining exposure is between-gate-and-store class + preserved-stamp residual), (C) bump STATE_VERSION (misuses layout gate, not recommended). Implementing recommendation: (B) now, (A) explicit reviewer/product decision | dropped |
+| FU-123 | 31 | Record followed-file identity across sessions (STATE_VERSION layout change, discard-on-open migration) to close preserved-stamp replacement residual cross-session; revisit true change-time signal if sound portable source appears; prefer handle-coherent stat+identity reads on Windows if pursued | open |
+| FU-124 | 31 | Junction-directory fixture variant of followed-target test so symlink path executes on Windows hosts without file-symlink privilege | dropped |
+| FU-130 | 31 review | Store outcome wording: recorder-loop stale removals not counted in updated determination, resume_state can report reused for a changed record; cosmetic | open |
 | FU-125 | 32 | Decide whether old/new build lock contention window (temp-keyed vs install-root) needs transitional dual-lock during upgrade or is acceptable as documented | open |
 | FU-126 | 32 | Run lock symlink-refusal cases on host with symlink privileges (developer mode / Unix CI) to exercise end-to-end | open |
 | FU-127 | 33 | Injectable scan-per-file seam would let girpr-level test pin scan arm payload directly; not done inline | open |
