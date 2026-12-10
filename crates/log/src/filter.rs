@@ -35,8 +35,20 @@ fn parse_or_warn(spec: &str, using: &str) -> Option<EnvFilter> {
 /// before the environment had its say. The typo is reported, because a filter
 /// that silently became something else is a filter the user does not know
 /// about.
+///
+/// The fallback is parsed strictly too. A fallback that does not parse is
+/// reported as its own warning and replaced by an `error` filter, rather
+/// than being handed to the lossy constructor, which would drop its invalid
+/// directives (and keep any valid ones) without saying so. Callers pass a
+/// level name from [`crate::Level`], which always parses; this keeps any
+/// future caller that does not fail silently either.
 pub fn filter(spec: &str, fallback: &str) -> EnvFilter {
-    parse_or_warn(spec, fallback).unwrap_or_else(|| EnvFilter::new(fallback))
+    parse_or_warn(spec, fallback).unwrap_or_else(|| {
+        EnvFilter::try_new(fallback).unwrap_or_else(|e| {
+            eprintln!("WARN ignoring the log filter fallback {fallback:?}: {e}; using \"error\"");
+            EnvFilter::new("error")
+        })
+    })
 }
 
 /// Build a **console** filter from `RUST_LOG` and the directives that must
@@ -105,6 +117,21 @@ mod tests {
             let f = filter(spec, fallback);
             assert!(f.to_string().contains(want), "{spec}: {f}");
         }
+    }
+
+    /// A fallback that does not parse strictly is warned about and replaced
+    /// by the defined `error` filter — never a lossy partial parse of the
+    /// fallback, and never a panic. A valid fallback is used exactly.
+    #[test]
+    fn an_invalid_fallback_becomes_the_error_filter() {
+        assert_eq!(
+            filter("girpr=bogus", "girpr=also=not-a-level").to_string(),
+            "error"
+        );
+        assert_eq!(
+            filter("girpr=bogus", "girpr=info,reqwest=debug").to_string(),
+            "reqwest=debug,girpr=info"
+        );
     }
 
     /// `console_filter` parses `RUST_LOG` on its own and appends each fixed
