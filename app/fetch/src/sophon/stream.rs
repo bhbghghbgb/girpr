@@ -308,7 +308,7 @@ fn read_wire_varint(bytes: &[u8], pos: &mut usize) -> Option<u64> {
         // one bit that fits. A length built from such a varint then fails
         // its bounds check below and stops the walk the same way.
         let bits = if i == 9 {
-            u64::from(byte & 0x01)
+            u64::from(byte & 0x01) << 63
         } else {
             u64::from(byte & 0x7f) << (7 * i)
         };
@@ -2508,6 +2508,48 @@ mod tests {
         let mut raw = Vec::new();
         wire_len_field(1, &file, &mut raw);
         raw
+    }
+
+    /// The tenth byte of a varint contributes its lowest bit at shift 63, not at
+    /// shift 0: masking without the shift would read a length near 2^63 as a
+    /// handful of bytes and let the walk continue inside a payload the decoder
+    /// never treats as that slice. A length built from such a varint runs past
+    /// the buffer, so the walk stops and the decoder reports the bytes.
+    #[test]
+    fn a_tenth_varint_byte_lands_at_shift_sixty_three() {
+        // Low seven bits set (5), the next eight bytes inert continuations, and
+        // a tenth byte of 0x01: the value is (1 << 63) | 5.
+        let mut raw = vec![0x85];
+        raw.extend(std::iter::repeat_n(0x80, 8));
+        raw.push(0x01);
+        let mut pos = 0;
+        assert_eq!(
+            read_wire_varint(&raw, &mut pos),
+            Some((1u64 << 63) | 5),
+            "the tenth byte's bit lands at shift 63"
+        );
+        assert_eq!(pos, raw.len());
+
+        // Higher bits in the tenth byte are masked away, leaving the same value:
+        // they would overflow the `u64` if they landed anywhere.
+        let mut raw = vec![0x85];
+        raw.extend(std::iter::repeat_n(0x80, 8));
+        raw.push(0x7f);
+        let mut pos = 0;
+        assert_eq!(read_wire_varint(&raw, &mut pos), Some((1u64 << 63) | 5));
+
+        // As a field length the value stops the walk quietly (the decoder then
+        // refuses the bytes) instead of slicing a short payload out of the
+        // bytes that follow and counting inside it.
+        let mut raw = vec![0x0a]; // field 1, length-delimited
+        raw.push(0x85);
+        raw.extend(std::iter::repeat_n(0x80, 8));
+        raw.push(0x01);
+        raw.extend_from_slice(&[0x12, 0x00, 0x12, 0x00, 0x12, 0x00]);
+        assert!(
+            ensure_chunk_manifest_entry_counts_with_caps(&raw, 8, 1).is_ok(),
+            "the huge length stops the walk and defers to the decoder"
+        );
     }
 
     /// The wire walk counts both repeated fields against their caps, accepts
