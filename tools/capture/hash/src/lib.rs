@@ -1,7 +1,7 @@
 //! Digests and the gzip decision — the logic-free mechanics owned by `gircap`.
 //!
 //! This crate owns the one-pass/one-shot digests, the hex spelling, the gzip
-//! rule and the bounded zstd helpers. It holds no program policy — no exit
+//! rule and the bounded gzip/zstd decode helpers. It holds no program policy — no exit
 //! codes, no version pairs, no artifact writing — and depends on no program
 //! crate (only the shared logic-free leaf `girpr-digest` and, in tests,
 //! `girpr-tempdir`), and invokes no binary. `gircap` depends on it
@@ -319,16 +319,66 @@ pub fn gzip(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
     enc.finish()
 }
 
-/// gunzip a body, in memory.
+/// gunzip a body, in memory. **Test-only: the unbounded reference reader.**
 ///
-/// Kept public for the integration tests that read a stored `.gz` back, which is
-/// what the gzip-rule assertions are about. Production does not go through here
-/// to *write* anything — that is `gzip`'s story, and the note there applies in
-/// reverse.
+/// Kept for the integration tests that read a stored `.gz` back, which is what
+/// the gzip-rule assertions are about. Production does not go through here:
+/// an unbounded `read_to_end` is a zip-bomb allocation, so the production
+/// reader is [`gunzip_bounded`] / [`copy_gunzip_capped`], which refuse past a
+/// ceiling. Confined like [`gzip`] so a shipped build cannot reach for it.
+#[cfg(any(test, feature = "test-support"))]
 pub fn gunzip(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
     use std::io::Read as _;
     let mut out = Vec::new();
     flate2::read::GzDecoder::new(bytes).read_to_end(&mut out)?;
+    Ok(out)
+}
+
+/// Stream a gzip decoder into `writer`, refusing to produce more than `limit`
+/// decompressed bytes.
+///
+/// **The output is bounded, not just the input** — the same rule the zstd
+/// paths enforce with `take(limit + 1)`: a small hostile `.gz` must not make
+/// the caller decode (and, for a digest walk, hash) gigabytes. The refusal
+/// is an [`std::io::ErrorKind::InvalidData`] naming the limit, raised as soon
+/// as the running total passes it, before the rest of the frame is decoded.
+/// A write failure from `writer` propagates unchanged. Returns the number of
+/// decompressed bytes written.
+pub fn copy_gunzip_capped<R: std::io::Read, W: std::io::Write>(
+    reader: R,
+    writer: &mut W,
+    limit: u64,
+) -> std::io::Result<u64> {
+    use std::io::Read as _;
+    let mut dec = flate2::read::GzDecoder::new(reader);
+    let mut len = 0_u64;
+    let mut buf = [0_u8; 16 * 1024];
+    loop {
+        let n = dec.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        len += n as u64;
+        if len > limit {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("the decoded output exceeds the {limit} B decode limit"),
+            ));
+        }
+        writer.write_all(&buf[..n])?;
+    }
+    Ok(len)
+}
+
+/// gunzip a body, in memory, refusing more than `limit` decompressed bytes.
+///
+/// The buffered form of [`copy_gunzip_capped`]; see it for why the ceiling
+/// exists. `limit` is the run's `--max-decompressed-bytes` ceiling, handed in
+/// by the caller — this crate enforces whatever ceiling it is given and
+/// chooses none of its own.
+pub fn gunzip_bounded(bytes: &[u8], limit: u64) -> std::io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    copy_gunzip_capped(bytes, &mut out, limit)?;
     Ok(out)
 }
 

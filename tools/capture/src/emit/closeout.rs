@@ -145,6 +145,10 @@ pub struct Closed {
 /// worse than none — it reads as "this might converge in one pass", and the
 /// comments above the pair are what actually guarantee it.
 pub fn close(mut i: CloseoutInput<'_>) -> Result<Closed, Failure> {
+    // The run's decompression ceiling bounds every gzip digest below, the
+    // same value the zstd decodes were bounded by — and the value
+    // `MANIFEST.json` records, so a verifier reproduces the same bound.
+    let ceiling = i.manifest.max_decompressed_bytes;
     let mut written = std::mem::take(&mut i.written);
     // A13-A15: about the tree that just exists. A16 and A17 are added below,
     // because both are about documents that do not exist yet.
@@ -174,7 +178,7 @@ pub fn close(mut i: CloseoutInput<'_>) -> Result<Closed, Failure> {
     // and the call writes to the tree, so the pass sees the same bytes it
     // always did — but the manifest is now built whole, instead of being handed
     // back with an empty `files[]` for two later statements to fill in.
-    let listed = super::write_manifest_files(i.dir).map_err(|e| write_err(i.dir, e))?;
+    let listed = super::write_manifest_files(i.dir, ceiling).map_err(|e| write_err(i.dir, e))?;
     let manifest = index::build_manifest(&i.manifest, &listed)
         .map_err(|e| apierr("build MANIFEST.json", &ApiError::shape("manifest", e)))?;
 
@@ -264,9 +268,11 @@ pub fn close(mut i: CloseoutInput<'_>) -> Result<Closed, Failure> {
     // Publishing this document was never part of the proof, so it is no longer
     // a write. `a16_with` uses the carried listing for membership only — the
     // re-read is still a full, independent proof.
-    let first_checksums = index::Checksums::scan_from(i.dir, &listed, &[], paths.as_paths())
-        .map_err(|e| write_err(i.dir, e))?;
-    let (first_ok, first_detail) = first_checksums.a16_with(i.dir, &paths);
+    let first_checksums =
+        index::Checksums::scan_from_with_ceiling(i.dir, &listed, &[], paths.as_paths(), ceiling)
+            .map_err(|e| write_err(i.dir, e))?;
+    let (first_ok, first_detail) =
+        first_checksums.a16_with_paths_with_ceiling(i.dir, &paths, ceiling);
 
     // Second pass: reuse those digests for everything but the two documents
     // A16's row moves, and publish the result once.
@@ -275,6 +281,7 @@ pub fn close(mut i: CloseoutInput<'_>) -> Result<Closed, Failure> {
         &first_checksums.entries,
         REWRITTEN_AFTER_A16,
         &paths,
+        ceiling,
     )
     .map_err(|e| write_err(i.dir, e))?;
     written.push("verify/checksums.json".to_string());
@@ -282,7 +289,8 @@ pub fn close(mut i: CloseoutInput<'_>) -> Result<Closed, Failure> {
     // Check the document actually published. Membership and the two rewritten
     // paths are checked here; everything else was re-hashed by the first pass
     // and not written since.
-    let (scoped_ok, scoped_detail) = checksums.a16_scoped(i.dir, REWRITTEN_AFTER_A16);
+    let (scoped_ok, scoped_detail) =
+        checksums.a16_scoped_with_ceiling(i.dir, REWRITTEN_AFTER_A16, ceiling);
     let a16_ok = first_ok && scoped_ok;
     let a16_detail = if first_ok {
         scoped_detail
@@ -307,9 +315,10 @@ pub fn close(mut i: CloseoutInput<'_>) -> Result<Closed, Failure> {
         );
         super::write_selfcheck(i.dir, &selfcheck).map_err(|e| write_err(i.dir, e))?;
         super::write_readme(i.dir, &manifest, &selfcheck).map_err(|e| write_err(i.dir, e))?;
-        checksums = super::write_checksums_reusing(i.dir, &checksums.entries, REWRITTEN_AFTER_A16)
-            .map_err(|e| write_err(i.dir, e))?
-            .1;
+        checksums =
+            super::write_checksums_reusing(i.dir, &checksums.entries, REWRITTEN_AFTER_A16, ceiling)
+                .map_err(|e| write_err(i.dir, e))?
+                .1;
     }
 
     tracing::info!(

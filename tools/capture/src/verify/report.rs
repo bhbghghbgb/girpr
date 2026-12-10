@@ -146,8 +146,13 @@ pub fn reverify(bundle: Bundle) -> Report {
     let mut rows: Vec<Assertion> = Vec::new();
     let mut findings: Vec<String> = Vec::new();
 
-    // 1. A16.
-    let found = bundle.checksums.findings(&root);
+    // 1. A16. The ceiling is the bundle's own recorded
+    // `--max-decompressed-bytes` — the same bound the capture decoded with,
+    // reproduced here so a gzipped document expanding past it is a finding
+    // rather than an unbounded decode of an untrusted file.
+    let found = bundle
+        .checksums
+        .findings_with_ceiling(&root, bundle.manifest.max_decompressed_bytes);
     let listed = bundle.checksums.entries.len();
     rows.push(if found.is_empty() {
         Assertion::pass(

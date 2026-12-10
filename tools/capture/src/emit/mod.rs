@@ -228,8 +228,8 @@ pub fn write_selfcheck(root: &Path, s: &selfcheck::Selfcheck) -> std::io::Result
 /// returned once rather than duplicated. The per-file encoding rule comes from
 /// the `index` module, so `MANIFEST.json` and `checksums.json` cannot disagree
 /// about it.
-pub fn write_manifest_files(root: &Path) -> std::io::Result<Vec<index::FileEntry>> {
-    Ok(index::Checksums::scan(root)?.entries)
+pub fn write_manifest_files(root: &Path, ceiling: u64) -> std::io::Result<Vec<index::FileEntry>> {
+    Ok(index::Checksums::scan_with_ceiling(root, ceiling)?.entries)
 }
 
 /// Digest everything under `root` and write `verify/checksums.json`.
@@ -238,8 +238,8 @@ pub fn write_manifest_files(root: &Path) -> std::io::Result<Vec<index::FileEntry
 /// including `MANIFEST.json` and `README.md`. It cannot cover itself — a
 /// document that hashes itself has no fixed point — which is the one gap, and
 /// `Checksums::scan` excludes exactly that one path.
-pub fn write_checksums(root: &Path) -> std::io::Result<(String, index::Checksums)> {
-    write_checksums_reusing(root, &[], &[])
+pub fn write_checksums(root: &Path, ceiling: u64) -> std::io::Result<(String, index::Checksums)> {
+    write_checksums_reusing(root, &[], &[], ceiling)
 }
 
 /// [`write_checksums`], reusing the digests in `known` for everything not named
@@ -259,8 +259,9 @@ pub fn write_checksums_reusing(
     root: &Path,
     known: &[index::FileEntry],
     rewritten: &[&str],
+    ceiling: u64,
 ) -> std::io::Result<(String, index::Checksums)> {
-    let c = index::Checksums::scan_reusing(root, known, rewritten)?;
+    let c = index::Checksums::scan_reusing_with_ceiling(root, known, rewritten, ceiling)?;
     write_checksums_doc(root, c)
 }
 
@@ -271,8 +272,15 @@ pub fn write_checksums_reusing_with(
     known: &[index::FileEntry],
     rewritten: &[&str],
     paths: &index::WalkedPaths,
+    ceiling: u64,
 ) -> std::io::Result<(String, index::Checksums)> {
-    let c = index::Checksums::scan_from(root, known, rewritten, paths.as_paths())?;
+    let c = index::Checksums::scan_from_with_ceiling(
+        root,
+        known,
+        rewritten,
+        paths.as_paths(),
+        ceiling,
+    )?;
     write_checksums_doc(root, c)
 }
 
@@ -822,7 +830,9 @@ mod tests {
         std::fs::create_dir_all(&root).expect("root");
         std::fs::write(root.join("a.bin"), b"aaaa").expect("seed");
 
-        let (_, first) = super::write_checksums(&root).expect("first pass");
+        let (_, first) =
+            super::write_checksums(&root, crate::config::DEFAULT_MAX_DECOMPRESSED_BYTES)
+                .expect("first pass");
         let seeded = first
             .entries
             .iter()
@@ -835,6 +845,7 @@ mod tests {
             &root,
             &first.entries,
             &["verify/selfcheck.json", "README.md"],
+            crate::config::DEFAULT_MAX_DECOMPRESSED_BYTES,
         )
         .expect("second pass");
 

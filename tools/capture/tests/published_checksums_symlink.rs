@@ -86,7 +86,9 @@ fn a_file_link_sorting_first_is_listed_alongside_its_real_target() {
 
     // Regenerate the published document over the modified tree through the very
     // writer close-out uses, so the assertion is about the bytes a reader sees.
-    let (_, written) = gircap::emit::write_checksums(&bundle).expect("write published checksums");
+    let (_, written) =
+        gircap::emit::write_checksums(&bundle, gircap::config::DEFAULT_MAX_DECOMPRESSED_BYTES)
+            .expect("write published checksums");
     let raw =
         std::fs::read(bundle.join("verify/checksums.json")).expect("read published checksums");
     let published: Checksums = serde_json::from_slice(&raw).expect("parse published checksums");

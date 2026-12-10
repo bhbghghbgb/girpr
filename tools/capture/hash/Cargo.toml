@@ -3,7 +3,7 @@ name = "gircap-hash"
 version.workspace = true
 edition.workspace = true
 # Built with the stable Rust toolchain selected at the workspace root.
-description = "The logic-free digest and zstd mechanics owned by gircap: one-pass and one-shot digests, hex spelling, the gzip rule and bounded zstd decode/measure"
+description = "The logic-free digest and decompression mechanics owned by gircap: one-pass and one-shot digests, hex spelling, the gzip rule and bounded gzip/zstd decode/measure"
 
 [lib]
 name = "gircap_hash"

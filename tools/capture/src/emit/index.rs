@@ -232,6 +232,27 @@ pub struct FileEntry {
 const DIGEST_READ_CAPACITY: usize = 64 * 1024;
 
 pub fn digest_file(path: &Path, encoding: crate::hash::Encoding) -> std::io::Result<FileEntry> {
+    digest_file_with_ceiling(
+        path,
+        encoding,
+        crate::config::DEFAULT_MAX_DECOMPRESSED_BYTES,
+    )
+}
+
+/// [`digest_file`] with an explicit decompression ceiling.
+///
+/// The gzip arm is bounded by `ceiling` — the run's
+/// `--max-decompressed-bytes`, or a bundle's recorded value when verifying —
+/// exactly as every zstd decode already is. Without the bound, a hostile
+/// `.gz` in a bundle being verified would make the re-hash walk expand it
+/// without limit; the refusal is an `InvalidData` error, raised as soon as
+/// the decompressed total passes the ceiling, and no digest is produced for
+/// the file. The identity arm needs no ceiling: its bytes are the file's.
+pub fn digest_file_with_ceiling(
+    path: &Path,
+    encoding: crate::hash::Encoding,
+    ceiling: u64,
+) -> std::io::Result<FileEntry> {
     let file = std::fs::File::open(path)?;
     let mut d = hash::DualDigest::new();
     match encoding {
@@ -242,11 +263,11 @@ pub fn digest_file(path: &Path, encoding: crate::hash::Encoding) -> std::io::Res
         // Streamed rather than materialised, for the same reason as above: a
         // full manifest decode is several megabytes. The compressed bytes still
         // arrive through a 64 KiB read buffer; only the digest target is the
-        // decoder's decompressed output.
+        // decoder's decompressed output. Bounded, because the file may come
+        // from a bundle nobody in this process wrote.
         crate::hash::Encoding::Gzip => {
             let reader = std::io::BufReader::with_capacity(DIGEST_READ_CAPACITY, file);
-            let mut gz = flate2::read::GzDecoder::new(reader);
-            std::io::copy(&mut gz, &mut d)?;
+            hash::copy_gunzip_capped(reader, &mut d, ceiling)?;
         }
     };
     let d = d.finish();
@@ -500,7 +521,13 @@ impl Checksums {
     /// no fixed point, so the one file that cannot be in the list is the one that
     /// is the list.
     pub fn scan(root: &Path) -> std::io::Result<Checksums> {
-        Checksums::scan_reusing(root, &[], &[])
+        Checksums::scan_with_ceiling(root, crate::config::DEFAULT_MAX_DECOMPRESSED_BYTES)
+    }
+
+    /// [`Checksums::scan`] with an explicit decompression ceiling, for the
+    /// gzip documents in the tree. See [`digest_file_with_ceiling`].
+    pub fn scan_with_ceiling(root: &Path, ceiling: u64) -> std::io::Result<Checksums> {
+        Checksums::scan_reusing_with_ceiling(root, &[], &[], ceiling)
     }
 
     /// Digest everything under `root`, except `checksums.json`, **reusing**
@@ -534,21 +561,40 @@ impl Checksums {
         known: &[FileEntry],
         rewritten: &[&str],
     ) -> std::io::Result<Checksums> {
-        let paths = walk(root)?;
-        Self::scan_from(root, known, rewritten, &paths)
+        Self::scan_reusing_with_ceiling(
+            root,
+            known,
+            rewritten,
+            crate::config::DEFAULT_MAX_DECOMPRESSED_BYTES,
+        )
     }
 
-    /// [`Checksums::scan_reusing`] over a listing the caller already took.
+    /// [`Checksums::scan_reusing`] with an explicit decompression ceiling.
+    pub fn scan_reusing_with_ceiling(
+        root: &Path,
+        known: &[FileEntry],
+        rewritten: &[&str],
+        ceiling: u64,
+    ) -> std::io::Result<Checksums> {
+        let paths = walk(root)?;
+        Self::scan_from_with_ceiling(root, known, rewritten, &paths, ceiling)
+    }
+
+    /// [`Checksums::scan_reusing`] over a listing the caller already took,
+    /// with an explicit decompression ceiling.
     ///
     /// Membership comes from `paths`, so the tree is not walked again — but a
     /// digest that is not reused is still read and hashed from disk. The caller
     /// must pass a listing it knows describes the current tree; the close-out
     /// does, because nothing writes between taking the listing and these scans.
-    pub(crate) fn scan_from(
+    /// The ceiling is explicit because every production caller has one (the
+    /// run's, or a bundle's recorded value).
+    pub(crate) fn scan_from_with_ceiling(
         root: &Path,
         known: &[FileEntry],
         rewritten: &[&str],
         paths: &[PathBuf],
+        ceiling: u64,
     ) -> std::io::Result<Checksums> {
         const SELF: &str = "verify/checksums.json";
         let known: std::collections::BTreeMap<&str, &FileEntry> =
@@ -565,7 +611,7 @@ impl Checksums {
                 entries.push((*e).clone());
                 continue;
             }
-            let mut e = digest_file(&root.join(p), encoding_of(&r))?;
+            let mut e = digest_file_with_ceiling(&root.join(p), encoding_of(&r), ceiling)?;
             e.path = r;
             entries.push(e);
         }
@@ -596,8 +642,16 @@ impl Checksums {
     /// between the two passes; a byte count is not. The total is one field read
     /// away in the document it describes.
     pub fn a16(&self, root: &Path) -> (bool, String) {
+        self.a16_with_ceiling(root, crate::config::DEFAULT_MAX_DECOMPRESSED_BYTES)
+    }
+
+    /// [`Checksums::a16`] with an explicit decompression ceiling: a gzipped
+    /// document expanding past it is a finding, not an unbounded decode.
+    pub fn a16_with_ceiling(&self, root: &Path, ceiling: u64) -> (bool, String) {
         Self::a16_result(
-            self.findings_up_to(root, 1, None).into_iter().next(),
+            self.findings_up_to(root, 1, None, ceiling)
+                .into_iter()
+                .next(),
             self.file_count,
         )
     }
@@ -612,8 +666,18 @@ impl Checksums {
     /// a caller that needs to catch files appearing mid-run must use
     /// [`Checksums::a16_scoped`], which deliberately walks afresh.
     pub fn a16_with(&self, root: &Path, paths: &WalkedPaths) -> (bool, String) {
+        self.a16_with_paths_with_ceiling(root, paths, crate::config::DEFAULT_MAX_DECOMPRESSED_BYTES)
+    }
+
+    /// [`Checksums::a16_with`] with an explicit decompression ceiling.
+    pub fn a16_with_paths_with_ceiling(
+        &self,
+        root: &Path,
+        paths: &WalkedPaths,
+        ceiling: u64,
+    ) -> (bool, String) {
         Self::a16_result(
-            self.findings_up_to(root, 1, Some(paths.as_paths()))
+            self.findings_up_to(root, 1, Some(paths.as_paths()), ceiling)
                 .into_iter()
                 .next(),
             self.file_count,
@@ -654,21 +718,37 @@ impl Checksums {
     /// `verify`, on a bundle someone else may have edited — uses
     /// [`Checksums::a16`] instead.
     pub fn a16_scoped(&self, root: &Path, rewritten: &[&str]) -> (bool, String) {
+        self.a16_scoped_with_ceiling(
+            root,
+            rewritten,
+            crate::config::DEFAULT_MAX_DECOMPRESSED_BYTES,
+        )
+    }
+
+    /// [`Checksums::a16_scoped`] with an explicit decompression ceiling.
+    pub fn a16_scoped_with_ceiling(
+        &self,
+        root: &Path,
+        rewritten: &[&str],
+        ceiling: u64,
+    ) -> (bool, String) {
         let (mut out, _) = self.membership_findings(root);
         for path in rewritten {
             match self.entries.iter().find(|e| e.path == *path) {
                 None => out.push(format!("{path} was rewritten but is not in checksums.json")),
-                Some(entry) => match digest_file(&root.join(path), entry.encoding) {
-                    Ok(got)
-                        if got.md5 == entry.md5
-                            && got.sha256 == entry.sha256
-                            && got.bytes == entry.bytes => {}
-                    Ok(got) => out.push(format!(
-                        "{path}: listed {} B md5 {}, on disk {} B md5 {}",
-                        entry.bytes, entry.md5, got.bytes, got.md5
-                    )),
-                    Err(io) => out.push(format!("{path}: {io}")),
-                },
+                Some(entry) => {
+                    match digest_file_with_ceiling(&root.join(path), entry.encoding, ceiling) {
+                        Ok(got)
+                            if got.md5 == entry.md5
+                                && got.sha256 == entry.sha256
+                                && got.bytes == entry.bytes => {}
+                        Ok(got) => out.push(format!(
+                            "{path}: listed {} B md5 {}, on disk {} B md5 {}",
+                            entry.bytes, entry.md5, got.bytes, got.md5
+                        )),
+                        Err(io) => out.push(format!("{path}: {io}")),
+                    }
+                }
             }
         }
         match out.into_iter().next() {
@@ -685,7 +765,14 @@ impl Checksums {
     /// once per round trip, and the second finding is usually in the same
     /// directory as the first.
     pub fn findings(&self, root: &Path) -> Vec<String> {
-        self.findings_up_to(root, usize::MAX, None)
+        self.findings_with_ceiling(root, crate::config::DEFAULT_MAX_DECOMPRESSED_BYTES)
+    }
+
+    /// [`Checksums::findings`] with an explicit decompression ceiling: a
+    /// gzipped entry expanding past it is a finding naming the refusal,
+    /// rather than an unbounded decode-and-hash of a hostile file.
+    pub fn findings_with_ceiling(&self, root: &Path, ceiling: u64) -> Vec<String> {
+        self.findings_up_to(root, usize::MAX, None, ceiling)
     }
 
     /// The first `limit` A16 failures, in the same stable order as
@@ -701,7 +788,13 @@ impl Checksums {
     /// `paths`, when given, supplies membership from a listing the caller just
     /// took; `None` walks. The re-hash half is identical either way — it always
     /// reads the files from disk.
-    fn findings_up_to(&self, root: &Path, limit: usize, paths: Option<&[PathBuf]>) -> Vec<String> {
+    fn findings_up_to(
+        &self,
+        root: &Path,
+        limit: usize,
+        paths: Option<&[PathBuf]>,
+        ceiling: u64,
+    ) -> Vec<String> {
         let (mut out, on_disk) = match paths {
             Some(p) => self.membership_from(root, p),
             None => self.membership_findings(root),
@@ -719,7 +812,7 @@ impl Checksums {
             if !on_disk.contains(&e.path) {
                 continue;
             }
-            match digest_file(&root.join(&e.path), e.encoding) {
+            match digest_file_with_ceiling(&root.join(&e.path), e.encoding, ceiling) {
                 Ok(got) if got.md5 == e.md5 && got.sha256 == e.sha256 && got.bytes == e.bytes => {}
                 Ok(got) => out.push(format!(
                     "{}: listed {} B md5 {}, on disk {} B md5 {}",
@@ -976,6 +1069,40 @@ mod tests {
                 "{name}: a gzip digest covers the body, not the stored bytes"
             );
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A gzipped document expanding past the ceiling is refused, never
+    /// hashed without bound: the digest errors, and a verify-style findings
+    /// walk reports the refusal as a finding naming the file. The same file
+    /// under a ceiling that covers it digests exactly as before.
+    fn an_oversized_gzip_is_refused_rather_than_hashed_without_bound() {
+        let root = scratch("gzip-ceiling");
+        let body = vec![0_u8; 1024 * 1024];
+        let stored = hash::gzip(&body).unwrap();
+        let rel = "manifests/7.0.0/game.manifest.json.gz";
+        std::fs::create_dir_all(root.join("manifests/7.0.0")).unwrap();
+        std::fs::write(root.join(rel), &stored).unwrap();
+
+        let path = root.join(rel);
+        let err = digest_file_with_ceiling(&path, crate::hash::Encoding::Gzip, 4096)
+            .expect_err("a gzip past the ceiling is refused");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("decode limit"), "{err}");
+
+        let e = digest_file_with_ceiling(&path, crate::hash::Encoding::Gzip, body.len() as u64)
+            .unwrap();
+        assert_eq!(e.bytes, body.len() as u64);
+        assert_eq!(e.md5, hash::md5_hex(&body));
+
+        // The scan records it under the default ceiling; a findings walk
+        // told a smaller ceiling reports the refusal instead of decoding
+        // the whole bomb to compare digests.
+        let c = Checksums::scan(&root).unwrap();
+        let found = c.findings_with_ceiling(&root, 4096);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains(rel), "{}", found[0]);
+        assert!(found[0].contains("decode limit"), "{}", found[0]);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1404,7 +1531,14 @@ mod tests {
         let seed = Checksums::scan(&root).unwrap();
         let paths = WalkedPaths::walk(&root).unwrap();
 
-        let carried = Checksums::scan_from(&root, &seed.entries, &[], paths.as_paths()).unwrap();
+        let carried = Checksums::scan_from_with_ceiling(
+            &root,
+            &seed.entries,
+            &[],
+            paths.as_paths(),
+            crate::config::DEFAULT_MAX_DECOMPRESSED_BYTES,
+        )
+        .unwrap();
         let fresh = Checksums::scan_reusing(&root, &seed.entries, &[]).unwrap();
         assert_eq!(carried, fresh, "the carried listing changed the document");
         assert_eq!(
@@ -1431,7 +1565,14 @@ mod tests {
         let seed = Checksums::scan(&root).unwrap();
 
         let paths = WalkedPaths::walk(&root).unwrap();
-        let published = Checksums::scan_from(&root, &seed.entries, &[], paths.as_paths()).unwrap();
+        let published = Checksums::scan_from_with_ceiling(
+            &root,
+            &seed.entries,
+            &[],
+            paths.as_paths(),
+            crate::config::DEFAULT_MAX_DECOMPRESSED_BYTES,
+        )
+        .unwrap();
         assert!(published.a16_with(&root, &paths).0, "listing agrees first");
 
         std::fs::write(root.join("surprise.bin"), b"s").unwrap();
@@ -2017,6 +2158,10 @@ mod tests {
         check_case(
             "digest_buffer_size_does_not_change_identity_or_gzip_digests",
             digest_buffer_size_does_not_change_identity_or_gzip_digests,
+        );
+        check_case(
+            "an_oversized_gzip_is_refused_rather_than_hashed_without_bound",
+            an_oversized_gzip_is_refused_rather_than_hashed_without_bound,
         );
         check_case(
             "the_walk_is_sorted_and_recursive",

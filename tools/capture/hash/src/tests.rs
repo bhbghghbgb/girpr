@@ -92,6 +92,54 @@ fn a_streamed_gzip_still_round_trips_to_the_same_body() {
     assert_eq!(gunzip(&streamed).expect("gunzip"), payload);
 }
 
+/// The bounded reader is the production reader, so it has to be pinned on
+/// both sides of the ceiling: a body at the limit decodes whole, and a body
+/// one byte past it is refused rather than truncated or partially returned.
+#[test]
+fn the_bounded_gunzip_decodes_at_the_limit_and_refuses_past_it() {
+    let payload = gzip_probe_payload();
+    let stored = gzip(&payload).expect("gzip");
+    let at_limit = gunzip_bounded(&stored, payload.len() as u64).expect("at the limit");
+    assert_eq!(at_limit, payload, "at the limit is a whole decode");
+
+    let err = gunzip_bounded(&stored, payload.len() as u64 - 1)
+        .expect_err("one byte past the limit must be refused");
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    assert!(
+        err.to_string().contains("decode limit"),
+        "the refusal names the limit: {err}"
+    );
+}
+
+/// A hostile `.gz` — tiny compressed, enormous decompressed — is refused by
+/// the streaming form before the rest of the frame is decoded, which is the
+/// shape a digest walk over an untrusted bundle meets. The sink is a
+/// [`DualDigest`], the production caller; the refusal must not be mistaken
+/// for a completed digest.
+#[test]
+fn a_hostile_gzip_expanding_past_the_ceiling_is_refused_mid_stream() {
+    // Four MiB of zeroes compress to a few KiB: the zip-bomb shape.
+    let bomb_body = vec![0_u8; 4 * 1024 * 1024];
+    let stored = gzip(&bomb_body).expect("gzip");
+    assert!(
+        stored.len() < 64 * 1024,
+        "the fixture must actually be a bomb shape: {} B stored",
+        stored.len()
+    );
+
+    let mut digest = DualDigest::new();
+    let err = copy_gunzip_capped(&stored[..], &mut digest, 64 * 1024)
+        .expect_err("a frame past the ceiling is refused");
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    assert!(
+        err.to_string().contains("65536"),
+        "the refusal names the ceiling it stopped at: {err}"
+    );
+
+    // And the same bound through the buffered form: no partial body escapes.
+    assert!(gunzip_bounded(&stored, 64 * 1024).is_err());
+}
+
 #[test]
 fn dropping_a_gz_encoder_without_finishing_produces_the_same_bytes() {
     // `flate2::write::GzEncoder`'s `Drop` *attempts* the finish, so dropping
