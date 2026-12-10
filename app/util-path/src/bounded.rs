@@ -140,7 +140,7 @@ pub fn files_equal(a: &Path, b: &Path) -> io::Result<bool> {
 }
 
 /// [`files_equal`] over readers the caller already holds open. Each side is
-/// read in [`PIECE`] pieces through [`fill`], so a short read from an
+/// read in `PIECE` pieces through `fill`, so a short read from an
 /// interruptible source is completed rather than mistaken for a difference
 /// of length.
 pub fn readers_equal(a: &mut dyn Read, b: &mut dyn Read) -> io::Result<bool> {
