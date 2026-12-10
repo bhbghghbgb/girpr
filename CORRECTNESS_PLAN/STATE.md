@@ -50,6 +50,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 39 | Sync cache wire pin, migration, pinned-surprise semantics | T-07…T-09, T-15 | pending | Decision points in task file |
 | 40 | Capture gzip bound, fetcher edges, uncovered tool surfaces | T-10, T-13, T-02 (tools), T-14 | pending | |
 | 41 | Documentation drift sweep and cross-cutting pattern re-grep | D-01…D-11 | pending | Runs last on purpose |
+| 42 | Bound unbounded local whole-file reads | — | pending | Promoted by follow-up triage (FU-3) |
+| 43 | Bound the wait for response headers | — | pending | Promoted by follow-up triage (FU-11) |
 
 ## Checkpoints
 
@@ -72,121 +74,122 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 15 | 36–37 | pending | |
 | 16 | 38–40 | pending | |
 | 17 | 41 + final sweep | pending | Includes follow-ups phase gate (ORCHESTRATION §7) |
+| 18 | 42–43 promoted follow-ups | pending | Batching decided in follow-ups phase (§7) |
 
 ## Follow-ups
 
 | ID | Source | Summary | State |
 |---|---|---|---|
-| FU-1 | 01 | Authenticate the magic header itself (extend pin coverage); larger design change, not done inline — ceiling bounds tampering meanwhile | open |
+| FU-1 | 01 | Authenticate the magic header itself (extend pin coverage); larger design change, not done inline — ceiling bounds tampering meanwhile | dropped |
 | FU-2 | 01 | Consider a bound on the raw compressed metadata blob at the fetch layer if metadata responses outgrow current shapes; not done inline | dropped |
-| FU-3 | 02 | Repo-wide audit for remaining whole-body buffering outside the capped sites, incl. unbounded on-disk mirror read; not done inline | open |
+| FU-3 | 02 | Repo-wide audit for remaining whole-body buffering outside the capped sites, incl. unbounded on-disk mirror read (src/repair/persistent.rs std::fs::read, also base-hash source and mirror read in check); cap or stream each site found. Promoted to task 42 per follow-up triage | open |
 | FU-4 | 02 | Optional Content-Length early reject for capped bodies (bandwidth only, not memory); not done inline | dropped |
-| FU-5 | 01–02 review | Complete the dispatcher transport cap sizing comment enumeration (dispatcher query envelope also traverses it); doc-only, not done inline | open |
-| FU-6 | 01–02 review | Watch JSON wrapper cap headroom if the deprecated-files list grows toward it; clean fatal on breach, revisit per-route sizing only then | open |
+| FU-5 | 01–02 review | Complete the dispatcher transport cap sizing comment enumeration (dispatcher query envelope also traverses it); doc-only, not done inline | dropped |
+| FU-6 | 01–02 review | Watch JSON wrapper cap headroom if the deprecated-files list grows toward it; clean fatal on breach, revisit per-route sizing only then | dropped |
 | FU-7 | 03 | Apply entry-count bound to capture tool's chunk/patch protobuf decode; not done inline | open |
-| FU-8 | 03 | Consider charging manifest entry counts (not only hint bytes) in fan-out budget; not done inline | open |
-| FU-9 | 03 | Plan-layer defence in depth for hand-built plans (non-manifest entry points); belongs with declared-size validation work | open |
-| FU-10 | 03 | Revisit exact-range-conflict refusal if overlapping-layout salvage changes the writer rule; not done inline | open |
-| FU-11 | 04 | Bound wait for response headers with same idle bound as streamed bodies; not done inline | open |
+| FU-8 | 03 | Consider charging manifest entry counts (not only hint bytes) in fan-out budget; not done inline | dropped |
+| FU-9 | 03 | Plan-layer defence in depth for hand-built plans (non-manifest entry points); belongs with declared-size validation work | dropped |
+| FU-10 | 03 | Revisit exact-range-conflict refusal if overlapping-layout salvage changes the writer rule; not done inline | dropped |
+| FU-11 | 04 | Bound the wait for response headers (and stamp collection, which shares the surface) with the same idle bound as streamed bodies; the product client sets only connect_timeout today, so send() can wait unbounded. Promoted to task 43 per follow-up triage | open |
 | FU-12 | 04 | Revisit hotfix non-timeout stream failures staying fatal (mid-body drops); classification refinement left untouched | dropped |
-| FU-13 | 04 | Consider plan-time over-ceiling chunk refusal as defence in depth; stream boundary now enforces | open |
-| FU-14 | 04 | Consider scaling manifest total deadline from compressed-size hint if ever plumbed through; not done inline | open |
-| FU-15 | 03–04 review | Validate file-level md5 hex shape at manifest phase; not done inline | open |
-| FU-16 | 03–04 review | Consider refusing compressed_size 0 with positive uncompressed_size at manifest phase; not done inline | open |
-| FU-17 | 03–04 review | Watch chunk-identity rule including compressed_size if shared chunks are ever recompressed differently per manifest | open |
-| FU-18 | 05 | Preserve reqwest chains in dispatch fetcher send errors (needs error-type change in dispatch leaf); not done inline | open |
-| FU-19 | 05 | Apply same send-error chain preservation to capture tool transport; not done inline | open |
-| FU-20 | 05 | Deterministic unbuildable primary hotfix URL fails without alternate; alternate-on-builder-error is a product choice; not done inline | open |
-| FU-21 | 05 | Historical research doc still describes old classifications; pointer/note for its owner; not done inline | open |
-| FU-22 | 06 | Persistent path releases budget slot early (charge-only retention); revisit only if uniform resident bound wanted; not done inline | open |
-| FU-23 | 06 | Errored siblings free slot immediately and can churn while head blocked; carry permit on error arm only if churn becomes concern | open |
-| FU-24 | 06 | fetch_latest retains consumed manifests until plan built; bounding total needs streaming plan construction; out of scope | open |
-| FU-25 | 06 | Historical research doc still describes old fan-out behaviour; recording resolution there is orchestrator-owned, not done inline | open |
-| FU-26 | 05–06 review | Patch blocked-first test relies on wall-clock margins; could use gated reply if loopback mock gains one; not done inline | open |
-| FU-27 | 05–06 review | Align budget module/permit docs with the two permit retention patterns; doc-only, not done inline | open |
-| FU-28 | sweep after ckpt 3 | Consider warnings-denied rustdoc gate in CI; suggested by sweep, not done inline | open |
-| FU-29 | sweep after ckpt 3 | Decide pedantic clippy policy; suggested by sweep, not done inline | open |
-| FU-30 | 07 | Strict version-shape parsing at seed resolution so malformed server latest fails there; not done inline | open |
-| FU-31 | 07 | If textual exactness wanted: reject explicit :443 in URL validator and/or enforce recorded parameter order; not done inline | open |
-| FU-32 | 07 | Consider rejecting non-https/wrong-path templates inside URL builder itself for standalone users skipping validator; not done inline | open |
-| FU-33 | 08 | Defence in depth: assert joined config URL still starts with metadata prefix at concatenation site; not done inline | open |
-| FU-34 | 08 | Consider fixture from metadata summary to catch stale pinned-seed table earlier; not done inline | open |
-| FU-35 | 07–08 review | Optional: tighten URL validator to byte-exact canonical comparison (inert spellings/reordering currently pass); only if byte-exact detection wanted | open |
-| FU-36 | 07–08 review | Optional: tighten builder host label check (leading -/_) only if host input becomes operator-supplied | open |
-| FU-37 | 09 | Verify envelope sign if a server verification key and signed-bytes definition become available in-tree; not done inline | open |
-| FU-38 | 09 | Mirror placement's stricter exe-stem rules at metadata load for earlier failure; not done inline | open |
-| FU-39 | 09 | Pin hash length if upstream ever fixes one; currently length-flexible by design | open |
-| FU-40 | 09 | Bound stamp-collection wait too if fetcher ever gains deadline/cancellation surface; not done inline | open |
-| FU-41 | 10 | Decide re-add policy if a build advertises two blobs for one audio field (upstream takes first match only); not done inline | open |
+| FU-13 | 04 | Consider plan-time over-ceiling chunk refusal as defence in depth; stream boundary now enforces | dropped |
+| FU-14 | 04 | Consider scaling manifest total deadline from compressed-size hint if ever plumbed through; not done inline | dropped |
+| FU-15 | 03–04 review | Validate file-level md5 hex shape at manifest phase; not done inline | dropped |
+| FU-16 | 03–04 review | Consider refusing compressed_size 0 with positive uncompressed_size at manifest phase; not done inline | dropped |
+| FU-17 | 03–04 review | Watch chunk-identity rule including compressed_size if shared chunks are ever recompressed differently per manifest | dropped |
+| FU-18 | 05 | Preserve reqwest chains in dispatch fetcher send errors (needs error-type change in dispatch leaf); not done inline | dropped |
+| FU-19 | 05 | Apply same send-error chain preservation to capture tool transport; not done inline | dropped |
+| FU-20 | 05 | Deterministic unbuildable primary hotfix URL fails without alternate; alternate-on-builder-error is a product choice; not done inline | dropped |
+| FU-21 | 05 | Historical research doc still describes old classifications; pointer/note for its owner; not done inline | dropped |
+| FU-22 | 06 | Persistent path releases budget slot early (charge-only retention); revisit only if uniform resident bound wanted; not done inline | dropped |
+| FU-23 | 06 | Errored siblings free slot immediately and can churn while head blocked; carry permit on error arm only if churn becomes concern | dropped |
+| FU-24 | 06 | fetch_latest retains consumed manifests until plan built; bounding total needs streaming plan construction; out of scope | dropped |
+| FU-25 | 06 | Historical research doc still describes old fan-out behaviour; recording resolution there is orchestrator-owned, not done inline | dropped |
+| FU-26 | 05–06 review | Patch blocked-first test relies on wall-clock margins; could use gated reply if loopback mock gains one; not done inline | dropped |
+| FU-27 | 05–06 review | Align budget module/permit docs with the two permit retention patterns; doc-only, not done inline | dropped |
+| FU-28 | sweep after ckpt 3 | Consider warnings-denied rustdoc gate in CI; suggested by sweep, not done inline | dropped |
+| FU-29 | sweep after ckpt 3 | Decide pedantic clippy policy; suggested by sweep, not done inline | dropped |
+| FU-30 | 07 | Strict version-shape parsing at seed resolution so malformed server latest fails there; not done inline | dropped |
+| FU-31 | 07 | If textual exactness wanted: reject explicit :443 in URL validator and/or enforce recorded parameter order; not done inline | dropped |
+| FU-32 | 07 | Consider rejecting non-https/wrong-path templates inside URL builder itself for standalone users skipping validator; not done inline | dropped |
+| FU-33 | 08 | Defence in depth: assert joined config URL still starts with metadata prefix at concatenation site; not done inline | dropped |
+| FU-34 | 08 | Consider fixture from metadata summary to catch stale pinned-seed table earlier; not done inline | dropped |
+| FU-35 | 07–08 review | Optional: tighten URL validator to byte-exact canonical comparison (inert spellings/reordering currently pass); only if byte-exact detection wanted | dropped |
+| FU-36 | 07–08 review | Optional: tighten builder host label check (leading -/_) only if host input becomes operator-supplied | dropped |
+| FU-37 | 09 | Verify envelope sign if a server verification key and signed-bytes definition become available in-tree; not done inline | dropped |
+| FU-38 | 09 | Mirror placement's stricter exe-stem rules at metadata load for earlier failure; not done inline | dropped |
+| FU-39 | 09 | Pin hash length if upstream ever fixes one; currently length-flexible by design | dropped |
+| FU-40 | 09 | Bound stamp-collection wait too if fetcher ever gains deadline/cancellation surface; not done inline (merged into FU-11) | dropped |
+| FU-41 | 10 | Decide re-add policy if a build advertises two blobs for one audio field (upstream takes first match only); not done inline | dropped |
 | FU-42 | 10 | production_bases could take Host type directly instead of host-key string; API churn, not done inline | dropped |
 | FU-43 | 10 | validate_blob_id still admits control/space chars that URL layer encodes; stricter shape could be considered | dropped |
-| FU-44 | 10 | Historical research doc still describes pre-fix behaviour in this area; left for checkpoint process | open |
+| FU-44 | 10 | Historical research doc still describes pre-fix behaviour in this area; left for checkpoint process | dropped |
 | FU-45 | 11 | Schedule::exponential base_delay above cap can exceed cap on first jittered delay; normalising base to cap possible | dropped |
 | FU-46 | 11 | Fetch adapter Exhausted wording overstates attempts with ended schedule (unreachable today); not done inline | dropped |
-| FU-47 | 11 | push_pair on URL ending in bare ? or & still yields ?&k=v; left outside sketched scope | open |
-| FU-48 | 09–10 review | Consider extending byte-exact URL validation to protobuf CDN bases (empty path segments, exotic spellings); impact bounded to failed fetch | open |
-| FU-49 | 09–10 review | Manifest identity uses raw prefix strings; trailing-slash variants fetch twice (wasted work only); could normalize via resolved base URL | open |
+| FU-47 | 11 | push_pair on URL ending in bare ? or & still yields ?&k=v; left outside sketched scope | dropped |
+| FU-48 | 09–10 review | Consider extending byte-exact URL validation to protobuf CDN bases (empty path segments, exotic spellings); impact bounded to failed fetch | dropped |
+| FU-49 | 09–10 review | Manifest identity uses raw prefix strings; trailing-slash variants fetch twice (wasted work only); could normalize via resolved base URL | dropped |
 | FU-50 | 11 review | Pin/document clean-base precondition for build_query_url (no query/fragment in base) or handle such bases deliberately; unreachable in-tree | dropped |
 | FU-51 | 12 | Pin charge-failure landing shape for backward copy walk if that behaviour should be contractual; not done inline | dropped |
 | FU-52 | 12 | Explicit guard + test for empty-piece-buffer edge in copy_within_bounded instead of emergent short-copy bail; not done inline | dropped |
 | FU-53 | 12 | Table test for backward copy path with short-write handle to pin write_all draining specifically; not done inline | open |
 | FU-54 | 13 | Promotion DigestUnavailable keeps temp (no verdict reached), unlike sketch any-final-gate-failure wording; confirm retention intended at review | dropped |
-| FU-55 | 12–13 review | Strengthen machinery temp-hole test with uncovered tail or pre-seeded stale temp hole so it fails without the fill (currently passes on sparse zeros) | open |
-| FU-56 | 14 | Consider pure earlier-write-union salvage rule (dropping directional shorthand); deliberate behaviour change, not done inline | open |
-| FU-57 | 14 | Historical research doc still describes old salvage rule; left for checkpoint process | open |
+| FU-55 | 12–13 review | Strengthen machinery temp-hole test with uncovered tail or pre-seeded stale temp hole so it fails without the fill (currently passes on sparse zeros) | dropped |
+| FU-56 | 14 | Consider pure earlier-write-union salvage rule (dropping directional shorthand); deliberate behaviour change, not done inline | dropped |
+| FU-57 | 14 | Historical research doc still describes old salvage rule; left for checkpoint process | dropped |
 | FU-58 | 15 | Decide whether scan_ranges should turn negative dest offset/len into unsatisfiable range instead of clamping to 0; not done inline | dropped |
 | FU-59 | 15 | Consider dry-run running validate_chunk_ranges read-only so hand-built negative shapes fail identically; not done inline | dropped |
-| FU-60 | 15 | Historical research doc still describes pre-fix state; annotate or leave as snapshot per convention | open |
+| FU-60 | 15 | Historical research doc still describes pre-fix state; annotate or leave as snapshot per convention | dropped |
 | FU-61 | 16 | Stat-guard hardening (task 31) should cross-reference the shared verdict_is_reusable predicate now also used by check-only | dropped |
-| FU-62 | 16 | Historical research doc finding text for this area; resolved marker convention is checkpoint-owned | open |
-| FU-63 | sweep after ckpt 7 | Host-dependent test skips (symlink privilege) mean some tests do not run on every host; noted by sweep, no action taken | open |
+| FU-62 | 16 | Historical research doc finding text for this area; resolved marker convention is checkpoint-owned | dropped |
+| FU-63 | sweep after ckpt 7 | Host-dependent test skips (symlink privilege) mean some tests do not run on every host; noted by sweep, no action taken | dropped |
 | FU-64 | 17 | Durability decision: (a) sync_all before promotion (+ parent-dir sync where supported, needs failure policy, fsync cost per file), (b) keep flush+rename and document process-atomic-only in README/REPAIR_FLOW, (c) hybrid temp-only sync + documented in-place residual. Implementing recommendation: (b) — matches resume-by-verification contract and atomic helper precedent; if a promise is wanted prefer (a) for both paths over (c) | open |
-| FU-65 | 17 | Run the three Unix FIFO tests on a Unix host/CI leg (not compiled or run on this host) | open |
-| FU-66 | 17 | Decide whether stat-to-open swap race warrants O_NONBLOCK open on Unix (needs libc/custom-flags dependency decision) | open |
+| FU-65 | 17 | Run the three Unix FIFO tests on a Unix host/CI leg (not compiled or run on this host) (merged into FU-68) | dropped |
+| FU-66 | 17 | Decide whether stat-to-open swap race warrants O_NONBLOCK open on Unix (needs libc/custom-flags dependency decision) | dropped |
 | FU-67 | 17 | Optionally surface unhandled_fold_outcomes operator-visibly if it ever fires; currently test-seam diagnostics only | dropped |
-| FU-68 | 18 | Run Unix dangling-symlink test on Unix host/CI; also fix pre-existing Linux-target tracing break in atomic.rs if that target is meant to build (reported pre-existing, untouched) | open |
-| FU-69 | 18 | Consider dangling-link check in atomic-write guard as defence in depth for direct callers bypassing contained join; not done inline | open |
-| FU-70 | 18 | Ancestor-above-base swaps for canonical roots remain documented residual; handle-based open redesign would close join-to-write gap | open |
+| FU-68 | 18 | Fix the Linux-target build break in app/util-path/src/atomic.rs (tracing unresolved on Unix), then run the Unix-only tests that cannot compile or run on this Windows host: FIFO tests (scan/check/temp) and the dangling-symlink test, on a Unix host/CI leg | open |
+| FU-69 | 18 | Consider dangling-link check in atomic-write guard as defence in depth for direct callers bypassing contained join; not done inline | dropped |
+| FU-70 | 18 | Ancestor-above-base swaps for canonical roots remain documented residual; handle-based open redesign would close join-to-write gap | dropped |
 | FU-71 | 18 | Cache re-check adds per-component stats on hits; timing sanity check only if join throughput becomes measurable | dropped |
 | FU-76 | 17–18 review | Ordered-tier copy_within read failures still abort attempt (retry) unlike staged fallback; consider symmetry later | open |
-| FU-77 | 17–18 review | promote_tmp opens temp path without stat-first check; uniformity only if temp path ever externally replaced | open |
-| FU-78 | 20 | Apply first-wins folded dedup to plan mirrors if case-colliding mirror descriptors are a concern; not done inline | open |
-| FU-79 | 20 | Byte-exact relocation of non-UTF-8 AV files not implemented (now safely left in place); revisit only if stranded cleanup wanted | open |
-| FU-80 | 20 | Other lossy-rel walk sites (purge/audio keys) left untouched per scope; separate acknowledged concern | open |
-| FU-81 | 21 | Check-only verify_persistent shares refresh helper without scope re-check; aligning check with publish is a contract call | open |
-| FU-82 | 21 | Audio compare-then-publish has inherent TOCTOU window between comparison and rename/persist | open |
-| FU-83 | 21 | Dry run lists would-move for differing existing destination though real run would refuse; alignment optional | open |
-| FU-84 | 21 | Audio move now hashes both files when destination exists; cost only in existing-destination case | open |
-| FU-85 | 22 | Bound on-disk mirror read with size cap if mirror growth ever makes unbounded local read a concern | open |
-| FU-86 | 22 | Extend mirror coverage to stale sweep on non-purge runs if server stale list naming mirror-listed hotfix path becomes real | open |
-| FU-87 | 22 | Scope marker basename keeps to Persistent dir if classifier ever gains exe-stem knowledge | open |
-| FU-88 | 22 | Run ignored artifact-bridge captures once on mirror-bearing bundle to confirm capture contracts unchanged | open |
-| FU-89 | 20–21 review | Non-UTF-8 AV warning fires before scope/protection checks, can warn about file left anyway; move warning after checks | open |
-| FU-90 | 22 review | docs/02 still describes old broad audio/pkg patterns; fold into documentation sweep task | open |
+| FU-77 | 17–18 review | promote_tmp opens temp path without stat-first check; uniformity only if temp path ever externally replaced | dropped |
+| FU-78 | 20 | Apply first-wins folded dedup to plan mirrors if case-colliding mirror descriptors are a concern; not done inline | dropped |
+| FU-79 | 20 | Byte-exact relocation of non-UTF-8 AV files not implemented (now safely left in place); revisit only if stranded cleanup wanted (merged into FU-92) | dropped |
+| FU-80 | 20 | Other lossy-rel walk sites (purge/audio keys) left untouched per scope; separate acknowledged concern (merged into FU-92) | dropped |
+| FU-81 | 21 | Check-only verify_persistent shares refresh helper without scope re-check; aligning check with publish is a contract call | dropped |
+| FU-82 | 21 | Audio compare-then-publish has inherent TOCTOU window between comparison and rename/persist | dropped |
+| FU-83 | 21 | Dry run lists would-move for differing existing destination though real run would refuse; alignment optional | dropped |
+| FU-84 | 21 | Audio move now hashes both files when destination exists; cost only in existing-destination case | dropped |
+| FU-85 | 22 | Bound on-disk mirror read with size cap if mirror growth ever makes unbounded local read a concern (merged into FU-3) | dropped |
+| FU-86 | 22 | Extend mirror coverage to stale sweep on non-purge runs if server stale list naming mirror-listed hotfix path becomes real | dropped |
+| FU-87 | 22 | Scope marker basename keeps to Persistent dir if classifier ever gains exe-stem knowledge | dropped |
+| FU-88 | 22 | Run ignored artifact-bridge captures once on mirror-bearing bundle to confirm capture contracts unchanged | dropped |
+| FU-89 | 20–21 review | Non-UTF-8 AV warning fires before scope/protection checks, can warn about file left anyway; move warning after checks | dropped |
+| FU-90 | 22 review | docs/02 still describes old broad audio/pkg patterns; fold into documentation sweep task | dropped |
 | FU-91 | 23 | Audit other clear_readonly callers for UX on new IsLink outcome (publisher/persistent-delete ignore silently) | dropped |
-| FU-92 | 23 | Byte-exact path-key type only if non-UTF-8 install trees become a real concern; pinning test designed to fail loudly against such change | open |
+| FU-92 | 23 | Lossy path-key residual umbrella: byte-exact path-key type only if non-UTF-8 install trees become a real concern (pinning test already designed to fail loudly); includes byte-exact AV relocation for non-UTF-8 names (currently safely left in place) and the other lossy-rel walk sites in purge/audio keys | open |
 | FU-93 | 24 | Broader resume-record cross-field validation (recorded explicitness bits vs values); remaining territory beyond mode conflicts | dropped |
 | FU-94 | 24 | Consider pipeline-level mode guard for direct RunCtx library callers if library contract wants invariant there | dropped |
 | FU-99 | 23–24 review | Pin combined BOM-plus-comment-suffixed [General] header case in config.ini tests permanently (probed passing in review) | open |
-| FU-95 | 24 | Historical research doc still describes old no-conflict behaviour; annotate as superseded rather than rewrite | open |
+| FU-95 | 24 | Historical research doc still describes old no-conflict behaviour; annotate as superseded rather than rewrite | dropped |
 | FU-96 | 25 | Reject query/fragment in endpoint base; absolute+host rule currently admits them producing nonsense joins | dropped |
 | FU-100 | 25 review | Decide deliberately on userinfo-bearing endpoint bases (credentials in flag/env risk exposure via process lists/logs): reject or document as supported | open |
 | FU-101 | 26 | Consider refusing .. components and brace-alternate spellings that can never match in shared glob compiler; incl. fixing glob normalization doc overclaim about character classes | open |
-| FU-102 | 26 | Decide whether space-padded globs should be trimmed (currently literal) | open |
-| FU-103 | 26 | Mirror resume-record validation for persistent_dispatch_override/backslash globs to fail early by name; not done inline | open |
-| FU-104 | 26 | girsync flag docs may want same glob spelling-rules sentence README now carries | open |
-| FU-105 | 27 | README/REPAIR_FLOW repeat corrected help claims (log level, print-plan caveat, plan-out, audio gating, jobs product); fold into documentation sweep | open |
-| FU-106 | 27 | Dev tools repeat same log-level overclaim and failed-open log announcement; fix there separately | open |
-| FU-107 | 27 | app/report emit module doc wording on JSON-mode log file parseability vs tracing prefix; align | open |
-| FU-108 | 28 | Whole-file garbage record under --fast-resume still exits usage instead of documented warn+discard+fresh; belongs to discard-lifecycle work | open |
-| FU-109 | 28 | into_ctx remains anyhow-typed with typed exception recovered by downcast; returning RunFailure directly is wider API change | open |
+| FU-102 | 26 | Decide whether space-padded globs should be trimmed (currently literal) | dropped |
+| FU-103 | 26 | Mirror resume-record validation for persistent_dispatch_override/backslash globs to fail early by name; not done inline | dropped |
+| FU-104 | 26 | girsync flag docs may want same glob spelling-rules sentence README now carries | dropped |
+| FU-105 | 27 | README/REPAIR_FLOW repeat corrected help claims (log level, print-plan caveat, plan-out, audio gating, jobs product); fold into documentation sweep | dropped |
+| FU-106 | 27 | Dev tools repeat same log-level overclaim and failed-open log announcement; fix there separately | dropped |
+| FU-107 | 27 | app/report emit module doc wording on JSON-mode log file parseability vs tracing prefix; align | dropped |
+| FU-108 | 28 | Whole-file garbage record under --fast-resume still exits usage instead of documented warn+discard+fresh; belongs to discard-lifecycle work | dropped |
+| FU-109 | 28 | into_ctx remains anyhow-typed with typed exception recovered by downcast; returning RunFailure directly is wider API change | dropped |
 | FU-110 | 28 | Spawned-binary probe for runtime-start exit 3 impractical without resource-exhaustion injection; mapping-point unit test pins it | dropped |
-| FU-111 | 26–28 review | Preserve storage I/O as StateError::Io in fast-resume read paths so prepare read/snapshot disk failures reach write class; coordinate with discard-lifecycle work | open |
-| FU-97 | 25 | Scrub GIRPR_HYP_BASE/GIRPR_SOPHON_BASE from test runner env; eager reading can fail in-process CLI tests opaquely | open |
-| FU-98 | 25 | HypClient re-parse of bases at construction now unreachable for validated input; harmless defence in depth, noted only | open |
-| FU-72 | 19 | Refresh stale-sweep ceiling node in REPAIR_FLOW (derived atlas; may be covered by documentation sweep) | open |
-| FU-73 | 19 | Consider charging stale total in plan-phase preflight instead of execute-phase sink; not done inline | open |
-| FU-74 | 19 | Cumulative run-wide delete bound vs per-pass is a contract decision beyond this task; not done inline | open |
+| FU-111 | 26–28 review | Preserve storage I/O as StateError::Io in fast-resume read paths so prepare read/snapshot disk failures reach write class; coordinate with discard-lifecycle work | dropped |
+| FU-97 | 25 | Scrub GIRPR_HYP_BASE/GIRPR_SOPHON_BASE from test runner env; eager reading can fail in-process CLI tests opaquely | dropped |
+| FU-98 | 25 | HypClient re-parse of bases at construction now unreachable for validated input; harmless defence in depth, noted only | dropped |
+| FU-72 | 19 | Refresh stale-sweep ceiling node in REPAIR_FLOW (derived atlas; may be covered by documentation sweep) | dropped |
+| FU-73 | 19 | Consider charging stale total in plan-phase preflight instead of execute-phase sink; not done inline | dropped |
+| FU-74 | 19 | Cumulative run-wide delete bound vs per-pass is a contract decision beyond this task; not done inline | dropped |
 | FU-75 | 19 | clear_readonly leaf still follows symlinks for other callers; only the two delete sites guard locally | dropped |
 
 ## Standing notes
@@ -200,6 +203,14 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 - Nothing in this package may be referenced from retained code, tests,
   commit messages or docs. The whole directory and the report are deleted
   once all tasks and follow-ups are terminal (ORCHESTRATION.md §9).
+- Follow-up triage (after checkpoint 11) pruned most open follow-ups;
+  survivors are the rows still marked open. Two were promoted to tasks
+  42–43. Briefing note for task 30 from triage: whole-file garbage records
+  currently surface as `StateError::Io(InvalidData)` at open and never
+  reach the discard arm — route InvalidData/UnexpectedEof garbage to
+  warn+discard under `--fast-resume` while `--resume` stays usage; db
+  read paths also collapse storage I/O to `Corrupt`, which task 30
+  should preserve as `Io` where it touches those paths.
 - Safety: never run girpr with the repo root (or `.`) as `--game-path`. A
   probe during research did so and started a real repair install into the
   repo root; the partial untracked game files created were removed and the
