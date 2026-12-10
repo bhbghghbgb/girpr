@@ -35,6 +35,12 @@ girpr-path-shape = { path = "../../crates/path-shape" }
 # Temp-sibling-then-rename publishing for every artifact the product writes.
 tempfile = { workspace = true }
 
+[target.'cfg(unix)'.dependencies]
+# The warning a failed post-publish directory sync emits. The sync itself is
+# Unix-only (Windows has no directory handle to fsync through `File`), and so
+# is this dependency; shipped Windows builds do not carry it.
+tracing = { workspace = true }
+
 [target.'cfg(windows)'.dependencies]
 # The junction fixture delegates the reparse-point mechanics to this crate.
 # It is Windows-only and only reached from the `test-support` module, which is

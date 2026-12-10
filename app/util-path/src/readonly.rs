@@ -163,7 +163,10 @@ mod tests {
         let after = std::fs::metadata(&path).unwrap().permissions();
         assert_eq!(before.readonly(), after.readonly());
         #[cfg(unix)]
-        assert_eq!(before.mode(), after.mode());
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(before.mode(), after.mode());
+        }
         assert_eq!(std::fs::read(&path).unwrap(), b"game bytes");
     }
 
