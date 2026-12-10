@@ -822,10 +822,7 @@ pub(super) async fn repair_one_file(ctx: &FileCtx, idx: usize) -> Result<Repaire
     if !ctx.dry_run {
         validate_chunk_ranges(file)?;
     }
-    let joined = ctx.root.as_ref().map_or_else(
-        || util::contained_join(&ctx.game_dir, &file.rel),
-        |root| root.join_validated(&file.rel),
-    );
+    let joined = util::resolve_rel(&ctx.game_dir, ctx.root.as_ref(), &file.rel);
     let final_path = joined?;
     if let Some(parent) = final_path.parent()
         && !ctx.dry_run

@@ -183,10 +183,7 @@ impl ScanReport {
                 let sources = reuse::sources_for(&f.chunks, local_map.get(&f.rel));
                 // The run's cached root when it has one; otherwise resolve the
                 // base here, exactly as `contained_join` always did.
-                let joined = root.map_or_else(
-                    || util::contained_join(game_dir, &f.rel),
-                    |root| root.join_validated(&f.rel),
-                );
+                let joined = util::resolve_rel(game_dir, root, &f.rel);
                 let resolved = match joined {
                     Ok(path) => resolve_mode(requested, &path),
                     // Defence in depth, matching the scan itself: a path that
@@ -406,10 +403,7 @@ fn scan_one(
     file: &PlannedFile,
     local_map: &LocalChunkMap,
 ) -> Scanned {
-    let joined = root.map_or_else(
-        || util::contained_join(game_dir, &file.rel),
-        |root| root.join_validated(&file.rel),
-    );
+    let joined = util::resolve_rel(game_dir, root, &file.rel);
     let path = match joined {
         Ok(p) => p,
         Err(e) => {

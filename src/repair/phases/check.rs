@@ -159,10 +159,7 @@ where
                 // size mismatch (which is what `.ok()` did here). The run's
                 // cached root saves the per-file base resolution when it has
                 // one; `None` keeps the old `contained_join` fallback.
-                let path = root.map_or_else(
-                    || util::contained_join(&game_dir, &f.rel),
-                    |root| root.join_validated(&f.rel),
-                );
+                let path = util::resolve_rel(&game_dir, root.as_deref(), &f.rel);
                 let scanned_at = scan.as_deref().and_then(|s| s.scanned_at);
                 match scan.as_deref().and_then(|s| s.get(&plan, FileId::new(idx))) {
                     Some(v) => check(

@@ -515,10 +515,7 @@ fn dispatch_check_unit(ctx: &UnitCtx, unit: Unit) -> CheckUnitOutcome {
             // already refused an escaping rel), not a size mismatch. The
             // execute-phase root saves the per-file base resolution; `None`
             // keeps the old `contained_join` fallback.
-            let path = ctx.file.root.as_ref().map_or_else(
-                || util::contained_join(&ctx.file.game_dir, &f.rel),
-                |root| root.join_validated(&f.rel),
-            );
+            let path = util::resolve_rel(&ctx.file.game_dir, ctx.file.root.as_ref(), &f.rel);
             // The scan start rides along so the check leaf can age the
             // verdict's recorded mtime against it: a candidate the reuse
             // guard rejects there is hashed fresh, never trusted stale.

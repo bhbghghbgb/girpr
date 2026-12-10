@@ -625,6 +625,22 @@ pub fn contained_join(base: &Path, rel: &str) -> Result<PathBuf> {
     PathRoot::new(base)?.join_clean(&rel)
 }
 
+/// Join `rel` under `base`, through the run's cached root when it has one.
+///
+/// `Some(root)` joins through [`PathRoot::join_validated`], so `rel` must
+/// already be cleaned by the caller, exactly as that method requires; `base`
+/// is unused on that branch, and the root must have been built for it. `None`
+/// falls back to [`contained_join`], which resolves `base` and runs the full
+/// lexical check on this call. Both branches refuse a path that resolves
+/// outside the base; the fallback keeps the per-file refusal and its message
+/// when the base itself could not be resolved once for the run.
+pub fn resolve_rel(base: &Path, root: Option<&PathRoot>, rel: &str) -> Result<PathBuf> {
+    root.map_or_else(
+        || contained_join(base, rel),
+        |root| root.join_validated(rel),
+    )
+}
+
 /// The legacy `.girpr_tmp` sibling name, kept only as a test fixture.
 ///
 /// Production publishing no longer names a temp itself: `tempfile` owns the
@@ -1352,6 +1368,38 @@ mod tests {
         assert!(contained_join(&dir, "../outside.dat").is_err());
         // A trailing separator does not name a file, so it is refused here too.
         assert!(contained_join(&dir, "game/").is_err());
+    }
+
+    /// With a cached root the join goes through it; without one it falls back
+    /// to `contained_join`, lexical refusal included. For a cleaned rel both
+    /// branches land on the same path, against an existing base and a missing
+    /// one alike.
+    #[test]
+    fn resolve_rel_uses_the_root_when_present_and_contained_join_otherwise() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_resolve_rel", "join");
+        let root = PathRoot::new(&dir).unwrap();
+        let rel = "game/foo.dat";
+        assert_eq!(
+            resolve_rel(&dir, Some(&root), rel).unwrap(),
+            root.join_validated(rel).unwrap()
+        );
+        assert_eq!(
+            resolve_rel(&dir, None, rel).unwrap(),
+            contained_join(&dir, rel).unwrap()
+        );
+        assert_eq!(
+            resolve_rel(&dir, Some(&root), rel).unwrap(),
+            resolve_rel(&dir, None, rel).unwrap()
+        );
+        // The fallback still refuses lexically, before any filesystem step.
+        assert!(resolve_rel(&dir, None, "../outside.dat").is_err());
+
+        let missing = dir.join("not-created-yet");
+        let missing_root = PathRoot::new(&missing).unwrap();
+        assert_eq!(
+            resolve_rel(&missing, Some(&missing_root), rel).unwrap(),
+            resolve_rel(&missing, None, rel).unwrap()
+        );
     }
 
     /// G5: the cached root resolves the base once, and a base that does not

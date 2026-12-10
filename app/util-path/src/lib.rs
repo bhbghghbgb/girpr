@@ -1,7 +1,7 @@
 //! Path primitives: server-controlled path containment and atomic publishes.
 //!
 //! - [`path`] — `classify_metadata`, `MetadataFact`, `file_len`, `FileLen`,
-//!   `contained_rel`, `clean_rel`, `contained_join`, `PathRoot`,
+//!   `contained_rel`, `clean_rel`, `contained_join`, `resolve_rel`, `PathRoot`,
 //!   `rel_from_base`, `rel_pair_from_base`, `join_rel`: one stat classification
 //!   with thin views, lexical + filesystem checks and `/`-form rel spellings.
 //! - [`atomic`] — `write_atomic`: temp-sibling-then-rename publishing for every
@@ -46,6 +46,7 @@ pub use self::bounded::{
 };
 pub use self::path::{
     FileLen, MetadataFact, PathRoot, classify_metadata, clean_rel, contained_join, file_len,
+    resolve_rel,
 };
 // The fold and separator mechanics are shared with `persistent-plan`, which
 // already depends on this crate. It passes its own policy flag, so the "when"

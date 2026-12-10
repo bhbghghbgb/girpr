@@ -783,10 +783,7 @@ pub(crate) fn gate_snapshot_for(
     root: Option<&util::PathRoot>,
     rel: &str,
 ) -> Option<GateSnapshot> {
-    let joined = root.map_or_else(
-        || util::contained_join(game_dir, rel),
-        |root| root.join_validated(rel),
-    );
+    let joined = util::resolve_rel(game_dir, root, rel);
     joined.ok().and_then(|path| gate_snapshot_at(&path))
 }
 
@@ -827,10 +824,7 @@ pub(crate) async fn stat_validated_rels(
                 // and a failed task is treated as an unverified row rather than
                 // a run failure — safe in either direction.
                 let result = tokio::task::spawn_blocking(move || {
-                    let joined = root.as_deref().map_or_else(
-                        || util::contained_join(&game_dir, &file.rel),
-                        |r| r.join_validated(&file.rel),
-                    );
+                    let joined = util::resolve_rel(&game_dir, root.as_deref(), &file.rel);
                     match joined {
                         Ok(path) => {
                             row_survives_stat(&file.rec, std::fs::metadata(&path), session_end_ns)
