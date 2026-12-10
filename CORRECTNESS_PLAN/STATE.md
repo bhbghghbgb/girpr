@@ -37,7 +37,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 26 | Glob, audio-token and resume-record validation | C-04, C-05, C-06 | done | Reviewed and accepted as-is |
 | 27 | Help and log text agree with the code | C-09 | done | Reviewed and accepted as-is |
 | 28 | Exit-code classification edges | C-10, S-14 | done | Fixed in review (rustdoc private-link warning) |
-| 29 | Fast-resume commit atomicity; remove test-only env seams | S-01, S-11 | pending | Large; expect several commits |
+| 29 | Fast-resume commit atomicity; remove test-only env seams | S-01, S-11 | pending review | Fix reported; awaiting checkpoint review |
 | 30 | Fast-resume corrupt-row discard and sidecar lifecycle | S-02, S-03, S-08 | pending | |
 | 31 | Stat-guard hardening within its documented residual | S-04 | pending | Decision point in task file |
 | 32 | Instance-lock split-brain and TOCTOU surfaces | S-05, S-06 | pending | Threat-model dependent; see task file |
@@ -175,6 +175,9 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-96 | 25 | Reject query/fragment in endpoint base; absolute+host rule currently admits them producing nonsense joins | dropped |
 | FU-100 | 25 review | Decide deliberately on userinfo-bearing endpoint bases (credentials in flag/env risk exposure via process lists/logs): reject or document as supported | open |
 | FU-101 | 26 | Consider refusing .. components and brace-alternate spellings that can never match in shared glob compiler; incl. fixing glob normalization doc overclaim about character classes | open |
+| FU-112 | 29 | Generation/epoch marker in future schema revision only if repairing already-split records becomes a requirement; migration design out of scope | open |
+| FU-113 | 29 | tools/sync cache still carries analogous test env seams in shipped binary; same treatment under its own task | open |
+| FU-114 | 29 | Chunk-manifest misalignment leaves fresh identities empty and sweep conservatively drops chunk rows; skipping identity rewrite on misalignment could be considered | open |
 | FU-102 | 26 | Decide whether space-padded globs should be trimmed (currently literal) | dropped |
 | FU-103 | 26 | Mirror resume-record validation for persistent_dispatch_override/backslash globs to fail early by name; not done inline | dropped |
 | FU-104 | 26 | girsync flag docs may want same glob spelling-rules sentence README now carries | dropped |
