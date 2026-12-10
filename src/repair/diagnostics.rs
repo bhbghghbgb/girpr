@@ -17,7 +17,11 @@
 //! run sees exactly that run's decisions. Under plain `cargo test` the records
 //! are keyed by originating thread instead, and libtest gives each test a fresh
 //! thread, so the two runners have the same property by different means (a
-//! second repair on the *same* thread would merge records under either).
+//! second repair on the *same* thread without an intervening `take` would
+//! merge records under either; the in-process test harness takes before a
+//! run for exactly that reason). A record its thread never took is not kept
+//! forever: the owning thread's registration removes it as that thread
+//! exits, so dead threads cannot accumulate stale records in the map.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -74,17 +78,39 @@ fn records() -> &'static Mutex<HashMap<ThreadId, RepairDiagnostics>> {
     RECORDS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// The registration of one thread as a record owner.
+///
+/// Its `Drop` runs as the thread exits (TLS destructor) and removes that
+/// thread's record, had it never been taken: a thread that recorded and
+/// died cannot leave its entry behind for a future thread to merge with.
+/// The map is a plain static, so this touches no TLS and is safe during
+/// teardown.
+struct OwnerRegistration(ThreadId);
+
+impl Drop for OwnerRegistration {
+    fn drop(&mut self) {
+        let mut map = records().lock().unwrap_or_else(|e| e.into_inner());
+        map.remove(&self.0);
+    }
+}
+
 thread_local! {
     /// The id records from this thread are attributed to.
-    static OWNER: ThreadId = std::thread::current().id();
+    static OWNER: OwnerRegistration = OwnerRegistration(std::thread::current().id());
     /// Override set on a pool thread while it runs a moved file task.
     static ADOPTED: Cell<Option<ThreadId>> = const { Cell::new(None) };
 }
 
 fn owner() -> ThreadId {
-    ADOPTED
-        .with(|a| a.get())
-        .unwrap_or_else(|| OWNER.with(|id| *id))
+    // `try_with`, not `with`, throughout the seam's TLS access: a record
+    // made (or a guard dropped) while this thread's TLS is already being
+    // torn down must attribute to the current thread by id, not panic.
+    if let Ok(Some(id)) = ADOPTED.try_with(|a| a.get()) {
+        return id;
+    }
+    OWNER
+        .try_with(|owner| owner.0)
+        .unwrap_or_else(|_| std::thread::current().id())
 }
 
 fn with_record<R>(f: impl FnOnce(&mut RepairDiagnostics) -> R) -> R {
@@ -100,13 +126,18 @@ pub(crate) struct DiagnosticsOwner(Option<ThreadId>);
 
 impl DiagnosticsOwner {
     pub(crate) fn adopt(owner: ThreadId) -> Self {
-        Self(ADOPTED.with(|a| a.replace(Some(owner))))
+        // Adopting from a thread whose TLS is already gone has nothing to
+        // override; the guard then restores nothing on drop.
+        Self(ADOPTED.try_with(|a| a.replace(Some(owner))).unwrap_or(None))
     }
 }
 
 impl Drop for DiagnosticsOwner {
     fn drop(&mut self) {
-        ADOPTED.with(|a| a.set(self.0));
+        // A guard dropped during thread-local teardown (its owning thread
+        // is exiting, its TLS statics already destroyed in some order) must
+        // not panic: `try_with` simply finds nothing left to restore.
+        let _ = ADOPTED.try_with(|a| a.set(self.0));
     }
 }
 
@@ -164,4 +195,55 @@ pub(crate) fn record_reuse_io_fallback() {
 /// Record a unit outcome the repair fold had no arm for.
 pub(crate) fn record_unhandled_fold_outcome() {
     with_record(|d| d.unhandled_fold_outcomes += 1);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `take` drains this thread's record: a second take sees a fresh one,
+    /// so a run's taken figures cannot leak into the next take.
+    #[test]
+    fn take_drains_the_callers_record() {
+        let _ = take();
+        record_reuse_io_fallback();
+        assert_eq!(take().reuse_io_fallbacks, 1);
+        assert_eq!(take().reuse_io_fallbacks, 0);
+    }
+
+    /// A thread that records and exits without a `take` leaves no stale
+    /// entry behind: its registration is swept as the thread exits.
+    #[test]
+    fn a_record_is_swept_when_its_thread_exits() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            record_reuse_io_fallback();
+            let _ = tx.send(std::thread::current().id());
+        });
+        let gone = rx.recv().expect("the spawned thread reports its id");
+        handle.join().expect("the spawned thread exits cleanly");
+        let map = records().lock().unwrap_or_else(|e| e.into_inner());
+        assert!(
+            !map.contains_key(&gone),
+            "the exited thread's unattended record was swept"
+        );
+    }
+
+    /// A [`DiagnosticsOwner`] guard dropped by TLS teardown itself must not
+    /// panic: the thread exits cleanly however its TLS statics are ordered.
+    #[test]
+    fn an_owner_guard_dropped_at_thread_teardown_does_not_panic() {
+        thread_local! {
+            static GUARD: std::cell::RefCell<Option<DiagnosticsOwner>> =
+                const { std::cell::RefCell::new(None) };
+        }
+        let handle = std::thread::spawn(move || {
+            GUARD.with(|slot| {
+                *slot.borrow_mut() = Some(DiagnosticsOwner::adopt(std::thread::current().id()));
+            });
+        });
+        handle
+            .join()
+            .expect("dropping the guard during TLS teardown must not panic");
+    }
 }
