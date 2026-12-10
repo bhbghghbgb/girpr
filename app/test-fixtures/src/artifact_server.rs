@@ -75,7 +75,7 @@
 // different part of it, so most of it is dead code in any one of them.
 #![allow(dead_code)]
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::Hasher;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -1014,23 +1014,36 @@ const PUBLISHED_MANIFESTS_KEPT: usize = 8;
 /// from the source bytes it already read. Staging files of a swept key
 /// (a killed publisher's leftovers) go with it; files that are not cache
 /// entries are never touched.
+///
+/// Entries are ranked whether or not their lock file is present: a swept
+/// entry whose lock file went with it can be republished by the waiter
+/// that was blocked on that lock, leaving a published entry with no lock
+/// file for the next sweep to find. Such an entry has no holder reachable
+/// by pathname, and reclaiming it is still safe — anyone serving from it
+/// either already copied its bytes under a lock or rechecks and
+/// republishes from the source it read, as above. The entry's own
+/// modification time ranks it until a lock file exists again; entries
+/// with a lock file keep ranking by the lock, as before.
 fn sweep_published_manifests(cache_dir: &Path, keep_key: &str) {
     let Ok(entries) = std::fs::read_dir(cache_dir) else {
         return;
     };
     let mut names: Vec<String> = Vec::new();
-    let mut ranked: Vec<(String, Option<std::time::SystemTime>)> = Vec::new();
+    let mut by_key: BTreeMap<String, Option<std::time::SystemTime>> = BTreeMap::new();
     for entry in entries.flatten() {
         if !entry.file_type().is_ok_and(|t| t.is_file()) {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
+        let modified = entry.metadata().ok().and_then(|m| m.modified().ok());
         if let Some(key) = name.strip_suffix(".lock") {
-            let modified = entry.metadata().ok().and_then(|m| m.modified().ok());
-            ranked.push((key.to_string(), modified));
+            by_key.insert(key.to_string(), modified);
+        } else if !name.contains(".tmp.") {
+            by_key.entry(name.clone()).or_insert(modified);
         }
         names.push(name);
     }
+    let mut ranked: Vec<(String, Option<std::time::SystemTime>)> = by_key.into_iter().collect();
     // Newest first, name as the deterministic tie-break; the current entry
     // is kept outright and does not consume a kept slot.
     ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
@@ -1043,9 +1056,13 @@ fn sweep_published_manifests(cache_dir: &Path, keep_key: &str) {
         .collect();
     for key in &eligible {
         let lock_path = cache_dir.join(format!("{key}.lock"));
+        // `create` so a lockless entry can be locked at all; for an entry
+        // that already has a lock file this opens the existing one.
         let Ok(guard) = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
+            .create(true)
+            .truncate(false)
             .open(&lock_path)
         else {
             continue;
@@ -1415,6 +1432,14 @@ mod tests {
         // way, so the ranking is independent of mtime granularity. The
         // held entry is the oldest; two unlocked entries sit between it
         // and the kept newest few.
+        //
+        // The very first entry has no lock file at all — the shape a
+        // republish by a formerly blocked waiter leaves behind — and must
+        // still be ranked and reclaimed, staging leftover included.
+        let lockless = "0-locklessrevision1";
+        std::fs::write(cache_dir.join(lockless), b"lockless").expect("published bytes");
+        std::fs::write(cache_dir.join(format!("{lockless}.tmp.999")), b"partial")
+            .expect("staging leftover");
         write_entry("a-heldrevision001", b"held");
         for key in [
             "b-stalerevision01",
@@ -1466,6 +1491,14 @@ mod tests {
         assert!(
             !cache_dir.join("b-stalerevision01.tmp.999").exists(),
             "and its staging leftover"
+        );
+        assert!(
+            !cache_dir.join(lockless).exists(),
+            "a lockless entry is ranked and reclaimed like any other"
+        );
+        assert!(
+            !cache_dir.join(format!("{lockless}.tmp.999")).exists(),
+            "and its staging leftover goes with it"
         );
         assert!(
             cache_dir.join("notes.txt").is_file(),
