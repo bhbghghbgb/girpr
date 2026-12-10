@@ -153,6 +153,13 @@ fn lost_outcome<R, E>(
 /// aborting the caller polling the stream. A caller that folds as
 /// completions arrive keeps its own failure policy and its own cancellation
 /// behaviour: dropping this stream drops the buffered futures.
+///
+/// The index a future returns is checked against the index it was built for.
+/// A mismatch is discarded as a [`JoinOutcome::Lost`] at the item's own index
+/// (with the returned index named in `why`), never yielded under the returned
+/// index: a caller folding by the yielded index can neither panic on an
+/// out-of-range value nor overwrite another item's slot, and cannot receive
+/// one item's result attributed to another.
 fn window<I, R, E, F, Fut>(
     indices: I,
     jobs: usize,
@@ -172,7 +179,23 @@ where
             match std::panic::catch_unwind(AssertUnwindSafe(|| f(i))) {
                 Ok(work) => futures_util::future::Either::Left(async move {
                     match AssertUnwindSafe(work).catch_unwind().await {
-                        Ok((returned, result)) => (returned, result.map_err(JoinOutcome::Failed)),
+                        Ok((returned, result)) if returned == i => {
+                            (i, result.map_err(JoinOutcome::Failed))
+                        }
+                        Ok((returned, _discarded)) => {
+                            let why = format!(
+                                "the {} task returned index {returned} for item {i}; \
+                                 its result was discarded",
+                                wording.task
+                            );
+                            tracing::error!(
+                                item = i,
+                                error = %why,
+                                "a {} task returned the wrong index; its result was discarded",
+                                wording.task
+                            );
+                            (i, Err(JoinOutcome::Lost { why: Some(why) }))
+                        }
                         Err(payload) => lost_outcome(i, payload.as_ref(), &wording),
                     }
                 }),
@@ -220,10 +243,43 @@ where
     window(indices, jobs, wording, f)
 }
 
+/// Write one outcome into its slot, refusing a slot that cannot take it.
+///
+/// The window already yields only the index each future was built for, so
+/// this is the restoration's own guard: an out-of-range index is discarded
+/// instead of panicking, and an index whose slot is already filled is
+/// discarded instead of overwriting the reported outcome. A discarded
+/// outcome is logged; the slot it could not fill keeps whatever it had (an
+/// empty slot becomes a [`JoinOutcome::Lost`] with `why: None` when the
+/// vector is collected, a filled one keeps its first outcome).
+fn store_in_slot<R, E>(
+    out: &mut [Option<Result<R, JoinOutcome<E>>>],
+    idx: usize,
+    outcome: Result<R, JoinOutcome<E>>,
+    task: &str,
+) {
+    match out.get_mut(idx) {
+        Some(slot) if slot.is_none() => *slot = Some(outcome),
+        Some(_) => {
+            tracing::error!(
+                item = idx,
+                "a {task} task reported an index that was already filled; \
+                 the duplicate outcome was discarded"
+            );
+        }
+        None => {
+            tracing::error!(
+                item = idx,
+                "a {task} task reported an out-of-range index; the outcome was discarded"
+            );
+        }
+    }
+}
+
 /// Collect a window into a vector in **input order**.
 ///
 /// Completion order is the library's; each result is written into the slot of
-/// the index its future returned. A slot no future reported becomes a
+/// the index its future was built for. A slot no future reported becomes a
 /// [`JoinOutcome::Lost`] with `why: None`, so the caller can still produce a row
 /// for that item instead of dropping it.
 pub async fn join_indices<R, E, F, Fut>(
@@ -239,9 +295,10 @@ where
     E: Send + 'static,
 {
     let mut out: Vec<Option<Result<R, JoinOutcome<E>>>> = (0..n).map(|_| None).collect();
+    let task = wording.task.clone();
     let mut running = window(0..n, jobs, wording, f);
     while let Some((i, outcome)) = running.next().await {
-        out[i] = Some(outcome);
+        store_in_slot(&mut out, i, outcome, &task);
     }
     out.into_iter()
         .map(|r| r.unwrap_or(Err(JoinOutcome::Lost { why: None })))
@@ -390,6 +447,111 @@ mod tests {
             }
         }
         assert_eq!(got[2].as_ref().ok(), Some(&20), "the rest still runs");
+    }
+
+    #[tokio::test]
+    async fn a_future_returning_the_wrong_index_is_lost_at_its_own_slot() {
+        let got = join_indices(3, 2, wording(), |i| async move {
+            let returned = if i == 0 { 1 } else { i };
+            (returned, Ok::<usize, String>(i * 10))
+        })
+        .await;
+        match &got[0] {
+            Err(JoinOutcome::Lost { why: Some(why) }) => {
+                assert!(why.contains("returned index 1"), "{why}");
+                assert!(why.contains("item 0"), "{why}");
+            }
+            other => panic!("the mislabelling item was not lost at its own slot: {other:?}"),
+        }
+        assert_eq!(
+            got[1].as_ref().ok(),
+            Some(&10),
+            "item 1 keeps its own result instead of being overwritten by item 0's"
+        );
+        assert_eq!(got[2].as_ref().ok(), Some(&20));
+    }
+
+    #[tokio::test]
+    async fn a_future_returning_a_duplicate_index_does_not_overwrite() {
+        let got = join_indices(3, 2, wording(), |i| async move {
+            let (returned, value) = if i == 2 { (0, 999) } else { (i, i * 10) };
+            (returned, Ok::<usize, String>(value))
+        })
+        .await;
+        assert_eq!(
+            got[0].as_ref().ok(),
+            Some(&0),
+            "slot 0 keeps its own result"
+        );
+        assert_eq!(got[1].as_ref().ok(), Some(&10));
+        match &got[2] {
+            Err(JoinOutcome::Lost { why: Some(why) }) => {
+                assert!(why.contains("returned index 0"), "{why}");
+                assert!(why.contains("item 2"), "{why}");
+            }
+            other => panic!("the duplicating item was not lost at its own slot: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_future_returning_an_out_of_range_index_does_not_panic() {
+        let got = join_indices(3, 2, wording(), |i| async move {
+            let returned = if i == 1 { 99 } else { i };
+            (returned, Ok::<usize, String>(i * 10))
+        })
+        .await;
+        assert_eq!(got[0].as_ref().ok(), Some(&0));
+        match &got[1] {
+            Err(JoinOutcome::Lost { why: Some(why) }) => {
+                assert!(why.contains("returned index 99"), "{why}");
+                assert!(why.contains("item 1"), "{why}");
+            }
+            other => panic!("the out-of-range item was not lost at its own slot: {other:?}"),
+        }
+        assert_eq!(got[2].as_ref().ok(), Some(&20), "the rest still runs");
+    }
+
+    #[tokio::test]
+    async fn the_stream_yields_the_input_index_not_the_returned_one() {
+        use futures::StreamExt;
+
+        let mut stream = std::pin::pin!(join_stream(2, 2, wording(), |i| async move {
+            let returned = if i == 0 { 7 } else { i };
+            (returned, Ok::<usize, String>(i * 10))
+        }));
+        let mut items = Vec::new();
+        while let Some(item) = stream.next().await {
+            items.push(item);
+        }
+        items.sort_by_key(|(i, _)| *i);
+        assert_eq!(items.len(), 2, "every input is yielded exactly once");
+        assert_eq!(items[0].0, 0, "the mislabelled item keeps its input index");
+        match &items[0].1 {
+            Err(JoinOutcome::Lost { why: Some(why) }) => {
+                assert!(why.contains("returned index 7"), "{why}");
+            }
+            other => panic!("the mislabelled item was not lost: {other:?}"),
+        }
+        assert_eq!(items[1].0, 1);
+        assert_eq!(items[1].1.as_ref().ok(), Some(&10));
+    }
+
+    #[test]
+    fn storing_a_duplicate_or_out_of_range_outcome_never_overwrites_or_panics() {
+        let mut out: Vec<Option<Result<usize, JoinOutcome<String>>>> = vec![None, None];
+        store_in_slot(&mut out, 0, Ok(10), "probe");
+        store_in_slot(&mut out, 0, Ok(99), "probe");
+        store_in_slot(&mut out, 99, Ok(1), "probe");
+        assert_eq!(
+            out[0]
+                .as_ref()
+                .expect("the first outcome filled it")
+                .as_ref()
+                .ok(),
+            Some(&10),
+            "the first outcome keeps the slot"
+        );
+        assert!(out[1].is_none(), "no other slot was filled");
     }
 
     #[tokio::test]
