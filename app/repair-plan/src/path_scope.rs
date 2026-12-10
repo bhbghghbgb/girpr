@@ -136,7 +136,12 @@ fn join_patterns(patterns: &[Compiled]) -> String {
 /// game-dir-rooted rel paths, and a Windows user writing
 /// `--include "game\*.dat"` means a path separator, not a glob escape. The cost
 /// is that `\` cannot escape a metacharacter, which is not a thing anyone types
-/// at a game install.
+/// at a game install. The shared compiler also refuses the spellings that can
+/// never match a canonical rel (an empty pattern, one ending in `/`) and
+/// reads redundant separators (`./`, a leading `/`, `//`) as the rel they
+/// name — on both sides alike, so a mistyped `--exclude` cannot fail open
+/// in silence the way a mistyped `--include` never could (the
+/// matched-nothing usage error caught that one).
 pub fn compile_patterns(list: &[String]) -> Result<Vec<Compiled>> {
     compile(list, Backslash::Separator)
 }
@@ -238,6 +243,47 @@ mod tests {
         // glob from a user must not silently match nothing.
         let s = scope(&["game\\foo.dat"], &[]);
         assert!(s.is_visible("game/foo.dat"));
+    }
+
+    /// The shapes that can never match a canonical relative path are
+    /// refused on both sides with the same wording. The exclude side is
+    /// the one that matters: a never-matching exclude used to fail open in
+    /// silence, while the include side was only caught later by the
+    /// matched-nothing usage error.
+    #[test]
+    fn never_matching_shapes_are_refused_on_both_sides() {
+        for bad in ["", "game/", "game/**/", ".", "./"] {
+            let err = PathScope::new(&owned(&[bad]), &[]).unwrap_err();
+            let msg = format!("{err:#}");
+            assert!(msg.contains("bad glob"), "include {bad:?}: {msg}");
+            let err = PathScope::new(&[], &owned(&[bad])).unwrap_err();
+            let msg = format!("{err:#}");
+            assert!(msg.contains("bad glob"), "exclude {bad:?}: {msg}");
+        }
+        let err = PathScope::new(&[], &owned(&["game/"])).unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains("bad glob 'game/'"), "{msg}");
+        assert!(msg.contains("'game/**'"), "{msg}");
+    }
+
+    /// `./`-prefixed, leading-`/` and doubled-separator spellings read as
+    /// the canonical relative path they name — on the include side they
+    /// admit, on the exclude side they hide, which is the side a silent
+    /// never-match used to leave open.
+    #[test]
+    fn redundant_separator_spellings_are_normalized_on_both_sides() {
+        for glob in ["./game/*.dat", "/game/*.dat", "game//*.dat"] {
+            let included = scope(&[glob], &[]);
+            assert!(included.is_visible("game/foo.dat"), "include {glob}");
+            assert!(!included.is_visible("game/foo.bin"), "include {glob}");
+            let excluded = scope(&[], &[glob]);
+            assert!(!excluded.is_visible("game/foo.dat"), "exclude {glob}");
+            assert!(excluded.is_visible("game/foo.bin"), "exclude {glob}");
+        }
+        let backslashed = scope(&[".\\game\\*.dat"], &[]);
+        assert!(backslashed.is_visible("game/foo.dat"));
+        let err = PathScope::new(&[], &owned(&["game\\"])).unwrap_err();
+        assert!(format!("{err:#}").contains("bad glob"), "{err:#}");
     }
 
     #[test]

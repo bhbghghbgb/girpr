@@ -76,20 +76,35 @@ impl Compiled {
 ///
 /// `backslash` selects whether `\` is normalized to `/` first. The error
 /// always quotes the string as the user wrote it.
+///
+/// Patterns are matched against canonical relative paths (`/`-separated, no
+/// leading separator, no `.` or empty components, no trailing separator),
+/// so spellings that can never match one are dealt with here rather than
+/// failing open — which is what a mistyped exclude does. Empty and `.`
+/// components are dropped, so `./game/*.dat`, `/game/*.dat` and
+/// `game//*.dat` mean what they look like they mean. A pattern that is
+/// empty once those components are dropped is refused, and so is a pattern
+/// ending in `/`: the trailing spelling is ambiguous between the directory
+/// itself and everything under it, and the callers document that
+/// distinction (`game` hides the directory, `game/**` its contents), so the
+/// refusal names both spellings. The one trailing-separator spelling kept
+/// is a pattern made only of `**` components: it matches everything today
+/// and the stripped spelling matches everything too.
 pub fn compile(list: &[String], backslash: Backslash) -> Result<Vec<Compiled>> {
     let escape = matches!(backslash, Backslash::Escape);
     list.iter()
         .map(|s| {
-            let normalized: Cow<'_, str> = match backslash {
+            let separated: Cow<'_, str> = match backslash {
                 Backslash::Separator => Cow::Owned(girpr_fs_names::forward_slash(s, true)),
                 Backslash::Escape => Cow::Borrowed(s.as_str()),
             };
+            let normalized = normalize_pattern(&separated, s)?;
             let build = |case_sensitive: bool, subtree: bool| -> Result<GlobSet> {
                 let mut builder = GlobSetBuilder::new();
                 let globs = if subtree {
-                    vec![normalized.to_string(), format!("{normalized}/**")]
+                    vec![normalized.clone(), format!("{normalized}/**")]
                 } else {
-                    vec![normalized.to_string()]
+                    vec![normalized.clone()]
                 };
                 for glob in globs {
                     let built = GlobBuilder::new(&glob)
@@ -109,6 +124,41 @@ pub fn compile(list: &[String], backslash: Backslash) -> Result<Vec<Compiled>> {
             })
         })
         .collect()
+}
+
+/// Reduce one separator-normalized pattern to the canonical spelling the
+/// matcher sees, or refuse it. `written` is the pattern as the user wrote
+/// it, and is what every refusal names. Dropping empty and `.` components
+/// is a component-level rewrite of the `/` spelling only: a component that
+/// merely contains a `.` or a separator inside a glob construct (`.hidden`,
+/// `*.dat`, `[a/b]`) is not an empty or `.` component and is kept.
+fn normalize_pattern(pattern: &str, written: &str) -> Result<String> {
+    let components: Vec<&str> = pattern
+        .split('/')
+        .filter(|component| !component.is_empty() && *component != ".")
+        .collect();
+    if components.is_empty() {
+        anyhow::bail!(
+            "bad glob '{written}': matches nothing (nothing is left once leading \
+             separators and '.' components are removed)"
+        );
+    }
+    let joined = components.join("/");
+    if pattern.ends_with('/') && !components.iter().all(|component| *component == "**") {
+        let hint = if joined.ends_with("**") {
+            format!("write '{joined}' instead")
+        } else {
+            format!(
+                "write '{joined}' for the directory itself or '{joined}/**' for \
+                 everything under it"
+            )
+        };
+        anyhow::bail!(
+            "bad glob '{written}': a trailing '/' matches neither the directory \
+             nor everything under it; {hint}"
+        );
+    }
+    Ok(joined)
 }
 
 /// True when any of `patterns` matches `rel` itself.
@@ -179,5 +229,122 @@ mod tests {
         let owned = vec!["[".to_string()];
         let err = compile(&owned, Backslash::Escape).unwrap_err();
         assert!(format!("{err:#}").contains("bad glob '['"));
+    }
+
+    /// Spellings with a leading `./` or `/`, a doubled separator or a `.`
+    /// component can never match a canonical relative path, so they are
+    /// read as the spelling they visibly mean instead of matching nothing.
+    /// The rule is the same in both backslash modes: it is about `/`
+    /// components, not about how `\` was read.
+    #[test]
+    fn redundant_separator_spellings_match_the_canonical_path() {
+        for backslash in [Backslash::Separator, Backslash::Escape] {
+            for glob in [
+                "./game/*.dat",
+                "/game/*.dat",
+                "//game/*.dat",
+                "game//*.dat",
+                "game/./*.dat",
+                "/./game/*.dat",
+            ] {
+                let patterns = compiled(&[glob], backslash);
+                assert!(
+                    matches_any(&patterns, "game/foo.dat", true),
+                    "{glob:?} ({backslash:?}) must match game/foo.dat"
+                );
+                assert!(
+                    !matches_any(&patterns, "game/foo.bin", true),
+                    "{glob:?} ({backslash:?})"
+                );
+                assert!(
+                    !matches_any(&patterns, "other/foo.dat", true),
+                    "{glob:?} ({backslash:?})"
+                );
+            }
+        }
+    }
+
+    /// Under the separator reading a Windows spelling goes through the same
+    /// normalization after its `\` becomes `/`: `.\game\*.dat` is the
+    /// `./game/*.dat` spelling, and a trailing `\` is a trailing separator.
+    #[test]
+    fn separator_mode_normalizes_backslash_spellings_the_same_way() {
+        let patterns = compiled(&[".\\game\\*.dat"], Backslash::Separator);
+        assert!(matches_any(&patterns, "game/foo.dat", true));
+
+        let err = compile(&["game\\".to_string()], Backslash::Separator).unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains("bad glob 'game\\'"), "{msg}");
+        assert!(msg.contains("trailing '/'"), "{msg}");
+    }
+
+    /// A pattern with nothing left once empty and `.` components are
+    /// dropped matched nothing at all — the empty string matched only the
+    /// empty path — so every such spelling is a refusal naming the pattern
+    /// as written, in both backslash modes.
+    #[test]
+    fn patterns_with_no_path_left_are_refused() {
+        for backslash in [Backslash::Separator, Backslash::Escape] {
+            for glob in ["", ".", "./", "/", "//", "/.", "./."] {
+                let err = compile(&[glob.to_string()], backslash).unwrap_err();
+                let msg = format!("{err:#}");
+                assert!(msg.contains("bad glob"), "{glob:?} ({backslash:?}): {msg}");
+            }
+        }
+        let err = compile(&["./".to_string()], Backslash::Separator).unwrap_err();
+        assert!(format!("{err:#}").contains("bad glob './'"), "{err:#}");
+        let err = compile(&[String::new()], Backslash::Separator).unwrap_err();
+        assert!(format!("{err:#}").contains("bad glob ''"), "{err:#}");
+    }
+
+    /// A trailing separator matched neither the directory nor its contents,
+    /// so it is refused on every shape — and the refusal names what to
+    /// write instead, keeping the directory/contents distinction.
+    #[test]
+    fn a_trailing_separator_is_refused_with_the_spellings_to_write() {
+        for (glob, instead, under) in [
+            ("game/", "'game'", "'game/**'"),
+            ("game//", "'game'", "'game/**'"),
+            ("*.dat/", "'*.dat'", "'*.dat/**'"),
+            ("./game/", "'game'", "'game/**'"),
+        ] {
+            let err = compile(&[glob.to_string()], Backslash::Separator).unwrap_err();
+            let msg = format!("{err:#}");
+            assert!(msg.contains(&format!("bad glob '{glob}'")), "{glob}: {msg}");
+            assert!(msg.contains("trailing '/'"), "{glob}: {msg}");
+            assert!(msg.contains(instead), "{glob}: {msg}");
+            assert!(msg.contains(under), "{glob}: {msg}");
+        }
+        // A recursive spelling keeps a single hint: there is no second one.
+        let err = compile(&["a/**/".to_string()], Backslash::Separator).unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains("bad glob 'a/**/'"), "{msg}");
+        assert!(msg.contains("write 'a/**' instead"), "{msg}");
+    }
+
+    /// The one trailing-separator spelling that did match something — a
+    /// pattern of only `**` components, which matches everything — keeps
+    /// matching everything, now through its stripped spelling.
+    #[test]
+    fn a_recursive_only_glob_with_a_trailing_separator_matches_everything() {
+        for glob in ["**/", "**/**/", "**//"] {
+            let patterns = compiled(&[glob], Backslash::Separator);
+            assert!(matches_any(&patterns, "foo.dat", true), "{glob}");
+            assert!(matches_any(&patterns, "a/b.dat", true), "{glob}");
+            assert!(
+                any_matches_or_ancestor(&patterns, "a/b.dat", true),
+                "{glob}"
+            );
+        }
+    }
+
+    /// Normalization changes what the matcher sees, not what the pattern
+    /// is: the written spelling is preserved for diagnostics and for the
+    /// fingerprint a caller records, so a resumed run sees the same rows.
+    #[test]
+    fn the_written_spelling_survives_normalization() {
+        let patterns = compiled(&["./game/*.dat", "game\\foo.dat"], Backslash::Separator);
+        assert_eq!(patterns[0].written(), "./game/*.dat");
+        assert_eq!(patterns[1].written(), "game\\foo.dat");
     }
 }

@@ -46,10 +46,10 @@ Options:
           Same files-cleanup as `--purge-after`, but run before patching (frees space for the repair itself)
 
       --include <GLOB>
-          Only act on paths matching this glob (repeatable). Matched against the `/`-separated path relative to `--game-path`, case-insensitively. NOTE: `*` also crosses `/`, so `*.blk` matches at any depth. Paths that do not match are treated as nonexistent: not repaired, not deleted, and `config.ini` is not bumped. With no `--include`, every path is admitted
+          Only act on paths matching this glob (repeatable). Matched against the `/`-separated path relative to `--game-path`, case-insensitively. NOTE: `*` also crosses `/`, so `*.blk` matches at any depth. Paths that do not match are treated as nonexistent: not repaired, not deleted, and `config.ini` is not bumped. With no `--include`, every path is admitted. A leading `./` or `/` and doubled separators are read as the canonical relative path; an empty glob or one ending in `/` is a usage error — write `dir` or `dir/**`
 
       --exclude <GLOB>
-          Treat paths matching this glob as nonexistent (repeatable). Beats `--include`. e.g. `--exclude "*_tmp"` protects in-flight temp files
+          Treat paths matching this glob as nonexistent (repeatable). Beats `--include`. e.g. `--exclude "*_tmp"` protects in-flight temp files. The same spelling rules as `--include`: redundant separators are read as the canonical relative path, and an empty glob or one ending in `/` is a usage error rather than an exclude that silently hides nothing
 
       --max-files <N>
           Refuse the run (exit 5) if the plan touches more than N files. `0` is a valid ceiling, not a usage error. Checked *after* `--include`, so it means "the files the scope selected"

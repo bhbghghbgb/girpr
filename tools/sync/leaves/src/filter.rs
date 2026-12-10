@@ -216,6 +216,26 @@ mod tests {
             .any(|p| matches_or_ancestor(p, rel, case_sensitive))
     }
 
+    /// The shared compiler refuses the spellings that can never match a
+    /// canonical relative path — empty, and ending in `/` — and reads the
+    /// redundant-separator spellings (`./`, leading `/`, `//`) as the path
+    /// they name, so an exclude written either way hides what it names.
+    #[test]
+    fn never_matching_shapes_are_refused_and_separator_spellings_match() {
+        for bad in ["", "link/", "."] {
+            assert!(
+                compile_patterns(&[bad.to_string()]).is_err(),
+                "{bad:?} must be refused"
+            );
+        }
+        for glob in ["./link", "/link", "link//x.txt"] {
+            let filter = Filter::new(vec![], patterns(&[glob]), true);
+            let want_hidden = glob.ends_with("x.txt");
+            assert_eq!(filter.is_excluded("link"), !want_hidden, "{glob}");
+            assert!(filter.is_excluded("link/x.txt"), "{glob}");
+        }
+    }
+
     /// An excluded directory is a subtree, and the separator is the boundary:
     /// `link` covers `link/x.txt` and not `linkage/x.txt`.
     #[test]
