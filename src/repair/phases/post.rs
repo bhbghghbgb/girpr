@@ -895,6 +895,20 @@ fn move_audio_cache_with_mkdir(
         if !scope.is_visible(&join_rel(cache_rel, Path::new(&rel))) {
             continue;
         }
+        // The destination is a second scope key for the same file: an
+        // exclusion naming the `res` subtree hides the destination even
+        // when the cache source is admitted, and moving into it would
+        // mutate a path the scope declared nonexistent. The directory-level
+        // check above cannot see this — it judges `res` itself, not the
+        // file's path under it.
+        let dest_rel = join_rel(res_rel, Path::new(&rel));
+        if !scope.is_visible(&dest_rel) {
+            tracing::debug!(dest = %dest_rel, "audio cache destination out of scope, kept");
+            if !dry_run {
+                kept += 1;
+            }
+            continue;
+        }
         // A dry run lists the same files, in the same walk order, and does no
         // move; the outcome counters stay at zero so no summary is claimed.
         if dry_run {
