@@ -15,6 +15,7 @@ workspace = true
 [dependencies]
 # The digest-byte key and the case-insensitive hex parse rule live here, and
 # the hex normalisation helper is re-exported from the same leaf; the wire type
-# the borrowed view reads comes from the logic-free proto leaf.
+# the borrowed view reads comes from the proto leaf, which holds only wire
+# mechanics.
 girpr-digest = { path = "../digest" }
 girpr-proto = { path = "../proto" }
