@@ -218,6 +218,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-138 | 35 | Key diagnostics records by run rather than thread only if same-thread second run without take ever needs distinguishing | dropped |
 | FU-141 | 35 review | Optionally warn/debug-assert when disk table shorter than plan it documents; today falls back silently per file (in-module/cloned-plan only) | dropped |
 | FU-142 | 36 | Remove wall-clock spin waits from tests (cli_contract elapsed asserts; sync output.rs yield_now poll replaced with park/sleep poll) | open |
+| FU-179 | FU-142 | Copy-gate 30s timeout makes concurrent case take ~31s; injectable test timeout only if suite time matters | open |
+| FU-180 | FU-142 | Repo-wide sweep for other wall-clock verdicts in tests to confirm nothing similar remains; only scoped sites validated | open |
 | FU-143 | 36 | ScriptedServer doc says dropping stops wiremock server before returning, but listener still accepts connections immediately after drop; reconcile wording with async shutdown | open |
 | FU-144 | 37 | In-process girpr tests via Args::into_ctx read ambient GIRPR_*_BASE in test process and fail under polluted shell; needs production env-injection seam | open |
 | FU-145 | 37 | app/fast-resume unit-test EnvGuard still sets env without lock under threaded cargo test (vars now inert, low risk) | open |
