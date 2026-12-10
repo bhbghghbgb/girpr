@@ -15,6 +15,17 @@
 //! its own error type, its own path-read policy and its own link-count guard.
 //! Both platforms are reached through maintained crates, so there is no FFI
 //! here and no `unsafe_code` exception.
+//!
+//! Two platform limits are reported honestly rather than dressed as facts.
+//! A filesystem that reports a zero file index (Windows) or zero inode
+//! (Unix) for its files has reported no identity: the [`Option`]-returning
+//! facts read those as `None`, never as a shared identity two distinct
+//! files could compare equal under. (The held-handle [`Identity`] from
+//! `same-file` cannot express that distinction; a caller that needs it
+//! fail-closed uses the facts pair, as the lock guard does.) And a platform
+//! with no link-count primitive reports `None` from every
+//! [`Option`]-returning count; only [`link_count_at`]'s inert `Ok(1)`
+//! placeholder (documented there) is not a measurement.
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
@@ -30,7 +41,9 @@ use std::path::Path;
 /// On Unix and Windows this is `same-file`'s `Handle`, whose equality is the
 /// platform's own pair — device and inode, or volume serial number and file
 /// index. On a platform with no such primitive identities are inert and all
-/// compare equal; link counts are inert there too.
+/// compare equal; link counts are inert there too. On a Windows filesystem
+/// reporting a zero file index, distinct files may compare equal here; the
+/// [`IdentityFacts`] pair reports that case as unknown (`None`) instead.
 #[cfg(any(unix, windows))]
 pub type Identity = same_file::Handle;
 
@@ -58,6 +71,22 @@ pub struct IdentityFacts {
     index: u64,
 }
 
+/// The identity pair for a Unix `(dev, ino)`, or `None` when the inode is
+/// the zero sentinel: a filesystem reporting `0` has reported no identity,
+/// and two distinct files would otherwise share one.
+#[cfg(unix)]
+fn identity_facts_from(dev: u64, ino: u64) -> Option<IdentityFacts> {
+    (ino != 0).then_some(IdentityFacts { dev, ino })
+}
+
+/// The identity pair for a Windows `(volume serial, file index)`, or `None`
+/// when the index is the zero sentinel some filesystems report for every
+/// file: distinct files would otherwise share one identity pair.
+#[cfg(windows)]
+fn identity_facts_from(volume: u64, index: u64) -> Option<IdentityFacts> {
+    (index != 0).then_some(IdentityFacts { volume, index })
+}
+
 /// The number of names the file at `path` has, following links.
 ///
 /// Every failure is returned as an error rather than read as a count; a
@@ -83,6 +112,14 @@ pub fn link_count_at(path: &Path) -> io::Result<u64> {
 }
 
 /// No portable link metadata exists here, so the count is inert.
+///
+/// `Ok(1)` here is a placeholder, **not a measured single link** — it is
+/// returned even for a missing path, because the path is never read. A
+/// caller that must fail closed on an unmeasured count must not treat this
+/// `1` as a measurement; on such a platform it should use
+/// [`link_count_of`] or [`handle_facts`], which report `None`. (Callers in
+/// this workspace that need a fail-closed count use those; the lock guard
+/// additionally requires path identity before it writes.)
 #[cfg(not(any(unix, windows)))]
 pub fn link_count_at(_path: &Path) -> io::Result<u64> {
     Ok(1)
@@ -139,25 +176,20 @@ pub fn identity_of(_file: &File) -> io::Result<Identity> {
 }
 
 /// The raw identity facts of the file a handle names, or `None` when the
-/// platform cannot report them.
+/// platform cannot report them — including a filesystem whose zero file
+/// index / inode sentinel says it has no identity to report.
 #[cfg(unix)]
 pub fn facts_of(file: &File) -> Option<IdentityFacts> {
     use std::os::unix::fs::MetadataExt;
 
     let meta = file.metadata().ok()?;
-    Some(IdentityFacts {
-        dev: meta.dev(),
-        ino: meta.ino(),
-    })
+    identity_facts_from(meta.dev(), meta.ino())
 }
 
 #[cfg(windows)]
 pub fn facts_of(file: &File) -> Option<IdentityFacts> {
     let info = winapi_util::file::information(file).ok()?;
-    Some(IdentityFacts {
-        volume: info.volume_serial_number(),
-        index: info.file_index(),
-    })
+    identity_facts_from(info.volume_serial_number(), info.file_index())
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -179,7 +211,8 @@ pub struct HandleFacts {
     pub links: Option<u64>,
     /// Whether the handle names a regular file.
     pub regular_file: bool,
-    /// The raw identity pair, or `None` when the platform cannot report it.
+    /// The raw identity pair, or `None` when the platform cannot report
+    /// it, or the filesystem's zero index/inode sentinel means none exists.
     pub identity: Option<IdentityFacts>,
 }
 
@@ -192,10 +225,7 @@ pub fn handle_facts(file: &File) -> io::Result<HandleFacts> {
     Ok(HandleFacts {
         links: Some(meta.nlink()),
         regular_file: meta.is_file(),
-        identity: Some(IdentityFacts {
-            dev: meta.dev(),
-            ino: meta.ino(),
-        }),
+        identity: identity_facts_from(meta.dev(), meta.ino()),
     })
 }
 
@@ -212,10 +242,7 @@ pub fn handle_facts(file: &File) -> io::Result<HandleFacts> {
     Ok(HandleFacts {
         links: Some(info.number_of_links()),
         regular_file,
-        identity: Some(IdentityFacts {
-            volume: info.volume_serial_number(),
-            index: info.file_index(),
-        }),
+        identity: identity_facts_from(info.volume_serial_number(), info.file_index()),
     })
 }
 
@@ -236,7 +263,8 @@ pub fn handle_facts(file: &File) -> io::Result<HandleFacts> {
 /// A caller that must compare a path with a handle it already holds keeps the
 /// handle-backed [`Identity`] (it pins the inode for as long as it is held),
 /// while the count and the type come from the same open. On a platform with no
-/// identity primitive the count is inert and the type comes from a stat.
+/// identity primitive the count is `None` (unknown, not a measured one) and
+/// the type comes from a stat.
 #[cfg(any(unix, windows))]
 pub fn identity_and_facts(path: &Path) -> io::Result<(Identity, HandleFacts)> {
     let id = identity_at(path)?;
@@ -250,7 +278,7 @@ pub fn identity_and_facts(path: &Path) -> io::Result<(Identity, HandleFacts)> {
     Ok((
         Identity,
         HandleFacts {
-            links: Some(1),
+            links: None,
             regular_file: meta.is_file(),
             identity: None,
         },
@@ -283,10 +311,7 @@ pub fn identity_owned(_file: File) -> io::Result<Identity> {
 pub fn facts_of_metadata(meta: &Metadata) -> Option<IdentityFacts> {
     use std::os::unix::fs::MetadataExt;
 
-    Some(IdentityFacts {
-        dev: meta.dev(),
-        ino: meta.ino(),
-    })
+    identity_facts_from(meta.dev(), meta.ino())
 }
 
 #[cfg(all(test, any(unix, windows)))]
@@ -361,6 +386,27 @@ mod tests {
         let fb = File::open(&b).unwrap();
         assert_ne!(facts_of(&fa).unwrap(), facts_of(&fb).unwrap());
         assert_ne!(identity_at(&a).unwrap(), identity_at(&b).unwrap());
+    }
+
+    /// The zero sentinel is unknown identity, never a pair two distinct
+    /// files could share: a filesystem reporting index/inode `0` for every
+    /// file must not make every pair of files compare identical.
+    #[cfg(windows)]
+    #[test]
+    fn a_zero_file_index_is_unknown_not_a_shared_identity() {
+        assert!(identity_facts_from(123, 0).is_none());
+        let facts = identity_facts_from(123, 7).expect("a real index is an identity");
+        assert_eq!(facts.volume, 123);
+        assert_eq!(facts.index, 7);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_zero_inode_is_unknown_not_a_shared_identity() {
+        assert!(identity_facts_from(1, 0).is_none());
+        let facts = identity_facts_from(1, 9).expect("a real inode is an identity");
+        assert_eq!(facts.dev, 1);
+        assert_eq!(facts.ino, 9);
     }
 
     #[test]
