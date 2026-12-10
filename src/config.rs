@@ -354,7 +354,7 @@ impl RunCtx {
     /// production (`None`).
     ///
     /// A present-but-invalid override is a usage failure naming its source
-    /// (see [`resolve_endpoint`]): an empty/whitespace/garbage flag does not
+    /// (see `resolve_endpoint`): an empty/whitespace/garbage flag does not
     /// fall through to the env var, and an empty/whitespace/garbage or
     /// non-UTF-8 `GIRPR_*_BASE` does not silently become production. When a
     /// flag is present the env var is not consulted, so an invalid env value
