@@ -14,7 +14,7 @@ use clap::{Args as ClapArgs, Parser, ValueEnum};
 use girpr_audio_language::{AUDIO_LANGUAGES, CaseFold, normalize_audio_token};
 
 use crate::Biz;
-use crate::config::{RunCtx, endpoint_from_env_value, validate_endpoint_base};
+use crate::config::{RunCtx, endpoint_pair};
 use crate::repair::file::CHUNK_FETCH_WINDOW;
 use crate::repair::scope::Limits;
 use crate::retry::BackoffPolicy;
@@ -473,22 +473,18 @@ impl Args {
         // the env source is consulted only where the flag is absent, so the
         // values are read exactly once, here, and `RunCtx::api_bases`
         // resolves the same precedence from the stored values at fetch time.
-        let hyp_base_override = match &self.hyp_base {
-            Some(raw) => Some(validate_endpoint_base("--hyp-base", raw)?),
-            None => None,
-        };
-        let hyp_base_env_override = match &self.hyp_base {
-            Some(_) => None,
-            None => endpoint_from_env_value("GIRPR_HYP_BASE", env_source("GIRPR_HYP_BASE"))?,
-        };
-        let sophon_base_override = match &self.sophon_base {
-            Some(raw) => Some(validate_endpoint_base("--sophon-base", raw)?),
-            None => None,
-        };
-        let sophon_base_env_override = match &self.sophon_base {
-            Some(_) => None,
-            None => endpoint_from_env_value("GIRPR_SOPHON_BASE", env_source("GIRPR_SOPHON_BASE"))?,
-        };
+        let (hyp_base_override, hyp_base_env_override) = endpoint_pair(
+            self.hyp_base.as_ref(),
+            "--hyp-base",
+            "GIRPR_HYP_BASE",
+            env_source,
+        )?;
+        let (sophon_base_override, sophon_base_env_override) = endpoint_pair(
+            self.sophon_base.as_ref(),
+            "--sophon-base",
+            "GIRPR_SOPHON_BASE",
+            env_source,
+        )?;
         // `--resume` takes every output-affecting value from the record. The
         // handle is read-only and dropped here: a rejected record is kept for
         // inspection, and the later repair phases open it again under their

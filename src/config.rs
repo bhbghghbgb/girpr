@@ -319,31 +319,42 @@ pub(crate) fn endpoint_from_env_value(
     validate_endpoint_base(var, &raw).map(Some)
 }
 
-/// Resolve one effective endpoint base from an already-supplied env value:
-/// explicit flag > env value > production (`None`).
+/// Resolve one endpoint's flag/env pair, keeping the two apart:
+/// `(flag_override, env_override)`.
 ///
-/// The precedence rule for a present-but-invalid value is an error, never a
-/// fall-through: a flag that is present (even empty) is validated as the flag
-/// and the env value is not consulted at all; with no flag, a present env
-/// value (even empty, whitespace-only, or non-UTF-8) is validated as the
-/// variable. Falling through would silently send a run that asked for a
-/// specific (or a mistyped) endpoint at a different one. Surrounding
+/// A present flag (even empty or invalid) is validated as the flag and the
+/// env lookup is not called at all, yielding `(Some(flag), None)`; with no
+/// flag, the lookup supplies the env value, which is validated as the
+/// variable and yields `(None, env)`. An unset env value yields `None` in
+/// the second slot — production. The precedence rule for a
+/// present-but-invalid value is an error naming its source, never a
+/// fall-through: falling through would silently send a run that asked for
+/// a specific (or a mistyped) endpoint at a different one. Surrounding
 /// whitespace on an otherwise valid base is trimmed by
 /// [`validate_endpoint_base`].
 ///
-/// The env value arrives as data — read once by the caller that owns the
-/// environment (the process environment at the binary entry point, a
-/// controlled source in tests) — so this resolution never touches the
-/// ambient process environment itself.
-fn resolve_endpoint(
+/// The env value arrives through `env_lookup` as data — asked only where
+/// the flag is absent, read once by the caller that owns the environment
+/// (the process environment at the binary entry point, a controlled
+/// source in tests, the stored value in [`RunCtx::api_bases`]) — so this
+/// resolution never touches the ambient process environment itself.
+///
+/// Callers keep the pair apart rather than collapsing it here:
+/// `Args::into_ctx` stores the two slots on the context, and
+/// [`RunCtx::api_bases`] re-resolves them at fetch time (flag slot >
+/// env slot > production) and re-validates whichever slot wins. That
+/// re-validation is load-bearing: the context's fields are `pub` and
+/// callers (tests above all) mutate them after construction, so a stored
+/// spelling that was valid when it landed may no longer be.
+pub(crate) fn endpoint_pair(
     flag_value: Option<&String>,
     flag: &str,
     env_var: &str,
-    env_value: Option<std::ffi::OsString>,
-) -> anyhow::Result<Option<String>> {
+    env_lookup: impl FnOnce(&str) -> Option<std::ffi::OsString>,
+) -> anyhow::Result<(Option<String>, Option<String>)> {
     match flag_value {
-        Some(raw) => validate_endpoint_base(flag, raw).map(Some),
-        None => endpoint_from_env_value(env_var, env_value),
+        Some(raw) => Ok((Some(validate_endpoint_base(flag, raw)?), None)),
+        None => Ok((None, endpoint_from_env_value(env_var, env_lookup(env_var))?)),
     }
 }
 
@@ -379,41 +390,47 @@ impl RunCtx {
     /// supplied at construction (`*_env_override`) > production (`None`).
     ///
     /// A present-but-invalid override is a usage failure naming its source
-    /// (see `resolve_endpoint`): an empty/whitespace/garbage flag does not
+    /// (see `endpoint_pair`): an empty/whitespace/garbage flag does not
     /// fall through to the env value, and an empty/whitespace/garbage env
     /// value does not silently become production. When a flag is present
     /// the env value is not consulted, so an invalid env value beside a
-    /// valid flag cannot fail the run. No process environment is read here:
-    /// the binary path resolves the real `GIRPR_*_BASE` variables once, in
+    /// valid flag cannot fail the run. The stored spellings are validated
+    /// again here, on every call: the fields are `pub`, so a caller may
+    /// have replaced a validated value with an invalid one since
+    /// construction. No process environment is read here: the binary path
+    /// resolves the real `GIRPR_*_BASE` variables once, in
     /// `Args::into_ctx`, and stores the result on this context.
     pub fn api_bases(&self) -> Result<(Option<String>, Option<String>), RunFailure> {
-        Ok((
-            resolve_endpoint(
-                self.hyp_base_override.as_ref(),
-                "--hyp-base",
-                "GIRPR_HYP_BASE",
+        let (hyp_flag, hyp_env) = endpoint_pair(
+            self.hyp_base_override.as_ref(),
+            "--hyp-base",
+            "GIRPR_HYP_BASE",
+            |_| {
                 self.hyp_base_env_override
-                    .as_ref()
-                    .map(std::ffi::OsString::from),
-            )
-            .map_err(RunFailure::usage)?,
-            resolve_endpoint(
-                self.sophon_base_override.as_ref(),
-                "--sophon-base",
-                "GIRPR_SOPHON_BASE",
+                    .clone()
+                    .map(std::ffi::OsString::from)
+            },
+        )
+        .map_err(RunFailure::usage)?;
+        let (sophon_flag, sophon_env) = endpoint_pair(
+            self.sophon_base_override.as_ref(),
+            "--sophon-base",
+            "GIRPR_SOPHON_BASE",
+            |_| {
                 self.sophon_base_env_override
-                    .as_ref()
-                    .map(std::ffi::OsString::from),
-            )
-            .map_err(RunFailure::usage)?,
-        ))
+                    .clone()
+                    .map(std::ffi::OsString::from)
+            },
+        )
+        .map_err(RunFailure::usage)?;
+        Ok((hyp_flag.or(hyp_env), sophon_flag.or(sophon_env)))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        RunExit, RunFailure, endpoint_from_env_value, resolve_endpoint, validate_endpoint_base,
+        RunExit, RunFailure, endpoint_from_env_value, endpoint_pair, validate_endpoint_base,
     };
 
     /// A present env value that is not valid UTF-8, as `std::env::var_os`
@@ -517,52 +534,56 @@ mod tests {
     }
 
     #[test]
-    fn an_explicit_flag_wins_and_an_invalid_one_never_falls_through() {
-        // A present flag is the value; the supplied env value is not
-        // consulted, so even an invalid one beside a valid flag cannot fail
-        // or replace it — and an invalid flag never falls through to it.
+    fn endpoint_pair_keeps_flag_and_env_apart_and_never_falls_through() {
+        use std::cell::Cell;
+
+        // A present flag is the value; the env lookup is not even called,
+        // so an invalid env value beside a valid flag cannot fail or
+        // replace it — and an invalid flag never falls through to it.
+        let asked = Cell::new(0usize);
         let flag = "http://127.0.0.1:9/hyp".to_string();
-        let env = std::ffi::OsString::from("garbage");
-        assert_eq!(
-            resolve_endpoint(
-                Some(&flag),
-                "--hyp-base",
-                "GIRPR_HYP_BASE",
-                Some(env.clone())
-            )
-            .expect("a valid flag"),
-            Some(flag.clone())
-        );
+        let (flagged, env) =
+            endpoint_pair(Some(&flag), "--hyp-base", "GIRPR_HYP_BASE", |_: &str| {
+                asked.set(asked.get() + 1);
+                Some(std::ffi::OsString::from("garbage"))
+            })
+            .expect("a valid flag");
+        assert_eq!(asked.get(), 0, "a present flag never asks about the env");
+        assert_eq!(flagged, Some(flag));
+        assert_eq!(env, None);
+
         for invalid in ["", "  ", "garbage"] {
+            asked.set(0);
             let bad = invalid.to_string();
-            let err = resolve_endpoint(
-                Some(&bad),
-                "--hyp-base",
-                "GIRPR_HYP_BASE",
-                Some(env.clone()),
-            )
+            let err = endpoint_pair(Some(&bad), "--hyp-base", "GIRPR_HYP_BASE", |_: &str| {
+                asked.set(asked.get() + 1);
+                Some(std::ffi::OsString::from("garbage"))
+            })
             .expect_err(&format!("{invalid:?} must be refused, not fall through"));
+            assert_eq!(asked.get(), 0, "{invalid:?}: the env is not consulted");
             assert!(err.to_string().contains("--hyp-base"), "{invalid:?}: {err}");
         }
-        // With no flag, the supplied env value is the value, validated as
-        // the variable; an unset supply stays production.
+
+        // With no flag, the looked-up env value is the env slot, validated
+        // as the variable and asked about under its own name; an unset
+        // lookup stays production in both slots.
+        let (flagged, env) = endpoint_pair(None, "--hyp-base", "GIRPR_HYP_BASE", |name| {
+            assert_eq!(name, "GIRPR_HYP_BASE");
+            Some(std::ffi::OsString::from(" http://127.0.0.1:9/hyp "))
+        })
+        .expect("a valid looked-up env value");
+        assert_eq!(flagged, None);
+        assert_eq!(env, Some("http://127.0.0.1:9/hyp".to_string()));
+
         assert_eq!(
-            resolve_endpoint(
-                None,
-                "--hyp-base",
-                "GIRPR_HYP_BASE",
-                Some(std::ffi::OsString::from(" http://127.0.0.1:9/hyp "))
-            )
-            .expect("a valid supplied env value"),
-            Some("http://127.0.0.1:9/hyp".to_string())
+            endpoint_pair(None, "--hyp-base", "GIRPR_HYP_BASE", |_| None)
+                .expect("an unset lookup is production"),
+            (None, None)
         );
-        assert_eq!(
-            resolve_endpoint(None, "--hyp-base", "GIRPR_HYP_BASE", None)
-                .expect("an unset supply is production"),
-            None
-        );
-        let err = resolve_endpoint(None, "--hyp-base", "GIRPR_HYP_BASE", Some(env))
-            .expect_err("a garbage supplied env value must be refused");
+        let err = endpoint_pair(None, "--hyp-base", "GIRPR_HYP_BASE", |_| {
+            Some(std::ffi::OsString::from("garbage"))
+        })
+        .expect_err("a garbage looked-up env value must be refused");
         assert!(err.to_string().contains("GIRPR_HYP_BASE"), "{err}");
     }
 
