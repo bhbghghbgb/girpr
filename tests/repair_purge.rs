@@ -542,3 +542,117 @@ async fn purge_only_check_only_pair(mock: &MockServer, root: &std::path::Path) {
         b"not the game data"
     );
 }
+
+/// A plain cleanup-only run has no dispatcher query to widen its keep set,
+/// but the install still carries the mirrors an earlier persistent run (or
+/// the game itself) published. Rows listed there are expected files in
+/// either tree, so their bytes survive; an unlisted neighbour under
+/// `Persistent/` is still an orphan and purges.
+#[tokio::test]
+async fn a_plain_purge_only_keeps_hotfix_files_listed_in_the_on_disk_mirrors() {
+    let fx = build_fixture();
+    let mock = MockServer::start(fx, MockOpts::default()).await;
+    let dir = temp_dir("purge_only_mirrored_hotfixes");
+    let fx2 = build_fixture();
+    for f in &fx2.files {
+        write_game_file(&dir, &f.rel, &f.data);
+    }
+    // One forced `.blk`, one audio `.pck` and one root new-path row: the
+    // three placements a mirror can describe.
+    let mirror = concat!(
+        "{\"remoteName\":\"blocks/00/11111111.blk\",\"md5\":\"b2d3f56bc197fd985d5965079b5e7148\",\"fileSize\":64}\n",
+        "{\"remoteName\":\"English(US)/VO_TEST.pck\",\"md5\":\"5117f4269ca5456f8dd0e47ddd3e0832\",\"fileSize\":48}\n",
+        "{\"remoteName\":\"new_root.dat\",\"md5\":\"d41d8cd98f00b204e9800998ecf8427e\",\"fileSize\":1}\n",
+    );
+    write_game_file(
+        &dir,
+        "GenshinImpact_Data/Persistent/res_versions_persist",
+        mirror.as_bytes(),
+    );
+    write_game_file(
+        &dir,
+        "GenshinImpact_Data/Persistent/AssetBundles/blocks/00/11111111.blk",
+        b"hotfix-blk",
+    );
+    write_game_file(
+        &dir,
+        "GenshinImpact_Data/StreamingAssets/AudioAssets/English(US)/VO_TEST.pck",
+        b"hotfix-pck",
+    );
+    write_game_file(
+        &dir,
+        "GenshinImpact_Data/StreamingAssets/new_root.dat",
+        b"hotfix-root",
+    );
+    write_game_file(&dir, "GenshinImpact_Data/Persistent/orphan.bin", b"orphan");
+    write_game_file(&dir, "stray.dat", b"stray!");
+
+    let mut ctx = ctx_for(dir.to_path_buf(), &mock, 2);
+    ctx.purge_only = true;
+    let (_summary, code) = run(ctx).await.expect("plain purge-only runs");
+    assert_eq!(code, RunExit::Success);
+    for rel in [
+        "GenshinImpact_Data/Persistent/AssetBundles/blocks/00/11111111.blk",
+        "GenshinImpact_Data/StreamingAssets/AudioAssets/English(US)/VO_TEST.pck",
+        "GenshinImpact_Data/StreamingAssets/new_root.dat",
+    ] {
+        assert!(
+            read_game_file(&dir, rel).is_some(),
+            "{rel} is listed in the mirror and must survive a plain purge"
+        );
+    }
+    assert!(
+        read_game_file(&dir, "GenshinImpact_Data/Persistent/res_versions_persist").is_some(),
+        "the mirror itself survives"
+    );
+    assert!(
+        read_game_file(&dir, "GenshinImpact_Data/Persistent/orphan.bin").is_none(),
+        "an unlisted Persistent orphan is still purged"
+    );
+    assert!(read_game_file(&dir, "stray.dat").is_none());
+    mock.stop();
+}
+
+/// The other half of the plain-run mirror rule: with no readable mirror at
+/// all, a candidate under `Persistent/` may be a hotfix file this cleanup
+/// cannot see. The candidate still purges (a warning is not protection),
+/// but the run says so before deleting, and names the flagged form that
+/// would protect the live set.
+#[tokio::test]
+async fn a_plain_purge_without_mirrors_warns_about_persistent_candidates() {
+    let fx = build_fixture();
+    let mock = MockServer::start(fx, MockOpts::default()).await;
+    let dir = temp_dir("purge_only_unmirrored_warns");
+    let fx2 = build_fixture();
+    for f in &fx2.files {
+        write_game_file(&dir, &f.rel, &f.data);
+    }
+    write_game_file(
+        &dir,
+        "GenshinImpact_Data/Persistent/AssetBundles/blocks/00/22222222.blk",
+        b"maybe a hotfix",
+    );
+
+    let mut ctx = ctx_for(dir.to_path_buf(), &mock, 2);
+    ctx.purge_only = true;
+    let (result, logs) = logs_of(run(ctx)).await;
+    let (_summary, code) = result.expect("plain purge-only runs");
+    assert_eq!(code, RunExit::Success);
+    assert!(
+        logs.contains("not listed in any readable Persistent mirror"),
+        "the unprotected Persistent candidate is named before deletion: {logs}"
+    );
+    assert!(
+        logs.contains("--with-persistent"),
+        "the warning names the protective flag: {logs}"
+    );
+    assert!(
+        read_game_file(
+            &dir,
+            "GenshinImpact_Data/Persistent/AssetBundles/blocks/00/22222222.blk"
+        )
+        .is_none(),
+        "the candidate still purges"
+    );
+    mock.stop();
+}

@@ -378,7 +378,14 @@ dispatcher descriptors, checks each body against its declared size and MD5, and
 parses the NDJSON while skipping blank lines and tolerating extra keys. A
 failure is fatal (exit `2`). The plan half keeps the raw bytes in memory only.
 `build_and_assert_plan` places and dedupes the rows, assembles URLs, renders the
-marker paths and adds every persistent expected rel to `PurgeKeys`.
+marker paths and adds every persistent expected rel to `PurgeKeys`. Without
+the flag, a purge-enabled plain run instead adds both placements of every row
+in the on-disk mirrors (`Persistent/{res,data,silence_data}_versions_persist`,
+published by an earlier run or by the game) to `PurgeKeys`, so mirror-listed
+hotfix files survive a later plain cleanup; a `Persistent/` candidate no
+readable mirror lists still purges, with a warning. The mirror read is gated
+on a purge flag being present, so a run that never folds purge keys never
+pays for it.
 
 Scope guards: a marker or mirror outside an active scope is a usage error
 (exit `1`); a forced-persistent hotfix outside the scope leaves the in-scope

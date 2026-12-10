@@ -25,8 +25,8 @@ use girpr_fetch::bounded::{CappedReadError, read_capped_body};
 use girpr_fetch::persistent::{fetch_all_manifests, parse_manifest};
 use girpr_model::Region;
 use girpr_persistent_plan::{
-    BaseTree, Folder, ManifestInput, MarkerSet, PersistentPlan, ScopeDecision, asset_rel,
-    base_res_version_hash_marker, build_plan, scope_decision,
+    BaseTree, Folder, ManifestInput, ManifestKind, MarkerSet, PersistentPlan, ScopeDecision,
+    asset_rel, base_res_version_hash_marker, build_plan, folder_for, parse_rows, scope_decision,
 };
 use girpr_repair_plan::PathScope;
 use reqwest::Client;
@@ -338,6 +338,76 @@ pub fn read_base_hash_source(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(RunFailure::metadata(anyhow!("read {rel}: {e}"))),
     }
+}
+
+/// The hotfix rels a plain (unflagged) run can prove from the install
+/// itself: both placements of every row in the on-disk dispatcher mirrors.
+///
+/// A run under `--with-persistent` widens the purge keep set from the live
+/// dispatcher manifests. Without the flag there is no query, but an install
+/// that ever received hotfixes — from this tool, from another launcher, or
+/// from the game's own in-game download — carries the same manifests as
+/// mirrors at `<data>/Persistent/{res,data,silence_data}_versions_persist`,
+/// byte-identical to the dispatcher bodies. Each row names a hotfix file
+/// whose placement (forced into `Persistent/` or new under
+/// `StreamingAssets/`) was decided against the base manifest of its day,
+/// which may since have changed; keeping both placements is the safe
+/// direction (the other copy, if any, survives until a flagged run or a
+/// refreshed mirror drops the row) and needs no base comparison.
+///
+/// Best effort by design: a missing mirror is the ordinary state of an
+/// install that never took hotfixes and contributes nothing; a mirror that
+/// exists but cannot be read or parsed is named in a warning and skipped,
+/// so one damaged mirror never blocks the other two or the run.
+pub fn mirrored_expected_rels(game_dir: &Path, exe_file_name: &str) -> Vec<String> {
+    let data_dir = match girpr_persistent_plan::data_dir_name(exe_file_name) {
+        Ok(d) => d,
+        Err(e) => {
+            tracing::warn!(
+                "cannot read the on-disk Persistent mirrors for the purge keep set: {e}"
+            );
+            return Vec::new();
+        }
+    };
+    let mut rels: Vec<String> = Vec::new();
+    for kind in [ManifestKind::Res, ManifestKind::Data, ManifestKind::Silence] {
+        let rel = format!("{data_dir}/Persistent/{}_versions_persist", kind.as_str());
+        let path = match util::contained_join(game_dir, &rel) {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::warn!(
+                    "cannot resolve the on-disk mirror {rel} for the purge keep set: {e:#}"
+                );
+                continue;
+            }
+        };
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                tracing::warn!("cannot read the on-disk mirror {rel} for the purge keep set: {e}");
+                continue;
+            }
+        };
+        let rows = match parse_rows(&bytes) {
+            Ok(rows) => rows,
+            Err(e) => {
+                tracing::warn!("cannot parse the on-disk mirror {rel} for the purge keep set: {e}");
+                continue;
+            }
+        };
+        for row in rows {
+            let folder = folder_for(&row.remote_name);
+            for base in [BaseTree::StreamingAssets, BaseTree::Persistent] {
+                if let Ok(rel) = asset_rel(exe_file_name, base, folder, &row.remote_name) {
+                    rels.push(rel);
+                }
+            }
+        }
+    }
+    rels.sort();
+    rels.dedup();
+    rels
 }
 
 /// Re-read the base hash source after the unit window and rebuild the one
@@ -748,6 +818,78 @@ mod tests {
             index.placement_for("game/foo.dat", "22222222222222222222222222222222"),
             PlacementDecision::Keep(BaseTree::Persistent),
             "the later case-variant entry never replaces the first"
+        );
+    }
+
+    fn write_mirror(dir: &std::path::Path, name: &str, bytes: &[u8]) {
+        let path = dir.join("GenshinImpact_Data/Persistent").join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+    }
+
+    const BLK_ROW: &str = "{\"remoteName\":\"blocks/00/11111111.blk\",\"md5\":\"b2d3f56bc197fd985d5965079b5e7148\",\"fileSize\":64}\n";
+    const PCK_ROW: &str = "{\"remoteName\":\"English(US)/VO_TEST.pck\",\"md5\":\"5117f4269ca5456f8dd0e47ddd3e0832\",\"fileSize\":48}\n";
+    const ROOT_ROW: &str = "{\"remoteName\":\"config.json\",\"md5\":\"d41d8cd98f00b204e9800998ecf8427e\",\"fileSize\":1}\n";
+
+    /// Both placements of every mirrored row, deduped across mirrors: the
+    /// placement was decided against a base manifest that may have moved
+    /// on, so the keep set carries both trees.
+    #[test]
+    fn mirrored_rels_read_both_placements_from_the_on_disk_mirrors() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_persistent", "mirrors");
+        assert!(
+            mirrored_expected_rels(&dir, "GenshinImpact.exe").is_empty(),
+            "no mirrors on disk means no mirrored rels"
+        );
+        write_mirror(
+            &dir,
+            "res_versions_persist",
+            format!("{BLK_ROW}{PCK_ROW}").as_bytes(),
+        );
+        // The same row in a second mirror is listed once.
+        write_mirror(
+            &dir,
+            "data_versions_persist",
+            format!("{ROOT_ROW}{BLK_ROW}").as_bytes(),
+        );
+
+        assert_eq!(
+            mirrored_expected_rels(&dir, "GenshinImpact.exe"),
+            vec![
+                "GenshinImpact_Data/Persistent/AssetBundles/blocks/00/11111111.blk",
+                "GenshinImpact_Data/Persistent/AudioAssets/English(US)/VO_TEST.pck",
+                "GenshinImpact_Data/Persistent/config.json",
+                "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/11111111.blk",
+                "GenshinImpact_Data/StreamingAssets/AudioAssets/English(US)/VO_TEST.pck",
+                "GenshinImpact_Data/StreamingAssets/config.json",
+            ]
+        );
+    }
+
+    /// A mirror that exists but does not parse is skipped with a warning
+    /// naming it; the remaining mirrors still contribute their rows.
+    #[test]
+    fn a_damaged_mirror_is_skipped_with_a_warning_and_the_rest_still_read() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_persistent", "mirrors_damaged");
+        write_mirror(&dir, "res_versions_persist", b"not a manifest row\n");
+        write_mirror(&dir, "data_versions_persist", ROOT_ROW.as_bytes());
+
+        let rels = std::cell::RefCell::new(Vec::new());
+        let logs = crate::repair::test_support::logs_of(|| {
+            *rels.borrow_mut() = mirrored_expected_rels(&dir, "GenshinImpact.exe");
+        });
+        let rels = rels.into_inner();
+
+        assert_eq!(
+            rels,
+            vec![
+                "GenshinImpact_Data/Persistent/config.json",
+                "GenshinImpact_Data/StreamingAssets/config.json",
+            ]
+        );
+        assert!(
+            logs.contains("GenshinImpact_Data/Persistent/res_versions_persist"),
+            "the warning names the damaged mirror: {logs}"
         );
     }
 

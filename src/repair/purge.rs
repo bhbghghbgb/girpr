@@ -44,8 +44,13 @@ use girpr_repair_plan::{PathScope, PurgeCandidate, PurgeKeys, PurgePlan};
 /// **all** runs (rules 2 and 5 in [`classify_purge_path_visible`]): leaving an
 /// install's existing verification state deletable by a default run was a
 /// correctness bug, independent of the persistent-update feature. The
-/// dispatcher's *hotfix files* are still not part of this expected set; an
-/// opted-in run adds them to the repair plan.
+/// dispatcher's *hotfix files* join the expected set two ways: an opted-in
+/// run adds the live query's rels, and a plain purge-enabled run reads the
+/// on-disk mirrors an earlier run (or the game) published — both
+/// placements of every mirrored row, so a mirror-listed hotfix file
+/// survives a later plain cleanup. A hotfix file no readable mirror lists
+/// is still a candidate; the plan phase warns when that happens under
+/// `Persistent/`.
 ///
 /// Temps (`*_tmp`, `*.hdiff`, `chunk/`, `ldiff/`, `staging/`, legacy `*.diff` /
 /// `*deletefiles*`) are NOT skipped — they are not in the live manifest, so they

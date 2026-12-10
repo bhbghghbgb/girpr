@@ -741,15 +741,34 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
         }
         None => None,
     };
+    // Only a purge-enabled run can have a candidate that rescues an empty
+    // selection, so only that run needs the post-walk check below. An unpurged
+    // run's verdict is decidable the moment the plan exists; it is checked
+    // inside `plan_work_and_purge` before the full install walk.
+    let purge_wanted = ctx.purge_before || ctx.purge_after || ctx.purge_only || ctx.print_plan;
+
     // Every key with a `*` glob needs this; the persistent paths join the
     // expected set so a cleanup cannot delete a hotfix or a marker it was told
     // to keep.
     // The plan already owns this sorted, deduped set. Share its allocation
     // instead of copying every rel; the purge task below takes the Arc by value.
+    // Without the flag there is no live dispatcher set, but a purge-enabled
+    // plain run proves its hotfix rels from the on-disk mirrors an earlier
+    // run (or the game) published. The read is gated on `purge_wanted`: a run
+    // that never folds purge keys never pays for it.
     let persistent_expected: Arc<[String]> = persistent
         .as_ref()
         .map(|p| Arc::clone(&p.plan.expected_rels))
-        .unwrap_or_else(|| Arc::from(Vec::new()));
+        .unwrap_or_else(|| {
+            if purge_wanted {
+                Arc::from(persistent::mirrored_expected_rels(
+                    game_dir,
+                    &meta.config.exe_file_name,
+                ))
+            } else {
+                Arc::from(Vec::new())
+            }
+        });
 
     // A scoped run whose *only* selected files are persistent ones is not an
     // `--include` typo: the base plan is empty by design but there is work to
@@ -757,12 +776,6 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
     let persistent_selected = persistent
         .as_ref()
         .is_some_and(|p| !p.plan.assets.is_empty());
-
-    // Only a purge-enabled run can have a candidate that rescues an empty
-    // selection, so only that run needs the post-walk check below. An unpurged
-    // run's verdict is decidable the moment the plan exists; it is checked
-    // inside `plan_work_and_purge` before the full install walk.
-    let purge_wanted = ctx.purge_before || ctx.purge_after || ctx.purge_only || ctx.print_plan;
     let (plan, purge_keys, purge_plan) = plan_work_and_purge(
         ctx,
         summary,
@@ -1033,6 +1046,16 @@ async fn plan_work_and_purge(
         let keys_plan = Arc::clone(&plan);
         let blacklist = meta.blacklist.clone();
         let purge_scope = ctx.path_scope.clone();
+        // A plain run whose extended set is empty had no readable mirror to
+        // prove hotfix rels from (a flagged run's set always carries its
+        // markers). If the walk still finds candidates under `Persistent/`,
+        // they may be hotfix files from an earlier run that this cleanup
+        // cannot see; that is warned about from the finished plan below,
+        // once, before anything is deleted.
+        let extended_empty = persistent_expected.is_empty();
+        let persistent_prefix = girpr_persistent_plan::data_dir_name(&meta.config.exe_file_name)
+            .ok()
+            .map(|d| format!("{d}/Persistent/").to_ascii_lowercase());
 
         // Raw `spawn_blocking`: the walk emits only best-effort diagnostics
         // (a path it could not read, a candidate it could not stat), which
@@ -1061,6 +1084,21 @@ async fn plan_work_and_purge(
         }
         if plan.hidden > 0 {
             summary.flags.purge_hidden = Some(plan.hidden);
+        }
+        if extended_empty && let Some(prefix) = &persistent_prefix {
+            let threatened = plan
+                .files
+                .iter()
+                .filter(|c| c.rel.to_ascii_lowercase().starts_with(prefix.as_str()))
+                .count();
+            if threatened > 0 {
+                tracing::warn!(
+                    "{threatened} purge candidate(s) under {prefix} are not listed in any \
+                     readable Persistent mirror; they may be hotfix files from an earlier \
+                     run, which a plain purge cannot see. Pass --with-persistent \
+                     --purge-only to protect the live hotfix set instead"
+                );
+            }
         }
         (Some(Arc::new(keys)), Some(plan))
     } else {

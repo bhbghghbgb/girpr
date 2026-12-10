@@ -392,7 +392,13 @@ other documents point here rather than restate the values.
   `*_versions_persist`, names ending `_revision` plus `res_revision_eternal`,
   `ChannelName`, `ScriptVersion`, `PatchDone`, `base_res_version_hash`,
   `cache_versions*`, `ctable.dat`, `ctable_streaming.dat`, all kept for every
-  run;
+  run. A plain purge-enabled run (no `--with-persistent`) also keeps both
+  placements of every row listed in the on-disk mirrors
+  (`<exe>_Data/Persistent/res_versions_persist`, `data_versions_persist`,
+  `silence_data_versions_persist`, published by an earlier run or by the
+  game), so hotfix files survive a later plain cleanup; a `Persistent/`
+  candidate no readable mirror lists still purges, with a warning naming
+  `--with-persistent --purge-only`;
   **everything not kept by the rules purges**, incl. temps, exe, logs,
   `ScreenShot/`, `*versions_remote*` and `VideoAssets/*.tmp`). The whole plan is
   built before the first delete.
@@ -821,7 +827,11 @@ cleanup, while no marker, mirror or version claim is published. Under the flag, 
 block, so a byte-intact install with stale or missing markers is not clean.
 The existing byte/file ceilings also bound persistent bytes — they cannot be
 bypassed by that download path. The markers and root `pkg_version` are kept by
-the purge on every run, flag or no flag. The two delivery paths and their design are
+the purge on every run, flag or no flag. A plain purge-enabled run (no flag, hence
+no dispatcher request) also reads the mirrors above from disk and keeps both
+placements of every row they list, so hotfix files from an earlier run survive a
+later plain cleanup; the flag remains the way to protect the *live* hotfix set.
+The two delivery paths and their design are
 linked from the `--with-persistent` row of the flag table above; they are stated once there.
 
 **Manual verification (operator step, not a repository test).** With a real
