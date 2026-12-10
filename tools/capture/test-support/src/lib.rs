@@ -508,7 +508,7 @@ fn bundle_source_key() -> String {
 /// for as long as it lives. That is what bounds the cache safely: a stale
 /// revision is reclaimed only by taking its lock exclusively, which a live
 /// reader's shared lock refuses, so reclamation can never delete the tree
-/// a parallel test process is reading (see [`sweep_stale_bundles`]). The
+/// a parallel test process is reading (see `sweep_stale_bundles`). The
 /// lock file itself is never removed, so the lock a handle holds is always
 /// the one reachable by pathname.
 pub struct SharedBundle {
@@ -697,7 +697,7 @@ fn sweep_stale_bundles(root: &Path, current_key: &str) {
 /// capture applies to it unchanged.
 ///
 /// The returned handle holds the revision's lock **shared** until it
-/// drops, which is what lets [`sweep_stale_bundles`] bound the cache
+/// drops, which is what lets `sweep_stale_bundles` bound the cache
 /// without ever deleting a tree a parallel process is still reading.
 pub fn shared_bundle(variant: BundleVariant) -> SharedBundle {
     let key = format!("gircap-shared-{}-{}", variant.key(), bundle_source_key());
