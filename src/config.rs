@@ -228,8 +228,10 @@ pub struct RunCtx {
 /// `source` names where the value came from (a flag like `--hyp-base`, or an
 /// environment variable like `GIRPR_HYP_BASE`) so the refusal names it. An
 /// empty or whitespace-only value, a relative or unparsable one, a non-http(s)
-/// scheme, and a missing host are all errors here — at the point the value
-/// enters — rather than a client-construction failure deep in a run.
+/// scheme, a missing host, a port no server listens on, and a query or
+/// fragment (the API path and query are appended to the base, so either would
+/// corrupt every request URL built from it) are all errors here — at the point
+/// the value enters — rather than a client or request failure deep in a run.
 pub(crate) fn validate_endpoint_base(source: &str, raw: &str) -> anyhow::Result<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -247,6 +249,15 @@ pub(crate) fn validate_endpoint_base(source: &str, raw: &str) -> anyhow::Result<
         anyhow::bail!(
             "{source} {trimmed:?} has no host: want an absolute http:// or https:// base URL"
         );
+    }
+    if url.query().is_some() || url.fragment().is_some() {
+        anyhow::bail!(
+            "{source} {trimmed:?} must be a base URL without a query or fragment: \
+             the API path and query are appended to it"
+        );
+    }
+    if url.port() == Some(0) {
+        anyhow::bail!("{source} {trimmed:?} has port 0, which no server listens on");
     }
     Ok(trimmed.to_string())
 }
@@ -415,6 +426,11 @@ mod tests {
             "ftp://127.0.0.1:9/hyp",
             "http://",
             "https://:8080/hyp",
+            // A query or fragment in the base would corrupt the appended API
+            // path/query; port 0 is a port no server listens on.
+            "http://127.0.0.1:9/hyp?x=1",
+            "http://127.0.0.1:9/hyp#frag",
+            "http://127.0.0.1:0/hyp",
         ] {
             let err = validate_endpoint_base("--hyp-base", invalid)
                 .expect_err(&format!("{invalid:?} must be refused"));

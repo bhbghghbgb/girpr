@@ -586,6 +586,12 @@ fn invalid_endpoint_bases_exit_one_fast_and_name_their_source() {
             &[("GIRPR_SOPHON_BASE", "   ")],
             &["GIRPR_SOPHON_BASE", "must not be empty"],
         ),
+        (
+            "query-bearing --hyp-base flag",
+            &["--hyp-base", "http://127.0.0.1:9/hyp?x=1"],
+            &[],
+            &["--hyp-base", "without a query or fragment"],
+        ),
     ];
     for (label, extra, env, needles) in cases {
         let mut command =
