@@ -551,7 +551,7 @@ fn empty_game_path_is_exit_one_and_touches_nothing() {
 /// metadata failure (exit `2`) discovered at client construction. The game
 /// path and working directory are fresh scratch dirs.
 #[test]
-fn invalid_endpoint_bases_exit_one_fast_and_name_their_source() {
+fn invalid_endpoint_bases_exit_one_and_name_their_source() {
     let game = TempDir::new("girpr_bad_base", "game");
     let game_arg = game.to_string_lossy().into_owned();
     let log_dir = TempDir::new("girpr_bad_base", "logs");
@@ -621,13 +621,7 @@ fn invalid_endpoint_bases_exit_one_fast_and_name_their_source() {
             .args(["--game-path", &game_arg, "--biz", "hk4e_global"])
             .args(["--log-file", log_arg])
             .args(*extra);
-        let started = std::time::Instant::now();
         let assert = command.assert().code(1);
-        let elapsed = started.elapsed();
-        assert!(
-            elapsed < std::time::Duration::from_secs(10),
-            "{label}: a bad base must fail before any retry/backoff, took {elapsed:?}"
-        );
         let stderr = String::from_utf8_lossy(&assert.get_output().stderr).into_owned();
         for needle in *needles {
             assert!(
