@@ -827,11 +827,20 @@ fn materialize_defaults_beside_the_bundle() {
     let b = Bundle::build("beside");
     // The tool picks this path itself when `--out` is absent, so the assertion
     // can only be made against it. It is a *sibling* of the bundle root, hence a
-    // guard of its own: the bundle's guard does not own it.
-    let out = TempDir::at(b.root.with_file_name(format!(
+    // guard of its own: the bundle's guard does not own it. `TempDir::at`
+    // removes whatever is at the path it is given, so prove first that the
+    // path is inside the scratch tree this test owns — a sibling of a root
+    // that is itself inside the scratch — before handing it over.
+    let beside = b.root.with_file_name(format!(
         "{}-materialized",
         b.root.file_name().unwrap().to_string_lossy()
-    )));
+    ));
+    assert!(
+        beside.starts_with(b.scratch.as_ref()),
+        "the chosen path is inside the tree this test owns: {}",
+        beside.display()
+    );
+    let out = TempDir::at(beside);
     let plan = gircap::config::MaterializePlan {
         artifact: b.root.to_path_buf(),
         out: None,

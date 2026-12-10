@@ -484,9 +484,19 @@ fn bundle_source_key() -> String {
 /// must change a document copies the tree into its own scratch first. It is
 /// kept under [`girpr_tempdir::root`] so a leftover from a killed run is
 /// recognisable as this project's, and it is reused across runs rather than
-/// deleted — removal is what would race with a process still reading it.
+/// deleted on drop — removal is what would race with a process still
+/// reading it.
+///
+/// The returned handle holds a **shared lock** on the revision's lock file
+/// for as long as it lives. That is what bounds the cache safely: a stale
+/// revision is reclaimed only by taking its lock exclusively, which a live
+/// reader's shared lock refuses, so reclamation can never delete the tree
+/// a parallel test process is reading (see [`sweep_stale_bundles`]).
 pub struct SharedBundle {
     bundle: PathBuf,
+    /// The shared lock held for this revision; released when the handle drops.
+    #[allow(dead_code)]
+    lock: std::fs::File,
 }
 
 impl Deref for SharedBundle {
@@ -503,11 +513,158 @@ impl AsRef<Path> for SharedBundle {
     }
 }
 
+/// Every shared-bundle tree and lock file lives directly under the temp
+/// root, named by this prefix plus its key.
+const SHARED_BUNDLE_PREFIX: &str = "gircap-shared-";
+
+/// How many stale sibling revisions survive a sweep besides the current
+/// one. Keeping the newest few bounds the cache at this many trees per
+/// variant plus the current one, and gives a still-running older binary —
+/// which predates readers holding shared locks — a grace set no sweep
+/// touches even before the lock check.
+const STALE_SIBLINGS_KEPT: usize = 2;
+
+/// Whether the tree at `dir` is a finished capture: `checksums.json` is
+/// written in close-out, after every other document and after the tree is
+/// assembled, so its presence beside the manifest means the capture
+/// finished. A tree with a manifest but no checksums is one a builder died
+/// halfway through.
+fn bundle_complete(dir: &Path) -> bool {
+    dir.join("MANIFEST.json").is_file() && dir.join("verify/checksums.json").is_file()
+}
+
+/// Prove `dir` is this cache's own tree — a non-symlink directory directly
+/// under `root` whose name is `key` — before anything deletes it.
+///
+/// The paths this cache removes are built from the root and a key derived
+/// from the variant and the source fingerprint, so a path without exactly
+/// that shape is not this cache's to remove. Refusing loudly here is what
+/// keeps a future path-computation mistake from deleting some other tree
+/// that happens to sit where the cache expected its own.
+fn assert_cache_tree(root: &Path, key: &str, dir: &Path) {
+    let shaped = dir.parent() == Some(root)
+        && dir.file_name().is_some_and(|n| n == key)
+        && key.starts_with(SHARED_BUNDLE_PREFIX)
+        && std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_dir());
+    assert!(
+        shaped,
+        "refusing to remove {}: not a shared-bundle tree of this cache under {}",
+        dir.display(),
+        root.display()
+    );
+}
+
+/// Which of `candidates` are stale: all but the `keep` newest by
+/// modification time, with the name as a deterministic tie-break. An
+/// unreadable mtime sorts oldest, so an unmeasurable revision is reclaimed
+/// before a measurably recent one.
+fn stale_siblings(
+    candidates: &[(String, Option<std::time::SystemTime>)],
+    keep: usize,
+) -> Vec<String> {
+    let mut sorted: Vec<&(String, Option<std::time::SystemTime>)> = candidates.iter().collect();
+    sorted.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
+    sorted
+        .into_iter()
+        .skip(keep)
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
+/// Open `lock` (which this process does not create) and take its exclusive
+/// lock without blocking. `Some(guard)` only when nobody holds the lock in
+/// either mode: no publisher holds it exclusively, and no live reader
+/// holds it shared — those two facts are the whole safety argument for
+/// deleting the tree the lock belongs to.
+fn try_lock_unused(lock: &Path) -> Option<std::fs::File> {
+    let guard = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(lock)
+        .ok()?;
+    guard.try_lock_exclusive().ok()?;
+    Some(guard)
+}
+
+/// Reclaim stale shared-bundle revisions under `root`, keeping
+/// `current_key` and the newest [`STALE_SIBLINGS_KEPT`] siblings.
+///
+/// Concurrency: `cargo nextest` runs test processes in parallel, and a
+/// sweep must never delete a tree another process is using. A revision is
+/// removed only while this process holds its lock **exclusively** (see
+/// [`try_lock_unused`]): a publisher holds that lock exclusively while
+/// building, and every returned [`SharedBundle`] holds it shared while its
+/// owner may still read, so either holder makes the try-lock fail and the
+/// revision survives. A process that has opened a revision's lock file but
+/// not yet locked it is not harmed either — it re-checks completeness
+/// under the lock it then takes and rebuilds what the sweep removed.
+/// Lock files whose tree is already gone are reclaimed the same way, so
+/// the lock litter is bounded with the trees.
+fn sweep_stale_bundles(root: &Path, current_key: &str) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    let mut candidates: Vec<(String, Option<std::time::SystemTime>)> = Vec::new();
+    let mut orphan_locks: Vec<String> = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(stem) = name.strip_suffix(".lock") else {
+            if !name.starts_with(SHARED_BUNDLE_PREFIX) || name == current_key {
+                continue;
+            }
+            // A directory with no lock file is not a published revision —
+            // it is a builder's staging tree, possibly live in another
+            // process — and never enters the ranking.
+            let lock = root.join(format!("{name}.lock"));
+            if std::fs::symlink_metadata(&lock).is_err() {
+                continue;
+            }
+            let modified = std::fs::symlink_metadata(entry.path())
+                .ok()
+                .filter(|m| m.file_type().is_dir())
+                .and_then(|m| m.modified().ok());
+            if modified.is_some() {
+                candidates.push((name, modified));
+            }
+            continue;
+        };
+        if stem.starts_with(SHARED_BUNDLE_PREFIX)
+            && stem != current_key
+            && std::fs::symlink_metadata(root.join(stem)).is_err()
+        {
+            orphan_locks.push(stem.to_string());
+        }
+    }
+
+    for name in stale_siblings(&candidates, STALE_SIBLINGS_KEPT) {
+        let lock = root.join(format!("{name}.lock"));
+        let Some(guard) = try_lock_unused(&lock) else {
+            continue;
+        };
+        let dir = root.join(&name);
+        assert_cache_tree(root, &name, &dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_file(&lock);
+        let _ = guard.unlock();
+    }
+    for stem in orphan_locks {
+        let lock = root.join(format!("{stem}.lock"));
+        if let Some(guard) = try_lock_unused(&lock) {
+            let _ = std::fs::remove_file(&lock);
+            let _ = guard.unlock();
+        }
+    }
+}
+
 /// Return the on-disk bundle for `variant`, capturing it first if nobody has.
 ///
 /// The tree has the same shape as any default capture against
 /// [`World::all_shapes`], so every assertion that reads a document from a
 /// capture applies to it unchanged.
+///
+/// The returned handle holds the revision's lock **shared** until it
+/// drops, which is what lets [`sweep_stale_bundles`] bound the cache
+/// without ever deleting a tree a parallel process is still reading.
 pub fn shared_bundle(variant: BundleVariant) -> SharedBundle {
     let key = format!("gircap-shared-{}-{}", variant.key(), bundle_source_key());
     let root = girpr_tempdir::root();
@@ -515,56 +672,92 @@ pub fn shared_bundle(variant: BundleVariant) -> SharedBundle {
     let dir = root.join(&key);
     let lock = root.join(format!("{key}.lock"));
 
-    // A lock file is only a handle to lock; its bytes are never read or
-    // written. `truncate(false)` is explicit so reopening never disturbs a
-    // process that already holds the lock.
-    let guard = std::fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(&lock)
-        .unwrap_or_else(|e| panic!("open {}: {e}", lock.display()));
-    guard
-        .lock_exclusive()
-        .unwrap_or_else(|e| panic!("lock {}: {e}", lock.display()));
+    sweep_stale_bundles(&root, &key);
 
-    // `checksums.json` is written in close-out, after every other document and
-    // after the tree is assembled: its presence means the capture finished.
-    // A tree with a manifest but no checksums is one a builder died halfway
-    // through, and is safe to clear while holding the lock.
-    let complete =
-        dir.join("MANIFEST.json").is_file() && dir.join("verify/checksums.json").is_file();
-    if !complete {
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir)
-                .unwrap_or_else(|e| panic!("clear {}: {e}", dir.display()));
+    // Re-loop until this process holds the tree under a lock while it is
+    // complete. Two seats: the publisher's, held exclusively while a
+    // missing or half-built tree is (re)captured and published; and the
+    // reader's, held shared for the returned handle's lifetime. The
+    // hand-off between them re-checks completeness, because a sweep may
+    // reclaim the tree in the gap — a reclaimed tree is simply rebuilt.
+    loop {
+        // A lock file is only a handle to lock; its bytes are never read or
+        // written. `truncate(false)` is explicit so reopening never disturbs
+        // a process that already holds the lock.
+        let guard = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock)
+            .unwrap_or_else(|e| panic!("open {}: {e}", lock.display()));
+
+        if guard.try_lock_exclusive().is_ok() {
+            if !bundle_complete(&dir) {
+                if std::fs::symlink_metadata(&dir).is_ok() {
+                    // No reader can hold this revision — this process holds
+                    // its lock exclusively — and the path is provably this
+                    // cache's own before anything is removed.
+                    assert_cache_tree(&root, &key, &dir);
+                    std::fs::remove_dir_all(&dir)
+                        .unwrap_or_else(|e| panic!("clear {}: {e}", dir.display()));
+                }
+                let staging = TempDir::new("gircap-shared", variant.key());
+                let out = staging.join("artifacts");
+                let mock = Mock::in_memory(World::all_shapes());
+                let out_arg = out.to_string_lossy().into_owned();
+                let mut argv: Vec<String> = vec![
+                    "capture".into(),
+                    "--out".into(),
+                    out_arg,
+                    "--hyp-base".into(),
+                    mock.hyp_base(),
+                    "--sophon-base".into(),
+                    mock.sophon_base(),
+                ];
+                argv.extend(variant.extra().iter().map(|s| s.to_string()));
+                let borrowed: Vec<&str> = argv.iter().map(|s| s.as_str()).collect();
+                capture_ok(&borrowed, Some(mock.transport()));
+                drop(mock);
+                let built = find_bundle(&out);
+                std::fs::rename(&built, &dir).unwrap_or_else(|e| {
+                    panic!("publish {} to {}: {e}", built.display(), dir.display())
+                });
+            }
+            guard
+                .unlock()
+                .unwrap_or_else(|e| panic!("unlock {}: {e}", lock.display()));
+            guard
+                .lock_shared()
+                .unwrap_or_else(|e| panic!("lock {}: {e}", lock.display()));
+            if bundle_complete(&dir) {
+                return SharedBundle {
+                    bundle: dir,
+                    lock: guard,
+                };
+            }
+            guard
+                .unlock()
+                .unwrap_or_else(|e| panic!("unlock {}: {e}", lock.display()));
+            continue;
         }
-        let staging = TempDir::new("gircap-shared", variant.key());
-        let out = staging.join("artifacts");
-        let mock = Mock::in_memory(World::all_shapes());
-        let out_arg = out.to_string_lossy().into_owned();
-        let mut argv: Vec<String> = vec![
-            "capture".into(),
-            "--out".into(),
-            out_arg,
-            "--hyp-base".into(),
-            mock.hyp_base(),
-            "--sophon-base".into(),
-            mock.sophon_base(),
-        ];
-        argv.extend(variant.extra().iter().map(|s| s.to_string()));
-        let borrowed: Vec<&str> = argv.iter().map(|s| s.as_str()).collect();
-        capture_ok(&borrowed, Some(mock.transport()));
-        drop(mock);
-        let built = find_bundle(&out);
-        std::fs::rename(&built, &dir)
-            .unwrap_or_else(|e| panic!("publish {} to {}: {e}", built.display(), dir.display()));
-    }
 
-    guard
-        .unlock()
-        .unwrap_or_else(|e| panic!("unlock {}: {e}", lock.display()));
-    SharedBundle { bundle: dir }
+        // Another process is publishing this revision or a reader holds it:
+        // wait for a shared lock, then trust only a tree that is complete
+        // under it. An incomplete tree here means the publisher died or a
+        // sweep reclaimed it, so loop around and take the publisher's seat.
+        guard
+            .lock_shared()
+            .unwrap_or_else(|e| panic!("lock {}: {e}", lock.display()));
+        if bundle_complete(&dir) {
+            return SharedBundle {
+                bundle: dir,
+                lock: guard,
+            };
+        }
+        guard
+            .unlock()
+            .unwrap_or_else(|e| panic!("unlock {}: {e}", lock.display()));
+    }
 }
 
 /// Run `capture` in-process and require it to succeed. Only the healthy
@@ -2397,5 +2590,141 @@ mod tests {
                 dir.display()
             );
         }
+    }
+
+    /// Stale selection is a pure ranking: the newest `keep` by mtime
+    /// survive (the name breaks ties deterministically), an unreadable
+    /// mtime ranks oldest, and the rest are stale.
+    #[test]
+    fn stale_selection_keeps_the_newest_and_ranks_the_unmeasurable_oldest() {
+        use std::time::{Duration, UNIX_EPOCH};
+        let at = |secs: u64| Some(UNIX_EPOCH + Duration::from_secs(secs));
+        let candidates = vec![
+            ("gircap-shared-default-5-a".to_string(), at(10)),
+            ("gircap-shared-default-5-b".to_string(), at(30)),
+            ("gircap-shared-default-5-c".to_string(), at(20)),
+            ("gircap-shared-default-5-d".to_string(), None),
+            ("gircap-shared-default-5-e".to_string(), at(30)),
+        ];
+        // Newest first: e and b (tied at 30, name breaks it), then c.
+        assert_eq!(
+            stale_siblings(&candidates, 2),
+            [
+                "gircap-shared-default-5-c",
+                "gircap-shared-default-5-a",
+                "gircap-shared-default-5-d",
+            ]
+        );
+        assert!(stale_siblings(&candidates, 99).is_empty());
+    }
+
+    /// A path is refused for removal unless it is provably this cache's
+    /// own tree under the root: a same-named tree elsewhere, or a
+    /// differently-named one under the root, is not the cache's to delete.
+    #[test]
+    fn removal_refuses_a_path_that_is_not_the_caches_own_tree() {
+        let scratch = TempDir::new("gircap-inputs-key", "not-ours");
+        let root = scratch.join("root");
+        let key = "gircap-shared-default-5-aaaa-1111";
+        let ours = root.join(key);
+        std::fs::create_dir_all(&ours).expect("create the cache tree");
+        assert_cache_tree(&root, key, &ours);
+
+        let elsewhere = scratch.join(key);
+        std::fs::create_dir_all(&elsewhere).expect("create the lookalike");
+        let refused = std::panic::catch_unwind(|| assert_cache_tree(&root, key, &elsewhere));
+        assert!(
+            refused.is_err(),
+            "a same-named tree outside the root is refused"
+        );
+
+        let other = root.join("girpr_it-other-1");
+        std::fs::create_dir_all(&other).expect("create the other tree");
+        let refused =
+            std::panic::catch_unwind(|| assert_cache_tree(&root, "girpr_it-other-1", &other));
+        assert!(
+            refused.is_err(),
+            "a tree without the cache prefix is refused"
+        );
+    }
+
+    /// The sweep leaves exactly the kept set: the current revision, the
+    /// newest stale siblings, any revision another holder's lock protects,
+    /// and anything that is not a published revision at all. An unlocked
+    /// stale revision and an orphan lock file are reclaimed.
+    #[test]
+    fn the_sweep_leaves_exactly_the_kept_set() {
+        let scratch = TempDir::new("gircap-inputs-key", "sweep");
+        let root = scratch.join("root");
+        std::fs::create_dir_all(&root).expect("create the root");
+
+        let current = "gircap-shared-default-5-current-1111";
+        let make_revision = |name: &str| {
+            std::fs::create_dir_all(root.join(name)).expect("create a revision");
+            std::fs::write(root.join(format!("{name}.lock")), b"").expect("its lock file");
+        };
+        make_revision(current);
+        // Created oldest-to-newest; a name tie-break in the same direction
+        // keeps the expectation independent of mtime granularity.
+        let in_use = "gircap-shared-default-5-a-inuse";
+        let stale = "gircap-shared-default-5-b-stale";
+        let kept_newer = "gircap-shared-default-5-c-kept";
+        let kept_newest = "gircap-shared-default-5-d-kept";
+        for name in [in_use, stale, kept_newer, kept_newest] {
+            make_revision(name);
+        }
+        // Not published revisions: a staging tree with no lock file, and a
+        // scratch tree that is not this cache's at all.
+        let staging = "gircap-shared-default-staging";
+        std::fs::create_dir_all(root.join(staging)).expect("create the staging tree");
+        let scratch_tree = "girpr_it-offline-beside";
+        std::fs::create_dir_all(root.join(scratch_tree)).expect("create the scratch tree");
+        // Orphan locks: one unlocked, one held.
+        let orphan = "gircap-shared-default-5-z-orphan";
+        std::fs::write(root.join(format!("{orphan}.lock")), b"").expect("orphan lock");
+        let held_orphan = "gircap-shared-default-5-y-heldorphan";
+        std::fs::write(root.join(format!("{held_orphan}.lock")), b"").expect("held orphan lock");
+
+        // A live reader holds the in-use revision (and a publisher the
+        // held orphan's lock) — the locks are taken here, in this process,
+        // exactly as a parallel test process would take them.
+        let in_use_lock =
+            std::fs::File::open(root.join(format!("{in_use}.lock"))).expect("open the in-use lock");
+        in_use_lock.lock_shared().expect("hold it shared");
+        let held_lock = std::fs::File::open(root.join(format!("{held_orphan}.lock")))
+            .expect("open the held orphan lock");
+        held_lock.lock_exclusive().expect("hold it exclusive");
+
+        sweep_stale_bundles(&root, current);
+
+        for kept in [
+            current,
+            kept_newer,
+            kept_newest,
+            in_use,
+            staging,
+            scratch_tree,
+        ] {
+            assert!(root.join(kept).is_dir(), "{kept} must survive the sweep");
+        }
+        assert!(
+            !root.join(stale).exists(),
+            "the unlocked stale revision is reclaimed"
+        );
+        assert!(
+            !root.join(format!("{stale}.lock")).exists(),
+            "its lock file goes with it"
+        );
+        assert!(
+            !root.join(format!("{orphan}.lock")).exists(),
+            "an unlocked orphan lock is reclaimed"
+        );
+        assert!(
+            root.join(format!("{held_orphan}.lock")).exists(),
+            "a held orphan lock survives while its holder lives"
+        );
+
+        drop(held_lock);
+        drop(in_use_lock);
     }
 }
