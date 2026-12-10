@@ -1433,28 +1433,35 @@ pub fn store(
         rels.iter().map(|(rel, _)| rel.as_str()).collect()
     });
     let queued: HashSet<&str> = session.dropped_rows.iter().map(String::as_str).collect();
+    // Every recorded row whose proving identity does not survive unchanged
+    // into this record. A fresh session counts every row already at the
+    // path, even one whose subsystem digest is unchanged: the discard that
+    // preceded it may have failed or the file may have been swapped in
+    // since prepare, and a fresh record must never inherit rows this run
+    // did not prove.
+    let stale: HashSet<&str> = existing_rows
+        .iter()
+        .filter(|(_, row)| {
+            fresh_session
+                || !matches!(
+                    (
+                        recorded_by_key.get(&row.subsystem),
+                        present.get(&row.subsystem),
+                    ),
+                    (Some(recorded), Some(fresh)) if recorded == fresh,
+                )
+        })
+        .map(|(rel, _)| rel.as_str())
+        .collect();
+    // Rows re-proved by the recorder are rewritten with a fresh stat by the
+    // recorder loop below, and rows the plan phase queued are removed by
+    // the queue, so neither is swept here.
     let swept: Vec<String> = existing_rows
         .iter()
-        .filter(|(rel, row)| {
-            if reproved.contains(rel.as_str()) || queued.contains(rel.as_str()) {
-                return false;
-            }
-            // A fresh session clears every row already at the path, even
-            // one whose subsystem digest is unchanged: the discard that
-            // preceded it may have failed or the file may have been swapped
-            // in since prepare, and a fresh record must never inherit rows
-            // this run did not prove. Rows re-proved above are rewritten
-            // with a fresh stat by the recorder loop below.
-            if fresh_session {
-                return true;
-            }
-            !matches!(
-                (
-                    recorded_by_key.get(&row.subsystem),
-                    present.get(&row.subsystem),
-                ),
-                (Some(recorded), Some(fresh)) if recorded == fresh,
-            )
+        .filter(|(rel, _)| {
+            stale.contains(rel.as_str())
+                && !reproved.contains(rel.as_str())
+                && !queued.contains(rel.as_str())
         })
         .map(|(rel, _)| rel.clone())
         .collect();
@@ -1507,10 +1514,19 @@ pub fn store(
             for (rel, subsystem) in rels {
                 // The install lock is held across this whole function: a rel
                 // that cannot be resolved or has vanished is not recorded.
-                let Ok(path) = util::contained_join(game_dir, rel) else {
-                    continue;
-                };
-                let Ok(stat) = std::fs::metadata(path) else {
+                let stat = util::contained_join(game_dir, rel)
+                    .ok()
+                    .and_then(|path| std::fs::metadata(path).ok());
+                let Some(stat) = stat else {
+                    // The sweep above spared this row only because the
+                    // recorder re-proved it, expecting the rewrite below to
+                    // replace it with a fresh stat. When that stat cannot be
+                    // taken the rewrite never happens, so a stale row whose
+                    // proving identity rolled or is gone must be removed
+                    // here rather than survive beside the new digest.
+                    if stale.contains(rel.as_str()) {
+                        w.remove_file(rel)?;
+                    }
                     continue;
                 };
                 w.put_file(
@@ -2532,6 +2548,86 @@ mod tests {
                 identity(ManifestFamily::Chunk, "zh-cn", "d2"),
             ],
             "the new digest is recorded in the same commit as the drop"
+        );
+    }
+
+    /// A re-proved row is spared by the sweep only because the recorder loop
+    /// rewrites it with a fresh stat. If that stat cannot be taken (the
+    /// file vanished since its gate), there is no rewrite, and a row whose
+    /// proving manifest rolled must not survive beside the new digest.
+    #[test]
+    fn store_removes_a_rolled_row_it_could_not_restat() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_session", "manifest_rolled_restat");
+        let game_dir = scratch.as_ref().to_path_buf();
+        let ctx = ctx_default(game_dir.clone());
+        let m = meta(None);
+        let row = |subsystem: &str| VerifiedRow {
+            rec: VerifiedRec {
+                size: 1,
+                mtime_ns: 2,
+            },
+            subsystem: subsystem.to_owned(),
+        };
+        {
+            let mut db = StateDb::open_create(&game_dir).unwrap();
+            let mut w = db.begin_write().unwrap();
+            w.put_manifest(&identity(ManifestFamily::Chunk, "en-us", "d1"))
+                .unwrap();
+            w.put_manifest(&identity(ManifestFamily::Chunk, "zh-cn", "d2"))
+                .unwrap();
+            w.put_file("en.dat", row("chunk:en-us")).unwrap();
+            w.put_file("zh.dat", row("chunk:zh-cn")).unwrap();
+            w.commit().unwrap();
+        }
+
+        // Both rows were re-proved this run, but neither file can be
+        // stat'd at store time: no file is created for either rel.
+        let mut owner_map = HashMap::new();
+        owner_map.insert("en.dat".to_owned(), "chunk:en-us".to_owned());
+        owner_map.insert("zh.dat".to_owned(), "chunk:zh-cn".to_owned());
+        let rec: Recorder = Arc::new(Mutex::new(SessionRecorder::new(owner_map)));
+        note_outcome(Some(&rec), "en.dat", RecorderOutcome::Repaired);
+        note_outcome(Some(&rec), "zh.dat", RecorderOutcome::Repaired);
+
+        let mut reuse = Session::new(state_path(&game_dir));
+        reuse.mode = SessionMode::Reuse {
+            files: Vec::new(),
+            session_end_ns: 1,
+        };
+        reuse.fingerprint = Some(fingerprint_of(&ctx));
+        reuse.manifest_rolled = true;
+        let fresh = ManifestObservations {
+            chunk: vec![
+                identity(ManifestFamily::Chunk, "en-us", "d1-rolled"),
+                identity(ManifestFamily::Chunk, "zh-cn", "d2"),
+            ],
+            ..ManifestObservations::default()
+        };
+        store(
+            &ctx,
+            &reuse,
+            Some(rec),
+            &m,
+            &TargetObservations::default(),
+            &fresh,
+            &game_dir,
+        )
+        .unwrap()
+        .expect("a reused session stores");
+
+        let db = StateDb::open_existing(&game_dir).unwrap();
+        assert_eq!(
+            db.snapshot_files().unwrap(),
+            vec![("zh.dat".to_owned(), row("chunk:zh-cn"))],
+            "the rolled row that could not be restated is gone beside the new \
+             digest; the unchanged manifest's row is untouched"
+        );
+        assert!(
+            db.snapshot_manifests()
+                .unwrap()
+                .iter()
+                .any(|id| id.digest == "d1-rolled"),
+            "the new digest is recorded in the same commit"
         );
     }
 
