@@ -96,16 +96,7 @@ impl Lock {
         // open handle and its OS lock are what exclude. A file we did not
         // create is only rewritten when its body is already one of ours; an
         // arbitrary file (or a symlink target) is never truncated.
-        if may_write_body(&path, &mut file, created)? {
-            let body = format!(
-                "pid={}\nstarted={}\n",
-                std::process::id(),
-                girpr_time::rfc3339_now()
-            );
-            if file.set_len(0).is_ok() && file.seek(SeekFrom::Start(0)).is_ok() {
-                let _ = file.write_all(body.as_bytes());
-            }
-        }
+        write_body(&path, &mut file, created)?;
         Ok(Lock { path, file })
     }
 
@@ -264,6 +255,62 @@ fn may_write_body(path: &Path, file: &mut File, created: bool) -> Result<bool> {
         _ => return Ok(false),
     }
     Ok(true)
+}
+
+/// Write the lock body as one guarded sequence: check, truncate through the
+/// verified handle, then re-verify.
+///
+/// The body is formatted before the check so the check and the truncate are
+/// adjacent syscalls, and [`verify_body_still_ours`] runs after the write so
+/// a second name (or a swapped path) that appeared during the write refuses
+/// the run instead of leaving this holder's pid body reachable under a name
+/// the guard never approved. A name created in the narrow window between the
+/// check and the truncate still receives the write before the re-verify can
+/// see it; the re-verify at least refuses to proceed as the single writer,
+/// and creating such a name needs write access to the directory the lock
+/// file lives in.
+fn write_body(path: &Path, file: &mut File, created: bool) -> Result<()> {
+    let body = format!(
+        "pid={}\nstarted={}\n",
+        std::process::id(),
+        girpr_time::rfc3339_now()
+    );
+    if !may_write_body(path, file, created)? {
+        return Ok(());
+    }
+    if file.set_len(0).is_ok() && file.seek(SeekFrom::Start(0)).is_ok() {
+        let _ = file.write_all(body.as_bytes());
+    }
+    verify_body_still_ours(path, file)
+}
+
+/// Re-read the handle and the path after a body write.
+///
+/// The handle must still name a regular file with exactly one name, and —
+/// where both sides can report an identity — the path must still name that
+/// same file without following a reparse point. Facts a platform cannot
+/// report are skipped here: [`may_write_body`] already declined to write on
+/// an existing file when they were missing, and a file this call created is
+/// the one case with nothing to compare against.
+fn verify_body_still_ours(path: &Path, file: &File) -> Result<()> {
+    let open = girpr_fs_identity::handle_facts(file)
+        .with_context(|| format!("inspect open lock file {}", path.display()))?;
+    if let Some(names) = open.links
+        && names != 1
+    {
+        return Err(unexpected_names(path, names));
+    }
+    if let Some(other) = path_facts(path)
+        && let (Some(open), Some(other)) = (open.identity, other.identity)
+        && open != other
+    {
+        bail!(
+            "lock file {} no longer names the file that was opened; refusing to \
+             overwrite a file the path check was meant to protect",
+            path.display()
+        );
+    }
+    Ok(())
 }
 
 /// The refusal for a lock file with an unexpected number of names.
@@ -636,6 +683,62 @@ mod tests {
             std::fs::read(&target).expect("the other name is still there"),
             b"this is not a lock body"
         );
+    }
+
+    #[test]
+    fn a_hard_link_added_after_the_check_is_refused_before_any_write() {
+        // The guard's check and the truncate are separate steps, so a second
+        // name created between them must be caught when the write runs its
+        // own check — before anything is written through the shared file.
+        let dir = girpr_tempdir::TempDir::new("girpr_test_lock", "link_window");
+        let path = lock_path(&dir).expect("the install dir canonicalizes");
+        let _clean = LockFileGuard::new(path.clone());
+        let body = b"pid=1\nstarted=2000-01-01T00:00:00Z\n";
+        std::fs::write(&path, body).unwrap();
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .expect("open the lock file");
+        assert!(
+            may_write_body(&path, &mut file, false).expect("the first check passes"),
+            "one name and our body look writable"
+        );
+        let other = dir.join("user-written.txt");
+        std::fs::hard_link(&path, &other).expect("create the second name in the window");
+
+        let err = write_body(&path, &mut file, false)
+            .expect_err("the write's own check refuses the second name");
+        let msg = format!("{err:#}");
+        assert!(msg.contains("hard links"), "{msg}");
+        assert_eq!(
+            std::fs::read(&other).expect("the other name is still there"),
+            body,
+            "nothing was written through the shared file"
+        );
+    }
+
+    #[test]
+    fn a_fresh_file_that_gains_a_second_name_is_refused_after_the_write() {
+        // A file this call created skips the pre-write identity check, so the
+        // post-write re-verify is what refuses a second name that appeared
+        // while the body was being written.
+        let dir = girpr_tempdir::TempDir::new("girpr_test_lock", "fresh_link");
+        let path = lock_path(&dir).expect("the install dir canonicalizes");
+        let _clean = LockFileGuard::new(path.clone());
+        std::fs::write(&path, b"").unwrap();
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .expect("open the lock file");
+        let other = dir.join("user-written.txt");
+        std::fs::hard_link(&path, &other).expect("create the second name");
+
+        let err =
+            write_body(&path, &mut file, true).expect_err("the re-verify refuses the second name");
+        let msg = format!("{err:#}");
+        assert!(msg.contains("hard links"), "{msg}");
     }
 
     /// A path that is swapped for a regular file after it was opened must not be
