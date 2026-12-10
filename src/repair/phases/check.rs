@@ -535,9 +535,13 @@ impl CheckOutcome {
 /// pairs one file's length with another file's timestamp. Like the scan's
 /// own stat, this follows symlinks (`std::fs::metadata`).
 enum StatFact {
-    /// The file exists; this is its length and modification time (`None`
-    /// when the metadata carried no modification time).
+    /// The file exists; this is whether it is a regular file, its length
+    /// and its modification time (`None` when the metadata carried no
+    /// modification time). The regular-file fact rides along so the shared
+    /// scan-reuse guard judges it, not this phase's construction of the
+    /// variant.
     Present {
+        regular: bool,
         len: u64,
         modified: Option<SystemTime>,
     },
@@ -568,6 +572,7 @@ impl CheckIo {
     const REAL: Self = Self {
         stat: |path| match std::fs::metadata(path) {
             Ok(m) if m.is_file() => StatFact::Present {
+                regular: m.is_file(),
                 len: m.len(),
                 modified: m.modified().ok(),
             },
@@ -620,7 +625,11 @@ fn check_one_with(
     // presence answer. It stays here: the gate knows only "there" and "not
     // there", and this phase keeps its own wording for the third case.
     let (observed_size, present_stat) = match (io.stat)(path) {
-        StatFact::Present { len, modified } => (Some(len), Some((len, modified))),
+        StatFact::Present {
+            regular,
+            len,
+            modified,
+        } => (Some(len), Some((regular, len, modified))),
         StatFact::Unreadable(e) => {
             return CheckOutcome::failed(CheckFailure::Unreadable(e.to_string()));
         }
@@ -647,9 +656,16 @@ fn check_one_with(
         DigestSource::Scanned {
             verdict,
             scanned_at,
-        } => present_stat.and_then(|(len, modified)| {
-            crate::repair::file::verdict_is_reusable(verdict, f, len, modified, *scanned_at)
-                .then_some(*verdict)
+        } => present_stat.and_then(|(regular, len, modified)| {
+            crate::repair::file::verdict_is_reusable(
+                verdict,
+                f,
+                regular,
+                len,
+                modified,
+                *scanned_at,
+            )
+            .then_some(*verdict)
         }),
         DigestSource::Read => None,
     };
@@ -1315,6 +1331,7 @@ mod tests {
             DigestSource::Read,
             CheckIo {
                 stat: |_| StatFact::Present {
+                    regular: true,
                     len: 4,
                     modified: None,
                 },
@@ -1435,6 +1452,7 @@ mod tests {
             DigestSource::Read,
             CheckIo {
                 stat: |_| StatFact::Present {
+                    regular: true,
                     len: 0,
                     modified: None,
                 },

@@ -100,7 +100,7 @@ use girpr_util_io::{PIECE, copy_within_bounded, scratch as scratch_buf, zero_bou
 
 use super::session::Recorder;
 #[cfg(test)]
-use super::session::{RecorderOutcome, note_outcome};
+use super::session::{RecorderOutcome, gate_snapshot_for, note_outcome};
 use crate::repair::scan::ScanReport;
 use girpr_chunk_verify::Verdict;
 use girpr_repair_plan::{FileId, LocalChunkMap, PlannedFile, RepairPlan, validate_chunk_ranges};
@@ -188,25 +188,32 @@ fn mtime_predates_scan(recorded: SystemTime, scanned_at: Option<SystemTime>) -> 
 /// The one guard shape both verdict consumers share: the repair writers (via
 /// [`reusable_verdict`]) and the check-only leaf, which may reuse a scan
 /// digest as its answer only while this holds. The caller supplies the stat
-/// facts from its own metadata call — length and modification time — so each
-/// consumer pairs the guard with the stat it already made: the in-place
-/// writer's open handle, the temp writer's and the check leaf's path stat.
-/// Both follow symlinks, which is what the scan's own `modified` stat did.
+/// facts from its own metadata call — regular-file-ness, length and
+/// modification time — so each consumer pairs the guard with the stat it
+/// already made: the in-place writer's open handle, the temp writer's and
+/// the check leaf's path stat. Every stat follows symlinks, which is what
+/// the scan's own `modified` stat did, so "regular file" is judged on the
+/// followed target everywhere.
 ///
-/// Reuse is deliberately conservative: a verdict for another chunk layout, a
-/// missing recorded mtime, a stat with no modification time, a length
-/// difference, any modification-time difference, or a recorded mtime too
-/// close to the scan start all mean "read it again". The coarse-timestamp
-/// residual and the clock-direction limits are the ones documented on
-/// [`reusable_verdict`]; this predicate is where they are applied, so the
-/// two consumers cannot drift apart on them.
+/// Reuse is deliberately conservative: a non-regular target, a verdict for
+/// another chunk layout, a missing recorded mtime, a stat with no
+/// modification time, a length difference, any modification-time
+/// difference, or a recorded mtime too close to the scan start all mean
+/// "read it again". The coarse-timestamp residual and the clock-direction
+/// limits are the ones documented on [`reusable_verdict`]; this predicate
+/// is where they are applied, so the two consumers cannot drift apart on
+/// them.
 pub(crate) fn verdict_is_reusable(
     verdict: &Verdict,
     file: &PlannedFile,
+    is_file: bool,
     len: u64,
     modified: Option<SystemTime>,
     scanned_at: Option<SystemTime>,
 ) -> bool {
+    if !is_file {
+        return false;
+    }
     if verdict.dest_ok.len() != file.chunks.len() || verdict.source_ok.len() != file.chunks.len() {
         return false;
     }
@@ -313,6 +320,7 @@ fn reusable_verdict<'a>(
     verdict_is_reusable(
         verdict,
         file,
+        metadata.is_file(),
         metadata.len(),
         metadata.modified().ok(),
         report.scanned_at,
@@ -503,7 +511,20 @@ async fn file_task(ctx: Arc<FileCtx>, idx: usize, total_files: usize) {
             Ok(Repaired::Stopped) => RecorderOutcome::Stopped,
             Err(_) => RecorderOutcome::Failed,
         };
-        note_outcome(ctx.recorder.as_ref(), &ctx.plan.files()[idx].rel, recorded);
+        // The same gate snapshot the production units take (see jobs): the
+        // store re-checks it rather than trusting a later stat.
+        let snapshot = match recorded {
+            RecorderOutcome::Skipped | RecorderOutcome::Repaired if ctx.recorder.is_some() => {
+                gate_snapshot_for(&ctx.game_dir, ctx.root.as_ref(), &ctx.plan.files()[idx].rel)
+            }
+            _ => None,
+        };
+        note_outcome(
+            ctx.recorder.as_ref(),
+            &ctx.plan.files()[idx].rel,
+            recorded,
+            snapshot,
+        );
         // One per-file total, at debug: a chunk line per chunk would drown the
         // log, and the phase's own duration is already on its completion line.
         tracing::debug!(

@@ -317,21 +317,36 @@ impl RecorderOutcome {
 /// lock, so an unflagged run behaves exactly as before.
 pub(crate) type Recorder = Arc<Mutex<SessionRecorder>>;
 
+/// One gated rel held by the recorder: its provenance subsystem and the
+/// stat snapshot taken when its gate passed.
+///
+/// The snapshot is what [`store`] re-checks before writing the row. Holding
+/// only the path would let the store record whatever the file happens to be
+/// when the store finally stats it — bytes this run never gated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RecordedGate {
+    subsystem: String,
+    snapshot: GateSnapshot,
+}
+
 /// Install-relative paths whose whole-file gate passed in this session, paired
-/// with the subsystem key of the manifest that proved each one.
+/// with the subsystem key of the manifest that proved each one and the stat
+/// snapshot taken at the gate.
 ///
 /// A row is a claim of verified bytes, so only [`RecorderOutcome::Skipped`] and
-/// [`RecorderOutcome::Repaired`] are accepted. The map dedupes: one rel earns
-/// one row no matter how many attempts proved it.
+/// [`RecorderOutcome::Repaired`] are accepted, and only with a snapshot: a
+/// gate whose file cannot be snapshotted (missing, non-regular, unknown
+/// mtime) earns no row. The map dedupes: one rel earns one row no matter how
+/// many attempts proved it, and the latest gate's snapshot wins.
 ///
 /// The recorder is built with the plan-phase owners map. A rel that has no
 /// owner is **skipped**, never stored with a guessed subsystem: that costs one
 /// extra verification next time, which is always safer than attributing a row
-/// to the wrong manifest. The call sites only pass a rel and an outcome;
-/// provenance is resolved here.
+/// to the wrong manifest. The call sites pass a rel, an outcome and the
+/// snapshot taken just after the gate; provenance is resolved here.
 #[derive(Debug, Default)]
 pub struct SessionRecorder {
-    rels: HashMap<String, String>,
+    rels: HashMap<String, RecordedGate>,
     owners: HashMap<String, String>,
 }
 
@@ -344,27 +359,47 @@ impl SessionRecorder {
         }
     }
 
-    /// Add `rel` only when its gate passed *and* the plan proved its owner;
-    /// every other outcome, and every unowned rel, is skipped.
-    pub fn note(&mut self, rel: impl Into<String>, outcome: RecorderOutcome) {
+    /// Add `rel` only when its gate passed, the plan proved its owner *and*
+    /// the gated file was snapshotted; every other outcome, every unowned
+    /// rel and every snapshot-less gate is skipped.
+    pub fn note(
+        &mut self,
+        rel: impl Into<String>,
+        outcome: RecorderOutcome,
+        snapshot: Option<GateSnapshot>,
+    ) {
         if !outcome.passed() {
             return;
         }
+        let Some(snapshot) = snapshot else {
+            return;
+        };
         let rel = rel.into();
         let Some(subsystem) = self.owners.get(&rel).cloned() else {
             return;
         };
-        self.rels.insert(rel, subsystem);
+        self.rels.insert(
+            rel,
+            RecordedGate {
+                subsystem,
+                snapshot,
+            },
+        );
     }
 }
 
 /// Fold one task outcome into the recorder, if this run has one.
-pub(crate) fn note_outcome(recorder: Option<&Recorder>, rel: &str, outcome: RecorderOutcome) {
+pub(crate) fn note_outcome(
+    recorder: Option<&Recorder>,
+    rel: &str,
+    outcome: RecorderOutcome,
+    snapshot: Option<GateSnapshot>,
+) {
     if let Some(recorder) = recorder {
         // A poisoned lock must not fail a run: a recovered guard only ever
         // holds successful rels.
         let mut guard = recorder.lock().unwrap_or_else(|e| e.into_inner());
-        guard.note(rel, outcome);
+        guard.note(rel, outcome, snapshot);
     }
 }
 
@@ -556,41 +591,53 @@ impl Session {
     }
 }
 
-/// Modification time as nanoseconds since the epoch (0 if unavailable or
-/// before the epoch).
+/// Modification time as nanoseconds since the epoch, when the metadata
+/// carries a usable one.
 ///
-/// The same fold girsync's `mtime_ns_of` (`tools/sync/src/util.rs`) uses for
-/// its stat cache: `filetime` owns the seconds/nanos split — including the
-/// platform-specific Windows epoch — so no calendar or rounding happens here.
-/// A pre-epoch stamp keeps the long-standing 0 convention, and a value too
-/// large for `i64` nanoseconds saturates rather than wrapping negative.
-pub(crate) fn mtime_ns_of(meta: &std::fs::Metadata) -> i64 {
-    let Ok(t) = meta.modified() else {
-        return 0;
-    };
+/// `None` means the guard has no stamp to compare: the metadata carries no
+/// modification time, the stamp is before the epoch, or it is too large for
+/// `i64` nanoseconds. An unknown stamp is never folded to a number a row
+/// could be recorded with, so it can neither match nor be stored; the caller
+/// treats `None` as "unverified — read the file again". The one exception is
+/// the epoch itself, which is a real stamp and folds to `0`; recording and
+/// trusting a `0` are refused separately (see [`gate_snapshot_at`] and
+/// [`row_survives_stat`]), because a stored `0` cannot be told apart from a
+/// stamp an older record could not read.
+///
+/// `filetime` owns the seconds/nanos split — including the platform-specific
+/// Windows epoch — so no calendar or rounding happens here.
+pub(crate) fn mtime_ns_of(meta: &std::fs::Metadata) -> Option<i64> {
+    let t = meta.modified().ok()?;
     if t < std::time::UNIX_EPOCH {
-        return 0;
+        return None;
     }
     file_time_ns(filetime::FileTime::from_system_time(t))
 }
 
 /// Fold one `FileTime` into the exact nanosecond count the record stores.
-/// Kept separate from the filesystem probe so the saturation rule can be
-/// tested with a stamp no filesystem is required to accept.
-fn file_time_ns(ft: filetime::FileTime) -> i64 {
+/// Kept separate from the filesystem probe so the range rule can be tested
+/// with a stamp no filesystem is required to accept. A stamp past `i64::MAX`
+/// nanoseconds is `None`, never a clamp: two different far-future stamps
+/// must not collapse onto one recorded value they could both match.
+fn file_time_ns(ft: filetime::FileTime) -> Option<i64> {
     let total = (ft.unix_seconds() as u128) * 1_000_000_000 + ft.nanoseconds() as u128;
-    total.min(i64::MAX as u128) as i64
+    if total > i64::MAX as u128 {
+        return None;
+    }
+    Some(total as i64)
 }
 
 /// Exact-nanosecond end of the session, used as the stored coarse-tick guard.
 ///
 /// `filetime` owns the seconds/nanos split, so there is no rounding to a
-/// seconds-only intermediate. `SystemTime::now()` is always post-epoch here,
-/// so the pre-epoch fold in `mtime_ns_of` is not needed.
+/// seconds-only intermediate. `SystemTime::now()` is always post-epoch and
+/// inside the `i64` nanosecond range here, so the `None` case is defensive
+/// only and falls back to the largest representable end.
 fn now_ns() -> i64 {
     file_time_ns(filetime::FileTime::from_system_time(
         std::time::SystemTime::now(),
     ))
+    .unwrap_or(i64::MAX)
 }
 
 /// Did the recorded mtime predate the end of the recorded session by **more**
@@ -608,11 +655,20 @@ pub(crate) fn mtime_predates_session_end(mtime_ns: i64, session_end_ns: i64) -> 
 
 /// Does one verified row still describe the file on disk?
 ///
-/// A cheap stat is the whole re-check: existence, exact length, exact
-/// nanosecond mtime, and the coarse-tick age rule. No hash is taken just to
-/// re-verify a row — that would defeat the feature. A missing file, a failed
-/// stat, any difference or a too-recent stamp means "unverified"; the file
-/// goes back into the plan and the row (when writable) is queued for removal.
+/// A cheap stat is the whole re-check: existence, a regular file behind the
+/// path, exact length, exact nanosecond mtime, and the coarse-tick age rule.
+/// The stat follows symlinks, so "regular file" is judged on the file the
+/// link names — the same followed file the writer's scan stat judged. No
+/// hash is taken just to re-verify a row — that would defeat the feature. A
+/// missing file, a failed stat, a non-regular target, a recorded `0`, any
+/// difference, an unknown mtime or a too-recent stamp means "unverified";
+/// the file goes back into the plan and the row (when writable) is queued
+/// for removal.
+///
+/// A recorded `0` never survives: no snapshot is recorded with one (see
+/// [`gate_snapshot_at`]), and a `0` already on disk cannot be told apart
+/// from a stamp that was unreadable when it was recorded, so trusting it
+/// would let an unknown mtime match a recorded unknown.
 pub(crate) fn row_survives_stat(
     rec: &VerifiedRec,
     stat: io::Result<std::fs::Metadata>,
@@ -621,10 +677,116 @@ pub(crate) fn row_survives_stat(
     let Ok(meta) = stat else {
         return false;
     };
-    if meta.len() != rec.size || mtime_ns_of(&meta) != rec.mtime_ns {
+    if !meta.is_file() || rec.mtime_ns == 0 {
+        return false;
+    }
+    if meta.len() != rec.size || mtime_ns_of(&meta) != Some(rec.mtime_ns) {
         return false;
     }
     mtime_predates_session_end(rec.mtime_ns, session_end_ns)
+}
+
+/// The stat facts one whole-file gate proved, captured when the gate passed.
+///
+/// The recorder holds this instead of a bare path, so [`store`] can prove
+/// the file it is about to record is still the file that passed: the same
+/// size and mtime, and — where the platform reported one at both reads —
+/// the same file identity. A replacement file that preserves size and
+/// mtime but is a different file fails the identity half; a file rewritten
+/// in place between the gate and the store fails the stat half unless it
+/// also preserves both, which is the documented residual.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct GateSnapshot {
+    pub(crate) rec: VerifiedRec,
+    identity: Option<girpr_fs_identity::IdentityFacts>,
+}
+
+impl GateSnapshot {
+    /// Does a later snapshot still describe the gated file?
+    ///
+    /// The stat half must match exactly. The identity half must match when
+    /// both reads reported one; a platform (or a failed hint read) that
+    /// reported none on either side waives only that half, never the stat.
+    fn matches(&self, current: &Self) -> bool {
+        self.rec == current.rec
+            && match (self.identity, current.identity) {
+                (Some(gated), Some(now)) => gated == now,
+                _ => true,
+            }
+    }
+}
+
+/// Snapshot the followed file at `path` for the recorder, when it can be
+/// recorded at all: a regular file with a known, nonzero mtime.
+///
+/// `None` — a missing or unstatable path, a non-regular target, an unknown
+/// mtime or the epoch stamp — earns no row: one extra verification next
+/// time is always safer than a row a later guard cannot tell from a
+/// stamp it never read. The metadata read follows symlinks, like the
+/// writer's own stats, and everything but the Windows identity hint comes
+/// from that one read; the identity facts (`girpr_fs_identity`) name the
+/// followed file itself, so a link retargeted between the gate and the
+/// store is a different snapshot even when its target's stat matches.
+pub(crate) fn gate_snapshot_at(path: &Path) -> Option<GateSnapshot> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let mtime_ns = mtime_ns_of(&meta)?;
+    if mtime_ns == 0 {
+        return None;
+    }
+    Some(GateSnapshot {
+        rec: VerifiedRec {
+            size: meta.len(),
+            mtime_ns,
+        },
+        identity: identity_facts_at(path, &meta),
+    })
+}
+
+/// The followed file's identity facts for one snapshot read.
+///
+/// Unix reads them from the metadata already taken. Windows reports a
+/// file's identity only through a handle, so the followed path is opened
+/// once for the hint; a failed open just waives the hint for that read
+/// (the stat half still guards the row). Every other platform reports
+/// none, and [`GateSnapshot::matches`] waives the identity half there.
+fn identity_facts_at(
+    path: &Path,
+    meta: &std::fs::Metadata,
+) -> Option<girpr_fs_identity::IdentityFacts> {
+    #[cfg(unix)]
+    {
+        let _ = path;
+        girpr_fs_identity::facts_of_metadata(meta)
+    }
+    #[cfg(windows)]
+    {
+        let _ = meta;
+        std::fs::File::open(path)
+            .ok()
+            .and_then(|file| girpr_fs_identity::facts_of(&file))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (path, meta);
+        None
+    }
+}
+
+/// Snapshot one install-relative file, resolving it exactly as the stat
+/// guard and the writer resolve it.
+pub(crate) fn gate_snapshot_for(
+    game_dir: &Path,
+    root: Option<&util::PathRoot>,
+    rel: &str,
+) -> Option<GateSnapshot> {
+    let joined = root.map_or_else(
+        || util::contained_join(game_dir, rel),
+        |root| root.join_validated(rel),
+    );
+    joined.ok().and_then(|path| gate_snapshot_at(&path))
 }
 
 /// Stat every row of a reused session on the blocking pool, `jobs` wide, and
@@ -1336,11 +1498,15 @@ pub fn finish_pending_discard(session: &Session) {
 /// subsystem is no longer recorded, or rolled to a new digest, and that
 /// this run did not re-prove — an orphaned row must not outlive the
 /// identity that proved it merely because the plan phase queued no drop
-/// for it. Each recorded
-/// path is stat'd **inside the lock** and a vanished file is skipped: one extra
-/// verification next time is always safer than a bogus row. The recorder pairs
-/// each rel with the subsystem that proved it, so a row is never stored with a
-/// guessed owner.
+/// for it. Each recorded path is re-snapshotted **inside the lock** and
+/// compared with the
+/// snapshot taken when its gate passed: a vanished file, a non-regular
+/// target, an unknown mtime or any change since the gate is skipped, never
+/// recorded with whatever stat the file happens to have now — one extra
+/// verification next time is always safer than a bogus row for bytes that
+/// were never gated. The recorder pairs each rel with the subsystem that
+/// proved it and that gate's snapshot, so a row is never stored with a
+/// guessed owner or a guessed stat.
 pub fn store(
     ctx: &RunCtx,
     session: &Session,
@@ -1365,27 +1531,46 @@ pub fn store(
     };
     let mut db = StateDb::open_create(&ctx.game_dir).map_err(fail)?;
 
-    // Snapshot the successful (rel, subsystem) pairs before starting the
-    // batch. The recorder is no longer written after the unit window returns,
-    // so one lock covers them.
+    // Snapshot the successful (rel, subsystem, gate snapshot) triples before
+    // starting the batch. The recorder is no longer written after the unit
+    // window returns, so one lock covers them.
     let rels = recorder.as_ref().map(|recorder| {
         let guard = recorder.lock().unwrap_or_else(|e| e.into_inner());
         guard
             .rels
             .iter()
-            .map(|(rel, subsystem)| (rel.clone(), subsystem.clone()))
+            .map(|(rel, gate)| (rel.clone(), gate.subsystem.clone(), gate.snapshot))
             .collect::<Vec<_>>()
     });
+    // Re-snapshot every gated rel under the install lock and keep only the
+    // ones that still match the snapshot taken when their gate passed. A
+    // file changed, replaced or vanished since its gate — or one that can
+    // no longer be snapshotted at all — is not stored: recording its
+    // current stat would mint a row for bytes this run never gated. This
+    // runs before the pinned batch opens, so no database transaction is
+    // held across the stats.
+    let storable: Vec<(String, String, VerifiedRec)> =
+        rels.as_ref().map_or_else(Vec::new, |rels| {
+            rels.iter()
+                .filter_map(|(rel, subsystem, snapshot)| {
+                    let current = util::contained_join(game_dir, rel)
+                        .ok()
+                        .and_then(|path| gate_snapshot_at(&path));
+                    current
+                        .filter(|current| snapshot.matches(current))
+                        .map(|_| (rel.clone(), subsystem.clone(), snapshot.rec))
+                })
+                .collect()
+        });
     // Snapshot the record's own rows before the batch. A reused session can
     // re-prove a row it already held (an intact hotfix, for instance). That
     // is not an addition: only a rel that was not in the record before
-    // counts as a new row. The rows also feed the sweep below, which needs
-    // each row's recorded subsystem.
+    // counts as a new row — and only when it is actually storable above.
+    // The rows also feed the sweep below, which needs each row's recorded
+    // subsystem.
     let existing_rows = db.snapshot_files().map_err(fail)?;
     let existing: HashSet<String> = existing_rows.iter().map(|(rel, _)| rel.clone()).collect();
-    let added = rels
-        .as_ref()
-        .is_some_and(|rels| rels.iter().any(|(rel, _)| !existing.contains(rel)));
+    let added = storable.iter().any(|(rel, _, _)| !existing.contains(rel));
 
     // A failed patch fetch carries the recorded patch identity forward; every
     // other fresh identity is written as observed. An identity that genuinely
@@ -1427,10 +1612,10 @@ pub fn store(
     // such a row would let a later run trust a verdict whose proving
     // manifest this record no longer holds; dropping it costs one extra
     // verification. Rows the recorder re-proved keep their place (they are
-    // rewritten below with a fresh stat), and rows already queued are
-    // removed once, by the queue.
+    // rewritten below from their gate snapshots when the re-snapshot
+    // matches), and rows already queued are removed once, by the queue.
     let reproved: HashSet<&str> = rels.as_ref().map_or_else(HashSet::default, |rels| {
-        rels.iter().map(|(rel, _)| rel.as_str()).collect()
+        rels.iter().map(|(rel, ..)| rel.as_str()).collect()
     });
     let queued: HashSet<&str> = session.dropped_rows.iter().map(String::as_str).collect();
     // Every recorded row whose proving identity does not survive unchanged
@@ -1453,9 +1638,10 @@ pub fn store(
         })
         .map(|(rel, _)| rel.as_str())
         .collect();
-    // Rows re-proved by the recorder are rewritten with a fresh stat by the
-    // recorder loop below, and rows the plan phase queued are removed by
-    // the queue, so neither is swept here.
+    // Rows re-proved by the recorder are rewritten by the recorder loop
+    // below (or removed there when the re-snapshot cannot match), and rows
+    // the plan phase queued are removed by the queue, so neither is swept
+    // here.
     let swept: Vec<String> = existing_rows
         .iter()
         .filter(|(rel, _)| {
@@ -1511,34 +1697,30 @@ pub fn store(
             w.remove_file(rel)?;
         }
         if let Some(rels) = &rels {
-            for (rel, subsystem) in rels {
-                // The install lock is held across this whole function: a rel
-                // that cannot be resolved or has vanished is not recorded.
-                let stat = util::contained_join(game_dir, rel)
-                    .ok()
-                    .and_then(|path| std::fs::metadata(path).ok());
-                let Some(stat) = stat else {
-                    // The sweep above spared this row only because the
-                    // recorder re-proved it, expecting the rewrite below to
-                    // replace it with a fresh stat. When that stat cannot be
-                    // taken the rewrite never happens, so a stale row whose
-                    // proving identity rolled or is gone must be removed
-                    // here rather than survive beside the new digest.
-                    if stale.contains(rel.as_str()) {
-                        w.remove_file(rel)?;
-                    }
-                    continue;
-                };
-                w.put_file(
-                    rel,
-                    VerifiedRow {
-                        rec: VerifiedRec {
-                            size: stat.len(),
-                            mtime_ns: mtime_ns_of(&stat),
+            // Only the rels the re-snapshot above kept are written, with
+            // the stat taken at their gate (the re-snapshot proved it is
+            // still the file's stat). Everything else the recorder noted
+            // is skipped here.
+            let stored: HashSet<&str> = storable.iter().map(|(rel, _, _)| rel.as_str()).collect();
+            for (rel, subsystem, snapshot) in rels {
+                if stored.contains(rel.as_str()) {
+                    w.put_file(
+                        rel,
+                        VerifiedRow {
+                            rec: snapshot.rec,
+                            subsystem: subsystem.clone(),
                         },
-                        subsystem: subsystem.clone(),
-                    },
-                )?;
+                    )?;
+                } else if stale.contains(rel.as_str()) {
+                    // The sweep above spared this row only because the
+                    // recorder re-proved it, expecting the rewrite above to
+                    // replace it. When the re-snapshot cannot match — the
+                    // file vanished or changed since its gate — the rewrite
+                    // never happens, so a stale row whose proving identity
+                    // rolled or is gone must be removed here rather than
+                    // survive beside the new digest.
+                    w.remove_file(rel)?;
+                }
             }
         }
         w.commit()
@@ -1686,6 +1868,27 @@ mod tests {
     /// A recorder that will accept exactly `rels`.
     fn recorder(rels: &[&str]) -> Recorder {
         Arc::new(Mutex::new(SessionRecorder::new(owners(rels))))
+    }
+
+    /// A snapshot under no filesystem identity — the recorder-only tests
+    /// never reach a store that would compare it. Store tests take a real
+    /// [`gate_snapshot_at`] so their files match at the re-snapshot.
+    fn dummy_snapshot() -> GateSnapshot {
+        GateSnapshot {
+            rec: VerifiedRec {
+                size: 1,
+                mtime_ns: 2,
+            },
+            identity: None,
+        }
+    }
+
+    /// The recorder row one owned gate with [`dummy_snapshot`] earns.
+    fn dummy_gate() -> RecordedGate {
+        RecordedGate {
+            subsystem: "chunk:en-us".to_owned(),
+            snapshot: dummy_snapshot(),
+        }
     }
 
     fn chunk_meta(field: &str, checksum: &str, id: &str, size: i64) -> ChunkManifestMeta {
@@ -2136,18 +2339,40 @@ mod tests {
     #[test]
     fn recorder_keeps_only_owned_gates_that_passed() {
         let mut rec = SessionRecorder::new(owners(&["skipped.dat", "repaired.dat"]));
-        rec.note("skipped.dat", RecorderOutcome::Skipped);
-        rec.note("repaired.dat", RecorderOutcome::Repaired);
-        rec.note("dry.dat", RecorderOutcome::DryRun);
-        rec.note("stopped.dat", RecorderOutcome::Stopped);
-        rec.note("failed.dat", RecorderOutcome::Failed);
+        rec.note(
+            "skipped.dat",
+            RecorderOutcome::Skipped,
+            Some(dummy_snapshot()),
+        );
+        rec.note(
+            "repaired.dat",
+            RecorderOutcome::Repaired,
+            Some(dummy_snapshot()),
+        );
+        rec.note("dry.dat", RecorderOutcome::DryRun, Some(dummy_snapshot()));
+        rec.note(
+            "stopped.dat",
+            RecorderOutcome::Stopped,
+            Some(dummy_snapshot()),
+        );
+        rec.note(
+            "failed.dat",
+            RecorderOutcome::Failed,
+            Some(dummy_snapshot()),
+        );
         // One rel earns one row even when proved twice.
-        rec.note("repaired.dat", RecorderOutcome::Repaired);
+        rec.note(
+            "repaired.dat",
+            RecorderOutcome::Repaired,
+            Some(dummy_snapshot()),
+        );
+        // A gate whose file could not be snapshotted earns no row either.
+        rec.note("skipped.dat", RecorderOutcome::Skipped, None);
         assert_eq!(
             rec.rels,
             HashMap::from([
-                ("skipped.dat".to_owned(), "chunk:en-us".to_owned()),
-                ("repaired.dat".to_owned(), "chunk:en-us".to_owned()),
+                ("skipped.dat".to_owned(), dummy_gate()),
+                ("repaired.dat".to_owned(), dummy_gate()),
             ])
         );
     }
@@ -2157,27 +2382,50 @@ mod tests {
     #[test]
     fn recorder_skips_unowned_rels() {
         let mut rec = SessionRecorder::new(owners(&["owned.dat"]));
-        rec.note("unowned.dat", RecorderOutcome::Repaired);
-        rec.note("owned.dat", RecorderOutcome::Repaired);
+        rec.note(
+            "unowned.dat",
+            RecorderOutcome::Repaired,
+            Some(dummy_snapshot()),
+        );
+        rec.note(
+            "owned.dat",
+            RecorderOutcome::Repaired,
+            Some(dummy_snapshot()),
+        );
         assert_eq!(
             rec.rels,
-            HashMap::from([("owned.dat".to_owned(), "chunk:en-us".to_owned())])
+            HashMap::from([("owned.dat".to_owned(), dummy_gate())])
         );
     }
 
     #[test]
     fn note_outcome_without_a_recorder_is_a_noop() {
         let none: Option<Recorder> = None;
-        note_outcome(none.as_ref(), "a.dat", RecorderOutcome::Repaired);
+        note_outcome(
+            none.as_ref(),
+            "a.dat",
+            RecorderOutcome::Repaired,
+            Some(dummy_snapshot()),
+        );
         assert!(none.is_none());
 
         let recorder = recorder(&["b.dat"]);
         let some = Some(Arc::clone(&recorder));
-        note_outcome(some.as_ref(), "b.dat", RecorderOutcome::Skipped);
-        note_outcome(some.as_ref(), "unowned.dat", RecorderOutcome::DryRun);
+        note_outcome(
+            some.as_ref(),
+            "b.dat",
+            RecorderOutcome::Skipped,
+            Some(dummy_snapshot()),
+        );
+        note_outcome(
+            some.as_ref(),
+            "unowned.dat",
+            RecorderOutcome::DryRun,
+            Some(dummy_snapshot()),
+        );
         assert_eq!(
             recorder.lock().unwrap().rels,
-            HashMap::from([("b.dat".to_owned(), "chunk:en-us".to_owned())])
+            HashMap::from([("b.dat".to_owned(), dummy_gate())])
         );
     }
 
@@ -2214,7 +2462,12 @@ mod tests {
         let mut dry = Session::new(path.clone());
         dry.mode = SessionMode::Fresh;
         let recorder = recorder(&["a.dat"]);
-        note_outcome(Some(&recorder), "a.dat", RecorderOutcome::Repaired);
+        note_outcome(
+            Some(&recorder),
+            "a.dat",
+            RecorderOutcome::Repaired,
+            Some(dummy_snapshot()),
+        );
         assert!(
             store(
                 &dry_ctx,
@@ -2259,7 +2512,8 @@ mod tests {
         let verified = write_stamped(&game_dir, "a.dat", b"abcd", 1_700_000_000, 0);
         let expected = VerifiedRec {
             size: 4,
-            mtime_ns: mtime_ns_of(&std::fs::metadata(&verified).unwrap()),
+            mtime_ns: mtime_ns_of(&std::fs::metadata(&verified).unwrap())
+                .expect("the stamped file carries a known mtime"),
         };
 
         let mut ctx = ctx_default(game_dir.clone());
@@ -2269,9 +2523,20 @@ mod tests {
         session.mode = SessionMode::Fresh;
         session.fingerprint = Some(fingerprint_of(&ctx));
         let recorder = recorder(&["a.dat"]);
-        note_outcome(Some(&recorder), "a.dat", RecorderOutcome::Repaired);
-        // The file never appeared: it is skipped, never given a bogus row.
-        note_outcome(Some(&recorder), "gone.dat", RecorderOutcome::Skipped);
+        note_outcome(
+            Some(&recorder),
+            "a.dat",
+            RecorderOutcome::Repaired,
+            gate_snapshot_at(&verified),
+        );
+        // The file never appeared, so it has no gate snapshot: it is
+        // skipped, never given a bogus row.
+        note_outcome(
+            Some(&recorder),
+            "gone.dat",
+            RecorderOutcome::Skipped,
+            gate_snapshot_at(&game_dir.join("gone.dat")),
+        );
         let manifest = manifest_observations_of(&m, &[], &TargetObservations::default());
 
         let outcome = store(
@@ -2324,7 +2589,12 @@ mod tests {
         let m = meta(None);
         let obs = TargetObservations::default();
         let note = |recorder: &Recorder, rel: &str| {
-            note_outcome(Some(recorder), rel, RecorderOutcome::Repaired);
+            note_outcome(
+                Some(recorder),
+                rel,
+                RecorderOutcome::Repaired,
+                gate_snapshot_at(&game_dir.join(rel)),
+            );
         };
         let manifest = manifest_observations_of(&m, &[], &obs);
 
@@ -2580,14 +2850,26 @@ mod tests {
             w.commit().unwrap();
         }
 
-        // Both rows were re-proved this run, but neither file can be
-        // stat'd at store time: no file is created for either rel.
+        // Both rows were re-proved this run (with the dummy gate snapshot
+        // a recorder-only test can supply), but neither file exists at
+        // store time to re-snapshot against: no file is created for
+        // either rel.
         let mut owner_map = HashMap::new();
         owner_map.insert("en.dat".to_owned(), "chunk:en-us".to_owned());
         owner_map.insert("zh.dat".to_owned(), "chunk:zh-cn".to_owned());
         let rec: Recorder = Arc::new(Mutex::new(SessionRecorder::new(owner_map)));
-        note_outcome(Some(&rec), "en.dat", RecorderOutcome::Repaired);
-        note_outcome(Some(&rec), "zh.dat", RecorderOutcome::Repaired);
+        note_outcome(
+            Some(&rec),
+            "en.dat",
+            RecorderOutcome::Repaired,
+            Some(dummy_snapshot()),
+        );
+        note_outcome(
+            Some(&rec),
+            "zh.dat",
+            RecorderOutcome::Repaired,
+            Some(dummy_snapshot()),
+        );
 
         let mut reuse = Session::new(state_path(&game_dir));
         reuse.mode = SessionMode::Reuse {
@@ -2637,27 +2919,32 @@ mod tests {
         let path = write_stamped(&dir, "exact.bin", b"x", 1_700_000_000, 123_456_700);
         assert_eq!(
             mtime_ns_of(&std::fs::metadata(&path).unwrap()),
-            1_700_000_000_123_456_700,
+            Some(1_700_000_000_123_456_700),
             "no seconds-only intermediate rounds the stamp away"
         );
     }
 
     #[test]
-    fn mtime_ns_of_maps_pre_epoch_to_zero() {
+    fn mtime_ns_of_maps_pre_epoch_to_none() {
         let dir = girpr_tempdir::TempDir::new("girpr_session", "mtime_past");
         let path = write_stamped(&dir, "past.bin", b"x", -10, 0);
-        assert_eq!(mtime_ns_of(&std::fs::metadata(&path).unwrap()), 0);
+        assert_eq!(
+            mtime_ns_of(&std::fs::metadata(&path).unwrap()),
+            None,
+            "a pre-epoch stamp is unknown to the guard, not the number 0"
+        );
     }
 
     #[test]
-    fn mtime_ns_of_saturates_at_i64_max() {
+    fn mtime_ns_of_rejects_a_stamp_past_i64_max() {
         // A stamp past i64::MAX nanoseconds (year 2262) is server/OS data.
-        // Fold it with saturating arithmetic instead of wrapping negative.
+        // It has no representable value: refusing it keeps two different
+        // far-future stamps from collapsing onto one recorded number.
         let huge = filetime::FileTime::from_unix_time(10_000_000_000, 999_999_999);
-        assert_eq!(file_time_ns(huge), i64::MAX);
+        assert_eq!(file_time_ns(huge), None);
         assert_eq!(
             file_time_ns(filetime::FileTime::from_unix_time(1, 500)),
-            1_000_000_500
+            Some(1_000_000_500)
         );
     }
 
@@ -3554,6 +3841,221 @@ mod tests {
             db.snapshot_manifests().unwrap(),
             vec![chunk],
             "only the freshly observed identity is recorded"
+        );
+    }
+
+    /// A recorded `0` never survives: it cannot be told apart from a stamp
+    /// that was unreadable when the row was written, so an unknown
+    /// (pre-epoch) mtime — and even a genuine epoch stamp — must not match
+    /// it. A stat that fails at all is likewise unverified.
+    #[test]
+    fn stat_guard_never_trusts_a_recorded_zero() {
+        let dir = girpr_tempdir::TempDir::new("girpr_session", "stat_zero");
+        let rec = VerifiedRec {
+            size: 1,
+            mtime_ns: 0,
+        };
+        let past = write_stamped(&dir, "past.bin", b"x", -10, 0);
+        assert!(!row_survives_stat(
+            &rec,
+            std::fs::metadata(&past),
+            3_000_000_000
+        ));
+        let epoch = write_stamped(&dir, "epoch.bin", b"x", 0, 0);
+        assert!(!row_survives_stat(
+            &rec,
+            std::fs::metadata(&epoch),
+            3_000_000_000
+        ));
+        assert!(!row_survives_stat(
+            &rec,
+            Err(io::Error::new(io::ErrorKind::PermissionDenied, "denied")),
+            3_000_000_000
+        ));
+        // And no snapshot is ever taken for such a file to record.
+        assert!(gate_snapshot_at(&past).is_none());
+        assert!(gate_snapshot_at(&epoch).is_none());
+    }
+
+    /// A directory (or any non-regular target) at a recorded path never
+    /// survives, even when a row was written from that target's own stat.
+    #[test]
+    fn stat_guard_rejects_a_non_regular_at_the_recorded_path() {
+        let dir = girpr_tempdir::TempDir::new("girpr_session", "stat_dir");
+        let sub = dir.as_ref().join("sub.dat");
+        std::fs::create_dir(&sub).unwrap();
+        let meta = std::fs::metadata(&sub).unwrap();
+        let mtime_ns = mtime_ns_of(&meta).expect("a directory stamp is known");
+        let rec = VerifiedRec {
+            size: meta.len(),
+            mtime_ns,
+        };
+        assert!(!row_survives_stat(
+            &rec,
+            std::fs::metadata(&sub),
+            mtime_ns + 3_000_000_000
+        ));
+        assert!(gate_snapshot_at(&sub).is_none());
+    }
+
+    /// Create a file symlink, using the shared host-refusal decision when
+    /// the host will not permit one.
+    fn symlink_file(target: &Path, link: &Path) {
+        let created = {
+            #[cfg(unix)]
+            {
+                std::os::unix::fs::symlink(target, link)
+            }
+            #[cfg(windows)]
+            {
+                std::os::windows::fs::symlink_file(target, link)
+            }
+            #[cfg(not(any(unix, windows)))]
+            {
+                let _ = (target, link);
+                Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "file symlinks are not supported on this platform",
+                ))
+            }
+        };
+        if let Err(e) = created {
+            use crate::test_support::FixtureRefusal;
+            use crate::util::symlink_support::{require_symlink, symlink_fixture_decision};
+            symlink_fixture_decision(e, require_symlink(), FixtureRefusal::Host);
+        }
+    }
+
+    /// The guard follows a symlink to the regular file it names: that
+    /// target's stat is what is trusted. Retargeting the link at a file
+    /// with a different stamp fails; retargeting it at a different file
+    /// with the *same* size and stamp still passes — that is the
+    /// documented residual (a same-size, same-mtime replacement), pinned
+    /// here so a future hardening notices it. Within one run, the gate
+    /// snapshot's file identity does tell the two targets apart.
+    #[test]
+    fn stat_guard_follows_a_link_to_its_regular_target() {
+        let dir = girpr_tempdir::TempDir::new("girpr_session", "stat_link");
+        let base = dir.as_ref();
+        let target = write_stamped(base, "target.dat", b"abcd", 1_700_000_000, 0);
+        let preserved = write_stamped(base, "preserved.dat", b"wxyz", 1_700_000_000, 0);
+        let restamped = write_stamped(base, "restamped.dat", b"wxyz", 1_700_000_010, 0);
+        let link = base.join("a.dat");
+        symlink_file(&target, &link);
+        if !link.exists() {
+            return; // the host refused the fixture and the decision skipped us
+        }
+        let meta = std::fs::metadata(&link).unwrap();
+        let rec = VerifiedRec {
+            size: meta.len(),
+            mtime_ns: mtime_ns_of(&meta).expect("the target stamp is known"),
+        };
+        let session_end_ns = rec.mtime_ns + 3_000_000_000;
+        assert!(row_survives_stat(
+            &rec,
+            std::fs::metadata(&link),
+            session_end_ns
+        ));
+
+        // A different target file, same size and same stamp: the residual.
+        std::fs::remove_file(&link).unwrap();
+        symlink_file(&preserved, &link);
+        if !link.exists() {
+            return;
+        }
+        assert!(
+            row_survives_stat(&rec, std::fs::metadata(&link), session_end_ns),
+            "documented residual: a same-size, same-mtime replacement is not \
+             detected by the stat guard"
+        );
+        let preserved_snapshot = gate_snapshot_at(&link).expect("link target snapshots");
+
+        // A different stamp fails outright, and the snapshot identity (on
+        // platforms that report one) separates the two same-stat targets.
+        std::fs::remove_file(&link).unwrap();
+        symlink_file(&target, &link);
+        if !link.exists() {
+            return;
+        }
+        let target_snapshot = gate_snapshot_at(&link).expect("link target snapshots");
+        assert_eq!(preserved_snapshot.rec, target_snapshot.rec);
+        if preserved_snapshot.identity.is_some() && target_snapshot.identity.is_some() {
+            assert!(
+                !preserved_snapshot.matches(&target_snapshot),
+                "gate snapshots of two different files must not match, \
+                 even at the same size and stamp"
+            );
+        }
+        std::fs::remove_file(&link).unwrap();
+        symlink_file(&restamped, &link);
+        if !link.exists() {
+            return;
+        }
+        assert!(!row_survives_stat(
+            &rec,
+            std::fs::metadata(&link),
+            session_end_ns
+        ));
+    }
+
+    /// Two different files at the same size and stamp have equal recorded
+    /// stats but are not the same gated file: where the platform reports
+    /// a file identity, gate snapshots of them must not match — identity
+    /// is the within-run half of the guard the stat alone cannot give.
+    #[test]
+    fn gate_snapshot_identity_separates_files_at_the_same_stat() {
+        let dir = girpr_tempdir::TempDir::new("girpr_session", "stat_identity");
+        let a = write_stamped(&dir, "a.dat", b"abcd", 1_700_000_000, 0);
+        let b = write_stamped(&dir, "b.dat", b"wxyz", 1_700_000_000, 0);
+        let snap_a = gate_snapshot_at(&a).expect("a snapshot");
+        let snap_b = gate_snapshot_at(&b).expect("b snapshot");
+        assert_eq!(snap_a.rec, snap_b.rec);
+        assert!(snap_a.matches(&gate_snapshot_at(&a).expect("a snapshot")));
+        if snap_a.identity.is_some() && snap_b.identity.is_some() {
+            assert!(!snap_a.matches(&snap_b));
+        }
+    }
+
+    /// Bytes that change between a file's gate and the store earn no row:
+    /// the store re-snapshots under the lock and refuses a snapshot that
+    /// no longer matches the one taken at the gate, instead of recording
+    /// whatever stat the file has by then.
+    #[test]
+    fn store_skips_a_file_changed_since_its_gate() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_session", "store_changed");
+        let game_dir = scratch.as_ref().to_path_buf();
+        let gated = write_stamped(&game_dir, "a.dat", b"abcd", 1_700_000_000, 0);
+        let mut ctx = ctx_default(game_dir.clone());
+        ctx.fast_resume = true;
+        let m = meta(None);
+        let mut session = Session::new(state_path(&game_dir));
+        session.mode = SessionMode::Fresh;
+        session.fingerprint = Some(fingerprint_of(&ctx));
+        let recorder = recorder(&["a.dat"]);
+        note_outcome(
+            Some(&recorder),
+            "a.dat",
+            RecorderOutcome::Repaired,
+            gate_snapshot_at(&gated),
+        );
+        // Bytes change after the gate, before store: same size, new mtime.
+        write_stamped(&game_dir, "a.dat", b"wxyz", 1_700_000_010, 0);
+        let manifest = manifest_observations_of(&m, &[], &TargetObservations::default());
+        store(
+            &ctx,
+            &session,
+            Some(recorder),
+            &m,
+            &TargetObservations::default(),
+            &manifest,
+            &game_dir,
+        )
+        .unwrap()
+        .expect("stores");
+        let db = StateDb::open_existing(&game_dir).unwrap();
+        assert!(
+            db.snapshot_files().unwrap().is_empty(),
+            "bytes changed after the gate must not earn a row"
         );
     }
 }
