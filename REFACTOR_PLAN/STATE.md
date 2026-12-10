@@ -34,7 +34,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 04 | Session-prepare discard/read helpers | F4F | done | Reviewed and accepted as-is; deviations confirmed |
 | 05 | Root-or-contained-join helper | F4E | done | Reviewed and accepted as-is; placement confirmed |
 | 06 | Recorder-gate and fail-fast-fold helpers | F4C, F4D | pending review | Both helpers done; test-seam sites left untouched; log/counter interleave deviation for review |
-| 07 | Endpoint-pair and bounded-range helpers | F4G | pending | |
+| 07 | Endpoint-pair and bounded-range helpers | F4G | pending review | bounded + endpoint_pair done; pair/lazy-lookup deviation for review |
 | 08 | Unify the write-charge pair behind one guard | F4B | pending | Careful: refund semantics pinned by tests |
 | 09 | Unify the three-site publish skeleton | F4H | pending | Careful: partial unify only |
 | 10 | Sink util-counter into the report crate | F6 | pending | |
@@ -129,3 +129,4 @@ commit references, spawning-mechanism notes, or machine-local data
 | FU-07 | 04 | Unify the repeated discard warn prefix/field in session prepare only if a log-format unification is ever decided independently (structured fields differ per branch); fold into any future log-format pass, low priority | open |
 | FU-08 | 05 | Name resolve_rel in the README crate-member list and REPAIR_FLOW writer node, which still spell out the old idiom; merge into the later docs-trim sweep rather than standalone | open |
 | FU-09 | 06 | OPERATOR/BEHAVIOR DECISION: should the persistent_exec path-refused arm arm fail-fast like the download-error arm, despite a comment claiming it already does? Not a pure refactor | open |
+| FU-10 | 07 | Narrow validate_endpoint_base / endpoint_from_env_value visibility now that their uses are inside config.rs | open |
