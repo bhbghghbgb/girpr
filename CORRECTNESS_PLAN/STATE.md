@@ -36,7 +36,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 25 | Empty `--game-path` and endpoint-override validation | C-02, C-03 | done | Fixed in review (query/fragment/port-0 endpoint bases refused) |
 | 26 | Glob, audio-token and resume-record validation | C-04, C-05, C-06 | pending review | Fix reported; awaiting checkpoint review |
 | 27 | Help and log text agree with the code | C-09 | pending review | Fix reported; awaiting checkpoint review |
-| 28 | Exit-code classification edges | C-10, S-14 | pending | |
+| 28 | Exit-code classification edges | C-10, S-14 | pending review | Fix reported; awaiting checkpoint review |
 | 29 | Fast-resume commit atomicity; remove test-only env seams | S-01, S-11 | pending | Large; expect several commits |
 | 30 | Fast-resume corrupt-row discard and sidecar lifecycle | S-02, S-03, S-08 | pending | |
 | 31 | Stat-guard hardening within its documented residual | S-04 | pending | Decision point in task file |
@@ -65,7 +65,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 8 | 17–19 | done | Split into two reviews by area: task 17 fixed and task 18 accepted in part A; task 19 accepted in part B; durability remains FU-64 |
 | 9 | 20–22 | done | Split into two reviews by area: tasks 20–21 accepted in part A; task 22 fixed in part B, decision confirmed |
 | 10 | 23–25 | done | Split into two reviews by area: tasks 23–24 accepted in part A; task 25 fixed in part B; warning sweep done after this checkpoint (one doc-link fix) |
-| 11 | 26–28 | pending | Review also covers the preceding warning-sweep doc-link fix |
+| 11 | 26–28 | reviewing | Review also covers the preceding warning-sweep doc-link fix |
 | 12 | 29–30 | pending | Fast-resume core; split if diff is large |
 | 13 | 31–33 | pending | |
 | 14 | 34–35 | pending | Warning sweep due after this checkpoint |
@@ -178,6 +178,9 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-105 | 27 | README/REPAIR_FLOW repeat corrected help claims (log level, print-plan caveat, plan-out, audio gating, jobs product); fold into documentation sweep | open |
 | FU-106 | 27 | Dev tools repeat same log-level overclaim and failed-open log announcement; fix there separately | open |
 | FU-107 | 27 | app/report emit module doc wording on JSON-mode log file parseability vs tracing prefix; align | open |
+| FU-108 | 28 | Whole-file garbage record under --fast-resume still exits usage instead of documented warn+discard+fresh; belongs to discard-lifecycle work | open |
+| FU-109 | 28 | into_ctx remains anyhow-typed with typed exception recovered by downcast; returning RunFailure directly is wider API change | open |
+| FU-110 | 28 | Spawned-binary probe for runtime-start exit 3 impractical without resource-exhaustion injection; mapping-point unit test pins it | open |
 | FU-97 | 25 | Scrub GIRPR_HYP_BASE/GIRPR_SOPHON_BASE from test runner env; eager reading can fail in-process CLI tests opaquely | open |
 | FU-98 | 25 | HypClient re-parse of bases at construction now unreachable for validated input; harmless defence in depth, noted only | open |
 | FU-72 | 19 | Refresh stale-sweep ceiling node in REPAIR_FLOW (derived atlas; may be covered by documentation sweep) | open |
