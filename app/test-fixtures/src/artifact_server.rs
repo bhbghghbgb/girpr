@@ -863,7 +863,9 @@ fn last_two(path: &str) -> Option<(String, String)> {
 /// The published files live under the Cargo target tree's ignored `tmp/`
 /// directory, next to the test binaries that use them — never in the bundle,
 /// which the bridge opens read-only and which must still pass `gircap verify`.
-/// A lock file is only a handle to lock; its bytes are never read or written.
+/// A lock file is only a handle to lock; its bytes are never read or written,
+/// and it is never removed — one empty file per key ever published is the
+/// litter that keeps every holder on the one inode reachable by pathname.
 /// The publish is a write-to-temp-then-rename, so a process killed mid-write
 /// leaves no truncated entry that a later process could mistake for complete.
 static MANIFEST_CACHE: OnceLock<RwLock<HashMap<PathBuf, Arc<Vec<u8>>>>> = OnceLock::new();
@@ -1015,11 +1017,23 @@ const PUBLISHED_MANIFESTS_KEPT: usize = 8;
 /// (a killed publisher's leftovers) go with it; files that are not cache
 /// entries are never touched.
 ///
-/// Entries are ranked whether or not their lock file is present: a swept
-/// entry whose lock file went with it can be republished by the waiter
-/// that was blocked on that lock, leaving a published entry with no lock
-/// file for the next sweep to find. Such an entry has no holder reachable
-/// by pathname, and reclaiming it is still safe — anyone serving from it
+/// Lock files are never removed. Unlinking one strands a holder that
+/// opened it but has not locked yet on an unlinked inode: it then takes
+/// its lock unopposed while the next opener creates a fresh inode at the
+/// pathname and takes that one, and two publishers for one key collide
+/// on the publish rename. Keeping every lock file costs one empty file
+/// per key ever published, which is the litter that keeps the pathname
+/// lock the only lock there is. Only entries carrying bytes count
+/// against the kept total, so the permanent lock files of reclaimed
+/// entries do not spend kept slots; a key with a lock but no entry has
+/// nothing to reclaim but its staging files, taken under its lock
+/// whenever it is free — a live publisher holds the lock while its
+/// staging exists, so this cannot take a staging file mid-publish.
+///
+/// Entries are ranked whether or not their lock file is present: an
+/// entry whose lock file was removed outside the cache, or left behind
+/// by a publisher that held an unlinked lock, has no holder reachable by
+/// pathname, and reclaiming it is still safe — anyone serving from it
 /// either already copied its bytes under a lock or rechecks and
 /// republishes from the source it read, as above. The entry's own
 /// modification time ranks it until a lock file exists again; entries
@@ -1030,6 +1044,7 @@ fn sweep_published_manifests(cache_dir: &Path, keep_key: &str) {
     };
     let mut names: Vec<String> = Vec::new();
     let mut by_key: BTreeMap<String, Option<std::time::SystemTime>> = BTreeMap::new();
+    let mut carrying_bytes: std::collections::BTreeSet<String> = Default::default();
     for entry in entries.flatten() {
         if !entry.file_type().is_ok_and(|t| t.is_file()) {
             continue;
@@ -1040,24 +1055,32 @@ fn sweep_published_manifests(cache_dir: &Path, keep_key: &str) {
             by_key.insert(key.to_string(), modified);
         } else if !name.contains(".tmp.") {
             by_key.entry(name.clone()).or_insert(modified);
+            carrying_bytes.insert(name.clone());
         }
         names.push(name);
     }
     let mut ranked: Vec<(String, Option<std::time::SystemTime>)> = by_key.into_iter().collect();
     // Newest first, name as the deterministic tie-break; the current entry
-    // is kept outright and does not consume a kept slot.
+    // is kept outright and does not consume a kept slot, and neither do
+    // lock-only keys, which carry no bytes to bound.
     ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
-    let eligible: Vec<String> = ranked
-        .iter()
-        .map(|(key, _)| key)
-        .filter(|key| key.as_str() != keep_key)
-        .skip(PUBLISHED_MANIFESTS_KEPT - 1)
-        .cloned()
-        .collect();
+    let mut kept_others = 0usize;
+    let mut eligible: Vec<String> = Vec::new();
+    for (key, _) in &ranked {
+        if key == keep_key {
+            continue;
+        }
+        if carrying_bytes.contains(key) && kept_others < PUBLISHED_MANIFESTS_KEPT - 1 {
+            kept_others += 1;
+            continue;
+        }
+        eligible.push(key.clone());
+    }
     for key in &eligible {
         let lock_path = cache_dir.join(format!("{key}.lock"));
         // `create` so a lockless entry can be locked at all; for an entry
-        // that already has a lock file this opens the existing one.
+        // that already has a lock file this opens the existing one. The
+        // lock file itself is left in place (see above).
         let Ok(guard) = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -1077,7 +1100,6 @@ fn sweep_published_manifests(cache_dir: &Path, keep_key: &str) {
                 let _ = std::fs::remove_file(cache_dir.join(name));
             }
         }
-        let _ = std::fs::remove_file(&lock_path);
         let _ = guard.unlock();
     }
 }
@@ -1370,8 +1392,9 @@ mod tests {
     /// Publishing revision after revision at the same path bounds the
     /// cache at the newest few entries: the oldest superseded entry is
     /// reclaimed, the current one is present, and exactly the kept number
-    /// of entries (each with its lock) remains — a whole bundle's worth
-    /// of sibling archives included, not thrashed away by each publish.
+    /// of entries remains — a whole bundle's worth of sibling archives
+    /// included, not thrashed away by each publish. Lock files are never
+    /// reclaimed, so one remains per revision ever published.
     #[test]
     fn publishing_revisions_bounds_the_cache_at_the_newest_entries() {
         let scratch = TempDir::new("girpr_artifact_manifests", "reclaimed");
@@ -1400,6 +1423,19 @@ mod tests {
             !first_published.exists(),
             "the oldest superseded entry is reclaimed"
         );
+        assert!(
+            cache_dir
+                .join(format!(
+                    "{}.lock",
+                    first_published
+                        .file_name()
+                        .expect("a file name")
+                        .to_string_lossy()
+                ))
+                .is_file(),
+            "its lock file stays: unlinking it would strand a holder that \
+             opened it but has not locked yet on an unlinked inode"
+        );
         assert!(last_published.is_file(), "the current entry is present");
 
         let remaining: Vec<String> = std::fs::read_dir(&cache_dir)
@@ -1407,17 +1443,30 @@ mod tests {
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
+        let entries = remaining
+            .iter()
+            .filter(|name| !name.ends_with(".lock"))
+            .count();
+        let locks = remaining
+            .iter()
+            .filter(|name| name.ends_with(".lock"))
+            .count();
         assert_eq!(
-            remaining.len(),
-            2 * PUBLISHED_MANIFESTS_KEPT,
-            "exactly the kept entries and their locks remain: {remaining:?}"
+            entries, PUBLISHED_MANIFESTS_KEPT,
+            "exactly the kept entries remain: {remaining:?}"
+        );
+        assert_eq!(
+            locks,
+            PUBLISHED_MANIFESTS_KEPT + 2,
+            "one lock file per revision ever published remains: {remaining:?}"
         );
     }
 
     /// The sweep itself: an entry another process is publishing or
     /// checking — its lock held — survives even past the kept count, an
     /// unlocked entry beyond it and its staging leftovers are reclaimed,
-    /// and a file that is not a cache entry is never touched.
+    /// lock files never are, and a file that is not a cache entry is
+    /// never touched.
     #[test]
     fn the_sweep_keeps_held_entries_and_reclaims_the_rest() {
         let scratch = TempDir::new("girpr_artifact_manifests", "sweep");
@@ -1433,8 +1482,8 @@ mod tests {
         // held entry is the oldest; two unlocked entries sit between it
         // and the kept newest few.
         //
-        // The very first entry has no lock file at all — the shape a
-        // republish by a formerly blocked waiter leaves behind — and must
+        // The very first entry has no lock file at all — the shape left
+        // when a lock file was removed from under a holder — and must
         // still be ranked and reclaimed, staging leftover included.
         let lockless = "0-locklessrevision1";
         std::fs::write(cache_dir.join(lockless), b"lockless").expect("published bytes");
@@ -1456,6 +1505,13 @@ mod tests {
         }
         write_entry("keepcurrent00001", b"current");
         std::fs::write(cache_dir.join("b-stalerevision01.tmp.999"), b"partial")
+            .expect("staging leftover");
+        // A lock-only key: its entry was reclaimed by an earlier sweep, so
+        // only the permanent lock file and a killed publisher's staging
+        // leftover remain. The staging file is reclaimed under the lock
+        // without the key spending a kept slot.
+        std::fs::write(cache_dir.join("z-lockonlyrevision1.lock"), b"").expect("lock file");
+        std::fs::write(cache_dir.join("z-lockonlyrevision1.tmp.999"), b"partial")
             .expect("staging leftover");
         std::fs::write(cache_dir.join("notes.txt"), b"not a cache entry")
             .expect("an unrelated file");
@@ -1484,8 +1540,9 @@ mod tests {
                 "{reclaimed} is reclaimed"
             );
             assert!(
-                !cache_dir.join(format!("{reclaimed}.lock")).exists(),
-                "its lock file goes with it"
+                cache_dir.join(format!("{reclaimed}.lock")).exists(),
+                "its lock file stays: unlinking it would strand a holder that \
+                 opened it but has not locked yet on an unlinked inode"
             );
         }
         assert!(
@@ -1497,14 +1554,96 @@ mod tests {
             "a lockless entry is ranked and reclaimed like any other"
         );
         assert!(
+            cache_dir.join(format!("{lockless}.lock")).exists(),
+            "the lock file the sweep created to reclaim it stays"
+        );
+        assert!(
             !cache_dir.join(format!("{lockless}.tmp.999")).exists(),
             "and its staging leftover goes with it"
+        );
+        assert!(
+            !cache_dir.join("z-lockonlyrevision1.tmp.999").exists(),
+            "a lock-only key's staging leftover is reclaimed under its lock"
+        );
+        assert!(
+            cache_dir.join("z-lockonlyrevision1.lock").exists(),
+            "and its lock file stays"
         );
         assert!(
             cache_dir.join("notes.txt").is_file(),
             "a file that is not a cache entry is untouched"
         );
         drop(held);
+    }
+
+    /// The holder that has opened its lock file but not yet locked it when a
+    /// sweep reclaims its entry: the lock it then takes must still be the
+    /// lock the next opener finds by pathname, or two publishers for one key
+    /// each believe they hold it exclusively and collide on the publish
+    /// rename. The sweep may take the bytes — no lock was held — but it must
+    /// leave the lock file in place.
+    #[test]
+    fn a_holder_that_opened_before_the_sweep_still_excludes_the_next_opener() {
+        let scratch = TempDir::new("girpr_artifact_manifests", "sweep-waiter");
+        let cache_dir = scratch.join("cache");
+        std::fs::create_dir_all(&cache_dir).expect("create the cache dir");
+
+        let write_entry = |key: &str, bytes: &[u8]| {
+            std::fs::write(cache_dir.join(key), bytes).expect("published bytes");
+            std::fs::write(cache_dir.join(format!("{key}.lock")), b"").expect("lock file");
+        };
+        // Creation order is oldest-to-newest and the names sort the same way,
+        // so the ranking is independent of mtime granularity: the waiter's
+        // entry is the oldest, eight newer entries follow, and the current
+        // one stands apart. Past the kept count, the waiter and the oldest
+        // newer entry are eligible.
+        let waiter = "0-waiterre.vm0000001";
+        write_entry(waiter, b"waited-on");
+        for key in [
+            "b-revision00000001",
+            "c-revision00000001",
+            "d-revision00000001",
+            "e-revision00000001",
+            "f-revision00000001",
+            "g-revision00000001",
+            "h-revision00000001",
+            "i-revision00000001",
+        ] {
+            write_entry(key, b"entry");
+        }
+        write_entry("keepcurrent00001", b"current");
+
+        // The waiter has its handle but holds no lock yet, exactly as a
+        // parallel process between open and lock would.
+        let waiter_lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(cache_dir.join(format!("{waiter}.lock")))
+            .expect("open the waiter's lock");
+
+        sweep_published_manifests(&cache_dir, "keepcurrent00001");
+
+        assert!(
+            !cache_dir.join(waiter).exists(),
+            "the unlocked eligible entry is reclaimed"
+        );
+        assert!(
+            cache_dir.join(format!("{waiter}.lock")).exists(),
+            "its lock file stays, so the waiter's handle is the pathname lock"
+        );
+
+        waiter_lock
+            .lock_exclusive()
+            .expect("the waiter takes its lock");
+        let next = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(cache_dir.join(format!("{waiter}.lock")))
+            .expect("open the lock by pathname");
+        assert!(
+            next.try_lock_exclusive().is_err(),
+            "the next opener must find the waiter's lock held, not a fresh inode"
+        );
     }
 
     /// The key itself: identical inputs keep the entry, a different digest
