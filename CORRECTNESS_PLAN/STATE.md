@@ -26,7 +26,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 15 | Declared-size and range validation leftovers | R-04, R-06, R-07 | done | Fixed in review (negative declared ranges get no scan verdict) |
 | 16 | `--check-only --scan` must not trust stale digests blindly | R-05, T-11 | done | Decision point confirmed at review: reuse scan verdict only behind stat guard, else fresh hash |
 | 17 | Writer fallbacks, special files, durability decision | R-08…R-11 | pending review | Separable fixes reported; durability sub-item blocked-on-decision (FU-64); awaiting checkpoint review |
-| 18 | Dangling-link escape in `contained_join` | P-01 | pending | |
+| 18 | Dangling-link escape in `contained_join` | P-01 | pending review | Fix reported; awaiting checkpoint review |
 | 19 | Stale sweep: case-folded exemption, keep-set, delete ceiling | P-02, P-09, P-10 | pending | |
 | 20 | Persistent placement/relocation case determinism | P-03, P-14 | pending | |
 | 21 | Post-phase scope checks and overwrite safety | P-04, P-05, P-07 | pending | |
@@ -144,6 +144,10 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-65 | 17 | Run the three Unix FIFO tests on a Unix host/CI leg (not compiled or run on this host) | open |
 | FU-66 | 17 | Decide whether stat-to-open swap race warrants O_NONBLOCK open on Unix (needs libc/custom-flags dependency decision) | open |
 | FU-67 | 17 | Optionally surface unhandled_fold_outcomes operator-visibly if it ever fires; currently test-seam diagnostics only | open |
+| FU-68 | 18 | Run Unix dangling-symlink test on Unix host/CI; also fix pre-existing Linux-target tracing break in atomic.rs if that target is meant to build (reported pre-existing, untouched) | open |
+| FU-69 | 18 | Consider dangling-link check in atomic-write guard as defence in depth for direct callers bypassing contained join; not done inline | open |
+| FU-70 | 18 | Ancestor-above-base swaps for canonical roots remain documented residual; handle-based open redesign would close join-to-write gap | open |
+| FU-71 | 18 | Cache re-check adds per-component stats on hits; timing sanity check only if join throughput becomes measurable | open |
 
 ## Standing notes
 
