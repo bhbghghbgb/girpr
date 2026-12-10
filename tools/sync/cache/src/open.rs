@@ -1727,6 +1727,48 @@ mod tests {
         );
     }
 
+    /// The published-copy registry is keyed by folder: a copy published in
+    /// one folder is adopted only by an open of that folder, never by an
+    /// open of a sibling folder.
+    ///
+    /// The registry is process-wide, so this keying is the whole of what
+    /// keeps concurrent tests (or concurrent runs in one process) from
+    /// adopting each other's pending copies: fixture folders are unique per
+    /// test, and this case pins that the uniqueness is load-bearing by
+    /// showing the two folders' entries stay apart in one process.
+    #[test]
+    fn published_copies_are_keyed_by_folder_not_adopted_across_folders() {
+        let t = girpr_tempdir::TempDir::new("girsync_cache", "published_keyed");
+        let a = t.subdir("a");
+        let b = t.subdir("b");
+        let copy_a = a.join(format!("{BACKUP_PREFIX}1"));
+        std::fs::write(&copy_a, b"folder a's copy").unwrap();
+
+        remember_published(&copy_a);
+
+        // Opening folder b adopts nothing of folder a's.
+        begin_run(&b);
+        assert!(
+            published_under(&b).is_empty(),
+            "folder b must not adopt folder a's published copy"
+        );
+
+        // Opening folder a adopts exactly its own copy.
+        begin_run(&a);
+        assert_eq!(
+            published_under(&a),
+            vec![copy_a.clone()],
+            "folder a's open spares the copy folder a published"
+        );
+
+        // Drain the registry entry so no other case in this binary inherits it.
+        std::fs::remove_file(&copy_a).unwrap();
+        assert!(
+            published_under(&a).is_empty(),
+            "a copy that is gone is forgotten"
+        );
+    }
+
     /// A publish that does not land on its claim does not drop the copy of
     /// another run either.
     ///
