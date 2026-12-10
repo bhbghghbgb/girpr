@@ -121,12 +121,33 @@ impl<T: Write + Seek> Write for Positioned<'_, T> {
     }
 }
 
-/// Copy `len` bytes from `src` to `dst` inside one handle, in pieces.
+/// How an in-file copy ended on its **source** side.
+///
+/// The split mirrors [`copy_bounded`]'s `Ok(CopyEnd)` policy: a source that
+/// cannot be read whole — a failed seek to the source, a read error, or a
+/// source that ends early — is an `Ok` ending the caller may fall back on
+/// (for example by downloading the chunk instead), while a failed write
+/// (including the seek to the destination), a refused `charge`, and a refused
+/// `settle` stay the function's `Err`, because those failures are not about
+/// the source and no fallback can answer them.
+#[derive(Debug)]
+pub enum CopyWithinEnd {
+    /// Every byte was read and written.
+    Complete,
+    /// The source ended before `len` bytes were copied; `have` landed.
+    Short { have: u64, want: u64 },
+    /// Seeking to the source or reading from it failed. The concrete error
+    /// is kept for the caller to surface.
+    Failed(std::io::Error),
+}
+
+/// Copy `len` bytes from `src` to `dst` inside one handle, in pieces, and
+/// report a source-side failure apart from a write-side one.
 ///
 /// This is the in-place writer's copy: the source and destination offsets live
-/// in the same file, so every piece is read before it is written. A short
-/// source or a read error is a hard error here, matching the old `read_exact`
-/// loop; the caller keeps its own failure vocabulary for those errors.
+/// in the same file, so every piece is read before it is written. See
+/// [`CopyWithinEnd`] for which failures come back as an `Ok` ending and which
+/// stay the `Err`.
 ///
 /// Reading a piece before writing it is enough for one piece, and for every
 /// shape whose destination is at or below the source. It is not enough when
@@ -136,7 +157,7 @@ impl<T: Write + Seek> Write for Positioned<'_, T> {
 /// That shape walks backwards from the last piece instead, so each write
 /// lands above every source byte that is still unread and the result is the
 /// source exactly as it was before the copy began.
-pub fn copy_within_bounded<T>(
+pub fn copy_within_classified<T>(
     rw: &mut T,
     src: u64,
     dst: u64,
@@ -144,12 +165,12 @@ pub fn copy_within_bounded<T>(
     piece: &mut [u8],
     mut charge: impl FnMut(u64) -> Result<()>,
     mut settle: impl FnMut(u64) -> Result<()>,
-) -> Result<()>
+) -> Result<CopyWithinEnd>
 where
     T: Read + Write + Seek,
 {
     if len == 0 {
-        return Ok(());
+        return Ok(CopyWithinEnd::Complete);
     }
     // The destination is above the source (`dst - src`, taken only once
     // `dst > src` is known, so it cannot wrap), the ranges overlap
@@ -166,15 +187,23 @@ where
             // the source bytes below `src + within`, which are the ones
             // still to be read.
             let within = remaining - n;
-            rw.seek(SeekFrom::Start(src + within))?;
-            rw.read_exact(&mut piece[..n as usize])?;
+            // Seeking to and reading the source are the source side: a
+            // failure there is a `Failed` ending. The seek to the
+            // destination below is positioning for the write, so its failure
+            // stays the `Err` with the write that follows it.
+            if let Err(e) = rw.seek(SeekFrom::Start(src + within)) {
+                return Ok(CopyWithinEnd::Failed(e));
+            }
+            if let Err(e) = rw.read_exact(&mut piece[..n as usize]) {
+                return Ok(CopyWithinEnd::Failed(e));
+            }
             charge(n)?;
             rw.seek(SeekFrom::Start(dst + within))?;
             rw.write_all(&piece[..n as usize])?;
             settle(n)?;
             remaining -= n;
         }
-        return Ok(());
+        return Ok(CopyWithinEnd::Complete);
     }
     let mut positioned = Positioned {
         inner: rw,
@@ -182,11 +211,37 @@ where
         write_at: dst,
     };
     match copy_bounded(&mut positioned, len, piece, charge, settle)? {
-        CopyEnd::Complete => Ok(()),
-        CopyEnd::Short { have, want } => {
+        CopyEnd::Complete => Ok(CopyWithinEnd::Complete),
+        CopyEnd::Short { have, want } => Ok(CopyWithinEnd::Short { have, want }),
+        CopyEnd::Failed(e) => Ok(CopyWithinEnd::Failed(e)),
+    }
+}
+
+/// Copy inside one handle, with every failure as a hard error.
+///
+/// The contract [`copy_within_classified`] existed before it did: a short
+/// source or a read error is the `Err`, exactly like a write failure or a
+/// refused charge/settle, matching the old `read_exact` loop. Callers that
+/// keep that all-or-nothing vocabulary stay on this function; a caller that
+/// falls back when the source cannot be read uses the classified sibling.
+pub fn copy_within_bounded<T>(
+    rw: &mut T,
+    src: u64,
+    dst: u64,
+    len: u64,
+    piece: &mut [u8],
+    charge: impl FnMut(u64) -> Result<()>,
+    settle: impl FnMut(u64) -> Result<()>,
+) -> Result<()>
+where
+    T: Read + Write + Seek,
+{
+    match copy_within_classified(rw, src, dst, len, piece, charge, settle)? {
+        CopyWithinEnd::Complete => Ok(()),
+        CopyWithinEnd::Short { have, want } => {
             anyhow::bail!("in-file copy ended after {have} of {want} bytes")
         }
-        CopyEnd::Failed(e) => Err(e.into()),
+        CopyWithinEnd::Failed(e) => Err(e.into()),
     }
 }
 
@@ -558,6 +613,263 @@ mod tests {
             copy_bounded(&mut failing, 5, &mut piece, noop, noop).unwrap(),
             CopyEnd::Failed(_)
         ));
+    }
+
+    /// A handle whose reads always fail, for pinning where a read error lands
+    /// in the classified in-file copy.
+    struct FailingReads {
+        inner: Cursor<Vec<u8>>,
+    }
+
+    impl Read for FailingReads {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("read failed"))
+        }
+    }
+
+    impl Write for FailingReads {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Seek for FailingReads {
+        fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+            self.inner.seek(pos)
+        }
+    }
+
+    /// A handle whose writes always fail.
+    struct FailingWrites {
+        inner: Cursor<Vec<u8>>,
+    }
+
+    impl Read for FailingWrites {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.inner.read(buf)
+        }
+    }
+
+    impl Write for FailingWrites {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("write failed"))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Seek for FailingWrites {
+        fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+            self.inner.seek(pos)
+        }
+    }
+
+    /// A handle that refuses one absolute seek target, so a test can fail the
+    /// seek to the source and the seek to the destination apart.
+    struct UnseekableAt {
+        inner: Cursor<Vec<u8>>,
+        fail_at: u64,
+    }
+
+    impl Read for UnseekableAt {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.inner.read(buf)
+        }
+    }
+
+    impl Write for UnseekableAt {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.inner.write(buf)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Seek for UnseekableAt {
+        fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+            if matches!(pos, SeekFrom::Start(n) if n == self.fail_at) {
+                return Err(std::io::Error::other("seek failed"));
+            }
+            self.inner.seek(pos)
+        }
+    }
+
+    /// The classification is the split a fallback-eligible failure needs: a
+    /// source that cannot be read whole is an `Ok` ending on both copy
+    /// shapes, and the concrete error rides along.
+    #[test]
+    fn a_classified_within_copy_reports_a_source_ending_apart() {
+        // A read error forwards.
+        let mut failing = FailingReads {
+            inner: Cursor::new(vec![0u8; 16]),
+        };
+        let mut piece = [0u8; 8];
+        match copy_within_classified(&mut failing, 0, 4, 5, &mut piece, noop, noop).unwrap() {
+            CopyWithinEnd::Failed(e) => assert_eq!(e.to_string(), "read failed"),
+            other => panic!("expected a failed source read, got {other:?}"),
+        }
+
+        // A source that ends early forwards as the `read_exact` failure it is.
+        let mut short = Cursor::new(vec![1u8, 2, 3]);
+        match copy_within_classified(&mut short, 0, 0, 5, &mut piece, noop, noop).unwrap() {
+            CopyWithinEnd::Failed(e) => {
+                assert_eq!(e.kind(), std::io::ErrorKind::UnexpectedEof);
+            }
+            other => panic!("expected a short source read, got {other:?}"),
+        }
+
+        // An empty piece reads nothing and ends short, with the byte counts.
+        let mut cur = Cursor::new(vec![0u8; 16]);
+        let mut empty: [u8; 0] = [];
+        match copy_within_classified(&mut cur, 0, 4, 5, &mut empty, noop, noop).unwrap() {
+            CopyWithinEnd::Short { have, want } => assert_eq!((have, want), (0, 5)),
+            other => panic!("expected a short copy, got {other:?}"),
+        }
+
+        // A seek to the source forwards.
+        let mut unseekable = UnseekableAt {
+            inner: Cursor::new(vec![0u8; 16]),
+            fail_at: 0,
+        };
+        match copy_within_classified(&mut unseekable, 0, 8, 4, &mut piece, noop, noop).unwrap() {
+            CopyWithinEnd::Failed(e) => assert_eq!(e.to_string(), "seek failed"),
+            other => panic!("expected a failed source seek, got {other:?}"),
+        }
+
+        // The backward shape classifies its source side the same way: a read
+        // error, a short source, and a failed seek to the source (the first
+        // piece read is the last one, at offset 8) are all `Failed`.
+        let mut failing = FailingReads {
+            inner: Cursor::new(vec![0u8; 64]),
+        };
+        let mut piece4 = [0u8; 4];
+        match copy_within_classified(&mut failing, 0, 2, 12, &mut piece4, noop, noop).unwrap() {
+            CopyWithinEnd::Failed(e) => assert_eq!(e.to_string(), "read failed"),
+            other => panic!("expected a failed backward read, got {other:?}"),
+        }
+        let mut short = Cursor::new(vec![7u8; 6]);
+        match copy_within_classified(&mut short, 0, 1, 12, &mut piece4, noop, noop).unwrap() {
+            CopyWithinEnd::Failed(e) => {
+                assert_eq!(e.kind(), std::io::ErrorKind::UnexpectedEof);
+            }
+            other => panic!("expected a short backward read, got {other:?}"),
+        }
+        let mut unseekable = UnseekableAt {
+            inner: Cursor::new(vec![0u8; 64]),
+            fail_at: 8,
+        };
+        match copy_within_classified(&mut unseekable, 0, 2, 12, &mut piece4, noop, noop).unwrap() {
+            CopyWithinEnd::Failed(e) => assert_eq!(e.to_string(), "seek failed"),
+            other => panic!("expected a failed backward source seek, got {other:?}"),
+        }
+
+        // And a copy that lands reports `Complete`.
+        let mut cur = Cursor::new(vec![0u8; 16]);
+        let mut piece8 = [0u8; 8];
+        match copy_within_classified(&mut cur, 0, 8, 4, &mut piece8, noop, noop).unwrap() {
+            CopyWithinEnd::Complete => {}
+            other => panic!("expected a completed copy, got {other:?}"),
+        }
+    }
+
+    /// The other side of the split: a failed write, a seek to the destination,
+    /// a refused charge and a refused settle are the `Err` on both shapes.
+    /// No source fallback may swallow them.
+    #[test]
+    fn a_classified_within_copy_keeps_write_side_failures_as_errors() {
+        let mut piece8 = [0u8; 8];
+        let mut failing = FailingWrites {
+            inner: Cursor::new(vec![0u8; 16]),
+        };
+        let err =
+            copy_within_classified(&mut failing, 0, 8, 4, &mut piece8, noop, noop).unwrap_err();
+        assert_eq!(err.to_string(), "write failed");
+
+        let mut piece4 = [0u8; 4];
+        let mut failing = FailingWrites {
+            inner: Cursor::new(vec![0u8; 64]),
+        };
+        let err =
+            copy_within_classified(&mut failing, 0, 2, 12, &mut piece4, noop, noop).unwrap_err();
+        assert_eq!(err.to_string(), "write failed");
+
+        // The seek to the destination is write positioning, in both shapes.
+        let mut unseekable = UnseekableAt {
+            inner: Cursor::new(vec![0u8; 16]),
+            fail_at: 8,
+        };
+        let err =
+            copy_within_classified(&mut unseekable, 0, 8, 4, &mut piece8, noop, noop).unwrap_err();
+        assert_eq!(err.to_string(), "seek failed");
+        let mut unseekable = UnseekableAt {
+            inner: Cursor::new(vec![0u8; 64]),
+            fail_at: 10,
+        };
+        let err =
+            copy_within_classified(&mut unseekable, 0, 2, 12, &mut piece4, noop, noop).unwrap_err();
+        assert_eq!(err.to_string(), "seek failed");
+
+        // A refused charge stops before its piece lands, in both shapes.
+        let original: Vec<u8> = (0..16).map(|i| i as u8).collect();
+        let mut cur = Cursor::new(original.clone());
+        let refuse = |_: u64| Err(anyhow::anyhow!("write ceiling reached"));
+        let err = copy_within_classified(&mut cur, 0, 8, 4, &mut piece8, refuse, noop).unwrap_err();
+        assert_eq!(err.to_string(), "write ceiling reached");
+        assert_eq!(cur.into_inner(), original);
+
+        let original: Vec<u8> = (0..64).map(|i| i as u8).collect();
+        let mut cur = Cursor::new(original.clone());
+        let refuse = |_: u64| Err(anyhow::anyhow!("write ceiling reached"));
+        let err =
+            copy_within_classified(&mut cur, 0, 2, 12, &mut piece4, refuse, noop).unwrap_err();
+        assert_eq!(err.to_string(), "write ceiling reached");
+        assert_eq!(cur.into_inner(), original);
+
+        // A refused settle is reported after its piece landed, in both shapes.
+        let mut cur = Cursor::new((0..16).map(|i| i as u8).collect::<Vec<u8>>());
+        let refuse = |_: u64| Err(anyhow::anyhow!("verified-write ceiling reached"));
+        let err = copy_within_classified(&mut cur, 0, 8, 4, &mut piece8, noop, refuse).unwrap_err();
+        assert_eq!(err.to_string(), "verified-write ceiling reached");
+        assert_eq!(&cur.into_inner()[8..12], &[0, 1, 2, 3]);
+
+        let mut cur = Cursor::new((0..64).map(|i| i as u8).collect::<Vec<u8>>());
+        let refuse = |_: u64| Err(anyhow::anyhow!("verified-write ceiling reached"));
+        let err =
+            copy_within_classified(&mut cur, 0, 2, 12, &mut piece4, noop, refuse).unwrap_err();
+        assert_eq!(err.to_string(), "verified-write ceiling reached");
+        assert_eq!(&cur.into_inner()[10..14], &[8, 9, 10, 11]);
+    }
+
+    /// The pre-classification entry point keeps its contract: a source ending
+    /// is a hard error with the same message, and a refused charge still is
+    /// one.
+    #[test]
+    fn the_hard_error_within_copy_keeps_its_contract() {
+        let mut piece8 = [0u8; 8];
+        let mut failing = FailingReads {
+            inner: Cursor::new(vec![0u8; 16]),
+        };
+        let err = copy_within_bounded(&mut failing, 0, 4, 5, &mut piece8, noop, noop).unwrap_err();
+        assert_eq!(err.to_string(), "read failed");
+
+        let mut short = Cursor::new(vec![1u8, 2, 3]);
+        let err = copy_within_bounded(&mut short, 0, 0, 5, &mut piece8, noop, noop).unwrap_err();
+        assert_eq!(err.to_string(), "failed to fill whole buffer");
+
+        let mut cur = Cursor::new(vec![0u8; 16]);
+        let mut empty: [u8; 0] = [];
+        let err = copy_within_bounded(&mut cur, 0, 4, 5, &mut empty, noop, noop).unwrap_err();
+        assert_eq!(err.to_string(), "in-file copy ended after 0 of 5 bytes");
+
+        let mut cur = Cursor::new(vec![0u8; 16]);
+        let refuse = |_: u64| Err(anyhow::anyhow!("write ceiling reached"));
+        let err = copy_within_bounded(&mut cur, 0, 8, 4, &mut piece8, refuse, noop).unwrap_err();
+        assert_eq!(err.to_string(), "write ceiling reached");
     }
 
     /// A writer that accepts only part of a piece still gets the whole copy:
