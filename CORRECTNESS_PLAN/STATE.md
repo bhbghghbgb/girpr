@@ -182,7 +182,8 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-92 | 23 | Lossy path-key residual umbrella: byte-exact path-key type only if non-UTF-8 install trees become a real concern (pinning test already designed to fail loudly); includes byte-exact AV relocation for non-UTF-8 names (currently safely left in place) and the other lossy-rel walk sites in purge/audio keys | dropped |
 | FU-93 | 24 | Broader resume-record cross-field validation (recorded explicitness bits vs values); remaining territory beyond mode conflicts | dropped |
 | FU-94 | 24 | Consider pipeline-level mode guard for direct RunCtx library callers if library contract wants invariant there | dropped |
-| FU-99 | 23–24 review | Pin combined BOM-plus-comment-suffixed [General] header case in config.ini tests permanently (probed passing in review) | open |
+| FU-99 | 23-24 review | Pin combined BOM-plus-comment-suffixed [General] header case in config.ini tests permanently (probed passing in review) | open |
+| FU-176 | FU-99 | Extend writer pin to #-suffixed BOM'd [General] header for symmetry with reader test (writer covers ";" only) | open |
 | FU-95 | 24 | Historical research doc still describes old no-conflict behaviour; annotate as superseded rather than rewrite | dropped |
 | FU-96 | 25 | Reject query/fragment in endpoint base; absolute+host rule currently admits them producing nonsense joins | dropped |
 | FU-100 | 25 review | Decide deliberately on userinfo-bearing endpoint bases (credentials in flag/env risk exposure via process lists/logs): reject or document as supported. Triage recommendation: reject | open |
