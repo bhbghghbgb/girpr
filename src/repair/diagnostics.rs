@@ -82,7 +82,7 @@ fn records() -> &'static Mutex<HashMap<ThreadId, RepairDiagnostics>> {
 ///
 /// Its `Drop` runs as the thread exits (TLS destructor) and removes that
 /// thread's record, had it never been taken: a thread that recorded and
-/// died cannot leave its entry behind for a future thread to merge with.
+/// died cannot leave its entry behind to accumulate in the map.
 /// The map is a plain static, so this touches no TLS and is safe during
 /// teardown.
 struct OwnerRegistration(ThreadId);

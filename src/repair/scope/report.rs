@@ -60,7 +60,7 @@ pub struct FileDisk {
 /// Deliberately no `Default`: an empty disk plan cannot cover a non-empty
 /// repair plan, and [`PlanDocument::new`] reads one entry per planned file.
 /// The only constructors are [`DiskPlan::new`] (one entry per planned file,
-/// in plan order) and the crate-private `from_figures` it folds through, so
+/// in plan order) and the module-private `from_figures` it folds through, so
 /// coverage is a property of construction rather than a caller obligation.
 #[derive(Debug, Clone)]
 pub struct DiskPlan {
