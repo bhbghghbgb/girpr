@@ -58,7 +58,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 47 | Remove test env seams from the shipped sync binary | — | pending review | Fix reported; awaiting checkpoint review |
 | 48 | Refund write-meter charges after a failed publish | — | pending review | Fix reported; awaiting checkpoint review |
 | 49 | Env-injection seam for checked-form construction | — | pending review | Fix reported; awaiting checkpoint review |
-| 50 | Test-cache lock-file lifecycle design | — | pending | Promoted by follow-ups-phase triage (FU-159) |
+| 50 | Test-cache lock-file lifecycle design | — | pending review | Fix reported; awaiting checkpoint review |
 
 ## Checkpoints
 
@@ -82,7 +82,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 16 | 38–40 | done | Split into two reviews by area: task 38 fixed in part A, tasks 39–40 fixed in part B |
 | 17 | 41 + final sweep | reviewing | Task 41 fixed in review; follow-ups phase (§7) triage next, then final sweep |
 | 18 | 42–43 promoted follow-ups | done | Task 42 fixed in review; task 43 accepted, skips confirmed |
-| 19 | 44–50 promoted follow-ups | pending | Batching decided in follow-ups phase (§7); implement-now follow-ups run as direct sessions before these |
+| 19 | 44–50 promoted follow-ups | reviewing | Batching decided in follow-ups phase (§7); split into two reviews by area: tasks 44–47, then tasks 48–50 (batch diff large) |
 | 20 | Implement-now follow-ups batch | done | Split into two reviews by area: FU-7 fixed in part A, rest accepted; FU-153 fixed in part B, rest accepted |
 
 ## Follow-ups
@@ -268,6 +268,9 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-209 | 49 | Export named empty env-source helper (e.g. no_env) so external in-process callers don't spell &\|_\| None | open |
 | FU-210 | 49 | Tracing log plan still reads own env vars in log crate from main; supplied-source treatment there would be separate larger seam | open |
 | FU-211 | 49 | Wording refresh: docs/04 and REPAIR_FLOW fetch-time label for api_bases resolution (env now means stored supplied value) | open |
+| FU-212 | 50 | Genuine spawned-process race test (holder vs sweeper processes) if in-process FD simulation ever deemed insufficient | open |
+| FU-213 | 50 | One-time manual cleanup of legacy lockless bundle trees under temp root from before never-unlink change | open |
+| FU-214 | 50 | Manifest sweep key-shape filter (16-hex) could harden unrelated-files-never-touched claim from ranking luck to guarantee | open |
 | FU-191 | FU-164 | Symmetric write timeout on mock response write for client that sends request but never reads | open |
 | FU-165 | 41 | Validate whether plan filter exact-string blacklist lookup (mirrored in manifest validator) should be path_key-keyed like purge keep set | done |
 | FU-192 | FU-165 | Check whether RepairPlan::filter exact-string keep lookup should also meet callers under path_key; keep set built from plan rels may already be consistent | dropped |
