@@ -2,7 +2,13 @@
 //!
 //! One write transaction per handle, committed on whichever of the three
 //! thresholds in [`CommitLimits`] trips first, plus once more at
-//! [`commit`](StateWrite::commit). The thresholds are modelled on girsync's
+//! [`commit`](StateWrite::commit) — unless the handle is
+//! [`pin`](StateWrite::pin)ned, in which case no threshold commits anything
+//! and only an explicit commit makes the batch visible. A pinned batch is
+//! how a multi-row update that must land together (a new manifest digest
+//! beside the row drops it invalidates) is kept all-or-nothing: a crash
+//! leaves the old digest and the old rows, never the new digest beside
+//! stale rows. The thresholds are modelled on girsync's
 //! cache write: a file is a row, so a large repair session can record hundreds
 //! of rows without an fsync per file. Every commit is durable in production,
 //! so a crash between a file's gate and a commit loses a row — one extra
@@ -92,7 +98,9 @@ impl CommitPolicy {
 /// Batched writes over one state database. Mutations accumulate in a single
 /// write transaction and are committed periodically — every `max_ops`
 /// operations, every `max_bytes` of verified content, or every `max_interval`
-/// of wall time — plus once more at [`commit`](StateWrite::commit).
+/// of wall time — plus once more at [`commit`](StateWrite::commit). A
+/// [`pin`](StateWrite::pin)ned handle never commits automatically, so its
+/// whole batch lands at the explicit commit or not at all.
 ///
 /// A handle that is dropped without committing leaves no rows: the uncommitted
 /// transaction is rolled back. Callers that reach a successful gate commit
@@ -104,6 +112,10 @@ pub struct StateWrite<'a> {
     dirty: usize,
     bytes_since_commit: u64,
     last_commit: Instant,
+    /// While true, [`note_op`](StateWrite::note_op) never auto-commits: the
+    /// whole batch waits for an explicit [`flush`](StateWrite::flush) or
+    /// [`commit`](StateWrite::commit).
+    pinned: bool,
 }
 
 impl<'a> StateWrite<'a> {
@@ -123,6 +135,7 @@ impl<'a> StateWrite<'a> {
             dirty: 0,
             bytes_since_commit: 0,
             last_commit: Instant::now(),
+            pinned: false,
         };
         write.txn = Some(write.begin_txn()?);
         Ok(write)
@@ -181,7 +194,7 @@ impl<'a> StateWrite<'a> {
     }
 
     /// Write one meta row, leaving every other row untouched, then apply the
-    /// batch thresholds.
+    /// batch thresholds (skipped while pinned).
     pub fn put_meta<T: Serialize>(&mut self, key: &str, value: &T) -> crate::Result<()> {
         let bytes = encode_row(value)?;
         {
@@ -338,14 +351,35 @@ impl<'a> StateWrite<'a> {
         self.note_op(0)
     }
 
+    /// Hold every following mutation in this handle's transaction until an
+    /// explicit [`flush`](StateWrite::flush) or
+    /// [`commit`](StateWrite::commit): the batch thresholds stop applying.
+    ///
+    /// Use this for an update whose rows are only correct together — for
+    /// example a manifest's new digest beside the row removals it
+    /// invalidates. An automatic commit landing between those writes would
+    /// leave the new digest committed beside stale rows, and a later run
+    /// comparing digests would trust them. Pinned, the batch commits
+    /// together or not at all: dropping the handle without committing
+    /// rolls the whole batch back. Pinning is sticky — an explicit
+    /// `flush` commits the pending batch (the caller's choice) and the
+    /// next transaction stays pinned until the handle ends.
+    pub fn pin(&mut self) {
+        self.pinned = true;
+    }
+
     fn note_op(&mut self, bytes: u64) -> crate::Result<()> {
         self.dirty += 1;
         self.bytes_since_commit = self.bytes_since_commit.saturating_add(bytes);
         // The interval check runs on mutation, right after the (possibly long)
         // verification that produced the put — when the backlog is largest.
-        if self.dirty >= self.policy.limits.max_ops
-            || self.bytes_since_commit >= self.policy.limits.max_bytes
-            || self.last_commit.elapsed() >= self.policy.limits.max_interval
+        // A pinned handle skips the thresholds entirely: its caller asked
+        // for one all-or-nothing batch, so no count, byte total or elapsed
+        // interval may split it.
+        if !self.pinned
+            && (self.dirty >= self.policy.limits.max_ops
+                || self.bytes_since_commit >= self.policy.limits.max_bytes
+                || self.last_commit.elapsed() >= self.policy.limits.max_interval)
         {
             self.flush()?;
         }
@@ -353,7 +387,9 @@ impl<'a> StateWrite<'a> {
     }
 
     /// Commit all pending mutations and open the next transaction under the
-    /// same policy. After this returns the rows survive a crash.
+    /// same policy. After this returns the rows survive a crash. An explicit
+    /// flush commits even a pinned batch so far; pinning only stops the
+    /// automatic thresholds.
     pub fn flush(&mut self) -> crate::Result<()> {
         let ops = self.dirty;
         let bytes = self.bytes_since_commit;
@@ -378,7 +414,8 @@ impl<'a> StateWrite<'a> {
     }
 
     /// Commit all pending mutations and finish this handle. This is the point
-    /// at which a recorded file becomes durable.
+    /// at which a recorded file becomes durable. For a pinned handle this
+    /// is the single commit the whole batch was held for.
     pub fn commit(mut self) -> crate::Result<()> {
         let txn = self
             .txn
@@ -642,6 +679,85 @@ mod tests {
             .collect();
         assert_eq!(names, vec!["a", "b", "c", "d", "e", "f"]);
         assert!(fixture.path().join(crate::STATE_FILE).exists());
+    }
+
+    /// A roll-shaped batch — a new manifest digest, then the row drop it
+    /// invalidates — written through a pinned handle with thresholds small
+    /// enough to flush mid-batch when unpinned. Dropped without committing
+    /// (the crash equivalent), the whole batch rolls back: the old digest
+    /// and the row it proved survive together. Committed, they change
+    /// together.
+    #[test]
+    fn a_pinned_write_keeps_a_roll_batch_all_or_nothing() {
+        let fixture = Fixture::new("pinned-roll");
+        let mut db = fixture.db();
+        {
+            let mut w = db.begin_write().unwrap();
+            w.put_manifest(&manifest("en-us", "old-digest")).unwrap();
+            w.put_file("a", rec(1)).unwrap();
+            w.commit().unwrap();
+        }
+
+        let tiny = CommitLimits {
+            max_ops: 2,
+            max_bytes: 1,
+            // An already-elapsed interval must not flush a pinned batch
+            // either; the backdate seam below makes it trip on every op.
+            max_interval: Duration::from_millis(1),
+        };
+        {
+            let mut w = db.begin_write_with(tiny).unwrap();
+            w.pin();
+            w.backdate_last_commit(Duration::from_secs(1));
+            w.put_meta_session_end_ns(456).unwrap();
+            w.put_manifest(&manifest("en-us", "new-digest")).unwrap();
+            w.remove_file("a").unwrap();
+            assert_eq!(w.dirty, 3, "no threshold split the pinned batch");
+            // No commit: dropping the handle is the crash.
+        }
+        assert_eq!(
+            db.snapshot_manifests().unwrap(),
+            vec![manifest("en-us", "old-digest")],
+            "the uncommitted digest did not survive"
+        );
+        assert_eq!(
+            db.snapshot_files().unwrap(),
+            vec![("a".to_string(), rec(1))],
+            "nor did its row drop commit without it"
+        );
+
+        let mut w = db.begin_write_with(tiny).unwrap();
+        w.pin();
+        w.put_manifest(&manifest("en-us", "new-digest")).unwrap();
+        w.remove_file("a").unwrap();
+        w.commit().unwrap();
+        assert_eq!(
+            db.snapshot_manifests().unwrap(),
+            vec![manifest("en-us", "new-digest")]
+        );
+        assert!(
+            db.snapshot_files().unwrap().is_empty(),
+            "the digest and its drop committed together"
+        );
+
+        // An explicit flush is the caller's own commit point even while
+        // pinned; the handle stays pinned for the next transaction.
+        let mut w = db.begin_write_with(tiny).unwrap();
+        w.pin();
+        w.put_file("b", rec(1)).unwrap();
+        w.flush().unwrap();
+        assert_eq!(w.dirty, 0, "the explicit flush committed");
+        w.put_file("c", rec(1)).unwrap();
+        w.put_file("d", rec(1)).unwrap();
+        assert_eq!(w.dirty, 2, "still pinned after the flush");
+        w.commit().unwrap();
+        let names: Vec<_> = db
+            .snapshot_files()
+            .unwrap()
+            .into_iter()
+            .map(|(rel, _)| rel)
+            .collect();
+        assert_eq!(names, vec!["b", "c", "d"]);
     }
 
     #[test]

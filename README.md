@@ -520,7 +520,11 @@ inspection. An ordinary program update alone does not invalidate a record.
 Writes go through one `StateWrite` handle: mutations are batched on a count,
 a byte total or a time interval (`COMMIT_BATCH`, `COMMIT_BYTES`,
 `COMMIT_INTERVAL`) and committed durably, and read-your-own-writes applies
-inside the batch. Reads use one `ReadTransaction` for a whole stat-validation
+inside the batch. The session store pins its handle, so its meta rows,
+manifest identities, row removals and newly verified rows commit in one
+transaction or not at all — a crash cannot leave a new manifest digest
+recorded beside the stale rows it invalidated. Reads use one
+`ReadTransaction` for a whole stat-validation
 pass. `discard_best_effort` closes the handle and sidecar before removing the
 files.
 
@@ -607,7 +611,10 @@ skips, and under `--resume` the run continues with the same config, so a later
 bare `--resume` still works. No new `SUMMARY` key is introduced:
 `resume_state=updated` covers an identity-only change, including a no-row roll
 with no row changes. Read-only modes (`--check-only`, `--dry-run`,
-`--print-plan`) do not queue the row deletions they cannot commit.
+`--print-plan`) do not queue the row deletions they cannot commit. At store
+time the same commit also removes any recorded row whose subsystem is no
+longer recorded, or rolled to a new digest, and that the run did not
+re-prove, so a row cannot outlive the identity that proved it.
 
 Not stored: full API responses, `GameConfig`, `ChunkBuild` manifest lists,
 manifest file lists, URL prefixes, deprecated-file contents, dispatcher

@@ -20,7 +20,12 @@
 //! [`StateWrite`] batches mutations and commits on a count, a byte total or a
 //! time interval, whichever comes first. Production commits are durable
 //! ([`redb::Durability::Immediate`]); a crash can lose a row and cost one extra
-//! verification, but can never record a file whose gate did not pass. Reads
+//! verification, but can never record a file whose gate did not pass. A
+//! multi-row update that is only correct together — a manifest roll's new
+//! digests beside its row drops — is instead written through a
+//! [`pin`](StateWrite::pin)ned handle, whose thresholds never fire: the
+//! batch commits together at the explicit commit or not at all, so a crash
+//! can never leave a new digest beside the stale rows it rolled. Reads
 //! use one transaction for a whole stat-validation pass, so every row in that
 //! pass comes from the same committed state.
 //!

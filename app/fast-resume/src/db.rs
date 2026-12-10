@@ -384,6 +384,17 @@ impl StateDb {
     pub fn begin_write_with(&mut self, limits: CommitLimits) -> crate::Result<StateWrite<'_>> {
         StateWrite::with_limits(self.handle.writable()?, limits)
     }
+
+    /// Start a pinned write handle with the default thresholds: no batch
+    /// threshold commits anything, so every mutation waits for the explicit
+    /// [`commit`](StateWrite::commit) and the batch is all-or-nothing. This
+    /// is the handle a roll is stored through — new manifest digests and
+    /// the row removals they invalidate in one transaction.
+    pub fn begin_write_pinned(&mut self) -> crate::Result<StateWrite<'_>> {
+        let mut write = StateWrite::new(self.handle.writable()?)?;
+        write.pin();
+        Ok(write)
+    }
 }
 
 fn remove_if_exists(path: &Path) -> crate::Result<()> {

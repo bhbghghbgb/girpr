@@ -1207,9 +1207,15 @@ pub fn finish_pending_discard(session: &Session) {
 /// commit failure is an exit-3 failure naming the state path; a crash before
 /// the commit can lose a row but can never record an unverified file.
 ///
-/// One [`girpr_fast_resume::StateWrite`] holds every mutation. Meta rows are rewritten together
-/// with the recorder's rows, the manifest identities and the stat guard's
-/// removals, so the record describes exactly one session end. Each recorded
+/// One pinned [`girpr_fast_resume::StateWrite`] holds every mutation, so no
+/// batch threshold can commit part of the batch: meta rows, the manifest
+/// identities, the stat guard's and roll's removals and the recorder's rows
+/// land in one transaction or none, and the record describes exactly one
+/// session end. The same batch sweeps any recorded row whose proving
+/// subsystem is no longer recorded, or rolled to a new digest, and that
+/// this run did not re-prove — an orphaned row must not outlive the
+/// identity that proved it merely because the plan phase queued no drop
+/// for it. Each recorded
 /// path is stat'd **inside the lock** and a vanished file is skipped: one extra
 /// verification next time is always safer than a bogus row. The recorder pairs
 /// each rel with the subsystem that proved it, so a row is never stored with a
@@ -1249,26 +1255,76 @@ pub fn store(
             .map(|(rel, subsystem)| (rel.clone(), subsystem.clone()))
             .collect::<Vec<_>>()
     });
-    // A reused session can re-prove a row it already held (an intact hotfix,
-    // for instance). That is not an addition: only a rel that was not in the
-    // record before counts as a new row.
-    let existing: HashSet<String> = if matches!(session.mode, SessionMode::Reuse { .. }) {
-        db.snapshot_files()
-            .map_err(fail)?
-            .into_iter()
-            .map(|(rel, _)| rel)
-            .collect()
-    } else {
-        HashSet::new()
-    };
+    // Snapshot the record's own rows before the batch. A reused session can
+    // re-prove a row it already held (an intact hotfix, for instance). That
+    // is not an addition: only a rel that was not in the record before
+    // counts as a new row. The rows also feed the sweep below, which needs
+    // each row's recorded subsystem.
+    let existing_rows = db.snapshot_files().map_err(fail)?;
+    let existing: HashSet<String> = existing_rows.iter().map(|(rel, _)| rel.clone()).collect();
     let added = rels
         .as_ref()
         .is_some_and(|rels| rels.iter().any(|(rel, _)| !existing.contains(rel)));
+
+    // A failed patch fetch carries the recorded patch identity forward; every
+    // other fresh identity is written as observed. An identity that genuinely
+    // disappeared is removed from the table in the same pinned commit that
+    // writes the new identities and drops the rows they invalidate, so the
+    // table never carries a new digest beside stale rows through a crash.
+    let recorded_manifests = db.snapshot_manifests().map_err(fail)?;
+    let identities = carried_manifest_identities(manifest_observations, &recorded_manifests);
+    let present: HashMap<String, String> = identities
+        .iter()
+        .map(|id| (id.key(), id.digest.clone()))
+        .collect();
+    let recorded_by_key: HashMap<String, String> = recorded_manifests
+        .iter()
+        .map(|id| (id.key(), id.digest.clone()))
+        .collect();
+    let gone: Vec<ManifestIdentity> = recorded_manifests
+        .iter()
+        .filter(|id| !present.contains_key(&id.key()))
+        .cloned()
+        .collect();
+
+    // Rows to drop in this batch beyond the drops the plan phase already
+    // queued: every recorded row this run did not re-prove whose subsystem
+    // is not recorded with an unchanged digest — because the identity is
+    // gone from the table, or because the fresh digest rolled. Keeping
+    // such a row would let a later run trust a verdict whose proving
+    // manifest this record no longer holds; dropping it costs one extra
+    // verification. Rows the recorder re-proved keep their place (they are
+    // rewritten below with a fresh stat), and rows already queued are
+    // removed once, by the queue.
+    let reproved: HashSet<&str> = rels.as_ref().map_or_else(HashSet::default, |rels| {
+        rels.iter().map(|(rel, _)| rel.as_str()).collect()
+    });
+    let queued: HashSet<&str> = session.dropped_rows.iter().map(String::as_str).collect();
+    let swept: Vec<String> = existing_rows
+        .iter()
+        .filter(|(rel, row)| {
+            if reproved.contains(rel.as_str()) || queued.contains(rel.as_str()) {
+                return false;
+            }
+            !matches!(
+                (
+                    recorded_by_key.get(&row.subsystem),
+                    present.get(&row.subsystem),
+                ),
+                (Some(recorded), Some(fresh)) if recorded == fresh,
+            )
+        })
+        .map(|(rel, _)| rel.clone())
+        .collect();
+
     let outcome = StoreOutcome {
         state: match session.mode {
             SessionMode::Fresh => "written",
             SessionMode::Reuse { .. }
-                if added || !session.dropped_rows.is_empty() || session.manifest_rolled =>
+                if added
+                    || !session.dropped_rows.is_empty()
+                    || !swept.is_empty()
+                    || session.manifest_rolled =>
             {
                 "updated"
             }
@@ -1278,21 +1334,11 @@ pub fn store(
         skipped: session.resume_skipped,
     };
 
-    // A failed patch fetch carries the recorded patch identity forward; every
-    // other fresh identity is written as observed. An identity that genuinely
-    // disappeared is removed from the table. The next commit spends these
-    // changes to drop only the rows of rolled manifests; this one only records
-    // them, so a manifest-only change never deletes the database here.
-    let recorded_manifests = db.snapshot_manifests().map_err(fail)?;
-    let identities = carried_manifest_identities(manifest_observations, &recorded_manifests);
-    let present: HashSet<String> = identities.iter().map(|id| id.key()).collect();
-    let gone: Vec<ManifestIdentity> = recorded_manifests
-        .into_iter()
-        .filter(|id| !present.contains(&id.key()))
-        .collect();
-
     let commit = (|| -> std::result::Result<(), girpr_fast_resume::StateError> {
-        let mut w = db.begin_write()?;
+        // Pinned: no batch threshold may commit the new digests ahead of
+        // the removals they invalidate. Everything below lands at the one
+        // commit or not at all.
+        let mut w = db.begin_write_pinned()?;
         w.put_meta_schema(STATE_VERSION)?;
         w.put_meta_config_revision(CONFIG_REVISION)?;
         w.put_meta_fingerprint(&fingerprint_of(ctx))?;
@@ -1310,6 +1356,9 @@ pub fn store(
             w.remove_manifest(identity.family, &identity.subsystem)?;
         }
         for rel in &session.dropped_rows {
+            w.remove_file(rel)?;
+        }
+        for rel in &swept {
             w.remove_file(rel)?;
         }
         if let Some(rels) = &rels {
@@ -2194,35 +2243,39 @@ mod tests {
         assert_eq!(rows, vec!["b.dat".to_owned()]);
     }
 
-    /// A disappeared identity is removed from the `manifests` table, but a
-    /// manifest-only change does not delete the record or its verified rows in
-    /// this commit: the partial-drop comparison is the next one.
+    /// A disappeared identity is removed from the `manifests` table in the
+    /// same commit that sweeps the rows it proved — and any row whose
+    /// subsystem is no longer recorded at all. A row whose subsystem is
+    /// still recorded with an unchanged digest survives.
     #[test]
-    fn store_removes_a_disappeared_manifest_without_dropping_rows() {
+    fn store_removes_a_disappeared_manifest_and_the_rows_it_proved() {
         let scratch = girpr_tempdir::TempDir::new("girpr_session", "manifest_gone");
         let game_dir = scratch.as_ref().to_path_buf();
         let ctx = ctx_default(game_dir.clone());
         let m = meta(None);
+        let fresh = manifest_observations_of(&m, &[], &TargetObservations::default());
+        // The one identity this run still records, with its fresh digest.
+        let build = fresh.build.clone().unwrap();
         let obsolete = ManifestIdentity {
             family: ManifestFamily::Chunk,
             subsystem: "fr-fr".to_owned(),
             digest: "checksum=1:x".to_owned(),
         };
+        let row = |subsystem: &str| VerifiedRow {
+            rec: VerifiedRec {
+                size: 1,
+                mtime_ns: 2,
+            },
+            subsystem: subsystem.to_owned(),
+        };
         {
             let mut db = StateDb::open_create(&game_dir).unwrap();
             let mut w = db.begin_write().unwrap();
             w.put_manifest(&obsolete).unwrap();
-            w.put_file(
-                "kept.dat",
-                VerifiedRow {
-                    rec: VerifiedRec {
-                        size: 1,
-                        mtime_ns: 2,
-                    },
-                    subsystem: "chunk:en-us".to_owned(),
-                },
-            )
-            .unwrap();
+            w.put_manifest(&build).unwrap();
+            w.put_file("fr.dat", row("chunk:fr-fr")).unwrap();
+            w.put_file("orphan.dat", row("chunk:en-us")).unwrap();
+            w.put_file("kept.dat", row(&build.key())).unwrap();
             w.commit().unwrap();
         }
 
@@ -2232,17 +2285,21 @@ mod tests {
             session_end_ns: 1,
         };
         reuse.fingerprint = Some(fingerprint_of(&ctx));
-        store(
+        let outcome = store(
             &ctx,
             &reuse,
             None,
             &m,
             &TargetObservations::default(),
-            &manifest_observations_of(&m, &[], &TargetObservations::default()),
+            &fresh,
             &game_dir,
         )
         .unwrap()
         .expect("a reused session stores");
+        assert_eq!(
+            outcome.state, "updated",
+            "sweeping rows is an update, not a plain reuse"
+        );
 
         let db = StateDb::open_existing(&game_dir).unwrap();
         assert!(
@@ -2252,10 +2309,87 @@ mod tests {
                 .all(|id| id.key() != obsolete.key()),
             "the disappeared identity is removed"
         );
+        let files = db.snapshot_files().unwrap();
         assert_eq!(
-            db.snapshot_files().unwrap().len(),
-            1,
-            "verified rows survive a manifest-only change in this commit"
+            files,
+            vec![("kept.dat".to_owned(), row(&build.key()))],
+            "rows for subsystems no longer recorded are swept with the identity; \
+             the row proved by the unchanged identity survives"
+        );
+    }
+
+    /// The store itself drops the rows of a rolled digest in the same
+    /// commit that writes the new digest, even when the plan phase queued
+    /// no drop for them: the new identity and the removal cannot be split
+    /// by a crash, and nothing stale sits beside the new digest afterwards.
+    #[test]
+    fn store_drops_a_rolled_manifests_rows_beside_its_new_digest() {
+        let scratch = girpr_tempdir::TempDir::new("girpr_session", "manifest_rolled_sweep");
+        let game_dir = scratch.as_ref().to_path_buf();
+        let ctx = ctx_default(game_dir.clone());
+        let m = meta(None);
+        let row = |subsystem: &str| VerifiedRow {
+            rec: VerifiedRec {
+                size: 1,
+                mtime_ns: 2,
+            },
+            subsystem: subsystem.to_owned(),
+        };
+        {
+            let mut db = StateDb::open_create(&game_dir).unwrap();
+            let mut w = db.begin_write().unwrap();
+            w.put_manifest(&identity(ManifestFamily::Chunk, "en-us", "d1"))
+                .unwrap();
+            w.put_manifest(&identity(ManifestFamily::Chunk, "zh-cn", "d2"))
+                .unwrap();
+            w.put_file("en.dat", row("chunk:en-us")).unwrap();
+            w.put_file("zh.dat", row("chunk:zh-cn")).unwrap();
+            w.commit().unwrap();
+        }
+
+        // No drops are queued on the session: the roll is recognised from
+        // the record and the fresh observations alone.
+        let mut reuse = Session::new(state_path(&game_dir));
+        reuse.mode = SessionMode::Reuse {
+            files: Vec::new(),
+            session_end_ns: 1,
+        };
+        reuse.fingerprint = Some(fingerprint_of(&ctx));
+        let fresh = ManifestObservations {
+            chunk: vec![
+                identity(ManifestFamily::Chunk, "en-us", "d1-rolled"),
+                identity(ManifestFamily::Chunk, "zh-cn", "d2"),
+            ],
+            ..ManifestObservations::default()
+        };
+        let outcome = store(
+            &ctx,
+            &reuse,
+            None,
+            &m,
+            &TargetObservations::default(),
+            &fresh,
+            &game_dir,
+        )
+        .unwrap()
+        .expect("a reused session stores");
+        assert_eq!(outcome.state, "updated");
+
+        let db = StateDb::open_existing(&game_dir).unwrap();
+        assert_eq!(
+            db.snapshot_files().unwrap(),
+            vec![("zh.dat".to_owned(), row("chunk:zh-cn"))],
+            "only the unchanged manifest's row survives the roll"
+        );
+        let mut manifests = db.snapshot_manifests().unwrap();
+        manifests.sort_by_key(|id| id.key());
+        assert_eq!(
+            manifests,
+            vec![
+                identity(ManifestFamily::Chunk, "en-us", "d1-rolled"),
+                identity(ManifestFamily::Chunk, "zh-cn", "d2"),
+            ],
+            "the new digest is recorded in the same commit as the drop"
         );
     }
 

@@ -1262,7 +1262,7 @@ stateDiagram-v2
     state "stat_validated_rels → row_survives_stat / mtime_predates_session_end" as Guard
     state "RepairPlan::filter → scan::scan_plan → jobs::run_units (base units)" as Filtered
     state "note_outcome → SessionRecorder::note (Skipped or Repaired)" as Record
-    state "session::store via finish_with_store (StateWrite, Durability::Immediate)" as Store
+    state "session::store via finish_with_store (pinned StateWrite, Durability::Immediate)" as Store
     state "StoreOutcome — written, reused, updated or discarded (updated also covers a scoped roll)" as Outcome
     state "resume_state=discarded resume_skipped=0 (whole roll only)" as Reported
     state "session::fresh_after_roll → fresh record for the new target" as FreshRecord
@@ -1307,7 +1307,9 @@ stateDiagram-v2
     end note
     note right of Store
         success, per-file 3 and runtime 5 all persist;
-        a fatal Err(RunFailure) leaves the record untouched
+        a fatal Err(RunFailure) leaves the record untouched.
+        Meta, identities, removals and rows commit in one
+        pinned transaction or none
     end note
 ```
 
