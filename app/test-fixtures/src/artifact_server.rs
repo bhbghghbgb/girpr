@@ -842,12 +842,20 @@ fn last_two(path: &str) -> Option<(String, String)> {
 ///    `OnceLock` cannot: `cargo nextest` runs each case in its own process, so
 ///    each one used to read the archives again. A miss publishes the bytes
 ///    once under an exclusive file lock, keyed by the archive's identity (its
-///    path, size and modification time — not by a test name and never by a
+///    path and a digest of its bytes — not by a test name and never by a
 ///    capture id), and any later process reads that published copy instead of
-///    the bundle's. The key is content-derived, so two bundles can never share
-///    an entry, and the bytes are a function of the bundle alone: no mutable
-///    state leaks between captures, so per-capture isolation (`docs/05` §6.2)
-///    is unchanged.
+///    the bundle's. Path, size and modification time are not enough: a
+///    bundle replaced at the same path with same-size bytes inside the
+///    filesystem's mtime granularity would reuse the previous bundle's
+///    published bytes, which are self-consistent and so invisible to the
+///    run. The digest is taken over the bytes this process just read — the
+///    read the in-process layer was going to pay anyway — and the published
+///    copy is served only when its own digest matches, so a corrupted
+///    published file is republished rather than served. The key is
+///    content-derived, so two bundles can never share an entry, and the
+///    bytes are a function of the bundle alone: no mutable state leaks
+///    between captures, so per-capture isolation (`docs/05` §6.2) is
+///    unchanged.
 ///
 /// The published files live under the Cargo target tree's ignored `tmp/`
 /// directory, next to the test binaries that use them — never in the bundle,
@@ -892,23 +900,20 @@ fn shared_cache_dir() -> PathBuf {
 }
 
 /// A stable, content-derived key for one archive. The path identifies which
-/// bundle field this is, and the size and mtime invalidate the entry if the
-/// bundle is replaced at the same path. A small format tag lets a future
+/// bundle field this is, and the digest of the archive's bytes invalidates
+/// the entry if the bundle is replaced at the same path — including a
+/// same-size replacement inside the filesystem's mtime granularity, which
+/// size and mtime cannot tell apart. A small format tag lets a future
 /// layout change start from an empty cache rather than read a stale entry.
-fn content_key(path: &Path, size: u64, modified: Option<std::time::SystemTime>) -> String {
+fn content_key(path: &Path, size: u64, digest: &str) -> String {
     let mut key = fnv::FnvHasher::default();
-    key.write(b"girpr-manifest-v1\x00");
+    key.write(b"girpr-manifest-v2\x00");
     for component in path.components() {
         key.write(component.as_os_str().to_string_lossy().as_bytes());
         key.write(&[0]);
     }
     key.write(&size.to_le_bytes());
-    if let Some(modified) = modified
-        && let Ok(secs) = modified.duration_since(std::time::UNIX_EPOCH)
-    {
-        key.write(&secs.as_secs().to_le_bytes());
-        key.write(&secs.subsec_nanos().to_le_bytes());
-    }
+    key.write(digest.as_bytes());
     format!("{:016x}", key.finish())
 }
 
@@ -938,12 +943,26 @@ fn read_shared_manifest(path: &Path) -> Vec<u8> {
     if meta.len() < SHARED_CACHE_MIN_BYTES {
         return std::fs::read(path).expect("read manifest archive");
     }
+    // One read serves both purposes: the digest that keys the shared entry
+    // and, on a miss, the bytes published under it.
+    let source = std::fs::read(path).expect("read manifest archive");
+    shared_manifest_bytes(path, &source, &shared_cache_dir())
+}
 
-    let dir = shared_cache_dir();
-    std::fs::create_dir_all(&dir).expect("create shared manifest cache");
-    let key = content_key(path, meta.len(), meta.modified().ok());
-    let published = dir.join(&key);
-    let lock_path = dir.join(format!("{key}.lock"));
+/// The bytes to serve for one archive whose contents this process has read:
+/// the published copy when it already carries exactly these bytes, the
+/// source bytes published under the archive's key otherwise.
+///
+/// The caller holds no lock; this takes the per-key exclusive lock, so a
+/// reader either sees the whole published copy or none of it. The published
+/// copy is trusted only when its length **and** digest match the source —
+/// length alone would serve a same-length corruption as a valid archive.
+fn shared_manifest_bytes(path: &Path, source: &[u8], cache_dir: &Path) -> Vec<u8> {
+    std::fs::create_dir_all(cache_dir).expect("create shared manifest cache");
+    let digest = crate::md5hex(source);
+    let key = content_key(path, source.len() as u64, &digest);
+    let published = cache_dir.join(&key);
+    let lock_path = cache_dir.join(format!("{key}.lock"));
     let guard = std::fs::OpenOptions::new()
         .create(true)
         .write(true)
@@ -954,16 +973,9 @@ fn read_shared_manifest(path: &Path) -> Vec<u8> {
         .lock_exclusive()
         .unwrap_or_else(|e| panic!("lock {}: {e}", lock_path.display()));
 
-    let result = if let Ok(bytes) = std::fs::read(&published) {
-        // The key already carries the source size; check the published bytes
-        // too, so a truncated file can never be served as a valid archive.
-        if bytes.len() as u64 == meta.len() {
-            bytes
-        } else {
-            publish_manifest(path, &published, meta.len())
-        }
-    } else {
-        publish_manifest(path, &published, meta.len())
+    let result = match std::fs::read(&published) {
+        Ok(bytes) if bytes.len() == source.len() && crate::md5hex(&bytes) == digest => bytes,
+        _ => publish_manifest(&published, source),
     };
     guard
         .unlock()
@@ -971,22 +983,15 @@ fn read_shared_manifest(path: &Path) -> Vec<u8> {
     result
 }
 
-/// Read the source archive and publish it by rename while the caller holds
-/// the shared lock. The rename is atomic: a reader sees either no file or the
-/// complete one, never a half-written archive.
-fn publish_manifest(path: &Path, published: &Path, expected: u64) -> Vec<u8> {
-    let bytes = std::fs::read(path).expect("read manifest archive");
-    assert_eq!(
-        bytes.len() as u64,
-        expected,
-        "manifest archive changed while being read: {}",
-        path.display()
-    );
+/// Publish `bytes` by rename while the caller holds the key's lock. The
+/// rename is atomic: a reader sees either no file or the complete one,
+/// never a half-written archive.
+fn publish_manifest(published: &Path, bytes: &[u8]) -> Vec<u8> {
     let staging = published.with_extension(format!("tmp.{}", std::process::id()));
-    std::fs::write(&staging, &bytes).unwrap_or_else(|e| panic!("stage {}: {e}", staging.display()));
+    std::fs::write(&staging, bytes).unwrap_or_else(|e| panic!("stage {}: {e}", staging.display()));
     std::fs::rename(&staging, published)
         .unwrap_or_else(|e| panic!("publish {}: {e}", published.display()));
-    bytes
+    bytes.to_vec()
 }
 
 // ---------------------------------------------------------------------------
@@ -1175,4 +1180,109 @@ fn hyp_response(served: &Served, path: &str) -> Response {
         build: None,
     });
     Response::ok_json(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use girpr_tempdir::TempDir;
+
+    /// The entry a source archive publishes to, for assertions on what the
+    /// shared cache holds.
+    fn published_path(cache_dir: &Path, source_path: &Path, source: &[u8]) -> PathBuf {
+        let digest = crate::md5hex(source);
+        cache_dir.join(content_key(source_path, source.len() as u64, &digest))
+    }
+
+    /// A bundle replaced at the same path with same-size bytes — the shape
+    /// size and mtime cannot tell from the original, however the writes
+    /// are timed — serves the replacement's bytes, not the published copy
+    /// of the bundle it replaced.
+    #[test]
+    fn a_same_size_replacement_at_the_same_path_serves_its_own_bytes() {
+        let scratch = TempDir::new("girpr_artifact_manifests", "replaced");
+        let cache_dir = scratch.join("cache");
+        let source_path = scratch.join("bundle/manifests/7.1.0/game.manifest.zst");
+        std::fs::create_dir_all(source_path.parent().expect("a parent"))
+            .expect("create the bundle tree");
+
+        let size = SHARED_CACHE_MIN_BYTES as usize + 11;
+        let first = vec![b'a'; size];
+        let served = shared_manifest_bytes(&source_path, &first, &cache_dir);
+        assert_eq!(served, first);
+        let first_published = published_path(&cache_dir, &source_path, &first);
+        assert_eq!(
+            std::fs::read(&first_published).expect("the first publish"),
+            first,
+            "the first bundle's bytes are published under its key"
+        );
+
+        // Same path, same size, one byte different well inside the archive:
+        // nothing a path/size/mtime key can see changed except the bytes.
+        let mut second = first.clone();
+        second[size / 2] = b'b';
+        std::fs::write(&source_path, &second).expect("replace the archive in place");
+        let served = shared_manifest_bytes(&source_path, &second, &cache_dir);
+        assert_eq!(
+            served, second,
+            "a same-size replacement must not be served the previous bundle's \
+             published bytes"
+        );
+        let second_published = published_path(&cache_dir, &source_path, &second);
+        assert_ne!(second_published, first_published);
+        assert_eq!(
+            std::fs::read(&second_published).expect("the second publish"),
+            second
+        );
+    }
+
+    /// A published copy corrupted at the same length is republished from
+    /// the source instead of served: the check on a hit is the digest of
+    /// the published bytes against the digest of the source, not length.
+    #[test]
+    fn a_same_length_corruption_of_the_published_copy_is_republished() {
+        let scratch = TempDir::new("girpr_artifact_manifests", "corrupted");
+        let cache_dir = scratch.join("cache");
+        let source_path = scratch.join("bundle/manifests/7.1.0/game.manifest.zst");
+
+        let source = vec![b'c'; SHARED_CACHE_MIN_BYTES as usize + 5];
+        assert_eq!(
+            shared_manifest_bytes(&source_path, &source, &cache_dir),
+            source
+        );
+        let published = published_path(&cache_dir, &source_path, &source);
+
+        let mut corrupted = source.clone();
+        corrupted[0] = b'x';
+        std::fs::write(&published, &corrupted).expect("corrupt the published copy");
+
+        assert_eq!(
+            shared_manifest_bytes(&source_path, &source, &cache_dir),
+            source,
+            "a same-length corruption must not be served"
+        );
+        assert_eq!(
+            std::fs::read(&published).expect("the republished copy"),
+            source,
+            "and the published copy is repaired from the source"
+        );
+    }
+
+    /// The key itself: identical inputs keep the entry, a different digest
+    /// at the same path and size takes a different one.
+    #[test]
+    fn the_key_follows_the_digest_not_the_mtime() {
+        let path = Path::new("bundle/manifests/7.1.0/game.manifest.zst");
+        let digest_a = crate::md5hex(b"archive a");
+        let digest_b = crate::md5hex(b"archive b");
+        assert_eq!(
+            content_key(path, 9, &digest_a),
+            content_key(path, 9, &digest_a)
+        );
+        assert_ne!(
+            content_key(path, 9, &digest_a),
+            content_key(path, 9, &digest_b),
+            "same path, same size, different bytes: a different entry"
+        );
+    }
 }
