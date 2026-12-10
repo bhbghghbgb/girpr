@@ -181,10 +181,14 @@ Collapse (`Hi3Helper.Sophon/*`, `InstallManagerBase.Sophon*.cs`, `GenshinInstall
     `Repair.cs` during `RepairAssetTypeGeneric`.
 - **Files-cleanup scope for this tool (Collapse-handling, no SDK/WPF/dispatcher)**:
   expected set = `{live chunk-manifest paths} ∪ {config.ini} ∪ {the
-  in-install girpr.lock} ∪ {cleaned blacklist paths} ∪ {verification-state names
+  in-install girpr.lock} ∪ {the root fast-resume record
+  `girpr_fast_resume.redb` and its sidecar `girpr_fast_resume.redb-lock`} ∪
+  {cleaned blacklist paths} ∪ {verification-state names
   and root pkg_version}`, plus dispatcher persistent paths under
-  `--with-persistent`, plus filename-pattern keeps for `audio_lang_*` +
-  `Audio_*_pkg_version` (Collapse `GenshinInstall.cs` parity). Everything not
+  `--with-persistent`, plus filename-pattern keeps for the numbered
+  `audio_lang_<n>` scan list and the closed locale set of
+  `Audio_<lang>_pkg_version` names (Collapse `GenshinInstall.cs` parity,
+  narrowed to those spellings). Everything not
   kept by these rules purges into the
   single `deleted_extra_bytes` counter — including temps (`*_tmp`, `*.hdiff`, `chunk/`,
   `ldiff/`, `staging/`, legacy `*.diff`, `*deletefiles*`), unselected audio, `ScreenShot/`,
@@ -225,8 +229,10 @@ Reasons:
 The resulting tool:
 - Runs the same files-cleanup before or after (`--purge-before` / `--purge-after`);
   dry-run lists bytes. Expected set per §3: `config.ini`, an in-install
-  `girpr.lock`, manifest membership, blacklisted paths, verification-state names
-  and root `pkg_version`, and the `audio_lang_*` / `Audio_*_pkg_version` pattern.
+  `girpr.lock`, the root fast-resume record and its sidecar, manifest
+  membership, blacklisted paths, verification-state names
+  and root `pkg_version`, and the numbered `audio_lang_<n>` scan list plus the
+  closed locale set of `Audio_<lang>_pkg_version` names.
 - Bounds file parallelism (`--jobs`); inside a file the ordered and overlapping tiers stay
   sequential while the disjoint staged tier overlaps up to `--chunk-window` chunk fetches
   (docs/02 §Step 6; the flag default is README's "Machine contracts").

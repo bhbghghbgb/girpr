@@ -191,8 +191,9 @@ one ticker, so a disk-bound verification overlaps a network-bound download on an
 unit. Inside one file the ordered and overlapping tiers and the temp path stay strictly
 sequential; the disjoint staged tier overlaps the fetch and zstd decode of up to
 `chunk_window` download chunks, each written at its own offset through its own
-checked-out handle from a pool (`src/repair/file/inplace.rs`: `CHUNK_FETCH_WINDOW`,
-`window_download_chunks`). The flag that raises that window and its default belong to
+checked-out handle from a pool (`window_download_chunks` in
+`src/repair/file/inplace.rs`, with `CHUNK_FETCH_WINDOW` defined in
+`src/repair/file/mod.rs`). The flag that raises that window and its default belong to
 README's "Machine contracts". Failed units are retried with backoff.
 
 The write modes, chosen per file by `--repair-mode`; §3 owns the per-mode
@@ -384,8 +385,9 @@ scope, dry run and `--purge-only`.
 2. If audio cache dir ≠ res dir and both configured: move `cache/**/*` → `res/<relative>` (overwrite)
    (Starward parity `GameInstallService.cs`). Only files are moved;
    leftover empty cache dirs are removed by the files-cleanup's emptied-dir sweep
-   whenever either `--purge-before` or `--purge-after` runs (the sweep lives inside
-    `repair::purge::purge_extra` and is skipped only in `--dry-run`).
+   whenever either `--purge-before` or `--purge-after` runs (the sweep is the
+   `remove_emptied_dirs` step at the end of `repair::purge::apply_purge`, and a
+   `--dry-run` returns before it).
 3. Rewrite `config.ini` (Collapse `GameVersionBase` parity:
     section-preserving surgical update, never a wholesale rewrite):
     every `[section]` survives in first-seen order (duplicates merged, names
@@ -404,15 +406,20 @@ scope, dry run and `--purge-only`.
 **Files-cleanup** (optional `--purge-after`, same function as Step 5 —
 `GenshinInstall.GetUnusedFileInfoList` parity; no SDK/WPF union):
 1. Build expected set = `{live manifest paths}` ∪ `{config.ini}` ∪
-   `{the in-install girpr.lock}` ∪ `{blacklisted paths}` ∪
+   `{the in-install girpr.lock}` ∪ `{the root fast-resume record
+   `girpr_fast_resume.redb` and its sidecar `girpr_fast_resume.redb-lock`}` ∪
+   `{blacklisted paths}` ∪
    `{verification-state names and root pkg_version}`, plus the dispatcher
-   persistent paths when `--with-persistent` is set. `config.ini`
-   and the lock are the only metadata keeps: neither appears in a chunk
-   manifest. `config.ini` lives inside `game_dir` and the tool
+   persistent paths when `--with-persistent` is set. `config.ini`, the lock,
+   root `pkg_version` and the fast-resume record pair are the metadata keeps:
+   none appears in a chunk manifest. `config.ini` lives inside `game_dir` and the tool
    rewrites it after patching. The exe needs no keep (the game flags unknown
-   exes in the folder, so the tool binary must live elsewhere). `audio_lang_*`
-   + `Audio_*_pkg_version` are kept by filename pattern (Collapse
-   `GenshinInstall.cs`); everything else not in the manifest purges —
+   exes in the folder, so the tool binary must live elsewhere). The numbered
+   `audio_lang_<n>` scan list and the closed locale set of
+   `Audio_<lang>_pkg_version` names are kept by filename pattern (Collapse
+   `GenshinInstall.cs`, narrowed to those spellings);
+   `*versions_remote*` and `*.tmp` names purge even when they resemble a kept
+   pattern; everything else not in the manifest purges —
    including temps (`*_tmp`, `*.hdiff`, `chunk/`, `ldiff/`, `staging/`,
    `*.diff`, `*deletefiles*`), unselected audio, `ScreenShot/`, logs, server
    bookkeeping files.
@@ -428,7 +435,10 @@ scope, dry run and `--purge-only`.
    Counts to the single `deleted_extra_bytes` counter (shared with deprecated-file
    deletes above). `--purge-before` runs
    this same cleanup at Step 5. Manifests are never cached inside `game_dir`; the only
-   in-`game_dir` transient is the atomic `config.ini.girpr_tmp` used by the `config.ini` bump.
+   in-`game_dir` transient is the atomic temp sibling `write_atomic` claims beside
+   `config.ini` for the bump — a random `tempfile` name in `game_dir`, renamed
+   over `config.ini` on publish (a crash can leave that temp, never a truncated
+   `config.ini`).
    An in-install `--plan-out` document is an ordinary unexpected file: the
    `--purge-after`/`--purge-only` re-plan runs after it is written and deletes
    it. `--purge-before` acts on the cleanup plan built before the document

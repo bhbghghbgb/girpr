@@ -57,13 +57,17 @@ src/repair/scan.rs    # the --scan pass: the plan's exact download estimate and 
 app/lock/          # the single-writer lock (at the install root)
 app/audio/            # audio scan-file read/write + effective selection (acyclic leaf)
 src/repair/phases/post.rs    # deprecated/stale delete, audio cache->res move, purge-after, persistent mirrors + markers, config.ini bump (step 7)
-tests/repair_offline.rs   # offline integration/e2e against a local mock server
-tests/cli_contract.rs     # binary-level argument handling and exit codes
+tests/repair.rs           # repair [[test]] root (autotests = false): repair_offline (offline e2e against a local mock server), repair_machinery, repair_plan, repair_scan, repair_scope, repair_limits, repair_purge, repair_writer, repair_persistent and common as #[path] modules
+tests/contracts.rs        # process-contract [[test]] root: cli_contract (binary-level argument handling and exit codes), process, run_lock and artifact_server as #[path] modules, plus common
+tests/fast_resume.rs      # fast-resume offline [[test]] root against the local mock
+tests/repair_post.rs      # post-phase [[test]] root
 tests/artifact_repair_bridge.rs  # the bundle-backed end-to-end suite (docs/05)
 tests/common/mod.rs       # thin shims over the two shared test libraries listed above
 ```
 
-No build.rs (prost `derive` only, no protoc). No SQLite, no GUI, no speed limiter.
+One build script: `crates/proto/build.rs` runs prost-build over
+`proto/Sophon.proto` with a vendored protoc (`protoc-bin-vendored`), so no
+system protobuf is needed. No SQLite, no GUI, no speed limiter.
 
 ## 2. CLI
 
@@ -146,7 +150,8 @@ ops are retried with jittered exponential backoff.
   `channel`/`sub_channel`, `getBuild` tag encoding), local chunk-map build, manifest
   filter, work-list build/dedup, expected-set/purge classification, audio scan file,
   REPORT/PROGRESS/SUMMARY formatting, HYP wrapper and int-or-string parsing.
-- **Integration tests** (`tests/repair_offline.rs`): dedicated `#[tokio::test]` cases
+- **Integration tests** (the `repair_offline` module of the `tests/repair.rs`
+  `[[test]]` root): dedicated `#[tokio::test]` cases
   for the behaviors, each running the full `repair::run` pipeline against a `MockServer`
   on `127.0.0.1:<ephemeral>` (`app/test-fixtures`, reached through the thin
   `tests/common/mod.rs` shim) injected through
@@ -158,7 +163,8 @@ ops are retried with jittered exponential backoff.
   manifest's checksum gate, the in-place path's two tiers and the mode
   resolution, the single-writer lock, and the audio scan file.
   `--dry-run`/`--check-only` are covered here, so no live-game CI dependency exists.
-- **Binary-level tests** (`tests/cli_contract.rs`): run the built binary
+- **Binary-level tests** (the `cli_contract` module of the `tests/contracts.rs`
+  `[[test]]` root): run the built binary
   (`CARGO_BIN_EXE_girpr`) to pin the process exit codes — every argument error is
   `1`, never clap's `2`, and `--help` is `0`. No game directory is touched.
 - **The bundle-backed suite** (`tests/artifact_repair_bridge.rs`, [`docs/05`](05-artifact-bridge-spec.md)):
@@ -467,8 +473,8 @@ manifest routes live in the mock under `app/test-fixtures`, with inputs under
 | unit — decoder | `app/dispatch/` | metadata blob unwrap, protobuf field decode, version match, key/seed pin, URL and channel constants |
 | unit — pure plan | `app/persistent-plan/` | suffix→folder table, force-persistent MD5 diff, primary/alternate swap, digest preference, blank-line tolerance, marker bytes and scope predicate |
 | unit — purge | `src/repair/purge.rs` | keep patterns for verification-state names and root `pkg_version`; `*versions_remote*` and `*.tmp` still purge |
-| integration | `tests/repair_persistent.rs` + other `tests/repair_*.rs` | dispatcher and manifest failures → `2`; version disagreement → `2`; mirror publication; primary 404 → alternate; corrupt body → `3` with no markers; read-only handling; prerequisites; read-only modes list-only; `--purge-only` keeps manifest bytes; stranded AV survives `--purge-before`; scope guards; ceilings; check-only marker damage → `4` |
-| binary contract | `tests/cli_contract.rs` | flag parse, help text, exit codes, conditional keys absent unflagged and present under the flag |
+| integration | `tests/repair.rs` root (`repair_persistent` module + the other `repair_*` modules) | dispatcher and manifest failures → `2`; version disagreement → `2`; mirror publication; primary 404 → alternate; corrupt body → `3` with no markers; read-only handling; prerequisites; read-only modes list-only; `--purge-only` keeps manifest bytes; stranded AV survives `--purge-before`; scope guards; ceilings; check-only marker damage → `4` |
+| binary contract | `tests/contracts.rs` root (`cli_contract` module) | flag parse, help text, exit codes, conditional keys absent unflagged and present under the flag |
 | bridge (`#[ignore]`d) | `tests/artifact_repair_bridge.rs` | repair-only cross-tool cases over captured bundles |
 | manual, real install | `README.md` | operator check that a copied install does not re-verify |
 

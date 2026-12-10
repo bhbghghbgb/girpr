@@ -154,7 +154,7 @@ ceiling's semantics differ:
 | `--include "<the paths you meant>" --max-files <N>` | admission | refusal |
 |---|---|---|
 | glob correct | repairs the intended files, exit `0` | repairs the intended files, exit `0` |
-| glob is a typo | repairs the **wrong** files, exit `0` | exit `5` before any write: `plan_files=0 limit=<N>` |
+| glob is a typo | repairs the **wrong** files, exit `0` | exit `5` before any write: `SUMMARY plan_files=0 limited=1` (the `limit=<N>` spelling is the stderr/log diagnostic, not a SUMMARY key) |
 | what the ceiling checked | "did I stay under the ceiling" | "did the scope select what you meant" |
 
 Under refusal the two flags stop being redundant. `--include` **selects**;
