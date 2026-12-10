@@ -83,6 +83,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | 17 | 41 + final sweep | reviewing | Task 41 fixed in review; follow-ups phase (§7) triage next, then final sweep |
 | 18 | 42–43 promoted follow-ups | done | Task 42 fixed in review; task 43 accepted, skips confirmed |
 | 19 | 44–50 promoted follow-ups | pending | Batching decided in follow-ups phase (§7); implement-now follow-ups run as direct sessions before these |
+| 20 | Implement-now follow-ups batch | reviewing | Split into two reviews by area: FU-7/53/99/131/134/142/143, then FU-145/146/148/153/164/165 (batch diff large) |
 
 ## Follow-ups
 
@@ -251,6 +252,7 @@ commit references, or machine-local data (ORCHESTRATION.md §8).
 | FU-190 | FU-164 | Absolute (not per-read) deadline if trickle-stall should also be bounded; current fix is per-read inactivity | open |
 | FU-191 | FU-164 | Symmetric write timeout on mock response write for client that sends request but never reads | open |
 | FU-165 | 41 | Validate whether plan filter exact-string blacklist lookup (mirrored in manifest validator) should be path_key-keyed like purge keep set | open |
+| FU-192 | FU-165 | Check whether RepairPlan::filter exact-string keep lookup should also meet callers under path_key; keep set built from plan rels may already be consistent | open |
 | FU-166 | 41 | Validate whether fast-resume recorder exact-string row sets behave correctly if manifest changes a path's case between sessions | dropped |
 | FU-167 | 41 review | Validate whether LocalChunkMap should be path_key-keyed (exact cleaned rel today; consequence is missed reuse only, MD5 gates protect correctness) | dropped |
 | FU-168 | 42 | Audit capture/sync tools' own local whole-file reads under same defect class; not reachable from product runs, left alone | open |
