@@ -29,7 +29,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | # | Task | Findings | Status | Note |
 |---|---|---|---|---|
 | 01 | Extract the protobuf wire walk into the proto leaf | F1 | done | Reviewed; two small doc defects fixed in review |
-| 02 | Swap the extracted wire walk to prost encoding primitives | F1 (optional) | pending review | Contract tests done; swap blocked on operator decision (FU-05) |
+| 02 | Swap the extracted wire walk to prost encoding primitives | F1 (optional) | blocked | Contract tests reviewed and accepted; swap blocked on operator decision (FU-05) |
 | 03 | One settle-download-reservation helper | F4A | pending | |
 | 04 | Session-prepare discard/read helpers | F4F | pending | |
 | 05 | Root-or-contained-join helper | F4E | pending | |
@@ -73,7 +73,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | # | Tasks | Status | Note |
 |---|---|---|---|
 | 1 | 01 | done | Extraction verified; reviewer doc fixes on top, no coverage lost |
-| 2 | 02 | pending | Behavior-adjacent; decision-gated |
+| 2 | 02 | done | Contract tests accepted as-is; blocked swap outcome confirmed, no logic changed |
 | 3 | 03–05 | pending | Small pure helpers |
 | 4 | 06–07 | pending | Pure helpers in jobs/cli/config |
 | 5 | 08 | pending | Careful guard unification |
@@ -124,4 +124,4 @@ commit references, spawning-mechanism notes, or machine-local data
 | FU-02 | 01 review | Move proto leaf walk tests to a tests/ integration target for consistency with the leaf's other test placement; low priority, optional | open |
 | FU-03 | 01 review | Doc wording sweep: a few surfaces still describe the proto leaf as types-only (shared-leaf map, capture manifest entry, capture spec leaf row) | open |
 | FU-04 | 01 review | Narrow the caps-validation helper's public surface if it remains used only by leaf tests | open |
-| FU-05 | 02 | OPERATOR DECISION: accept narrowed prost swap (overflow-varint/out-of-range-key abort earlier, depth-counter groups preserved; implementer recommendation), accept broader swap via skip_field (mismatched/deep groups also stop earlier), or defer/reject and keep pinned hand walk? Decoded output unchanged either way; if accepted, add differential corpus check and decide on pinning out-of-range-key behavior | open |
+| FU-05 | 02 | OPERATOR DECISION: accept narrowed prost swap (overflow-varint/out-of-range-key abort earlier, depth-counter groups preserved; implementer recommendation), accept broader swap via skip_field (mismatched/deep groups also stop earlier), or defer/reject and keep pinned hand walk? Decoded output unchanged either way; any swap requires updating overflow-continuation pins (broader option also mismatched/deep-group pins; narrowed keeps group pins); out-of-range-key behavior is unpinned and part of the decision; if accepted, add differential corpus check | open |
