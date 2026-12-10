@@ -606,4 +606,260 @@ mod tests {
             "and the decoder does refuse those bytes"
         );
     }
+
+    /// A ten-byte varint whose first byte carries `first`'s low bits, whose
+    /// middle bytes carry no bits, and whose tenth byte is `tenth`, built to
+    /// place a chosen byte at the overflow position.
+    fn ten_byte_varint(first: u8, tenth: u8) -> Vec<u8> {
+        let mut raw = vec![first];
+        raw.extend(std::iter::repeat_n(0x80, 8));
+        raw.push(tenth);
+        raw
+    }
+
+    /// Counting stops at the first malformed field: entries behind it are
+    /// never counted, however far past a cap they would run, and the walk
+    /// itself reports nothing — the decoder that runs next refuses the bytes,
+    /// with the one error wording for undecodable input. Entries counted
+    /// before the malformed field were already checked, so a body past its
+    /// cap there is refused on the count before the bad field is reached.
+    #[test]
+    fn counting_stops_at_a_malformed_field_and_the_decoder_reports_it() {
+        let mut stray_end_group = Vec::new();
+        wire_varint((99 << 3) | 4, &mut stray_end_group);
+        let mut huge_length = vec![0x0a]; // field 1, length-delimited
+        wire_varint(1 << 60, &mut huge_length);
+        let malformed_prefixes: Vec<Vec<u8>> = vec![
+            vec![0x0f],      // field 1, reserved wire type 7
+            vec![0x0e],      // field 1, reserved wire type 6
+            vec![0x00],      // field number zero
+            stray_end_group, // an end group with no open group
+            huge_length,     // a length running past the buffer
+        ];
+        for prefix in &malformed_prefixes {
+            // Each prefix stops the walk at its own last byte, so the file
+            // entries appended here are never reached by the walk, and the
+            // decoder refuses the bytes at the same field.
+            let mut raw = prefix.clone();
+            wire_len_field(1, &[], &mut raw);
+            wire_len_field(1, &[], &mut raw);
+            assert!(
+                ensure_chunk_manifest_entry_counts_with_caps(&raw, 1, 8).is_ok(),
+                "malformed prefix {prefix:02x?} stops counting and defers \
+                 to the decoder"
+            );
+            assert!(
+                SophonChunkManifest::decode(&raw[..]).is_err(),
+                "the decoder refuses bytes behind malformed prefix {prefix:02x?}"
+            );
+        }
+
+        // Fields cut off by the end of the buffer stop the walk the same
+        // way, with the decoder refusing them.
+        for truncated in [&[0x08, 0x80][..], &[0x09, 0x01, 0x02][..]] {
+            assert!(
+                ensure_chunk_manifest_entry_counts_with_caps(truncated, 1, 8).is_ok(),
+                "a field cut off at {truncated:02x?} stops the walk"
+            );
+            assert!(
+                SophonChunkManifest::decode(truncated).is_err(),
+                "and the decoder refuses it"
+            );
+        }
+
+        let mut raw = file_bomb_raw(2);
+        raw.push(0x0f);
+        assert_eq!(
+            ensure_chunk_manifest_entry_counts_with_caps(&raw, 1, 8),
+            Err(EntryCountError::FilesExceeded { count: 2, max: 1 }),
+            "entries counted before the malformed field are already checked"
+        );
+        assert!(SophonChunkManifest::decode(&raw[..]).is_err());
+    }
+
+    /// Fields inside a skipped group are skipped, not counted: the decoder
+    /// skips the group's contents too. Entries behind the group are the
+    /// counted ones, and the decoded value agrees about which they are.
+    #[test]
+    fn fields_inside_a_skipped_group_are_not_counted_but_following_ones_are() {
+        let mut inside = Vec::new();
+        for _ in 0..3 {
+            wire_len_field(2, &[], &mut inside);
+        }
+        let mut file = Vec::new();
+        wire_group(99, &inside, &mut file);
+        for _ in 0..2 {
+            wire_len_field(2, &[], &mut file);
+        }
+        let mut raw = Vec::new();
+        wire_len_field(1, &file, &mut raw);
+        assert!(
+            ensure_chunk_manifest_entry_counts_with_caps(&raw, 8, 2).is_ok(),
+            "only the two chunks behind the group are counted"
+        );
+        assert_eq!(
+            ensure_chunk_manifest_entry_counts_with_caps(&raw, 8, 1),
+            Err(EntryCountError::ChunksExceeded { count: 2, max: 1 }),
+            "and both of them are"
+        );
+        let decoded =
+            SophonChunkManifest::decode(&raw[..]).expect("the decoder skips the group too");
+        assert_eq!(decoded.chuncks[0].chunks.len(), 2);
+    }
+
+    /// A group closes by depth, not by matching its end tag to its start
+    /// tag, and nesting depth is not bounded: a mismatched end group and
+    /// groups nested far deeper than a recursive skip would follow both
+    /// resume the walk, so entries behind them are counted. The decoder
+    /// refuses both shapes, so counting them can only refuse malformed
+    /// input on the count first, never under-count decodable input.
+    #[test]
+    fn counting_resumes_behind_mismatched_and_deeply_nested_groups() {
+        let mut file = Vec::new();
+        wire_varint((99 << 3) | 3, &mut file); // start group 99
+        wire_varint((98 << 3) | 4, &mut file); // end group 98: no match
+        for _ in 0..2 {
+            wire_len_field(2, &[], &mut file);
+        }
+        let mut raw = Vec::new();
+        wire_len_field(1, &file, &mut raw);
+        assert_eq!(
+            ensure_chunk_manifest_entry_counts_with_caps(&raw, 8, 1),
+            Err(EntryCountError::ChunksExceeded { count: 2, max: 1 }),
+            "the mismatched end group closed the group for counting"
+        );
+        assert!(
+            SophonChunkManifest::decode(&raw[..]).is_err(),
+            "and the decoder refuses the mismatched tag"
+        );
+
+        let mut file = Vec::new();
+        for _ in 0..150 {
+            wire_varint((99 << 3) | 3, &mut file);
+        }
+        for _ in 0..150 {
+            wire_varint((99 << 3) | 4, &mut file);
+        }
+        for _ in 0..2 {
+            wire_len_field(2, &[], &mut file);
+        }
+        let mut raw = Vec::new();
+        wire_len_field(1, &file, &mut raw);
+        assert_eq!(
+            ensure_chunk_manifest_entry_counts_with_caps(&raw, 8, 1),
+            Err(EntryCountError::ChunksExceeded { count: 2, max: 1 }),
+            "counting resumes behind groups nested 150 deep"
+        );
+        assert!(
+            SophonChunkManifest::decode(&raw[..]).is_err(),
+            "and the decoder refuses nesting that deep"
+        );
+    }
+
+    /// A varint whose tenth byte carries bits beyond shift 63 is masked by
+    /// the walk — only the lowest bit lands — instead of being refused
+    /// there. Where the masked value still names something the walk can
+    /// step over (a short length, a discarded varint value, a tag), counting
+    /// continues into the entries behind it; where the lowest bit lands at
+    /// shift 63 the value is enormous and the walk stops on its bounds
+    /// check instead. The decoder refuses every overflow spelling, so what
+    /// changes with the masking is only whether an over-cap body behind one
+    /// is reported as a count refusal or left to the decoder's refusal.
+    /// Tenth bytes of zero or one carry no bits beyond shift 63, and those
+    /// spellings decode exactly as they walk.
+    #[test]
+    fn the_walk_continues_past_an_overflow_varint_it_masks() {
+        // As a length: tenth byte 0x02 masks to no bit at shift 63, so the
+        // length is the low bits alone — here zero, an empty file entry —
+        // and the file entries behind it are counted.
+        let mut raw = vec![0x0a];
+        raw.extend(ten_byte_varint(0x80, 0x02));
+        wire_len_field(1, &[], &mut raw);
+        wire_len_field(1, &[], &mut raw);
+        assert_eq!(
+            ensure_chunk_manifest_entry_counts_with_caps(&raw, 1, 8),
+            Err(EntryCountError::FilesExceeded { count: 2, max: 1 }),
+            "the masked zero length steps over one entry and counting continues"
+        );
+        assert!(
+            SophonChunkManifest::decode(&raw[..]).is_err(),
+            "and the decoder refuses the overflow length"
+        );
+
+        // As a tag: the masked value is the tag, so a tenth byte of 0x02
+        // over the low bits of field 1, length-delimited, walks as that
+        // field and counts it.
+        let mut raw = ten_byte_varint(0x8a, 0x02);
+        raw.push(0x00);
+        wire_len_field(1, &[], &mut raw);
+        assert_eq!(
+            ensure_chunk_manifest_entry_counts_with_caps(&raw, 1, 8),
+            Err(EntryCountError::FilesExceeded { count: 2, max: 1 }),
+            "the masked tag walks as a file entry and counting continues"
+        );
+        assert!(
+            SophonChunkManifest::decode(&raw[..]).is_err(),
+            "and the decoder refuses the overflow tag"
+        );
+
+        // As a discarded varint value: the masked value is thrown away, so
+        // any terminal overflow byte steps over it the same way.
+        let mut raw = Vec::new();
+        wire_varint(99 << 3, &mut raw); // field 99, wire type 0
+        raw.extend(ten_byte_varint(0x87, 0x02));
+        wire_len_field(1, &[], &mut raw);
+        wire_len_field(1, &[], &mut raw);
+        assert_eq!(
+            ensure_chunk_manifest_entry_counts_with_caps(&raw, 1, 8),
+            Err(EntryCountError::FilesExceeded { count: 2, max: 1 }),
+            "the masked value is discarded and counting continues"
+        );
+        assert!(
+            SophonChunkManifest::decode(&raw[..]).is_err(),
+            "and the decoder refuses the overflow value"
+        );
+
+        // With the lowest bit set the masked value at shift 63 is enormous:
+        // as a length it runs past the buffer and the walk stops there,
+        // leaving the refusal to the decoder as usual.
+        let mut raw = vec![0x0a];
+        raw.extend(ten_byte_varint(0x80, 0x03));
+        wire_len_field(1, &[], &mut raw);
+        assert!(
+            ensure_chunk_manifest_entry_counts_with_caps(&raw, 1, 8).is_ok(),
+            "the masked huge length stops the walk on its bounds check"
+        );
+        assert!(
+            SophonChunkManifest::decode(&raw[..]).is_err(),
+            "and the decoder refuses the overflow length"
+        );
+
+        // A tenth byte with its continuation bit set is not masked at all:
+        // the varint is longer than ten bytes and the walk stops there.
+        let mut raw = Vec::new();
+        wire_varint(99 << 3, &mut raw); // field 99, wire type 0
+        let mut eleven = ten_byte_varint(0x87, 0x80);
+        eleven.push(0x01);
+        raw.extend(eleven);
+        wire_len_field(1, &[], &mut raw);
+        wire_len_field(1, &[], &mut raw);
+        assert!(
+            ensure_chunk_manifest_entry_counts_with_caps(&raw, 1, 8).is_ok(),
+            "an eleven-byte value stops the walk"
+        );
+        assert!(
+            SophonChunkManifest::decode(&raw[..]).is_err(),
+            "and the decoder refuses it"
+        );
+
+        // Tenth bytes of zero or one are the overflow-free spellings: a
+        // ten-byte padded zero length walks and decodes as an empty entry.
+        let mut raw = vec![0x0a];
+        raw.extend(ten_byte_varint(0x80, 0x00));
+        wire_len_field(1, &[], &mut raw);
+        assert!(ensure_chunk_manifest_entry_counts_with_caps(&raw, 2, 8).is_ok());
+        let decoded =
+            SophonChunkManifest::decode(&raw[..]).expect("the padded length decodes normally");
+        assert_eq!(decoded.chuncks.len(), 2);
+    }
 }
