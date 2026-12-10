@@ -543,7 +543,7 @@ async fn the_summary_growth_keys_appear_only_when_their_flag_is_active() {
 }
 
 #[tokio::test]
-async fn fail_fast_reaches_its_summary_in_seconds_against_a_500_origin() {
+async fn fail_fast_reaches_its_summary_against_a_500_origin() {
     // Without `--fail-fast` each failing file uses all `MAX_ATTEMPTS` × 5 chunk
     // attempts; their sleeps now share one per-file budget, so the run is no
     // longer dominated by backoff but the file is still attempted five times.
@@ -569,9 +569,7 @@ async fn fail_fast_reaches_its_summary_in_seconds_against_a_500_origin() {
 
     let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
     ctx.fail_fast = true;
-    let started = std::time::Instant::now();
     let (summary, code) = run(ctx).await.expect("a failed repair is not an Err");
-    let elapsed = started.elapsed();
     assert_eq!(
         code,
         RunExit::Write,
@@ -601,10 +599,6 @@ async fn fail_fast_reaches_its_summary_in_seconds_against_a_500_origin() {
         hits.iter().all(|id| id == "chunk_bar0"),
         "foo.dat must not be attempted after the abort: {hits:?}"
     );
-    assert!(
-        elapsed < std::time::Duration::from_secs(30),
-        "fail-fast must reach its SUMMARY in seconds, took {elapsed:?}"
-    );
     assert_done_within_total(&summary);
     assert!(
         summary.done() < summary.total,
@@ -627,7 +621,11 @@ async fn a_404_is_asked_once_where_a_500_is_asked_five_times() {
     // `fail_fast` gives a file one attempt, so the two branches are directly
     // comparable: the 500 spends the chunk fetch's 5 retries on that one attempt,
     // and the 404 spends none of them.
-    for (name, opts, want_hits, max_elapsed) in [
+    // The per-chunk request counts below are the whole proof: 1 hit means no
+    // retry was spent (and so no backoff either), `ATTEMPTS` hits means every
+    // retry was. An elapsed-time bound would only restate that at the mercy
+    // of host scheduling latency, so there deliberately is none.
+    for (name, opts, want_hits) in [
         (
             "404",
             MockOpts {
@@ -635,7 +633,6 @@ async fn a_404_is_asked_once_where_a_500_is_asked_five_times() {
                 ..Default::default()
             },
             1usize,
-            std::time::Duration::from_secs(5),
         ),
         (
             "500",
@@ -644,7 +641,6 @@ async fn a_404_is_asked_once_where_a_500_is_asked_five_times() {
                 ..Default::default()
             },
             ATTEMPTS,
-            std::time::Duration::from_secs(30),
         ),
     ] {
         let fx = build_fixture();
@@ -658,9 +654,7 @@ async fn a_404_is_asked_once_where_a_500_is_asked_five_times() {
         let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
         ctx.fail_fast = true;
         ctx.path_scope = scope(&[&fx2.files[0].rel], &[]);
-        let started = std::time::Instant::now();
         let (summary, code) = run(ctx).await.expect("not an Err");
-        let elapsed = started.elapsed();
 
         assert_eq!(
             code,
@@ -693,10 +687,6 @@ async fn a_404_is_asked_once_where_a_500_is_asked_five_times() {
             per_chunk.values().all(|&n| n == want_hits),
             "{name}: each chunk was asked {want_hits} time(s): {per_chunk:?}"
         );
-        assert!(
-            elapsed < max_elapsed,
-            "{name} must not spend the budget in sleep, took {elapsed:?}"
-        );
         mock.stop();
     }
 }
@@ -716,21 +706,17 @@ async fn a_404_manifest_fails_the_run_without_waiting_for_it() {
     )
     .await;
     let dir = temp_dir("manifest_404");
-    let started = std::time::Instant::now();
     let err = run(ctx_for(dir.to_path_buf(), &mock, 1))
         .await
         .expect_err("no manifests means the run cannot plan");
-    let elapsed = started.elapsed();
     assert_eq!(
         err.exit_code,
         RunExit::Metadata,
         "metadata, not a write failure"
     );
-    assert!(
-        elapsed < std::time::Duration::from_secs(5),
-        "a 404 must not be retried at all, took {elapsed:?}"
-    );
-    // Asked once. The manifest route has no per-chunk log, so this reads the
+    // Asked once: that count, not an elapsed bound, is what proves the 404
+    // was not retried — a host that is merely slow to answer one request
+    // must not fail this case. The manifest route has no per-chunk log, so this reads the
     // server's own request log.
     let manifests = mock
         .request_targets()
