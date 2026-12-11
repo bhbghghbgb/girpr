@@ -161,19 +161,19 @@ pub fn init_tracing(
 /// Build the tracing stack a resolved plan describes, with the console sink
 /// writing through `console_writer` instead of a hardwired `std::io::stderr`.
 ///
-/// This is the seam behind both installation paths: [`init_tracing`] passes
-/// `std::io::stderr` and installs the subscriber as the process-wide default,
-/// while a test passes a shared buffer and installs it thread-scoped with
-/// `tracing::subscriber::with_default`. The layer stack, the two filters, the
-/// JSON format and the file path are identical either way — only the console
-/// writer and where the subscriber is installed differ. The stack itself is
-/// shared with the other two programs; this wrapper supplies only this tool's
-/// console filter and its file-open warning.
+/// This is the scoped seam for in-process callers: a test passes a shared
+/// buffer and installs the returned subscriber thread-scoped with
+/// `tracing::subscriber::with_default`. The installing path
+/// ([`init_tracing`]) spells the same choices in its own spec instead —
+/// this tool's console filter (from the shared `REDB_QUIET_DIRECTIVE`
+/// here), the JSON format, the always-coloured console and its file-open
+/// warning — so the two spellings must be kept in step by hand. The stack
+/// itself is shared with the other two programs; this wrapper supplies
+/// only this tool's console filter and its file-open warning.
 ///
 /// The returned [`WorkerGuard`] keeps the non-blocking file writer's queue
 /// alive. It is returned separately from the subscriber so the caller can make
-/// it outlive every event: `init_tracing` folds it into the [`LogGuard`] that
-/// `main` drops at exit, and a scoped caller keeps it in a local binding for the
+/// it outlive every event: a scoped caller keeps it in a local binding for the
 /// whole closure. Dropping it early loses the tail of the log.
 pub fn subscriber_for<W>(
     plan: &girpr_log::LogPlan,
