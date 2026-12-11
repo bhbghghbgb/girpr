@@ -656,7 +656,10 @@ fn a_crafted_index_reference_offset_is_refused_with_its_values() {
     let id = blob.props.chunk_id.clone();
     blob.referenced_by[0].offset = i64::MAX;
     let idx = ChunkIndex::build(entries);
-    let e = idx.validate_arithmetic().expect_err("overflowing offset");
+    let e = idx
+        .validate_arithmetic()
+        .expect_err("overflowing offset")
+        .to_string();
     assert!(e.contains(&id), "names the blob: {e}");
     assert!(
         e.contains(&i64::MAX.to_string()) && e.contains("overflows i64"),
@@ -673,7 +676,10 @@ fn an_index_size_that_does_not_fit_i64_is_refused() {
     let id = entries[0].props.chunk_id.clone();
     entries[0].props.uncompressed_size = u64::MAX;
     let idx = ChunkIndex::build(entries);
-    let e = idx.validate_arithmetic().expect_err("unrepresentable size");
+    let e = idx
+        .validate_arithmetic()
+        .expect_err("unrepresentable size")
+        .to_string();
     assert!(e.contains(&id), "names the blob: {e}");
     assert!(
         e.contains(&u64::MAX.to_string()) && e.contains("does not fit i64"),

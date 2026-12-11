@@ -136,7 +136,7 @@ impl Bundle {
         // Arithmetic on the index's offsets and sizes is checked before any
         // command assembles a byte: a crafted `offset` must not reach
         // `Layout::of` as a panic. See `ChunkIndex::validate_arithmetic`.
-        index.validate_arithmetic()?;
+        index.validate_arithmetic().map_err(|e| e.to_string())?;
         let checksums: Checksums = read_versioned_json(&root.join("verify/checksums.json"))?;
         let recorded: Selfcheck = read_versioned_json(&root.join("verify/selfcheck.json"))?;
         let error_shapes: ErrorShapes = read_versioned_json(&root.join("api/error_shapes.json"))?;

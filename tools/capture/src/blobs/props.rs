@@ -614,16 +614,20 @@ impl BlobProps {
     }
 
     /// The path, or a message naming the chunk.
-    pub fn require_path(&self) -> Result<&str, String> {
+    pub fn require_path(&self) -> Result<&str, super::BlobError> {
         self.stored_path
             .as_deref()
-            .ok_or_else(|| format!("chunk {} has no stored blob", self.chunk_id))
+            .ok_or_else(|| super::BlobError::NoStoredPath {
+                chunk_id: self.chunk_id.clone(),
+            })
     }
 
     /// The recorded digest of the decoded bytes.
-    pub fn decoded_md5(&self) -> Result<&str, String> {
+    pub fn decoded_md5(&self) -> Result<&str, super::BlobError> {
         if self.verified.is_none() {
-            return Err(format!("chunk {} was never measured", self.chunk_id));
+            return Err(super::BlobError::NeverMeasured {
+                chunk_id: self.chunk_id.clone(),
+            });
         }
         Ok(&self.md5_decompressed)
     }
@@ -903,8 +907,13 @@ mod tests {
         );
         assert!(p.failures().is_empty(), "no failures, but also no evidence");
         assert!(p.why_unusable().unwrap().contains("never measured"));
-        assert!(p.require_path().unwrap_err().contains(&c.id));
-        assert!(p.decoded_md5().unwrap_err().contains("never measured"));
+        assert!(p.require_path().unwrap_err().to_string().contains(&c.id));
+        assert!(
+            p.decoded_md5()
+                .unwrap_err()
+                .to_string()
+                .contains("never measured")
+        );
         // The manifest's identity survives; the digests do not pretend to.
         assert_eq!(p.md5_decompressed, c.uncompressed_md5);
         assert_eq!(p.md5_compressed, "");

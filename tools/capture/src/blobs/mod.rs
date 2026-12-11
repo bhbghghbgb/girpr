@@ -28,9 +28,12 @@
 //! re-deriving anything.
 
 pub mod chunks;
+pub mod error;
 pub mod fill;
 pub mod plan;
 pub mod props;
+
+pub use error::BlobError;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -177,29 +180,32 @@ impl ChunkIndex {
     /// arithmetic. `uncompressed_size` is stored as `u64`; a value above
     /// `i64::MAX` would become negative when the rebuild casts it, so it is
     /// refused here as well.
-    pub fn validate_arithmetic(&self) -> Result<(), String> {
+    pub fn validate_arithmetic(&self) -> Result<(), BlobError> {
         for blob in &self.blobs {
             let id = &blob.props.chunk_id;
             let size = blob.props.uncompressed_size;
             if size > i64::MAX as u64 {
-                return Err(format!(
-                    "chunks/index.json blob {id}: uncompressed_size {size} does not fit i64"
-                ));
+                return Err(BlobError::IndexSizeDoesNotFit {
+                    chunk_id: id.clone(),
+                    size,
+                });
             }
             let size = size as i64;
             for reference in &blob.referenced_by {
                 if reference.offset < 0 {
-                    return Err(format!(
-                        "chunks/index.json blob {id} referenced_by {}: offset {} is negative",
-                        reference.path, reference.offset
-                    ));
+                    return Err(BlobError::NegativeReferenceOffset {
+                        chunk_id: id.clone(),
+                        path: reference.path.clone(),
+                        offset: reference.offset,
+                    });
                 }
                 if reference.offset.checked_add(size).is_none() {
-                    return Err(format!(
-                        "chunks/index.json blob {id} referenced_by {}: offset {} + \
-                         uncompressed_size {size} overflows i64",
-                        reference.path, reference.offset
-                    ));
+                    return Err(BlobError::ReferenceOffsetOverflow {
+                        chunk_id: id.clone(),
+                        path: reference.path.clone(),
+                        offset: reference.offset,
+                        size,
+                    });
                 }
             }
         }
@@ -663,7 +669,7 @@ impl Store {
         let rel = BlobProps::stored_path_for(&id);
         let (final_path, tmp_path) = self.paths_for(&rel, slot);
         self.ensure_blob_dir(&final_path)
-            .map_err(FetchError::local)?;
+            .map_err(|e| FetchError::local(e.to_string()))?;
         let chunk = want.chunk.clone();
 
         let mut out = crate::hash::HashingFile::create(&tmp_path)
@@ -862,12 +868,15 @@ impl Store {
     ///
     /// Not cached on an `Err`, so a transient failure does not skip the rest of
     /// the run.
-    fn ensure_blob_dir(&self, final_path: &Path) -> Result<(), String> {
+    fn ensure_blob_dir(&self, final_path: &Path) -> Result<(), BlobError> {
         if self.blob_dir.get().is_some() {
             return Ok(());
         }
         let dir = final_path.parent().unwrap_or(&self.root);
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        std::fs::create_dir_all(dir).map_err(|e| BlobError::CreateBlobDir {
+            dir: dir.display().to_string(),
+            detail: e.to_string(),
+        })?;
         let _ = self.blob_dir.set(());
         Ok(())
     }
