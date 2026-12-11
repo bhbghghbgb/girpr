@@ -18,9 +18,9 @@ use crate::config::{RunCtx, endpoint_pair};
 use crate::repair::file::CHUNK_FETCH_WINDOW;
 use crate::repair::scope::Limits;
 use crate::retry::BackoffPolicy;
+use girpr_cli::{RangeBound, RangeFact, check_in_range};
 use girpr_repair_plan::PathScope;
 use girpr_repair_policy::RepairMode;
-use girpr_value_ranges::{RangeBound, RangeFact, check_in_range};
 
 /// Concurrent file window used when `--jobs` is omitted.
 pub const DEFAULT_JOBS: usize = 4;

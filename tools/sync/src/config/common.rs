@@ -10,8 +10,8 @@ use anyhow::Result;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
+use girpr_cli::{RangeFact, check_in_range};
 use girpr_log::Level;
-use girpr_value_ranges::{RangeFact, check_in_range};
 
 use crate::cache::{CommitLimits, TestCacheBackend};
 use crate::cli::{CommonArgs, RwArgs};

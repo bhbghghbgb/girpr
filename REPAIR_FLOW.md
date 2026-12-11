@@ -164,7 +164,7 @@ flowchart TD
     PC -->|any other parse error| E1A["e.print() + process::exit(1)<br/>NO log file, NO SUMMARY"]
     PC -->|Ok Args| LOG["init_tracing(...) — src/logging.rs<br/>girpr_log::LogPlan → install::subscriber_for<br/>stderr layer + optional file layer, try_init + guard"]
     LOG --> ANN["log_file_announcement → eprintln if caller named a file"]
-    ANN --> CTX{"args.into_ctx(process env) — src/cli.rs<br/>girpr_value_ranges checks jobs, audio aliases and none,<br/>glob compile, ceilings, repair mode, backoff, endpoint bases"}
+    ANN --> CTX{"args.into_ctx(process env) — src/cli.rs<br/>girpr_cli range checks jobs, audio aliases and none,<br/>glob compile, ceilings, repair mode, backoff, endpoint bases"}
     CTX -->|Err| E1B["ERROR ... + flush_log() → exit 1"]
     CTX -->|Ok RunCtx| RT["worker_threads(max(2,avail)+1)<br/>tokio multi-thread runtime build"]
     RT -->|build Err| E1C["exit 1"]
@@ -1142,7 +1142,7 @@ flowchart TB
     REPAIR --> SCOPE["scope: limits, ledger, report"]
 
     CLI --> POL["app/repair-policy"]
-    CLI --> CCLI["crates/cli + log + value-ranges + time"]
+    CLI --> CCLI["crates/cli + log + time"]
     CLI --> RCORE["crates/report-core (OutputFormat)"]
     FILE --> POL
     SCAN --> POL
@@ -1344,7 +1344,7 @@ Shared leaves behind the facade aliases (`src/lib.rs`) that several diagrams rel
 `crates/report-core` (ordered record/emit sink, `OutputFormat`),
 `crates/async-join` (`spawn_blocking_with`, `join_iter`, `join_indices`),
 `crates/chunk-identity`, `crates/chunk-layout`, `crates/chunk-cost`, `crates/hyp-wire`,
-`crates/request-url`, `crates/value-ranges`, `crates/log`, `crates/cli`,
+`crates/request-url`, `crates/log`, `crates/cli`,
 `app/chunk-verify` (`Verdict`, `verify_whole_file`), `app/audio`
 (`resolve_effective_audio`, `write_scan_file`), `app/dispatch`, `app/util-ini`,
 and `app/repair-plan/src/path_scope.rs`.

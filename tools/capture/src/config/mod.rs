@@ -13,7 +13,7 @@
 use std::path::{Path, PathBuf};
 
 use girpr_audio_language::{CaseFold, normalize_audio_token};
-use girpr_value_ranges::{RangeBound, RangeFact, check_in_range};
+use girpr_cli::{RangeBound, RangeFact, check_in_range};
 
 use crate::cli::{
     Biz, CaptureArgs, ManifestDetail, MaterializeArgs, Result, UsageError, VerifyArgs,

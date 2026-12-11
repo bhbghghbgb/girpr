@@ -714,7 +714,6 @@ dependencies = [
  "girpr-retry",
  "girpr-time",
  "girpr-util-ini",
- "girpr-value-ranges",
  "percent-encoding",
  "prost",
  "rayon",
@@ -970,10 +969,6 @@ dependencies = [
  "tempfile",
  "tracing",
 ]
-
-[[package]]
-name = "girpr-value-ranges"
-version = "0.1.0"
 
 [[package]]
 name = "h2"

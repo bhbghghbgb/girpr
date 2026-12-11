@@ -9,11 +9,11 @@
 //! value below a minimum, above an optional maximum, or inside both? — and the
 //! answer is a fact, not a decision.
 //!
-//! This crate owns no error type, no message, no exit code and no range
+//! This module owns no error type, no message, no exit code and no range
 //! constant. Each caller passes the bounds it owns and maps the returned
 //! [`RangeFact`] to its own wording and exit class, so no published byte and no
-//! process-status contract can be changed from here. It is an acyclic leaf with
-//! no dependencies.
+//! process-status contract can be changed from here. The check itself depends
+//! on nothing.
 
 /// Which bound an out-of-range value crossed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,7 +61,7 @@ pub enum RangeFact<T> {
 /// cannot be ordered against.
 ///
 /// ```
-/// use girpr_value_ranges::{RangeBound, RangeFact, check_in_range};
+/// use girpr_cli::{RangeBound, RangeFact, check_in_range};
 ///
 /// assert_eq!(check_in_range(4_usize, 1, Some(64)), RangeFact::InRange);
 /// assert_eq!(

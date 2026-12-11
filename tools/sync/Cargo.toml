@@ -43,9 +43,12 @@ clap = { workspace = true, features = ["derive"] }
 # `json` supplies the file layer's formatter in the shared subscriber stack;
 # this tool already enables the same feature on its own tracing-subscriber dep.
 girpr-log = { path = "../../crates/log", features = ["json"] }
-# The global-flag declarations and the parse-error / log-announcement shims,
-# shared with the repair binary and `gircap`. Only policy — help text and
-# whether the flags are clap-global — is supplied at this call site.
+# The global-flag declarations, the parse-error / log-announcement shims and
+# the pure inclusive-range facts for numeric flags, shared with the repair
+# binary and `gircap`. Only policy — help text and whether the flags are
+# clap-global — is supplied at this call site; girsync keeps its own bounds
+# and `{flag}` wording and deliberately keeps a zero-refusal outside clap so
+# it exits 3, not clap's parse-error 2.
 girpr-cli = { path = "../../crates/cli" }
 # Shared Windows path-name mechanics (device names, trailing dot/space, ASCII
 # fold, forward slash). Each call site passes its own policy; no program rule is
@@ -55,11 +58,6 @@ girpr-fs-names = { path = "../../crates/fs-names" }
 # predicates are shared with the cache crate and the girsync test fixtures. The
 # std-only leaf lives alongside this lib, below the cache crate.
 girsync-cache-names = { path = "cache-names" }
-# Pure inclusive-range facts for the numeric flags checked here and by the two
-# other programs. The leaf answers below-min/above-max/in-range and carries the
-# offending value; girsync keeps its own `{flag}` wording and deliberately keeps
-# a zero-refusal outside clap so it exits 3, not clap's parse-error 2.
-girpr-value-ranges = { path = "../../crates/value-ranges" }
 anyhow = { workspace = true }
 walkdir = { workspace = true }
 # The redb cache (with `redb`, its positional `postcard` codec and `tempfile`

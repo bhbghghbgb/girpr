@@ -97,7 +97,6 @@ search and read the owning crate for its current surface.
 | `src/repair/scope/ledger.rs` | thin alias over the report-owned ledger (`app/report/src/ledger.rs`), so repair keeps its existing paths | `Meter`, `StoppedBy` |
 | `app/util-path/` | server-path containment, atomic publish, bounded whole-file local reads and streamed file comparisons, the one-file read-only clearing sequence and the shared junction/symlink fixtures | `contained_rel`, `contained_join`, `file_len`, `atomic::write_atomic`, `bounded::read_capped`, `bounded::read_capped_to_string`, `bounded::file_equals_bytes`, `bounded::files_equal`, `readonly::clear_readonly`, `ReadOnlyOutcome` |
 | `crates/path-shape/` | the shared lexical relative-path shape validator: component checks and their order only, with each caller's normalization and device rule and its own mapping from reasons to wording and byte-stable identifiers | `validate`, `ShapePolicy`, `Normalization`, `ShapeProblem` |
-| `crates/value-ranges/` | pure inclusive-range facts for numeric CLI values: below-min/above-max/in-range plus the offending value; no error type, wording, exit code or range constant, so each caller keeps its own | `check_in_range`, `RangeFact`, `RangeBound` |
 | `app/util-hash/` | MD5 and the one-read scan | `md5::md5_file`, `md5::md5_file_slice`, `md5::scan_file`, `md5::scan_reader` |
 | `app/util-io/` | the bounded byte-I/O mechanics both repair writers share: piece-wise bounded copy, in-file copy and hole zero-fill, plus a reserved-capacity bounded read; the ceiling checks, byte accounting and each path's short/read-failed/done vocabulary stay at the call sites | `PIECE`, `zeros`, `scratch`, `CopyEnd`, `copy_bounded`, `CopyWithinEnd`, `copy_within_classified`, `copy_within_bounded`, `zero_bounded`, `Capture`, `capture_bounded` |
 | `app/util-ini/` | `config.ini`, ignore/blacklist files and the pure `game_version` line scan whose selection and section rule the caller passes in | `read_game_version`, `write_config_ini`, `read_ignore_categories`, `read_blacklist`, `game_version_from_text`, `Selection`, `SectionRequirement` |
@@ -935,13 +934,7 @@ validator to this binary and `gircap`: the component checks and their order are
 shared, while each caller passes its own normalization policy and device rule
 and maps a reason to its own error wording and, where it publishes one, its own
 byte-stable refusal identifier. The repair's `./` cleanup spelling and the
-capture's published rule IDs stay with their callers. `crates/value-ranges/`
-supplies pure inclusive-range facts to this binary, `gircap` and `girsync`: the
-leaf only reports below-min/above-max/in-range and carries the offending value,
-while each caller passes its own bounds and maps a fact to its own error wording
-and exit class — `bail!` here, a `UsageError` exiting 1 in capture, and girsync's
-deliberate zero-refusal exiting 3 rather than clap's parse-error 2. No message,
-exit code or range constant is shared. `crates/retry/` supplies the
+capture's published rule IDs stay with their callers. `crates/retry/` supplies the
 retry schedule factory and injectable sleep driver to this binary and `gircap`;
 each passes its own delay, jitter and cap and keeps its own attempt loop, so
 neither retry policy is shared. `crates/cli/` supplies the clap-error to usage-code mapping
@@ -949,7 +942,13 @@ to this binary, `gircap`, `girsync` and `cache-json` — help/version map to `0`
 and every other error to the usage code each caller passes in — and the exit-table
 generation mechanism to this binary and `gircap`: the enum/`ALL`/code/pin pattern
 is shared, but each supplies its own codes, meanings and helper methods, so no
-exit code or exit table is shared. `crates/audio-language/` supplies the lower + `_`→`-` token
+exit code or exit table is shared. It also supplies pure inclusive-range facts
+for numeric CLI values to this binary, `gircap` and `girsync`: below-min/above-max/
+in-range plus the offending value only, with each caller passing its own bounds
+and mapping a fact to its own error wording and exit class — `bail!` here, a
+`UsageError` exiting 1 in capture, and girsync's deliberate zero-refusal exiting 3
+rather than clap's parse-error 2 — so no message, exit code or range constant is
+shared. `crates/audio-language/` supplies the lower + `_`→`-` token
 primitive and the code/display-name pairs to this binary and `gircap`;
 each passes its own case-folding flavour and keeps its own alias map, `none`
 sentinel and validation, so no audio policy is shared. `app/audio/` holds

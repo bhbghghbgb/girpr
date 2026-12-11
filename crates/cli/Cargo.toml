@@ -3,7 +3,7 @@ name = "girpr-cli"
 version.workspace = true
 edition.workspace = true
 # Built with the stable Rust toolchain selected at the workspace root.
-description = "The shared clap-error/exit decision, exit-table generation, global-flag and log-announcement mechanics, parameterised by each caller's own policy"
+description = "The shared clap-error/exit decision, exit-table generation, inclusive-range facts, global-flag and log-announcement mechanics, parameterised by each caller's own policy"
 
 [lib]
 name = "girpr_cli"

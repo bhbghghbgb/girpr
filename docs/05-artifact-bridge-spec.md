@@ -802,14 +802,15 @@ documented last resort for a human, not an input to this harness.
   parameterised by each caller's rule), `girpr-path-shape` (the lexical
    relative-path shape validator — component checks and their order only, with
    each caller's normalization and device rule and its own reason-to-wording
-   and stable-identifier mapping), and `girpr-value-ranges` (pure inclusive-range
-   facts — below-min/above-max/in-range and the offending value only, with each
-   caller's own bounds, error wording and exit class kept locally), and
+   and stable-identifier mapping), and
    `girpr-retry` (the retry schedule
   factory and sleep driver, parameterised by each caller's delay, jitter and
   cap), and `girpr-cli` (the clap-error to usage-code mapping, parameterised by
-  each caller's own usage code, and the exit-table generation mechanism,
-  parameterised by each caller's own codes and meanings),
+  each caller's own usage code, the exit-table generation mechanism,
+  parameterised by each caller's own codes and meanings, and pure
+  inclusive-range facts — below-min/above-max/in-range and the offending
+  value only, with each caller's own bounds, error wording and exit class
+  kept locally),
   and `girpr-audio-language` (the token spelling and canonical code/display-name
   table, parameterised by each caller's case folding and kept beside each tool's
   own alias map and validation), and `girpr-proto` (the Sophon protobuf wire

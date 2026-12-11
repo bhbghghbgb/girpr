@@ -1062,7 +1062,6 @@ dependencies = [
  "girpr-tempdir",
  "girpr-time",
  "girpr-util-ini",
- "girpr-value-ranges",
  "percent-encoding",
  "prost",
  "rayon",
@@ -1177,7 +1176,6 @@ dependencies = [
  "girpr-util-ini",
  "girpr-util-io",
  "girpr-util-path",
- "girpr-value-ranges",
  "predicates",
  "rayon",
  "reqwest",
@@ -1615,10 +1613,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "girpr-value-ranges"
-version = "0.1.0"
-
-[[package]]
 name = "girsync"
 version = "0.1.0"
 dependencies = [
@@ -1634,7 +1628,6 @@ dependencies = [
  "girpr-report-core",
  "girpr-tempdir",
  "girpr-util-path",
- "girpr-value-ranges",
  "girsync-cache",
  "girsync-cache-names",
  "girsync-leaves",

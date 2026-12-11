@@ -32,12 +32,11 @@ description = "Dev-only live-artifact capture tool: builds self-contained fixtur
 # `girpr-retry` (the retry schedule factory and injectable sleep driver —
 # gircap keeps its own zero jitter and its own side-effectful attempt loop),
 # `girpr-cli` (the clap-error to usage-code mapping mechanics — help/version map
-# to 0 and every other error to the usage code gircap passes in — and the
+# to 0 and every other error to the usage code gircap passes in — the
 # exit-table generation mechanism — the enum/`ALL`/code/pin pattern only; gircap
-# supplies its own codes and meanings),
-# `girpr-value-ranges` (pure inclusive-range facts — below-min/above-max/in-range
-# and the offending value only; gircap keeps its own messages, its bounds and
-# its exit-1 class),
+# supplies its own codes and meanings — and pure inclusive-range facts —
+# below-min/above-max/in-range and the offending value only; gircap keeps its
+# own messages, its bounds and its exit-1 class),
 # `girpr-audio-language` (the lower + `_`→`-` token primitive, the four
 # code/display-name pairs and the canonical scan-file join — gircap keeps its
 # own trim, none sentinel, validation and trailing-newline flag),
@@ -148,18 +147,16 @@ girpr-log = { path = "../../crates/log", features = ["json"] }
 # The named UTC timestamp formats. The compact stamp names capture and manifest
 # ids; gircap keeps its own artifact bytes and the other formats stay distinct.
 girpr-time = { path = "../../crates/time" }
-# The clap-error to usage-code mapping mechanics and the exit-table
-# generation mechanism, shared with the repair binary. The leaf only decides
-# help/version -> 0, else the usage code passed in, and generates the
-# enum/`ALL`/code/pin pattern from the caller's list; gircap keeps its own
-# `ExitCode` type, codes, meanings, helper methods and `exit_with` process
-# boundary — no exit-code value crosses between the tools.
+# The clap-error to usage-code mapping mechanics, the exit-table generation
+# mechanism and the pure inclusive-range facts for numeric flags, shared
+# with the repair binary and the other tool. The leaf only decides
+# help/version -> 0, else the usage code passed in, generates the
+# enum/`ALL`/code/pin pattern from the caller's list and answers
+# below-min/above-max/in-range carrying the offending value; gircap keeps
+# its own `ExitCode` type, codes, meanings, helper methods, `UsageError`
+# wording, bounds, exit-1 class and `exit_with` process boundary — no
+# exit-code value, message or range constant crosses between the tools.
 girpr-cli = { path = "../../crates/cli" }
-# Pure inclusive-range facts for the numeric flags this tool and the other two
-# programs validate. The leaf only answers below-min/above-max/in-range and
-# carries the offending value; gircap keeps its `UsageError` wording and its
-# exit-1 class local.
-girpr-value-ranges = { path = "../../crates/value-ranges" }
 # The runtime (`#[tokio::main]` runs the multi-threaded one), its macros
 # (`#[tokio::main]`, `#[tokio::test]`) and the timers the retry backoff awaits.
 # No source here calls `tokio::fs`, `io`, `process`, `net`, `sync` or `signal`.

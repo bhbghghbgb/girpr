@@ -42,7 +42,7 @@ name = "fast_resume"
 path = "tests/fast_resume.rs"
 
 [workspace]
-members = [".", "app/audio", "crates/async-join", "crates/audio-language", "tools/sync/cache-names", "crates/chunk-cost", "app/line-reader", "crates/chunk-layout", "crates/chunk-identity", "app/chunk-verify", "crates/cli", "crates/digest", "app/dispatch", "app/persistent-plan", "app/fetch", "app/fast-resume", "crates/filter", "crates/fs-identity", "crates/fs-names", "app/lock", "crates/log", "crates/loopback-mock", "crates/model", "crates/hyp-wire", "crates/path-shape", "crates/proto", "crates/request-url", "app/report", "crates/report-core", "app/repair-plan", "app/repair-policy", "crates/retry", "crates/retry-driver", "crates/tempdir", "app/test-http", "app/test-fixtures", "app/test-support", "crates/time", "app/util-hash", "app/util-io", "app/util-ini", "app/util-path", "crates/value-ranges", "tools/sync", "tools/sync/cache", "tools/sync/cache-json", "tools/sync/leaves", "tools/sync/test-support", "tools/capture", "tools/capture/hash", "tools/capture/http", "tools/capture/test-support"]
+members = [".", "app/audio", "crates/async-join", "crates/audio-language", "tools/sync/cache-names", "crates/chunk-cost", "app/line-reader", "crates/chunk-layout", "crates/chunk-identity", "app/chunk-verify", "crates/cli", "crates/digest", "app/dispatch", "app/persistent-plan", "app/fetch", "app/fast-resume", "crates/filter", "crates/fs-identity", "crates/fs-names", "app/lock", "crates/log", "crates/loopback-mock", "crates/model", "crates/hyp-wire", "crates/path-shape", "crates/proto", "crates/request-url", "app/report", "crates/report-core", "app/repair-plan", "app/repair-policy", "crates/retry", "crates/retry-driver", "crates/tempdir", "app/test-http", "app/test-fixtures", "app/test-support", "crates/time", "app/util-hash", "app/util-io", "app/util-ini", "app/util-path", "tools/sync", "tools/sync/cache", "tools/sync/cache-json", "tools/sync/leaves", "tools/sync/test-support", "tools/capture", "tools/capture/hash", "tools/capture/http", "tools/capture/test-support"]
 # A root `cargo build`/`cargo test` means the product, not its dev tools.
 # The tools stay members, so they share the lockfile and build on request.
 default-members = ["."]
@@ -157,19 +157,16 @@ girpr-audio = { path = "app/audio" }
 # is enabled because this binary defines `--output` with `OutputFormat` as its
 # value type; other report consumers do not pull in the CLI framework.
 girpr-report = { path = "app/report", features = ["clap"] }
-# The clap-error to usage-code mapping mechanics and the exit-table
-# generation mechanism, shared with the dev tools (gircap, girsync and
-# cache-json). The leaf only decides "help/version -> 0, otherwise the
-# supplied usage code" and generates the enum/`ALL`/code/pin pattern from
-# each caller's own list; this binary keeps its own `RunExit` codes,
-# meanings, helper methods and process-status boundary, so no exit-code
-# value is shared.
+# The clap-error to usage-code mapping mechanics, the exit-table generation
+# mechanism and the pure inclusive-range facts for numeric flags, shared with
+# the dev tools (gircap, girsync and cache-json). The leaf only decides
+# "help/version -> 0, otherwise the supplied usage code", generates the
+# enum/`ALL`/code/pin pattern from each caller's own list and answers
+# "below min / above max / in range" carrying the offending value; this
+# binary keeps its own `RunExit` codes, meanings, helper methods, `bail!`
+# wording and process-status boundary, so no exit-code value, message or
+# range constant is shared, and the tools keep theirs.
 girpr-cli = { path = "crates/cli" }
-# Pure inclusive-range facts for the numeric flags this binary and the two dev
-# tools validate. The leaf answers only "below min / above max / in range" and
-# carries the offending value; this binary keeps its `bail!` wording and its
-# process-status boundary, and the tools keep theirs.
-girpr-value-ranges = { path = "crates/value-ranges" }
 # The runtime, its macros (`join!`) and the timers the pipeline awaits. This
 # list is the crate's own request; `reqwest` enables tokio's network surface in
 # every build anyway, so the real saving is what this list does *not* ask for:
