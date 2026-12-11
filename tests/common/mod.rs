@@ -74,7 +74,7 @@ pub enum StdoutPolicy {
 /// Spawn the shipped binary with the caller's argv/env and the chosen stdout
 /// seam, then clean up the run lock. The endpoint overrides are the only seam a
 /// *binary-level* test can use, and this is where that seam is exercised: the
-/// library tests inject `RunCtx::hyp_base_override` directly, which proves
+/// library tests inject `RunCtx::endpoints.hyp_base_override` directly, which proves
 /// nothing about whether a flag reaches `HypClient`.
 ///
 /// The child's environment is cleared first and refilled by

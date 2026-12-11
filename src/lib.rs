@@ -92,7 +92,7 @@ pub use girpr_log;
 
 pub use biz::Biz;
 pub use cli::{Args, is_audio_none, normalize_audio_lang, parse_audio_selection};
-pub use config::{ApiBases, RunCtx, RunExit, RunFailure};
+pub use config::{ApiBases, EndpointOverrides, RunCtx, RunExit, RunFailure};
 pub use girpr_audio_language::AudioCode;
 pub use girpr_log::Level;
 pub use girpr_report::{
@@ -174,8 +174,8 @@ pub mod test_support {
     /// This is a fixture value, not a CLI policy. It does not run
     /// `Args::into_ctx` validation and carries none of that constructor's
     /// warning/exit ordering; callers that need the mock's endpoints set the
-    /// two `*_base_override` fields afterwards, keeping that replay at the
-    /// call site. Jobs default to `1`, endpoint overrides (flag and
+    /// two `endpoints.*_base_override` fields afterwards, keeping that
+    /// replay at the call site. Jobs default to `1`, endpoint overrides (flag and
     /// supplied-env alike) to `None` — a hand-built context never inherits
     /// the process environment — and retry backoff to `none()` so a failed
     /// fetch is retried immediately.
@@ -204,10 +204,7 @@ pub mod test_support {
             purge_after: false,
             purge_before: false,
             output: crate::report::OutputFormat::Text,
-            hyp_base_override: None,
-            sophon_base_override: None,
-            hyp_base_env_override: None,
-            sophon_base_env_override: None,
+            endpoints: crate::EndpointOverrides::default(),
             fast_resume: false,
             resume: false,
             backoff: BackoffPolicy::none(),

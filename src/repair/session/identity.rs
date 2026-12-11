@@ -429,10 +429,10 @@ mod tests {
         ctx.game_dir = PathBuf::from("elsewhere");
         ctx.jobs = 16;
         ctx.chunk_window = 9;
-        ctx.hyp_base_override = Some("http://elsewhere".into());
-        ctx.sophon_base_override = Some("http://elsewhere".into());
-        ctx.hyp_base_env_override = Some("http://elsewhere".into());
-        ctx.sophon_base_env_override = Some("http://elsewhere".into());
+        ctx.endpoints.hyp_base_override = Some("http://elsewhere".into());
+        ctx.endpoints.sophon_base_override = Some("http://elsewhere".into());
+        ctx.endpoints.hyp_base_env_override = Some("http://elsewhere".into());
+        ctx.endpoints.sophon_base_env_override = Some("http://elsewhere".into());
         ctx.output = crate::report::OutputFormat::Json;
         ctx.backoff = BackoffPolicy::real();
         assert_eq!(fingerprint_of(&ctx), before);

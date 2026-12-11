@@ -14,7 +14,7 @@ use clap::{Args as ClapArgs, Parser, ValueEnum};
 use girpr_audio_language::{AudioCode, CaseFold, normalize_audio_token};
 
 use crate::Biz;
-use crate::config::{RunCtx, endpoint_pair};
+use crate::config::{EndpointOverrides, RunCtx, endpoint_pair};
 use crate::repair::file::CHUNK_FETCH_WINDOW;
 use crate::repair::scope::Limits;
 use crate::retry::BackoffPolicy;
@@ -556,10 +556,12 @@ impl Args {
             // env value > production, resolved by `RunCtx::api_bases` from
             // the spellings validated (and trimmed) above, before the
             // `--resume` record was opened.
-            hyp_base_override,
-            sophon_base_override,
-            hyp_base_env_override,
-            sophon_base_env_override,
+            endpoints: EndpointOverrides {
+                hyp_base_override,
+                sophon_base_override,
+                hyp_base_env_override,
+                sophon_base_env_override,
+            },
             backoff: BackoffPolicy::real(),
             fast_resume: self.fast_resume,
             resume: self.resume,
@@ -2061,9 +2063,9 @@ mod tests {
                 .into_ctx(&|_| None)
                 .expect("a valid loopback base");
             let stored = if flag == "--hyp-base" {
-                ctx.hyp_base_override.as_deref()
+                ctx.endpoints.hyp_base_override.as_deref()
             } else {
-                ctx.sophon_base_override.as_deref()
+                ctx.endpoints.sophon_base_override.as_deref()
             };
             assert_eq!(stored, Some("http://127.0.0.1:9/hyp"), "{flag}");
         }
@@ -2092,15 +2094,15 @@ mod tests {
             .into_ctx(&source)
             .expect("valid supplied env values");
         assert_eq!(asked.get(), 2, "one lookup per endpoint, at construction");
-        assert_eq!(ctx.hyp_base_override, None);
-        assert_eq!(ctx.sophon_base_override, None);
+        assert_eq!(ctx.endpoints.hyp_base_override, None);
+        assert_eq!(ctx.endpoints.sophon_base_override, None);
         assert_eq!(
-            ctx.hyp_base_env_override.as_deref(),
+            ctx.endpoints.hyp_base_env_override.as_deref(),
             Some("http://127.0.0.1:9/hyp"),
             "the supplied env value is carried trimmed"
         );
         assert_eq!(
-            ctx.sophon_base_env_override.as_deref(),
+            ctx.endpoints.sophon_base_env_override.as_deref(),
             Some("https://example.com/sophon")
         );
         let bases = ctx.api_bases().expect("the supplied env values resolve");
@@ -2117,8 +2119,8 @@ mod tests {
         .into_ctx(&source)
         .expect("valid flags");
         assert_eq!(asked.get(), 0, "present flags are not asked about the env");
-        assert_eq!(flagged.hyp_base_env_override, None);
-        assert_eq!(flagged.sophon_base_env_override, None);
+        assert_eq!(flagged.endpoints.hyp_base_env_override, None);
+        assert_eq!(flagged.endpoints.sophon_base_env_override, None);
         let bases = flagged.api_bases().expect("the flags resolve");
         assert_eq!(bases.hyp.as_deref(), Some("http://127.0.0.1:9/flagged-hyp"));
         assert_eq!(

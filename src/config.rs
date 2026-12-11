@@ -138,6 +138,36 @@ impl std::fmt::Display for RunFailure {
 }
 impl std::error::Error for RunFailure {}
 
+/// The four endpoint override spellings one run carries: for each API
+/// (HYP, Sophon), the explicit flag slot and the supplied-environment slot.
+///
+/// A `Some` flag slot wins over its env slot, which wins over production;
+/// [`RunCtx::api_bases`] re-validates whichever slot wins on every call,
+/// because the fields are `pub` and tests mutate them after construction.
+/// Grouped so a caller setting a mock server's bases names the concern,
+/// not four loose strings.
+#[derive(Debug, Default)]
+pub struct EndpointOverrides {
+    /// `--hyp-base` when passed, already validated and trimmed by
+    /// `Args::into_ctx`; a hand-built context may put any spelling here,
+    /// and `api_bases` refuses an invalid one.
+    pub hyp_base_override: Option<String>,
+    /// `--sophon-base` when passed; same discipline as `hyp_base_override`.
+    pub sophon_base_override: Option<String>,
+    /// The `GIRPR_HYP_BASE` value supplied to `Args::into_ctx`, already
+    /// validated and trimmed there. `None` = the variable was unset in the
+    /// supplied source, or a flag override is present (the source is not
+    /// consulted then). Storing the resolved value here is what lets
+    /// [`RunCtx::api_bases`] resolve flag > env > production without
+    /// reading the process environment again: a hand-built context
+    /// carries exactly the env values its caller supplied, and none from
+    /// the ambient shell.
+    pub hyp_base_env_override: Option<String>,
+    /// The `GIRPR_SOPHON_BASE` value supplied to `Args::into_ctx`; same
+    /// discipline as `hyp_base_env_override`.
+    pub sophon_base_env_override: Option<String>,
+}
+
 /// Everything one `girpr` run needs, already validated.
 #[derive(Debug)]
 pub struct RunCtx {
@@ -222,27 +252,16 @@ pub struct RunCtx {
     /// How the data plane is rendered: `key=value` lines (the default) or NDJSON.
     /// One [`crate::Record`] per line either way.
     pub output: OutputFormat,
-    /// Offline/test endpoint overrides. When `Some`, the HYP / Sophon
-    /// APIs are fetched from these bases instead of the production CDNs
-    /// (e.g. a local mock server in `tests/`). `None` = production, unless
-    /// the matching `*_env_override` below is set (the resolved
-    /// `GIRPR_HYP_BASE` / `GIRPR_SOPHON_BASE` value supplied at construction;
-    /// binary-level e2e runs supply the process environment there, and an
-    /// explicit `Some` here wins over it). A `Some` value is validated by
+    /// Offline/test endpoint overrides: when a slot is `Some`, the HYP /
+    /// Sophon APIs are fetched from that base instead of the production
+    /// CDNs (e.g. a local mock server in `tests/`). `None` = production,
+    /// unless the matching env slot is set (the resolved `GIRPR_HYP_BASE`
+    /// / `GIRPR_SOPHON_BASE` value supplied at construction; binary-level
+    /// e2e runs supply the process environment there, and an explicit
+    /// `Some` wins over it). A `Some` value is validated by
     /// [`Self::api_bases`] — and, on the binary path, already in
     /// `Args::into_ctx` — as an absolute http(s) base with a host.
-    pub hyp_base_override: Option<String>,
-    pub sophon_base_override: Option<String>,
-    /// The endpoint bases resolved from the `GIRPR_HYP_BASE` /
-    /// `GIRPR_SOPHON_BASE` values supplied to `Args::into_ctx`, already
-    /// validated and trimmed there. `None` = the variable was unset in the
-    /// supplied source, or a flag override is present (the source is not
-    /// consulted then). Storing the resolved value here is what lets
-    /// [`Self::api_bases`] resolve flag > env > production without reading
-    /// the process environment again: a hand-built context carries exactly
-    /// the env values its caller supplied, and none from the ambient shell.
-    pub hyp_base_env_override: Option<String>,
-    pub sophon_base_env_override: Option<String>,
+    pub endpoints: EndpointOverrides,
     /// `--fast-resume`: record this run's config and verified files, reusing
     /// compatible rows from an earlier session. The config still comes from
     /// the flags; this recorder mode composes with every output flag.
@@ -414,22 +433,24 @@ impl RunCtx {
     /// `Args::into_ctx`, and stores the result on this context.
     pub fn api_bases(&self) -> Result<ApiBases, RunFailure> {
         let (hyp_flag, hyp_env) = endpoint_pair(
-            self.hyp_base_override.as_ref(),
+            self.endpoints.hyp_base_override.as_ref(),
             "--hyp-base",
             "GIRPR_HYP_BASE",
             |_| {
-                self.hyp_base_env_override
+                self.endpoints
+                    .hyp_base_env_override
                     .clone()
                     .map(std::ffi::OsString::from)
             },
         )
         .map_err(RunFailure::usage)?;
         let (sophon_flag, sophon_env) = endpoint_pair(
-            self.sophon_base_override.as_ref(),
+            self.endpoints.sophon_base_override.as_ref(),
             "--sophon-base",
             "GIRPR_SOPHON_BASE",
             |_| {
-                self.sophon_base_env_override
+                self.endpoints
+                    .sophon_base_env_override
                     .clone()
                     .map(std::ffi::OsString::from)
             },
@@ -605,13 +626,13 @@ mod tests {
     #[test]
     fn api_bases_trims_valid_overrides_and_refuses_invalid_ones_as_usage() {
         let mut ctx = crate::test_support::ctx_default(std::path::PathBuf::from("."));
-        ctx.hyp_base_override = Some(" http://127.0.0.1:9/hyp ".to_string());
-        ctx.sophon_base_override = Some("https://example.com/sophon".to_string());
+        ctx.endpoints.hyp_base_override = Some(" http://127.0.0.1:9/hyp ".to_string());
+        ctx.endpoints.sophon_base_override = Some("https://example.com/sophon".to_string());
         let bases = ctx.api_bases().expect("valid overrides resolve");
         assert_eq!(bases.hyp.as_deref(), Some("http://127.0.0.1:9/hyp"));
         assert_eq!(bases.sophon.as_deref(), Some("https://example.com/sophon"));
 
-        ctx.hyp_base_override = Some(String::new());
+        ctx.endpoints.hyp_base_override = Some(String::new());
         let failure = ctx
             .api_bases()
             .expect_err("an empty flag override must not resolve");
@@ -627,13 +648,13 @@ mod tests {
     #[test]
     fn api_bases_resolves_the_supplied_env_values_without_reading_the_process() {
         let mut ctx = crate::test_support::ctx_default(std::path::PathBuf::from("."));
-        ctx.hyp_base_env_override = Some(" http://127.0.0.1:9/hyp ".to_string());
-        ctx.sophon_base_env_override = Some("https://example.com/sophon".to_string());
+        ctx.endpoints.hyp_base_env_override = Some(" http://127.0.0.1:9/hyp ".to_string());
+        ctx.endpoints.sophon_base_env_override = Some("https://example.com/sophon".to_string());
         let bases = ctx.api_bases().expect("supplied env values resolve");
         assert_eq!(bases.hyp.as_deref(), Some("http://127.0.0.1:9/hyp"));
         assert_eq!(bases.sophon.as_deref(), Some("https://example.com/sophon"));
 
-        ctx.hyp_base_env_override = Some("garbage".to_string());
+        ctx.endpoints.hyp_base_env_override = Some("garbage".to_string());
         let failure = ctx
             .api_bases()
             .expect_err("a garbage stored env value must not become production");
@@ -643,7 +664,7 @@ mod tests {
             "{failure:#}"
         );
 
-        ctx.hyp_base_override = Some("http://127.0.0.1:9/hyp".to_string());
+        ctx.endpoints.hyp_base_override = Some("http://127.0.0.1:9/hyp".to_string());
         let bases = ctx
             .api_bases()
             .expect("a valid flag beside a garbage env value resolves to the flag");

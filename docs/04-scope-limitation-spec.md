@@ -492,8 +492,8 @@ skip the assertion.
 
 ### D1 · `--hyp-base <URL>` / `--sophon-base <URL>` — **P1** — endpoint override
 
-The seam already exists end to end: `RunCtx` has `hyp_base_override` /
-`sophon_base_override`, `RunCtx::api_bases` resolves explicit > env > production,
+The seam already exists end to end: `RunCtx` has `endpoints.hyp_base_override` /
+`endpoints.sophon_base_override`, `RunCtx::api_bases` resolves explicit > env > production,
 and `HypClient::new_with_bases` takes them. The flag spelling matches `gircap`'s
 so that one invocation works against either tool.
 

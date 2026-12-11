@@ -564,8 +564,8 @@ mod tests {
     /// default so only the metadata phase is exercised.
     fn ctx(game_dir: std::path::PathBuf, base: String) -> RunCtx {
         let mut ctx = crate::test_support::ctx_default(game_dir);
-        ctx.hyp_base_override = Some(base.clone());
-        ctx.sophon_base_override = Some(base);
+        ctx.endpoints.hyp_base_override = Some(base.clone());
+        ctx.endpoints.sophon_base_override = Some(base);
         ctx
     }
 

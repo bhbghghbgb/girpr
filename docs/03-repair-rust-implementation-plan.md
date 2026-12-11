@@ -154,7 +154,7 @@ ops are retried with jittered exponential backoff.
   for the behaviors, each running the full `repair::run` pipeline against a `MockServer`
   on `127.0.0.1:<ephemeral>` (`app/test-fixtures`, reached through the thin
   `tests/common/mod.rs` shim) injected through
-  `RunCtx::hyp_base_override` / `sophon_base_override`. Covers repair, check-only
+  `RunCtx::endpoints.hyp_base_override` / `endpoints.sophon_base_override`. Covers repair, check-only
   clean/dirty, dry-run, both purge timings, deprecated deletes, the non-chunk
   `default_download_mode` refusal, the per-launcher channel on the deprecated
   call, the local-slice reuse and the temp mode's resume-by-length (asserting the

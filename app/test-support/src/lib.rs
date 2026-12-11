@@ -53,8 +53,8 @@ pub fn ctx_for_biz(
     let mut ctx = girpr::test_support::ctx_default(game_dir);
     ctx.biz = biz;
     ctx.jobs = jobs;
-    ctx.hyp_base_override = Some(mock.hyp_base.clone());
-    ctx.sophon_base_override = Some(mock.sophon_base.clone());
+    ctx.endpoints.hyp_base_override = Some(mock.hyp_base.clone());
+    ctx.endpoints.sophon_base_override = Some(mock.sophon_base.clone());
     ctx
 }
 

@@ -554,8 +554,8 @@ codes); `audio_explicit`; `include` / `exclude` (compiled canonical globs);
 `fail_fast`; `plan_out_requested` (the artifact's presence, not its path); and
 `persistent_dispatch_override`, a hidden test seam that production never sets
 so a test cannot silently reuse a production record. Not recorded and not
-compared: `game_dir`, `jobs`, `chunk_window`, `backoff`, `hyp_base_override`,
-`sophon_base_override`, `hyp_base_env_override`, `sophon_base_env_override`,
+compared: `game_dir`, `jobs`, `chunk_window`, `backoff`, the four
+`endpoints` override spellings,
 `output`, `plan_out`'s path and all four log settings
 (the last four are read in `src/main.rs` before `into_ctx`). Changing any of
 those between sessions never rejects a resume or invalidates a record. A
@@ -1256,8 +1256,8 @@ cargo nextest run --release -p girpr-util-hash --lib --run-ignored only -E 'test
   (`.config/nextest.toml`), so a skip is visible under the plain gate.
 
 - No test touches the internet: every case builds a `MockServer` on
-  `127.0.0.1:<ephemeral>` and injects it via `RunCtx::hyp_base_override` /
-  `sophon_base_override` (`src/config.rs`; resolved in `src/repair/phases/metadata.rs`;
+  `127.0.0.1:<ephemeral>` and injects it via `RunCtx::endpoints.hyp_base_override` /
+  `endpoints.sophon_base_override` (`src/config.rs`; resolved in `src/repair/phases/metadata.rs`;
   `HypClient::new_with_bases` in `app/fetch/src/hyp.rs`).
 - **One scratch-directory policy.** A test that needs a tree of
   its own gets it from `crates/tempdir/` — a dev-dependency of `girpr`,
