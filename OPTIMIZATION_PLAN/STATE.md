@@ -8,7 +8,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 
 | # | Task | Status | Note |
 |---|---|---|---|
-| 1 | [T1](tasks/T1-girsync-gate-timeout.md) | todo | |
+| 1 | [T1](tasks/T1-girsync-gate-timeout.md) | pending review | |
 | 2 | [R3](tasks/R3-larger-copy-pieces.md) | todo | |
 | 3 | [R2](tasks/R2-buffered-download-writes.md) | todo | |
 | 4 | [R8](tasks/R8-purge-double-sort.md) | todo | |
