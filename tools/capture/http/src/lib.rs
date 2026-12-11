@@ -60,8 +60,8 @@ pub use error_bodies::{
     ERROR_BODY_BUDGET_BYTES, ErrorBodies, ErrorBody, ErrorResponseRow, ErrorResponses,
 };
 pub use fetcher::{
-    Destination, FetchFailure, Fetched, Fetcher, Observation, Streamed, body_failure,
-    client_default_headers, shared_req_headers,
+    ConcurrentFailure, Destination, FetchFailure, Fetched, Fetcher, Observation, Streamed,
+    body_failure, client_default_headers, shared_req_headers,
 };
 pub use log::{RequestLog, now_rfc3339};
 pub use record::{ACCEPT, ACCEPT_ENCODING, Kind, RequestRecord, RequestStamp, header_map};

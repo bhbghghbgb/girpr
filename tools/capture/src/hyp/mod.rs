@@ -21,7 +21,7 @@
 
 use crate::biz::{Biz, BranchParams, Endpoints, HypEndpoint};
 use crate::config::{NewTagSelector, OldTagSelector, VersionPair};
-use crate::http::{ApiError, Fetcher, Kind, RequestLog};
+use crate::http::{ApiError, ConcurrentFailure, Fetcher, Kind, RequestLog};
 
 pub mod types;
 
@@ -363,7 +363,7 @@ impl<'a> HypClient<'a> {
                 tracing::debug!(endpoint = path, file = format!("{path}.json"), "captured");
                 let bytes = match fetched {
                     Ok((bytes, _value)) => bytes,
-                    Err(e) => return (i, Err(e.to_string())),
+                    Err(e) => return (i, Err(e)),
                 };
                 let body = CapturedBody {
                     endpoint: path,
@@ -376,27 +376,27 @@ impl<'a> HypClient<'a> {
             .await
             .into_iter();
 
-        let err = |what: &str, e: String| ApiError::shape(what, e);
+        let err = |what: &str, e: ConcurrentFailure<ApiError>| ApiError::shape(what, e);
         let configs = got
             .next()
-            .ok_or_else(|| err("getGameConfigs", "the capture returned no body".into()))?
+            .ok_or_else(|| ApiError::shape("getGameConfigs", "the capture returned no body"))?
             .map_err(|e| err("getGameConfigs", e))?;
         let branches = got
             .next()
-            .ok_or_else(|| err("getGameBranches", "the capture returned no body".into()))?
+            .ok_or_else(|| ApiError::shape("getGameBranches", "the capture returned no body"))?
             .map_err(|e| err("getGameBranches", e))?;
         let deprecated = got
             .next()
             .ok_or_else(|| {
-                err(
+                ApiError::shape(
                     "getGameDeprecatedFileConfigs",
-                    "the capture returned no body".into(),
+                    "the capture returned no body",
                 )
             })?
             .map_err(|e| err("getGameDeprecatedFileConfigs", e))?;
         let packages = got
             .next()
-            .ok_or_else(|| err("getGamePackages", "the capture returned no body".into()))?
+            .ok_or_else(|| ApiError::shape("getGamePackages", "the capture returned no body"))?
             .map_err(|e| err("getGamePackages", e))?;
 
         let params = BranchParams::from_branches(&branches.bytes)?;
@@ -417,12 +417,14 @@ impl<'a> HypClient<'a> {
             .map_concurrently(&build_urls, jobs, |fetcher, i, url| async move {
                 match fetcher.get_json(&url, Kind::Api).await {
                     Ok((bytes, _v)) => (i, Ok(bytes)),
-                    Err(e) => (i, Err(e.to_string())),
+                    Err(e) => (i, Err(e)),
                 }
             })
             .await
             .into_iter();
-        let body = |tag: &str, r: Result<Vec<u8>, String>| -> Result<CapturedBody, ApiError> {
+        let body = |tag: &str,
+                    r: Result<Vec<u8>, ConcurrentFailure<ApiError>>|
+         -> Result<CapturedBody, ApiError> {
             r.map(|bytes| CapturedBody {
                 endpoint: "getBuild",
                 file: format!("getBuild.{tag}.json"),
@@ -431,16 +433,14 @@ impl<'a> HypClient<'a> {
             })
             .map_err(|e| ApiError::shape("getBuild", e))
         };
-        let build_new = body(
-            &tags[0],
-            got.next()
-                .ok_or_else(|| err("getBuild", "the new tag returned no body".into()))?,
-        )?;
-        let build_old = body(
-            &tags[1],
-            got.next()
-                .ok_or_else(|| err("getBuild", "the old tag returned no body".into()))?,
-        )?;
+        let build_new = got
+            .next()
+            .ok_or_else(|| ApiError::shape("getBuild", "the new tag returned no body"))?;
+        let build_new = body(&tags[0], build_new)?;
+        let build_old = got
+            .next()
+            .ok_or_else(|| ApiError::shape("getBuild", "the old tag returned no body"))?;
+        let build_old = body(&tags[1], build_old)?;
 
         Ok((
             Captured {

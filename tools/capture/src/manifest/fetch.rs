@@ -139,7 +139,7 @@ pub async fn fetch_all(
                 .await
                 {
                     Ok(m) => (i, Ok(m)),
-                    Err(e) => (i, Err(e.to_string())),
+                    Err(e) => (i, Err(e)),
                 }
             }
         })

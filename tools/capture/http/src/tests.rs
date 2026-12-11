@@ -945,7 +945,10 @@ async fn a_panicking_request_task_keeps_its_index_and_cause() {
 
     assert_eq!(got.len(), 3);
     assert_eq!(got[0].as_ref().ok(), Some(&0));
-    let why = got[1].as_ref().expect_err("the middle job panicked");
+    let why = got[1]
+        .as_ref()
+        .expect_err("the middle job panicked")
+        .to_string();
     assert!(why.contains("item 1"), "the index is context: {why}");
     assert!(
         why.contains("metadata job exploded"),

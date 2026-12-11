@@ -62,6 +62,43 @@ pub struct FetchFailure {
     pub seq: u64,
 }
 
+/// Why one concurrently-run item has no result: it reported its own typed
+/// failure, or its task did not report at all.
+///
+/// The distinction is the join window's, kept rather than rendered away: a
+/// caller that renders these keeps the established wording (see `Display`),
+/// and a caller that acts on the failure keeps the failure's own type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConcurrentFailure<E> {
+    /// The item ran and reported its own failure.
+    Failed(E),
+    /// The item's task did not return a result. `why` is the recovered
+    /// payload wording when there was one; `None` is the defensive case of a
+    /// slot no task ever reported.
+    Lost {
+        /// The item's index, in input order.
+        item: usize,
+        /// The recovered cause, when there was one.
+        why: Option<String>,
+    },
+}
+
+impl<E: fmt::Display> fmt::Display for ConcurrentFailure<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ConcurrentFailure::Failed(error) => write!(f, "{error}"),
+            ConcurrentFailure::Lost {
+                item,
+                why: Some(why),
+            } => write!(f, "item {item} did not return: {why}"),
+            ConcurrentFailure::Lost { item, why: None } => write!(
+                f,
+                "item {item}: a request task panicked and its index could not be recovered"
+            ),
+        }
+    }
+}
+
 /// A body that was streamed to disk: what the caller needs without the bytes.
 ///
 /// The mirror of [`Fetched`], which carries the bytes and not the digests.
@@ -475,8 +512,9 @@ impl Fetcher {
     /// Run `f` over `items`, at most `jobs` at a time, **in input order**.
     ///
     /// The shared ordered-join loop in `tasks` owns the concurrency and the
-    /// panic attribution; this adds the fetcher handle each task needs and turns
-    /// a task that did not report into the text `fetch_errors` expects.
+    /// panic attribution; this adds the fetcher handle each task needs and
+    /// keeps each item's own typed failure (or the fact that its task did not
+    /// report) for the caller to render or act on.
     ///
     /// **Results come back in input order, not completion order.** That is the
     /// whole reason this is safe for anything that writes a document: a caller
@@ -500,17 +538,18 @@ impl Fetcher {
     /// built for the whole wave and cloned into each task — a refcount bump, not a fresh
     /// copy of the fetcher's maps and strings per item. All tasks still share
     /// one pool, one log and one error-body budget.
-    pub async fn map_concurrently<T, R, F, Fut>(
+    pub async fn map_concurrently<T, R, E, F, Fut>(
         &self,
         items: &[T],
         jobs: usize,
         f: F,
-    ) -> Vec<Result<R, String>>
+    ) -> Vec<Result<R, ConcurrentFailure<E>>>
     where
         T: Clone + Send + Sync + 'static,
         R: Send + 'static,
+        E: Send + 'static,
         F: Fn(Arc<Fetcher>, usize, T) -> Fut + Send + Sync + 'static,
-        Fut: std::future::Future<Output = (usize, Result<R, String>)> + Send + 'static,
+        Fut: std::future::Future<Output = (usize, Result<R, E>)> + Send + 'static,
     {
         let items: Arc<[T]> = items.into();
         let fetcher = Arc::new(self.clone());
@@ -522,13 +561,10 @@ impl Fetcher {
         .enumerate()
         .map(|(i, outcome)| match outcome {
             Ok(value) => Ok(value),
-            Err(crate::tasks::JoinOutcome::Failed(why)) => Err(why),
-            Err(crate::tasks::JoinOutcome::Lost { why: Some(why) }) => {
-                Err(format!("item {i} did not return: {why}"))
+            Err(crate::tasks::JoinOutcome::Failed(error)) => Err(ConcurrentFailure::Failed(error)),
+            Err(crate::tasks::JoinOutcome::Lost { why }) => {
+                Err(ConcurrentFailure::Lost { item: i, why })
             }
-            Err(crate::tasks::JoinOutcome::Lost { why: None }) => Err(format!(
-                "item {i}: a request task panicked and its index could not be recovered"
-            )),
         })
         .collect()
     }
@@ -1190,5 +1226,33 @@ impl Fetcher {
             stored_as: None,
             attempts,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ApiError, ConcurrentFailure};
+
+    /// Every concurrent failure renders the wording its string form always
+    /// carried, whole-message, so a caller rendering one keeps byte-identical
+    /// output while a caller acting on one keeps the typed failure.
+    #[test]
+    fn every_concurrent_failure_renders_its_established_wording() {
+        assert_eq!(
+            ConcurrentFailure::Failed(ApiError::shape("getBuild", "connection reset")).to_string(),
+            "getBuild: connection reset"
+        );
+        assert_eq!(
+            ConcurrentFailure::<String>::Lost {
+                item: 1,
+                why: Some("the request task panicked: metadata job exploded".into()),
+            }
+            .to_string(),
+            "item 1 did not return: the request task panicked: metadata job exploded"
+        );
+        assert_eq!(
+            ConcurrentFailure::<String>::Lost { item: 2, why: None }.to_string(),
+            "item 2: a request task panicked and its index could not be recovered"
+        );
     }
 }

@@ -160,7 +160,7 @@ pub async fn probe_tags(
                 Ok(f) => {
                     let v: serde_json::Value = match serde_json::from_slice(&f.body) {
                         Ok(v) => v,
-                        Err(e) => return (i, Err(ApiError::shape(&url, e).to_string())),
+                        Err(e) => return (i, Err(ApiError::shape(&url, e))),
                     };
                     let rc = v.get("retcode").and_then(|r| r.as_i64()).unwrap_or(-1);
                     let bid = v
@@ -178,7 +178,7 @@ pub async fn probe_tags(
                 // tag: a tag that does not exist arrives as a `200` carrying
                 // `retcode -202`, so anything landing here means the network
                 // broke mid-probe and the row would be a guess.
-                Err(e) => (i, Err(e.to_string())),
+                Err(e) => (i, Err(e)),
             }
         })
         .await;
@@ -557,7 +557,7 @@ pub async fn probe_error_shapes(
             |fetcher, i, (id, family, request, url, error)| async move {
                 let o = match fetcher.observe(&url, Kind::Probe).await {
                     Ok(o) => o,
-                    Err(e) => return (i, Err(e.to_string())),
+                    Err(e) => return (i, Err(e)),
                 };
                 (i, Ok(shape_from(id, family, request, url, error, &o)))
             },
