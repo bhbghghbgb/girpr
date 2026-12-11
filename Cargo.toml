@@ -91,7 +91,11 @@ quick-xml = "0.42.0"
 rand = "0.10.4"
 rayon = "1.12.0"
 redb = "=5.0.0"
-reqwest = "0.13.5"
+# Declared instead of defaults: bodies are streamed and counted raw, never
+# decoded through charset-aware text or typed-json reads, and HTTP/1.1
+# suffices for the endpoints. `system-proxy` stays explicit because
+# env/registry proxy detection is behaviour the clients rely on.
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream", "system-proxy"] }
 rsa = "0.10.0"
 rust-ini = "0.21.3"
 same-file = "1.0.6"
@@ -175,7 +179,7 @@ girpr-cli = { path = "crates/cli" }
 # set is empty. `reqwest`'s tree enables it anyway, so the resolved graph still
 # lists `default`, but it adds no feature or crate.
 tokio = { workspace = true, default-features = false, features = ["rt-multi-thread", "macros", "time"] }
-reqwest = { workspace = true, features = ["json", "stream"] }
+reqwest = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 # The shared Sophon wire types and the pre-decode entry-count walk over their

@@ -25,7 +25,7 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 # The HYP/Sophon JSON calls and the streamed downloads: the heavy
 # dependencies (the reqwest/zstd/prost tree) this crate isolates.
-reqwest = { workspace = true, features = ["json", "stream"] }
+reqwest = { workspace = true }
 # The shared query grammar: pair/encoding/URL-build mechanics spelled exactly
 # as the recorded requests. This crate keeps its HYP spelling (hardcoded
 # language, unencoded ids) and its request policy at its own call sites.

@@ -1002,7 +1002,8 @@ async fn the_sophon_listener_serves_an_empty_patch_build_and_logs_it() {
         .await
         .expect("POST getPatchBuild");
     assert_eq!(response.status().as_u16(), 200);
-    let patch: serde_json::Value = response.json().await.expect("patch-build JSON");
+    let patch_bytes = response.bytes().await.expect("patch-build body");
+    let patch: serde_json::Value = serde_json::from_slice(&patch_bytes).expect("patch-build JSON");
     assert_eq!(patch["retcode"], 0);
     assert_eq!(patch["message"], "OK");
     assert_eq!(
@@ -1023,7 +1024,8 @@ async fn the_sophon_listener_serves_an_empty_patch_build_and_logs_it() {
         .await
         .expect("GET getBuild");
     assert_eq!(response.status().as_u16(), 200);
-    let build: serde_json::Value = response.json().await.expect("build JSON");
+    let build_bytes = response.bytes().await.expect("build body");
+    let build: serde_json::Value = serde_json::from_slice(&build_bytes).expect("build JSON");
     assert_eq!(build["data"]["build_id"], bridge.bundle().new_build);
 
     let hits = bridge.hits();

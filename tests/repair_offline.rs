@@ -1302,14 +1302,13 @@ async fn an_unserved_extra_manifest_contributes_no_chunk_bytes() {
     // the build publishes.
     let mock = MockServer::start(fx, MockOpts::default()).await;
     let client = reqwest::Client::new();
-    let body: serde_json::Value = client
+    let response = client
         .get(format!("{}/getBuild", mock.sophon_base))
         .send()
         .await
-        .expect("getBuild answers")
-        .json()
-        .await
-        .expect("getBuild is JSON");
+        .expect("getBuild answers");
+    let body_bytes = response.bytes().await.expect("getBuild body");
+    let body: serde_json::Value = serde_json::from_slice(&body_bytes).expect("getBuild is JSON");
     let manifests = body["data"]["manifests"]
         .as_array()
         .expect("a manifests array");
