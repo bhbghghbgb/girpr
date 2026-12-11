@@ -711,7 +711,6 @@ dependencies = [
  "girpr-proto",
  "girpr-report-core",
  "girpr-request-url",
- "girpr-retry",
  "girpr-time",
  "girpr-util-ini",
  "percent-encoding",
@@ -735,8 +734,8 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "girpr-digest",
- "md-5",
  "serde",
+ "thiserror",
  "zstd",
 ]
 
@@ -793,6 +792,7 @@ name = "girpr-async-join"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "thiserror",
  "tokio",
  "tracing",
 ]
