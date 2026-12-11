@@ -1569,6 +1569,7 @@ the hook value it wants.
 | `fail_rename_step1: <rel>` | the same rename fails after the claim, so the file placeholder exists |
 | `fail_rename_step2: <rel>` | the same rename fails after step 1, so the entry is in the temporary |
 | `gate_copy: <wait>:<on>` | the copy of `<wait>` does not begin until the copy of `<on>` has **failed** |
+| `gate_release: Arc<GateRelease>` | a caller-held latch the same gate also waits on; releasing it lets the waiting copy proceed without `<on>` failing, for a run a test keeps in flight while work outside it completes |
 | `heartbeat_entries: <n>` | lowers the walk's heartbeat period so a small fixture can trip the `scan progress: walk` event; unset leaves the production period of 2,000 in place |
 | `commit: CommitLimits { max_ops, max_bytes, max_interval }` | the copy phase's cache commits at the injected thresholds instead of the production constants; a test that needs a commit policy elsewhere passes its limits to `begin_write_with` directly |
 

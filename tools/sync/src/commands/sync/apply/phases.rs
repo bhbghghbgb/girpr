@@ -5,12 +5,13 @@
 use anyhow::{Context, Result, anyhow, bail};
 use std::collections::HashSet;
 use std::path::Path;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::Arc;
 use tracing::{debug, info, trace};
 
 use super::super::plan::{DirPrefixes, Plan};
 use super::Applier;
 use super::copy::copy_one;
+use crate::config::GateRelease;
 use crate::hash::AlgoSet;
 use crate::report::Record;
 use crate::util::path_within;
@@ -193,7 +194,11 @@ impl<'a> Applier<'a> {
         // resolved hooks ask for one. Built fresh per run — not cached in a
         // process-global `OnceLock` — so an in-process caller can ask for a
         // different gate on its next run.
-        let gate = self.hooks.gate_copy.as_deref().and_then(gate_from_spec);
+        let gate = self
+            .hooks
+            .gate_copy
+            .as_deref()
+            .and_then(|spec| gate_from_spec(spec, self.hooks.gate_release.clone()));
         pool.install(|| {
             use rayon::prelude::*;
             plan.copy
@@ -461,10 +466,10 @@ impl<'a> Applier<'a> {
 /// How long a gated copy waits for the copy it is gated on.
 ///
 /// A **deadlock guard**, not a deadline anything depends on: the gate is
-/// released by the failure of another copy of the same run, which is a fact
-/// about the run and not about the clock. The bound is here so that a gate
-/// that is never released fails that one copy loudly instead of hanging the
-/// run.
+/// released by the failure of another copy of the same run, or by a caller
+/// holding the run's [`GateRelease`] — both facts about a run the caller can
+/// observe, not about the clock. The bound is here so that a gate that is
+/// never released fails that one copy loudly instead of hanging the run.
 const GATE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// A rendezvous between two copies of one run.
@@ -489,6 +494,13 @@ const GATE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 /// is. A fixture that merely made one copy slow would say the same thing only
 /// while the host stayed slow enough.
 ///
+/// A caller holding the hooks' [`GateRelease`] shares the same latch, so it
+/// can release the gate without the named copy failing — for a run kept in
+/// flight while work outside it completes. That release says only that the
+/// caller is done keeping the run in flight; it does not reorder any
+/// failure, and a gate nobody releases still fails its waiting copy at
+/// [`GATE_WAIT`].
+///
 /// The wait happens before the copy takes a rw permit, so a copy that waits
 /// holds nothing another copy needs.
 struct CopyGate {
@@ -496,10 +508,9 @@ struct CopyGate {
     wait: String,
     /// The copy whose failure releases it.
     on: String,
-    /// Whether that failure has been recorded.
-    released: Mutex<bool>,
-    /// Signalled when it has.
-    signal: Condvar,
+    /// The latch both releases set: the recorded failure, and a caller's
+    /// explicit release when the hooks carry one.
+    release: Arc<GateRelease>,
 }
 
 impl CopyGate {
@@ -508,20 +519,12 @@ impl CopyGate {
         if rel != self.wait {
             return Ok(());
         }
-        let mut released = self.released.lock().unwrap_or_else(|e| e.into_inner());
-        while !*released {
-            let (guard, timeout) = self
-                .signal
-                .wait_timeout(released, GATE_WAIT)
-                .unwrap_or_else(|e| e.into_inner());
-            released = guard;
-            if timeout.timed_out() && !*released {
-                bail!(
-                    "test: the copy gate was never released: `{}` waited for `{}` to fail",
-                    self.wait,
-                    self.on
-                );
-            }
+        if !self.release.wait(GATE_WAIT) {
+            bail!(
+                "test: the copy gate was never released: `{}` waited for `{}` to fail",
+                self.wait,
+                self.on
+            );
         }
         Ok(())
     }
@@ -531,9 +534,7 @@ impl CopyGate {
         if rel != self.on {
             return;
         }
-        let mut released = self.released.lock().unwrap_or_else(|e| e.into_inner());
-        *released = true;
-        self.signal.notify_all();
+        self.release.release();
     }
 }
 
@@ -559,7 +560,7 @@ impl CopyGate {
 /// for, and a test without its ordering is a race rather than a failure. A
 /// silent "no gate" would leave the case passing or failing according to how
 /// fast the host happened to be.
-fn gate_from_spec(spec: &str) -> Option<Arc<CopyGate>> {
+fn gate_from_spec(spec: &str, release: Option<Arc<GateRelease>>) -> Option<Arc<CopyGate>> {
     let Some((wait, on)) = gate_paths(spec) else {
         tracing::warn!(
             hook = "gate_copy",
@@ -571,8 +572,7 @@ fn gate_from_spec(spec: &str) -> Option<Arc<CopyGate>> {
     Some(Arc::new(CopyGate {
         wait: wait.to_string(),
         on: on.to_string(),
-        released: Mutex::new(false),
-        signal: Condvar::new(),
+        release: release.unwrap_or_else(|| Arc::new(GateRelease::new())),
     }))
 }
 
@@ -1085,7 +1085,7 @@ mod tests {
     /// from, and the value itself.
     #[test]
     fn a_malformed_gate_specification_is_reported() {
-        let (gate, log) = capture_log(|| gate_from_spec("aaa.bin"));
+        let (gate, log) = capture_log(|| gate_from_spec("aaa.bin", None));
         assert!(
             gate.is_none(),
             "a value that names no copy asks for no gate"
@@ -1099,6 +1099,34 @@ mod tests {
             "the log names the hook the value came from: {log}"
         );
         assert!(log.contains("aaa.bin"), "the log names the value: {log}");
+    }
+
+    /// **A caller's explicit release lets the waiting copy proceed without
+    /// the named copy failing.**
+    ///
+    /// The latch is shared, so the release lands on the same gate the
+    /// recorded failure sets — and it is latched, so firing it before the
+    /// waiting copy reaches the gate is not lost. The waiting copy's own
+    /// failure path (a release that never comes) keeps its timeout.
+    #[test]
+    fn a_gate_released_by_its_holder_lets_the_waiting_copy_proceed() {
+        let release = Arc::new(GateRelease::new());
+        let gate = gate_from_spec("aaa.bin:mmm.bin", Some(release.clone()))
+            .expect("a gate naming two copies");
+        let waiting = {
+            let gate = Arc::clone(&gate);
+            std::thread::spawn(move || gate.wait("aaa.bin"))
+        };
+        release.release();
+        waiting
+            .join()
+            .expect("the waiting copy finished")
+            .expect("an explicitly released gate lets the waiting copy proceed");
+        // The copy the gate waits on was never the one released, and a copy
+        // that is not the waiting one never waits either way.
+        gate.release("zzz.bin");
+        gate.wait("mmm.bin")
+            .expect("a non-waiting copy does not wait");
     }
 
     /// Emit one warning at a fixed source location, shared by the sibling

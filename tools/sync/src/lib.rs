@@ -57,8 +57,8 @@ pub use commands::{
     run_with_hooks,
 };
 pub use config::{
-    BackupPolicy, CommonOpts, CompareOpts, CompareSelfOpts, LogCtx, ScanMode, SyncOpts, TestHooks,
-    TrustOpts, UpdateOpts,
+    BackupPolicy, CommonOpts, CompareOpts, CompareSelfOpts, GateRelease, LogCtx, ScanMode,
+    SyncOpts, TestHooks, TrustOpts, UpdateOpts,
 };
 pub use effective::{EffRec, ScanStats, SideCapability, SideEntry, SideScan};
 // The filter's type and the crate's own way to build its patterns, re-exported

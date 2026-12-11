@@ -16,9 +16,11 @@
 mod common;
 
 use common::{TempDir, parse_ndjson, strip_ansi, summary_of, sync_mtime, temp_root, wfile};
+use girsync::GateRelease;
 use girsync::hash::AlgoSet;
 use serde_json::Value;
 use std::path::Path;
+use std::sync::Arc;
 
 /// One invocation of the real binary: exit code, parsed stdout, raw stderr.
 struct Run {
@@ -635,9 +637,10 @@ fn keep_callsites_interested() {
 /// its plan while the aggressor is mid-run keeps its own default level.
 ///
 /// The overlap is forced, not timed: the aggressor asks for a copy gate that
-/// nothing releases (`wait.bin` waits for `on.bin` to fail, and `on.bin`
-/// succeeds), so the aggressor stays in flight until the gate times out. The
-/// test waits until the aggressor's run is observably inside its copy phase
+/// nothing in its own run releases (`wait.bin` waits for `on.bin` to fail,
+/// and `on.bin` succeeds), so the aggressor stays in flight until this test
+/// releases the gate once the victim run has completed. The test waits until
+/// the aggressor's run is observably inside its copy phase
 /// — its src cache file exists, and caches open before any copy is gated —
 /// before starting the victim, so the victim's plan resolves while the
 /// aggressor's run is genuinely in flight rather than by chance.
@@ -649,8 +652,23 @@ fn concurrent_logged_runs_do_not_share_the_file_level() {
     let gated = temp_root("out_env_race_gate");
     let gate_src = gated.subdir("src");
     let gate_dst = gated.subdir("dst");
-    wfile(&gate_src, "on.bin", b"the gate is never released");
-    wfile(&gate_src, "wait.bin", b"waits for on.bin to fail");
+    wfile(
+        &gate_src,
+        "on.bin",
+        b"released by the test after the victim run",
+    );
+    wfile(
+        &gate_src,
+        "wait.bin",
+        b"waits for on.bin to fail, or for release",
+    );
+
+    // The gate's release, held by the test: the aggressor's hooks carry a
+    // clone, and the test fires it once the victim run is done, so the
+    // aggressor ends on the victim's completion rather than on the gate's
+    // timeout.
+    let gate_release = Arc::new(GateRelease::new());
+    let aggressor_release = Arc::clone(&gate_release);
 
     let aggressor_cache = gate_src.join("girpr-cache");
     let aggressor = std::thread::spawn(move || {
@@ -663,12 +681,13 @@ fn concurrent_logged_runs_do_not_share_the_file_level() {
             "--output".into(),
             "json".into(),
         ];
-        let (out, _console) = common::run_args_logged(
+        let (out, _console) = common::run_args_logged_with_gate_release(
             args,
             &[
                 ("GIRSYNC_LOG_FILE_LEVEL", "error"),
                 ("GIRSYNC_TEST_GATE_COPY", "wait.bin:on.bin"),
             ],
+            aggressor_release,
         );
         out
     });
@@ -698,6 +717,10 @@ fn concurrent_logged_runs_do_not_share_the_file_level() {
     args.push(logfile.display().to_string());
 
     let (out, _console) = common::run_args_logged(args.iter().cloned(), &[]);
+    // The victim run is complete, so the overlap it needed is over: release
+    // the aggressor's gate here, before the assertions read the victim's
+    // log, so its run ends now rather than at the gate's timeout.
+    gate_release.release();
     assert_eq!(out.code, 4, "differences exit 4: {:?}", out.error);
 
     let logged_events = parse_ndjson(&std::fs::read(&logfile).expect("the run wrote its log"));
@@ -713,7 +736,7 @@ fn concurrent_logged_runs_do_not_share_the_file_level() {
         serde_json::to_string(&logged_events).unwrap()
     );
 
-    // The gate's timeout ends the aggressor; keep the join so no gated run
+    // The released gate ends the aggressor; keep the join so no gated run
     // survives this test into a later one.
     let _ = aggressor.join();
 }

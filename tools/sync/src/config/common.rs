@@ -9,6 +9,7 @@
 use anyhow::Result;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
+use std::sync::{Arc, Condvar, Mutex};
 
 use girpr_cli::{RangeFact, check_in_range};
 use girpr_log::Level;
@@ -20,6 +21,69 @@ use crate::hash::{HashAlg, parse_any_of, parse_hash_list};
 use crate::planner::{HashMode, StatTrust};
 use crate::report::{OutputFormat, Report, ReportSink};
 use crate::rw::RwLimits;
+
+/// A latch a caller outside a run holds to release that run's copy gate.
+///
+/// **Test-only.** The gate a run asks for with [`TestHooks::gate_copy`] is
+/// normally released by the failure it waits on, which is a fact about the
+/// run. A caller that keeps a run in flight for its own sake — so another
+/// run resolves its plan while this one is mid-run — needs the opposite: a
+/// release the run cannot produce itself, fired when the caller's own work
+/// is done. Sharing one `GateRelease` between the hooks value and the
+/// caller is that release: the waiting copy listens to the same latch the
+/// recorded failure sets, so either one lets it proceed, and a release
+/// fired before the copy reaches the gate is latched rather than lost.
+///
+/// [`Default`] is unreleased, and a run whose hooks hold no handle never
+/// hears one, so the shipped binary's answer is unchanged.
+#[derive(Debug)]
+pub struct GateRelease {
+    /// Whether the gate has been released, by call or by a recorded failure.
+    released: Mutex<bool>,
+    /// Signalled when it has.
+    signal: Condvar,
+}
+
+impl GateRelease {
+    /// An unreleased latch.
+    pub fn new() -> Self {
+        Self {
+            released: Mutex::new(false),
+            signal: Condvar::new(),
+        }
+    }
+
+    /// Release the gate. Idempotent, and safe to fire before any copy waits.
+    pub fn release(&self) {
+        let mut released = self.released.lock().unwrap_or_else(|e| e.into_inner());
+        *released = true;
+        self.signal.notify_all();
+    }
+
+    /// Wait until released, at most `timeout`. Returns whether it was released.
+    pub(crate) fn wait(&self, timeout: std::time::Duration) -> bool {
+        let deadline = std::time::Instant::now() + timeout;
+        let mut released = self.released.lock().unwrap_or_else(|e| e.into_inner());
+        while !*released {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                return false;
+            }
+            let (guard, _) = self
+                .signal
+                .wait_timeout(released, remaining)
+                .unwrap_or_else(|e| e.into_inner());
+            released = guard;
+        }
+        true
+    }
+}
+
+impl Default for GateRelease {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// The test hooks, gathered into one value that a caller injects as data.
 ///
@@ -53,6 +117,9 @@ pub struct TestHooks {
     pub fail_rename_step2: Option<String>,
     /// The `<wait>:<on>` copy rendezvous.
     pub gate_copy: Option<String>,
+    /// A caller-held latch the gate also waits on. `None` leaves the gate to
+    /// its failure alone.
+    pub gate_release: Option<Arc<GateRelease>>,
     /// The injected commit policy for the copy phase's batched cache write.
     /// `None` leaves the copy phase on the production commit constants.
     pub commit: Option<CommitLimits>,
@@ -106,6 +173,13 @@ impl TestHooks {
     /// Ask for the `<wait>:<on>` copy rendezvous.
     pub fn with_gate_copy(mut self, spec: &str) -> Self {
         self.gate_copy = Some(spec.to_string());
+        self
+    }
+
+    /// Let the caller release the gate named by [`Self::gate_copy`] through
+    /// `release`, without the copy it waits on failing.
+    pub fn with_gate_release(mut self, release: Arc<GateRelease>) -> Self {
+        self.gate_release = Some(release);
         self
     }
 

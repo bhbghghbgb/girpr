@@ -34,11 +34,12 @@ use girsync::planner::{HashMode, StatTrust};
 use girsync::report::OutputFormat;
 use girsync::rw::{RwLimits, RwRuntime};
 use girsync::{
-    BackupPolicy, CommonOpts, CompareOpts, CompareSelfOpts, Filter, LogCtx, Report, RunOutcome,
-    ScanMode, SyncOpts, TestHooks, TrustOpts, UpdateOpts, plan,
+    BackupPolicy, CommonOpts, CompareOpts, CompareSelfOpts, Filter, GateRelease, LogCtx, Report,
+    RunOutcome, ScanMode, SyncOpts, TestHooks, TrustOpts, UpdateOpts, plan,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use clap::Parser;
 use serde_json::Value;
@@ -891,6 +892,38 @@ where
     I: IntoIterator<Item = S>,
     S: Into<std::ffi::OsString> + Clone,
 {
+    run_args_logged_inner(args, env, None)
+}
+
+/// [`run_args_logged`] with a caller-held release for the copy gate `env`
+/// names.
+///
+/// The handle rides the hooks value as data, like every other seam here: the
+/// caller keeps a clone, and releasing it lets the gated copy proceed
+/// without the copy it waits on failing — for a run held in flight while
+/// the caller's own work completes, which then ends on the caller's word
+/// rather than on the gate's timeout.
+pub fn run_args_logged_with_gate_release<I, S>(
+    args: I,
+    env: &[(&str, &str)],
+    gate_release: Arc<GateRelease>,
+) -> (RunOutcome, SharedBuffer)
+where
+    I: IntoIterator<Item = S>,
+    S: Into<std::ffi::OsString> + Clone,
+{
+    run_args_logged_inner(args, env, Some(gate_release))
+}
+
+fn run_args_logged_inner<I, S>(
+    args: I,
+    env: &[(&str, &str)],
+    gate_release: Option<Arc<GateRelease>>,
+) -> (RunOutcome, SharedBuffer)
+where
+    I: IntoIterator<Item = S>,
+    S: Into<std::ffi::OsString> + Clone,
+{
     let argv = girpr_cli::argv_with_program("girsync", args);
     let cli = Cli::try_parse_from(argv).expect("valid CLI args");
 
@@ -937,6 +970,9 @@ where
                  policy or cache-size pin belongs on the hooks value, not here"
             ),
         }
+    }
+    if let Some(gate_release) = gate_release {
+        hooks = hooks.with_gate_release(gate_release);
     }
 
     let plan = logged_plan(&cli, env);

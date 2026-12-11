@@ -12,7 +12,7 @@
 
 mod common;
 
-pub use common::{BackupPolicy, CommonOpts, LogCtx, ScanMode, TestHooks};
+pub use common::{BackupPolicy, CommonOpts, GateRelease, LogCtx, ScanMode, TestHooks};
 
 use crate::cli::{TrustArgs, TrustSide};
 
