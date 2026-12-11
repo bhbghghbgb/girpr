@@ -27,6 +27,9 @@ commit references, spawning-mechanism notes, or machine-local data
   on the Windows orchestration host; sessions must report them as
   verified-by-inspection only, never as passed. They remain covered by
   the routine unix/CI run.
+- Later-task candidate noted at checkpoint 12 review: verify_and_retry
+  (now in inplace/verify.rs) has a long parameter list suitable for the
+  long-parameters task; no separate follow-up (avoid duplicate tracking).
 
 ## Tasks
 
@@ -49,7 +52,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 15 | Split repair/mod.rs into plan and execute modules | F3 | done | Reviewed; move-only verified, two broken doc links fixed in review |
 | 16 | Split repair/session.rs along its concern seams | F3 | done | Reviewed; fixture placement defect fixed in review; move-only verified |
 | 17 | Split repair/file/temp.rs | F3 | done | Reviewed and accepted as-is; fixtures genuinely shared, seam untouched |
-| 18 | Split repair/file/inplace.rs | F3 | pending review | Move-only split done (window + verify); pinned guard tests verified |
+| 18 | Split repair/file/inplace.rs | F3 | done | Reviewed and accepted as-is; pin no-edit claims verified by exact filters |
 | 19 | Split repair/phases/post.rs | F3 | pending | Move-only |
 | 20 | Extract the large-function sections in jobs, cli, metadata | F3 | pending | `into_ctx` endpoint sections already extracted by task 07 |
 | 21 | Named types for fetched manifests and endpoint pairs | F5 | pending | |
@@ -87,7 +90,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 9 | 15 | done | Move-only verified by line inventory; pins correct |
 | 10 | 16 | done | Facade split verified; one reviewer test-fixture fix |
 | 11 | 17 | done | Accepted with no fix commits; panic-audit site correct |
-| 12 | 18 | pending | Move-only split |
+| 12 | 18 | done | Accepted with no fix commits; fixture counts reconcile |
 | 13 | 19 | pending | Move-only split |
 | 14 | 20 | pending | Section extractions |
 | 15 | 21 | pending | Cross-file named types |
@@ -148,4 +151,4 @@ commit references, spawning-mechanism notes, or machine-local data
 | FU-22 | 16 | Decide whether record_failure/is_unusable_record belong with the prepare core rather than identity.rs (report block placement vs concern) | open |
 | FU-23 | 16 | If core session tests are ever split, give the nine genuinely shared fixtures (write_stamped, meta, dispatch, owners, recorder, dummy_snapshot, observations, identity, verified) a dedicated cfg(test) module instead of pub(crate) helpers in the core tests | open |
 | FU-24 | 17 | Repoint the three write_downloaded_chunk references in REPAIR_FLOW (rg recipe, prose, diagram) from temp.rs to temp/sink.rs; optionally bundle docs/04 streaming-writer parenthetical and write_downloaded_chunk '(see the module doc)' nit | open |
-| FU-25 | 18 | Mention the new window/verify submodules in the inplace.rs header doc (matching temp.rs header style) | open |
+| FU-25 | 18 | Add one header-doc sentence to inplace.rs noting the bounded download window lives in window and step 5's verify/redo tail in verify (matching temp.rs header style) | open |
