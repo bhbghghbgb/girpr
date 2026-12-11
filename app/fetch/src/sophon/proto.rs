@@ -24,3 +24,17 @@ pub struct WantedManifest {
     pub meta: ChunkManifestMeta,
     pub files: Vec<SophonChunkFile>,
 }
+
+/// One fetched chunk manifest: its decoded files together with the chunk
+/// URL prefix every file's chunks are downloaded from.
+///
+/// The prefix is the manifest's `chunk_download.url_prefix` — **not** a
+/// manifest id. Which subsystem a manifest belongs to (`game`, `en-us`, …)
+/// comes from the manifest's own metadata, never from this value.
+#[derive(Debug, Clone)]
+pub struct FetchedManifest {
+    /// The shared chunk URL prefix of this manifest's files.
+    pub url_prefix: String,
+    /// The manifest's decoded entries, in manifest order.
+    pub files: Vec<SophonChunkFile>,
+}

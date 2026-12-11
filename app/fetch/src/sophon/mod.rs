@@ -28,5 +28,7 @@ pub use self::filter::{select_manifests, select_patch_manifests};
 pub use self::map::ReuseEntry;
 pub use self::map::{FileReuse, build_local_chunk_map, reuse_map_from_files};
 pub use self::patch::{fetch_patch_deletes, fetch_patch_deletes_with_identity};
-pub use self::proto::{SophonChunk, SophonChunkFile, SophonChunkManifest, WantedManifest};
+pub use self::proto::{
+    FetchedManifest, SophonChunk, SophonChunkFile, SophonChunkManifest, WantedManifest,
+};
 pub use self::stream::{ChunkFetch, ChunkSink, DecodePool, fetch_manifest, stream_chunk_to};

@@ -19,7 +19,7 @@ use anyhow::{Context, Result};
 
 use girpr_chunk_cost::{nonneg, projected_download_bytes};
 use girpr_chunk_layout::{LayoutProblem, RangeProblem, TileCursor, check_range_within, tile};
-use girpr_fetch::sophon::{FileReuse, SophonChunk, SophonChunkFile};
+use girpr_fetch::sophon::{FetchedManifest, FileReuse, SophonChunk};
 use girpr_util_path as util;
 use girpr_util_path::path::path_key;
 
@@ -414,7 +414,8 @@ pub fn validate_chunk_ranges(file: &PlannedFile) -> Result<()> {
 }
 
 /// Build sorted, deduped, blacklist-filtered, scope-filtered plan.
-/// `per_manifest`: (chunk_url_prefix, files).
+/// `per_manifest` carries each fetched manifest's chunk URL prefix with its
+/// files.
 ///
 /// A blacklisted path leaves the **work list** here but does not leave the
 /// expected install: the facade's `purge::plan_purge` receives the same
@@ -429,7 +430,7 @@ pub fn validate_chunk_ranges(file: &PlannedFile) -> Result<()> {
 /// narrowed world. Dropping it later instead would leave the purge with a
 /// *narrower* keep-set than an unfiltered run.
 pub fn build_plan(
-    per_manifest: Vec<(String, Vec<SophonChunkFile>)>,
+    per_manifest: Vec<FetchedManifest>,
     blacklist: &HashSet<String>,
     latest_tag: &str,
     scope: &PathScope,
@@ -440,7 +441,11 @@ pub fn build_plan(
     let blacklist_keys: HashSet<String> = blacklist.iter().map(|r| path_key(r)).collect();
     let mut files: Vec<PlannedFile> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    for (url_prefix, list) in per_manifest {
+    for fetched in per_manifest {
+        let FetchedManifest {
+            url_prefix,
+            files: list,
+        } = fetched;
         // One allocation per manifest: every file in the list shares it.
         let url_prefix: Arc<str> = Arc::from(url_prefix);
         for f in list {
@@ -529,6 +534,7 @@ pub fn build_plan(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use girpr_fetch::sophon::SophonChunkFile;
 
     /// A chunk with the given offset and length.
     fn chunk(id: &str, offset: i64, size: i64) -> SophonChunk {
@@ -568,7 +574,10 @@ mod tests {
 
     /// Build a plan from one manifest, returning the error text if it refuses.
     fn plan_error(file: SophonChunkFile) -> String {
-        let per = vec![("http://x".to_string(), vec![file])];
+        let per = vec![FetchedManifest {
+            url_prefix: "http://x".to_string(),
+            files: vec![file],
+        }];
         match build_plan(per, &HashSet::new(), "5.0", &PathScope::default()) {
             Ok(_) => panic!("a malformed range must be a plan error"),
             Err(err) => format!("{err:#}"),
@@ -736,7 +745,10 @@ mod tests {
             size: 192,
             md5: "m1".into(),
         };
-        let per = vec![("http://x".to_string(), vec![f])];
+        let per = vec![FetchedManifest {
+            url_prefix: "http://x".to_string(),
+            files: vec![f],
+        }];
         let plan = build_plan(per, &HashSet::new(), "5.0", &PathScope::default()).unwrap();
         let offsets: Vec<i64> = plan.files[0].chunks.iter().map(|c| c.offset).collect();
         assert_eq!(offsets, vec![0, 64, 128]);
@@ -751,7 +763,10 @@ mod tests {
             size: 64,
             md5: "m1".into(),
         };
-        let per = vec![("http://x".to_string(), vec![f])];
+        let per = vec![FetchedManifest {
+            url_prefix: "http://x".to_string(),
+            files: vec![f],
+        }];
         let plan = build_plan(per, &HashSet::new(), "5.0", &PathScope::default()).unwrap();
         assert_eq!(plan.files[0].chunks.len(), 1);
         assert_eq!(plan.files[0].chunks[0].id, "c0");
@@ -769,7 +784,10 @@ mod tests {
             size: 192,
             md5: "m1".into(),
         };
-        let per = vec![("http://x".to_string(), vec![f])];
+        let per = vec![FetchedManifest {
+            url_prefix: "http://x".to_string(),
+            files: vec![f],
+        }];
         let plan = build_plan(per, &HashSet::new(), "5.0", &PathScope::default()).unwrap();
         assert_eq!(plan.files.len(), 1);
         let layout = plan.files[0].layout();
@@ -813,7 +831,10 @@ mod tests {
                 md5: "m".into(),
             },
         ];
-        let per = vec![("http://x".to_string(), files)];
+        let per = vec![FetchedManifest {
+            url_prefix: "http://x".to_string(),
+            files,
+        }];
         let bl: HashSet<String> = ["drop.dat".to_string(), "CASE.DAT".to_string()]
             .into_iter()
             .collect();
@@ -848,10 +869,10 @@ mod tests {
     #[test]
     fn a_plan_fingerprint_is_stable_and_covers_the_tag() {
         let plan_for = |tag: &str| {
-            let per = vec![(
-                "http://x".to_string(),
-                vec![manifest_file("a.dat", 1, vec![])],
-            )];
+            let per = vec![FetchedManifest {
+                url_prefix: "http://x".to_string(),
+                files: vec![manifest_file("a.dat", 1, vec![])],
+            }];
             build_plan(per, &HashSet::new(), tag, &PathScope::default()).unwrap()
         };
         let plan = plan_for("5.0");
@@ -867,13 +888,13 @@ mod tests {
 
     #[test]
     fn file_ids_follow_the_sorted_plan_order() {
-        let per = vec![(
-            "http://x".to_string(),
-            vec![
+        let per = vec![FetchedManifest {
+            url_prefix: "http://x".to_string(),
+            files: vec![
                 manifest_file("b.dat", 2, vec![]),
                 manifest_file("a.dat", 1, vec![]),
             ],
-        )];
+        }];
         let plan = build_plan(per, &HashSet::new(), "5.0", &PathScope::default()).unwrap();
 
         assert_eq!(plan.len(), 2);
@@ -905,8 +926,14 @@ mod tests {
         };
         // Same path, backslash spelling, in a second manifest: one entry only.
         let per = vec![
-            ("http://x".to_string(), vec![dup.clone()]),
-            ("http://y".to_string(), vec![dup, folder]),
+            FetchedManifest {
+                url_prefix: "http://x".to_string(),
+                files: vec![dup.clone()],
+            },
+            FetchedManifest {
+                url_prefix: "http://y".to_string(),
+                files: vec![dup, folder],
+            },
         ];
         let plan = build_plan(per, &HashSet::new(), "5.0", &PathScope::default()).unwrap();
         assert_eq!(plan.files.len(), 1);
@@ -921,14 +948,14 @@ mod tests {
     /// match that view, not the full plan it came from.
     #[test]
     fn a_filtered_plan_keeps_order_and_tag_but_changes_its_fingerprint() {
-        let per = vec![(
-            "http://x".to_string(),
-            vec![
+        let per = vec![FetchedManifest {
+            url_prefix: "http://x".to_string(),
+            files: vec![
                 manifest_file("c.dat", 3, vec![]),
                 manifest_file("a.dat", 1, vec![chunk("ca", 0, 1)]),
                 manifest_file("b.dat", 2, vec![]),
             ],
-        )];
+        }];
         let full = build_plan(per, &HashSet::new(), "5.0", &PathScope::default()).unwrap();
         let kept: HashSet<String> = ["c.dat".to_string(), "a.dat".to_string()]
             .into_iter()
@@ -984,7 +1011,10 @@ mod tests {
                 size: 1,
                 md5: "m".into(),
             };
-            let per = vec![("http://x".to_string(), vec![f])];
+            let per = vec![FetchedManifest {
+                url_prefix: "http://x".to_string(),
+                files: vec![f],
+            }];
             let got = build_plan(per, &HashSet::new(), "5.0", &PathScope::default());
             assert!(got.is_err(), "{bad:?} must not reach the plan");
         }
@@ -1007,7 +1037,10 @@ mod tests {
                 md5: md5.into(),
             });
         }
-        let per = vec![("http://x".to_string(), files)];
+        let per = vec![FetchedManifest {
+            url_prefix: "http://x".to_string(),
+            files,
+        }];
         let plan = build_plan(per, &HashSet::new(), "5.0", &PathScope::default()).unwrap();
         assert_eq!(plan.files.len(), 1, "case variants are one file");
         assert_eq!(plan.files[0].rel, "Game/Foo.dat", "the first spelling wins");
@@ -1042,7 +1075,10 @@ mod tests {
             size: 1,
             md5: "m".into(),
         };
-        let per = vec![("http://x".to_string(), vec![f])];
+        let per = vec![FetchedManifest {
+            url_prefix: "http://x".to_string(),
+            files: vec![f],
+        }];
         let plan = build_plan(per, &HashSet::new(), "5.0", &PathScope::default()).unwrap();
         assert_eq!(plan.files.len(), 1);
         assert_eq!(plan.files[0].rel, "game/foo.dat");
@@ -1074,7 +1110,10 @@ mod tests {
                 md5: "m2".into(),
             },
         ];
-        let per = vec![("http://x".to_string(), files)];
+        let per = vec![FetchedManifest {
+            url_prefix: "http://x".to_string(),
+            files,
+        }];
         let inc = vec!["game/foo.dat".to_string()];
         let plan = build_plan(
             per,
@@ -1184,11 +1223,14 @@ mod tests {
         let corrupt_dup = manifest_file("keep/dup.dat", 64, vec![chunk("d2", -1, 32)]);
         let good = manifest_file("keep/good.dat", 32, vec![chunk("g", 0, 32)]);
         let per = vec![
-            (
-                "http://x".to_string(),
-                vec![blacklisted, out_of_scope, good_dup, good],
-            ),
-            ("http://y".to_string(), vec![corrupt_dup]),
+            FetchedManifest {
+                url_prefix: "http://x".to_string(),
+                files: vec![blacklisted, out_of_scope, good_dup, good],
+            },
+            FetchedManifest {
+                url_prefix: "http://y".to_string(),
+                files: vec![corrupt_dup],
+            },
         ];
         let blacklist: HashSet<String> = ["keep/blacklisted.dat".to_string()].into_iter().collect();
         let exclude = vec!["keep/out.dat".to_string()];

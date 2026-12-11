@@ -12,7 +12,7 @@ use crate::config::{RunCtx, RunExit, RunFailure};
 use crate::hyp::HypClient;
 use crate::phase::PhaseTimer;
 use crate::report::{self, Outcome, Summary};
-use crate::sophon::SophonChunkFile;
+use crate::sophon::FetchedManifest;
 use crate::util;
 
 use super::phases::manifest::ManifestBudget;
@@ -313,7 +313,7 @@ async fn fetch_plan_network(
     summary: &mut Summary,
 ) -> Result<
     (
-        Vec<(String, Vec<SophonChunkFile>)>,
+        Vec<FetchedManifest>,
         Arc<LocalChunkMap>,
         Arc<[String]>,
         Vec<ManifestInput>,
@@ -491,7 +491,7 @@ struct PlanInputs<'a> {
     game_dir: &'a Path,
     root: Option<&'a util::PathRoot>,
     meta: &'a Meta,
-    per_manifest: Vec<(String, Vec<SophonChunkFile>)>,
+    per_manifest: Vec<FetchedManifest>,
     local_map: &'a Arc<LocalChunkMap>,
     /// The decided sweep target fetched and folded in step 3; passed through to
     /// the plan so step 4 only decides how it is used.
@@ -829,7 +829,7 @@ async fn plan_work_and_purge(
     summary: &mut Summary,
     game_dir: &Path,
     meta: &Meta,
-    per_manifest: Vec<(String, Vec<SophonChunkFile>)>,
+    per_manifest: Vec<FetchedManifest>,
     purge_wanted: bool,
     persistent_expected: Arc<[String]>,
     persistent_selected: bool,
@@ -1012,11 +1012,11 @@ async fn load_deprecated(ctx: &RunCtx, meta: &Meta) -> Option<Vec<String>> {
 fn build_stale_list(
     deprecated: Arc<[String]>,
     patch_deletes: Vec<String>,
-    per_manifest: &[(String, Vec<SophonChunkFile>)],
+    per_manifest: &[FetchedManifest],
 ) -> Arc<[String]> {
     let mut live: HashSet<String> = HashSet::new();
-    for (_, files) in per_manifest {
-        for file in files {
+    for fetched in per_manifest {
+        for file in &fetched.files {
             match util::clean_rel(&file.file) {
                 Ok(rel) => {
                     live.insert(util::path::path_key(&rel));
@@ -1278,7 +1278,7 @@ mod tests {
     use crate::Biz;
     use crate::hyp::HypClient;
     use crate::retry::BackoffPolicy;
-    use crate::sophon::SophonChunkFile;
+    use crate::sophon::{FetchedManifest, SophonChunkFile};
 
     /// The latest-manifest shortcut needs a usable local build as well as tag
     /// equality. Without it the published `local_manifest=unavailable` and
@@ -1421,11 +1421,14 @@ mod tests {
             "game/kept.dat".to_string(),
         ];
         let per_manifest = vec![
-            (
-                "game".to_string(),
-                vec![live("game\\kept.dat"), live("live.dat")],
-            ),
-            ("en-us".to_string(), vec![live("en-us/old.dat")]),
+            FetchedManifest {
+                url_prefix: "game".to_string(),
+                files: vec![live("game\\kept.dat"), live("live.dat")],
+            },
+            FetchedManifest {
+                url_prefix: "en-us".to_string(),
+                files: vec![live("en-us/old.dat")],
+            },
         ];
 
         let stale = build_stale_list(deprecated.into(), patch, &per_manifest);
@@ -1452,7 +1455,10 @@ mod tests {
 
         let deprecated: Vec<String> = vec!["GAME/FOO.DAT".to_string()];
         let patch = vec!["dup.dat".to_string(), "DUP.DAT".to_string()];
-        let per_manifest = vec![("game".to_string(), vec![live("game/foo.dat")])];
+        let per_manifest = vec![FetchedManifest {
+            url_prefix: "game".to_string(),
+            files: vec![live("game/foo.dat")],
+        }];
 
         let stale = build_stale_list(deprecated.into(), patch, &per_manifest);
 

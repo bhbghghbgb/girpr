@@ -48,7 +48,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use crate::hyp::ChunkBuild;
 use crate::hyp::ChunkManifestMeta;
 use crate::retry::BackoffPolicy;
-use crate::sophon::{self, SophonChunkFile, WantedManifest};
+use crate::sophon::{self, FetchedManifest, SophonChunkFile, WantedManifest};
 
 use crate::config::RunFailure;
 
@@ -409,7 +409,7 @@ pub async fn fetch_latest(
     scope: &PathScope,
     jobs: usize,
     budget: ManifestBudget,
-) -> Result<Vec<(String, Vec<SophonChunkFile>)>, RunFailure> {
+) -> Result<Vec<FetchedManifest>, RunFailure> {
     let mut fetches = ManifestFetches::start(
         http,
         backoff,
@@ -420,7 +420,7 @@ pub async fn fetch_latest(
         BuildKind::Latest,
         budget,
     );
-    let mut per_manifest: Vec<(String, Vec<SophonChunkFile>)> = Vec::new();
+    let mut per_manifest: Vec<FetchedManifest> = Vec::new();
     // Content validation spans the fan-out (its dedup and chunk-identity
     // rules are join-wide), and the loop visits selections left to right, so
     // it also runs in selection order.
@@ -445,7 +445,10 @@ pub async fn fetch_latest(
             m.matching_field,
             body.files.len()
         );
-        per_manifest.push((m.chunk_download.url_prefix.clone(), body.into_inner().files));
+        per_manifest.push(FetchedManifest {
+            url_prefix: m.chunk_download.url_prefix.clone(),
+            files: body.into_inner().files,
+        });
     }
     Ok(per_manifest)
 }
@@ -504,8 +507,8 @@ pub async fn local_reuse_map(
 /// paths ask it about offsets; both must stay exactly what they were.
 /// Selection order is the caller's, so first-occurrence dedup keeps its
 /// published behaviour.
-pub fn reuse_map_from_latest(per_manifest: &[(String, Vec<SophonChunkFile>)]) -> LocalChunkMap {
-    sophon::reuse_map_from_files(per_manifest.iter().flat_map(|(_, files)| files.iter()))
+pub fn reuse_map_from_latest(per_manifest: &[FetchedManifest]) -> LocalChunkMap {
+    sophon::reuse_map_from_files(per_manifest.iter().flat_map(|fetched| fetched.files.iter()))
 }
 
 #[cfg(test)]

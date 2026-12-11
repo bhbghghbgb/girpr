@@ -319,12 +319,10 @@ impl PersistentState {
 /// that hides that rel. Duplicates are kept in order — the plan's folded
 /// index resolves collisions first-entry-wins, which needs the order a map
 /// would discard.
-pub fn base_md5_entries(
-    per_manifest: &[(String, Vec<crate::sophon::SophonChunkFile>)],
-) -> Vec<(String, String)> {
+pub fn base_md5_entries(per_manifest: &[crate::sophon::FetchedManifest]) -> Vec<(String, String)> {
     let mut entries = Vec::new();
-    for (_, files) in per_manifest {
-        for f in files {
+    for fetched in per_manifest {
+        for f in &fetched.files {
             if f.is_folder || f.file.is_empty() {
                 continue;
             }
@@ -829,7 +827,7 @@ mod tests {
     /// A case-variant second entry never replaces the first entry's MD5.
     #[test]
     fn base_entries_keep_manifest_order_for_the_folded_first_win() {
-        use crate::sophon::SophonChunkFile;
+        use crate::sophon::{FetchedManifest, SophonChunkFile};
         use girpr_persistent_plan::placement::PlacementDecision;
 
         fn file(file: &str, md5: &str, is_folder: bool) -> SophonChunkFile {
@@ -843,21 +841,21 @@ mod tests {
         }
 
         let per_manifest = vec![
-            (
-                "http://a".to_owned(),
-                vec![
+            FetchedManifest {
+                url_prefix: "http://a".to_owned(),
+                files: vec![
                     file("Game/Foo.dat", "11111111111111111111111111111111", false),
                     file("Game/Dir", "", true),
                     file("", "22222222222222222222222222222222", false),
                 ],
-            ),
-            (
-                "http://b".to_owned(),
-                vec![
+            },
+            FetchedManifest {
+                url_prefix: "http://b".to_owned(),
+                files: vec![
                     file("GAME/FOO.DAT", "22222222222222222222222222222222", false),
                     file("Game/Bar.dat", "33333333333333333333333333333333", false),
                 ],
-            ),
+            },
         ];
 
         let entries = base_md5_entries(&per_manifest);

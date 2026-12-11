@@ -8,7 +8,7 @@ use girpr_fast_resume::{ManifestFamily, ManifestIdentity};
 
 use crate::hyp::{ChunkManifestMeta, PatchBuildIdentity};
 use crate::repair::Meta;
-use crate::sophon::SophonChunkFile;
+use crate::sophon::FetchedManifest;
 use crate::util;
 
 /// The best-effort observations collected during the plan-phase network fetch.
@@ -156,13 +156,12 @@ fn patch_manifest_digest(build: &PatchBuildIdentity) -> String {
 /// Derive every manifest identity and owner from values already in hand.
 ///
 /// `per_manifest` and `select_manifests` are both in selection order, so they
-/// are zipped to pair each subsystem with its file list. The `String` in
-/// `per_manifest` is the shared chunk URL prefix, **not** a manifest id; the
-/// subsystem comes from `matching_field`. No network request is made here and
-/// no full API response is retained.
+/// are zipped to pair each subsystem with its file list. The subsystem comes
+/// from `matching_field`. No network request is made here and no full API
+/// response is retained.
 pub fn manifest_observations_of(
     meta: &Meta,
-    per_manifest: &[(String, Vec<SophonChunkFile>)],
+    per_manifest: &[FetchedManifest],
     observations: &TargetObservations,
 ) -> ManifestObservations {
     let mut out = ManifestObservations::default();
@@ -179,7 +178,7 @@ pub fn manifest_observations_of(
         );
     }
     if aligned {
-        for (manifest, (_, files)) in selected.into_iter().zip(per_manifest.iter()) {
+        for (manifest, fetched) in selected.into_iter().zip(per_manifest.iter()) {
             let subsystem = manifest.matching_field.clone();
             out.chunk.push(ManifestIdentity {
                 family: ManifestFamily::Chunk,
@@ -187,7 +186,7 @@ pub fn manifest_observations_of(
                 digest: chunk_manifest_digest(manifest),
             });
             let key = ManifestFamily::Chunk.key(&subsystem);
-            for file in files {
+            for file in &fetched.files {
                 // The same skip as `build_plan`: folders and empty names name no
                 // file, so they cannot own a verified row.
                 if file.is_folder || file.file.is_empty() {
@@ -249,6 +248,7 @@ pub fn manifest_observations_of(
 mod tests {
     use super::super::tests::{dispatch, meta, observations};
     use super::*;
+    use crate::sophon::SophonChunkFile;
     use girpr_fetch::hyp::ManifestFile;
 
     fn chunk_meta(field: &str, checksum: &str, id: &str, size: i64) -> ChunkManifestMeta {
@@ -277,8 +277,8 @@ mod tests {
         }
     }
 
-    /// The subsystem keys are pinned spellings; the chunk URL prefix in
-    /// `per_manifest` is never mistaken for a subsystem or manifest id.
+    /// The subsystem keys are pinned spellings; a fetched manifest's URL
+    /// prefix is never mistaken for a subsystem or manifest id.
     #[test]
     fn manifest_observations_use_the_pinned_subsystem_keys() {
         let mut m = meta(None);
@@ -288,11 +288,14 @@ mod tests {
             chunk_meta("en-us", "c1", "m1", 20),
         ];
         let per = vec![
-            (
-                "http://prefix/game".to_owned(),
-                vec![chunk_file("game.pkg")],
-            ),
-            ("http://prefix/en".to_owned(), vec![chunk_file("vo.pkg")]),
+            FetchedManifest {
+                url_prefix: "http://prefix/game".to_owned(),
+                files: vec![chunk_file("game.pkg")],
+            },
+            FetchedManifest {
+                url_prefix: "http://prefix/en".to_owned(),
+                files: vec![chunk_file("vo.pkg")],
+            },
         ];
         let obs = manifest_observations_of(&m, &per, &observations(Some("h"), Some("7.2.0")));
 
@@ -324,11 +327,14 @@ mod tests {
             chunk_meta("en-us", "c1", "m1", 20),
         ];
         let per = vec![
-            (
-                "p0".to_owned(),
-                vec![chunk_file("a\\b\\shared.pkg"), chunk_file("only.pkg")],
-            ),
-            ("p1".to_owned(), vec![chunk_file("a/b/shared.pkg")]),
+            FetchedManifest {
+                url_prefix: "p0".to_owned(),
+                files: vec![chunk_file("a\\b\\shared.pkg"), chunk_file("only.pkg")],
+            },
+            FetchedManifest {
+                url_prefix: "p1".to_owned(),
+                files: vec![chunk_file("a/b/shared.pkg")],
+            },
         ];
         let obs = manifest_observations_of(&m, &per, &TargetObservations::default());
         assert_eq!(obs.owners["a/b/shared.pkg"], "chunk:game");
@@ -336,7 +342,10 @@ mod tests {
 
         let mut folder = chunk_file("folder/");
         folder.is_folder = true;
-        let per = vec![("p0".to_owned(), vec![folder, chunk_file("")])];
+        let per = vec![FetchedManifest {
+            url_prefix: "p0".to_owned(),
+            files: vec![folder, chunk_file("")],
+        }];
         let obs = manifest_observations_of(&m, &per, &TargetObservations::default());
         assert!(
             obs.owners.is_empty(),
@@ -396,7 +405,10 @@ mod tests {
 
         // The build id is a separate no-row identity: a build-only roll moves
         // `chunk:build` while leaving the chunk manifest digest untouched.
-        let per = vec![("p".to_owned(), vec![chunk_file("only.pkg")])];
+        let per = vec![FetchedManifest {
+            url_prefix: "p".to_owned(),
+            files: vec![chunk_file("only.pkg")],
+        }];
         let mut build_only = meta(None);
         build_only.latest_build.manifests = vec![chunk.clone()];
         let mut rolled = meta(None);
