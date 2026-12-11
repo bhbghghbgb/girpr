@@ -576,15 +576,11 @@ impl Args {
         // inspection, and the later repair phases open it again under their
         // own lock. Plain and `--fast-resume` runs never touch the file here.
         let recorded = if self.resume {
-            let db = girpr_fast_resume::StateDb::open_existing(&self.game_path)
-                .map_err(|e| resume_record_error("--resume cannot open the recorded session", e))?;
-            Some(
-                db.read_meta()
-                    .map_err(|e| {
-                        resume_record_error("--resume cannot read the recorded session", e)
-                    })?
-                    .fingerprint,
+            let (_db, validated) = girpr_fast_resume::StateDb::open_existing_validated(
+                &self.game_path,
             )
+            .map_err(|e| resume_record_error("--resume cannot open the recorded session", e))?;
+            Some(validated.meta.fingerprint)
         } else {
             None
         };

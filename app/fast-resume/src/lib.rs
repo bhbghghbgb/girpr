@@ -46,7 +46,9 @@ mod write;
 use std::error::Error;
 use std::fmt;
 
-pub use db::{StateDb, discard_state_record, lock_sidecar_path, sidecar_is_free, state_path};
+pub use db::{
+    StateDb, ValidatedRecord, discard_state_record, lock_sidecar_path, sidecar_is_free, state_path,
+};
 pub use schema::{
     CONFIG_REVISION, DispatchIdentity, Fingerprint, ManifestFamily, ManifestIdentity,
     STATE_VERSION, TargetIdentity, VerifiedRec, VerifiedRow,

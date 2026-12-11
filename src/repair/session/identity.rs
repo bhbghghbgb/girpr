@@ -312,28 +312,6 @@ pub(crate) fn record_failure(message: String, error: &StateError) -> RunFailure 
     }
 }
 
-/// Is this failure evidence that the stored bytes themselves are unusable —
-/// the failure class `--fast-resume` answers with warn + discard + fresh,
-/// while `--resume` keeps its usage error?
-///
-/// That is every unusable-record variant, plus the two I/O kinds the
-/// database layer uses for a file that is not a database (see
-/// [`record_failure`]). A genuine I/O failure (permission, disk, …) and a
-/// busy sidecar are *not* evidence about the recorded verdicts: they reach
-/// [`record_failure`] as the write class and the record is kept.
-pub(crate) fn is_unusable_record(error: &StateError) -> bool {
-    match error {
-        StateError::Corrupt(_)
-        | StateError::VersionMismatch { .. }
-        | StateError::ConfigRevisionMismatch { .. } => true,
-        StateError::Io(e) => matches!(
-            e.kind(),
-            io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
-        ),
-        StateError::Busy => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::manifest_observations_of;

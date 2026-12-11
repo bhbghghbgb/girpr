@@ -1150,7 +1150,7 @@ stateDiagram-v2
     state "plain run — neither opt-in" as Plain
     state "SessionMode::Plain" as PlainMode
     state "discard_state_record under the sidecar lock + tracing::warn! (stderr only)" as Discard
-    state "StateDb::open_existing → read_meta / snapshot_files" as Load
+    state "StateDb::open_existing_validated → validated meta / files / manifests" as Load
     state "fingerprint_of + Fingerprint::differences" as Fp
     state "SessionMode::Fresh" as Fresh
     state "SessionMode::Reuse" as Reuse

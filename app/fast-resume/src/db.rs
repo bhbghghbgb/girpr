@@ -273,6 +273,16 @@ fn read_meta_of(handle: &Handle) -> crate::Result<MetaRows> {
     })
 }
 
+/// The decoded contents of a record that passed validation at open: the
+/// meta rows, every verified file row and every manifest identity, exactly
+/// as the validation reads decoded them. A caller that needs the rows takes
+/// them from here instead of decoding the record a second time.
+pub struct ValidatedRecord {
+    pub meta: MetaRows,
+    pub files: Vec<(String, crate::VerifiedRow)>,
+    pub manifests: Vec<crate::ManifestIdentity>,
+}
+
 /// Confirm a record is a whole one this build may read: all three tables
 /// exist, the two gates agree, and every `files`/`manifests` row decodes.
 /// The table check and the meta read are separate transactions but both
@@ -280,26 +290,32 @@ fn read_meta_of(handle: &Handle) -> crate::Result<MetaRows> {
 /// `manifests` table, so it is refused here; a record with one undecodable
 /// row is refused here too, so the failure surfaces at open — where the
 /// caller can discard-and-start-fresh — and not mid-run at snapshot time.
-fn validate(db: &StateDb) -> crate::Result<()> {
+/// The decoded rows are returned, not discarded, so the caller reuses the
+/// one decode validation already paid for.
+fn validate(db: &StateDb) -> crate::Result<ValidatedRecord> {
     {
         let txn = db.handle.begin_read()?;
         let _ = required_table(&txn, META_TBL, "meta")?;
         let _ = required_table(&txn, FILES_TBL, "files")?;
         let _ = required_table(&txn, MANIFESTS_TBL, "manifests")?;
     }
-    let _ = read_meta_of(&db.handle)?;
-    let _ = db.snapshot_files()?;
-    let _ = db.snapshot_manifests()?;
-    Ok(())
+    Ok(ValidatedRecord {
+        meta: read_meta_of(&db.handle)?,
+        files: db.snapshot_files()?,
+        manifests: db.snapshot_manifests()?,
+    })
 }
 
 impl StateDb {
-    /// Open an existing record read-only and validate it.
+    /// Open an existing record read-only and validate it, returning the
+    /// decoded contents the validation read alongside the handle.
     ///
     /// The sidecar is tried **before** redb: a writer holding it makes this
     /// return [`StateError::Busy`] without ever entering redb's blocking open.
-    /// Multiple readers share the sidecar and may open at once.
-    pub fn open_existing(game_dir: &Path) -> crate::Result<Self> {
+    /// Multiple readers share the sidecar and may open at once. The returned
+    /// rows are the snapshot validation decoded under that shared sidecar, so
+    /// a caller that needs them does not decode the record again.
+    pub fn open_existing_validated(game_dir: &Path) -> crate::Result<(Self, ValidatedRecord)> {
         let path = state_path(game_dir);
         if !path.is_file() {
             return Err(StateError::Io(io::Error::new(
@@ -323,8 +339,16 @@ impl StateDb {
             lock,
             path,
         };
-        validate(&db)?;
-        Ok(db)
+        let validated = validate(&db)?;
+        Ok((db, validated))
+    }
+
+    /// Open an existing record read-only and validate it, discarding the
+    /// decoded rows. A caller that needs the rows opens with
+    /// [`open_existing_validated`](Self::open_existing_validated) instead of
+    /// decoding the record twice.
+    pub fn open_existing(game_dir: &Path) -> crate::Result<Self> {
+        Ok(Self::open_existing_validated(game_dir)?.0)
     }
 
     /// Open a record for writing, creating all three tables if needed.
@@ -926,5 +950,64 @@ mod tests {
         db.discard().unwrap();
         assert!(!path.exists());
         assert!(!lock_path.exists());
+    }
+
+    /// The validated open hands back the rows its validation decoded, so a
+    /// caller never decodes the record a second time to read them.
+    #[test]
+    fn a_validated_open_returns_the_rows_it_decoded() {
+        let fixture = Fixture::new("validated_open");
+        let mut db = fixture.db();
+        seed(&mut db);
+        {
+            let mut w = db.begin_write().unwrap();
+            w.put_file(
+                "a",
+                crate::VerifiedRow {
+                    rec: crate::VerifiedRec {
+                        size: 1,
+                        mtime_ns: -9,
+                    },
+                    subsystem: "en-us".into(),
+                },
+            )
+            .unwrap();
+            w.put_manifest(&crate::ManifestIdentity {
+                family: crate::ManifestFamily::Chunk,
+                subsystem: "en-us".into(),
+                digest: "build=7".into(),
+            })
+            .unwrap();
+            w.commit().unwrap();
+        }
+        drop(db);
+
+        let (_db, validated) = StateDb::open_existing_validated(&fixture.0).unwrap();
+        assert_eq!(validated.meta.schema, STATE_VERSION);
+        assert_eq!(validated.meta.config_revision, CONFIG_REVISION);
+        assert_eq!(validated.meta.session_end_ns, 123);
+        assert_eq!(validated.meta.fingerprint, fingerprint());
+        assert_eq!(validated.meta.target, target());
+        assert_eq!(
+            validated.files,
+            vec![(
+                "a".into(),
+                crate::VerifiedRow {
+                    rec: crate::VerifiedRec {
+                        size: 1,
+                        mtime_ns: -9,
+                    },
+                    subsystem: "en-us".into(),
+                }
+            )]
+        );
+        assert_eq!(
+            validated.manifests,
+            vec![crate::ManifestIdentity {
+                family: crate::ManifestFamily::Chunk,
+                subsystem: "en-us".into(),
+                digest: "build=7".into(),
+            }]
+        );
     }
 }

@@ -32,11 +32,11 @@ use girpr_fast_resume::{
 #[cfg(test)]
 use identity::DEPRECATED_HASH_UNAVAILABLE;
 use identity::carried_identity;
+pub(crate) use identity::record_failure;
 pub use identity::{
     carried_manifest_identities, fingerprint_of, identity_differences, manifest_roll_of,
     target_identity_of,
 };
-pub(crate) use identity::{is_unusable_record, record_failure};
 pub use observations::{ManifestObservations, TargetObservations, manifest_observations_of};
 pub use recorder::VerifiedFile;
 #[cfg(test)]
@@ -304,8 +304,8 @@ pub fn prepare(ctx: &RunCtx) -> Result<Session, RunFailure> {
         fresh(session, current)
     }
 
-    let db = match StateDb::open_existing(&ctx.game_dir) {
-        Ok(db) => db,
+    let (db, validated) = match StateDb::open_existing_validated(&ctx.game_dir) {
+        Ok(opened) => opened,
         Err(StateError::Io(e)) if e.kind() == io::ErrorKind::NotFound => {
             // `--fast-resume` starts fresh; under `--resume` the file vanished
             // between `into_ctx` and here, which is worth a warning but is not
@@ -378,40 +378,13 @@ pub fn prepare(ctx: &RunCtx) -> Result<Session, RunFailure> {
         }
     };
 
-    // One read of the opened record, mapped like the open above: the rows
-    // on success; warn + drop the handle + discard-and-fresh for an
-    // unusable record under `--fast-resume`; the record-kept failure
-    // otherwise. The context named at each call site is the read's part of
-    // that failure's message.
-    macro_rules! read_or_discard {
-        ($read:expr, $context:literal) => {
-            match $read {
-                Ok(rows) => rows,
-                Err(e) if ctx.fast_resume && is_unusable_record(&e) => {
-                    tracing::warn!(
-                        path = %session.state_path.display(),
-                        error = %e,
-                        "discarded the fast-resume record: the database could not be decoded"
-                    );
-                    drop(db);
-                    return discard_fresh(session, current);
-                }
-                Err(e) => {
-                    return Err(record_failure(
-                        format!("{} at {}: {e}", $context, session.state_path.display()),
-                        &e,
-                    ));
-                }
-            }
-        };
-    }
-
-    // The open already decoded every row, so a failure here is a race (the
-    // file changed under the shared sidecar) or a storage failure. An
-    // unusable-record failure still takes the `--fast-resume` discard path
-    // below; a genuine I/O failure keeps the write class either way and
-    // keeps the record.
-    let meta_rows = read_or_discard!(db.read_meta(), "cannot read the fast-resume record");
+    // The open validated the record and returned the rows it decoded, so
+    // this session works from that one snapshot instead of reading the
+    // record again. The handle stays open until the rows are taken, holding
+    // the shared sidecar against a writer in the meantime; every failure to
+    // decode the record already surfaced at the open above, under the same
+    // discard-or-keep classification.
+    let meta_rows = validated.meta;
 
     if ctx.fast_resume {
         let differences = current.differences(&meta_rows.fingerprint);
@@ -439,24 +412,20 @@ pub fn prepare(ctx: &RunCtx) -> Result<Session, RunFailure> {
         }
     }
 
-    let files = read_or_discard!(
-        db.snapshot_files(),
-        "cannot read verified rows from the fast-resume record"
-    )
-    .into_iter()
-    .map(|(rel, row)| VerifiedFile {
-        rel,
-        rec: row.rec,
-        subsystem: row.subsystem,
-    })
-    .collect();
-    // Load the manifest identities from the same open handle, before the
-    // shared sidecar is dropped. The plan phase compares these with fresh
-    // identities to invalidate one manifest's rows without dropping the rest.
-    let manifests = read_or_discard!(
-        db.snapshot_manifests(),
-        "cannot read manifest identities from the fast-resume record"
-    );
+    let files = validated
+        .files
+        .into_iter()
+        .map(|(rel, row)| VerifiedFile {
+            rel,
+            rec: row.rec,
+            subsystem: row.subsystem,
+        })
+        .collect();
+    // The manifest identities came from the same validated snapshot, before
+    // the shared sidecar is dropped. The plan phase compares these with
+    // fresh identities to invalidate one manifest's rows without dropping
+    // the rest.
+    let manifests = validated.manifests;
     // Close the shared sidecar before any later writer needs the exclusive one.
     drop(db);
 
