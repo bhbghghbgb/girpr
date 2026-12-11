@@ -361,62 +361,8 @@ pub async fn fetch(ctx: &RunCtx, game_dir: &Path) -> Result<Meta, RunFailure> {
 
     let reads = spawn_local_reads(ctx, game_dir, &config);
 
-    // 4. Second server wave: the latest build is fatal; the local one only
-    // feeds chunk reuse (S2). A missing local version, or a server that no
-    // longer serves that tag (retcode -202), just means more downloads — never
-    // a wrong result. The latest call is primary, so a local-build retry
-    // schedule is cancelled when the latest call fails.
-    let local_build_fut = async {
-        match local_version.as_deref() {
-            Some(lv) => Some(hyp.chunk_build(&branch, Some(lv)).await),
-            None => None,
-        }
-    };
-    let (latest_result, local_pending) =
-        settle_primary(hyp.chunk_build(&branch, None), local_build_fut).await;
-    let latest_build = match latest_result
-        .context("getBuild(latest)")
-        .map_err(RunFailure::metadata)
-    {
-        Ok(build) => match build.tag_mismatch(&latest) {
-            Some(declared) => {
-                drain(reads.ignore).await;
-                drain(reads.blacklist).await;
-                drain(reads.audio).await;
-                return Err(RunFailure::metadata(anyhow::anyhow!(
-                    "getBuild(latest) answered tag {declared:?}, but the branch requested {latest:?}"
-                )));
-            }
-            None => build,
-        },
-        Err(failure) => {
-            drain(reads.ignore).await;
-            drain(reads.blacklist).await;
-            drain(reads.audio).await;
-            return Err(failure);
-        }
-    };
-    let local_build = match (local_version.as_deref(), local_pending.wait().await) {
-        (Some(lv), Some(Ok(b))) => {
-            // A local build is only a reuse optimization. A response whose own
-            // tag names a different build is not the local one, so treat it
-            // like an unavailable lookup rather than failing the run.
-            if let Some(declared) = b.tag_mismatch(lv) {
-                tracing::warn!(
-                    "local build answered tag {declared:?}, not the local version {lv:?}; full-fetch fallback"
-                );
-                None
-            } else {
-                tracing::info!("local build manifest loaded for dedup (tag={lv})");
-                Some(b)
-            }
-        }
-        (_, Some(Err(e))) => {
-            tracing::warn!("local build unavailable ({e}); full-fetch fallback");
-            None
-        }
-        _ => None,
-    };
+    let (latest_build, local_build, reads) =
+        fetch_builds(&hyp, &branch, &latest, &local_version, reads).await?;
 
     // Await every read before classifying, so one failing read does not leave
     // its siblings detached. The order below keeps the existing precedence.
@@ -535,6 +481,75 @@ fn spawn_local_reads(ctx: &RunCtx, game_dir: &Path, config: &GameConfig) -> Loca
         blacklist: blacklist_read,
         audio: audio_read,
     }
+}
+
+/// Fetch the latest build (fatal) and the local build (best-effort) as
+/// one wave. On failure the pending local reads are drained here, so no
+/// read is left detached; on success they are handed back still running.
+async fn fetch_builds(
+    hyp: &HypClient,
+    branch: &GameBranchPackage,
+    latest: &str,
+    local_version: &Option<String>,
+    reads: LocalReads,
+) -> Result<(ChunkBuild, Option<ChunkBuild>, LocalReads), RunFailure> {
+    // 4. Second server wave: the latest build is fatal; the local one only
+    // feeds chunk reuse (S2). A missing local version, or a server that no
+    // longer serves that tag (retcode -202), just means more downloads — never
+    // a wrong result. The latest call is primary, so a local-build retry
+    // schedule is cancelled when the latest call fails.
+    let local_build_fut = async {
+        match local_version.as_deref() {
+            Some(lv) => Some(hyp.chunk_build(branch, Some(lv)).await),
+            None => None,
+        }
+    };
+    let (latest_result, local_pending) =
+        settle_primary(hyp.chunk_build(branch, None), local_build_fut).await;
+    let latest_build = match latest_result
+        .context("getBuild(latest)")
+        .map_err(RunFailure::metadata)
+    {
+        Ok(build) => match build.tag_mismatch(latest) {
+            Some(declared) => {
+                drain(reads.ignore).await;
+                drain(reads.blacklist).await;
+                drain(reads.audio).await;
+                return Err(RunFailure::metadata(anyhow::anyhow!(
+                    "getBuild(latest) answered tag {declared:?}, but the branch requested {latest:?}"
+                )));
+            }
+            None => build,
+        },
+        Err(failure) => {
+            drain(reads.ignore).await;
+            drain(reads.blacklist).await;
+            drain(reads.audio).await;
+            return Err(failure);
+        }
+    };
+    let local_build = match (local_version.as_deref(), local_pending.wait().await) {
+        (Some(lv), Some(Ok(b))) => {
+            // A local build is only a reuse optimization. A response whose own
+            // tag names a different build is not the local one, so treat it
+            // like an unavailable lookup rather than failing the run.
+            if let Some(declared) = b.tag_mismatch(lv) {
+                tracing::warn!(
+                    "local build answered tag {declared:?}, not the local version {lv:?}; full-fetch fallback"
+                );
+                None
+            } else {
+                tracing::info!("local build manifest loaded for dedup (tag={lv})");
+                Some(b)
+            }
+        }
+        (_, Some(Err(e))) => {
+            tracing::warn!("local build unavailable ({e}); full-fetch fallback");
+            None
+        }
+        _ => None,
+    };
+    Ok((latest_build, local_build, reads))
 }
 
 #[cfg(test)]
