@@ -157,7 +157,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 36 | Typed errors for the http/async-join string returns and the app sibling | F10 | done | Reviewed and accepted as-is; placement deviations confirmed, FU-18 guard intact |
 | 37 | Trim repeated rationale in manifests, lib.rs docs, nextest config | F11 | done | Reviewed; docs-only audit passes, two wording defects fixed in review |
 | 38 | Trim repeated paragraphs and stale archaeology in hot files | F11 | done | Reviewed; functional identity verified, one pointer fix in review |
-| 39 | Trim derived markdown to links plus diagram-only content | F11 | pending | Docs only |
+| 39 | Trim derived markdown to links plus diagram-only content | F11 | pending review | REPAIR_FLOW trimmed + absorbed repoints done; DESIGN-NOTES largely non-trim deliberate |
 
 ## Checkpoints
 
