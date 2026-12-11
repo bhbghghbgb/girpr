@@ -100,7 +100,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 25 | God-struct conversions and long parameter lists | F5 | done | Reviewed; all gate verdicts confirmed, one doc fix in review |
 | 26 | Shared redb batched-write leaf for fast-resume and girsync-cache | F2 | done | Reviewed; equivalence verified row-by-row, three small fixes in review |
 | 27 | Split capture test-support by concern | F7 | done | Reviewed and accepted as-is; public surface identical, bundle-key change safe |
-| 28 | Split sync-cache open.rs registries from init | F7 | pending | Move-only |
+| 28 | Split sync-cache open.rs registries from init | F7 | pending review | Move-only split done (registries/retain/meta); suites identical |
 | 29 | Restructure capture emit/index.rs | F7 | pending | Move-only |
 | 30 | Delete the redundant AppendFile wrapper; hash Sink consistency | F7 | pending | |
 | 31 | Shared log-initialization skeleton in the log leaf | F7 | pending | Log bytes are contract |
