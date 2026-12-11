@@ -74,6 +74,13 @@ commit references, spawning-mechanism notes, or machine-local data
   gircap-hash zstd_decompress_from String errors (seam:
   ChunkDecodeError::Decode detail). PatchOutcome reuse strings stay
   artifact data by design (dropped candidate).
+- Typed-error absorptions from checkpoint 27 (standing notes, no FU
+  rows): task 36 also absorbs carrying typed ApiError through
+  manifest fetch_all/map_concurrently (needs the http signature
+  generalization) and typing ApiError::Shape details at
+  capture/verify/validate_entry_paths/pair_sides. dump.rs InvalidInput
+  io errors dropped as candidate (io boundary is the contract).
+  FU-18 operator decision must be taken at/before task 36 kickoff.
 - Opportunistic doc absorption: fast-resume lib doc still says an edit
   "leaves redb and postcard cached" (now via the redb-batch leaf);
   one-line touch-up at any future fast-resume doc pass, else drop.
@@ -122,7 +129,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 31 | Shared log-initialization skeleton in the log leaf | F7 | done | Reviewed; specs verified per program, two small fixes in review |
 | 32 | Reuse the chunk-layout cursor in capture Layout::of | F8, F12 | done | Reviewed and accepted as-is; partial-by-proof stands (materialize sorts by offset, assemble_side does not — verdict unchanged) |
 | 33 | Typed errors for capture assemble | F10 | done | Reviewed and accepted as-is; every Display template audited byte-identical |
-| 34 | Typed errors for capture manifest | F10 | pending review | ManifestError done incl. validate_arithmetic absorption; Display claimed identical |
+| 34 | Typed errors for capture manifest | F10 | done | Reviewed and accepted as-is; all 7 Display templates audited byte-identical |
 | 35 | Typed errors for capture verify/blobs | F10 | pending | Display bytes pinned |
 | 36 | Typed errors for the http/async-join string returns and the app sibling | F10 | pending | |
 | 37 | Trim repeated rationale in manifests, lib.rs docs, nextest config | F11 | pending | Docs only |
@@ -159,7 +166,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 24 | 31 | done | Accepted after reviewer fixes; absorbed doc fix landed |
 | 25 | 32 | done | Accepted with no fix commits; remainder dropped as proven non-equivalent |
 | 26 | 33 | done | Accepted with no fix commits; follow-ups absorbed into 34–36 |
-| 27 | 34 | pending | One typed-error subsystem |
+| 27 | 34 | done | Accepted with no fix commits; task-36 absorptions recorded in standing notes |
 | 28 | 35 | pending | One typed-error subsystem |
 | 29 | 36 | pending | String-error leftovers |
 | 30 | 37 | pending | Docs trim |
