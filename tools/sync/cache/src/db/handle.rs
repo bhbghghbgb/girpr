@@ -1,32 +1,9 @@
 //! The [`Handle`] enum: the redb handle a [`super::CacheDb`] wraps,
 //! read/write or read-only.
 
-use redb::{Database, ReadTransaction, ReadableDatabase, TransactionError};
+use girpr_redb_batch::ReadableDb;
+use redb::{Database, ReadTransaction, TransactionError};
 use std::sync::Arc;
-
-/// The slice of redb's `ReadableDatabase` this crate needs.
-///
-/// redb 5 sealed `ReadableDatabase`, so a type outside the crate can no longer
-/// implement it. This local trait keeps the same read-only surface over the
-/// three handles the crate reads through: a writable [`Database`], a
-/// [`redb::ReadOnlyDatabase`], and the [`Handle`] enum that erases the
-/// difference. The two redb types delegate to their sealed-trait methods;
-/// `Handle` dispatches to whichever variant it holds.
-pub(crate) trait ReadableCache {
-    fn begin_read(&self) -> Result<ReadTransaction, TransactionError>;
-}
-
-impl ReadableCache for Database {
-    fn begin_read(&self) -> Result<ReadTransaction, TransactionError> {
-        ReadableDatabase::begin_read(self)
-    }
-}
-
-impl ReadableCache for redb::ReadOnlyDatabase {
-    fn begin_read(&self) -> Result<ReadTransaction, TransactionError> {
-        ReadableDatabase::begin_read(self)
-    }
-}
 
 /// The redb handle a [`super::CacheDb`] wraps.
 ///
@@ -51,11 +28,11 @@ impl Handle {
     }
 }
 
-impl ReadableCache for Handle {
+impl ReadableDb for Handle {
     fn begin_read(&self) -> Result<ReadTransaction, TransactionError> {
         match self {
-            Handle::Writable(d) => ReadableCache::begin_read(d.as_ref()),
-            Handle::ReadOnly(d) => ReadableCache::begin_read(d),
+            Handle::Writable(d) => ReadableDb::begin_read(d.as_ref()),
+            Handle::ReadOnly(d) => ReadableDb::begin_read(d),
         }
     }
 }

@@ -25,10 +25,10 @@ all = "warn"
 # The hash cache file itself; pinned to the version the byte contract was
 # validated against (the sidecar lock keeps fail-fast open behaviour).
 redb = { workspace = true }
-# The positional wire codec for the two cache rows. Only the serde-based
-# `to_extend` / `take_from_bytes` helpers are used, so the default heapless/cobs
-# surface is not needed; serde's `std` supplies String/Vec.
-postcard = { workspace = true, default-features = false }
+# The shared batched-write state machine, the marked postcard row framing
+# and the sidecar-lock mechanics. The leaf owns `redb`/`postcard`; this
+# crate keeps its schema, tables, row types and error wording.
+girpr-redb-batch = { path = "../../../crates/redb-batch" }
 # The shared claim primitive owns the working name's unique creation and its
 # cleanup; this crate still owns the copy/flush/publish steps and its record
 # protocol.

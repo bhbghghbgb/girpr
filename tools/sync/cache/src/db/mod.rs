@@ -15,4 +15,5 @@ pub use cachedb::{CacheDb, EntriesSnapshot, begin_row_capture, take_row_capture}
 // write handle: the batch is not a second reading of the table, it is the same
 // reading of it.
 pub(super) use cachedb::visit_entry_keys;
-pub(super) use handle::{Handle, ReadableCache};
+pub(super) use girpr_redb_batch::ReadableDb;
+pub(super) use handle::Handle;

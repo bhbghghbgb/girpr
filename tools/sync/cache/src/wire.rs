@@ -38,43 +38,47 @@
 //! open that finds nothing to rewrite leaves the bare row as it was, and
 //! reading it back keeps working.
 
-use anyhow::{Context, Result, bail};
+use anyhow::Result;
+use girpr_redb_batch::RowError;
 
 use super::schema::{FileRec, Meta};
 
 /// The record format marker, bumped when the `postcard` layout changes. A
 /// different value is refused rather than decoded under the wrong assumptions.
-const FMT_V2: u8 = 2;
+/// Only the tests name it now; production reads it through the leaf.
+#[cfg(test)]
+const FMT_V2: u8 = girpr_redb_batch::FORMAT_MARKER;
 
 /// Encode one record: the format marker, then the positional fields.
 pub(super) fn encode_rec(rec: &FileRec) -> Result<Vec<u8>> {
-    let mut v = Vec::with_capacity(19 + rec.hashes.len() * 24);
-    v.push(FMT_V2);
-    // `to_extend` appends to the Vec, so the marker stays at byte zero and the
-    // serde fields follow it in declaration order.
-    postcard::to_extend(rec, v).context("encode cache record")
+    girpr_redb_batch::encode_row_with_capacity(rec, 19 + rec.hashes.len() * 24).map_err(|e| {
+        match e {
+            RowError::Encode(e) => anyhow::Error::new(e).context("encode cache record"),
+            // The encoder above only ever fails by failing to serialize.
+            other => anyhow::anyhow!("encode cache record: {other}"),
+        }
+    })
 }
 
 /// Decode one record, refusing a foreign format, truncation and trailing bytes.
 pub(super) fn decode_rec(bytes: &[u8]) -> Result<FileRec> {
-    let (fmt, rest) = bytes.split_first().context("truncated cache entry")?;
-    if *fmt != FMT_V2 {
-        bail!("unsupported entry format {fmt}");
-    }
-    let (rec, trailing) = postcard::take_from_bytes(rest).context("decode cache record")?;
-    if !trailing.is_empty() {
-        bail!("trailing bytes in cache entry");
-    }
-    Ok(rec)
+    girpr_redb_batch::decode_row(bytes).map_err(|e| match e {
+        RowError::Empty => anyhow::anyhow!("truncated cache entry"),
+        RowError::UnsupportedFormat(fmt) => anyhow::anyhow!("unsupported entry format {fmt}"),
+        RowError::Decode(e) => anyhow::Error::new(e).context("decode cache record"),
+        RowError::Trailing(_) => anyhow::anyhow!("trailing bytes in cache entry"),
+        RowError::Encode(_) => anyhow::anyhow!("decode cache record"),
+    })
 }
 
 /// Encode the `meta` row: the format marker, then the positional fields.
 /// Serializing these two fixed fields into a growable `Vec` cannot fail.
-#[allow(clippy::expect_used)] // serializing two fixed fields into a Vec cannot fail
 pub(super) fn encode_meta(m: &Meta) -> Vec<u8> {
-    let mut v = Vec::with_capacity(8);
-    v.push(FMT_V2);
-    postcard::to_extend(m, v).expect("serialize cache meta")
+    match girpr_redb_batch::encode_row_with_capacity(m, 8) {
+        Ok(bytes) => bytes,
+        Err(RowError::Encode(e)) => panic!("serialize cache meta: {e:?}"),
+        Err(e) => panic!("serialize cache meta: {e:?}"),
+    }
 }
 
 /// Decode the `meta` row, refusing truncation and trailing bytes.
@@ -84,19 +88,15 @@ pub(super) fn encode_meta(m: &Meta) -> Vec<u8> {
 /// version gate above this decoder is what then decides whether the version
 /// it claims is one this build accepts.
 pub(super) fn decode_meta(bytes: &[u8]) -> Result<Meta> {
-    let (fmt, rest) = bytes.split_first().context("truncated cache meta")?;
-    let body = if *fmt == FMT_V2 { rest } else { bytes };
-    decode_meta_body(body)
-}
-
-/// Decode one bare `Meta` — the marked row's payload, and the whole of a
-/// legacy bare row — refusing truncation and trailing bytes.
-fn decode_meta_body(bytes: &[u8]) -> Result<Meta> {
-    let (m, trailing) = postcard::take_from_bytes(bytes).context("decode cache meta")?;
-    if !trailing.is_empty() {
-        bail!("corrupt cache meta ({} trailing bytes)", trailing.len());
-    }
-    Ok(m)
+    girpr_redb_batch::decode_row_or_bare(bytes).map_err(|e| match e {
+        RowError::Empty => anyhow::anyhow!("truncated cache meta"),
+        RowError::Decode(e) => anyhow::Error::new(e).context("decode cache meta"),
+        RowError::Trailing(n) => anyhow::anyhow!("corrupt cache meta ({n} trailing bytes)"),
+        RowError::UnsupportedFormat(fmt) => {
+            anyhow::anyhow!("unsupported cache meta format {fmt}")
+        }
+        RowError::Encode(_) => anyhow::anyhow!("decode cache meta"),
+    })
 }
 
 #[cfg(test)]

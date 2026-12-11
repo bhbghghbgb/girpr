@@ -122,8 +122,9 @@ use tracing::{info, trace, warn};
 use crate::helpers;
 use crate::helpers::ts_now;
 
-use super::db::{CacheDb, ReadableCache, redb_builder};
-use super::lock::{TryLock, acquire as acquire_lock};
+use girpr_redb_batch::lock::{SidecarLock as TryLock, try_lock_sidecar};
+
+use super::db::{CacheDb, ReadableDb, redb_builder};
 use super::schema::{CACHE_VERSION, FileRec, Meta, PREVIOUS_READABLE_VERSION};
 use super::wire::decode_meta;
 use super::{META_KEY, META_TBL};
@@ -311,7 +312,7 @@ pub fn open_db(db_path: &Path, case_sensitive: bool, mode: CacheOpen) -> Result<
             // touching the cache: a run that meets another holder is refused
             // at once here, rather than blocking inside redb's byte-range lock
             // (on Windows a whole-file holder covers redb's query byte).
-            let lock = match acquire_lock(db_path, false)
+            let lock = match try_lock_sidecar(db_path, false, true)
                 .with_context(|| format!("take the lock of cache {}", db_path.display()))?
             {
                 TryLock::Held(file) => Some(file),
@@ -320,7 +321,9 @@ pub fn open_db(db_path: &Path, case_sensitive: bool, mode: CacheOpen) -> Result<
                      is src or dst the same folder, or another girsync run active?",
                     db_path.display()
                 ),
-                TryLock::Unsupported => None,
+                // A creating acquire never answers Absent; if it somehow
+                // did, there is no marker to hold, as with Unsupported.
+                TryLock::Unsupported | TryLock::Absent => None,
             };
             if ignore_cache && db_path.exists() {
                 if backup_first {
@@ -403,7 +406,7 @@ pub fn open_db(db_path: &Path, case_sensitive: bool, mode: CacheOpen) -> Result<
             }
             // An observer takes the sidecar shared: it coexists with other
             // readers but is refused while a writer holds the cache.
-            let lock = match acquire_lock(db_path, true)
+            let lock = match try_lock_sidecar(db_path, true, true)
                 .with_context(|| format!("take the lock of cache {}", db_path.display()))?
             {
                 TryLock::Held(file) => Some(file),
@@ -411,7 +414,9 @@ pub fn open_db(db_path: &Path, case_sensitive: bool, mode: CacheOpen) -> Result<
                     "cache {} is open by another run (its lock is held)",
                     db_path.display()
                 ),
-                TryLock::Unsupported => None,
+                // A creating acquire never answers Absent; if it somehow
+                // did, there is no marker to hold, as with Unsupported.
+                TryLock::Unsupported | TryLock::Absent => None,
             };
             let db = open_read_only(db_path)?;
             let Some(meta) = read_meta(&db)? else {
@@ -1271,7 +1276,7 @@ pub(super) fn read_meta_bytes(txn: &redb::ReadTransaction) -> Result<Option<Vec<
 }
 
 /// The `meta` row, or `None` when the table or the key is absent.
-pub(super) fn read_meta(db: &impl ReadableCache) -> Result<Option<Meta>> {
+pub(super) fn read_meta(db: &impl ReadableDb) -> Result<Option<Meta>> {
     let txn = db.begin_read().context("begin read (meta)")?;
     match read_meta_bytes(&txn)? {
         None => Ok(None),
@@ -2041,7 +2046,9 @@ mod tests {
         std::fs::write(&db, b"the cache bytes").unwrap();
 
         // Another run holds the cache's sidecar lock.
-        let TryLock::Held(_held) = acquire_lock(&db, false).expect("the lock can be taken") else {
+        let TryLock::Held(_held) =
+            try_lock_sidecar(&db, false, true).expect("the lock can be taken")
+        else {
             panic!("another run took the lock first");
         };
 
@@ -2088,7 +2095,9 @@ mod tests {
 
         // Another run holds the cache's sidecar, whatever the cache's own
         // permissions say.
-        let TryLock::Held(_held) = acquire_lock(&db, false).expect("the lock can be taken") else {
+        let TryLock::Held(_held) =
+            try_lock_sidecar(&db, false, true).expect("the lock can be taken")
+        else {
             panic!("another run took the lock first");
         };
 

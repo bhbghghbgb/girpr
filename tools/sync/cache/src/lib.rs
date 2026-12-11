@@ -46,7 +46,6 @@
 //! | `write` | [`CacheWrite`]: batched mutations and when they commit |
 //! | `open` | [`open_db`], the backups and snapshots, and the free functions over a handle |
 //! | `backup` | the partial-write/link/claim mechanics behind the backups and snapshots |
-//! | `lock` | the sidecar lock that marks a run in progress for a folder |
 //! | `hash` | the digest vocabulary (algorithm names and row storage) the wire format pins |
 //! | `helpers` | the timestamp, copy and file-identity helpers the subsystems share |
 
@@ -54,7 +53,6 @@ mod backup;
 mod db;
 pub mod hash;
 mod helpers;
-mod lock;
 mod open;
 mod schema;
 mod wire;
@@ -89,7 +87,7 @@ pub use write::{COMMIT_BATCH, COMMIT_BYTES, COMMIT_INTERVAL, CacheWrite, CommitL
 /// user's tree. This is only for a cache path that is private to the caller —
 /// a caller-private temporary — never for a live cache another run may lock.
 pub fn remove_lock_sidecar(db_path: &Path) -> std::io::Result<()> {
-    match std::fs::remove_file(lock::path_for(db_path)) {
+    match std::fs::remove_file(girpr_redb_batch::sidecar_path(db_path)) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e),

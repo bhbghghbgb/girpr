@@ -12,89 +12,29 @@
 //! [`CommitPolicy`].
 
 use anyhow::{Context, Result};
+use girpr_redb_batch::{BatchError, BatchWrite};
 use redb::{Database, ReadableTable};
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
-use tracing::trace;
+#[cfg(test)]
+use std::time::Duration;
 
 use super::ENTRIES;
 use super::schema::FileRec;
 use super::wire::{decode_rec, encode_rec};
 
-/// How many mutations a [`CacheWrite`] batches before committing, so
-/// interrupted runs keep their progress without an fsync per file.
-pub const COMMIT_BATCH: usize = 50;
+pub(crate) use girpr_redb_batch::CommitPolicy;
+pub use girpr_redb_batch::{COMMIT_BATCH, COMMIT_BYTES, COMMIT_INTERVAL, CommitLimits};
 
-/// How much file content (sum of `FileRec.size` on `put`) a [`CacheWrite`]
-/// batches before committing. Bounds re-hash work lost to interruption when
-/// a few huge files dominate a scan.
-pub const COMMIT_BYTES: u64 = 256 * 1024 * 1024;
-
-/// How long a [`CacheWrite`] goes between commits at most. Bounds progress
-/// lost to interruption when hashing is slow (large files) and mutations
-/// are infrequent.
-pub const COMMIT_INTERVAL: Duration = Duration::from_secs(5);
-
-/// Periodic-commit thresholds for [`CacheWrite`]; see the `COMMIT_*`
-/// constants for the defaults.
-#[derive(Clone, Copy, Debug)]
-pub struct CommitLimits {
-    /// Commit after this many `put`/`remove` calls.
-    pub max_ops: usize,
-    /// Commit after this many bytes of `put` file content.
-    pub max_bytes: u64,
-    /// Commit if this much wall time passed since the last commit.
-    pub max_interval: Duration,
-}
-
-impl Default for CommitLimits {
-    fn default() -> Self {
-        Self {
-            max_ops: COMMIT_BATCH,
-            max_bytes: COMMIT_BYTES,
-            max_interval: COMMIT_INTERVAL,
-        }
-    }
-}
-
-/// A write's commit policy: the thresholds it batches to, and the durability
-/// every transaction of it commits with.
-///
-/// **The policy is resolved once, when the write starts.** The thresholds are
-/// the caller's — the production defaults, or an explicit
-/// [`CommitLimits`] from `begin_write_with` — and the durability is always
-/// [`redb::Durability::Immediate`]: no environment variable and no caller
-/// choice can turn a commit into an undurable one. One constructor fixes
-/// both halves at the one moment the handle opens, so the two cannot
-/// disagree about when they were decided.
-///
-/// **The policy does not change under a running write.** A handle keeps the
-/// policy it opened with, and every transaction it commits — including the
-/// ones it opens after a threshold trips — commits under it, so a run's
-/// cache is never half durable and half not.
-pub(crate) struct CommitPolicy {
-    /// The thresholds a batched write commits on.
-    limits: CommitLimits,
-    /// The durability every transaction of the write commits with.
-    durability: redb::Durability,
-}
-
-impl CommitPolicy {
-    /// The policy of a write whose thresholds the caller chose.
-    ///
-    /// The durability is always [`redb::Durability::Immediate`]; it is fixed
-    /// here, with the thresholds, so a write's whole policy is decided in
-    /// one place.
-    pub(crate) fn with_limits(limits: CommitLimits) -> Self {
-        Self {
-            limits,
-            durability: redb::Durability::Immediate,
-        }
-    }
-
-    /// The durability every transaction of this write commits with.
-    pub(crate) fn durability(&self) -> redb::Durability {
-        self.durability
+/// This crate's wording for a batched-write failure out of the shared
+/// state machine. `commit_context` is the call site's own commit point:
+/// an automatic threshold flush commits a *batch*, the final commit
+/// commits the *cache*.
+fn corrupt(e: BatchError, commit_context: &'static str) -> anyhow::Error {
+    match e {
+        BatchError::BeginWrite(e) => anyhow::Error::new(e).context("begin write"),
+        BatchError::SetDurability(e) => anyhow::Error::new(e).context("set cache write durability"),
+        BatchError::Commit(e) => anyhow::Error::new(e).context(commit_context),
+        BatchError::TxnGone => anyhow::anyhow!("write txn gone"),
     }
 }
 
@@ -105,52 +45,26 @@ impl CommitPolicy {
 /// [`commit`](CacheWrite::commit). Reads see the handle's own pending writes, so a
 /// write is visible to the writer before it is visible to anyone else.
 pub struct CacheWrite<'a> {
-    db: &'a Database,
-    txn: Option<redb::WriteTransaction>,
-    policy: CommitPolicy,
-    pub(super) dirty: usize,
-    pub(super) bytes_since_commit: u64,
-    last_commit: Instant,
+    batch: BatchWrite<'a>,
 }
 
 impl<'a> CacheWrite<'a> {
     pub(super) fn new(db: &'a Database) -> Result<Self> {
-        Self::with_policy(db, CommitPolicy::with_limits(CommitLimits::default()))
+        Self::with_limits(db, CommitLimits::default())
     }
 
     pub(super) fn with_limits(db: &'a Database, limits: CommitLimits) -> Result<Self> {
-        Self::with_policy(db, CommitPolicy::with_limits(limits))
-    }
-
-    fn with_policy(db: &'a Database, policy: CommitPolicy) -> Result<Self> {
-        let mut w = Self {
-            db,
-            txn: None,
-            policy,
-            dirty: 0,
-            bytes_since_commit: 0,
-            last_commit: Instant::now(),
-        };
-        let txn = w.begin_txn()?;
-        w.txn = Some(txn);
-        Ok(w)
-    }
-
-    /// Open a write transaction under this handle's policy.
-    ///
-    /// **Every transaction a handle opens goes through here**, so the policy
-    /// is applied once and cannot be re-read by accident: the handle's
-    /// transactions all commit the same way, whichever of them opened the
-    /// write.
-    fn begin_txn(&mut self) -> Result<redb::WriteTransaction> {
-        let mut txn = self.db.begin_write().context("begin write")?;
-        txn.set_durability(self.policy.durability)
-            .context("set cache write durability")?;
-        Ok(txn)
+        Ok(Self {
+            batch: BatchWrite::with_limits_and_trace(db, limits, "cache batch committed")
+                .map_err(|e| corrupt(e, "commit cache batch"))?,
+        })
     }
 
     pub fn get(&self, rel: &str) -> Result<Option<FileRec>> {
-        let txn = self.txn.as_ref().context("write txn gone")?;
+        let txn = self
+            .batch
+            .txn()
+            .map_err(|e| corrupt(e, "commit cache batch"))?;
         let tbl = txn.open_table(ENTRIES).context("open entries table")?;
         match tbl.get(rel).context("cache get")? {
             None => Ok(None),
@@ -161,29 +75,39 @@ impl<'a> CacheWrite<'a> {
     pub fn put(&mut self, rel: &str, rec: &FileRec) -> Result<()> {
         let bytes = encode_rec(rec)?;
         {
-            let txn = self.txn.as_mut().context("write txn gone")?;
+            let txn = self
+                .batch
+                .txn_mut()
+                .map_err(|e| corrupt(e, "commit cache batch"))?;
             let mut tbl = txn.open_table(ENTRIES).context("open entries table")?;
             tbl.insert(rel, bytes.as_slice()).context("cache put")?;
         }
-        self.dirty += 1;
         // Dirs carry no content; only file payload counts toward the byte
         // trigger (remove() has no size to account, so it counts ops only).
-        self.bytes_since_commit = self.bytes_since_commit.saturating_add(rec.size);
-        self.maybe_commit()
+        self.batch
+            .note_op(rec.size)
+            .map_err(|e| corrupt(e, "commit cache batch"))
     }
 
     pub fn remove(&mut self, rel: &str) -> Result<()> {
         {
-            let txn = self.txn.as_mut().context("write txn gone")?;
+            let txn = self
+                .batch
+                .txn_mut()
+                .map_err(|e| corrupt(e, "commit cache batch"))?;
             let mut tbl = txn.open_table(ENTRIES).context("open entries table")?;
             tbl.remove(rel).context("cache remove")?;
         }
-        self.dirty += 1;
-        self.maybe_commit()
+        self.batch
+            .note_op(0)
+            .map_err(|e| corrupt(e, "commit cache batch"))
     }
 
     pub fn load_all(&self) -> Result<HashMap<String, FileRec>> {
-        let txn = self.txn.as_ref().context("write txn gone")?;
+        let txn = self
+            .batch
+            .txn()
+            .map_err(|e| corrupt(e, "commit cache batch"))?;
         let tbl = txn.open_table(ENTRIES).context("open entries table")?;
         let mut map = HashMap::new();
         for kv in tbl.iter().context("iterate cache")? {
@@ -201,7 +125,10 @@ impl<'a> CacheWrite<'a> {
     /// transaction's own pending writes, exactly as `load_all` does, because
     /// both read the same transaction.
     pub fn load_keys(&self) -> Result<Vec<String>> {
-        let txn = self.txn.as_ref().context("write txn gone")?;
+        let txn = self
+            .batch
+            .txn()
+            .map_err(|e| corrupt(e, "commit cache batch"))?;
         let tbl = txn.open_table(ENTRIES).context("open entries table")?;
         let mut keys = Vec::new();
         for kv in tbl.iter().context("iterate cache")? {
@@ -231,44 +158,12 @@ impl<'a> CacheWrite<'a> {
     /// **The read is not a counted one.** The counter belongs to the read
     /// handles, and this handle reads in its own write transaction.
     pub fn visit_keys(&self, f: impl FnMut(&str) -> Result<()>) -> Result<()> {
-        let txn = self.txn.as_ref().context("write txn gone")?;
+        let txn = self
+            .batch
+            .txn()
+            .map_err(|e| corrupt(e, "commit cache batch"))?;
         let tbl = txn.open_table(ENTRIES).context("open entries table")?;
         crate::db::visit_entry_keys(&tbl, f)
-    }
-
-    fn maybe_commit(&mut self) -> Result<()> {
-        // The time check runs on mutation, i.e. right after the (possibly
-        // minutes-long) hash that produced this put — exactly when the
-        // backlog of uncommitted work is largest.
-        if self.dirty >= self.policy.limits.max_ops
-            || self.bytes_since_commit >= self.policy.limits.max_bytes
-            || self.last_commit.elapsed() >= self.policy.limits.max_interval
-        {
-            self.flush_txn()?;
-        }
-        Ok(())
-    }
-
-    fn flush_txn(&mut self) -> Result<()> {
-        let ops = self.dirty;
-        let bytes = self.bytes_since_commit;
-        let elapsed = self.last_commit.elapsed();
-        let txn = self.txn.take().context("write txn gone")?;
-        txn.commit().context("commit cache batch")?;
-        // The next transaction is this handle's own: it commits under the
-        // policy the handle opened with, like the one before it.
-        let txn = self.begin_txn()?;
-        self.txn = Some(txn);
-        self.dirty = 0;
-        self.bytes_since_commit = 0;
-        self.last_commit = Instant::now();
-        trace!(
-            ops,
-            bytes,
-            elapsed_s = elapsed.as_secs_f64(),
-            "cache batch committed"
-        );
-        Ok(())
     }
 
     /// Test-only: pretend the last commit happened `by` earlier than it did.
@@ -277,17 +172,15 @@ impl<'a> CacheWrite<'a> {
     /// mutations deterministically, without sleeping on the wall clock.
     #[cfg(test)]
     fn backdate_last_commit(&mut self, by: Duration) {
-        self.last_commit -= by;
+        self.batch.backdate_last_commit(by);
     }
 
     /// Commit all pending mutations. This is the `flush()` analogue: after
     /// it returns, the mutations survive a process kill. Every transaction
     /// commits with [`redb::Durability::Immediate`]; no environment variable
     /// lowers it.
-    pub fn commit(mut self) -> Result<()> {
-        let txn = self.txn.take().context("write txn gone")?;
-        txn.commit().context("commit cache")?;
-        Ok(())
+    pub fn commit(self) -> Result<()> {
+        self.batch.commit().map_err(|e| corrupt(e, "commit cache"))
     }
 }
 
@@ -343,11 +236,17 @@ mod tests {
         let c = CacheDb::open_temp(true).unwrap();
 
         let default = c.begin_write_with(CommitLimits::default()).unwrap();
-        assert_eq!(default.policy.limits.max_ops, COMMIT_BATCH);
-        assert_eq!(default.policy.limits.max_bytes, COMMIT_BYTES);
-        assert_eq!(default.policy.limits.max_interval, COMMIT_INTERVAL);
+        assert_eq!(default.batch.policy().limits().max_ops, COMMIT_BATCH);
+        assert_eq!(default.batch.policy().limits().max_bytes, COMMIT_BYTES);
+        assert_eq!(
+            default.batch.policy().limits().max_interval,
+            COMMIT_INTERVAL
+        );
         assert!(
-            matches!(default.policy.durability(), redb::Durability::Immediate),
+            matches!(
+                default.batch.policy().durability(),
+                redb::Durability::Immediate
+            ),
             "a production commit is durable"
         );
         default.commit().unwrap();
@@ -400,7 +299,7 @@ mod tests {
         assert_eq!(keys(&w), keys_of(&w), "load_keys agrees with load_all");
 
         w.put("b", &file_rec()).unwrap();
-        assert_eq!(w.dirty, 0, "the threshold committed mid-test");
+        assert_eq!(w.batch.dirty(), 0, "the threshold committed mid-test");
         assert_eq!(
             keys(&w),
             ["a".to_string(), "b".to_string()].into_iter().collect(),
@@ -477,9 +376,9 @@ mod tests {
         };
         let mut w = c.begin_write_with(limits).unwrap();
         w.put("a", &sized_rec(1)).unwrap();
-        assert_eq!(w.dirty, 1);
+        assert_eq!(w.batch.dirty(), 1);
         w.put("b", &sized_rec(1)).unwrap();
-        assert_eq!(w.dirty, 0, "op-count trigger committed");
+        assert_eq!(w.batch.dirty(), 0, "op-count trigger committed");
         // Rows stay visible across the internal reopen.
         assert!(w.get("a").unwrap().is_some());
         w.commit().unwrap();
@@ -495,10 +394,10 @@ mod tests {
         };
         let mut w = c.begin_write_with(limits).unwrap();
         w.put("a", &sized_rec(6)).unwrap();
-        assert_eq!((w.dirty, w.bytes_since_commit), (1, 6));
+        assert_eq!((w.batch.dirty(), w.batch.bytes_since_commit()), (1, 6));
         w.put("b", &sized_rec(5)).unwrap();
         assert_eq!(
-            (w.dirty, w.bytes_since_commit),
+            (w.batch.dirty(), w.batch.bytes_since_commit()),
             (0, 0),
             "byte-count trigger committed"
         );
@@ -516,13 +415,13 @@ mod tests {
         };
         let mut w = c.begin_write_with(limits).unwrap();
         w.put("a", &sized_rec(1)).unwrap();
-        assert_eq!(w.dirty, 1);
+        assert_eq!(w.batch.dirty(), 1);
         // Simulate a long hash of a huge file between mutations by backdating
         // the last commit past the interval, so the next put trips the trigger
         // without a wall-clock sleep.
         w.backdate_last_commit(Duration::from_secs(1));
         w.put("b", &sized_rec(1)).unwrap();
-        assert_eq!(w.dirty, 0, "interval trigger committed");
+        assert_eq!(w.batch.dirty(), 0, "interval trigger committed");
         assert!(w.get("a").unwrap().is_some());
         w.commit().unwrap();
         assert_eq!(c.load_all().unwrap().len(), 2);
