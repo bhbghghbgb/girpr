@@ -8,6 +8,7 @@ use crate::assemble::{ChunkSource, DigestRecorder, PatchShape};
 use crate::emit::selfcheck::{Assertion, coverage, wording};
 
 use super::bundle::Bundle;
+use super::error::RebuildError;
 
 /// A18's wording, kept in one place because `verify` and the docs both quote it.
 pub const A18: &str =
@@ -64,8 +65,9 @@ pub struct Report {
     ///
     /// Separate from `findings` because it is the *cause* and the rest are
     /// symptoms, and [`Report::headline`] orders them differently for that
-    /// reason.
-    pub closure: Option<String>,
+    /// reason. Typed, because the rebuild condition and its values are the
+    /// cause; [`Report::headline`] renders it.
+    pub closure: Option<RebuildError>,
     /// Whether the recomputation agreed with what the capture recorded.
     pub agrees: bool,
 }
@@ -83,7 +85,7 @@ impl Report {
     /// 3. otherwise the first red row of any id.
     pub fn headline(&self) -> Option<String> {
         if let Some(c) = &self.closure {
-            return Some(c.clone());
+            return Some(c.to_string());
         }
         let pick = |id: &str| self.rows.iter().find(|r| r.id == id && !r.ok);
         pick("A6")
@@ -200,28 +202,28 @@ pub fn reverify(bundle: Bundle) -> Report {
     let rebuilt = match rebuilt {
         Ok(p) => p,
         Err(e) => {
-            let e = e.to_string();
-            tracing::error!(subject = "closure", error = %e, "the retained blobs cannot rebuild the bundle");
+            let text = e.to_string();
+            tracing::error!(subject = "closure", error = %text, "the retained blobs cannot rebuild the bundle");
             rows.extend(super::checks::check_blobs_with(
                 &root,
                 &bundle.index,
                 ceiling,
                 &recorded,
             ));
-            findings.push(e.clone());
+            findings.push(text.clone());
             rows.push(Assertion::fail(
                 "A11",
                 wording("A11"),
                 "chunks/index.json",
                 "every capture's chunks tile its file",
-                &e,
+                &text,
             ));
             rows.push(Assertion::fail(
                 A18_ID,
                 A18,
                 "chunks/",
                 "both files rebuild from the retained blobs",
-                &e,
+                &text,
             ));
             return Report {
                 bundle,
