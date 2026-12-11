@@ -16,8 +16,8 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 6 | [R6](tasks/R6-contained-join-root-reuse.md) | done | |
 | 7 | [R7](tasks/R7-check-only-persistent-parallel.md) | done | |
 | 8 | [B1](tasks/B1-reqwest-features.md) | done | |
-| 9 | [B2](tasks/B2-prost-generated-code.md) | pending review | |
-| 10 | [B4a](tasks/B4a-async-trait-and-tracing-attrs.md) | pending review | |
+| 9 | [B2](tasks/B2-prost-generated-code.md) | done | |
+| 10 | [B4a](tasks/B4a-async-trait-and-tracing-attrs.md) | done | |
 | 11 | [T2](tasks/T2-test-binary-grouping.md) | todo | |
 | 12 | [T3](tasks/T3-buffered-sibling-gates.md) | todo | |
 | 13 | [T4](tasks/T4-overlap-arrival-gates.md) | todo | |
@@ -58,7 +58,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 1 — quick wins + 30 s test fix | T1, R3, R2, R8 | done | |
 | 2 — persistent hotfix core | R1, R6, R7 | done | |
 | 3 — reqwest trim (large alone) | B1 | done | |
-| 4 — prost codegen + macro trim | B2, B4a | todo |
+| 4 — prost codegen + macro trim | B2, B4a | done | |
 | 5 — test grouping (large alone) | T2 | todo |
 | 6 — gated/arrival test proofs | T3, T4 | todo |
 | 7 — paused clocks + CLI spawns + fixture start | T5, T6, T7 | todo |
@@ -89,8 +89,8 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] persistent::mirrored_expected_rels does three standalone joins — negligible, probably not worth threading (from: R6; disposition: rejected — three joins once per run in a plan helper; threading would invert the helper's layering for negligible stats)
 - [follow-up] Decide explicitly whether a Linux build of the shipped binary is a supported target; if yes, either document the OpenSSL dev-file requirement or revert/replace the native-tls swap with a ring-provider install at the production builder sites plus the test client sites (from: B1; disposition: accepted — recorded decision follow-up, non-blocking; the caveat is an undecided documentation question, not a broken supported path)
 - [follow-up] The dev-only axum/hyper graph still pulls h2 into the lockfile; trimming that is a test-graph matter outside the shipped-graph scope (from: B1; disposition: deferred — h2 is now confined to the test graph; the shipped graph is verified h2-free)
-- [follow-up] Re-measure the proc-macro/syn graph now that async-trait is gone workspace-wide and tracing-attributes survives only in girsync builds, before considering any syn-major elimination alongside the remaining consumers (from: B4a; disposition: unevaluated)
-- [follow-up] Separately measure whether tracing-subscriber's default features (e.g. tracing-log, smallvec) can be trimmed in crates/log without changing log behaviour (from: B4a; disposition: unevaluated)
+- [follow-up] Re-measure the proc-macro/syn graph now that async-trait is gone workspace-wide and tracing-attributes survives only in girsync builds, before considering any syn-major elimination alongside the remaining consumers (from: B4a; disposition: deferred — fold the re-measurement into B4b scoping; its implementer revalidates anyway and a standalone measurement goes stale when B4b lands)
+- [follow-up] Separately measure whether tracing-subscriber's default features (e.g. tracing-log, smallvec) can be trimmed in crates/log without changing log behaviour (from: B4a; disposition: deferred — benefit is two small crates already confined to the log facade, and trimming re-opens log-interop proof for minimal gain)
 
 ## Warnings sweeps
 
@@ -117,4 +117,6 @@ Durable technical context only (skip/revert reasons worth keeping, premise corre
 - Standalone lockfiles are outside the workspace gate: `tools/capture/manual-tests` is a separate workspace the gate never compiles, so its tracked lockfile must be refreshed whenever workspace-inherited dependencies change (the batch left it stale; a reviewer fix refreshed it). The other standalone locks (`iot-bench`/`iotime`) were checked and unaffected.
 - The reqwest cold-build timing improvement is implementer-reported only (not independently re-run at review); package counts (440→404 lockfile, 283→267 shipped graph) are independently verified.
 - No test in the suite performs an actual TLS handshake (all mocks are plaintext loopback; TLS is exercised only through client construction) — pre-existing, so the native-tls change's live-TLS behaviour rests on construction + feature resolution, not an end-to-end encrypted request.
+- The prost drift guard is fail-closed by design: its narrow schema parser panics on any construct it does not understand, so a future schema feature fails the test loudly rather than drifting (verified biting in both directions).
+- Closure counting caveat: default `cargo tree -p girpr-proto` includes dev edges (19 pkgs); the build-relevant normal+build closure is 15. `tracing-attributes` remaining in the root lock is expected (girsync members); absence claims are per-`-p girpr` graph. All three standalone lockfiles verified resolving `--locked` after Checkpoint 4.
 
