@@ -47,17 +47,13 @@ commit references, spawning-mechanism notes, or machine-local data
   write_downloaded_chunk refs to temp/sink.rs, and the research-doc
   mtime-fold duplication text) — sites in deleted
   sections die with the section, retained labels are repointed.
-- Opportunistic absorption: delete the write-only
-  PersistentPlanTotals.status transport field the next time
-  scope/report.rs is touched for other reasons (construct
-  PersistentDocument.scope directly from PersistentStatus::as_str()).
-- Checkpoint 18 absorptions (standing notes, no FU rows): bag
-  session::store when session.rs store tests are next touched; group
-  local_reuse_map's signature at the next manifest.rs touch; name
-  owners/tree_rels/stale-candidate tuples when recorder.rs/
-  observations.rs/persistent_exec.rs/stale_sweep.rs are next touched.
-  Dropped at that review: Args endpoint flatten, ModeFlags substruct,
-  Summary typed setters (gate evidence stands).
+- Dropped absorption (phase evaluation): PersistentPlanTotals.status
+  deletion expired without a host touch; record in cleanup message.
+- Checkpoint 18 absorptions dropped at phase evaluation (expired
+  conditionals, no host task remains): bag session::store,
+  local_reuse_map signature grouping, owners/tree_rels/stale naming.
+  Also dropped there, gate evidence stands: Args endpoint flatten,
+  ModeFlags substruct, Summary typed setters.
 - Task 38 also absorbs trimming open.rs's module docs (still describes
   records/bound/adoption as if in-file after the split into
   open/{registries,retain,meta}.rs), and normalizing the capture
@@ -76,8 +72,8 @@ commit references, spawning-mechanism notes, or machine-local data
 - Task 31 also absorbs correcting the stale file_sink doc clause in
   crates/log install.rs ("project-specific MakeWriter" live case; all
   three programs now pass plain File).
-- Opportunistic: drop girsync's now-callerless plan() (duplicates leaf
-  env+resolve steps) in the next batch touching girsync.
+- Dropped absorption (phase evaluation): girsync plan() is NOT
+  callerless (live integration-test callers); keep the function.
 - Typed-error absorptions from checkpoint 26 (standing notes, no FU
   rows): task 34 also types manifest validate_arithmetic (seam:
   AssemblyError::InvalidManifestArithmetic.detail); task 35 also types
@@ -107,13 +103,18 @@ commit references, spawning-mechanism notes, or machine-local data
 - Opportunistic doc absorption: fast-resume lib doc still says an edit
   "leaves redb and postcard cached" (now via the redb-batch leaf);
   one-line touch-up at any future fast-resume doc pass, else drop.
-- Follow-ups phase batches (after task 39, per guide §7): Batch D is
-  the residual authority-docs FU-03 (one docs session); Batch V is
-  FU-10 (visibility batch incl. the former FU-04), FU-14, FU-17 (one
-  session, one commit per FU, checkpoint-reviewed). FU-11 is evaluated
-  at §7 step 1 and dropped unless a trigger fired. Operator-decision
-  FUs stay open across the phase; FU-18 should be surfaced before/at
-  task 36.
+- Follow-ups phase batches (after task 39, per guide §7; evaluated at
+  phase step 1): Batch D is one docs session (FU-03 residual +
+  remaining-manifests sweep + session.rs future-tense clauses +
+  fast-resume lib-doc nit); Batch V is three sessions (V1 FU-10
+  visibility incl. former FU-04, V2 FU-14 unused deps, V3 FU-17
+  fits-i64 test) under one checkpoint review; Batch S is one session
+  for fetcher-internal structured ApiError::Shape producers only
+  (too_big + non-zero retcode), own checkpoint review. Then SW-F
+  final sweep (FU-29 evidence gate), final review, cleanup.
+  Operator-decision FUs (05/06/09/13/15/18) stay open across the
+  phase for the final report; FU-18's timing is now post-task-36
+  (task 36 kept all shim tests, deciding nothing).
 
 ## Tasks
 
@@ -221,14 +222,14 @@ commit references, spawning-mechanism notes, or machine-local data
 | FU-08 | 05 | Name resolve_rel in the README crate-member list and REPAIR_FLOW writer node, which still spell out the old idiom; merge into the later docs-trim sweep rather than standalone | dropped | Triage split: README part to FU-03 residual item (3); REPAIR_FLOW writer node to task 39 |
 | FU-09 | 06 | OPERATOR/BEHAVIOR DECISION: should the persistent_exec path-refused arm arm fail-fast like the download-error arm, despite a comment claiming it already does? Not a pure refactor; reviewer recommends making it fail-fast (alternative: correct the comments), operator decides | open |
 | FU-10 | 07 | Visibility batch: make validate_endpoint_base and endpoint_from_env_value private (fn) in config.rs (only endpoint_pair + in-module tests call them; endpoint_pair stays pub(crate)); also narrow ensure_chunk_manifest_entry_counts_with_caps to non-public (only leaf tests call it; inline walk tests stay) | open |
-| FU-11 | 06 review | Revisit migrating the file/mod.rs test driver to the production recorder/fail-fast helpers only if those helpers, the FU-09 decision, or the file/mod.rs seam change for another reason; drop at the follow-ups-phase review if none of those has occurred | open |
+| FU-11 | 06 review | Revisit migrating the file/mod.rs test driver to the production recorder/fail-fast helpers only if those helpers, the FU-09 decision, or the file/mod.rs seam change for another reason; drop at the follow-ups-phase review if none of those has occurred | dropped | Phase evaluation: trigger not fired (helpers unchanged in shape, FU-09 still open, seam untouched by later splits except relocations); revisit only if FU-09 ever accepted |
 | FU-12 | 08 | Consider a download-side guard unifying the download-reservation refusal pair (persistent vs chunk path), mirroring the write-charge guard | dropped | Merged into FU-06: same reserve+stop pair and same gated decision; WriteCharge shape is a template if ever taken |
 | FU-13 | 09 | DECISION: move check_atomic_target into the publish helper? Narrowed delta: would newly refuse equal targets at exec sites only where the game_dir base prefix carries an alias component (differing targets already refused in write_atomic_with); separate behavior-change commit with tests if taken; reviewer leans implement, operator decides | open |
 | FU-14 | 12 | Audit and possibly remove apparently unused girpr-retry dependencies in root and capture manifests (no code use found); verify with unused-dependency check first; own change with minimal lockfile updates, not folded into merges | open |
 | FU-15 | 13 | DECISION: should app/line-reader follow crates/util-ini to crates/ (now the only crates-to-app directory edge, graph unchanged) or stay girpr-only in app/? Reviewer recommends moving it (removes the only shared-to-product directory edge) | open |
 | FU-16 | 13 | Docs smallprint: capture spec shared-leaf enumeration omits util-ini/util-path entries; stale 'counter crates' comment in the moved ini manifest | dropped | Triage split: ini-manifest comment to task 37; capture-spec part to FU-03 residual item (2) (util-ini only, no direct util-path dep) |
 | FU-17 | 14 | Add the fits-in-i64 From<u64> conversion test (only coverage of that branch, no leaf counterpart) to the hyp-wire leaf; then drop the three retained capture-side IntOrStr copies (micro-assertions already discharged in review) | open |
-| FU-18 | 14 | Trim remaining gircap-http shim scenario tests: reviewer recommends dropping the trivial returning-value passthrough and window test (leaf stronger), retaining the two panicking wording tests; operator decision; surface to the operator before/at task 36 (its typed-error rewrite must not pre-decide; if deferred past 36, 36 keeps all scenario tests) | open |
+| FU-18 | 14 | Trim remaining gircap-http shim scenario tests: reviewer recommends dropping the trivial returning-value passthrough and window test (leaf stronger), retaining the two panicking wording tests; operator decision; task 36 completed keeping all scenario tests without pre-deciding, so the decision is now a standalone post-36 trim (delete window + returning-value tests, retain panicking wording tests) if accepted | open |
 | FU-28 | 22 | AudioCode adoption at remaining string boundaries: capture --audio tokens (own alias/none/fold policy) and a checked fast-resume record accessor returning Vec<AudioCode>; merge into next capture CLI / fast-resume hygiene touch, else drop at next triage | dropped | Checkpoint 16 review: capture deliberately accepts any path-safe token (AudioCode would narrow vocabulary = behavior change); record accessor would duplicate validate_recorded_consistency policy; no planned host task |
 | FU-29 | 31 | Flake tracking: gircap the_log_file_ends_with_the_summary_record failed once at baseline under parallel load (SUMMARY count 0); mechanism identified at checkpoint 24 review (WorkerGuard drop gives up after 1s if worker starved, process::exit kills it mid-drain; not reproduced in 20+72+60 probe runs). Recurrence trigger for dedicated investigation: a second failure, or one failure whose captured log shows truncated tail (summary count 0). Capture full log text + child stdout on recurrence; fix likely needs timeout configurability or joinable sink | open |
 | FU-19 | 15 | Repoint the three REPAIR_FLOW rg commands to search mod.rs+plan.rs+execute.rs, fix prose/diagram file tags naming moved items as mod.rs, and correct the README module-table row crediting mod.rs with execute items | dropped | Triage split: REPAIR_FLOW parts to task 39; README row to FU-03 residual item (4) |
