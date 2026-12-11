@@ -889,7 +889,10 @@ mod tests {
             local_version: None,
             ignore: HashSet::from(["x".into()]),
             blacklist: HashSet::from(["y".into()]),
-            audio: HashSet::from(["en-us".into(), "zh-cn".into()]),
+            audio: HashSet::from([
+                girpr_audio_language::AudioCode::EN_US,
+                girpr_audio_language::AudioCode::ZH_CN,
+            ]),
             dispatch,
         }
     }

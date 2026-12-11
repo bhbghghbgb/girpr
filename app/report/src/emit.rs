@@ -20,6 +20,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use girpr_audio_language::AudioCode;
+
 use super::record::{OutputFormat, PROGRESS_INTERVAL_SECS, Record};
 use super::summary::{Summary, conditional_extras};
 
@@ -169,7 +171,7 @@ pub struct ReportProvenance<'a> {
     /// The branch's declared diff tags (`GameBranchPackage::diff_tags`).
     pub diff_tags: &'a [String],
     /// The effective audio language set.
-    pub audio_langs: &'a HashSet<String>,
+    pub audio_langs: &'a HashSet<AudioCode>,
 }
 
 /// The one-time begin report, written right after the metadata calls. Parsers
@@ -183,7 +185,9 @@ pub struct ReportProvenance<'a> {
 /// the same field set the launcher shows the user before installing. `docs/01`
 /// owns the pinned-checkout/head-tree caveat.
 pub fn report_record(provenance: &ReportProvenance<'_>) -> Record {
-    let mut langs: Vec<&String> = provenance.audio_langs.iter().collect();
+    // A code's ordering is its spelling's, so the sorted join spells the
+    // same `audio_langs` value a sorted set of strings did.
+    let mut langs: Vec<&AudioCode> = provenance.audio_langs.iter().collect();
     langs.sort();
     let audio_joined: Vec<&str> = langs.iter().map(|s| s.as_str()).collect();
     let local = provenance.local_version.as_deref().unwrap_or("none");

@@ -129,7 +129,7 @@ impl<'a> ManifestFetches<'a> {
         http: &'a Client,
         backoff: &'a BackoffPolicy,
         build: &'a ChunkBuild,
-        audio_langs: &'a std::collections::HashSet<String>,
+        audio_langs: &'a std::collections::HashSet<girpr_audio_language::AudioCode>,
         ignore: &'a std::collections::HashSet<String>,
         jobs: usize,
         kind: BuildKind,
@@ -403,7 +403,7 @@ pub async fn fetch_latest(
     http: &Client,
     backoff: &BackoffPolicy,
     latest_build: &ChunkBuild,
-    audio_langs: &std::collections::HashSet<String>,
+    audio_langs: &std::collections::HashSet<girpr_audio_language::AudioCode>,
     ignore: &std::collections::HashSet<String>,
     blacklist: &HashSet<String>,
     scope: &PathScope,
@@ -466,7 +466,7 @@ pub async fn local_reuse_map(
     http: &Client,
     backoff: &BackoffPolicy,
     local_build: Option<&ChunkBuild>,
-    audio_langs: &std::collections::HashSet<String>,
+    audio_langs: &std::collections::HashSet<girpr_audio_language::AudioCode>,
     ignore: &std::collections::HashSet<String>,
     jobs: usize,
     budget: ManifestBudget,
@@ -1035,13 +1035,14 @@ mod tests {
         let client = Client::new();
         let budget = ManifestBudget::new();
         let backoff = BackoffPolicy::none();
+        let empty_audio: HashSet<girpr_audio_language::AudioCode> = HashSet::new();
         let empty = HashSet::new();
         let scope = PathScope::default();
         let fetched = fetch_latest(
             &client,
             &backoff,
             &build,
-            &empty,
+            &empty_audio,
             &empty,
             &empty,
             &scope,

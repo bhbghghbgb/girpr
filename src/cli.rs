@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 use clap::{Args as ClapArgs, Parser, ValueEnum};
-use girpr_audio_language::{AUDIO_LANGUAGES, CaseFold, normalize_audio_token};
+use girpr_audio_language::{AudioCode, CaseFold, normalize_audio_token};
 
 use crate::Biz;
 use crate::config::{RunCtx, endpoint_pair};
@@ -424,7 +424,7 @@ fn bounded(name: &str, value: usize, min: usize, max: usize) -> Result<()> {
 /// resolved from the flags or the recorded fingerprint.
 struct OutputAffecting {
     biz: Biz,
-    audio: HashSet<String>,
+    audio: HashSet<AudioCode>,
     audio_explicit: bool,
     path_scope: PathScope,
     limits: Limits,
@@ -812,10 +812,13 @@ fn validate_recorded_consistency(
             fp.repair_mode
         );
     }
+    // Recorded spellings are untrusted stored data, so they still cross
+    // through the canonical-code lookup here; the type cannot spare this
+    // check, because the record itself stores plain strings.
     let canonical = fp
         .audio
         .iter()
-        .all(|a| AUDIO_LANGUAGES.iter().any(|(code, _)| code == a));
+        .all(|a| AudioCode::from_canonical_str(a).is_some());
     let sorted_unique = fp.audio.windows(2).all(|pair| pair[0] < pair[1]);
     if !canonical || !sorted_unique {
         bail!(
@@ -837,7 +840,7 @@ fn validate_recorded_consistency(
 /// and is handled separately from [`normalize_audio_lang`] so it is never
 /// confused with an unknown language code: it yields the empty set, and
 /// mixing it with language codes is refused.
-pub fn parse_audio_selection(values: &[String]) -> Result<HashSet<String>> {
+pub fn parse_audio_selection(values: &[String]) -> Result<HashSet<AudioCode>> {
     let mut audio = HashSet::new();
     let mut saw_none = false;
     for a in values {
@@ -870,13 +873,13 @@ pub fn is_audio_none(s: &str) -> bool {
 /// leaves that to the caller). The lower + `_`→`-` step is shared with the
 /// capture tool; the alias map, the `none` sentinel and the unknown-code
 /// error stay local, so this tool's selection decisions do not change.
-pub fn normalize_audio_lang(s: &str) -> Option<String> {
+pub fn normalize_audio_lang(s: &str) -> Option<AudioCode> {
     let token = normalize_audio_token(s.trim(), CaseFold::Unicode);
     match token.as_str() {
-        "zh-cn" | "chinese" => Some("zh-cn".to_string()),
-        "en-us" | "english" | "english(us)" => Some("en-us".to_string()),
-        "ja-jp" | "japanese" => Some("ja-jp".to_string()),
-        "ko-kr" | "korean" => Some("ko-kr".to_string()),
+        "zh-cn" | "chinese" => Some(AudioCode::ZH_CN),
+        "en-us" | "english" | "english(us)" => Some(AudioCode::EN_US),
+        "ja-jp" | "japanese" => Some(AudioCode::JA_JP),
+        "ko-kr" | "korean" => Some(AudioCode::KO_KR),
         _ => None,
     }
 }
@@ -887,7 +890,7 @@ mod tests {
     use clap::CommandFactory;
     use clap::error::ErrorKind;
 
-    fn sel(values: &[&str]) -> Result<HashSet<String>> {
+    fn sel(values: &[&str]) -> Result<HashSet<AudioCode>> {
         let owned: Vec<String> = values.iter().map(|s| s.to_string()).collect();
         parse_audio_selection(&owned)
     }
@@ -902,20 +905,17 @@ mod tests {
 
     #[test]
     fn audio_lang_normalizes_aliases_and_rejects_unknown() {
-        assert_eq!(normalize_audio_lang("zh-cn"), Some("zh-cn".to_string()));
-        assert_eq!(normalize_audio_lang("Chinese"), Some("zh-cn".to_string()));
-        assert_eq!(normalize_audio_lang("chinese"), Some("zh-cn".to_string()));
-        assert_eq!(normalize_audio_lang("en-us"), Some("en-us".to_string()));
-        assert_eq!(normalize_audio_lang("en_us"), Some("en-us".to_string()));
-        assert_eq!(normalize_audio_lang("English"), Some("en-us".to_string()));
-        assert_eq!(
-            normalize_audio_lang("English(US)"),
-            Some("en-us".to_string())
-        );
-        assert_eq!(normalize_audio_lang("ja-jp"), Some("ja-jp".to_string()));
-        assert_eq!(normalize_audio_lang("Japanese"), Some("ja-jp".to_string()));
-        assert_eq!(normalize_audio_lang("ko-kr"), Some("ko-kr".to_string()));
-        assert_eq!(normalize_audio_lang("Korean"), Some("ko-kr".to_string()));
+        assert_eq!(normalize_audio_lang("zh-cn"), Some(AudioCode::ZH_CN));
+        assert_eq!(normalize_audio_lang("Chinese"), Some(AudioCode::ZH_CN));
+        assert_eq!(normalize_audio_lang("chinese"), Some(AudioCode::ZH_CN));
+        assert_eq!(normalize_audio_lang("en-us"), Some(AudioCode::EN_US));
+        assert_eq!(normalize_audio_lang("en_us"), Some(AudioCode::EN_US));
+        assert_eq!(normalize_audio_lang("English"), Some(AudioCode::EN_US));
+        assert_eq!(normalize_audio_lang("English(US)"), Some(AudioCode::EN_US));
+        assert_eq!(normalize_audio_lang("ja-jp"), Some(AudioCode::JA_JP));
+        assert_eq!(normalize_audio_lang("Japanese"), Some(AudioCode::JA_JP));
+        assert_eq!(normalize_audio_lang("ko-kr"), Some(AudioCode::KO_KR));
+        assert_eq!(normalize_audio_lang("Korean"), Some(AudioCode::KO_KR));
         assert_eq!(normalize_audio_lang("fr-fr"), None);
         assert_eq!(normalize_audio_lang(""), None);
     }
@@ -932,7 +932,7 @@ mod tests {
     fn selection_is_deduped_and_none_is_game_only() {
         let set = sel(&["zh-cn", "chinese", "ja-jp"]).unwrap();
         assert_eq!(set.len(), 2);
-        assert!(set.contains("zh-cn") && set.contains("ja-jp"));
+        assert!(set.contains(&AudioCode::ZH_CN) && set.contains(&AudioCode::JA_JP));
 
         let set = sel(&["none"]).unwrap();
         assert!(
@@ -955,20 +955,16 @@ mod tests {
     #[test]
     fn audio_tokens_are_trimmed_before_matching() {
         for (padded, want) in [
-            (" en-us", "en-us"),
-            ("en-us ", "en-us"),
-            ("\ten_us\t", "en-us"),
-            (" English(US) ", "en-us"),
-            ("  ja-jp  ", "ja-jp"),
+            (" en-us", AudioCode::EN_US),
+            ("en-us ", AudioCode::EN_US),
+            ("\ten_us\t", AudioCode::EN_US),
+            (" English(US) ", AudioCode::EN_US),
+            ("  ja-jp  ", AudioCode::JA_JP),
         ] {
-            assert_eq!(
-                normalize_audio_lang(padded),
-                Some(want.to_string()),
-                "{padded:?}"
-            );
+            assert_eq!(normalize_audio_lang(padded), Some(want), "{padded:?}");
             let set = sel(&[padded]).unwrap();
             assert_eq!(set.len(), 1, "{padded:?}");
-            assert!(set.contains(want), "{padded:?}");
+            assert!(set.contains(&want), "{padded:?}");
         }
 
         for padded in [" none", "NONE ", "\tnone\n", " NoNe "] {
@@ -1515,7 +1511,7 @@ mod tests {
         assert!(ctx.resume);
         assert!(!ctx.fast_resume);
         assert_eq!(ctx.biz, Biz::Hk4eGlobal);
-        assert!(ctx.audio.contains("en-us"));
+        assert!(ctx.audio.contains(&AudioCode::EN_US));
         assert!(ctx.audio_explicit);
         assert!(ctx.path_scope.is_active());
         assert_eq!(ctx.limits.files, Some(3));
@@ -1934,7 +1930,7 @@ mod tests {
         let ctx = resume_from(&fp).expect("an explicit selection resumes");
         assert!(ctx.audio_explicit);
         assert_eq!(ctx.audio.len(), 2);
-        assert!(ctx.audio.contains("en-us") && ctx.audio.contains("ja-jp"));
+        assert!(ctx.audio.contains(&AudioCode::EN_US) && ctx.audio.contains(&AudioCode::JA_JP));
 
         for (mode, explicit, want) in [
             ("auto", false, RepairMode::Auto),

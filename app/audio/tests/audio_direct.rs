@@ -13,6 +13,7 @@
 use std::collections::HashSet;
 
 use girpr_audio::{read_scan_file, resolve_effective_audio, write_scan_file};
+use girpr_audio_language::AudioCode;
 use girpr_tempdir::TempDir;
 
 #[test]
@@ -21,10 +22,14 @@ fn the_audio_crate_is_consumable_without_the_repair_facade() {
 
     // All four codes, supplied out of order, must be written as display names
     // in the game's canonical order — the byte spelling the game reads.
-    let all: HashSet<String> = ["ko-kr", "zh-cn", "ja-jp", "en-us"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+    let all: HashSet<AudioCode> = [
+        AudioCode::KO_KR,
+        AudioCode::ZH_CN,
+        AudioCode::JA_JP,
+        AudioCode::EN_US,
+    ]
+    .into_iter()
+    .collect();
     write_scan_file(&d, "Audio/scan.txt", &all).expect("write the scan file");
     let bytes = std::fs::read(d.join("Audio/scan.txt")).expect("read the scan file back");
     assert_eq!(bytes, b"Chinese\nEnglish(US)\nJapanese\nKorean");

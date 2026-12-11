@@ -13,7 +13,7 @@ use common::{
 };
 #[cfg(any(unix, windows))]
 use girpr::test_support::{FixtureRefusal, skip_fixture_refusal};
-use girpr::{Biz, RunExit};
+use girpr::{AudioCode, Biz, RunExit};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -192,7 +192,7 @@ async fn explicit_audio_selection_overwrites_scan_file() {
         write_game_file(&dir, &f.rel, &f.data);
     }
     let mut ctx = ctx_for(dir.to_path_buf(), &mock, 2);
-    ctx.audio = HashSet::from(["ja-jp".to_string()]);
+    ctx.audio = HashSet::from([AudioCode::JA_JP]);
     ctx.audio_explicit = true;
     let (_, code) = run(ctx).await.expect("audio run");
     assert_eq!(code, RunExit::Success);

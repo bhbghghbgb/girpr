@@ -11,7 +11,7 @@ use crate::common::{
     build_fixture, build_fixture_spec, ctx_for, field, load_counters, read_game_file, run,
     run_binary, scope, temp_dir, write_game_file,
 };
-use girpr::RunExit;
+use girpr::{AudioCode, RunExit};
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 
@@ -254,7 +254,7 @@ async fn print_plan_with_audio_writes_no_scan_file_and_names_the_language() {
             let mut ctx = ctx_for(game.clone(), &mock, 1);
             ctx.print_plan = true;
             ctx.plan_out = Some(out.clone());
-            ctx.audio = HashSet::from(["en-us".to_string()]);
+            ctx.audio = HashSet::from([AudioCode::EN_US]);
             ctx.audio_explicit = true;
             ctx.path_scope = scope(case.includes, &[]);
             let (_, code) = run(ctx).await.expect("print-plan runs");

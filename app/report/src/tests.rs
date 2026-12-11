@@ -631,7 +631,12 @@ fn an_unmeasured_check_tally_is_not_zero() {
 #[test]
 fn report_record_reports_versions_and_api_fields() {
     let diff_tags = vec!["5.0.0".to_string(), "5.1.0".to_string()];
-    let audio: HashSet<String> = ["ja-jp".into(), "en-us".into()].into_iter().collect();
+    let audio: HashSet<girpr_audio_language::AudioCode> = [
+        girpr_audio_language::AudioCode::JA_JP,
+        girpr_audio_language::AudioCode::EN_US,
+    ]
+    .into_iter()
+    .collect();
     let rec = report_record(&ReportProvenance {
         local_version: &Some("4.0.0".to_string()),
         latest_version: "5.1.0",
@@ -661,7 +666,7 @@ fn report_record_reports_versions_and_api_fields() {
 #[test]
 fn report_record_says_none_for_an_absent_local_version() {
     let diff_tags: Vec<String> = Vec::new();
-    let audio: HashSet<String> = HashSet::new();
+    let audio: HashSet<girpr_audio_language::AudioCode> = HashSet::new();
     let rec = report_record(&ReportProvenance {
         local_version: &None,
         latest_version: "3.0.0",

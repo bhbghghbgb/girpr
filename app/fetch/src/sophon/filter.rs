@@ -14,6 +14,8 @@
 //! Audio fields look like `zh-cn` (len 5 with '-') or `mini-zh-cn` (len 10 with '-').
 use std::collections::HashSet;
 
+use girpr_audio_language::AudioCode;
+
 use crate::hyp::{ChunkBuild, ChunkManifestMeta, PatchBuild, PatchManifestMeta};
 
 /// The shared keep predicate, before selected audio is re-added.
@@ -60,7 +62,7 @@ type ManifestIdentity<'a> = (&'a str, &'a str, &'a str, &'a str, &'a str, &'a st
 fn select_by<'a, T>(
     manifests: &'a [T],
     key: impl Fn(&'a T) -> (&'a str, &'a str, ManifestIdentity<'a>),
-    audio_langs: &HashSet<String>,
+    audio_langs: &HashSet<AudioCode>,
     ignore: &HashSet<String>,
 ) -> Vec<&'a T> {
     let mut out: Vec<&T> = Vec::new();
@@ -73,7 +75,12 @@ fn select_by<'a, T>(
     }
     for m in manifests {
         let (field, _, identity) = key(m);
-        if audio_langs.contains(field) && seen.insert(identity) {
+        // The field is the server's spelling, so it crosses into the
+        // selection through the canonical-code lookup; a spelling that is
+        // not one of the four codes selects nothing here.
+        let selected =
+            AudioCode::from_canonical_str(field).is_some_and(|code| audio_langs.contains(&code));
+        if selected && seen.insert(identity) {
             out.push(m);
         }
     }
@@ -83,7 +90,7 @@ fn select_by<'a, T>(
 /// Filter chunk manifests: drop res_category ignores + non-selected audio fields (Starward parity).
 pub fn select_manifests<'a>(
     build: &'a ChunkBuild,
-    audio_langs: &HashSet<String>,
+    audio_langs: &HashSet<AudioCode>,
     ignore: &HashSet<String>,
 ) -> Vec<&'a ChunkManifestMeta> {
     select_by(
@@ -114,7 +121,7 @@ pub fn select_manifests<'a>(
 /// the private `select_by` helper. `diff_download` is never part of the selection.
 pub fn select_patch_manifests<'a>(
     build: &'a PatchBuild,
-    audio_langs: &HashSet<String>,
+    audio_langs: &HashSet<AudioCode>,
     ignore: &HashSet<String>,
 ) -> Vec<&'a PatchManifestMeta> {
     select_by(
@@ -189,7 +196,7 @@ mod tests {
             tag: "5.0".into(),
             manifests: vec![meta("game"), meta("en-us"), meta("ja-jp"), meta("10302")],
         };
-        let audio: HashSet<String> = ["en-us".to_string()].into_iter().collect();
+        let audio: HashSet<AudioCode> = [AudioCode::EN_US].into_iter().collect();
         let ignore: HashSet<String> = ["10302".to_string()].into_iter().collect();
         let sel = select_manifests(&build, &audio, &ignore);
         let fields: Vec<_> = sel.iter().map(|m| m.matching_field.as_str()).collect();
@@ -212,7 +219,7 @@ mod tests {
                 patch_meta("10302"),
             ],
         };
-        let audio: HashSet<String> = ["en-us".to_string()].into_iter().collect();
+        let audio: HashSet<AudioCode> = [AudioCode::EN_US].into_iter().collect();
         let ignore: HashSet<String> = ["10302".to_string()].into_iter().collect();
         let sel = select_patch_manifests(&build, &audio, &ignore);
         let fields: Vec<_> = sel.iter().map(|m| m.matching_field.as_str()).collect();
@@ -220,7 +227,7 @@ mod tests {
 
         // Same rule even when the selected audio field is also in the ignore
         // set: the re-add loop bypasses ignores in both families (Starward parity).
-        let audio: HashSet<String> = ["en-us".to_string()].into_iter().collect();
+        let audio: HashSet<AudioCode> = [AudioCode::EN_US].into_iter().collect();
         let ignore: HashSet<String> = ["en-us".to_string(), "10302".to_string()]
             .into_iter()
             .collect();
@@ -229,20 +236,19 @@ mod tests {
         assert_eq!(fields, vec!["game", "en-us"]);
     }
 
-    /// A manifest that passes the keep rule *and* is named in the audio set
-    /// must be selected once, not once per pass. Canonical audio codes are
-    /// audio-shaped, so the keep pass drops them first; a non-audio-shaped
-    /// name in the audio set is the overlap the two passes used to double.
+    /// The keep pass selects the game field and the audio pass re-adds the
+    /// selected audio field, each exactly once. A canonical audio code is
+    /// audio-shaped, so the keep pass drops it first and only the audio pass
+    /// selects it; the shared seen-set is what keeps a manifest the two
+    /// passes could both reach from being pushed twice.
     #[test]
-    fn a_manifest_selected_by_both_rules_is_selected_once() {
+    fn game_and_selected_audio_are_each_selected_once() {
         let build = ChunkBuild {
             build_id: "b".into(),
             tag: "5.0".into(),
             manifests: vec![meta("game"), meta("en-us"), meta("ja-jp")],
         };
-        let audio: HashSet<String> = ["game".to_string(), "en-us".to_string()]
-            .into_iter()
-            .collect();
+        let audio: HashSet<AudioCode> = [AudioCode::EN_US].into_iter().collect();
         let ignore = HashSet::new();
         let sel = select_manifests(&build, &audio, &ignore);
         let fields: Vec<_> = sel.iter().map(|m| m.matching_field.as_str()).collect();
@@ -270,7 +276,7 @@ mod tests {
                 same_audio,
             ],
         };
-        let audio: HashSet<String> = ["en-us".to_string()].into_iter().collect();
+        let audio: HashSet<AudioCode> = [AudioCode::EN_US].into_iter().collect();
         let ignore = HashSet::new();
         let sel = select_manifests(&build, &audio, &ignore);
         let chosen: Vec<_> = sel
@@ -304,23 +310,14 @@ mod tests {
             vec!["éab-", "game"],
             "the 5-character hyphenated name is audio-shaped and dropped unselected"
         );
-
-        let audio: HashSet<String> = ["éééé-".to_string()].into_iter().collect();
-        let sel = select_manifests(&build, &audio, &ignore);
-        let fields: Vec<_> = sel.iter().map(|m| m.matching_field.as_str()).collect();
-        assert_eq!(
-            fields,
-            vec!["éab-", "game", "éééé-"],
-            "selected, the audio-shaped name is re-added after the keep pass"
-        );
     }
 
     /// The patch family deduplicates under the same shared rule: a repeated
-    /// entry, and an entry named by both passes, is selected once. The
-    /// unfetched `diff_download` prefix does not split the identity: an
-    /// entry differing only there still fetches the same manifest blob.
+    /// entry is selected once. The unfetched `diff_download` prefix does not
+    /// split the identity: an entry differing only there still fetches the
+    /// same manifest blob.
     #[test]
-    fn patch_selection_deduplicates_repeated_and_audio_named_entries() {
+    fn patch_selection_deduplicates_repeated_entries() {
         let mut game_other_diff = patch_meta("game");
         game_other_diff.diff_download.url_prefix = "https://diff.test/other".into();
         let build = PatchBuild {
@@ -335,9 +332,7 @@ mod tests {
                 patch_meta("en-us"),
             ],
         };
-        let audio: HashSet<String> = ["game".to_string(), "en-us".to_string()]
-            .into_iter()
-            .collect();
+        let audio: HashSet<AudioCode> = [AudioCode::EN_US].into_iter().collect();
         let ignore = HashSet::new();
         let sel = select_patch_manifests(&build, &audio, &ignore);
         let fields: Vec<_> = sel.iter().map(|m| m.matching_field.as_str()).collect();

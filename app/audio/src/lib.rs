@@ -26,7 +26,7 @@ use anyhow::{Context, Result};
 // shared with the capture tool. The trailing newline is passed explicitly:
 // capture ends every line with `\n`, this scan file writes no final newline.
 // The file's read/write policy stays here.
-use girpr_audio_language::{code_from_display_name_with_aliases, render_scan_file};
+use girpr_audio_language::{AudioCode, code_from_display_name_with_aliases, render_scan_file};
 use girpr_line_reader::{BomPolicy, non_blank_lines};
 
 /// Hard ceiling on the scan file, enforced as the pieces arrive.
@@ -51,8 +51,8 @@ const MAX_SCAN_FILE_BYTES: usize = 1 << 20;
 pub fn resolve_effective_audio(
     game_dir: &Path,
     scan_dir: &str,
-    explicit: Option<&HashSet<String>>,
-) -> Result<HashSet<String>> {
+    explicit: Option<&HashSet<AudioCode>>,
+) -> Result<HashSet<AudioCode>> {
     match explicit {
         Some(langs) => {
             if langs.is_empty() {
@@ -72,7 +72,7 @@ pub fn resolve_effective_audio(
                 // file is *not* this case: it is the game-only selection
                 // `--audio none` writes, and substituting `en-us` would undo
                 // the user's choice and re-plan that language's manifests.
-                let langs = HashSet::from(["en-us".to_string()]);
+                let langs = HashSet::from([AudioCode::EN_US]);
                 tracing::info!("no audio scan file; defaulting to {langs:?}");
                 Ok(langs)
             }
@@ -91,7 +91,7 @@ pub fn resolve_effective_audio(
 ///   none of it names a language. Treating either as absence would silently
 ///   replace the user's selection with `en-us`; treating the second as
 ///   game-only would drop the selected language from the purge keep set.
-pub fn read_scan_file(game_dir: &Path, scan_dir: &str) -> Result<Option<HashSet<String>>> {
+pub fn read_scan_file(game_dir: &Path, scan_dir: &str) -> Result<Option<HashSet<AudioCode>>> {
     read_scan_file_capped(game_dir, scan_dir, MAX_SCAN_FILE_BYTES)
 }
 
@@ -101,7 +101,7 @@ fn read_scan_file_capped(
     game_dir: &Path,
     scan_dir: &str,
     cap: usize,
-) -> Result<Option<HashSet<String>>> {
+) -> Result<Option<HashSet<AudioCode>>> {
     if scan_dir.is_empty() {
         return Ok(None);
     }
@@ -155,7 +155,7 @@ fn read_scan_file_capped(
 /// game-only choice `--audio none` writes. A single leading UTF-8 BOM is
 /// stripped first, because `char::is_whitespace` does not treat U+FEFF as
 /// whitespace and it would hide the first display name.
-fn parse_scan_text(text: &str) -> (HashSet<String>, Vec<&str>) {
+fn parse_scan_text(text: &str) -> (HashSet<AudioCode>, Vec<&str>) {
     // This reader's two alias spellings belong here, not in the leaf: the leaf
     // owns no alias map and accepts only exact canonical names on its own.
     const ALIASES: &[(&str, &str)] = &[("English(US)", "en-us"), ("English", "en-us")];
@@ -163,9 +163,15 @@ fn parse_scan_text(text: &str) -> (HashSet<String>, Vec<&str>) {
     let mut unrecognized: Vec<&str> = Vec::new();
     for (_, line) in non_blank_lines(text, BomPolicy::Strip) {
         let line = line.trim();
-        match code_from_display_name_with_aliases(line, ALIASES.iter().copied()) {
+        // The lookup returns a canonical spelling by construction (the
+        // table's, or this reader's `en-us` aliases above); constructing the
+        // code through the table is what lets the set carry that fact, and
+        // a spelling that is not canonical is unrecognized like any other.
+        match code_from_display_name_with_aliases(line, ALIASES.iter().copied())
+            .and_then(AudioCode::from_canonical_str)
+        {
             Some(code) => {
-                set.insert(code.to_string());
+                set.insert(code);
             }
             None => unrecognized.push(line),
         }
@@ -180,8 +186,8 @@ fn parse_scan_text(text: &str) -> (HashSet<String>, Vec<&str>) {
 /// full disk mid-write must not leave a truncated file, because a truncated
 /// file reads as an empty selection and would silently turn a configured
 /// language set into game-only.
-pub fn write_scan_file(game_dir: &Path, scan_dir: &str, langs: &HashSet<String>) -> Result<()> {
-    let rendered = render_scan_file(langs.iter().map(String::as_str), false);
+pub fn write_scan_file(game_dir: &Path, scan_dir: &str, langs: &HashSet<AudioCode>) -> Result<()> {
+    let rendered = render_scan_file(langs.iter().map(AudioCode::as_str), false);
     let p = girpr_util_path::contained_join(game_dir, scan_dir)?;
     // A partial file reads as an empty selection, so publish only the whole
     // list; the scan file is advisory, so it does not need a durable sync.
@@ -200,10 +206,7 @@ mod tests {
     #[test]
     fn scan_file_roundtrips_all_langs_in_display_order() {
         let d = dir("roundtrip");
-        let all: HashSet<String> = ["ko-kr", "zh-cn", "en-us", "ja-jp"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
+        let all: HashSet<AudioCode> = AudioCode::ALL.into_iter().collect();
         write_scan_file(&d, "Audio/scan.txt", &all).unwrap();
         let text = std::fs::read_to_string(d.join("Audio/scan.txt")).unwrap();
         assert_eq!(text, "Chinese\nEnglish(US)\nJapanese\nKorean");
@@ -233,7 +236,7 @@ mod tests {
         std::fs::write(d.join("scan.txt"), "English\nChinese\n\nnonsense\n").unwrap();
         let set = read_scan_file(&d, "scan.txt").unwrap().unwrap();
         assert_eq!(set.len(), 2);
-        assert!(set.contains("en-us") && set.contains("zh-cn"));
+        assert!(set.contains(&AudioCode::EN_US) && set.contains(&AudioCode::ZH_CN));
         assert_eq!(
             read_scan_file(&d, "").unwrap(),
             None,
@@ -256,7 +259,7 @@ mod tests {
         let set = read_scan_file_capped(&d, "scan.txt", "English(US)".len())
             .unwrap()
             .unwrap();
-        assert_eq!(set, HashSet::from(["en-us".to_string()]));
+        assert_eq!(set, HashSet::from([AudioCode::EN_US]));
 
         std::fs::write(d.join("scan.txt"), "English(US)\nChinese").unwrap();
         let err = read_scan_file_capped(&d, "scan.txt", "English(US)".len())
@@ -287,7 +290,7 @@ mod tests {
         );
         // Absence still takes the documented automation default.
         let absent = resolve_effective_audio(&d, "missing.txt", None).unwrap();
-        assert_eq!(absent, HashSet::from(["en-us".to_string()]));
+        assert_eq!(absent, HashSet::from([AudioCode::EN_US]));
     }
 
     /// R-2: an unreadable scan file is an error, not a silent `en-us`. A
@@ -361,7 +364,7 @@ mod tests {
         let set = read_scan_file(&d, "scan.txt").unwrap().unwrap();
         assert_eq!(
             set,
-            HashSet::from(["zh-cn".to_string()]),
+            HashSet::from([AudioCode::ZH_CN]),
             "the BOM is stripped before the line is parsed"
         );
     }
@@ -382,7 +385,7 @@ mod tests {
         let logs = girpr_log::test_support::logs_of(|| {
             set = read_scan_file(&d, "scan.txt").unwrap();
         });
-        assert_eq!(set, Some(HashSet::from(["ja-jp".to_string()])));
+        assert_eq!(set, Some(HashSet::from([AudioCode::JA_JP])));
         assert!(
             logs.contains("unrecognized line in the audio scan file; ignored"),
             "the dropped line must be warned about: {logs}"
@@ -403,7 +406,7 @@ mod tests {
     fn the_scan_file_is_published_atomically() {
         let d = dir("atomic");
         write_scan_file(&d, "scan.txt", &HashSet::new()).unwrap();
-        write_scan_file(&d, "scan.txt", &HashSet::from(["ja-jp".to_string()])).unwrap();
+        write_scan_file(&d, "scan.txt", &HashSet::from([AudioCode::JA_JP])).unwrap();
         assert_eq!(
             std::fs::read_to_string(d.join("scan.txt")).unwrap(),
             "Japanese"
@@ -420,7 +423,7 @@ mod tests {
     #[test]
     fn a_scan_path_that_escapes_the_game_dir_is_not_read_or_written() {
         let d = dir("escape");
-        let set: HashSet<String> = ["en-us".to_string()].into_iter().collect();
+        let set: HashSet<AudioCode> = [AudioCode::EN_US].into_iter().collect();
         assert!(write_scan_file(&d, "../outside.txt", &set).is_err());
         assert!(!d.parent().unwrap().join("outside.txt").exists());
         assert!(

@@ -18,6 +18,7 @@ use crate::repair::persistent::DispatchOverride;
 use crate::repair::scope::Limits;
 use crate::report::OutputFormat;
 use crate::retry::BackoffPolicy;
+use girpr_audio_language::AudioCode;
 use girpr_cli::define_exit_table;
 use girpr_repair_plan::PathScope;
 use girpr_repair_policy::RepairMode;
@@ -144,7 +145,7 @@ pub struct RunCtx {
     pub biz: Biz,
     /// Effective audio selection, already normalized to canonical codes
     /// (`zh-cn` / `en-us` / `ja-jp` / `ko-kr`); empty means game-only.
-    pub audio: HashSet<String>,
+    pub audio: HashSet<AudioCode>,
     /// `true` when `--audio` was passed (including `--audio none` = explicit
     /// game-only empty set). `false` (flag omitted) means autodetect: keep the
     /// scan file, else default `en-us` for automation.

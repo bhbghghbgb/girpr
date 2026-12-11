@@ -80,6 +80,11 @@ tempfile = { workspace = true }
 # The clean-rel spelling used to key the local reuse map. It is a path leaf,
 # not the config writer, so an ini edit leaves this fetch tree cached.
 girpr-util-path = { path = "../../crates/util-path" }
+# The canonical audio-code value the manifest selection carries: a selected
+# set is canonical by construction, and only the server's untrusted
+# `matching_field` spelling is matched against it, through the leaf's table
+# lookup. The zero-dependency leaf holds no selection policy.
+girpr-audio-language = { path = "../../crates/audio-language" }
 
 [dev-dependencies]
 # The shared log-capture helper the reuse-map warning test asserts through.

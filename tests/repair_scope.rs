@@ -8,8 +8,8 @@ use crate::common::{
     MockOpts, MockServer, assert_done_within_total, build_fixture, ctx_for, read_game_file, run,
     scope, temp_dir, write_game_file,
 };
-use girpr::RunExit;
 use girpr::test_support::summary_record;
+use girpr::{AudioCode, RunExit};
 use std::collections::{BTreeSet, HashSet};
 use std::sync::atomic::Ordering;
 
@@ -243,7 +243,7 @@ async fn explicit_audio_under_a_scope_is_refused_unless_the_scan_file_is_in_scop
     }
     let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
     ctx.path_scope = scope(&["game/foo.dat"], &[]);
-    ctx.audio = HashSet::from(["ja-jp".to_string()]);
+    ctx.audio = HashSet::from([AudioCode::JA_JP]);
     ctx.audio_explicit = true;
     let err = run(ctx).await.expect_err("--audio under a scope");
     assert_eq!(err.exit_code, RunExit::Usage);
@@ -264,7 +264,7 @@ async fn explicit_audio_under_a_scope_is_refused_unless_the_scan_file_is_in_scop
     }
     let mut ctx2 = ctx_for(dir2.to_path_buf(), &mock, 1);
     ctx2.path_scope = scope(&["Audio/scan.txt", "game/foo.dat"], &[]);
-    ctx2.audio = HashSet::from(["ja-jp".to_string()]);
+    ctx2.audio = HashSet::from([AudioCode::JA_JP]);
     ctx2.audio_explicit = true;
     let (_, code) = run(ctx2).await.expect("scan file in scope is allowed");
     assert_eq!(code, RunExit::Success);
@@ -374,7 +374,7 @@ async fn a_dot_spelled_explicit_audio_scan_file_in_scope_is_accepted() {
 
     let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
     ctx.path_scope = scope(&["Audio/scan.txt", "game/foo.dat"], &[]);
-    ctx.audio = HashSet::from(["ja-jp".to_string()]);
+    ctx.audio = HashSet::from([AudioCode::JA_JP]);
     ctx.audio_explicit = true;
     let (_, code) = run(ctx).await.expect("the cleaned scan rel is in scope");
     assert_eq!(code, RunExit::Success);

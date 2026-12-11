@@ -17,6 +17,7 @@ use std::pin::Pin;
 
 use anyhow::{Context, Result};
 use futures_util::future::{Either, select};
+use girpr_audio_language::AudioCode;
 use girpr_dispatch::DispatchInfo;
 use tokio::task::JoinError;
 
@@ -48,7 +49,7 @@ pub struct Meta {
     /// `blacklist_dir` set (files to drop from the work list).
     pub blacklist: HashSet<String>,
     /// Effective audio selection, canonical codes; empty = game-only.
-    pub audio: HashSet<String>,
+    pub audio: HashSet<AudioCode>,
     /// The dispatcher result, present whenever `--with-persistent` was passed,
     /// `--purge-only` included (where it widens the purge keep set only).
     /// Read-only: no file or mirror has been written when this is set.
@@ -252,7 +253,7 @@ fn clean_config_dir(game_dir: &Path, name: &str, dir: &str) -> Result<String, Ru
 struct LocalReads {
     ignore: tokio::task::JoinHandle<Result<HashSet<String>, RunFailure>>,
     blacklist: tokio::task::JoinHandle<Result<HashSet<String>, RunFailure>>,
-    audio: tokio::task::JoinHandle<Result<HashSet<String>, RunFailure>>,
+    audio: tokio::task::JoinHandle<Result<HashSet<AudioCode>, RunFailure>>,
 }
 
 /// Read local state, then fetch the server metadata that defines the target.

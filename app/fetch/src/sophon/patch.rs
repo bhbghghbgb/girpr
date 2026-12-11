@@ -26,6 +26,7 @@ use std::collections::HashSet;
 use anyhow::{Context, Result};
 use futures_util::StreamExt;
 use futures_util::stream::FuturesOrdered;
+use girpr_audio_language::AudioCode;
 use girpr_proto::SophonPatchManifest;
 use prost::Message;
 
@@ -55,7 +56,7 @@ pub async fn fetch_patch_deletes(
     hyp: &HypClient,
     backoff: &BackoffPolicy,
     pkg: &GameBranchPackage,
-    audio_langs: &HashSet<String>,
+    audio_langs: &HashSet<AudioCode>,
     ignore: &HashSet<String>,
     budget: &ManifestBudget,
 ) -> Result<Vec<String>> {
@@ -74,7 +75,7 @@ pub async fn fetch_patch_deletes_with_identity(
     hyp: &HypClient,
     backoff: &BackoffPolicy,
     pkg: &GameBranchPackage,
-    audio_langs: &HashSet<String>,
+    audio_langs: &HashSet<AudioCode>,
     ignore: &HashSet<String>,
     budget: &ManifestBudget,
 ) -> Result<(Vec<String>, PatchBuildIdentity)> {
@@ -90,7 +91,7 @@ async fn deletes_from_build(
     client: reqwest::Client,
     build: PatchBuild,
     backoff: &BackoffPolicy,
-    audio_langs: &HashSet<String>,
+    audio_langs: &HashSet<AudioCode>,
     ignore: &HashSet<String>,
     budget: &ManifestBudget,
 ) -> Result<Vec<String>> {
@@ -413,7 +414,7 @@ mod tests {
             &client_for(&build.uri()),
             &BackoffPolicy::none(),
             &pkg(),
-            &["en-us".to_string()].into_iter().collect(),
+            &[AudioCode::EN_US].into_iter().collect(),
             &["10302".to_string()].into_iter().collect(),
             &ManifestBudget::new(),
         )
@@ -656,7 +657,7 @@ mod tests {
             &client_for(&build.uri()),
             &BackoffPolicy::none(),
             &pkg(),
-            &["en-us".to_string()].into_iter().collect(),
+            &[AudioCode::EN_US].into_iter().collect(),
             &HashSet::new(),
             &budget,
         )

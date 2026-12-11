@@ -1305,6 +1305,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "futures-util",
+ "girpr-audio-language",
  "girpr-chunk-identity",
  "girpr-chunk-layout",
  "girpr-chunk-verify",
@@ -1466,6 +1467,7 @@ dependencies = [
 name = "girpr-report"
 version = "0.1.0"
 dependencies = [
+ "girpr-audio-language",
  "girpr-log",
  "girpr-report-core",
  "serde",

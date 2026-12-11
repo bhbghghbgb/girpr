@@ -93,6 +93,7 @@ pub use girpr_log;
 pub use biz::Biz;
 pub use cli::{Args, is_audio_none, normalize_audio_lang, parse_audio_selection};
 pub use config::{ApiBases, RunCtx, RunExit, RunFailure};
+pub use girpr_audio_language::AudioCode;
 pub use girpr_log::Level;
 pub use girpr_report::{
     Ceiling, Outcome, OutputFormat, Record, Summary, SummaryFlags, emit, summary_record,

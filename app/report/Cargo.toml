@@ -24,6 +24,10 @@ clap = ["girpr-report-core/clap"]
 # unsigned counts and 1/0 flags; the core owns no field order, value vocabulary
 # or boolean spelling, and no `preserve_order`.
 girpr-report-core = { path = "../../crates/report-core" }
+# The canonical audio-code value the provenance view carries, spelled into
+# the `audio_langs` key. The zero-dependency leaf holds only the code
+# spellings; which codes a run selected stays the caller's knowledge.
+girpr-audio-language = { path = "../../crates/audio-language" }
 # The `event` field is emitted through `Serialize`; this crate owns the value
 # vocabulary (`Val`) and the label casing. No derive, no `preserve_order`.
 serde = { workspace = true }

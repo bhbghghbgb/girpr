@@ -25,7 +25,13 @@ pub(super) const DEPRECATED_HASH_UNAVAILABLE: &str = "";
 /// ones. The shape is destructured on purpose: a mismatch must be able to name
 /// the field that differed via [`Fingerprint::differences`].
 pub fn fingerprint_of(ctx: &RunCtx) -> Fingerprint {
-    let mut audio: Vec<String> = ctx.audio.iter().cloned().collect();
+    // The record stores plain spellings, sorted as strings; the codes'
+    // spellings are their values, so the stored bytes are unchanged.
+    let mut audio: Vec<String> = ctx
+        .audio
+        .iter()
+        .map(|code| code.as_str().to_owned())
+        .collect();
     audio.sort();
     Fingerprint {
         biz: ctx.biz.as_str().to_owned(),
@@ -88,7 +94,11 @@ pub fn target_identity_of(
 ) -> TargetIdentity {
     let mut diff_tags = meta.branch.diff_tags.clone();
     diff_tags.sort();
-    let mut audio: Vec<String> = meta.audio.iter().cloned().collect();
+    let mut audio: Vec<String> = meta
+        .audio
+        .iter()
+        .map(|code| code.as_str().to_owned())
+        .collect();
     audio.sort();
     let mut ignore: Vec<String> = meta.ignore.iter().cloned().collect();
     ignore.sort();
@@ -360,7 +370,10 @@ mod tests {
         assert!(!plain.plan_out_requested);
 
         ctx.biz = Biz::Hk4eCn;
-        ctx.audio = HashSet::from(["ja-jp".into(), "en-us".into()]);
+        ctx.audio = HashSet::from([
+            girpr_audio_language::AudioCode::JA_JP,
+            girpr_audio_language::AudioCode::EN_US,
+        ]);
         ctx.audio_explicit = true;
         ctx.path_scope =
             girpr_repair_plan::PathScope::new(&["game\\*.blk".into()], &["**/tmp/**".into()])
