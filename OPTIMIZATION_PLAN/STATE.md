@@ -21,7 +21,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 11 | [T2](tasks/T2-test-binary-grouping.md) | done | |
 | 12 | [T3](tasks/T3-buffered-sibling-gates.md) | done | |
 | 13 | [T4](tasks/T4-overlap-arrival-gates.md) | done | |
-| 14 | [T5](tasks/T5-paused-clock-sleeps.md) | todo | |
+| 14 | [T5](tasks/T5-paused-clock-sleeps.md) | pending review | |
 | 15 | [T6](tasks/T6-cli-contract-in-process.md) | todo | |
 | 16 | [T7](tasks/T7-mockserver-manifest-length.md) | todo | |
 | 17 | [R11](tasks/R11-audio-move-byte-compare.md) | todo | |
@@ -99,6 +99,7 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] If deterministic absence-of-third-arrival is ever wanted, drive the persistent fetch to a settled state (T3 manual-drive shape) before release (from: T4; disposition: rejected — absence is already deterministic: a third arrival overlapping the held pair permanently records gate peak 3, and the final peak assertion covers the whole run)
 - [follow-up] If a third gated-origin copy appears, consider hoisting the handler shape into shared test support (from: T4; disposition: deferred — two fetch-local copies with different routing/hit-counting plus the root's pre-existing test_origin shape; revisit only on a third fetch-crate copy)
 - [follow-up] Other delayed-reply tests exist outside T4's three sites (hyp.rs node/direct delayed servers, stream.rs frame delays, prefetch.rs 10s stamp-delay drop test which bounds Drop rather than proving overlap); worth a separate audit if desired (from: T4; disposition: deferred — hyp/stream delays are T5's paused-clock scope and the prefetch test bounds Drop detachment; a separate audit should start from those distinctions, not a blanket conversion)
+- [follow-up] Convert the remaining socket-origin delay tests with gated/counted shapes (checkpoint-6 arrival-gate precedent) rather than paused clocks; measured costs from a full-suite run: byte-dribble deadline hit 1.152s, both-json header timeout 0.922s, both-json stalled body 0.774s, manifest-at-ceiling accepted 0.770s, headerless stream tests ~0.47s each, persistent headerless tests 0.16–0.45s (from: T5; disposition: unevaluated)
 
 ## Warnings sweeps
 
