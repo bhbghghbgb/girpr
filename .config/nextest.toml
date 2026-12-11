@@ -23,6 +23,15 @@
 # `crates/tempdir/src/lib.rs` — are therefore mirrored by unit tests beside
 # them, so `cargo nextest run` on its own still covers everything the suite
 # covers.
+#
+# The `success-output` overrides below pin `package` + `binary` + test path
+# and show a passing test's output immediately. They exist for the
+# host-dependent skips the pinned cases report on stderr before passing:
+# nextest discards a passing test's captured output by default, so the skip
+# would be invisible under the plain gate. The filter names the binary as
+# well as the case because a `test(=name)` predicate on its own matches the
+# same name in any binary, so a same-named test elsewhere would silently
+# inherit the override. Each override's comment says only what its skip is.
 
 # Setup scripts are how a test-only environment variable reaches every test
 # process (and the processes they spawn). Nextest has no profile-level `env`
@@ -91,15 +100,7 @@ failure-output = "final"
 # alarm dressed up as a hang.
 slow-timeout = { period = "60s" }
 
-# These cases report a host-dependent skip on stderr and then pass. Nextest's
-# default profile discards a passing test's captured output, so the skip would
-# be invisible under the plain gate; show it for these tests only.
-#
-# The filter names the binary as well as the cases, for the same reason the
-# filters below do: a `test(=name)` predicate on its own matches the same name
-# in *any* binary, so a test elsewhere that happened to share one of these
-# names would silently inherit the override. `package(=girpr)` and
-# `binary(=repair_post)` pin the two cases to the integration test they live in.
+# The two non-UTF8 audio-cache cases: host-dependent skip on stderr, then pass.
 [[profile.default.overrides]]
 filter = """
     package(=girpr)
@@ -111,15 +112,7 @@ filter = """
 """
 success-output = "immediate"
 
-# The junction cases report a host-dependent skip on stderr and then pass, so
-# their skip line must be visible under the plain gate too.
-#
-# The filter names the binary as well as the case, for the same reason the
-# bridge filter below does: a `test(=name)` predicate on its own matches the
-# same name in *any* binary, so a test elsewhere that happened to share that
-# name would silently inherit the override. `package(=girpr-util-ini)` and
-# `binary(=girpr_util_ini)` pin the config case to the ini leaf's test binary;
-# the containment case lives in the path leaf's binary below.
+# The junction case in the ini leaf's binary: host-dependent skip, then pass.
 [[profile.default.overrides]]
 filter = """
     package(=girpr-util-ini)
@@ -128,6 +121,7 @@ filter = """
 """
 success-output = "immediate"
 
+# The junction containment case in the path leaf's binary: same skip.
 [[profile.default.overrides]]
 filter = """
     package(=girpr-util-path)
@@ -151,9 +145,6 @@ success-output = "immediate"
 # passes, so its skip line must be visible under the plain gate too. A host
 # that refuses a symlink cannot run it, and a silent pass would read as
 # coverage the run never had.
-#
-# The filter names the binary as well as the case, for the same reason the
-# filters above do.
 [[profile.default.overrides]]
 filter = """
     package(=girpr-util-path)
@@ -162,6 +153,7 @@ filter = """
 """
 success-output = "immediate"
 
+# The two symlink cases in the `girpr` binary: same host-dependent skip.
 [[profile.default.overrides]]
 filter = """
     package(=girpr)
@@ -173,9 +165,8 @@ filter = """
 """
 success-output = "immediate"
 
-# The two lock cases moved with the single-writer lock into its own crate, so
-# they now live in `girpr-lock`'s own binary under the shorter `tests::` path.
-# The binary and package are pinned for the same reason as the groups above.
+# The two lock cases, moved with the single-writer lock into `girpr-lock`'s
+# own binary under the shorter `tests::` path: host-dependent skip, then pass.
 [[profile.default.overrides]]
 filter = """
     package(=girpr-lock)
@@ -191,9 +182,6 @@ success-output = "immediate"
 # host-dependent skip on stderr and then pass, so their skip line must be
 # visible under the plain gate too: it names the switch that turns that skip
 # into a failure.
-#
-# The filter names the binary as well as the cases, for the same reason the
-# filters above do.
 [[profile.default.overrides]]
 filter = """
     package(=girpr)
@@ -208,11 +196,8 @@ filter = """
 """
 success-output = "immediate"
 
-# The two python gates report a host-dependent skip on stderr and then pass
-# (no python on PATH means the instrument was not checked), so their skip
-# lines must be visible under the plain gate too: a silent pass would read
-# as coverage the run never had. The filters name package and binary, for
-# the same reason the groups above do.
+# The python gate in `case_coverage`: no python on PATH means the instrument
+# was not checked, reported as a host-dependent skip, then pass.
 [[profile.default.overrides]]
 filter = """
     package(=gircap)
@@ -220,6 +205,7 @@ filter = """
 """
 success-output = "immediate"
 
+# The same python-gate skip in `differ_smoke`.
 [[profile.default.overrides]]
 filter = """
     package(=gircap)
@@ -228,17 +214,10 @@ filter = """
 success-output = "immediate"
 
 # The bridge cases are `#[ignore]`d and run by hand, and `gircap` is an
-# optional sibling binary. When it is not built, `assert_bundle_verifies`
-# prints the same kind of host-dependent skip and the case still passes. Nextest
-# discards a passing test's captured output by default, so show it for this
-# filter: that is what lets the hand-run command in `tests/artifact_repair_bridge.rs`
-# leave `--no-capture` off.
-#
-# The filter names the binary as well as the cases. A `test(=name)` predicate
-# on its own matches the same name in *any* binary, so a test elsewhere that
-# happened to share one of these names would silently inherit the override.
-# `package(=girpr) and binary(=artifact_repair_bridge)` pins the six cases to the
-# integration test they live in.
+# optional sibling binary: when it is not built, `assert_bundle_verifies`
+# prints the same kind of host-dependent skip and the case still passes.
+# Showing it here is what lets the hand-run command in
+# `tests/artifact_repair_bridge.rs` leave `--no-capture` off.
 [[profile.default.overrides]]
 filter = """
     package(=girpr)
