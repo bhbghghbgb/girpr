@@ -223,11 +223,6 @@ tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
 # logging never blocks the run and the worker guard flushes the tail on exit.
 tracing-appender = { workspace = true }
 anyhow = { workspace = true }
-# The retry schedule factory, the injectable sleep driver and the
-# policy-free attempt loop over them. The leaf owns `backoff` and the ±50 %
-# jitter is this program's choice, passed in as a parameter, so its retry
-# waits stay exactly as before.
-girpr-retry = { path = "crates/retry" }
 # The indexed bounded join window and the one panic-payload rule. The leaf owns
 # the concurrency bound, slot restoration, payload recovery and the
 # `spawn_blocking` entry point; every repair phase keeps its own failure policy
