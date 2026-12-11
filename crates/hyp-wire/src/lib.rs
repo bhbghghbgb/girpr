@@ -268,6 +268,10 @@ mod tests {
         assert_eq!(big, IntOrStr::Str("18446744073709551615".into()));
         assert_eq!(big.as_u64(), Some(u64::MAX));
         assert_eq!(big.as_i64(), None);
+        assert_eq!(
+            serde_json::to_string(&big).unwrap(),
+            r#""18446744073709551615""#
+        );
     }
 
     #[test]
@@ -283,6 +287,7 @@ mod tests {
         assert_eq!(IntOrStr::Int(-1).as_u64(), None);
         assert_eq!(IntOrStr::Int(-1).as_i64(), Some(-1));
         assert_eq!(IntOrStr::Str("nope".into()).as_u64(), None);
+        assert_eq!(IntOrStr::Str("".into()).as_u64(), None);
         assert_eq!(IntOrStr::Str(" 42 ".into()).as_u64(), Some(42));
     }
 
