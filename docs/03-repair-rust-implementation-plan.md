@@ -49,7 +49,7 @@ src/repair/persistent_exec.rs # persistent prerequisites, stranded-AV move and d
 src/repair/jobs.rs            # one bounded heterogeneous unit executor: persistent-asset and base-file units under one --jobs window, one ticker; repair and verify-only purposes
 src/repair/purge.rs          # Collapse files-cleanup: plan_purge, apply_purge, keep_set, classify_purge_path_visible (step 5, 7); classify_purge_path is the test-facing wrapper
 src/repair/scope/     # the path scope and the byte ceilings: filter, limits, report (step 4, ceilings); ledger.rs is a thin alias for girpr-report's Meter/StoppedBy
-src/repair/phases/check.rs   # --check-only verification leaf (check_one, verify_persistent), driven by jobs.rs (step 6.5)
+src/repair/phases/check.rs   # --check-only verification leaves (check_one, per-item persistent leaves; verify_persistent is test-only), driven by jobs.rs (step 6.5)
 src/repair/file/mod.rs       # per-file repair: the in-place tiers, the temp mode, reuse vs download (step 6)
 src/repair/reuse.rs   # the salvage order: which reuse source survives, in which direction (salvage_order_refs in production; salvage_order is test-only)
 src/repair/scan.rs    # the --scan pass: the plan's exact download estimate and damaged-chunk count
@@ -421,8 +421,8 @@ Persistent assets and base files share **one bounded `--jobs` window** driven by
 persistent assets then base files, which overlap when `jobs > 1`.
 `persistent_repaired` and `persistent_failed` are folded **per asset outcome**, not read
 from a mid-run snapshot of the global counters. Check-only uses the same executor in
-verify-only mode — base files in plan order, then the one persistent block — with no
-writes and no lock.
+verify-only mode — base files plus per-item persistent checks in one window, warnings
+folded in plan order after the base pass — with no writes and no lock.
 
 Each persistent asset is verified by size and digest first and skipped when
 intact. Otherwise the body is streamed to a temp sibling, gated, published

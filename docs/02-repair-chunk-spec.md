@@ -280,8 +280,9 @@ Per file `F`:
    `rename(tmp → final)` (overwrite), else delete `tmp`, log error, count the file as failed
    and continue.
 7. `--check-only`: a **purpose of the same executor**, not a separate pass. It
-   verifies the units without writing — base files in plan order (step 1's gate over
-   current bytes), then one persistent block — and reports damage; no lock is taken.
+   verifies the units without writing — base files plus per-item persistent
+   checks in one window (step 1's gate over current bytes), warnings folded in
+   plan order after the base pass — and reports damage; no lock is taken.
 
 **The ordered tier's rule.** Write chunk `i`'s destination `W_i = [o_i, o_i+s_i)` from its
 reuse source `R_i = [r_i, r_i+s_i)` in the same file. The `W`s are disjoint and, after the

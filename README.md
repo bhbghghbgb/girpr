@@ -130,7 +130,7 @@ flowchart TD
     F -->|yes, not check-only| G["purge::plan_purge → apply_purge<br/>count → deleted_extra_bytes"]
     F -->|no| H{"check-only?"}
     G --> H
-    H -->|yes| I["unit executor (Purpose::Check): base-file checks in plan order,<br/>then one persistent block<br/>exit 0 clean / 4 damaged — no writes, no lock"]
+    H -->|yes| I["unit executor (Purpose::Check): base-file checks plus per-item<br/>persistent checks in one window, warnings in plan order<br/>exit 0 clean / 4 damaged — no writes, no lock"]
     H -->|no| J{"--purge-only?"}
     J -->|yes| MP["post::run, no unit window<br/>cleanup + post-phase<br/>exit 0, config.ini not bumped"]
     J -->|no| J2["unit executor (Purpose::Repair): ONE bounded ≤jobs window<br/>persistent-asset units + base-file units, one progress ticker<br/>run limits installed once before the window"]
@@ -162,8 +162,9 @@ base-file units inside a single `--jobs`-bounded window with one progress ticker
 one run-limit install, so the two kinds overlap rather than running as separate
 passes. `persistent_repaired` and `persistent_failed` are folded from the persistent
 unit outcomes per kind, not read from a mid-run snapshot of the global counters.
-Check-only is the same executor in verify-only mode: base files in plan order, then
-one persistent block, with no writes and no lock. The unit window derives one public
+Check-only is the same executor in verify-only mode: base files plus per-item
+persistent checks in one window, warnings folded in plan order after the base
+pass, with no writes and no lock. The unit window derives one public
 `total` from the units it actually dispatches — the base plan's work plus persistent
 work — and feeds it to **both** `PROGRESS total` and `SUMMARY total`; `plan_files=`
 alone stays base-plan-only and no emitted key changes. The one ticker reads that same

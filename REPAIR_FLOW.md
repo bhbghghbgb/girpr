@@ -16,7 +16,8 @@ stipulating its value: read the value from `README.md`'s Machine contracts or fr
 owning symbol named on the node. Repair and check-only work run through one bounded
 unit executor in `src/repair/jobs.rs`: persistent assets and base files share a single
 `--jobs` window and one progress ticker, and check-only is that executor in verify-only
-mode (base files in plan order, then one persistent block).
+mode (base files plus per-item persistent checks in one window, warnings folded
+in plan order after the base pass).
 
 > **How to read this atlas**
 > - **L0** — the operating-system view (process, runtime, exit status).
@@ -138,7 +139,7 @@ rg -n 'fn attempt_temp|fn promote_tmp' src/repair/file/temp.rs
 rg -n 'fn write_downloaded_chunk' src/repair/file/temp/sink.rs
 
 # 19  check-only verification
-rg -n 'fn check_one|pub fn verify_persistent|enum DigestSource|fn record_check|fn report_check_failure' src/repair/phases/check.rs
+rg -n 'fn check_one|fn check_persistent_|pub fn verify_persistent|enum DigestSource|fn record_check|fn report_check_failure' src/repair/phases/check.rs
 
 # 20-22  write-mode resolution, module map, resume state machines
 rg -n 'pub fn resolve_mode|fn resolve_mode_from_target' app/repair-policy/src/lib.rs
@@ -272,7 +273,7 @@ flowchart TD
     PP -->|no| E1["5. create_dir_all + acquire single-writer lock<br/>+ explicit audio scan file"]
     E1 --> E2["stale-file sweep → relocate_stranded_av<br/>→ --purge-before cleanup, frees room for the repair"]
     E2 --> E3{"--check-only?"}
-    E3 -->|yes| X4["unit executor (Purpose::Check): base files in plan order,<br/>then one persistent block<br/>exit 0 clean or 4 damaged — no writes, no lock"]
+    E3 -->|yes| X4["unit executor (Purpose::Check): base files plus per-item<br/>persistent checks in one window, warnings in plan order<br/>exit 0 clean or 4 damaged — no writes, no lock"]
     E3 -->|no| E4{"--purge-only?"}
     E4 -->|yes| X6["no unit window: stale sweep + purge-before<br/>then post-phase, exit 0 — config.ini not bumped"]
     E4 -->|no| U["6. one bounded unit executor — persistent assets + base files<br/>(Purpose Repair/Check), at most jobs units in flight,<br/>one progress ticker, run limits installed once"]
@@ -1037,7 +1038,7 @@ flowchart TB
     LIB --> CLI["src/cli.rs + config.rs + logging.rs + biz.rs"]
     LIB --> REPAIR["src/repair/mod.rs + plan.rs + execute.rs<br/>coordinator, plan half, execute half"]
     REPAIR --> PH["phases: metadata, manifest, post"]
-    REPAIR --> CHECK["phases/check.rs — check_one, verify_persistent"]
+    REPAIR --> CHECK["phases/check.rs — check_one, per-item persistent leaves"]
     REPAIR --> JOBS["src/repair/jobs.rs — one bounded unit executor<br/>repair units + check units, one --jobs window, one ticker"]
     JOBS --> FILE
     JOBS --> CHECK
