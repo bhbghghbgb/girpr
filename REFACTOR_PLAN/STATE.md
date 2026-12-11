@@ -58,6 +58,9 @@ commit references, spawning-mechanism notes, or machine-local data
   observations.rs/persistent_exec.rs/stale_sweep.rs are next touched.
   Dropped at that review: Args endpoint flatten, ModeFlags substruct,
   Summary typed setters (gate evidence stands).
+- Opportunistic doc absorption: fast-resume lib doc still says an edit
+  "leaves redb and postcard cached" (now via the redb-batch leaf);
+  one-line touch-up at any future fast-resume doc pass, else drop.
 - Follow-ups phase batches (after task 39, per guide §7): Batch D is
   the residual authority-docs FU-03 (one docs session); Batch V is
   FU-10 (visibility batch incl. the former FU-04), FU-14, FU-17 (one
@@ -95,7 +98,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 23 | Enums for the stringly status vocabularies | F5 | done | Reviewed and accepted as-is; StopFlag deviation confirmed sound |
 | 24 | Extract the shared mtime-nanosecond fold | F9, F12 | done | Reviewed and accepted as-is; leaf choice and test superset confirmed |
 | 25 | God-struct conversions and long parameter lists | F5 | done | Reviewed; all gate verdicts confirmed, one doc fix in review |
-| 26 | Shared redb batched-write leaf for fast-resume and girsync-cache | F2 | pending review | Leaf extracted and adopted by both; commit timing/row bytes claimed identical |
+| 26 | Shared redb batched-write leaf for fast-resume and girsync-cache | F2 | done | Reviewed; equivalence verified row-by-row, three small fixes in review |
 | 27 | Split capture test-support by concern | F7 | pending | Test-only crate |
 | 28 | Split sync-cache open.rs registries from init | F7 | pending | Move-only |
 | 29 | Restructure capture emit/index.rs | F7 | pending | Move-only |
@@ -132,7 +135,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 16 | 22 | done | Accepted with no fix commits; leaf commit additive-only |
 | 17 | 23–24 | done | Accepted with no fix commits; no new follow-ups recorded (cap-aware) |
 | 18 | 25 | done | Partial-by-gate outcome accepted; stopped sub-items recorded in standing notes |
-| 19 | 26 | pending | Single large shared-leaf extraction |
+| 19 | 26 | done | Extraction accepted after reviewer fixes; timing/bytes preserved |
 | 20 | 27 | pending | Test-only split |
 | 21 | 28 | pending | Move-only split |
 | 22 | 29 | pending | Move-only restructure |
