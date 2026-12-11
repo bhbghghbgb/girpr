@@ -189,9 +189,17 @@ mod tests {
     use super::*;
     use crate::hyp::GameBranchPackage;
     use crate::sophon::stream::join_url;
+    use axum::Router;
+    use axum::extract::{Request, State};
+    use axum::http::StatusCode;
+    use axum::response::{IntoResponse, Response};
     use girpr_loopback_mock::{Reply, ScriptedServer};
     use girpr_model::region::Region as Biz;
+    use girpr_test_http::InFlight;
+    use std::future::Future;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
+    use std::task::{Context, Poll, Wake, Waker};
     use std::time::{Duration, Instant};
 
     /// A zstd patch-manifest blob, its descriptor checksum (MD5 of the
@@ -682,13 +690,63 @@ mod tests {
         );
     }
 
-    /// While the first selected patch manifest is still in flight, a sibling
-    /// that answers at once stays charged against the budget instead of
+    /// One reply the gated blob origin can give. The gated form holds the
+    /// request open until the test releases its gate, so a test observes how
+    /// many requests the client started rather than timing them.
+    enum BlobReply {
+        Body(Vec<u8>),
+        GatedBody { body: Vec<u8>, gate: Arc<InFlight> },
+    }
+
+    /// The caller-owned routing policy the gated blob origin drives.
+    type BlobRoute = Arc<dyn Fn(&str) -> Option<BlobReply> + Send + Sync + 'static>;
+
+    struct BlobPolicy {
+        route: BlobRoute,
+    }
+
+    /// Answer one blob request by running the test's routing policy.
+    async fn blob_handle(State(policy): State<Arc<BlobPolicy>>, request: Request) -> Response {
+        let target = request
+            .uri()
+            .path_and_query()
+            .map(|value| value.as_str())
+            .unwrap_or("/")
+            .to_owned();
+        match (policy.route)(&target) {
+            Some(BlobReply::GatedBody { body, gate }) => {
+                let _held = gate.enter().await;
+                (StatusCode::OK, body).into_response()
+            }
+            Some(BlobReply::Body(body)) => (StatusCode::OK, body).into_response(),
+            None => StatusCode::NOT_FOUND.into_response(),
+        }
+    }
+
+    /// Counts how often the runtime wakes one manually polled future, so a
+    /// test can tell a poll that consumed new progress from one that was
+    /// already parked.
+    struct WakeCount(AtomicUsize);
+
+    impl Wake for WakeCount {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+
+        fn wake_by_ref(self: &Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// While the first selected patch manifest is still held at the origin, a
+    /// sibling that answers at once stays charged against the budget instead of
     /// freeing its slot for the next sibling: the later manifests must not
     /// even be requested until the consumer has taken the buffered sibling.
-    /// The first reply is held by a long delay and the rest answer at once,
-    /// so the journal and the budget's byte total are the observable state
-    /// the settle loop waits on; the timeout only guards against hanging.
+    /// The first reply waits on a gate the observer opens only after the
+    /// fetch future itself reports no progress (see the drive loop below), so
+    /// the journal and the budget's byte total are read at a settled state —
+    /// with the gate still closed, an early release would already show there.
+    /// The timeout only guards against hanging.
     #[tokio::test]
     async fn a_buffered_patch_sibling_keeps_its_budget_charge_until_consumed() {
         let mut paths: Vec<String> = Vec::new();
@@ -699,17 +757,46 @@ mod tests {
             paths.push(path);
             bodies.push((body, md5, len));
         }
-        let blobs = ScriptedServer::start_routed(vec![
-            (
-                "/manifests/m0",
-                Reply::delayed(200, bodies[0].0.clone(), Duration::from_millis(1500)),
-            ),
-            ("/manifests/m1", Reply::new(200, bodies[1].0.clone())),
-            ("/manifests/m2", Reply::new(200, bodies[2].0.clone())),
-            ("/manifests/m3", Reply::new(200, bodies[3].0.clone())),
-            ("/manifests/m4", Reply::new(200, bodies[4].0.clone())),
-        ]);
-        let prefix = format!("{}/manifests", blobs.uri());
+        let slow_gate = Arc::new(InFlight::new());
+        let sibling_gate = Arc::new(InFlight::new());
+        let sibling_hits = Arc::new(AtomicUsize::new(0));
+        let later_hits = Arc::new(AtomicUsize::new(0));
+        let blob_bodies: Vec<Vec<u8>> = bodies.iter().map(|(body, _, _)| body.clone()).collect();
+        let blobs = girpr_test_http::serve({
+            let slow_gate = Arc::clone(&slow_gate);
+            let sibling_gate = Arc::clone(&sibling_gate);
+            let sibling_hits = Arc::clone(&sibling_hits);
+            let later_hits = Arc::clone(&later_hits);
+            move |_stopping| {
+                let policy = Arc::new(BlobPolicy {
+                    route: Arc::new(move |target: &str| {
+                        let id = target.rsplit('/').next().unwrap_or("");
+                        match id {
+                            "m0" => Some(BlobReply::GatedBody {
+                                body: blob_bodies[0].clone(),
+                                gate: Arc::clone(&slow_gate),
+                            }),
+                            "m1" => {
+                                sibling_hits.fetch_add(1, Ordering::SeqCst);
+                                Some(BlobReply::GatedBody {
+                                    body: blob_bodies[1].clone(),
+                                    gate: Arc::clone(&sibling_gate),
+                                })
+                            }
+                            "m2" | "m3" | "m4" => {
+                                later_hits.fetch_add(1, Ordering::SeqCst);
+                                let index = id[1..].parse::<usize>().expect("m2, m3 or m4");
+                                Some(BlobReply::Body(blob_bodies[index].clone()))
+                            }
+                            _ => None,
+                        }
+                    }),
+                });
+                Router::new().fallback(blob_handle).with_state(policy)
+            }
+        })
+        .await;
+        let prefix = format!("{}/manifests", blobs.base());
         let fields = ["game", "extra1", "extra2", "extra3", "extra4"];
         let build = build_server(serde_json::json!(
             fields
@@ -732,36 +819,75 @@ mod tests {
         let pkg = pkg();
         let audio_langs = HashSet::new();
         let ignore = HashSet::new();
-        let fetched = fetch_patch_deletes(&hyp, &backoff, &pkg, &audio_langs, &ignore, &budget);
-        let observed = async {
-            let settled = async {
-                while blobs.requests().len() < 2 || budget.in_flight_bytes() != buffered_charge {
-                    tokio::time::sleep(Duration::from_millis(1)).await;
+        let mut fetched = Box::pin(fetch_patch_deletes(
+            &hyp,
+            &backoff,
+            &pkg,
+            &audio_langs,
+            &ignore,
+            &budget,
+        ));
+        // Drive the fetch by hand until it has nowhere to progress. Each
+        // round polls the fetch once, then parks briefly so every ready task
+        // (the origin handlers, the client connections) runs. Once both held
+        // requests have arrived — both gates entered, both charges paid —
+        // the sibling's gate opens so its reply can settle buffered behind
+        // the held first. The loop ends only when a whole round passes
+        // without the runtime waking the fetch: the sibling handler has left
+        // its gate, a poll after its reply landed has parked the driver on
+        // the budget, and the first reply is still gated. That is a
+        // scheduling state, not a waited window; the timeout only guards
+        // against hanging.
+        let wakes = Arc::new(WakeCount(AtomicUsize::new(0)));
+        let waker = Waker::from(Arc::clone(&wakes));
+        let mut cx = Context::from_waker(&waker);
+        let settled = async {
+            loop {
+                let at_poll = wakes.0.load(Ordering::SeqCst);
+                match fetched.as_mut().poll(&mut cx) {
+                    Poll::Ready(_) => {
+                        panic!("the fetch finished while the first reply was still held")
+                    }
+                    Poll::Pending => {}
                 }
-                // Quiescence check: the first reply is held for well beyond
-                // this window, so nothing may legitimately change while it
-                // is outstanding. A sibling released early would request
-                // the next manifest within this window.
-                for _ in 0..50 {
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                    assert_eq!(
-                        blobs.requests().len(),
-                        2,
-                        "no later sibling is requested while the first is held"
-                    );
-                    assert_eq!(
-                        budget.in_flight_bytes(),
-                        buffered_charge,
-                        "the held first and the buffered sibling stay charged"
-                    );
+                assert_eq!(
+                    later_hits.load(Ordering::SeqCst),
+                    0,
+                    "no later sibling is requested while the first is held"
+                );
+                if slow_gate.current.load(Ordering::SeqCst) == 1
+                    && sibling_gate.current.load(Ordering::SeqCst) == 1
+                    && budget.in_flight_bytes() == buffered_charge
+                {
+                    let _ = sibling_gate.release.send(true);
                 }
-                assert_eq!(budget.peak_bytes(), buffered_charge);
-            };
-            tokio::time::timeout(Duration::from_secs(5), settled)
-                .await
-                .expect("the sibling settles buffered while the first is held");
+                tokio::time::sleep(Duration::from_millis(1)).await;
+                if wakes.0.load(Ordering::SeqCst) == at_poll
+                    && slow_gate.current.load(Ordering::SeqCst) == 1
+                    && sibling_gate.current.load(Ordering::SeqCst) == 0
+                    && sibling_hits.load(Ordering::SeqCst) == 1
+                    && budget.in_flight_bytes() == buffered_charge
+                {
+                    break;
+                }
+            }
         };
-        let (got, ()) = tokio::join!(fetched, observed);
+        tokio::time::timeout(Duration::from_secs(5), settled)
+            .await
+            .expect("the sibling settles buffered while the first is held");
+        assert_eq!(
+            budget.in_flight_bytes(),
+            buffered_charge,
+            "the held first and the buffered sibling stay charged"
+        );
+        assert_eq!(budget.peak_bytes(), buffered_charge);
+        assert_eq!(
+            later_hits.load(Ordering::SeqCst),
+            0,
+            "no later sibling is requested while the first is held"
+        );
+        let _ = slow_gate.release.send(true);
+        let got = fetched.await;
 
         assert_eq!(
             got.expect("every patch manifest answers"),
@@ -769,8 +895,14 @@ mod tests {
             "the union still follows selection order"
         );
         assert_eq!(
-            blobs.requests().len(),
-            5,
+            slow_gate.peak.load(Ordering::SeqCst),
+            1,
+            "the held first was requested once"
+        );
+        assert_eq!(sibling_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            later_hits.load(Ordering::SeqCst),
+            3,
             "the later siblings are fetched only after the held first settles"
         );
         assert_eq!(

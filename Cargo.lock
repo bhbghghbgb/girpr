@@ -1216,6 +1216,7 @@ name = "girpr-fetch"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "axum",
  "futures-util",
  "girpr-audio-language",
  "girpr-chunk-identity",
@@ -1232,6 +1233,7 @@ dependencies = [
  "girpr-request-url",
  "girpr-retry",
  "girpr-tempdir",
+ "girpr-test-http",
  "girpr-util-hash",
  "girpr-util-path",
  "prost",
