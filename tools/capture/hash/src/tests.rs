@@ -317,7 +317,8 @@ fn decompressing_from_a_reader_agrees_with_decompressing_the_buffer() {
         Some(payload.len() as u64 - 1),
         TEST_DECOMPRESSED_CEILING,
     )
-    .expect_err("a declaration below the frame is refused, not truncated");
+    .expect_err("a declaration below the frame is refused, not truncated")
+    .to_string();
     assert!(e.contains("decode limit"), "{e}");
 }
 
@@ -328,7 +329,8 @@ fn decompressing_from_a_reader_refuses_the_same_things_the_buffer_does() {
     use std::io::Cursor;
     let xml = b"<?xml version=\"1.0\"?><Error><Code>NoSuchKey</Code></Error>";
     let e = zstd_decompress_from(Cursor::new(xml), "blob", None, TEST_DECOMPRESSED_CEILING)
-        .expect_err("not a frame");
+        .expect_err("not a frame")
+        .to_string();
     assert!(e.contains("no-zstd-magic"), "{e}");
     assert!(e.contains("blob"), "the message must name the blob: {e}");
 
@@ -340,7 +342,8 @@ fn decompressing_from_a_reader_refuses_the_same_things_the_buffer_does() {
         None,
         TEST_DECOMPRESSED_CEILING,
     )
-    .expect_err("half a frame");
+    .expect_err("half a frame")
+    .to_string();
     assert!(e.contains("has-zstd-magic"), "{e}");
 }
 
@@ -368,13 +371,15 @@ fn a_decompression_bomb_is_refused_at_the_decode_limit_before_it_is_materialised
         Some(1024),
         TEST_DECOMPRESSED_CEILING,
     )
-    .expect_err("a frame longer than its declaration must be refused");
+    .expect_err("a frame longer than its declaration must be refused")
+    .to_string();
     assert!(e.contains("decode limit"), "{e}");
     assert!(e.contains("chunk x"), "{e}");
 
     // The buffered manifest path: the limit is the caller's.
     let e = zstd_decompress(&frame, "manifest x", 1024)
-        .expect_err("a frame over the limit must be refused");
+        .expect_err("a frame over the limit must be refused")
+        .to_string();
     assert!(e.contains("decode limit"), "{e}");
     assert!(e.contains("manifest x"), "{e}");
 
@@ -411,7 +416,8 @@ fn a_declared_size_mismatch_is_reported_distinctly_from_a_ceiling_hit() {
         Some(declared),
         TEST_DECOMPRESSED_CEILING,
     )
-    .expect_err("a frame past its declaration is refused");
+    .expect_err("a frame past its declaration is refused")
+    .to_string();
     assert!(mismatch.contains("declared size mismatch"), "{mismatch}");
     assert!(
         mismatch.contains("declared expected size of 16 B"),
@@ -425,7 +431,8 @@ fn a_declared_size_mismatch_is_reported_distinctly_from_a_ceiling_hit() {
     // the hard bound. This is a bomb, not an index disagreement.
     let ceiling = 1 << 12;
     let hit = zstd_decompress_from(Cursor::new(&frame), "chunk c", None, ceiling)
-        .expect_err("a frame past the ceiling is refused");
+        .expect_err("a frame past the ceiling is refused")
+        .to_string();
     assert!(hit.contains("decode ceiling exceeded"), "{hit}");
     assert!(hit.contains("4096 B hard ceiling"), "{hit}");
     assert!(hit.contains("at least 4097 B"), "{hit}");
@@ -440,13 +447,15 @@ fn a_declared_size_mismatch_is_reported_distinctly_from_a_ceiling_hit() {
         Some(payload.len() as u64 * 4),
         ceiling,
     )
-    .expect_err("a declaration above the ceiling is clamped and still refused");
+    .expect_err("a declaration above the ceiling is clamped and still refused")
+    .to_string();
     assert!(hit.contains("decode ceiling exceeded"), "{hit}");
     assert!(hit.contains("4096 B hard ceiling"), "{hit}");
 
     // The ceiling still binds on its own: a smaller one stops the same bomb.
-    let tight =
-        zstd_decompress_from(Cursor::new(&frame), "chunk c", None, 64).expect_err("64 B ceiling");
+    let tight = zstd_decompress_from(Cursor::new(&frame), "chunk c", None, 64)
+        .expect_err("64 B ceiling")
+        .to_string();
     assert!(tight.contains("64 B hard ceiling"), "{tight}");
 
     // An accurate declaration below the ceiling still decodes — the distinction
@@ -502,10 +511,12 @@ fn measuring_from_a_reader_agrees_with_measuring_the_buffer() {
     // A truncated frame fails the same way from both sides, and both say
     // whether the magic was there.
     let cut = &frame[..frame.len() / 2];
-    let e_slice =
-        zstd_measure(cut, "blob", TEST_DECOMPRESSED_CEILING).expect_err("slice rejects it");
+    let e_slice = zstd_measure(cut, "blob", TEST_DECOMPRESSED_CEILING)
+        .expect_err("slice rejects it")
+        .to_string();
     let e_reader = zstd_measure_from(Cursor::new(cut), "blob", TEST_DECOMPRESSED_CEILING)
-        .expect_err("reader rejects it");
+        .expect_err("reader rejects it")
+        .to_string();
     for e in [&e_slice, &e_reader] {
         assert!(e.contains("has-zstd-magic"), "{e}");
         assert!(e.contains("blob"), "{e} must name the blob");
@@ -515,7 +526,8 @@ fn measuring_from_a_reader_agrees_with_measuring_the_buffer() {
     // magic was missing, which is the reason `Sniffed` exists.
     let xml = b"<?xml version=\"1.0\"?><Error><Code>NoSuchKey</Code></Error>";
     let e_reader = zstd_measure_from(Cursor::new(xml), "blob", TEST_DECOMPRESSED_CEILING)
-        .expect_err("reader rejects it");
+        .expect_err("reader rejects it")
+        .to_string();
     assert!(e_reader.contains("no-zstd-magic"), "{e_reader}");
 }
 
@@ -531,12 +543,15 @@ fn measuring_is_bounded_by_the_ceiling() {
     let payload = vec![0_u8; 4 * 1024];
     let frame = zstd::encode_all(payload.as_slice(), 1).expect("encode");
 
-    let e = zstd_measure(&frame, "chunk x", 1024).expect_err("a bomb is not measured");
+    let e = zstd_measure(&frame, "chunk x", 1024)
+        .expect_err("a bomb is not measured")
+        .to_string();
     assert!(e.contains("decode limit"), "{e}");
     assert!(e.contains("chunk x"), "{e}");
 
     let e = zstd_measure_from(Cursor::new(&frame), "chunk x", 1024)
-        .expect_err("a bomb is not measured");
+        .expect_err("a bomb is not measured")
+        .to_string();
     assert!(e.contains("decode limit"), "{e}");
     assert!(e.contains("chunk x"), "{e}");
 
@@ -730,7 +745,9 @@ fn zstd_is_sniffed_not_assumed() {
 #[test]
 fn a_zstd_failure_names_the_blob_and_whether_the_magic_was_there() {
     let raw = b"not zstd at all";
-    let e = zstd_decompress(raw, "game manifest 7.1.0", TEST_DECOMPRESSED_CEILING).unwrap_err();
+    let e = zstd_decompress(raw, "game manifest 7.1.0", TEST_DECOMPRESSED_CEILING)
+        .unwrap_err()
+        .to_string();
     assert!(e.contains("game manifest 7.1.0"), "{e}");
     assert!(e.contains("no-zstd-magic"), "{e}");
     assert!(e.contains(&format!("{} bytes", raw.len())), "{e}");
@@ -745,6 +762,79 @@ fn a_zstd_failure_names_the_blob_and_whether_the_magic_was_there() {
         "game manifest",
         TEST_DECOMPRESSED_CEILING,
     )
-    .unwrap_err();
+    .unwrap_err()
+    .to_string();
     assert!(e.contains("has-zstd-magic"), "{e}");
+}
+
+/// Every typed decode failure renders the wording its string form always
+/// carried, whole-message, so a rewording in any one template is a failing
+/// test here rather than a changed failure record or `decode_error` row.
+#[test]
+fn every_zstd_decode_error_renders_its_established_wording() {
+    let cases: Vec<(String, String)> = vec![
+        (
+            ZstdDecodeError::Buffered {
+                what: "blob".into(),
+                len: 5,
+                magic: vec![0x3c, 0x3f, 0x78, 0x6d],
+                magic_note: "no-zstd-magic",
+                detail: "not a zstd frame".into(),
+            }
+            .to_string(),
+            "blob: not a decodable zstd blob (5 bytes, magic [3c, 3f, 78, 6d] \
+             no-zstd-magic): not a zstd frame"
+                .into(),
+        ),
+        (
+            ZstdDecodeError::Streamed {
+                what: "blob".into(),
+                head_len: 4,
+                magic: vec![0x28, 0xb5, 0x2f, 0xfd],
+                magic_note: "has-zstd-magic",
+                detail: "incomplete frame".into(),
+            }
+            .to_string(),
+            "blob: not a decodable zstd blob (first 4 bytes, magic [28, b5, 2f, fd] \
+             has-zstd-magic): incomplete frame"
+                .into(),
+        ),
+        (
+            ZstdDecodeError::DeclaredSizeMismatch {
+                what: "chunk m".into(),
+                head_len: 4,
+                magic: vec![0x28, 0xb5, 0x2f, 0xfd],
+                magic_note: "has-zstd-magic",
+                declared: 16,
+                decoded_lower_bound: 17,
+                limit: 16,
+                ceiling: 4096,
+            }
+            .to_string(),
+            "chunk m: not a decodable zstd blob (first 4 bytes, magic [28, b5, 2f, fd] \
+             has-zstd-magic): declared size mismatch: the decoded output (at least 17 B) \
+             exceeds the declared expected size of 16 B; decode limit 16 B reached \
+             (absolute ceiling 4096 B)"
+                .into(),
+        ),
+        (
+            ZstdDecodeError::CeilingExceeded {
+                what: "chunk c".into(),
+                head_len: 4,
+                magic: vec![0x28, 0xb5, 0x2f, 0xfd],
+                magic_note: "has-zstd-magic",
+                decoded_lower_bound: 4097,
+                ceiling: 4096,
+                limit: 4096,
+            }
+            .to_string(),
+            "chunk c: not a decodable zstd blob (first 4 bytes, magic [28, b5, 2f, fd] \
+             has-zstd-magic): decode ceiling exceeded: the decoded output (at least \
+             4097 B) exceeds the 4096 B hard ceiling; decode limit 4096 B reached"
+                .into(),
+        ),
+    ];
+    for (got, want) in &cases {
+        assert_eq!(got, want);
+    }
 }

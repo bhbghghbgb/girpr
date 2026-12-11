@@ -413,6 +413,184 @@ fn decode_capacity(expected: Option<u64>, limit: u64) -> usize {
     usize::try_from(bounded).unwrap_or(usize::MAX)
 }
 
+/// Why a zstd decode or measurement was refused, with the values that decide
+/// it as fields.
+///
+/// Which source the refused bytes came from is the buffered/streamed split
+/// the two message shapes have always carried: a buffer can quote its whole
+/// length, a reader only the head it sniffed before it was consumed. The
+/// `Display` wording is the established one each refusal has always carried,
+/// so a caller that renders the error — a failure record, a log, a test
+/// assertion, the recorded `decode_error` of a blob row — keeps
+/// byte-identical output.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ZstdDecodeError {
+    /// A buffered blob would not decode, or decoded past the limit.
+    #[error(
+        "{what}: not a decodable zstd blob ({len} bytes, magic {magic:02x?} \
+         {magic_note}): {detail}"
+    )]
+    Buffered {
+        /// What was being decoded, as the caller named it.
+        what: String,
+        /// The blob's whole length in bytes.
+        len: usize,
+        /// The blob's first bytes, for the magic account.
+        magic: Vec<u8>,
+        /// Whether those bytes are a frame's magic.
+        magic_note: &'static str,
+        /// The underlying refusal: the decoder's own account, or the
+        /// decode-limit refusal.
+        detail: String,
+    },
+    /// A streamed blob would not decode, or decoded past the limit.
+    #[error(
+        "{what}: not a decodable zstd blob (first {head_len} bytes, magic \
+         {magic:02x?} {magic_note}): {detail}"
+    )]
+    Streamed {
+        /// What was being decoded, as the caller named it.
+        what: String,
+        /// How many head bytes the reader sniffed before being consumed.
+        head_len: usize,
+        /// Those head bytes, for the magic account.
+        magic: Vec<u8>,
+        /// Whether those bytes are a frame's magic.
+        magic_note: &'static str,
+        /// The underlying refusal: the decoder's own account, the missing
+        /// frame, or the decode-limit refusal.
+        detail: String,
+    },
+    /// A streamed frame decoded past the size its index declared, below the
+    /// run's ceiling: the frame disagrees with the declaration.
+    #[error(
+        "{what}: not a decodable zstd blob (first {head_len} bytes, magic \
+         {magic:02x?} {magic_note}): declared size mismatch: the decoded \
+         output (at least {decoded_lower_bound} B) exceeds the declared \
+         expected size of {declared} B; decode limit {limit} B reached \
+         (absolute ceiling {ceiling} B)"
+    )]
+    DeclaredSizeMismatch {
+        /// What was being decoded, as the caller named it.
+        what: String,
+        /// How many head bytes the reader sniffed before being consumed.
+        head_len: usize,
+        /// Those head bytes, for the magic account.
+        magic: Vec<u8>,
+        /// Whether those bytes are a frame's magic.
+        magic_note: &'static str,
+        /// The decompressed size the index declared.
+        declared: u64,
+        /// A lower bound on the frame's real length, from the capped read.
+        decoded_lower_bound: u64,
+        /// The decode limit that was reached.
+        limit: u64,
+        /// The run's absolute decompression ceiling.
+        ceiling: u64,
+    },
+    /// A streamed frame decoded past the run's hard ceiling.
+    #[error(
+        "{what}: not a decodable zstd blob (first {head_len} bytes, magic \
+         {magic:02x?} {magic_note}): decode ceiling exceeded: the decoded \
+         output (at least {decoded_lower_bound} B) exceeds the {ceiling} B \
+         hard ceiling; decode limit {limit} B reached"
+    )]
+    CeilingExceeded {
+        /// What was being decoded, as the caller named it.
+        what: String,
+        /// How many head bytes the reader sniffed before being consumed.
+        head_len: usize,
+        /// Those head bytes, for the magic account.
+        magic: Vec<u8>,
+        /// Whether those bytes are a frame's magic.
+        magic_note: &'static str,
+        /// A lower bound on the frame's real length, from the capped read.
+        decoded_lower_bound: u64,
+        /// The run's absolute decompression ceiling.
+        ceiling: u64,
+        /// The decode limit that was reached.
+        limit: u64,
+    },
+}
+
+/// The magic account the buffered and streamed messages carry.
+fn magic_note(bytes: &[u8]) -> &'static str {
+    if is_zstd(bytes) {
+        "has-zstd-magic"
+    } else {
+        "no-zstd-magic"
+    }
+}
+
+/// A buffered blob's refusal: its whole length and first bytes are quotable.
+fn buffered_error(bytes: &[u8], what: &str, detail: String) -> ZstdDecodeError {
+    ZstdDecodeError::Buffered {
+        what: what.to_string(),
+        len: bytes.len(),
+        magic: bytes[..bytes.len().min(4)].to_vec(),
+        magic_note: magic_note(bytes),
+        detail,
+    }
+}
+
+/// A streamed blob's refusal: only the sniffed head is quotable.
+fn streamed_error(head: &[u8], what: &str, detail: String) -> ZstdDecodeError {
+    ZstdDecodeError::Streamed {
+        what: what.to_string(),
+        head_len: head.len(),
+        magic: head[..head.len().min(4)].to_vec(),
+        magic_note: magic_note(head),
+        detail,
+    }
+}
+
+/// Why an over-limit streamed decode was refused: a lying declaration versus a
+/// genuine ceiling hit.
+///
+/// [`zstd_decompress_from`] caps its read at `min(expected, ceiling) + 1`, so the
+/// bytes in hand are a *lower bound* on the frame's real length — exactly one
+/// past the cap. When that cap came from a declaration below the ceiling, the
+/// frame disagrees with the index and is not (as far as this read can tell) a
+/// bomb; when it came from the ceiling, the frame really did try to expand past
+/// the hard bound. Both keep the "decode limit" token so downstream substring
+/// checks still match. The limit itself is untouched.
+fn over_limit_streamed(
+    head: &[u8],
+    what: &str,
+    expected: Option<u64>,
+    ceiling: u64,
+    limit: u64,
+    decoded_lower_bound: u64,
+) -> ZstdDecodeError {
+    let common = (
+        what.to_string(),
+        head.len(),
+        head[..head.len().min(4)].to_vec(),
+        magic_note(head),
+    );
+    match expected {
+        Some(declared) if declared < ceiling => ZstdDecodeError::DeclaredSizeMismatch {
+            what: common.0,
+            head_len: common.1,
+            magic: common.2,
+            magic_note: common.3,
+            declared,
+            decoded_lower_bound,
+            limit,
+            ceiling,
+        },
+        _ => ZstdDecodeError::CeilingExceeded {
+            what: common.0,
+            head_len: common.1,
+            magic: common.2,
+            magic_note: common.3,
+            decoded_lower_bound,
+            ceiling,
+            limit,
+        },
+    }
+}
+
 /// zstd-decompress a blob, refusing to produce more than `limit` bytes.
 ///
 /// **The output is bounded, not just the input.** `zstd::decode_all` expands the
@@ -423,18 +601,22 @@ fn decode_capacity(expected: Option<u64>, limit: u64) -> usize {
 ///
 /// Fails with a message that names the bytes it was handed, because "zstd error"
 /// on a 9 MB blob with no identifier is a useless error report.
-pub fn zstd_decompress(bytes: &[u8], what: &str, limit: u64) -> Result<Vec<u8>, String> {
+pub fn zstd_decompress(bytes: &[u8], what: &str, limit: u64) -> Result<Vec<u8>, ZstdDecodeError> {
     use std::io::Read as _;
-    let mut dec =
-        zstd::stream::read::Decoder::new(bytes).map_err(|e| zstd_error(bytes, what, e))?;
+    let mut dec = zstd::stream::read::Decoder::new(bytes)
+        .map_err(|e| buffered_error(bytes, what, e.to_string()))?;
     let mut out = Vec::with_capacity(decode_capacity(None, limit));
     let read_limit = limit.saturating_add(1);
     (&mut dec)
         .take(read_limit)
         .read_to_end(&mut out)
-        .map_err(|e| zstd_error(bytes, what, e))?;
+        .map_err(|e| buffered_error(bytes, what, e.to_string()))?;
     if out.len() as u64 > limit {
-        return Err(zstd_too_big_bytes(bytes, what, limit));
+        return Err(buffered_error(
+            bytes,
+            what,
+            format!("the decoded output exceeds the {limit} B decode limit"),
+        ));
     }
     Ok(out)
 }
@@ -465,84 +647,36 @@ pub fn zstd_decompress_from<R: std::io::Read>(
     what: &str,
     expected: Option<u64>,
     ceiling: u64,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, ZstdDecodeError> {
     use std::io::Read as _;
     // The magic is read up front so a refusal can quote it — a reader being
     // consumed cannot be re-read. Same shape as `zstd_measure_from`.
     let mut first = [0_u8; 4];
-    let n = read_upto(&mut reader, &mut first).map_err(|e| zstd_error_streamed(&[], what, e))?;
+    let n =
+        read_upto(&mut reader, &mut first).map_err(|e| streamed_error(&[], what, e.to_string()))?;
     let head: &[u8] = &first[..n];
     if !is_zstd(head) {
-        return Err(zstd_error_streamed(head, what, "not a zstd frame"));
+        return Err(streamed_error(head, what, "not a zstd frame".into()));
     }
     let limit = decompression_limit(expected, ceiling);
     let mut out = Vec::with_capacity(decode_capacity(expected, limit));
     let mut dec = zstd::stream::read::Decoder::new(std::io::Cursor::new(head).chain(reader))
-        .map_err(|e| zstd_error_streamed(head, what, e))?;
+        .map_err(|e| streamed_error(head, what, e.to_string()))?;
     (&mut dec)
         .take(limit.saturating_add(1))
         .read_to_end(&mut out)
-        .map_err(|e| zstd_error_streamed(head, what, e))?;
+        .map_err(|e| streamed_error(head, what, e.to_string()))?;
     if out.len() as u64 > limit {
-        return Err(zstd_error_streamed(
+        return Err(over_limit_streamed(
             head,
             what,
-            zstd_over_limit_from(expected, ceiling, limit, out.len() as u64),
+            expected,
+            ceiling,
+            limit,
+            out.len() as u64,
         ));
     }
     Ok(out)
-}
-
-/// Why an over-limit streamed decode was refused: a lying declaration versus a
-/// genuine ceiling hit.
-///
-/// [`zstd_decompress_from`] caps its read at `min(expected, ceiling) + 1`, so the
-/// bytes in hand are a *lower bound* on the frame's real length — exactly one
-/// past the cap. When that cap came from a declaration below the ceiling, the
-/// frame disagrees with the index and is not (as far as this read can tell) a
-/// bomb; when it came from the ceiling, the frame really did try to expand past
-/// the hard bound. Both messages name the bound and the observed lower bound,
-/// and both keep the "decode limit" token so downstream substring checks still
-/// match. The limit itself is untouched — this is text only.
-fn zstd_over_limit_from(
-    expected: Option<u64>,
-    ceiling: u64,
-    limit: u64,
-    decoded_lower_bound: u64,
-) -> String {
-    match expected {
-        Some(declared) if declared < ceiling => format!(
-            "declared size mismatch: the decoded output (at least {decoded_lower_bound} B) \
-             exceeds the declared expected size of {declared} B; decode limit {limit} B \
-             reached (absolute ceiling {ceiling} B)"
-        ),
-        _ => format!(
-            "decode ceiling exceeded: the decoded output (at least {decoded_lower_bound} B) \
-             exceeds the {ceiling} B hard ceiling; decode limit {limit} B reached"
-        ),
-    }
-}
-
-/// The over-limit refusal for the buffered form, keeping the blob's own detail.
-fn zstd_too_big_bytes(bytes: &[u8], what: &str, limit: u64) -> String {
-    zstd_error(
-        bytes,
-        what,
-        format!("the decoded output exceeds the {limit} B decode limit"),
-    )
-}
-
-fn zstd_error(bytes: &[u8], what: &str, e: impl std::fmt::Display) -> String {
-    format!(
-        "{what}: not a decodable zstd blob ({} bytes, magic {:02x?}{}): {e}",
-        bytes.len(),
-        &bytes[..bytes.len().min(4)],
-        if is_zstd(bytes) {
-            " has-zstd-magic"
-        } else {
-            " no-zstd-magic"
-        },
-    )
 }
 
 /// The decode-and-measure body shared by both measurement entry points.
@@ -555,19 +689,19 @@ fn zstd_error(bytes: &[u8], what: &str, e: impl std::fmt::Display) -> String {
 fn measure_decoded<R: std::io::Read>(
     dec: &mut R,
     ceiling: u64,
-    error: impl Fn(&dyn std::fmt::Display) -> String,
-) -> Result<Measure, String> {
+    error: impl Fn(String) -> ZstdDecodeError,
+) -> Result<Measure, ZstdDecodeError> {
     let mut sink = girpr_digest::Sink::new(girpr_digest::Algorithms::MD5);
     let mut len = 0_u64;
     let mut buf = [0_u8; 16 * 1024];
     loop {
-        let n = dec.read(&mut buf).map_err(|e| error(&e))?;
+        let n = dec.read(&mut buf).map_err(|e| error(e.to_string()))?;
         if n == 0 {
             break;
         }
         len += n as u64;
         if len > ceiling {
-            return Err(error(&format!(
+            return Err(error(format!(
                 "the decoded output exceeds the {ceiling} B decode limit"
             )));
         }
@@ -609,11 +743,13 @@ pub struct Measure {
 /// absolute ceiling, not the frame's declaration: a measurement exists to say
 /// what the frame really contains, so a false declaration has to be measured
 /// past and reported, not used to truncate the answer.
-pub fn zstd_measure(bytes: &[u8], what: &str, ceiling: u64) -> Result<Measure, String> {
-    let mut dec =
-        zstd::stream::read::Decoder::new(bytes).map_err(|e| zstd_error(bytes, what, e))?;
+pub fn zstd_measure(bytes: &[u8], what: &str, ceiling: u64) -> Result<Measure, ZstdDecodeError> {
+    let mut dec = zstd::stream::read::Decoder::new(bytes)
+        .map_err(|e| buffered_error(bytes, what, e.to_string()))?;
     // The buffer version knows the whole length: keep quoting it in its errors.
-    measure_decoded(&mut dec, ceiling, |e| zstd_error(bytes, what, e))
+    measure_decoded(&mut dec, ceiling, |detail| {
+        buffered_error(bytes, what, detail)
+    })
 }
 
 /// [`zstd_measure`] over a reader rather than a buffer.
@@ -623,7 +759,7 @@ pub fn zstd_measure(bytes: &[u8], what: &str, ceiling: u64) -> Result<Measure, S
 /// a 3.7 MB `Vec`.
 ///
 /// **The same answers, and the same refusals — one deliberate difference in the
-/// error text.** `zstd_error` quotes the blob's total length, and a reader
+/// error text.** The buffered refusal quotes the blob's total length, and a reader
 /// being consumed cannot supply that without reading all of it, which is the thing
 /// being avoided. So the message names what *is* known: the first four bytes, and
 /// whether they were a frame's magic. That is the part a reader of the error
@@ -643,25 +779,28 @@ pub fn zstd_measure_from<R: std::io::Read>(
     mut reader: R,
     what: &str,
     ceiling: u64,
-) -> Result<Measure, String> {
+) -> Result<Measure, ZstdDecodeError> {
     use std::io::Read as _;
 
     // Exactly as many bytes as `is_zstd` looks at, and no more: the magic is at
     // the front of a frame. Read before the decoder so the refusal can quote it —
     // a consumed reader cannot be re-read.
     let mut first = [0_u8; 4];
-    let n = read_upto(&mut reader, &mut first).map_err(|e| zstd_error_streamed(&[], what, e))?;
+    let n =
+        read_upto(&mut reader, &mut first).map_err(|e| streamed_error(&[], what, e.to_string()))?;
     // `Copy`, so the error paths below can still name the head after the slice has
     // been moved into the decoder.
     let head: &[u8] = &first[..n];
     if !is_zstd(head) {
-        return Err(zstd_error_streamed(head, what, "not a zstd frame"));
+        return Err(streamed_error(head, what, "not a zstd frame".into()));
     }
 
     let mut dec = zstd::stream::read::Decoder::new(std::io::Cursor::new(head).chain(reader))
-        .map_err(|e| zstd_error_streamed(head, what, e))?;
+        .map_err(|e| streamed_error(head, what, e.to_string()))?;
     // A reader can only name the head it sniffed; never the whole body.
-    measure_decoded(&mut dec, ceiling, |e| zstd_error_streamed(head, what, e))
+    measure_decoded(&mut dec, ceiling, |detail| {
+        streamed_error(head, what, detail)
+    })
 }
 
 /// Fill `buf` up to its length, or as far as the reader gets. How many arrived.
@@ -678,22 +817,6 @@ pub fn read_upto<R: std::io::Read>(reader: &mut R, buf: &mut [u8]) -> std::io::R
         }
     }
     Ok(filled)
-}
-
-/// The reader's error text: the head, and whether the magic was there.
-///
-/// **Says less than [`zstd_error`] on purpose** — see [`zstd_measure_from`].
-fn zstd_error_streamed(head: &[u8], what: &str, e: impl std::fmt::Display) -> String {
-    format!(
-        "{what}: not a decodable zstd blob (first {} bytes, magic {:02x?}{}): {e}",
-        head.len(),
-        &head[..head.len().min(4)],
-        if is_zstd(head) {
-            " has-zstd-magic"
-        } else {
-            " no-zstd-magic"
-        },
-    )
 }
 
 #[cfg(test)]

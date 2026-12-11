@@ -486,16 +486,18 @@ impl BlobProps {
     /// bytes that exist on disk.
     fn assemble(
         compressed: hash::Digests,
-        measured: Result<hash::Measure, String>,
+        measured: Result<hash::Measure, hash::ZstdDecodeError>,
         chunk: &SophonChunk,
     ) -> BlobProps {
         // `measured` is owned here, so take its fields by value rather than
         // cloning the md5 and the error text out of a borrowed `Result`. The
         // comparison is made before the digest moves into the row, which is the
         // same `Some(&str)` comparison the borrowed form performed.
+        // `decode_error` is a recorded artifact field, so the typed refusal
+        // renders here, at the row boundary.
         let (md5_decompressed, decode_error, decoded_size) = match measured {
             Ok(m) => (Some(m.md5), None, Some(m.len)),
-            Err(e) => (None, Some(e), None),
+            Err(e) => (None, Some(e.to_string()), None),
         };
         let md5_decompressed_matches = md5_decompressed.as_deref() == Some(&chunk.uncompressed_md5);
         BlobProps {

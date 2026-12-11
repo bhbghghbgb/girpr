@@ -1441,13 +1441,6 @@ fn every_assembly_error_renders_its_established_wording() {
             "chunk x: chunks/x.zst: read failed: boom",
         ),
         (
-            ChunkDecodeError::Decode {
-                detail: "chunk x: not a zstd frame".into(),
-            }
-            .to_string(),
-            "chunk x: not a zstd frame",
-        ),
-        (
             ChunkDecodeError::Md5Mismatch {
                 chunk_id: "x".into(),
                 rel: "chunks/x.zst".into(),
@@ -1607,6 +1600,22 @@ fn every_assembly_error_renders_its_established_wording() {
     for (got, want) in &cases {
         assert_eq!(got, want);
     }
+    // The decode arm carries the decode crate's typed refusal, whose own
+    // whole-message rendering is pinned there; here it renders verbatim.
+    let decode = crate::hash::zstd_decompress_from(
+        std::io::Cursor::new(b"not a frame"),
+        "chunk x",
+        None,
+        u64::MAX,
+    )
+    .expect_err("not a frame");
+    assert_eq!(
+        ChunkDecodeError::Decode {
+            error: decode.clone()
+        }
+        .to_string(),
+        decode.to_string()
+    );
     // The overflow template carries `i64` values a literal would obscure.
     let overflow = AssemblyError::CompressedSizeOverflow {
         chunk_id: "second".into(),

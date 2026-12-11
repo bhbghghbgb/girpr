@@ -171,11 +171,13 @@ pub enum ChunkDecodeError {
     /// The stored bytes are not a decodable frame, or decode past the bound.
     ///
     /// The wording comes from the decode mechanics crate, which owns how a
-    /// frame refusal is spelled; this variant carries it verbatim.
-    #[error("{detail}")]
+    /// frame refusal is spelled; this variant carries that typed refusal
+    /// verbatim, so a caller matching on it keeps the condition and its
+    /// values rather than only its rendering.
+    #[error("{error}")]
     Decode {
-        /// The decode refusal, as worded by the crate that decoded the frame.
-        detail: String,
+        /// The decode refusal, as typed by the crate that decoded the frame.
+        error: hash::ZstdDecodeError,
     },
     /// The decoded bytes do not hash to what the index declares.
     #[error("chunk {chunk_id}: {rel} decodes to md5 {got}, the index says {expected}")]
@@ -435,7 +437,7 @@ impl<'i> ChunkSource<'i> {
                             Some(b.props.uncompressed_size),
                             *ceiling,
                         )
-                        .map_err(|detail| ChunkDecodeError::Decode { detail })?
+                        .map_err(|error| ChunkDecodeError::Decode { error })?
                     };
                     std::io::copy(&mut hashed, &mut std::io::sink()).map_err(|io| {
                         ChunkDecodeError::ReadFailed {
@@ -453,7 +455,7 @@ impl<'i> ChunkSource<'i> {
                             Some(b.props.uncompressed_size),
                             *ceiling,
                         )
-                        .map_err(|detail| ChunkDecodeError::Decode { detail })?,
+                        .map_err(|error| ChunkDecodeError::Decode { error })?,
                         None,
                     )
                 };

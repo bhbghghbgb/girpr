@@ -1087,6 +1087,7 @@ dependencies = [
  "girpr-tempdir",
  "serde",
  "serde_json",
+ "thiserror",
  "zstd",
 ]
 

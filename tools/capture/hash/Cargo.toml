@@ -41,6 +41,9 @@ zstd = { workspace = true }
 flate2 = { workspace = true }
 # The `Encoding` wire enum's derives.
 serde = { workspace = true, features = ["derive"] }
+# Derive `Display`/`Error` for the zstd decode failure without changing its
+# established wording. Already in the workspace lockfile.
+thiserror = { workspace = true }
 
 [dev-dependencies]
 # The `Encoding` wire-spelling test serialises a value.
