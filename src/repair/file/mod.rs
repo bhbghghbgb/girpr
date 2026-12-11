@@ -13,22 +13,9 @@
 //!    property to pick the mode for, and it is also the fallback for a
 //!    target that cannot be opened for writing.
 //!
-//! The in-place path, in detail:
-//! - **scan** — one read that answers everything: the whole-file MD5 (the
-//!   skip check), which chunks are already correct where they belong, and
-//!   which reuse sources are intact;
-//! - **stage** — the bytes of the chunks that have to *move* inside the file
-//!   are read into RAM, so the write order cannot destroy them;
-//! - **patch** — the wrong chunks are written, ascending: from the staged
-//!   bytes when there are any, from a download otherwise. When the layout is
-//!   disjoint and the staged tier is in charge, the downloads are fetched and
-//!   decoded in a bounded window and written through per-chunk handles at
-//!   their precomputed offsets; the salvage tier and any overlapping layout
-//!   stay strictly sequential;
-//! - **verify** — one read is the gate: the whole-file MD5 decides. Only a
-//!   mismatch takes a second read, which holds the per-chunk verdicts that
-//!   name what to redo. A file that matches pays for neither the second read
-//!   nor the chunk-range digests.
+//! The in-place path runs scan → stage → patch → verify; the steps are
+//! stated on `inplace::attempt_inplace`, the bounded download window is
+//! `inplace::window`, and step 5's verify/redo tail is `inplace::verify`.
 //!
 //! Every byte written lands in a region that was **already wrong at the
 //! moment of the write**, and the whole-file MD5 decides whether the file is
@@ -242,11 +229,10 @@ pub(crate) fn verdict_is_reusable(
 /// which is what the scan's own `modified` stat did, so the two agree on a
 /// symlinked target too.
 ///
-/// Reuse is deliberately conservative: a missing report or scan start, a
-/// failed stat, a length mismatch, any modification-time difference, or a
-/// recorded mtime too close to the scan all mean "read it again". A stale
-/// verdict describes a layout that is no longer on disk, so every uncertainty
-/// costs the read rather than risking a wrong write.
+/// Reuse is deliberately conservative: [`verdict_is_reusable`] states every
+/// guard condition. A stale verdict describes a layout that is no longer on
+/// disk, so every uncertainty costs the read rather than risking a wrong
+/// write.
 ///
 /// # The coarse-timestamp limit
 ///
@@ -331,8 +317,6 @@ fn reusable_verdict<'a>(
 }
 
 /// Outcome of one file task.
-// TODO: rename `Repaired::Repaired` (e.g. `Done`) — touches match sites at
-// `repair_one_file`/`repair_attempt`; kept to avoid logic churn.
 #[allow(clippy::enum_variant_names)] // variant mirrors Starward parity naming; rename would touch 7 match sites
 pub enum Repaired {
     Skipped,
@@ -360,14 +344,9 @@ pub struct ChunkStats {
     /// written at all. The in-place path's own "kept" count.
     pub chunks_kept: u64,
     /// The bytes this file had written into the install **from sources that
-    /// passed their gate**, accumulated across its attempts.
-    ///
-    /// This is the file's half of the run's settled `write_bytes` figure, and
-    /// it is what `kept_bytes` is the complement of: the bytes the repair did
-    /// not have to touch. It is the *file's* figure rather than an attempt's,
-    /// because a chunk written by an attempt that later failed is still in the
-    /// install — the next attempt re-verifies the file, finds that chunk
-    /// correct, and does not write it again.
+    /// passed their gate**, accumulated across its attempts. `kept_bytes` is
+    /// the complement of this figure; see `FileWrites` for why it outlives an
+    /// attempt.
     pub settled_writes: u64,
     /// Which path wrote this file.
     pub mode: Mode,
@@ -864,9 +843,8 @@ pub(super) async fn repair_one_file(ctx: &FileCtx, idx: usize) -> Result<Repaire
     } else {
         MAX_ATTEMPTS
     };
-    // The file's settled writes, accumulated across its attempts. It outlives
-    // an attempt on purpose: a chunk an abandoned attempt wrote is in the install,
-    // and `kept_bytes` is the complement of this figure.
+    // The file's settled writes, accumulated across its attempts (see
+    // `FileWrites`).
     let state = AttemptState {
         writes: FileWrites::default(),
         mode,
