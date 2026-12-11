@@ -44,7 +44,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 14 | Delete duplicated test copies (hyp-wire, async-join smoke) | F12 | done | Reviewed; micro-gap assertions restored in hyp-wire leaf, deletions then strict-superset |
 | 15 | Split repair/mod.rs into plan and execute modules | F3 | done | Reviewed; move-only verified, two broken doc links fixed in review |
 | 16 | Split repair/session.rs along its concern seams | F3 | done | Reviewed; fixture placement defect fixed in review; move-only verified |
-| 17 | Split repair/file/temp.rs | F3 | pending | Move-only |
+| 17 | Split repair/file/temp.rs | F3 | pending review | Move-only split done (reuse_slice + sink); lib suite identical |
 | 18 | Split repair/file/inplace.rs | F3 | pending | Move-only |
 | 19 | Split repair/phases/post.rs | F3 | pending | Move-only |
 | 20 | Extract the large-function sections in jobs, cli, metadata | F3 | pending | `into_ctx` endpoint sections already extracted by task 07 |
@@ -143,3 +143,4 @@ commit references, spawning-mechanism notes, or machine-local data
 | FU-21 | 16 | Repoint README module table and REPAIR_FLOW references from session.rs to the new session submodule files; fix stale VerifiedFile doc prose | open |
 | FU-22 | 16 | Decide whether record_failure/is_unusable_record belong with the prepare core rather than identity.rs (report block placement vs concern) | open |
 | FU-23 | 16 | If core session tests are ever split, give the nine genuinely shared fixtures (write_stamped, meta, dispatch, owners, recorder, dummy_snapshot, observations, identity, verified) a dedicated cfg(test) module instead of pub(crate) helpers in the core tests | open |
+| FU-24 | 17 | Repoint REPAIR_FLOW references (rg recipe and prose) from temp.rs to temp/reuse_slice.rs and temp/sink.rs for moved symbols | open |
