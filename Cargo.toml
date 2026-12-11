@@ -42,7 +42,7 @@ name = "fast_resume"
 path = "tests/fast_resume.rs"
 
 [workspace]
-members = [".", "app/audio", "crates/async-join", "crates/audio-language", "tools/sync/cache-names", "crates/chunk-cost", "app/line-reader", "crates/chunk-layout", "crates/chunk-identity", "app/chunk-verify", "crates/cli", "crates/digest", "app/dispatch", "app/persistent-plan", "app/fetch", "app/fast-resume", "crates/filter", "crates/fs-identity", "crates/fs-names", "app/lock", "crates/log", "crates/loopback-mock", "crates/model", "crates/hyp-wire", "crates/path-shape", "crates/proto", "crates/request-url", "app/report", "crates/report-core", "app/repair-plan", "app/repair-policy", "crates/retry", "crates/retry-driver", "crates/tempdir", "app/test-http", "app/test-fixtures", "app/test-support", "crates/time", "app/util-hash", "app/util-io", "app/util-ini", "app/util-path", "tools/sync", "tools/sync/cache", "tools/sync/cache-json", "tools/sync/leaves", "tools/sync/test-support", "tools/capture", "tools/capture/hash", "tools/capture/http", "tools/capture/test-support"]
+members = [".", "app/audio", "crates/async-join", "crates/audio-language", "tools/sync/cache-names", "crates/chunk-cost", "app/line-reader", "crates/chunk-layout", "crates/chunk-identity", "app/chunk-verify", "crates/cli", "crates/digest", "app/dispatch", "app/persistent-plan", "app/fetch", "app/fast-resume", "crates/filter", "crates/fs-identity", "crates/fs-names", "app/lock", "crates/log", "crates/loopback-mock", "crates/model", "crates/hyp-wire", "crates/path-shape", "crates/proto", "crates/request-url", "app/report", "crates/report-core", "app/repair-plan", "app/repair-policy", "crates/retry", "crates/tempdir", "app/test-http", "app/test-fixtures", "app/test-support", "crates/time", "app/util-hash", "app/util-io", "app/util-ini", "app/util-path", "tools/sync", "tools/sync/cache", "tools/sync/cache-json", "tools/sync/leaves", "tools/sync/test-support", "tools/capture", "tools/capture/hash", "tools/capture/http", "tools/capture/test-support"]
 # A root `cargo build`/`cargo test` means the product, not its dev tools.
 # The tools stay members, so they share the lockfile and build on request.
 default-members = ["."]
@@ -223,9 +223,10 @@ tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
 # logging never blocks the run and the worker guard flushes the tail on exit.
 tracing-appender = { workspace = true }
 anyhow = { workspace = true }
-# The retry schedule factory and the injectable sleep driver. The leaf owns
-# `backoff` and the ±50 % jitter is this program's choice, passed in as a
-# parameter, so its retry waits stay exactly as before.
+# The retry schedule factory, the injectable sleep driver and the
+# policy-free attempt loop over them. The leaf owns `backoff` and the ±50 %
+# jitter is this program's choice, passed in as a parameter, so its retry
+# waits stay exactly as before.
 girpr-retry = { path = "crates/retry" }
 # The indexed bounded join window and the one panic-payload rule. The leaf owns
 # the concurrency bound, slot restoration, payload recovery and the

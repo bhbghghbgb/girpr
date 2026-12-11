@@ -1102,7 +1102,6 @@ dependencies = [
  "girpr-hyp-wire",
  "girpr-loopback-mock",
  "girpr-retry",
- "girpr-retry-driver",
  "girpr-tempdir",
  "girpr-time",
  "reqwest",
@@ -1319,7 +1318,6 @@ dependencies = [
  "girpr-proto",
  "girpr-request-url",
  "girpr-retry",
- "girpr-retry-driver",
  "girpr-tempdir",
  "girpr-util-hash",
  "girpr-util-path",
@@ -1500,14 +1498,6 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "backoff",
- "tokio",
-]
-
-[[package]]
-name = "girpr-retry-driver"
-version = "0.1.0"
-dependencies = [
- "girpr-retry",
  "tokio",
 ]
 

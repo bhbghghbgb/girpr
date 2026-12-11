@@ -3,7 +3,7 @@ name = "girpr-retry"
 version.workspace = true
 edition.workspace = true
 # Built with the stable Rust toolchain selected at the workspace root.
-description = "The shared retry schedule factory and injectable sleep driver, parameterised by each caller's delay, jitter and cap"
+description = "The shared retry schedule factory, injectable sleep driver and policy-free attempt loop, parameterised by each caller's delay, jitter and cap"
 
 [lib]
 name = "girpr_retry"
@@ -17,8 +17,8 @@ workspace = true
 # `Pin<Box<dyn Future>>` plumbing; the macro still boxes internally.
 async-trait = { workspace = true }
 # Only the stateful delay sequence (`ExponentialBackoffBuilder`/`Zero` and the
-# `Backoff` trait) is used; no async retry driver and no clock feature, so the
-# leaf adds nothing to a program's runtime surface.
+# `Backoff` trait) is used from this crate, and no clock feature, so the leaf
+# adds nothing to a program's runtime surface beyond the `time` feature below.
 backoff = { workspace = true }
 # `RealSleep` yields the current worker through `tokio::time::sleep` instead of
 # blocking it for the whole backoff. Nothing in the leaf needs timers paused or
@@ -26,7 +26,7 @@ backoff = { workspace = true }
 tokio = { workspace = true, default-features = false, features = ["time"] }
 
 [dev-dependencies]
-# Only for `#[tokio::test]` in the leaf's own sleep-hook tests. A workspace
-# build unifies this with the programs' tokio features, but the leaf must also
-# compile and test on its own.
+# Only for `#[tokio::test]` in the leaf's own sleep-hook and attempt-loop
+# tests. A workspace build unifies this with the programs' tokio features,
+# but the leaf must also compile and test on its own.
 tokio = { workspace = true, default-features = false, features = ["macros", "rt"] }

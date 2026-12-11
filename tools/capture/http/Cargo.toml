@@ -21,12 +21,11 @@ unsafe_code = "deny"
 all = "warn"
 
 [dependencies]
-# The clamped exponential retry schedule and the injectable sleep driver are the
-# shared mechanics leaf; gircap-http passes its own zero-jitter schedule. The
-# attempt loop itself is the policy-free leaf directly above it, so both tools
-# drive the same waits and stop rules while keeping their own jitter and policy.
+# The clamped exponential retry schedule, the injectable sleep driver and the
+# policy-free attempt loop over them are the shared mechanics leaf;
+# gircap-http passes its own zero-jitter schedule, so both tools drive the
+# same waits and stop rules while keeping their own jitter and policy.
 girpr-retry = { path = "../../../crates/retry" }
-girpr-retry-driver = { path = "../../../crates/retry-driver" }
 # The API identity sent on every request. The leaf owns the one literal shared
 # with the repair binary; this crate re-exports it so the fetcher and gircap's
 # `logging` module keep the same names and the request log stays byte-identical.

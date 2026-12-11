@@ -18,9 +18,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use girpr_retry::{
-    BudgetedSleep, DelaySequence, RealSleep, Schedule, SleepBudget, ZeroSleep, retry_after_delay,
+    BudgetedSleep, DelaySequence, Driver, Failure, RealSleep, Schedule, SleepBudget, Step,
+    ZeroSleep, retry_after_delay,
 };
-use girpr_retry_driver::{Driver, Failure, Step};
 
 /// What waits between attempts.
 ///
@@ -294,7 +294,7 @@ mod tests {
     use girpr_retry::{RecordingSleep, Sleep};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    /// The six retry-driver cases, folded into one process so nextest spawns one
+    /// The six driver cases, folded into one process so nextest spawns one
     /// test instead of six. Every original assertion and message is kept; a
     /// labelled subcase names the behaviour that failed.
     #[tokio::test]

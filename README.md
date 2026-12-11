@@ -75,7 +75,7 @@ search and read the owning crate for its current surface.
 | `crates/chunk-identity/` | the shared chunk-identity value types: a digest-bytes/length key and a borrowed `(digest hex, length)` view, the case-insensitive parse and the lowercase-normalisation rule; no index, collision policy, first-match order or published bytes | `IdentityKey`, `ChunkIdentity`, `ChunkIdentity::of`, `ChunkIdentity::parse`, `ChunkIdentity::matches`, `normalize_hex` |
 | `crates/chunk-cost/` | the shared saturating download-projection fold: Σ compressed_size over the chunks a caller marks as downloads, clamping negative declarations; the caller supplies the selection, the leaf holds no reuse, identity or published-byte policy | `projected_download_bytes` |
 | `crates/chunk-layout/` | the shared half-open byte ranges and chunk-tiling cursor: range well-formedness, gapless tiling and neighbour gap/overlap, with typed problems for callers to diagnose; no diagnostic wording, file-size policy or write decision crosses the boundary | `ByteRange`, `RangeProblem`, `check_range`, `Span`, `LayoutProblem`, `TileCursor`, `Tiling`, `tile` |
-| `crates/retry-driver/` | the shared policy-free async retry loop over the schedule and sleep leaf: attempt budget, first/last-attempt wait rule, immediate stop on a fatal answer and retention of the last error; which answers are transient and how errors are worded stay with each caller | `Step`, `Failure`, `Driver` |
+| `crates/retry/` | the shared retry schedule factory, injectable sleep driver and policy-free async attempt loop over them: delay, jitter and cap are each caller's parameter, and which answers are transient and how errors are worded stay with each caller; the loop owns the attempt budget, first/last-attempt wait rule, immediate stop on a fatal answer and retention of the last error | `Schedule`, `Sleep`, `RealSleep`, `SleepBudget`, `should_retry_status`, `retry_after_delay`, `Step`, `Failure`, `Driver` |
 | `crates/async-join/` | the shared indexed bounded async-join window and panic-payload recovery: results restored to their input slots and a caught panic's own message pulled out, with the task label, fallback wording and failure policy supplied by each caller | `Wording`, `JoinOutcome`, `panic_message`, `spawn_blocking_with`, `join_stream`, `join_iter` |
 | `app/chunk-verify/` | the chunk-verification leaf: the verdict a scan produces, the range/owner remap the scan and the in-place writer share, the verify pass that re-derives the finished file from a fresh read, and a whole-file presence → length → digest gate over injected probes; no scan-planning policy, write-direction decision or published bytes, and the coarse-MTIME reuse guard stays with the writer | `Verdict`, `scan_ranges`, `source_ok_by_chunk`, `source_ok_by_range`, `verify_in_place`, `Verified`, `verify_whole_file`, `WholeFileVerdict`, `digest_matches` |
 | `app/repair-policy/` | the write-mode values and the one resolve rule: the requested mode, the decided mode, and the path/injected-target decision shared by the writer, the disk estimate and the download estimate; an acyclic leaf that re-exports nothing from the binary | `RepairMode`, `Mode`, `resolve_mode`, `resolve_mode_from_target` |
@@ -935,9 +935,10 @@ shared, while each caller passes its own normalization policy and device rule
 and maps a reason to its own error wording and, where it publishes one, its own
 byte-stable refusal identifier. The repair's `./` cleanup spelling and the
 capture's published rule IDs stay with their callers. `crates/retry/` supplies the
-retry schedule factory and injectable sleep driver to this binary and `gircap`;
-each passes its own delay, jitter and cap and keeps its own attempt loop, so
-neither retry policy is shared. `crates/cli/` supplies the clap-error to usage-code mapping
+retry schedule factory, injectable sleep driver and policy-free attempt loop
+to this binary and `gircap`; each passes its own delay, jitter and cap and
+keeps its own answer classification and error wording, so neither retry
+policy is shared. `crates/cli/` supplies the clap-error to usage-code mapping
 to this binary, `gircap`, `girsync` and `cache-json` — help/version map to `0`
 and every other error to the usage code each caller passes in — and the exit-table
 generation mechanism to this binary and `gircap`: the enum/`ALL`/code/pin pattern

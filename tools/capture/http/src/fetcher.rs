@@ -9,7 +9,7 @@ use super::{
     RetryPolicy, Sleep, Transport, header_map, user_agent,
 };
 
-use girpr_retry_driver::{Driver, Failure, Step};
+use girpr_retry::{Driver, Failure, Step};
 
 /// A fetched body and the record of how it arrived.
 #[derive(Debug)]

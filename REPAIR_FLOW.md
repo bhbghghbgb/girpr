@@ -1166,7 +1166,7 @@ flowchart TB
     PLAN --> ID["crates/chunk-cost + chunk-layout + filter<br/>+ path-shape"]
     PLAN --> UPATH
     FETCH --> PROTO["crates/proto"]
-    FETCH --> DIGEST["crates/digest + retry + retry-driver"]
+    FETCH --> DIGEST["crates/digest + retry"]
     FETCH --> WIRE["crates/hyp-wire + request-url + model<br/>+ crates/chunk-identity"]
     FETCH --> DISPATCH["app/dispatch"]
     FETCH --> PPLAN

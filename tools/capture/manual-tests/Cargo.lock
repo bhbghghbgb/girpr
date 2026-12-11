@@ -749,7 +749,6 @@ dependencies = [
  "girpr-digest",
  "girpr-hyp-wire",
  "girpr-retry",
- "girpr-retry-driver",
  "girpr-time",
  "reqwest",
  "serde",
@@ -921,13 +920,6 @@ dependencies = [
  "async-trait",
  "backoff",
  "tokio",
-]
-
-[[package]]
-name = "girpr-retry-driver"
-version = "0.1.0"
-dependencies = [
- "girpr-retry",
 ]
 
 [[package]]

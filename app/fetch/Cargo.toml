@@ -60,11 +60,10 @@ girpr-chunk-identity = { path = "../../crates/chunk-identity" }
 # The half-open range leaf: the reuse map's early range gate borrows its typed
 # range check; the map's own first-match policy stays here.
 girpr-chunk-layout = { path = "../../crates/chunk-layout" }
+# The retry schedule, the injectable sleep driver and the policy-free attempt
+# loop over them. This crate keeps its own answer types, jitter and error
+# wording; the leaf only owns the loop mechanics shared with capture's fetcher.
 girpr-retry = { path = "../../crates/retry" }
-# The policy-free attempt loop lives one leaf above `girpr-retry`. This crate
-# keeps its own answer types, jitter and error wording; the leaf only owns the
-# loop mechanics shared with capture's fetcher.
-girpr-retry-driver = { path = "../../crates/retry-driver" }
 # The persistent plan's value types and pure rules. The manifest descriptors
 # are `girpr_dispatch` values; this crate owns only their fetch and the
 # full-file downloader, never the decisions made over the parsed rows.

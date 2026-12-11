@@ -14,6 +14,11 @@
 //! hook the caller injects to wait out a delay: [`RealSleep`] waits (yielding
 //! the runtime), while [`ZeroSleep`] and [`RecordingSleep`] keep zero-wait tests
 //! honest.
+//!
+//! [`Driver`] is the policy-free attempt loop over one delay sequence and one
+//! injected sleeper: an attempt budget, the first/last-attempt wait rule, an
+//! immediate stop on a fatal answer and retention of the last error. Which
+//! answers are transient and how errors are worded stay with each caller.
 
 use std::fmt;
 use std::sync::Arc;
@@ -24,6 +29,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 use backoff::ExponentialBackoffBuilder;
 use backoff::backoff::{Backoff, Stop, Zero};
+
+mod driver;
+
+pub use driver::{Driver, Failure, Step};
 
 /// Whether an HTTP status is worth another attempt.
 ///

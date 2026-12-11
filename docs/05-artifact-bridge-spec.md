@@ -804,8 +804,8 @@ documented last resort for a human, not an input to this harness.
    each caller's normalization and device rule and its own reason-to-wording
    and stable-identifier mapping), and
    `girpr-retry` (the retry schedule
-  factory and sleep driver, parameterised by each caller's delay, jitter and
-  cap), and `girpr-cli` (the clap-error to usage-code mapping, parameterised by
+  factory, sleep driver and policy-free attempt loop, parameterised by each
+  caller's delay, jitter and cap), and `girpr-cli` (the clap-error to usage-code mapping, parameterised by
   each caller's own usage code, the exit-table generation mechanism,
   parameterised by each caller's own codes and meanings, and pure
   inclusive-range facts — below-min/above-max/in-range and the offending

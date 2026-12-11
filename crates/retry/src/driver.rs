@@ -1,7 +1,7 @@
 //! The one async retry loop shared by girpr's fetch path and gircap's fetcher.
 //!
-//! `girpr-retry` owns the two mechanical parts of a retry loop: the delay
-//! sequence and the injected sleep. This leaf owns the part directly above them
+//! The delay sequence and the injected sleep are the two mechanical parts of
+//! a retry loop below this one. This module owns the part directly above them
 //! — the attempt loop itself: how many attempts, the first/last-attempt wait
 //! rule, the injected sleep, an immediate stop on a fatal answer, and the
 //! retention of the last error.
@@ -15,7 +15,7 @@
 use std::future::Future;
 use std::time::Duration;
 
-use girpr_retry::{DelaySequence, Sleep};
+use super::{DelaySequence, Sleep};
 
 /// One attempt's answer to the driver.
 ///
@@ -98,7 +98,7 @@ impl<'a> Driver<'a> {
     /// The attempt function takes the carried state and the one-based attempt
     /// number. `on_wait` receives the number of the attempt that follows the
     /// wait and the delay; it exists so callers can keep their own wait logging
-    /// at their own site instead of in this policy-free leaf.
+    /// at their own site instead of in this policy-free loop.
     #[allow(clippy::expect_used)] // the slot is filled on entry and refilled on a retry
     pub async fn drive<T, S, E, F, Fut, W>(
         self,
@@ -156,7 +156,7 @@ impl<'a> Driver<'a> {
         }
         // Unreachable: the zero case returned above and every other path
         // returns from inside the loop. Kept as an error rather than a panic so
-        // no caller of a policy-free leaf can trip a production panic here.
+        // no caller of this policy-free loop can trip a production panic here.
         Err(Failure::NoAttempts)
     }
 }
@@ -164,7 +164,7 @@ impl<'a> Driver<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use girpr_retry::{RecordingSleep, Schedule};
+    use crate::{RecordingSleep, Schedule};
 
     /// Drive a zero-wait schedule with a caller-supplied answer sequence, and
     /// report the attempt numbers and waits the driver actually produced.
