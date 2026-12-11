@@ -24,7 +24,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 14 | [T5](tasks/T5-paused-clock-sleeps.md) | done | |
 | 15 | [T6](tasks/T6-cli-contract-in-process.md) | done | |
 | 16 | [T7](tasks/T7-mockserver-manifest-length.md) | done | |
-| 17 | [R11](tasks/R11-audio-move-byte-compare.md) | todo | |
+| 17 | [R11](tasks/R11-audio-move-byte-compare.md) | pending review | |
 | 18 | [R9](tasks/R9-fast-resume-snapshot-reuse.md) | todo | |
 | 19 | [R10](tasks/R10-plan-clone-range-checks.md) | todo | |
 | 20 | [R12](tasks/R12-minor-cpu-repetitions.md) | todo | |
