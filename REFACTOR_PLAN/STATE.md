@@ -118,7 +118,7 @@ commit references, spawning-mechanism notes, or machine-local data
 |---|---|---|---|
 | SW-1 | After checkpoint 4 | done | Zero build/clippy/doc warnings over the workspace (54 packages, fresh recompile); full nextest 2730 passed, 8 skipped; no commits |
 | SW-2 | After checkpoint 8 | done | Zero build/clippy/doc warnings over the workspace (50 packages, fresh clean build); full nextest 2734 passed, 8 skipped; no commits |
-| SW-3 | After checkpoint 14 | pending | |
+| SW-3 | After checkpoint 14 | done | Zero build/clippy/doc warnings (50 packages); 6 private-items doc links fixed doc-only; full nextest 2734 passed, 8 skipped |
 | SW-4 | After checkpoint 19 | pending | |
 | SW-5 | After checkpoint 25 | pending | |
 | SW-F | Final (checkpoint 32 / follow-ups phase) | pending | |
@@ -146,7 +146,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | FU-17 | 14 | Add the fits-in-i64 From<u64> conversion test (only coverage of that branch, no leaf counterpart) to the hyp-wire leaf; then drop the three retained capture-side IntOrStr copies (micro-assertions already discharged in review) | open |
 | FU-18 | 14 | Trim remaining gircap-http shim scenario tests: reviewer recommends dropping the trivial returning-value passthrough and window test (leaf stronger), retaining the two panicking wording tests; operator decision | open |
 | FU-19 | 15 | Repoint the three REPAIR_FLOW rg commands to search mod.rs+plan.rs+execute.rs, fix prose/diagram file tags naming moved items as mod.rs, and correct the README module-table row crediting mod.rs with execute items | open |
-| FU-20 | 15 review | Doc hygiene opportunistic: two pre-existing private-items rustdoc warnings (logging.rs, phases/metadata.rs) and the stale mod.rs opening comment now describing plan.rs's role | open |
+| FU-20 | 15 review | Doc hygiene: private-items rustdoc warnings discharged by SW-3; remaining item is the stale mod.rs opening comment now describing plan.rs's role | open |
 | FU-21 | 16 | Repoint README module table and REPAIR_FLOW references from session.rs to the new session submodule files; fix stale VerifiedFile doc prose | open |
 | FU-22 | 16 | Decide whether record_failure/is_unusable_record belong with the prepare core rather than identity.rs (report block placement vs concern) | open |
 | FU-23 | 16 | If core session tests are ever split, give the nine genuinely shared fixtures (write_stamped, meta, dispatch, owners, recorder, dummy_snapshot, observations, identity, verified) a dedicated cfg(test) module instead of pub(crate) helpers in the core tests | open |
