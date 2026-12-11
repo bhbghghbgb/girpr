@@ -17,12 +17,23 @@
 
 use std::fmt;
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::Path;
 
-/// The piece every read here moves at a time: fixed, so memory stays flat
-/// however large the file on disk is.
-const PIECE: usize = 8 * 1024;
+/// The piece every stream here moves at a time: heap-sized, so a compare or
+/// copy of a GiB-scale file is a few thousand pieces rather than a hundred
+/// thousand. It is a fixed ceiling — a read the caller bounds sizes its
+/// piece to that bound instead (see [`bounded_piece`]) — so memory stays
+/// flat however large the file on disk is. This crate's streamed piece is
+/// its own sizing, independent of the piece size the repair writers copy in.
+const STREAM_PIECE: usize = 512 * 1024;
+
+/// The piece for a read bounded by `limit`: one past the limit so the
+/// crossing is seen in a single read, but never more than a whole stream
+/// piece, and never zero (an empty limit still has to see its first byte).
+fn bounded_piece(limit: usize) -> usize {
+    limit.saturating_add(1).clamp(1, STREAM_PIECE)
+}
 
 /// Why a capped whole-file read stopped short.
 #[derive(Debug)]
@@ -73,7 +84,7 @@ pub fn read_capped(path: &Path, cap: usize) -> Result<Vec<u8>, BoundedReadError>
 /// loop can be exercised against readers a real file never imitates.
 fn read_capped_from<R: Read>(reader: &mut R, cap: usize) -> Result<Vec<u8>, BoundedReadError> {
     let mut out: Vec<u8> = Vec::new();
-    let mut buf = [0u8; PIECE];
+    let mut buf = vec![0u8; bounded_piece(cap)];
     loop {
         // An interrupted read is retried, as the whole-file read this
         // replaces retried it, rather than surfacing as a spurious
@@ -113,7 +124,7 @@ pub fn read_capped_to_string(path: &Path, cap: usize) -> Result<String, BoundedR
 /// the caller's `Err` to classify, like any other open failure.
 pub fn file_equals_bytes(path: &Path, expected: &[u8]) -> io::Result<bool> {
     let mut file = File::open(path)?;
-    let mut buf = [0u8; PIECE];
+    let mut buf = vec![0u8; bounded_piece(expected.len())];
     let mut offset = 0usize;
     loop {
         let n = fill(&mut file, &mut buf)?;
@@ -140,12 +151,12 @@ pub fn files_equal(a: &Path, b: &Path) -> io::Result<bool> {
 }
 
 /// [`files_equal`] over readers the caller already holds open. Each side is
-/// read in `PIECE` pieces through `fill`, so a short read from an
+/// read in [`STREAM_PIECE`] pieces through `fill`, so a short read from an
 /// interruptible source is completed rather than mistaken for a difference
 /// of length.
 pub fn readers_equal(a: &mut dyn Read, b: &mut dyn Read) -> io::Result<bool> {
-    let mut bufa = [0u8; PIECE];
-    let mut bufb = [0u8; PIECE];
+    let mut bufa = vec![0u8; STREAM_PIECE];
+    let mut bufb = vec![0u8; STREAM_PIECE];
     loop {
         let na = fill(a, &mut bufa)?;
         let nb = fill(b, &mut bufb)?;
@@ -158,6 +169,32 @@ pub fn readers_equal(a: &mut dyn Read, b: &mut dyn Read) -> io::Result<bool> {
         if bufa[..na] != bufb[..nb] {
             return Ok(false);
         }
+    }
+}
+
+/// Copy everything `reader` yields into `writer` in [`STREAM_PIECE`]
+/// pieces, returning how many bytes were copied. An interrupted read is
+/// retried rather than reported as the end of the stream. A writer handed
+/// pieces this large flushes them as large writes instead of buffering
+/// them through small ones, so neither side pays a syscall per small chunk
+/// on a file that may be GiB-scale.
+pub fn copy_stream<R: Read + ?Sized, W: Write + ?Sized>(
+    reader: &mut R,
+    writer: &mut W,
+) -> io::Result<u64> {
+    let mut buf = vec![0u8; STREAM_PIECE];
+    let mut copied: u64 = 0;
+    loop {
+        let n = match reader.read(&mut buf) {
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        if n == 0 {
+            return Ok(copied);
+        }
+        writer.write_all(&buf[..n])?;
+        copied += n as u64;
     }
 }
 
@@ -201,7 +238,7 @@ mod tests {
         let p = write(&dir, "f.bin", b"abcd");
         assert_eq!(read_capped(&p, 4).unwrap(), b"abcd");
         // Across pieces: exactly the cap, with the last piece short.
-        let data = long_pattern(PIECE + 16);
+        let data = long_pattern(STREAM_PIECE + 16);
         let p = write(&dir, "g.bin", &data);
         assert_eq!(read_capped(&p, data.len()).unwrap(), data);
     }
@@ -221,7 +258,7 @@ mod tests {
             Err(BoundedReadError::TooLarge { cap: 4 })
         ));
         // Crossing in a later piece, past one whole piece of file.
-        let data = long_pattern(PIECE + 16);
+        let data = long_pattern(STREAM_PIECE + 16);
         let p = write(&dir, "h.bin", &data);
         assert!(matches!(
             read_capped(&p, data.len() - 1),
@@ -273,7 +310,7 @@ mod tests {
     #[test]
     fn file_equals_bytes_compares_without_holding_the_file() {
         let dir = girpr_tempdir::TempDir::new("girpr_test_bounded_path", "equals_bytes");
-        let data = long_pattern(PIECE + 16);
+        let data = long_pattern(STREAM_PIECE + 16);
         let p = write(&dir, "f.bin", &data);
         assert!(file_equals_bytes(&p, &data).unwrap(), "identical");
         // One byte different, in the last piece.
@@ -298,13 +335,13 @@ mod tests {
     #[test]
     fn files_equal_streams_both_sides() {
         let dir = girpr_tempdir::TempDir::new("girpr_test_bounded_path", "files_equal");
-        let data = long_pattern(PIECE * 2 + 7);
+        let data = long_pattern(STREAM_PIECE * 2 + 7);
         let a = write(&dir, "a.bin", &data);
         let b = write(&dir, "b.bin", &data);
         assert!(files_equal(&a, &b).unwrap(), "identical, several pieces");
 
         let mut changed = data.clone();
-        changed[PIECE + 3] ^= 0xff;
+        changed[STREAM_PIECE + 3] ^= 0xff;
         let c = write(&dir, "c.bin", &changed);
         assert!(
             !files_equal(&a, &c).unwrap(),
@@ -394,5 +431,60 @@ mod tests {
             ),
             "the cap still refuses the crossing piece after a retry"
         );
+    }
+
+    #[test]
+    fn copy_stream_moves_large_pieces_and_retries_interruptions() {
+        struct Wide<'a> {
+            inner: &'a [u8],
+            widest: usize,
+            interruptions_left: usize,
+        }
+        impl Read for Wide<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                if self.interruptions_left > 0 {
+                    self.interruptions_left -= 1;
+                    return Err(io::Error::from(io::ErrorKind::Interrupted));
+                }
+                self.widest = self.widest.max(buf.len());
+                let n = self.inner.len().min(buf.len());
+                buf[..n].copy_from_slice(&self.inner[..n]);
+                self.inner = &self.inner[n..];
+                Ok(n)
+            }
+        }
+        let data = long_pattern(STREAM_PIECE + 16);
+        let mut wide = Wide {
+            inner: &data,
+            widest: 0,
+            interruptions_left: 1,
+        };
+        let mut out: Vec<u8> = Vec::new();
+        assert_eq!(
+            copy_stream(&mut wide, &mut out).unwrap(),
+            data.len() as u64,
+            "every byte is copied"
+        );
+        assert_eq!(out, data, "the bytes land whole and in order");
+        assert_eq!(
+            wide.widest, STREAM_PIECE,
+            "the stream is read in whole pieces, not small chunks"
+        );
+
+        // An empty stream copies nothing, and a read failure propagates
+        // instead of looking like the end of the stream.
+        let mut empty = Cursor::new(Vec::<u8>::new());
+        assert_eq!(copy_stream(&mut empty, &mut Vec::new()).unwrap(), 0);
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "injected read failure",
+                ))
+            }
+        }
+        let err = copy_stream(&mut Broken, &mut Vec::new()).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
     }
 }
