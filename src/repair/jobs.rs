@@ -197,44 +197,7 @@ pub(super) async fn run_units(
         prereq_failed,
     );
 
-    let summary = Arc::new(summary);
-    let file_ctx = Arc::new(FileCtx {
-        game_dir: inputs.game_dir.clone(),
-        root: inputs.root,
-        http: inputs.http.clone(),
-        decoders: Arc::new(girpr_fetch::sophon::DecodePool::new()),
-        plan: Arc::clone(&inputs.filtered_plan),
-        local_map: inputs.local_map,
-        scan: inputs.scan,
-        summary: Arc::clone(&summary),
-        recorder: inputs.recorder,
-        dry_run: ctx.dry_run,
-        repair_mode: ctx.repair_mode,
-        backoff: ctx.backoff.clone(),
-        chunk_window: ctx.chunk_window,
-    });
-    let assets: Arc<[PersistentAsset]> = inputs
-        .persistent
-        .as_deref()
-        .map(|state| state.plan.assets.to_vec().into())
-        .unwrap_or_default();
-    let unit_ctx = Arc::new(UnitCtx {
-        file: file_ctx,
-        http: inputs.http,
-        game_dir: inputs.game_dir,
-        exe_file_name: inputs.exe_file_name,
-        persistent: inputs.persistent,
-        assets,
-        summary: Arc::clone(&summary),
-        backoff: ctx.backoff.clone(),
-        dry_run: ctx.dry_run,
-        output: ctx.output,
-        jobs: ctx.jobs,
-    });
-    // The one ticker for this whole window, started here and dropped before
-    // the final snapshot. Its plane comes from the same context as the run.
-    let progress = ProgressGuard::start(Arc::clone(&summary), unit_ctx.output);
-    let units: Arc<[Unit]> = units.into();
+    let (summary, unit_ctx, progress, units) = build_unit_ctx(ctx, inputs, units, summary);
 
     let handle = tokio::runtime::Handle::current();
     // The dispatcher and the diagnostics owner are captured on the calling
@@ -508,6 +471,54 @@ fn tick_budget(
         tick_budget += 1;
     }
     tick_budget
+}
+
+/// Build the shared per-unit context for one window, and start its ticker.
+fn build_unit_ctx(
+    ctx: &RunCtx,
+    inputs: UnitInputs,
+    units: Vec<Unit>,
+    summary: Summary,
+) -> (Arc<Summary>, Arc<UnitCtx>, ProgressGuard, Arc<[Unit]>) {
+    let summary = Arc::new(summary);
+    let file_ctx = Arc::new(FileCtx {
+        game_dir: inputs.game_dir.clone(),
+        root: inputs.root,
+        http: inputs.http.clone(),
+        decoders: Arc::new(girpr_fetch::sophon::DecodePool::new()),
+        plan: Arc::clone(&inputs.filtered_plan),
+        local_map: inputs.local_map,
+        scan: inputs.scan,
+        summary: Arc::clone(&summary),
+        recorder: inputs.recorder,
+        dry_run: ctx.dry_run,
+        repair_mode: ctx.repair_mode,
+        backoff: ctx.backoff.clone(),
+        chunk_window: ctx.chunk_window,
+    });
+    let assets: Arc<[PersistentAsset]> = inputs
+        .persistent
+        .as_deref()
+        .map(|state| state.plan.assets.to_vec().into())
+        .unwrap_or_default();
+    let unit_ctx = Arc::new(UnitCtx {
+        file: file_ctx,
+        http: inputs.http,
+        game_dir: inputs.game_dir,
+        exe_file_name: inputs.exe_file_name,
+        persistent: inputs.persistent,
+        assets,
+        summary: Arc::clone(&summary),
+        backoff: ctx.backoff.clone(),
+        dry_run: ctx.dry_run,
+        output: ctx.output,
+        jobs: ctx.jobs,
+    });
+    // The one ticker for this whole window, started here and dropped before
+    // the final snapshot. Its plane comes from the same context as the run.
+    let progress = ProgressGuard::start(Arc::clone(&summary), unit_ctx.output);
+    let units: Arc<[Unit]> = units.into();
+    (summary, unit_ctx, progress, units)
 }
 
 /// Run one check unit to its own verdict.
