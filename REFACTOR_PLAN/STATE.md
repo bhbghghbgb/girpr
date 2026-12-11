@@ -42,7 +42,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 12 | Merge retry-driver into the retry leaf | F6 | done | Reviewed; consumer-superset deviation ratified, one docs fix in review |
 | 13 | Make the app/ vs crates/ directory convention honest | F6 | done | Reviewed and accepted as-is; moves verified path-only |
 | 14 | Delete duplicated test copies (hyp-wire, async-join smoke) | F12 | done | Reviewed; micro-gap assertions restored in hyp-wire leaf, deletions then strict-superset |
-| 15 | Split repair/mod.rs into plan and execute modules | F3 | pending | Move-only |
+| 15 | Split repair/mod.rs into plan and execute modules | F3 | pending review | Move-only split done; full suite identical to baseline |
 | 16 | Split repair/session.rs along its concern seams | F3 | pending | Move-only |
 | 17 | Split repair/file/temp.rs | F3 | pending | Move-only |
 | 18 | Split repair/file/inplace.rs | F3 | pending | Move-only |
@@ -138,3 +138,4 @@ commit references, spawning-mechanism notes, or machine-local data
 | FU-16 | 13 | Docs smallprint: capture spec shared-leaf enumeration omits util-ini/util-path entries; stale 'counter crates' comment in the moved ini manifest | open |
 | FU-17 | 14 | Add the fits-in-i64 From<u64> conversion test (only coverage of that branch, no leaf counterpart) to the hyp-wire leaf; then drop the three retained capture-side IntOrStr copies (micro-assertions already discharged in review) | open |
 | FU-18 | 14 | Trim remaining gircap-http shim scenario tests: reviewer recommends dropping the trivial returning-value passthrough and window test (leaf stronger), retaining the two panicking wording tests; operator decision | open |
+| FU-19 | 15 | Repoint REPAIR_FLOW rg commands and README references from src/repair/mod.rs to the new plan.rs/execute.rs modules | open |
