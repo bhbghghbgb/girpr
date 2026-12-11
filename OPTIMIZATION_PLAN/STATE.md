@@ -21,9 +21,9 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 11 | [T2](tasks/T2-test-binary-grouping.md) | done | |
 | 12 | [T3](tasks/T3-buffered-sibling-gates.md) | done | |
 | 13 | [T4](tasks/T4-overlap-arrival-gates.md) | done | |
-| 14 | [T5](tasks/T5-paused-clock-sleeps.md) | pending review | |
-| 15 | [T6](tasks/T6-cli-contract-in-process.md) | pending review | |
-| 16 | [T7](tasks/T7-mockserver-manifest-length.md) | pending review | |
+| 14 | [T5](tasks/T5-paused-clock-sleeps.md) | done | |
+| 15 | [T6](tasks/T6-cli-contract-in-process.md) | done | |
+| 16 | [T7](tasks/T7-mockserver-manifest-length.md) | done | |
 | 17 | [R11](tasks/R11-audio-move-byte-compare.md) | todo | |
 | 18 | [R9](tasks/R9-fast-resume-snapshot-reuse.md) | todo | |
 | 19 | [R10](tasks/R10-plan-clone-range-checks.md) | todo | |
@@ -61,7 +61,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 4 — prost codegen + macro trim | B2, B4a | done | |
 | 5 — test grouping (large alone) | T2 | done | |
 | 6 — gated/arrival test proofs | T3, T4 | done | |
-| 7 — paused clocks + CLI spawns + fixture start | T5, T6, T7 | todo |
+| 7 — paused clocks + CLI spawns + fixture start | T5, T6, T7 | done | |
 | 8 — remaining runtime | R11, R9, R10, R12, R5 | todo |
 | 9 — concurrency default decision (alone) | R4 | todo |
 | 10 — remaining build + parser investigation | B4b, B5, B7, B9, B10, B6 | todo |
@@ -99,10 +99,10 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] If deterministic absence-of-third-arrival is ever wanted, drive the persistent fetch to a settled state (T3 manual-drive shape) before release (from: T4; disposition: rejected — absence is already deterministic: a third arrival overlapping the held pair permanently records gate peak 3, and the final peak assertion covers the whole run)
 - [follow-up] If a third gated-origin copy appears, consider hoisting the handler shape into shared test support (from: T4; disposition: deferred — two fetch-local copies with different routing/hit-counting plus the root's pre-existing test_origin shape; revisit only on a third fetch-crate copy)
 - [follow-up] Other delayed-reply tests exist outside T4's three sites (hyp.rs node/direct delayed servers, stream.rs frame delays, prefetch.rs 10s stamp-delay drop test which bounds Drop rather than proving overlap); worth a separate audit if desired (from: T4; disposition: deferred — hyp/stream delays are T5's paused-clock scope and the prefetch test bounds Drop detachment; a separate audit should start from those distinctions, not a blanket conversion)
-- [follow-up] Convert the remaining socket-origin delay tests with gated/counted shapes (checkpoint-6 arrival-gate precedent) rather than paused clocks; measured costs from a full-suite run: byte-dribble deadline hit 1.152s, both-json header timeout 0.922s, both-json stalled body 0.774s, manifest-at-ceiling accepted 0.770s, headerless stream tests ~0.47s each, persistent headerless tests 0.16–0.45s (from: T5; disposition: unevaluated)
-- [follow-up] Extract gircap's exit-code mapping closure to its lib, then convert its pure rejection rows to the in-process pattern (from: T6; disposition: unevaluated)
-- [follow-up] build_responses clones local/extra manifest bodies into Responses per start while the fixture Arc also retains them; serving those from the fixture Arc directly would remove the copies (small, invasive-ish) (from: T7; disposition: unevaluated)
-- [follow-up] serve_one clones JSON bodies per request; a Cow/borrowed body would trim per-request allocation, but that is per-request, not per-start, and outside T7's scope (from: T7; disposition: unevaluated)
+- [follow-up] Convert the remaining socket-origin delay tests with gated/counted shapes (checkpoint-6 arrival-gate precedent) rather than paused clocks; measured costs from a full-suite run: byte-dribble deadline hit 1.152s, both-json header timeout 0.922s, both-json stalled body 0.774s, manifest-at-ceiling accepted 0.770s, headerless stream tests ~0.47s each, persistent headerless tests 0.16–0.45s (from: T5; disposition: accepted — real seconds remain, a gated precedent exists, and paused clocks are the wrong tool against loopback; scope it per-case)
+- [follow-up] Extract gircap's exit-code mapping closure to its lib, then convert its pure rejection rows to the in-process pattern (from: T6; disposition: deferred — it churns a deliberately documented main/lib boundary for a sub-second saving in a non-default-member suite; revisit only if gircap contract timing becomes a target)
+- [follow-up] build_responses clones local/extra manifest bodies into Responses per start while the fixture Arc also retains them; serving those from the fixture Arc directly would remove the copies (small, invasive-ish) (from: T7; disposition: deferred — the clones are builder-tiny and the change must re-prove served-filter/routing semantics; bundle it with the next MockServer::start change)
+- [follow-up] serve_one clones JSON bodies per request; a Cow/borrowed body would trim per-request allocation, but that is per-request, not per-start, and outside T7's scope (from: T7; disposition: rejected — per-request clones of a few hundred bytes are dwarfed by per-request socket work, and a Cow conversion churns every serve_one branch with no measured gain)
 
 ## Warnings sweeps
 
@@ -135,4 +135,7 @@ Durable technical context only (skip/revert reasons worth keeping, premise corre
 - Reviewer-process caveat: building a throwaway worktree against the main `CARGO_TARGET_DIR` leaves stale units embedding the worktree's `CARGO_MANIFEST_DIR` that combined-package invocations can reuse after the worktree is deleted — use a separate target dir for throwaway worktrees, or `cargo clean -p <pkgs>` afterwards. Contaminated runs from this are not suite flakes.
 - Manual-drive settled-state tests: a quiet round alone does not prove the sibling landed — require a wake recorded after sibling release (proof of landing) plus a subsequent poll before reading counters; the 1 ms park is only a scheduling yield. (A third manual-drive copy must not reintroduce the handler-gone-only break.)
 - Accepted residual shape in the converted buffered-sibling tests: the in-loop `later_hits == 0` assert can panic before the slow gate is released (in practice it fails fast and cannot hang the suite); release-before-assert strictly holds for the post-settle asserts. T4's persistent instantaneous `at_gate == 2` snapshot is backed for third-slot exclusion by the final monotonic gate-peak assertion.
+- Paused-clock rule: `start_paused` is safe/deterministic for in-memory streams whose deadlines read the tokio clock, but must not be used against socket/loopback origins (auto-advance fires timeout guards against real I/O) — those cases need counted/gated seams or injected deadlines.
+- The 429 test now proves the requested wait at the `Sleep` seam exactly, rather than wall-clock spend of the production sleeper; `RealSleep` itself is no longer exercised with a nonzero duration by that test. Accepted trade; do not cite the test as end-to-end sleeper proof.
+- Mock manifest `uncompressed_size` is derived from the served bytes themselves (encoder-written frame header, decode fallback otherwise), never stored separately; the pre-existing local-manifest `uncompressed_size: 0` in the mock's local build answer is a deliberate leftover outside that task's scope.
 
