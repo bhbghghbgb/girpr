@@ -30,6 +30,29 @@ commit references, spawning-mechanism notes, or machine-local data
 - Later-task candidate noted at checkpoint 12 review: verify_and_retry
   (now in inplace/verify.rs) has a long parameter list suitable for the
   long-parameters task; no separate follow-up (avoid duplicate tracking).
+- Triage after checkpoint 15: cap open follow-ups at 12 total (6
+  non-operator); trigger triage when open follow-ups exceed half the
+  remaining numbered tasks. New follow-up suggestions must name a
+  merge/drop candidate or absorbing task; only-if-touching conditionals
+  are dropped at triage unless they carry behavioural-mimicry risk.
+- Docs items absorbed into planned tasks (execute when dispatching
+  those tasks; the FU rows are closed as merged): task 37 gets the
+  capture-manifest proto wording (add walk/entry-count caps) and the
+  util-ini manifest 'counter' archaeology deletion; task 38 gets the
+  inplace.rs header sentence, the stale VerifiedFile prose, the
+  sink.rs '(see the module doc)' nit, and the mod.rs opening-comment
+  validate-first item (expected no-op); task 39 gets the REPAIR_FLOW
+  sites (writer-node resolve_rel, mod.rs rg recipes/tags to
+  plan.rs/execute.rs, session.rs refs to session submodules,
+  write_downloaded_chunk refs to temp/sink.rs) — sites in deleted
+  sections die with the section, retained labels are repointed.
+- Follow-ups phase batches (after task 39, per guide §7): Batch D is
+  the residual authority-docs FU-03 (one docs session); Batch V is
+  FU-10 (visibility batch incl. the former FU-04), FU-14, FU-17 (one
+  session, one commit per FU, checkpoint-reviewed). FU-11 is evaluated
+  at §7 step 1 and dropped unless a trigger fired. Operator-decision
+  FUs stay open across the phase; FU-18 should be surfaced before/at
+  task 36.
 
 ## Tasks
 
@@ -128,29 +151,29 @@ commit references, spawning-mechanism notes, or machine-local data
 | ID | Source | Summary | State |
 |---|---|---|---|
 | FU-01 | 01 | Consolidate the duplicated wire-encoder test helpers (leaf/fetch/capture tests), not done inline because remaining caller tests still need them | dropped | Reviewer: copies are small and stable with no natural shared home; revisit only if a shared test-support leaf appears |
-| FU-02 | 01 review | Move proto leaf walk tests to a tests/ integration target for consistency with the leaf's other test placement; low priority, optional | open |
-| FU-03 | 01 review | Doc wording sweep: a few surfaces still describe the proto leaf as types-only (shared-leaf map, capture manifest entry, capture spec leaf row) | open |
-| FU-04 | 01 review | Narrow the caps-validation helper's public surface if it remains used only by leaf tests | open |
-| FU-05 | 02 | OPERATOR DECISION: accept narrowed prost swap (overflow-varint/out-of-range-key abort earlier, depth-counter groups preserved; implementer recommendation), accept broader swap via skip_field (mismatched/deep groups also stop earlier), or defer/reject and keep pinned hand walk? Decoded output unchanged either way; any swap requires updating overflow-continuation pins (broader option also mismatched/deep-group pins; narrowed keeps group pins); out-of-range-key behavior is unpinned and part of the decision; if accepted, add differential corpus check | open |
+| FU-02 | 01 review | Move proto leaf walk tests to a tests/ integration target for consistency with the leaf's other test placement; low priority, optional | dropped | Triage: inline walk tests are the right home (private caps variant); moving forces widening the public surface, contradicting the visibility batch; blocked task 02 could relocate if ever accepted |
+| FU-03 | 01 review | Authority-doc corrections (README/capture spec/docs-04, out of docs-trim scope): (1) README shared-leaf map crates/proto paragraph add pre-decode walk/entry-count caps; (2) capture spec girpr-proto entry add the walk and add a girpr-util-ini entry (leave util-path out, no direct capture dep); (3) README util-path row add resolve_rel; (4) README repair/mod.rs row drop finish_with_store/apply_run_flags credit (now execute.rs); (5) README session.rs row repoint to session/{gate,identity,observations,recorder}.rs + facade; (6) docs/04 streaming-writer parenthetical file/temp.rs to temp/sink.rs. Residual carrier after triage split (manifest parts absorbed by task 37, REPAIR_FLOW parts by task 39) | open |
+| FU-04 | 01 review | Narrow the caps-validation helper's public surface if it remains used only by leaf tests | dropped | Triage: merged into the FU-10 visibility batch (Batch V) |
+| FU-05 | 02 | OPERATOR DECISION: accept narrowed prost swap (overflow-varint/out-of-range-key abort earlier, depth-counter groups preserved; implementer recommendation), accept broader swap via skip_field (mismatched/deep groups also stop earlier), or defer/reject and keep pinned hand walk? Decoded output unchanged either way; any swap requires updating overflow-continuation pins (broader option also mismatched/deep-group pins; narrowed keeps group pins); out-of-range-key behavior is unpinned and part of the decision; if accepted, add differential corpus check; typed-error tasks touching the capture caller must not pre-decide this | open |
 | FU-06 | 03 | Unify the reserve+stop pair only under an explicit decision on divergent log level/fields/message and bail-vs-return control flow; behavior-adjacent, not a pure refactor; reviewer recommends leaving deferred (~5 lines); download-refusal pair (FU-12) is this same decision | open |
-| FU-07 | 04 | Unify the repeated discard warn prefix/field in session prepare only if a log-format unification is ever decided independently (structured fields differ per branch); fold into any future log-format pass, low priority | open |
-| FU-08 | 05 | Name resolve_rel in the README crate-member list and REPAIR_FLOW writer node, which still spell out the old idiom; merge into the later docs-trim sweep rather than standalone | open |
+| FU-07 | 04 | Unify the repeated discard warn prefix/field in session prepare only if a log-format unification is ever decided independently (structured fields differ per branch); fold into any future log-format pass, low priority | dropped | Triage: conditional on a log-format pass no remaining task plans (task 31 is init-only); identical warns sit 30 lines apart in one file, visible to any future editor without a tracking row |
+| FU-08 | 05 | Name resolve_rel in the README crate-member list and REPAIR_FLOW writer node, which still spell out the old idiom; merge into the later docs-trim sweep rather than standalone | dropped | Triage split: README part to FU-03 residual item (3); REPAIR_FLOW writer node to task 39 |
 | FU-09 | 06 | OPERATOR/BEHAVIOR DECISION: should the persistent_exec path-refused arm arm fail-fast like the download-error arm, despite a comment claiming it already does? Not a pure refactor; reviewer recommends making it fail-fast (alternative: correct the comments), operator decides | open |
-| FU-10 | 07 | Make validate_endpoint_base and endpoint_from_env_value private (fn): only remaining callers are endpoint_pair and in-module tests in config.rs; endpoint_pair stays pub(crate) for cli.rs | open |
-| FU-11 | 06 review | The file/mod.rs test driver still duplicates recorder/fail-fast folds; revisit migrating it to production helpers only if that seam is reworked for another reason, not as standalone churn | open |
+| FU-10 | 07 | Visibility batch: make validate_endpoint_base and endpoint_from_env_value private (fn) in config.rs (only endpoint_pair + in-module tests call them; endpoint_pair stays pub(crate)); also narrow ensure_chunk_manifest_entry_counts_with_caps to non-public (only leaf tests call it; inline walk tests stay) | open |
+| FU-11 | 06 review | Revisit migrating the file/mod.rs test driver to the production recorder/fail-fast helpers only if those helpers, the FU-09 decision, or the file/mod.rs seam change for another reason; drop at the follow-ups-phase review if none of those has occurred | open |
 | FU-12 | 08 | Consider a download-side guard unifying the download-reservation refusal pair (persistent vs chunk path), mirroring the write-charge guard | dropped | Merged into FU-06: same reserve+stop pair and same gated decision; WriteCharge shape is a template if ever taken |
 | FU-13 | 09 | DECISION: move check_atomic_target into the publish helper? Narrowed delta: would newly refuse equal targets at exec sites only where the game_dir base prefix carries an alias component (differing targets already refused in write_atomic_with); separate behavior-change commit with tests if taken; reviewer leans implement, operator decides | open |
 | FU-14 | 12 | Audit and possibly remove apparently unused girpr-retry dependencies in root and capture manifests (no code use found); verify with unused-dependency check first; own change with minimal lockfile updates, not folded into merges | open |
 | FU-15 | 13 | DECISION: should app/line-reader follow crates/util-ini to crates/ (now the only crates-to-app directory edge, graph unchanged) or stay girpr-only in app/? Reviewer recommends moving it (removes the only shared-to-product directory edge) | open |
-| FU-16 | 13 | Docs smallprint: capture spec shared-leaf enumeration omits util-ini/util-path entries; stale 'counter crates' comment in the moved ini manifest | open |
+| FU-16 | 13 | Docs smallprint: capture spec shared-leaf enumeration omits util-ini/util-path entries; stale 'counter crates' comment in the moved ini manifest | dropped | Triage split: ini-manifest comment to task 37; capture-spec part to FU-03 residual item (2) (util-ini only, no direct util-path dep) |
 | FU-17 | 14 | Add the fits-in-i64 From<u64> conversion test (only coverage of that branch, no leaf counterpart) to the hyp-wire leaf; then drop the three retained capture-side IntOrStr copies (micro-assertions already discharged in review) | open |
-| FU-18 | 14 | Trim remaining gircap-http shim scenario tests: reviewer recommends dropping the trivial returning-value passthrough and window test (leaf stronger), retaining the two panicking wording tests; operator decision | open |
-| FU-19 | 15 | Repoint the three REPAIR_FLOW rg commands to search mod.rs+plan.rs+execute.rs, fix prose/diagram file tags naming moved items as mod.rs, and correct the README module-table row crediting mod.rs with execute items | open |
-| FU-20 | 15 review | Doc hygiene: private-items rustdoc warnings discharged by SW-3; remaining item is the stale mod.rs opening comment now describing plan.rs's role | open |
-| FU-21 | 16 | Repoint README module table and REPAIR_FLOW references from session.rs to the new session submodule files; fix stale VerifiedFile doc prose | open |
-| FU-22 | 16 | Decide whether record_failure/is_unusable_record belong with the prepare core rather than identity.rs (report block placement vs concern) | open |
-| FU-23 | 16 | If core session tests are ever split, give the nine genuinely shared fixtures (write_stamped, meta, dispatch, owners, recorder, dummy_snapshot, observations, identity, verified) a dedicated cfg(test) module instead of pub(crate) helpers in the core tests | open |
-| FU-24 | 17 | Repoint the three write_downloaded_chunk references in REPAIR_FLOW (rg recipe, prose, diagram) from temp.rs to temp/sink.rs; optionally bundle docs/04 streaming-writer parenthetical and write_downloaded_chunk '(see the module doc)' nit | open |
-| FU-25 | 18 | Add one header-doc sentence to inplace.rs noting the bounded download window lives in window and step 5's verify/redo tail in verify (matching temp.rs header style) | open |
-| FU-26 | 20 | Optional, low priority: further section extractions in run_units arms and fetch first wave, only if touching those functions for other reasons; into_ctx needs none | open |
-| FU-27 | 21 | Name the rel->md5 entry list in the persistent-plan crate beside BaseIndex, only when a later task next touches that seam (not standalone) | open |
+| FU-18 | 14 | Trim remaining gircap-http shim scenario tests: reviewer recommends dropping the trivial returning-value passthrough and window test (leaf stronger), retaining the two panicking wording tests; operator decision; surface to the operator before/at task 36 (its typed-error rewrite must not pre-decide; if deferred past 36, 36 keeps all scenario tests) | open |
+| FU-19 | 15 | Repoint the three REPAIR_FLOW rg commands to search mod.rs+plan.rs+execute.rs, fix prose/diagram file tags naming moved items as mod.rs, and correct the README module-table row crediting mod.rs with execute items | dropped | Triage split: REPAIR_FLOW parts to task 39; README row to FU-03 residual item (4) |
+| FU-20 | 15 review | Doc hygiene: private-items rustdoc warnings discharged by SW-3; remaining item is the stale mod.rs opening comment now describing plan.rs's role | dropped | Triage: merged into task 38 validate-first (expected no-op close; current mod.rs header already tables the submodules correctly) |
+| FU-21 | 16 | Repoint README module table and REPAIR_FLOW references from session.rs to the new session submodule files; fix stale VerifiedFile doc prose | dropped | Triage split: README to FU-03 residual item (5); REPAIR_FLOW to task 39; VerifiedFile prose to task 38 |
+| FU-22 | 16 | Decide whether record_failure/is_unusable_record belong with the prepare core rather than identity.rs (report block placement vs concern) | dropped | Triage: placement is defensible (record-usability classification in identity.rs, reached via session re-export); moving churns for no reader harm |
+| FU-23 | 16 | If core session tests are ever split, give the nine genuinely shared fixtures (write_stamped, meta, dispatch, owners, recorder, dummy_snapshot, observations, identity, verified) a dedicated cfg(test) module instead of pub(crate) helpers in the core tests | dropped | Triage: conditional-never (no remaining task splits core session tests); a future split would create the module locally |
+| FU-24 | 17 | Repoint the three write_downloaded_chunk references in REPAIR_FLOW (rg recipe, prose, diagram) from temp.rs to temp/sink.rs; optionally bundle docs/04 streaming-writer parenthetical and write_downloaded_chunk '(see the module doc)' nit | dropped | Triage split: REPAIR_FLOW sites to task 39; docs/04 site to FU-03 residual item (6); sink.rs nit to task 38 |
+| FU-25 | 18 | Add one header-doc sentence to inplace.rs noting the bounded download window lives in window and step 5's verify/redo tail in verify (matching temp.rs header style) | dropped | Triage: merged into task 38 hot-file header pass |
+| FU-26 | 20 | Optional, low priority: further section extractions in run_units arms and fetch first wave, only if touching those functions for other reasons; into_ctx needs none | dropped | Triage: conditional-never (no remaining task touches those functions for other reasons; seams judged not clean) |
+| FU-27 | 21 | Name the rel->md5 entry list in the persistent-plan crate beside BaseIndex, only when a later task next touches that seam (not standalone) | dropped | Triage: cosmetic, trigger likely never fires in remaining tasks; naming is local and self-evident if a session lands on the seam |
