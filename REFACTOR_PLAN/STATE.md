@@ -113,7 +113,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 30 | Delete the redundant AppendFile wrapper; hash Sink consistency | F7 | done | Reviewed and accepted as-is; equivalence verified against pre-change code |
 | 31 | Shared log-initialization skeleton in the log leaf | F7 | done | Reviewed; specs verified per program, two small fixes in review |
 | 32 | Reuse the chunk-layout cursor in capture Layout::of | F8, F12 | done | Reviewed and accepted as-is; partial-by-proof stands (materialize sorts by offset, assemble_side does not — verdict unchanged) |
-| 33 | Typed errors for capture assemble | F10 | pending | Display bytes pinned |
+| 33 | Typed errors for capture assemble | F10 | pending review | ChunkDecodeError + AssemblyError done; Display claimed byte-identical |
 | 34 | Typed errors for capture manifest | F10 | pending | Display bytes pinned |
 | 35 | Typed errors for capture verify/blobs | F10 | pending | Display bytes pinned |
 | 36 | Typed errors for the http/async-join string returns and the app sibling | F10 | pending | |
