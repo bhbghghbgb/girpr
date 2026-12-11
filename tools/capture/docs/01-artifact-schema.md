@@ -186,8 +186,15 @@ refusal is `--require-class`'s job. The row's optional keys
 `MANIFEST.json` first, and a `schema_version` it does not know is an error rather
 than a guess. Version 1 carried a `repair` block and an
 `expectations.summary` block, and its class ids named a repair tool's internal
-decisions; version 2's blob rows could not say why a fetch failed, whether a body
-was partial, or why a measurement did not return. Version 3 makes those fields
+decisions. Version 2 dropped both blocks: the `repair` block stated what a repair
+tool *would* do with the file (the tier, the write order, the trim, the byte
+accounting), which is that tool's own business and is not shared with any other
+repair tool, and `expectations.summary` transcribed a repair tool's `SUMMARY` line,
+per flag, into a foreign schema. Its class ids are the six patch shapes
+(`identical`, `no_reuse`, `reuse_in_place`, `reuse_moved`, `added`, `removed`)
+rather than a repair tool's internal decisions; version 2's blob rows could not
+say why a fetch failed, whether a body was partial, or why a measurement did not
+return. Version 3 makes those fields
 required and adds the documents that keep the rest of what a run sees: retained
 error bodies, the manifest paths and chunk ids a shape rule refused, the
 logical→on-disk mapping for device names, and the exact argv bytes. A reader
