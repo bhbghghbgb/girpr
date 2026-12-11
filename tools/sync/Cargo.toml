@@ -99,7 +99,9 @@ filetime = { workspace = true }
 # edge convention (0 for an unavailable or pre-epoch stamp, clamped past
 # `i64::MAX`) stays at the `mtime_ns_of` call site in `util.rs`.
 girpr-fs-identity = { path = "../../crates/fs-identity" }
-tracing = { workspace = true }
+# `attributes` for the `#[tracing::instrument]` spans in this crate; the
+# workspace tracing dep is std-only.
+tracing = { workspace = true, features = ["attributes"] }
 tracing-subscriber = { workspace = true, features = ["env-filter", "fmt", "json"] }
 tracing-appender = { workspace = true }
 

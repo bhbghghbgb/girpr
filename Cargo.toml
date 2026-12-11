@@ -107,7 +107,10 @@ strum = "0.28.0"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", default-features = false }
-tracing = "0.1.44"
+# Std only (the crate's defaults are `std` plus `attributes`): the attribute
+# macro is used only by the girsync crates, which opt into `attributes`
+# themselves, so product builds do not compile `tracing-attributes`.
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 tracing-appender = "0.2.5"
 tracing-subscriber = "0.3.23"
 trycmd = "1.2.1"

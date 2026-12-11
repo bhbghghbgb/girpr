@@ -47,8 +47,10 @@ girpr-time = { path = "../../../crates/time" }
 girpr-fs-identity = { path = "../../../crates/fs-identity" }
 # The streaming hash sink behind the row-digest vocabulary.
 girpr-digest = { path = "../../../crates/digest" }
-# Structured narration from open/publish/write.
-tracing = { workspace = true }
+# Structured narration from open/publish/write. `attributes` for the
+# `#[tracing::instrument]` spans in `open.rs`; the workspace tracing dep is
+# std-only.
+tracing = { workspace = true, features = ["attributes"] }
 # The one `girpr-cache*` reservation: this crate re-exports its prefix and the
 # product's predicates use its name rules, so fixtures and product cannot drift.
 girsync-cache-names = { path = "../cache-names" }
