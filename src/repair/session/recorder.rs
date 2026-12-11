@@ -13,9 +13,9 @@ use crate::util;
 
 /// One verified path as loaded from the record's `files` table.
 ///
-/// The stat guard (a later commit) folds these into the plan as skips; until
-/// then they are carried unchanged from the one snapshot taken in
-/// [`super::prepare`].
+/// The stat guard re-stats each row against the file on disk and the plan
+/// phase folds the survivors into the plan as skips; the rows themselves are
+/// carried unchanged from the one snapshot taken in [`super::prepare`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifiedFile {
     pub rel: String,
