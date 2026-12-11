@@ -38,8 +38,7 @@ harness = false
 [dependencies]
 clap = { workspace = true, features = ["derive"] }
 # The log-file and log-level policy, shared with the repair binary and with
-# `gircap`. It is a leaf crate with no dependency on any of the three
-# programs, so sharing it couples nothing that matters.
+# `gircap`.
 # `json` supplies the file layer's formatter in the shared subscriber stack;
 # this tool already enables the same feature on its own tracing-subscriber dep.
 girpr-log = { path = "../../crates/log", features = ["json"] }
@@ -61,18 +60,15 @@ girsync-cache-names = { path = "cache-names" }
 anyhow = { workspace = true }
 walkdir = { workspace = true }
 # The redb cache (with `redb`, its positional `postcard` codec and `tempfile`
-# working names) now lives in its own crate below this lib. This binary and its
-# tests depend on it directly, so an edit to the planner, commands or other
-# modules here leaves the whole cache and its native dependency tree cached.
-# It also owns the digest vocabulary the wire format pins, so girsync's `hash`
-# module is a re-export of it and the cache never depends back on this lib.
+# working names) lives in its own crate below this lib, depended on directly
+# by this binary and its tests. It also owns the digest vocabulary the wire
+# format pins, so girsync's `hash` module is a re-export of it and the cache
+# never depends back on this lib.
 girsync-cache = { path = "cache" }
 # The acyclic leaves (rw limits/gate, the include/exclude filter, the link and
 # hardlink facts) live in one upstream crate this lib and its tests depend on
-# directly. An edit to the planner, commands or config here leaves all four
-# leaves and tokio's semaphore cached instead of recompiling them. The crate is
-# consumed directly by its own integration tests too, so it is not merely
-# re-exported by this facade.
+# directly. The crate is consumed directly by its own integration tests too,
+# so it is not merely re-exported by this facade.
 girsync-leaves = { path = "leaves" }
 # Path canonicalization for identity and link-target checks. It resolves links
 # like `std::fs::canonicalize` but omits the Windows `\\?\` prefix, so a
@@ -80,9 +76,6 @@ girsync-leaves = { path = "leaves" }
 dunce = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-# The digest vocabulary and streaming sink live in `girsync-cache` (above),
-# which pins them in its wire format; `md-5` remains a dev-dependency for the
-# tests that build digests by hand.
 # The shared --include/--exclude glob rules, used by this crate and by girpr.
 # Re-exported at the crate root so callers name the same `globset` matchers.
 girpr-filter = { path = "../../crates/filter" }
@@ -117,6 +110,8 @@ tracing-appender = { workspace = true }
 # assert on a rendered log line write into `CaptureBuffer` and read its snapshot
 # back as lossy text. Test-only — the shipped library keeps no test surface.
 girpr-log = { path = "../../crates/log", features = ["test-support"] }
+# The tests build digests by hand with it; the shipped digest vocabulary
+# lives in `girsync-cache` (above).
 md-5 = { workspace = true }
 # The stdout assertions read `--output json` records, so they build the expected
 # ones with `json!` rather than comparing rendered text.
