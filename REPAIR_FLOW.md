@@ -551,7 +551,7 @@ flowchart TD
     START["execute_phase(ctx, PlanPhase, Summary)"] --> PREP["5. prepare_install (src/repair/mod.rs)<br/>create_dir_all unless readonly, re-canonicalize, rebuild PathRoot<br/>failure → RunFailure::write, FATAL exit 3, NO SUMMARY"]
     PREP --> LOCK["acquire_lock (src/repair/mod.rs)<br/>girpr_lock::takes_lock = !readonly and !check_only and !print_plan<br/>OS advisory lock on {game_dir}/girpr.lock<br/>held by another run → FATAL exit 3"]
     LOCK --> AUDIO["5.1 write_explicit_audio — explicit --audio only, non-readonly"]
-    AUDIO --> STALE["5.15 run_stale_sweep → post::delete_stale<br/>best effort, skipped by --check-only; over --max-delete-bytes on its own total it deletes nothing and the run refuses exit 5 before any repair"]
+    AUDIO --> STALE["5.15 run_stale_sweep → post::stale_sweep::delete_stale<br/>best effort, skipped by --check-only; over --max-delete-bytes on its own total it deletes nothing and the run refuses exit 5 before any repair"]
     STALE --> REL["5.2a persistent_exec::relocate_stranded_av<br/>stranded .pck/.usm/.cuepoint back to StreamingAssets<br/>BEFORE purge-before"]
     REL --> PURGE["5.2 run_purge_before → purge::apply_purge<br/>PhaseTimer purge-before, skipped by --check-only"]
     PURGE --> CHK{"--check-only?"}

@@ -98,7 +98,7 @@ touches a path by name has to participate:
 | `repair::purge::plan_purge` / `apply_purge` | hidden paths must be invisible **here too**, or `--purge-*` deletes the fixture |
 | `repair::purge::remove_emptied_dirs` | a directory whose only contents were filtered away must not be swept |
 | `repair::phases::post::spawn_delete_stale` (execute-half stale sweep) | skip any hidden path |
-| `repair::phases::post::move_audio_cache` | gate; a scoped dev run should not relocate audio |
+| `repair::phases::post::audio_move::move_audio_cache` | gate; a scoped dev run should not relocate audio |
 | `util::write_config_ini` (from `repair::phases::post::run`) | **not bumped** — see below |
 | `repair::write_explicit_audio` → `audio::write_scan_file` (execute phase) | refused under a scope — see §3 A1 guard 2 |
 
