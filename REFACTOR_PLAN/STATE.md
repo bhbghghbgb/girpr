@@ -104,7 +104,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 26 | Shared redb batched-write leaf for fast-resume and girsync-cache | F2 | done | Reviewed; equivalence verified row-by-row, three small fixes in review |
 | 27 | Split capture test-support by concern | F7 | done | Reviewed and accepted as-is; public surface identical, bundle-key change safe |
 | 28 | Split sync-cache open.rs registries from init | F7 | done | Reviewed and accepted as-is; visibility surface unchanged |
-| 29 | Restructure capture emit/index.rs | F7 | pending review | In-file reorder done (trailing types above tests); pure permutation claimed |
+| 29 | Restructure capture emit/index.rs | F7 | done | Reviewed and accepted as-is; pure permutation verified, reorder-over-module justified |
 | 30 | Delete the redundant AppendFile wrapper; hash Sink consistency | F7 | pending | |
 | 31 | Shared log-initialization skeleton in the log leaf | F7 | pending | Log bytes are contract |
 | 32 | Reuse the chunk-layout cursor in capture Layout::of | F8, F12 | pending | Careful: A11 refusal bytes are published |
@@ -141,7 +141,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 19 | 26 | done | Extraction accepted after reviewer fixes; timing/bytes preserved |
 | 20 | 27 | done | Accepted with no fix commits; SW-4 guard fix also verified in this review |
 | 21 | 28 | done | Accepted with no fix commits; test counts reconcile 39 |
-| 22 | 29 | pending | Move-only restructure |
+| 22 | 29 | done | Accepted with no fix commits; types-module extraction dropped at review (cap) |
 | 23 | 30 | pending | Small print |
 | 24 | 31 | pending | API refactor across three programs |
 | 25 | 32 | pending | Careful A11-contract reuse |
