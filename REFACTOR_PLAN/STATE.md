@@ -80,7 +80,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 20 | Extract the large-function sections in jobs, cli, metadata | F3 | done | Reviewed and accepted as-is; all adaptations confirmed behavior-preserving |
 | 21 | Named types for fetched manifests and endpoint pairs | F5 | done | Reviewed and accepted as-is; rename, ApiBases, bool-drop all verified |
 | 22 | Canonical audio-code newtype | F5 | done | Reviewed and accepted as-is; boundaries preserved, dropped sub-case justified |
-| 23 | Enums for the stringly status vocabularies | F5 | pending | Keep the `stopped=` SUMMARY string at the emit boundary |
+| 23 | Enums for the stringly status vocabularies | F5 | pending review | PersistentStatus/StoreState/StopFlag done; SUMMARY emit strings kept |
 | 24 | Extract the shared mtime-nanosecond fold | F9, F12 | pending | Per-caller edge policy stays |
 | 25 | God-struct conversions and long parameter lists | F5 | pending | Gated sub-decisions in task file |
 | 26 | Shared redb batched-write leaf for fast-resume and girsync-cache | F2 | pending | Commit timing and row bytes are contracts |
