@@ -306,7 +306,7 @@ pub(super) fn prerequisites(game_dir: &Path, exe_file_name: &str) -> Result<(), 
                 write_atomic_with(&target, false, |writer| {
                     let mut file = std::fs::File::open(&source)
                         .with_context(|| format!("read {}", source.display()))?;
-                    std::io::copy(&mut file, writer)?;
+                    util::copy_stream(&mut file, writer)?;
                     Ok(())
                 })
                 .with_context(|| format!("copy ctable.dat to {}", target.display()))
@@ -487,7 +487,7 @@ fn move_file(source: &Path, dest: &Path) -> anyhow::Result<bool> {
             write_atomic_with(dest, false, |writer| {
                 let mut file = std::fs::File::open(source)
                     .with_context(|| format!("read {}", source.display()))?;
-                std::io::copy(&mut file, writer)?;
+                util::copy_stream(&mut file, writer)?;
                 Ok(())
             })
             .with_context(|| format!("write {}", dest.display()))

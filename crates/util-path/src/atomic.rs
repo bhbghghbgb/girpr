@@ -28,6 +28,12 @@ use super::path::any_component_has_windows_trailing_dot_or_space;
 /// The prefix `tempfile` uses for its default temp name.
 const DEFAULT_TEMP_PREFIX: &str = ".tmp";
 
+/// Buffer capacity for a publish: large enough that a GiB-scale publish
+/// flushes in large writes instead of one per small chunk. A small
+/// artifact only ever fills the single flush at the end, so for it the
+/// larger buffer is allocation spent once, not extra writes.
+const PUBLISH_BUFFER: usize = 512 * 1024;
+
 /// A unique temporary sibling claimed beside a target and held across a write.
 ///
 /// This is the claim/cleanup half of a crash-safe publish. `tempfile` owns the
@@ -157,9 +163,10 @@ pub fn write_atomic(path: &Path, bytes: &[u8], durable: bool) -> Result<()> {
 /// parent directory is synced best-effort afterwards: a directory sync failure
 /// is logged, not returned, because the publish itself already succeeded.
 ///
-/// Bytes are buffered, so a caller that serializes incrementally does not pay a
-/// syscall per fragment. The caller still owns the serialization and its error
-/// context; this helper never inspects the bytes.
+/// Bytes are buffered in large pieces, so a caller that serializes
+/// incrementally does not pay a syscall per fragment. The caller still owns
+/// the serialization and its error context; this helper never inspects the
+/// bytes.
 pub fn write_atomic_with(
     path: &Path,
     durable: bool,
@@ -188,7 +195,7 @@ pub fn write_atomic_with(
         .with_context(|| format!("create temp file for {}", path.display()))?;
 
     {
-        let mut writer = io::BufWriter::new(tmp.as_file_mut());
+        let mut writer = io::BufWriter::with_capacity(PUBLISH_BUFFER, tmp.as_file_mut());
         write(&mut writer).with_context(|| format!("write temp file for {}", path.display()))?;
         writer
             .flush()

@@ -23,7 +23,7 @@
 
 use std::fmt;
 use std::fs::File;
-use std::io::{self, Seek, SeekFrom, Write};
+use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -41,6 +41,7 @@ use crate::bounded::{
 use crate::budget::{Budgeted, ManifestBudget, ManifestPriority};
 use girpr_persistent_plan::{ObservedDigest, PersistentRow, parse_rows, verify_observed};
 use girpr_util_path::atomic::write_atomic_with;
+use girpr_util_path::copy_stream;
 use girpr_util_path::readonly::{ReadOnlyOutcome, clear_readonly};
 use tempfile::NamedTempFile;
 
@@ -842,7 +843,7 @@ fn publish_verified(
     if let Err(e) = write_atomic_with(target, false, |writer| {
         let file = temp.as_file_mut();
         file.seek(SeekFrom::Start(0))?;
-        io::copy(file, writer)?;
+        copy_stream(file, writer)?;
         Ok(())
     })
     .with_context(|| format!("publish hotfix {}", target.display()))
