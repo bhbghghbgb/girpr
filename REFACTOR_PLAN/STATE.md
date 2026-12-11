@@ -109,7 +109,7 @@ commit references, spawning-mechanism notes, or machine-local data
 
 | # | Planned point | Status | Note |
 |---|---|---|---|
-| SW-1 | After checkpoint 4 | pending | |
+| SW-1 | After checkpoint 4 | done | Zero build/clippy/doc warnings over the workspace (54 packages, fresh recompile); full nextest 2730 passed, 8 skipped; no commits |
 | SW-2 | After checkpoint 8 | pending | |
 | SW-3 | After checkpoint 14 | pending | |
 | SW-4 | After checkpoint 19 | pending | |
