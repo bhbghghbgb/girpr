@@ -66,6 +66,14 @@ commit references, spawning-mechanism notes, or machine-local data
   three programs now pass plain File).
 - Opportunistic: drop girsync's now-callerless plan() (duplicates leaf
   env+resolve steps) in the next batch touching girsync.
+- Typed-error absorptions from checkpoint 26 (standing notes, no FU
+  rows): task 34 also types manifest validate_arithmetic (seam:
+  AssemblyError::InvalidManifestArithmetic.detail); task 35 also types
+  verify/materialize::rebuild's own String errors and drops the
+  to_string() boundary at its tile call; task 36 also types
+  gircap-hash zstd_decompress_from String errors (seam:
+  ChunkDecodeError::Decode detail). PatchOutcome reuse strings stay
+  artifact data by design (dropped candidate).
 - Opportunistic doc absorption: fast-resume lib doc still says an edit
   "leaves redb and postcard cached" (now via the redb-batch leaf);
   one-line touch-up at any future fast-resume doc pass, else drop.
@@ -113,7 +121,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 30 | Delete the redundant AppendFile wrapper; hash Sink consistency | F7 | done | Reviewed and accepted as-is; equivalence verified against pre-change code |
 | 31 | Shared log-initialization skeleton in the log leaf | F7 | done | Reviewed; specs verified per program, two small fixes in review |
 | 32 | Reuse the chunk-layout cursor in capture Layout::of | F8, F12 | done | Reviewed and accepted as-is; partial-by-proof stands (materialize sorts by offset, assemble_side does not — verdict unchanged) |
-| 33 | Typed errors for capture assemble | F10 | pending review | ChunkDecodeError + AssemblyError done; Display claimed byte-identical |
+| 33 | Typed errors for capture assemble | F10 | done | Reviewed and accepted as-is; every Display template audited byte-identical |
 | 34 | Typed errors for capture manifest | F10 | pending | Display bytes pinned |
 | 35 | Typed errors for capture verify/blobs | F10 | pending | Display bytes pinned |
 | 36 | Typed errors for the http/async-join string returns and the app sibling | F10 | pending | |
@@ -150,7 +158,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 23 | 30 | done | Accepted with no fix commits |
 | 24 | 31 | done | Accepted after reviewer fixes; absorbed doc fix landed |
 | 25 | 32 | done | Accepted with no fix commits; remainder dropped as proven non-equivalent |
-| 26 | 33 | pending | One typed-error subsystem |
+| 26 | 33 | done | Accepted with no fix commits; follow-ups absorbed into 34–36 |
 | 27 | 34 | pending | One typed-error subsystem |
 | 28 | 35 | pending | One typed-error subsystem |
 | 29 | 36 | pending | String-error leftovers |
