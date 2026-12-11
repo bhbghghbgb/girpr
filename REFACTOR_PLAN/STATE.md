@@ -40,8 +40,8 @@ commit references, spawning-mechanism notes, or machine-local data
 | 10 | Sink util-counter into the report crate | F6 | done | Reviewed and accepted as-is; verbatim move verified |
 | 11 | Merge exit and value-ranges into the cli leaf | F6 | done | Reviewed and accepted as-is; minimal lockfile correction ratified |
 | 12 | Merge retry-driver into the retry leaf | F6 | done | Reviewed; consumer-superset deviation ratified, one docs fix in review |
-| 13 | Make the app/ vs crates/ directory convention honest | F6 | pending review | Move outcome: util-path and util-ini relocated to crates/ |
-| 14 | Delete duplicated test copies (hyp-wire, async-join smoke) | F12 | pending review | Tests-only deletions done; two micro-assertions and one fits-i64 test retained for review |
+| 13 | Make the app/ vs crates/ directory convention honest | F6 | done | Reviewed and accepted as-is; moves verified path-only |
+| 14 | Delete duplicated test copies (hyp-wire, async-join smoke) | F12 | done | Reviewed; micro-gap assertions restored in hyp-wire leaf, deletions then strict-superset |
 | 15 | Split repair/mod.rs into plan and execute modules | F3 | pending | Move-only |
 | 16 | Split repair/session.rs along its concern seams | F3 | pending | Move-only |
 | 17 | Split repair/file/temp.rs | F3 | pending | Move-only |
@@ -79,7 +79,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 5 | 08 | done | Behavior accepted; doc-only reviewer fix on top |
 | 6 | 09 | done | Partial unify verified; one reviewer fix, excluded sites untouched |
 | 7 | 10–12 | done | All verified verbatim; one reviewer docs fix; workspace 54→50 members |
-| 8 | 13–14 | pending | Optional honesty task + tests-only deletions |
+| 8 | 13–14 | done | Moves accepted; one reviewer test-only fix in 14 |
 | 9 | 15 | pending | Move-only split |
 | 10 | 16 | pending | Move-only split |
 | 11 | 17 | pending | Move-only split |
@@ -134,7 +134,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | FU-12 | 08 | Consider a download-side guard unifying the download-reservation refusal pair (persistent vs chunk path), mirroring the write-charge guard | dropped | Merged into FU-06: same reserve+stop pair and same gated decision; WriteCharge shape is a template if ever taken |
 | FU-13 | 09 | DECISION: move check_atomic_target into the publish helper? Narrowed delta: would newly refuse equal targets at exec sites only where the game_dir base prefix carries an alias component (differing targets already refused in write_atomic_with); separate behavior-change commit with tests if taken; reviewer leans implement, operator decides | open |
 | FU-14 | 12 | Audit and possibly remove apparently unused girpr-retry dependencies in root and capture manifests (no code use found); verify with unused-dependency check first; own change with minimal lockfile updates, not folded into merges | open |
-| FU-15 | 13 | DECISION: should app/line-reader follow crates/util-ini to crates/ (now the only crates-to-app directory edge, graph unchanged) or stay girpr-only in app/? | open |
+| FU-15 | 13 | DECISION: should app/line-reader follow crates/util-ini to crates/ (now the only crates-to-app directory edge, graph unchanged) or stay girpr-only in app/? Reviewer recommends moving it (removes the only shared-to-product directory edge) | open |
 | FU-16 | 13 | Docs smallprint: capture spec shared-leaf enumeration omits util-ini/util-path entries; stale 'counter crates' comment in the moved ini manifest | open |
-| FU-17 | 14 | Relocate the fits-in-i64 From<u64> test (only coverage of that branch) into the hyp-wire leaf, optionally with the two micro-assertions; then remaining duplicated gircap IntOrStr tests can drop | open |
-| FU-18 | 14 | Decide separately whether remaining gircap-http shim scenario tests (outside the slated pair) still earn their keep as wiring smoke | open |
+| FU-17 | 14 | Add the fits-in-i64 From<u64> conversion test (only coverage of that branch, no leaf counterpart) to the hyp-wire leaf; then drop the three retained capture-side IntOrStr copies (micro-assertions already discharged in review) | open |
+| FU-18 | 14 | Trim remaining gircap-http shim scenario tests: reviewer recommends dropping the trivial returning-value passthrough and window test (leaf stronger), retaining the two panicking wording tests; operator decision | open |
