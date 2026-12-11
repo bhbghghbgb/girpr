@@ -327,7 +327,8 @@ pub(crate) fn is_unusable_record(error: &StateError) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::manifest_observations_of;
-    use super::super::tests::{dispatch, identity, meta, observations, reuse_with, verified};
+    use super::super::tests::{dispatch, identity, meta, observations, verified};
+    use super::super::{Session, SessionMode, VerifiedFile};
     use super::*;
     use crate::Biz;
     use crate::repair::persistent::DispatchOverride;
@@ -339,6 +340,16 @@ mod tests {
     use std::collections::HashSet;
     use std::io;
     use std::path::PathBuf;
+
+    fn reuse_with(files: Vec<VerifiedFile>) -> Session {
+        let mut session = Session::new(PathBuf::from("unused-state"));
+        session.mode = SessionMode::Reuse {
+            files,
+            session_end_ns: 3,
+        };
+        session
+    }
+
     #[test]
     fn fingerprint_records_every_output_field_and_the_test_seam() {
         let mut ctx = ctx_default(PathBuf::from("game"));

@@ -247,8 +247,36 @@ pub fn manifest_observations_of(
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{chunk_file, chunk_meta, dispatch, meta, observations};
+    use super::super::tests::{dispatch, meta, observations};
     use super::*;
+    use girpr_fetch::hyp::ManifestFile;
+
+    fn chunk_meta(field: &str, checksum: &str, id: &str, size: i64) -> ChunkManifestMeta {
+        ChunkManifestMeta {
+            category_id: field.to_owned(),
+            category_name: field.to_owned(),
+            matching_field: field.to_owned(),
+            manifest: ManifestFile {
+                id: id.to_owned(),
+                checksum: checksum.to_owned(),
+                compressed_size: size,
+                uncompressed_size: size,
+            },
+            chunk_download: Default::default(),
+            manifest_download: Default::default(),
+        }
+    }
+
+    fn chunk_file(rel: &str) -> SophonChunkFile {
+        SophonChunkFile {
+            file: rel.to_owned(),
+            chunks: Vec::new(),
+            is_folder: false,
+            size: 1,
+            md5: "m".into(),
+        }
+    }
+
     /// The subsystem keys are pinned spellings; the chunk URL prefix in
     /// `per_manifest` is never mistaken for a subsystem or manifest id.
     #[test]

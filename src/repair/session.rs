@@ -813,14 +813,10 @@ mod tests {
     use crate::Biz;
     use crate::hyp::PatchBuildIdentity;
     use crate::retry::BackoffPolicy;
-    use crate::sophon::SophonChunkFile;
     use crate::test_support::ctx_default;
     use girpr_dispatch::{DispatchInfo, ManifestDescriptor, ManifestKind};
     use girpr_fast_resume::ManifestFamily;
-    use girpr_fetch::hyp::{
-        ChunkBuild, ChunkManifestMeta, GameBranchPackage, GameConfig, GameIdRef, HypClient,
-        ManifestFile,
-    };
+    use girpr_fetch::hyp::{ChunkBuild, GameBranchPackage, GameConfig, GameIdRef, HypClient};
     use std::collections::HashSet;
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
@@ -964,37 +960,6 @@ mod tests {
                 mtime_ns: 2,
             },
             identity: None,
-        }
-    }
-
-    pub(crate) fn chunk_meta(
-        field: &str,
-        checksum: &str,
-        id: &str,
-        size: i64,
-    ) -> ChunkManifestMeta {
-        ChunkManifestMeta {
-            category_id: field.to_owned(),
-            category_name: field.to_owned(),
-            matching_field: field.to_owned(),
-            manifest: ManifestFile {
-                id: id.to_owned(),
-                checksum: checksum.to_owned(),
-                compressed_size: size,
-                uncompressed_size: size,
-            },
-            chunk_download: Default::default(),
-            manifest_download: Default::default(),
-        }
-    }
-
-    pub(crate) fn chunk_file(rel: &str) -> SophonChunkFile {
-        SophonChunkFile {
-            file: rel.to_owned(),
-            chunks: Vec::new(),
-            is_folder: false,
-            size: 1,
-            md5: "m".into(),
         }
     }
 
@@ -1947,15 +1912,6 @@ mod tests {
             },
             subsystem: subsystem.to_owned(),
         }
-    }
-
-    pub(crate) fn reuse_with(files: Vec<VerifiedFile>) -> Session {
-        let mut session = Session::new(PathBuf::from("unused-state"));
-        session.mode = SessionMode::Reuse {
-            files,
-            session_end_ns: 3,
-        };
-        session
     }
 
     /// A whole-record roll still deletes the database and clears every piece
