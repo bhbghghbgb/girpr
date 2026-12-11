@@ -68,7 +68,7 @@ pub use record::{ACCEPT, ACCEPT_ENCODING, Kind, RequestRecord, RequestStamp, hea
 pub use transport::{
     DEFAULT_MAX_RESPONSE_BYTES, HttpRequest, HttpResponse, HttpTransport, RealSleep,
     RecordingSleep, ReqwestTransport, ResponseBody, RetryPolicy, SendFuture, Sleep, Transport,
-    ZeroSleep,
+    TransportError, ZeroSleep,
 };
 
 // The mechanics tests live with the mechanics: this crate's own test target

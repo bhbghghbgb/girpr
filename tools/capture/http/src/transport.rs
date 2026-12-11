@@ -244,17 +244,47 @@ impl HttpResponse {
     /// The in-memory path already owns a `Vec`, which [`Bytes::from`] adopts
     /// without copying. Both sink paths write through `&chunk`, so the bytes
     /// that reach the wire, the digests and the record are unchanged.
-    pub async fn chunk(&mut self) -> Result<Option<Bytes>, String> {
+    pub async fn chunk(&mut self) -> Result<Option<Bytes>, TransportError> {
         match &mut self.body {
-            ResponseBody::Live(resp) => resp.chunk().await.map_err(|e| e.to_string()),
+            ResponseBody::Live(resp) => resp.chunk().await.map_err(TransportError::from),
             ResponseBody::Memory(chunks) => Ok(chunks.pop_front().map(Bytes::from)),
         }
     }
 }
 
+/// A transport-level failure detail: the request never completed, or a body
+/// could not be read to its end.
+///
+/// This is the detail alone, with no URL or attempt count: the fetcher knows
+/// both and wraps this in [`super::ApiError::Transport`] with the attempt
+/// number it owns. The rendering is the underlying transport error's own
+/// wording, byte for byte.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{detail}")]
+pub struct TransportError {
+    /// What went wrong, as the transport reported it.
+    pub detail: String,
+}
+
+impl TransportError {
+    /// A transport failure carrying `detail` as its whole account.
+    pub fn new(detail: impl Into<String>) -> Self {
+        TransportError {
+            detail: detail.into(),
+        }
+    }
+}
+
+impl From<reqwest::Error> for TransportError {
+    fn from(error: reqwest::Error) -> Self {
+        TransportError::new(error.to_string())
+    }
+}
+
 /// The future [`HttpTransport::send`] hands back, boxed because this trait is a
 /// trait object (an `async fn` or `impl Future` is not dyn-compatible).
-pub type SendFuture = Pin<Box<dyn Future<Output = Result<HttpResponse, String>> + Send + 'static>>;
+pub type SendFuture =
+    Pin<Box<dyn Future<Output = Result<HttpResponse, TransportError>> + Send + 'static>>;
 
 /// Something that can issue a GET and hand back a response.
 ///
@@ -290,8 +320,30 @@ impl HttpTransport for ReqwestTransport {
             if let Some(range) = request.range.as_deref() {
                 builder = builder.header(reqwest::header::RANGE, range);
             }
-            let resp = builder.send().await.map_err(|e| e.to_string())?;
+            let resp = builder.send().await.map_err(TransportError::from)?;
             Ok(HttpResponse::from_reqwest(resp))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TransportError;
+
+    /// The transport detail renders verbatim: the fetcher wraps it in its
+    /// own typed failure, so this wording is the whole of what crosses.
+    #[test]
+    fn a_transport_error_renders_its_detail_verbatim() {
+        assert_eq!(
+            TransportError::new("connection refused").to_string(),
+            "connection refused"
+        );
+        assert_eq!(
+            TransportError {
+                detail: "connection refused".into()
+            }
+            .detail,
+            "connection refused"
+        );
     }
 }

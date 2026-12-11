@@ -668,10 +668,10 @@ impl Fetcher {
                 range: None,
             })
             .await
-            .map_err(|detail| ApiError::Transport {
+            .map_err(|error| ApiError::Transport {
                 url: url.to_string(),
                 attempts: 1,
-                detail,
+                detail: error.detail,
             })?;
         let status = resp.status;
         let final_url = resp.final_url.clone();
@@ -973,11 +973,11 @@ impl Fetcher {
             .await
         {
             Ok(r) => r,
-            Err(detail) => {
+            Err(error) => {
                 let err = ApiError::Transport {
                     url: url.to_string(),
                     attempts,
-                    detail,
+                    detail: error.detail,
                 };
                 let record = self.record(
                     seq,

@@ -13,7 +13,7 @@ use axum::{
 };
 use tokio::sync::watch;
 
-use gircap::http::{HttpRequest, HttpResponse, HttpTransport, SendFuture};
+use gircap::http::{HttpRequest, HttpResponse, HttpTransport, SendFuture, TransportError};
 
 use crate::json::{GAME, J, envelope, game_ref};
 use crate::world::{Archive, Blob, World};
@@ -245,9 +245,9 @@ impl HttpTransport for MemoryTransport {
             // mock's loopback-only listener. A URL under another host is a
             // transport error rather than a real request.
             if !url.starts_with(&base) {
-                return Err(format!(
+                return Err(TransportError::new(format!(
                     "in-memory transport refuses URL outside {base}: {url}"
-                ));
+                )));
             }
             let (path, query) = split_url(&url);
             let tag = query_param(&query, "tag");
