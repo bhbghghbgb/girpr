@@ -940,6 +940,361 @@ fn is_gzipped_manifest_document(rel_path: &str) -> bool {
 /// The artifact schema's per-file entry, reused for `MANIFEST.json → files[]`.
 pub type ManifestFile = FileEntry;
 
+/// `MANIFEST.json` — the bundle's own index.
+///
+/// Every field here is something the run already knew. The document exists so a
+/// reader can answer "what is this, what does it cover, and is it complete"
+/// without parsing `api/` and `diff/`, and so `README.md` has one source to
+/// render rather than two that could disagree.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Manifest {
+    /// The artifact schema version.
+    pub schema_version: u32,
+    /// Which tool wrote it.
+    pub tool: Tool,
+    /// Which run, and whether it finished.
+    pub capture: Capture,
+    /// Which region.
+    pub biz: Biz_,
+    /// Which builds.
+    pub versions: Versions,
+    /// The `matching_field` the captures were drawn from.
+    pub field: String,
+    /// Audio codes written into the scan file.
+    pub audio: Vec<String>,
+    /// The `--gzip-threshold` this run used, in bytes.
+    ///
+    /// Recorded because the flag's own help promises the decision is, and
+    /// because a reader holding a bundle cannot otherwise tell *why* one
+    /// document is `.gz` and the next is not. `checksums.json` names the
+    /// encoding of each file; this is the number that produced those choices,
+    /// and without it a re-run with different flags would produce a different
+    /// tree with no recorded reason.
+    ///
+    /// **Required.** A reader that defaulted a missing `gzip_threshold` would be
+    /// claiming a run used the default when nobody recorded that. A bundle that
+    /// omits the field is stale by definition; say so by refusing it rather than
+    /// by inventing its number.
+    pub gzip_threshold: u64,
+    /// The `--max-decompressed-bytes` this run used, in bytes.
+    ///
+    /// Recorded because every decode in the bundle — a manifest archive, a chunk
+    /// blob, a measurement — is bounded by it. A reader reproducing a decode
+    /// needs the number the capture actually used; assuming the flag's default
+    /// would turn a run with a raised ceiling into a bundle that cannot be read
+    /// back. Required, like `gzip_threshold`, for the same reason.
+    pub max_decompressed_bytes: u64,
+    /// The fields that were scored and diffed.
+    pub selection_pool: SelectionPool,
+    /// The headline numbers.
+    pub totals: Totals,
+    /// One row per required class, in admission order.
+    pub matrix: Vec<ManifestMatrixRow>,
+    /// Every file written before this document.
+    pub files: Vec<FileEntry>,
+    /// How many blobs each retention set holds.
+    pub totals_by_set: BTreeMap<String, u64>,
+}
+
+/// Which tool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tool {
+    /// Always `gircap`.
+    pub name: String,
+    /// The crate version.
+    pub version: String,
+}
+
+/// Which run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Capture {
+    /// The `<capture_id>` directory component, `20261014T101500.000000Z`.
+    pub id: String,
+    /// When it started.
+    pub captured_at: String,
+    /// `windows` | `linux` | `macos`.
+    pub host_os: String,
+    /// The arguments, so a reader can reproduce the request set.
+    ///
+    /// `to_string_lossy` of each, so an argument that is not valid Unicode is
+    /// recorded with a replacement character. [`Self::tool_argv_raw`] has the
+    /// exact bytes for that case.
+    pub tool_argv: Vec<String>,
+    /// The exact bytes of each argument, in the same order as `tool_argv`.
+    ///
+    /// The platform's own representation, which `host_os` disambiguates:
+    /// UTF-16LE code-unit bytes on Windows, the native byte string on Unix. A
+    /// non-Unicode `--out` or `argv[0]` cannot be recovered from the lossy form
+    /// above, so this is the only place the run's real command line survives.
+    pub tool_argv_raw: Vec<Vec<u8>>,
+    /// False only if the run was interrupted; the selfcheck then says why.
+    pub complete: bool,
+}
+
+/// Which region.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Biz_ {
+    /// The `--biz` value.
+    pub id: String,
+    /// HYP launcher id.
+    pub launcher_id: String,
+    /// HYP game id.
+    pub game_id: String,
+    /// Channel.
+    pub channel: String,
+    /// Sub-channel.
+    pub sub_channel: String,
+    /// CPS name.
+    pub cps: String,
+    /// The HYP base used.
+    pub hyp_base: String,
+    /// The Sophon base used.
+    pub sophon_base: String,
+}
+
+/// Which builds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Versions {
+    /// The build being upgraded *to*.
+    pub new: Build,
+    /// The build being upgraded *from*.
+    pub old: Build,
+    /// `main.diff_tags` as served.
+    pub diff_tags: Vec<String>,
+}
+
+/// One build.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Build {
+    /// The tag.
+    pub tag: String,
+    /// The Sophon build id.
+    pub build_id: String,
+    /// Where the tag came from: `main.tag`, `diff_tags[0]`, `--old-tag`, …
+    pub source: String,
+}
+
+/// The fields that were scored, and how many entries each carried.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelectionPool {
+    /// The `matching_field`s.
+    pub fields: Vec<String>,
+    /// Decoded entries per field.
+    pub manifest_entries: BTreeMap<String, u64>,
+    /// Why the list can be longer than one.
+    pub note: String,
+}
+
+/// The headline numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Totals {
+    /// Admitted captures.
+    pub files_captured: u64,
+    /// Distinct chunk blobs stored.
+    pub chunks_blobs: u64,
+    /// Bytes the CDN sent.
+    pub bytes_downloaded: u64,
+    /// Bytes the bundle occupies.
+    pub bytes_on_disk: u64,
+}
+
+/// One matrix row as `MANIFEST.json` records it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManifestMatrixRow {
+    /// The class.
+    pub class: String,
+    /// `captured` | `covered_by` | `over_budget` | `unavailable`.
+    pub status: String,
+    /// The capture that answers it, when one does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture_id: Option<String>,
+    /// The path it answers it with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Which field it came from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matching_field: Option<String>,
+    /// The capture that covered it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub covered_by: Option<String>,
+    /// Other classes the same capture answers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub also_satisfies: Option<Vec<String>>,
+    /// Why it is not captured, when it is not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// How many candidates were considered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub candidates_considered: Option<u64>,
+}
+
+impl Manifest {
+    /// The `README.md` body: a rendering of this document and the selfcheck.
+    ///
+    /// Generated, carrying no fact of its own, and safe to delete — which is
+    /// exactly why every number in it is quoted from a document rather than
+    /// recomputed. A README that disagreed with the manifest would be the one
+    /// file a reader trusted.
+    pub fn readme(&self, selfcheck: &selfcheck::Selfcheck) -> String {
+        let mut s = String::with_capacity(2048);
+        s.push_str("# gircap artifact\n\n");
+        s.push_str(&format!(
+            "- **tool** {} {}\n- **region** `{}`\n- **captured** {} (`{}`, {})\n",
+            self.tool.name,
+            self.tool.version,
+            self.biz.id,
+            self.capture.captured_at,
+            self.capture.id,
+            self.capture.host_os
+        ));
+        s.push_str(&format!(
+            "\n**{}**: `{}` (`{}`) → `{}` (`{}`)",
+            if self.capture.complete {
+                "complete"
+            } else {
+                "INCOMPLETE"
+            },
+            self.versions.old.tag,
+            self.versions.old.build_id,
+            self.versions.new.tag,
+            self.versions.new.build_id
+        ));
+        s.push_str(&format!(
+            "\n\nselfcheck: **{:?}** — {} of {} assertions passed\n",
+            selfcheck.result, selfcheck.counts.passed, selfcheck.counts.total
+        ));
+
+        s.push_str("\n## Matrix\n\n");
+        s.push_str("| class | status | capture | path | field | bytes |\n");
+        s.push_str("|---|---|---|---|---|---|\n");
+        let sizes: BTreeMap<&str, u64> = self
+            .files
+            .iter()
+            .filter_map(|f| f.path.strip_prefix("game/").map(|p| (p, f.bytes)))
+            .collect();
+        for row in &self.matrix {
+            let bytes = row
+                .path
+                .as_deref()
+                .and_then(|p| sizes.get(p).copied())
+                .map(|b| b.to_string())
+                .unwrap_or_else(|| "-".into());
+            s.push_str(&format!(
+                "| `{}` | {} | {} | `{}` | {} | {} |\n",
+                row.class,
+                row.status,
+                row.capture_id.as_deref().unwrap_or("-"),
+                row.path.as_deref().unwrap_or("-"),
+                row.matching_field.as_deref().unwrap_or("-"),
+                bytes
+            ));
+        }
+
+        s.push_str("\n## Totals\n\n");
+        s.push_str(&format!(
+            "- {} files captured, {} chunk blobs stored\n- {} B downloaded, {} B on disk\n",
+            self.totals.files_captured,
+            self.totals.chunks_blobs,
+            self.totals.bytes_downloaded,
+            self.totals.bytes_on_disk
+        ));
+        s.push_str(&format!(
+            "- selection pool: {}\n",
+            self.selection_pool
+                .fields
+                .iter()
+                .map(|f| format!("`{f}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+        for (set, n) in &self.totals_by_set {
+            s.push_str(&format!("- `{set}`: {n} chunks\n"));
+        }
+
+        if !selfcheck.failures().is_empty() {
+            s.push_str("\n## Failed assertions\n\n");
+            for a in selfcheck.failures() {
+                s.push_str(&format!(
+                    "- **{}** {} — `{}`: expected `{}`, got `{}`\n",
+                    a.id, a.assertion, a.subject, a.expected, a.actual
+                ));
+            }
+        }
+
+        // The flag is spelled, because a reader who types the sentence above it
+        // verbatim gets a usage error: `--artifact` is how `verify` is told
+        // which directory it is verifying.
+        s.push_str("\n## Re-verifying\n\n```\ngircap verify --artifact <this directory>\n```\n\n");
+        s.push_str("Offline: no network, no writes. Exit 0 if every assertion still holds.\n");
+        s
+    }
+
+    /// A17: every required class is present exactly once, and each is in one
+    /// of the four states.
+    ///
+    /// **Every state is acceptable.** A17 is about the matrix being
+    /// *complete* — every class has a row, and every row says what happened to
+    /// it. `over_budget` is one of those answers: a candidate existed and this
+    /// run's budget would not pay for it. Excluding it would make a class the
+    /// budget refused end the whole capture with exit `3`, while
+    /// `--require-class` is the flag that turns an unmet class into a failed
+    /// run. A17 must not do `--require-class`'s job for a class nobody
+    /// required.
+    ///
+    /// **Completeness means equality with [`crate::select::Class::ALL`], not
+    /// merely a set of rows that each look valid.** Checking only the rows that happen to be
+    /// present let a five-row matrix (or a single `{"class":"bogus"}` row) pass
+    /// with a detail claiming "5 classes": the one assertion whose job is to
+    /// prove the matrix is complete certified that it was not. An unknown class
+    /// is an A17 failure rather than a decode-boundary refusal because the
+    /// matrix is a *claim* the bundle makes about itself; `verify` is where a
+    /// claim is checked, and `Bundle::open` stays a structural reader.
+    pub fn a17(&self) -> (bool, String) {
+        let required = crate::select::Class::ALL;
+        let mut seen: Vec<&str> = Vec::new();
+        for row in &self.matrix {
+            if !matches!(
+                row.status.as_str(),
+                "captured" | "covered_by" | "over_budget" | "unavailable"
+            ) {
+                return (
+                    false,
+                    format!(
+                        "{} is `{}`, which is not one of captured/covered_by/over_budget/unavailable",
+                        row.class, row.status
+                    ),
+                );
+            }
+            if !required.iter().any(|c| c.id() == row.class) {
+                return (
+                    false,
+                    format!(
+                        "{} is not one of the required classes ({})",
+                        row.class,
+                        required.map(|c| c.id()).join(", ")
+                    ),
+                );
+            }
+            if seen.contains(&row.class.as_str()) {
+                return (false, format!("{} appears twice", row.class));
+            }
+            seen.push(&row.class);
+        }
+        for class in required {
+            if !seen.contains(&class.id()) {
+                return (false, format!("{} is missing from the matrix", class.id()));
+            }
+        }
+        (
+            true,
+            format!(
+                "{} classes, each present and in an acceptable state",
+                seen.len()
+            ),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2292,360 +2647,5 @@ mod tests {
     fn check_case(label: &str, case: fn()) {
         println!("case: {label}");
         case();
-    }
-}
-
-/// `MANIFEST.json` — the bundle's own index.
-///
-/// Every field here is something the run already knew. The document exists so a
-/// reader can answer "what is this, what does it cover, and is it complete"
-/// without parsing `api/` and `diff/`, and so `README.md` has one source to
-/// render rather than two that could disagree.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Manifest {
-    /// The artifact schema version.
-    pub schema_version: u32,
-    /// Which tool wrote it.
-    pub tool: Tool,
-    /// Which run, and whether it finished.
-    pub capture: Capture,
-    /// Which region.
-    pub biz: Biz_,
-    /// Which builds.
-    pub versions: Versions,
-    /// The `matching_field` the captures were drawn from.
-    pub field: String,
-    /// Audio codes written into the scan file.
-    pub audio: Vec<String>,
-    /// The `--gzip-threshold` this run used, in bytes.
-    ///
-    /// Recorded because the flag's own help promises the decision is, and
-    /// because a reader holding a bundle cannot otherwise tell *why* one
-    /// document is `.gz` and the next is not. `checksums.json` names the
-    /// encoding of each file; this is the number that produced those choices,
-    /// and without it a re-run with different flags would produce a different
-    /// tree with no recorded reason.
-    ///
-    /// **Required.** A reader that defaulted a missing `gzip_threshold` would be
-    /// claiming a run used the default when nobody recorded that. A bundle that
-    /// omits the field is stale by definition; say so by refusing it rather than
-    /// by inventing its number.
-    pub gzip_threshold: u64,
-    /// The `--max-decompressed-bytes` this run used, in bytes.
-    ///
-    /// Recorded because every decode in the bundle — a manifest archive, a chunk
-    /// blob, a measurement — is bounded by it. A reader reproducing a decode
-    /// needs the number the capture actually used; assuming the flag's default
-    /// would turn a run with a raised ceiling into a bundle that cannot be read
-    /// back. Required, like `gzip_threshold`, for the same reason.
-    pub max_decompressed_bytes: u64,
-    /// The fields that were scored and diffed.
-    pub selection_pool: SelectionPool,
-    /// The headline numbers.
-    pub totals: Totals,
-    /// One row per required class, in admission order.
-    pub matrix: Vec<ManifestMatrixRow>,
-    /// Every file written before this document.
-    pub files: Vec<FileEntry>,
-    /// How many blobs each retention set holds.
-    pub totals_by_set: BTreeMap<String, u64>,
-}
-
-/// Which tool.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Tool {
-    /// Always `gircap`.
-    pub name: String,
-    /// The crate version.
-    pub version: String,
-}
-
-/// Which run.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Capture {
-    /// The `<capture_id>` directory component, `20261014T101500.000000Z`.
-    pub id: String,
-    /// When it started.
-    pub captured_at: String,
-    /// `windows` | `linux` | `macos`.
-    pub host_os: String,
-    /// The arguments, so a reader can reproduce the request set.
-    ///
-    /// `to_string_lossy` of each, so an argument that is not valid Unicode is
-    /// recorded with a replacement character. [`Self::tool_argv_raw`] has the
-    /// exact bytes for that case.
-    pub tool_argv: Vec<String>,
-    /// The exact bytes of each argument, in the same order as `tool_argv`.
-    ///
-    /// The platform's own representation, which `host_os` disambiguates:
-    /// UTF-16LE code-unit bytes on Windows, the native byte string on Unix. A
-    /// non-Unicode `--out` or `argv[0]` cannot be recovered from the lossy form
-    /// above, so this is the only place the run's real command line survives.
-    pub tool_argv_raw: Vec<Vec<u8>>,
-    /// False only if the run was interrupted; the selfcheck then says why.
-    pub complete: bool,
-}
-
-/// Which region.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Biz_ {
-    /// The `--biz` value.
-    pub id: String,
-    /// HYP launcher id.
-    pub launcher_id: String,
-    /// HYP game id.
-    pub game_id: String,
-    /// Channel.
-    pub channel: String,
-    /// Sub-channel.
-    pub sub_channel: String,
-    /// CPS name.
-    pub cps: String,
-    /// The HYP base used.
-    pub hyp_base: String,
-    /// The Sophon base used.
-    pub sophon_base: String,
-}
-
-/// Which builds.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Versions {
-    /// The build being upgraded *to*.
-    pub new: Build,
-    /// The build being upgraded *from*.
-    pub old: Build,
-    /// `main.diff_tags` as served.
-    pub diff_tags: Vec<String>,
-}
-
-/// One build.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Build {
-    /// The tag.
-    pub tag: String,
-    /// The Sophon build id.
-    pub build_id: String,
-    /// Where the tag came from: `main.tag`, `diff_tags[0]`, `--old-tag`, …
-    pub source: String,
-}
-
-/// The fields that were scored, and how many entries each carried.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SelectionPool {
-    /// The `matching_field`s.
-    pub fields: Vec<String>,
-    /// Decoded entries per field.
-    pub manifest_entries: BTreeMap<String, u64>,
-    /// Why the list can be longer than one.
-    pub note: String,
-}
-
-/// The headline numbers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Totals {
-    /// Admitted captures.
-    pub files_captured: u64,
-    /// Distinct chunk blobs stored.
-    pub chunks_blobs: u64,
-    /// Bytes the CDN sent.
-    pub bytes_downloaded: u64,
-    /// Bytes the bundle occupies.
-    pub bytes_on_disk: u64,
-}
-
-/// One matrix row as `MANIFEST.json` records it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ManifestMatrixRow {
-    /// The class.
-    pub class: String,
-    /// `captured` | `covered_by` | `over_budget` | `unavailable`.
-    pub status: String,
-    /// The capture that answers it, when one does.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub capture_id: Option<String>,
-    /// The path it answers it with.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub path: Option<String>,
-    /// Which field it came from.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub matching_field: Option<String>,
-    /// The capture that covered it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub covered_by: Option<String>,
-    /// Other classes the same capture answers.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub also_satisfies: Option<Vec<String>>,
-    /// Why it is not captured, when it is not.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-    /// How many candidates were considered.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub candidates_considered: Option<u64>,
-}
-
-impl Manifest {
-    /// The `README.md` body: a rendering of this document and the selfcheck.
-    ///
-    /// Generated, carrying no fact of its own, and safe to delete — which is
-    /// exactly why every number in it is quoted from a document rather than
-    /// recomputed. A README that disagreed with the manifest would be the one
-    /// file a reader trusted.
-    pub fn readme(&self, selfcheck: &selfcheck::Selfcheck) -> String {
-        let mut s = String::with_capacity(2048);
-        s.push_str("# gircap artifact\n\n");
-        s.push_str(&format!(
-            "- **tool** {} {}\n- **region** `{}`\n- **captured** {} (`{}`, {})\n",
-            self.tool.name,
-            self.tool.version,
-            self.biz.id,
-            self.capture.captured_at,
-            self.capture.id,
-            self.capture.host_os
-        ));
-        s.push_str(&format!(
-            "\n**{}**: `{}` (`{}`) → `{}` (`{}`)",
-            if self.capture.complete {
-                "complete"
-            } else {
-                "INCOMPLETE"
-            },
-            self.versions.old.tag,
-            self.versions.old.build_id,
-            self.versions.new.tag,
-            self.versions.new.build_id
-        ));
-        s.push_str(&format!(
-            "\n\nselfcheck: **{:?}** — {} of {} assertions passed\n",
-            selfcheck.result, selfcheck.counts.passed, selfcheck.counts.total
-        ));
-
-        s.push_str("\n## Matrix\n\n");
-        s.push_str("| class | status | capture | path | field | bytes |\n");
-        s.push_str("|---|---|---|---|---|---|\n");
-        let sizes: BTreeMap<&str, u64> = self
-            .files
-            .iter()
-            .filter_map(|f| f.path.strip_prefix("game/").map(|p| (p, f.bytes)))
-            .collect();
-        for row in &self.matrix {
-            let bytes = row
-                .path
-                .as_deref()
-                .and_then(|p| sizes.get(p).copied())
-                .map(|b| b.to_string())
-                .unwrap_or_else(|| "-".into());
-            s.push_str(&format!(
-                "| `{}` | {} | {} | `{}` | {} | {} |\n",
-                row.class,
-                row.status,
-                row.capture_id.as_deref().unwrap_or("-"),
-                row.path.as_deref().unwrap_or("-"),
-                row.matching_field.as_deref().unwrap_or("-"),
-                bytes
-            ));
-        }
-
-        s.push_str("\n## Totals\n\n");
-        s.push_str(&format!(
-            "- {} files captured, {} chunk blobs stored\n- {} B downloaded, {} B on disk\n",
-            self.totals.files_captured,
-            self.totals.chunks_blobs,
-            self.totals.bytes_downloaded,
-            self.totals.bytes_on_disk
-        ));
-        s.push_str(&format!(
-            "- selection pool: {}\n",
-            self.selection_pool
-                .fields
-                .iter()
-                .map(|f| format!("`{f}`"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
-        for (set, n) in &self.totals_by_set {
-            s.push_str(&format!("- `{set}`: {n} chunks\n"));
-        }
-
-        if !selfcheck.failures().is_empty() {
-            s.push_str("\n## Failed assertions\n\n");
-            for a in selfcheck.failures() {
-                s.push_str(&format!(
-                    "- **{}** {} — `{}`: expected `{}`, got `{}`\n",
-                    a.id, a.assertion, a.subject, a.expected, a.actual
-                ));
-            }
-        }
-
-        // The flag is spelled, because a reader who types the sentence above it
-        // verbatim gets a usage error: `--artifact` is how `verify` is told
-        // which directory it is verifying.
-        s.push_str("\n## Re-verifying\n\n```\ngircap verify --artifact <this directory>\n```\n\n");
-        s.push_str("Offline: no network, no writes. Exit 0 if every assertion still holds.\n");
-        s
-    }
-
-    /// A17: every required class is present exactly once, and each is in one
-    /// of the four states.
-    ///
-    /// **Every state is acceptable.** A17 is about the matrix being
-    /// *complete* — every class has a row, and every row says what happened to
-    /// it. `over_budget` is one of those answers: a candidate existed and this
-    /// run's budget would not pay for it. Excluding it would make a class the
-    /// budget refused end the whole capture with exit `3`, while
-    /// `--require-class` is the flag that turns an unmet class into a failed
-    /// run. A17 must not do `--require-class`'s job for a class nobody
-    /// required.
-    ///
-    /// **Completeness means equality with [`crate::select::Class::ALL`], not
-    /// merely a set of rows that each look valid.** Checking only the rows that happen to be
-    /// present let a five-row matrix (or a single `{"class":"bogus"}` row) pass
-    /// with a detail claiming "5 classes": the one assertion whose job is to
-    /// prove the matrix is complete certified that it was not. An unknown class
-    /// is an A17 failure rather than a decode-boundary refusal because the
-    /// matrix is a *claim* the bundle makes about itself; `verify` is where a
-    /// claim is checked, and `Bundle::open` stays a structural reader.
-    pub fn a17(&self) -> (bool, String) {
-        let required = crate::select::Class::ALL;
-        let mut seen: Vec<&str> = Vec::new();
-        for row in &self.matrix {
-            if !matches!(
-                row.status.as_str(),
-                "captured" | "covered_by" | "over_budget" | "unavailable"
-            ) {
-                return (
-                    false,
-                    format!(
-                        "{} is `{}`, which is not one of captured/covered_by/over_budget/unavailable",
-                        row.class, row.status
-                    ),
-                );
-            }
-            if !required.iter().any(|c| c.id() == row.class) {
-                return (
-                    false,
-                    format!(
-                        "{} is not one of the required classes ({})",
-                        row.class,
-                        required.map(|c| c.id()).join(", ")
-                    ),
-                );
-            }
-            if seen.contains(&row.class.as_str()) {
-                return (false, format!("{} appears twice", row.class));
-            }
-            seen.push(&row.class);
-        }
-        for class in required {
-            if !seen.contains(&class.id()) {
-                return (false, format!("{} is missing from the matrix", class.id()));
-            }
-        }
-        (
-            true,
-            format!(
-                "{} classes, each present and in an acceptable state",
-                seen.len()
-            ),
-        )
     }
 }
