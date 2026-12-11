@@ -22,8 +22,7 @@ test-support = []
 [dependencies]
 # The database itself. This leaf owns the mechanics both redb records share
 # — batched commits, the marked postcard row framing and the sidecar lock —
-# so the heavy native dependency sits here, below both records, and an edit
-# to either record leaves `redb` cached.
+# so the heavy native dependency sits here, below both records.
 redb = { workspace = true }
 # The positional row codec. Only the serde-based `to_extend` /
 # `take_from_bytes` helpers are used, so the default heapless/cobs surface

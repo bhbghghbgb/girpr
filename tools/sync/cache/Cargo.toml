@@ -19,9 +19,6 @@ unsafe_code = "deny"
 all = "warn"
 
 [dependencies]
-# Native and binary-heavy dependencies live here, below girsync's lib: an edit
-# to a planner, command or other subsystem leaves this crate — and `redb`,
-# `postcard` and `tempfile` — cached instead of recompiling them.
 # The hash cache file itself; pinned to the version the byte contract was
 # validated against (the sidecar lock keeps fail-fast open behaviour).
 redb = { workspace = true }

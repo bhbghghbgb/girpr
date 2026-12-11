@@ -37,9 +37,8 @@ girpr-util-path = { path = "../../../crates/util-path" }
 # The clap-error to usage-code mapping, shared with girsync. The
 # leaf decides only help/version -> 0; this binary owns its failure code.
 girpr-cli = { path = "../../../crates/cli" }
-# The redb cache, its public read/write API and its schema version. Reached
-# directly rather than through girsync's lib facade: an edit to a planner or a
-# command leaves this converter's cache tree cached.
+# The redb cache, its public read/write API and its schema version, reached
+# directly rather than through girsync's lib facade.
 girsync-cache = { path = "../cache" }
 
 [dev-dependencies]

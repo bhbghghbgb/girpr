@@ -28,9 +28,8 @@ girpr-audio-language = { path = "../../crates/audio-language" }
 # config-list reader's.
 girpr-line-reader = { path = "../line-reader" }
 # Server-controlled path containment and the atomic temp-then-rename publish.
-# These are low-level mechanics with no product policy, so an edit to the
-# config writer, the hash or the counter leaves the whole audio boundary
-# cached. This boundary depends on the path mechanics directly.
+# These are low-level mechanics with no product policy. This boundary
+# depends on the path mechanics directly.
 girpr-util-path = { path = "../../crates/util-path" }
 
 [dev-dependencies]

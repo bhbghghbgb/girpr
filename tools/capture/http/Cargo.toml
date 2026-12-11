@@ -43,8 +43,6 @@ bytes = { workspace = true }
 # The transport, the client and header maps. This crate is now the sole owner of
 # reqwest for gircap: the parent package used to take a direct reqwest dep only
 # for `config::validate_base`'s `Url`, which parses with the `url` crate itself.
-# The fetcher/transport mechanics compile once here and stay cached across edits
-# to emit/blobs/manifest in the parent package.
 reqwest = { workspace = true }
 # The runtime for the injectable timers the backoff awaits and for the blocking
 # joins; no `fs`/`io`/`net`/`process` features are requested here.
