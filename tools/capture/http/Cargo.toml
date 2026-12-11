@@ -63,6 +63,6 @@ futures = { workspace = true }
 # The mechanics tests build scratch directories and script canned replies on a
 # loopback server. Neither is needed by a shipped build of this crate; gircap's
 # own canned mock encodes different contracts and is deliberately not borrowed
-# here (docs/00-spec.md §2).
+# here (tools/capture/docs/00-spec.md §2).
 girpr-tempdir = { path = "../../../crates/tempdir" }
 girpr-loopback-mock = { path = "../../../crates/loopback-mock" }

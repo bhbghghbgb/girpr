@@ -43,7 +43,7 @@
 //! There is no dependency on the repair crate, no `Command` against its binary,
 //! no shared exit-code contract and no shared flags apart from the log ones.
 //! The only other shared vocabulary is the README's version strings
-//! (`docs/00-spec.md` §2). Shared crates are logic-free leaves; `gircap-http`
+//! (`tools/capture/docs/00-spec.md` §2). Shared crates are logic-free leaves; `gircap-http`
 //! and `gircap-hash` are this tool's own such crates, depended on directly.
 
 pub mod assemble;
@@ -88,7 +88,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The artifact schema version stamped on every machine-readable document.
 ///
 /// A reader must reject an unknown value rather than guess
-/// (`docs/01-artifact-schema.md`). It is bumped only for a breaking change to
+/// (`tools/capture/docs/01-artifact-schema.md`). It is bumped only for a breaking change to
 /// the bundle's byte layout. That document owns the version history — what each
 /// version dropped or added and why an older bundle is refused — and the
 /// field-by-field layout this value stamps.

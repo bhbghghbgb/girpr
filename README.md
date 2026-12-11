@@ -663,7 +663,7 @@ pre-epoch or past the `i64` nanosecond range: never folded to a number,
 never recorded, never matched), a recorded `0`, a size or mtime
 difference, or a recorded mtime too close to `session_end` to rule out a
 same-tick rewrite (`mtime_predates_session_end`, whose tolerance is
-`COARSE_MTIME_TICK_NS` in `src/repair/session.rs`) makes the file
+`COARSE_MTIME_TICK_NS` in `src/repair/session/gate.rs`) makes the file
 unverified — it goes back into the plan and, in writable modes, its row
 is queued for removal in one transaction. No hash is taken just to re-check
 a verified row. At the other end, each gate's snapshot (size, mtime and,
