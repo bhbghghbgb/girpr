@@ -985,7 +985,6 @@ impl MockServer {
         let manifest_prefix = format!("http://127.0.0.1:{port}/manifests/test_build");
         let chunk_prefix = format!("http://127.0.0.1:{port}/chunks/test_build");
 
-        let manifest_len = fixture.manifest_zstd.len();
         let responses = Arc::new(build_responses(
             &fixture,
             &opts,
@@ -1014,8 +1013,6 @@ impl MockServer {
             }
         });
 
-        // Hold lengths for the unused warning (manifest bytes live in fixture).
-        let _ = manifest_len;
         Self {
             hyp_base,
             sophon_base,
@@ -1118,6 +1115,26 @@ struct Responses {
     served: AtomicU64,
 }
 
+/// The decompressed length of a fixture manifest body, for the `getBuild`
+/// answer's `uncompressed_size` claim.
+///
+/// Frames written by the fixture builders carry their content size in the
+/// frame header, so the common path is a header read — no decode, no clone —
+/// and the length describes the bytes actually served, so it cannot drift
+/// from them. Anything else (no declared size, or more than one frame)
+/// falls back to decoding the borrowed bytes to measure them.
+fn manifest_uncompressed_len(manifest_zstd: &[u8]) -> usize {
+    let single_frame = zstd::zstd_safe::find_frame_compressed_size(manifest_zstd)
+        .map(|frame_len| frame_len == manifest_zstd.len())
+        .unwrap_or(false);
+    if single_frame && let Ok(Some(len)) = zstd::zstd_safe::get_frame_content_size(manifest_zstd) {
+        return len as usize;
+    }
+    zstd::stream::decode_all(std::io::Cursor::new(manifest_zstd))
+        .expect("decode fixture manifest")
+        .len()
+}
+
 fn build_responses(
     fx: &GameFixture,
     opts: &MockOpts,
@@ -1137,9 +1154,7 @@ fn build_responses(
     let biz = opts.biz.unwrap_or(Biz::Hk4eGlobal);
     let (_, _, game_id) = biz.endpoints();
     let game_biz = biz.as_str();
-    let raw_manifest_len = zstd::stream::decode_all(std::io::Cursor::new(fx.manifest_zstd.clone()))
-        .expect("decode fixture manifest")
-        .len();
+    let raw_manifest_len = manifest_uncompressed_len(&fx.manifest_zstd);
     let configs = serde_json::json!({
         "retcode": 0,
         "message": "OK",
@@ -1275,9 +1290,7 @@ fn build_responses(
         "manifest_download": {"url_prefix": manifest_prefix, "url_suffix": ""}
     })];
     for m in &fx.extra_latest_manifests {
-        let raw_len = zstd::stream::decode_all(std::io::Cursor::new(m.zstd.clone()))
-            .expect("decode extra fixture manifest")
-            .len();
+        let raw_len = manifest_uncompressed_len(&m.zstd);
         latest_manifests.push(serde_json::json!({
             "category_id": m.category_id,
             "category_name": m.matching_field,
@@ -1604,4 +1617,32 @@ async fn serve_one(
     let _ = sock.write_all(header.as_bytes()).await;
     let _ = sock.write_all(&body[..cut.unwrap_or(body.len())]).await;
     let _ = sock.flush().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{build_fixture, manifest_uncompressed_len, zstd_bytes};
+
+    fn decoded_len(manifest_zstd: &[u8]) -> usize {
+        zstd::stream::decode_all(std::io::Cursor::new(manifest_zstd))
+            .expect("decode fixture manifest")
+            .len()
+    }
+
+    #[test]
+    fn manifest_length_matches_the_decoded_bytes() {
+        let fx = build_fixture();
+        assert_eq!(
+            manifest_uncompressed_len(&fx.manifest_zstd),
+            decoded_len(&fx.manifest_zstd)
+        );
+        // Two frames back to back: not the shape the builders write, but the
+        // measurement must still count every frame.
+        let mut two_frames = zstd_bytes(b"first");
+        two_frames.extend(zstd_bytes(b"second frame"));
+        assert_eq!(
+            manifest_uncompressed_len(&two_frames),
+            decoded_len(&two_frames)
+        );
+    }
 }
