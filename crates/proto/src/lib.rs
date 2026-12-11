@@ -47,8 +47,7 @@ mod walk;
 
 pub use walk::{
     EntryCountError, MAX_MANIFEST_CHUNKS, MAX_MANIFEST_FILES, WireField,
-    ensure_chunk_manifest_decoded_counts, ensure_chunk_manifest_entry_counts,
-    ensure_chunk_manifest_entry_counts_with_caps, next_wire_field,
+    ensure_chunk_manifest_decoded_counts, ensure_chunk_manifest_entry_counts, next_wire_field,
 };
 
 // The wire-surface regressions live in `tests/generated_surface.rs`, not in

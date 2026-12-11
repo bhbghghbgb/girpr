@@ -285,7 +285,7 @@ pub struct RunCtx {
 /// fragment (the API path and query are appended to the base, so either would
 /// corrupt every request URL built from it) are all errors here — at the point
 /// the value enters — rather than a client or request failure deep in a run.
-pub(crate) fn validate_endpoint_base(source: &str, raw: &str) -> anyhow::Result<String> {
+fn validate_endpoint_base(source: &str, raw: &str) -> anyhow::Result<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         anyhow::bail!("{source} must not be empty: want an absolute http:// or https:// base URL");
@@ -323,7 +323,7 @@ pub(crate) fn validate_endpoint_base(source: &str, raw: &str) -> anyhow::Result<
 /// endpoint, which is what `env::var(..).ok()` would do with a value that is
 /// not valid UTF-8. Reading the variable is kept out of this function so the
 /// resolution itself is testable without mutating the process environment.
-pub(crate) fn endpoint_from_env_value(
+fn endpoint_from_env_value(
     var: &str,
     value: Option<std::ffi::OsString>,
 ) -> anyhow::Result<Option<String>> {

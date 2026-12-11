@@ -229,7 +229,7 @@ fn read_wire_field<'a>(bytes: &'a [u8], pos: &mut usize) -> Option<WireField<'a>
 /// other field is skipped by length, so a string payload is never mistaken
 /// for structure. Counting stops at the first malformed field for the
 /// reason [`next_wire_field`] gives.
-pub fn ensure_chunk_manifest_entry_counts_with_caps(
+fn ensure_chunk_manifest_entry_counts_with_caps(
     raw: &[u8],
     max_files: usize,
     max_chunks: usize,
@@ -265,7 +265,7 @@ pub fn ensure_chunk_manifest_entry_counts_with_caps(
     Ok(())
 }
 
-/// [`ensure_chunk_manifest_entry_counts_with_caps`] at the production caps.
+/// `ensure_chunk_manifest_entry_counts_with_caps` at the production caps.
 pub fn ensure_chunk_manifest_entry_counts(raw: &[u8]) -> Result<(), EntryCountError> {
     ensure_chunk_manifest_entry_counts_with_caps(raw, MAX_MANIFEST_FILES, MAX_MANIFEST_CHUNKS)
 }
