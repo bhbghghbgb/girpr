@@ -43,7 +43,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 13 | Make the app/ vs crates/ directory convention honest | F6 | done | Reviewed and accepted as-is; moves verified path-only |
 | 14 | Delete duplicated test copies (hyp-wire, async-join smoke) | F12 | done | Reviewed; micro-gap assertions restored in hyp-wire leaf, deletions then strict-superset |
 | 15 | Split repair/mod.rs into plan and execute modules | F3 | done | Reviewed; move-only verified, two broken doc links fixed in review |
-| 16 | Split repair/session.rs along its concern seams | F3 | pending review | Move-only split done via re-export facade; suite identical to baseline |
+| 16 | Split repair/session.rs along its concern seams | F3 | done | Reviewed; fixture placement defect fixed in review; move-only verified |
 | 17 | Split repair/file/temp.rs | F3 | pending | Move-only |
 | 18 | Split repair/file/inplace.rs | F3 | pending | Move-only |
 | 19 | Split repair/phases/post.rs | F3 | pending | Move-only |
@@ -81,7 +81,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 7 | 10–12 | done | All verified verbatim; one reviewer docs fix; workspace 54→50 members |
 | 8 | 13–14 | done | Moves accepted; one reviewer test-only fix in 14 |
 | 9 | 15 | done | Move-only verified by line inventory; pins correct |
-| 10 | 16 | pending | Move-only split |
+| 10 | 16 | done | Facade split verified; one reviewer test-fixture fix |
 | 11 | 17 | pending | Move-only split |
 | 12 | 18 | pending | Move-only split |
 | 13 | 19 | pending | Move-only split |
@@ -142,4 +142,4 @@ commit references, spawning-mechanism notes, or machine-local data
 | FU-20 | 15 review | Doc hygiene opportunistic: two pre-existing private-items rustdoc warnings (logging.rs, phases/metadata.rs) and the stale mod.rs opening comment now describing plan.rs's role | open |
 | FU-21 | 16 | Repoint README module table and REPAIR_FLOW references from session.rs to the new session submodule files; fix stale VerifiedFile doc prose | open |
 | FU-22 | 16 | Decide whether record_failure/is_unusable_record belong with the prepare core rather than identity.rs (report block placement vs concern) | open |
-| FU-23 | 16 | If core session tests are ever split, give shared test fixtures a dedicated cfg(test) module instead of pub(crate) helpers in the core tests | open |
+| FU-23 | 16 | If core session tests are ever split, give the nine genuinely shared fixtures (write_stamped, meta, dispatch, owners, recorder, dummy_snapshot, observations, identity, verified) a dedicated cfg(test) module instead of pub(crate) helpers in the core tests | open |
