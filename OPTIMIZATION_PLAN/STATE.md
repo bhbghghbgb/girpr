@@ -15,7 +15,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 5 | [R1](tasks/R1-persistent-hotfix-io.md) | done | |
 | 6 | [R6](tasks/R6-contained-join-root-reuse.md) | done | |
 | 7 | [R7](tasks/R7-check-only-persistent-parallel.md) | done | |
-| 8 | [B1](tasks/B1-reqwest-features.md) | pending review | |
+| 8 | [B1](tasks/B1-reqwest-features.md) | done | |
 | 9 | [B2](tasks/B2-prost-generated-code.md) | todo | |
 | 10 | [B4a](tasks/B4a-async-trait-and-tracing-attrs.md) | todo | |
 | 11 | [T2](tasks/T2-test-binary-grouping.md) | todo | |
@@ -57,7 +57,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 |---|---|---|
 | 1 — quick wins + 30 s test fix | T1, R3, R2, R8 | done | |
 | 2 — persistent hotfix core | R1, R6, R7 | done | |
-| 3 — reqwest trim (large alone) | B1 | todo |
+| 3 — reqwest trim (large alone) | B1 | done | |
 | 4 — prost codegen + macro trim | B2, B4a | todo |
 | 5 — test grouping (large alone) | T2 | todo |
 | 6 — gated/arrival test proofs | T3, T4 | todo |
@@ -87,8 +87,8 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] download_one could accept ctx.file.root from jobs dispatch and join via the root; benefit small next to network/dual-hash work (from: R6; disposition: rejected — one join per asset is dwarfed by the mandatory full read/hash in the same unit, and it churns the dispatch signature and many test sites)
 - [follow-up] Post-phase publish_bytes still calls contained_join per mirror/marker; threading the root through post::run is a wider signature change (from: R6; disposition: rejected — mirrors/markers are a per-run handful of joins, not a per-file loop; widening post::run costs more than it saves)
 - [follow-up] persistent::mirrored_expected_rels does three standalone joins — negligible, probably not worth threading (from: R6; disposition: rejected — three joins once per run in a plan helper; threading would invert the helper's layering for negligible stats)
-- [follow-up] Decide explicitly whether a Linux build of the shipped binary is a supported target; if yes, either document the OpenSSL dev-file requirement or revert/replace the native-tls swap with a ring-provider install at the production builder sites plus the test client sites (from: B1; disposition: unevaluated)
-- [follow-up] The dev-only axum/hyper graph still pulls h2 into the lockfile; trimming that is a test-graph matter outside the shipped-graph scope (from: B1; disposition: unevaluated)
+- [follow-up] Decide explicitly whether a Linux build of the shipped binary is a supported target; if yes, either document the OpenSSL dev-file requirement or revert/replace the native-tls swap with a ring-provider install at the production builder sites plus the test client sites (from: B1; disposition: accepted — recorded decision follow-up, non-blocking; the caveat is an undecided documentation question, not a broken supported path)
+- [follow-up] The dev-only axum/hyper graph still pulls h2 into the lockfile; trimming that is a test-graph matter outside the shipped-graph scope (from: B1; disposition: deferred — h2 is now confined to the test graph; the shipped graph is verified h2-free)
 
 ## Warnings sweeps
 
@@ -112,4 +112,7 @@ Durable technical context only (skip/revert reasons worth keeping, premise corre
 - The girsync copy-gate `GATE_WAIT` bound is unchanged (30 s); the explicit caller-held release is additional to, not a replacement for, the failure-release path.
 - Hotfix rename publish and single-digest observation are the landed savings; both intact checks and the mandatory post-publish re-read are deliberately retained as concurrent-publish and landed-bytes defences and must not be trimmed without a contract change.
 - Check-only persistent verification runs per-item on the jobs window sharing the execute `PathRoot` (Mutex parent cache, stale re-check per hit); counters fold on completion, warnings strictly assets→mirrors→markers after the base pass and summary line, marker refresh (with its one-tick unreadable-base early return) off-worker before the window. Parallel mirror leaves can each hold up to the 16 MiB capped mirror buffer simultaneously (bounded by `--jobs`); revisit only if the jobs bound grows substantially.
+- Standalone lockfiles are outside the workspace gate: `tools/capture/manual-tests` is a separate workspace the gate never compiles, so its tracked lockfile must be refreshed whenever workspace-inherited dependencies change (the batch left it stale; a reviewer fix refreshed it). The other standalone locks (`iot-bench`/`iotime`) were checked and unaffected.
+- The reqwest cold-build timing improvement is implementer-reported only (not independently re-run at review); package counts (440→404 lockfile, 283→267 shipped graph) are independently verified.
+- No test in the suite performs an actual TLS handshake (all mocks are plaintext loopback; TLS is exercised only through client construction) — pre-existing, so the native-tls change's live-TLS behaviour rests on construction + feature resolution, not an end-to-end encrypted request.
 
