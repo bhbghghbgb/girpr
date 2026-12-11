@@ -205,15 +205,6 @@ pub(super) async fn execute_phase(
     finish_with_store(store_inputs, summary, RunExit::Success)
 }
 
-/// Commit the session while the install lock is still held, then hand back the
-/// run's outcome.
-///
-/// Every successful `execute_phase` return goes through here — success, the
-/// per-file exit 3 and the runtime exit 5 — so the store sees the same live
-/// filesystem the repair just finished and no other run can change it between
-/// a gate and its row. A fatal `Err` and the early `--check-only` /
-/// `--purge-only` returns never reach this function. A gated session has no
-/// store outcome, so no resume key is added to an unflagged `SUMMARY`.
 /// What a terminal return hands the store commit: the context, the session
 /// being committed, the recorder's gated rows, the metadata and the two
 /// observation sets the commit is built against, and the resolved install
@@ -230,6 +221,15 @@ struct StoreInputs<'a> {
     game_dir: &'a Path,
 }
 
+/// Commit the session while the install lock is still held, then hand back the
+/// run's outcome.
+///
+/// Every successful `execute_phase` return goes through here — success, the
+/// per-file exit 3 and the runtime exit 5 — so the store sees the same live
+/// filesystem the repair just finished and no other run can change it between
+/// a gate and its row. A fatal `Err` and the early `--check-only` /
+/// `--purge-only` returns never reach this function. A gated session has no
+/// store outcome, so no resume key is added to an unflagged `SUMMARY`.
 fn finish_with_store(
     inputs: StoreInputs<'_>,
     mut summary: Summary,
