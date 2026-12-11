@@ -11,7 +11,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 1 | [T1](tasks/T1-girsync-gate-timeout.md) | pending review | |
 | 2 | [R3](tasks/R3-larger-copy-pieces.md) | pending review | |
 | 3 | [R2](tasks/R2-buffered-download-writes.md) | pending review | |
-| 4 | [R8](tasks/R8-purge-double-sort.md) | todo | |
+| 4 | [R8](tasks/R8-purge-double-sort.md) | pending review | |
 | 5 | [R1](tasks/R1-persistent-hotfix-io.md) | todo | |
 | 6 | [R6](tasks/R6-contained-join-root-reuse.md) | todo | |
 | 7 | [R7](tasks/R7-check-only-persistent-parallel.md) | todo | |
