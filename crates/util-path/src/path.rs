@@ -721,7 +721,7 @@ fn spelling_is_link(path: &Path) -> bool {
 /// the symlink resolution where it matters without requiring the leaf (or the
 /// whole tree) to exist.
 ///
-/// Only [`ErrorKind::NotFound`] means "this component is not there yet". Every
+/// Only [`std::io::ErrorKind::NotFound`] means "this component is not there yet". Every
 /// other error means the component **could not be resolved** — a denied
 /// attribute read, a sharing violation, a regular file used as a directory —
 /// and is returned instead of being swallowed. Treating such a component as a
