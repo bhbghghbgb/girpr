@@ -395,11 +395,13 @@ impl CapturedManifest {
 /// wording (no `protobuf decode:` prefix) so an operator can tell a
 /// too-many-entries body from undecodable bytes; the caller wraps both in
 /// the same shape error the decode failure already used.
-fn decode_chunk_manifest(raw: &[u8]) -> Result<SophonChunkManifest, String> {
-    ensure_chunk_manifest_entry_counts(raw).map_err(|e| e.to_string())?;
+fn decode_chunk_manifest(raw: &[u8]) -> Result<SophonChunkManifest, ManifestError> {
+    ensure_chunk_manifest_entry_counts(raw)?;
     use prost::Message as _;
-    let m = SophonChunkManifest::decode(raw).map_err(|e| format!("protobuf decode: {e}"))?;
-    ensure_chunk_manifest_decoded_counts(&m).map_err(|e| e.to_string())?;
+    let m = SophonChunkManifest::decode(raw).map_err(|e| ManifestError::Decode {
+        detail: e.to_string(),
+    })?;
+    ensure_chunk_manifest_decoded_counts(&m)?;
     Ok(m)
 }
 

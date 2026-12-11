@@ -8,6 +8,7 @@ use girpr_chunk_cost::nonneg;
 use crate::blobs::Sources;
 use crate::blobs::chunks::FilePair;
 use crate::hash;
+use crate::manifest::ManifestError;
 use crate::manifest::proto::{SophonChunkFile, SophonChunkFileExt};
 use crate::select::Class;
 
@@ -95,14 +96,14 @@ pub enum AssemblyError {
     },
     /// A manifest entry's arithmetic does not hold.
     ///
-    /// The detail is the manifest check's own wording, carried verbatim
-    /// under the entry's file name, as the wrap before it carried it.
+    /// The detail is the manifest check's own typed refusal, rendered under
+    /// the entry's file name exactly as the wrap before it carried it.
     #[error("{file}: {detail}")]
     InvalidManifestArithmetic {
         /// The manifest entry whose arithmetic was refused.
         file: String,
         /// Why its arithmetic does not hold.
-        detail: String,
+        detail: ManifestError,
     },
     /// The patch flow was asked to reuse from an old side that is not there.
     #[error("{path}: no old entry to reuse from")]

@@ -2,8 +2,8 @@ use super::*;
 use crate::blobs::Sources;
 use crate::blobs::chunks::{NewFile, OldFile};
 use crate::hash;
-use crate::manifest::CapturedManifest;
 use crate::manifest::proto::{SophonChunk, SophonChunkFile};
+use crate::manifest::{CapturedManifest, ManifestError};
 
 /// `stored_path` comes out of `chunks/index.json`, which is a document in a
 /// bundle someone may have edited. It is joined onto the bundle root, so an
@@ -1516,7 +1516,11 @@ fn every_assembly_error_renders_its_established_wording() {
         (
             AssemblyError::InvalidManifestArithmetic {
                 file: "dll".into(),
-                detail: "chunk 0 (x): compressed_size -1 is negative".into(),
+                detail: ManifestError::NegativeCompressedSize {
+                    chunk_index: 0,
+                    chunk_id: "x".into(),
+                    compressed_size: -1,
+                },
             }
             .to_string(),
             "dll: chunk 0 (x): compressed_size -1 is negative",

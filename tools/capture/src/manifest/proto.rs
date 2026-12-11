@@ -19,6 +19,8 @@ use girpr_chunk_identity::{ChunkIdentity, normalize_hex};
 use girpr_chunk_layout::{RangeProblem, check_range};
 pub use girpr_proto::{SophonChunk, SophonChunkFile, SophonChunkManifest};
 
+use crate::manifest::error::ManifestError;
+
 /// Capture's measurements and validation of one decoded file entry.
 ///
 /// An extension trait, not an inherent impl: the wire type is shared, and
@@ -46,7 +48,7 @@ pub trait SophonChunkFileExt {
     /// places chunks unless it is refused here. The capture path calls this once
     /// per entry at the decode boundary; `assemble` calls it again so a
     /// hand-built `FilePair` cannot bypass it.
-    fn validate_arithmetic(&self) -> Result<(), String>;
+    fn validate_arithmetic(&self) -> Result<(), ManifestError>;
 
     /// Lower-case this entry's declared digests — the whole-file one and every
     /// chunk's. See [`SophonChunkExt::normalise`] for why.
@@ -71,19 +73,21 @@ impl SophonChunkFileExt for SophonChunkFile {
             .unwrap_or(0)
     }
 
-    fn validate_arithmetic(&self) -> Result<(), String> {
+    fn validate_arithmetic(&self) -> Result<(), ManifestError> {
         for (i, c) in self.chunks.iter().enumerate() {
             if c.offset < 0 {
-                return Err(format!(
-                    "chunk {i} ({}): offset {} is negative",
-                    c.id, c.offset
-                ));
+                return Err(ManifestError::NegativeOffset {
+                    chunk_index: i,
+                    chunk_id: c.id.clone(),
+                    offset: c.offset,
+                });
             }
             if c.compressed_size < 0 {
-                return Err(format!(
-                    "chunk {i} ({}): compressed_size {} is negative",
-                    c.id, c.compressed_size
-                ));
+                return Err(ManifestError::NegativeCompressedSize {
+                    chunk_index: i,
+                    chunk_id: c.id.clone(),
+                    compressed_size: c.compressed_size,
+                });
             }
             // The leaf decides which rule broke; this tool publishes the
             // wording, including the chunk index and id. Negative offsets and
@@ -92,22 +96,26 @@ impl SophonChunkFileExt for SophonChunkFile {
             match check_range(c.offset, c.uncompressed_size) {
                 Ok(_) => {}
                 Err(RangeProblem::NegativeLen(len)) => {
-                    return Err(format!(
-                        "chunk {i} ({}): uncompressed_size {} is negative",
-                        c.id, len
-                    ));
+                    return Err(ManifestError::NegativeUncompressedSize {
+                        chunk_index: i,
+                        chunk_id: c.id.clone(),
+                        uncompressed_size: len,
+                    });
                 }
                 Err(RangeProblem::Overflow { offset, len }) => {
-                    return Err(format!(
-                        "chunk {i} ({}): offset {} + uncompressed_size {} overflows i64",
-                        c.id, offset, len
-                    ));
+                    return Err(ManifestError::OffsetOverflow {
+                        chunk_index: i,
+                        chunk_id: c.id.clone(),
+                        offset,
+                        uncompressed_size: len,
+                    });
                 }
                 Err(RangeProblem::NegativeOffset(offset)) => {
-                    return Err(format!(
-                        "chunk {i} ({}): offset {} is negative",
-                        c.id, offset
-                    ));
+                    return Err(ManifestError::NegativeOffset {
+                        chunk_index: i,
+                        chunk_id: c.id.clone(),
+                        offset,
+                    });
                 }
                 Err(RangeProblem::PastEnd { .. }) => unreachable!("no bound is supplied here"),
             }
@@ -382,7 +390,7 @@ mod tests {
         let mut m = sample();
         m.chuncks[0].chunks[0].compressed_size = -1;
         let entry = &m.chuncks[0];
-        let e = entry.validate_arithmetic().unwrap_err();
+        let e = entry.validate_arithmetic().unwrap_err().to_string();
         assert!(
             e.contains("chunk 0") && e.contains(&entry.chunks[0].id),
             "{e}"
@@ -391,7 +399,7 @@ mod tests {
 
         m.chuncks[0].chunks[0].compressed_size = 1;
         m.chuncks[0].chunks[1].offset = -7;
-        let e = m.chuncks[0].validate_arithmetic().unwrap_err();
+        let e = m.chuncks[0].validate_arithmetic().unwrap_err().to_string();
         assert!(e.contains("offset -7") && e.contains("chunk 1"), "{e}");
     }
 
@@ -401,7 +409,7 @@ mod tests {
     fn an_unaddable_manifest_offset_is_refused_and_totals_saturate() {
         let mut m = sample();
         m.chuncks[0].chunks[0].offset = i64::MAX;
-        let e = m.chuncks[0].validate_arithmetic().unwrap_err();
+        let e = m.chuncks[0].validate_arithmetic().unwrap_err().to_string();
         assert!(
             e.contains(&i64::MAX.to_string()) && e.contains("overflows i64"),
             "{e}"

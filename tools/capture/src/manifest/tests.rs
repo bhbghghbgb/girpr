@@ -614,7 +614,9 @@ fn file_bomb_raw(count: usize) -> Vec<u8> {
 fn a_count_bomb_is_refused_before_decode() {
     let mut raw = chunk_bomb_raw(MAX_MANIFEST_CHUNKS + 1);
     raw.push(0x0f); // invalid wire type 7: decode would fail on this
-    let err = decode_chunk_manifest(&raw).expect_err("a chunk bomb is refused");
+    let err = decode_chunk_manifest(&raw)
+        .expect_err("a chunk bomb is refused")
+        .to_string();
     assert!(err.contains("chunk entry count"), "{err}");
     assert!(
         !err.contains("protobuf decode"),
@@ -623,7 +625,9 @@ fn a_count_bomb_is_refused_before_decode() {
 
     let mut raw = file_bomb_raw(MAX_MANIFEST_FILES + 1);
     raw.push(0x0f);
-    let err = decode_chunk_manifest(&raw).expect_err("a file bomb is refused");
+    let err = decode_chunk_manifest(&raw)
+        .expect_err("a file bomb is refused")
+        .to_string();
     assert!(err.contains("file entry count"), "{err}");
     assert!(
         !err.contains("protobuf decode"),
@@ -632,7 +636,9 @@ fn a_count_bomb_is_refused_before_decode() {
 
     let mut raw = chunk_bomb_raw(2);
     raw.push(0x0f);
-    let err = decode_chunk_manifest(&raw).expect_err("undecodable bytes are refused");
+    let err = decode_chunk_manifest(&raw)
+        .expect_err("undecodable bytes are refused")
+        .to_string();
     assert!(
         err.contains("protobuf decode"),
         "under the caps, the decoder reports the bytes: {err}"

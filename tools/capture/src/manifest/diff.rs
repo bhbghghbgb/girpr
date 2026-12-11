@@ -33,6 +33,7 @@ use girpr_chunk_identity::ChunkIdentity;
 use serde::Serialize;
 
 use crate::manifest::CapturedManifest;
+use crate::manifest::error::ManifestError;
 use crate::manifest::proto::{SophonChunk, SophonChunkExt, SophonChunkFile};
 
 /// One path's state in the diff.
@@ -280,12 +281,15 @@ pub struct FieldDiff {
 /// Both manifests must be for the same `matching_field`; a caller that paired a
 /// `game` old manifest with a `ja-jp` new one would get a plausible-looking diff
 /// of two unrelated corpora, so the field is compared and a mismatch refused.
-pub fn diff_field(old: &CapturedManifest, new: &CapturedManifest) -> Result<FieldDiff, String> {
+pub fn diff_field(
+    old: &CapturedManifest,
+    new: &CapturedManifest,
+) -> Result<FieldDiff, ManifestError> {
     if old.matching_field != new.matching_field {
-        return Err(format!(
-            "cannot diff {} against {}: the two manifests are different matching_fields",
-            old.matching_field, new.matching_field
-        ));
+        return Err(ManifestError::DifferentMatchingFields {
+            old: old.matching_field.clone(),
+            new: new.matching_field.clone(),
+        });
     }
     let field = new.matching_field.clone();
 
@@ -1431,7 +1435,7 @@ mod tests {
         old.matching_field = "game".into();
         let mut new = manifest("7.1.0", vec![]);
         new.matching_field = "ja-jp".into();
-        let e = diff_field(&old, &new).unwrap_err();
+        let e = diff_field(&old, &new).unwrap_err().to_string();
         assert!(e.contains("game"), "{e}");
         assert!(e.contains("ja-jp"), "{e}");
     }
