@@ -12,7 +12,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 2 | [R3](tasks/R3-larger-copy-pieces.md) | done | |
 | 3 | [R2](tasks/R2-buffered-download-writes.md) | done | |
 | 4 | [R8](tasks/R8-purge-double-sort.md) | done | |
-| 5 | [R1](tasks/R1-persistent-hotfix-io.md) | todo | |
+| 5 | [R1](tasks/R1-persistent-hotfix-io.md) | pending review | |
 | 6 | [R6](tasks/R6-contained-join-root-reuse.md) | todo | |
 | 7 | [R7](tasks/R7-check-only-persistent-parallel.md) | todo | |
 | 8 | [B1](tasks/B1-reqwest-features.md) | todo | |
@@ -82,6 +82,8 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] If user-set job counts can grow very large, consider whether the per-publish 512 KiB buffer + 512 KiB copy piece transient footprint needs tying to the job bound (from: R3; disposition: deferred — consistent with existing per-worker 512 KiB allocations; revisit only if the jobs bound changes)
 - [follow-up] Consider whether the manifest streaming path's Vec<u8> sink or other RestartableWrite implementors want the same buffered treatment (from: R2; disposition: rejected — the Vec<u8> sink is in-memory, no write syscalls to coalesce; the only other file-backed impl is not a product download path)
 - [follow-up] If a future task measures download throughput, revisit the sink buffer size (e.g. 1 MiB) (from: R2; disposition: deferred — 512 KiB matches the established COPY_BUF precedent; nothing measured suggests it is insufficient)
+- [follow-up] Dropping the post-publish re-read on the rename path (plus the after_publish seam, its three tests, and the "mandatory re-read" doc wording) would save one more read on repaired/absent assets — deliberate contract decision (from: R1; disposition: unevaluated)
+- [follow-up] Threading an "already checked" flag from the execute half to skip the inner intact check would save one more (mostly page-cache) read per corrupt asset, at the cost of the concurrent-publish TOCTOU defence (from: R1; disposition: unevaluated)
 
 ## Warnings sweeps
 
