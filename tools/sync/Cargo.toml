@@ -93,7 +93,7 @@ girpr-report-core = { path = "../../crates/report-core", features = ["clap"] }
 rayon = { workspace = true }
 # The case-fix rename claims its short temporary sibling through the shared
 # atomic claim primitive, so the claim and its cleanup have one home.
-girpr-util-path = { path = "../../app/util-path" }
+girpr-util-path = { path = "../../crates/util-path" }
 # Lexical normalization of junction/symlink target text. `Path::clean()` collapses
 # `.`/`..` without asking the filesystem and keeps a leading `..`, which is what
 # lets the plan refuse a target that escapes the root. Dependency-free.

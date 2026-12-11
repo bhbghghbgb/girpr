@@ -95,7 +95,7 @@ search and read the owning crate for its current surface.
 | `src/repair/scope/limits.rs` | the pre-flight ceiling predicates over the two plan values (pure) | `Limits::check_preflight`, `Preflight`, `LimitHit::describe` |
 | `src/repair/scope/report.rs` | the `PLAN` line + the `--plan-out` JSON document | `PlanTotals`, `plan_record`, `PlanDocument` |
 | `src/repair/scope/ledger.rs` | thin alias over the report-owned ledger (`app/report/src/ledger.rs`), so repair keeps its existing paths | `Meter`, `StoppedBy` |
-| `app/util-path/` | server-path containment, atomic publish, bounded whole-file local reads and streamed file comparisons, the one-file read-only clearing sequence and the shared junction/symlink fixtures | `contained_rel`, `contained_join`, `file_len`, `atomic::write_atomic`, `bounded::read_capped`, `bounded::read_capped_to_string`, `bounded::file_equals_bytes`, `bounded::files_equal`, `readonly::clear_readonly`, `ReadOnlyOutcome` |
+| `crates/util-path/` | server-path containment, atomic publish, bounded whole-file local reads and streamed file comparisons, the one-file read-only clearing sequence and the shared junction/symlink fixtures | `contained_rel`, `contained_join`, `file_len`, `atomic::write_atomic`, `bounded::read_capped`, `bounded::read_capped_to_string`, `bounded::file_equals_bytes`, `bounded::files_equal`, `readonly::clear_readonly`, `ReadOnlyOutcome` |
 | `crates/path-shape/` | the shared lexical relative-path shape validator: component checks and their order only, with each caller's normalization and device rule and its own mapping from reasons to wording and byte-stable identifiers | `validate`, `ShapePolicy`, `Normalization`, `ShapeProblem` |
 | `app/util-hash/` | MD5 and the one-read scan | `md5::md5_file`, `md5::md5_file_slice`, `md5::scan_file`, `md5::scan_reader` |
 | `app/util-io/` | the bounded byte-I/O mechanics both repair writers share: piece-wise bounded copy, in-file copy and hole zero-fill, plus a reserved-capacity bounded read; the ceiling checks, byte accounting and each path's short/read-failed/done vocabulary stay at the call sites | `PIECE`, `zeros`, `scratch`, `CopyEnd`, `copy_bounded`, `CopyWithinEnd`, `copy_within_classified`, `copy_within_bounded`, `zero_bounded`, `Capture`, `capture_bounded` |
@@ -1005,7 +1005,7 @@ identity, ids, channel tuples and base URLs to this binary and `gircap`; each
 keeps its own resolve policy, override seam and URL builders, so no region
 policy is shared. `crates/filter/` supplies the shared `--include`/`--exclude`
 glob-filter rules to this binary and `girsync`, pinning one glob version and one
-set of matching rules for both. `app/util-path/`, `app/util-hash/` and
+set of matching rules for both. `crates/util-path/`, `app/util-hash/` and
 `app/util-ini/` hold this binary's low-level
 containment, atomic-publish, scan/digest and config.ini mechanics. They
 are separate leaves: the repair, report, fetch, audio and CLI code depend only

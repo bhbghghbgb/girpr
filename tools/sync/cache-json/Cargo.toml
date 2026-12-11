@@ -33,7 +33,7 @@ girpr-digest = { path = "../../../crates/digest" }
 # The import claims a temp sibling beside the destination through the shared
 # atomic claim primitive and publishes the whole cache in one rename, so a
 # failed import leaves the old cache intact.
-girpr-util-path = { path = "../../../app/util-path" }
+girpr-util-path = { path = "../../../crates/util-path" }
 # The clap-error to usage-code mapping, shared with girsync. The
 # leaf decides only help/version -> 0; this binary owns its failure code.
 girpr-cli = { path = "../../../crates/cli" }

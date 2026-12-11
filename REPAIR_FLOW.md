@@ -1157,7 +1157,7 @@ flowchart TB
     PLAN --> FETCH
     PH --> AUDIO["app/audio"]
     REPAIR --> AUDIO
-    FILE --> UPATH["app/util-path"]
+    FILE --> UPATH["crates/util-path"]
     PERS --> UPATH
     PH --> INI["app/util-ini"]
     REPAIR --> LOCK["app/lock"]
@@ -1184,8 +1184,8 @@ flowchart TB
 
     class MAIN,LIB bin
     class REPAIR,PH,CHECK,JOBS,FILE,SCAN,PURGE,PERS,SCOPE facade
-    class CLI,POL,PLAN,PPLAN,VERIFY,FETCH,AUDIO,UPATH,INI,LOCK,REPORT,DISPATCH,UHASH,LR leaf
-    class ID,PROTO,DIGEST,WIRE,LT,RCORE,CCLI,FS,ASJOIN shared
+    class CLI,POL,PLAN,PPLAN,VERIFY,FETCH,AUDIO,INI,LOCK,REPORT,DISPATCH,UHASH,LR leaf
+    class ID,PROTO,DIGEST,WIRE,LT,RCORE,CCLI,FS,ASJOIN,UPATH shared
 ```
 
 ---

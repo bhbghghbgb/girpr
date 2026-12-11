@@ -28,7 +28,7 @@ girpr-line-reader = { path = "../line-reader" }
 # keeps the row's algorithm preference and its own `DigestVerdict`; the leaf
 # owns only the decision over the values handed to it.
 girpr-chunk-verify = { path = "../chunk-verify" }
-girpr-util-path = { path = "../util-path" }
+girpr-util-path = { path = "../../crates/util-path" }
 # CDN asset URLs use the shared path-segment append mechanics. This crate
 # keeps its prefix selection, hotfix swap and `PlanError` wording local.
 girpr-request-url = { path = "../../crates/request-url" }

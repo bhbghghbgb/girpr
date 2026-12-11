@@ -79,7 +79,7 @@ girpr-util-hash = { path = "../util-hash" }
 tempfile = { workspace = true }
 # The clean-rel spelling used to key the local reuse map. It is a path leaf,
 # not the config writer, so an ini edit leaves this fetch tree cached.
-girpr-util-path = { path = "../util-path" }
+girpr-util-path = { path = "../../crates/util-path" }
 
 [dev-dependencies]
 # The shared log-capture helper the reuse-map warning test asserts through.

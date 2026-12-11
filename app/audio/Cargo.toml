@@ -31,7 +31,7 @@ girpr-line-reader = { path = "../line-reader" }
 # These are low-level mechanics with no product policy, so an edit to the
 # config writer, the hash or the counter leaves the whole audio boundary
 # cached. This boundary depends on the path mechanics directly.
-girpr-util-path = { path = "../util-path" }
+girpr-util-path = { path = "../../crates/util-path" }
 
 [dev-dependencies]
 # The scratch directories the scan-file tests read and write through.

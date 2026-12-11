@@ -33,7 +33,7 @@ app/report/src/    # Summary/Meter/StoppedBy counters + saturating atomic counte
 src/biz.rs            # re-exports girpr_model::region::Region as Biz; ids/channels/base URLs live in crates/model/
 app/fetch/src/hyp.rs        # HYP client: getGameConfigs/getGameBranches/getBuild/getDeprecated
 app/fetch/src/sophon/      # prost chunk-manifest structs, manifest fetch+verify+parse, the streamed chunk fetch, filtering, local chunk map
-app/util-path/        # server-path containment, atomic publish, shared junction/symlink fixtures
+crates/util-path/     # server-path containment, atomic publish, shared junction/symlink fixtures
 app/util-hash/        # md5 helpers and the one-read file scan
 app/util-ini/         # config.ini read/write, ignore/blacklist files
 src/repair/mod.rs     # phase coordinator + exit-code contract: run()

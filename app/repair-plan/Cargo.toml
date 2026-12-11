@@ -20,4 +20,4 @@ girpr-chunk-cost = { path = "../../crates/chunk-cost" }
 girpr-chunk-layout = { path = "../../crates/chunk-layout" }
 girpr-fetch = { path = "../fetch" }
 girpr-filter = { path = "../../crates/filter" }
-girpr-util-path = { path = "../util-path" }
+girpr-util-path = { path = "../../crates/util-path" }

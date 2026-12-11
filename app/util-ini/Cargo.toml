@@ -30,7 +30,7 @@ girpr-line-reader = { path = "../line-reader" }
 # The containment check and the atomic publish the config writer bumps through.
 # Keeping the config writer in its own crate means an edit here leaves the
 # path, hash and counter crates (and their consumers) cached.
-girpr-util-path = { path = "../util-path" }
+girpr-util-path = { path = "../../crates/util-path" }
 
 [dev-dependencies]
 # The scratch directories the config tests write into.
@@ -39,4 +39,4 @@ girpr-tempdir = { path = "../../crates/tempdir" }
 girpr-log = { path = "../../crates/log", features = ["test-support"] }
 # The junction/symlink fixtures the host-dependent config cases share with the
 # path containment tests. The feature is off in shipped builds.
-girpr-util-path = { path = "../util-path", features = ["test-support"] }
+girpr-util-path = { path = "../../crates/util-path", features = ["test-support"] }
