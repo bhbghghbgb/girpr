@@ -53,33 +53,25 @@ impl ReuseEntry {
     fn identity(&self) -> IdentityKey {
         IdentityKey::new(self.md5, self.size)
     }
-
-    /// The same predicate without a chunk to point at, for the index's insert
-    /// path: an entry is a duplicate when its digest and size name the same
-    /// chunk.
-    fn matches_identity(&self, key: IdentityKey) -> bool {
-        self.identity() == key
-    }
 }
 
 /// One file's reuse entries, in first-match order, plus an index by chunk
 /// identity for the hot lookup path.
 ///
-/// The vector is the deterministic source of truth: [`Self::get`] answers from
-/// `by_key`, which keeps the indices of every entry whose `(md5, size)` key
-/// hashes alike, in first-insertion order. Each candidate is confirmed with
-/// [`ReuseEntry::matches`], so a hash collision cannot change which entry wins,
-/// and the first matching entry is the same one the old linear scan chose. The
-/// key is a hash of the digest bytes, which needs no case folding: the digest
-/// was already parsed at the map's boundary.
+/// The vector is the deterministic source of truth. `by_key` maps each entry's
+/// full identity key — the parsed digest bytes and the size — to its index in
+/// that vector, so a lookup parses the asked chunk once and answers with one
+/// map access, no candidate list to walk. Keeping the index in the map (rather
+/// than a `Vec` of indices per identity) also keeps it allocation-free per
+/// entry: the entries are already distinct identities, so each key holds
+/// exactly one index, inline.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FileReuse {
     /// Every distinct chunk identity, in the order it first appeared.
     entries: Vec<ReuseEntry>,
-    /// `(hash of the md5, size) -> indices into `entries`, in insertion
-    /// order. The hash only selects candidates; `get` confirms them, so a
-    /// collision can never pick a wrong entry.
-    by_key: HashMap<(u64, i64), Vec<usize>>,
+    /// Identity key -> index into `entries`. An identity appears once: the
+    /// first entry for it wins, and later duplicates never enter either side.
+    by_key: HashMap<IdentityKey, usize>,
 }
 
 impl FileReuse {
@@ -94,32 +86,21 @@ impl FileReuse {
 
     /// Add `entry` unless its chunk identity is already present.
     fn insert(&mut self, entry: ReuseEntry) {
-        let key = Self::key(entry.md5, entry.size);
         let identity = entry.identity();
-        let duplicate = self.by_key.get(&key).is_some_and(|candidates| {
-            candidates
-                .iter()
-                .any(|&i| self.entries[i].matches_identity(identity))
-        });
-        if duplicate {
-            return;
+        if let std::collections::hash_map::Entry::Vacant(slot) = self.by_key.entry(identity) {
+            slot.insert(self.entries.len());
+            self.entries.push(entry);
         }
-        self.by_key.entry(key).or_default().push(self.entries.len());
-        self.entries.push(entry);
     }
 
     /// The entry holding `c`'s bytes, or `None` when the chunk must download.
     pub fn get(&self, c: &SophonChunk) -> Option<&ReuseEntry> {
-        // Parse once at the boundary, then confirm each candidate by bytes: a
-        // hash collision still falls through to the first entry with the exact
-        // same identity, which is the same first-match rule as the old scan.
+        // Parse once at the boundary; the index is keyed by the full parsed
+        // identity, so the map's own equality settles the match — the same
+        // first-match rule a scan of `entries` would apply, since duplicates
+        // never entered it.
         let identity = ChunkIdentity::of(c).parse()?;
-        let key = Self::key(identity.digest, identity.size);
-        self.by_key
-            .get(&key)?
-            .iter()
-            .map(|&i| &self.entries[i])
-            .find(|entry| entry.matches_identity(identity))
+        self.by_key.get(&identity).map(|&i| &self.entries[i])
     }
 
     /// Does any entry hold `c`'s bytes?
@@ -130,23 +111,6 @@ impl FileReuse {
     /// The entries in first-match order.
     pub fn entries(&self) -> &[ReuseEntry] {
         &self.entries
-    }
-
-    /// The lookup key: a cheap fold of the digest bytes, plus the size.
-    ///
-    /// Deliberately **not** a `String`: the digest was parsed once at the
-    /// boundary, and the hot path (`sources_for` asks once per chunk) already
-    /// has its 16 bytes. Folding the two halves avoids building a `DefaultHasher`
-    /// for every lookup; the bucket is only a candidate filter, so a collision
-    /// still falls through to the exact identity check in `get`. `size` stays
-    /// separate so the digest fold never has to encode it.
-    fn key(md5: Md5, size: i64) -> (u64, i64) {
-        let bytes = md5.as_bytes();
-        let mut lower = [0u8; 8];
-        let mut upper = [0u8; 8];
-        lower.copy_from_slice(&bytes[..8]);
-        upper.copy_from_slice(&bytes[8..]);
-        (u64::from_le_bytes(lower) ^ u64::from_le_bytes(upper), size)
     }
 }
 
@@ -359,46 +323,47 @@ mod tests {
         assert_eq!(folded["game/a.dat"].entries().len(), 3);
     }
 
-    /// A2: the hot key must be spelling-insensitive and keep size distinct
-    /// without building a `String` per lookup.
+    /// The lookup must be spelling-insensitive and keep size distinct: the
+    /// digest is parsed at the boundary, so an entry stored under one hex
+    /// spelling answers a chunk spelled in the other case, and only at its
+    /// own size.
     #[test]
-    fn the_lookup_key_is_case_insensitive_and_size_sensitive() {
-        assert_eq!(
-            FileReuse::key(digest("D41D8CD98F00B204E9800998ECF8427E"), 20),
-            FileReuse::key(digest("d41d8cd98f00b204e9800998ecf8427e"), 20)
-        );
-        assert_ne!(
-            FileReuse::key(digest("d41d8cd98f00b204e9800998ecf8427e"), 20),
-            FileReuse::key(digest("d41d8cd98f00b204e9800998ecf8427e"), 21)
-        );
+    fn the_lookup_is_case_insensitive_and_size_sensitive() {
+        let reuse = FileReuse::new(vec![ReuseEntry {
+            md5: digest("D41D8CD98F00B204E9800998ECF8427E"),
+            size: 20,
+            offset: 7,
+        }]);
+        let asked = chunk("asked", "d41d8cd98f00b204e9800998ecf8427e", 0, 20);
+        assert_eq!(reuse.get(&asked).map(|e| e.offset), Some(7));
+        let wrong_size = chunk("asked", "d41d8cd98f00b204e9800998ecf8427e", 0, 21);
+        assert_eq!(reuse.get(&wrong_size), None);
     }
 
-    /// A2: the index is only a bucket. Even if two entries land under the same
-    /// `(hash, size)` key, `get` must confirm each candidate with the chunk
-    /// identity predicate instead of trusting the first index.
+    /// Two distinct digests can share a folded hash (here both fold the two
+    /// halves to 1 when XORed) — but they are different identities, so both
+    /// entries stay, and `get` answers each chunk with its own entry rather
+    /// than whichever landed first.
     #[test]
-    fn a_hash_collision_falls_through_to_the_matching_entry() {
-        let asked = chunk("asked", "d41d8cd98f00b204e9800998ecf8427e", 0, 20);
-        let wrong = ReuseEntry {
-            md5: digest("0cc175b9c0f1b6a831c399e269772661"),
+    fn distinct_digests_with_the_same_fold_stay_distinct() {
+        // First digest: byte 0 set. Second: byte 8 set. XOR-folding the two
+        // 8-byte halves gives 1 for both.
+        let first = ReuseEntry {
+            md5: digest("01000000000000000000000000000000"),
             size: 20,
             offset: 1,
         };
-        let right = ReuseEntry {
-            md5: digest("D41D8CD98F00B204E9800998ECF8427E"),
+        let second = ReuseEntry {
+            md5: digest("00000000000000000100000000000000"),
             size: 20,
             offset: 2,
         };
-        let key = FileReuse::key(digest(&asked.uncompressed_md5), asked.uncompressed_size);
-        let reuse = FileReuse {
-            entries: vec![wrong, right.clone()],
-            by_key: std::collections::HashMap::from([(key, vec![0, 1])]),
-        };
-        assert_eq!(
-            reuse.get(&asked),
-            Some(&right),
-            "the bucket's first entry is not a match; the collision must fall through"
-        );
+        let reuse = FileReuse::new(vec![first.clone(), second.clone()]);
+        assert_eq!(reuse.entries().len(), 2, "neither entry dropped the other");
+        let asked_first = chunk("a", "01000000000000000000000000000000", 0, 20);
+        let asked_second = chunk("b", "00000000000000000100000000000000", 0, 20);
+        assert_eq!(reuse.get(&asked_first), Some(&first));
+        assert_eq!(reuse.get(&asked_second), Some(&second));
     }
 
     /// The map's dedup and the consumers' lookup share one predicate, so a
