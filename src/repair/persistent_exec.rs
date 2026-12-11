@@ -583,6 +583,41 @@ mod tests {
         assert!(!target_of_checked(dir.as_ref(), &a).unwrap().exists());
     }
 
+    /// An intact target is a pure no-op even under a zero download budget:
+    /// the intact check runs before any reservation, so no ceiling trips,
+    /// no request is made and the file on disk is untouched.
+    #[tokio::test]
+    async fn an_intact_hotfix_skips_before_the_download_reservation() {
+        let server = ScriptedServer::start(vec![Reply::new(200, HOTFIX_A)]);
+        let dir = TempDir::new("girpr_persistent_exec", "intact_under_cap");
+        let a = asset(&server);
+        let target = target_of_checked(dir.as_ref(), &a).unwrap();
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(&target, HOTFIX_A).unwrap();
+        let mut plain = Summary::default();
+        plain.set_download_limit(Some(0));
+        let summary = Arc::new(plain);
+
+        let outcome = download_one(
+            &BackoffPolicy::none(),
+            &Client::new(),
+            dir.as_ref(),
+            &a,
+            &summary,
+        )
+        .await;
+
+        assert_eq!(outcome, AssetOutcome::Skipped);
+        assert_eq!(
+            summary.stopped_by(),
+            StoppedBy::None,
+            "an intact file must not trip the download ceiling"
+        );
+        assert_eq!(summary.download.live(), 0, "no reservation was charged");
+        assert_eq!(server.hits(), 0, "no request followed the intact check");
+        assert_eq!(std::fs::read(&target).unwrap(), HOTFIX_A);
+    }
+
     /// A verified hotfix feeds both meters exactly once: settled bytes are the
     /// bytes of the published file, and the file counters move with them.
     #[tokio::test]

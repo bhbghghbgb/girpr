@@ -7,8 +7,8 @@
 //!   (size, then MD5) **before** parsing, and kept as raw bytes in memory only.
 //!   The plan half never writes a mirror or a marker;
 //! - a full-file hotfix downloader streams a body to a temp sibling, gates it
-//!   on size + XXH64/MD5, publishes atomically via `girpr-util-path`, then
-//!   re-reads and re-verifies the published file. The alternate URL is tried
+//!   on size + XXH64/MD5, renames that same temp sibling over the target,
+//!   then re-reads and re-verifies the published file. The alternate URL is tried
 //!   on a 404, or after a URL's transport failures (connect, retryable status,
 //!   deadline, mid-body drop) have spent its attempt budget — never on a
 //!   digest failure — and retryable statuses (408/429/5xx) are retried on the
@@ -23,7 +23,7 @@
 
 use std::fmt;
 use std::fs::File;
-use std::io::{BufWriter, Seek, SeekFrom, Write};
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -42,8 +42,7 @@ use crate::budget::{Budgeted, ManifestBudget, ManifestPriority};
 use girpr_persistent_plan::{
     ExpectedDigest, ObservedDigest, PersistentRow, expected_digest, parse_rows, verify_observed,
 };
-use girpr_util_path::atomic::write_atomic_with;
-use girpr_util_path::copy_stream;
+use girpr_util_path::atomic::check_atomic_target;
 use girpr_util_path::readonly::{ReadOnlyOutcome, clear_readonly};
 use tempfile::NamedTempFile;
 
@@ -317,7 +316,7 @@ pub type BeforePublishHook = Arc<dyn Fn(u64) -> bool + Send + Sync>;
 /// Hook giving a committed publish charge back when no byte landed.
 ///
 /// Invoked once, with the charged byte count, when a publish route fails
-/// before its bytes reach their destination: the atomic publish failing
+/// before its bytes reach their destination: the rename failing
 /// leaves the target untouched and removes its temp, and a failed temp
 /// `keep()` leaves nothing at the sibling. Never invoked when the charge
 /// was refused, when the publish succeeded, or when the bytes landed but
@@ -338,8 +337,9 @@ pub struct DownloadRequest<'a> {
     pub target: &'a Path,
     pub attempts: u32,
     /// Write-charging seam: runs inside `publish_verified` immediately before
-    /// any publish (the atomic write, or the temp-sibling `keep()` when the
-    /// target cannot be opened). Returning `false` aborts with the typed
+    /// any publish (the fetched temp's rename over the target, or the
+    /// temp-sibling `keep()` when the target cannot be opened). Returning
+    /// `false` aborts with the typed
     /// [`WriteCeilingStopped`] signal. Production charges its write meters
     /// here so a ceiling cannot be crossed by a file that has already landed.
     /// `true` commits the charge; `false` must leave nothing committed (see
@@ -808,11 +808,11 @@ fn refund_committed_charge(refund: &Option<PublishRefundHook>, charged: bool, by
 ///
 /// A committed charge is refunded through `publish_refund` exactly when the
 /// publish route fails before landing bytes: the temp `keep()` failing
-/// persists nothing at the sibling, and the atomic publisher removes its
-/// temp and leaves the target untouched on any failure before its rename.
-/// Once bytes have landed — a kept temp sibling, or a published target — a
-/// re-read that cannot open the file or whose digest no longer matches
-/// keeps the charge: the bytes are in the install either way.
+/// persists nothing at the sibling, and a failed rename of the fetched temp
+/// leaves the target untouched and drops the temp. Once bytes have landed —
+/// a kept temp sibling, or a published target — a re-read that cannot open
+/// the file or whose digest no longer matches keeps the charge: the bytes
+/// are in the install either way.
 fn publish_verified(
     row: &PersistentRow,
     target: &Path,
@@ -822,12 +822,12 @@ fn publish_verified(
     after_publish: Option<AfterPublishHook>,
 ) -> Result<DownloadOutcome> {
     let bytes = fetched.digest.size;
-    let mut temp = fetched.file;
+    let temp = fetched.file;
     // Charge before the bytes land: in the normal path this is immediately
-    // before `write_atomic_with`, and in the temp fallback it is before
-    // `keep()` publishes at the sibling. A refusal leaves nothing published
-    // and nothing committed to refund: the charge hook undoes any partial
-    // charge of its own before returning `false`.
+    // before the fetched temp is renamed over the target, and in the temp
+    // fallback it is before `keep()` publishes at the sibling. A refusal
+    // leaves nothing published and nothing committed to refund: the charge
+    // hook undoes any partial charge of its own before returning `false`.
     let mut charged = false;
     if let Some(charge) = &before_publish {
         if !charge(bytes) {
@@ -866,19 +866,26 @@ fn publish_verified(
         return Ok(DownloadOutcome::TempFallback { path, bytes });
     }
 
-    // The atomic publisher writes beside the target and renames over it; any
-    // failure before the rename removes its temp and leaves the target as it
-    // was, so nothing landed and the committed charge is given back.
-    if let Err(e) = write_atomic_with(target, false, |writer| {
-        let file = temp.as_file_mut();
-        file.seek(SeekFrom::Start(0))?;
-        copy_stream(file, writer)?;
-        Ok(())
-    })
-    .with_context(|| format!("publish hotfix {}", target.display()))
+    // The fetched temp already sits beside the target, created in the
+    // target's parent before the first byte was requested, so publishing
+    // is its rename over the target — the same replace-existing rename
+    // the atomic publisher performs, with no second temp and no copy.
+    // The publisher's target-spelling guard runs first, after the charge
+    // exactly as it ran inside the publisher: a refusal lands nothing,
+    // the temp drops away with the bytes, and the committed charge is
+    // given back. A failed rename is the same landed-nothing failure.
+    if let Err(e) =
+        check_atomic_target(target).with_context(|| format!("publish hotfix {}", target.display()))
     {
         refund_committed_charge(&publish_refund, charged, bytes);
         return Err(e);
+    }
+    match temp.persist(target) {
+        Ok(file) => drop(file),
+        Err(e) => {
+            refund_committed_charge(&publish_refund, charged, bytes);
+            return Err(e.error).with_context(|| format!("publish hotfix {}", target.display()));
+        }
     }
     if let Some(hook) = after_publish {
         hook(target);
@@ -1576,6 +1583,42 @@ mod tests {
         assert_eq!(server.hits(), 1);
     }
 
+    /// A present target with the right size but wrong bytes is repaired:
+    /// the fetched temp is renamed over it, the new bytes land, and no
+    /// temp sibling survives beside the target.
+    #[tokio::test]
+    async fn a_present_but_corrupt_target_is_repaired_by_rename() {
+        let server = ScriptedServer::start(vec![Reply::new(200, HOTFIX_A)]);
+        let dir = TempDir::new("girpr_test_fetch", "corrupt_present");
+        let path = target(&dir);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, [0xabu8; 64]).unwrap();
+        let row = fixture_row();
+        let outcome = download(&server, &row, &path, &BackoffPolicy::none())
+            .await
+            .unwrap();
+        assert_eq!(
+            outcome,
+            DownloadOutcome::Written {
+                path: path.clone(),
+                bytes: 64
+            }
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), HOTFIX_A);
+        assert_eq!(server.hits(), 1);
+        let mut siblings: Vec<String> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        siblings.sort();
+        assert_eq!(
+            siblings,
+            ["11111111.blk"],
+            "the rename leaves no temp sibling behind: {siblings:?}"
+        );
+    }
+
     /// The charging seam runs once with the verified size, before publish.
     #[tokio::test]
     async fn an_accepted_pre_publish_charge_runs_once_with_the_verified_size() {
@@ -2184,14 +2227,14 @@ mod tests {
         );
     }
 
-    /// The atomic publisher refuses a trailing-dot target before writing
-    /// anything, after the charge committed: no byte landed and no temp
+    /// The target-spelling guard refuses a trailing-dot target before the
+    /// rename, after the charge committed: no byte landed and no temp
     /// survives, so the committed charge is given back in full.
     #[tokio::test]
     async fn a_failed_atomic_publish_refunds_the_committed_charge() {
         let server = ScriptedServer::start(vec![Reply::new(200, HOTFIX_A)]);
         let dir = TempDir::new("girpr_test_fetch", "atomic_refund");
-        // A trailing-dot name is refused lexically by the atomic publisher,
+        // A trailing-dot name is refused lexically before the rename,
         // after the charge and before any byte lands.
         let path = dir.join("11111111.blk.");
         let http = client();
