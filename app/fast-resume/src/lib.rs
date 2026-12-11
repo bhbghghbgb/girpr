@@ -12,8 +12,8 @@
 //!
 //! This crate is an acyclic leaf: it owns the storage mechanics and the pure
 //! identity comparisons, but no CLI flags, no API client and no repair path.
-//! An edit to the facade leaves `redb` and `postcard` cached, exactly as
-//! girsync-cache does for its own hash cache.
+//! An edit to the facade leaves the `girpr-redb-batch` leaf (owner of
+//! `redb`/`postcard`) cached, exactly as girsync-cache does for its hash cache.
 //!
 //! ## Durability contract
 //!

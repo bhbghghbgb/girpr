@@ -85,8 +85,8 @@ pub enum SessionMode {
     /// Neither opt-in: the record was discarded (if one existed) and stays
     /// untouched by the rest of the run.
     Plain,
-    /// Opt-in with no usable record: a fresh session that a later commit will
-    /// write before `execute_phase` returns.
+    /// Opt-in with no usable record: a fresh session; the store writes it
+    /// during the execute phase, before `execute_phase` returns.
     Fresh,
     /// A compatible record: verified rows and the session-end guard value came
     /// from one read snapshot.
@@ -101,7 +101,8 @@ pub enum SessionMode {
 /// The prepared session, lent to both phases.
 ///
 /// `fingerprint` is the configuration a later store would write; `dropped_rows`
-/// collects rows the future stat guard removes. Both are public because the
+/// collects rows the stat guard removes and is filled by
+/// [`gate::stat_validated_rels`]. Both are public because the
 /// recorder and the store are part of this same module family.
 pub struct Session {
     pub mode: SessionMode,
