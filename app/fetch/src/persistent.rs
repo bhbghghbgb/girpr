@@ -1012,9 +1012,14 @@ pub async fn download_hotfix(request: DownloadRequest<'_>) -> Result<DownloadOut
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::Router;
+    use axum::extract::{Request, State};
+    use axum::http::StatusCode;
+    use axum::response::{IntoResponse, Response};
     use girpr_dispatch::ManifestKind;
     use girpr_loopback_mock::{Reply, ScriptedServer};
     use girpr_tempdir::TempDir;
+    use girpr_test_http::InFlight;
     use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
     use std::time::Instant;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1280,18 +1285,67 @@ mod tests {
         assert_eq!(parse_manifest(&d, &fetched.raw).unwrap().len(), 2);
     }
 
-    /// Three delayed descriptors overlap under the two required slots. The
-    /// wall time is the slow pair, not the sum of all three bodies. Every
-    /// returned body keeps its byte charge until consumed, so the budget sees
-    /// all three resident bodies even though only two slots are ever held.
+    /// Bodies the gated manifest origin answers by path. Every reply waits
+    /// on the one gate first, so a test observes how many requests the
+    /// client started at once rather than timing them; `hits` counts the
+    /// requests that reached the origin.
+    struct GatedManifests {
+        gate: Arc<InFlight>,
+        hits: Arc<AtomicUsize>,
+        bodies: Vec<(&'static str, &'static [u8])>,
+    }
+
+    async fn gated_manifest_handle(
+        State(origin): State<Arc<GatedManifests>>,
+        request: Request,
+    ) -> Response {
+        origin.hits.fetch_add(1, Ordering::SeqCst);
+        let path = request.uri().path().to_owned();
+        let _held = origin.gate.enter().await;
+        match origin
+            .bodies
+            .iter()
+            .find(|(candidate, _)| *candidate == path)
+        {
+            Some((_, body)) => (StatusCode::OK, body.to_vec()).into_response(),
+            None => StatusCode::NOT_FOUND.into_response(),
+        }
+    }
+
+    /// Three descriptors run under the two required slots: while every
+    /// reply is held at the gate, exactly the two slotted requests have
+    /// arrived — a third arriving there would mean a third slot, and only
+    /// one arriving would mean the pair never overlapped. Overlap is read
+    /// from the gate's counters, not from how long the fetch took; the
+    /// timeouts only guard against hanging, and the wall bound is a loose
+    /// backstop (after release the bodies are already in hand, so a
+    /// multi-second total means the fetch serialized or stalled after
+    /// arrival). Every returned body keeps its byte charge until consumed,
+    /// so the budget sees all three resident bodies even though only two
+    /// slots are ever held.
     #[tokio::test]
     async fn three_descriptors_overlap_under_the_shared_budget() {
-        let delay = Duration::from_millis(250);
-        let server = ScriptedServer::start_routed(vec![
-            ("/res.ndjson", Reply::delayed(200, RES, delay)),
-            ("/data.ndjson", Reply::delayed(200, DATA, delay)),
-            ("/silence.ndjson", Reply::delayed(200, SILENCE, delay)),
-        ]);
+        let gate = Arc::new(InFlight::new());
+        let hits = Arc::new(AtomicUsize::new(0));
+        let server = girpr_test_http::serve({
+            let gate = Arc::clone(&gate);
+            let hits = Arc::clone(&hits);
+            move |_stopping| {
+                let origin = Arc::new(GatedManifests {
+                    gate,
+                    hits,
+                    bodies: vec![
+                        ("/res.ndjson", RES),
+                        ("/data.ndjson", DATA),
+                        ("/silence.ndjson", SILENCE),
+                    ],
+                });
+                Router::new()
+                    .fallback(gated_manifest_handle)
+                    .with_state(origin)
+            }
+        })
+        .await;
         let base = server.base().to_owned();
         let descriptors = [
             descriptor(format!("{base}/res.ndjson"), RES),
@@ -1300,9 +1354,46 @@ mod tests {
         ];
         let budget = ManifestBudget::new();
         let client = client();
+        let backoff = BackoffPolicy::none();
         let start = Instant::now();
-        let got = fetch_all_manifests(&client, &BackoffPolicy::none(), &descriptors, &budget)
+        let mut fetched = Box::pin(fetch_all_manifests(
+            &client,
+            &backoff,
+            &descriptors,
+            &budget,
+        ));
+        // Race the wait for two arrivals against the fetch itself, so the
+        // fetch is driven while waiting (awaiting the gate alone would
+        // never poll it) and an early finish is reported, not hidden.
+        let mut early_finish = false;
+        let both_arrived = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::select! {
+                () = gate.wait_for(2) => true,
+                result = &mut fetched => {
+                    early_finish = true;
+                    result.is_ok()
+                }
+            }
+        })
+        .await
+        .unwrap_or(false);
+        let at_gate = gate.current.load(Ordering::SeqCst);
+        let peak_at_gate = gate.peak.load(Ordering::SeqCst);
+        // Release before asserting, so a failed wait cannot strand the fetch
+        // (and the handlers behind it) on a gate nobody opens.
+        let _ = gate.release.send(true);
+        assert!(
+            both_arrived && !early_finish,
+            "both required slots reach the origin gate together (arrived: {at_gate}, early finish: {early_finish})"
+        );
+        assert_eq!(
+            at_gate, 2,
+            "both slotted replies were held at the gate at once"
+        );
+        assert_eq!(peak_at_gate, 2);
+        let got = tokio::time::timeout(Duration::from_secs(5), fetched.as_mut())
             .await
+            .expect("the released fetch finishes")
             .expect("all three descriptors verify");
         let wall = start.elapsed();
         assert_eq!(
@@ -1310,9 +1401,14 @@ mod tests {
             vec![RES.len(), DATA.len(), SILENCE.len()]
         );
         assert!(
-            wall < Duration::from_millis(700),
-            "two slots should overlap three 250 ms bodies: {wall:?}"
+            wall < Duration::from_secs(5),
+            "loose backstop only: the released fetch should settle promptly: {wall:?}"
         );
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
+        // The third request starts only after a finished fetch frees its
+        // slot, and that fetch's handler has already left the gate by then,
+        // so the gate's peak never rises above the two required slots.
+        assert_eq!(gate.peak.load(Ordering::SeqCst), 2);
         let all = RES.len() + DATA.len() + SILENCE.len();
         assert_eq!(
             budget.peak_bytes(),

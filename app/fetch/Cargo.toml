@@ -94,9 +94,9 @@ girpr-log = { path = "../../crates/log", features = ["test-support"] }
 girpr-loopback-mock = { path = "../../crates/loopback-mock" }
 # Download tests write into one scratch tree per case, under <temp>/girpr-test/.
 girpr-tempdir = { path = "../../crates/tempdir" }
-# The buffered-sibling test holds its first reply behind the axum origin's
-# in-flight gate instead of timing it, the same shape the repair phases' tests
-# use through their route origin.
+# Tests that observe in-flight counts hold their replies behind the axum
+# origin's in-flight gate instead of timing them, the same shape the repair
+# phases' tests use through their route origin.
 axum = { workspace = true, default-features = false, features = ["http1", "tokio"] }
 girpr-test-http = { path = "../test-http" }
 # The `#[tokio::test]` driver. `reqwest` enables the network surface in every
