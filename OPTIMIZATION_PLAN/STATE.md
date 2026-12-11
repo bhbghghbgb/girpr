@@ -17,7 +17,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 7 | [R7](tasks/R7-check-only-persistent-parallel.md) | done | |
 | 8 | [B1](tasks/B1-reqwest-features.md) | done | |
 | 9 | [B2](tasks/B2-prost-generated-code.md) | pending review | |
-| 10 | [B4a](tasks/B4a-async-trait-and-tracing-attrs.md) | todo | |
+| 10 | [B4a](tasks/B4a-async-trait-and-tracing-attrs.md) | pending review | |
 | 11 | [T2](tasks/T2-test-binary-grouping.md) | todo | |
 | 12 | [T3](tasks/T3-buffered-sibling-gates.md) | todo | |
 | 13 | [T4](tasks/T4-overlap-arrival-gates.md) | todo | |
@@ -89,6 +89,8 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] persistent::mirrored_expected_rels does three standalone joins — negligible, probably not worth threading (from: R6; disposition: rejected — three joins once per run in a plan helper; threading would invert the helper's layering for negligible stats)
 - [follow-up] Decide explicitly whether a Linux build of the shipped binary is a supported target; if yes, either document the OpenSSL dev-file requirement or revert/replace the native-tls swap with a ring-provider install at the production builder sites plus the test client sites (from: B1; disposition: accepted — recorded decision follow-up, non-blocking; the caveat is an undecided documentation question, not a broken supported path)
 - [follow-up] The dev-only axum/hyper graph still pulls h2 into the lockfile; trimming that is a test-graph matter outside the shipped-graph scope (from: B1; disposition: deferred — h2 is now confined to the test graph; the shipped graph is verified h2-free)
+- [follow-up] Re-measure the proc-macro/syn graph now that async-trait is gone workspace-wide and tracing-attributes survives only in girsync builds, before considering any syn-major elimination alongside the remaining consumers (from: B4a; disposition: unevaluated)
+- [follow-up] Separately measure whether tracing-subscriber's default features (e.g. tracing-log, smallvec) can be trimmed in crates/log without changing log behaviour (from: B4a; disposition: unevaluated)
 
 ## Warnings sweeps
 
