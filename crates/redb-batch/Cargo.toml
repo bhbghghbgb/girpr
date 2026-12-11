@@ -31,6 +31,11 @@ redb = { workspace = true }
 postcard = { workspace = true, default-features = false }
 # Row types derive their serde impls at the call sites; this leaf only
 # needs the traits to move a caller's value to bytes and back.
-serde = { workspace = true, features = ["derive"] }
+serde = { workspace = true }
 # Structured narration from batched commits.
 tracing = { workspace = true }
+
+[dev-dependencies]
+# Only the codec tests' fixture rows derive serde impls; shipped builds of
+# the leaf need the traits alone.
+serde = { workspace = true, features = ["derive"] }
