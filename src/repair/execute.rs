@@ -11,7 +11,7 @@ use girpr_repair_plan::{PurgeKeys, PurgePlan};
 
 use crate::config::{RunCtx, RunExit, RunFailure};
 use crate::phase::PhaseTimer;
-use crate::report::{Outcome, Summary};
+use crate::report::{Outcome, StoppedBy, Summary};
 use crate::util;
 
 use super::{Meta, PlanPhase, audio, jobs, persistent, persistent_exec, phases, purge, session};
@@ -70,7 +70,7 @@ pub(super) async fn execute_phase(
         // pass too, so a run that cannot delete within it does not proceed
         // as if it had.
         tracing::error!("--max-delete-bytes blocked the stale sweep; nothing in it was deleted");
-        note_stopped(&mut summary, "--max-delete-bytes");
+        note_stopped(&mut summary, StopFlag::DeleteBytes);
         return finish_with_store(
             ctx,
             session,
@@ -694,16 +694,56 @@ fn apply_run_flags(ctx: &RunCtx, summary: &mut Summary) -> Option<RunExit> {
     // which ceiling it was without the reader having to know a mapping, and it
     // scales with the number of ceilings.
     let stopped = summary.stopped_by();
-    let flag = stopped.flag()?;
+    let stop_flag = StopFlag::from_stopped_by(stopped)?;
     tracing::error!(
         "stopped: {} is a hard stop, at {} bytes (the {} figure); \
          *_tmp files left in place are resumed by the next run",
-        flag,
+        stop_flag.flag(),
         stopped.count(summary),
         stopped.figure()
     );
-    note_stopped(summary, flag);
+    note_stopped(summary, stop_flag);
     Some(RunExit::Limit)
+}
+
+/// A ceiling that bound the run, named by the flag the operator passed.
+///
+/// The four meter ceilings are the [`StoppedBy`] values; the delete ceiling
+/// joins them here because it bounds a delete total rather than a meter, so
+/// no meter stop ever carries it, but `SUMMARY stopped=` names it the same
+/// way. [`StopFlag::flag`] is the emit boundary: the string it returns is
+/// the published `stopped=` value, unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StopFlag {
+    Download,
+    Write,
+    VerifiedDownload,
+    VerifiedWrite,
+    DeleteBytes,
+}
+
+impl StopFlag {
+    /// The flag as the user typed it.
+    fn flag(self) -> &'static str {
+        match self {
+            StopFlag::Download => "--max-download-bytes",
+            StopFlag::Write => "--max-write-bytes",
+            StopFlag::VerifiedDownload => "--max-verified-download-bytes",
+            StopFlag::VerifiedWrite => "--max-verified-write-bytes",
+            StopFlag::DeleteBytes => "--max-delete-bytes",
+        }
+    }
+
+    /// The meter stop as a stop flag, or `None` when no ceiling bound.
+    fn from_stopped_by(stopped_by: StoppedBy) -> Option<Self> {
+        match stopped_by {
+            StoppedBy::None => None,
+            StoppedBy::Download => Some(StopFlag::Download),
+            StoppedBy::Write => Some(StopFlag::Write),
+            StoppedBy::VerifiedDownload => Some(StopFlag::VerifiedDownload),
+            StoppedBy::VerifiedWrite => Some(StopFlag::VerifiedWrite),
+        }
+    }
 }
 
 /// Record which ceiling bound the run, keeping the first one that did.
@@ -711,9 +751,9 @@ fn apply_run_flags(ctx: &RunCtx, summary: &mut Summary) -> Option<RunExit> {
 /// `SUMMARY`'s `stopped=` names the flag that bound, so a later ceiling (the
 /// post-phase delete budget after a clean unit window) must not rewrite the
 /// answer the earlier one already gave.
-fn note_stopped(summary: &mut Summary, flag: &'static str) {
+fn note_stopped(summary: &mut Summary, flag: StopFlag) {
     if summary.flags.stopped.is_none() {
-        summary.flags.stopped = Some(flag);
+        summary.flags.stopped = Some(flag.flag());
     }
 }
 
@@ -748,7 +788,7 @@ fn finish(outcome: phases::post::PostOutcome, summary: &mut Summary) -> RunExit 
             tracing::error!(
                 "--max-delete-bytes blocked the post-repair cleanup pass; nothing in it was deleted"
             );
-            note_stopped(summary, "--max-delete-bytes");
+            note_stopped(summary, StopFlag::DeleteBytes);
             RunExit::Limit
         }
     }
@@ -758,11 +798,14 @@ fn finish(outcome: phases::post::PostOutcome, summary: &mut Summary) -> RunExit 
 mod tests {
     use super::super::plan::{disk_planning_join_failure, purge_planning_join_failure};
     use super::{
-        RunExit, Summary, apply_run_flags, failed_file_outranks_limit, finish, note_failed,
-        note_stopped, phases, prepare_install, purge_delete_join_failure, spawn_blocking_traced,
+        RunExit, StopFlag, Summary, apply_run_flags, failed_file_outranks_limit, finish,
+        note_failed, note_stopped, phases, prepare_install, purge_delete_join_failure,
+        spawn_blocking_traced,
     };
     use std::path::PathBuf;
     use std::sync::atomic::Ordering;
+
+    use crate::report::StoppedBy;
 
     /// A blocking task still reaches the caller's scoped subscriber: the pool
     /// thread has no thread-local dispatcher, and the cleanup passes log the
@@ -881,13 +924,33 @@ mod tests {
         );
     }
 
+    /// The `stopped=` spellings are the published flag names, and the meter
+    /// stops map onto them one-to-one; no stop maps to nothing.
+    #[test]
+    fn stop_flag_spellings_are_the_published_flag_names() {
+        for (flag, spelling) in [
+            (StopFlag::Download, "--max-download-bytes"),
+            (StopFlag::Write, "--max-write-bytes"),
+            (StopFlag::VerifiedDownload, "--max-verified-download-bytes"),
+            (StopFlag::VerifiedWrite, "--max-verified-write-bytes"),
+            (StopFlag::DeleteBytes, "--max-delete-bytes"),
+        ] {
+            assert_eq!(flag.flag(), spelling);
+        }
+        assert_eq!(StopFlag::from_stopped_by(StoppedBy::None), None);
+        assert_eq!(
+            StopFlag::from_stopped_by(StoppedBy::VerifiedWrite),
+            Some(StopFlag::VerifiedWrite)
+        );
+    }
+
     /// `SUMMARY`'s `stopped=` names the **first** ceiling to bind: a later
     /// phase that also hits one must not rewrite the answer.
     #[test]
     fn the_first_ceiling_to_bind_keeps_the_stopped_flag() {
         let mut summary = Summary::new();
-        note_stopped(&mut summary, "--max-write-bytes");
-        note_stopped(&mut summary, "--max-delete-bytes");
+        note_stopped(&mut summary, StopFlag::Write);
+        note_stopped(&mut summary, StopFlag::DeleteBytes);
         assert_eq!(summary.flags.stopped, Some("--max-write-bytes"));
     }
 
