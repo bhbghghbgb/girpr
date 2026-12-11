@@ -57,6 +57,65 @@ pub const AUDIO_LANGUAGES: [(&str, &str); 4] = [
     ("ko-kr", "Korean"),
 ];
 
+/// A canonical audio code: one of the four spellings in [`AUDIO_LANGUAGES`],
+/// carried as a value instead of a plain string.
+///
+/// The field is private and the only way in is the table lookup in
+/// [`Self::from_canonical_str`] (or the constants below, each of which names a
+/// table entry), so a value of this type is already canonical by
+/// construction. How a spelling gets *to* that lookup — which aliases a
+/// caller accepts, how it trims and folds case — stays the caller's policy,
+/// exactly as it was when the caller produced the string itself; this type
+/// only makes the result of that policy unmistakable downstream. An
+/// untrusted spelling (a recorded selection, a server `matching_field`, a
+/// line of the scan file) still crosses through `from_canonical_str` at the
+/// boundary that reads it.
+///
+/// Equality, ordering and hashing are the spelling's own, so a set of codes
+/// sorts and compares exactly as the set of strings did, and [`Debug`]
+/// spells the quoted code — a log line naming a selection reads as it did
+/// when the selection was a set of strings.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AudioCode(&'static str);
+
+impl AudioCode {
+    /// The `zh-cn` code.
+    pub const ZH_CN: Self = Self(AUDIO_LANGUAGES[0].0);
+    /// The `en-us` code.
+    pub const EN_US: Self = Self(AUDIO_LANGUAGES[1].0);
+    /// The `ja-jp` code.
+    pub const JA_JP: Self = Self(AUDIO_LANGUAGES[2].0);
+    /// The `ko-kr` code.
+    pub const KO_KR: Self = Self(AUDIO_LANGUAGES[3].0);
+
+    /// Every canonical code, in the table's order.
+    pub const ALL: [Self; 4] = [Self::ZH_CN, Self::EN_US, Self::JA_JP, Self::KO_KR];
+
+    /// The canonical code a spelling already is, if it is one of the four.
+    ///
+    /// The match is exact: no trimming, folding or aliasing happens here, so
+    /// a caller that accepts those spellings normalizes first and passes the
+    /// result. The returned value borrows the table's spelling, never the
+    /// caller's.
+    pub fn from_canonical_str(code: &str) -> Option<Self> {
+        AUDIO_LANGUAGES
+            .iter()
+            .find(|(c, _)| *c == code)
+            .map(|(c, _)| Self(c))
+    }
+
+    /// The canonical spelling (`zh-cn` / `en-us` / `ja-jp` / `ko-kr`).
+    pub const fn as_str(&self) -> &'static str {
+        self.0
+    }
+}
+
+impl std::fmt::Debug for AudioCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}", self.0)
+    }
+}
+
 /// The display name the game writes for a canonical `code`, if there is one.
 pub fn display_name(code: &str) -> Option<&'static str> {
     AUDIO_LANGUAGES
@@ -182,6 +241,55 @@ mod tests {
             code_from_display_name_with_aliases("Klingon", aliases),
             None
         );
+    }
+
+    #[test]
+    fn a_canonical_code_is_constructed_only_from_the_table() {
+        // The constants and `ALL` name the table entries themselves, in
+        // table order, so the type cannot drift from the table it wraps.
+        assert_eq!(
+            AudioCode::ALL.map(|code| code.as_str()),
+            AUDIO_LANGUAGES.map(|(code, _)| code)
+        );
+        for (code, constant) in [
+            ("zh-cn", AudioCode::ZH_CN),
+            ("en-us", AudioCode::EN_US),
+            ("ja-jp", AudioCode::JA_JP),
+            ("ko-kr", AudioCode::KO_KR),
+        ] {
+            assert_eq!(
+                AudioCode::from_canonical_str(code),
+                Some(constant),
+                "{code}"
+            );
+        }
+        // The lookup is exact: a spelling that still needs trimming,
+        // folding or aliasing is not canonical yet, and an unknown code
+        // never becomes one.
+        for spelling in ["fr-fr", "EN-US", "en_us", "Chinese", "none", ""] {
+            assert_eq!(
+                AudioCode::from_canonical_str(spelling),
+                None,
+                "{spelling:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_canonical_code_sorts_and_prints_as_its_spelling() {
+        // Ordering is the spelling's, so a sorted selection spells the same
+        // joined bytes a sorted set of strings did.
+        let mut codes = [AudioCode::KO_KR, AudioCode::ZH_CN, AudioCode::EN_US];
+        codes.sort();
+        let joined: Vec<&str> = codes.iter().map(AudioCode::as_str).collect();
+        assert_eq!(joined, ["en-us", "ko-kr", "zh-cn"]);
+        // Debug spells the quoted code, so a set logged as strings and a
+        // set logged as codes read identically.
+        assert_eq!(format!("{:?}", AudioCode::EN_US), "\"en-us\"");
+        let set: std::collections::HashSet<AudioCode> =
+            [AudioCode::JA_JP, AudioCode::EN_US].into_iter().collect();
+        assert!(set.contains(&AudioCode::EN_US));
+        assert!(!set.contains(&AudioCode::KO_KR));
     }
 
     #[test]
