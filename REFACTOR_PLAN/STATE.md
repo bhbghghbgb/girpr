@@ -87,6 +87,11 @@ commit references, spawning-mechanism notes, or machine-local data
   decode_error). Report.findings and Unreadable.reason stay String
   by design (dropped candidate); closure typing optional ride-along
   inside task 36 only if trivially in scope.
+- Follow-ups-phase absorption (checkpoint 29 review, standing note):
+  remaining ApiError::shape detail producers (hyp endpoint/types, biz
+  branches, emit closeout/fixture, fetcher-internal sites) scoped
+  narrowly to producers carrying structured values, fetcher-internal
+  first; literal-only/serde-wrap sites gain little. No FU row.
 - Opportunistic doc absorption: fast-resume lib doc still says an edit
   "leaves redb and postcard cached" (now via the redb-batch leaf);
   one-line touch-up at any future fast-resume doc pass, else drop.
@@ -137,7 +142,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 33 | Typed errors for capture assemble | F10 | done | Reviewed and accepted as-is; every Display template audited byte-identical |
 | 34 | Typed errors for capture manifest | F10 | done | Reviewed and accepted as-is; all 7 Display templates audited byte-identical |
 | 35 | Typed errors for capture verify/blobs | F10 | done | Reviewed and accepted as-is; all 40 templates audited byte-identical |
-| 36 | Typed errors for the http/async-join string returns and the app sibling | F10 | pending review | All sites typed incl. absorbed (a)-(e); shim scenario tests untouched per FU-18 |
+| 36 | Typed errors for the http/async-join string returns and the app sibling | F10 | done | Reviewed and accepted as-is; placement deviations confirmed, FU-18 guard intact |
 | 37 | Trim repeated rationale in manifests, lib.rs docs, nextest config | F11 | pending | Docs only |
 | 38 | Trim repeated paragraphs and stale archaeology in hot files | F11 | pending | Docs only |
 | 39 | Trim derived markdown to links plus diagram-only content | F11 | pending | Docs only |
@@ -174,7 +179,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 26 | 33 | done | Accepted with no fix commits; follow-ups absorbed into 34–36 |
 | 27 | 34 | done | Accepted with no fix commits; task-36 absorptions recorded in standing notes |
 | 28 | 35 | done | Accepted with no fix commits; task-36 absorptions recorded in standing notes |
-| 29 | 36 | pending | String-error leftovers |
+| 29 | 36 | done | Accepted with no fix commits; remaining shape producers absorbed to follow-ups phase |
 | 30 | 37 | pending | Docs trim |
 | 31 | 38 | pending | Docs trim |
 | 32 | 39 + final sweep | pending | Docs trim; final review after follow-ups phase |
