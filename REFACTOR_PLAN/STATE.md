@@ -44,8 +44,13 @@ commit references, spawning-mechanism notes, or machine-local data
   validate-first item (expected no-op); task 39 gets the REPAIR_FLOW
   sites (writer-node resolve_rel, mod.rs rg recipes/tags to
   plan.rs/execute.rs, session.rs refs to session submodules,
-  write_downloaded_chunk refs to temp/sink.rs) — sites in deleted
+  write_downloaded_chunk refs to temp/sink.rs, and the research-doc
+  mtime-fold duplication text) — sites in deleted
   sections die with the section, retained labels are repointed.
+- Opportunistic absorption: delete the write-only
+  PersistentPlanTotals.status transport field the next time
+  scope/report.rs is touched for other reasons (construct
+  PersistentDocument.scope directly from PersistentStatus::as_str()).
 - Follow-ups phase batches (after task 39, per guide §7): Batch D is
   the residual authority-docs FU-03 (one docs session); Batch V is
   FU-10 (visibility batch incl. the former FU-04), FU-14, FU-17 (one
@@ -80,8 +85,8 @@ commit references, spawning-mechanism notes, or machine-local data
 | 20 | Extract the large-function sections in jobs, cli, metadata | F3 | done | Reviewed and accepted as-is; all adaptations confirmed behavior-preserving |
 | 21 | Named types for fetched manifests and endpoint pairs | F5 | done | Reviewed and accepted as-is; rename, ApiBases, bool-drop all verified |
 | 22 | Canonical audio-code newtype | F5 | done | Reviewed and accepted as-is; boundaries preserved, dropped sub-case justified |
-| 23 | Enums for the stringly status vocabularies | F5 | pending review | PersistentStatus/StoreState/StopFlag done; SUMMARY emit strings kept |
-| 24 | Extract the shared mtime-nanosecond fold | F9, F12 | pending review | Fold extracted to fs-identity leaf; per-caller edge policies kept |
+| 23 | Enums for the stringly status vocabularies | F5 | done | Reviewed and accepted as-is; StopFlag deviation confirmed sound |
+| 24 | Extract the shared mtime-nanosecond fold | F9, F12 | done | Reviewed and accepted as-is; leaf choice and test superset confirmed |
 | 25 | God-struct conversions and long parameter lists | F5 | pending | Gated sub-decisions in task file |
 | 26 | Shared redb batched-write leaf for fast-resume and girsync-cache | F2 | pending | Commit timing and row bytes are contracts |
 | 27 | Split capture test-support by concern | F7 | pending | Test-only crate |
@@ -118,7 +123,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 14 | 20 | done | Accepted with no fix commits |
 | 15 | 21 | done | Accepted with no fix commits |
 | 16 | 22 | done | Accepted with no fix commits; leaf commit additive-only |
-| 17 | 23–24 | pending | Small API refactors |
+| 17 | 23–24 | done | Accepted with no fix commits; no new follow-ups recorded (cap-aware) |
 | 18 | 25 | pending | Gated API pass |
 | 19 | 26 | pending | Single large shared-leaf extraction |
 | 20 | 27 | pending | Test-only split |
