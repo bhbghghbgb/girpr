@@ -81,7 +81,28 @@ pub fn try_lock_sidecar(db_path: &Path, shared: bool, create: bool) -> io::Resul
 mod tests {
     use super::*;
 
-    fn temp_db(name: &str) -> PathBuf {
+    /// A scratch database path whose parent directory is removed on drop,
+    /// after every lock guard taken from it has dropped (declared later,
+    /// dropped earlier).
+    struct TempDb(PathBuf);
+
+    impl std::ops::Deref for TempDb {
+        type Target = Path;
+
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDb {
+        fn drop(&mut self) {
+            if let Some(dir) = self.0.parent() {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        }
+    }
+
+    fn temp_db(name: &str) -> TempDb {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
@@ -90,7 +111,7 @@ mod tests {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        dir.join("record.redb")
+        TempDb(dir.join("record.redb"))
     }
 
     #[test]
