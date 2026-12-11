@@ -94,8 +94,10 @@ redb = "=5.0.0"
 # Declared instead of defaults: bodies are streamed and counted raw, never
 # decoded through charset-aware text or typed-json reads, and HTTP/1.1
 # suffices for the endpoints. `system-proxy` stays explicit because
-# env/registry proxy detection is behaviour the clients rely on.
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream", "system-proxy"] }
+# env/registry proxy detection is behaviour the clients rely on. TLS comes
+# from the system native stack (schannel on Windows) instead of bundling a
+# crypto provider build.
+reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "stream", "system-proxy"] }
 rsa = "0.10.0"
 rust-ini = "0.21.3"
 same-file = "1.0.6"
