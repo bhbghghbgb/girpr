@@ -273,7 +273,7 @@ pub struct InstalledLog {
 /// accepted install's guard in its process-global slot, and the tools fold
 /// theirs into the guard struct they hold for the run. And the log-file
 /// announcement stays the caller's one macro line, because its target must
-/// be the caller's constant `module_path!()` — see [`announce_log_file!`].
+/// be the caller's constant `module_path!()` — see `crate::announce_log_file!`.
 ///
 /// Nothing here fails a run: a file that cannot be opened is warned about
 /// on `warnings` and leaves a console-only stack, and a rejected install is
@@ -745,7 +745,7 @@ mod tests {
                 format: FileFormat::Text,
                 span_fields: SpanFields::NONE,
                 open_failure_wording: |path: &Path, e: &std::io::Error| {
-                    format!("girsync: cannot open the log file {}: {e}", path.display())
+                    format!("WARN disabling file logging ({}): {e}", path.display())
                 },
                 clear_unopened_file: false,
             },
@@ -764,9 +764,20 @@ mod tests {
             rejected.console_filter_text
         );
         let warnings = String::from_utf8(warnings).expect("the warnings are utf-8");
+        let open_warning = format!("WARN disabling file logging ({}): ", unopenable.display());
+        let rejection = "WARN cannot install the tracing subscriber: ";
         assert!(
-            warnings.contains("WARN cannot install the tracing subscriber: "),
+            warnings.contains(&open_warning),
+            "the caller's wording, before any install attempt:\n{warnings}"
+        );
+        assert!(
+            warnings.contains(rejection),
             "the rejection is reported, not swallowed:\n{warnings}"
+        );
+        assert!(
+            warnings.find(&open_warning).expect("the open warning")
+                < warnings.find(rejection).expect("the rejection warning"),
+            "the failed open is reported before the rejected install:\n{warnings}"
         );
 
         // An opened file yields its guard even to a rejected install; the
