@@ -20,7 +20,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 10 | [B4a](tasks/B4a-async-trait-and-tracing-attrs.md) | done | |
 | 11 | [T2](tasks/T2-test-binary-grouping.md) | done | |
 | 12 | [T3](tasks/T3-buffered-sibling-gates.md) | pending review | |
-| 13 | [T4](tasks/T4-overlap-arrival-gates.md) | todo | |
+| 13 | [T4](tasks/T4-overlap-arrival-gates.md) | pending review | |
 | 14 | [T5](tasks/T5-paused-clock-sleeps.md) | todo | |
 | 15 | [T6](tasks/T6-cli-contract-in-process.md) | todo | |
 | 16 | [T7](tasks/T7-mockserver-manifest-length.md) | todo | |
@@ -96,6 +96,9 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] zz_probe bin() assumes a deps/ exe layout while this repo builds exes under build/gircap/<hash>/out/ — pre-existing deterministic failure at probe_captures, identical pre/post T2; fixing bin() (e.g. CARGO_BIN_EXE_gircap or an ancestor search) recommended as separate work (from: checkpoint 5 review; disposition: unevaluated)
 - [follow-up] If a third manual-drive user appears, consider extracting WakeCount and the drive-until-quiet loop into girpr-test-http; two tailored copies were kept deliberately (from: T3; disposition: unevaluated)
 - [follow-up] The patch test's remaining ~0.11–0.18s is mostly 1ms park rounds during connection setup; tighter only if profiling shows it matters (from: T3; disposition: unevaluated)
+- [follow-up] If deterministic absence-of-third-arrival is ever wanted, drive the persistent fetch to a settled state (T3 manual-drive shape) before release (from: T4; disposition: unevaluated)
+- [follow-up] If a third gated-origin copy appears, consider hoisting the handler shape into shared test support (from: T4; disposition: unevaluated)
+- [follow-up] Other delayed-reply tests exist outside T4's three sites (hyp.rs node/direct delayed servers, stream.rs frame delays, prefetch.rs 10s stamp-delay drop test which bounds Drop rather than proving overlap); worth a separate audit if desired (from: T4; disposition: unevaluated)
 
 ## Warnings sweeps
 
