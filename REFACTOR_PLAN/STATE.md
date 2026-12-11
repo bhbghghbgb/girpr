@@ -43,7 +43,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 13 | Make the app/ vs crates/ directory convention honest | F6 | done | Reviewed and accepted as-is; moves verified path-only |
 | 14 | Delete duplicated test copies (hyp-wire, async-join smoke) | F12 | done | Reviewed; micro-gap assertions restored in hyp-wire leaf, deletions then strict-superset |
 | 15 | Split repair/mod.rs into plan and execute modules | F3 | done | Reviewed; move-only verified, two broken doc links fixed in review |
-| 16 | Split repair/session.rs along its concern seams | F3 | pending | Move-only |
+| 16 | Split repair/session.rs along its concern seams | F3 | pending review | Move-only split done via re-export facade; suite identical to baseline |
 | 17 | Split repair/file/temp.rs | F3 | pending | Move-only |
 | 18 | Split repair/file/inplace.rs | F3 | pending | Move-only |
 | 19 | Split repair/phases/post.rs | F3 | pending | Move-only |
@@ -140,3 +140,6 @@ commit references, spawning-mechanism notes, or machine-local data
 | FU-18 | 14 | Trim remaining gircap-http shim scenario tests: reviewer recommends dropping the trivial returning-value passthrough and window test (leaf stronger), retaining the two panicking wording tests; operator decision | open |
 | FU-19 | 15 | Repoint the three REPAIR_FLOW rg commands to search mod.rs+plan.rs+execute.rs, fix prose/diagram file tags naming moved items as mod.rs, and correct the README module-table row crediting mod.rs with execute items | open |
 | FU-20 | 15 review | Doc hygiene opportunistic: two pre-existing private-items rustdoc warnings (logging.rs, phases/metadata.rs) and the stale mod.rs opening comment now describing plan.rs's role | open |
+| FU-21 | 16 | Repoint README module table and REPAIR_FLOW references from session.rs to the new session submodule files; fix stale VerifiedFile doc prose | open |
+| FU-22 | 16 | Decide whether record_failure/is_unusable_record belong with the prepare core rather than identity.rs (report block placement vs concern) | open |
+| FU-23 | 16 | If core session tests are ever split, give shared test fixtures a dedicated cfg(test) module instead of pub(crate) helpers in the core tests | open |
