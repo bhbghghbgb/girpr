@@ -23,6 +23,7 @@
 use girpr_chunk_cost::nonneg;
 use serde::{Deserialize, Serialize};
 
+use super::BlobError;
 use crate::hash;
 use crate::http::ApiError;
 use crate::manifest::proto::SophonChunk;
@@ -278,7 +279,7 @@ impl BlobProps {
     /// the build declared `compression: 1`, so unframed bytes are a protocol
     /// violation rather than a digest mismatch, and there is nothing here to
     /// measure.
-    pub fn measure(raw: &[u8], chunk: &SophonChunk) -> Result<BlobProps, ApiError> {
+    pub fn measure(raw: &[u8], chunk: &SophonChunk) -> Result<BlobProps, BlobError> {
         Self::measure_with_ceiling(raw, chunk, crate::config::DEFAULT_MAX_DECOMPRESSED_BYTES)
     }
 
@@ -293,7 +294,7 @@ impl BlobProps {
         raw: &[u8],
         chunk: &SophonChunk,
         ceiling: u64,
-    ) -> Result<BlobProps, ApiError> {
+    ) -> Result<BlobProps, BlobError> {
         let what = format!("chunk {}", chunk.id);
         if !hash::is_zstd(raw) {
             return Err(Self::not_a_frame(&what, raw));
@@ -341,21 +342,22 @@ impl BlobProps {
         chunk: &SophonChunk,
         compressed: hash::Digests,
         ceiling: u64,
-    ) -> Result<BlobProps, ApiError> {
+    ) -> Result<BlobProps, BlobError> {
         let what = format!("chunk {}", chunk.id);
-        let file = std::fs::File::open(path).map_err(|e| {
-            ApiError::shape(
-                "chunk",
-                format!("{what}: reopening what was just written: {e}"),
-            )
+        let file = std::fs::File::open(path).map_err(|e| BlobError::ReopenFailed {
+            what: what.clone(),
+            detail: e.to_string(),
         })?;
         let mut reader = std::io::BufReader::new(file);
         let mut head = [0_u8; 4];
         // A single `read` may return fewer than four bytes without being at EOF,
         // which would make a valid frame look unframed. Fill the magic instead;
         // `n` is then the real byte count whether the file ended early or not.
-        let n = hash::read_upto(&mut reader, &mut head)
-            .map_err(|e| ApiError::shape("chunk", format!("{what}: reading the magic: {e}")))?;
+        let n =
+            hash::read_upto(&mut reader, &mut head).map_err(|e| BlobError::MagicReadFailed {
+                what: what.clone(),
+                detail: e.to_string(),
+            })?;
         if n < head.len() || !hash::is_zstd(&head) {
             // **A fetched body, not a failed fetch.** The rename has already
             // published the bytes; refusing here would leave the file on disk
@@ -368,9 +370,10 @@ impl BlobProps {
         // Rewind rather than chain the head back: `zstd_measure_from` reads its
         // own four bytes to sniff with, so the file must start at zero.
         use std::io::Seek as _;
-        reader
-            .rewind()
-            .map_err(|e| ApiError::shape("chunk", format!("{what}: rewinding to decode: {e}")))?;
+        reader.rewind().map_err(|e| BlobError::RewindFailed {
+            what: what.clone(),
+            detail: e.to_string(),
+        })?;
         let measured = hash::zstd_measure_from(reader, &what, ceiling);
         Ok(Self::assemble(compressed, measured, chunk))
     }
@@ -381,16 +384,12 @@ impl BlobProps {
     /// violation rather than a digest mismatch, and there is nothing to measure.
     /// One function so the buffered and file paths say the *same* thing — a blob
     /// that is not a frame gets one error text whichever way it arrived.
-    fn not_a_frame(what: &str, seen: &[u8]) -> ApiError {
-        ApiError::shape(
-            "chunk",
-            format!(
-                "{what}: not a zstd frame ({} bytes, magic {:02x?}); the build declared \
-                 compression=1",
-                seen.len(),
-                &seen[..seen.len().min(4)],
-            ),
-        )
+    fn not_a_frame(what: &str, seen: &[u8]) -> BlobError {
+        BlobError::NotAZstdFrame {
+            what: what.to_string(),
+            len: seen.len(),
+            magic: seen[..seen.len().min(4)].to_vec(),
+        }
     }
 
     /// The entry for a blob whose bytes arrived but are not a zstd frame.

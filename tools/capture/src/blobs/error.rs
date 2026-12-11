@@ -62,6 +62,50 @@ pub enum BlobError {
         /// The operating system's refusal, as text.
         detail: String,
     },
+    /// No chunk source is registered for a tag a chunk was to be fetched from.
+    #[error("chunk: no chunk source registered for tag {tag:?}")]
+    NoChunkSource {
+        /// The tag with no registered source.
+        tag: String,
+    },
+    /// A blob's bytes are not a zstd frame, though the build declared
+    /// compression.
+    #[error(
+        "chunk: {what}: not a zstd frame ({len} bytes, magic {magic:02x?}); the \
+         build declared compression=1"
+    )]
+    NotAZstdFrame {
+        /// The chunk being measured, as the caller named it.
+        what: String,
+        /// How many bytes were seen.
+        len: usize,
+        /// The first bytes seen, for the magic account.
+        magic: Vec<u8>,
+    },
+    /// A just-written blob could not be reopened for measurement.
+    #[error("chunk: {what}: reopening what was just written: {detail}")]
+    ReopenFailed {
+        /// The chunk being measured, as the caller named it.
+        what: String,
+        /// The operating system's refusal, as text.
+        detail: String,
+    },
+    /// A just-written blob's frame magic could not be read.
+    #[error("chunk: {what}: reading the magic: {detail}")]
+    MagicReadFailed {
+        /// The chunk being measured, as the caller named it.
+        what: String,
+        /// The operating system's refusal, as text.
+        detail: String,
+    },
+    /// A just-written blob could not be rewound for measurement.
+    #[error("chunk: {what}: rewinding to decode: {detail}")]
+    RewindFailed {
+        /// The chunk being measured, as the caller named it.
+        what: String,
+        /// The operating system's refusal, as text.
+        detail: String,
+    },
 }
 
 #[cfg(test)]
@@ -131,6 +175,48 @@ mod tests {
                 }
                 .to_string(),
                 "chunks/blobs: permission denied".into(),
+            ),
+            (
+                BlobError::NoChunkSource {
+                    tag: "7.0.0".into(),
+                }
+                .to_string(),
+                "chunk: no chunk source registered for tag \"7.0.0\"".into(),
+            ),
+            (
+                BlobError::NotAZstdFrame {
+                    what: "chunk x".into(),
+                    len: 5,
+                    magic: vec![0x3c, 0x0f],
+                }
+                .to_string(),
+                "chunk: chunk x: not a zstd frame (5 bytes, magic [3c, 0f]); the \
+                 build declared compression=1"
+                    .into(),
+            ),
+            (
+                BlobError::ReopenFailed {
+                    what: "chunk x".into(),
+                    detail: "permission denied".into(),
+                }
+                .to_string(),
+                "chunk: chunk x: reopening what was just written: permission denied".into(),
+            ),
+            (
+                BlobError::MagicReadFailed {
+                    what: "chunk x".into(),
+                    detail: "permission denied".into(),
+                }
+                .to_string(),
+                "chunk: chunk x: reading the magic: permission denied".into(),
+            ),
+            (
+                BlobError::RewindFailed {
+                    what: "chunk x".into(),
+                    detail: "permission denied".into(),
+                }
+                .to_string(),
+                "chunk: chunk x: rewinding to decode: permission denied".into(),
             ),
         ];
         for (got, want) in &cases {

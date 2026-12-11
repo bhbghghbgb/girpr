@@ -263,13 +263,13 @@ impl Sources {
     ///
     /// Joined through the same helper as every other URL, so the stored
     /// `url_suffix` is appended when it is non-empty.
-    pub fn url(&self, tag: &str, chunk_id: &str) -> Result<String, ApiError> {
-        let download = self.bases.get(tag).ok_or_else(|| {
-            ApiError::shape(
-                "chunk",
-                format!("no chunk source registered for tag {tag:?}"),
-            )
-        })?;
+    pub fn url(&self, tag: &str, chunk_id: &str) -> Result<String, BlobError> {
+        let download = self
+            .bases
+            .get(tag)
+            .ok_or_else(|| BlobError::NoChunkSource {
+                tag: tag.to_string(),
+            })?;
         Ok(join(download, chunk_id))
     }
 
@@ -771,7 +771,7 @@ impl Store {
         measure: F,
     ) -> BlobProps
     where
-        F: FnOnce() -> Result<BlobProps, ApiError> + Send + 'static,
+        F: FnOnce() -> Result<BlobProps, BlobError> + Send + 'static,
     {
         match crate::tasks::join_blocking("measure", measure).await {
             Ok(Ok(props)) => props,
