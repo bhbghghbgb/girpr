@@ -120,20 +120,37 @@ struct ManifestFetches<'a> {
     next: usize,
 }
 
+/// The shared inputs of one manifest fan-out: the HTTP client and retry
+/// policy to fetch with, the build whose manifests are selected, the two
+/// selection sets (audio languages to keep, paths to ignore), the file-job
+/// count the per-fan-out buffer derives from, and the run-wide budget
+/// bounding every fan-out together. Named rather than positional so the two
+/// same-typed selection sets cannot be swapped at a call site.
+pub struct ManifestFetch<'a> {
+    pub http: &'a Client,
+    pub backoff: &'a BackoffPolicy,
+    pub build: &'a ChunkBuild,
+    pub audio_langs: &'a std::collections::HashSet<girpr_audio_language::AudioCode>,
+    pub ignore: &'a std::collections::HashSet<String>,
+    pub jobs: usize,
+    pub budget: ManifestBudget,
+}
+
 impl<'a> ManifestFetches<'a> {
     /// Start fetching `build`'s selected manifests. The per-fan-out buffer is
     /// `manifest_concurrency(jobs, pool capacity)`; the run-wide [`ManifestBudget`]
     /// is what bounds the total across the concurrently running fan-outs.
-    #[allow(clippy::too_many_arguments)] // one borrow per selection input plus the shared budget
     fn start(
-        http: &'a Client,
-        backoff: &'a BackoffPolicy,
-        build: &'a ChunkBuild,
-        audio_langs: &'a std::collections::HashSet<girpr_audio_language::AudioCode>,
-        ignore: &'a std::collections::HashSet<String>,
-        jobs: usize,
+        ManifestFetch {
+            http,
+            backoff,
+            build,
+            audio_langs,
+            ignore,
+            jobs,
+            budget,
+        }: ManifestFetch<'a>,
         kind: BuildKind,
-        budget: ManifestBudget,
     ) -> Self {
         let manifests = sophon::select_manifests(build, audio_langs, ignore);
         let priority = kind.priority();
@@ -398,28 +415,12 @@ fn validate_latest_file(
 /// (see [`LatestManifestContent`]), against the run's blacklist and path
 /// scope, so a semantically impossible entry is a metadata error here
 /// rather than a digest failure after the repair writes.
-#[allow(clippy::too_many_arguments)] // one borrow per selection input plus the blacklist/scope the content validation mirrors
 pub async fn fetch_latest(
-    http: &Client,
-    backoff: &BackoffPolicy,
-    latest_build: &ChunkBuild,
-    audio_langs: &std::collections::HashSet<girpr_audio_language::AudioCode>,
-    ignore: &std::collections::HashSet<String>,
+    fetch: ManifestFetch<'_>,
     blacklist: &HashSet<String>,
     scope: &PathScope,
-    jobs: usize,
-    budget: ManifestBudget,
 ) -> Result<Vec<FetchedManifest>, RunFailure> {
-    let mut fetches = ManifestFetches::start(
-        http,
-        backoff,
-        latest_build,
-        audio_langs,
-        ignore,
-        jobs,
-        BuildKind::Latest,
-        budget,
-    );
+    let mut fetches = ManifestFetches::start(fetch, BuildKind::Latest);
     let mut per_manifest: Vec<FetchedManifest> = Vec::new();
     // Content validation spans the fan-out (its dedup and chunk-identity
     // rules are join-wide), and the loop visits selections left to right, so
@@ -475,14 +476,16 @@ pub async fn local_reuse_map(
         return LocalChunkMap::new();
     };
     let mut fetches = ManifestFetches::start(
-        http,
-        backoff,
-        local_build,
-        audio_langs,
-        ignore,
-        jobs,
+        ManifestFetch {
+            http,
+            backoff,
+            build: local_build,
+            audio_langs,
+            ignore,
+            jobs,
+            budget,
+        },
         BuildKind::Local,
-        budget,
     );
 
     let mut wanted: Vec<WantedManifest> = Vec::new();
@@ -756,15 +759,17 @@ mod tests {
         let failure = tokio::time::timeout(
             Duration::from_secs(5),
             fetch_latest(
-                &client,
-                &BackoffPolicy::none(),
-                &build,
-                &HashSet::new(),
-                &HashSet::new(),
+                ManifestFetch {
+                    http: &client,
+                    backoff: &BackoffPolicy::none(),
+                    build: &build,
+                    audio_langs: &HashSet::new(),
+                    ignore: &HashSet::new(),
+                    jobs: 4,
+                    budget: ManifestBudget::new(),
+                },
                 &HashSet::new(),
                 &PathScope::default(),
-                4,
-                ManifestBudget::new(),
             ),
         )
         .await
@@ -804,15 +809,17 @@ mod tests {
         );
         let client = Client::new();
         let failure = fetch_latest(
-            &client,
-            &BackoffPolicy::none(),
-            &build,
-            &HashSet::new(),
-            &HashSet::new(),
+            ManifestFetch {
+                http: &client,
+                backoff: &BackoffPolicy::none(),
+                build: &build,
+                audio_langs: &HashSet::new(),
+                ignore: &HashSet::new(),
+                jobs: 4,
+                budget: ManifestBudget::new(),
+            },
             &HashSet::new(),
             &PathScope::default(),
-            4,
-            ManifestBudget::new(),
         )
         .await
         .expect_err("the game manifest is down");
@@ -865,15 +872,17 @@ mod tests {
             let backoff = BackoffPolicy::none();
 
             let fetched = fetch_latest(
-                &client,
-                &backoff,
-                &build,
-                &audio_langs,
-                &ignore,
+                ManifestFetch {
+                    http: &client,
+                    backoff: &backoff,
+                    build: &build,
+                    audio_langs: &audio_langs,
+                    ignore: &ignore,
+                    jobs,
+                    budget: ManifestBudget::new(),
+                },
                 &blacklist,
                 &scope,
-                jobs,
-                ManifestBudget::new(),
             );
             let observed = async {
                 tokio::time::timeout(Duration::from_secs(2), gate.wait_for(bound))
@@ -937,15 +946,17 @@ mod tests {
         let budget = ManifestBudget::new();
 
         let latest_fetch = fetch_latest(
-            &client,
-            &backoff,
-            &latest,
-            &audio_langs,
-            &ignore,
+            ManifestFetch {
+                http: &client,
+                backoff: &backoff,
+                build: &latest,
+                audio_langs: &audio_langs,
+                ignore: &ignore,
+                jobs: usize::MAX,
+                budget: budget.clone(),
+            },
             &blacklist,
             &scope,
-            usize::MAX,
-            budget.clone(),
         );
         let local_fetch = local_reuse_map(
             &client,
@@ -1039,15 +1050,17 @@ mod tests {
         let empty = HashSet::new();
         let scope = PathScope::default();
         let fetched = fetch_latest(
-            &client,
-            &backoff,
-            &build,
-            &empty_audio,
-            &empty,
+            ManifestFetch {
+                http: &client,
+                backoff: &backoff,
+                build: &build,
+                audio_langs: &empty_audio,
+                ignore: &empty,
+                jobs: usize::MAX,
+                budget: budget.clone(),
+            },
             &empty,
             &scope,
-            usize::MAX,
-            budget.clone(),
         );
         let observed = async {
             // The timeout is a guard against the test hanging, not a bound
@@ -1135,15 +1148,17 @@ mod tests {
         let backoff = BackoffPolicy::none();
 
         let mut fetched = Box::pin(fetch_latest(
-            &client,
-            &backoff,
-            &build,
-            &audio_langs,
-            &ignore,
+            ManifestFetch {
+                http: &client,
+                backoff: &backoff,
+                build: &build,
+                audio_langs: &audio_langs,
+                ignore: &ignore,
+                jobs: 1,
+                budget: ManifestBudget::new(),
+            },
             &blacklist,
             &scope,
-            1,
-            ManifestBudget::new(),
         ));
         tokio::select! {
             () = gate.wait_for(1) => {}
@@ -1595,15 +1610,17 @@ mod tests {
         let build = build(server.base(), vec![meta("game", "bad", &checksum)]);
         let client = Client::new();
         let failure = fetch_latest(
-            &client,
-            &BackoffPolicy::none(),
-            &build,
-            &HashSet::new(),
-            &HashSet::new(),
+            ManifestFetch {
+                http: &client,
+                backoff: &BackoffPolicy::none(),
+                build: &build,
+                audio_langs: &HashSet::new(),
+                ignore: &HashSet::new(),
+                jobs: 4,
+                budget: ManifestBudget::new(),
+            },
             &HashSet::new(),
             &PathScope::default(),
-            4,
-            ManifestBudget::new(),
         )
         .await
         .expect_err("a negative compressed_size refuses the latest manifest");

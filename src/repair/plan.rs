@@ -369,15 +369,17 @@ async fn fetch_plan_network(
         persistent_fetched,
     ) = tokio::try_join!(
         manifest::fetch_latest(
-            http,
-            backoff,
-            &meta.latest_build,
-            &meta.audio,
-            &meta.ignore,
+            manifest::ManifestFetch {
+                http,
+                backoff,
+                build: &meta.latest_build,
+                audio_langs: &meta.audio,
+                ignore: &meta.ignore,
+                jobs: ctx.jobs,
+                budget: budget.clone(),
+            },
             &meta.blacklist,
             &ctx.path_scope,
-            ctx.jobs,
-            budget.clone(),
         ),
         async {
             Ok::<_, RunFailure>(if current_install {
