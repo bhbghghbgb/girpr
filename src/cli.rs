@@ -420,6 +420,29 @@ fn bounded(name: &str, value: usize, min: usize, max: usize) -> Result<()> {
     }
 }
 
+/// The output-affecting values `Args::into_ctx` assembles into a `RunCtx`,
+/// resolved from the flags or the recorded fingerprint.
+struct OutputAffecting {
+    biz: Biz,
+    audio: HashSet<String>,
+    audio_explicit: bool,
+    path_scope: PathScope,
+    limits: Limits,
+    repair_mode: RepairMode,
+    repair_mode_explicit: bool,
+    with_persistent: bool,
+    check_only: bool,
+    scan: bool,
+    purge_only: bool,
+    fail_fast: bool,
+    dry_run: bool,
+    print_plan: bool,
+    plan_out: Option<PathBuf>,
+    plan_out_requested: bool,
+    purge_after: bool,
+    purge_before: bool,
+}
+
 impl Args {
     /// Validate the raw flags into a [`RunCtx`]. Nearly every failure here is
     /// a usage error (exit 1); the one exception is a `--resume` record that
@@ -485,6 +508,67 @@ impl Args {
             "GIRPR_SOPHON_BASE",
             env_source,
         )?;
+        let OutputAffecting {
+            biz,
+            audio,
+            audio_explicit,
+            path_scope,
+            limits,
+            repair_mode,
+            repair_mode_explicit,
+            with_persistent,
+            check_only,
+            scan,
+            purge_only,
+            fail_fast,
+            dry_run,
+            print_plan,
+            plan_out,
+            plan_out_requested,
+            purge_after,
+            purge_before,
+        } = self.resolve_output_affecting()?;
+        Ok(RunCtx {
+            game_dir: self.game_path,
+            biz,
+            audio,
+            audio_explicit,
+            path_scope,
+            limits,
+            repair_mode,
+            repair_mode_explicit,
+            jobs,
+            chunk_window,
+            with_persistent,
+            persistent_dispatch_override: None,
+            check_only,
+            scan,
+            purge_only,
+            fail_fast,
+            dry_run,
+            print_plan,
+            plan_out,
+            plan_out_requested,
+            purge_after,
+            purge_before,
+            output: self.globals.output,
+            // Endpoint overrides: explicit flag > supplied `GIRPR_*_BASE`
+            // env value > production, resolved by `RunCtx::api_bases` from
+            // the spellings validated (and trimmed) above, before the
+            // `--resume` record was opened.
+            hyp_base_override,
+            sophon_base_override,
+            hyp_base_env_override,
+            sophon_base_env_override,
+            backoff: BackoffPolicy::real(),
+            fast_resume: self.fast_resume,
+            resume: self.resume,
+        })
+    }
+
+    /// Resolve every output-affecting value from the flags, or from the
+    /// recorded fingerprint under `--resume`.
+    fn resolve_output_affecting(&self) -> Result<OutputAffecting> {
         // `--resume` takes every output-affecting value from the record. The
         // handle is read-only and dropped here: a rejected record is kept for
         // inspection, and the later repair phases open it again under their
@@ -599,7 +683,11 @@ impl Args {
             Some(fp) => fp.plan_out_requested,
             None => self.plan_out.is_some(),
         };
-        let plan_out = if fp.is_some() { None } else { self.plan_out };
+        let plan_out = if fp.is_some() {
+            None
+        } else {
+            self.plan_out.clone()
+        };
         // The three run modes are mutually exclusive (clap refuses them
         // together on the command line), but the checked form must not let
         // a recorded fingerprint smuggle the combination back in: a record
@@ -625,8 +713,13 @@ impl Args {
                 modes.join(", ")
             );
         }
-        Ok(RunCtx {
-            game_dir: self.game_path,
+        let with_persistent = resumed!(with_persistent);
+        let scan = resumed!(scan);
+        let fail_fast = resumed!(fail_fast);
+        let dry_run = resumed!(dry_run);
+        let purge_after = resumed!(purge_after);
+        let purge_before = resumed!(purge_before);
+        Ok(OutputAffecting {
             biz,
             audio,
             audio_explicit,
@@ -634,32 +727,17 @@ impl Args {
             limits,
             repair_mode,
             repair_mode_explicit,
-            jobs,
-            chunk_window,
-            with_persistent: resumed!(with_persistent),
-            persistent_dispatch_override: None,
+            with_persistent,
             check_only,
-            scan: resumed!(scan),
+            scan,
             purge_only,
-            fail_fast: resumed!(fail_fast),
-            dry_run: resumed!(dry_run),
+            fail_fast,
+            dry_run,
             print_plan,
             plan_out,
             plan_out_requested,
-            purge_after: resumed!(purge_after),
-            purge_before: resumed!(purge_before),
-            output: self.globals.output,
-            // Endpoint overrides: explicit flag > supplied `GIRPR_*_BASE`
-            // env value > production, resolved by `RunCtx::api_bases` from
-            // the spellings validated (and trimmed) above, before the
-            // `--resume` record was opened.
-            hyp_base_override,
-            sophon_base_override,
-            hyp_base_env_override,
-            sophon_base_env_override,
-            backoff: BackoffPolicy::real(),
-            fast_resume: self.fast_resume,
-            resume: self.resume,
+            purge_after,
+            purge_before,
         })
     }
 }
