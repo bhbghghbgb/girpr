@@ -358,6 +358,17 @@ pub(crate) fn endpoint_pair(
     }
 }
 
+/// The effective API bases one [`RunCtx::api_bases`] call resolves: the
+/// HYP base and the Sophon base, each an override spelling or `None` for
+/// the production endpoint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApiBases {
+    /// The HYP API base override, when one won.
+    pub hyp: Option<String>,
+    /// The Sophon API base override, when one won.
+    pub sophon: Option<String>,
+}
+
 impl RunCtx {
     /// The RAM the in-place repair may stage the bytes it has to move
     /// inside a file.
@@ -400,7 +411,7 @@ impl RunCtx {
     /// construction. No process environment is read here: the binary path
     /// resolves the real `GIRPR_*_BASE` variables once, in
     /// `Args::into_ctx`, and stores the result on this context.
-    pub fn api_bases(&self) -> Result<(Option<String>, Option<String>), RunFailure> {
+    pub fn api_bases(&self) -> Result<ApiBases, RunFailure> {
         let (hyp_flag, hyp_env) = endpoint_pair(
             self.hyp_base_override.as_ref(),
             "--hyp-base",
@@ -423,7 +434,10 @@ impl RunCtx {
             },
         )
         .map_err(RunFailure::usage)?;
-        Ok((hyp_flag.or(hyp_env), sophon_flag.or(sophon_env)))
+        Ok(ApiBases {
+            hyp: hyp_flag.or(hyp_env),
+            sophon: sophon_flag.or(sophon_env),
+        })
     }
 }
 
@@ -592,9 +606,9 @@ mod tests {
         let mut ctx = crate::test_support::ctx_default(std::path::PathBuf::from("."));
         ctx.hyp_base_override = Some(" http://127.0.0.1:9/hyp ".to_string());
         ctx.sophon_base_override = Some("https://example.com/sophon".to_string());
-        let (hyp, sophon) = ctx.api_bases().expect("valid overrides resolve");
-        assert_eq!(hyp.as_deref(), Some("http://127.0.0.1:9/hyp"));
-        assert_eq!(sophon.as_deref(), Some("https://example.com/sophon"));
+        let bases = ctx.api_bases().expect("valid overrides resolve");
+        assert_eq!(bases.hyp.as_deref(), Some("http://127.0.0.1:9/hyp"));
+        assert_eq!(bases.sophon.as_deref(), Some("https://example.com/sophon"));
 
         ctx.hyp_base_override = Some(String::new());
         let failure = ctx
@@ -614,9 +628,9 @@ mod tests {
         let mut ctx = crate::test_support::ctx_default(std::path::PathBuf::from("."));
         ctx.hyp_base_env_override = Some(" http://127.0.0.1:9/hyp ".to_string());
         ctx.sophon_base_env_override = Some("https://example.com/sophon".to_string());
-        let (hyp, sophon) = ctx.api_bases().expect("supplied env values resolve");
-        assert_eq!(hyp.as_deref(), Some("http://127.0.0.1:9/hyp"));
-        assert_eq!(sophon.as_deref(), Some("https://example.com/sophon"));
+        let bases = ctx.api_bases().expect("supplied env values resolve");
+        assert_eq!(bases.hyp.as_deref(), Some("http://127.0.0.1:9/hyp"));
+        assert_eq!(bases.sophon.as_deref(), Some("https://example.com/sophon"));
 
         ctx.hyp_base_env_override = Some("garbage".to_string());
         let failure = ctx
@@ -629,10 +643,10 @@ mod tests {
         );
 
         ctx.hyp_base_override = Some("http://127.0.0.1:9/hyp".to_string());
-        let (hyp, _) = ctx
+        let bases = ctx
             .api_bases()
             .expect("a valid flag beside a garbage env value resolves to the flag");
-        assert_eq!(hyp.as_deref(), Some("http://127.0.0.1:9/hyp"));
+        assert_eq!(bases.hyp.as_deref(), Some("http://127.0.0.1:9/hyp"));
     }
 
     /// The numbers are the automation contract, so pin the integer each named

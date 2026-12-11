@@ -2109,9 +2109,9 @@ mod tests {
             ctx.sophon_base_env_override.as_deref(),
             Some("https://example.com/sophon")
         );
-        let (hyp, sophon) = ctx.api_bases().expect("the supplied env values resolve");
-        assert_eq!(hyp.as_deref(), Some("http://127.0.0.1:9/hyp"));
-        assert_eq!(sophon.as_deref(), Some("https://example.com/sophon"));
+        let bases = ctx.api_bases().expect("the supplied env values resolve");
+        assert_eq!(bases.hyp.as_deref(), Some("http://127.0.0.1:9/hyp"));
+        assert_eq!(bases.sophon.as_deref(), Some("https://example.com/sophon"));
 
         asked.set(0);
         let flagged = parse(&[
@@ -2125,9 +2125,12 @@ mod tests {
         assert_eq!(asked.get(), 0, "present flags are not asked about the env");
         assert_eq!(flagged.hyp_base_env_override, None);
         assert_eq!(flagged.sophon_base_env_override, None);
-        let (hyp, sophon) = flagged.api_bases().expect("the flags resolve");
-        assert_eq!(hyp.as_deref(), Some("http://127.0.0.1:9/flagged-hyp"));
-        assert_eq!(sophon.as_deref(), Some("http://127.0.0.1:9/flagged-sophon"));
+        let bases = flagged.api_bases().expect("the flags resolve");
+        assert_eq!(bases.hyp.as_deref(), Some("http://127.0.0.1:9/flagged-hyp"));
+        assert_eq!(
+            bases.sophon.as_deref(),
+            Some("http://127.0.0.1:9/flagged-sophon")
+        );
     }
 
     /// A present-but-invalid supplied env value is a usage error naming the
@@ -2158,8 +2161,12 @@ mod tests {
             let ctx = parse(&[flag, "http://127.0.0.1:9/hyp"])
                 .into_ctx(&source)
                 .expect("a valid flag beside an invalid env value is not refused for it");
-            let (hyp, sophon) = ctx.api_bases().expect("the flagged endpoint resolves");
-            let resolved = if var == "GIRPR_HYP_BASE" { hyp } else { sophon };
+            let bases = ctx.api_bases().expect("the flagged endpoint resolves");
+            let resolved = if var == "GIRPR_HYP_BASE" {
+                bases.hyp
+            } else {
+                bases.sophon
+            };
             assert_eq!(resolved.as_deref(), Some("http://127.0.0.1:9/hyp"), "{var}");
         }
     }

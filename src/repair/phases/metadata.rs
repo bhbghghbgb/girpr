@@ -22,7 +22,7 @@ use tokio::task::JoinError;
 
 #[cfg(test)]
 use crate::config::RunExit;
-use crate::config::{RunCtx, RunFailure};
+use crate::config::{ApiBases, RunCtx, RunFailure};
 use crate::hyp::{ChunkBuild, GameBranchPackage, GameConfig, HypClient, production_bases};
 use crate::util;
 
@@ -64,7 +64,7 @@ pub struct Meta {
 /// exit class here instead of becoming a metadata failure. The production
 /// defaults and the client construction are internal failures — metadata.
 fn hyp_client_for(ctx: &RunCtx) -> Result<HypClient, RunFailure> {
-    let (hyp, sophon) = ctx.api_bases()?;
+    let ApiBases { hyp, sophon } = ctx.api_bases()?;
     let (default_hyp, default_sophon) =
         production_bases(ctx.biz.endpoints().0).map_err(RunFailure::metadata)?;
     let backoff = ctx.backoff.clone();

@@ -15,8 +15,9 @@
 //!
 //! The binary is the product, so the library exposes one deliberate seam:
 //!
-//! - [`run`] — the whole pipeline, and its configuration ([`RunCtx`]) and
-//!   typed failure ([`RunFailure`]);
+//! - [`run`] — the whole pipeline, and its configuration ([`RunCtx`], the
+//!   [`ApiBases`] its endpoint resolution returns) and typed failure
+//!   ([`RunFailure`]);
 //! - [`Summary`], the types its public fields name ([`SummaryFlags`], [`Meter`],
 //!   [`Ceiling`]), [`OutputFormat`], [`Record`], [`emit`](fn@emit) and
 //!   [`summary_record`] — the run counters and the stdout automation contract;
@@ -91,7 +92,7 @@ pub use girpr_log;
 
 pub use biz::Biz;
 pub use cli::{Args, is_audio_none, normalize_audio_lang, parse_audio_selection};
-pub use config::{RunCtx, RunExit, RunFailure};
+pub use config::{ApiBases, RunCtx, RunExit, RunFailure};
 pub use girpr_log::Level;
 pub use girpr_report::{
     Ceiling, Outcome, OutputFormat, Record, Summary, SummaryFlags, emit, summary_record,
