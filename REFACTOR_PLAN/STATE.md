@@ -208,7 +208,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | SW-3 | After checkpoint 14 | done | Zero build/clippy/doc warnings (50 packages); 6 private-items doc links fixed doc-only; full nextest 2734 passed, 8 skipped |
 | SW-4 | After checkpoint 19 | done | Zero warnings all gates incl. private-items doc and per-crate all-features (51 packages); one test-only temp-guard leak fix committed and verified; full nextest 2748 passed |
 | SW-5 | After checkpoint 25 | done | Zero warnings all gates incl. private-items doc (fresh recompile, 51 packages); full nextest 2743 passed, FU-29 no recurrence; no commits |
-| SW-F | Final (checkpoint 32 / follow-ups phase) | pending | |
+| SW-F | Final (checkpoint 32 / follow-ups phase) | done | Zero warnings all gates incl. private-items doc (51 packages, fresh recompile); manual-tests --locked passes; full nextest 2751 passed; FU-29 passed its evidence gate (no recurrence); no commits |
 
 ## Follow-ups
 
