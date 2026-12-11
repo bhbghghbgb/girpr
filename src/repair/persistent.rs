@@ -37,28 +37,79 @@ use crate::config::{RunCtx, RunFailure};
 use crate::retry::BackoffPolicy;
 use crate::util;
 
+/// Why an injected [`DispatchOverride`] failed the query.
+///
+/// The seam exists so a test can model any dispatcher-side failure — a
+/// decoder refusal, a transport failure, a version disagreement — in its
+/// established wording. This carries that account verbatim: its `Display`
+/// is the message itself, so the pinned `dispatcher query failed:` prefix
+/// [`dispatch_failure`] adds renders exactly what the string form carried,
+/// while the seam's return type names the failure it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DispatchOverrideError {
+    message: String,
+}
+
+impl DispatchOverrideError {
+    /// An override failure carrying `message` as its whole account.
+    pub fn new(message: impl Into<String>) -> Self {
+        DispatchOverrideError {
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for DispatchOverrideError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for DispatchOverrideError {}
+
+impl From<String> for DispatchOverrideError {
+    fn from(message: String) -> Self {
+        DispatchOverrideError::new(message)
+    }
+}
+
+impl From<&str> for DispatchOverrideError {
+    fn from(message: &str) -> Self {
+        DispatchOverrideError::new(message)
+    }
+}
+
 /// The closure behind [`DispatchOverride`].
-type DispatchOverrideFn =
-    Arc<dyn Fn(Region, &str) -> std::result::Result<DispatchInfo, String> + Send + Sync>;
+type DispatchOverrideFn = Arc<
+    dyn Fn(Region, &str) -> std::result::Result<DispatchInfo, DispatchOverrideError> + Send + Sync,
+>;
 
 /// A test-only replacement for the dispatcher query.
 ///
 /// The product path always leaves this `None` and calls the real provider. A
 /// test supplies a closure that returns either a canned [`DispatchInfo`] whose
-/// descriptor URLs name its loopback origin, or an error string modelling a
-/// decoder/transport failure. It is a value on `RunCtx` rather than global
-/// state, so a run's behaviour is fully determined by its own configuration.
+/// descriptor URLs name its loopback origin, or a [`DispatchOverrideError`]
+/// modelling a decoder/transport failure. It is a value on `RunCtx` rather
+/// than global state, so a run's behaviour is fully determined by its own
+/// configuration.
 #[derive(Clone)]
 pub struct DispatchOverride(DispatchOverrideFn);
 
 impl DispatchOverride {
     pub fn new(
-        f: impl Fn(Region, &str) -> std::result::Result<DispatchInfo, String> + Send + Sync + 'static,
+        f: impl Fn(Region, &str) -> std::result::Result<DispatchInfo, DispatchOverrideError>
+        + Send
+        + Sync
+        + 'static,
     ) -> Self {
         Self(Arc::new(f))
     }
 
-    fn query(&self, biz: Region, latest: &str) -> std::result::Result<DispatchInfo, String> {
+    fn query(
+        &self,
+        biz: Region,
+        latest: &str,
+    ) -> std::result::Result<DispatchInfo, DispatchOverrideError> {
         (self.0)(biz, latest)
     }
 }
@@ -684,6 +735,15 @@ mod tests {
             "{failure:#}"
         );
         assert!(format!("{failure:#}").contains("bad seed"), "{failure:#}");
+        // The override seam renders its message verbatim under the same
+        // prefix, so typing its return changed no observable wording.
+        let override_failure = dispatch_failure(DispatchOverrideError::new("bad seed for 7.2.0"));
+        assert_eq!(override_failure.exit_code, RunExit::Metadata);
+        assert_eq!(
+            format!("{override_failure:#}"),
+            format!("{failure:#}"),
+            "a typed override failure renders exactly as its string did"
+        );
     }
 
     /// A lost dispatcher-query task keeps the pinned prefix and the metadata

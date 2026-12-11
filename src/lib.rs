@@ -150,7 +150,7 @@ pub mod test_support {
 
     pub use crate::hyp::terminal_retcode;
     pub use crate::repair::diagnostics::RepairDiagnostics;
-    pub use crate::repair::persistent::DispatchOverride;
+    pub use crate::repair::persistent::{DispatchOverride, DispatchOverrideError};
     pub use crate::repair::scope::Limits;
     pub use crate::report::{Record, summary_record};
     pub use crate::retry::BackoffPolicy;
@@ -280,7 +280,7 @@ pub mod test_support {
 
     /// A dispatcher override that fails the query, for the exit-2 contract.
     pub fn failing_dispatch_override(message: &'static str) -> DispatchOverride {
-        DispatchOverride::new(move |_, _| Err(message.to_owned()))
+        DispatchOverride::new(move |_, _| Err(DispatchOverrideError::new(message)))
     }
 
     /// Drain the structured decisions the most recent in-process run on this
