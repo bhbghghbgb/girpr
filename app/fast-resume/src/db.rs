@@ -306,6 +306,28 @@ fn validate(db: &StateDb) -> crate::Result<ValidatedRecord> {
     })
 }
 
+/// Whether all three tables already exist in `db`, from one read transaction.
+/// A missing table reports `false` rather than an error — the caller creates
+/// it — while any other failure to open a table is corruption, worded and
+/// classified exactly as the creating transaction worded it.
+fn tables_exist(db: &Database) -> crate::Result<bool> {
+    let txn = db
+        .begin_read()
+        .map_err(|e| StateError::Corrupt(format!("begin state create: {e}")))?;
+    for (definition, name) in [
+        (META_TBL, "meta"),
+        (FILES_TBL, "files"),
+        (MANIFESTS_TBL, "manifests"),
+    ] {
+        match txn.open_table(definition) {
+            Ok(_) => {}
+            Err(TableError::TableDoesNotExist(_)) => return Ok(false),
+            Err(e) => return Err(corrupt(&format!("create {name} table"), e)),
+        }
+    }
+    Ok(true)
+}
+
 impl StateDb {
     /// Open an existing record read-only and validate it, returning the
     /// decoded contents the validation read alongside the handle.
@@ -368,25 +390,34 @@ impl StateDb {
             .create(&path)
             .map_err(|e| map_db_error("create resume state", e))?;
         // All three tables are touched in one committed transaction: a fresh
-        // file has the same shape as one that has already recorded rows.
-        let mut txn = db
-            .begin_write()
-            .map_err(|e| StateError::Corrupt(format!("begin state create: {e}")))?;
-        txn.set_durability(Durability::Immediate)
-            .map_err(|e| StateError::Corrupt(format!("set state durability: {e}")))?;
-        {
-            let _ = txn
-                .open_table(META_TBL)
-                .map_err(|e| corrupt("create meta table", e))?;
-            let _ = txn
-                .open_table(FILES_TBL)
-                .map_err(|e| corrupt("create files table", e))?;
-            let _ = txn
-                .open_table(MANIFESTS_TBL)
-                .map_err(|e| corrupt("create manifests table", e))?;
+        // file has the same shape as one that has already recorded rows. A
+        // file that already has all three tables skips that transaction:
+        // opening the existing tables changes nothing, and every commit this
+        // crate has ever made is already durable, so there is no committed
+        // state an empty commit could flush. Only a file missing a table —
+        // fresh, or from before a table existed — takes the creating
+        // transaction. The exclusive sidecar is held throughout, so the
+        // probe and the transaction cannot interleave with another writer.
+        if !tables_exist(&db)? {
+            let mut txn = db
+                .begin_write()
+                .map_err(|e| StateError::Corrupt(format!("begin state create: {e}")))?;
+            txn.set_durability(Durability::Immediate)
+                .map_err(|e| StateError::Corrupt(format!("set state durability: {e}")))?;
+            {
+                let _ = txn
+                    .open_table(META_TBL)
+                    .map_err(|e| corrupt("create meta table", e))?;
+                let _ = txn
+                    .open_table(FILES_TBL)
+                    .map_err(|e| corrupt("create files table", e))?;
+                let _ = txn
+                    .open_table(MANIFESTS_TBL)
+                    .map_err(|e| corrupt("create manifests table", e))?;
+            }
+            txn.commit()
+                .map_err(|e| StateError::Corrupt(format!("commit state create: {e}")))?;
         }
-        txn.commit()
-            .map_err(|e| StateError::Corrupt(format!("commit state create: {e}")))?;
         Ok(Self {
             handle: Handle::Writable(db),
             lock,
@@ -1009,5 +1040,86 @@ mod tests {
                 digest: "build=7".into(),
             }]
         );
+    }
+
+    /// A bare `open_create` on a fresh file creates all three tables, so a
+    /// validated open fails on the missing meta rows rather than on a
+    /// missing table; reopening the record afterwards preserves its rows.
+    #[test]
+    fn open_create_creates_the_tables_once_and_reopening_preserves_rows() {
+        let fixture = Fixture::new("create_once");
+        drop(StateDb::open_create(&fixture.0).unwrap());
+        match StateDb::open_existing(&fixture.0) {
+            Err(StateError::Corrupt(message)) => {
+                assert!(message.contains("no meta row"), "{message}")
+            }
+            Err(e) => panic!("expected Corrupt on missing meta rows, got {e:?}"),
+            Ok(_) => panic!("expected Corrupt on missing meta rows, got Ok"),
+        }
+
+        let mut db = StateDb::open_create(&fixture.0).unwrap();
+        seed(&mut db);
+        {
+            let mut w = db.begin_write().unwrap();
+            w.put_file(
+                "a",
+                crate::VerifiedRow {
+                    rec: crate::VerifiedRec {
+                        size: 1,
+                        mtime_ns: -9,
+                    },
+                    subsystem: "en-us".into(),
+                },
+            )
+            .unwrap();
+            w.commit().unwrap();
+        }
+        drop(db);
+
+        let db = StateDb::open_create(&fixture.0).unwrap();
+        assert_eq!(
+            db.snapshot_files().unwrap(),
+            vec![(
+                "a".into(),
+                crate::VerifiedRow {
+                    rec: crate::VerifiedRec {
+                        size: 1,
+                        mtime_ns: -9,
+                    },
+                    subsystem: "en-us".into(),
+                }
+            )]
+        );
+        assert!(db.snapshot_manifests().unwrap().is_empty());
+        drop(db);
+        let (_db, validated) = StateDb::open_existing_validated(&fixture.0).unwrap();
+        assert_eq!(validated.meta.session_end_ns, 123);
+    }
+
+    /// A record missing one table — the shape from before that table
+    /// existed — gains the missing table empty from `open_create`, with its
+    /// existing tables untouched.
+    #[test]
+    fn open_create_adds_a_missing_table_without_touching_rows() {
+        let fixture = Fixture::new("missing_manifests");
+        {
+            let db = builder().create(state_path(&fixture.0)).unwrap();
+            let txn = db.begin_write().unwrap();
+            {
+                let _ = txn.open_table(META_TBL).unwrap();
+                let _ = txn.open_table(FILES_TBL).unwrap();
+            }
+            txn.commit().unwrap();
+        }
+
+        let mut db = StateDb::open_create(&fixture.0).unwrap();
+        assert!(
+            db.snapshot_manifests().unwrap().is_empty(),
+            "the missing manifests table was created empty"
+        );
+        seed(&mut db);
+        drop(db);
+        let (_db, validated) = StateDb::open_existing_validated(&fixture.0).unwrap();
+        assert_eq!(validated.meta.session_end_ns, 123);
     }
 }
