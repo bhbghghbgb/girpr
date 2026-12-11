@@ -36,7 +36,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 06 | Recorder-gate and fail-fast-fold helpers | F4C, F4D | done | Reviewed and accepted as-is; interleave change and test-seam non-migration confirmed sound |
 | 07 | Endpoint-pair and bounded-range helpers | F4G | done | Reviewed and accepted as-is; re-validation preserved |
 | 08 | Unify the write-charge pair behind one guard | F4B | done | Reviewed; per-arm refund/refusal verified identical, one doc fix in review |
-| 09 | Unify the three-site publish skeleton | F4H | pending | Careful: partial unify only |
+| 09 | Unify the three-site publish skeleton | F4H | pending review | Helper + 3 sites done; excluded look-alikes untouched; deviations for review |
 | 10 | Sink util-counter into the report crate | F6 | pending | |
 | 11 | Merge exit and value-ranges into the cli leaf | F6 | pending | |
 | 12 | Merge retry-driver into the retry leaf | F6 | pending | |
@@ -132,3 +132,4 @@ commit references, spawning-mechanism notes, or machine-local data
 | FU-10 | 07 | Make validate_endpoint_base and endpoint_from_env_value private (fn): only remaining callers are endpoint_pair and in-module tests in config.rs; endpoint_pair stays pub(crate) for cli.rs | open |
 | FU-11 | 06 review | The file/mod.rs test driver still duplicates recorder/fail-fast folds; revisit migrating it to production helpers only if that seam is reworked for another reason, not as standalone churn | open |
 | FU-12 | 08 | Consider a download-side guard unifying the download-reservation refusal pair (persistent vs chunk path), mirroring the write-charge guard | dropped | Merged into FU-06: same reserve+stop pair and same gated decision; WriteCharge shape is a template if ever taken |
+| FU-13 | 09 | DECISION: move check_atomic_target into the publish helper for all compare-then-publish callers? That would newly refuse equal-but-unpublishable targets at the exec sites — behavior decision, not a refactor | open |
