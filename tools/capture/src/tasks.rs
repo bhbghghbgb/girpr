@@ -6,4 +6,4 @@
 //! used by the blob fill pass, the request-log write and the run summary
 //! unchanged while the compiled code lives in one crate.
 
-pub(crate) use gircap_http::tasks::{JoinOutcome, join_blocking, join_ordered};
+pub(crate) use gircap_http::tasks::{BlockingJoinError, JoinOutcome, join_blocking, join_ordered};

@@ -21,6 +21,9 @@ futures-util = { workspace = true, default-features = false, features = ["std"] 
 tokio = { workspace = true, default-features = false, features = ["rt"] }
 # The one diagnostic a caught panic emits. The caller's dispatcher applies.
 tracing = { workspace = true }
+# Derive `Display`/`Error` for the blocking-join failure without changing its
+# established wording. Already in the workspace lockfile.
+thiserror = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, default-features = false, features = ["macros", "rt", "time"] }

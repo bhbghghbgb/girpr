@@ -444,7 +444,7 @@ pub async fn capture_with_http(
             emit::write_requests_log(&dir_for_the_pool, &for_the_pool)
         })
         .await
-        .map_err(|e| write_err(&dir, std::io::Error::other(e)))?
+        .map_err(|e| write_err(&dir, std::io::Error::other(e.to_string())))?
         .map_err(|e| write_err(&dir, e))?;
     }
 
@@ -1084,7 +1084,9 @@ fn selfcheck_slug(s: &Selfcheck) -> String {
 /// blob measurement. A cancellation is named as a cancellation, and a panic
 /// keeps the message the writer gave — the failure the operator needs instead
 /// of `task <id> panicked`.
-async fn write_requests_log_on_the_pool<F>(work: F) -> Result<std::io::Result<usize>, String>
+async fn write_requests_log_on_the_pool<F>(
+    work: F,
+) -> Result<std::io::Result<usize>, crate::tasks::BlockingJoinError>
 where
     F: FnOnce() -> std::io::Result<usize> + Send + 'static,
 {
@@ -1214,7 +1216,8 @@ mod tests {
     async fn a_panicking_request_log_task_reports_its_payload() {
         let why = write_requests_log_on_the_pool(|| panic!("request log exploded"))
             .await
-            .expect_err("the blocking task panicked");
+            .expect_err("the blocking task panicked")
+            .to_string();
         assert!(
             why.contains("the request log write task panicked"),
             "the site keeps its label: {why}"

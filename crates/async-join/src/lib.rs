@@ -59,39 +59,118 @@ pub fn panic_text_opt(payload: &(dyn Any + Send)) -> Option<String> {
         .or_else(|| payload.downcast_ref::<String>().cloned())
 }
 
-/// [`panic_text_opt`] with the caller's fallback for a payload with no message.
+/// What a caught panic payload carried: its own message, or the caller's
+/// fallback marking a payload with none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PanicPayload {
+    /// The payload's own message, recovered from the erased box.
+    Message(String),
+    /// Neither `&str` nor `String`: no message to recover, so the caller's
+    /// fallback plus the payload's type identity. A type *name* is not
+    /// recoverable from an erased payload; the `TypeId` is the strongest
+    /// type identity it still carries.
+    Unmarked {
+        /// The caller's fallback wording.
+        fallback: String,
+        /// The payload's `TypeId`, as displayed.
+        payload_type: String,
+    },
+}
+
+impl PanicPayload {
+    fn from_payload(payload: &(dyn Any + Send), fallback: &str) -> Self {
+        match panic_text_opt(payload) {
+            Some(message) => PanicPayload::Message(message),
+            None => PanicPayload::Unmarked {
+                fallback: fallback.to_string(),
+                payload_type: format!("{:?}", payload.type_id()),
+            },
+        }
+    }
+}
+
+impl std::fmt::Display for PanicPayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PanicPayload::Message(message) => f.write_str(message),
+            PanicPayload::Unmarked {
+                fallback,
+                payload_type,
+            } => write!(f, "{fallback} (payload type: {payload_type})"),
+        }
+    }
+}
+
+/// Why a blocking-pool task did not return a value: it panicked, or it was
+/// cancelled. A cancellation is not a panic and must not be reported as one.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum BlockingJoinError {
+    /// The task panicked. `payload` is what the panic carried, recovered
+    /// from the erased box (see [`PanicPayload`]).
+    #[error("the {task} task panicked: {payload}")]
+    Panicked {
+        /// The caller's label for this kind of task.
+        task: String,
+        /// What the panic carried.
+        payload: PanicPayload,
+    },
+    /// The task was cancelled before it returned.
+    #[error("the {task} task was cancelled: {detail}")]
+    Cancelled {
+        /// The caller's label for this kind of task.
+        task: String,
+        /// The runtime's own account of the cancellation.
+        detail: String,
+    },
+}
+
+/// The typed failure of one panicked task, payload recovered.
 ///
-/// A payload that is neither `&str` nor `String` (a `panic_any` payload) has
-/// no message to recover. It is marked with the caller's fallback plus the
-/// payload's [`TypeId`](std::any::TypeId), so it cannot be mistaken for the
-/// plain fallback and two different payload types do not read alike. A type
-/// *name* is not recoverable from an erased payload; the `TypeId` is the
-/// strongest type identity it still carries.
-pub fn panic_text(payload: &(dyn Any + Send), fallback: &str) -> String {
-    panic_text_opt(payload)
-        .unwrap_or_else(|| format!("{fallback} (payload type: {:?})", payload.type_id()))
+/// **The panic's own text is the reason an operator needs.** A payload that
+/// is neither `&str` nor `String` has no message to recover; it is marked
+/// with the caller's fallback plus its type identity (see [`PanicPayload`]).
+pub fn panic_failure(payload: &(dyn Any + Send), wording: &Wording) -> BlockingJoinError {
+    BlockingJoinError::Panicked {
+        task: wording.task.clone(),
+        payload: PanicPayload::from_payload(payload, &wording.fallback),
+    }
 }
 
-/// A caught payload's message with the task label attached.
-pub fn panic_message(payload: &(dyn Any + Send), wording: &Wording) -> String {
-    format!(
-        "the {} task panicked: {}",
-        wording.task,
-        panic_text(payload, &wording.fallback)
-    )
-}
-
-/// The most useful text a [`tokio::task::JoinError`] carries.
+/// The typed failure behind a [`tokio::task::JoinError`].
 ///
 /// **`JoinError`'s `Display` uses the runtime's generic task label, not the
 /// caller's wording, and carries no payload text at all for a non-string
 /// payload.** A cancellation is not a panic and must not be reported as one.
-pub fn join_failure(error: tokio::task::JoinError, wording: &Wording) -> String {
+pub fn join_failure_error(error: tokio::task::JoinError, wording: &Wording) -> BlockingJoinError {
     if !error.is_panic() {
-        return format!("the {} task was cancelled: {error}", wording.task);
+        return BlockingJoinError::Cancelled {
+            task: wording.task.clone(),
+            detail: error.to_string(),
+        };
     }
     let payload = error.into_panic();
-    panic_message(payload.as_ref(), wording)
+    panic_failure(payload.as_ref(), wording)
+}
+
+/// [`PanicPayload::from_payload`] rendered: the payload's own message, or
+/// the caller's fallback marking one with none.
+pub fn panic_text(payload: &(dyn Any + Send), fallback: &str) -> String {
+    PanicPayload::from_payload(payload, fallback).to_string()
+}
+
+/// A caught payload's message with the task label attached.
+pub fn panic_message(payload: &(dyn Any + Send), wording: &Wording) -> String {
+    panic_failure(payload, wording).to_string()
+}
+
+/// The most useful text a [`tokio::task::JoinError`] carries.
+///
+/// This is [`join_failure_error`] rendered. **`JoinError`'s `Display` uses
+/// the runtime's generic task label, not the caller's wording, and carries
+/// no payload text at all for a non-string payload.** A cancellation is not
+/// a panic and must not be reported as one.
+pub fn join_failure(error: tokio::task::JoinError, wording: &Wording) -> String {
+    join_failure_error(error, wording).to_string()
 }
 
 /// What became of one item in a join.
@@ -128,14 +207,14 @@ where
 }
 
 /// Run `work` on the blocking pool, keeping the cause if it does not return.
-pub async fn join_blocking<T, F>(wording: &Wording, work: F) -> Result<T, String>
+pub async fn join_blocking<T, F>(wording: &Wording, work: F) -> Result<T, BlockingJoinError>
 where
     T: Send + 'static,
     F: FnOnce() -> T + Send + 'static,
 {
     match spawn_blocking_with(|| (), work).await {
         Ok(value) => Ok(value),
-        Err(e) => Err(join_failure(e, wording)),
+        Err(e) => Err(join_failure_error(e, wording)),
     }
 }
 
@@ -648,9 +727,39 @@ mod tests {
         let why = join_blocking(&wording(), || panic!("blocking work exploded"))
             .await
             .expect_err("the blocking task panicked");
+        let why = why.to_string();
         assert!(why.contains("blocking work exploded"), "{why}");
         assert!(why.contains("the probe task panicked"), "{why}");
         assert_eq!(join_blocking(&wording(), || 7).await, Ok(7));
+    }
+
+    /// The typed blocking failure renders the wording its string form always
+    /// carried, whole-message: the panic arm verbatim, and a cancellation
+    /// named as one under the caller's label rather than the runtime's.
+    #[tokio::test]
+    async fn every_blocking_join_failure_renders_its_established_wording() {
+        let panicked = join_blocking(&wording(), || panic!("blocking work exploded"))
+            .await
+            .expect_err("the blocking task panicked");
+        assert_eq!(
+            panicked.to_string(),
+            "the probe task panicked: blocking work exploded"
+        );
+
+        let handle = tokio::spawn(std::future::pending::<()>());
+        handle.abort();
+        let cancelled = join_failure_error(
+            handle.await.expect_err("the task was cancelled"),
+            &wording(),
+        )
+        .to_string();
+        // The runtime's own detail names the task by id, which is not a
+        // stable literal; the caller's label and the cancellation are.
+        assert!(
+            cancelled.starts_with("the probe task was cancelled: task ")
+                && cancelled.ends_with(" was cancelled"),
+            "{cancelled}"
+        );
     }
 
     #[tokio::test]

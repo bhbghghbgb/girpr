@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use girpr_async_join::{DEFAULT_FALLBACK, Wording};
 
-pub use girpr_async_join::JoinOutcome;
+pub use girpr_async_join::{BlockingJoinError, JoinOutcome};
 
 fn wording(task: &str) -> Wording {
     Wording::new(task, DEFAULT_FALLBACK)
@@ -61,7 +61,7 @@ where
 /// `work` is a parameter rather than a concrete closure so a test can drive the
 /// panic arm: no input makes the real blob measurement or request-log write
 /// panic on demand.
-pub async fn join_blocking<T, F>(task: &str, work: F) -> Result<T, String>
+pub async fn join_blocking<T, F>(task: &str, work: F) -> Result<T, BlockingJoinError>
 where
     T: Send + 'static,
     F: FnOnce() -> T + Send + 'static,
@@ -141,7 +141,8 @@ mod tests {
     async fn a_panicking_blocking_task_reports_its_payload() {
         let why = join_blocking("measure", || panic!("blocking work exploded"))
             .await
-            .expect_err("the blocking task panicked");
+            .expect_err("the blocking task panicked")
+            .to_string();
         assert!(why.contains("blocking work exploded"), "{why}");
         assert!(why.contains("the measure task panicked"), "{why}");
     }

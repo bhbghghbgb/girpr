@@ -1195,6 +1195,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "futures-util",
+ "thiserror",
  "tokio",
  "tracing",
 ]
