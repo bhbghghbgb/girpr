@@ -1,0 +1,101 @@
+# Optimization orchestration — state
+
+Committed checklist state. The orchestrator is the only writer, in separate STATE-only commits (task -> `pending review` right after its implementer returns; batch outcomes after each checkpoint review). Statuses: `todo` · `pending review` · `done` · `skipped` (stale/blocked premise, reason noted) · `reverted` (reviewer undid it; not retried unless a triaged follow-up re-scopes it) · `blocked` (needs a decision; question in persistent notes).
+
+Standing context (full text in ORCHESTRATION.md): never run the built girpr binary with the repo root or `.` as `--game-path` — fresh temp directory only, `git status` before/after, and if game artifacts unexpectedly appear at the repo root, stop the writer and record it under Persistent notes. No session mechanics/identifiers, dates, machine data, or change-history narration in this file. Implementation must not reference this directory or the research report; both are deleted at the end.
+
+## Tasks (execution order; dependencies noted in each task file)
+
+| # | Task | Status | Note |
+|---|---|---|---|
+| 1 | [T1](tasks/T1-girsync-gate-timeout.md) | todo | |
+| 2 | [R3](tasks/R3-larger-copy-pieces.md) | todo | |
+| 3 | [R2](tasks/R2-buffered-download-writes.md) | todo | |
+| 4 | [R8](tasks/R8-purge-double-sort.md) | todo | |
+| 5 | [R1](tasks/R1-persistent-hotfix-io.md) | todo | |
+| 6 | [R6](tasks/R6-contained-join-root-reuse.md) | todo | |
+| 7 | [R7](tasks/R7-check-only-persistent-parallel.md) | todo | |
+| 8 | [B1](tasks/B1-reqwest-features.md) | todo | |
+| 9 | [B2](tasks/B2-prost-generated-code.md) | todo | |
+| 10 | [B4a](tasks/B4a-async-trait-and-tracing-attrs.md) | todo | |
+| 11 | [T2](tasks/T2-test-binary-grouping.md) | todo | |
+| 12 | [T3](tasks/T3-buffered-sibling-gates.md) | todo | |
+| 13 | [T4](tasks/T4-overlap-arrival-gates.md) | todo | |
+| 14 | [T5](tasks/T5-paused-clock-sleeps.md) | todo | |
+| 15 | [T6](tasks/T6-cli-contract-in-process.md) | todo | |
+| 16 | [T7](tasks/T7-mockserver-manifest-length.md) | todo | |
+| 17 | [R11](tasks/R11-audio-move-byte-compare.md) | todo | |
+| 18 | [R9](tasks/R9-fast-resume-snapshot-reuse.md) | todo | |
+| 19 | [R10](tasks/R10-plan-clone-range-checks.md) | todo | |
+| 20 | [R12](tasks/R12-minor-cpu-repetitions.md) | todo | |
+| 21 | [R5](tasks/R5-pathroot-join-allocation.md) | todo | |
+| 22 | [R4](tasks/R4-default-concurrency-product.md) | todo | |
+| 23 | [B4b](tasks/B4b-remaining-proc-macros.md) | todo | |
+| 24 | [B5](tasks/B5-duplicate-version-edges.md) | todo | |
+| 25 | [B7](tasks/B7-bench-gate-and-profile.md) | todo | |
+| 26 | [B9](tasks/B9-small-fry-manifest-trims.md) | todo | |
+| 27 | [B10](tasks/B10-feature-unification-trial.md) | todo | |
+| 28 | [B6](tasks/B6-sole-source-parsers.md) | todo | |
+| 29 | [T8](tasks/T8-fetch-origin-dedup.md) | todo | |
+| 30 | [T9](tasks/T9-python-gate-shared-bundle.md) | todo | |
+| 31 | [T10](tasks/T10-nextest-terminate-after.md) | todo | |
+| 32 | [D2](tasks/D2-verbatim-boilerplate.md) | todo | |
+| 33 | [D9](tasks/D9-template-rationales.md) | todo | |
+| 34 | [D8](tasks/D8-long-function-docs.md) | todo | |
+| 35 | [D4](tasks/D4-module-maps.md) | todo | |
+| 36 | [D1](tasks/D1-root-manifest-essays.md) | todo | |
+| 37 | [D7](tasks/D7-crate-doc-headers.md) | todo | |
+| 38 | [D3](tasks/D3-manifest-boundary-essays.md) | todo | |
+| 39 | [D5](tasks/D5-readme-sections.md) | todo | |
+| 40 | [D10](tasks/D10-bridge-spec-dedup.md) | todo | |
+| 41 | [D6](tasks/D6-docs03-docs02.md) | todo | |
+| 42 | [D11](tasks/D11-description-fields.md) | todo | |
+
+## Review checkpoints
+
+| Checkpoint | Tasks | Status |
+|---|---|---|
+| 1 — quick wins + 30 s test fix | T1, R3, R2, R8 | todo |
+| 2 — persistent hotfix core | R1, R6, R7 | todo |
+| 3 — reqwest trim (large alone) | B1 | todo |
+| 4 — prost codegen + macro trim | B2, B4a | todo |
+| 5 — test grouping (large alone) | T2 | todo |
+| 6 — gated/arrival test proofs | T3, T4 | todo |
+| 7 — paused clocks + CLI spawns + fixture start | T5, T6, T7 | todo |
+| 8 — remaining runtime | R11, R9, R10, R12, R5 | todo |
+| 9 — concurrency default decision (alone) | R4 | todo |
+| 10 — remaining build + parser investigation | B4b, B5, B7, B9, B10, B6 | todo |
+| 11 — test hygiene remainder | T8, T9, T10 | todo |
+| 12 — mechanical docs | D2, D9 | todo |
+| 13 — stale-doc fixes + module maps | D8, D4 | todo |
+| 14 — manifest essays + crate headers | D1, D7 | todo |
+| 15 — per-crate manifest essays (large alone) | D3 | todo |
+| 16 — README sections (large alone) | D5 | todo |
+| 17 — spec dedup | D10, D6 | todo |
+| 18 — optional descriptions + final review | D11 | todo |
+
+## Follow-ups
+
+Unevaluated suggestions land here verbatim-short from implementer/reviewer returns; dispositions are set only by checkpoint review or triage. Format: `- [follow-up] <one-line technical suggestion> (from: <task/checkpoint id>; disposition: unevaluated | accepted | rejected | deferred — <one-line reason>)`. Triage batches accepted items before any is implemented.
+
+- (none yet)
+
+## Warnings sweeps
+
+- [ ] Periodic sweep (after a checkpoint whose batch touched manifests/features/profiles, or when a session reports new warnings)
+- [ ] Final sweep before finishing (mandatory)
+
+Leftovers deliberately kept (with reason) go under Persistent notes.
+
+## Flaky tests
+
+Format: `- [flaky] <test name> — <symptom/evidence> (status: recorded | investigating | fixed | environmental-only — <conclusion>)`. Pre-existing flakes are in scope and fixed independently.
+
+- (none recorded yet)
+
+## Persistent notes
+
+Durable technical context only (skip/revert reasons worth keeping, premise corrections, blocked questions, sweep leftovers, game-artifact incidents). No dates, session identifiers, machine data, or history narration.
+
+- (none yet)
+
