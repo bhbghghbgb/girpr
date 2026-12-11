@@ -13,7 +13,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 3 | [R2](tasks/R2-buffered-download-writes.md) | done | |
 | 4 | [R8](tasks/R8-purge-double-sort.md) | done | |
 | 5 | [R1](tasks/R1-persistent-hotfix-io.md) | pending review | |
-| 6 | [R6](tasks/R6-contained-join-root-reuse.md) | todo | |
+| 6 | [R6](tasks/R6-contained-join-root-reuse.md) | pending review | |
 | 7 | [R7](tasks/R7-check-only-persistent-parallel.md) | todo | |
 | 8 | [B1](tasks/B1-reqwest-features.md) | todo | |
 | 9 | [B2](tasks/B2-prost-generated-code.md) | todo | |
@@ -84,6 +84,9 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] If a future task measures download throughput, revisit the sink buffer size (e.g. 1 MiB) (from: R2; disposition: deferred — 512 KiB matches the established COPY_BUF precedent; nothing measured suggests it is insufficient)
 - [follow-up] Dropping the post-publish re-read on the rename path (plus the after_publish seam, its three tests, and the "mandatory re-read" doc wording) would save one more read on repaired/absent assets — deliberate contract decision (from: R1; disposition: unevaluated)
 - [follow-up] Threading an "already checked" flag from the execute half to skip the inner intact check would save one more (mostly page-cache) read per corrupt asset, at the cost of the concurrent-publish TOCTOU defence (from: R1; disposition: unevaluated)
+- [follow-up] download_one could accept ctx.file.root from jobs dispatch and join via the root; benefit small next to network/dual-hash work (from: R6; disposition: unevaluated)
+- [follow-up] Post-phase publish_bytes still calls contained_join per mirror/marker; threading the root through post::run is a wider signature change (from: R6; disposition: unevaluated)
+- [follow-up] persistent::mirrored_expected_rels does three standalone joins — negligible, probably not worth threading (from: R6; disposition: unevaluated)
 
 ## Warnings sweeps
 
