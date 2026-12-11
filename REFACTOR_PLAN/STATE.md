@@ -114,7 +114,9 @@ commit references, spawning-mechanism notes, or machine-local data
   final sweep (FU-29 evidence gate), final review, cleanup.
   Operator-decision FUs (05/06/09/13/15/18) stay open across the
   phase for the final report; FU-18's timing is now post-task-36
-  (task 36 kept all shim tests, deciding nothing).
+  (task 36 kept all shim tests, deciding nothing). Batches D (FU-CP1),
+  V (FU-CP2) and S (FU-CP3) implemented and review-accepted; next is
+  SW-F, then final review, then cleanup.
 
 ## Tasks
 
