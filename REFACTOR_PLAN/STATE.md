@@ -41,7 +41,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 11 | Merge exit and value-ranges into the cli leaf | F6 | done | Reviewed and accepted as-is; minimal lockfile correction ratified |
 | 12 | Merge retry-driver into the retry leaf | F6 | done | Reviewed; consumer-superset deviation ratified, one docs fix in review |
 | 13 | Make the app/ vs crates/ directory convention honest | F6 | pending review | Move outcome: util-path and util-ini relocated to crates/ |
-| 14 | Delete duplicated test copies (hyp-wire, async-join smoke) | F12 | pending | Tests only |
+| 14 | Delete duplicated test copies (hyp-wire, async-join smoke) | F12 | pending review | Tests-only deletions done; two micro-assertions and one fits-i64 test retained for review |
 | 15 | Split repair/mod.rs into plan and execute modules | F3 | pending | Move-only |
 | 16 | Split repair/session.rs along its concern seams | F3 | pending | Move-only |
 | 17 | Split repair/file/temp.rs | F3 | pending | Move-only |
@@ -136,3 +136,5 @@ commit references, spawning-mechanism notes, or machine-local data
 | FU-14 | 12 | Audit and possibly remove apparently unused girpr-retry dependencies in root and capture manifests (no code use found); verify with unused-dependency check first; own change with minimal lockfile updates, not folded into merges | open |
 | FU-15 | 13 | DECISION: should app/line-reader follow crates/util-ini to crates/ (now the only crates-to-app directory edge, graph unchanged) or stay girpr-only in app/? | open |
 | FU-16 | 13 | Docs smallprint: capture spec shared-leaf enumeration omits util-ini/util-path entries; stale 'counter crates' comment in the moved ini manifest | open |
+| FU-17 | 14 | Relocate the fits-in-i64 From<u64> test (only coverage of that branch) into the hyp-wire leaf, optionally with the two micro-assertions; then remaining duplicated gircap IntOrStr tests can drop | open |
+| FU-18 | 14 | Decide separately whether remaining gircap-http shim scenario tests (outside the slated pair) still earn their keep as wiring smoke | open |
