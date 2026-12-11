@@ -69,7 +69,7 @@ pub(super) struct Applier<'a> {
     /// same document rather than two printers that must agree.
     pub report: &'a Report,
     /// The resolved test hooks, read by the copy phase (failure/gate/commit)
-    /// and carried down to [`super::copy::copy_one`]. A reference so every
+    /// and carried down to [`copy::copy_one`]. A reference so every
     /// rayon worker sees the same value without a second resolution.
     pub hooks: &'a TestHooks,
 }
