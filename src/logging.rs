@@ -14,7 +14,7 @@
 //!   this program or another crate) still applies.
 //! - The file is filtered by `--log-file-level`, which defaults to `debug` in
 //!   a debug build and `info` in a release build (see
-//!   [`girpr_log::default_file_level`]). The two levels are separate because
+//!   [`girpr_log::plan::default_file_level`]). The two levels are separate because
 //!   they answer separate questions: the console is for the person watching,
 //!   the file is for the person reading it afterwards. A shipped binary keeps
 //!   per-chunk lines off by default; `--log-file-level debug` (or `trace`)

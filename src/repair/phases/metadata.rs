@@ -88,7 +88,7 @@ fn hyp_client_for(ctx: &RunCtx) -> Result<HypClient, RunFailure> {
     built.map_err(RunFailure::metadata)
 }
 
-/// Define the variants and the exhaustive list together, so [`LocalRead::ALL`]
+/// Define the variants and the exhaustive list together, so `LocalRead::ALL`
 /// cannot drift from the enum: adding a name here adds it to both.
 macro_rules! local_reads {
     ($($variant:ident),+ $(,)?) => {
