@@ -1051,6 +1051,7 @@ impl WriteCharge {
     /// figure may keep them — and still trips it.
     pub(super) fn charge(&self, n: u64) -> Result<(), WriteChargeRefusal> {
         self.reserve(n)?;
+        // Not `settle`: the give-back below must precede the stop.
         if self.summary.note_write_bytes(n) {
             return Ok(());
         }
@@ -1082,8 +1083,8 @@ impl WriteCharge {
 /// The **verified** ceiling (`--max-verified-write-bytes`) is checked here,
 /// where the bytes are settled: the figure is only known once the source has
 /// passed its gate, so this is the earliest the question can be asked. The
-/// bytes are counted either way — the write happened — and the stop is the
-/// caller's.
+/// bytes are counted either way — the write happened — and the guard trips
+/// the stop; this helper only reports the refusal.
 fn note_write(ctx: &FileCtx, writes: &mut FileWrites, n: u64) -> Result<()> {
     writes.settled += n;
     // The bytes have landed, so a verified refusal keeps the settle it
