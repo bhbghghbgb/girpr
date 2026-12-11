@@ -977,47 +977,47 @@ mod m5_matrix {
 
     pub(super) fn cases() {
         // Consolidated pure cases; each label names an original case.
-        crate::check_case(
+        super::check_case(
             "every_class_picks_the_cheapest_candidate_the_spec_records",
             every_class_picks_the_cheapest_candidate_the_spec_records,
         );
-        crate::check_case(
+        super::check_case(
             "greedy_admission_captures_the_expected_file_per_class",
             greedy_admission_captures_the_expected_file_per_class,
         );
-        crate::check_case(
+        super::check_case(
             "the_class_with_no_candidate_is_recorded_as_unavailable_not_dropped",
             the_class_with_no_candidate_is_recorded_as_unavailable_not_dropped,
         );
-        crate::check_case(
+        super::check_case(
             "the_matrix_comes_out_in_required_order",
             the_matrix_comes_out_in_required_order,
         );
-        crate::check_case(
+        super::check_case(
             "per_class_two_under_a_tight_ceiling_tags_the_second_over_budget",
             per_class_two_under_a_tight_ceiling_tags_the_second_over_budget,
         );
-        crate::check_case(
+        super::check_case(
             "the_ceiling_boundary_is_exact_at_every_setting",
             the_ceiling_boundary_is_exact_at_every_setting,
         );
-        crate::check_case(
+        super::check_case(
             "a_named_file_is_captured_once_and_covers_the_class_it_answers",
             a_named_file_is_captured_once_and_covers_the_class_it_answers,
         );
-        crate::check_case(
+        super::check_case(
             "a_named_degenerate_path_is_recorded_as_unscored",
             a_named_degenerate_path_is_recorded_as_unscored,
         );
-        crate::check_case(
+        super::check_case(
             "the_candidates_document_lists_every_path_once_with_its_classes",
             the_candidates_document_lists_every_path_once_with_its_classes,
         );
-        crate::check_case(
+        super::check_case(
             "the_capture_id_suffix_counts_within_the_class",
             the_capture_id_suffix_counts_within_the_class,
         );
-        crate::check_case(
+        super::check_case(
             "an_unavailable_class_is_recorded_and_never_pretends_to_be_a_failure",
             an_unavailable_class_is_recorded_and_never_pretends_to_be_a_failure,
         );
@@ -1271,27 +1271,27 @@ mod m6_chunk_store {
 
     pub(super) fn cases() {
         // Consolidated pure cases; each label names an original case.
-        crate::check_case(
+        super::check_case(
             "the_measured_pair_needs_five_distinct_chunks",
             the_measured_pair_needs_five_distinct_chunks,
         );
-        crate::check_case(
+        super::check_case(
             "the_shared_chunk_is_retained_for_both_sides_and_fetched_for_neither",
             the_shared_chunk_is_retained_for_both_sides_and_fetched_for_neither,
         );
-        crate::check_case(
+        super::check_case(
             "the_same_offset_with_new_bytes_is_not_a_reuse",
             the_same_offset_with_new_bytes_is_not_a_reuse,
         );
-        crate::check_case(
+        super::check_case(
             "no_chunk_blobs_records_the_plan_and_measures_nothing",
             no_chunk_blobs_records_the_plan_and_measures_nothing,
         );
-        crate::check_case(
+        super::check_case(
             "every_blob_has_the_path_m7_and_m9_will_read",
             every_blob_has_the_path_m7_and_m9_will_read,
         );
-        crate::check_case(
+        super::check_case(
             "the_projected_download_matches_the_measured_chunk_bytes",
             the_projected_download_matches_the_measured_chunk_bytes,
         );
@@ -1587,19 +1587,19 @@ mod m7_assembly {
 
     pub(super) fn cases() {
         // Consolidated pure cases; each label names an original case.
-        crate::check_case(
+        super::check_case(
             "the_measured_pair_is_green_on_a7_through_a12",
             the_measured_pair_is_green_on_a7_through_a12,
         );
-        crate::check_case(
+        super::check_case(
             "the_measured_patch_reuses_one_chunk_and_fetches_two",
             the_measured_patch_reuses_one_chunk_and_fetches_two,
         );
-        crate::check_case(
+        super::check_case(
             "the_chunk_at_the_same_offset_with_new_bytes_is_fetched_not_reused",
             the_chunk_at_the_same_offset_with_new_bytes_is_fetched_not_reused,
         );
-        crate::check_case(
+        super::check_case(
             "the_patch_flow_byte_equals_the_direct_new_assembly_on_the_measured_pair",
             the_patch_flow_byte_equals_the_direct_new_assembly_on_the_measured_pair,
         );

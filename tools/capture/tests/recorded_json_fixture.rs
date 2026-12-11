@@ -6,17 +6,14 @@
 //! `ts` (a millisecond clock stamp) and `elapsed_ms` (a measured duration).
 //! Everything else — request and response header maps, `content-type`, body
 //! lengths, `stored_as`, `seq`, `status` — is compared byte for byte against
-//! the golden strings in [`recorded_json_golden`].
-
-mod common;
-mod recorded_json_golden;
+//! the golden strings in [`crate::recorded_json_golden`].
 
 use std::path::{Path, PathBuf};
 
-use common::{Mock, World, dispatch_with};
+use crate::common::{Mock, World, dispatch_with};
 use girpr_tempdir::TempDir;
 
-use recorded_json_golden::{ERROR_RESPONSES_JSON, ERROR_SHAPES_JSON, REQUESTS_JSON};
+use crate::recorded_json_golden::{ERROR_RESPONSES_JSON, ERROR_SHAPES_JSON, REQUESTS_JSON};
 
 /// Replace each `"ts":"…"` and `"elapsed_ms":<digits>` value with a fixed
 /// spelling, leaving every other byte of the document untouched.

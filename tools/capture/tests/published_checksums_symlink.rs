@@ -10,12 +10,10 @@
 //! regenerated checksums live in a scratch tree, and both entries are compared
 //! by path so their order is deterministic regardless of directory iteration.
 
-mod common;
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use common::{Mock, World, dispatch_with};
+use crate::common::{Mock, World, dispatch_with};
 use gircap::emit::index::{Checksums, FileEntry};
 use girpr_tempdir::TempDir;
 

@@ -11,12 +11,10 @@
 //! hand can drift from the flags a user types without anything noticing, and the
 //! whole point of this suite is that the documented command line works.
 
-mod common;
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use common::{
+use crate::common::{
     BundleVariant, Dispatch, File, Mock, World, dispatch, dispatch_with, minimal_bundle,
     shared_bundle,
 };

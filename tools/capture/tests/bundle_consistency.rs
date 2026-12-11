@@ -11,12 +11,10 @@
 //! why they cost nothing: the bundle is built by the tool's own writers, so
 //! there is no fixture to copy.
 
-mod common;
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use common::{BundleVariant, Dispatch, Mock, World, dispatch_with, shared_bundle};
+use crate::common::{BundleVariant, Dispatch, Mock, World, dispatch_with, shared_bundle};
 use girpr_tempdir::TempDir;
 
 /// A scratch root that is removed when the test ends, whatever happens.

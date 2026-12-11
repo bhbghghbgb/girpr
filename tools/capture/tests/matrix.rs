@@ -8,11 +8,9 @@
 //! can be right and the admission loop can still admit the wrong file, and only
 //! the second question needs a run.
 
-mod common;
-
 use std::path::PathBuf;
 
-use common::{
+use crate::common::{
     BundleVariant, DEGENERATE_PATH, Dispatch, Mock, World, dispatch, dispatch_with, shared_bundle,
 };
 use gircap::report::{Record, Val};

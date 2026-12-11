@@ -78,12 +78,10 @@
 //! scratch directory removed on drop. See `tests/common/mod.rs`: the mock is the
 //! only listener and binds `127.0.0.1:0`, so there is no route off the host.
 
-mod common;
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use common::{Mock, World, dispatch_with};
+use crate::common::{Mock, World, dispatch_with};
 use girpr_tempdir::TempDir;
 
 /// A scratch root that is removed when the test ends, whatever happens.

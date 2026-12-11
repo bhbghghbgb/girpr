@@ -6,11 +6,9 @@
 //! writer's memory. A test that asserted the writer produced what the writer
 //! produces would catch nothing; this one re-reads from disk.
 
-mod common;
-
 use std::path::{Path, PathBuf};
 
-use common::{BundleVariant, minimal_bundle, shared_bundle};
+use crate::common::{BundleVariant, minimal_bundle, shared_bundle};
 
 fn json(path: &std::path::Path) -> serde_json::Value {
     let raw = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
