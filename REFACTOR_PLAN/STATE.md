@@ -99,7 +99,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 24 | Extract the shared mtime-nanosecond fold | F9, F12 | done | Reviewed and accepted as-is; leaf choice and test superset confirmed |
 | 25 | God-struct conversions and long parameter lists | F5 | done | Reviewed; all gate verdicts confirmed, one doc fix in review |
 | 26 | Shared redb batched-write leaf for fast-resume and girsync-cache | F2 | done | Reviewed; equivalence verified row-by-row, three small fixes in review |
-| 27 | Split capture test-support by concern | F7 | pending review | Move-only split done (dispatch/json/world/server/bundle); public surface identical |
+| 27 | Split capture test-support by concern | F7 | done | Reviewed and accepted as-is; public surface identical, bundle-key change safe |
 | 28 | Split sync-cache open.rs registries from init | F7 | pending | Move-only |
 | 29 | Restructure capture emit/index.rs | F7 | pending | Move-only |
 | 30 | Delete the redundant AppendFile wrapper; hash Sink consistency | F7 | pending | |
@@ -136,7 +136,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 17 | 23–24 | done | Accepted with no fix commits; no new follow-ups recorded (cap-aware) |
 | 18 | 25 | done | Partial-by-gate outcome accepted; stopped sub-items recorded in standing notes |
 | 19 | 26 | done | Extraction accepted after reviewer fixes; timing/bytes preserved |
-| 20 | 27 | pending | Test-only split |
+| 20 | 27 | done | Accepted with no fix commits; SW-4 guard fix also verified in this review |
 | 21 | 28 | pending | Move-only split |
 | 22 | 29 | pending | Move-only restructure |
 | 23 | 30 | pending | Small print |
