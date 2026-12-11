@@ -26,8 +26,9 @@
 //! own warning wording. What is shared is the policy — the path, the levels,
 //! the precedence, and the names of the environment variables — plus the
 //! mechanics in [`install`]: assembling the layer stack, opening the file,
-//! making the non-blocking writer and filter, and saying where the file went
-//! or what went wrong. Two projects that each re-decided those would drift,
+//! making the non-blocking writer and filter, installing the subscriber,
+//! and saying where the file went or what went wrong. Two projects that
+//! each re-decided those would drift,
 //! and the drift would show up as "why does this tool's log file live somewhere
 //! else".
 //!
@@ -81,8 +82,8 @@ pub mod test_support;
 
 pub use filter::{console_filter, filter};
 pub use install::{
-    ConsoleSpec, FileFormat, SpanFields, emit_env_warnings, file_sink, open_log_file,
-    subscriber_for, warn_subscriber_install,
+    ConsoleSpec, FileFormat, InstallSpec, InstalledLog, SpanFields, emit_env_warnings, file_sink,
+    install_subscriber, open_log_file, subscriber_for, warn_subscriber_install,
 };
 pub use level::Level;
 pub use plan::{

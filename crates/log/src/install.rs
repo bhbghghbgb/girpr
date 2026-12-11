@@ -3,18 +3,22 @@
 //! Each project still owns the guard that keeps the non-blocking file writer
 //! alive: the repair binary holds a process-global slot and drains it from
 //! `flush_log()`, while the two dev tools keep the guard in a struct that drops
-//! (or is finished) at the end of the run. Everything up to that guard is now
-//! assembled here by [`subscriber_for`]: the console and file layers, opening
-//! the file, the non-blocking writer and the file's filter, and joining the two
-//! layers into a registry. Saying where the file went and reporting warnings
-//! that do not stop a run stay here too, so the three installations cannot
-//! drift in those mechanics.
+//! (or is finished) at the end of the run. Everything up to that guard is
+//! assembled here: [`subscriber_for`] builds the console and file layers,
+//! opening the file, the non-blocking writer and the file's filter, and
+//! joining the two layers into a registry, and [`install_subscriber`] runs
+//! the installation sequence around it — reading the environment,
+//! resolving the plan and installing the subscriber — so the three
+//! installations cannot drift in those mechanics. Saying where the file
+//! went stays the caller's one macro line, because its target must be the
+//! caller's own constant.
 //!
-//! None of this decides a program's policy. The text of a warning is chosen by
-//! the caller (hence the `prefix` on [`emit_env_warnings`]), as are the console
-//! filter and colouring, the file's format and how a failed open is worded; a
-//! project's stderr and file bytes stay exactly what they were. The file's
-//! timestamped name stays in [`crate::plan`].
+//! None of this decides a program's policy. The choices that are a program's
+//! own arrive as [`InstallSpec`] parameters: the wording prefix, the console
+//! colouring and any extra console directives, the file's format, how a
+//! failed open is worded, and whether a file that could not be opened is
+//! cleared from the plan. A project's stderr and file bytes stay exactly
+//! what they were. The file's timestamped name stays in [`crate::plan`].
 
 use std::io::Write;
 use std::path::Path;
@@ -23,7 +27,9 @@ use tracing_appender::non_blocking::{NonBlocking, NonBlockingBuilder, WorkerGuar
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::{EnvFilter, Layer as _, fmt};
 
-use crate::plan::{EnvOptions, LogPlan};
+use tracing_subscriber::util::SubscriberInitExt as _;
+
+use crate::plan::{EnvOptions, LogOptions, LogPlan};
 
 /// Open `path` for appending, creating missing parent directories.
 ///
@@ -48,8 +54,8 @@ pub fn open_log_file(path: &Path) -> std::io::Result<std::fs::File> {
 
 /// The three parts of a file sink that every project builds the same way.
 ///
-/// `file` is whatever the caller opened — a plain `File`, or a project-specific
-/// `MakeWriter` over one — and it is handed to the non-blocking appender. The
+/// `file` is the plain `File` each program opened, handed to the non-blocking
+/// appender (a test may pass a shared buffer instead). The
 /// appender is **lossless**: its bounded channel exerts backpressure on the
 /// logger when full instead of silently dropping lines, so the file stays the
 /// complete record of the run. The trade-off is deliberate — a very verbose
@@ -199,6 +205,152 @@ where
             .with(file_layer),
         worker,
     )
+}
+
+/// The choices in a subscriber installation that are a program's own.
+///
+/// Everything here is spelled out by the caller because it is part of that
+/// program's stderr and file bytes: the prefix on environment warnings, the
+/// console's colouring, any directives the program pins between `RUST_LOG`
+/// and its own level, the file layer's format and span fields, the wording
+/// of a failed file open, and whether a file that could not be opened is
+/// cleared from the returned plan. The guard's ownership is deliberately not
+/// here: [`install_subscriber`] hands the guard back and each program
+/// decides how long it lives.
+pub struct InstallSpec<'a, F> {
+    /// The prefix on each environment warning (`WARN`, or a tool's own name).
+    pub env_warning_prefix: &'a str,
+    /// Whether the console layer uses ANSI escapes; `None` leaves the
+    /// formatter's own default (including `NO_COLOR`) in place.
+    pub console_ansi: Option<bool>,
+    /// Extra console directives pinned ahead of the project's own, which
+    /// [`install_subscriber`] always appends last.
+    pub extra_console_directives: &'a [&'a str],
+    /// The file layer's rendering format.
+    pub format: FileFormat,
+    /// Which span context a JSON file layer renders.
+    pub span_fields: SpanFields,
+    /// Render the warning for a file that could not be opened, as one line
+    /// without its newline. The path and the opening error are the only
+    /// inputs; the wording is the program's own.
+    pub open_failure_wording: F,
+    /// Clear a file that could not be opened from the returned plan, so
+    /// neither announcement names a file the run is not writing to. Programs
+    /// whose plan must keep naming the asked-for file pass `false`.
+    pub clear_unopened_file: bool,
+}
+
+/// What a completed installation hands back to its program.
+pub struct InstalledLog {
+    /// The resolved plan, with an unopened file cleared when the caller
+    /// asked for that.
+    pub plan: LogPlan,
+    /// The guard keeping the non-blocking file writer alive, when a file
+    /// was opened. Returned whether or not the install was accepted; how
+    /// long it lives is the program's policy.
+    pub guard: Option<WorkerGuard>,
+    /// Whether this subscriber became the process-wide default. A second
+    /// installation is rejected (and warned about); the guard of a rejected
+    /// subscriber never receives an event.
+    pub installed: bool,
+    /// The console filter that was built, rendered. Handed back so a caller
+    /// naming its filter in a start-up event does not build it twice —
+    /// rebuilding would repeat the warning a broken `RUST_LOG` already got.
+    pub console_filter_text: String,
+}
+
+/// Run one program's log installation up to the guard: read its
+/// environment, resolve its plan, build and install the subscriber.
+///
+/// This is the sequence the three programs used to re-assemble by hand —
+/// environment warnings, plan resolution, the layer stack and the guarded
+/// install. What differs between programs is policy, and it all arrives
+/// through `spec` (plus the console writer): the warning prefix and
+/// wording, the console colouring and extra directives, the file format,
+/// and whether an unopened file is cleared from the plan. Two steps stay
+/// with the caller. The guard is returned in [`InstalledLog`] because how
+/// long it lives is each program's own: the repair binary registers an
+/// accepted install's guard in its process-global slot, and the tools fold
+/// theirs into the guard struct they hold for the run. And the log-file
+/// announcement stays the caller's one macro line, because its target must
+/// be the caller's constant `module_path!()` — see [`announce_log_file!`].
+///
+/// Nothing here fails a run: a file that cannot be opened is warned about
+/// on `warnings` and leaves a console-only stack, and a rejected install is
+/// reported the same way.
+pub fn install_subscriber<W, F>(
+    warnings: &mut dyn Write,
+    project: &'static str,
+    options: LogOptions,
+    console_writer: W,
+    spec: InstallSpec<'_, F>,
+) -> InstalledLog
+where
+    W: for<'a> fmt::MakeWriter<'a> + Send + Sync + 'static,
+    F: Fn(&Path, &std::io::Error) -> String,
+{
+    let InstallSpec {
+        env_warning_prefix,
+        console_ansi,
+        extra_console_directives,
+        format,
+        span_fields,
+        open_failure_wording,
+        clear_unopened_file,
+    } = spec;
+
+    let env = crate::plan::env_options(project);
+    emit_env_warnings(warnings, env_warning_prefix, &env);
+    let mut plan = LogPlan::resolve(project, options, env);
+
+    // The project's own directive goes last, after any the program pins, so
+    // `--log-level` wins its tie — the same filter `LogPlan::console_filter`
+    // builds when a program pins nothing extra.
+    let own = plan.own_console_directive();
+    let mut fixed: Vec<&str> = extra_console_directives.to_vec();
+    fixed.push(&own);
+    let console_filter = crate::filter::console_filter(plan.rust_log_directives(), &fixed);
+    let console_filter_text = console_filter.to_string();
+
+    let mut open_failed = false;
+    let (subscriber, guard) = subscriber_for(
+        &plan,
+        ConsoleSpec {
+            writer: console_writer,
+            filter: console_filter,
+            ansi: console_ansi,
+        },
+        format,
+        span_fields,
+        |path| match open_log_file(path) {
+            Ok(file) => Some(file),
+            Err(e) => {
+                let _ = writeln!(warnings, "{}", open_failure_wording(path, &e));
+                open_failed = true;
+                None
+            }
+        },
+    );
+
+    let installed = match subscriber.try_init() {
+        Ok(()) => true,
+        Err(e) => {
+            warn_subscriber_install(warnings, e);
+            false
+        }
+    };
+
+    if clear_unopened_file && open_failed {
+        plan.file = None;
+        plan.file_named = false;
+    }
+
+    InstalledLog {
+        plan,
+        guard,
+        installed,
+        console_filter_text,
+    }
 }
 
 /// Say where the log file went, or that there is none.
@@ -501,6 +653,156 @@ mod tests {
             String::from_utf8(out).expect("utf-8"),
             "gircap: first\ngircap: second\n"
         );
+    }
+
+    /// The whole installation sequence, driven the way the three programs
+    /// drive it: one call per shape, in one process. Only the first call can
+    /// install the process-wide subscriber, so the later calls pin the
+    /// rejected-install path the same way a second start-up would meet it.
+    #[test]
+    fn install_subscriber_runs_the_shared_sequence() {
+        let dir = scratch_dir("install");
+        let blocker = dir.path().join("not_a_dir");
+        std::fs::write(&blocker, b"x").expect("blocker file");
+        let unopenable = blocker.join("run.log");
+
+        // A program that clears an unopened file from its plan: the warning
+        // is its own wording, the plan stops naming the file, and the
+        // announcement (under the caller's target) says there is none.
+        let console = SharedBytes::default();
+        let mut warnings = Vec::new();
+        let installed = install_subscriber(
+            &mut warnings,
+            "girpr",
+            crate::LogOptions {
+                console_level: crate::Level::Info,
+                file_level: None,
+                log_file: Some(unopenable.clone()),
+                no_log_file: false,
+            },
+            console.clone(),
+            InstallSpec {
+                env_warning_prefix: "WARN",
+                console_ansi: Some(false),
+                extra_console_directives: &[],
+                format: FileFormat::Text,
+                span_fields: SpanFields::NONE,
+                open_failure_wording: |path: &Path, e: &std::io::Error| {
+                    format!("WARN disabling file logging ({}): {e}", path.display())
+                },
+                clear_unopened_file: true,
+            },
+        );
+        assert!(installed.installed, "the first install is accepted");
+        assert!(installed.guard.is_none(), "no file opened, no guard");
+        assert_eq!(
+            installed.plan.file_path(),
+            None,
+            "an unopened file is cleared from the plan: {:?}",
+            installed.plan
+        );
+        assert!(!installed.plan.file_named);
+        assert_eq!(
+            installed.console_filter_text,
+            installed.plan.console_filter().to_string(),
+            "with nothing pinned, the built filter is the plan's own"
+        );
+        let warnings = String::from_utf8(warnings).expect("the warnings are utf-8");
+        assert!(
+            warnings.contains(&format!(
+                "WARN disabling file logging ({}): ",
+                unopenable.display()
+            )),
+            "the caller's wording, on the caller's sink:\n{warnings}"
+        );
+        // The caller's own macro line, as each program writes it after the
+        // installation returns.
+        crate::announce_log_file!(installed.plan, "girpr::logging");
+        let heard = String::from_utf8(console.snapshot()).expect("the console is utf-8");
+        assert!(
+            heard.contains("girpr::logging") && heard.contains("log file: none"),
+            "the announcement keeps the caller's target:\n{heard}"
+        );
+
+        // A program that keeps naming the file it asked for, with an extra
+        // console directive pinned ahead of its own level. The subscriber
+        // is already installed, so this call is rejected and says so.
+        let mut warnings = Vec::new();
+        let rejected = install_subscriber(
+            &mut warnings,
+            "girsync",
+            crate::LogOptions {
+                console_level: crate::Level::Info,
+                file_level: None,
+                log_file: Some(unopenable.clone()),
+                no_log_file: false,
+            },
+            SharedBytes::default(),
+            InstallSpec {
+                env_warning_prefix: "WARN",
+                console_ansi: Some(false),
+                extra_console_directives: &["redb=warn"],
+                format: FileFormat::Text,
+                span_fields: SpanFields::NONE,
+                open_failure_wording: |path: &Path, e: &std::io::Error| {
+                    format!("girsync: cannot open the log file {}: {e}", path.display())
+                },
+                clear_unopened_file: false,
+            },
+        );
+        assert!(!rejected.installed, "a second install is rejected");
+        assert!(rejected.guard.is_none(), "no file opened, no guard");
+        assert_eq!(
+            rejected.plan.file_path(),
+            Some(unopenable.as_path()),
+            "this program's plan keeps naming the file it asked for"
+        );
+        assert!(
+            rejected.console_filter_text.contains("redb=warn")
+                && rejected.console_filter_text.contains("girsync=info"),
+            "the pinned directive is ahead of the program's own: {}",
+            rejected.console_filter_text
+        );
+        let warnings = String::from_utf8(warnings).expect("the warnings are utf-8");
+        assert!(
+            warnings.contains("WARN cannot install the tracing subscriber: "),
+            "the rejection is reported, not swallowed:\n{warnings}"
+        );
+
+        // An opened file yields its guard even to a rejected install; the
+        // caller decides how long it lives.
+        let opened_path = dir.path().join("run.log");
+        let mut warnings = Vec::new();
+        let rejected_open = install_subscriber(
+            &mut warnings,
+            "girpr",
+            crate::LogOptions {
+                console_level: crate::Level::Info,
+                file_level: None,
+                log_file: Some(opened_path.clone()),
+                no_log_file: false,
+            },
+            SharedBytes::default(),
+            InstallSpec {
+                env_warning_prefix: "WARN",
+                console_ansi: Some(false),
+                extra_console_directives: &[],
+                format: FileFormat::Text,
+                span_fields: SpanFields::NONE,
+                open_failure_wording: |path: &Path, e: &std::io::Error| {
+                    format!("WARN disabling file logging ({}): {e}", path.display())
+                },
+                clear_unopened_file: true,
+            },
+        );
+        assert!(!rejected_open.installed);
+        assert_eq!(
+            rejected_open.plan.file_path(),
+            Some(opened_path.as_path()),
+            "an opened file keeps its name"
+        );
+        drop(rejected_open.guard.expect("the opened file owns a guard"));
+        assert!(opened_path.exists(), "the file was opened");
     }
 
     #[test]
