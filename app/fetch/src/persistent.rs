@@ -80,7 +80,7 @@ const DIGEST_ALGOS: Algorithms = Algorithms::new(true, false, true);
 
 /// A verified raw manifest, still in memory, paired with its descriptor.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FetchedManifest {
+pub struct VerifiedManifest {
     pub descriptor: ManifestDescriptor,
     pub raw: Vec<u8>,
 }
@@ -146,7 +146,7 @@ pub async fn fetch_manifest(
     client: &reqwest::Client,
     backoff: &BackoffPolicy,
     descriptor: &ManifestDescriptor,
-) -> Result<FetchedManifest> {
+) -> Result<VerifiedManifest> {
     fetch_manifest_with_header_deadline(client, backoff, descriptor, MANIFEST_BODY_DEADLINE).await
 }
 
@@ -158,7 +158,7 @@ async fn fetch_manifest_with_header_deadline(
     backoff: &BackoffPolicy,
     descriptor: &ManifestDescriptor,
     header_deadline: Duration,
-) -> Result<FetchedManifest> {
+) -> Result<VerifiedManifest> {
     let url = descriptor.url.as_str();
     retry(ATTEMPTS, backoff, |_attempt| async move {
         // The send waits for response headers, so it runs under the header
@@ -223,7 +223,7 @@ async fn fetch_manifest_with_header_deadline(
         if let Err(e) = verify_manifest_bytes(descriptor, &raw) {
             return Retry::Fatal(anyhow::Error::new(e).context(format!("verify manifest {url}")));
         }
-        Retry::Done(FetchedManifest {
+        Retry::Done(VerifiedManifest {
             descriptor: descriptor.clone(),
             raw,
         })
@@ -250,7 +250,7 @@ pub async fn fetch_all_manifests(
     backoff: &BackoffPolicy,
     descriptors: &[ManifestDescriptor; 3],
     budget: &ManifestBudget,
-) -> Result<Vec<Budgeted<FetchedManifest>>> {
+) -> Result<Vec<Budgeted<VerifiedManifest>>> {
     let mut results = descriptors
         .iter()
         .map(|descriptor| {
