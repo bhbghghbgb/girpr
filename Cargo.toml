@@ -58,7 +58,6 @@ edition = "2024"
 # overriding `default-features` on a plain version inheritance.
 anyhow = "1.0.105"
 assert_cmd = "2.2.2"
-async-trait = "0.1.92"
 axum = { version = "0.8.9", default-features = false }
 backoff = "0.4"
 base64 = "0.23.1"

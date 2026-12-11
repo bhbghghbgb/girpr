@@ -21,12 +21,13 @@
 //! answers are transient and how errors are worded stay with each caller.
 
 use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use async_trait::async_trait;
 use backoff::ExponentialBackoffBuilder;
 use backoff::backoff::{Backoff, Stop, Zero};
 
@@ -228,30 +229,34 @@ impl DelaySequence {
     }
 }
 
+/// The future [`Sleep::sleep`] hands back, boxed because this trait is a trait
+/// object (an `async fn` in the trait is not dyn-compatible).
+pub type SleepFuture<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
+
 /// Something a retry loop can wait on, so tests can count delays instead of
 /// spending them.
 ///
 /// Async on purpose: a blocking `std::thread::sleep` would hold a runtime worker
 /// for the whole backoff, so requests that are in flight could not progress
-/// while one loop waited. [`RealSleep`] yields instead. The attribute keeps the
-/// trait usable as `dyn Sleep`, which is how callers inject a driver without
+/// while one loop waited. [`RealSleep`] yields instead. The boxed return keeps
+/// the trait usable as `dyn Sleep`, which is how callers inject a driver without
 /// parameterising their own types over it.
-#[async_trait]
 pub trait Sleep: Send + Sync + fmt::Debug {
     /// Wait for `d`.
-    async fn sleep(&self, d: Duration);
+    fn sleep(&self, d: Duration) -> SleepFuture<'_>;
 }
 
 /// Real wall-clock waiting, without taking the worker with it.
 #[derive(Debug, Default)]
 pub struct RealSleep;
 
-#[async_trait]
 impl Sleep for RealSleep {
-    async fn sleep(&self, d: Duration) {
-        if !d.is_zero() {
-            tokio::time::sleep(d).await;
-        }
+    fn sleep(&self, d: Duration) -> SleepFuture<'_> {
+        Box::pin(async move {
+            if !d.is_zero() {
+                tokio::time::sleep(d).await;
+            }
+        })
     }
 }
 
@@ -264,9 +269,10 @@ impl Sleep for RealSleep {
 #[derive(Debug, Default)]
 pub struct ZeroSleep;
 
-#[async_trait]
 impl Sleep for ZeroSleep {
-    async fn sleep(&self, _d: Duration) {}
+    fn sleep(&self, _d: Duration) -> SleepFuture<'_> {
+        Box::pin(async move {})
+    }
 }
 
 /// Records what it was asked to wait for and returns immediately.
@@ -287,13 +293,14 @@ impl RecordingSleep {
     }
 }
 
-#[async_trait]
 impl Sleep for RecordingSleep {
-    async fn sleep(&self, d: Duration) {
-        // The macro boxes the method body, so this push happens on first poll
-        // rather than at call time. Every caller awaits the sleep before reading
-        // `delays()`, so the recorded sequence is unchanged.
-        self.lock().push(d);
+    fn sleep(&self, d: Duration) -> SleepFuture<'_> {
+        Box::pin(async move {
+            // The boxed body runs on first poll rather than at call time.
+            // Every caller awaits the sleep before reading `delays()`, so the
+            // recorded sequence is unchanged.
+            self.lock().push(d);
+        })
     }
 }
 
@@ -372,11 +379,12 @@ impl BudgetedSleep {
     }
 }
 
-#[async_trait]
 impl Sleep for BudgetedSleep {
-    async fn sleep(&self, d: Duration) {
-        let granted = self.budget.as_ref().map_or(d, |b| b.take(d));
-        self.inner.sleep(granted).await;
+    fn sleep(&self, d: Duration) -> SleepFuture<'_> {
+        Box::pin(async move {
+            let granted = self.budget.as_ref().map_or(d, |b| b.take(d));
+            self.inner.sleep(granted).await;
+        })
     }
 }
 
