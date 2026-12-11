@@ -94,7 +94,7 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 
 ## Warnings sweeps
 
-- [ ] Periodic sweep (after a checkpoint whose batch touched manifests/features/profiles, or when a session reports new warnings)
+- [x] Periodic sweep (after a checkpoint whose batch touched manifests/features/profiles, or when a session reports new warnings) — clean, zero warnings, no fixes needed
 - [ ] Final sweep before finishing (mandatory)
 
 Leftovers deliberately kept (with reason) go under Persistent notes.
