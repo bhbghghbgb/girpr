@@ -230,9 +230,10 @@ pub(crate) fn verdict_is_reusable(
 /// symlinked target too.
 ///
 /// Reuse is deliberately conservative: [`verdict_is_reusable`] states every
-/// guard condition. A stale verdict describes a layout that is no longer on
-/// disk, so every uncertainty costs the read rather than risking a wrong
-/// write.
+/// guard condition it applies, and a missing report or a failed stat stops
+/// short here before it is called. A stale verdict describes a layout that
+/// is no longer on disk, so every uncertainty costs the read rather than
+/// risking a wrong write.
 ///
 /// # The coarse-timestamp limit
 ///
