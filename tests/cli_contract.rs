@@ -107,13 +107,27 @@ fn bin_name() -> String {
 /// It lets the argument-classification cases run without spawning a process.
 /// The construction is given an empty endpoint env source, so the runner
 /// shell's own `GIRPR_*_BASE` (if any) cannot leak into the classification;
-/// the cases that exercise those variables spawn the binary instead.
+/// cases whose refusal comes from one of those variables go through
+/// [`usage_rejection_with_env`] instead, with one retained spawn pinning
+/// that the real process environment reaches validation.
 fn usage_rejection(args: &[&str]) -> Option<String> {
+    usage_rejection_with_env(args, &|_| None)
+}
+
+/// [`usage_rejection`] with the endpoint environment supplied by the caller
+/// rather than emptied, for cases whose refusal comes from a `GIRPR_*_BASE`
+/// value. The source is asked by variable name, exactly as `into_ctx`
+/// asks the process environment at the binary entry point, so a case can
+/// pin one variable without mutating this test process's own environment.
+fn usage_rejection_with_env(
+    args: &[&str],
+    env_source: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) -> Option<String> {
     let name = bin_name();
     let argv = std::iter::once(name.as_str()).chain(args.iter().copied());
     match Args::try_parse_from(argv) {
         Err(e) => Some(e.to_string()),
-        Ok(a) => a.into_ctx(&|_| None).err().map(|e| e.to_string()),
+        Ok(a) => a.into_ctx(env_source).err().map(|e| e.to_string()),
     }
 }
 
@@ -378,7 +392,10 @@ fn argument_errors_exit_one_not_two() {
 /// every conflicting pair (both orders), the triple, and a contradictory
 /// pair riding on `--dry-run` exit `1` at parse time — clap's `2` would land
 /// in the metadata slot — and the install is left byte-for-byte alone. The
-/// game path is an explicit scratch directory, never this repository.
+/// game path is an explicit scratch directory, never this repository. The
+/// first combination keeps a real spawn, pinning the exit `1` and the
+/// untouched install at process level; the rest are classified in process,
+/// where the refusal text is the same.
 #[test]
 fn contradictory_run_modes_exit_one_and_touch_nothing() {
     let combos: &[&[&str]] = &[
@@ -391,15 +408,19 @@ fn contradictory_run_modes_exit_one_and_touch_nothing() {
         &["--check-only", "--purge-only", "--print-plan"],
         &["--dry-run", "--check-only", "--print-plan"],
     ];
-    for combo in combos {
+    for (index, combo) in combos.iter().enumerate() {
         let game = TempDir::new("girpr_mode_conflict", "game");
         std::fs::write(game.join("keep.txt"), b"keep").expect("seed the sentinel file");
         let game_arg = game.to_string_lossy().into_owned();
         let mut args = vec!["--game-path", game_arg.as_str(), "--biz", "hk4e_global"];
         args.extend_from_slice(combo);
-        let assert = run(&args).code(1);
-        let output = assert.get_output();
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        let stderr = if index == 0 {
+            let assert = run(&args).code(1);
+            String::from_utf8_lossy(&assert.get_output().stderr).into_owned()
+        } else {
+            usage_rejection(&args)
+                .unwrap_or_else(|| panic!("{combo:?} must be refused as a conflict"))
+        };
         assert!(
             stderr.contains("cannot be used with"),
             "{combo:?} must be refused as a conflict:\n{stderr}"
@@ -504,6 +525,10 @@ fn jobs_keeps_the_compatibility_alias_and_documents_the_applied_default() {
 /// every relative path at the working directory, so the run must refuse
 /// rather than guess. The working directory here is a fresh scratch dir holding
 /// one sentinel — never this repository — and it must come through untouched.
+/// The whitespace spelling keeps a real spawn: it is the one that passes
+/// parsing and reaches post-parse validation, so its untouched working
+/// directory is the process-level proof. The empty spelling is refused by
+/// the parser itself and is classified in process.
 #[test]
 fn empty_game_path_is_exit_one_and_touches_nothing() {
     let cwd = TempDir::new("girpr_empty_game_path", "cwd");
@@ -516,16 +541,25 @@ fn empty_game_path_is_exit_one_and_touches_nothing() {
         ("", "--game-path"),
         ("   ", "--game-path must not be empty"),
     ] {
-        let mut command = assert_cmd::Command::cargo_bin("girpr")
-            .expect("the girpr binary is built for integration tests");
-        apply_cleared_env(&mut command, &[]);
-        command
-            .current_dir(&cwd)
-            .args(["--game-path", value, "--biz", "hk4e_global"])
-            .args(["--log-file", log_arg])
-            .assert()
-            .code(1)
-            .stderr(predicate::str::contains(needle));
+        let stderr = if value.is_empty() {
+            usage_rejection(&["--game-path", value, "--biz", "hk4e_global"])
+                .expect("an empty --game-path is a usage error")
+        } else {
+            let mut command = assert_cmd::Command::cargo_bin("girpr")
+                .expect("the girpr binary is built for integration tests");
+            apply_cleared_env(&mut command, &[]);
+            let assert = command
+                .current_dir(&cwd)
+                .args(["--game-path", value, "--biz", "hk4e_global"])
+                .args(["--log-file", log_arg])
+                .assert()
+                .code(1);
+            String::from_utf8_lossy(&assert.get_output().stderr).into_owned()
+        };
+        assert!(
+            stderr.contains(needle),
+            "{value:?}: refusal names {needle}:\n{stderr}"
+        );
         assert_eq!(
             std::fs::read(cwd.join("keep.txt")).expect("the sentinel survives"),
             b"keep",
@@ -552,7 +586,11 @@ fn empty_game_path_is_exit_one_and_touches_nothing() {
 /// http(s) is refused as a usage error (exit `1`) naming the flag or env var
 /// that carried it — before any network or retry behaviour, not as a
 /// metadata failure (exit `2`) discovered at client construction. The game
-/// path and working directory are fresh scratch dirs.
+/// path and working directory are fresh scratch dirs. One env case keeps a
+/// real spawn, pinning that the process environment reaches validation and
+/// the refusal exits `1` at process level; the other cases are classified
+/// in process, with the env case values supplied through the same source
+/// seam the entry point wires to the real environment.
 #[test]
 fn invalid_endpoint_bases_exit_one_and_name_their_source() {
     let game = TempDir::new("girpr_bad_base", "game");
@@ -613,19 +651,33 @@ fn invalid_endpoint_bases_exit_one_and_name_their_source() {
         ),
     ];
     for (label, extra, env, needles) in cases {
-        let mut command =
-            assert_cmd::Command::cargo_bin("girpr").expect("the girpr binary is built");
-        // The runner's own GIRPR_*_BASE (if any) must not leak into the
-        // flag cases: the cleared spawn environment drops both, and the env
-        // cases set theirs explicitly as pins below.
-        apply_cleared_env(&mut command, env);
-        command
-            .current_dir(&game)
-            .args(["--game-path", &game_arg, "--biz", "hk4e_global"])
-            .args(["--log-file", log_arg])
-            .args(*extra);
-        let assert = command.assert().code(1);
-        let stderr = String::from_utf8_lossy(&assert.get_output().stderr).into_owned();
+        let stderr = if *label == "garbage GIRPR_HYP_BASE env" {
+            let mut command =
+                assert_cmd::Command::cargo_bin("girpr").expect("the girpr binary is built");
+            // The runner's own GIRPR_*_BASE (if any) must not leak in: the
+            // cleared spawn environment drops both, and this case sets its
+            // pin explicitly.
+            apply_cleared_env(&mut command, env);
+            command
+                .current_dir(&game)
+                .args(["--game-path", &game_arg, "--biz", "hk4e_global"])
+                .args(["--log-file", log_arg])
+                .args(*extra);
+            let assert = command.assert().code(1);
+            String::from_utf8_lossy(&assert.get_output().stderr).into_owned()
+        } else {
+            // The env source answers only for the case's own pinned
+            // variable, so the runner shell's GIRPR_*_BASE cannot leak in.
+            let source = |name: &str| {
+                env.iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| std::ffi::OsString::from(*value))
+            };
+            let mut args: Vec<&str> = vec!["--game-path", &game_arg, "--biz", "hk4e_global"];
+            args.extend_from_slice(extra);
+            usage_rejection_with_env(&args, &source)
+                .unwrap_or_else(|| panic!("{label}: the bad base must be refused"))
+        };
         for needle in *needles {
             assert!(
                 stderr.contains(needle),
@@ -638,7 +690,10 @@ fn invalid_endpoint_bases_exit_one_and_name_their_source() {
 /// A present-but-non-UTF-8 `GIRPR_*_BASE` is a usage error naming the
 /// variable; it must never silently become the production endpoint (which
 /// is what a lossy `var().ok()` read would do). Spawn-level, with the bad
-/// value handed to the child process environment directly.
+/// value handed to the child process environment directly: this is the
+/// case that proves the entry point's real environment read reaches
+/// validation, which an injected in-process source cannot show (that seam
+/// is covered by the CLI unit tests).
 #[cfg(any(windows, unix))]
 #[test]
 fn a_non_utf8_env_base_exits_one_naming_the_variable() {
@@ -670,9 +725,16 @@ fn a_non_utf8_env_base_exits_one_naming_the_variable() {
 
 #[test]
 fn zero_jobs_is_exit_one_and_the_message_names_the_flag() {
-    run(&["--game-path", ".", "--biz", "hk4e_global", "--jobs", "0"])
-        .code(1)
-        .stderr(predicate::str::contains("--jobs must be >= 1"));
+    // Classified in process: the refusal text is `into_ctx`'s, and the
+    // process-level exit `1` for a post-parse jobs refusal is pinned by the
+    // retained spawn in `an_oversized_jobs_is_exit_one_instead_of_a_runtime_failure`
+    // below, which carries the same `usage error: ` prefix.
+    let rejection = usage_rejection(&["--game-path", ".", "--biz", "hk4e_global", "--jobs", "0"])
+        .expect("--jobs 0 is a usage error");
+    assert!(
+        rejection.contains("--jobs must be >= 1"),
+        "the refusal names the flag:\n{rejection}"
+    );
 }
 
 #[test]
