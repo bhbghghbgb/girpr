@@ -29,8 +29,9 @@ description = "Dev-only live-artifact capture tool: builds self-contained fixtur
 # `girpr-path-shape` (the lexical relative-path shape validator — gircap passes
 # its strict spelling policy and raw-stem device rule and keeps its own stable
 # rule IDs, messages and every published refusal byte),
-# `girpr-retry` (the retry schedule factory and injectable sleep driver —
-# gircap keeps its own zero jitter and its own side-effectful attempt loop),
+# `girpr-retry` (the retry schedule factory, injectable sleep driver and
+# policy-free attempt loop — the capture fetcher keeps its own zero jitter,
+# answer classification and side-effectful attempt work),
 # `girpr-cli` (the clap-error to usage-code mapping mechanics — help/version map
 # to 0 and every other error to the usage code gircap passes in — the
 # exit-table generation mechanism — the enum/`ALL`/code/pin pattern only; gircap
@@ -132,9 +133,10 @@ clap = { workspace = true, features = ["derive"] }
 # Derive `Display`/`Error` for the three error types instead of hand-writing
 # them; the format strings are unchanged. Already in the workspace lockfile.
 thiserror = { workspace = true }
-# The clamped exponential retry schedule and the sleep hook both come from the
-# leaf; gircap passes `0.0` jitter so capture artifacts stay byte-stable and
-# diffable, and keeps its own side-effectful attempt loop local.
+# The clamped exponential retry schedule, the sleep hook and the policy-free
+# attempt loop all come from the leaf; the capture fetcher passes `0.0` jitter
+# so capture artifacts stay byte-stable and diffable, and keeps its own answer
+# classification, error wording and side-effectful attempt work local.
 girpr-retry = { path = "../../crates/retry" }
 # The log-file and log-level policy, shared with the repair binary and with
 # `girsync`. It is a leaf crate with no dependency on any of the three
