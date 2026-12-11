@@ -54,6 +54,20 @@ pub(super) async fn execute_phase(
     let (game_dir, root, game_dir_canonical) = prepare_install(ctx, game_dir, readonly)?;
     let _lock = acquire_lock(ctx, &game_dir, game_dir_canonical, readonly)?;
 
+    // The store inputs are fixed once the install root is resolved: every
+    // terminal return below hands this same bag to `finish_with_store`, so
+    // no return can commit against a different root — or a different set
+    // of observations — than the run actually used.
+    let store_inputs = StoreInputs {
+        ctx,
+        session,
+        recorder,
+        meta: &meta,
+        observations: &observations,
+        manifest_observations: &manifest_observations,
+        game_dir: &game_dir,
+    };
+
     // 5.1 the explicit `--audio` selection.
     write_explicit_audio(ctx, &game_dir, &meta, readonly)?;
 
@@ -71,17 +85,7 @@ pub(super) async fn execute_phase(
         // as if it had.
         tracing::error!("--max-delete-bytes blocked the stale sweep; nothing in it was deleted");
         note_stopped(&mut summary, StopFlag::DeleteBytes);
-        return finish_with_store(
-            ctx,
-            session,
-            recorder,
-            &meta,
-            &observations,
-            &manifest_observations,
-            &game_dir,
-            summary,
-            RunExit::Limit,
-        );
+        return finish_with_store(store_inputs, summary, RunExit::Limit);
     }
 
     // 5.2a Collapse-parity relocation of stranded non-patch AV files, before
@@ -119,7 +123,7 @@ pub(super) async fn execute_phase(
                 scan,
                 exe_file_name: meta.config.exe_file_name.clone(),
                 persistent: persistent.clone(),
-                recorder: recorder.clone(),
+                recorder: store_inputs.recorder.clone(),
             },
             summary,
         )
@@ -163,7 +167,7 @@ pub(super) async fn execute_phase(
             scan,
             exe_file_name: meta.config.exe_file_name.clone(),
             persistent: persistent.clone(),
-            recorder: recorder.clone(),
+            recorder: store_inputs.recorder.clone(),
         },
         units,
         jobs::Purpose::Repair,
@@ -177,17 +181,7 @@ pub(super) async fn execute_phase(
     if let Some(code) =
         failed_file_outranks_limit(summary.files_failed.load(Ordering::Relaxed), limit)
     {
-        return finish_with_store(
-            ctx,
-            session,
-            recorder,
-            &meta,
-            &observations,
-            &manifest_observations,
-            &game_dir,
-            summary,
-            code,
-        );
+        return finish_with_store(store_inputs, summary, code);
     }
 
     // 7. post phase, when the run actually mutates the install or lists what a
@@ -205,30 +199,10 @@ pub(super) async fn execute_phase(
             summary,
         )
         .await?;
-        return finish_with_store(
-            ctx,
-            session,
-            recorder,
-            &meta,
-            &observations,
-            &manifest_observations,
-            &game_dir,
-            summary,
-            code,
-        );
+        return finish_with_store(store_inputs, summary, code);
     }
 
-    finish_with_store(
-        ctx,
-        session,
-        recorder,
-        &meta,
-        &observations,
-        &manifest_observations,
-        &game_dir,
-        summary,
-        RunExit::Success,
-    )
+    finish_with_store(store_inputs, summary, RunExit::Success)
 }
 
 /// Commit the session while the install lock is still held, then hand back the
@@ -240,18 +214,36 @@ pub(super) async fn execute_phase(
 /// a gate and its row. A fatal `Err` and the early `--check-only` /
 /// `--purge-only` returns never reach this function. A gated session has no
 /// store outcome, so no resume key is added to an unflagged `SUMMARY`.
-#[allow(clippy::too_many_arguments)]
-fn finish_with_store(
-    ctx: &RunCtx,
-    session: &session::Session,
+/// What a terminal return hands the store commit: the context, the session
+/// being committed, the recorder's gated rows, the metadata and the two
+/// observation sets the commit is built against, and the resolved install
+/// root. Built once in [`execute_phase`] and handed, unchanged, to every
+/// return that reaches the store, so no return can commit against a
+/// different root or observation set than another.
+struct StoreInputs<'a> {
+    ctx: &'a RunCtx,
+    session: &'a session::Session,
     recorder: Option<session::Recorder>,
-    meta: &Meta,
-    observations: &session::TargetObservations,
-    manifest_observations: &session::ManifestObservations,
-    game_dir: &Path,
+    meta: &'a Meta,
+    observations: &'a session::TargetObservations,
+    manifest_observations: &'a session::ManifestObservations,
+    game_dir: &'a Path,
+}
+
+fn finish_with_store(
+    inputs: StoreInputs<'_>,
     mut summary: Summary,
     code: RunExit,
 ) -> Result<(Summary, RunExit), RunFailure> {
+    let StoreInputs {
+        ctx,
+        session,
+        recorder,
+        meta,
+        observations,
+        manifest_observations,
+        game_dir,
+    } = inputs;
     let outcome = session::store(
         ctx,
         session,

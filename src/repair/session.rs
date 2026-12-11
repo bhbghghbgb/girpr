@@ -550,6 +550,14 @@ pub fn finish_pending_discard(session: &Session) {
     }
 }
 
+/// One row the store is about to write: the verified rel, the subsystem
+/// that proved it, and the gate snapshot that proved it.
+struct StorableRow {
+    rel: String,
+    subsystem: String,
+    rec: VerifiedRec,
+}
+
 /// Commit the session record. Called only from `execute_phase`, while the
 /// single-writer lock is held, immediately before each successful return.
 ///
@@ -618,19 +626,22 @@ pub fn store(
     // current stat would mint a row for bytes this run never gated. This
     // runs before the pinned batch opens, so no database transaction is
     // held across the stats.
-    let storable: Vec<(String, String, VerifiedRec)> =
-        rels.as_ref().map_or_else(Vec::new, |rels| {
-            rels.iter()
-                .filter_map(|(rel, subsystem, snapshot)| {
-                    let current = util::contained_join(game_dir, rel)
-                        .ok()
-                        .and_then(|path| gate_snapshot_at(&path));
-                    current
-                        .filter(|current| snapshot.matches(current))
-                        .map(|_| (rel.clone(), subsystem.clone(), snapshot.rec))
-                })
-                .collect()
-        });
+    let storable: Vec<StorableRow> = rels.as_ref().map_or_else(Vec::new, |rels| {
+        rels.iter()
+            .filter_map(|(rel, subsystem, snapshot)| {
+                let current = util::contained_join(game_dir, rel)
+                    .ok()
+                    .and_then(|path| gate_snapshot_at(&path));
+                current
+                    .filter(|current| snapshot.matches(current))
+                    .map(|_| StorableRow {
+                        rel: rel.clone(),
+                        subsystem: subsystem.clone(),
+                        rec: snapshot.rec,
+                    })
+            })
+            .collect()
+    });
     // Snapshot the record's own rows before the batch. They feed the sweep
     // below (each row's recorded subsystem) and the outcome, which compares
     // the rows this batch will actually write against the rows already
@@ -732,14 +743,13 @@ pub fn store(
         .iter()
         .map(|(rel, row)| (rel.as_str(), row))
         .collect();
-    let written_changed =
-        storable.iter().any(
-            |(rel, subsystem, rec)| match existing_by_rel.get(rel.as_str()) {
-                None => true,
-                Some(row) => row.subsystem != *subsystem || row.rec != *rec,
-            },
-        );
-    let stored_rels: HashSet<&str> = storable.iter().map(|(rel, _, _)| rel.as_str()).collect();
+    let written_changed = storable
+        .iter()
+        .any(|row| match existing_by_rel.get(row.rel.as_str()) {
+            None => true,
+            Some(existing) => existing.subsystem != row.subsystem || existing.rec != row.rec,
+        });
+    let stored_rels: HashSet<&str> = storable.iter().map(|row| row.rel.as_str()).collect();
     let reproved_removed = rels.as_ref().is_some_and(|rels| {
         rels.iter().any(|(rel, _, _)| {
             !stored_rels.contains(rel.as_str())
@@ -800,7 +810,7 @@ pub fn store(
             // the stat taken at their gate (the re-snapshot proved it is
             // still the file's stat). Everything else the recorder noted
             // is skipped here.
-            let stored: HashSet<&str> = storable.iter().map(|(rel, _, _)| rel.as_str()).collect();
+            let stored: HashSet<&str> = storable.iter().map(|row| row.rel.as_str()).collect();
             for (rel, subsystem, snapshot) in rels {
                 if stored.contains(rel.as_str()) {
                     w.put_file(
