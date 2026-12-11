@@ -99,7 +99,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 24 | Extract the shared mtime-nanosecond fold | F9, F12 | done | Reviewed and accepted as-is; leaf choice and test superset confirmed |
 | 25 | God-struct conversions and long parameter lists | F5 | done | Reviewed; all gate verdicts confirmed, one doc fix in review |
 | 26 | Shared redb batched-write leaf for fast-resume and girsync-cache | F2 | done | Reviewed; equivalence verified row-by-row, three small fixes in review |
-| 27 | Split capture test-support by concern | F7 | pending | Test-only crate |
+| 27 | Split capture test-support by concern | F7 | pending review | Move-only split done (dispatch/json/world/server/bundle); public surface identical |
 | 28 | Split sync-cache open.rs registries from init | F7 | pending | Move-only |
 | 29 | Restructure capture emit/index.rs | F7 | pending | Move-only |
 | 30 | Delete the redundant AppendFile wrapper; hash Sink consistency | F7 | pending | |
