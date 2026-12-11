@@ -32,8 +32,6 @@ all = "warn"
 # girsync. A logic-free leaf: this crate publishes lowercase hex and owns the
 # algorithm choice; no flag, exit code or published shape crosses the boundary.
 girpr-digest = { path = "../../../crates/digest" }
-# MD5 is the manifest/CDN language; SHA-256 is what checksums.json publishes.
-md-5 = { workspace = true }
 # Bounded zstd decode and streaming measurement. This crate is the sole owner
 # of zstd for gircap's production path, so an edit to emit/blobs/manifest leaves
 # this crate and the native zstd tree cached.

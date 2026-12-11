@@ -33,8 +33,6 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use md5::{Digest as _, Md5};
-
 /// Hex MD5 of `bytes`, lowercase.
 pub fn md5_hex(bytes: &[u8]) -> String {
     girpr_digest::md5_hex(bytes)
@@ -559,7 +557,7 @@ fn measure_decoded<R: std::io::Read>(
     ceiling: u64,
     error: impl Fn(&dyn std::fmt::Display) -> String,
 ) -> Result<Measure, String> {
-    let mut hasher = Md5::new();
+    let mut sink = girpr_digest::Sink::new(girpr_digest::Algorithms::MD5);
     let mut len = 0_u64;
     let mut buf = [0_u8; 16 * 1024];
     loop {
@@ -573,11 +571,11 @@ fn measure_decoded<R: std::io::Read>(
                 "the decoded output exceeds the {ceiling} B decode limit"
             )));
         }
-        hasher.update(&buf[..n]);
+        sink.update(&buf[..n]);
     }
     Ok(Measure {
         len,
-        md5: hex_bytes(&hasher.finalize()),
+        md5: sink.finish().md5_hex().unwrap_or_default(),
     })
 }
 

@@ -1085,7 +1085,6 @@ dependencies = [
  "flate2",
  "girpr-digest",
  "girpr-tempdir",
- "md-5",
  "serde",
  "serde_json",
  "zstd",
