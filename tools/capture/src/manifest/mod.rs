@@ -34,10 +34,12 @@ use crate::hyp::types::join;
 
 pub mod diff;
 pub mod dump;
+pub mod error;
 pub mod fetch;
 pub mod proto;
 
 pub use dump::StoredAs;
+pub use error::ManifestError;
 pub use proto::{
     SophonChunk, SophonChunkExt, SophonChunkFile, SophonChunkFileExt, SophonChunkManifest,
     SophonChunkManifestExt,
