@@ -29,12 +29,9 @@
 
 use std::path::Path;
 
-use girpr_log::install::{
-    ConsoleSpec, FileFormat, SpanFields, emit_env_warnings, open_log_file, warn_subscriber_install,
-};
+use girpr_log::install::{FileFormat, InstallSpec, SpanFields};
 use girpr_log::{LogOptions, LogPlan};
 use tracing_appender::non_blocking::WorkerGuard;
-use tracing_subscriber::util::SubscriberInitExt as _;
 
 /// The verbosity names, re-exported so that `crate::logging::Level` is the one
 /// type the CLI and the log layer share.
@@ -85,9 +82,21 @@ pub fn init(
     log_file: Option<&Path>,
     no_log_file: bool,
 ) -> LogGuard {
-    let env = girpr_log::env_options(PROJECT);
-    emit_env_warnings(&mut std::io::stderr(), "gircap:", &env);
-    let plan = LogPlan::resolve(
+    // The shared installation reads the environment, resolves the plan,
+    // builds the stack and installs it. What stays capture's is in the
+    // spec: colour only when stderr is a terminal, and the `gircap:`
+    // wording when a file cannot be opened (the capture itself is the
+    // thing that was asked for, so a lost narration is a lesser harm than
+    // a failed run), with the plan keeping the name of the file it asked
+    // for. Both warnings happen before a subscriber exists, so they are
+    // raw stderr writes.
+    let girpr_log::install::InstalledLog {
+        plan,
+        guard,
+        console_filter_text,
+        ..
+    } = girpr_log::install::install_subscriber(
+        &mut std::io::stderr(),
         PROJECT,
         LogOptions {
             console_level,
@@ -95,51 +104,19 @@ pub fn init(
             log_file: log_file.map(Path::to_path_buf),
             no_log_file,
         },
-        env,
-    );
-
-    let console_filter = plan.console_filter();
-    // Kept as text for the start-up event below; the filter itself is moved
-    // into the subscriber layer.
-    let console_filter_text = console_filter.to_string();
-
-    // The shared stack owns the layer assembly, the JSON file format and the
-    // non-blocking sink. What stays here is capture's side of it: colour only
-    // when stderr is a terminal, and the `gircap:` wording when a file cannot
-    // be opened (the capture itself is the thing that was asked for, so a lost
-    // narration is a lesser harm than a failed run). Both happen before a
-    // subscriber exists, so the warning is a raw stderr write.
-    let (subscriber, worker) = girpr_log::install::subscriber_for(
-        &plan,
-        ConsoleSpec {
-            writer: std::io::stderr,
-            filter: console_filter,
-            ansi: Some(std::io::IsTerminal::is_terminal(&std::io::stderr())),
-        },
-        FileFormat::Json,
-        SpanFields::ALL,
-        |path| match open_log_file(path) {
-            Err(e) => {
-                eprintln!("gircap: cannot open the log file {}: {e}", path.display());
-                None
-            }
-            Ok(writer) => Some(writer),
+        std::io::stderr,
+        InstallSpec {
+            env_warning_prefix: "gircap:",
+            console_ansi: Some(std::io::IsTerminal::is_terminal(&std::io::stderr())),
+            extra_console_directives: &[],
+            format: FileFormat::Json,
+            span_fields: SpanFields::ALL,
+            open_failure_wording: |path: &Path, e: &std::io::Error| {
+                format!("gircap: cannot open the log file {}: {e}", path.display())
+            },
+            clear_unopened_file: false,
         },
     );
-
-    // A subscriber that is already installed would swallow the file layer
-    // whole: the events would go to somebody else's subscriber and the log file
-    // would stay empty, with nothing to say so. It cannot happen in this
-    // binary's own `main`, and if it ever does, the run says so rather than
-    // pretending to have logged.
-    if let Err(e) = subscriber.try_init() {
-        warn_subscriber_install(&mut std::io::stderr(), e);
-    }
-
-    let guard = LogGuard {
-        plan: plan.clone(),
-        _file: worker,
-    };
 
     // The file's fate, said out loud and said the same way in all three
     // projects: `log file: <path>`, or `log file: none` when there is no
@@ -155,7 +132,7 @@ pub fn init(
         log_file = %plan.file_path().map(|p| p.display().to_string()).unwrap_or_else(|| "none".into()),
         "gircap start"
     );
-    guard
+    LogGuard { plan, _file: guard }
 }
 
 /// The `User-Agent` every request carries.
@@ -168,6 +145,7 @@ pub use gircap_http::{USER_AGENT, user_agent};
 #[cfg(test)]
 mod tests {
     use super::*;
+    use girpr_log::install::open_log_file;
     use std::io::Write as _;
 
     #[test]
