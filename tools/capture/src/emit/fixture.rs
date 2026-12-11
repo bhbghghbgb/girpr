@@ -120,7 +120,7 @@ fn assemble_one(
     pair: &crate::blobs::chunks::FilePair,
     sources: &crate::blobs::Sources,
     chunks: &ChunkSource<'_>,
-) -> Result<assemble::Assembled, String> {
+) -> Result<assemble::Assembled, assemble::AssemblyError> {
     let mut classes = vec![a.primary_class];
     classes.extend(a.also_satisfies.iter().copied());
     classes.sort();
@@ -197,7 +197,7 @@ pub fn build(i: FixtureInput<'_>) -> Result<BuiltFixture, Failure> {
         // and the close-out fixpoint (which runs only after this function
         // returns) unchanged. It also means `path_map` is never shared across
         // workers; it is verified `Send + Sync` in its own module regardless.
-        let assembled: Vec<Result<assemble::Assembled, String>> = i
+        let assembled: Vec<Result<assemble::Assembled, assemble::AssemblyError>> = i
             .admitted
             .par_iter()
             .zip(i.pairs.par_iter())

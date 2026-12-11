@@ -43,7 +43,8 @@ fn an_index_stored_path_that_escapes_the_bundle_is_refused() {
         crate::config::DEFAULT_MAX_DECOMPRESSED_BYTES,
     )
     .decoded("x")
-    .unwrap_err();
+    .unwrap_err()
+    .to_string();
     assert!(e.contains("escapes the bundle root"), "{e}");
     assert!(e.contains("stored_path"), "and names the field: {e}");
 }
@@ -64,7 +65,8 @@ fn a_failed_rebuild_says_which_file_which_range_and_which_size() {
     let e = tile("7.0.0 a/b.dll", &holed, 30, &["x", "y"], |_| {
         Ok(Cow::Borrowed(&b""[..]))
     })
-    .unwrap_err();
+    .unwrap_err()
+    .to_string();
     assert!(
         e.starts_with("7.0.0 a/b.dll: does not satisfy A11 — "),
         "{e}"
@@ -79,7 +81,8 @@ fn a_failed_rebuild_says_which_file_which_range_and_which_size() {
     let e = tile("7.0.0 a/b.dll (materialize_old)", &clean, 4, &["x"], |_| {
         Ok(Cow::Borrowed(&b""[..]))
     })
-    .unwrap_err();
+    .unwrap_err()
+    .to_string();
     assert_eq!(
         e, "7.0.0 a/b.dll (materialize_old): chunk x range [0, 10) is outside the 4 B file",
         "the label is the only thing that says which caller this is"
@@ -89,7 +92,8 @@ fn a_failed_rebuild_says_which_file_which_range_and_which_size() {
     let e = tile("7.0.0 a/b.dll", &clean, 10, &["x"], |_| {
         Ok(Cow::Borrowed(&b"short"[..]))
     })
-    .unwrap_err();
+    .unwrap_err()
+    .to_string();
     assert_eq!(
         e,
         "7.0.0 a/b.dll: chunk x decoded to 5 B but its range is [0, 10)"
@@ -113,7 +117,8 @@ fn a_file_past_the_assembly_limit_is_refused_rather_than_allocated() {
         let e = tile("7.0.0 a/b.dll", &clean, total, &["x"], |_| {
             Ok(std::borrow::Cow::Borrowed(&b""[..]))
         })
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert!(
             e.contains("past the 1073741824 B this tool will assemble"),
             "{total} ({what}): {e}"
@@ -162,7 +167,8 @@ fn a_range_that_does_not_fit_is_refused_without_decoding_it() {
         decoded.set(decoded.get() + 1);
         Ok(Cow::Borrowed(&b""[..]))
     })
-    .unwrap_err();
+    .unwrap_err()
+    .to_string();
     assert!(e.contains("outside the 4 B file"), "{e}");
     assert_eq!(decoded.get(), 0, "nothing should have been decoded");
 }
@@ -234,7 +240,10 @@ fn sources() -> Sources {
     ])
 }
 
-fn assemble_pair_with_sources(pair: &FilePair, sources: &Sources) -> Result<Assembled, String> {
+fn assemble_pair_with_sources(
+    pair: &FilePair,
+    sources: &Sources,
+) -> Result<Assembled, AssemblyError> {
     let entries: Vec<&SophonChunkFile> = [
         pair.old.as_ref().map(|o| &o.entry),
         pair.new.as_ref().map(|n| &n.entry),
@@ -253,7 +262,7 @@ fn assemble_pair_with_sources(pair: &FilePair, sources: &Sources) -> Result<Asse
     })
 }
 
-fn assemble_pair(pair: &FilePair) -> Result<Assembled, String> {
+fn assemble_pair(pair: &FilePair) -> Result<Assembled, AssemblyError> {
     assemble_pair_with_sources(pair, &sources())
 }
 
@@ -873,7 +882,8 @@ fn a_layout_that_violates_a11_stops_the_assembly_and_says_which_rule() {
         }),
         new: None,
     })
-    .unwrap_err();
+    .unwrap_err()
+    .to_string();
     assert!(e.contains("A11"), "{e}");
     assert!(e.contains("gap of 36 B"), "{e}");
 }
@@ -965,7 +975,8 @@ fn a_missing_chunk_is_named_and_stops_the_assembly() {
         sources: &sources(),
         chunks: &src,
     })
-    .unwrap_err();
+    .unwrap_err()
+    .to_string();
     let id = &pair.old.as_ref().unwrap().entry.chunks[0].id;
     assert!(e.contains(id.as_str()), "{e}");
 }
@@ -1241,7 +1252,7 @@ fn a_negative_compressed_size_is_a_typed_error_not_a_negative_total() {
         uncompressed_md5: "00".repeat(16),
         note: None,
     };
-    let e = totals_for(&[entry], None, None).unwrap_err();
+    let e = totals_for(&[entry], None, None).unwrap_err().to_string();
     assert!(e.contains("chunk-a"), "names the chunk: {e}");
     assert!(e.contains("-1"), "names the value: {e}");
     assert!(e.contains("negative"), "{e}");
@@ -1263,7 +1274,9 @@ fn a_plan_cost_that_overflows_is_a_typed_error() {
         uncompressed_md5: "00".repeat(16),
         note: None,
     };
-    let e = totals_for(&[entry(0, "first"), entry(1, "second")], None, None).unwrap_err();
+    let e = totals_for(&[entry(0, "first"), entry(1, "second")], None, None)
+        .unwrap_err()
+        .to_string();
     assert!(e.contains("second"), "names the term that overflowed: {e}");
     assert!(
         e.contains("overflows") && e.contains(&i64::MAX.to_string()),
@@ -1293,7 +1306,9 @@ fn a_patch_target_size_that_cannot_fit_a_buffer_is_an_error_not_a_panic() {
     for size in [i64::MIN, -1, 1_i64 << 40, i64::MAX] {
         let mut new_entry = pair.new.as_ref().unwrap().entry.clone();
         new_entry.size = size;
-        let e = patch_flow(&input, &new_entry, old, "7.0.0", "7.1.0").unwrap_err();
+        let e = patch_flow(&input, &new_entry, old, "7.0.0", "7.1.0")
+            .unwrap_err()
+            .to_string();
         assert!(
             e.contains("past the") || e.contains("does not fit"),
             "size {size}: {e}"
@@ -1355,10 +1370,253 @@ fn assemble_refuses_a_manifest_with_a_negative_cost() {
             entry: file("dll", vec![bad]),
         }),
     };
-    let e = assemble_pair(&pair).unwrap_err();
+    let e = assemble_pair(&pair).unwrap_err().to_string();
     assert!(e.contains("dll"), "names the entry: {e}");
     assert!(
         e.contains("compressed_size -1") && e.contains("negative"),
         "names the field and the value: {e}"
+    );
+}
+
+/// Every typed assembly failure renders the wording it has always carried.
+///
+/// The failures above pin the wordings reachable through the public flow; this
+/// pins each variant's own rendering, whole-message, so a rewording in any one
+/// template is a failing test here rather than a changed failure record.
+#[test]
+fn every_assembly_error_renders_its_established_wording() {
+    let cases: Vec<(String, &'static str)> = vec![
+        (
+            ChunkDecodeError::NotInSource {
+                chunk_id: "x".into(),
+            }
+            .to_string(),
+            "chunk x is not in the source",
+        ),
+        (
+            ChunkDecodeError::NotInIndex {
+                chunk_id: "x".into(),
+            }
+            .to_string(),
+            "chunk x is not in the index",
+        ),
+        (
+            ChunkDecodeError::NoStoredBlob {
+                chunk_id: "x".into(),
+            }
+            .to_string(),
+            "chunk x has no stored blob",
+        ),
+        (
+            ChunkDecodeError::InvalidStoredPath {
+                chunk_id: "x".into(),
+                problem: "escapes the bundle root".into(),
+            }
+            .to_string(),
+            "chunk x: the index's stored_path escapes the bundle root",
+        ),
+        (
+            ChunkDecodeError::Unusable {
+                chunk_id: "x".into(),
+                why: "a partial fetch".into(),
+            }
+            .to_string(),
+            "chunk x cannot be assembled from: a partial fetch",
+        ),
+        (
+            ChunkDecodeError::Open {
+                path: "root/chunks/x.zst".into(),
+                detail: "No such file or directory (os error 2)".into(),
+            }
+            .to_string(),
+            "open root/chunks/x.zst: No such file or directory (os error 2)",
+        ),
+        (
+            ChunkDecodeError::ReadFailed {
+                chunk_id: "x".into(),
+                rel: "chunks/x.zst".into(),
+                detail: "boom".into(),
+            }
+            .to_string(),
+            "chunk x: chunks/x.zst: read failed: boom",
+        ),
+        (
+            ChunkDecodeError::Decode {
+                detail: "chunk x: not a zstd frame".into(),
+            }
+            .to_string(),
+            "chunk x: not a zstd frame",
+        ),
+        (
+            ChunkDecodeError::Md5Mismatch {
+                chunk_id: "x".into(),
+                rel: "chunks/x.zst".into(),
+                got: "aa".into(),
+                expected: "bb".into(),
+            }
+            .to_string(),
+            "chunk x: chunks/x.zst decodes to md5 aa, the index says bb",
+        ),
+        (
+            ChunkDecodeError::MemoCellNotFilled {
+                chunk_id: "x".into(),
+            }
+            .to_string(),
+            "chunk x: the memo cell was not filled",
+        ),
+        (
+            AssemblyError::Chunk(ChunkDecodeError::NotInSource {
+                chunk_id: "x".into(),
+            })
+            .to_string(),
+            "chunk x is not in the source",
+        ),
+        (
+            AssemblyError::LayoutViolations {
+                label: "7.0.0 a/b.dll".into(),
+                violations: vec![
+                    "a gap of 10 B between chunk 0 (ends 10) and chunk 1 (starts 20)".into(),
+                    "the chunks total 30 B but the manifest declares 20 B".into(),
+                ],
+            }
+            .to_string(),
+            "7.0.0 a/b.dll: does not satisfy A11 — a gap of 10 B between chunk 0 (ends 10) \
+             and chunk 1 (starts 20); the chunks total 30 B but the manifest declares 20 B",
+        ),
+        (
+            AssemblyError::PastAssemblyLimit {
+                label: "7.0.0 a/b.dll".into(),
+                total: 1_i64 << 40,
+                limit: MAX_ASSEMBLY_BYTES,
+            }
+            .to_string(),
+            "7.0.0 a/b.dll: declares 1099511627776 B, past the 1073741824 B this tool will \
+             assemble",
+        ),
+        (
+            AssemblyError::RangeOutsideFile {
+                label: "L".into(),
+                chunk_id: "x".into(),
+                range: Range::at(0, 10),
+                total: 4,
+            }
+            .to_string(),
+            "L: chunk x range [0, 10) is outside the 4 B file",
+        ),
+        (
+            AssemblyError::DecodedLengthMismatch {
+                label: "L".into(),
+                chunk_id: "x".into(),
+                decoded_len: 5,
+                range: Range::at(0, 10),
+            }
+            .to_string(),
+            "L: chunk x decoded to 5 B but its range is [0, 10)",
+        ),
+        (
+            AssemblyError::InvalidManifestArithmetic {
+                file: "dll".into(),
+                detail: "chunk 0 (x): compressed_size -1 is negative".into(),
+            }
+            .to_string(),
+            "dll: chunk 0 (x): compressed_size -1 is negative",
+        ),
+        (
+            AssemblyError::NoOldEntry {
+                path: "a/b.dll".into(),
+            }
+            .to_string(),
+            "a/b.dll: no old entry to reuse from",
+        ),
+        (
+            AssemblyError::DeclaredSizeDoesNotFitBuffer {
+                file: "dll".into(),
+                size: -1,
+            }
+            .to_string(),
+            "dll: declared size -1 does not fit a buffer",
+        ),
+        (
+            AssemblyError::PatchDecodedLengthMismatch {
+                file: "dll".into(),
+                i: 2,
+                chunk_id: "x".into(),
+                decoded_len: 5,
+                range: Range::at(0, 10),
+            }
+            .to_string(),
+            "dll: chunk 2 (x) decoded to 5 B but its range is [0, 10)",
+        ),
+        (
+            AssemblyError::PatchTargetOutsideOutput {
+                file: "dll".into(),
+                i: 2,
+                chunk_id: "x".into(),
+                range: Range::at(90, 20),
+                out_len: 100,
+            }
+            .to_string(),
+            "dll: chunk 2 (x) target range [90, 110) is outside the 100 B output",
+        ),
+        (
+            AssemblyError::PatchProducedSizeMismatch {
+                produced: 3,
+                declared: 4,
+            }
+            .to_string(),
+            "the patch flow produced 3 B, the manifest declares 4",
+        ),
+        (
+            AssemblyError::NegativeCompressedSize {
+                chunk_id: "chunk-a".into(),
+                compressed_size: -1,
+            }
+            .to_string(),
+            "chunk chunk-a: compressed_size -1 is negative; a plan cost cannot be negative",
+        ),
+        (
+            AssemblyError::MissingPlan {
+                path: "a/b.dll".into(),
+            }
+            .to_string(),
+            "a/b.dll: a capture with a new side must carry a plan, or its cost is \
+             unrecordable",
+        ),
+        (
+            ReuseRejection::OutsideOldFile {
+                range: Range::at(90, 20),
+            }
+            .to_string(),
+            "old slice [90, 110) is outside the old file",
+        ),
+        (
+            ReuseRejection::SliceMd5Mismatch {
+                range: Range::at(64, 128),
+                got: "aa".into(),
+                chunk_id: "x".into(),
+                declared: "bb".into(),
+            }
+            .to_string(),
+            "the old file's bytes at [64, 192) are md5 aa, but the new chunk x declares bb",
+        ),
+    ];
+    for (got, want) in &cases {
+        assert_eq!(got, want);
+    }
+    // The overflow template carries `i64` values a literal would obscure.
+    let overflow = AssemblyError::CompressedSizeOverflow {
+        chunk_id: "second".into(),
+        compressed_size: i64::MAX,
+        running_total: i64::MAX,
+    }
+    .to_string();
+    assert_eq!(
+        overflow,
+        format!(
+            "chunk second: compressed_size {} overflows the plan's download_bytes \
+             (running total {} B)",
+            i64::MAX,
+            i64::MAX
+        )
     );
 }

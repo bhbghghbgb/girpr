@@ -248,7 +248,10 @@ pub fn rebuild(
     // capture's own: the tiling, and every message it can produce, is one
     // function. See `assemble::tile`.
     let ids: Vec<&str> = chunks.iter().map(|(id, _)| *id).collect();
-    let bytes = crate::assemble::tile(&label, &layout, declared_size, &ids, |id| src.decoded(id))?;
+    // The rebuild reports plain strings, so the assembly error renders to its
+    // established wording here, at this boundary.
+    let bytes = crate::assemble::tile(&label, &layout, declared_size, &ids, |id| src.decoded(id))
+        .map_err(|e| e.to_string())?;
     Ok(Rebuilt {
         tag: tag.to_string(),
         path: path.to_string(),
@@ -891,7 +894,7 @@ mod tests {
         // The default source re-reads every time, so the same call now fails.
         // That difference is the whole point of the two constructors: capture
         // wants the page cache, verify wants the memory.
-        let e = f.source().decoded(&id).unwrap_err();
+        let e = f.source().decoded(&id).unwrap_err().to_string();
         assert!(e.contains(&rel), "{e}");
     }
 
@@ -909,11 +912,11 @@ mod tests {
         std::fs::write(&p, &raw).unwrap();
 
         let memo = f.source().memoizing();
-        let e = memo.decoded(&id).unwrap_err();
+        let e = memo.decoded(&id).unwrap_err().to_string();
         assert!(e.contains("decodes to md5"), "{e}");
         assert!(e.contains(&rel), "and names the blob: {e}");
         // And it refused, rather than caching the bad bytes and serving them.
-        let e = memo.decoded(&id).unwrap_err();
+        let e = memo.decoded(&id).unwrap_err().to_string();
         assert!(e.contains("decodes to md5"), "{e}");
     }
 

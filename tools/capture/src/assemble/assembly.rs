@@ -12,7 +12,7 @@ use crate::manifest::proto::{SophonChunkFile, SophonChunkFileExt};
 use crate::select::Class;
 
 use super::ranges::{Layout, Range};
-use super::source::ChunkSource;
+use super::source::{ChunkDecodeError, ChunkSource};
 use super::types::{
     Assembled, Decision, Expectations, FileResult, PatchMap, PatchOutcome, PatchShape, PlanCounts,
     PlanEntry, Side, SourceRange, Totals,
@@ -36,6 +36,184 @@ use super::types::{
 /// manifest reached the same abort by two routes. They share [`tile`], so this
 /// is checked once.
 pub const MAX_ASSEMBLY_BYTES: u64 = 1 << 30;
+
+/// Why an assembly could not be built.
+///
+/// Which condition failed, and the values that decide it, are fields; the
+/// `Display` wording is the established one each failure has always carried,
+/// so a caller that renders the error — at a failure record, in a log, in a
+/// test assertion — keeps byte-identical output.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AssemblyError {
+    /// A chunk's bytes could not be supplied by the source.
+    ///
+    /// Transparent: the source's own wording is the whole message, exactly as
+    /// propagation carried it before.
+    #[error(transparent)]
+    Chunk(#[from] ChunkDecodeError),
+    /// The layout breaks A11: the chunks do not tile the file gaplessly.
+    #[error("{label}: does not satisfy A11 — {violations}", violations = violations.join("; "))]
+    LayoutViolations {
+        /// Which side of which file was being rebuilt.
+        label: String,
+        /// Every A11 rule the layout breaks, in the order they were found.
+        violations: Vec<String>,
+    },
+    /// The declared size is past what this tool will assemble.
+    #[error("{label}: declares {total} B, past the {limit} B this tool will assemble")]
+    PastAssemblyLimit {
+        /// Which side of which file, or the new entry's file, was refused.
+        label: String,
+        /// The declared size that was refused.
+        total: i64,
+        /// [`MAX_ASSEMBLY_BYTES`], the largest size this tool will assemble.
+        limit: u64,
+    },
+    /// A chunk's range is not inside the file being tiled.
+    #[error("{label}: chunk {chunk_id} range {range} is outside the {total} B file")]
+    RangeOutsideFile {
+        /// Which side of which file was being rebuilt.
+        label: String,
+        /// The chunk whose range does not fit.
+        chunk_id: String,
+        /// The range that does not fit.
+        range: Range,
+        /// The size of the file being tiled.
+        total: i64,
+    },
+    /// A chunk decoded to a different length than its range declares.
+    #[error("{label}: chunk {chunk_id} decoded to {decoded_len} B but its range is {range}")]
+    DecodedLengthMismatch {
+        /// Which side of which file was being rebuilt.
+        label: String,
+        /// The chunk that decoded to the wrong length.
+        chunk_id: String,
+        /// How many bytes the chunk decoded to.
+        decoded_len: usize,
+        /// The range it was supposed to fill.
+        range: Range,
+    },
+    /// A manifest entry's arithmetic does not hold.
+    ///
+    /// The detail is the manifest check's own wording, carried verbatim
+    /// under the entry's file name, as the wrap before it carried it.
+    #[error("{file}: {detail}")]
+    InvalidManifestArithmetic {
+        /// The manifest entry whose arithmetic was refused.
+        file: String,
+        /// Why its arithmetic does not hold.
+        detail: String,
+    },
+    /// The patch flow was asked to reuse from an old side that is not there.
+    #[error("{path}: no old entry to reuse from")]
+    NoOldEntry {
+        /// The capture path with no old entry.
+        path: String,
+    },
+    /// The declared target size cannot be the length of a buffer.
+    #[error("{file}: declared size {size} does not fit a buffer")]
+    DeclaredSizeDoesNotFitBuffer {
+        /// The new entry whose size was refused.
+        file: String,
+        /// The declared size that does not fit.
+        size: i64,
+    },
+    /// In the patch flow, a chunk decoded to a different length than its
+    /// target range declares.
+    #[error("{file}: chunk {i} ({chunk_id}) decoded to {decoded_len} B but its range is {range}")]
+    PatchDecodedLengthMismatch {
+        /// The new entry being patched to.
+        file: String,
+        /// The chunk's index in the new entry.
+        i: usize,
+        /// The chunk that decoded to the wrong length.
+        chunk_id: String,
+        /// How many bytes the chunk decoded to.
+        decoded_len: usize,
+        /// The target range it was supposed to fill.
+        range: Range,
+    },
+    /// In the patch flow, a chunk's target range is outside the output.
+    #[error(
+        "{file}: chunk {i} ({chunk_id}) target range {range} is outside the {out_len} B output"
+    )]
+    PatchTargetOutsideOutput {
+        /// The new entry being patched to.
+        file: String,
+        /// The chunk's index in the new entry.
+        i: usize,
+        /// The chunk whose target range does not fit.
+        chunk_id: String,
+        /// The target range that does not fit.
+        range: Range,
+        /// How many bytes the patch output holds.
+        out_len: usize,
+    },
+    /// The patch flow produced a different number of bytes than declared.
+    #[error("the patch flow produced {produced} B, the manifest declares {declared}")]
+    PatchProducedSizeMismatch {
+        /// How many bytes the patch flow produced.
+        produced: usize,
+        /// How many bytes the manifest declares.
+        declared: i64,
+    },
+    /// A FETCH entry's compressed size is negative, so it cannot be a cost.
+    #[error(
+        "chunk {chunk_id}: compressed_size {compressed_size} is negative; a plan cost cannot be negative"
+    )]
+    NegativeCompressedSize {
+        /// The chunk whose cost is negative.
+        chunk_id: String,
+        /// The negative compressed size.
+        compressed_size: i64,
+    },
+    /// Adding a FETCH entry's cost overflows the plan's download total.
+    #[error(
+        "chunk {chunk_id}: compressed_size {compressed_size} overflows the plan's download_bytes (running total {running_total} B)"
+    )]
+    CompressedSizeOverflow {
+        /// The chunk whose cost overflowed the total.
+        chunk_id: String,
+        /// The compressed size that did not fit.
+        compressed_size: i64,
+        /// The running download total before this chunk.
+        running_total: i64,
+    },
+    /// A capture with a new side carries no plan, so its cost is unrecordable.
+    #[error("{path}: a capture with a new side must carry a plan, or its cost is unrecordable")]
+    MissingPlan {
+        /// The capture path with no plan.
+        path: String,
+    },
+}
+
+/// Why a REUSE candidate's slice of the old file was rejected.
+///
+/// Never returned to a caller: a rejection downgrades the decision to FETCH
+/// and is recorded, in this wording, on the outcome and the plan entry.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum ReuseRejection {
+    /// The candidate's range is not inside the old file.
+    #[error("old slice {range} is outside the old file")]
+    OutsideOldFile {
+        /// The range that is outside the old file.
+        range: Range,
+    },
+    /// The old file's bytes at the candidate's range hash to something else.
+    #[error(
+        "the old file's bytes at {range} are md5 {got}, but the new chunk {chunk_id} declares {declared}"
+    )]
+    SliceMd5Mismatch {
+        /// Where the rejected slice sits in the old file.
+        range: Range,
+        /// The MD5 of the old file's bytes there.
+        got: String,
+        /// The new chunk that was to be reused.
+        chunk_id: String,
+        /// The MD5 the new chunk declares for its bytes.
+        declared: String,
+    },
+}
 
 /// Tile one file from its chunks, and say why it could not.
 ///
@@ -85,32 +263,39 @@ pub fn tile<'a>(
     layout: &Layout,
     total: i64,
     ids: &[&str],
-    decoded: impl Fn(&str) -> Result<std::borrow::Cow<'a, [u8]>, String>,
-) -> Result<Vec<u8>, String> {
+    decoded: impl Fn(&str) -> Result<std::borrow::Cow<'a, [u8]>, ChunkDecodeError>,
+) -> Result<Vec<u8>, AssemblyError> {
     if !layout.is_clean() {
-        return Err(format!(
-            "{label}: does not satisfy A11 — {}",
-            layout.violations.join("; ")
-        ));
+        return Err(AssemblyError::LayoutViolations {
+            label: label.to_string(),
+            violations: layout.violations.clone(),
+        });
     }
     if !(0..=MAX_ASSEMBLY_BYTES as i64).contains(&total) {
-        return Err(format!(
-            "{label}: declares {total} B, past the {MAX_ASSEMBLY_BYTES} B this tool will assemble"
-        ));
+        return Err(AssemblyError::PastAssemblyLimit {
+            label: label.to_string(),
+            total,
+            limit: MAX_ASSEMBLY_BYTES,
+        });
     }
     let mut bytes = vec![0_u8; total as usize];
     for (id, r) in ids.iter().zip(&layout.ranges) {
         let dst = bytes
             .get_mut(r.start as usize..r.end as usize)
-            .ok_or_else(|| {
-                format!("{label}: chunk {id} range {r} is outside the {total} B file")
+            .ok_or_else(|| AssemblyError::RangeOutsideFile {
+                label: label.to_string(),
+                chunk_id: id.to_string(),
+                range: *r,
+                total,
             })?;
         let d = decoded(id)?;
         if d.len() as i64 != r.len() {
-            return Err(format!(
-                "{label}: chunk {id} decoded to {} B but its range is {r}",
-                d.len()
-            ));
+            return Err(AssemblyError::DecodedLengthMismatch {
+                label: label.to_string(),
+                chunk_id: id.to_string(),
+                decoded_len: d.len(),
+                range: *r,
+            });
         }
         dst.copy_from_slice(&d);
     }
@@ -126,7 +311,7 @@ fn assemble_side(
     entry: &SophonChunkFile,
     tag: &str,
     src: &ChunkSource,
-) -> Result<FileResult, String> {
+) -> Result<FileResult, AssemblyError> {
     let layout = Layout::of(
         entry.chunks.iter().map(|c| (c.offset, c.uncompressed_size)),
         entry.size,
@@ -170,7 +355,7 @@ pub struct AssemblyInput<'a, 'i> {
 /// 2. Verify the local slice against the declared decompressed MD5 (A10).
 /// 3. If that fails, FETCH instead — and say so, because a silently downgraded
 ///    REUSE is indistinguishable from one that was never a candidate.
-pub fn assemble(input: &AssemblyInput<'_, '_>) -> Result<Assembled, String> {
+pub fn assemble(input: &AssemblyInput<'_, '_>) -> Result<Assembled, AssemblyError> {
     let pair = input.pair;
     let old_entry = pair.old.as_ref().map(|o| &o.entry);
     let new_entry = pair.new.as_ref().map(|n| &n.entry);
@@ -185,7 +370,10 @@ pub fn assemble(input: &AssemblyInput<'_, '_>) -> Result<Assembled, String> {
     for entry in [old_entry, new_entry].into_iter().flatten() {
         entry
             .validate_arithmetic()
-            .map_err(|why| format!("{}: {why}", entry.file))?;
+            .map_err(|detail| AssemblyError::InvalidManifestArithmetic {
+                file: entry.file.clone(),
+                detail,
+            })?;
     }
 
     let old = old_entry
@@ -215,7 +403,7 @@ pub fn assemble(input: &AssemblyInput<'_, '_>) -> Result<Assembled, String> {
         // `expectations.download_bytes` fall back to a defaulted `0`, which is
         // not "unrecorded" but *false*: the one-chunk `added` file costs
         // 114 357 B to repair and the artifact would claim zero.
-        (Some(ne), None) => (Some(fetch_all_plan(input, ne, &new_tag)?), None, None),
+        (Some(ne), None) => (Some(fetch_all_plan(input, ne, &new_tag)), None, None),
         // `removed`: no new side, so there is no plan and no target.
         (None, _) => (None, None, None),
     };
@@ -267,10 +455,12 @@ pub(crate) fn patch_flow(
     old: &FileResult,
     old_tag: &str,
     new_tag: &str,
-) -> Result<(Vec<PlanEntry>, PatchOutcome, Vec<u8>), String> {
+) -> Result<(Vec<PlanEntry>, PatchOutcome, Vec<u8>), AssemblyError> {
     let pair = input.pair;
     let Some(old_entry) = &pair.old else {
-        return Err(format!("{}: no old entry to reuse from", pair.path));
+        return Err(AssemblyError::NoOldEntry {
+            path: pair.path.clone(),
+        });
     };
     let mut plan = Vec::with_capacity(new_entry.chunks.len());
     let mut reused = 0_usize;
@@ -284,16 +474,17 @@ pub(crate) fn patch_flow(
     // rather than let it become a huge allocation, and convert with a checked
     // cast so a size that cannot fit `usize` is a typed error, not a wrap.
     if !(0..=MAX_ASSEMBLY_BYTES as i64).contains(&new_entry.size) {
-        return Err(format!(
-            "{}: declares {} B, past the {MAX_ASSEMBLY_BYTES} B this tool will assemble",
-            new_entry.file, new_entry.size
-        ));
+        return Err(AssemblyError::PastAssemblyLimit {
+            label: new_entry.file.clone(),
+            total: new_entry.size,
+            limit: MAX_ASSEMBLY_BYTES,
+        });
     }
     let out_len = usize::try_from(new_entry.size.max(0)).map_err(|_| {
-        format!(
-            "{}: declared size {} does not fit a buffer",
-            new_entry.file, new_entry.size
-        )
+        AssemblyError::DeclaredSizeDoesNotFitBuffer {
+            file: new_entry.file.clone(),
+            size: new_entry.size,
+        }
     })?;
     let mut out = vec![0_u8; out_len];
 
@@ -329,17 +520,18 @@ pub(crate) fn patch_flow(
                 let src_range = Range::at(oc.offset, c.uncompressed_size);
                 let verified = src_range
                     .slice(&old.bytes)
-                    .ok_or_else(|| format!("old slice {src_range} is outside the old file"))
+                    .ok_or(ReuseRejection::OutsideOldFile { range: src_range })
                     .and_then(|slice| {
                         let got = hash::md5_hex(slice);
                         if got == c.uncompressed_md5 {
                             Ok(slice)
                         } else {
-                            Err(format!(
-                                "the old file's bytes at {src_range} are md5 {got}, but the new \
-                                 chunk {} declares {}",
-                                c.id, c.uncompressed_md5
-                            ))
+                            Err(ReuseRejection::SliceMd5Mismatch {
+                                range: src_range,
+                                got,
+                                chunk_id: c.id.clone(),
+                                declared: c.uncompressed_md5.clone(),
+                            })
                         }
                     });
                 match verified {
@@ -398,20 +590,22 @@ pub(crate) fn patch_flow(
         // `copy_from_slice`; a target outside `out` is named rather than
         // silently zero-filling or wrapping an index.
         if body.len() as i64 != target.len() {
-            return Err(format!(
-                "{}: chunk {i} ({}) decoded to {} B but its range is {target}",
-                new_entry.file,
-                c.id,
-                body.len()
-            ));
+            return Err(AssemblyError::PatchDecodedLengthMismatch {
+                file: new_entry.file.clone(),
+                i,
+                chunk_id: c.id.clone(),
+                decoded_len: body.len(),
+                range: target,
+            });
         }
         let dst = out
             .get_mut(target.start as usize..target.end as usize)
-            .ok_or_else(|| {
-                format!(
-                    "{}: chunk {i} ({}) target range {target} is outside the {out_len} B output",
-                    new_entry.file, c.id
-                )
+            .ok_or_else(|| AssemblyError::PatchTargetOutsideOutput {
+                file: new_entry.file.clone(),
+                i,
+                chunk_id: c.id.clone(),
+                range: target,
+                out_len,
             })?;
         dst.copy_from_slice(&body);
 
@@ -433,11 +627,10 @@ pub(crate) fn patch_flow(
     }
 
     if out.len() as i64 != new_entry.size {
-        return Err(format!(
-            "the patch flow produced {} B, the manifest declares {}",
-            out.len(),
-            new_entry.size
-        ));
+        return Err(AssemblyError::PatchProducedSizeMismatch {
+            produced: out.len(),
+            declared: new_entry.size,
+        });
     }
     let md5 = hash::md5_hex(&out);
     Ok((
@@ -470,8 +663,8 @@ fn fetch_all_plan(
     input: &AssemblyInput<'_, '_>,
     new_entry: &SophonChunkFile,
     new_tag: &str,
-) -> Result<Vec<PlanEntry>, String> {
-    Ok(new_entry
+) -> Vec<PlanEntry> {
+    new_entry
         .chunks
         .iter()
         .enumerate()
@@ -487,7 +680,7 @@ fn fetch_all_plan(
             uncompressed_md5: c.uncompressed_md5.clone(),
             note: Some("no old side: this file is new, so every chunk is downloaded whole".into()),
         })
-        .collect())
+        .collect()
 }
 
 /// The four plan counts and the FETCH cost, from one walk.
@@ -502,7 +695,7 @@ pub fn totals_for(
     plan: &[PlanEntry],
     old: Option<&FileResult>,
     new: Option<&FileResult>,
-) -> Result<Totals, String> {
+) -> Result<Totals, AssemblyError> {
     let mut reuse = 0_usize;
     let mut fetch = 0_usize;
     let mut moved = 0_usize;
@@ -513,21 +706,18 @@ pub fn totals_for(
             Decision::Fetch => {
                 fetch += 1;
                 if e.compressed_size < 0 {
-                    return Err(format!(
-                        "chunk {}: compressed_size {} is negative; a plan cost cannot be \
-                         negative",
-                        e.chunk_id, e.compressed_size
-                    ));
+                    return Err(AssemblyError::NegativeCompressedSize {
+                        chunk_id: e.chunk_id.clone(),
+                        compressed_size: e.compressed_size,
+                    });
                 }
                 download_bytes =
                     download_bytes
                         .checked_add(e.compressed_size)
-                        .ok_or_else(|| {
-                            format!(
-                                "chunk {}: compressed_size {} overflows the plan's download_bytes \
-                         (running total {download_bytes} B)",
-                                e.chunk_id, e.compressed_size
-                            )
+                        .ok_or_else(|| AssemblyError::CompressedSizeOverflow {
+                            chunk_id: e.chunk_id.clone(),
+                            compressed_size: e.compressed_size,
+                            running_total: download_bytes,
                         })?;
             }
         }
@@ -551,7 +741,7 @@ fn build_map(
     old: Option<&FileResult>,
     new: Option<&FileResult>,
     plan: Option<Vec<PlanEntry>>,
-) -> Result<PatchMap, String> {
+) -> Result<PatchMap, AssemblyError> {
     let side = |r: &FileResult| Side {
         tag: r.tag.clone(),
         size: r.bytes.len() as i64,
@@ -564,10 +754,9 @@ fn build_map(
     // does have a plan would be a false claim, and one with no plan would be
     // unrecordable. Either way a silent `0` is the wrong answer.
     if new.is_some() && totals.is_none() {
-        return Err(format!(
-            "{}: a capture with a new side must carry a plan, or its cost is unrecordable",
-            input.pair.path
-        ));
+        return Err(AssemblyError::MissingPlan {
+            path: input.pair.path.clone(),
+        });
     }
     // Every capture has expectations - `added` asserts the file appears, `removed`
     // asserts it is gone, and a two-sided capture asserts the new MD5.

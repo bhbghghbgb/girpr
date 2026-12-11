@@ -14,8 +14,8 @@ mod source;
 mod types;
 
 // Preserve the module's existing public paths.
-pub use assembly::{AssemblyInput, MAX_ASSEMBLY_BYTES, assemble, patch_shape, tile};
-pub use source::{BlobDigests, ChunkSource, DigestRecorder};
+pub use assembly::{AssemblyError, AssemblyInput, MAX_ASSEMBLY_BYTES, assemble, patch_shape, tile};
+pub use source::{BlobDigests, ChunkDecodeError, ChunkSource, DigestRecorder};
 pub use types::{
     Assembled, Decision, Expectations, FileResult, PatchMap, PatchOutcome, PatchShape, PlanCounts,
     PlanEntry, Side, SourceRange, Totals,
@@ -26,6 +26,8 @@ pub use types::{
 use crate::blobs::chunks::FilePair;
 #[cfg(test)]
 use crate::select::Class;
+#[cfg(test)]
+use assembly::ReuseRejection;
 #[cfg(test)]
 use assembly::patch_flow;
 #[cfg(test)]

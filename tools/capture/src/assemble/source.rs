@@ -109,6 +109,95 @@ impl<R: std::io::Read> std::io::Read for HashingReader<R> {
     }
 }
 
+/// Why one chunk's decoded bytes could not be supplied.
+///
+/// Which way it failed, and the values that decide it, are fields; the
+/// `Display` wording is the established one each failure has always carried,
+/// so a caller that renders the error keeps byte-identical output.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ChunkDecodeError {
+    /// An in-memory source was asked for a chunk it does not hold.
+    #[error("chunk {chunk_id} is not in the source")]
+    NotInSource {
+        /// The chunk that was asked for.
+        chunk_id: String,
+    },
+    /// The index has no blob recorded for this chunk.
+    #[error("chunk {chunk_id} is not in the index")]
+    NotInIndex {
+        /// The chunk that was asked for.
+        chunk_id: String,
+    },
+    /// The index records no stored blob for this chunk.
+    #[error("chunk {chunk_id} has no stored blob")]
+    NoStoredBlob {
+        /// The chunk that was asked for.
+        chunk_id: String,
+    },
+    /// The index's `stored_path` is not a path inside the bundle.
+    #[error("chunk {chunk_id}: the index's stored_path {problem}")]
+    InvalidStoredPath {
+        /// The chunk whose stored path was refused.
+        chunk_id: String,
+        /// Why the stored path was refused.
+        problem: String,
+    },
+    /// The stored blob is recorded as unusable, so it cannot be assembled from.
+    #[error("chunk {chunk_id} cannot be assembled from: {why}")]
+    Unusable {
+        /// The chunk that was asked for.
+        chunk_id: String,
+        /// Why the stored blob is unusable.
+        why: String,
+    },
+    /// The stored blob file could not be opened.
+    #[error("open {path}: {detail}")]
+    Open {
+        /// The blob file that could not be opened, as displayed to the reader.
+        path: String,
+        /// The operating system's refusal, as text.
+        detail: String,
+    },
+    /// Draining the rest of the stored blob after its frame failed to read.
+    #[error("chunk {chunk_id}: {rel}: read failed: {detail}")]
+    ReadFailed {
+        /// The chunk being decoded.
+        chunk_id: String,
+        /// The stored path the bytes were being read from.
+        rel: String,
+        /// The operating system's refusal, as text.
+        detail: String,
+    },
+    /// The stored bytes are not a decodable frame, or decode past the bound.
+    ///
+    /// The wording comes from the decode mechanics crate, which owns how a
+    /// frame refusal is spelled; this variant carries it verbatim.
+    #[error("{detail}")]
+    Decode {
+        /// The decode refusal, as worded by the crate that decoded the frame.
+        detail: String,
+    },
+    /// The decoded bytes do not hash to what the index declares.
+    #[error("chunk {chunk_id}: {rel} decodes to md5 {got}, the index says {expected}")]
+    Md5Mismatch {
+        /// The chunk that was asked for.
+        chunk_id: String,
+        /// The stored path the bytes were read from.
+        rel: String,
+        /// The MD5 of the bytes that were decoded.
+        got: String,
+        /// The MD5 the index declares for the decoded bytes.
+        expected: String,
+    },
+    /// A memoised decode filled no cell to hand back, which cannot happen
+    /// unless the cell was already full of different bytes.
+    #[error("chunk {chunk_id}: the memo cell was not filled")]
+    MemoCellNotFilled {
+        /// The chunk that was asked for.
+        chunk_id: String,
+    },
+}
+
 /// Where decoded chunk bytes come from.
 ///
 /// Two modes and no more: the bundle's stored blobs, or an in-memory map for a
@@ -261,12 +350,14 @@ impl<'i> ChunkSource<'i> {
     /// `verify` impossible, and the whole point of this milestone is that
     /// `verify` can trust what it reads. A memoised source checks it on the
     /// decode that fills the cell, which is still every blob it ever returns.
-    pub fn decoded(&self, chunk_id: &str) -> Result<Cow<'_, [u8]>, String> {
+    pub fn decoded(&self, chunk_id: &str) -> Result<Cow<'_, [u8]>, ChunkDecodeError> {
         match &self.inner {
             Inner::Memory(m) => m
                 .get(chunk_id)
                 .map(|v| Cow::Borrowed(v.as_slice()))
-                .ok_or_else(|| format!("chunk {chunk_id} is not in the source")),
+                .ok_or_else(|| ChunkDecodeError::NotInSource {
+                    chunk_id: chunk_id.to_string(),
+                }),
             Inner::Disk {
                 root,
                 index,
@@ -280,12 +371,14 @@ impl<'i> ChunkSource<'i> {
                 }
                 let b = index
                     .get(chunk_id)
-                    .ok_or_else(|| format!("chunk {chunk_id} is not in the index"))?;
-                let rel = b
-                    .props
-                    .stored_path
-                    .as_deref()
-                    .ok_or_else(|| format!("chunk {chunk_id} has no stored blob"))?;
+                    .ok_or_else(|| ChunkDecodeError::NotInIndex {
+                        chunk_id: chunk_id.to_string(),
+                    })?;
+                let rel = b.props.stored_path.as_deref().ok_or_else(|| {
+                    ChunkDecodeError::NoStoredBlob {
+                        chunk_id: chunk_id.to_string(),
+                    }
+                })?;
                 // **The read-side twin of the manifest check.** `stored_path` is
                 // a document field inside a bundle someone may have edited, and
                 // this is the join that turns it into a file handle. The shape
@@ -293,16 +386,20 @@ impl<'i> ChunkSource<'i> {
                 // read outside its own root, whatever the capture that wrote the
                 // index did.
                 if let Some(problem) = crate::paths::relative_path_problem(rel) {
-                    return Err(format!(
-                        "chunk {chunk_id}: the index's stored_path {problem}"
-                    ));
+                    return Err(ChunkDecodeError::InvalidStoredPath {
+                        chunk_id: chunk_id.to_string(),
+                        problem,
+                    });
                 }
                 // **A path is not proof of usable bytes.** A partial fetch and a
                 // blob whose measurement failed both keep `stored_path`, and
                 // assembling from either would mix unverified bytes into a file
                 // the bundle claims to reproduce.
                 if let Some(why) = b.props.why_unusable() {
-                    return Err(format!("chunk {chunk_id} cannot be assembled from: {why}"));
+                    return Err(ChunkDecodeError::Unusable {
+                        chunk_id: chunk_id.to_string(),
+                        why,
+                    });
                 }
                 let path = root.join(rel);
                 // **Decoded from the file, not from a `Vec` of it.** Reading the
@@ -316,8 +413,10 @@ impl<'i> ChunkSource<'i> {
                 // size. `zstd_decompress_from` also derives its hard output
                 // limit from that field (capped absolutely), so a bomb blob or a
                 // tiny false declaration is refused rather than materialised.
-                let file = std::fs::File::open(&path)
-                    .map_err(|io| format!("open {}: {io}", path.display()))?;
+                let file = std::fs::File::open(&path).map_err(|io| ChunkDecodeError::Open {
+                    path: path.display().to_string(),
+                    detail: io.to_string(),
+                })?;
                 // Hash the compressed bytes only when somebody asked for the
                 // digests. Capture and `materialize` keep the old decode with
                 // no digest pass over their compressed bodies.
@@ -335,10 +434,16 @@ impl<'i> ChunkSource<'i> {
                             &format!("chunk {chunk_id}"),
                             Some(b.props.uncompressed_size),
                             *ceiling,
-                        )?
+                        )
+                        .map_err(|detail| ChunkDecodeError::Decode { detail })?
                     };
-                    std::io::copy(&mut hashed, &mut std::io::sink())
-                        .map_err(|io| format!("chunk {chunk_id}: {rel}: read failed: {io}"))?;
+                    std::io::copy(&mut hashed, &mut std::io::sink()).map_err(|io| {
+                        ChunkDecodeError::ReadFailed {
+                            chunk_id: chunk_id.to_string(),
+                            rel: rel.to_string(),
+                            detail: io.to_string(),
+                        }
+                    })?;
                     (out, Some(hashed.finish().0))
                 } else {
                     (
@@ -347,7 +452,8 @@ impl<'i> ChunkSource<'i> {
                             &format!("chunk {chunk_id}"),
                             Some(b.props.uncompressed_size),
                             *ceiling,
-                        )?,
+                        )
+                        .map_err(|detail| ChunkDecodeError::Decode { detail })?,
                         None,
                     )
                 };
@@ -360,10 +466,12 @@ impl<'i> ChunkSource<'i> {
                     && !b.props.md5_decompressed.is_empty()
                     && got != b.props.md5_decompressed
                 {
-                    return Err(format!(
-                        "chunk {chunk_id}: {rel} decodes to md5 {got}, the index says {}",
-                        b.props.md5_decompressed
-                    ));
+                    return Err(ChunkDecodeError::Md5Mismatch {
+                        chunk_id: chunk_id.to_string(),
+                        rel: rel.to_string(),
+                        got: got.to_string(),
+                        expected: b.props.md5_decompressed.clone(),
+                    });
                 }
                 if let (Some(recorder), Some(compressed), Some(got)) =
                     (digests, compressed.as_ref(), got.as_deref())
@@ -388,8 +496,8 @@ impl<'i> ChunkSource<'i> {
                         let _ = cell.set(out);
                         cell.get()
                             .map(|held| Cow::Borrowed(held.as_slice()))
-                            .ok_or_else(|| {
-                                format!("chunk {chunk_id}: the memo cell was not filled")
+                            .ok_or_else(|| ChunkDecodeError::MemoCellNotFilled {
+                                chunk_id: chunk_id.to_string(),
                             })
                     }
                     None => Ok(Cow::Owned(out)),
