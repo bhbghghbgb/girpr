@@ -79,7 +79,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 19 | Split repair/phases/post.rs | F3 | done | Reviewed and accepted as-is; third stale_sweep module justified |
 | 20 | Extract the large-function sections in jobs, cli, metadata | F3 | done | Reviewed and accepted as-is; all adaptations confirmed behavior-preserving |
 | 21 | Named types for fetched manifests and endpoint pairs | F5 | done | Reviewed and accepted as-is; rename, ApiBases, bool-drop all verified |
-| 22 | Canonical audio-code newtype | F5 | pending | |
+| 22 | Canonical audio-code newtype | F5 | pending review | AudioCode threaded end-to-end; record boundary stays Vec<String> with validation kept |
 | 23 | Enums for the stringly status vocabularies | F5 | pending | Keep the `stopped=` SUMMARY string at the emit boundary |
 | 24 | Extract the shared mtime-nanosecond fold | F9, F12 | pending | Per-caller edge policy stays |
 | 25 | God-struct conversions and long parameter lists | F5 | pending | Gated sub-decisions in task file |
@@ -168,6 +168,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | FU-16 | 13 | Docs smallprint: capture spec shared-leaf enumeration omits util-ini/util-path entries; stale 'counter crates' comment in the moved ini manifest | dropped | Triage split: ini-manifest comment to task 37; capture-spec part to FU-03 residual item (2) (util-ini only, no direct util-path dep) |
 | FU-17 | 14 | Add the fits-in-i64 From<u64> conversion test (only coverage of that branch, no leaf counterpart) to the hyp-wire leaf; then drop the three retained capture-side IntOrStr copies (micro-assertions already discharged in review) | open |
 | FU-18 | 14 | Trim remaining gircap-http shim scenario tests: reviewer recommends dropping the trivial returning-value passthrough and window test (leaf stronger), retaining the two panicking wording tests; operator decision; surface to the operator before/at task 36 (its typed-error rewrite must not pre-decide; if deferred past 36, 36 keeps all scenario tests) | open |
+| FU-28 | 22 | AudioCode adoption at remaining string boundaries: capture --audio tokens (own alias/none/fold policy) and a checked fast-resume record accessor returning Vec<AudioCode>; merge into next capture CLI / fast-resume hygiene touch, else drop at next triage | open |
 | FU-19 | 15 | Repoint the three REPAIR_FLOW rg commands to search mod.rs+plan.rs+execute.rs, fix prose/diagram file tags naming moved items as mod.rs, and correct the README module-table row crediting mod.rs with execute items | dropped | Triage split: REPAIR_FLOW parts to task 39; README row to FU-03 residual item (4) |
 | FU-20 | 15 review | Doc hygiene: private-items rustdoc warnings discharged by SW-3; remaining item is the stale mod.rs opening comment now describing plan.rs's role | dropped | Triage: merged into task 38 validate-first (expected no-op close; current mod.rs header already tables the submodules correctly) |
 | FU-21 | 16 | Repoint README module table and REPAIR_FLOW references from session.rs to the new session submodule files; fix stale VerifiedFile doc prose | dropped | Triage split: README to FU-03 residual item (5); REPAIR_FLOW to task 39; VerifiedFile prose to task 38 |
