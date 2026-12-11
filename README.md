@@ -80,7 +80,7 @@ search and read the owning crate for its current surface.
 | `app/chunk-verify/` | the chunk-verification leaf: the verdict a scan produces, the range/owner remap the scan and the in-place writer share, the verify pass that re-derives the finished file from a fresh read, and a whole-file presence → length → digest gate over injected probes; no scan-planning policy, write-direction decision or published bytes, and the coarse-MTIME reuse guard stays with the writer | `Verdict`, `scan_ranges`, `source_ok_by_chunk`, `source_ok_by_range`, `verify_in_place`, `Verified`, `verify_whole_file`, `WholeFileVerdict`, `digest_matches` |
 | `app/repair-policy/` | the write-mode values and the one resolve rule: the requested mode, the decided mode, and the path/injected-target decision shared by the writer, the disk estimate and the download estimate; an acyclic leaf that re-exports nothing from the binary | `RepairMode`, `Mode`, `resolve_mode`, `resolve_mode_from_target` |
 | `app/repair-plan/` | the repair-plan values and their pure decisions: work list, cleanup-plan values, path scope and the fast-resume filtered plan view in one acyclic leaf so the scope tier consumes both plans without a back-edge; the facade keeps the fetch, walk, publish and byte-emitting policies | `RepairPlan`, `RepairPlan::filter`, `PlannedFile`, `Layout`, `FileId`, `build_plan`, `PurgePlan`, `PurgeCandidate`, `PurgeKeys`, `PathScope`, `LocalChunkMap`, `DownloadEstimate`, `PlanSummaryValues`, `check_scope_selection` |
-| `src/repair/mod.rs` | phase coordinator: plan, then assert, then execute; exit-code contract; session prepare/roll call sites and the store under the install lock | `run`, `finish_with_store`, `apply_run_flags` |
+| `src/repair/mod.rs` | phase coordinator: plan, then assert, then execute; exit-code contract; session prepare/roll call sites | `run` |
 | `src/repair/phases/metadata.rs` | local state + server metadata | `fetch`, `Meta` |
 | `src/repair/phases/manifest.rs` | manifest fetch + local chunk-reuse map; the map's alias lives in `app/repair-plan/` | `fetch_latest`, `local_reuse_map` |
 | `src/repair/purge.rs` | Collapse files-cleanup: plan + apply; consumes the plan values from `app/repair-plan/` | `plan_purge`, `apply_purge`, `keep_set`, `classify_purge_path_visible` (`classify_purge_path` is the test-facing pure form), `PurgeVerdict` |
@@ -89,13 +89,13 @@ search and read the owning crate for its current surface.
 | `src/repair/file/mod.rs` | per-file repair leaf: in-place patch, the temp mode, reuse vs download; consumes the mode from `app/repair-policy/`; the whole-plan driver is a test helper | `repair_one_file`, `FileCtx`, `ChunkStats`, `Repaired` (`repair_all` is test-only) |
 | `src/repair/reuse.rs` | the salvage order: which source survives, in which direction; `salvage_order_refs` is the borrowed production entry point, `salvage_order` is the test-only owned form | `salvage_order_refs`, `sources_for`, `Order` |
 | `src/repair/scan.rs` | the `--scan` pass: the plan's exact numbers; consumes the verdict and remap from `app/chunk-verify/` and the filtered plan from `app/repair-plan/` | `scan_plan`, `ScanReport` |
-| `src/repair/session.rs` | facade-side fast resume: record prepare/validation, live-identity comparison, the stat guard and the verified-row recorder/store | `Session`, `SessionMode`, `SessionRecorder`, `RecorderOutcome`, `note_outcome`, `prepare`, `store`, `fingerprint_of`, `target_identity_of`, `identity_differences`, `stat_validated_rels`, `row_survives_stat`, `GateSnapshot`, `gate_snapshot_at`, `mtime_predates_session_end`, `discard_best_effort`, `COARSE_MTIME_TICK_NS` |
+| `src/repair/session.rs` + `src/repair/session/{gate,identity,observations,recorder}.rs` | facade-side fast resume split across the facade and its submodules: record prepare/validation and the store in the facade, live-identity comparison in `identity`, plan-phase observations in `observations`, the stat guard in `gate` and the verified-row recorder in `recorder` | `Session`, `SessionMode`, `SessionRecorder`, `RecorderOutcome`, `note_outcome`, `prepare`, `store`, `fingerprint_of`, `target_identity_of`, `identity_differences`, `stat_validated_rels`, `row_survives_stat`, `GateSnapshot`, `gate_snapshot_at`, `mtime_predates_session_end`, `discard_best_effort`, `COARSE_MTIME_TICK_NS` |
 | `src/repair/phases/post.rs` | deprecated/audio/`config.ini` + cleanup-after | `run` |
 | `src/repair/scope/mod.rs` | scope-of-work facade: the ceiling tier; the path-scope value lives in `app/repair-plan/` | `Limits`, `LimitHit` |
 | `src/repair/scope/limits.rs` | the pre-flight ceiling predicates over the two plan values (pure) | `Limits::check_preflight`, `Preflight`, `LimitHit::describe` |
 | `src/repair/scope/report.rs` | the `PLAN` line + the `--plan-out` JSON document | `PlanTotals`, `plan_record`, `PlanDocument` |
 | `src/repair/scope/ledger.rs` | thin alias over the report-owned ledger (`app/report/src/ledger.rs`), so repair keeps its existing paths | `Meter`, `StoppedBy` |
-| `crates/util-path/` | server-path containment, atomic publish, bounded whole-file local reads and streamed file comparisons, the one-file read-only clearing sequence and the shared junction/symlink fixtures | `contained_rel`, `contained_join`, `file_len`, `atomic::write_atomic`, `bounded::read_capped`, `bounded::read_capped_to_string`, `bounded::file_equals_bytes`, `bounded::files_equal`, `readonly::clear_readonly`, `ReadOnlyOutcome` |
+| `crates/util-path/` | server-path containment, atomic publish, bounded whole-file local reads and streamed file comparisons, the one-file read-only clearing sequence and the shared junction/symlink fixtures | `contained_rel`, `contained_join`, `resolve_rel`, `file_len`, `atomic::write_atomic`, `bounded::read_capped`, `bounded::read_capped_to_string`, `bounded::file_equals_bytes`, `bounded::files_equal`, `readonly::clear_readonly`, `ReadOnlyOutcome` |
 | `crates/path-shape/` | the shared lexical relative-path shape validator: component checks and their order only, with each caller's normalization and device rule and its own mapping from reasons to wording and byte-stable identifiers | `validate`, `ShapePolicy`, `Normalization`, `ShapeProblem` |
 | `app/util-hash/` | MD5 and the one-read scan | `md5::md5_file`, `md5::md5_file_slice`, `md5::scan_file`, `md5::scan_reader` |
 | `app/util-io/` | the bounded byte-I/O mechanics both repair writers share: piece-wise bounded copy, in-file copy and hole zero-fill, plus a reserved-capacity bounded read; the ceiling checks, byte accounting and each path's short/read-failed/done vocabulary stay at the call sites | `PIECE`, `zeros`, `scratch`, `CopyEnd`, `copy_bounded`, `CopyWithinEnd`, `copy_within_classified`, `copy_within_bounded`, `zero_bounded`, `Capture`, `capture_bounded` |
@@ -958,9 +958,11 @@ repair code depends on it directly under a module alias, so an edit to repair,
 report or CLI leaves it cached for the narrow test targets that link it
 without this facade. `crates/proto/` supplies
 the Sophon protobuf wire types to this binary and `gircap` — the messages,
-their tags, the misspelled `chuncks` and opaque tag 6, so both decode one byte
-layout; each keeps its own decode boundary, dump format, validation and
-normalisation, so no program logic is shared. `crates/chunk-identity/` supplies
+their tags, the misspelled `chuncks` and opaque tag 6, and the shared
+pre-decode walk counting file and chunk entries against shared caps before
+either allocates a struct per entry, so both decode one byte layout; each
+keeps its own decode boundary, dump format, validation and normalisation,
+and words the walk's refusal in its own idiom, so no program logic is shared. `crates/chunk-identity/` supplies
 the chunk-identity value types to this binary and `gircap` — an owned
 digest/length key, a borrowed view that allocates nothing per comparison and a
 case-insensitive parse, plus the digest-lowercasing rule a caller applies at

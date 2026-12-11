@@ -270,7 +270,7 @@ est_download_bytes(rel) = Σ c.compressed_size
 
 That is character-for-character the capture's `patch_fetch` definition and
 therefore its `totals.download_bytes`. Because capture invariant **A6** asserts
-`len(raw blob) == compressed_size` while the streaming writer (`file/temp.rs`)
+`len(raw blob) == compressed_size` while the streaming writer (`src/repair/file/temp/sink.rs`)
 counts `stats.download_bytes += digest.compressed_bytes`, the estimate and the
 runner's counter are the same quantity by construction. This is the figure
 without `--scan`: an over-approximation of what a working reuse path needs (the map describes the
