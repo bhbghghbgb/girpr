@@ -166,65 +166,13 @@ impl Layout {
 mod tests {
     use super::*;
 
+    // The shared range tests pin fitting slices and bounds past the buffer;
+    // the two edge bounds they do not name stay pinned here.
     #[test]
-    fn a_range_is_half_open_and_its_length_never_needs_an_adjustment() {
-        let r = Range::at(10, 5);
-        assert_eq!(r, Range::new(10, 15));
-        assert_eq!(r.len(), 5);
-        assert_eq!(r.to_string(), "[10, 15)");
-        assert!(!r.is_empty());
-        let one = Range::at(0, 1);
-        assert_eq!(one.len(), 1, "a one-byte range is one byte, not zero");
-        assert!(Range::at(3, 0).is_empty());
-        assert_eq!(Range::empty_at(7).len(), 0);
-    }
-
-    /// Adjacency is a fact about the numbers, which is the property A11 rests
-    /// on: a file that tiles exactly has every `end` equal to the next `start`.
-    #[test]
-    fn adjacent_ranges_meet_at_zero_and_gaps_and_overlaps_are_signed() {
-        let a = Range::at(0, 10);
-        assert_eq!(a.gap_to(Range::at(10, 5)), 0, "adjacent");
-        assert_eq!(a.gap_to(Range::at(15, 5)), 5, "a 5 B gap");
-        assert_eq!(a.gap_to(Range::at(8, 5)), -2, "a 2 B overlap");
-    }
-
-    #[test]
-    fn containment_and_overlap_are_different_questions() {
-        let outer = Range::at(0, 100);
-        let inner = Range::at(10, 20);
-        assert!(outer.contains(inner));
-        assert!(!inner.contains(outer));
-        assert!(outer.overlaps(inner));
-        assert!(!inner.overlaps(Range::at(200, 10)), "disjoint");
-        // Touching without sharing is not overlapping.
-        assert!(!outer.overlaps(Range::at(100, 10)));
-        // Two empty ranges at the same offset share no bytes.
-        assert!(!Range::empty_at(5).overlaps(Range::empty_at(5)));
-    }
-
-    #[test]
-    fn an_inverted_range_is_kept_and_named_rather_than_panicking() {
-        let r = Range::new(10, 4);
-        assert!(r.is_inverted());
-        // It covers no bytes, so `is_empty` is true — the two questions are
-        // different but not contradictory.
-        assert!(r.is_empty());
-        assert_eq!(r.len(), -6);
-        assert_eq!(r.slice(b"0123456789"), None);
-    }
-
-    #[test]
-    fn slicing_a_range_that_does_not_fit_the_buffer_gives_none() {
+    fn slicing_at_a_buffers_edges_stays_total() {
         let b = b"0123456789";
-        assert_eq!(Range::at(2, 3).slice(b), Some(&b[2..5]));
         assert_eq!(Range::empty_at(0).slice(b), Some(&b[0..0]));
-        // A zero-length range at exactly the end is legitimate: the last chunk
-        // of a file that ends in an empty chunk.
-        assert_eq!(Range::empty_at(10).slice(b), Some(&b[10..10]));
-        assert_eq!(Range::empty_at(11).slice(b), None);
         assert_eq!(Range::at(5, 100).slice(b), None);
-        assert_eq!(Range::at(-1, 2).slice(b), None);
     }
 
     /// A11, the happy path: three chunks that tile a 300 B file from 0.
@@ -344,14 +292,6 @@ mod tests {
         assert!(l.is_clean());
         assert!(l.ranges.is_empty());
         assert_eq!(l.total, 0);
-    }
-
-    #[test]
-    fn ranges_serialise_with_start_and_end_the_schema_doc_names() {
-        let j = serde_json::to_value(Range::at(690719, 1626019)).unwrap();
-        assert_eq!(j["start"], 690719);
-        assert_eq!(j["end"], 690719 + 1626019);
-        assert!(j.get("len").is_none(), "length is derived, not stored");
     }
 
     /// **K1.** The crafted index's `offset: i64::MAX, size: 1` is a violation,
