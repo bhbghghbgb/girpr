@@ -192,17 +192,33 @@ pub(super) async fn plan_phase(
             manifest_observations.owners.clone(),
         )))
     });
+    // Destructured rather than read field by field, so a field added to the
+    // work bag fails to compile here until it is either carried into the
+    // phase or named as publish-only — the three the publish step already
+    // consumed (`plan`, `estimate`, `disk`) are discarded explicitly, never
+    // silently skipped.
+    let PlanWork {
+        plan: _,
+        filtered_plan,
+        purge_plan,
+        purge_keys,
+        stale,
+        scan,
+        estimate: _,
+        disk: _,
+        persistent,
+    } = work;
     Ok(PlanOutcome::Ready(Box::new(PlanPhase {
         game_dir,
         meta,
         http,
-        filtered_plan: work.filtered_plan,
-        purge_plan: work.purge_plan.map(Arc::new),
-        purge_keys: work.purge_keys,
-        scan: work.scan,
-        stale: work.stale,
+        filtered_plan,
+        purge_plan: purge_plan.map(Arc::new),
+        purge_keys,
+        scan,
+        stale,
         local_map,
-        persistent: work.persistent,
+        persistent,
         recorder,
         observations,
         manifest_observations,
