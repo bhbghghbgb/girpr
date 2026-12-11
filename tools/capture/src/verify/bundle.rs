@@ -482,7 +482,7 @@ fn read_versioned_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T,
 /// Three outcomes, kept apart because conflating them loses a bundle:
 /// **absence** and **a document that is not a bundle** are both "step over",
 /// but a manifest the process **cannot read** is an entry the walk could not
-/// see, and [`list`] must fail rather than answer with a shorter inventory.
+/// see, and [`super::list::list`] must fail rather than answer with a shorter inventory.
 #[derive(Debug)]
 pub enum ManifestProbe {
     /// No `MANIFEST.json` here: not a bundle.
@@ -533,7 +533,7 @@ pub(super) fn manifest_under_root(root: &Path, manifest: &Path) -> bool {
 /// [`Bundle::open`] the refusal is named from the same probe, which also hands
 /// the caller the bytes it read so the typed document need not be read again.
 ///
-/// The reader is a parameter so [`list_with`] can inject a failing one; the
+/// The reader is a parameter so [`super::list::list_with`] can inject a failing one; the
 /// only other caller passes [`std::fs::read`].
 pub fn probe_manifest(
     path: &Path,
