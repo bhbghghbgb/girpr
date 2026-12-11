@@ -1,12 +1,8 @@
 //! The in-place repair path: scan → stage → patch → verify.
 //!
-//! Moved byte-for-byte from `file.rs`. Imports from `super`:
-//! `ChunkStats`, `FileCtx`, `FileWrites`, `Inplace`, `PlannedFile`,
-//! `write_at`, `copy_within`, `zero_fill`, plus `super::mode::{open_inplace,
-//! open_rw}` and `super::temp::write_downloaded_chunk`. Crate paths for
-//! `RepairMode`, the chunk-verify leaf's verdict/remap/verify names, `reuse`,
-//! `SophonChunk`, `util`, and the repair-plan leaf's `PlannedFile`, `RepairPlan`
-//! and `FileId`.
+//! The bounded download window lives in the `window` submodule, and step
+//! 5's verify/redo tail lives in `verify`; this module owns the open, scan,
+//! staging and patch steps that hand off to them.
 
 mod verify;
 mod window;
@@ -134,9 +130,7 @@ async fn attempt_inplace_inner(
     trim_dead_tail(file, &sources, &handle, final_path)?;
 
     // The layout is pure and read-only: sort and index the chunks once here,
-    // then hand the same answer to the patch and the verify/redo tail. Each of
-    // those used to build its own `Vec<(u64, u64)>` and sort it, up to three
-    // times per file.
+    // then hand the same answer to the patch and the verify/redo tail.
     let layout = file.layout();
 
     // 3. the tier, and the staging that goes with it.
