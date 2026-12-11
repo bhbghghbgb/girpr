@@ -259,7 +259,17 @@ mod tests {
         let v: IntOrStr = serde_json::from_str("42").unwrap();
         assert_eq!(v, IntOrStr::Int(42));
         assert_eq!(v.as_i64(), Some(42));
+        assert_eq!(v.as_u64(), Some(42));
         assert_eq!(serde_json::to_string(&v).unwrap(), "42");
+    }
+
+    #[test]
+    fn a_u64_that_fits_i64_stays_an_int() {
+        let v = IntOrStr::from(i64::MAX as u64);
+        assert_eq!(v, IntOrStr::Int(i64::MAX));
+        assert_eq!(v.as_i64(), Some(i64::MAX));
+        assert_eq!(v.as_u64(), Some(i64::MAX as u64));
+        assert_eq!(serde_json::to_string(&v).unwrap(), i64::MAX.to_string());
     }
 
     #[test]
