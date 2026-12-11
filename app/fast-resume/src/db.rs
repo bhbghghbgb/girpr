@@ -10,13 +10,14 @@
 //! [`StateError::Busy`]. On a filesystem that cannot lock a file, neither the
 //! sidecar nor redb locks, and the open proceeds without a marker.
 
+use girpr_redb_batch::ReadableDb;
 use redb::{
     Builder, Database, DatabaseError, Durability, ReadOnlyDatabase, ReadOnlyTable, ReadTransaction,
-    ReadableDatabase, ReadableTable, StorageError, TableDefinition, TableError, TransactionError,
+    ReadableTable, StorageError, TableDefinition, TableError, TransactionError,
 };
 use serde::de::DeserializeOwned;
 use std::fmt;
-use std::fs::{File, OpenOptions, TryLockError};
+use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -54,9 +55,11 @@ pub(crate) enum Handle {
 impl Handle {
     fn begin_read(&self) -> crate::Result<ReadTransaction> {
         match self {
-            Handle::ReadOnly(db) => ReadableDatabase::begin_read(db)
+            Handle::ReadOnly(db) => db
+                .begin_read()
                 .map_err(|e| transaction_error("begin state read", e)),
-            Handle::Writable(db) => ReadableDatabase::begin_read(db)
+            Handle::Writable(db) => db
+                .begin_read()
                 .map_err(|e| transaction_error("begin state read", e)),
         }
     }
@@ -72,19 +75,9 @@ impl Handle {
     }
 }
 
-/// What a non-blocking attempt to take the sidecar lock found.
-pub(crate) enum SidecarLock {
-    /// The lock is ours, held while the guard is alive.
-    Held(File),
-    /// Another open holds it: the caller must refuse immediately.
-    Taken,
-    /// This filesystem has no file locking, so there is no marker to take.
-    Unsupported,
-    /// A non-creating probe found no sidecar file at all. Nothing is held —
-    /// and nothing was created — which callers read as "free": a writer
-    /// always creates the sidecar before it can hold anything.
-    Absent,
-}
+/// What a non-blocking attempt to take the sidecar lock found, from the
+/// shared batched-storage leaf.
+pub(crate) use girpr_redb_batch::SidecarLock;
 
 /// An open state database: the redb handle, the guard that keeps its sidecar
 /// lock for as long as the handle lives, and the path needed by `discard`.
@@ -107,9 +100,7 @@ pub fn state_path(game_dir: &Path) -> PathBuf {
 /// `girpr_fast_resume.redb-lock`. Like the database itself it is a tool-owned
 /// root artifact, so the purge keep set names it directly.
 pub fn lock_sidecar_path(state_path: &Path) -> PathBuf {
-    let mut name = state_path.file_name().unwrap_or_default().to_os_string();
-    name.push("-lock");
-    state_path.with_file_name(name)
+    girpr_redb_batch::sidecar_path(state_path)
 }
 
 /// Whether the state sidecar can be taken exclusively right now.
@@ -156,41 +147,19 @@ pub fn discard_state_record(state_path: &Path) -> crate::Result<()> {
     Ok(())
 }
 
-/// Try to take the sidecar lock without waiting. When `create` is set the
-/// file is created if absent; an empty sidecar leaves nothing in it that
-/// could go stale. A probe that must not write passes `create = false` and
-/// gets [`SidecarLock::Absent`] for a missing file instead of creating one.
-/// The OS drops the lock when the process ends, including when it is killed.
+/// Try to take the sidecar lock without waiting, through the shared
+/// batched-storage leaf. When `create` is set the file is created if
+/// absent; a probe that must not write passes `create = false` and gets
+/// [`SidecarLock::Absent`] for a missing file instead of creating one.
+/// The OS drops the lock when the process ends, including when it is
+/// killed. An I/O failure arrives as [`StateError::Io`], as it did when
+/// this crate took the lock itself.
 pub(crate) fn try_lock_sidecar(
     state_path: &Path,
     shared: bool,
     create: bool,
 ) -> crate::Result<SidecarLock> {
-    let file = match OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(create)
-        .truncate(false)
-        .open(lock_sidecar_path(state_path))
-    {
-        Ok(file) => file,
-        Err(e) if !create && e.kind() == io::ErrorKind::NotFound => {
-            return Ok(SidecarLock::Absent);
-        }
-        Err(e) => return Err(StateError::Io(e)),
-    };
-    match if shared {
-        file.try_lock_shared()
-    } else {
-        file.try_lock()
-    } {
-        Ok(()) => Ok(SidecarLock::Held(file)),
-        Err(TryLockError::WouldBlock) => Ok(SidecarLock::Taken),
-        Err(TryLockError::Error(e)) if e.kind() == io::ErrorKind::Unsupported => {
-            Ok(SidecarLock::Unsupported)
-        }
-        Err(TryLockError::Error(e)) => Err(StateError::Io(e)),
-    }
+    girpr_redb_batch::try_lock_sidecar(state_path, shared, create).map_err(StateError::Io)
 }
 
 fn builder() -> Builder {

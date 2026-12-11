@@ -13,6 +13,7 @@
 //! There is no JSON, no hex and no human-readable form here. A row's spelling
 //! is a contract between builds, pinned by the literal-byte test below.
 
+use girpr_redb_batch::RowError;
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::StateError;
@@ -27,37 +28,29 @@ use crate::schema;
 /// New row types (`ManifestIdentity`, `VerifiedRow`) reuse it, and narrowing
 /// `TargetIdentity` only changes which values are encoded under it — the
 /// layout version, not the marker, discards the old records.
-pub const FMT_V2: u8 = 2;
+pub use girpr_redb_batch::FORMAT_MARKER as FMT_V2;
+
+/// This crate's wording for a framing failure out of the shared codec.
+fn corrupt(e: RowError) -> StateError {
+    match e {
+        RowError::Empty => StateError::Corrupt("truncated state row (no format marker)".into()),
+        RowError::UnsupportedFormat(fmt) => {
+            StateError::Corrupt(format!("unsupported state row format {fmt}"))
+        }
+        RowError::Encode(e) => StateError::Corrupt(format!("encode state row: {e}")),
+        RowError::Decode(e) => StateError::Corrupt(format!("decode state row: {e}")),
+        RowError::Trailing(n) => StateError::Corrupt(format!("trailing bytes in state row ({n})")),
+    }
+}
 
 /// Encode one row: the format marker, then the positional fields.
 pub fn encode_row<T: Serialize>(value: &T) -> crate::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    bytes.push(FMT_V2);
-    // `to_extend` appends, so the marker stays at byte zero and the serde
-    // fields follow in declaration order.
-    postcard::to_extend(value, bytes)
-        .map_err(|e| StateError::Corrupt(format!("encode state row: {e}")))
+    girpr_redb_batch::encode_row(value).map_err(corrupt)
 }
 
 /// Decode one row, refusing a foreign marker, truncation and trailing bytes.
 pub fn decode_row<T: DeserializeOwned>(bytes: &[u8]) -> crate::Result<T> {
-    let (fmt, rest) = bytes
-        .split_first()
-        .ok_or_else(|| StateError::Corrupt("truncated state row (no format marker)".into()))?;
-    if *fmt != FMT_V2 {
-        return Err(StateError::Corrupt(format!(
-            "unsupported state row format {fmt}"
-        )));
-    }
-    let (value, trailing) = postcard::take_from_bytes(rest)
-        .map_err(|e| StateError::Corrupt(format!("decode state row: {e}")))?;
-    if !trailing.is_empty() {
-        return Err(StateError::Corrupt(format!(
-            "trailing bytes in state row ({})",
-            trailing.len()
-        )));
-    }
-    Ok(value)
+    girpr_redb_batch::decode_row(bytes).map_err(corrupt)
 }
 
 #[cfg(test)]

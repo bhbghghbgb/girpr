@@ -8,8 +8,8 @@
 //! how a multi-row update that must land together (a new manifest digest
 //! beside the row drops it invalidates) is kept all-or-nothing: a crash
 //! leaves the old digest and the old rows, never the new digest beside
-//! stale rows. The thresholds are modelled on girsync's
-//! cache write: a file is a row, so a large repair session can record hundreds
+//! stale rows. The thresholds are the shared batched-write leaf's:
+//! a file is a row, so a large repair session can record hundreds
 //! of rows without an fsync per file. Every commit is durable in production,
 //! so a crash between a file's gate and a commit loses a row — one extra
 //! verification next time — and can never record an unverified file.
@@ -18,10 +18,13 @@
 //! `get_file`, or a `put_manifest` followed by `get_manifest`, answers with the
 //! row this handle holds, not the last committed state.
 
-use redb::{Database, Durability, ReadableTable, WriteTransaction};
+use girpr_redb_batch::{BatchError, BatchWrite};
+#[cfg(test)]
+use redb::Durability;
+use redb::{Database, ReadableTable, WriteTransaction};
 use serde::{Serialize, de::DeserializeOwned};
-use std::time::{Duration, Instant};
-use tracing::trace;
+#[cfg(test)]
+use std::time::Duration;
 
 use crate::db::{
     FILES_TBL, MANIFESTS_TBL, META_CONFIG_REVISION, META_FINGERPRINT, META_SCHEMA,
@@ -30,68 +33,18 @@ use crate::db::{
 use crate::schema::{Fingerprint, ManifestFamily, ManifestIdentity, TargetIdentity, VerifiedRow};
 use crate::{StateError, decode_row, encode_row};
 
-/// How many mutations a [`StateWrite`] batches before committing.
-pub const COMMIT_BATCH: usize = 50;
+pub use girpr_redb_batch::{COMMIT_BATCH, COMMIT_BYTES, COMMIT_INTERVAL, CommitLimits};
 
-/// How much verified file content a [`StateWrite`] batches before committing.
-/// Only `put_file` accumulates bytes; meta rows and removals count toward
-/// [`COMMIT_BATCH`] alone.
-pub const COMMIT_BYTES: u64 = 256 * 1024 * 1024;
-
-/// How long a [`StateWrite`] goes between commits at most. Bounds progress
-/// lost when verification is slow and mutations are infrequent.
-pub const COMMIT_INTERVAL: Duration = Duration::from_secs(5);
-
-/// Periodic-commit thresholds for [`StateWrite`]; see the `COMMIT_*` constants.
-#[derive(Clone, Copy, Debug)]
-pub struct CommitLimits {
-    pub max_ops: usize,
-    pub max_bytes: u64,
-    pub max_interval: Duration,
-}
-
-impl Default for CommitLimits {
-    fn default() -> Self {
-        Self {
-            max_ops: COMMIT_BATCH,
-            max_bytes: COMMIT_BYTES,
-            max_interval: COMMIT_INTERVAL,
-        }
-    }
-}
-
-impl CommitLimits {
-    /// [`Default`] with all three thresholds disabled. Used by the crate's
-    /// tests when they want to observe a batch without an accidental commit.
-    /// Test-only construction like this is the seam tests use to make a
-    /// commit observable; no environment variable changes the thresholds a
-    /// production handle runs with.
-    #[cfg(test)]
-    pub(crate) fn quiet() -> Self {
-        Self {
-            max_ops: usize::MAX,
-            max_bytes: u64::MAX,
-            max_interval: Duration::from_secs(3600),
-        }
-    }
-}
-
-/// A write's commit policy: the thresholds it batches to and the durability
-/// every one of its transactions commits with. The thresholds are chosen
-/// once, when the handle opens; the durability is always
-/// [`Durability::Immediate`] in production, so no environment or caller
-/// choice can turn a production commit into an undurable one.
-struct CommitPolicy {
-    limits: CommitLimits,
-    durability: Durability,
-}
-
-impl CommitPolicy {
-    fn with_limits(limits: CommitLimits) -> Self {
-        Self {
-            limits,
-            durability: Durability::Immediate,
-        }
+/// This crate's wording for a batched-write failure out of the shared
+/// state machine. `commit_context` is the call site's own commit point:
+/// an automatic threshold flush commits a *batch*, the final commit
+/// commits the *state*.
+fn corrupt(e: BatchError, commit_context: &str) -> StateError {
+    match e {
+        BatchError::BeginWrite(e) => StateError::Corrupt(format!("begin state write: {e}")),
+        BatchError::SetDurability(e) => StateError::Corrupt(format!("set state durability: {e}")),
+        BatchError::Commit(e) => StateError::Corrupt(format!("{commit_context}: {e}")),
+        BatchError::TxnGone => StateError::Corrupt("state write transaction is gone".into()),
     }
 }
 
@@ -106,63 +59,31 @@ impl CommitPolicy {
 /// transaction is rolled back. Callers that reach a successful gate commit
 /// explicitly while the install lock is held.
 pub struct StateWrite<'a> {
-    db: &'a Database,
-    txn: Option<WriteTransaction>,
-    policy: CommitPolicy,
-    dirty: usize,
-    bytes_since_commit: u64,
-    last_commit: Instant,
-    /// While true, [`note_op`](StateWrite::note_op) never auto-commits: the
-    /// whole batch waits for an explicit [`flush`](StateWrite::flush) or
-    /// [`commit`](StateWrite::commit).
-    pinned: bool,
+    batch: BatchWrite<'a>,
 }
 
 impl<'a> StateWrite<'a> {
     pub(crate) fn new(db: &'a Database) -> crate::Result<Self> {
-        Self::with_policy(db, CommitPolicy::with_limits(CommitLimits::default()))
+        Self::with_limits(db, CommitLimits::default())
     }
 
     pub(crate) fn with_limits(db: &'a Database, limits: CommitLimits) -> crate::Result<Self> {
-        Self::with_policy(db, CommitPolicy::with_limits(limits))
-    }
-
-    fn with_policy(db: &'a Database, policy: CommitPolicy) -> crate::Result<Self> {
-        let mut write = Self {
-            db,
-            txn: None,
-            policy,
-            dirty: 0,
-            bytes_since_commit: 0,
-            last_commit: Instant::now(),
-            pinned: false,
-        };
-        write.txn = Some(write.begin_txn()?);
-        Ok(write)
-    }
-
-    /// Every transaction a handle opens goes through here, so the policy is
-    /// applied once and cannot be re-read by accident.
-    fn begin_txn(&mut self) -> crate::Result<WriteTransaction> {
-        let mut txn = self
-            .db
-            .begin_write()
-            .map_err(|e| StateError::Corrupt(format!("begin state write: {e}")))?;
-        txn.set_durability(self.policy.durability)
-            .map_err(|e| StateError::Corrupt(format!("set state durability: {e}")))?;
-        Ok(txn)
+        Ok(Self {
+            batch: BatchWrite::with_limits_and_trace(db, limits, "state batch committed")
+                .map_err(|e| corrupt(e, "commit state batch"))?,
+        })
     }
 
     fn txn(&self) -> crate::Result<&WriteTransaction> {
-        self.txn
-            .as_ref()
-            .ok_or_else(|| StateError::Corrupt("state write transaction is gone".into()))
+        self.batch
+            .txn()
+            .map_err(|e| corrupt(e, "commit state batch"))
     }
 
     fn txn_mut(&mut self) -> crate::Result<&mut WriteTransaction> {
-        self.txn
-            .as_mut()
-            .ok_or_else(|| StateError::Corrupt("state write transaction is gone".into()))
+        self.batch
+            .txn_mut()
+            .map_err(|e| corrupt(e, "commit state batch"))
     }
 
     /// One meta row's bytes from this handle's own transaction, or `None`.
@@ -365,25 +286,13 @@ impl<'a> StateWrite<'a> {
     /// `flush` commits the pending batch (the caller's choice) and the
     /// next transaction stays pinned until the handle ends.
     pub fn pin(&mut self) {
-        self.pinned = true;
+        self.batch.pin();
     }
 
     fn note_op(&mut self, bytes: u64) -> crate::Result<()> {
-        self.dirty += 1;
-        self.bytes_since_commit = self.bytes_since_commit.saturating_add(bytes);
-        // The interval check runs on mutation, right after the (possibly long)
-        // verification that produced the put — when the backlog is largest.
-        // A pinned handle skips the thresholds entirely: its caller asked
-        // for one all-or-nothing batch, so no count, byte total or elapsed
-        // interval may split it.
-        if !self.pinned
-            && (self.dirty >= self.policy.limits.max_ops
-                || self.bytes_since_commit >= self.policy.limits.max_bytes
-                || self.last_commit.elapsed() >= self.policy.limits.max_interval)
-        {
-            self.flush()?;
-        }
-        Ok(())
+        self.batch
+            .note_op(bytes)
+            .map_err(|e| corrupt(e, "commit state batch"))
     }
 
     /// Commit all pending mutations and open the next transaction under the
@@ -391,62 +300,39 @@ impl<'a> StateWrite<'a> {
     /// flush commits even a pinned batch so far; pinning only stops the
     /// automatic thresholds.
     pub fn flush(&mut self) -> crate::Result<()> {
-        let ops = self.dirty;
-        let bytes = self.bytes_since_commit;
-        let elapsed = self.last_commit.elapsed();
-        let txn = self
-            .txn
-            .take()
-            .ok_or_else(|| StateError::Corrupt("state write transaction is gone".into()))?;
-        txn.commit()
-            .map_err(|e| StateError::Corrupt(format!("commit state batch: {e}")))?;
-        self.txn = Some(self.begin_txn()?);
-        self.dirty = 0;
-        self.bytes_since_commit = 0;
-        self.last_commit = Instant::now();
-        trace!(
-            ops,
-            bytes,
-            elapsed_s = elapsed.as_secs_f64(),
-            "state batch committed"
-        );
-        Ok(())
+        self.batch
+            .flush()
+            .map_err(|e| corrupt(e, "commit state batch"))
     }
 
     /// Commit all pending mutations and finish this handle. This is the point
     /// at which a recorded file becomes durable. For a pinned handle this
     /// is the single commit the whole batch was held for.
-    pub fn commit(mut self) -> crate::Result<()> {
-        let txn = self
-            .txn
-            .take()
-            .ok_or_else(|| StateError::Corrupt("state write transaction is gone".into()))?;
-        txn.commit()
-            .map_err(|e| StateError::Corrupt(format!("commit state: {e}")))
+    pub fn commit(self) -> crate::Result<()> {
+        self.batch.commit().map_err(|e| corrupt(e, "commit state"))
     }
 
     /// The durability this handle commits with. Production is always
     /// [`Durability::Immediate`]; the test seam is below.
     #[cfg(test)]
     pub(crate) fn durability(&self) -> Durability {
-        self.policy.durability
+        self.batch.durability()
     }
 
     /// Test seam: lower the durability of this handle and its current
     /// transaction without touching the process environment.
     #[cfg(test)]
     pub(crate) fn set_durability(&mut self, durability: Durability) -> crate::Result<()> {
-        self.policy.durability = durability;
-        self.txn_mut()?
+        self.batch
             .set_durability(durability)
-            .map_err(|e| StateError::Corrupt(format!("set state durability: {e}")))
+            .map_err(|e| corrupt(e, "commit state batch"))
     }
 
     /// Test seam: pretend the last commit happened `by` earlier, so an
     /// interval-trigger test needs no wall-clock sleep.
     #[cfg(test)]
     pub(crate) fn backdate_last_commit(&mut self, by: Duration) {
-        self.last_commit -= by;
+        self.batch.backdate_last_commit(by);
     }
 }
 
@@ -640,9 +526,9 @@ mod tests {
             })
             .unwrap();
         w.put_file("a", rec(1)).unwrap();
-        assert_eq!(w.dirty, 1);
+        assert_eq!(w.batch.dirty(), 1);
         w.put_file("b", rec(1)).unwrap();
-        assert_eq!(w.dirty, 0, "op threshold committed");
+        assert_eq!(w.batch.dirty(), 0, "op threshold committed");
         assert_eq!(w.get_file("a").unwrap(), Some(rec(1)));
         w.commit().unwrap();
 
@@ -653,9 +539,9 @@ mod tests {
             })
             .unwrap();
         w.put_file("c", rec(6)).unwrap();
-        assert_eq!(w.bytes_since_commit, 6);
+        assert_eq!(w.batch.bytes_since_commit(), 6);
         w.put_file("d", rec(5)).unwrap();
-        assert_eq!(w.bytes_since_commit, 0, "byte threshold committed");
+        assert_eq!(w.batch.bytes_since_commit(), 0, "byte threshold committed");
         w.commit().unwrap();
 
         let mut w = db
@@ -665,10 +551,10 @@ mod tests {
             })
             .unwrap();
         w.put_file("e", rec(1)).unwrap();
-        assert_eq!(w.dirty, 1);
+        assert_eq!(w.batch.dirty(), 1);
         w.backdate_last_commit(Duration::from_secs(1));
         w.put_file("f", rec(1)).unwrap();
-        assert_eq!(w.dirty, 0, "interval threshold committed");
+        assert_eq!(w.batch.dirty(), 0, "interval threshold committed");
         w.commit().unwrap();
 
         let names: Vec<_> = db
@@ -712,7 +598,7 @@ mod tests {
             w.put_meta_session_end_ns(456).unwrap();
             w.put_manifest(&manifest("en-us", "new-digest")).unwrap();
             w.remove_file("a").unwrap();
-            assert_eq!(w.dirty, 3, "no threshold split the pinned batch");
+            assert_eq!(w.batch.dirty(), 3, "no threshold split the pinned batch");
             // No commit: dropping the handle is the crash.
         }
         assert_eq!(
@@ -746,10 +632,10 @@ mod tests {
         w.pin();
         w.put_file("b", rec(1)).unwrap();
         w.flush().unwrap();
-        assert_eq!(w.dirty, 0, "the explicit flush committed");
+        assert_eq!(w.batch.dirty(), 0, "the explicit flush committed");
         w.put_file("c", rec(1)).unwrap();
         w.put_file("d", rec(1)).unwrap();
-        assert_eq!(w.dirty, 2, "still pinned after the flush");
+        assert_eq!(w.batch.dirty(), 2, "still pinned after the flush");
         w.commit().unwrap();
         let names: Vec<_> = db
             .snapshot_files()
@@ -789,12 +675,12 @@ mod tests {
 
         let mut w = db.begin_write().unwrap();
         assert!(matches!(w.durability(), Durability::Immediate));
-        assert_eq!(w.policy.limits.max_ops, COMMIT_BATCH);
-        assert_eq!(w.policy.limits.max_bytes, COMMIT_BYTES);
-        assert_eq!(w.policy.limits.max_interval, COMMIT_INTERVAL);
+        assert_eq!(w.batch.policy().limits().max_ops, COMMIT_BATCH);
+        assert_eq!(w.batch.policy().limits().max_bytes, COMMIT_BYTES);
+        assert_eq!(w.batch.policy().limits().max_interval, COMMIT_INTERVAL);
         w.put_file("a", rec(1)).unwrap();
         w.put_file("b", rec(1)).unwrap();
-        assert_eq!(w.dirty, 2, "no threshold flushed the batch early");
+        assert_eq!(w.batch.dirty(), 2, "no threshold flushed the batch early");
         // Dropped without committing, the batch rolls back.
         drop(w);
         assert!(db.snapshot_files().unwrap().is_empty());

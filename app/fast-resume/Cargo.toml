@@ -22,11 +22,10 @@ all = "warn"
 # against, and opened through a sidecar so a writer is refused without redb's
 # blocking Windows byte-range lock.
 redb = { workspace = true }
-# Positional row codec. The serde-based helpers are used, so the default
-# heapless/cobs surface is not needed; serde's `std` supplies String/Vec.
-postcard = { workspace = true, default-features = false }
 # Every row type derives its serde impls; those impls are the wire format and
 # must not change.
 serde = { workspace = true, features = ["derive"] }
-# Structured narration from batched commits.
-tracing = { workspace = true }
+# The shared batched-write state machine, the marked postcard row framing
+# and the sidecar-lock mechanics. The leaf owns `redb`/`postcard`/`tracing`;
+# this crate keeps its schema, tables, row types and error wording.
+girpr-redb-batch = { path = "../../crates/redb-batch" }

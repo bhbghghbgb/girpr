@@ -1293,10 +1293,9 @@ dependencies = [
 name = "girpr-fast-resume"
 version = "0.1.0"
 dependencies = [
- "postcard",
+ "girpr-redb-batch",
  "redb",
  "serde",
- "tracing",
 ]
 
 [[package]]
