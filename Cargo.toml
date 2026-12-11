@@ -42,7 +42,7 @@ name = "fast_resume"
 path = "tests/fast_resume.rs"
 
 [workspace]
-members = [".", "app/audio", "crates/async-join", "crates/audio-language", "tools/sync/cache-names", "crates/chunk-cost", "app/line-reader", "crates/chunk-layout", "crates/chunk-identity", "app/chunk-verify", "crates/cli", "crates/digest", "app/dispatch", "app/persistent-plan", "crates/exit", "app/fetch", "app/fast-resume", "crates/filter", "crates/fs-identity", "crates/fs-names", "app/lock", "crates/log", "crates/loopback-mock", "crates/model", "crates/hyp-wire", "crates/path-shape", "crates/proto", "crates/request-url", "app/report", "crates/report-core", "app/repair-plan", "app/repair-policy", "crates/retry", "crates/retry-driver", "crates/tempdir", "app/test-http", "app/test-fixtures", "app/test-support", "crates/time", "app/util-hash", "app/util-io", "app/util-ini", "app/util-path", "crates/value-ranges", "tools/sync", "tools/sync/cache", "tools/sync/cache-json", "tools/sync/leaves", "tools/sync/test-support", "tools/capture", "tools/capture/hash", "tools/capture/http", "tools/capture/test-support"]
+members = [".", "app/audio", "crates/async-join", "crates/audio-language", "tools/sync/cache-names", "crates/chunk-cost", "app/line-reader", "crates/chunk-layout", "crates/chunk-identity", "app/chunk-verify", "crates/cli", "crates/digest", "app/dispatch", "app/persistent-plan", "app/fetch", "app/fast-resume", "crates/filter", "crates/fs-identity", "crates/fs-names", "app/lock", "crates/log", "crates/loopback-mock", "crates/model", "crates/hyp-wire", "crates/path-shape", "crates/proto", "crates/request-url", "app/report", "crates/report-core", "app/repair-plan", "app/repair-policy", "crates/retry", "crates/retry-driver", "crates/tempdir", "app/test-http", "app/test-fixtures", "app/test-support", "crates/time", "app/util-hash", "app/util-io", "app/util-ini", "app/util-path", "crates/value-ranges", "tools/sync", "tools/sync/cache", "tools/sync/cache-json", "tools/sync/leaves", "tools/sync/test-support", "tools/capture", "tools/capture/hash", "tools/capture/http", "tools/capture/test-support"]
 # A root `cargo build`/`cargo test` means the product, not its dev tools.
 # The tools stay members, so they share the lockfile and build on request.
 default-members = ["."]
@@ -157,14 +157,13 @@ girpr-audio = { path = "app/audio" }
 # is enabled because this binary defines `--output` with `OutputFormat` as its
 # value type; other report consumers do not pull in the CLI framework.
 girpr-report = { path = "app/report", features = ["clap"] }
-# The exit-table generation mechanism, shared with the capture tool. The leaf
-# owns only the enum/`ALL`/code/pin pattern; this binary supplies its own codes,
-# meanings and helper methods, so no exit-code value is shared.
-girpr-exit = { path = "crates/exit" }
-# The clap-error to usage-code mapping mechanics, shared with the dev tools
-# (gircap, girsync and cache-json). The leaf only decides "help/version -> 0,
-# otherwise the supplied usage code"; this binary keeps its own `RunExit`
-# process-status boundary.
+# The clap-error to usage-code mapping mechanics and the exit-table
+# generation mechanism, shared with the dev tools (gircap, girsync and
+# cache-json). The leaf only decides "help/version -> 0, otherwise the
+# supplied usage code" and generates the enum/`ALL`/code/pin pattern from
+# each caller's own list; this binary keeps its own `RunExit` codes,
+# meanings, helper methods and process-status boundary, so no exit-code
+# value is shared.
 girpr-cli = { path = "crates/cli" }
 # Pure inclusive-range facts for the numeric flags this binary and the two dev
 # tools validate. The leaf answers only "below min / above max / in range" and

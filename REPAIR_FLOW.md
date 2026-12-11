@@ -85,7 +85,7 @@ Diagrams reuse the same symbols; find one and follow its call sites.
 # 1-2  launch, exit table and process status
 rg -n 'fn main\b|fn run\b|fn parse_args\b|repair_run|summary_record' src/main.rs
 rg -n 'define_exit_table|pub enum RunExit' src/config.rs
-rg -n 'macro_rules! define_exit_table' crates/exit/src/lib.rs
+rg -n 'macro_rules! define_exit_table' crates/cli/src/exit_table.rs
 rg -n 'fn clap_error_code' crates/cli/src/shims.rs
 
 # 3-5  phase order and the plan half
@@ -208,8 +208,8 @@ flowchart TD
 
 ## 2. L0 — Exit-code decision map
 
-The table is `girpr_exit::define_exit_table!` in `src/config.rs`; the shared macro and
-its compile-time contiguous codes live in `crates/exit/src/lib.rs` (`define_exit_table!`).
+The table is `girpr_cli::define_exit_table!` in `src/config.rs`; the shared macro and
+its compile-time contiguous codes live in `crates/cli/src/exit_table.rs`.
 README's Machine contracts owns the authoritative exit-code table and the rationale for
 each code; this map only shows which outcome reaches which code.
 
@@ -1142,7 +1142,7 @@ flowchart TB
     REPAIR --> SCOPE["scope: limits, ledger, report"]
 
     CLI --> POL["app/repair-policy"]
-    CLI --> CCLI["crates/cli + log + exit + value-ranges + time"]
+    CLI --> CCLI["crates/cli + log + value-ranges + time"]
     CLI --> RCORE["crates/report-core (OutputFormat)"]
     FILE --> POL
     SCAN --> POL
@@ -1344,7 +1344,7 @@ Shared leaves behind the facade aliases (`src/lib.rs`) that several diagrams rel
 `crates/report-core` (ordered record/emit sink, `OutputFormat`),
 `crates/async-join` (`spawn_blocking_with`, `join_iter`, `join_indices`),
 `crates/chunk-identity`, `crates/chunk-layout`, `crates/chunk-cost`, `crates/hyp-wire`,
-`crates/request-url`, `crates/value-ranges`, `crates/log`, `crates/cli`, `crates/exit`,
+`crates/request-url`, `crates/value-ranges`, `crates/log`, `crates/cli`,
 `app/chunk-verify` (`Verdict`, `verify_whole_file`), `app/audio`
 (`resolve_effective_audio`, `write_scan_file`), `app/dispatch`, `app/util-ini`,
 and `app/repair-plan/src/path_scope.rs`.

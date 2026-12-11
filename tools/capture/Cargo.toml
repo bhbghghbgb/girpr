@@ -7,7 +7,7 @@ description = "Dev-only live-artifact capture tool: builds self-contained fixtur
 
 # gircap shares no code with the repair binary: no path dep on the `girpr`
 # package, no registry dep, and no `Command` against its binary anywhere in
-# the tree (docs/00-spec.md §2). Its eighteen shared path deps are leaf crates
+# the tree (docs/00-spec.md §2). Its shared path deps are leaf crates
 # holding a shared *policy* or *mechanics* and no logic of any program: `girpr-log` (the
 # log-file and log-level policy — flag names, environment variables, default
 # levels and default paths), `girpr-time` (the named UTC timestamp formats —
@@ -31,10 +31,10 @@ description = "Dev-only live-artifact capture tool: builds self-contained fixtur
 # rule IDs, messages and every published refusal byte),
 # `girpr-retry` (the retry schedule factory and injectable sleep driver —
 # gircap keeps its own zero jitter and its own side-effectful attempt loop),
-# `girpr-exit` (the exit-table generation mechanism — the enum/`ALL`/code/pin
-# pattern only; gircap supplies its own codes and meanings),
 # `girpr-cli` (the clap-error to usage-code mapping mechanics — help/version map
-# to 0 and every other error to the usage code gircap passes in),
+# to 0 and every other error to the usage code gircap passes in — and the
+# exit-table generation mechanism — the enum/`ALL`/code/pin pattern only; gircap
+# supplies its own codes and meanings),
 # `girpr-value-ranges` (pure inclusive-range facts — below-min/above-max/in-range
 # and the offending value only; gircap keeps its own messages, its bounds and
 # its exit-1 class),
@@ -148,14 +148,12 @@ girpr-log = { path = "../../crates/log", features = ["json"] }
 # The named UTC timestamp formats. The compact stamp names capture and manifest
 # ids; gircap keeps its own artifact bytes and the other formats stay distinct.
 girpr-time = { path = "../../crates/time" }
-# The exit-table generation mechanism, shared with the repair binary. It is a
-# logic-free leaf: the enum/`ALL`/code/pin pattern comes from the macro, while
-# gircap supplies its own codes, meanings and helper methods — no exit-code
-# value crosses between the tools.
-girpr-exit = { path = "../../crates/exit" }
-# The clap-error to usage-code mapping mechanics, shared with the repair
-# binary. The leaf only decides help/version -> 0, else the usage code passed
-# in; gircap keeps its own `ExitCode` type and `exit_with` process boundary.
+# The clap-error to usage-code mapping mechanics and the exit-table
+# generation mechanism, shared with the repair binary. The leaf only decides
+# help/version -> 0, else the usage code passed in, and generates the
+# enum/`ALL`/code/pin pattern from the caller's list; gircap keeps its own
+# `ExitCode` type, codes, meanings, helper methods and `exit_with` process
+# boundary — no exit-code value crosses between the tools.
 girpr-cli = { path = "../../crates/cli" }
 # Pure inclusive-range facts for the numeric flags this tool and the other two
 # programs validate. The leaf only answers below-min/above-max/in-range and

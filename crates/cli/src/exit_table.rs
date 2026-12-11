@@ -5,7 +5,7 @@
 //! values themselves — which codes exist, what they mean, and which helper
 //! methods (`slug`, `describe`, …) a program hangs off them. The mechanism is
 //! the same in every program; the values are each program's own contract. This
-//! crate exports only the former as a macro. It holds no codes, no meanings and
+//! module exports only the former as a macro. It holds no codes, no meanings and
 //! no program logic, and it depends on nothing.
 //!
 //! A caller supplies the enum attributes (its docs and derives), its
@@ -22,7 +22,7 @@
 /// Emits the enum, its `ALL` constant, the `code()` mapping and the
 /// compile-time pin. Every other method — slugs, descriptions, trust flags,
 /// conversions and the process boundary — stays with the caller, which knows
-/// its own contract. See the crate docs for the invocation shape.
+/// its own contract. See the module docs for the invocation shape.
 #[macro_export]
 macro_rules! define_exit_table {
     (

@@ -1049,7 +1049,6 @@ dependencies = [
  "girpr-chunk-layout",
  "girpr-cli",
  "girpr-digest",
- "girpr-exit",
  "girpr-fs-names",
  "girpr-hyp-wire",
  "girpr-log",
@@ -1154,7 +1153,6 @@ dependencies = [
  "girpr-cli",
  "girpr-digest",
  "girpr-dispatch",
- "girpr-exit",
  "girpr-fast-resume",
  "girpr-fetch",
  "girpr-filter",
@@ -1293,10 +1291,6 @@ dependencies = [
  "tracing",
  "url",
 ]
-
-[[package]]
-name = "girpr-exit"
-version = "0.1.0"
 
 [[package]]
 name = "girpr-fast-resume"

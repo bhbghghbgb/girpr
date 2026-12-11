@@ -18,12 +18,12 @@ use crate::repair::persistent::DispatchOverride;
 use crate::repair::scope::Limits;
 use crate::report::OutputFormat;
 use crate::retry::BackoffPolicy;
-use girpr_exit::define_exit_table;
+use girpr_cli::define_exit_table;
 use girpr_repair_plan::PathScope;
 use girpr_repair_policy::RepairMode;
 
 // The table is generated from one list by the shared exit-table mechanism:
-// the leaf owns the enum/`ALL`/code/pin pattern, while the codes, meanings and
+// it owns the enum/`ALL`/code/pin pattern, while the codes, meanings and
 // helper methods here are this binary's own contract (gircap has its own).
 define_exit_table! {
     /// The documented process exit codes.

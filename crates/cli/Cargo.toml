@@ -3,7 +3,7 @@ name = "girpr-cli"
 version.workspace = true
 edition.workspace = true
 # Built with the stable Rust toolchain selected at the workspace root.
-description = "The shared clap-error/exit, global-flag and log-announcement mechanics, parameterised by each caller's own policy"
+description = "The shared clap-error/exit decision, exit-table generation, global-flag and log-announcement mechanics, parameterised by each caller's own policy"
 
 [lib]
 name = "girpr_cli"
@@ -15,7 +15,7 @@ workspace = true
 [dependencies]
 # `ErrorKind` separates an answer (`--help` / `--version`) from a usage error;
 # the possible-value parser carries the caller's `--output` descriptions. No
-# exit table, no exit code of any program and no process boundary live here.
+# program's exit code and no process boundary live here.
 clap = { workspace = true }
 # `Level`, `parse_level` and `LogPlan::named_file` are the shared policy and
 # plan the five global flags and the announcement are expressed in. The leaf

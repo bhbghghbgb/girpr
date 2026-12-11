@@ -703,7 +703,6 @@ dependencies = [
  "girpr-chunk-layout",
  "girpr-cli",
  "girpr-digest",
- "girpr-exit",
  "girpr-fs-names",
  "girpr-hyp-wire",
  "girpr-log",
@@ -845,10 +844,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "girpr-exit"
-version = "0.1.0"
-
-[[package]]
 name = "girpr-fs-names"
 version = "0.1.0"
 dependencies = [
@@ -972,8 +967,8 @@ dependencies = [
  "anyhow",
  "girpr-fs-names",
  "girpr-path-shape",
- "junction",
  "tempfile",
+ "tracing",
 ]
 
 [[package]]

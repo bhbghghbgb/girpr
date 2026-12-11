@@ -20,7 +20,7 @@
 use std::fmt;
 use std::process;
 
-use girpr_exit::define_exit_table;
+use girpr_cli::define_exit_table;
 
 // Only the table mechanism is shared; the codes, meanings and helper methods
 // below are gircap's own contract. The repair binary uses the same mechanism
