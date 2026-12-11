@@ -3,7 +3,7 @@ name = "girpr-fs-identity"
 version.workspace = true
 edition.workspace = true
 # Built with the stable Rust toolchain selected at the workspace root.
-description = "The shared file-identity and link-count facts the girpr workspace reads platform-by-platform"
+description = "The shared file-identity and link-count facts, and the exact modification-time fold, the girpr workspace reads platform-by-platform"
 
 [lib]
 name = "girpr_fs_identity"
@@ -18,6 +18,10 @@ workspace = true
 # publish claim relies on. `same-file` owns the platform wrapper, so this leaf
 # writes no FFI and needs no `unsafe_code` exception.
 same-file = { workspace = true }
+# The exact nanosecond count of a modification stamp folds its seconds/nanos
+# split; `filetime` owns that split (including the platform epoch), so the fold
+# here does no calendar arithmetic of its own.
+filetime = { workspace = true }
 
 [dev-dependencies]
 # Test scratch directories get a random name and cleanup in Drop from tempfile;

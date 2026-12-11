@@ -470,23 +470,18 @@ pub(crate) fn check_mixed_case_keys<'a>(
 /// before the epoch).
 ///
 /// `filetime` owns the seconds/nanos split — including the platform-specific
-/// Windows epoch — so this shim does no calendar arithmetic of its own. It only
-/// folds the two documented accessors into the i64 the cache stores; no step
-/// rounds away sub-second precision.
+/// Windows epoch — and the shared fold in `girpr-fs-identity` turns that split
+/// into the exact count; no step rounds away sub-second precision. What stays
+/// here is the cache's own convention for the edges: an unavailable or
+/// pre-epoch stamp is `0` (never a negative i64), and a count past `i64::MAX`
+/// clamps to `i64::MAX`.
 pub fn mtime_ns_of(meta: &std::fs::Metadata) -> i64 {
     let Ok(t) = meta.modified() else {
         return 0;
     };
-    // A `FileTime` can hold pre-epoch seconds, but folding those into one i64
-    // would produce a negative value. The cache has always used 0 for that
-    // case, so keep the convention explicit instead of relying on a failed
-    // `duration_since`.
-    if t < std::time::UNIX_EPOCH {
-        return 0;
-    }
-    let ft = filetime::FileTime::from_system_time(t);
-    let total = (ft.unix_seconds() as u128) * 1_000_000_000 + ft.nanoseconds() as u128;
-    total.min(i64::MAX as u128) as i64
+    girpr_fs_identity::file_time_ns_total(filetime::FileTime::from_system_time(t))
+        .map(|total| total.min(i64::MAX as u128) as i64)
+        .unwrap_or(0)
 }
 
 #[cfg(test)]

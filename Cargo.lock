@@ -1345,6 +1345,7 @@ dependencies = [
 name = "girpr-fs-identity"
 version = "0.1.0"
 dependencies = [
+ "filetime",
  "same-file",
  "tempfile",
  "winapi-util",
@@ -1615,6 +1616,7 @@ dependencies = [
  "filetime",
  "girpr-cli",
  "girpr-filter",
+ "girpr-fs-identity",
  "girpr-fs-names",
  "girpr-log",
  "girpr-report-core",

@@ -264,9 +264,11 @@ girpr-fetch = { path = "app/fetch" }
 # fingerprint, target identity and per-file verdicts, pinned here so later
 # commits compose it with the repair phases without owning its byte format.
 girpr-fast-resume = { path = "app/fast-resume" }
-# Exact mtime nanoseconds for the fast-resume stat guard. The same `filetime`
-# split girsync's `mtime_ns_of` uses owns the seconds/nanos fold, including
-# the platform epoch, so the guard and the cache agree on a row's stamp.
+# Exact mtime nanoseconds for the fast-resume stat guard. `filetime` owns the
+# seconds/nanos split, including the platform epoch; the shared fold of that
+# split into the exact count lives in `girpr-fs-identity` (above), so the
+# guard and girsync's cache agree on a row's stamp while each keeps its own
+# edge policy.
 filetime = { workspace = true }
 # The dispatcher query and the persistent plan values. Both are acyclic leaves:
 # no socket, no file write and no exit-code policy lives in either one.

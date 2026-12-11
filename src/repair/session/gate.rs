@@ -36,9 +36,6 @@ const COARSE_MTIME_TICK_NS: i128 = 2_000_000_000;
 /// Windows epoch — so no calendar or rounding happens here.
 pub(crate) fn mtime_ns_of(meta: &std::fs::Metadata) -> Option<i64> {
     let t = meta.modified().ok()?;
-    if t < std::time::UNIX_EPOCH {
-        return None;
-    }
     file_time_ns(filetime::FileTime::from_system_time(t))
 }
 
@@ -48,7 +45,7 @@ pub(crate) fn mtime_ns_of(meta: &std::fs::Metadata) -> Option<i64> {
 /// nanoseconds is `None`, never a clamp: two different far-future stamps
 /// must not collapse onto one recorded value they could both match.
 fn file_time_ns(ft: filetime::FileTime) -> Option<i64> {
-    let total = (ft.unix_seconds() as u128) * 1_000_000_000 + ft.nanoseconds() as u128;
+    let total = girpr_fs_identity::file_time_ns_total(ft)?;
     if total > i64::MAX as u128 {
         return None;
     }

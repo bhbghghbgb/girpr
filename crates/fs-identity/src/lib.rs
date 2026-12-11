@@ -13,6 +13,9 @@
 //! This crate owns only the facts and their platform mechanics. It classifies
 //! no symlink, decides no refusal and interprets no count: each caller keeps
 //! its own error type, its own path-read policy and its own link-count guard.
+//! The one shared arithmetic is the exact nanosecond count of a file time
+//! ([`file_time_ns_total`]); what a caller does with a count its stored type
+//! cannot hold stays that caller's policy.
 //! Both platforms are reached through maintained crates, so there is no FFI
 //! here and no `unsafe_code` exception.
 //!
@@ -85,6 +88,24 @@ fn identity_facts_from(dev: u64, ino: u64) -> Option<IdentityFacts> {
 #[cfg(windows)]
 fn identity_facts_from(volume: u64, index: u64) -> Option<IdentityFacts> {
     (index != 0).then_some(IdentityFacts { volume, index })
+}
+
+/// Fold one file time's exact seconds/nanoseconds split into the total
+/// nanosecond count since the epoch.
+///
+/// `None` is the pre-epoch case only: a stamp before the epoch has a negative
+/// seconds part, which has no unsigned count. The count itself always fits in
+/// `u128` — an `i64` seconds part times a billion stays far below it — so no
+/// overflow case arises here, and none is invented: a count past a caller's
+/// own range is returned as-is for the caller to refuse or clamp by its own
+/// policy. No step rounds through a seconds-only intermediate, so sub-second
+/// precision survives intact.
+pub fn file_time_ns_total(ft: filetime::FileTime) -> Option<u128> {
+    let secs = ft.unix_seconds();
+    if secs < 0 {
+        return None;
+    }
+    Some((secs as u128) * 1_000_000_000 + ft.nanoseconds() as u128)
 }
 
 /// The number of names the file at `path` has, following links.
