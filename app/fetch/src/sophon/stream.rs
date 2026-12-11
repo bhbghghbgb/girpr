@@ -1320,6 +1320,12 @@ mod tests {
     /// piece after `gap`. A `poll_fn` stream, because the gap lives between
     /// polls — an `unfold` future per piece would need the same state with
     /// worse types.
+    ///
+    /// The callers run on a paused clock, so the gaps and the body deadlines
+    /// they race against elapse in virtual time: piece sizes and gap lengths
+    /// are unchanged, only the real seconds are not spent. The deadlines in
+    /// `next_piece` read the same tokio clock, which is what makes the
+    /// virtual race faithful.
     fn dribbled_pieces(
         pieces: Vec<Result<Vec<u8>, std::io::Error>>,
         gap: Duration,
@@ -1459,7 +1465,7 @@ mod tests {
     /// longer than the injected idle, and the failure is transport-class,
     /// which is the retryable kind. The outer guard only proves the wait
     /// ended bounded; the injected idle deadline is the mechanism.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_stalled_body_ends_at_the_idle_deadline() {
         let payload = incompressible_payload(8 * 1024);
         let compressed = frame(&payload);
@@ -1500,7 +1506,7 @@ mod tests {
     /// inside the total bound still ends the attempt: the total is a fixed
     /// window from the start of the stream, not a resetting timer. The
     /// failure is transport-class and names the total deadline.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_sub_idle_trickle_ends_at_the_total_deadline() {
         let payload = incompressible_payload(8 * 1024);
         let compressed = frame(&payload);
@@ -1543,7 +1549,7 @@ mod tests {
     /// complete the download unchanged, however long the stream runs in
     /// total — the idle timer resets per piece, and the total here is
     /// generous. This is the slow-link shape the deadlines must not break.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_steady_dribble_inside_the_idle_bound_completes() {
         let payload = incompressible_payload(8 * 1024);
         let compressed = frame(&payload);

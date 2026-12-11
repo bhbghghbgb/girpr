@@ -100,5 +100,7 @@ girpr-tempdir = { path = "../../crates/tempdir" }
 axum = { workspace = true, default-features = false, features = ["http1", "tokio"] }
 girpr-test-http = { path = "../test-http" }
 # The `#[tokio::test]` driver. `reqwest` enables the network surface in every
-# build; naming it here keeps the tests' own requirement explicit.
-tokio = { workspace = true, default-features = false, features = ["macros", "rt", "rt-multi-thread", "time", "net", "io-util"] }
+# build; naming it here keeps the tests' own requirement explicit. `test-util`
+# is dev-only: it lets the dribble cases below run their gaps and deadlines on
+# a paused clock instead of spending real seconds.
+tokio = { workspace = true, default-features = false, features = ["macros", "rt", "rt-multi-thread", "time", "net", "io-util", "test-util"] }
