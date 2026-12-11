@@ -7,7 +7,7 @@ description = "Dev-only live-artifact capture tool: builds self-contained fixtur
 
 # gircap shares no code with the repair binary: no path dep on the `girpr`
 # package, no registry dep, and no `Command` against its binary anywhere in
-# the tree (docs/00-spec.md §2). Its shared path deps are leaf crates
+# the tree (tools/capture/docs/00-spec.md §2). Its shared path deps are leaf crates
 # holding a shared *policy* or *mechanics* and no logic of any program: `girpr-log` (the
 # log-file and log-level policy — flag names, environment variables, default
 # levels and default paths), `girpr-time` (the named UTC timestamp formats —
@@ -64,7 +64,7 @@ description = "Dev-only live-artifact capture tool: builds self-contained fixtur
 # The offline mock is **not** a shared leaf: `gircap-test-support` below
 # is a gircap-only dev library that inverts onto this package's public seams. It
 # borrows nothing from the repair binary, so the "no shared fixtures" rule in
-# docs/00-spec.md §2 is unchanged.
+# tools/capture/docs/00-spec.md §2 is unchanged.
 #
 # The HTTP mechanics are likewise not a shared leaf: `gircap-http` below
 # is gircap's own logic-free crate for the reqwest transport, the retrying
@@ -135,7 +135,7 @@ thiserror = { workspace = true }
 girpr-retry = { path = "../../crates/retry" }
 # The log-file and log-level policy, shared with the repair binary and with
 # `girsync`: the flag *names* and defaults are shared on purpose, the
-# behaviour is not (docs/00-spec.md §2).
+# behaviour is not (tools/capture/docs/00-spec.md §2).
 # `json` supplies the file layer's formatter in the shared subscriber stack;
 # this tool already enables the same feature on its own tracing-subscriber dep.
 girpr-log = { path = "../../crates/log", features = ["json"] }
@@ -281,5 +281,5 @@ girpr-tempdir = { path = "../../crates/tempdir" }
 girpr-loopback-mock = { path = "../../crates/loopback-mock" }
 
 # Deliberately absent: `twox-hash`. The 16-hex manifest-id prefix is not a hash
-# of any observable input (docs/00-spec.md §3.7), so an xxh64 implementation
+# of any observable input (tools/capture/docs/00-spec.md §3.7), so an xxh64 implementation
 # would be unused code asserting something false.
