@@ -282,18 +282,25 @@ pub(super) fn prerequisites(game_dir: &Path, exe_file_name: &str) -> Result<(), 
                 .with_context(|| format!("read {}", source.display()))
                 .map_err(RunFailure::write)?,
         );
-        // The compare-then-publish order and the parent creation are the
-        // shared helper's; this site's equality classification and copy
-        // label stay here. The classification is unchanged: the source was
-        // just proved readable, so absence here is the target's — a missing
-        // target differs, as it always has — and any other read failure is
-        // fatal with the target's read error.
+        // The compare-then-publish order is the shared helper's; this site's
+        // equality classification and copy label stay here. The
+        // classification is unchanged: the source was just proved readable,
+        // so absence here is the target's — a missing target differs, as it
+        // always has — and any other read failure is fatal with the target's
+        // read error. The parent creation runs before the publish closure
+        // now, so its closure carries the same two contexts the publisher's
+        // own parent step used to raise under the copy label.
         publish_if_differs(
             &target,
             || match util::files_equal(&source, &target) {
                 Ok(equal) => Ok(equal),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
                 Err(e) => Err(anyhow!("read {}: {e}", target.display())),
+            },
+            |parent| {
+                std::fs::create_dir_all(parent)
+                    .with_context(|| format!("create dir {}", parent.display()))
+                    .with_context(|| format!("copy ctable.dat to {}", target.display()))
             },
             || {
                 write_atomic_with(&target, false, |writer| {
@@ -466,13 +473,16 @@ fn move_non_patch_av(
 /// sides were buffered.
 fn move_file(source: &Path, dest: &Path) -> anyhow::Result<bool> {
     drop(std::fs::File::open(source).with_context(|| format!("read {}", source.display()))?);
-    // The compare-then-publish order and the parent creation are the shared
-    // helper's; any failure to read the destination as equal takes the copy
-    // path, and the copy's label stays here. The helper's did-publish
-    // answer is this move's: a copy happened exactly when it published.
+    // The compare-then-publish order is the shared helper's; any failure to
+    // read the destination as equal takes the copy path, and the copy's
+    // label stays here. The helper's did-publish answer is this move's: a
+    // copy happened exactly when it published.
     let published = publish_if_differs(
         dest,
         || Ok(util::files_equal(source, dest).unwrap_or(false)),
+        |parent| {
+            std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))
+        },
         || {
             write_atomic_with(dest, false, |writer| {
                 let mut file = std::fs::File::open(source)

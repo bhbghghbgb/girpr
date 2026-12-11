@@ -255,11 +255,14 @@ fn publish_bytes(game_dir: &Path, rel: &str, bytes: &[u8], kind: &str) -> Result
     // before. The comparison streams against the bytes to publish — at most
     // their length plus one piece of the target is read — so a replaced
     // target of any size is refused as "different" without being held whole.
-    // The compare-then-publish order and the parent creation are the shared
-    // helper's; the equality reading and the publish label stay here.
+    // The compare-then-publish order is the shared helper's; the equality
+    // reading, the parent-creation label and the publish label stay here.
     util::atomic::publish_if_differs(
         &target,
         || Ok(util::file_equals_bytes(&target, bytes).unwrap_or(false)),
+        |parent| {
+            std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))
+        },
         || {
             util::atomic::write_atomic(&target, bytes, false)
                 .with_context(|| format!("publish persistent {kind} {rel}"))

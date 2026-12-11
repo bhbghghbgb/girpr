@@ -220,19 +220,22 @@ pub fn write_atomic_with(
 /// directory is created, so a clean run over a correct install touches
 /// nothing.
 ///
-/// Both closures carry their caller's policy and error contexts. How an
-/// equality error is classified — a read failure meaning "different" at one
-/// site and a fatal error at another — and how the publish is written and
-/// labelled stay at the call site; this helper owns only the ordering and
-/// the parent creation, whose failure is reported as `create <parent>`. A
-/// caller that must refuse a skipped publish for a target the atomic
-/// publisher would reject runs [`check_atomic_target`] before calling, so
-/// the refusal fires whether or not the publish is skipped.
+/// All three closures carry their caller's policy and error contexts. How
+/// an equality error is classified — a read failure meaning "different" at
+/// one site and a fatal error at another — how the parent is created and
+/// its failure labelled, and how the publish is written and labelled stay
+/// at the call site, because the sites have never agreed on those labels;
+/// this helper owns only the ordering and the empty-parent filter that
+/// decides whether the parent creation runs at all. A caller that must
+/// refuse a skipped publish for a target the atomic publisher would reject
+/// runs [`check_atomic_target`] before calling, so the refusal fires
+/// whether or not the publish is skipped.
 ///
 /// Returns whether a publish happened.
 pub fn publish_if_differs(
     path: &Path,
     already_equal: impl FnOnce() -> Result<bool>,
+    create_parent: impl FnOnce(&Path) -> Result<()>,
     publish: impl FnOnce() -> Result<()>,
 ) -> Result<bool> {
     if already_equal()? {
@@ -241,7 +244,7 @@ pub fn publish_if_differs(
     // `persist` does not create the parent, and a bare file name has no
     // directory component to create.
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
+        create_parent(parent)?;
     }
     publish()?;
     Ok(true)
@@ -668,6 +671,7 @@ mod tests {
         let did_publish = publish_if_differs(
             &path,
             || Ok(true),
+            |_: &Path| panic!("a skipped publish creates no parent"),
             || {
                 published.set(true);
                 Ok(())
@@ -690,9 +694,13 @@ mod tests {
         let d = dir("if_differs_published");
         let path = d.join("nested").join("artifact.bin");
 
-        let did_publish =
-            publish_if_differs(&path, || Ok(false), || write_atomic(&path, b"bytes", false))
-                .unwrap();
+        let did_publish = publish_if_differs(
+            &path,
+            || Ok(false),
+            |parent| std::fs::create_dir_all(parent).map_err(Into::into),
+            || write_atomic(&path, b"bytes", false),
+        )
+        .unwrap();
 
         assert!(did_publish, "the publish happened");
         assert_eq!(std::fs::read(&path).unwrap(), b"bytes");
@@ -707,8 +715,13 @@ mod tests {
     /// publishes without a parent creation to fail on the empty spelling.
     #[test]
     fn a_bare_name_publishes_without_a_parent_to_create() {
-        let did_publish =
-            publish_if_differs(Path::new("bare.bin"), || Ok(false), || Ok(())).unwrap();
+        let did_publish = publish_if_differs(
+            Path::new("bare.bin"),
+            || Ok(false),
+            |_: &Path| panic!("a bare name has no parent to create"),
+            || Ok(()),
+        )
+        .unwrap();
         assert!(did_publish, "the publish closure ran");
     }
 
@@ -723,6 +736,7 @@ mod tests {
         let err = publish_if_differs(
             &path,
             || Err(anyhow::anyhow!("compare failed")),
+            |_: &Path| panic!("no parent is created ahead of an equality failure"),
             || {
                 published.set(true);
                 Ok(())
@@ -751,6 +765,7 @@ mod tests {
         let err = publish_if_differs(
             &path,
             || Ok(false),
+            |parent| std::fs::create_dir_all(parent).map_err(Into::into),
             || Err(anyhow::anyhow!("publish labelled by the caller")),
         )
         .unwrap_err();
@@ -763,5 +778,39 @@ mod tests {
             path.parent().unwrap().is_dir(),
             "the parent was created before the publish ran"
         );
+    }
+
+    /// A parent-creation failure propagates with the caller's label and the
+    /// publish closure never runs: the creation is the caller's step, so its
+    /// error wording is the caller's to keep.
+    #[test]
+    fn a_parent_creation_error_propagates_without_publishing() {
+        let d = dir("if_differs_parent_error");
+        let path = d.join("nested").join("artifact.bin");
+        let published = std::cell::Cell::new(false);
+
+        let err = publish_if_differs(
+            &path,
+            || Ok(false),
+            |parent| {
+                Err(anyhow::anyhow!(
+                    "create labelled by the caller {}",
+                    parent.display()
+                ))
+            },
+            || {
+                published.set(true);
+                Ok(())
+            },
+        )
+        .unwrap_err();
+
+        let text = format!("{err:#}");
+        assert!(
+            text.contains("create labelled by the caller")
+                && text.contains(&path.parent().unwrap().display().to_string()),
+            "the caller's parent label is kept: {text}"
+        );
+        assert!(!published.get(), "the publish closure never ran");
     }
 }
