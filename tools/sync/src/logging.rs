@@ -32,10 +32,10 @@
 use std::path::Path;
 use tracing::info;
 use tracing_appender::non_blocking::WorkerGuard;
-use tracing_subscriber::{fmt, util::SubscriberInitExt as _};
+use tracing_subscriber::fmt;
 
 use girpr_log::install::{
-    ConsoleSpec, FileFormat, SpanFields, emit_env_warnings, open_log_file, warn_subscriber_install,
+    ConsoleSpec, FileFormat, InstallSpec, SpanFields, emit_env_warnings, open_log_file,
 };
 
 pub use girpr_log::Level;
@@ -43,6 +43,11 @@ pub use girpr_log::Level;
 /// This project's name: the default log file's stem, and the prefix of the
 /// environment variables that answer for the flags.
 pub const PROJECT: &str = "girsync";
+
+/// redb's own chatter is an implementation detail; keeping it at warn is
+/// this tool's console policy, not a log-file policy. The plan's own
+/// directive still goes last so `--log-level` wins a tie.
+const REDB_QUIET_DIRECTIVE: &str = "redb=warn";
 
 /// Keeps the non-blocking file sink's buffer alive for the length of the run.
 ///
@@ -102,21 +107,36 @@ pub fn init_tracing(
     log_file: Option<&Path>,
     no_log_file: bool,
 ) -> LogGuard {
-    let plan = plan(console_level, file_level, log_file, no_log_file);
-
-    // The console is stderr in the binary; `subscriber_for` is the same stack
-    // with the writer injected, so an in-process caller can install it as a
-    // scoped default and read the rendered events back from its own buffer.
-    let (subscriber, worker) = subscriber_for(&plan, std::io::stderr);
-
-    // A subscriber that is already installed would swallow the file layer
-    // whole: the events would go to somebody else's subscriber and the log file
-    // would stay empty, with nothing to say so. It cannot happen in this
-    // binary's own `main`, and if it ever does, the run says so rather than
-    // pretending to have logged.
-    if let Err(e) = subscriber.try_init() {
-        warn_subscriber_install(&mut std::io::stderr(), e);
-    }
+    // The shared installation reads the environment, resolves the plan,
+    // builds the stack and installs it. What stays this tool's is in the
+    // spec: an always-coloured console, redb pinned quiet ahead of the
+    // program's own directive, the JSON file layer, and the WARN wording
+    // when a file cannot be opened. The start event below is this tool's
+    // own. (`subscriber_for` below remains the scoped seam for in-process
+    // callers; this is the installing path.)
+    let girpr_log::install::InstalledLog { plan, guard, .. } =
+        girpr_log::install::install_subscriber(
+            &mut std::io::stderr(),
+            PROJECT,
+            girpr_log::LogOptions {
+                console_level,
+                file_level,
+                log_file: log_file.map(Path::to_path_buf),
+                no_log_file,
+            },
+            std::io::stderr,
+            InstallSpec {
+                env_warning_prefix: "WARN",
+                console_ansi: Some(true),
+                extra_console_directives: &[REDB_QUIET_DIRECTIVE],
+                format: FileFormat::Json,
+                span_fields: SpanFields::ALL,
+                open_failure_wording: |path: &Path, e: &std::io::Error| {
+                    format!("WARN disabling file logging ({}): {e}", path.display())
+                },
+                clear_unopened_file: false,
+            },
+        );
 
     // The file's fate, said out loud and said the same way in all three
     // projects: `log file: <path>`, or `log file: none` when there is no file.
@@ -135,10 +155,7 @@ pub fn init_tracing(
         "log start"
     );
 
-    LogGuard {
-        plan,
-        _file: worker,
-    }
+    LogGuard { plan, _file: guard }
 }
 
 /// Build the tracing stack a resolved plan describes, with the console sink
@@ -168,12 +185,9 @@ pub fn subscriber_for<W>(
 where
     W: for<'a> fmt::MakeWriter<'a> + Send + Sync + 'static,
 {
-    // redb's own chatter is an implementation detail; keeping it at warn is
-    // this tool's console policy, not a log-file policy. The plan's own
-    // directive is still appended last so `--log-level` wins a tie.
     let console_filter = girpr_log::console_filter(
         plan.rust_log_directives(),
-        &["redb=warn", &plan.own_console_directive()],
+        &[REDB_QUIET_DIRECTIVE, &plan.own_console_directive()],
     );
 
     girpr_log::install::subscriber_for(
