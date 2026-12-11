@@ -61,6 +61,9 @@ commit references, spawning-mechanism notes, or machine-local data
 - Task 38 also absorbs trimming open.rs's module docs (still describes
   records/bound/adoption as if in-file after the split into
   open/{registries,retain,meta}.rs).
+- Task 31 also absorbs correcting the stale file_sink doc clause in
+  crates/log install.rs ("project-specific MakeWriter" live case; all
+  three programs now pass plain File).
 - Opportunistic doc absorption: fast-resume lib doc still says an edit
   "leaves redb and postcard cached" (now via the redb-batch leaf);
   one-line touch-up at any future fast-resume doc pass, else drop.
@@ -105,7 +108,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 27 | Split capture test-support by concern | F7 | done | Reviewed and accepted as-is; public surface identical, bundle-key change safe |
 | 28 | Split sync-cache open.rs registries from init | F7 | done | Reviewed and accepted as-is; visibility surface unchanged |
 | 29 | Restructure capture emit/index.rs | F7 | done | Reviewed and accepted as-is; pure permutation verified, reorder-over-module justified |
-| 30 | Delete the redundant AppendFile wrapper; hash Sink consistency | F7 | pending review | AppendFile deleted; measure_decoded on shared digest Sink; log contracts claimed unchanged |
+| 30 | Delete the redundant AppendFile wrapper; hash Sink consistency | F7 | done | Reviewed and accepted as-is; equivalence verified against pre-change code |
 | 31 | Shared log-initialization skeleton in the log leaf | F7 | pending | Log bytes are contract |
 | 32 | Reuse the chunk-layout cursor in capture Layout::of | F8, F12 | pending | Careful: A11 refusal bytes are published |
 | 33 | Typed errors for capture assemble | F10 | pending | Display bytes pinned |
@@ -142,7 +145,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 20 | 27 | done | Accepted with no fix commits; SW-4 guard fix also verified in this review |
 | 21 | 28 | done | Accepted with no fix commits; test counts reconcile 39 |
 | 22 | 29 | done | Accepted with no fix commits; types-module extraction dropped at review (cap) |
-| 23 | 30 | pending | Small print |
+| 23 | 30 | done | Accepted with no fix commits |
 | 24 | 31 | pending | API refactor across three programs |
 | 25 | 32 | pending | Careful A11-contract reuse |
 | 26 | 33 | pending | One typed-error subsystem |
