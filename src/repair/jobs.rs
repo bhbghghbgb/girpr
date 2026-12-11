@@ -190,28 +190,12 @@ pub(super) async fn run_units(
         }
     }
 
-    // The all-in budget comes from the units this window will actually run,
-    // plus any ticks already moved before it. A base file and a persistent
-    // asset are one tick each; the check-only persistent block is one unit
-    // whose `planned_check_ticks()` verdicts all share the global counters.
-    // A failed prerequisite is itself one explicit tick, replacing the old
-    // hidden `max(1, …)` floor. This is the same figure `SUMMARY` reports;
-    // `plan_file_count` still carries the base-only figure for `plan_files=`.
-    let mut tick_budget = pre_counted;
-    for unit in &units {
-        tick_budget += match unit {
-            Unit::GameFile(_) | Unit::PersistentAsset(_) => 1,
-            Unit::PersistentBlock => inputs
-                .persistent
-                .as_deref()
-                .map_or(1, PersistentState::planned_check_ticks)
-                as u64,
-        };
-    }
-    if prereq_failed {
-        tick_budget += 1;
-    }
-    summary.total = tick_budget;
+    summary.total = tick_budget(
+        &units,
+        inputs.persistent.as_deref(),
+        pre_counted,
+        prereq_failed,
+    );
 
     let summary = Arc::new(summary);
     let file_ctx = Arc::new(FileCtx {
@@ -495,6 +479,35 @@ pub(super) async fn run_units(
     }
     outcome?;
     Ok(summary)
+}
+
+/// The all-in tick budget for one window.
+fn tick_budget(
+    units: &[Unit],
+    persistent: Option<&PersistentState>,
+    pre_counted: u64,
+    prereq_failed: bool,
+) -> u64 {
+    // The all-in budget comes from the units this window will actually run,
+    // plus any ticks already moved before it. A base file and a persistent
+    // asset are one tick each; the check-only persistent block is one unit
+    // whose `planned_check_ticks()` verdicts all share the global counters.
+    // A failed prerequisite is itself one explicit tick, replacing the old
+    // hidden `max(1, …)` floor. This is the same figure `SUMMARY` reports;
+    // `plan_file_count` still carries the base-only figure for `plan_files=`.
+    let mut tick_budget = pre_counted;
+    for unit in units {
+        tick_budget += match unit {
+            Unit::GameFile(_) | Unit::PersistentAsset(_) => 1,
+            Unit::PersistentBlock => {
+                persistent.map_or(1, PersistentState::planned_check_ticks) as u64
+            }
+        };
+    }
+    if prereq_failed {
+        tick_budget += 1;
+    }
+    tick_budget
 }
 
 /// Run one check unit to its own verdict.
