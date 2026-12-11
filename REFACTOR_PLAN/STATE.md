@@ -70,7 +70,9 @@ commit references, spawning-mechanism notes, or machine-local data
   manifests (app/test-support, app/dispatch, app/audio,
   crates/redb-batch, sync cache/cache-json, capture http/hash) for
   caching-clause restatements, keeping any clause that proves to be a
-  sole statement.
+  sole statement; and present-tense fixes for the two session.rs
+  future-tense clauses (SessionMode::Fresh doc, Session dropped_rows
+  doc — stat guard already landed).
 - Task 31 also absorbs correcting the stale file_sink doc clause in
   crates/log install.rs ("project-specific MakeWriter" live case; all
   three programs now pass plain File).
@@ -154,7 +156,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 35 | Typed errors for capture verify/blobs | F10 | done | Reviewed and accepted as-is; all 40 templates audited byte-identical |
 | 36 | Typed errors for the http/async-join string returns and the app sibling | F10 | done | Reviewed and accepted as-is; placement deviations confirmed, FU-18 guard intact |
 | 37 | Trim repeated rationale in manifests, lib.rs docs, nextest config | F11 | done | Reviewed; docs-only audit passes, two wording defects fixed in review |
-| 38 | Trim repeated paragraphs and stale archaeology in hot files | F11 | pending review | Docs-only trims done incl. absorbed (a)-(f); (a) confirmed no-op |
+| 38 | Trim repeated paragraphs and stale archaeology in hot files | F11 | done | Reviewed; functional identity verified, one pointer fix in review |
 | 39 | Trim derived markdown to links plus diagram-only content | F11 | pending | Docs only |
 
 ## Checkpoints
@@ -191,7 +193,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 28 | 35 | done | Accepted with no fix commits; task-36 absorptions recorded in standing notes |
 | 29 | 36 | done | Accepted with no fix commits; remaining shape producers absorbed to follow-ups phase |
 | 30 | 37 | done | Accepted after reviewer wording fix; keep-list intact |
-| 31 | 38 | pending | Docs trim |
+| 31 | 38 | done | Accepted after reviewer docs fix; absorbed items discharged |
 | 32 | 39 + final sweep | pending | Docs trim; final review after follow-ups phase |
 
 ## Warning sweeps
