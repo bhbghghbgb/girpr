@@ -60,7 +60,17 @@ commit references, spawning-mechanism notes, or machine-local data
   Summary typed setters (gate evidence stands).
 - Task 38 also absorbs trimming open.rs's module docs (still describes
   records/bound/adoption as if in-file after the split into
-  open/{registries,retain,meta}.rs).
+  open/{registries,retain,meta}.rs), and normalizing the capture
+  manifest's docs/00-spec.md pointer naming (checkpoint 30 review).
+- Task 39 also absorbs shrinking capture lib.rs's SCHEMA_VERSION
+  release-history essay to a pointer at the artifact-schema spec
+  (retain finer granularity or move it; keep reject-unknown/
+  bump-only-for-breaking contract lines).
+- Follow-ups-phase docs session also absorbs sweeping the remaining
+  manifests (app/test-support, app/dispatch, app/audio,
+  crates/redb-batch, sync cache/cache-json, capture http/hash) for
+  caching-clause restatements, keeping any clause that proves to be a
+  sole statement.
 - Task 31 also absorbs correcting the stale file_sink doc clause in
   crates/log install.rs ("project-specific MakeWriter" live case; all
   three programs now pass plain File).
@@ -143,7 +153,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 34 | Typed errors for capture manifest | F10 | done | Reviewed and accepted as-is; all 7 Display templates audited byte-identical |
 | 35 | Typed errors for capture verify/blobs | F10 | done | Reviewed and accepted as-is; all 40 templates audited byte-identical |
 | 36 | Typed errors for the http/async-join string returns and the app sibling | F10 | done | Reviewed and accepted as-is; placement deviations confirmed, FU-18 guard intact |
-| 37 | Trim repeated rationale in manifests, lib.rs docs, nextest config | F11 | pending review | Docs-only trim done incl. absorbed manifest items; lockfile unchanged claimed |
+| 37 | Trim repeated rationale in manifests, lib.rs docs, nextest config | F11 | done | Reviewed; docs-only audit passes, two wording defects fixed in review |
 | 38 | Trim repeated paragraphs and stale archaeology in hot files | F11 | pending | Docs only |
 | 39 | Trim derived markdown to links plus diagram-only content | F11 | pending | Docs only |
 
@@ -180,7 +190,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 27 | 34 | done | Accepted with no fix commits; task-36 absorptions recorded in standing notes |
 | 28 | 35 | done | Accepted with no fix commits; task-36 absorptions recorded in standing notes |
 | 29 | 36 | done | Accepted with no fix commits; remaining shape producers absorbed to follow-ups phase |
-| 30 | 37 | pending | Docs trim |
+| 30 | 37 | done | Accepted after reviewer wording fix; keep-list intact |
 | 31 | 38 | pending | Docs trim |
 | 32 | 39 + final sweep | pending | Docs trim; final review after follow-ups phase |
 
