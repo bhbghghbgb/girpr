@@ -513,10 +513,11 @@ async fn run_purge_before(
 
 /// Step 5.5: verify only, then return. Nothing is written.
 ///
-/// Check-only is another purpose of the same unit executor: base files in plan
-/// order, then the one persistent block when the tier is present. The executor
-/// owns the single ticker, folds the counters and emits the ordered `CHECK fail`
-/// lines; the persistent group's plan-phase SUMMARY flags stay as they were.
+/// Check-only is another purpose of the same unit executor: base files plus,
+/// when the tier is present, one item per persistent asset, mirror and
+/// refreshed marker. The executor owns the single ticker, folds the counters
+/// and emits the ordered `CHECK fail` lines; the persistent group's plan-phase
+/// SUMMARY flags stay as they were.
 /// No lock is taken and no byte is written on this path.
 async fn run_check_only(
     ctx: &RunCtx,

@@ -379,7 +379,7 @@ pub struct PersistentState {
 
 impl PersistentState {
     /// The check-only persistent tick count: one per asset, mirror and marker
-    /// that `verify_persistent` checks, plus a possible refreshed base-hash
+    /// that the persistent check leaves, plus a possible refreshed base-hash
     /// marker when the plan omitted its source. The floor of one covers the
     /// unreadable-base-hash early return, which ticks once with no per-item
     /// unit. This is the owner of the persistent half of the all-in budget.

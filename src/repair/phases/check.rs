@@ -1,7 +1,7 @@
 //! `--check-only` verification leaves: verify planned files and report damage,
 //! write nothing (docs/02 step 6.5). The production entry is the unit executor
 //! in [`super::super::jobs`], which drives `check_one`, `record_check`,
-//! `report_check_failure` and `verify_persistent` in plan order.
+//! `report_check_failure` and the per-item persistent leaves in plan order.
 //!
 //! This path answers "is my install intact?" without touching it: no
 //! `config.ini` bump, no purge, no `*_tmp` sweep, no audio scan write.
@@ -45,7 +45,7 @@ use crate::repair::persistent::{self, PersistentState};
 use girpr_chunk_cost::nonneg;
 use girpr_chunk_verify::{Verdict, WholeFileVerdict, verify_whole_file};
 use girpr_fetch::persistent::{MAX_MANIFEST_BYTES, hotfix_is_intact, verify_manifest_bytes};
-use girpr_persistent_plan::PersistentRow;
+use girpr_persistent_plan::{MarkerSet, PersistentAsset, PersistentRow};
 use girpr_repair_plan::PlannedFile;
 
 // The whole-plan verifier below is now exercised only by this module's tests:
@@ -53,7 +53,6 @@ use girpr_repair_plan::PlannedFile;
 // which calls `check_one` and the warning fold helpers directly. Keeping the
 // phase's own timer and ticker test-only is what guarantees the executor owns
 // the one ticker a check run has.
-#[cfg(test)]
 use crate::config::RunFailure;
 #[cfg(test)]
 use crate::repair::scan::ScanReport;
@@ -324,6 +323,193 @@ pub(in crate::repair) fn report_check_failure(f: &PlannedFile, outcome: &CheckOu
     }
 }
 
+/// Join one persistent rel through the run's cached root when it has one,
+/// so the base is resolved once for the whole check instead of once per
+/// item. Both forms run the full lexical check and the filesystem
+/// containment check; the root only caches the base and parent
+/// resolutions, re-checking a cached parent against the live tree on
+/// every hit. `None` keeps the per-item `contained_join` fallback.
+fn persistent_join(
+    game_dir: &Path,
+    root: Option<&util::PathRoot>,
+    rel: &str,
+) -> anyhow::Result<PathBuf> {
+    match root {
+        Some(root) => root.join(rel),
+        None => util::contained_join(game_dir, rel),
+    }
+}
+
+/// What checking one persistent item found: intact, damaged, or a path
+/// that escaped the game dir (the error formatted for the warn site).
+pub(in crate::repair) struct PersistentVerdict {
+    pub(in crate::repair) intact: bool,
+    pub(in crate::repair) escape_error: Option<String>,
+}
+
+impl PersistentVerdict {
+    fn judged(intact: bool) -> Self {
+        Self {
+            intact,
+            escape_error: None,
+        }
+    }
+
+    fn escaped(error: String) -> Self {
+        Self {
+            intact: false,
+            escape_error: Some(error),
+        }
+    }
+}
+
+/// Check one persistent asset: size and preferred digest (MD5 or XXH64
+/// when the row has one) via the same `girpr_fetch` gate the execute half
+/// uses. Read-only; logs nothing — the caller folds the verdict.
+pub(in crate::repair) fn check_persistent_asset(
+    asset: &PersistentAsset,
+    game_dir: &Path,
+    root: Option<&util::PathRoot>,
+) -> PersistentVerdict {
+    let row = PersistentRow {
+        remote_name: asset.rel.clone(),
+        md5: asset.md5.clone(),
+        hash: asset.hash,
+        file_size: asset.size,
+    };
+    match persistent_join(game_dir, root, &asset.rel) {
+        Ok(target) => PersistentVerdict::judged(hotfix_is_intact(&row, &target)),
+        Err(e) => PersistentVerdict::escaped(format!("{e:#}")),
+    }
+}
+
+/// Check one persistent mirror against the dispatcher's descriptor
+/// MD5/size: a truncated or replaced `*_versions_persist` is damage even
+/// when the hotfix files themselves are intact. Read-only; logs nothing.
+pub(in crate::repair) fn check_persistent_mirror(
+    rel: &str,
+    state: &PersistentState,
+    game_dir: &Path,
+    root: Option<&util::PathRoot>,
+) -> PersistentVerdict {
+    match persistent_join(game_dir, root, rel) {
+        // Capped at the manifest ceiling while streaming: a mirror the
+        // fetch path could never have accepted is damage here, and its
+        // bytes are never held whole to learn that.
+        Ok(target) => {
+            PersistentVerdict::judged(match util::read_capped(&target, MAX_MANIFEST_BYTES) {
+                Ok(bytes) => state
+                    .dispatch
+                    .manifest_digests
+                    .iter()
+                    .find(|d| util::clean_rel(&d.mirror_rel).is_ok_and(|r| r == rel))
+                    .is_some_and(|d| verify_manifest_bytes(d, &bytes).is_ok()),
+                Err(_) => false,
+            })
+        }
+        Err(e) => PersistentVerdict::escaped(format!("{e:#}")),
+    }
+}
+
+/// Check one persistent marker's presence and exact bytes. Compared
+/// against the expected value only: at most its length plus one piece of
+/// the on-disk file is ever read, however long a replaced marker is.
+/// Read-only; logs nothing.
+pub(in crate::repair) fn check_persistent_marker(
+    marker: &MarkerSet,
+    game_dir: &Path,
+    root: Option<&util::PathRoot>,
+) -> PersistentVerdict {
+    match persistent_join(game_dir, root, &marker.path) {
+        Ok(target) => PersistentVerdict::judged(
+            util::file_equals_bytes(&target, marker.value.as_bytes()).unwrap_or(false),
+        ),
+        Err(e) => PersistentVerdict::escaped(format!("{e:#}")),
+    }
+}
+
+/// The marker block a check must answer about: the one publish would
+/// write, not the one the plan rendered from pre-repair bytes. The same
+/// helper post uses re-reads the base hash source, so check and publish
+/// cannot disagree; an omitted source is expected, not damage.
+pub(in crate::repair) fn refreshed_persistent_markers(
+    game_dir: &Path,
+    exe_file_name: &str,
+    state: &PersistentState,
+) -> Result<Vec<MarkerSet>, RunFailure> {
+    persistent::refresh_markers_after_repair(game_dir, exe_file_name, state)
+        .map(|(markers, _)| markers)
+}
+
+/// Fold one persistent verdict into the counters as soon as it completes,
+/// so the ticker tracks the check live. The warning waits for the
+/// caller's plan-order pass, exactly as a base file's does.
+pub(in crate::repair) fn record_persistent_verdict(summary: &Summary, verdict: &PersistentVerdict) {
+    if verdict.intact {
+        summary.tick_outcome(Outcome::Skipped);
+    } else {
+        summary.tick_outcome(Outcome::Failed);
+    }
+}
+
+/// Emit an asset's `CHECK fail` line, with exactly the message and
+/// fields the sequential check always used. A clean verdict logs nothing.
+pub(in crate::repair) fn report_persistent_asset_failure(
+    asset: &PersistentAsset,
+    verdict: &PersistentVerdict,
+) {
+    if verdict.intact {
+        return;
+    }
+    if let Some(error) = &verdict.escape_error {
+        tracing::warn!(file = %asset.rel, error = %error, "CHECK fail: persistent path escapes the game dir");
+    } else {
+        tracing::warn!(file = %asset.rel, expect_size = asset.size, "CHECK fail: persistent file");
+    }
+}
+
+/// Emit a mirror's `CHECK fail` line. A clean verdict logs nothing.
+pub(in crate::repair) fn report_persistent_mirror_failure(rel: &str, verdict: &PersistentVerdict) {
+    if verdict.intact {
+        return;
+    }
+    if let Some(error) = &verdict.escape_error {
+        tracing::warn!(file = %rel, error = %error, "CHECK fail: persistent path escapes the game dir");
+    } else {
+        tracing::warn!(file = %rel, "CHECK fail: persistent mirror");
+    }
+}
+
+/// Emit a marker's `CHECK fail` line. A clean verdict logs nothing.
+pub(in crate::repair) fn report_persistent_marker_failure(
+    marker: &MarkerSet,
+    verdict: &PersistentVerdict,
+) {
+    if verdict.intact {
+        return;
+    }
+    if let Some(error) = &verdict.escape_error {
+        tracing::warn!(file = %marker.path, error = %error, "CHECK fail: persistent path escapes the game dir");
+    } else {
+        tracing::warn!(file = %marker.path, expect_value = %marker.value, "CHECK fail: marker");
+    }
+}
+
+/// Fold the unreadable-base-hash-source early return: one failed tick
+/// and its warning, and no per-item verdict at all. Returns the bad
+/// count it represents (one).
+pub(in crate::repair) fn report_persistent_base_unreadable(
+    summary: &Summary,
+    error: &RunFailure,
+) -> u64 {
+    tracing::warn!(
+        error = %format!("{error:#}"),
+        "CHECK fail: persistent base hash source unreadable"
+    );
+    summary.tick_outcome(Outcome::Failed);
+    1
+}
+
 /// With `--with-persistent`, "intact" also covers the persistent tier.
 ///
 /// Three independent checks, all read-only and all against the decisions the
@@ -341,8 +527,11 @@ pub(in crate::repair) fn report_check_failure(f: &PlannedFile, outcome: &CheckOu
 /// caller turns any of them into `RunExit::CheckFailed` (exit 4). A clean item
 /// increments `files_skipped`, matching the base check's counters.
 ///
-/// `root` is the run's cached install root when it could be resolved; `None`
-/// keeps the per-item `contained_join` fallback.
+/// Test-only now: production check-only drives the same leaves through
+/// the unit executor in `super::super::jobs` on the bounded window, with
+/// counters folded on completion and warnings in plan order. This
+/// sequential driver stays for this module's tests.
+#[cfg(test)]
 pub fn verify_persistent(
     game_dir: &Path,
     root: Option<&util::PathRoot>,
@@ -350,118 +539,36 @@ pub fn verify_persistent(
     state: &PersistentState,
     summary: &Summary,
 ) -> u64 {
+    let markers = match refreshed_persistent_markers(game_dir, exe_file_name, state) {
+        Ok(markers) => markers,
+        Err(e) => return report_persistent_base_unreadable(summary, &e),
+    };
     let mut bad = 0u64;
-    // The check must answer about the marker block publish would write, not the one
-    // the plan rendered from pre-repair bytes. The same helper post uses
-    // re-reads the base hash source here, so check and publish cannot disagree.
-    let markers = match persistent::refresh_markers_after_repair(game_dir, exe_file_name, state) {
-        Ok((markers, _)) => markers,
-        Err(e) => {
-            tracing::warn!(
-                error = %format!("{e:#}"),
-                "CHECK fail: persistent base hash source unreadable"
-            );
-            summary.tick_outcome(Outcome::Failed);
-            return 1;
-        }
-    };
-    // Join through the run's cached root when it has one, so the base is
-    // resolved once for the whole block instead of once per item. Both forms
-    // run the full lexical check and the filesystem containment check; the
-    // root only caches the base and parent resolutions, re-checking a cached
-    // parent against the live tree on every hit.
-    let join = |rel: &str| match root {
-        Some(root) => root.join(rel),
-        None => util::contained_join(game_dir, rel),
-    };
     for asset in &state.plan.assets {
-        let row = PersistentRow {
-            remote_name: asset.rel.clone(),
-            md5: asset.md5.clone(),
-            hash: asset.hash,
-            file_size: asset.size,
-        };
-        let intact = match join(&asset.rel) {
-            Ok(target) => hotfix_is_intact(&row, &target),
-            Err(e) => {
-                tracing::warn!(
-                    file = %asset.rel,
-                    error = %format!("{e:#}"),
-                    "CHECK fail: persistent path escapes the game dir"
-                );
-                false
-            }
-        };
-        record_persistent(summary, &mut bad, intact, || {
-            tracing::warn!(file = %asset.rel, expect_size = asset.size, "CHECK fail: persistent file");
-        });
+        let verdict = check_persistent_asset(asset, game_dir, root);
+        record_persistent_verdict(summary, &verdict);
+        if !verdict.intact {
+            bad += 1;
+        }
+        report_persistent_asset_failure(asset, &verdict);
     }
     for (rel, _) in &state.plan.mirrors {
-        let intact = match join(rel) {
-            // Capped at the manifest ceiling while streaming: a mirror the
-            // fetch path could never have accepted is damage here, and its
-            // bytes are never held whole to learn that.
-            Ok(target) => match util::read_capped(&target, MAX_MANIFEST_BYTES) {
-                Ok(bytes) => state
-                    .dispatch
-                    .manifest_digests
-                    .iter()
-                    .find(|d| util::clean_rel(&d.mirror_rel).is_ok_and(|r| r == *rel))
-                    .is_some_and(|d| verify_manifest_bytes(d, &bytes).is_ok()),
-                Err(_) => false,
-            },
-            Err(e) => {
-                tracing::warn!(
-                    file = %rel,
-                    error = %format!("{e:#}"),
-                    "CHECK fail: persistent path escapes the game dir"
-                );
-                false
-            }
-        };
-        record_persistent(summary, &mut bad, intact, || {
-            tracing::warn!(file = %rel, "CHECK fail: persistent mirror");
-        });
+        let verdict = check_persistent_mirror(rel, state, game_dir, root);
+        record_persistent_verdict(summary, &verdict);
+        if !verdict.intact {
+            bad += 1;
+        }
+        report_persistent_mirror_failure(rel, &verdict);
     }
     for marker in &markers {
-        let intact = match join(&marker.path) {
-            // Compared against the expected value only: at most its length
-            // plus one piece of the on-disk file is ever read, however long
-            // a replaced marker file is.
-            Ok(target) => {
-                util::file_equals_bytes(&target, marker.value.as_bytes()).unwrap_or(false)
-            }
-            Err(e) => {
-                tracing::warn!(
-                    file = %marker.path,
-                    error = %format!("{e:#}"),
-                    "CHECK fail: persistent path escapes the game dir"
-                );
-                false
-            }
-        };
-        record_persistent(summary, &mut bad, intact, || {
-            tracing::warn!(
-                file = %marker.path,
-                expect_value = %marker.value,
-                "CHECK fail: marker"
-            );
-        });
+        let verdict = check_persistent_marker(marker, game_dir, root);
+        record_persistent_verdict(summary, &verdict);
+        if !verdict.intact {
+            bad += 1;
+        }
+        report_persistent_marker_failure(marker, &verdict);
     }
     bad
-}
-
-/// Fold one persistent verdict into the counters, logging the failure through
-/// the one call site per item so an absent, damaged and escaping path all read
-/// as `CHECK fail` and none is silently skipped.
-fn record_persistent(summary: &Summary, bad: &mut u64, intact: bool, warn: impl FnOnce()) {
-    if intact {
-        summary.tick_outcome(Outcome::Skipped);
-    } else {
-        *bad += 1;
-        summary.tick_outcome(Outcome::Failed);
-        warn();
-    }
 }
 
 /// Where the digest a check compares against the manifest came from.

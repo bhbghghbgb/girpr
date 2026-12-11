@@ -518,7 +518,7 @@ flowchart TD
     STALE --> REL["5.2a persistent_exec::relocate_stranded_av<br/>stranded .pck/.usm/.cuepoint back to StreamingAssets<br/>BEFORE purge-before"]
     REL --> PURGE["5.2 run_purge_before → purge::apply_purge<br/>PhaseTimer purge-before, skipped by --check-only"]
     PURGE --> CHK{"--check-only?"}
-    CHK -->|yes| CHKOUT["5.5 run_check_only → one unit executor (Purpose::Check)<br/>base GameFile checks in plan order, then one PersistentBlock<br/>0 clean / 4 damaged — writes nothing, no lock"]
+    CHK -->|yes| CHKOUT["5.5 run_check_only → one unit executor (Purpose::Check)<br/>base GameFile checks plus per-item persistent checks in one window, warnings folded in plan order<br/>0 clean / 4 damaged — writes nothing, no lock"]
     CHK -->|no| PO{"--purge-only?"}
     PO -->|yes| POOUT["5.6 run_purge_only → post::run then finish<br/>no unit window, no config.ini bump"]
     PO -->|no| LIM1["6. install_run_limits once, before the window"]
@@ -943,7 +943,7 @@ Retry schedule and attempt budget: `app/fetch/src/retry.rs`, `try_stream_chunk`.
 ## 19. L3 — `--check-only` verification detail
 
 `src/repair/jobs.rs` (`run_units`, `Purpose::Check`) → `src/repair/phases/check.rs`
-(`check_one`, `verify_persistent`), entered from `src/repair/execute.rs`.
+(`check_one`, per-item persistent leaves), entered from `src/repair/execute.rs`.
 
 ```mermaid
 flowchart TD
@@ -952,7 +952,7 @@ flowchart TD
     classDef exit fill:#ffebee,stroke:#c62828,color:#b71c1c
 
     START["run_check_only (src/repair/execute.rs)"] --> TIMER["run_units (Purpose::Check) — PhaseTimer check,<br/>one ProgressGuard ticker owned by the executor"]
-    TIMER --> LOOP["base GameFile units, at most jobs in flight,<br/>join_iter over spawn_blocking — resolve_rel"]
+    TIMER --> LOOP["base GameFile units and per-item persistent checks, at most jobs in flight,<br/>join_iter over spawn_blocking — markers refreshed off-worker before the window"]
     LOOP --> SRC{"--scan verdict available, fingerprint<br/>matches, and fresh stat still<br/>describes the scanned file?"}
     SRC -->|yes| USEV["DigestSource::Scanned — reuse only while stat matches<br/>scan length + exact mtime, aged past coarse tick"]
     SRC -->|no| USER["DigestSource::Read — no verdict, or guard rejects it:<br/>hash current bytes after presence + length"]
@@ -970,7 +970,7 @@ flowchart TD
     WARN --> TALLY
     TALLY --> INFO["info line: check-only: total=… bad=… damaged_chunks=…<br/>emitted after the base-file fold"]
     INFO --> PERS{"--with-persistent?"}
-    PERS -->|yes| PV["one PersistentBlock unit, synchronous after the base window:<br/>verify_persistent checks each asset via hotfix_is_intact,<br/>each mirror via verify_manifest_bytes,<br/>each marker byte-for-byte against refresh_markers_after_repair"]
+    PERS -->|yes| PV["per-item persistent checks on the same bounded window, warnings folded in plan order after the base fold:<br/>each asset via hotfix_is_intact,<br/>each mirror via verify_manifest_bytes,<br/>each marker byte-for-byte against refresh_markers_after_repair"]
     PERS -->|no| Q
     PV --> Q{"any bad item?"}
     LOOP -.->|"JoinOutcome::Failed / Lost"| PANIC["check task panicked or never reported<br/>→ RunFailure::write, exit 3 — never a damage verdict"]

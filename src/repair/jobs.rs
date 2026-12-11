@@ -17,7 +17,7 @@ use std::sync::atomic::Ordering;
 use anyhow::Error;
 use futures_util::StreamExt;
 use girpr_chunk_cost::nonneg;
-use girpr_persistent_plan::PersistentAsset;
+use girpr_persistent_plan::{MarkerSet, PersistentAsset};
 use girpr_repair_plan::{FileId, LocalChunkMap, RepairPlan};
 use tracing::Instrument;
 
@@ -43,8 +43,9 @@ pub(super) enum Unit {
     GameFile(usize),
     /// A hotfix asset, by index into the persistent plan's deduped assets.
     PersistentAsset(usize),
-    /// The mirror + marker block. Check mode only: one synchronous unit that
-    /// calls the unchanged `check::verify_persistent` whole.
+    /// The mirror + marker block. Check mode only: its presence adds one
+    /// work item per persistent asset, mirror and refreshed marker to the
+    /// check window (see `CheckWork` below).
     PersistentBlock,
 }
 
@@ -72,15 +73,26 @@ pub(super) enum UnitOutcome {
     Failed(Error),
 }
 
-/// What one check unit reports to the fold.
+/// One item of check-only work: a base file, or one persistent asset,
+/// mirror or refreshed marker. Persistent items are listed assets first,
+/// then mirrors, then markers — the order their warnings fold in.
+#[derive(Clone, Copy)]
+enum CheckWork {
+    GameFile(usize),
+    PersistentAsset(usize),
+    PersistentMirror(usize),
+    PersistentMarker(usize),
+}
+
+/// What one check work item reports to the fold.
 ///
 /// A base file carries its whole verdict so counters can move on completion
-/// while the `CHECK fail` line waits for plan order. The persistent block is
-/// deliberately one unit: `verify_persistent` emits its own warnings and folds
-/// its own counters synchronously, so only its bad count crosses back here.
-enum CheckUnitOutcome {
+/// while the `CHECK fail` line waits for plan order. A persistent verdict
+/// carries its sequence among the persistent items for the same reason:
+/// counters move on completion, warnings wait for the ordered pass.
+enum CheckWorkOutcome {
     GameFile(usize, CheckOutcome),
-    PersistentBlock(u64),
+    Persistent(usize, check::PersistentVerdict),
 }
 
 /// Everything one unit needs, built once per run.
@@ -92,8 +104,8 @@ pub(super) struct UnitCtx {
     file: Arc<FileCtx>,
     http: reqwest::Client,
     game_dir: PathBuf,
-    /// Re-read by the check-only `PersistentBlock` unit (the base hash marker
-    /// is checked against the same source publish would use).
+    /// Re-read by the check-only marker refresh (the base hash marker is
+    /// checked against the same source publish would use).
     exe_file_name: String,
     /// Used to decide whether the persistent `SUMMARY` group applies at all.
     persistent: Option<Arc<PersistentState>>,
@@ -308,48 +320,108 @@ pub(super) async fn run_units(
             Ok(())
         }
         Purpose::Check => {
-            // Base files form one bounded window. The persistent block is the
-            // last unit and is deliberately synchronous: `verify_persistent`
-            // emits its own warnings and folds its own counters, so its lines
-            // land after the base fold in unit input order.
-            let base: Vec<usize> = (0..units.len())
-                .filter(|&i| matches!(units[i], Unit::GameFile(_)))
-                .collect();
+            // One bounded window for the base files and, when the tier is
+            // present, one work item per persistent asset, mirror and
+            // refreshed marker. The marker block is refreshed off-worker
+            // first: it decides which markers exist, and an unreadable
+            // base hash source is the block's one early verdict (no item
+            // runs, one failed tick), folded after the base pass below
+            // exactly where the old synchronous block emitted it.
             let has_block = units.iter().any(|u| matches!(u, Unit::PersistentBlock));
+            let mut base_unreadable: Option<RunFailure> = None;
+            let mut refreshed: Arc<[MarkerSet]> = Arc::default();
+            if has_block {
+                let Some(state) = unit_ctx.persistent.clone() else {
+                    unreachable!("PersistentBlock needs persistent state")
+                };
+                let game_dir = unit_ctx.game_dir.clone();
+                let exe_file_name = unit_ctx.exe_file_name.clone();
+                match tokio::task::spawn_blocking(move || {
+                    check::refreshed_persistent_markers(&game_dir, &exe_file_name, &state)
+                })
+                .await
+                {
+                    Ok(Ok(markers)) => refreshed = Arc::from(markers),
+                    Ok(Err(e)) => base_unreadable = Some(e),
+                    Err(e) => {
+                        // A panicked refresh is a broken verifier, like a
+                        // panicked check unit below: exit 3, never damage.
+                        return Err(RunFailure::write(anyhow::anyhow!(
+                            "check task failed: {}",
+                            girpr_async_join::join_failure(e, &wording)
+                        )));
+                    }
+                }
+            }
 
-            let task_units = Arc::clone(&units);
+            let mut work: Vec<CheckWork> = Vec::new();
+            for unit in units.iter() {
+                if let Unit::GameFile(idx) = unit {
+                    work.push(CheckWork::GameFile(*idx));
+                }
+            }
+            let asset_count = unit_ctx.assets.len();
+            let mirror_count = unit_ctx
+                .persistent
+                .as_deref()
+                .map_or(0, |state| state.plan.mirrors.len());
+            let persistent_count = if has_block && base_unreadable.is_none() {
+                for idx in 0..asset_count {
+                    work.push(CheckWork::PersistentAsset(idx));
+                }
+                for idx in 0..mirror_count {
+                    work.push(CheckWork::PersistentMirror(idx));
+                }
+                for idx in 0..refreshed.len() {
+                    work.push(CheckWork::PersistentMarker(idx));
+                }
+                asset_count + mirror_count + refreshed.len()
+            } else {
+                0
+            };
+
+            let task_work: Arc<[CheckWork]> = Arc::from(work.as_slice());
             let task_ctx = Arc::clone(&unit_ctx);
+            let task_markers = Arc::clone(&refreshed);
             let mut checks = girpr_async_join::join_iter(
-                base,
+                0..work.len(),
                 unit_ctx.jobs.max(1),
                 wording.clone(),
-                move |unit_idx| {
+                move |work_idx| {
                     let ctx = Arc::clone(&task_ctx);
-                    let unit = task_units[unit_idx];
+                    let markers = Arc::clone(&task_markers);
+                    let item = task_work[work_idx];
                     async move {
                         // The check leaf only reads and returns a verdict; every
                         // `CHECK fail` line is emitted by the ordered fold on
                         // this thread, so no scoped dispatcher is needed.
-                        let result =
-                            tokio::task::spawn_blocking(move || dispatch_check_unit(&ctx, unit))
-                                .await;
-                        (unit_idx, result)
+                        let result = tokio::task::spawn_blocking(move || {
+                            dispatch_check_work(&ctx, &markers, item)
+                        })
+                        .await;
+                        (work_idx, result)
                     }
                 },
             );
 
             let mut outcomes: Vec<(usize, CheckOutcome)> =
                 Vec::with_capacity(unit_ctx.file.plan.len());
-            while let Some((_unit_idx, result)) = checks.next().await {
+            // Persistent verdicts by their plan-order sequence; a slot is
+            // filled on completion and read back in sequence below. A join
+            // failure returns fatal from this loop before any slot is read.
+            let mut persistent_verdicts: Vec<Option<check::PersistentVerdict>> =
+                (0..persistent_count).map(|_| None).collect();
+            while let Some((_work_idx, result)) = checks.next().await {
                 match result {
-                    Ok(CheckUnitOutcome::GameFile(idx, verdict)) => {
+                    Ok(CheckWorkOutcome::GameFile(idx, verdict)) => {
                         // Counters move on completion for the live ticker; the
                         // warning waits for the ordered pass below.
                         check::record_check(&summary, &verdict);
                         outcomes.push((idx, verdict));
                     }
-                    Ok(CheckUnitOutcome::PersistentBlock(_)) => {
-                        unreachable!("the persistent block is not a windowed unit")
+                    Ok(CheckWorkOutcome::Persistent(seq, verdict)) => {
+                        check::record_persistent_verdict(&summary, &verdict);
+                        persistent_verdicts[seq] = Some(verdict);
                     }
                     Err(girpr_async_join::JoinOutcome::Failed(e)) => {
                         // A panicked or cancelled verifier is a bug, not a
@@ -376,7 +448,7 @@ pub(super) async fn run_units(
             drop(checks);
 
             // Counters were folded live; warnings are emitted in unit input
-            // order (plan index, then the block), never completion order.
+            // order (plan index, then the persistent items), never completion order.
             outcomes.sort_by_key(|(idx, _)| *idx);
             let mut bad = 0u64;
             let mut damaged_chunks = 0u64;
@@ -400,17 +472,44 @@ pub(super) async fn run_units(
                 damaged_chunks
             );
 
-            if has_block {
-                let CheckUnitOutcome::PersistentBlock(block_bad) =
-                    dispatch_check_unit(&unit_ctx, Unit::PersistentBlock)
-                else {
-                    unreachable!("the block only reports a bad count")
+            if let Some(error) = &base_unreadable {
+                // The early return folds its one failed tick and warning
+                // here, after the base pass — where the synchronous block
+                // emitted them. No persistent item ran.
+                check_block_bad = check::report_persistent_base_unreadable(&summary, error);
+                bad += check_block_bad;
+            } else if has_block {
+                // Warnings fold strictly in plan order (assets, mirrors,
+                // markers), never completion order; the counters already
+                // moved on completion above. Adding the bad count keeps
+                // this check's own tally whole, and the caller reads the
+                // same figure to pick exit 4.
+                let Some(state) = unit_ctx.persistent.as_deref() else {
+                    unreachable!("PersistentBlock needs persistent state")
                 };
-                // `verify_persistent` already folded each bad item into
-                // `files_failed`; adding its count keeps this check's own tally
-                // whole, and the caller reads the same figure to pick exit 4.
-                bad += block_bad;
-                check_block_bad = block_bad;
+                for (seq, verdict) in persistent_verdicts.iter().enumerate() {
+                    let Some(verdict) = verdict else {
+                        unreachable!("the join reported every dispatched item or returned fatal")
+                    };
+                    if verdict.intact {
+                        continue;
+                    }
+                    check_block_bad += 1;
+                    if seq < asset_count {
+                        check::report_persistent_asset_failure(&unit_ctx.assets[seq], verdict);
+                    } else if seq < asset_count + mirror_count {
+                        check::report_persistent_mirror_failure(
+                            &state.plan.mirrors[seq - asset_count].0,
+                            verdict,
+                        );
+                    } else {
+                        check::report_persistent_marker_failure(
+                            &refreshed[seq - asset_count - mirror_count],
+                            verdict,
+                        );
+                    }
+                }
+                bad += check_block_bad;
             }
             debug_assert_eq!(
                 bad,
@@ -525,16 +624,18 @@ fn build_unit_ctx(
     (summary, unit_ctx, progress, units)
 }
 
-/// Run one check unit to its own verdict.
+/// Run one check work item to its own verdict.
 ///
-/// A base file resolves its path and digest source as the check path always has,
-/// then calls the unchanged `check_one`. The mirror
-/// and marker block stays whole: splitting it into per-asset units would change
-/// the base-hash-source-unreadable early return and the warning/counter set of
-/// `verify_persistent`.
-fn dispatch_check_unit(ctx: &UnitCtx, unit: Unit) -> CheckUnitOutcome {
-    match unit {
-        Unit::GameFile(idx) => {
+/// A base file resolves its path and digest source as the check path always
+/// has, then calls the unchanged `check_one`. A persistent item calls its
+/// one `check` leaf against the refreshed marker block. No leaf here logs
+/// or folds a counter: the caller folds counters on completion and
+/// warnings in plan order, and the base-hash-source early return stays
+/// the pre-window refresh in `run_units`, so splitting the block into
+/// per-item work changes neither its warning set nor its counters.
+fn dispatch_check_work(ctx: &UnitCtx, markers: &[MarkerSet], item: CheckWork) -> CheckWorkOutcome {
+    match item {
+        CheckWork::GameFile(idx) => {
             let f = &ctx.file.plan.files()[idx];
             // Resolve once. A containment failure is a diagnostic (the plan
             // already refused an escaping rel), not a size mismatch. The
@@ -557,22 +658,43 @@ fn dispatch_check_unit(ctx: &UnitCtx, unit: Unit) -> CheckUnitOutcome {
                 },
                 None => DigestSource::Read,
             };
-            CheckUnitOutcome::GameFile(idx, check::check_one(f, &path, digest))
+            CheckWorkOutcome::GameFile(idx, check::check_one(f, &path, digest))
         }
-        Unit::PersistentBlock => {
+        // Persistent items are listed assets, then mirrors, then markers,
+        // so each item's sequence among them is its index plus the counts
+        // of the groups before it.
+        CheckWork::PersistentAsset(idx) => CheckWorkOutcome::Persistent(
+            idx,
+            check::check_persistent_asset(&ctx.assets[idx], &ctx.game_dir, ctx.file.root.as_ref()),
+        ),
+        CheckWork::PersistentMirror(idx) => {
             let Some(state) = ctx.persistent.as_deref() else {
-                unreachable!("PersistentBlock needs persistent state")
+                unreachable!("persistent mirror work needs persistent state")
             };
-            let bad = check::verify_persistent(
-                &ctx.game_dir,
-                ctx.file.root.as_ref(),
-                &ctx.exe_file_name,
-                state,
-                &ctx.summary,
-            );
-            CheckUnitOutcome::PersistentBlock(bad)
+            CheckWorkOutcome::Persistent(
+                ctx.assets.len() + idx,
+                check::check_persistent_mirror(
+                    &state.plan.mirrors[idx].0,
+                    state,
+                    &ctx.game_dir,
+                    ctx.file.root.as_ref(),
+                ),
+            )
         }
-        Unit::PersistentAsset(_) => unreachable!("check has no per-asset units"),
+        CheckWork::PersistentMarker(idx) => {
+            let mirror_count = ctx
+                .persistent
+                .as_deref()
+                .map_or(0, |state| state.plan.mirrors.len());
+            CheckWorkOutcome::Persistent(
+                ctx.assets.len() + mirror_count + idx,
+                check::check_persistent_marker(
+                    &markers[idx],
+                    &ctx.game_dir,
+                    ctx.file.root.as_ref(),
+                ),
+            )
+        }
     }
 }
 
@@ -690,9 +812,9 @@ async fn dispatch_unit(ctx: Arc<UnitCtx>, purpose: Purpose, unit: Unit) -> UnitO
         (Purpose::Repair, Unit::PersistentBlock) => {
             unreachable!("PersistentBlock is a check-only unit")
         }
-        // Check units go through `dispatch_check_unit`; this window only
+        // Check work goes through `dispatch_check_work`; this window only
         // carries base files and persistent assets.
-        (Purpose::Check, _) => unreachable!("check units use dispatch_check_unit"),
+        (Purpose::Check, _) => unreachable!("check work uses dispatch_check_work"),
     }
 }
 
@@ -955,7 +1077,7 @@ mod tests {
 
     /// The check-only executor treats a panicking verifier as a run failure
     /// (exit 3), never a damage verdict. Index 0 has no plan file behind it, so
-    /// `dispatch_check_unit` panics on the blocking pool; the fatal join branch
+    /// `dispatch_check_work` panics on the blocking pool; the fatal join branch
     /// returns before the ordered fold can record `files_failed` for a file
     /// that was never proved bad.
     #[tokio::test(flavor = "current_thread")]

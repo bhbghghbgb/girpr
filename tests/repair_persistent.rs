@@ -1234,6 +1234,70 @@ async fn a_damaged_marker_makes_check_only_exit_four() {
     mock.stop();
 }
 
+/// A check-only run with several jobs folds the persistent warnings in
+/// plan order (asset, mirror, marker) after the base summary line,
+/// exactly as the one-job run does: completion order never decides the
+/// log, and the persistent failure count agrees at any jobs value.
+#[tokio::test]
+async fn parallel_persistent_checks_fold_warnings_in_plan_order() {
+    let mock = MockServer::start(build_fixture(), MockOpts::default()).await;
+    let body = single_manifest();
+    let manifests = manifest_server_for(&body);
+    let hotfix = ScriptedServer::start(vec![Reply::new(200, HOTFIX_A)]);
+    let dir = temp_dir("persistent_check_parallel_order");
+    publish_clean(&dir, &mock, &manifests, &hotfix).await;
+    std::fs::write(hotfix_path(&dir), vec![0xabu8; 64]).unwrap();
+    std::fs::write(
+        persistent_file(&dir, "res_versions_persist"),
+        b"not the manifest",
+    )
+    .unwrap();
+    std::fs::write(persistent_file(&dir, "PatchDone"), "49008628\n").unwrap();
+
+    let expected = [
+        "CHECK fail: persistent file",
+        "CHECK fail: persistent mirror",
+        "CHECK fail: marker",
+    ];
+    for jobs in [1, 4] {
+        let mut ctx = ctx_for(dir.to_path_buf(), &mock, jobs);
+        flagged(&mut ctx, single_asset_dispatch(&manifests, hotfix.base()));
+        ctx.check_only = true;
+        let (result, logs) = logs_of(run(ctx)).await;
+        let (summary, code) = result.expect("the check completes");
+        assert_eq!(code, RunExit::CheckFailed, "jobs={jobs}");
+        assert_eq!(
+            summary.flags.persistent_failed,
+            Some(3),
+            "the damaged asset, mirror and marker are the persistent failures at jobs={jobs}"
+        );
+        let mut by_position: Vec<(usize, &str)> = expected
+            .iter()
+            .map(|needle| {
+                (
+                    logs.find(needle)
+                        .unwrap_or_else(|| panic!("{needle} missing at jobs={jobs}: {logs}")),
+                    *needle,
+                )
+            })
+            .collect();
+        by_position.sort();
+        let logged_order: Vec<&str> = by_position.iter().map(|(_, needle)| *needle).collect();
+        assert_eq!(
+            logged_order, expected,
+            "persistent warnings keep plan order at jobs={jobs}: {logs}"
+        );
+        let summary_at = logs
+            .find("check-only: total=")
+            .expect("the check summary line is logged");
+        assert!(
+            summary_at < by_position[0].0,
+            "persistent warnings land after the check summary at jobs={jobs}: {logs}"
+        );
+    }
+    mock.stop();
+}
+
 // ---------------------------------------------------------------------------
 // the one all-in `total` with persistent work
 // ---------------------------------------------------------------------------
