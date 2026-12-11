@@ -64,6 +64,8 @@ commit references, spawning-mechanism notes, or machine-local data
 - Task 31 also absorbs correcting the stale file_sink doc clause in
   crates/log install.rs ("project-specific MakeWriter" live case; all
   three programs now pass plain File).
+- Opportunistic: drop girsync's now-callerless plan() (duplicates leaf
+  env+resolve steps) in the next batch touching girsync.
 - Opportunistic doc absorption: fast-resume lib doc still says an edit
   "leaves redb and postcard cached" (now via the redb-batch leaf);
   one-line touch-up at any future fast-resume doc pass, else drop.
@@ -109,7 +111,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 28 | Split sync-cache open.rs registries from init | F7 | done | Reviewed and accepted as-is; visibility surface unchanged |
 | 29 | Restructure capture emit/index.rs | F7 | done | Reviewed and accepted as-is; pure permutation verified, reorder-over-module justified |
 | 30 | Delete the redundant AppendFile wrapper; hash Sink consistency | F7 | done | Reviewed and accepted as-is; equivalence verified against pre-change code |
-| 31 | Shared log-initialization skeleton in the log leaf | F7 | pending review | install_subscriber skeleton adopted by all three programs; absorbed doc fix included |
+| 31 | Shared log-initialization skeleton in the log leaf | F7 | done | Reviewed; specs verified per program, two small fixes in review |
 | 32 | Reuse the chunk-layout cursor in capture Layout::of | F8, F12 | pending | Careful: A11 refusal bytes are published |
 | 33 | Typed errors for capture assemble | F10 | pending | Display bytes pinned |
 | 34 | Typed errors for capture manifest | F10 | pending | Display bytes pinned |
@@ -146,7 +148,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 21 | 28 | done | Accepted with no fix commits; test counts reconcile 39 |
 | 22 | 29 | done | Accepted with no fix commits; types-module extraction dropped at review (cap) |
 | 23 | 30 | done | Accepted with no fix commits |
-| 24 | 31 | pending | API refactor across three programs |
+| 24 | 31 | done | Accepted after reviewer fixes; absorbed doc fix landed |
 | 25 | 32 | pending | Careful A11-contract reuse |
 | 26 | 33 | pending | One typed-error subsystem |
 | 27 | 34 | pending | One typed-error subsystem |
@@ -190,7 +192,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | FU-17 | 14 | Add the fits-in-i64 From<u64> conversion test (only coverage of that branch, no leaf counterpart) to the hyp-wire leaf; then drop the three retained capture-side IntOrStr copies (micro-assertions already discharged in review) | open |
 | FU-18 | 14 | Trim remaining gircap-http shim scenario tests: reviewer recommends dropping the trivial returning-value passthrough and window test (leaf stronger), retaining the two panicking wording tests; operator decision; surface to the operator before/at task 36 (its typed-error rewrite must not pre-decide; if deferred past 36, 36 keeps all scenario tests) | open |
 | FU-28 | 22 | AudioCode adoption at remaining string boundaries: capture --audio tokens (own alias/none/fold policy) and a checked fast-resume record accessor returning Vec<AudioCode>; merge into next capture CLI / fast-resume hygiene touch, else drop at next triage | dropped | Checkpoint 16 review: capture deliberately accepts any path-safe token (AudioCode would narrow vocabulary = behavior change); record accessor would duplicate validate_recorded_consistency policy; no planned host task |
-| FU-29 | 31 | Investigate flake: gircap the_log_file_ends_with_the_summary_record failed once at baseline under parallel load (SUMMARY count 0), passed alone and in all post-change runs; do not wave through — reproduce/investigate flush timing, fix or keep tracking with recurrence evidence | open |
+| FU-29 | 31 | Flake tracking: gircap the_log_file_ends_with_the_summary_record failed once at baseline under parallel load (SUMMARY count 0); mechanism identified at checkpoint 24 review (WorkerGuard drop gives up after 1s if worker starved, process::exit kills it mid-drain; not reproduced in 20+72+60 probe runs). Recurrence trigger for dedicated investigation: a second failure, or one failure whose captured log shows truncated tail (summary count 0). Capture full log text + child stdout on recurrence; fix likely needs timeout configurability or joinable sink | open |
 | FU-19 | 15 | Repoint the three REPAIR_FLOW rg commands to search mod.rs+plan.rs+execute.rs, fix prose/diagram file tags naming moved items as mod.rs, and correct the README module-table row crediting mod.rs with execute items | dropped | Triage split: REPAIR_FLOW parts to task 39; README row to FU-03 residual item (4) |
 | FU-20 | 15 review | Doc hygiene: private-items rustdoc warnings discharged by SW-3; remaining item is the stale mod.rs opening comment now describing plan.rs's role | dropped | Triage: merged into task 38 validate-first (expected no-op close; current mod.rs header already tables the submodules correctly) |
 | FU-21 | 16 | Repoint README module table and REPAIR_FLOW references from session.rs to the new session submodule files; fix stale VerifiedFile doc prose | dropped | Triage split: README to FU-03 residual item (5); REPAIR_FLOW to task 39; VerifiedFile prose to task 38 |
