@@ -348,8 +348,9 @@ girpr-util-hash = { path = "app/util-hash", features = ["test-support"] }
 # requests. (`reqwest` already enables `net` in a normal build; naming it here
 # keeps the tests' own requirement explicit.) `default-features = false` mirrors
 # the normal dependency above; tokio's `default` set is empty, so this withholds
-# no test feature. Paused-time tests live in `girpr-report`, which declares its
-# own `test-util` dev feature; root tests never pause the clock.
+# no test feature. Paused-time tests live in `girpr-report` and `girpr-fetch`,
+# which each declare their own `test-util` dev feature; root tests never pause
+# the clock.
 tokio = { workspace = true, default-features = false, features = ["process", "net", "io-util"] }
 # The wiremock-backed loopback server behind the canned-reply unit tests. The
 # local helper keeps this product's own body-scripting contract; the fetch and
