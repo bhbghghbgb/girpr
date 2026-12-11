@@ -247,6 +247,14 @@ fn clean_config_dir(game_dir: &Path, name: &str, dir: &str) -> Result<String, Ru
     Ok(rel)
 }
 
+/// The local-read tasks started alongside the build fetches; they are still
+/// running when the build results arrive.
+struct LocalReads {
+    ignore: tokio::task::JoinHandle<Result<HashSet<String>, RunFailure>>,
+    blacklist: tokio::task::JoinHandle<Result<HashSet<String>, RunFailure>>,
+    audio: tokio::task::JoinHandle<Result<HashSet<String>, RunFailure>>,
+}
+
 /// Read local state, then fetch the server metadata that defines the target.
 ///
 /// The calls are overlapped where the data dependencies allow it: the two
@@ -351,6 +359,125 @@ pub async fn fetch(ctx: &RunCtx, game_dir: &Path) -> Result<Meta, RunFailure> {
         config.default_download_mode
     );
 
+    let reads = spawn_local_reads(ctx, game_dir, &config);
+
+    // 4. Second server wave: the latest build is fatal; the local one only
+    // feeds chunk reuse (S2). A missing local version, or a server that no
+    // longer serves that tag (retcode -202), just means more downloads — never
+    // a wrong result. The latest call is primary, so a local-build retry
+    // schedule is cancelled when the latest call fails.
+    let local_build_fut = async {
+        match local_version.as_deref() {
+            Some(lv) => Some(hyp.chunk_build(&branch, Some(lv)).await),
+            None => None,
+        }
+    };
+    let (latest_result, local_pending) =
+        settle_primary(hyp.chunk_build(&branch, None), local_build_fut).await;
+    let latest_build = match latest_result
+        .context("getBuild(latest)")
+        .map_err(RunFailure::metadata)
+    {
+        Ok(build) => match build.tag_mismatch(&latest) {
+            Some(declared) => {
+                drain(reads.ignore).await;
+                drain(reads.blacklist).await;
+                drain(reads.audio).await;
+                return Err(RunFailure::metadata(anyhow::anyhow!(
+                    "getBuild(latest) answered tag {declared:?}, but the branch requested {latest:?}"
+                )));
+            }
+            None => build,
+        },
+        Err(failure) => {
+            drain(reads.ignore).await;
+            drain(reads.blacklist).await;
+            drain(reads.audio).await;
+            return Err(failure);
+        }
+    };
+    let local_build = match (local_version.as_deref(), local_pending.wait().await) {
+        (Some(lv), Some(Ok(b))) => {
+            // A local build is only a reuse optimization. A response whose own
+            // tag names a different build is not the local one, so treat it
+            // like an unavailable lookup rather than failing the run.
+            if let Some(declared) = b.tag_mismatch(lv) {
+                tracing::warn!(
+                    "local build answered tag {declared:?}, not the local version {lv:?}; full-fetch fallback"
+                );
+                None
+            } else {
+                tracing::info!("local build manifest loaded for dedup (tag={lv})");
+                Some(b)
+            }
+        }
+        (_, Some(Err(e))) => {
+            tracing::warn!("local build unavailable ({e}); full-fetch fallback");
+            None
+        }
+        _ => None,
+    };
+
+    // Await every read before classifying, so one failing read does not leave
+    // its siblings detached. The order below keeps the existing precedence.
+    let ignore_result = reads.ignore.await;
+    let blacklist_result = reads.blacklist.await;
+    let audio_result = reads.audio.await;
+    let ignore = match ignore_result {
+        Ok(inner) => inner?,
+        Err(e) => return Err(LocalRead::Ignore.join_failure(e)),
+    };
+    let blacklist = match blacklist_result {
+        Ok(inner) => inner?,
+        Err(e) => return Err(LocalRead::Blacklist.join_failure(e)),
+    };
+    let audio = match audio_result {
+        Ok(inner) => inner?,
+        Err(e) => return Err(LocalRead::Audio.join_failure(e)),
+    };
+    // The write itself is deferred to the execution phase: the repair reads
+    // the in-memory `audio` above, never the file.
+    //
+    // An explicit `--audio` under an active path scope is a contradiction, not
+    // a merge — the flag would mutate a path the scope may not have admitted.
+    // The escape hatch is to include the scan file's own rel path; it is never
+    // hardcoded, it comes from `getGameConfigs`, and it is in scope like
+    // anything else. This stays here because it is validation, and a refusal
+    // must happen before the execution phase.
+    if ctx.audio_explicit
+        && !ctx.readonly()
+        && !ctx.print_plan
+        && !config.audio_pkg_scan_dir.is_empty()
+    {
+        let scan_rel = &config.audio_pkg_scan_dir;
+        if ctx.path_scope.is_active() && !ctx.path_scope.is_visible(scan_rel) {
+            return Err(RunFailure::usage(anyhow::anyhow!(
+                "--audio writes the scan file at '{scan_rel}', which is outside the active \
+                 path scope (--include '{}' / --exclude '{}'); include it or drop one of the two flags",
+                ctx.path_scope.describe_includes(),
+                ctx.path_scope.describe_excludes(),
+            )));
+        }
+    }
+
+    Ok(Meta {
+        hyp,
+        config,
+        branch,
+        latest,
+        latest_build,
+        local_build,
+        local_version,
+        ignore,
+        blacklist,
+        audio,
+        dispatch: None,
+    })
+}
+
+/// Start the local reads on the blocking pool; they finish while the
+/// build manifests are fetched.
+fn spawn_local_reads(ctx: &RunCtx, game_dir: &Path, config: &GameConfig) -> LocalReads {
     // 3. Local reads: they need only `game_dir` and the cleaned config, so they
     // run on the blocking pool while the build manifests are fetched. The
     // audio dirs were normalised above; they feed a **move** sink and the
@@ -403,119 +530,11 @@ pub async fn fetch(ctx: &RunCtx, game_dir: &Path) -> Result<Meta, RunFailure> {
                 .map_err(RunFailure::usage)
         })
     };
-
-    // 4. Second server wave: the latest build is fatal; the local one only
-    // feeds chunk reuse (S2). A missing local version, or a server that no
-    // longer serves that tag (retcode -202), just means more downloads — never
-    // a wrong result. The latest call is primary, so a local-build retry
-    // schedule is cancelled when the latest call fails.
-    let local_build_fut = async {
-        match local_version.as_deref() {
-            Some(lv) => Some(hyp.chunk_build(&branch, Some(lv)).await),
-            None => None,
-        }
-    };
-    let (latest_result, local_pending) =
-        settle_primary(hyp.chunk_build(&branch, None), local_build_fut).await;
-    let latest_build = match latest_result
-        .context("getBuild(latest)")
-        .map_err(RunFailure::metadata)
-    {
-        Ok(build) => match build.tag_mismatch(&latest) {
-            Some(declared) => {
-                drain(ignore_read).await;
-                drain(blacklist_read).await;
-                drain(audio_read).await;
-                return Err(RunFailure::metadata(anyhow::anyhow!(
-                    "getBuild(latest) answered tag {declared:?}, but the branch requested {latest:?}"
-                )));
-            }
-            None => build,
-        },
-        Err(failure) => {
-            drain(ignore_read).await;
-            drain(blacklist_read).await;
-            drain(audio_read).await;
-            return Err(failure);
-        }
-    };
-    let local_build = match (local_version.as_deref(), local_pending.wait().await) {
-        (Some(lv), Some(Ok(b))) => {
-            // A local build is only a reuse optimization. A response whose own
-            // tag names a different build is not the local one, so treat it
-            // like an unavailable lookup rather than failing the run.
-            if let Some(declared) = b.tag_mismatch(lv) {
-                tracing::warn!(
-                    "local build answered tag {declared:?}, not the local version {lv:?}; full-fetch fallback"
-                );
-                None
-            } else {
-                tracing::info!("local build manifest loaded for dedup (tag={lv})");
-                Some(b)
-            }
-        }
-        (_, Some(Err(e))) => {
-            tracing::warn!("local build unavailable ({e}); full-fetch fallback");
-            None
-        }
-        _ => None,
-    };
-
-    // Await every read before classifying, so one failing read does not leave
-    // its siblings detached. The order below keeps the existing precedence.
-    let ignore_result = ignore_read.await;
-    let blacklist_result = blacklist_read.await;
-    let audio_result = audio_read.await;
-    let ignore = match ignore_result {
-        Ok(inner) => inner?,
-        Err(e) => return Err(LocalRead::Ignore.join_failure(e)),
-    };
-    let blacklist = match blacklist_result {
-        Ok(inner) => inner?,
-        Err(e) => return Err(LocalRead::Blacklist.join_failure(e)),
-    };
-    let audio = match audio_result {
-        Ok(inner) => inner?,
-        Err(e) => return Err(LocalRead::Audio.join_failure(e)),
-    };
-    // The write itself is deferred to the execution phase: the repair reads
-    // the in-memory `audio` above, never the file.
-    //
-    // An explicit `--audio` under an active path scope is a contradiction, not
-    // a merge — the flag would mutate a path the scope may not have admitted.
-    // The escape hatch is to include the scan file's own rel path; it is never
-    // hardcoded, it comes from `getGameConfigs`, and it is in scope like
-    // anything else. This stays here because it is validation, and a refusal
-    // must happen before the execution phase.
-    if ctx.audio_explicit
-        && !ctx.readonly()
-        && !ctx.print_plan
-        && !config.audio_pkg_scan_dir.is_empty()
-    {
-        let scan_rel = &config.audio_pkg_scan_dir;
-        if ctx.path_scope.is_active() && !ctx.path_scope.is_visible(scan_rel) {
-            return Err(RunFailure::usage(anyhow::anyhow!(
-                "--audio writes the scan file at '{scan_rel}', which is outside the active \
-                 path scope (--include '{}' / --exclude '{}'); include it or drop one of the two flags",
-                ctx.path_scope.describe_includes(),
-                ctx.path_scope.describe_excludes(),
-            )));
-        }
+    LocalReads {
+        ignore: ignore_read,
+        blacklist: blacklist_read,
+        audio: audio_read,
     }
-
-    Ok(Meta {
-        hyp,
-        config,
-        branch,
-        latest,
-        latest_build,
-        local_build,
-        local_version,
-        ignore,
-        blacklist,
-        audio,
-        dispatch: None,
-    })
 }
 
 #[cfg(test)]
