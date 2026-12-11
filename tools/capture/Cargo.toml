@@ -228,7 +228,8 @@ girpr-report-core = { path = "../../crates/report-core", features = ["clap"] }
 # Percent-escape spelling for query values and the stdout text form. Already in
 # the lockfile through `reqwest`/`url`; named here so this crate uses it directly.
 percent-encoding = { workspace = true }
-# Gzip encoding for the emitted sidecars, at the default compression level.
+# Gzip encoding for the emitted bundle documents, at the default
+# compression level.
 # SHA-256 itself comes from `girpr-digest`; no direct hasher dependency.
 flate2 = { workspace = true }
 # Directory walks in the index and inventory passes. Already in the shared

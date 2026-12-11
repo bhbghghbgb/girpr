@@ -24,14 +24,15 @@
 # them, so `cargo nextest run` on its own still covers everything the suite
 # covers.
 #
-# The `success-output` overrides below pin `package` + `binary` + test path
-# and show a passing test's output immediately. They exist for the
+# The `success-output` overrides below pin `package` + `binary` (and, where
+# a case is named, its test path) and show a passing test's output immediately.
+# They exist for the
 # host-dependent skips the pinned cases report on stderr before passing:
 # nextest discards a passing test's captured output by default, so the skip
 # would be invisible under the plain gate. The filter names the binary as
 # well as the case because a `test(=name)` predicate on its own matches the
 # same name in any binary, so a same-named test elsewhere would silently
-# inherit the override. Each override's comment says only what its skip is.
+# inherit the override. Each override's comment names its skip.
 
 # Setup scripts are how a test-only environment variable reaches every test
 # process (and the processes they spawn). Nextest has no profile-level `env`
