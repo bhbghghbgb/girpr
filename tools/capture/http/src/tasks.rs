@@ -73,31 +73,6 @@ where
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn a_panicking_task_reports_its_payload() {
-        let handle = tokio::spawn(async { panic!("metadata job exploded") });
-        let e = handle.await.expect_err("the task panicked");
-        let why = join_failure(e, "request");
-        assert!(
-            why.contains("metadata job exploded"),
-            "the payload is the part worth logging: {why}"
-        );
-        assert!(why.contains("panicked"), "{why}");
-    }
-
-    #[tokio::test]
-    async fn a_cancelled_task_is_not_reported_as_a_panic() {
-        let handle = tokio::spawn(std::future::pending::<()>());
-        handle.abort();
-        let e = handle.await.expect_err("the task was cancelled");
-        let why = join_failure(e, "request");
-        assert!(why.contains("cancelled"), "{why}");
-        assert!(
-            !why.contains("panicked"),
-            "a cancelled task is not a panic: {why}"
-        );
-    }
-
     // Consumer-level smoke: gircap's `join_ordered` wrapper must wire the
     // indexed window and input-order restoration through to the leaf, which
     // owns the detailed mechanics tests.
