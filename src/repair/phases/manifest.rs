@@ -1093,14 +1093,19 @@ mod tests {
         // requests have arrived — both gates entered, both charges paid —
         // the sibling's gate opens so its reply can settle buffered behind
         // the held first. The loop ends only when a whole round passes
-        // without the runtime waking the fetch: the sibling handler has left
-        // its gate, a poll after its reply landed has parked the driver on
-        // the budget, and the first selection is still gated. That is a
-        // scheduling state, not a waited window; the timeout only guards
-        // against hanging.
+        // without the runtime waking the fetch after a wake that followed
+        // that release: the wake proves the sibling reply landed, the poll
+        // at the top of the quiet round is the one that consumed it and
+        // parked the driver on the budget, and the first selection is still
+        // gated. A round that merely finds the sibling handler gone is not
+        // enough — the reply could still be in transit, and breaking there
+        // would skip the very poll that reveals an early release. The park
+        // only lets ready tasks run; the wake-plus-quiet-round is the
+        // proof, and the timeout only guards against hanging.
         let wakes = Arc::new(WakeCount(AtomicUsize::new(0)));
         let waker = Waker::from(Arc::clone(&wakes));
         let mut cx = Context::from_waker(&waker);
+        let mut wakes_at_sibling_release: Option<usize> = None;
         let settled = async {
             loop {
                 let at_poll = wakes.0.load(Ordering::SeqCst);
@@ -1119,10 +1124,15 @@ mod tests {
                     && sibling_gate.current.load(Ordering::SeqCst) == 1
                     && budget.in_flight_bytes() == 1000 + 2000
                 {
+                    if wakes_at_sibling_release.is_none() {
+                        wakes_at_sibling_release = Some(wakes.0.load(Ordering::SeqCst));
+                    }
                     let _ = sibling_gate.release.send(true);
                 }
                 tokio::time::sleep(Duration::from_millis(1)).await;
-                if wakes.0.load(Ordering::SeqCst) == at_poll
+                if wakes_at_sibling_release
+                    .is_some_and(|released_at| wakes.0.load(Ordering::SeqCst) > released_at)
+                    && wakes.0.load(Ordering::SeqCst) == at_poll
                     && slow_gate.current.load(Ordering::SeqCst) == 1
                     && sibling_gate.current.load(Ordering::SeqCst) == 0
                     && sibling_hits.load(Ordering::SeqCst) == 1
@@ -1132,22 +1142,29 @@ mod tests {
                 }
             }
         };
-        tokio::time::timeout(Duration::from_secs(5), settled)
-            .await
-            .expect("the sibling settles buffered while the first is held");
+        let settled = tokio::time::timeout(Duration::from_secs(5), settled).await;
+        let charge_at_settle = budget.in_flight_bytes();
+        let slow_at_settle = slow_gate.current.load(Ordering::SeqCst);
+        let peak_at_settle = budget.peak_bytes();
+        // Release before asserting, so a failed settle cannot strand the
+        // fetch on a gate nobody opens; the snapshots above are the state
+        // read while the first selection was still held.
+        let _ = slow_gate.release.send(true);
+        settled.expect("the sibling settles buffered while the first is held");
         assert_eq!(
-            budget.in_flight_bytes(),
+            charge_at_settle,
             1000 + 2000,
             "the held first and the buffered sibling stay charged"
         );
-        assert_eq!(slow_gate.current.load(Ordering::SeqCst), 1);
+        assert_eq!(slow_at_settle, 1);
         assert_eq!(
-            budget.peak_bytes(),
+            peak_at_settle,
             1000 + 2000,
             "only the held first and the buffered sibling were ever charged"
         );
-        let _ = slow_gate.release.send(true);
-        let manifests = fetched.await;
+        let manifests = tokio::time::timeout(Duration::from_secs(5), fetched.as_mut())
+            .await
+            .expect("the released fetch finishes");
 
         assert_eq!(
             manifests
