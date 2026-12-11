@@ -28,15 +28,12 @@
 //! questions the same way.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 
 use girpr_log::install::{
-    ConsoleSpec, FileFormat, SpanFields, emit_env_warnings, open_log_file as open_shared_log_file,
-    warn_subscriber_install,
+    ConsoleSpec, FileFormat, SpanFields, emit_env_warnings, open_log_file, warn_subscriber_install,
 };
 use girpr_log::{LogOptions, LogPlan};
 use tracing_appender::non_blocking::WorkerGuard;
-use tracing_subscriber::fmt::writer::MakeWriter;
 use tracing_subscriber::util::SubscriberInitExt as _;
 
 /// The verbosity names, re-exported so that `crate::logging::Level` is the one
@@ -67,37 +64,6 @@ impl LogGuard {
     /// Flushes the file sink and forgets it. Idempotent.
     pub fn finish(&mut self) {
         self._file.take();
-    }
-}
-
-/// A [`MakeWriter`] over one append-opened file, serialised across threads.
-#[derive(Clone)]
-struct AppendFile(Arc<Mutex<std::fs::File>>);
-
-impl std::io::Write for AppendFile {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.locked().and_then(|mut f| f.write(buf))
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.locked().and_then(|mut f| f.flush())
-    }
-}
-
-impl AppendFile {
-    /// The locked handle, naming the one way this lock can fail.
-    fn locked(&self) -> std::io::Result<std::sync::MutexGuard<'_, std::fs::File>> {
-        self.0
-            .lock()
-            .map_err(|_| std::io::Error::other("log file mutex poisoned"))
-    }
-}
-
-impl<'a> MakeWriter<'a> for AppendFile {
-    type Writer = AppendFile;
-
-    fn make_writer(&'a self) -> Self::Writer {
-        self.clone()
     }
 }
 
@@ -190,13 +156,6 @@ pub fn init(
         "gircap start"
     );
     guard
-}
-
-/// Opening the file is shared; this only adds capture's thread-safe
-/// `MakeWriter` wrapper around the handle the shared opener returns.
-fn open_log_file(path: &Path) -> std::io::Result<AppendFile> {
-    let file = open_shared_log_file(path)?;
-    Ok(AppendFile(Arc::new(Mutex::new(file))))
 }
 
 /// The `User-Agent` every request carries.
