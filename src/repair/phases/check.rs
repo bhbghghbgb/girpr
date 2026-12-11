@@ -340,8 +340,12 @@ pub(in crate::repair) fn report_check_failure(f: &PlannedFile, outcome: &CheckOu
 /// Each bad item increments `files_failed` and the returned count, so the
 /// caller turns any of them into `RunExit::CheckFailed` (exit 4). A clean item
 /// increments `files_skipped`, matching the base check's counters.
+///
+/// `root` is the run's cached install root when it could be resolved; `None`
+/// keeps the per-item `contained_join` fallback.
 pub fn verify_persistent(
     game_dir: &Path,
+    root: Option<&util::PathRoot>,
     exe_file_name: &str,
     state: &PersistentState,
     summary: &Summary,
@@ -361,6 +365,15 @@ pub fn verify_persistent(
             return 1;
         }
     };
+    // Join through the run's cached root when it has one, so the base is
+    // resolved once for the whole block instead of once per item. Both forms
+    // run the full lexical check and the filesystem containment check; the
+    // root only caches the base and parent resolutions, re-checking a cached
+    // parent against the live tree on every hit.
+    let join = |rel: &str| match root {
+        Some(root) => root.join(rel),
+        None => util::contained_join(game_dir, rel),
+    };
     for asset in &state.plan.assets {
         let row = PersistentRow {
             remote_name: asset.rel.clone(),
@@ -368,7 +381,7 @@ pub fn verify_persistent(
             hash: asset.hash,
             file_size: asset.size,
         };
-        let intact = match util::contained_join(game_dir, &asset.rel) {
+        let intact = match join(&asset.rel) {
             Ok(target) => hotfix_is_intact(&row, &target),
             Err(e) => {
                 tracing::warn!(
@@ -384,7 +397,7 @@ pub fn verify_persistent(
         });
     }
     for (rel, _) in &state.plan.mirrors {
-        let intact = match util::contained_join(game_dir, rel) {
+        let intact = match join(rel) {
             // Capped at the manifest ceiling while streaming: a mirror the
             // fetch path could never have accepted is damage here, and its
             // bytes are never held whole to learn that.
@@ -411,7 +424,7 @@ pub fn verify_persistent(
         });
     }
     for marker in &markers {
-        let intact = match util::contained_join(game_dir, &marker.path) {
+        let intact = match join(&marker.path) {
             // Compared against the expected value only: at most its length
             // plus one piece of the on-disk file is ever read, however long
             // a replaced marker file is.
@@ -1961,7 +1974,7 @@ mod tests {
         drop(f);
 
         let summary = Summary::default();
-        let bad = verify_persistent(base, "GenshinImpact.exe", &state, &summary);
+        let bad = verify_persistent(base, None, "GenshinImpact.exe", &state, &summary);
         assert_eq!(bad, 1, "an over-ceiling mirror is damage");
         assert_eq!(summary.files_failed.load(Ordering::Relaxed), 1);
         assert_eq!(summary.files_skipped.load(Ordering::Relaxed), 0);
@@ -1992,7 +2005,7 @@ mod tests {
         drop(f);
 
         let summary = Summary::default();
-        let bad = verify_persistent(base, "GenshinImpact.exe", &state, &summary);
+        let bad = verify_persistent(base, None, "GenshinImpact.exe", &state, &summary);
         assert_eq!(bad, 0, "a mirror at exactly the ceiling is intact");
         assert_eq!(summary.files_skipped.load(Ordering::Relaxed), 1);
     }
@@ -2022,9 +2035,13 @@ mod tests {
         std::fs::create_dir_all(target.parent().unwrap()).unwrap();
 
         std::fs::write(&target, b"49530578").unwrap();
+        // One cached root serves both verdicts below, so the second pass
+        // proves a file replaced between joins through the root is still
+        // judged on its current bytes.
+        let root = util::PathRoot::new(base).unwrap();
         let summary = Summary::default();
         assert_eq!(
-            verify_persistent(base, "GenshinImpact.exe", &state, &summary),
+            verify_persistent(base, Some(&root), "GenshinImpact.exe", &state, &summary),
             0,
             "the exact value is intact"
         );
@@ -2034,7 +2051,7 @@ mod tests {
         std::fs::write(&target, &long).unwrap();
         let summary = Summary::default();
         assert_eq!(
-            verify_persistent(base, "GenshinImpact.exe", &state, &summary),
+            verify_persistent(base, Some(&root), "GenshinImpact.exe", &state, &summary),
             1,
             "value plus a long tail is damage, not a prefix match"
         );

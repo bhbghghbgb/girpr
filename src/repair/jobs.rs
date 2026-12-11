@@ -559,8 +559,13 @@ fn dispatch_check_unit(ctx: &UnitCtx, unit: Unit) -> CheckUnitOutcome {
             let Some(state) = ctx.persistent.as_deref() else {
                 unreachable!("PersistentBlock needs persistent state")
             };
-            let bad =
-                check::verify_persistent(&ctx.game_dir, &ctx.exe_file_name, state, &ctx.summary);
+            let bad = check::verify_persistent(
+                &ctx.game_dir,
+                ctx.file.root.as_ref(),
+                &ctx.exe_file_name,
+                state,
+                &ctx.summary,
+            );
             CheckUnitOutcome::PersistentBlock(bad)
         }
         Unit::PersistentAsset(_) => unreachable!("check has no per-asset units"),
