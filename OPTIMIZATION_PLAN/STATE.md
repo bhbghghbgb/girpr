@@ -16,7 +16,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 6 | [R6](tasks/R6-contained-join-root-reuse.md) | done | |
 | 7 | [R7](tasks/R7-check-only-persistent-parallel.md) | done | |
 | 8 | [B1](tasks/B1-reqwest-features.md) | done | |
-| 9 | [B2](tasks/B2-prost-generated-code.md) | todo | |
+| 9 | [B2](tasks/B2-prost-generated-code.md) | pending review | |
 | 10 | [B4a](tasks/B4a-async-trait-and-tracing-attrs.md) | todo | |
 | 11 | [T2](tasks/T2-test-binary-grouping.md) | todo | |
 | 12 | [T3](tasks/T3-buffered-sibling-gates.md) | todo | |
