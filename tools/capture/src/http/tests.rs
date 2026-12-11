@@ -566,6 +566,16 @@ fn every_api_error_maps_to_exit_two() {
             status: 500,
             attempts: 1,
         },
+        ApiError::TooBig {
+            url: "u".into(),
+            seen: 4096,
+            cap: 4095,
+        },
+        ApiError::Retcode {
+            url: "u".into(),
+            retcode: -202,
+            message: "not found".into(),
+        },
         ApiError::shape("s", "d"),
     ] {
         assert_eq!(e.exit_code(), ExitCode::Network);
