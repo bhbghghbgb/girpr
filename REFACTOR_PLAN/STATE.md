@@ -38,7 +38,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 08 | Unify the write-charge pair behind one guard | F4B | done | Reviewed; per-arm refund/refusal verified identical, one doc fix in review |
 | 09 | Unify the three-site publish skeleton | F4H | done | Reviewed; parent-creation label defect fixed in review via caller closure |
 | 10 | Sink util-counter into the report crate | F6 | pending review | Counter sunk into report; consumers/docs/lockfile updated |
-| 11 | Merge exit and value-ranges into the cli leaf | F6 | pending | |
+| 11 | Merge exit and value-ranges into the cli leaf | F6 | pending review | Both crates merged into cli; consumers repointed, docs/locks updated |
 | 12 | Merge retry-driver into the retry leaf | F6 | pending | |
 | 13 | Make the app/ vs crates/ directory convention honest | F6 | pending | Optional; document-or-move decision in task file |
 | 14 | Delete duplicated test copies (hyp-wire, async-join smoke) | F12 | pending | Tests only |
