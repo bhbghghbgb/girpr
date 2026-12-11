@@ -17,7 +17,7 @@ description = "GI low-disk repair patcher (Starward chunk-repair core + Collapse
 name = "girpr"
 path = "src/main.rs"
 
-# Four integration roots replace the fourteen auto-discovered files. The two
+# The integration roots replace the fourteen auto-discovered files. The two
 # bridge/post roots stay separate because their cases are named by nextest
 # overrides (host-dependent skips whose lines must stay visible); grouping
 # those would move their fully-qualified paths out from under pinned filters.
@@ -144,15 +144,13 @@ girpr-log = { path = "crates/log" }
 # pairs, used by this binary's CLI and scan-file writer. The capture tool borrows
 # the same mechanics but keeps its own trim, alias map, sentinel and validation.
 girpr-audio-language = { path = "crates/audio-language" }
-# The audio scan-file read/write and effective-selection boundary. It lives in
-# its own acyclic leaf crate so an edit to the repair, report or CLI modules
-# leaves the whole audio boundary cached; this binary depends on it directly
-# under a module alias, and narrow consumers link it without this facade.
+# The audio scan-file read/write and effective-selection boundary. This
+# binary depends on it directly under a module alias, and narrow consumers
+# link it without this facade.
 girpr-audio = { path = "app/audio" }
 # The run counters, the record data plane, every stdout line and the phase
-# timer. They live in their own crate so an edit to the repair modules below
-# leaves the whole report plane cached. This binary consumes the crate directly
-# under module aliases; the begin report borrows scalar provenance values, so
+# timer. This binary consumes the crate directly under module aliases; the
+# begin report borrows scalar provenance values, so
 # no fetch DTO leaks into it. The ordered-JSON leaf is reused inside it. `clap`
 # is enabled because this binary defines `--output` with `OutputFormat` as its
 # value type; other report consumers do not pull in the CLI framework.
@@ -180,9 +178,11 @@ tokio = { workspace = true, default-features = false, features = ["rt-multi-thre
 reqwest = { workspace = true, features = ["json", "stream"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-# The shared Sophon wire types: one set of protobuf tags, misspelled `chuncks`
-# and opaque tag 6 as both programs decode them. The leaf owns only the byte
-# layout; this binary keeps its own wrapper and validation around it.
+# The shared Sophon wire types and the pre-decode entry-count walk over their
+# encoded bytes: one set of protobuf tags, misspelled `chuncks` and opaque
+# tag 6 as both programs decode them, counted against shared caps before a
+# struct is allocated per entry. The leaf owns the byte layout and the walk;
+# this binary keeps its own wrapper and validation around it.
 girpr-proto = { path = "crates/proto" }
 # The shared saturating download-projection fold. The `PLAN` total, the
 # `SUMMARY plan_download_bytes` key and the artifact ranking key are one figure
@@ -249,20 +249,17 @@ girpr-fs-names = { path = "crates/fs-names" }
 # leaf owns the platform wrappers and the error/option shapes; the guard here
 # keeps its own fail-closed policy and its no-follow path check.
 girpr-fs-identity = { path = "crates/fs-identity" }
-# The single-writer run lock. It lives in its own crate so a repair-phase edit
-# leaves it cached, and a lock-only integration test can depend on the lock
-# directly instead of linking this whole facade. The lock file lives at the
-# install root; the leaf owns only the file/identity mechanics it reads.
+# The single-writer run lock. A lock-only integration test can depend on the
+# lock directly instead of linking this whole facade. The lock file lives at
+# the install root; the leaf owns only the file/identity mechanics it reads.
 girpr-lock = { path = "app/lock" }
-# The HYP/Sophon fetch path and the DTOs it decodes. They live in their own
-# crate so an edit to the repair, report or CLI modules below leaves the whole
-# reqwest/zstd/prost tree cached. This binary (and the tests that link it)
-# depends on the crate directly; the attempt loop and the test HTTP seam kept
-# with it stay local to the fetch side.
+# The HYP/Sophon fetch path and the DTOs it decodes. This binary (and the
+# tests that link it) depends on the crate directly; the attempt loop and the
+# test HTTP seam kept with it stay local to the fetch side.
 girpr-fetch = { path = "app/fetch" }
 # The fast-resume state leaf: redb and postcard storage of one session's
-# fingerprint, target identity and per-file verdicts, pinned here so later
-# commits compose it with the repair phases without owning its byte format.
+# fingerprint, target identity and per-file verdicts; this crate owns its
+# byte format.
 girpr-fast-resume = { path = "app/fast-resume" }
 # Exact mtime nanoseconds for the fast-resume stat guard. `filetime` owns the
 # seconds/nanos split, including the platform epoch; the shared fold of that
@@ -274,11 +271,10 @@ filetime = { workspace = true }
 # no socket, no file write and no exit-code policy lives in either one.
 girpr-dispatch = { path = "app/dispatch" }
 girpr-persistent-plan = { path = "app/persistent-plan" }
-# The low-level path/atomic, hash/scan and ini mechanics. They live in narrow
-# leaf crates so an edit to one leaves the others (and the consumers that use
-# only those others) cached; this binary depends on each one directly. The
-# `test-support` features are enabled only by the dev-dependencies below, so the
-# unit-test-only fixtures and scan helpers stay out of shipped builds.
+# The low-level path/atomic, hash/scan and ini mechanics, each depended on
+# directly. The `test-support` features are enabled only by the
+# dev-dependencies below, so the unit-test-only fixtures and scan helpers stay
+# out of shipped builds.
 girpr-util-path = { path = "crates/util-path" }
 girpr-util-hash = { path = "app/util-hash" }
 # The bounded byte-copy/zero-fill and reserved-capacity capture mechanics the
@@ -313,8 +309,7 @@ trycmd = { workspace = true }
 # The shared offline HYP/Sophon mock, fixture builders and lock-cleanup
 # helpers for the root integration binaries. They used to be inlined by
 # `mod common;` into every binary; the public library surface lets each binary
-# keep a thin shim and compiles the mechanics once. This crate is facade-free,
-# so a product edit leaves it cached.
+# keep a thin shim and compiles the mechanics once.
 girpr-test-fixtures = { path = "app/test-fixtures" }
 # The small facade-coupled run glue (RunCtx construction, the pipeline driver,
 # the counter reader) that used to be inlined by every integration binary. It
@@ -388,12 +383,7 @@ debug = "line-tables-only"
 # dependency tree. With MSVC full debug info that meant a 100-190 MB PDB per
 # binary; dropping it for tests cut the measured link time several-fold.
 # `dev` keeps line tables for debugging the product binary; `release` is
-# unchanged.
-#
-# Four codegen units matter once the graph narrows to one large crate: with a
-# single unit LLVM has one codegen thread, so rebuilding the root lib and its
-# test binaries left three of the four cores idle. Four units fill those cores
-# without the hundreds of object files the 256-unit default produced.
+# unchanged. (The four codegen units are justified under `dev` above.)
 #
 # Incremental compilation stays off deliberately. It shortens a warm edit's
 # rebuild, but its cache grows without bound (a previous full workspace

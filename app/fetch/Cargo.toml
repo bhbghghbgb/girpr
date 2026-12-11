@@ -23,9 +23,8 @@ test-support = []
 anyhow = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-# The HYP/Sophon JSON calls and the streamed downloads. These are the
-# heavy dependencies this crate isolates: an edit to the repair, report or CLI
-# modules above leaves this crate (and its reqwest/zstd/prost tree) cached.
+# The HYP/Sophon JSON calls and the streamed downloads: the heavy
+# dependencies (the reqwest/zstd/prost tree) this crate isolates.
 reqwest = { workspace = true, features = ["json", "stream"] }
 # The shared query grammar: pair/encoding/URL-build mechanics spelled exactly
 # as the recorded requests. This crate keeps its HYP spelling (hardcoded
@@ -43,8 +42,8 @@ tracing = { workspace = true }
 # The region values, the digest/hex and protobuf byte mechanics, the shared
 # retry schedule and the low-level scan/digest helpers. This crate keeps its
 # own request policy, decode/verify seam and attempt loops; only the leaves
-# hold shared values or mechanics. The scan/digest helpers come from the hash
-# leaf directly, so a config or path edit leaves this fetch tree cached.
+# hold shared values or mechanics. The scan/digest helpers come from the
+# hash leaf directly.
 girpr-model = { path = "../../crates/model" }
 # The shared HYP/Sophon wire values: the envelope shape, the API identity sent
 # on every request, the number-or-string field decoder and the terminal-retcode
@@ -78,7 +77,7 @@ girpr-util-hash = { path = "../util-hash" }
 # The downloader writes a verified body to a temp sibling before publishing it.
 tempfile = { workspace = true }
 # The clean-rel spelling used to key the local reuse map. It is a path leaf,
-# not the config writer, so an ini edit leaves this fetch tree cached.
+# not the config writer.
 girpr-util-path = { path = "../../crates/util-path" }
 # The canonical audio-code value the manifest selection carries: a selected
 # set is canonical by construction, and only the server's untrusted

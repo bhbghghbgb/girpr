@@ -28,8 +28,6 @@ tracing = { workspace = true }
 # the audio reader refuses it — that decision stays at each call site.
 girpr-line-reader = { path = "../../app/line-reader" }
 # The containment check and the atomic publish the config writer bumps through.
-# Keeping the config writer in its own crate means an edit here leaves the
-# path, hash and counter crates (and their consumers) cached.
 girpr-util-path = { path = "../util-path" }
 
 [dev-dependencies]
