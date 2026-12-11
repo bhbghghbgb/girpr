@@ -1,12 +1,10 @@
 //! End-to-end runs of `cmd_sync` (real FS + real cache).
 
-mod common;
-
 use std::num::NonZeroUsize;
 
 use girsync::rw::RwLimits;
 
-use common::{
+use crate::common::{
     TempDir, compare, compare_mem, compare_self_opts, entry_names, has_backup_sibling,
     is_case_sensitive, log, parse_ndjson, recs_of, rfile, skip_if_no_link, sync, sync_dry,
     sync_mem, sync_mtime, temp_root, update, update_mem, wfile,
@@ -98,8 +96,8 @@ fn run_binary_raw_with_hooks(src: &Path, dst: &Path, extra: &[&str], hooks: Test
         "json".into(),
     ];
     args.extend(extra.iter().map(|s| s.to_string()));
-    let out = common::run_args_with_hooks(args, hooks);
-    let stdout = common::values(&out)
+    let out = crate::common::run_args_with_hooks(args, hooks);
+    let stdout = crate::common::values(&out)
         .iter()
         .map(|r| format!("{r}\n"))
         .collect::<String>()
@@ -151,8 +149,8 @@ fn run_binary_raw_with_hooks_mem(
         "json".into(),
     ];
     args.extend(extra.iter().map(|s| s.to_string()));
-    let out = common::run_args_mem_with_hooks(args, hooks);
-    let stdout = common::values(&out)
+    let out = crate::common::run_args_mem_with_hooks(args, hooks);
+    let stdout = crate::common::values(&out)
         .iter()
         .map(|r| format!("{r}\n"))
         .collect::<String>()
@@ -361,14 +359,18 @@ fn a_copy_that_wipes_a_blocking_dir_is_not_also_planned_for_removal() {
         "the subtree is wiped by the copy, not removed by the rmdir pass: {dry:?}"
     );
     assert_eq!(
-        common::summary_of(&dry)["rmdir"],
+        crate::common::summary_of(&dry)["rmdir"],
         0,
         "so the dry run must report zero, which is what the real run reaches: {dry:?}"
     );
 
     // And the real run agrees.
     let real = run_binary_mem(&src, &dst, &[], &[]);
-    assert_eq!(common::summary_of(&real)["rmdir"], 0, "real run: {real:?}");
+    assert_eq!(
+        crate::common::summary_of(&real)["rmdir"],
+        0,
+        "real run: {real:?}"
+    );
     assert!(dst.join("clash").is_file(), "and the copy happened");
 }
 
@@ -467,7 +469,7 @@ fn a_type_conflict_nested_directory_is_planned_and_applied_in_order() {
         "the blocking file became a directory: {real:?}"
     );
     assert_eq!(rfile(&dst, "a/b/x.txt"), b"x");
-    assert_eq!(common::summary_of(&real)["mkdir"], 1, "{real:?}");
+    assert_eq!(crate::common::summary_of(&real)["mkdir"], 1, "{real:?}");
     assert_eq!(cmd_compare(compare_mem(src, dst), &log()).unwrap(), 0);
 }
 
@@ -1132,7 +1134,7 @@ fn a_dst_file_link_at_a_src_directory_is_replaced_not_refused() {
     wfile(&src, "a/b/c.txt", b"under the fixed link");
     skip_if_no_link!(
         "file",
-        common::file_link(&outside.join("target.txt"), &dst.join("a"))
+        crate::common::file_link(&outside.join("target.txt"), &dst.join("a"))
     );
 
     let recs = run_binary_mem(&src, &dst, &[], &[]);
@@ -1438,7 +1440,7 @@ fn rows_for_a_subtree_a_copy_wiped_are_dropped() {
 
 // --- In-process capture of the copy-phase commit ordering -------------------
 //
-// A scoped subscriber (`common::run_args_logged`) cannot capture these trace
+// A scoped subscriber (`crate::common::run_args_logged`) cannot capture these trace
 // events reliably under plain, threaded `cargo test`: tracing caches callsite
 // interest process-globally and ANDs it across every live `Dispatch`, so sibling
 // tests leave the commit/copy-done callsites at `never()`. The narrow fix
@@ -1686,7 +1688,7 @@ fn the_copy_phase_commits_its_cache_rows_while_it_copies() {
     );
     let (out, events) = run_copy_commit_captured(&src, &dst, limits);
     assert_eq!(out.code, 0, "sync failed: {:?}", out.error);
-    let recs = common::values(&out);
+    let recs = crate::common::values(&out);
     assert_eq!(
         paths(&recs, "copy").len(),
         files,
@@ -2251,7 +2253,7 @@ fn run_sync_excludes_a_case_renamed_cache_directory() {
             );
         }
     }
-    let summary = common::summary_of(&recs);
+    let summary = crate::common::summary_of(&recs);
     assert_eq!(summary["copied"], 0, "the cache is not copied: {summary}");
     assert_eq!(summary["deleted"], 0, "the cache is not deleted: {summary}");
 
@@ -2603,7 +2605,7 @@ fn run_sync_copies_the_cache_before_ignore_cache_removes_it() {
     // A digest that is wrong but the right length, so it is stored as it is:
     // the row's stat still matches the file, so a run that keeps the cache
     // trusts it and leaves it alone.
-    common::poison_digest(&src, "a.txt", "md5");
+    crate::common::poison_digest(&src, "a.txt", "md5");
     let planted = md5_in(&src, "a.txt");
     assert!(
         planted.iter().all(|b| *b == 0xAB),
@@ -2613,7 +2615,7 @@ fn run_sync_copies_the_cache_before_ignore_cache_removes_it() {
     let mut o = sync(src.clone(), dst.clone());
     o.common.ignore_cache = true;
     assert_eq!(
-        common::with_observed_rows(|| cmd_sync(o, &log())).unwrap(),
+        crate::common::with_observed_rows(|| cmd_sync(o, &log())).unwrap(),
         0
     );
 
@@ -2650,7 +2652,7 @@ fn run_sync_with_no_backup_still_removes_the_cache() {
     sync_mtime(&src.join("a.txt"), &dst.join("a.txt"));
     cmd_update(update(src.clone()), &log()).unwrap();
     cmd_update(update(dst.clone()), &log()).unwrap();
-    common::poison_digest(&src, "a.txt", "md5");
+    crate::common::poison_digest(&src, "a.txt", "md5");
     let planted = md5_in(&src, "a.txt");
 
     let mut o = sync(src.clone(), dst.clone());
@@ -2660,7 +2662,7 @@ fn run_sync_with_no_backup_still_removes_the_cache() {
     };
     o.common.ignore_cache = true;
     assert_eq!(
-        common::with_observed_rows(|| cmd_sync(o, &log())).unwrap(),
+        crate::common::with_observed_rows(|| cmd_sync(o, &log())).unwrap(),
         0
     );
 
@@ -2690,7 +2692,7 @@ fn run_backup_retain_zero_is_refused() {
     wfile(&src, "a.txt", b"one");
     wfile(&dst, "a.txt", b"two");
 
-    let (code, stderr) = common::run_error_text([
+    let (code, stderr) = crate::common::run_error_text([
         "sync",
         "--src",
         &src.display().to_string(),

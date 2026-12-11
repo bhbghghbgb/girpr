@@ -145,7 +145,7 @@ fn xxhash64_is_accepted_by_both_flags_and_stored_as_a_digest() {
 /// One in-process invocation: exit code and the error text a caller reads on
 /// stderr — clap's parse-error text or the `anyhow` string `main` logs as fatal.
 fn bin(args: &[&str]) -> (i32, String) {
-    common::run_error_text(args)
+    crate::common::run_error_text(args)
 }
 
 /// **`--hash-any-of none` is rejected.** "Any of the requested algorithms", with

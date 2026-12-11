@@ -1,9 +1,7 @@
 //! End-to-end runs of `cmd_update` covering pruning, filtering, and the two
 //! properties that make it `update` and not `compare`.
 
-mod common;
-
-use common::{
+use crate::common::{
     compare, compare_self_opts, log, poison_digest, recs_of, sync_mem, sync_mtime, temp_root,
     update_mem, wfile,
 };
@@ -43,7 +41,7 @@ fn run_update_prunes_and_excludes() {
             compile_patterns(&["*.me".to_string()]).unwrap(),
             true,
         ),
-        ..common::opts_mem()
+        ..crate::common::opts_mem()
     };
     cmd_update(
         girsync::UpdateOpts {
@@ -87,7 +85,7 @@ fn run_update_prunes_and_excludes() {
     let code = cmd_compare(filtered, &log()).unwrap();
     assert_eq!(code, 0, "excluded difference is invisible");
     let mut unfiltered = compare(dir.clone(), other.clone());
-    unfiltered.common = common::opts_mem();
+    unfiltered.common = crate::common::opts_mem();
     let code = cmd_compare(unfiltered, &log()).unwrap();
     assert_eq!(code, 4, "same files differ without the filter");
 }

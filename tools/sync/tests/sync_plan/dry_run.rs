@@ -21,9 +21,9 @@ fn dry_run_changes_nothing() {
         girsync::cmd_update(
             girsync::UpdateOpts {
                 dir: dir.clone(),
-                common: common::opts(),
+                common: crate::common::opts(),
             },
-            &common::log(),
+            &crate::common::log(),
         )
         .unwrap();
     }

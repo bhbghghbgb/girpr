@@ -19,7 +19,7 @@ use super::*;
 fn any_of_avoids_backfilling_an_algorithm_the_pair_already_shares() {
     // `pair`'s last argument is the set each cache is warmed with, so md5 on both
     // sides and nothing else — the tier-1 shape.
-    let spec: &[common::Spec] = &[
+    let spec: &[crate::common::Spec] = &[
         ("a.txt", Some(b"alpha"), Some(b"alpha")),
         ("b.txt", Some(b"bravo"), Some(b"bravo")),
     ];
@@ -65,7 +65,7 @@ fn any_of_still_hashes_when_the_pair_shares_no_algorithm() {
     // tier 1.
     let t_all = temp_root("hm_tier3_all");
     let t_any = temp_root("hm_tier3_any");
-    let spec: &[common::Spec] = &[("a.txt", Some(b"alpha"), Some(b"alpha"))];
+    let spec: &[crate::common::Spec] = &[("a.txt", Some(b"alpha"), Some(b"alpha"))];
     let (a_src, a_dst) = pair_mem(&t_all, spec, &[], true);
     let (b_src, b_dst) = pair_mem(&t_any, spec, &[], true);
 

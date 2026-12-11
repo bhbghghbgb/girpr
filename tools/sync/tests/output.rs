@@ -13,9 +13,7 @@
 //! Diagnostics are the other channel, so a caller can pipe stdout straight into a
 //! parser without filtering chatter out of the stream it asked for.
 
-mod common;
-
-use common::{TempDir, parse_ndjson, strip_ansi, summary_of, sync_mtime, temp_root, wfile};
+use crate::common::{TempDir, parse_ndjson, strip_ansi, summary_of, sync_mtime, temp_root, wfile};
 use girsync::GateRelease;
 use girsync::hash::AlgoSet;
 use serde_json::Value;
@@ -47,7 +45,7 @@ fn run(args: &[String]) -> Run {
     // pins them. The shipped binary reads no test-hook variable, so the
     // child always opens the real cache file.
     let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_girsync"));
-    common::clear_spawn_env(&mut cmd, &[]);
+    crate::common::clear_spawn_env(&mut cmd, &[]);
     let out = cmd.args(args).output().expect("spawn girsync");
     Run {
         code: out.status.code().expect("girsync exits with a code"),
@@ -59,10 +57,10 @@ fn run(args: &[String]) -> Run {
 /// The same invocation in-process, for cases that read only the records and
 /// exit code — the values `run_captured` exposes directly.
 fn captured(args: &[String]) -> Run {
-    let out = common::run_args(args);
+    let out = crate::common::run_args(args);
     Run {
         code: out.code,
-        records: common::values(&out),
+        records: crate::common::values(&out),
         stderr: out.error.unwrap_or_default(),
     }
 }
@@ -73,10 +71,10 @@ fn captured(args: &[String]) -> Run {
 /// layer writes the log file the args name; only the installation scope and the
 /// console writer differ from the real process's `run` above.
 fn logged(args: &[String]) -> Run {
-    let (out, console) = common::run_args_logged(args.iter().cloned(), &[]);
+    let (out, console) = crate::common::run_args_logged(args.iter().cloned(), &[]);
     Run {
         code: out.code,
-        records: common::values(&out),
+        records: crate::common::values(&out),
         stderr: console.text(),
     }
 }
@@ -272,8 +270,8 @@ fn compare_json_is_the_verdict_the_library_builds() {
     ));
 
     // The same pair, through the library, resolving the way `cmd_compare` does.
-    let o = common::compare(src, dst);
-    let (sm, dm) = common::resolve_both(&o.src, &o.dst, o.trust);
+    let o = crate::common::compare(src, dst);
+    let (sm, dm) = crate::common::resolve_both(&o.src, &o.dst, o.trust);
     let diff = girsync::diff::diff_maps(
         &sm.map,
         &dm.map,
@@ -345,7 +343,7 @@ fn the_two_formats_report_the_same_records_in_the_same_order() {
         let mut a = base.clone();
         a.push("--output".into());
         a.push("text".into());
-        common::run_text(&a)
+        crate::common::run_text(&a)
     };
     assert_eq!(code, 0, "sync failed");
     let lines: Vec<String> = text
@@ -410,7 +408,7 @@ fn json_stdout_stays_clean_while_the_run_narrates() {
 #[test]
 fn an_unknown_output_format_is_rejected_by_the_parser() {
     let (code, _) =
-        common::run_error_text(["compare", "--src", "a", "--dst", "b", "--output", "yaml"]);
+        crate::common::run_error_text(["compare", "--src", "a", "--dst", "b", "--output", "yaml"]);
     assert_eq!(code, 2, "a bad --output is a parse error, not a fallback");
 }
 
@@ -585,7 +583,7 @@ fn the_file_level_can_be_narrowed_by_the_flag_or_the_environment() {
         } else {
             &[]
         };
-        let (out, _console) = common::run_args_logged(args.iter().cloned(), env);
+        let (out, _console) = crate::common::run_args_logged(args.iter().cloned(), env);
         assert_eq!(out.code, 4, "{name}: {:?}", out.error);
 
         let logged_events = parse_ndjson(&std::fs::read(&logfile).expect("the run wrote its log"));
@@ -681,7 +679,7 @@ fn concurrent_logged_runs_do_not_share_the_file_level() {
             "--output".into(),
             "json".into(),
         ];
-        let (out, _console) = common::run_args_logged_with_gate_release(
+        let (out, _console) = crate::common::run_args_logged_with_gate_release(
             args,
             &[
                 ("GIRSYNC_LOG_FILE_LEVEL", "error"),
@@ -716,7 +714,7 @@ fn concurrent_logged_runs_do_not_share_the_file_level() {
     args.push("--log-file".into());
     args.push(logfile.display().to_string());
 
-    let (out, _console) = common::run_args_logged(args.iter().cloned(), &[]);
+    let (out, _console) = crate::common::run_args_logged(args.iter().cloned(), &[]);
     // The victim run is complete, so the overlap it needed is over: release
     // the aggressor's gate here, before the assertions read the victim's
     // log, so its run ends now rather than at the gate's timeout.
@@ -757,7 +755,7 @@ fn an_unrelated_rust_log_adds_to_the_console_without_silencing_it() {
     // stack but does not run `init_tracing`) cannot render. Falling back keeps
     // that assertion exact rather than rewriting it around a different event.
     let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_girsync"));
-    common::clear_spawn_env(&mut cmd, &[("RUST_LOG", "redb=debug")]);
+    crate::common::clear_spawn_env(&mut cmd, &[("RUST_LOG", "redb=debug")]);
     let out = cmd
         .args(compare_args(&src, &dst, &[]))
         .output()
@@ -775,7 +773,7 @@ fn an_unrelated_rust_log_adds_to_the_console_without_silencing_it() {
 
     // And the flag still decides that level, even with the environment set.
     let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_girsync"));
-    common::clear_spawn_env(&mut cmd, &[("RUST_LOG", "redb=debug")]);
+    crate::common::clear_spawn_env(&mut cmd, &[("RUST_LOG", "redb=debug")]);
     let out = cmd
         .args(compare_args(&src, &dst, &["--log-level", "debug"]))
         .output()
@@ -929,7 +927,7 @@ fn the_walk_counts_what_it_saw_and_the_map_counts_what_it_kept() {
     wfile(&dir, "skip.log", b"excluded");
 
     // The same filters and depth cap the old child invocation used.
-    let mut common = common::opts();
+    let mut common = crate::common::opts();
     common.filter = girsync::Filter::new(
         vec![],
         girsync::compile_patterns(&["*.log".to_string()]).unwrap(),
@@ -953,7 +951,7 @@ fn the_walk_counts_what_it_saw_and_the_map_counts_what_it_kept() {
         &phase_a,
         &plan,
         girsync::RwSide::Src,
-        &common::serial_rw(),
+        &crate::common::serial_rw(),
     )
     .unwrap();
 
@@ -1177,7 +1175,7 @@ fn the_shipped_binary_ignores_the_test_environment() {
     let logfile = t.subdir("logs").join("run.json");
 
     let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_girsync"));
-    common::clear_spawn_env(
+    crate::common::clear_spawn_env(
         &mut cmd,
         &[
             ("GIRSYNC_TEST_FAIL_COPY", "a.txt"),

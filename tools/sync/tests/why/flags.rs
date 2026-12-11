@@ -11,7 +11,7 @@ use super::*;
 /// be right while `--why` fails to reach the printer. The text is produced from
 /// the captured `Record`s by the same renderer the binary uses.
 fn bin(args: &[String]) -> (i32, String) {
-    common::run_text_mem(args)
+    crate::common::run_text_mem(args)
 }
 
 /// A src/dst pair with one of every difference class, so a report has something to
@@ -236,9 +236,9 @@ fn compare_self_reports_a_reason_too() {
     cmd_update(
         girsync::UpdateOpts {
             dir: dir.clone(),
-            common: common::opts_mem(),
+            common: crate::common::opts_mem(),
         },
-        &common::log(),
+        &crate::common::log(),
     )
     .unwrap();
     let stamped = std::fs::metadata(dir.join("a.txt"))
@@ -264,7 +264,7 @@ fn compare_self_reports_a_reason_too() {
         // `compare-self` reads the cache `cmd_update` wrote above. Both runs use
         // the shared in-memory cache, so it sees the same rows the in-process
         // `cmd_update` wrote.
-        common::run_text_mem(&args)
+        crate::common::run_text_mem(&args)
     };
     let (off_code, off) = run(&[]);
     let (on_code, on) = run(&["--why"]);

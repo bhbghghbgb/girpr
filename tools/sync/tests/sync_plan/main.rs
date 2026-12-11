@@ -48,12 +48,6 @@
 //! | [`plan_print`] | the first segment: the diff, printed before anything happens |
 //! | [`as_done`] | the second segment: the actions, as they complete |
 
-// This target lives at `tests/sync_plan/main.rs`, so the shared fixtures one
-// level up need an explicit path rather than the sibling `mod common;` every
-// other test target gets.
-#[path = "../common/mod.rs"]
-mod common;
-
 mod as_done;
 mod dry_run;
 mod plan_print;
@@ -62,7 +56,7 @@ mod table;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use common::{TempDir, summary_of, sync_mtime, temp_root, wfile};
+use crate::common::{TempDir, summary_of, sync_mtime, temp_root, wfile};
 use serde_json::Value;
 
 /// Run `girsync sync --output json` in-process and return the records it reported.
@@ -83,9 +77,9 @@ fn run(src: &Path, dst: &Path, extra: &[&str]) -> Vec<Value> {
         "json".into(),
     ];
     args.extend(extra.iter().map(|s| s.to_string()));
-    let out = common::run_args_mem(args);
+    let out = crate::common::run_args_mem(args);
     assert_eq!(out.code, 0, "sync failed: {:?}", out.error);
-    common::values(&out)
+    crate::common::values(&out)
 }
 
 /// [`run`] on the real file cache, for the one case that snapshots cache bytes
@@ -101,9 +95,9 @@ fn run_file(src: &Path, dst: &Path, extra: &[&str]) -> Vec<Value> {
         "json".into(),
     ];
     args.extend(extra.iter().map(|s| s.to_string()));
-    let out = common::run_args(args);
+    let out = crate::common::run_args(args);
     assert_eq!(out.code, 0, "sync failed: {:?}", out.error);
-    common::values(&out)
+    crate::common::values(&out)
 }
 
 /// What a path looks like on one side.

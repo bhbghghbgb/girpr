@@ -1,10 +1,8 @@
 //! Unit-level tests for the primitives the commands are built on.
 
-mod common;
-
 use std::path::{Path, PathBuf};
 
-use common::{md5arg, opts, rw, scan, serial_rw, temp_root, wfile};
+use crate::common::{md5arg, opts, rw, scan, serial_rw, temp_root, wfile};
 use girsync::cache::{CACHE_PREFIX, CacheDb, FileRec, load_all_records, open_db};
 use girsync::commands::side_label;
 use girsync::config::ScanMode;

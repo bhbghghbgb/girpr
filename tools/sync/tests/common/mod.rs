@@ -3,8 +3,9 @@
 //! The option/cache/planner fixtures and the in-process CLI runner used to be
 //! re-exported here with the runner glue inlined, which compiled that glue into
 //! every girsync integration binary. The glue now lives in the support library
-//! alongside the fixtures; this module keeps every call site's `mod common;`,
-//! `common::helper(..)`, `use common::*` and `skip_if_*!` spelling unchanged.
+//! alongside the fixtures; each integration root declares this module once at
+//! its crate root and its case files reach it as `crate::common`, so the shim
+//! compiles once per grouped binary rather than once per case file.
 
 pub use girsync_test_support::*;
 // `#[macro_export]` macros live at the defining crate's root, so re-export them

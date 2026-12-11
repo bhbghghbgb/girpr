@@ -10,9 +10,7 @@
 //!   Hash expectations are always derived from `hash_file`, which moves with
 //!   the codebase.
 
-mod common;
-
-use common::{compare, log, sync, temp_root, update, wfile};
+use crate::common::{compare, log, sync, temp_root, update, wfile};
 use girsync::cache::CACHE_PREFIX;
 use girsync::hash::hash_file;
 use girsync::hash::{AlgoSet, DigestSet, HashAlg};
@@ -53,34 +51,34 @@ fn with_algos(dir: std::path::PathBuf, algos: Vec<HashAlg>) -> UpdateOpts {
         dir,
         common: CommonOpts {
             algos,
-            ..common::opts_mem()
+            ..crate::common::opts_mem()
         },
     }
 }
 
 fn update_mem(dir: std::path::PathBuf) -> UpdateOpts {
     UpdateOpts {
-        common: common::opts_mem(),
+        common: crate::common::opts_mem(),
         ..update(dir)
     }
 }
 
 fn compare_mem(src: std::path::PathBuf, dst: std::path::PathBuf) -> CompareOpts {
     CompareOpts {
-        common: common::opts_mem(),
+        common: crate::common::opts_mem(),
         ..compare(src, dst)
     }
 }
 
 fn sync_mem(src: std::path::PathBuf, dst: std::path::PathBuf) -> SyncOpts {
     SyncOpts {
-        common: common::opts_mem(),
+        common: crate::common::opts_mem(),
         ..sync(src, dst)
     }
 }
 
 fn recs(dir: &std::path::Path) -> HashMap<String, girsync::cache::FileRec> {
-    common::recs_of(dir)
+    crate::common::recs_of(dir)
 }
 
 /// The cache file's length and mtime: what a run that leaves the file alone
@@ -110,7 +108,7 @@ fn lock_update_records_files_dirs_and_hashes() {
     std::fs::create_dir_all(dir.join("empty")).unwrap();
 
     assert_eq!(
-        common::with_observed_rows(|| cmd_update(update(dir.clone()), &log())).unwrap(),
+        crate::common::with_observed_rows(|| cmd_update(update(dir.clone()), &log())).unwrap(),
         0
     );
     assert!(dir.join(CACHE_PREFIX).exists(), "update creates the cache");
@@ -249,13 +247,13 @@ fn lock_hash_none_tracks_without_digests() {
     wfile(&dst, "a.txt", b"same bytes");
     // Same size but fresh writes differ by mtime; pin it so size+mtime
     // equality (the only signal under --hash-all-of none) holds.
-    common::sync_mtime(&src.join("a.txt"), &dst.join("a.txt"));
+    crate::common::sync_mtime(&src.join("a.txt"), &dst.join("a.txt"));
 
     let none_opts = |d: std::path::PathBuf| UpdateOpts {
         dir: d,
         common: CommonOpts {
             algos: vec![],
-            ..common::opts_mem()
+            ..crate::common::opts_mem()
         },
     };
     cmd_update(none_opts(src.clone()), &log()).unwrap();
@@ -289,7 +287,10 @@ fn lock_sha256_sync_converges() {
     let mut s = sync_mem(src.clone(), dst.clone());
     s.common.algos = sha256s();
     assert_eq!(cmd_sync(s, &log()).unwrap(), 0);
-    assert_eq!(common::rfile(&dst, "a.txt"), b"sha payload v2 longer");
+    assert_eq!(
+        crate::common::rfile(&dst, "a.txt"),
+        b"sha payload v2 longer"
+    );
 
     let got = recs(&dst)["a.txt"].hashes.clone();
     assert_eq!(
@@ -316,7 +317,7 @@ fn lock_no_trust_cached_hashes_is_per_side() {
     let dst = t.subdir("dst");
     wfile(&src, "a.txt", b"identical bytes");
     wfile(&dst, "a.txt", b"identical bytes");
-    common::sync_mtime(&src.join("a.txt"), &dst.join("a.txt"));
+    crate::common::sync_mtime(&src.join("a.txt"), &dst.join("a.txt"));
 
     cmd_update(update_mem(src.clone()), &log()).unwrap();
     cmd_update(update_mem(dst.clone()), &log()).unwrap();
@@ -363,7 +364,7 @@ fn poison(dir: &std::path::Path, rel: &str) {
         Some(16),
         "md5 digest is 16 raw bytes"
     );
-    common::edit_row(dir, rel, |rec| {
+    crate::common::edit_row(dir, rel, |rec| {
         rec.hashes.insert_named("md5", &[0u8; 16]);
         assert_ne!(
             rec.hashes.get_named("md5"),
@@ -386,7 +387,7 @@ fn lock_backups_and_snapshots_created() {
     cmd_update(update(src.clone()), &log()).unwrap();
     cmd_update(update(src.clone()), &log()).unwrap();
     assert!(
-        common::has_backup_sibling(&src.join(CACHE_PREFIX)),
+        crate::common::has_backup_sibling(&src.join(CACHE_PREFIX)),
         "second update backs up the old cache"
     );
 
@@ -417,16 +418,17 @@ fn lock_record_side_is_read_only() {
     let t = temp_root("lock_rec");
     let dir = t.subdir("w");
     wfile(&dir, "a.txt", b"hello");
-    common::with_observed_rows(|| cmd_update(update(dir.clone()), &log())).unwrap();
+    crate::common::with_observed_rows(|| cmd_update(update(dir.clone()), &log())).unwrap();
 
     // Same content, different root.
     let live = t.subdir("live");
     wfile(&live, "a.txt", b"hello");
-    common::sync_mtime(&dir.join("a.txt"), &live.join("a.txt"));
+    crate::common::sync_mtime(&dir.join("a.txt"), &live.join("a.txt"));
 
     let record = dir.join(CACHE_PREFIX);
     let before = recs(&dir);
-    let code = common::with_observed_rows(|| cmd_compare(compare(record, live), &log())).unwrap();
+    let code =
+        crate::common::with_observed_rows(|| cmd_compare(compare(record, live), &log())).unwrap();
     assert_eq!(code, 0);
     let after = recs(&dir);
     assert_eq!(before.len(), after.len(), "record compare writes no rows");
@@ -457,13 +459,13 @@ fn lock_dry_run_changes_nothing() {
     let dst_before = cache_snapshot(&dst);
 
     assert_eq!(
-        cmd_sync(common::sync_dry(src.clone(), dst.clone()), &log()).unwrap(),
+        cmd_sync(crate::common::sync_dry(src.clone(), dst.clone()), &log()).unwrap(),
         0
     );
 
-    assert_eq!(common::rfile(&dst, "a.txt"), b"old");
+    assert_eq!(crate::common::rfile(&dst, "a.txt"), b"old");
     assert!(
-        !common::has_backup_sibling(&dst.join(CACHE_PREFIX)),
+        !crate::common::has_backup_sibling(&dst.join(CACHE_PREFIX)),
         "dry-run makes no backups"
     );
     assert_eq!(
@@ -494,6 +496,6 @@ fn lock_empty_dirs_and_nesting_sync() {
     );
     assert!(dst.join("a/empty1").is_dir());
     assert!(dst.join("lonely").is_dir());
-    assert_eq!(common::rfile(&dst, "a/b/c/deep.txt"), b"deep");
+    assert_eq!(crate::common::rfile(&dst, "a/b/c/deep.txt"), b"deep");
     assert_eq!(cmd_compare(compare_mem(src, dst), &log()).unwrap(), 0);
 }

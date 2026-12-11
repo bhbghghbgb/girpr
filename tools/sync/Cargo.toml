@@ -2,6 +2,10 @@
 name = "girsync"
 version.workspace = true
 edition.workspace = true
+# Integration tests are declared explicitly below. One root per group shares
+# a single `common` module and one link of the lib tree; auto-discovery
+# would bring back a separate binary for every file under `tests/`.
+autotests = false
 # Built with the stable Rust toolchain selected at the workspace root.
 description = "Dev-only one-way folder mirror (src old-version -> dst working dir) with redb hash cache"
 
@@ -23,6 +27,25 @@ path = "src/lib.rs"
 [[bin]]
 name = "girsync"
 path = "src/main.rs"
+
+# The integration roots replace the sixteen auto-discovered suites. Each root
+# pulls its case files in as modules under one crate-root `common` shim, so
+# the lib tree links once per group instead of once per file.
+[[test]]
+name = "planner"
+path = "tests/planner.rs"
+
+[[test]]
+name = "commands"
+path = "tests/commands.rs"
+
+[[test]]
+name = "apply"
+path = "tests/apply.rs"
+
+[[test]]
+name = "reporting"
+path = "tests/reporting.rs"
 
 # The benchmark target: criterion owns the harness. Fixture construction is
 # setup (outside the measured region); the walk and the hash sample are what

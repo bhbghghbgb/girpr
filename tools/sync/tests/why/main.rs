@@ -49,12 +49,6 @@
 //! | [`flags`] | both flags' surface, through the reporter and through the real binary |
 //! | [`disagreement`] | "what disagreed" versus "what was asked for" |
 
-// This target lives at `tests/why/main.rs`, so the shared fixtures one level up
-// need an explicit path rather than the sibling `mod common;` every other test
-// target gets.
-#[path = "../common/mod.rs"]
-mod common;
-
 mod disagreement;
 mod flags;
 mod identical;
@@ -63,7 +57,7 @@ mod table;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use common::{TempDir, age, serial_rw, sync_mtime, temp_root, wfile};
+use crate::common::{TempDir, age, serial_rw, sync_mtime, temp_root, wfile};
 use girsync::cache::TestCacheBackend;
 use girsync::commands::side_label;
 use girsync::config::ScanMode;
@@ -80,22 +74,22 @@ use girsync::{CommonOpts, EffRec, cmd_update};
 // -- configurations ------------------------------------------------------------
 
 fn md5() -> CommonOpts {
-    common::opts()
+    crate::common::opts()
 }
 
 fn md5_and_sha256() -> CommonOpts {
-    common::with_algos(&["md5", "sha256"])
+    crate::common::with_algos(&["md5", "sha256"])
 }
 
 fn none() -> CommonOpts {
-    common::with_algos(&[])
+    crate::common::with_algos(&[])
 }
 
 fn none_without_trusting_size() -> CommonOpts {
     CommonOpts {
         algos: vec![],
         stat: StatTrust::default().without_size(),
-        ..common::opts()
+        ..crate::common::opts()
     }
 }
 
@@ -103,7 +97,7 @@ fn none_without_trusting_anything() -> CommonOpts {
     CommonOpts {
         algos: vec![],
         stat: StatTrust::default().without_size().without_mtime(),
-        ..common::opts()
+        ..crate::common::opts()
     }
 }
 
@@ -112,7 +106,7 @@ fn any_of_md5_sha256() -> CommonOpts {
         // The order is meaningful: `pick_one` breaks a tie in the user's flag order.
         algos: vec![HashAlg::Md5, HashAlg::Sha256],
         hash_mode: HashMode::AnyOf,
-        ..common::opts()
+        ..crate::common::opts()
     }
 }
 

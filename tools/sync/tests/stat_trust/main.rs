@@ -34,12 +34,6 @@
 //! | [`no_fallback`] | what a pair is called when nothing is left to settle it |
 //! | [`refusal`] | the combination refused at the flag layer |
 
-// This target lives at `tests/stat_trust/main.rs`, so the shared fixtures one
-// level up need an explicit path rather than the sibling `mod common;` every
-// other test target gets.
-#[path = "../common/mod.rs"]
-mod common;
-
 mod cache_repair;
 mod counters;
 mod flag_surface;
@@ -48,7 +42,7 @@ mod other_commands;
 mod refusal;
 mod verdict;
 
-use common::{TempDir, age, log, opts, recs_of, sync_mtime, temp_root, update_mem, wfile};
+use crate::common::{TempDir, age, log, opts, recs_of, sync_mtime, temp_root, update_mem, wfile};
 use girsync::cache::TestCacheBackend;
 use girsync::planner::StatTrust;
 use girsync::{CommonOpts, cmd_compare, cmd_compare_self, cmd_sync, cmd_update};
@@ -73,11 +67,10 @@ use girsync::{CommonOpts, cmd_compare, cmd_compare_self, cmd_sync, cmd_update};
 ///    re-registering that now-known callsite against the scoped subscriber.
 ///
 /// Both live here, local to this fold, rather than in the shared
-/// `common::run_args_logged` helper: they are process-global. `cargo test` runs
+/// `crate::common::run_args_logged` helper: they are process-global. `cargo test` runs
 /// sibling tests in the *same* test binary on several threads, so folding them
-/// into that helper would race with this target's other differently-filtered
-/// scoped subscribers. (A different integration target is a different process
-/// even under `cargo test`.) The local callsite keepers below cover the window
+/// into that helper would race with this suite's other differently-filtered
+/// scoped subscribers. The local callsite keepers below cover the window
 /// after this rebuild in which a sibling could otherwise cache a callsite as
 /// `never()` again.
 fn run_logged(args: &[String]) -> (i32, String) {
@@ -126,7 +119,7 @@ fn keep_callsites_interested() {
 /// [`scoped_warn_capture_sees_a_callsite_registered_by_a_sibling_thread`].
 ///
 /// `env` carries the log settings for this run as data (the log seams
-/// `common::logged_plan` honours; `&[]` at the current call sites, so the
+/// `crate::common::logged_plan` honours; `&[]` at the current call sites, so the
 /// plan's log settings are exactly the parsed CLI fields plus the defaults).
 /// The plan is resolved through that explicit seam rather than the
 /// production plan path, which reads `GIRSYNC_LOG_FILE`,
@@ -147,7 +140,7 @@ fn run_logged_with<T>(
         Cli::try_parse_from(argv).expect("valid CLI args")
     };
     let cli = make_cli();
-    let plan = common::logged_plan(&cli, env);
+    let plan = crate::common::logged_plan(&cli, env);
     // A spawned child got a fresh cache per process; keep the in-memory
     // registry from leaking across runs that share a path. The backend rides
     // on the hooks value, so a sibling under threaded `cargo test` cannot
@@ -161,7 +154,7 @@ fn run_logged_with<T>(
     // as `never()` against `NoSubscriber` and the WARN would be lost again.
     let _ = girsync::run_captured_with_hooks(make_cli(), &plan, hooks.clone())
         .expect("pre-register callsite");
-    let console = common::SharedBuffer::default();
+    let console = crate::common::SharedBuffer::default();
     let (subscriber, _guard) = girsync::subscriber_for(&plan, console.clone());
     let (out, value) = tracing::subscriber::with_default(subscriber, || {
         keep_callsites_interested();

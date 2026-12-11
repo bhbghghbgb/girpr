@@ -32,12 +32,6 @@
 //! | [`end_to_end`] | the mode as the remedy a stricter mode could only name |
 //! | [`read_count`] | the tiers, measured as reads rather than asserted off the plan |
 
-// This target lives at `tests/hash_mode/main.rs`, so the shared fixtures one
-// level up need an explicit path rather than the sibling `mod common;` every
-// other test target gets.
-#[path = "../common/mod.rs"]
-mod common;
-
 mod end_to_end;
 mod planner;
 mod reaching_diff;
@@ -46,7 +40,7 @@ mod read_count;
 use std::collections::HashMap;
 use std::path::Path;
 
-use common::{digests_of, log, opts, pair_mem, recs_of, sync_mtime, temp_root, wfile};
+use crate::common::{digests_of, log, opts, pair_mem, recs_of, sync_mtime, temp_root, wfile};
 use girsync::cache::{CACHE_PREFIX, TestCacheBackend};
 use girsync::diff::diff_maps;
 use girsync::effective::{EffRec, Repopulate, SideCapability, SideEntry};
@@ -170,7 +164,7 @@ fn asking(algos: &[&str], mode: HashMode) -> CommonOpts {
 
 /// [`asking`] served from the shared in-memory cache, for the cases that measure
 /// reads rather than inspect the cache file. The warmed fixture must have been
-/// built with [`pair_mem`](common::pair_mem) so the rows are in the same store.
+/// built with [`pair_mem`](crate::common::pair_mem) so the rows are in the same store.
 fn asking_mem(algos: &[&str], mode: HashMode) -> CommonOpts {
     CommonOpts {
         test_cache: TestCacheBackend::Memory,

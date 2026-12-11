@@ -10,17 +10,15 @@
 //! ## Skipping
 //!
 //! Windows without developer mode refuses `symlink_file` and `symlink_dir`;
-//! `common::dir_link` falls back to `junction::create` for a directory junction
+//! `crate::common::dir_link` falls back to `junction::create` for a directory junction
 //! without elevation, so the directory cases still run there. A case that needs
 //! a refused primitive prints why and returns - a silent pass would read as
 //! coverage it never had. The file-link cases are skipped on such a host, and
 //! the note says so.
 
-mod common;
-
 use std::path::Path;
 
-use common::{
+use crate::common::{
     dir_link, entry_names, file_link, is_link, log, recs_of, rfile, skip_if_case_insensitive,
     skip_if_no_link, sync_mem, temp_root, wfile,
 };
@@ -68,8 +66,8 @@ fn sync_bin_raw(src: &Path, dst: &Path, extra: &[&str]) -> RawRun {
         "json".into(),
     ];
     args.extend(extra.iter().map(|s| s.to_string()));
-    let out = common::run_args_mem(args);
-    let records = common::values(&out);
+    let out = crate::common::run_args_mem(args);
+    let records = crate::common::values(&out);
     let stdout = records
         .iter()
         .map(|r| format!("{r}\n"))
@@ -271,7 +269,7 @@ fn sync_keeps_the_target_of_a_dst_file_link_when_no_copy_is_needed() {
         "file",
         file_link(&dst.join("target.bin"), &dst.join("a.bin"))
     );
-    common::sync_mtime(&src.join("a.bin"), &dst.join("target.bin"));
+    crate::common::sync_mtime(&src.join("a.bin"), &dst.join("target.bin"));
 
     for run in 1..=2 {
         assert_eq!(
@@ -395,7 +393,7 @@ fn sync_removes_a_dst_directory_link_without_deleting_its_inside_target() {
     let dst = t.subdir("dst");
     wfile(&src, "real/x.txt", b"shared content");
     wfile(&dst, "real/x.txt", b"shared content");
-    common::sync_mtime(&src.join("real/x.txt"), &dst.join("real/x.txt"));
+    crate::common::sync_mtime(&src.join("real/x.txt"), &dst.join("real/x.txt"));
     skip_if_no_link!("directory", dir_link(&dst.join("real"), &dst.join("link")));
 
     let (status, recs) = sync_bin(&src, &dst, &[]);
@@ -844,7 +842,7 @@ fn a_shared_link_with_extras_fails_unless_keep_extra() {
     wfile(&src, "link/x.txt", b"shared");
     wfile(&outside, "x.txt", b"shared");
     wfile(&outside, "y.txt", b"extra");
-    common::sync_mtime(&src.join("link/x.txt"), &outside.join("x.txt"));
+    crate::common::sync_mtime(&src.join("link/x.txt"), &outside.join("x.txt"));
     skip_if_no_link!("directory", dir_link(&outside, &dst.join("link")));
 
     let err = cmd_sync(sync_mem(src.clone(), dst.clone()), &log())
@@ -965,17 +963,17 @@ fn a_sync_that_removes_a_link_leaves_compare_self_clean() {
     let dst = t.subdir("dst");
     wfile(&src, "real/x.txt", b"shared content");
     wfile(&dst, "real/x.txt", b"shared content");
-    common::sync_mtime(&src.join("real/x.txt"), &dst.join("real/x.txt"));
+    crate::common::sync_mtime(&src.join("real/x.txt"), &dst.join("real/x.txt"));
     skip_if_no_link!("directory", dir_link(&dst.join("real"), &dst.join("link")));
 
     assert_eq!(
-        cmd_sync(common::sync(src.clone(), dst.clone()), &log()).unwrap(),
+        cmd_sync(crate::common::sync(src.clone(), dst.clone()), &log()).unwrap(),
         0
     );
     assert!(!dst.join("link").exists(), "the link is removed");
     assert_eq!(rfile(&dst, "real/x.txt"), b"shared content");
     assert_eq!(
-        cmd_compare_self(common::compare_self_opts(dst.clone()), &log()).unwrap(),
+        cmd_compare_self(crate::common::compare_self_opts(dst.clone()), &log()).unwrap(),
         0,
         "the dst cache no longer claims the link's descendants"
     );
@@ -992,7 +990,7 @@ fn a_sync_that_removes_several_links_prunes_every_descendant_row() {
     let outside = t.subdir("outside");
     wfile(&src, "real/x.txt", b"shared content");
     wfile(&dst, "real/x.txt", b"shared content");
-    common::sync_mtime(&src.join("real/x.txt"), &dst.join("real/x.txt"));
+    crate::common::sync_mtime(&src.join("real/x.txt"), &dst.join("real/x.txt"));
     wfile(&outside, "a/one.txt", b"one");
     wfile(&outside, "a/sub/two.txt", b"two");
     wfile(&outside, "b/three.txt", b"three");
@@ -1010,7 +1008,7 @@ fn a_sync_that_removes_several_links_prunes_every_descendant_row() {
     );
 
     assert_eq!(
-        cmd_sync(common::sync(src.clone(), dst.clone()), &log()).unwrap(),
+        cmd_sync(crate::common::sync(src.clone(), dst.clone()), &log()).unwrap(),
         0
     );
     assert!(!dst.join("alpha").exists(), "the first link is removed");
@@ -1034,7 +1032,7 @@ fn a_sync_that_removes_several_links_prunes_every_descendant_row() {
         "a path src mirrors keeps its row"
     );
     assert_eq!(
-        cmd_compare_self(common::compare_self_opts(dst.clone()), &log()).unwrap(),
+        cmd_compare_self(crate::common::compare_self_opts(dst.clone()), &log()).unwrap(),
         0,
         "the dst cache no longer claims any link's descendants"
     );
@@ -1052,13 +1050,13 @@ fn a_type_conflict_fix_leaves_compare_self_clean() {
     wfile(&dst, "dir", b"blocking file");
 
     assert_eq!(
-        cmd_sync(common::sync(src.clone(), dst.clone()), &log()).unwrap(),
+        cmd_sync(crate::common::sync(src.clone(), dst.clone()), &log()).unwrap(),
         0
     );
     assert!(dst.join("dir").is_dir());
     assert_eq!(rfile(&dst, "dir/x.txt"), b"x");
     assert_eq!(
-        cmd_compare_self(common::compare_self_opts(dst.clone()), &log()).unwrap(),
+        cmd_compare_self(crate::common::compare_self_opts(dst.clone()), &log()).unwrap(),
         0,
         "the directory this run created has a cache row"
     );
@@ -1119,7 +1117,7 @@ fn sync_spares_a_kept_link_through_a_dst_directory_link() {
     let dst = t.subdir("dst");
     wfile(&src, "a.bin", b"same");
     wfile(&dst, "real/x.bin", b"same");
-    common::sync_mtime(&src.join("a.bin"), &dst.join("real/x.bin"));
+    crate::common::sync_mtime(&src.join("a.bin"), &dst.join("real/x.bin"));
     skip_if_no_link!("directory", dir_link(&dst.join("real"), &dst.join("link")));
     skip_if_no_link!(
         "file",
@@ -1162,7 +1160,7 @@ fn sync_spares_an_intermediate_file_links_ancestor_directory() {
     let outside = t.subdir("outside");
     wfile(&src, "a.bin", b"payload");
     wfile(&outside, "real.bin", b"payload");
-    common::sync_mtime(&src.join("a.bin"), &outside.join("real.bin"));
+    crate::common::sync_mtime(&src.join("a.bin"), &outside.join("real.bin"));
     std::fs::create_dir_all(dst.join("extra")).unwrap();
     skip_if_no_link!(
         "file",

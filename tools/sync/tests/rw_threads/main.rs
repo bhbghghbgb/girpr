@@ -30,12 +30,6 @@
 //! | [`limiter`] | the gate itself, contended, and the invariant that scheduling changes nothing |
 //! | [`through_the_binary`] | the same answer end to end, at every limit |
 
-// This target lives at `tests/rw_threads/main.rs`, so the shared fixtures one
-// level up need an explicit path rather than the sibling `mod common;` every
-// other test target gets.
-#[path = "../common/mod.rs"]
-mod common;
-
 mod flag_surface;
 mod limiter;
 mod through_the_binary;
@@ -46,8 +40,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Barrier;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::common::{
+    Spec, TempDir, compare, log, pair, recs_of, serial_rw, sync_dry, temp_root, wfile,
+};
 use clap::Parser;
-use common::{Spec, TempDir, compare, log, pair, recs_of, serial_rw, sync_dry, temp_root, wfile};
 use girsync::cache::{CACHE_PREFIX, CacheDb};
 use girsync::cli::{Cli, RwArgs};
 use girsync::config::{CommonOpts, ScanMode};
@@ -172,7 +168,7 @@ fn clone_tree(from: &Path, to: &Path) {
             clone_tree(&src, &dst);
         } else {
             std::fs::copy(&src, &dst).unwrap();
-            common::sync_mtime(&src, &dst);
+            crate::common::sync_mtime(&src, &dst);
         }
     }
 }
@@ -220,8 +216,8 @@ fn run_env(args: &[&str], _extra: &[(&str, &str)]) -> (i32, Vec<serde_json::Valu
     let mut argv: Vec<String> = args.iter().map(|s| s.to_string()).collect();
     argv.push("--output".into());
     argv.push("json".into());
-    let out = common::run_args_mem(argv);
-    (out.code, common::values(&out))
+    let out = crate::common::run_args_mem(argv);
+    (out.code, crate::common::values(&out))
 }
 
 /// Every rw spelling the CLI accepts, paired with what it should resolve to.

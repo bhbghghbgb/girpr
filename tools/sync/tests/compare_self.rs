@@ -1,10 +1,8 @@
 //! End-to-end runs of `cmd_compare_self` (real FS + real cache).
 
-mod common;
-
 use std::path::{Path, PathBuf};
 
-use common::{
+use crate::common::{
     age, compare, log, recs_of, strip_algo, sync_mem, sync_mtime, temp_root, update, update_mem,
     wfile,
 };
@@ -15,7 +13,7 @@ fn self_compare(dir: PathBuf) -> CompareSelfOpts {
     CompareSelfOpts {
         dir,
         no_trust_cached_hashes: false,
-        common: common::opts_mem(),
+        common: crate::common::opts_mem(),
     }
 }
 
@@ -23,7 +21,7 @@ fn self_compare(dir: PathBuf) -> CompareSelfOpts {
 /// missing cache is refused and remains missing.
 fn self_compare_file(dir: PathBuf) -> CompareSelfOpts {
     CompareSelfOpts {
-        common: common::opts(),
+        common: crate::common::opts(),
         ..self_compare(dir)
     }
 }
@@ -161,7 +159,7 @@ fn records(dir: &Path) -> Vec<serde_json::Value> {
     // This one case asserts the records a `compare-self` run reported, not the
     // cache file. Its fixture warms with `update_mem` so the rows `recs_of` reads
     // are the same shared in-memory entry this run sees.
-    let out = common::run_args_mem([
+    let out = crate::common::run_args_mem([
         "compare-self",
         "--dir",
         &dir.display().to_string(),
@@ -176,7 +174,7 @@ fn records(dir: &Path) -> Vec<serde_json::Value> {
         "compare-self failed: {:?}",
         out.error
     );
-    common::values(&out)
+    crate::common::values(&out)
 }
 
 /// The `path` of every `event`, sorted, so an assertion names what was reported
@@ -258,7 +256,7 @@ fn hash_none_is_a_stat_only_audit_and_still_runs() {
     let mut o = self_compare(dir.clone());
     o.common = CommonOpts {
         algos: vec![],
-        ..common::opts_mem()
+        ..crate::common::opts_mem()
     };
     assert_eq!(
         cmd_compare_self(o, &log()).unwrap(),
@@ -496,7 +494,7 @@ fn hash_none_is_not_a_coverage_failure() {
     let mut o = self_compare(dir.clone());
     o.common = CommonOpts {
         algos: vec![],
-        ..common::opts_mem()
+        ..crate::common::opts_mem()
     };
     assert_eq!(
         cmd_compare_self(o, &log()).unwrap(),
@@ -527,7 +525,7 @@ fn run_compare_self_rejects_a_missing_cache_and_ignore_cache() {
     let mut o = self_compare_file(dir.clone());
     o.common = CommonOpts {
         ignore_cache: true,
-        ..common::opts()
+        ..crate::common::opts()
     };
     assert!(cmd_compare_self(o, &log()).is_err());
     assert!(dir.join(CACHE_PREFIX).exists(), "the cache survived");

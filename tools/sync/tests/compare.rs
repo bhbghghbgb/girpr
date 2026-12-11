@@ -1,10 +1,8 @@
 //! End-to-end runs of `cmd_update` and `cmd_compare` (real FS + real cache).
 
-mod common;
-
 use std::num::NonZeroUsize;
 
-use common::{
+use crate::common::{
     TempDir, compare, compare_dry, compare_mem, compare_self_opts, has_backup_sibling, log,
     recs_of, rfile, sync, sync_mtime, temp_root, update, update_dry, update_mem, wfile,
 };
@@ -99,7 +97,7 @@ fn effective_maps(
 ) {
     let common = CommonOpts {
         dry_run,
-        ..common::opts_mem()
+        ..crate::common::opts_mem()
     };
     let opts = girsync::CompareOpts {
         src: src.to_path_buf(),
@@ -540,7 +538,7 @@ fn compare_self_accepts_dry_run_with_a_warning() {
 /// end-to-end assertion. `with_md5 = false` is the stat-only row a digest strip
 /// would leave, without a second open to undo the digest.
 fn seed_file_cache(dir: &std::path::Path, rel: &str, with_md5: bool) {
-    let db = open_db(&dir.join(CACHE_PREFIX), true, common::rw()).unwrap();
+    let db = open_db(&dir.join(CACHE_PREFIX), true, crate::common::rw()).unwrap();
     let path = dir.join(rel);
     let meta = std::fs::metadata(&path).unwrap();
     let hashes = if with_md5 {
@@ -589,7 +587,7 @@ fn an_uncovered_record_fails_before_the_folder_side_is_resolved() {
         wfile(dir, "a.txt", b"hello");
     }
     sync_mtime(&rec_home.join("a.txt"), &folder.join("a.txt"));
-    common::with_observed_rows(|| {
+    crate::common::with_observed_rows(|| {
         seed_file_cache(&rec_home, "a.txt", false);
         seed_file_cache(&folder, "a.txt", false);
     });
@@ -602,7 +600,7 @@ fn an_uncovered_record_fails_before_the_folder_side_is_resolved() {
     // Deliberately `compare`, not `compare_mem`: this proof needs the folder's
     // real read-write cache. The observer takes its rows from that same handle
     // as it closes, so the assertion below reads what the run actually left.
-    let err = common::with_observed_rows(|| {
+    let err = crate::common::with_observed_rows(|| {
         cmd_compare(compare(rec_home.join(CACHE_PREFIX), folder.clone()), &log())
     })
     .expect_err("an uncovered record cannot answer the question");
@@ -738,7 +736,7 @@ fn a_case_only_pair_exits_four_with_total_diff_zero() {
 
     // Records and exit code are the subject; no cache file is asserted, so the
     // shared in-memory backend keeps this case off the 1 MB redb file.
-    let out = common::run_args_mem([
+    let out = crate::common::run_args_mem([
         "compare",
         "--src",
         &src.display().to_string(),
@@ -753,8 +751,8 @@ fn a_case_only_pair_exits_four_with_total_diff_zero() {
         out.error
     );
 
-    let recs = common::values(&out);
-    let summary = common::summary_of(&recs);
+    let recs = crate::common::values(&out);
+    let summary = crate::common::summary_of(&recs);
     assert_eq!(
         summary["case_mismatch"], 1,
         "the pair is a casing difference: {summary}"

@@ -1,8 +1,6 @@
 //! Full runs through `run(Cli)`, covering clap dispatch and log-option threading.
 
-mod common;
-
-use common::{rfile, temp_root, wfile};
+use crate::common::{rfile, temp_root, wfile};
 use girsync::TestHooks;
 use girsync::cache::TestCacheBackend;
 use girsync::cli::{Cli, Cmd, CommonArgs, RwArgs, TrustArgs};
@@ -24,7 +22,7 @@ fn run_cli_dispatch_update_compare_sync() {
     wfile(&dst, "a.txt", b"bbb");
 
     let common = || CommonArgs {
-        hash_all_of: common::md5arg()
+        hash_all_of: crate::common::md5arg()
             .iter()
             .map(|a| a.as_str().to_string())
             .collect(),

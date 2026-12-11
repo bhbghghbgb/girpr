@@ -206,7 +206,7 @@ fn rows() -> Vec<Row> {
                         dir: old.clone(),
                         common: md5(),
                     },
-                    &common::log(),
+                    &crate::common::log(),
                 )
                 .unwrap();
                 wfile(&live, "a.txt", b"bbbb");
@@ -359,7 +359,7 @@ fn a_tag_names_the_algorithms_that_disagreed() {
 fn a_tag_names_the_algorithms_in_a_fixed_order_not_the_flag_order() {
     let t = temp_root("why_algo_fixed_order");
     let (src, dst) = pinned(&t, "a.txt", b"aaaa", b"bbbb");
-    let common = common::with_algos(&["sha256", "md5"]);
+    let common = crate::common::with_algos(&["sha256", "md5"]);
     let (sm, dm, plans) = resolved("algo fixed order", &src, &dst, &common);
 
     let got = pair_verdict(

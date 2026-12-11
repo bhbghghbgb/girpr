@@ -28,12 +28,6 @@
 //! | [`compare`] | two-sided laziness, verdict **and** read count per case |
 //! | [`sync`] | `sync`'s scan, plus what a folder side does to its own cache |
 
-// This target lives at `tests/lazy/main.rs`, so the shared fixtures one level
-// up need an explicit path rather than the sibling `mod common;` every other
-// test target gets.
-#[path = "../common/mod.rs"]
-mod common;
-
 mod compare;
 mod compare_self;
 mod sync;
@@ -41,7 +35,7 @@ mod sync;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use common::*;
+use crate::common::*;
 use girsync::cache::CACHE_PREFIX;
 use girsync::commands::side_label;
 use girsync::config::ScanMode;

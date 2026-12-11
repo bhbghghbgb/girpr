@@ -69,7 +69,7 @@ fn the_two_flags_are_independent_on_the_command_line() {
         StatTrust::default().without_size().without_mtime(),
     ];
     for stat in cases {
-        let mut o = common::update(dir.clone());
+        let mut o = crate::common::update(dir.clone());
         o.common = distrusting(&["md5"], stat);
         assert_eq!(cmd_update(o, &log()).unwrap(), 0, "{stat:?} is accepted");
     }
@@ -90,7 +90,7 @@ fn the_flags_compose_with_both_hash_modes() {
     for (algos, mode) in cases {
         let mut common = distrusting(&algos, StatTrust::default().without_size());
         common.hash_mode = mode;
-        let mut o = common::update(dir.clone());
+        let mut o = crate::common::update(dir.clone());
         o.common = common;
         assert_eq!(
             cmd_update(o, &log()).unwrap(),
