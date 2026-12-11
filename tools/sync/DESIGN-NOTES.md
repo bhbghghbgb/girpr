@@ -849,22 +849,11 @@ same reason: a temporary is the file a live run is writing, and a sweep that
 could not tell a live one from a dead one would take the file a running
 converter is writing. Stated in `README.md`, where a user meets it.
 
-**Host coverage of the link cases.** Some end-to-end cases need primitives a
-regular user cannot always create: Windows without developer mode refuses
-`symlink_file`/`symlink_dir`, while a directory junction (`mklink /J`) and a
-hard link are both created without elevation. `tests/symlink.rs` and
-`tests/sync.rs` self-skip the cases whose primitive the host refused, printing a
-`skip:` line that says why, so a locked-down host runs the junction- and
-unit-level halves while the file-symlink bodies do not. A green local run is
-therefore not full link coverage — that gap is closed on a host that can create
-the links, not by weakening or removing the cases. The skip reason sits beside
-each case; there is no separate document to keep in step with them.
+**Host coverage of the link cases.** Stated in `README.md` ("The suite");
+the skip reason sits beside each case.
 
-**Neither fold is the filesystem's own case table.** Windows treats `Ärger`
-and `ärger` as one file and the Kelvin sign and `k` as two, so the ASCII-only
-key keeps apart a pair the disk has merged and the Unicode identity rule
-merges a pair the disk keeps apart; there is no portable exact NTFS fold, so
-the approximation is kept rather than guessed at.
+**Neither fold is the filesystem's own case table.** Stated in `README.md`
+("Case rules") and in "The fold sites" above.
 
 ---
 
