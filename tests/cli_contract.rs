@@ -969,9 +969,10 @@ fn announced_event(plan: &LogPlan) -> String {
 
 /// An unopenable log file is a warning and does not move the run's decision.
 ///
-/// The warning bytes are pinned by logging's own in-process test. What is
-/// pinned here is that naming a file that cannot be opened leaves the usage
-/// decision exactly where it was; no process spawn is needed to show that.
+/// The warning bytes are pinned by the shared log installation's own
+/// in-process test. What is pinned here is that naming a file that cannot
+/// be opened leaves the usage decision exactly where it was; no process
+/// spawn is needed to show that.
 #[test]
 fn an_unopenable_log_file_warns_and_changes_nothing_about_the_exit_code() {
     let base = usage_rejection(LOG_BASE_ARGS).expect("the base run is rejected");

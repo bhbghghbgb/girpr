@@ -50,12 +50,9 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::Mutex;
 
-use girpr_log::install::{
-    ConsoleSpec, FileFormat, SpanFields, emit_env_warnings, open_log_file, warn_subscriber_install,
-};
+use girpr_log::install::{FileFormat, InstallSpec, SpanFields};
 use girpr_log::{Level, LogOptions, LogPlan};
 use tracing_appender::non_blocking::WorkerGuard;
-use tracing_subscriber::util::SubscriberInitExt as _;
 
 /// This project's name: the default log file's stem, and the prefix of the
 /// environment variables that answer for the flags.
@@ -124,9 +121,23 @@ fn init_tracing_with(
     log_file: Option<&Path>,
     no_log_file: bool,
 ) -> LogPlan {
-    let env = girpr_log::env_options(PROJECT);
-    emit_env_warnings(warnings, "WARN", &env);
-    let plan = LogPlan::resolve(
+    // The shared installation reads the environment, resolves the plan,
+    // builds the stack and installs it. What stays this binary's is in the
+    // spec: its text file format, its warning wording (written to the
+    // injectable sink), ANSI left to the formatter's own default, which
+    // honours NO_COLOR, and clearing a file that could not be opened from
+    // the plan, so neither announcement below names it. Guard ownership is
+    // the other caller-side piece: only an accepted install's guard is
+    // registered here, because a rejected layer never receives an event,
+    // so retaining its guard would keep a worker alive for a file that has
+    // nothing to write; an unregistered guard simply drops on return.
+    let girpr_log::install::InstalledLog {
+        plan,
+        guard,
+        installed,
+        ..
+    } = girpr_log::install::install_subscriber(
+        warnings,
         PROJECT,
         LogOptions {
             console_level,
@@ -134,91 +145,24 @@ fn init_tracing_with(
             log_file: log_file.map(Path::to_path_buf),
             no_log_file,
         },
-        env,
-    );
-
-    // The shared stack builds the console and file layers; this binary keeps
-    // its own text format, its warning destination and — crucially — its guard
-    // policy. `open_or_warn` is passed in so the degradation path keeps both
-    // its injectable sink and its exact bytes. A plan with no file never calls
-    // it, and a file that cannot be opened leaves a console-only stack; the
-    // closure records that so the plan handed back (and announced) below no
-    // longer names the file.
-    let mut open_failed = false;
-    let (subscriber, guard) = girpr_log::install::subscriber_for(
-        &plan,
-        ConsoleSpec {
-            writer: std::io::stderr,
-            filter: plan.console_filter(),
-            // Leave ANSI to the formatter's own default, which honours
-            // NO_COLOR; this binary never chooses either way.
-            ansi: None,
-        },
-        FileFormat::Text,
-        SpanFields::NONE,
-        |path| {
-            let opened = open_or_warn(Some(path), warnings);
-            if opened.is_none() {
-                open_failed = true;
-            }
-            opened
+        std::io::stderr,
+        InstallSpec {
+            env_warning_prefix: "WARN",
+            console_ansi: None,
+            extra_console_directives: &[],
+            format: FileFormat::Text,
+            span_fields: SpanFields::NONE,
+            open_failure_wording: |path: &Path, e: &std::io::Error| {
+                format!("WARN disabling file logging ({}): {e}", path.display())
+            },
+            clear_unopened_file: true,
         },
     );
-
-    // A subscriber that is already installed would swallow the file layer
-    // whole: the events would go to somebody else's subscriber and the log file
-    // would stay empty, with nothing to say so. It cannot happen in this
-    // binary's own `main`, and if it ever does, the run says so rather than
-    // pretending to have logged. Only an accepted layer's guard is registered:
-    // a rejected layer never receives an event, so retaining its guard would
-    // keep a worker alive for a file that has nothing to write.
-    match subscriber.try_init() {
-        Ok(()) => install_guard(guard),
-        Err(e) => {
-            // `guard` is dropped here, draining the empty rejected file.
-            warn_subscriber_install(warnings, e);
-        }
+    if installed {
+        install_guard(guard);
     }
 
-    let plan = drop_unopened_file(plan, open_failed);
     girpr_log::announce_log_file!(plan, module_path!());
-    plan
-}
-
-/// Open the plan's file, or warn and open nothing when it cannot be opened.
-///
-/// Split out of [`init_tracing_with`] so the degradation path is testable in
-/// process without installing the one-per-process subscriber. The warning
-/// bytes stay exactly as they were: a run must not end differently because of
-/// where it was asked to log.
-fn open_or_warn(path: Option<&Path>, warnings: &mut dyn Write) -> Option<std::fs::File> {
-    let path = path?;
-    match open_log_file(path) {
-        Ok(f) => Some(f),
-        Err(e) => {
-            let _ = writeln!(
-                warnings,
-                "WARN disabling file logging ({}): {e}",
-                path.display()
-            );
-            None
-        }
-    }
-}
-
-/// Clear a file that was asked for but could not be opened from the plan.
-///
-/// The failed open has already been warned about on the raw-stderr sink,
-/// with the same prominence the success echo gets. Clearing the path keeps
-/// both announcements — the in-file record and the caller's raw-stderr
-/// echo, which renders from this plan — from naming a file the run is not
-/// writing to. A plan whose file opened, or that never had one, passes
-/// through unchanged.
-fn drop_unopened_file(mut plan: LogPlan, open_failed: bool) -> LogPlan {
-    if open_failed {
-        plan.file = None;
-        plan.file_named = false;
-    }
     plan
 }
 
@@ -297,67 +241,13 @@ mod tests {
         assert_eq!(log_file_announcement(&default), None);
     }
 
-    /// A file that cannot be opened degrades to a warning, not a failed run,
-    /// and is not announced as the log file afterwards.
-    #[test]
-    fn an_unopenable_log_file_warns_and_is_not_announced() {
-        let scratch = TempDir::new("girpr_logging", "unopenable");
-        let blocker = scratch.join("not_a_dir");
-        std::fs::write(&blocker, b"x").expect("blocker file");
-        let bad = blocker.join("run.log");
-
-        let mut warnings = Vec::new();
-        assert!(open_or_warn(Some(&bad), &mut warnings).is_none());
-        let warnings = String::from_utf8(warnings).expect("the warnings are utf-8");
-        assert!(
-            warnings.contains("WARN disabling file logging"),
-            "an unopenable log file degrades to a warning:\n{warnings}"
-        );
-        assert!(
-            warnings.contains(bad.to_str().unwrap()),
-            "the warning names the file it could not open:\n{warnings}"
-        );
-
-        // Resolving a plan still names the file that was asked for; the
-        // failed open is what clears it, before either announcement reads
-        // the plan. The warning above already reached raw stderr with the
-        // same prominence the success echo gets, so nothing may announce
-        // the path as the log file now.
-        let plan = LogPlan::resolve(
-            "girpr",
-            LogOptions {
-                log_file: Some(bad.clone()),
-                ..Default::default()
-            },
-            EnvOptions::default(),
-        );
-        assert_eq!(plan.file_path(), Some(bad.as_path()));
-        let unopened = drop_unopened_file(plan, true);
-        assert_eq!(unopened.file_path(), None);
-        assert_eq!(log_file_announcement(&unopened), None);
-
-        // A file that opened keeps its name and its echo.
-        let opened = LogPlan::resolve(
-            "girpr",
-            LogOptions {
-                log_file: Some(bad.clone()),
-                ..Default::default()
-            },
-            EnvOptions::default(),
-        );
-        assert_eq!(
-            log_file_announcement(&drop_unopened_file(opened, false)).as_deref(),
-            Some(format!("log file: {}", bad.display()).as_str())
-        );
-    }
-
     /// Serializes tests that touch the process-wide guard slot.
     ///
     /// The slot and the global subscriber are both process-wide, and the
     /// subscriber can only be installed once. The lock keeps the subscriber
     /// installs, guard installs, and flushes in these tests from interleaving.
     /// It is sufficient even when the test binary runs threaded, because the
-    /// binary contains exactly one `try_init` (in the subscriber test), so no
+    /// binary contains exactly one subscriber-installing test, so no
     /// other test can install a subscriber ahead of it. Any future unit test
     /// that installs a subscriber must take this lock or install through a
     /// shared once-per-binary helper, or that guarantee is lost.
