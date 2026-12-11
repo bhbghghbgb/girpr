@@ -26,7 +26,7 @@ use girpr_util_path::readonly::{ReadOnlyOutcome, clear_readonly};
 use reqwest::Client;
 use walkdir::WalkDir;
 
-use super::file::settle_download_reservation;
+use super::file::{WriteCharge, WriteChargeRefusal, settle_download_reservation};
 use super::note_failed;
 use super::persistent::PersistentState;
 use crate::config::{RunCtx, RunFailure};
@@ -166,44 +166,40 @@ pub(super) async fn download_one(
 }
 
 /// The write-meter hooks for one hotfix publish, built as a pair so a
-/// committed charge always has its give-back beside it: the charge hook
-/// commits both write figures before the bytes land, and the refund hook
-/// takes both back off when the publish route fails before landing any.
+/// committed charge always has its give-back beside it, both on the one
+/// write-charge guard: the charge hook commits both write figures before
+/// the bytes land, and the refund hook takes both back off when the
+/// publish route fails before landing any.
 ///
-/// The charge hook keeps the refusal shape the refund hook does not cover:
-/// a live-ceiling refusal commits nothing, and a verified-ceiling refusal
-/// gives its own committed charges back before returning `false` — the
-/// settle is what measured the crossing, but no byte lands, so neither
-/// figure may keep it. The stop marker still trips either way.
+/// The guard's charge keeps the refusal shape the refund hook does not
+/// cover: a live-ceiling refusal commits nothing, and a verified-ceiling
+/// refusal gives its own committed charges back before the hook returns
+/// `false` — the settle is what measured the crossing, but no byte
+/// lands, so neither figure may keep it. The stop marker still trips
+/// either way, and each refusal is named here, at the publish boundary.
 fn write_charge_hooks(summary: &Arc<Summary>, rel: &str) -> (BeforePublishHook, PublishRefundHook) {
     let rel = rel.to_owned();
     let shared = Arc::clone(summary);
-    let charge: BeforePublishHook = Arc::new(move |bytes: u64| {
-        if !shared.reserve_write_bytes(bytes) {
-            shared.stop(StoppedBy::Write);
-            tracing::error!(path = %rel, "--max-write-bytes stopped persistent repair");
-            return false;
-        }
-        if !shared.note_write_bytes(bytes) {
-            // The settle committed — that is how the crossing was measured —
-            // but returning false refuses the publish, so no byte lands.
-            // Both charges are given back: neither figure may keep bytes
-            // that are not in the install. The stop marker still trips.
-            shared.refund_settled_write_bytes(bytes);
-            shared.refund_live_write_bytes(bytes);
-            shared.stop(StoppedBy::VerifiedWrite);
-            tracing::error!(
-                path = %rel,
-                "--max-verified-write-bytes stopped persistent repair"
-            );
-            return false;
-        }
-        true
-    });
+    let charge: BeforePublishHook =
+        Arc::new(
+            move |bytes: u64| match WriteCharge::new(Arc::clone(&shared)).charge(bytes) {
+                Ok(()) => true,
+                Err(WriteChargeRefusal::Live) => {
+                    tracing::error!(path = %rel, "--max-write-bytes stopped persistent repair");
+                    false
+                }
+                Err(WriteChargeRefusal::Verified) => {
+                    tracing::error!(
+                        path = %rel,
+                        "--max-verified-write-bytes stopped persistent repair"
+                    );
+                    false
+                }
+            },
+        );
     let shared = Arc::clone(summary);
     let refund: PublishRefundHook = Arc::new(move |bytes: u64| {
-        shared.refund_settled_write_bytes(bytes);
-        shared.refund_live_write_bytes(bytes);
+        WriteCharge::new(Arc::clone(&shared)).refund(bytes);
     });
     (charge, refund)
 }

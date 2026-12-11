@@ -1001,7 +1001,9 @@ pub(super) enum WriteChargeRefusal {
 /// after the bytes' source passed its gate so the reported figure stays
 /// a function of the input state. [`WriteCharge::reserve`] and
 /// [`WriteCharge::settle`] keep those two moments separate, for callers
-/// whose bytes land between them.
+/// whose bytes land between them; [`WriteCharge::charge`] takes both
+/// moments before any byte lands, for a publish that can still be
+/// refused whole, and [`WriteCharge::refund`] gives such a charge back.
 ///
 /// A refusal trips the matching hard stop here, whichever moment it
 /// refuses. What the refusal *says* is the caller's: each surface names
@@ -1040,6 +1042,28 @@ impl WriteCharge {
         }
         self.summary.stop(StoppedBy::VerifiedWrite);
         Err(WriteChargeRefusal::Verified)
+    }
+
+    /// Charge both figures before any byte lands: reserve, then settle.
+    ///
+    /// A live refusal commits nothing. A verified refusal gives both
+    /// charges back before the stop trips — no byte landed, so neither
+    /// figure may keep them — and still trips it.
+    pub(super) fn charge(&self, n: u64) -> Result<(), WriteChargeRefusal> {
+        self.reserve(n)?;
+        if self.summary.note_write_bytes(n) {
+            return Ok(());
+        }
+        self.refund(n);
+        self.summary.stop(StoppedBy::VerifiedWrite);
+        Err(WriteChargeRefusal::Verified)
+    }
+
+    /// Give a charge back off both figures: the bytes it counted never
+    /// landed, so neither figure may keep them. Nothing else moves.
+    pub(super) fn refund(&self, n: u64) {
+        self.summary.refund_settled_write_bytes(n);
+        self.summary.refund_live_write_bytes(n);
     }
 }
 
@@ -1657,5 +1681,54 @@ mod tests {
         assert_eq!(summary.write.live(), 0);
         assert_eq!(summary.write.settled(), 0);
         assert_eq!(summary.stopped_by(), StoppedBy::Write);
+    }
+
+    /// A charge taken before any byte lands commits both figures; a
+    /// verified refusal of one gives both back and trips its stop, and
+    /// a live refusal never commits either.
+    #[test]
+    fn a_verified_refusal_of_a_prelanding_charge_gives_both_figures_back() {
+        let mut plain = Summary::new();
+        plain.set_verified_write_limit(Some(0));
+        let summary = Arc::new(plain);
+        let charge = WriteCharge::new(Arc::clone(&summary));
+
+        assert_eq!(charge.charge(8), Err(WriteChargeRefusal::Verified));
+        assert_eq!(summary.write.live(), 0, "the live charge is given back");
+        assert_eq!(summary.write.settled(), 0);
+        assert_eq!(summary.stopped_by(), StoppedBy::VerifiedWrite);
+
+        let mut plain = Summary::new();
+        plain.set_write_limit(Some(0));
+        let summary = Arc::new(plain);
+        let charge = WriteCharge::new(Arc::clone(&summary));
+        assert_eq!(charge.charge(8), Err(WriteChargeRefusal::Live));
+        assert_eq!(summary.write.live(), 0);
+        assert_eq!(summary.write.settled(), 0);
+        assert_eq!(summary.stopped_by(), StoppedBy::Write);
+    }
+
+    /// A committed pre-landing charge is given back whole by `refund`:
+    /// both write figures, and nothing else — the download meters are
+    /// not the refund's. A charge at the ceiling boundary stands.
+    #[test]
+    fn a_committed_charge_refunds_both_figures_and_nothing_else() {
+        let mut plain = Summary::new();
+        plain.set_write_limit(Some(8));
+        plain.set_verified_write_limit(Some(8));
+        let summary = Arc::new(plain);
+        let charge = WriteCharge::new(Arc::clone(&summary));
+
+        assert_eq!(charge.charge(8), Ok(()));
+        assert_eq!(summary.write.live(), 8);
+        assert_eq!(summary.write.settled(), 8);
+        assert_eq!(summary.stopped_by(), StoppedBy::None);
+
+        charge.refund(8);
+        assert_eq!(summary.write.live(), 0);
+        assert_eq!(summary.write.settled(), 0);
+        assert_eq!(summary.download.live(), 0);
+        assert_eq!(summary.download.settled(), 0);
+        assert_eq!(summary.stopped_by(), StoppedBy::None);
     }
 }
