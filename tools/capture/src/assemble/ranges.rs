@@ -28,8 +28,13 @@ use serde::{Deserialize, Serialize};
 /// published `start`/`end` keys and every call site in the tool unchanged.
 ///
 /// [`Layout::of`] still owns the A11 wording: which of the leaf's facts are
-/// findings, and how each one is spelled, is capture policy.
+/// findings, and how each one is spelled, is capture policy. The one fact it
+/// takes from the leaf's tiling cursor is per-chunk end overflow; neighbour
+/// gaps and the summed total stay here because their A11 meanings (immediate
+/// predecessor, `Σ len`) are not the cursor's furthest-end coverage.
 pub use girpr_chunk_layout::ByteRange as Range;
+
+use girpr_chunk_layout::TileCursor;
 
 /// Where a file's chunks sit, and what is wrong with that if anything is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,19 +63,23 @@ impl Layout {
     pub fn of(parts: impl IntoIterator<Item = (i64, i64)>, declared_size: i64) -> Layout {
         let mut violations = Vec::new();
         let mut ranges: Vec<Range> = Vec::new();
-        // Each end is `checked_add`, because the offset and length come from a
-        // document. An overflow is a finding about that document, not a reason
-        // to abort the tool that records it — the same rule `decode_counts`
-        // applies to a manifest it is only measuring.
+        // The cursor owns end representability: its overflow fact is set
+        // exactly when `offset + len` does not fit `i64`, and the end it
+        // substitutes in that arm is `i64::MAX`. The other arm's plain
+        // addition cannot wrap, because the cursor has just proved it fits.
+        // An overflow is a finding about the document, not a reason to abort
+        // the tool that records it.
+        let mut cursor = TileCursor::new();
         for (i, (offset, len)) in parts.into_iter().enumerate() {
-            let range = match offset.checked_add(len) {
-                Some(end) => Range::new(offset, end),
-                None => {
+            let step = cursor.push(offset, len);
+            let range = match step.overflow {
+                Some((found_offset, found_len)) => {
                     violations.push(format!(
-                        "chunk {i}: offset {offset} + length {len} overflows i64"
+                        "chunk {i}: offset {found_offset} + length {found_len} overflows i64"
                     ));
                     Range::new(offset, i64::MAX)
                 }
+                None => Range::new(offset, offset + len),
             };
             ranges.push(range);
         }
