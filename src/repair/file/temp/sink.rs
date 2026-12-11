@@ -98,7 +98,7 @@ pub(in super::super) struct DownloadedChunk<'a, W: Write + Seek> {
 /// the decoded bytes are written into the target as they are produced, so the
 /// chunk is never resident as a whole. The digest is therefore known when the
 /// stream ends — one byte too late to gate the write, which is the invariant
-/// this path changes (see the module doc).
+/// the file module's doc answers for.
 ///
 /// NOTE(starward-parity): Starward writes the decompressed chunk straight into
 /// the file and gates on the whole-file MD5; this is the same shape.
