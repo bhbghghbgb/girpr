@@ -51,6 +51,13 @@ commit references, spawning-mechanism notes, or machine-local data
   PersistentPlanTotals.status transport field the next time
   scope/report.rs is touched for other reasons (construct
   PersistentDocument.scope directly from PersistentStatus::as_str()).
+- Checkpoint 18 absorptions (standing notes, no FU rows): bag
+  session::store when session.rs store tests are next touched; group
+  local_reuse_map's signature at the next manifest.rs touch; name
+  owners/tree_rels/stale-candidate tuples when recorder.rs/
+  observations.rs/persistent_exec.rs/stale_sweep.rs are next touched.
+  Dropped at that review: Args endpoint flatten, ModeFlags substruct,
+  Summary typed setters (gate evidence stands).
 - Follow-ups phase batches (after task 39, per guide §7): Batch D is
   the residual authority-docs FU-03 (one docs session); Batch V is
   FU-10 (visibility batch incl. the former FU-04), FU-14, FU-17 (one
@@ -87,7 +94,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 22 | Canonical audio-code newtype | F5 | done | Reviewed and accepted as-is; boundaries preserved, dropped sub-case justified |
 | 23 | Enums for the stringly status vocabularies | F5 | done | Reviewed and accepted as-is; StopFlag deviation confirmed sound |
 | 24 | Extract the shared mtime-nanosecond fold | F9, F12 | done | Reviewed and accepted as-is; leaf choice and test superset confirmed |
-| 25 | God-struct conversions and long parameter lists | F5 | pending review | Gated partial done: bags + EndpointOverrides; ModeFlags/Summary setters stopped at gates |
+| 25 | God-struct conversions and long parameter lists | F5 | done | Reviewed; all gate verdicts confirmed, one doc fix in review |
 | 26 | Shared redb batched-write leaf for fast-resume and girsync-cache | F2 | pending | Commit timing and row bytes are contracts |
 | 27 | Split capture test-support by concern | F7 | pending | Test-only crate |
 | 28 | Split sync-cache open.rs registries from init | F7 | pending | Move-only |
@@ -124,7 +131,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 15 | 21 | done | Accepted with no fix commits |
 | 16 | 22 | done | Accepted with no fix commits; leaf commit additive-only |
 | 17 | 23–24 | done | Accepted with no fix commits; no new follow-ups recorded (cap-aware) |
-| 18 | 25 | pending | Gated API pass |
+| 18 | 25 | done | Partial-by-gate outcome accepted; stopped sub-items recorded in standing notes |
 | 19 | 26 | pending | Single large shared-leaf extraction |
 | 20 | 27 | pending | Test-only split |
 | 21 | 28 | pending | Move-only split |
