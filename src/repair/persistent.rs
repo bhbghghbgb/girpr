@@ -43,7 +43,7 @@ use crate::util;
 /// decoder refusal, a transport failure, a version disagreement — in its
 /// established wording. This carries that account verbatim: its `Display`
 /// is the message itself, so the pinned `dispatcher query failed:` prefix
-/// [`dispatch_failure`] adds renders exactly what the string form carried,
+/// the dispatch failure mapping adds renders exactly what the string form carried,
 /// while the seam's return type names the failure it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DispatchOverrideError {

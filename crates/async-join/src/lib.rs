@@ -152,8 +152,8 @@ pub fn join_failure_error(error: tokio::task::JoinError, wording: &Wording) -> B
     panic_failure(payload.as_ref(), wording)
 }
 
-/// [`PanicPayload::from_payload`] rendered: the payload's own message, or
-/// the caller's fallback marking one with none.
+/// The payload classification rendered: the payload's own message, or the
+/// caller's fallback marking one with none.
 pub fn panic_text(payload: &(dyn Any + Send), fallback: &str) -> String {
     PanicPayload::from_payload(payload, fallback).to_string()
 }
