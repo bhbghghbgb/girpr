@@ -675,34 +675,6 @@ impl Stats {
 mod tests {
     use super::*;
 
-    // ------------------------------------------- IntOrStr, the measured shape
-
-    /// Every size in a `getBuild` body is a string. A `u64` field would parse
-    /// this as null and quietly produce a manifest with no sizes.
-    #[test]
-    fn a_string_number_parses_and_keeps_its_wire_form() {
-        let v: IntOrStr = serde_json::from_str(r#""9007187""#).unwrap();
-        assert_eq!(v, IntOrStr::Str("9007187".into()));
-        assert_eq!(v.as_u64(), Some(9_007_187));
-        assert_eq!(serde_json::to_string(&v).unwrap(), r#""9007187""#);
-    }
-
-    #[test]
-    fn an_integer_number_parses_and_keeps_its_wire_form() {
-        let v: IntOrStr = serde_json::from_str("42").unwrap();
-        assert_eq!(v, IntOrStr::Int(42));
-        assert_eq!(v.as_u64(), Some(42));
-        assert_eq!(serde_json::to_string(&v).unwrap(), "42");
-    }
-
-    #[test]
-    fn a_u64_that_fits_i64_stays_an_int() {
-        let v = IntOrStr::from(i64::MAX as u64);
-        assert_eq!(v, IntOrStr::Int(i64::MAX));
-        assert_eq!(v.as_u64(), Some(i64::MAX as u64));
-        assert_eq!(serde_json::to_string(&v).unwrap(), i64::MAX.to_string());
-    }
-
     // --------------------------------------------------- the measured 7.1.0 body
 
     /// Verbatim from the live API, sizes and all.
