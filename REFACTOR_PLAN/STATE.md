@@ -105,7 +105,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 27 | Split capture test-support by concern | F7 | done | Reviewed and accepted as-is; public surface identical, bundle-key change safe |
 | 28 | Split sync-cache open.rs registries from init | F7 | done | Reviewed and accepted as-is; visibility surface unchanged |
 | 29 | Restructure capture emit/index.rs | F7 | done | Reviewed and accepted as-is; pure permutation verified, reorder-over-module justified |
-| 30 | Delete the redundant AppendFile wrapper; hash Sink consistency | F7 | pending | |
+| 30 | Delete the redundant AppendFile wrapper; hash Sink consistency | F7 | pending review | AppendFile deleted; measure_decoded on shared digest Sink; log contracts claimed unchanged |
 | 31 | Shared log-initialization skeleton in the log leaf | F7 | pending | Log bytes are contract |
 | 32 | Reuse the chunk-layout cursor in capture Layout::of | F8, F12 | pending | Careful: A11 refusal bytes are published |
 | 33 | Typed errors for capture assemble | F10 | pending | Display bytes pinned |
