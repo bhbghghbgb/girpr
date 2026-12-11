@@ -66,6 +66,15 @@ if ($Arm -ne "") {
     if ($LASTEXITCODE -ne 0) { Write-Output "MOCKPATCH-FAIL $short"; $patch; exit 7 }
 }
 Copy-Item $probeSrc "$H\wt\tools\capture\tests\zz_probe.rs" -Force
+# A manifest that disables test autodiscovery will not pick the copied probe
+# up as a target, so declare it in the scratch manifest the same way the
+# grouped suites are declared; older manifests autodiscover it as before.
+# The scratch tree is checked out fresh per commit, so this never accumulates.
+$manifestPath = "$H\wt\tools\capture\Cargo.toml"
+$manifest = Get-Content $manifestPath -Raw
+if ($manifest -match 'autotests\s*=\s*false' -and $manifest -notmatch '"zz_probe"') {
+    Add-Content $manifestPath "`n[[test]]`nname = `"zz_probe`"`npath = `"tests/zz_probe.rs`"`n"
+}
 
 "=== $short $Profile args='$($profileArgs -join " ")' arm='$Arm' ===" | Set-Content $log
 
