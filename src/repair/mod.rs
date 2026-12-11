@@ -181,7 +181,7 @@ struct PlanPhase {
     manifest_observations: session::ManifestObservations,
 }
 
-/// How [`plan_phase`] ends.
+/// How [`plan::plan_phase`] ends.
 ///
 /// The assertion and `--print-plan` returns happen before anything is mutated,
 /// so they are outcomes of the plan rather than failures. The [`Summary`] is

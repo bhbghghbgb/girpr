@@ -471,7 +471,8 @@ where
 
 /// The purge-delete task's join failure, with its recovered payload under
 /// this site's label and prefix. The write class is unchanged; see
-/// [`disk_planning_join_failure`] for why the rendering goes through the leaf.
+/// [`super::plan::disk_planning_join_failure`] for why the rendering goes
+/// through the leaf.
 fn purge_delete_join_failure(error: tokio::task::JoinError) -> RunFailure {
     let wording =
         girpr_async_join::Wording::new("purge delete", girpr_async_join::DEFAULT_FALLBACK);
