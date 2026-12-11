@@ -25,7 +25,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 15 | [T6](tasks/T6-cli-contract-in-process.md) | done | |
 | 16 | [T7](tasks/T7-mockserver-manifest-length.md) | done | |
 | 17 | [R11](tasks/R11-audio-move-byte-compare.md) | pending review | |
-| 18 | [R9](tasks/R9-fast-resume-snapshot-reuse.md) | todo | |
+| 18 | [R9](tasks/R9-fast-resume-snapshot-reuse.md) | pending review | |
 | 19 | [R10](tasks/R10-plan-clone-range-checks.md) | todo | |
 | 20 | [R12](tasks/R12-minor-cpu-repetitions.md) | todo | |
 | 21 | [R5](tasks/R5-pathroot-join-allocation.md) | todo | |
@@ -103,6 +103,9 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] Extract gircap's exit-code mapping closure to its lib, then convert its pure rejection rows to the in-process pattern (from: T6; disposition: deferred — it churns a deliberately documented main/lib boundary for a sub-second saving in a non-default-member suite; revisit only if gircap contract timing becomes a target)
 - [follow-up] build_responses clones local/extra manifest bodies into Responses per start while the fixture Arc also retains them; serving those from the fixture Arc directly would remove the copies (small, invasive-ish) (from: T7; disposition: deferred — the clones are builder-tiny and the change must re-prove served-filter/routing semantics; bundle it with the next MockServer::start change)
 - [follow-up] serve_one clones JSON bodies per request; a Cow/borrowed body would trim per-request allocation, but that is per-request, not per-start, and outside T7's scope (from: T7; disposition: rejected — per-request clones of a few hundred bytes are dwarfed by per-request socket work, and a Cow conversion churns every serve_one branch with no measured gain)
+- [follow-up] validate() still uses four read transactions (table check + meta + files + manifests); folding them would change error precedence (missing-table vs version-gate) for negligible gain — only worth a deliberate decision (from: R9; disposition: unevaluated)
+- [follow-up] store()'s two snapshots under the exclusive sidecar could share one read transaction; semantics identical, benefit trivial (from: R9; disposition: unevaluated)
+- [follow-up] The discarding open_existing wrapper still allocates full row vectors for probe-only callers; a decode-without-collecting fast path is possible but saves only allocations, not the decode itself (from: R9; disposition: unevaluated)
 
 ## Warnings sweeps
 
