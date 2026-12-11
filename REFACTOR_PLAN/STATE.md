@@ -87,7 +87,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 22 | Canonical audio-code newtype | F5 | done | Reviewed and accepted as-is; boundaries preserved, dropped sub-case justified |
 | 23 | Enums for the stringly status vocabularies | F5 | done | Reviewed and accepted as-is; StopFlag deviation confirmed sound |
 | 24 | Extract the shared mtime-nanosecond fold | F9, F12 | done | Reviewed and accepted as-is; leaf choice and test superset confirmed |
-| 25 | God-struct conversions and long parameter lists | F5 | pending | Gated sub-decisions in task file |
+| 25 | God-struct conversions and long parameter lists | F5 | pending review | Gated partial done: bags + EndpointOverrides; ModeFlags/Summary setters stopped at gates |
 | 26 | Shared redb batched-write leaf for fast-resume and girsync-cache | F2 | pending | Commit timing and row bytes are contracts |
 | 27 | Split capture test-support by concern | F7 | pending | Test-only crate |
 | 28 | Split sync-cache open.rs registries from init | F7 | pending | Move-only |
