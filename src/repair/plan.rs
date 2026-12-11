@@ -282,11 +282,7 @@ async fn fetch_and_report(ctx: &RunCtx, game_dir: &Path) -> Result<Meta, RunFail
 /// when the local lookup failed or its tag mismatched, the run has already
 /// published `local_manifest=unavailable` and a "full-fetch fallback", so no
 /// latest-derived map may be built — the announced full fetch must happen.
-pub(super) fn reuse_from_latest(
-    local_version: Option<&str>,
-    latest: &str,
-    local_build: bool,
-) -> bool {
+fn reuse_from_latest(local_version: Option<&str>, latest: &str, local_build: bool) -> bool {
     local_version == Some(latest) && local_build
 }
 
@@ -475,7 +471,7 @@ async fn fetch_plan_network(
 /// Length-prefixed so two different lists cannot collide by concatenation
 /// (`["ab", "c"]` vs `["a", "bc"]`). Called only for a successful fetch; an
 /// empty list is a real observation with a real hash, unlike a failure.
-pub(super) fn hash_deprecated_list(list: &[String]) -> String {
+fn hash_deprecated_list(list: &[String]) -> String {
     let mut bytes = Vec::new();
     for name in list {
         bytes.extend_from_slice(&(name.len() as u64).to_le_bytes());
@@ -1013,7 +1009,7 @@ async fn load_deprecated(ctx: &RunCtx, meta: &Meta) -> Option<Vec<String>> {
 /// No rewrite happens here — the surviving spelling is the first sighting.
 /// A live path that cannot be normalised is warned about and dropped from the
 /// keep set: an escape is not a path this run could write into the install.
-pub(super) fn build_stale_list(
+fn build_stale_list(
     deprecated: Arc<[String]>,
     patch_deletes: Vec<String>,
     per_manifest: &[(String, Vec<SophonChunkFile>)],
@@ -1235,7 +1231,7 @@ async fn publish_plan(ctx: &RunCtx, work: &PlanWork) -> Result<(), RunFailure> {
 /// scope gate and the delete sink must compare the same string. A name that is
 /// not a plain relative path is dropped with a warning: it is a delete sink, so
 /// it is never followed.
-pub(super) async fn fetch_deprecated(hyp: &HypClient) -> Option<Vec<String>> {
+async fn fetch_deprecated(hyp: &HypClient) -> Option<Vec<String>> {
     match hyp.deprecated_files().await {
         Ok(mut list) => {
             // Filter in place: the fetch already allocated the `Vec`, and the
@@ -1256,7 +1252,7 @@ pub(super) async fn fetch_deprecated(hyp: &HypClient) -> Option<Vec<String>> {
 /// against, dropping (with a warning) anything that is not a plain relative
 /// path. The list is a delete sink, so a name that would escape the install is
 /// never followed.
-pub(super) fn normalize_deprecated(list: &mut Vec<String>) {
+fn normalize_deprecated(list: &mut Vec<String>) {
     list.retain_mut(|name| match util::clean_rel(name) {
         Ok(rel) => {
             *name = rel;
@@ -1271,4 +1267,207 @@ pub(super) fn normalize_deprecated(list: &mut Vec<String>) {
             false
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        build_stale_list, fetch_deprecated, hash_deprecated_list, normalize_deprecated,
+        reuse_from_latest,
+    };
+    use crate::Biz;
+    use crate::hyp::HypClient;
+    use crate::retry::BackoffPolicy;
+    use crate::sophon::SophonChunkFile;
+
+    /// The latest-manifest shortcut needs a usable local build as well as tag
+    /// equality. Without it the published `local_manifest=unavailable` and
+    /// "full-fetch fallback" must stay truthful: no latest-derived reuse map,
+    /// so every chunk downloads as the run announced.
+    #[test]
+    fn the_latest_reuse_shortcut_requires_a_local_build() {
+        assert!(reuse_from_latest(Some("5.0.0"), "5.0.0", true));
+        assert!(!reuse_from_latest(Some("5.0.0"), "5.0.0", false));
+        assert!(!reuse_from_latest(Some("4.9.0"), "5.0.0", true));
+        assert!(!reuse_from_latest(None, "5.0.0", true));
+    }
+
+    /// The deprecated list is normalised in place and keeps its order, while a
+    /// name that is not a plain relative path is dropped and warned about: the
+    /// list is a delete sink, so an absolute or escaping name must never reach
+    /// it.
+    #[test]
+    fn deprecated_names_are_normalised_and_unsafe_ones_dropped() {
+        let mut list = vec![
+            "old\\legacy.dll".to_string(),
+            "../victim.dll".to_string(),
+            "./kept//file.dat".to_string(),
+            "/abs/evil.dll".to_string(),
+            "other\\stale.bin".to_string(),
+            "C:/abs/evil.dll".to_string(),
+            "a//b\\c.dat".to_string(),
+        ];
+
+        let logs = crate::repair::test_support::logs_of(|| normalize_deprecated(&mut list));
+
+        assert_eq!(
+            list,
+            vec![
+                "old/legacy.dll",
+                "kept/file.dat",
+                "other/stale.bin",
+                "a/b/c.dat",
+            ],
+            "survivors keep their input order and take the / form"
+        );
+        assert_eq!(
+            logs.matches("deprecated path is not a plain relative path; ignored")
+                .count(),
+            3,
+            "each dropped name warns exactly once: {logs}"
+        );
+        for dropped in ["../victim.dll", "/abs/evil.dll", "C:/abs/evil.dll"] {
+            assert!(
+                logs.contains(dropped),
+                "the warning names the dropped path {dropped:?}: {logs}"
+            );
+        }
+    }
+
+    /// The fetch path normalises the server's names before they reach the
+    /// post-phase: unsafe entries never enter the delete list, and the
+    /// survivors are in `/` form. Calling the helper directly would not catch
+    /// a fetch that skipped it.
+    #[tokio::test]
+    async fn fetch_deprecated_normalises_the_server_list() {
+        let server = crate::test_http::serve_bodies(vec![
+            r#"{"retcode":0,"message":"OK","data":{"deprecated_file_configs":[{"deprecated_files":[{"name":"old\\legacy.dll"},{"name":"../victim.dll"},{"name":"./kept//file.dat"},{"name":"/abs/evil.dll"},{"name":"a//b\\c.dat"}]}]}}"#,
+        ])
+        .await;
+        let hyp = HypClient::new_with_bases(
+            Biz::Hk4eGlobal,
+            server.uri(),
+            "http://sophon.test/api".into(),
+            BackoffPolicy::none(),
+        )
+        .expect("build the stub client");
+
+        let list = fetch_deprecated(&hyp)
+            .await
+            .expect("the server answered successfully");
+
+        assert_eq!(
+            &list[..],
+            ["old/legacy.dll", "kept/file.dat", "a/b/c.dat"],
+            "the fetch drops unsafe names and hands on / forms in input order"
+        );
+    }
+
+    /// A failed deprecated fetch is `None`, not an empty success: only a real
+    /// answer may become an identity observation.
+    #[tokio::test]
+    async fn fetch_deprecated_reports_failure_as_none() {
+        let server = crate::test_http::serve_bodies(vec![
+            r#"{"retcode":-1,"message":"busy","data":null}"#,
+            r#"{"retcode":-1,"message":"busy","data":null}"#,
+        ])
+        .await;
+        let hyp = HypClient::new_with_bases(
+            Biz::Hk4eGlobal,
+            server.uri(),
+            "http://sophon.test/api".into(),
+            BackoffPolicy::none(),
+        )
+        .expect("build the stub client");
+        assert!(fetch_deprecated(&hyp).await.is_none());
+    }
+
+    /// The content hash is over normalized names in fetch order, length-prefixed
+    /// so distinct lists cannot collide by concatenation.
+    #[test]
+    fn deprecated_list_hash_depends_on_the_exact_normalized_list() {
+        let one = vec!["ab".to_string(), "c".to_string()];
+        let two = vec!["a".to_string(), "bc".to_string()];
+        assert_ne!(hash_deprecated_list(&one), hash_deprecated_list(&two));
+        assert_eq!(
+            hash_deprecated_list(&one),
+            hash_deprecated_list(&one.clone())
+        );
+        assert_ne!(hash_deprecated_list(&[]), hash_deprecated_list(&one));
+    }
+
+    /// The sweep target is the union of both advisory lists, minus whatever the
+    /// live chunk manifests still carry. The keep set comes from the fetched
+    /// manifests only, duplicates keep their first sighting, and a live path
+    /// spelled with `\` still exempts the `/` target.
+    #[test]
+    fn the_stale_target_unions_both_lists_and_exempts_live_paths() {
+        fn live(rel: &str) -> SophonChunkFile {
+            SophonChunkFile {
+                file: rel.to_string(),
+                ..Default::default()
+            }
+        }
+
+        let deprecated: Vec<String> = ["old/legacy.dll", "game/kept.dat", "shared.dat"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        // Patch paths arrive already normalised from `fetch_patch_deletes`;
+        // the live manifest below deliberately spells its copy with `\`.
+        let patch = vec![
+            "stale/patch.dat".to_string(),
+            "shared.dat".to_string(),
+            "game/kept.dat".to_string(),
+        ];
+        let per_manifest = vec![
+            (
+                "game".to_string(),
+                vec![live("game\\kept.dat"), live("live.dat")],
+            ),
+            ("en-us".to_string(), vec![live("en-us/old.dat")]),
+        ];
+
+        let stale = build_stale_list(deprecated.into(), patch, &per_manifest);
+
+        assert_eq!(
+            &stale[..],
+            ["old/legacy.dll", "shared.dat", "stale/patch.dat"],
+            "both lists contribute, live paths are kept, first sighting wins"
+        );
+    }
+
+    /// A stale entry that differs from a live path only in case names the same
+    /// file where the filesystem folds case, so it must be exempt — and two
+    /// stale spellings of one file must be attempted once. On a case-sensitive
+    /// host the variants are distinct paths and each survives on its own.
+    #[test]
+    fn a_case_variant_of_a_live_path_is_exempt_and_deduped() {
+        fn live(rel: &str) -> SophonChunkFile {
+            SophonChunkFile {
+                file: rel.to_string(),
+                ..Default::default()
+            }
+        }
+
+        let deprecated: Vec<String> = vec!["GAME/FOO.DAT".to_string()];
+        let patch = vec!["dup.dat".to_string(), "DUP.DAT".to_string()];
+        let per_manifest = vec![("game".to_string(), vec![live("game/foo.dat")])];
+
+        let stale = build_stale_list(deprecated.into(), patch, &per_manifest);
+
+        if cfg!(windows) {
+            assert_eq!(
+                &stale[..],
+                ["dup.dat"],
+                "the case-variant live path is exempt and the duplicate is attempted once"
+            );
+        } else {
+            assert_eq!(
+                &stale[..],
+                ["GAME/FOO.DAT", "dup.dat", "DUP.DAT"],
+                "on a case-sensitive host each spelling is a distinct path"
+            );
+        }
+    }
 }

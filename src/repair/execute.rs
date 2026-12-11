@@ -283,7 +283,7 @@ fn finish_with_store(
 /// reuse that form instead of resolving it a third time. A `false` keeps the
 /// full canonicalizing lock path: a non-canonical spelling must still map all
 /// runs of one install onto the same lock file.
-pub(super) fn prepare_install(
+fn prepare_install(
     ctx: &RunCtx,
     game_dir: PathBuf,
     readonly: bool,
@@ -472,7 +472,7 @@ where
 /// The purge-delete task's join failure, with its recovered payload under
 /// this site's label and prefix. The write class is unchanged; see
 /// [`disk_planning_join_failure`] for why the rendering goes through the leaf.
-pub(super) fn purge_delete_join_failure(error: tokio::task::JoinError) -> RunFailure {
+fn purge_delete_join_failure(error: tokio::task::JoinError) -> RunFailure {
     let wording =
         girpr_async_join::Wording::new("purge delete", girpr_async_join::DEFAULT_FALLBACK);
     RunFailure::write(anyhow::anyhow!(
@@ -626,10 +626,7 @@ async fn run_post(
 /// The ceiling is still applied and recorded in `SUMMARY stopped=` by the
 /// caller; only the exit class changes. `None` means the unit window is clear
 /// to continue into the post-phase.
-pub(super) fn failed_file_outranks_limit(
-    files_failed: u64,
-    limit: Option<RunExit>,
-) -> Option<RunExit> {
+fn failed_file_outranks_limit(files_failed: u64, limit: Option<RunExit>) -> Option<RunExit> {
     if files_failed > 0 {
         Some(RunExit::Write)
     } else {
@@ -645,7 +642,7 @@ pub(super) fn failed_file_outranks_limit(
 /// `girpr_report::summary::conditional_extras`. Returns
 /// [`RunExit::Limit`] when a runtime ceiling bound, after recording it in
 /// `stopped=`; the caller must return that code without running the post-phase.
-pub(super) fn apply_run_flags(ctx: &RunCtx, summary: &mut Summary) -> Option<RunExit> {
+fn apply_run_flags(ctx: &RunCtx, summary: &mut Summary) -> Option<RunExit> {
     // The byte figures, when their ceilings were asked for. The **settled**
     // one is what the repair achieved; the **spent** one is what it cost.
     // They are the same number in a clean run and differ exactly when the
@@ -713,7 +710,7 @@ pub(super) fn apply_run_flags(ctx: &RunCtx, summary: &mut Summary) -> Option<Run
 /// `SUMMARY`'s `stopped=` names the flag that bound, so a later ceiling (the
 /// post-phase delete budget after a clean unit window) must not rewrite the
 /// answer the earlier one already gave.
-pub(super) fn note_stopped(summary: &mut Summary, flag: &'static str) {
+fn note_stopped(summary: &mut Summary, flag: &'static str) {
     if summary.flags.stopped.is_none() {
         summary.flags.stopped = Some(flag);
     }
@@ -741,7 +738,7 @@ pub(super) fn note_failed(summary: &Summary, tally: impl FnOnce()) {
 /// limit, and `stopped=--max-delete-bytes` says which one — deletion is the one
 /// irreversible act in the tool, so a bounded delete that got refused has to be
 /// visible.
-pub(super) fn finish(outcome: phases::post::PostOutcome, summary: &mut Summary) -> RunExit {
+fn finish(outcome: phases::post::PostOutcome, summary: &mut Summary) -> RunExit {
     match outcome {
         phases::post::PostOutcome::Ok | phases::post::PostOutcome::DeletedNothing => {
             RunExit::Success
@@ -753,5 +750,246 @@ pub(super) fn finish(outcome: phases::post::PostOutcome, summary: &mut Summary) 
             note_stopped(summary, "--max-delete-bytes");
             RunExit::Limit
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::plan::{disk_planning_join_failure, purge_planning_join_failure};
+    use super::{
+        RunExit, Summary, apply_run_flags, failed_file_outranks_limit, finish, note_failed,
+        note_stopped, phases, prepare_install, purge_delete_join_failure, spawn_blocking_traced,
+    };
+    use std::path::PathBuf;
+    use std::sync::atomic::Ordering;
+
+    /// A blocking task still reaches the caller's scoped subscriber: the pool
+    /// thread has no thread-local dispatcher, and the cleanup passes log the
+    /// deletes they perform.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_blocking_task_keeps_the_callers_subscriber() {
+        let (_, logs) = girpr_log::test_support::logs_of_async(async {
+            spawn_blocking_traced(|| tracing::info!("blocking line"))
+                .await
+                .unwrap();
+        })
+        .await;
+        assert!(logs.contains("blocking line"), "{logs}");
+    }
+
+    /// `spawn_blocking_traced` spawns eagerly: the closure runs before its
+    /// handle is awaited, which is what lets a caller start a read alongside
+    /// other work and collect it later.
+    ///
+    /// The receive is the proof: a handle that only spawned on `await` would
+    /// leave it to time out. The deadline is a guard against hanging the suite,
+    /// not a timing bound, because the closure signals as soon as it runs.
+    #[tokio::test]
+    async fn a_blocking_task_starts_before_its_handle_is_awaited() {
+        const RECEIVE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = spawn_blocking_traced(move || {
+            tx.send(()).expect("the test receiver is alive");
+        });
+
+        // Nothing has awaited `handle` yet.
+        rx.recv_timeout(RECEIVE_WAIT)
+            .expect("the blocking closure ran before its handle was awaited");
+
+        handle.await.expect("the blocking task finishes");
+    }
+
+    /// Each single-task join site outside the bounded window keeps its
+    /// existing prefix and write class, and reports the lost task's payload
+    /// under its own label: a string payload as-is, a non-string payload
+    /// marked with the fallback and its type. A cancelled task is reported
+    /// as cancelled, never as a panic.
+    #[tokio::test]
+    async fn single_task_join_failures_keep_their_prefix_label_and_write_class() {
+        type JoinFailure = fn(tokio::task::JoinError) -> crate::config::RunFailure;
+        let sites: [(&str, JoinFailure, &str, &str); 3] = [
+            (
+                "disk planning",
+                disk_planning_join_failure,
+                "disk planning task failed before any write:",
+                "the disk planning task panicked:",
+            ),
+            (
+                "purge planning",
+                purge_planning_join_failure,
+                "purge planning task failed before any delete:",
+                "the purge planning task panicked:",
+            ),
+            (
+                "purge delete",
+                purge_delete_join_failure,
+                "purge delete task failed before the repair:",
+                "the purge delete task panicked:",
+            ),
+        ];
+
+        for (site, join_failure, prefix, label) in sites {
+            // A string panic keeps its payload, under the site's prefix and label.
+            let task = tokio::spawn(async move { panic!("{site} exploded") });
+            let error = task.await.expect_err("the task panicked");
+            let failure = join_failure(error);
+            assert_eq!(failure.exit_code, RunExit::Write, "{site}");
+            let text = format!("{failure:#}");
+            assert!(
+                text.starts_with(&format!("{prefix} {label}")),
+                "{site}: the failure keeps its prefix and label: {text}"
+            );
+            assert!(
+                text.contains(&format!("{site} exploded")),
+                "{site}: the payload is kept, not the generic task label: {text}"
+            );
+
+            // A non-string panic is marked with the fallback and its payload type.
+            let task = tokio::spawn(async { std::panic::panic_any(42u32) });
+            let error = task.await.expect_err("the task panicked");
+            let failure = join_failure(error);
+            assert_eq!(failure.exit_code, RunExit::Write, "{site}");
+            let text = format!("{failure:#}");
+            assert!(
+                text.starts_with(&format!("{prefix} {label}")),
+                "{site}: the failure keeps its prefix and label: {text}"
+            );
+            assert!(
+                text.contains(girpr_async_join::DEFAULT_FALLBACK) && text.contains("TypeId"),
+                "{site}: a non-string payload is marked, not silently the fallback: {text}"
+            );
+        }
+
+        // A cancelled task is not a panic, and keeps the same write class.
+        let task = tokio::spawn(std::future::pending::<()>());
+        task.abort();
+        let error = task.await.expect_err("an aborted task fails to join");
+        let failure = disk_planning_join_failure(error);
+        assert_eq!(failure.exit_code, RunExit::Write);
+        let text = format!("{failure:#}");
+        assert!(
+            text.starts_with(
+                "disk planning task failed before any write: \
+                 the disk planning task was cancelled:"
+            ),
+            "a cancelled task is not reported as a panic: {text}"
+        );
+        assert!(
+            !text.contains("the disk planning task panicked"),
+            "a cancelled task is not reported as a panic: {text}"
+        );
+    }
+
+    /// `SUMMARY`'s `stopped=` names the **first** ceiling to bind: a later
+    /// phase that also hits one must not rewrite the answer.
+    #[test]
+    fn the_first_ceiling_to_bind_keeps_the_stopped_flag() {
+        let mut summary = Summary::new();
+        note_stopped(&mut summary, "--max-write-bytes");
+        note_stopped(&mut summary, "--max-delete-bytes");
+        assert_eq!(summary.flags.stopped, Some("--max-write-bytes"));
+    }
+
+    /// A failed unit is counted and tallied exactly once; the run aborts only
+    /// when fail-fast is armed, so other failures let the window continue.
+    #[test]
+    fn note_failed_counts_tallies_and_aborts_only_on_fail_fast() {
+        let summary = Summary::new();
+        let mut tallied = false;
+        note_failed(&summary, || tallied = true);
+        assert!(tallied, "the caller's tally runs with the tick");
+        assert_eq!(summary.files_failed.load(Ordering::Relaxed), 1);
+        assert!(!summary.aborted(), "no abort without fail-fast");
+
+        let mut fast = Summary::new();
+        fast.set_fail_fast(true);
+        note_failed(&fast, || {});
+        assert_eq!(fast.files_failed.load(Ordering::Relaxed), 1);
+        assert!(fast.aborted(), "fail-fast aborts after the tick");
+    }
+
+    /// `persistent=failed` names persistent work only: a base-file failure
+    /// (global `files_failed > 0` with no persistent failure folded) leaves
+    /// the plan's status word untouched, and a folded persistent failure
+    /// replaces it.
+    #[test]
+    fn a_base_only_failure_does_not_mark_the_persistent_tier_failed() {
+        let mut ctx = crate::test_support::ctx_default(PathBuf::from("game"));
+        ctx.with_persistent = true;
+        let mut summary = Summary::new();
+        summary.flags.persistent = Some("published");
+        summary.flags.persistent_files = Some(1);
+        summary.flags.persistent_repaired = Some(0);
+        summary.flags.persistent_failed = Some(0);
+        summary.tick_outcome(crate::report::Outcome::Failed);
+
+        let limit = apply_run_flags(&ctx, &mut summary);
+        assert!(limit.is_none(), "no ceiling was installed on this summary");
+        assert_eq!(
+            summary.flags.persistent,
+            Some("published"),
+            "a base-only failure is not a persistent failure"
+        );
+
+        summary.flags.persistent_failed = Some(1);
+        apply_run_flags(&ctx, &mut summary);
+        assert_eq!(summary.flags.persistent, Some("failed"));
+    }
+
+    /// A failed file is exit 3 even when a ceiling also stopped the run; the
+    /// ceiling is still recorded in `SUMMARY` by `apply_run_flags`.
+    #[test]
+    fn a_failed_file_outranks_a_runtime_ceiling() {
+        assert_eq!(
+            failed_file_outranks_limit(1, Some(RunExit::Limit)),
+            Some(RunExit::Write)
+        );
+        assert_eq!(
+            failed_file_outranks_limit(0, Some(RunExit::Limit)),
+            Some(RunExit::Limit)
+        );
+        assert_eq!(failed_file_outranks_limit(0, None), None);
+        assert_eq!(
+            failed_file_outranks_limit(3, None),
+            Some(RunExit::Write),
+            "a failure needs no ceiling to be a write-class exit"
+        );
+    }
+
+    /// A clean post-phase is success; only a delete ceiling is a limit.
+    #[test]
+    fn the_post_outcomes_keep_their_documented_codes() {
+        let cases = [
+            (phases::post::PostOutcome::Ok, RunExit::Success),
+            (phases::post::PostOutcome::DeletedNothing, RunExit::Success),
+            (phases::post::PostOutcome::DeleteCeiling, RunExit::Limit),
+        ];
+        for (outcome, expected) in cases {
+            let mut summary = Summary::new();
+            assert_eq!(finish(outcome, &mut summary), expected);
+        }
+    }
+
+    /// A failed `create_dir_all` is a write-path failure (exit 3), not a bad
+    /// request. The refusal carries the path and the underlying OS error so
+    /// the caller can tell a full disk or a permissions problem from a typo.
+    #[test]
+    fn a_failed_game_dir_creation_is_a_write_failure_naming_the_path() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_repair", "mkdir_fail");
+        let blocker = dir.join("blocker");
+        std::fs::write(&blocker, b"not a directory").expect("a regular file, not a directory");
+        let game_dir = blocker.join("child");
+
+        let ctx = crate::test_support::ctx_default(game_dir.clone());
+
+        let err = prepare_install(&ctx, game_dir.clone(), false)
+            .expect_err("a path under a regular file cannot be created");
+        assert_eq!(err.exit_code, RunExit::Write);
+        let msg = format!("{err:#}");
+        assert!(msg.contains("create game dir"), "{msg}");
+        assert!(
+            msg.contains(game_dir.to_string_lossy().as_ref()),
+            "the refusal names the path: {msg}"
+        );
     }
 }
