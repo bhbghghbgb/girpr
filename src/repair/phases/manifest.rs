@@ -522,9 +522,11 @@ mod tests {
     use crate::util::md5::md5_digest;
     use girpr_fetch::budget::MAX_MANIFEST_CONCURRENCY;
     use std::collections::HashSet;
+    use std::future::Future;
     use std::sync::Arc;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::task::{Context, Poll, Wake, Waker};
     use std::time::Duration;
 
     /// The three deterministic manifest bodies the canned tests serve, frozen
@@ -996,21 +998,41 @@ mod tests {
         );
     }
 
+    /// Counts how often the runtime wakes one manually polled future, so a
+    /// test can tell a poll that consumed new progress from one that was
+    /// already parked.
+    struct WakeCount(AtomicUsize);
+
+    impl Wake for WakeCount {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+
+        fn wake_by_ref(self: &Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
     /// While the first selection is held in flight, a sibling that finishes
     /// stays charged against the budget instead of freeing its slot for the
-    /// next sibling. The first manifest is gated open, the second answers at
-    /// once, and the rest must not even be requested until the consumer has
-    /// taken the buffered sibling: resident decoded bodies are what the
-    /// budget bounds, not just fetches in flight. Distinct size hints make
-    /// the charged composition observable in the budget's byte total.
+    /// next sibling. The first manifest waits on a gate the observer opens
+    /// only after the fetch future itself reports no progress (see the
+    /// drive loop below); the second is held on its own gate until both
+    /// requests have arrived, then let through to settle buffered. The rest
+    /// must not even be requested until the consumer has taken the buffered
+    /// sibling: resident decoded bodies are what the budget bounds, not
+    /// just fetches in flight. Distinct size hints make the charged
+    /// composition observable in the budget's byte total.
     #[tokio::test]
     async fn a_buffered_sibling_keeps_its_budget_charge_until_consumed() {
         let (body, checksum) = (OK_BODY.to_vec(), OK_CHECKSUM.to_owned());
         let slow_gate = Arc::new(InFlight::new());
+        let sibling_gate = Arc::new(InFlight::new());
         let sibling_hits = Arc::new(AtomicUsize::new(0));
         let later_hits = Arc::new(AtomicUsize::new(0));
         let server = crate::test_origin::serve({
             let slow_gate = Arc::clone(&slow_gate);
+            let sibling_gate = Arc::clone(&sibling_gate);
             let sibling_hits = Arc::clone(&sibling_hits);
             let later_hits = Arc::clone(&later_hits);
             move |target: &str| {
@@ -1022,7 +1044,10 @@ mod tests {
                     }),
                     "s1" => {
                         sibling_hits.fetch_add(1, Ordering::SeqCst);
-                        Some(Reply::Body(body.clone()))
+                        Some(Reply::GatedBody {
+                            body: body.clone(),
+                            gate: sibling_gate.clone(),
+                        })
                     }
                     "s2" | "s3" | "s4" => {
                         later_hits.fetch_add(1, Ordering::SeqCst);
@@ -1049,7 +1074,7 @@ mod tests {
         let empty_audio: HashSet<girpr_audio_language::AudioCode> = HashSet::new();
         let empty = HashSet::new();
         let scope = PathScope::default();
-        let fetched = fetch_latest(
+        let mut fetched = Box::pin(fetch_latest(
             ManifestFetch {
                 http: &client,
                 backoff: &backoff,
@@ -1061,49 +1086,68 @@ mod tests {
             },
             &empty,
             &scope,
-        );
-        let observed = async {
-            // The timeout is a guard against the test hanging, not a bound
-            // on the fetch: the settled state below is reached as soon as
-            // the second manifest lands.
-            let settled = async {
-                while budget.in_flight_bytes() != 1000 + 2000
-                    || sibling_hits.load(Ordering::SeqCst) == 0
-                    || slow_gate.current.load(Ordering::SeqCst) != 1
-                {
-                    tokio::time::sleep(Duration::from_millis(1)).await;
-                }
-                // Quiescence check: with the first selection provably still
-                // gated, the charged composition cannot legitimately change,
-                // so every later sample must read the same. A sibling
-                // released early would request the next manifest within
-                // this window and change both counts.
-                for _ in 0..50 {
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                    assert_eq!(
-                        later_hits.load(Ordering::SeqCst),
-                        0,
-                        "no later sibling is requested while the first is held"
-                    );
-                    assert_eq!(
-                        budget.in_flight_bytes(),
-                        1000 + 2000,
-                        "the held first and the buffered sibling stay charged"
-                    );
-                    assert_eq!(slow_gate.current.load(Ordering::SeqCst), 1);
+        ));
+        // Drive the fetch by hand until it has nowhere to progress. Each
+        // round polls the fetch once, then parks briefly so every ready task
+        // (the origin handlers, the client connections) runs. Once both held
+        // requests have arrived — both gates entered, both charges paid —
+        // the sibling's gate opens so its reply can settle buffered behind
+        // the held first. The loop ends only when a whole round passes
+        // without the runtime waking the fetch: the sibling handler has left
+        // its gate, a poll after its reply landed has parked the driver on
+        // the budget, and the first selection is still gated. That is a
+        // scheduling state, not a waited window; the timeout only guards
+        // against hanging.
+        let wakes = Arc::new(WakeCount(AtomicUsize::new(0)));
+        let waker = Waker::from(Arc::clone(&wakes));
+        let mut cx = Context::from_waker(&waker);
+        let settled = async {
+            loop {
+                let at_poll = wakes.0.load(Ordering::SeqCst);
+                match fetched.as_mut().poll(&mut cx) {
+                    Poll::Ready(_) => {
+                        panic!("the fetch finished while the first selection was still gated")
+                    }
+                    Poll::Pending => {}
                 }
                 assert_eq!(
-                    budget.peak_bytes(),
-                    1000 + 2000,
-                    "only the held first and the buffered sibling were ever charged"
+                    later_hits.load(Ordering::SeqCst),
+                    0,
+                    "no later sibling is requested while the first is held"
                 );
-            };
-            tokio::time::timeout(Duration::from_secs(5), settled)
-                .await
-                .expect("the sibling settles buffered while the first is held");
-            let _ = slow_gate.release.send(true);
+                if slow_gate.current.load(Ordering::SeqCst) == 1
+                    && sibling_gate.current.load(Ordering::SeqCst) == 1
+                    && budget.in_flight_bytes() == 1000 + 2000
+                {
+                    let _ = sibling_gate.release.send(true);
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+                if wakes.0.load(Ordering::SeqCst) == at_poll
+                    && slow_gate.current.load(Ordering::SeqCst) == 1
+                    && sibling_gate.current.load(Ordering::SeqCst) == 0
+                    && sibling_hits.load(Ordering::SeqCst) == 1
+                    && budget.in_flight_bytes() == 1000 + 2000
+                {
+                    break;
+                }
+            }
         };
-        let (manifests, ()) = tokio::join!(fetched, observed);
+        tokio::time::timeout(Duration::from_secs(5), settled)
+            .await
+            .expect("the sibling settles buffered while the first is held");
+        assert_eq!(
+            budget.in_flight_bytes(),
+            1000 + 2000,
+            "the held first and the buffered sibling stay charged"
+        );
+        assert_eq!(slow_gate.current.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            budget.peak_bytes(),
+            1000 + 2000,
+            "only the held first and the buffered sibling were ever charged"
+        );
+        let _ = slow_gate.release.send(true);
+        let manifests = fetched.await;
 
         assert_eq!(
             manifests
