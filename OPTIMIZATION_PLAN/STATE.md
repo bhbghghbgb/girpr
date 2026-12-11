@@ -19,7 +19,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 9 | [B2](tasks/B2-prost-generated-code.md) | done | |
 | 10 | [B4a](tasks/B4a-async-trait-and-tracing-attrs.md) | done | |
 | 11 | [T2](tasks/T2-test-binary-grouping.md) | done | |
-| 12 | [T3](tasks/T3-buffered-sibling-gates.md) | todo | |
+| 12 | [T3](tasks/T3-buffered-sibling-gates.md) | pending review | |
 | 13 | [T4](tasks/T4-overlap-arrival-gates.md) | todo | |
 | 14 | [T5](tasks/T5-paused-clock-sleeps.md) | todo | |
 | 15 | [T6](tasks/T6-cli-contract-in-process.md) | todo | |
@@ -94,6 +94,8 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] tools/sync/tests/helpers.rs keeps its historic name/path (other docs and comments cite it); renaming the file/module to something like primitives is now purely cosmetic since it is no longer a binary name (from: T2; disposition: rejected — purely cosmetic; the path is cited from product code, README, and test comments, all still accurate, so renaming churns citations for zero benefit)
 - [follow-up] tools/capture/docs/02-plan.md's test table still lists per-file suites; the files/modules are unchanged so it remains accurate, but a note that they compile into the capture/bundles binaries could be added if that table is ever revised (from: T2; disposition: deferred — add the note only if that table is next revised for another reason; a standalone edit is not worth a commit)
 - [follow-up] zz_probe bin() assumes a deps/ exe layout while this repo builds exes under build/gircap/<hash>/out/ — pre-existing deterministic failure at probe_captures, identical pre/post T2; fixing bin() (e.g. CARGO_BIN_EXE_gircap or an ancestor search) recommended as separate work (from: checkpoint 5 review; disposition: unevaluated)
+- [follow-up] If a third manual-drive user appears, consider extracting WakeCount and the drive-until-quiet loop into girpr-test-http; two tailored copies were kept deliberately (from: T3; disposition: unevaluated)
+- [follow-up] The patch test's remaining ~0.11–0.18s is mostly 1ms park rounds during connection setup; tighter only if profiling shows it matters (from: T3; disposition: unevaluated)
 
 ## Warnings sweeps
 
