@@ -174,7 +174,11 @@ pub(super) async fn run_units(
         // persistent unit stops before its own request (see `dispatch_unit`).
         if inputs.persistent.is_some()
             && !ctx.dry_run
-            && let Err(e) = persistent_exec::prerequisites(&inputs.game_dir, &inputs.exe_file_name)
+            && let Err(e) = persistent_exec::prerequisites(
+                &inputs.game_dir,
+                inputs.root.as_ref(),
+                &inputs.exe_file_name,
+            )
         {
             tracing::error!(
                 error = %format!("{e:#}"),

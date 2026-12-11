@@ -101,7 +101,13 @@ pub(super) async fn execute_phase(
         && !ctx.purge_only
         && !readonly
     {
-        persistent_exec::relocate_stranded_av(ctx, &game_dir, &meta.config.exe_file_name, state)?;
+        persistent_exec::relocate_stranded_av(
+            ctx,
+            &game_dir,
+            root.as_ref(),
+            &meta.config.exe_file_name,
+            state,
+        )?;
     }
 
     // 5.2 files-cleanup before.

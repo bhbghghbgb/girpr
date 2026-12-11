@@ -226,13 +226,18 @@ fn target_of_checked(game_dir: &Path, asset: &PersistentAsset) -> anyhow::Result
 /// Create both base trees, drop stale/duplicate state and restore the
 /// launcher's `ctable_streaming.dat` when the source is present and differs.
 ///
-/// Every path is resolved through `contained_join`, so a crafted exe stem or a
+/// Every path is resolved through the run's cached root when it has one
+/// (`None` keeps the per-call `contained_join`), so a crafted exe stem or a
 /// symlink inside the install cannot turn a prerequisite into an escape.
-pub(super) fn prerequisites(game_dir: &Path, exe_file_name: &str) -> Result<(), RunFailure> {
+pub(super) fn prerequisites(
+    game_dir: &Path,
+    root: Option<&util::PathRoot>,
+    exe_file_name: &str,
+) -> Result<(), RunFailure> {
     let (persistent_tree, streaming_tree) = tree_rels(exe_file_name)
         .map_err(|e| RunFailure::write(anyhow!("persistent exe name: {e}")))?;
-    let persistent_dir = join(game_dir, &persistent_tree).map_err(RunFailure::write)?;
-    let streaming_dir = join(game_dir, &streaming_tree).map_err(RunFailure::write)?;
+    let persistent_dir = join(game_dir, root, &persistent_tree).map_err(RunFailure::write)?;
+    let streaming_dir = join(game_dir, root, &streaming_tree).map_err(RunFailure::write)?;
 
     std::fs::create_dir_all(&persistent_dir)
         .with_context(|| format!("create {}", persistent_dir.display()))
@@ -242,8 +247,8 @@ pub(super) fn prerequisites(game_dir: &Path, exe_file_name: &str) -> Result<(), 
         .map_err(RunFailure::write)?;
 
     // A stale `Persistent/ctable.dat` is a launcher artifact, not a game file.
-    let stale =
-        join(game_dir, &format!("{persistent_tree}/ctable.dat")).map_err(RunFailure::write)?;
+    let stale = join(game_dir, root, &format!("{persistent_tree}/ctable.dat"))
+        .map_err(RunFailure::write)?;
     if stale.exists() {
         clear_readonly_before_delete(&stale);
         std::fs::remove_file(&stale)
@@ -252,7 +257,7 @@ pub(super) fn prerequisites(game_dir: &Path, exe_file_name: &str) -> Result<(), 
     }
     // `DXSETUP/` produces false-positive integrity errors. It is a directory
     // on a real install; tolerate a file at that name as well.
-    let dxsetup = join(game_dir, "DXSETUP").map_err(RunFailure::write)?;
+    let dxsetup = join(game_dir, root, "DXSETUP").map_err(RunFailure::write)?;
     if dxsetup.is_dir() {
         std::fs::remove_dir_all(&dxsetup)
             .with_context(|| format!("delete {}", dxsetup.display()))
@@ -268,9 +273,13 @@ pub(super) fn prerequisites(game_dir: &Path, exe_file_name: &str) -> Result<(), 
     // (torrent/Sophon-only installs) is a no-op, and an equal target is never
     // rewritten with a stale source.
     let source =
-        join(game_dir, &format!("{streaming_tree}/ctable.dat")).map_err(RunFailure::write)?;
-    let target = join(game_dir, &format!("{streaming_tree}/ctable_streaming.dat"))
-        .map_err(RunFailure::write)?;
+        join(game_dir, root, &format!("{streaming_tree}/ctable.dat")).map_err(RunFailure::write)?;
+    let target = join(
+        game_dir,
+        root,
+        &format!("{streaming_tree}/ctable_streaming.dat"),
+    )
+    .map_err(RunFailure::write)?;
     if source.is_file() {
         // Prove the source readable first, with the read error this block
         // has always raised. The comparison and the copy then stream both
@@ -346,12 +355,20 @@ fn tree_rels(exe_file_name: &str) -> anyhow::Result<(String, String)> {
 pub(crate) fn relocate_stranded_av(
     ctx: &RunCtx,
     game_dir: &Path,
+    root: Option<&util::PathRoot>,
     exe_file_name: &str,
     state: &PersistentState,
 ) -> Result<(), RunFailure> {
     let (persistent_tree, streaming_tree) = tree_rels(exe_file_name)
         .map_err(|e| RunFailure::write(anyhow!("persistent exe name: {e}")))?;
-    move_non_patch_av(ctx, game_dir, &persistent_tree, &streaming_tree, state);
+    move_non_patch_av(
+        ctx,
+        game_dir,
+        root,
+        &persistent_tree,
+        &streaming_tree,
+        state,
+    );
     Ok(())
 }
 
@@ -374,12 +391,13 @@ pub(crate) fn relocate_stranded_av(
 fn move_non_patch_av(
     ctx: &RunCtx,
     game_dir: &Path,
+    path_root: Option<&util::PathRoot>,
     persistent_tree: &str,
     streaming_tree: &str,
     state: &PersistentState,
 ) {
-    let root = match join(game_dir, persistent_tree) {
-        Ok(root) => root,
+    let walk_root = match join(game_dir, path_root, persistent_tree) {
+        Ok(walk_root) => walk_root,
         Err(e) => {
             tracing::warn!(error = %format!("{e:#}"), "cannot walk the persistent tree");
             return;
@@ -393,7 +411,7 @@ fn move_non_patch_av(
         .iter()
         .map(|r| girpr_persistent_plan::placement::rel_key(r))
         .collect();
-    for entry in WalkDir::new(&root).into_iter().filter_map(|e| e.ok()) {
+    for entry in WalkDir::new(&walk_root).into_iter().filter_map(|e| e.ok()) {
         if !entry.file_type().is_file() {
             continue;
         }
@@ -439,7 +457,7 @@ fn move_non_patch_av(
         if !ctx.path_scope.is_visible(&dest_rel) {
             continue;
         }
-        let Ok(dest) = join(game_dir, &dest_rel) else {
+        let Ok(dest) = join(game_dir, path_root, &dest_rel) else {
             continue;
         };
         match move_file(path, &dest) {
@@ -512,8 +530,17 @@ fn clear_readonly_before_delete(path: &Path) {
     }
 }
 
-fn join(game_dir: &Path, rel: &str) -> anyhow::Result<PathBuf> {
-    util::contained_join(game_dir, rel).with_context(|| format!("resolve {rel}"))
+fn join(game_dir: &Path, root: Option<&util::PathRoot>, rel: &str) -> anyhow::Result<PathBuf> {
+    // Both forms run the full lexical check and the filesystem containment
+    // check; the root only caches the base and parent resolutions, with a
+    // cached parent re-checked against the live tree on every hit. That
+    // keeps a directory created or swapped for a link between two joins
+    // here from being vouched for by an earlier resolution.
+    let joined = match root {
+        Some(root) => root.join(rel),
+        None => util::contained_join(game_dir, rel),
+    };
+    joined.with_context(|| format!("resolve {rel}"))
 }
 
 /// The cleaned `/` rel of an on-disk path, or an error when the path is not
@@ -963,6 +990,7 @@ mod tests {
         move_non_patch_av(
             &ctx,
             dir.as_ref(),
+            None,
             "GenshinImpact_Data/Persistent",
             "GenshinImpact_Data/StreamingAssets",
             &state,
@@ -995,9 +1023,12 @@ mod tests {
         std::fs::write(&src, b"stranded").unwrap();
         std::fs::write(&dest, b"old").unwrap();
         let ctx = crate::test_support::ctx_default(dir.as_ref().to_path_buf());
+        // Through one cached root, as the execute half calls it.
+        let root = crate::util::PathRoot::new(dir.as_ref()).unwrap();
         move_non_patch_av(
             &ctx,
             dir.as_ref(),
+            Some(&root),
             "GenshinImpact_Data/Persistent",
             "GenshinImpact_Data/StreamingAssets",
             &state,
@@ -1051,6 +1082,7 @@ mod tests {
             move_non_patch_av(
                 &ctx,
                 dir.as_ref(),
+                None,
                 "GenshinImpact_Data/Persistent",
                 "GenshinImpact_Data/StreamingAssets",
                 &state,
@@ -1183,7 +1215,12 @@ mod tests {
         std::fs::write(streaming.join("ctable.dat"), &data).unwrap();
         std::fs::write(streaming.join("ctable_streaming.dat"), b"stale").unwrap();
 
-        prerequisites(dir.as_ref(), "GenshinImpact.exe").unwrap();
+        // One cached root serves both passes, and the tree creation in
+        // between: the `Persistent` tree does not exist when the root (and
+        // its first parent resolutions) is built, and the second pass reuses
+        // the same root after the first pass created it.
+        let root = crate::util::PathRoot::new(dir.as_ref()).unwrap();
+        prerequisites(dir.as_ref(), Some(&root), "GenshinImpact.exe").unwrap();
         assert_eq!(
             std::fs::read(streaming.join("ctable_streaming.dat")).unwrap(),
             data,
@@ -1200,7 +1237,7 @@ mod tests {
         let target = streaming.join("ctable_streaming.dat");
         girpr_tempdir::test_support::set_mtime(&target, old);
         let recorded = std::fs::metadata(&target).unwrap().modified().unwrap();
-        prerequisites(dir.as_ref(), "GenshinImpact.exe").unwrap();
+        prerequisites(dir.as_ref(), Some(&root), "GenshinImpact.exe").unwrap();
         assert_eq!(
             std::fs::metadata(&target).unwrap().modified().unwrap(),
             recorded,
