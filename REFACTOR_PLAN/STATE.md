@@ -157,7 +157,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | SW-1 | After checkpoint 4 | done | Zero build/clippy/doc warnings over the workspace (54 packages, fresh recompile); full nextest 2730 passed, 8 skipped; no commits |
 | SW-2 | After checkpoint 8 | done | Zero build/clippy/doc warnings over the workspace (50 packages, fresh clean build); full nextest 2734 passed, 8 skipped; no commits |
 | SW-3 | After checkpoint 14 | done | Zero build/clippy/doc warnings (50 packages); 6 private-items doc links fixed doc-only; full nextest 2734 passed, 8 skipped |
-| SW-4 | After checkpoint 19 | pending | |
+| SW-4 | After checkpoint 19 | done | Zero warnings all gates incl. private-items doc and per-crate all-features (51 packages); one test-only temp-guard leak fix committed and verified; full nextest 2748 passed |
 | SW-5 | After checkpoint 25 | pending | |
 | SW-F | Final (checkpoint 32 / follow-ups phase) | pending | |
 
