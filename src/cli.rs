@@ -603,7 +603,7 @@ impl Args {
             Some(fp) => &fp.audio,
             None => &self.audio,
         };
-        let (audio, _saw_none) = parse_audio_selection(audio_input)?;
+        let audio = parse_audio_selection(audio_input)?;
         // No `--audio` at all -> autodetect (keep scan file, else en-us).
         // `--audio none` alone -> explicit game-only (empty set, overwrites
         // scan file).
@@ -833,12 +833,11 @@ fn validate_recorded_consistency(
 /// token primitive in `girpr-audio-language` deliberately leaves trimming to
 /// the caller, and this is that caller), so a padded value means what it
 /// looks like it means; a value that is still unknown after trimming is
-/// refused by the name it was typed under. Returns `(set, saw_none)`.
-/// `none` is the game-only sentinel and is handled separately from
-/// [`normalize_audio_lang`] so it is never confused with an unknown language
-/// code. The second element only feeds logging; the game-only/empty-set
-/// decision is already visible in `set.is_empty()`.
-pub fn parse_audio_selection(values: &[String]) -> Result<(HashSet<String>, bool)> {
+/// refused by the name it was typed under. `none` is the game-only sentinel
+/// and is handled separately from [`normalize_audio_lang`] so it is never
+/// confused with an unknown language code: it yields the empty set, and
+/// mixing it with language codes is refused.
+pub fn parse_audio_selection(values: &[String]) -> Result<HashSet<String>> {
     let mut audio = HashSet::new();
     let mut saw_none = false;
     for a in values {
@@ -856,7 +855,7 @@ pub fn parse_audio_selection(values: &[String]) -> Result<(HashSet<String>, bool
     if saw_none && !audio.is_empty() {
         bail!("--audio none cannot be mixed with language codes");
     }
-    Ok((audio, saw_none))
+    Ok(audio)
 }
 
 /// `true` for the game-only sentinel (`--audio none`, case-insensitive and
@@ -888,7 +887,7 @@ mod tests {
     use clap::CommandFactory;
     use clap::error::ErrorKind;
 
-    fn sel(values: &[&str]) -> Result<(HashSet<String>, bool)> {
+    fn sel(values: &[&str]) -> Result<HashSet<String>> {
         let owned: Vec<String> = values.iter().map(|s| s.to_string()).collect();
         parse_audio_selection(&owned)
     }
@@ -931,14 +930,15 @@ mod tests {
 
     #[test]
     fn selection_is_deduped_and_none_is_game_only() {
-        let (set, saw_none) = sel(&["zh-cn", "chinese", "ja-jp"]).unwrap();
-        assert!(!saw_none);
+        let set = sel(&["zh-cn", "chinese", "ja-jp"]).unwrap();
         assert_eq!(set.len(), 2);
         assert!(set.contains("zh-cn") && set.contains("ja-jp"));
 
-        let (set, saw_none) = sel(&["none"]).unwrap();
-        assert!(saw_none);
-        assert!(set.is_empty());
+        let set = sel(&["none"]).unwrap();
+        assert!(
+            set.is_empty(),
+            "the none sentinel selects no audio language"
+        );
     }
 
     #[test]
@@ -966,16 +966,14 @@ mod tests {
                 Some(want.to_string()),
                 "{padded:?}"
             );
-            let (set, saw_none) = sel(&[padded]).unwrap();
-            assert!(!saw_none, "{padded:?}");
+            let set = sel(&[padded]).unwrap();
             assert_eq!(set.len(), 1, "{padded:?}");
             assert!(set.contains(want), "{padded:?}");
         }
 
         for padded in [" none", "NONE ", "\tnone\n", " NoNe "] {
             assert!(is_audio_none(padded), "{padded:?}");
-            let (set, saw_none) = sel(&[padded]).unwrap();
-            assert!(saw_none, "{padded:?}");
+            let set = sel(&[padded]).unwrap();
             assert!(set.is_empty(), "{padded:?}");
         }
 
