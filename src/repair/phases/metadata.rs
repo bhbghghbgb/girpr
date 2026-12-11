@@ -3,7 +3,7 @@
 //! Four HYP calls: `getGameConfigs` and `getGameBranches` run as one
 //! wave, then `getBuild(latest)` and `getBuild(local, best-effort)` as another,
 //! while the local files are read in parallel. The deprecated-file list is *not*
-//! fetched here: `repair::plan_phase` fetches it (for a run that reaches the
+//! fetched here: `repair::plan::plan_phase` fetches it (for a run that reaches the
 //! post-phase or a dry run) and passes it to the post-phase.
 //!
 //! The audio selection is resolved here rather than in step 1 because it needs

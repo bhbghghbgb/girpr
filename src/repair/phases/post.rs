@@ -577,7 +577,7 @@ pub enum PostOutcome {
 /// it survives a cleanup.
 ///
 /// All names were normalised to the `/` form before they entered the list —
-/// the legacy list in `repair::fetch_deprecated`, the patch-build deletes in
+/// the legacy list in `repair::plan::fetch_deprecated`, the patch-build deletes in
 /// `girpr_fetch::sophon::fetch_patch_deletes` — so this gate and the
 /// `contained_join` sink below see one spelling.
 ///
