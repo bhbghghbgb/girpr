@@ -139,20 +139,20 @@ enum ExistingTarget {
     /// Both files hold the same bytes: the destination is already correct
     /// and the source is a duplicate.
     Identical,
-    /// The sizes differ, or the sizes match and the digests do not.
+    /// The sizes differ, or the sizes match and the bytes do not.
     Different,
     /// The destination exists as a file but the comparison itself failed
-    /// (an unreadable source stat, a hashing read error): unproven bytes
+    /// (an unreadable source stat, a comparison read error): unproven bytes
     /// must not replace it either.
     Unverifiable(String),
 }
 
 /// Compare `target`, when a file already sits there, with `src`.
 ///
-/// Size first — a length mismatch settles it without a read — then the
-/// whole-file MD5, the identity every other verified byte in the install is
-/// judged by. Only an existing file is read at all, so the ordinary move
-/// into an empty destination pays one stat.
+/// Size first — a length mismatch settles it without a read — then a
+/// streamed byte compare that stops at the first differing piece. Only an
+/// existing file is read at all, so the ordinary move into an empty
+/// destination pays one stat.
 fn existing_target(src: &Path, target: &Path) -> ExistingTarget {
     let target_meta = match std::fs::metadata(target) {
         Ok(m) => m,
@@ -169,13 +169,10 @@ fn existing_target(src: &Path, target: &Path) -> ExistingTarget {
     if src_meta.len() != target_meta.len() {
         return ExistingTarget::Different;
     }
-    match (
-        util::md5::md5_file_digest(src),
-        util::md5::md5_file_digest(target),
-    ) {
-        (Ok(a), Ok(b)) if a == b => ExistingTarget::Identical,
-        (Ok(_), Ok(_)) => ExistingTarget::Different,
-        (Err(e), _) | (_, Err(e)) => ExistingTarget::Unverifiable(format!("{e:#}")),
+    match util::files_equal(src, target) {
+        Ok(true) => ExistingTarget::Identical,
+        Ok(false) => ExistingTarget::Different,
+        Err(e) => ExistingTarget::Unverifiable(e.to_string()),
     }
 }
 
@@ -1242,6 +1239,70 @@ mod tests {
         assert_eq!(
             std::fs::read(&src).unwrap(),
             b"stale cache!",
+            "the differing cache source is left in place"
+        );
+        assert!(
+            !renamed.get(),
+            "the refused overwrite never reaches the rename"
+        );
+        assert!(
+            !copied.get(),
+            "the refused overwrite never reaches the copy"
+        );
+        assert!(
+            logs.contains("destination exists with different bytes")
+                && logs.contains("audio cache -> res")
+                && logs.contains("moved=0")
+                && logs.contains("kept=1"),
+            "the refusal is warned about and reported as kept: {logs}"
+        );
+    }
+
+    /// A cache file that differs from the res file at its destination only
+    /// in its last byte — past the first comparison piece — must not
+    /// overwrite it either: the comparison reads to the end before it can
+    /// call the bytes the same.
+    #[test]
+    fn a_cache_file_differing_only_in_its_last_byte_does_not_overwrite_an_existing_res_file() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_audio_move", "differing_last_byte");
+        let base = &*dir;
+        std::fs::create_dir_all(base.join("Audio/cache")).unwrap();
+        std::fs::create_dir_all(base.join("Audio/res")).unwrap();
+        let src = base.join("Audio/cache/a.pck");
+        let target = base.join("Audio/res/a.pck");
+        let target_bytes = vec![0x5au8; 600_000];
+        let mut src_bytes = target_bytes.clone();
+        *src_bytes.last_mut().unwrap() ^= 0xff;
+        std::fs::write(&src, &src_bytes).unwrap();
+        std::fs::write(&target, &target_bytes).unwrap();
+
+        let renamed = std::cell::Cell::new(false);
+        let copied = std::cell::Cell::new(false);
+        let logs = logs_of(|| {
+            move_audio_cache_with(
+                base,
+                &config("Audio/cache", "Audio/res"),
+                &PathScope::default(),
+                false,
+                |_, _| {
+                    renamed.set(true);
+                    Err(std::io::Error::other("injected rename refusal"))
+                },
+                |from, to| {
+                    copied.set(true);
+                    std::fs::copy(from, to)
+                },
+            )
+        });
+
+        assert_eq!(
+            std::fs::read(&target).unwrap(),
+            target_bytes,
+            "the existing res file keeps its verified bytes"
+        );
+        assert_eq!(
+            std::fs::read(&src).unwrap(),
+            src_bytes,
             "the differing cache source is left in place"
         );
         assert!(
