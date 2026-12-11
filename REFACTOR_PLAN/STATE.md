@@ -58,6 +58,9 @@ commit references, spawning-mechanism notes, or machine-local data
   observations.rs/persistent_exec.rs/stale_sweep.rs are next touched.
   Dropped at that review: Args endpoint flatten, ModeFlags substruct,
   Summary typed setters (gate evidence stands).
+- Task 38 also absorbs trimming open.rs's module docs (still describes
+  records/bound/adoption as if in-file after the split into
+  open/{registries,retain,meta}.rs).
 - Opportunistic doc absorption: fast-resume lib doc still says an edit
   "leaves redb and postcard cached" (now via the redb-batch leaf);
   one-line touch-up at any future fast-resume doc pass, else drop.
@@ -100,7 +103,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 25 | God-struct conversions and long parameter lists | F5 | done | Reviewed; all gate verdicts confirmed, one doc fix in review |
 | 26 | Shared redb batched-write leaf for fast-resume and girsync-cache | F2 | done | Reviewed; equivalence verified row-by-row, three small fixes in review |
 | 27 | Split capture test-support by concern | F7 | done | Reviewed and accepted as-is; public surface identical, bundle-key change safe |
-| 28 | Split sync-cache open.rs registries from init | F7 | pending review | Move-only split done (registries/retain/meta); suites identical |
+| 28 | Split sync-cache open.rs registries from init | F7 | done | Reviewed and accepted as-is; visibility surface unchanged |
 | 29 | Restructure capture emit/index.rs | F7 | pending | Move-only |
 | 30 | Delete the redundant AppendFile wrapper; hash Sink consistency | F7 | pending | |
 | 31 | Shared log-initialization skeleton in the log leaf | F7 | pending | Log bytes are contract |
@@ -137,7 +140,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 18 | 25 | done | Partial-by-gate outcome accepted; stopped sub-items recorded in standing notes |
 | 19 | 26 | done | Extraction accepted after reviewer fixes; timing/bytes preserved |
 | 20 | 27 | done | Accepted with no fix commits; SW-4 guard fix also verified in this review |
-| 21 | 28 | pending | Move-only split |
+| 21 | 28 | done | Accepted with no fix commits; test counts reconcile 39 |
 | 22 | 29 | pending | Move-only restructure |
 | 23 | 30 | pending | Small print |
 | 24 | 31 | pending | API refactor across three programs |
