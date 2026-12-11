@@ -42,7 +42,7 @@ use std::sync::Arc;
 use girpr_chunk_cost::projected_download_bytes;
 use serde::{Deserialize, Serialize};
 
-use crate::http::{ApiError, Fetcher, Kind};
+use crate::http::{Fetcher, Kind};
 use crate::hyp::types::{Download, join};
 use crate::manifest::CapturedManifest;
 use chunks::{FilePair, Reference, Set, Want};
