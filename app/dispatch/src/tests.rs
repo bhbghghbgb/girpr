@@ -29,7 +29,7 @@ use rsa::{
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::Write;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 const SAMPLES: &str = "../../../tests/fixtures/persistent_inputs/samples/";
@@ -1434,19 +1434,138 @@ impl BytesFetcher for SlowFetcher {
 const MASTER: &str = crate::metadata::MASTER_URL;
 const STAMP: &str = crate::metadata::STAMP_URL;
 
+/// A gate GETs wait at until the test has seen the arrivals it expects,
+/// so overlap is read from the arrival count instead of elapsed time.
+/// Plain std synchronization because the fetcher seam is synchronous; the
+/// timeout in `wait_for_arrivals` only guards against a missing arrival
+/// hanging the test.
+struct FetchGate {
+    state: Mutex<FetchGateState>,
+    changed: Condvar,
+}
+
+struct FetchGateState {
+    arrived: usize,
+    released: bool,
+}
+
+impl FetchGate {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(FetchGateState {
+                arrived: 0,
+                released: false,
+            }),
+            changed: Condvar::new(),
+        }
+    }
+
+    fn enter(&self) {
+        let mut state = self.state.lock().expect("fetch gate");
+        state.arrived += 1;
+        self.changed.notify_all();
+        while !state.released {
+            state = self.changed.wait(state).expect("fetch gate");
+        }
+    }
+
+    fn wait_for_arrivals(&self, want: usize, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut state = self.state.lock().expect("fetch gate");
+        loop {
+            if state.arrived >= want {
+                return true;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            let (guard, _) = self
+                .changed
+                .wait_timeout(state, deadline - now)
+                .expect("fetch gate");
+            state = guard;
+        }
+    }
+
+    fn arrived(&self) -> usize {
+        self.state.lock().expect("fetch gate").arrived
+    }
+
+    fn release(&self) {
+        let mut state = self.state.lock().expect("fetch gate");
+        state.released = true;
+        self.changed.notify_all();
+    }
+}
+
+/// A fetcher whose GETs wait at the gate before answering. It records the
+/// URLs it saw, like `SlowFetcher`.
+struct GatedFetcher {
+    gate: FetchGate,
+    calls: Mutex<Vec<String>>,
+}
+
+impl GatedFetcher {
+    fn new() -> Self {
+        Self {
+            gate: FetchGate::new(),
+            calls: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().expect("call journal").clone()
+    }
+}
+
+impl BytesFetcher for GatedFetcher {
+    fn get(&self, url: &str) -> std::result::Result<Vec<u8>, DispatchError> {
+        self.calls
+            .lock()
+            .expect("call journal")
+            .push(url.to_owned());
+        self.gate.enter();
+        Ok(url.as_bytes().to_vec())
+    }
+}
+
 #[test]
 fn prefetching_fetcher_overlaps_master_and_stamp() {
-    let inner = Arc::new(SlowFetcher::new(Duration::from_millis(200)));
-    let fetcher = PrefetchingFetcher::new(Arc::clone(&inner));
+    let inner = Arc::new(GatedFetcher::new());
+    let fetcher = Arc::new(PrefetchingFetcher::new(Arc::clone(&inner)));
     let start = Instant::now();
-    let master = fetcher.get(MASTER).expect("master bytes");
+    // The master GET runs on its own thread because it blocks at the gate
+    // until the stamp arrival is observed. This thread waits for both
+    // arrivals, then releases the gate unconditionally — before joining or
+    // asserting — so a missing arrival cannot hang the test. Reaching two
+    // arrivals while both GETs are still held is the overlap proof: with
+    // no prefetch the master GET would sit at the gate alone and the wait
+    // would time out. The wall bound is a loose backstop: gated GETs
+    // answer at once after release, so a multi-second total would mean
+    // the wrapper serialized or stalled somewhere after arrival.
+    let (both_arrived, at_gate, master) = std::thread::scope(|scope| {
+        let master_fetcher = Arc::clone(&fetcher);
+        let master = scope.spawn(move || master_fetcher.get(MASTER));
+        let both_arrived = inner.gate.wait_for_arrivals(2, Duration::from_secs(5));
+        let at_gate = inner.gate.arrived();
+        inner.gate.release();
+        let master = master.join().expect("master thread");
+        (both_arrived, at_gate, master)
+    });
+    let master = master.expect("master bytes");
     let stamp = fetcher.get(STAMP).expect("stamp bytes");
     let wall = start.elapsed();
+    assert!(
+        both_arrived,
+        "both GETs arrived at the gate together (only {at_gate} arrived)"
+    );
+    assert_eq!(at_gate, 2, "both GETs were held at the gate at once");
     assert_eq!(master, MASTER.as_bytes());
     assert_eq!(stamp, STAMP.as_bytes());
     assert!(
-        wall < Duration::from_millis(350),
-        "two 200 ms GETs should overlap: {wall:?}"
+        wall < Duration::from_secs(5),
+        "loose backstop only: the released GETs should settle promptly: {wall:?}"
     );
     let mut calls = inner.calls();
     calls.sort_unstable();
