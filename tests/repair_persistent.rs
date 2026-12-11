@@ -160,7 +160,8 @@ async fn three_manifests_are_listed_in_plan_out_without_writes() {
     let mock = MockServer::start(build_fixture(), MockOpts::default()).await;
     let server = manifest_server(RES);
     let dir = temp_dir("persistent_plan_out");
-    let out = temp_dir("persistent_plan_out_doc").join("plan.json");
+    let out_dir = temp_dir("persistent_plan_out_doc");
+    let out = out_dir.join("plan.json");
     let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
     flagged(&mut ctx, dispatch_for(&server, RES));
     ctx.print_plan = true;
@@ -420,7 +421,8 @@ async fn scan_exclusion_is_visible_in_plan_out() {
     let server = manifest_server(RES);
     let dir = temp_dir("persistent_scan_exclusion");
     write_intact_fixture_rows(&dir);
-    let out = temp_dir("persistent_scan_exclusion_doc").join("plan.json");
+    let out_dir = temp_dir("persistent_scan_exclusion_doc");
+    let out = out_dir.join("plan.json");
     let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
     flagged(&mut ctx, dispatch_for(&server, RES));
     ctx.plan_out = Some(out.clone());
