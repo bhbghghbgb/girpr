@@ -979,6 +979,70 @@ enum Inplace {
     Unavailable(String),
 }
 
+/// Which write ceiling refused a charge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum WriteChargeRefusal {
+    /// The live (`--max-write-bytes`) ceiling refused the reservation:
+    /// nothing was committed.
+    Live,
+    /// The verified (`--max-verified-write-bytes`) ceiling was crossed by
+    /// the settle. The settle committed — that is how the crossing was
+    /// measured — so whether the settled figure stands or is given back
+    /// is decided by the caller, on whether any byte landed.
+    Verified,
+}
+
+/// The write-meter charge for bytes about to land in the install, or
+/// that have landed.
+///
+/// Both write figures are charged on purpose (see [`note_write`]): the
+/// live figure is reserved before the bytes land so `--max-write-bytes`
+/// bounds the disk under `--jobs N`, and the settled figure is noted
+/// after the bytes' source passed its gate so the reported figure stays
+/// a function of the input state. [`WriteCharge::reserve`] and
+/// [`WriteCharge::settle`] keep those two moments separate, for callers
+/// whose bytes land between them.
+///
+/// A refusal trips the matching hard stop here, whichever moment it
+/// refuses. What the refusal *says* is the caller's: each surface names
+/// the ceiling in its own words.
+pub(super) struct WriteCharge {
+    summary: Arc<Summary>,
+}
+
+impl WriteCharge {
+    pub(super) fn new(summary: Arc<Summary>) -> Self {
+        Self { summary }
+    }
+
+    /// Reserve `n` live bytes, before they land.
+    ///
+    /// On refusal nothing is committed and the write hard stop trips, so
+    /// no further file is queued behind the ceiling. The caller reports
+    /// the refusal.
+    pub(super) fn reserve(&self, n: u64) -> Result<(), WriteChargeRefusal> {
+        if self.summary.reserve_write_bytes(n) {
+            return Ok(());
+        }
+        self.summary.stop_writes();
+        Err(WriteChargeRefusal::Live)
+    }
+
+    /// Note `n` settled bytes, for a source that passed its gate.
+    ///
+    /// The settle commits either way — the caller asked after the bytes
+    /// landed, and the reported figure counts them — and a crossing
+    /// trips the verified-write hard stop. Whether a committed settle
+    /// is given back is the caller's: bytes that landed keep it.
+    pub(super) fn settle(&self, n: u64) -> Result<(), WriteChargeRefusal> {
+        if self.summary.note_write_bytes(n) {
+            return Ok(());
+        }
+        self.summary.stop(StoppedBy::VerifiedWrite);
+        Err(WriteChargeRefusal::Verified)
+    }
+}
+
 /// A write that passed its gate.
 ///
 /// The bytes are counted twice, on purpose. The run's **settled** figure is
@@ -998,8 +1062,12 @@ enum Inplace {
 /// caller's.
 fn note_write(ctx: &FileCtx, writes: &mut FileWrites, n: u64) -> Result<()> {
     writes.settled += n;
-    if !ctx.summary.note_write_bytes(n) {
-        ctx.summary.stop(StoppedBy::VerifiedWrite);
+    // The bytes have landed, so a verified refusal keeps the settle it
+    // committed: the caller here only reports it.
+    if WriteCharge::new(Arc::clone(&ctx.summary))
+        .settle(n)
+        .is_err()
+    {
         tracing::warn!(
             limit = ?ctx.summary.max_verified_write_bytes(),
             have = ctx.summary.write.settled(),
@@ -1020,10 +1088,12 @@ fn note_write(ctx: &FileCtx, writes: &mut FileWrites, n: u64) -> Result<()> {
 /// already correct in it stays correct: the next run re-verifies and
 /// continues.
 fn reserve_write(ctx: &FileCtx, n: u64) -> Result<()> {
-    if ctx.summary.reserve_write_bytes(n) {
+    if WriteCharge::new(Arc::clone(&ctx.summary))
+        .reserve(n)
+        .is_ok()
+    {
         return Ok(());
     }
-    ctx.summary.stop_writes();
     tracing::warn!(
         limit = ?ctx.summary.max_write_bytes(),
         have = ctx.summary.write.live(),
@@ -1547,5 +1617,45 @@ mod tests {
             ),
             "the persistent wording is unchanged: {logs}"
         );
+    }
+
+    /// Reserve and settle keep their separate moments: a reservation
+    /// moves only the live figure, a settle only the settled one, and a
+    /// verified refusal leaves the settle it committed — the bytes
+    /// landed — while tripping its stop.
+    #[test]
+    fn a_reserve_and_a_settle_move_only_their_own_write_figure() {
+        let mut plain = Summary::new();
+        plain.set_verified_write_limit(Some(4));
+        let summary = Arc::new(plain);
+        let charge = WriteCharge::new(Arc::clone(&summary));
+
+        assert_eq!(charge.reserve(8), Ok(()));
+        assert_eq!(summary.write.live(), 8);
+        assert_eq!(summary.write.settled(), 0);
+
+        assert_eq!(charge.settle(8), Err(WriteChargeRefusal::Verified));
+        assert_eq!(
+            summary.write.settled(),
+            8,
+            "a settle after landing keeps the bytes it counted"
+        );
+        assert_eq!(summary.write.live(), 8);
+        assert_eq!(summary.stopped_by(), StoppedBy::VerifiedWrite);
+    }
+
+    /// A refused reservation commits nothing on either figure and trips
+    /// the write stop, so no later file queues behind the ceiling.
+    #[test]
+    fn a_refused_reservation_commits_nothing_and_trips_the_write_stop() {
+        let mut plain = Summary::new();
+        plain.set_write_limit(Some(4));
+        let summary = Arc::new(plain);
+        let charge = WriteCharge::new(Arc::clone(&summary));
+
+        assert_eq!(charge.reserve(8), Err(WriteChargeRefusal::Live));
+        assert_eq!(summary.write.live(), 0);
+        assert_eq!(summary.write.settled(), 0);
+        assert_eq!(summary.stopped_by(), StoppedBy::Write);
     }
 }
