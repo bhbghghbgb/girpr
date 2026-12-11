@@ -130,7 +130,7 @@ gircap-http = { path = "http" }
 # no program crate and invokes no binary (docs/00-spec.md §2).
 gircap-hash = { path = "hash" }
 clap = { workspace = true, features = ["derive"] }
-# Derive `Display`/`Error` for the three error types instead of hand-writing
+# Derive `Display`/`Error` for the error types instead of hand-writing
 # them; the format strings are unchanged. Already in the workspace lockfile.
 thiserror = { workspace = true }
 # The clamped exponential retry schedule, the sleep hook and the policy-free
