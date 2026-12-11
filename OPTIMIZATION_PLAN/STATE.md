@@ -14,7 +14,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 4 | [R8](tasks/R8-purge-double-sort.md) | done | |
 | 5 | [R1](tasks/R1-persistent-hotfix-io.md) | pending review | |
 | 6 | [R6](tasks/R6-contained-join-root-reuse.md) | pending review | |
-| 7 | [R7](tasks/R7-check-only-persistent-parallel.md) | todo | |
+| 7 | [R7](tasks/R7-check-only-persistent-parallel.md) | pending review | |
 | 8 | [B1](tasks/B1-reqwest-features.md) | todo | |
 | 9 | [B2](tasks/B2-prost-generated-code.md) | todo | |
 | 10 | [B4a](tasks/B4a-async-trait-and-tracing-attrs.md) | todo | |
