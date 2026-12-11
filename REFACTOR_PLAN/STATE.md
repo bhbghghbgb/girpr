@@ -54,7 +54,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 17 | Split repair/file/temp.rs | F3 | done | Reviewed and accepted as-is; fixtures genuinely shared, seam untouched |
 | 18 | Split repair/file/inplace.rs | F3 | done | Reviewed and accepted as-is; pin no-edit claims verified by exact filters |
 | 19 | Split repair/phases/post.rs | F3 | done | Reviewed and accepted as-is; third stale_sweep module justified |
-| 20 | Extract the large-function sections in jobs, cli, metadata | F3 | pending review | Five sections extracted; endpoint sections not redone |
+| 20 | Extract the large-function sections in jobs, cli, metadata | F3 | done | Reviewed and accepted as-is; all adaptations confirmed behavior-preserving |
 | 21 | Named types for fetched manifests and endpoint pairs | F5 | pending | |
 | 22 | Canonical audio-code newtype | F5 | pending | |
 | 23 | Enums for the stringly status vocabularies | F5 | pending | Keep the `stopped=` SUMMARY string at the emit boundary |
@@ -92,7 +92,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 11 | 17 | done | Accepted with no fix commits; panic-audit site correct |
 | 12 | 18 | done | Accepted with no fix commits; fixture counts reconcile |
 | 13 | 19 | done | Accepted with no fix commits; fixtures recount correct |
-| 14 | 20 | pending | Section extractions |
+| 14 | 20 | done | Accepted with no fix commits |
 | 15 | 21 | pending | Cross-file named types |
 | 16 | 22 | pending | API newtype |
 | 17 | 23–24 | pending | Small API refactors |
@@ -152,4 +152,4 @@ commit references, spawning-mechanism notes, or machine-local data
 | FU-23 | 16 | If core session tests are ever split, give the nine genuinely shared fixtures (write_stamped, meta, dispatch, owners, recorder, dummy_snapshot, observations, identity, verified) a dedicated cfg(test) module instead of pub(crate) helpers in the core tests | open |
 | FU-24 | 17 | Repoint the three write_downloaded_chunk references in REPAIR_FLOW (rg recipe, prose, diagram) from temp.rs to temp/sink.rs; optionally bundle docs/04 streaming-writer parenthetical and write_downloaded_chunk '(see the module doc)' nit | open |
 | FU-25 | 18 | Add one header-doc sentence to inplace.rs noting the bounded download window lives in window and step 5's verify/redo tail in verify (matching temp.rs header style) | open |
-| FU-26 | 20 | Optional further section extractions: run_units Repair/Check arms (304 lines remain) and fetch first server wave (159 lines); into_ctx needs none | open |
+| FU-26 | 20 | Optional, low priority: further section extractions in run_units arms and fetch first wave, only if touching those functions for other reasons; into_ctx needs none | open |
