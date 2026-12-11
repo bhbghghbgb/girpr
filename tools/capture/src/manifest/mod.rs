@@ -431,7 +431,7 @@ pub async fn capture(
     if let Some(problem) = crate::paths::field_component_problem(matching_field) {
         return Err(ApiError::shape(
             "matching_field",
-            format!("manifest field {problem}"),
+            ManifestError::InvalidMatchingField { problem },
         ));
     }
     let declared = build.manifest_for(matching_field)?;
@@ -447,12 +447,10 @@ pub async fn capture(
     if !hash::is_zstd(&fetched.body) {
         return Err(ApiError::shape(
             &url,
-            format!(
-                "{} bytes do not begin with the zstd magic {:?}, though the API declared \
-                 compression=1",
-                fetched.body.len(),
-                &fetched.body[..fetched.body.len().min(4)],
-            ),
+            ManifestError::ArchiveNotZstd {
+                len: fetched.body.len(),
+                magic: fetched.body[..fetched.body.len().min(4)].to_vec(),
+            },
         ));
     }
     // The declared sizes, as strings, beside what was actually fetched.
@@ -478,10 +476,10 @@ pub async fn capture(
         // bundle is wrong, and a reader cannot tell which.
         return Err(ApiError::shape(
             &url,
-            format!(
-                "declared compressed_size is {want} but {n} bytes arrived",
-                n = fetched.body.len()
-            ),
+            ManifestError::DeclaredCompressedSizeMismatch {
+                declared: want,
+                arrived: fetched.body.len() as u64,
+            },
         ));
     }
     if let Some(want) = declared_uncompressed
@@ -489,10 +487,10 @@ pub async fn capture(
     {
         return Err(ApiError::shape(
             &url,
-            format!(
-                "declared uncompressed_size is {want} but the archive decompresses to {n} bytes",
-                n = decompressed.len()
-            ),
+            ManifestError::DeclaredUncompressedSizeMismatch {
+                declared: want,
+                decompressed: decompressed.len() as u64,
+            },
         ));
     }
 
@@ -652,26 +650,9 @@ fn validate_entry_paths(
     if problems.is_empty() {
         return Ok(());
     }
-    // The message is for an operator, not an archive: name enough to act on and
-    // count the rest. The full list, up to the document's own cap, is in the
-    // rejection document.
-    const SHOWN: usize = 8;
-    let mut message = problems
-        .iter()
-        .take(SHOWN)
-        .map(|p| brief(p, 240))
-        .collect::<Vec<_>>()
-        .join("; ");
-    if problems.len() > SHOWN {
-        message.push_str(&format!("; and {} more", problems.len() - SHOWN));
-    }
     Err(ApiError::shape(
         context,
-        format!(
-            "{} refused name{}: {message}",
-            problems.len(),
-            if problems.len() == 1 { "" } else { "s" }
-        ),
+        ManifestError::refused_names(problems),
     ))
 }
 
@@ -874,11 +855,10 @@ pub fn verify(m: &CapturedManifest, tag: &str, field: &str) -> Result<(), Failur
             &format!("verify the {tag} {field} manifest"),
             &ApiError::shape(
                 tag,
-                format!(
-                    "decompressed md5 matches checksum: {}, checksum matches id suffix: {}",
-                    m.meta.verified.decompressed_md5_matches_checksum,
-                    m.meta.verified.checksum_matches_id_suffix
-                ),
+                ManifestError::ChecksumNotVerified {
+                    decompressed_md5_matches: m.meta.verified.decompressed_md5_matches_checksum,
+                    checksum_matches_id_suffix: m.meta.verified.checksum_matches_id_suffix,
+                },
             ),
         ));
     }
@@ -888,10 +868,11 @@ pub fn verify(m: &CapturedManifest, tag: &str, field: &str) -> Result<(), Failur
             &format!("reconcile the {tag} {field} manifest"),
             &ApiError::shape(
                 tag,
-                v.iter()
-                    .map(|(n, d, a)| format!("{n}: declared {d:?}, decoded {a}"))
-                    .collect::<Vec<_>>()
-                    .join("; "),
+                ManifestError::reconcile_mismatch(
+                    v.into_iter()
+                        .map(|(n, d, a)| (n.to_string(), d, a))
+                        .collect(),
+                ),
             ),
         ));
     }

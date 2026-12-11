@@ -24,7 +24,7 @@ use crate::failure::{Failure, apierr};
 use crate::http::{ApiError, Fetcher};
 use crate::hyp::GetBuild;
 
-use super::{CapturedManifest, verify};
+use super::{CapturedManifest, ManifestError, verify};
 
 /// One manifest a run needs.
 #[derive(Debug, Clone)]
@@ -92,14 +92,7 @@ pub fn pair_sides<'a, T>(pair: &'a [T], what: &str) -> Result<(&'a T, &'a T), Fa
         (Some(old), Some(new)) => Ok((old, new)),
         _ => Err(apierr(
             "the manifest pair",
-            &ApiError::shape(
-                what,
-                format!(
-                    "the pair has {} entr{}; both builds are needed",
-                    pair.len(),
-                    if pair.len() == 1 { "y" } else { "ies" }
-                ),
-            ),
+            &ApiError::shape(what, ManifestError::pair_too_short(pair.len())),
         )),
     }
 }
