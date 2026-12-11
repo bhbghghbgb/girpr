@@ -1,0 +1,29 @@
+[package]
+name = "girpr-redb-batch"
+version.workspace = true
+edition.workspace = true
+# Built with the stable Rust toolchain selected at the workspace root.
+description = "The shared batched-write, row-codec and sidecar-lock mechanics for redb records"
+
+[lib]
+name = "girpr_redb_batch"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+# The database itself. This leaf owns the mechanics both redb records share
+# — batched commits, the marked postcard row framing and the sidecar lock —
+# so the heavy native dependency sits here, below both records, and an edit
+# to either record leaves `redb` cached.
+redb = { workspace = true }
+# The positional row codec. Only the serde-based `to_extend` /
+# `take_from_bytes` helpers are used, so the default heapless/cobs surface
+# is not needed; serde's `std` supplies String/Vec.
+postcard = { workspace = true, default-features = false }
+# Row types derive their serde impls at the call sites; this leaf only
+# needs the traits to move a caller's value to bytes and back.
+serde = { workspace = true, features = ["derive"] }
+# Structured narration from batched commits.
+tracing = { workspace = true }

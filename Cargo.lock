@@ -1445,6 +1445,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "girpr-redb-batch"
+version = "0.1.0"
+dependencies = [
+ "postcard",
+ "redb",
+ "serde",
+ "tracing",
+]
+
+[[package]]
 name = "girpr-repair-plan"
 version = "0.1.0"
 dependencies = [
