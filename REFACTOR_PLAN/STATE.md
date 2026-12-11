@@ -137,7 +137,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 33 | Typed errors for capture assemble | F10 | done | Reviewed and accepted as-is; every Display template audited byte-identical |
 | 34 | Typed errors for capture manifest | F10 | done | Reviewed and accepted as-is; all 7 Display templates audited byte-identical |
 | 35 | Typed errors for capture verify/blobs | F10 | done | Reviewed and accepted as-is; all 40 templates audited byte-identical |
-| 36 | Typed errors for the http/async-join string returns and the app sibling | F10 | pending | |
+| 36 | Typed errors for the http/async-join string returns and the app sibling | F10 | pending review | All sites typed incl. absorbed (a)-(e); shim scenario tests untouched per FU-18 |
 | 37 | Trim repeated rationale in manifests, lib.rs docs, nextest config | F11 | pending | Docs only |
 | 38 | Trim repeated paragraphs and stale archaeology in hot files | F11 | pending | Docs only |
 | 39 | Trim derived markdown to links plus diagram-only content | F11 | pending | Docs only |
