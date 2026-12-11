@@ -112,7 +112,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 29 | Restructure capture emit/index.rs | F7 | done | Reviewed and accepted as-is; pure permutation verified, reorder-over-module justified |
 | 30 | Delete the redundant AppendFile wrapper; hash Sink consistency | F7 | done | Reviewed and accepted as-is; equivalence verified against pre-change code |
 | 31 | Shared log-initialization skeleton in the log leaf | F7 | done | Reviewed; specs verified per program, two small fixes in review |
-| 32 | Reuse the chunk-layout cursor in capture Layout::of | F8, F12 | pending review | Partial by proof: overflow arm delegated; other arms proven non-equivalent, left local |
+| 32 | Reuse the chunk-layout cursor in capture Layout::of | F8, F12 | done | Reviewed and accepted as-is; partial-by-proof stands (materialize sorts by offset, assemble_side does not — verdict unchanged) |
 | 33 | Typed errors for capture assemble | F10 | pending | Display bytes pinned |
 | 34 | Typed errors for capture manifest | F10 | pending | Display bytes pinned |
 | 35 | Typed errors for capture verify/blobs | F10 | pending | Display bytes pinned |
@@ -149,7 +149,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 22 | 29 | done | Accepted with no fix commits; types-module extraction dropped at review (cap) |
 | 23 | 30 | done | Accepted with no fix commits |
 | 24 | 31 | done | Accepted after reviewer fixes; absorbed doc fix landed |
-| 25 | 32 | pending | Careful A11-contract reuse |
+| 25 | 32 | done | Accepted with no fix commits; remainder dropped as proven non-equivalent |
 | 26 | 33 | pending | One typed-error subsystem |
 | 27 | 34 | pending | One typed-error subsystem |
 | 28 | 35 | pending | One typed-error subsystem |
