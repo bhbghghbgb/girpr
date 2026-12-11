@@ -6,108 +6,15 @@
 //! why [`CacheOpen`] is its own enum here rather than a parameter threaded
 //! through [`CacheDb`]'s methods.
 //!
-//! ## A copy is published, not written in place
-//!
-//! A copy is written under a **working name** and is **published** under a
-//! name of the bounded lists only once it is complete. The publish puts the
-//! whole copy under its name — a file copy is linked into place — so a name
-//! of a list never holds half a copy, and a copy that is still being made is
-//! not a member of any list — which is what makes the bound safe to apply at
-//! any moment: it can only ever select a copy that is whole.
-//!
-//! A copy that cannot be linked into place — a file copy on a filesystem
-//! that cannot link one — is renamed onto a name it claims first, and the
-//! name is briefly an empty file until the rename lands. The claim is what
-//! keeps two runs off one name, and a bound cannot tell a claim from a
-//! published copy, so the publish checks that the name still holds *its own*
-//! claim before the copy lands on it and fails loudly when it does not: the
-//! claim can have been taken away and the name taken by another run, and
-//! landing the copy on it would publish it over that run's copy.
-//!
-//! **The check and the rename are two calls.** No portable rename is
-//! conditional on the name holding this run's claim, so the gap between them
-//! is one syscall wide and cannot be closed: a claim taken away in that gap
-//! is still landed on. The gap is only reachable on a filesystem that can
-//! neither link nor lock a file — with a link the publish is atomic and
-//! needs no claim, and with a lock the record below keeps a bound off the
-//! claim until the run opens the folder's cache.
-//!
-//! **The drop is retried, and a lasting failure renames the claim aside.**
-//! A removal that fails transiently is tried again a few times; a removal
-//! that still fails renames the claim under the working prefix instead, so
-//! the empty leftover is never counted as a published copy and is never
-//! the one a bound keeps in place of a whole copy. Only a claim that can
-//! neither be removed nor renamed aside is left under a published prefix,
-//! and that leftover is logged: the publish itself has already failed
-//! loudly by then, so the warning is what stops the leftover name from
-//! being a silent one.
-//!
-//! **The ask and the removal are two calls as well**, and there is no
-//! portable call that removes a claim by what it is rather than by what it
-//! is called, so that gap cannot be closed either.
-//!
-//! The working name is scratch: it goes once the copy is published. A
-//! removal that fails leaves it behind and the run warns about it — the copy
-//! is published and whole either way, so the run does not fail over the
-//! leftover.
-//!
-//! "Finished" and "in flight" are told apart by the name, and the name is
-//! the only thing the bound reads to make that distinction.
-//!
-//! ## A published copy carries a record of its own
-//!
-//! A copy is published **before** the run opens the folder's cache, and that
-//! gap is where a copy can be lost. The run that published it has not taken
-//! the cache's own exclusive lock yet, so another run can be in its run phase
-//! for the folder — and its bound can take the copy away from the run that is
-//! about to report it.
-//!
-//! So a copy is published together with a **record**: a file of its own,
-//! named after the copy, which the publishing run holds an exclusive OS lock
-//! on until it opens the folder's cache. The lock is what says the run is
-//! still in the gap, and the OS releases it when the process ends and when
-//! the process is *killed*, so a record left behind by a dead run is stale
-//! rather than a claim that never expires. There is no age and no lease in
-//! it: either a run holds the record or it does not. The record is an empty
-//! file, because the lock on it is the whole of what it says — there is
-//! nothing in it to read, and nothing in it that could go stale.
-//!
-//! Once the run holds the cache's sidecar lock, that lock is the protection: no
-//! other run is in its run phase for the folder, so no other run's bound can
-//! take the copy. The record has done its work, and it is released.
-//!
-//! A filesystem that cannot lock a file has no records to speak: the copy is
-//! published without one, as it was published before a record existed, and the
-//! run does not fail over a mark it cannot make.
-//!
-//! ## The bound takes the oldest copies it may take
-//!
-//! The bound keeps a folder from accumulating copies: it removes the oldest
-//! ones until the folder holds the number the user asked for. It removes the
-//! **oldest copies it may remove** — a copy a live run is still using, and
-//! the copy the run itself made, are left alone — and neither of those spends
-//! the removal budget. The walk goes on to the next copy in age order, and
-//! that copy may be one of the newest ones, so the bound can take a copy that
-//! is among the newest it keeps and leave an older copy in its place: the
-//! copies a folder keeps are not necessarily its newest. The folder ends
-//! within its bound only while there are enough copies the bound may remove
-//! to make the count up.
-//!
-//! ## A run that opens the cache adopts the copies that were waiting
-//!
-//! A copy is published before the run opens the folder's cache, so the
-//! copies a run published are the ones it is about to report, and the bound
-//! spares them. A run that publishes a copy and never opens the folder's
-//! cache leaves that copy waiting: the next run that opens the folder adopts
-//! it and spares it.
-//!
-//! **The open is the boundary.** A run whose open failed did not cross it:
-//! the copies keep waiting, and the next run that opens the folder is the
-//! one that adopts them. The bound that failed run makes spares them all
-//! the same — the waiting list holds the copies this process published
-//! since the folder's cache was last opened, and the run cannot tell its
-//! own from an earlier run's in the same process — but it does not adopt
-//! them.
+//! The protocol around a copy is stated at the items that own it: publishing
+//! a whole copy under a working name, and the two-call gaps that can still
+//! land a claim another run took, in the backup copy mechanics
+//! (`backup::publish`); the record a published copy carries until the folder's
+//! cache is opened, and which copies a bound spares, in `registries`; the
+//! bound over the copies beside a cache in `retain::retain_copies`; the
+//! `meta` row read and version refusal in `meta`. A run that opens the
+//! folder's cache adopts the copies that were waiting; `registries` states
+//! that boundary.
 
 use anyhow::{Context, Result, bail};
 use std::collections::HashMap;

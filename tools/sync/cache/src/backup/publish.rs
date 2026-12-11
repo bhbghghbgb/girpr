@@ -11,12 +11,12 @@
 //! here through the narrow [`PublishHooks`] interface. Nothing in this module
 //! touches those records or registries directly.
 //!
-//! The invariants the protocol depends on are spelled out in the `open` module
-//! docs: a name in a copy list never holds half a copy, and a publish whose
-//! claim is no longer this run's fails loudly rather than landing over another
-//! run's copy. The two-call gaps those docs describe are preserved verbatim by
-//! the code here — a publish is still a link, or a claim, an identity check and
-//! a rename, with no new advisory lock added around them.
+//! The invariants the protocol depends on are spelled out at the publish
+//! items below: a name in a copy list never holds half a copy, and a publish
+//! whose claim is no longer this run's fails loudly rather than landing over
+//! another run's copy. The two-call gaps stated there are preserved verbatim
+//! by the code here — a publish is still a link, or a claim, an identity
+//! check and a rename, with no new advisory lock added around them.
 
 use anyhow::{Context, Result, bail};
 use girpr_util_path::atomic::ClaimedTemp;
