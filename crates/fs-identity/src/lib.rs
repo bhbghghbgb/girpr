@@ -430,6 +430,30 @@ mod tests {
         assert_eq!(facts.ino, 9);
     }
 
+    /// The fold is exact at every edge a stored stamp can reach: the epoch
+    /// itself is `0`, sub-second parts survive at full precision, and a
+    /// pre-epoch stamp has no unsigned count. A count past `i64::MAX`
+    /// nanoseconds comes back as-is — refusing or clamping it is each
+    /// caller's own policy, tested at each caller.
+    #[test]
+    fn a_file_time_folds_to_exact_nanoseconds() {
+        let fold = |secs: i64, nanos: u32| {
+            file_time_ns_total(filetime::FileTime::from_unix_time(secs, nanos))
+        };
+        assert_eq!(fold(0, 0), Some(0));
+        assert_eq!(fold(1, 500), Some(1_000_000_500));
+        assert_eq!(
+            fold(1_700_000_000, 123_456_700),
+            Some(1_700_000_000_123_456_700)
+        );
+        assert_eq!(fold(-10, 0), None);
+        assert_eq!(fold(-1, 999_999_999), None);
+        assert_eq!(
+            fold(10_000_000_000, 999_999_999),
+            Some(10_000_000_000_999_999_999)
+        );
+    }
+
     #[test]
     fn a_missing_path_is_not_found() {
         let t = Scratch::new("missing");
