@@ -92,7 +92,7 @@ use super::session::Recorder;
 use super::session::{RecorderOutcome, gate_snapshot_for, note_outcome};
 use crate::repair::scan::ScanReport;
 use girpr_chunk_verify::Verdict;
-use girpr_repair_plan::{FileId, LocalChunkMap, PlannedFile, RepairPlan, validate_chunk_ranges};
+use girpr_repair_plan::{FileId, LocalChunkMap, PlannedFile, RepairPlan};
 
 mod inplace;
 mod mode;
@@ -794,13 +794,6 @@ pub(super) async fn repair_one_file(ctx: &FileCtx, idx: usize) -> Result<Repaire
     #[cfg(test)]
     if file.rel == TEST_PANIC_REL {
         panic!("injected panic in the file task");
-    }
-    // `build_plan` already validated every range (exit `2`), so this is the
-    // defensive second gate for a plan built by hand: a write path must never
-    // seek on a bad range. Dry-run does not seek, so it keeps the old
-    // read-only behaviour here.
-    if !ctx.dry_run {
-        validate_chunk_ranges(file)?;
     }
     let joined = util::resolve_rel(&ctx.game_dir, ctx.root.as_ref(), &file.rel);
     let final_path = joined?;

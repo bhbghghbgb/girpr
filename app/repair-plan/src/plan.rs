@@ -306,7 +306,8 @@ impl RepairPlan {
     /// A plan from its parts, for inspectors and tests that already hold the
     /// file list. Production builds the plan through [`build_plan`]; this
     /// constructor bypasses its filtering, sorting and validation, so a caller
-    /// that uses it owns those invariants.
+    /// that uses it owns those invariants — including running
+    /// [`validate_chunk_ranges`] on each file before a writer seeks on it.
     pub fn from_files(latest: impl Into<String>, files: Vec<PlannedFile>) -> Self {
         Self::new(latest.into(), files)
     }
@@ -372,9 +373,11 @@ pub fn est_file_download_bytes(file: &PlannedFile, reuse: Option<&FileReuse>) ->
 ///
 /// This is **plan-time** validation: [`build_plan`] runs it for every file that
 /// survives the blacklist/scope/dedup filters, so a malformed range is a
-/// metadata error (exit `2`) before any mode runs. `repair_one_file` also calls
-/// it as a defensive second gate for a plan that was not built by
-/// [`build_plan`], so the write path cannot seek on a bad range either.
+/// metadata error (exit `2`) before any mode runs. A plan built by
+/// [`build_plan`] — or a [`filter`](RepairPlan::filter) view of one — carries
+/// that guarantee to the writer, which does not re-check it. A plan assembled
+/// by [`RepairPlan::from_files`] bypasses it, so a caller that feeds such a
+/// plan to a writer owns the invariant and runs this check itself first.
 pub fn validate_chunk_ranges(file: &PlannedFile) -> Result<()> {
     if file.size < 0 {
         anyhow::bail!("file has an invalid size: {}", file.size);

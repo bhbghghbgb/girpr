@@ -772,8 +772,7 @@ flowchart TD
 
     START["repair_one_file(idx)"] --> STOP{"stopped_by set?"}
     STOP -->|yes| RSTOP["Repaired::Stopped"]
-    STOP -->|no| VALID["validate_chunk_ranges — defensive second gate"]
-    VALID --> PATH["resolve_rel<br/>create_dir_all(parent), build {path}_tmp as OsString"]
+    STOP -->|no| PATH["resolve_rel<br/>create_dir_all(parent), build {path}_tmp as OsString"]
     PATH --> MODE["resolve_mode(requested, path) → Mode Inplace or Temp<br/>see diagram 20"]
     MODE --> TRIES{"retry_state — MAX_ATTEMPTS (src/repair/file/mod.rs)<br/>or 1 under --fail-fast"}
     TRIES --> ATTEMPT{"state.inplace?"}
