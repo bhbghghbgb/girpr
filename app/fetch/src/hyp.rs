@@ -1560,21 +1560,28 @@ mod tests {
     /// stated delay; a malformed header falls back to the local schedule. The
     /// zero schedule makes the second case immediate, so the two are tellable
     /// apart on one host without a long test.
+    ///
+    /// The sleeper underneath records each wait the driver asks for instead
+    /// of spending it, so the wait taken before the retry is asserted
+    /// exactly — the stated second for a parseable header, the zero
+    /// schedule's nothing for a malformed one — without spending a real
+    /// second to prove it. Production waits through the real sleeper at the
+    /// same seam; the multi-second timeouts stay as hang guards.
     #[tokio::test]
     async fn a_429_retry_after_sets_the_next_wait_and_a_bad_header_uses_backoff() {
         use girpr_loopback_mock::{Reply, ScriptedServer};
-        use girpr_retry::{RealSleep, Schedule};
-        use std::time::Instant;
+        use girpr_retry::{RecordingSleep, Schedule, Sleep};
 
         let ok_node = r#"{"retcode":0,"message":"OK","data":{"launch_configs":[{"exe_file_name":"GenshinImpact.exe"}]}}"#;
         let mut client = client_for(Biz::Hk4eGlobal);
-        client.backoff = BackoffPolicy::with_parts(Schedule::zero(), Arc::new(RealSleep));
+        let waits = Arc::new(RecordingSleep::default());
+        client.backoff =
+            BackoffPolicy::with_parts(Schedule::zero(), waits.clone() as Arc<dyn Sleep>);
 
         let honored = ScriptedServer::start(vec![
             Reply::new(429, "slow down").header("retry-after", "1"),
             Reply::new(200, ok_node),
         ]);
-        let started = Instant::now();
         let list: Vec<GameConfig> = tokio::time::timeout(
             Duration::from_secs(5),
             client.get_node(&honored.uri(), "launch_configs"),
@@ -1582,20 +1589,22 @@ mod tests {
         .await
         .expect("the retry must finish inside the harness guard")
         .expect("the second attempt answers");
-        let honored_elapsed = started.elapsed();
         assert_eq!(honored.hits(), 2, "the 429 was retried exactly once");
         assert_eq!(list[0].exe_file_name, "GenshinImpact.exe");
-        assert!(
-            honored_elapsed >= Duration::from_secs(1),
-            "the 429 was retried before Retry-After elapsed: {honored_elapsed:?}"
+        assert_eq!(
+            waits.delays(),
+            vec![Duration::from_secs(1)],
+            "the wait before the retry is the stated Retry-After"
         );
-        println!("429 Retry-After=1s: elapsed={honored_elapsed:?}");
+        println!("429 Retry-After=1s: requested waits={:?}", waits.delays());
 
+        let waits = Arc::new(RecordingSleep::default());
+        client.backoff =
+            BackoffPolicy::with_parts(Schedule::zero(), waits.clone() as Arc<dyn Sleep>);
         let fallback = ScriptedServer::start(vec![
             Reply::new(429, "slow down").header("retry-after", "not-a-number"),
             Reply::new(200, ok_node),
         ]);
-        let started = Instant::now();
         let list: Vec<GameConfig> = tokio::time::timeout(
             Duration::from_secs(5),
             client.get_node(&fallback.uri(), "launch_configs"),
@@ -1603,14 +1612,17 @@ mod tests {
         .await
         .expect("the retry must finish inside the harness guard")
         .expect("the second attempt answers");
-        let fallback_elapsed = started.elapsed();
         assert_eq!(fallback.hits(), 2);
         assert_eq!(list[0].exe_file_name, "GenshinImpact.exe");
-        assert!(
-            fallback_elapsed < Duration::from_millis(750),
-            "a malformed header must use the zero schedule: {fallback_elapsed:?}"
+        assert_eq!(
+            waits.delays(),
+            vec![Duration::ZERO],
+            "a malformed header must use the zero schedule"
         );
-        println!("429 malformed Retry-After: elapsed={fallback_elapsed:?}");
+        println!(
+            "429 malformed Retry-After: requested waits={:?}",
+            waits.delays()
+        );
     }
 
     /// Malformed wrapper bytes are deterministic, so `get_direct` must report
