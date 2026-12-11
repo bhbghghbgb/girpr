@@ -23,6 +23,10 @@ commit references, spawning-mechanism notes, or machine-local data
   cleanup).
 - Persistent context found during orchestration is recorded here (this
   section), never in conversation only.
+- Unix-cfg pinned tests (FIFO cases, symlink-resolves pin) cannot execute
+  on the Windows orchestration host; sessions must report them as
+  verified-by-inspection only, never as passed. They remain covered by
+  the routine unix/CI run.
 
 ## Tasks
 
@@ -44,7 +48,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 14 | Delete duplicated test copies (hyp-wire, async-join smoke) | F12 | done | Reviewed; micro-gap assertions restored in hyp-wire leaf, deletions then strict-superset |
 | 15 | Split repair/mod.rs into plan and execute modules | F3 | done | Reviewed; move-only verified, two broken doc links fixed in review |
 | 16 | Split repair/session.rs along its concern seams | F3 | done | Reviewed; fixture placement defect fixed in review; move-only verified |
-| 17 | Split repair/file/temp.rs | F3 | pending review | Move-only split done (reuse_slice + sink); lib suite identical |
+| 17 | Split repair/file/temp.rs | F3 | done | Reviewed and accepted as-is; fixtures genuinely shared, seam untouched |
 | 18 | Split repair/file/inplace.rs | F3 | pending | Move-only |
 | 19 | Split repair/phases/post.rs | F3 | pending | Move-only |
 | 20 | Extract the large-function sections in jobs, cli, metadata | F3 | pending | `into_ctx` endpoint sections already extracted by task 07 |
@@ -82,7 +86,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 8 | 13–14 | done | Moves accepted; one reviewer test-only fix in 14 |
 | 9 | 15 | done | Move-only verified by line inventory; pins correct |
 | 10 | 16 | done | Facade split verified; one reviewer test-fixture fix |
-| 11 | 17 | pending | Move-only split |
+| 11 | 17 | done | Accepted with no fix commits; panic-audit site correct |
 | 12 | 18 | pending | Move-only split |
 | 13 | 19 | pending | Move-only split |
 | 14 | 20 | pending | Section extractions |
@@ -143,4 +147,4 @@ commit references, spawning-mechanism notes, or machine-local data
 | FU-21 | 16 | Repoint README module table and REPAIR_FLOW references from session.rs to the new session submodule files; fix stale VerifiedFile doc prose | open |
 | FU-22 | 16 | Decide whether record_failure/is_unusable_record belong with the prepare core rather than identity.rs (report block placement vs concern) | open |
 | FU-23 | 16 | If core session tests are ever split, give the nine genuinely shared fixtures (write_stamped, meta, dispatch, owners, recorder, dummy_snapshot, observations, identity, verified) a dedicated cfg(test) module instead of pub(crate) helpers in the core tests | open |
-| FU-24 | 17 | Repoint REPAIR_FLOW references (rg recipe and prose) from temp.rs to temp/reuse_slice.rs and temp/sink.rs for moved symbols | open |
+| FU-24 | 17 | Repoint the three write_downloaded_chunk references in REPAIR_FLOW (rg recipe, prose, diagram) from temp.rs to temp/sink.rs; optionally bundle docs/04 streaming-writer parenthetical and write_downloaded_chunk '(see the module doc)' nit | open |
