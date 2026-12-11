@@ -12,46 +12,19 @@
 //! Record-only inputs: any path whose final component
 //! starts with `girpr-cache`.
 //!
-//! Module map:
-//! - [`cli`] / [`config`] — argument surface and validated per-run options
-//! - [`cache`] — redb schema, open/rebuild, backup snapshots
-//! - [`scan`] — live filesystem walk
-//! - [`effective`] — phase A (stat + cache) and phase C (hash) for one side
-//! - [`planner`] — [`HashPlan`]: the only place that decides what must be hashed
-//! - [`rw`] — [`RwLimits`]/[`RwRuntime`]: how many file reads and writes may be in
-//!   flight, and whether the two sides draw on one counter or two
-//! - [`diff`] — path-set diffing
-//! - [`commands`] — `update`, `compare`, `compare-self`, `sync`
-//! - [`filter`], [`link`], [`hardlink`], [`util`], [`logging`] - supporting primitives
-//! - [`hash`] — directory module whose `mod.rs` is a facade; see [`hash`] for
-//!   the submodule map
-//! - [`report`] — the stdout data plane: [`report::Record`] rendered as text
-//!   or JSON by `--output`
+//! Module map: `tools/sync/README.md`, "Source layout", is the canonical
+//! table (a `mod.rs` is a facade where a module is a directory).
 //!
-//! `cache`, `config`, `diff`, `effective`, `hash`, `planner`, `report` and `rw`
-//! are each a directory module whose `mod.rs` is a facade; the leaves own one
-//! concern apiece.
+//! Two channels, deliberately separate (**stdout** is the answer, **stderr**
+//! the narration; nothing is printed raw) — see the same table's note.
 //!
-//! Two channels, deliberately separate. **stdout** is the answer: differences,
-//! plan actions and summaries, as [`report::Record`]s in the `--output` format.
-//! **stderr** is the narration: `tracing` events, filtered by `--log-level` and
-//! optionally also written to a JSON log file. Nothing is printed raw.
-//!
-//! The log file's *policy* — where it goes, which level each sink gets, which
-//! environment variable answers for which flag — is the workspace's and lives
-//! in the `girpr-log` crate, shared with the repair binary and with `gircap`.
+//! The log file's *policy* lives in the shared `girpr-log` crate.
 
-// The cache is now an upstream crate rather than a module of this lib: the
-// heavy `redb`/`postcard`/`tempfile` tree and the cache's byte codec stay
-// cached when a planner, command or other subsystem below changes. The alias
-// keeps every `crate::cache::X` call site and the public `girsync::cache::X`
-// surface unchanged.
-// The acyclic leaves live upstream in `girsync-leaves` and are re-exported
-// under their old module names, so no `crate::X` call site moves. girsync
-// depends on that crate directly (it is not reached through another module), so
-// an edit to the planner, commands or config above leaves all four leaves and
-// their rw-native dependencies cached. The crate is also consumed directly by
-// its own integration tests, without this facade.
+// The cache is an upstream crate aliased here so every `crate::cache::X` call
+// site and the public `girsync::cache::X` surface keep their names.
+// The acyclic leaves are upstream in `girsync-leaves`, re-exported under their
+// old module names so no `crate::X` call site moves; the crate is also
+// consumed directly by its own integration tests, without this facade.
 pub use girsync_cache as cache;
 pub use girsync_leaves::{filter, hardlink, link, rw};
 pub mod cli;
@@ -66,10 +39,8 @@ pub mod report;
 pub mod scan;
 pub mod util;
 
-// The log policy crate, re-exported so that a caller of [`run`] can name the
-// type of the plan it takes without adding a dependency of its own: the
-// policy is part of this crate's public signature, so it is part of this
-// crate's public surface.
+// The log policy crate, re-exported so a caller of [`run`] can name the type
+// of the plan it takes without adding a dependency of its own.
 pub use girpr_log;
 
 // The globset crate, re-exported for the same reason: [`Filter::includes`] and

@@ -3,20 +3,11 @@
 //! One crate, three projects: the repair binary (`girpr`), the capture tool
 //! (`gircap`) and the mirror (`girsync`). They are separate programs with
 //! separate purposes, but they answer the same three questions the same way:
-//!
-//! - **Where does the log file go?** `<exe-dir>/logs/<project>_<timestamp>.log`,
-//!   unless `--log-file` or `<PROJECT>_LOG_FILE` says otherwise — and in a
-//!   **debug** build there is no file at all unless one was asked for.
-//! - **How loud is each sink?** The console is `info` by default
-//!   (`--log-level`); the file is `debug` by default in a debug build and
-//!   `info` in a release build (`--log-file-level`, see
-//!   [`plan::default_file_level`]).
-//! - **What happens when the file cannot be opened?** A warning on stderr,
-//!   never a failed run.
-//!
-//! The rules, and the reasoning behind them, are in [`plan`]; the level names
-//! are in [`level`]; the places a broken filter spec is turned into a
-//! warning are in [`filter()`] and [`console_filter()`].
+//! where the log file goes, how loud each sink is, and that a log file that
+//! cannot be opened is a warning on stderr, never a failed run. The rules,
+//! and the reasoning behind them, are in [`plan`]; the level names are in
+//! [`level`]; the places a broken filter spec is turned into a warning are
+//! in [`filter()`] and [`console_filter()`].
 //!
 //! # What this crate is not
 //!
@@ -99,19 +90,14 @@ pub fn parse_level(s: &str) -> Result<Level, String> {
 mod tests {
     use super::*;
 
-    /// The example in the module docs, **run**.
+    /// The example in the module docs, **run**: nextest has no doctest
+    /// support, so the example would otherwise be checked by nothing (see
+    /// the crate docs).
     ///
-    /// `cargo nextest` — the runner this workspace uses — does not support
-    /// doctests at all, so the example above would be checked by nothing: the
-    /// suite would stay green, and the documentation would be the only place
-    /// left claiming otherwise. Mirroring the example here is what keeps it
-    /// honest under the runner that is actually used.
-    ///
-    /// The environment is read rather than assumed: `env_options` may find a
-    /// `GIRPR_LOG_FILE` or a `RUST_LOG` in the shell that ran the test, and
-    /// what this case is about is the *shape* of the resolution, not the
-    /// machine's environment. So the assertions are the ones that hold either
-    /// way.
+    /// The environment is read rather than assumed — `env_options` may find
+    /// a `GIRPR_LOG_FILE` or a `RUST_LOG` in the shell that ran the test — so
+    /// the assertions are the ones that hold either way; the case is about
+    /// the *shape* of the resolution, not the machine's environment.
     #[test]
     fn the_documented_usage_resolves_a_plan() {
         let env = env_options("girpr");

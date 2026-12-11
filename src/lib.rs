@@ -14,18 +14,10 @@
 //! ## Public surface
 //!
 //! The binary is the product, so the library exposes one deliberate seam:
-//!
-//! - [`run`] — the whole pipeline, and its configuration ([`RunCtx`], the
-//!   [`ApiBases`] its endpoint resolution returns) and typed failure
-//!   ([`RunFailure`]);
-//! - [`Summary`], the types its public fields name ([`SummaryFlags`], [`Meter`],
-//!   [`Ceiling`]), [`OutputFormat`], [`Record`], [`emit`](fn@emit) and
-//!   [`summary_record`] — the run counters and the stdout automation contract;
-//! - [`Args`] plus the audio helpers — the command-line parser;
-//! - [`Biz`] — the game/channel selector;
-//! - [`init_tracing`], [`flush_log`], [`log_file_announcement`], [`Level`] and
-//!   [`girpr_log`] — the logging entry points and the policy type `init_tracing`
-//!   returns.
+//! the pipeline entry point and its configuration and typed failure, the run
+//! counters and the stdout automation contract, the argument parser and its
+//! audio helpers, the game/channel selector, and the logging entry points
+//! over the shared log policy. The `pub use` block below is the exact list.
 //!
 //! Everything else is an implementation detail. Integration tests reach the
 //! internal types they construct through [`test_support`], a hidden seam with
@@ -60,34 +52,25 @@ mod test_http;
 // The shared loopback origin behind the repair phases' route-based tests.
 #[cfg(test)]
 mod test_origin;
-// The report plane lives in its own crate so an edit to the repair modules
-// below leaves the counters, the record data plane, every stdout line and the
-// phase timer cached. These aliases keep every existing `crate::report::…` and
-// `crate::phase::…` call site pointing at the same names, while this facade
-// depends on the crate directly rather than only re-exporting it.
+// The report plane, consumed directly under these aliases so every existing
+// `crate::report::…` and `crate::phase::…` call site keeps the same name.
 use girpr_report as phase;
 use girpr_report as report;
-// The fetch path lives in its own crate so an edit to `repair`, `report` or
-// `cli` leaves the whole reqwest/zstd/prost tree cached. These aliases keep
-// every existing `crate::hyp::…`, `crate::sophon::…` and `crate::retry::…`
-// call site pointing at the same names, while the facade depends on the crate
-// directly rather than only re-exporting it.
+// The fetch path, consumed directly under these aliases so every existing
+// `crate::hyp::…`, `crate::sophon::…` and `crate::retry::…` call site keeps
+// the same name.
 use girpr_fetch::{hyp, retry, sophon};
-// The low-level mechanics live in narrow leaf crates so an edit to `repair`,
-// `report` or `cli` leaves them cached, and an edit to one leaf leaves the
-// others cached. This local alias keeps every existing `crate::util::…` call
-// site pointing at the same names; there is no facade crate to force an edit
-// to one leaf through every consumer.
+// The low-level mechanics, re-exported under this local alias so every
+// existing `crate::util::…` call site keeps the same name; there is no facade
+// crate to force an edit to one leaf through every consumer.
 mod util {
     pub use girpr_util_hash::*;
     pub use girpr_util_ini::*;
     pub use girpr_util_path::*;
 }
 
-// The log policy crate, re-exported so that a caller can name the type
-// [`init_tracing`] returns without adding a dependency of its own: the policy
-// is part of this crate's public signature, so it is part of this crate's
-// public surface.
+// The log policy crate, re-exported so a caller can name the type
+// [`init_tracing`] returns without adding a dependency of its own.
 pub use girpr_log;
 
 pub use biz::Biz;
@@ -104,46 +87,37 @@ pub use repair::scope::ledger::Meter;
 
 /// The tests' seam.
 ///
-/// These items are implementation details. They are public only so that the
-/// integration tests can construct a run and inspect its results without
-/// importing a private module, and so that a unit test can share a helper with
-/// them. Nothing here is production API.
+/// These items are implementation details, public only so integration tests
+/// can construct a run and inspect its results without importing a private
+/// module, and so a unit test can share a helper with them. Nothing here is
+/// production API. The re-exports below are the whole seam, deliberately
+/// explicit; grouped by why a test needs them:
 ///
-/// The list is deliberately explicit:
+/// - lock/`RunCtx` construction and inspection (`Lock`, `lock_path`,
+///   `takes_lock`, `Limits`). `RepairMode` and `PathScope` are not
+///   re-exported: tests name the `girpr-repair-policy` and
+///   `girpr-repair-plan` leaves directly, as production callers do;
+/// - choosing the retry wait without sleeping (`BackoffPolicy`: real or
+///   immediate);
+/// - the offline mock's manifests, and what the peak-heap probe measures
+///   (`SophonChunk*`, `ChunkFetch`, `ChunkSink`, `stream_chunk_to`);
+/// - `join_url`, so `tests/repair_offline.rs` builds an advertised manifest's
+///   URL the way the fetches do instead of restating the join;
+/// - the absent-chunk digest (`EMPTY_MD5`) and the terminal-retcode
+///   classifier (`terminal_retcode`), which fixtures build with so a test
+///   cannot disagree with the client about either;
+/// - host-relative fixture timestamps (`stamp_ago*`, `stamp_ahead*`), so the
+///   age rule is not tested against a fixed epoch a clock could pass;
+/// - `FixtureRefusal`/`skip_fixture_refusal`: a fixture this host cannot
+///   create skips out loud unless an opt-in variable makes the refusal a
+///   failure;
+/// - `RepairDiagnostics`/`take_repair_diagnostics`: the structured decisions
+///   of an in-process run, asserted on without spawning the binary and
+///   parsing its log file. The record is thread-local and read only here; a
+///   shipped run never looks at it.
 ///
-/// - `Lock`, `lock_path`, `takes_lock` and `Limits` let a test build a
-///   [`RunCtx`], drive the real pipeline, and inspect the lock policy and the
-///   file a run leaves behind. `RepairMode` and `PathScope` are not re-exported
-///   here: they are values of the `girpr-repair-policy` and
-///   `girpr-repair-plan` leaves, which tests name directly just as the
-///   production callers do;
-/// - `BackoffPolicy` chooses the retry wait (real or immediate) without a test
-///   sleeping for real;
-/// - `SophonChunk`, `SophonChunkFile` and `SophonChunkManifest` build the
-///   offline mock's manifests; `ChunkFetch`, `ChunkSink` and `stream_chunk_to`
-///   are what the peak-heap probe measures;
-/// - `join_url` resolves a prefix into a `reqwest::Url` and appends an id, the
-///   way the fetches do, so `tests/repair_offline.rs` builds an advertised
-///   manifest's URL through it rather than restating the join;
-/// - `EMPTY_MD5` is the digest the fixtures use for an absent chunk;
-/// - `terminal_retcode` is the retcode classifier the fixture builds its
-///   terminal failures with, so a test cannot disagree with the client about
-///   which codes are final;
-/// - `stamp_ago`, `stamp_ago_from`, `stamp_ahead` and `stamp_ahead_from`
-///   build host-relative fixture timestamps, so the repair's age rule is not
-///   tested against a fixed epoch that a clock could pass;
-/// - `FixtureRefusal` and `skip_fixture_refusal` report a fixture this host
-///   cannot create, so a case skips out loud unless an opt-in variable makes
-///   that refusal a failure;
-/// - `RepairDiagnostics` and `take_repair_diagnostics` are the structured
-///   decisions an in-process run made (write direction, salvage figures, trim
-///   and tier choices, in-place chunk accounting), so a test can assert on
-///   them without spawning the binary and parsing its log file. The record is
-///   thread-local and read only here; a shipped run never looks at it.
-///
-/// `Record` and `summary_record` repeat the root exports on purpose: a test can
-/// import everything it needs from this one module. That
-/// repetition is a convenience of the test seam, not a second API.
+/// `Record` and `summary_record` repeat the root exports on purpose, so a
+/// test can import everything it needs from this one module.
 #[doc(hidden)]
 pub mod test_support {
     use std::time::{Duration, SystemTime};

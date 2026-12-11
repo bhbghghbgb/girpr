@@ -43,10 +43,8 @@
 //! There is no dependency on the repair crate, no `Command` against its binary,
 //! no shared exit-code contract and no shared flags apart from the log ones.
 //! The only other shared vocabulary is the README's version strings
-//! (`docs/00-spec.md` §2). The shared crates are logic-free leaves (the log
-//! policy, digest mechanics, wire types and so on); `gircap-http` and
-//! `gircap-hash` are this tool's own logic-free mechanics crates, which it
-//! depends on directly so edits elsewhere leave their native trees cached.
+//! (`docs/00-spec.md` §2). Shared crates are logic-free leaves; `gircap-http`
+//! and `gircap-hash` are this tool's own such crates, depended on directly.
 
 pub mod assemble;
 pub mod biz;
@@ -57,10 +55,9 @@ pub mod emit;
 mod encoding;
 pub mod exit;
 pub mod failure;
-// The digest/zstd mechanics live in the logic-free `gircap-hash` crate, which
-// gircap depends on directly so an edit to emit/blobs/manifest leaves that crate
-// and its native zstd tree cached. The alias keeps every `crate::hash::*` path
-// resolving unchanged; no digest, zstd or report byte moves across the boundary.
+// The digest/zstd mechanics, re-exported under the alias every
+// `crate::hash::*` path already uses; no digest, zstd or report byte moves
+// across the boundary.
 pub use gircap_hash as hash;
 pub mod http;
 pub mod hyp;
@@ -77,10 +74,8 @@ pub mod verify;
 
 pub use exit::ExitCode;
 
-// The log policy crate, re-exported so that a caller can name the type
-// [`logging::LogGuard::plan`] returns without adding a dependency of its own:
-// the policy is part of this crate's public signature, so it is part of this
-// crate's public surface.
+// The log policy crate, re-exported so a caller can name the type
+// [`logging::LogGuard::plan`] returns without adding a dependency of its own.
 pub use girpr_log;
 
 /// The version this tool reports in `MANIFEST.json` and in its `User-Agent`.
