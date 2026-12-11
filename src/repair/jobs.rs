@@ -575,9 +575,8 @@ fn dispatch_check_unit(ctx: &UnitCtx, unit: Unit) -> CheckUnitOutcome {
 async fn dispatch_unit(ctx: Arc<UnitCtx>, purpose: Purpose, unit: Unit) -> UnitOutcome {
     match (purpose, unit) {
         (Purpose::Repair, Unit::GameFile(idx)) => {
-            // The same per-file span and one-line duration `file_task` used to
-            // carry: logs group a file's lines, and the completion line is an
-            // operator-visible contract.
+            // A per-file span and a one-line duration: logs group a file's
+            // lines, and the completion line is an operator-visible contract.
             let rel = ctx.file.plan.files()[idx].rel.clone();
             let span = tracing::info_span!(
                 "file",
@@ -629,8 +628,8 @@ async fn dispatch_unit(ctx: Arc<UnitCtx>, purpose: Purpose, unit: Unit) -> UnitO
         (Purpose::Repair, Unit::PersistentAsset(idx)) => {
             let asset = &ctx.assets[idx];
             if ctx.dry_run {
-                // Read-only: list the work, spend no byte, touch no tree. This
-                // is the per-unit form of the old pass's early read-only gate.
+                // Read-only, per unit: list the work, spend no byte, touch no
+                // tree.
                 tracing::info!(
                     path = %asset.rel,
                     bytes = asset.size,
@@ -748,9 +747,8 @@ fn fold(
         // Combinations the dispatch never produces: `dispatch_unit` answers
         // every combination this fold is called with (check units fold in
         // the check branch of `run_units`, and a repaired base file always
-        // carries its chunk stats). These used to fold silently — no
-        // counter moved for the unit — so they are counted and logged, and
-        // loudly unreachable in debug builds: a future dispatch change
+        // carries its chunk stats). They are counted and logged here, and
+        // loudly unreachable in debug builds, so a future dispatch change
         // grows this counter instead of dropping outcomes on the floor.
         (Unit::PersistentBlock, _)
         | (Unit::GameFile(_), UnitOutcome::Repaired(UnitStats { chunk: None })) => {
