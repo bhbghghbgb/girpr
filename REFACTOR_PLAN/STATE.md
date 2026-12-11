@@ -81,7 +81,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 21 | Named types for fetched manifests and endpoint pairs | F5 | done | Reviewed and accepted as-is; rename, ApiBases, bool-drop all verified |
 | 22 | Canonical audio-code newtype | F5 | done | Reviewed and accepted as-is; boundaries preserved, dropped sub-case justified |
 | 23 | Enums for the stringly status vocabularies | F5 | pending review | PersistentStatus/StoreState/StopFlag done; SUMMARY emit strings kept |
-| 24 | Extract the shared mtime-nanosecond fold | F9, F12 | pending | Per-caller edge policy stays |
+| 24 | Extract the shared mtime-nanosecond fold | F9, F12 | pending review | Fold extracted to fs-identity leaf; per-caller edge policies kept |
 | 25 | God-struct conversions and long parameter lists | F5 | pending | Gated sub-decisions in task file |
 | 26 | Shared redb batched-write leaf for fast-resume and girsync-cache | F2 | pending | Commit timing and row bytes are contracts |
 | 27 | Split capture test-support by concern | F7 | pending | Test-only crate |
