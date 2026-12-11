@@ -35,7 +35,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 05 | Root-or-contained-join helper | F4E | done | Reviewed and accepted as-is; placement confirmed |
 | 06 | Recorder-gate and fail-fast-fold helpers | F4C, F4D | done | Reviewed and accepted as-is; interleave change and test-seam non-migration confirmed sound |
 | 07 | Endpoint-pair and bounded-range helpers | F4G | done | Reviewed and accepted as-is; re-validation preserved |
-| 08 | Unify the write-charge pair behind one guard | F4B | pending review | WriteCharge guard done; refund/refusal semantics claimed identical per arm |
+| 08 | Unify the write-charge pair behind one guard | F4B | done | Reviewed; per-arm refund/refusal verified identical, one doc fix in review |
 | 09 | Unify the three-site publish skeleton | F4H | pending | Careful: partial unify only |
 | 10 | Sink util-counter into the report crate | F6 | pending | |
 | 11 | Merge exit and value-ranges into the cli leaf | F6 | pending | |
@@ -76,7 +76,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 2 | 02 | done | Contract tests accepted as-is; blocked swap outcome confirmed, no logic changed |
 | 3 | 03–05 | done | All verified; one reviewer doc fix in 03, nothing reverted |
 | 4 | 06–07 | done | Accepted as-is; no fix or revert commits |
-| 5 | 08 | pending | Careful guard unification |
+| 5 | 08 | done | Behavior accepted; doc-only reviewer fix on top |
 | 6 | 09 | pending | Careful partial unify |
 | 7 | 10–12 | pending | Dependency-graph sink/merges |
 | 8 | 13–14 | pending | Optional honesty task + tests-only deletions |
@@ -125,10 +125,10 @@ commit references, spawning-mechanism notes, or machine-local data
 | FU-03 | 01 review | Doc wording sweep: a few surfaces still describe the proto leaf as types-only (shared-leaf map, capture manifest entry, capture spec leaf row) | open |
 | FU-04 | 01 review | Narrow the caps-validation helper's public surface if it remains used only by leaf tests | open |
 | FU-05 | 02 | OPERATOR DECISION: accept narrowed prost swap (overflow-varint/out-of-range-key abort earlier, depth-counter groups preserved; implementer recommendation), accept broader swap via skip_field (mismatched/deep groups also stop earlier), or defer/reject and keep pinned hand walk? Decoded output unchanged either way; any swap requires updating overflow-continuation pins (broader option also mismatched/deep-group pins; narrowed keeps group pins); out-of-range-key behavior is unpinned and part of the decision; if accepted, add differential corpus check | open |
-| FU-06 | 03 | Unify the reserve+stop pair only under an explicit decision on divergent log level/fields/message and bail-vs-return control flow; behavior-adjacent, not a pure refactor; reviewer recommends leaving deferred (~5 lines) | open |
+| FU-06 | 03 | Unify the reserve+stop pair only under an explicit decision on divergent log level/fields/message and bail-vs-return control flow; behavior-adjacent, not a pure refactor; reviewer recommends leaving deferred (~5 lines); download-refusal pair (FU-12) is this same decision | open |
 | FU-07 | 04 | Unify the repeated discard warn prefix/field in session prepare only if a log-format unification is ever decided independently (structured fields differ per branch); fold into any future log-format pass, low priority | open |
 | FU-08 | 05 | Name resolve_rel in the README crate-member list and REPAIR_FLOW writer node, which still spell out the old idiom; merge into the later docs-trim sweep rather than standalone | open |
 | FU-09 | 06 | OPERATOR/BEHAVIOR DECISION: should the persistent_exec path-refused arm arm fail-fast like the download-error arm, despite a comment claiming it already does? Not a pure refactor; reviewer recommends making it fail-fast (alternative: correct the comments), operator decides | open |
 | FU-10 | 07 | Make validate_endpoint_base and endpoint_from_env_value private (fn): only remaining callers are endpoint_pair and in-module tests in config.rs; endpoint_pair stays pub(crate) for cli.rs | open |
 | FU-11 | 06 review | The file/mod.rs test driver still duplicates recorder/fail-fast folds; revisit migrating it to production helpers only if that seam is reworked for another reason, not as standalone churn | open |
-| FU-12 | 08 | Consider a download-side guard unifying the download-reservation refusal pair (persistent vs chunk path), mirroring the write-charge guard | open |
+| FU-12 | 08 | Consider a download-side guard unifying the download-reservation refusal pair (persistent vs chunk path), mirroring the write-charge guard | dropped | Merged into FU-06: same reserve+stop pair and same gated decision; WriteCharge shape is a template if ever taken |
