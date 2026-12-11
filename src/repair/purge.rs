@@ -72,8 +72,10 @@ pub fn plan_purge(game_dir: &Path, keys: &PurgeKeys, scope: &PathScope) -> Purge
     finish_plan(game_dir, walk_and_classify(game_dir, keys, scope))
 }
 
-/// What one `WalkDir` pass collected, before it is sorted into a [`PurgePlan`].
+/// What one `WalkDir` pass collected, before it is finished into a [`PurgePlan`].
 struct WalkResult {
+    /// Delete candidates, sorted by path. The sort happens before the parallel
+    /// stat in [`walk_and_classify`]; that order is the plan's delete order.
     files: Vec<PurgeCandidate>,
     all_dirs: Vec<PathBuf>,
     /// Ancestors of every `Keep`-classified file: anything else is left empty
@@ -179,7 +181,8 @@ fn walk_and_classify(game_dir: &Path, keys: &PurgeKeys, scope: &PathScope) -> Wa
 
     // Stat the candidates in parallel. Sorting first makes the collected results
     // — and the warnings the caller emits from them — follow the same
-    // deterministic path order the plan's delete list uses.
+    // deterministic path order the plan's delete list uses. This is the one
+    // sort: `finish_plan` reuses this order.
     pending.sort_by(|(a, _), (b, _)| a.path.cmp(&b.path));
     let stats = pending
         .par_iter()
@@ -214,19 +217,23 @@ fn walk_and_classify(game_dir: &Path, keys: &PurgeKeys, scope: &PathScope) -> Wa
     }
 }
 
-/// The finish half of [`plan_purge`]: sort, total, sweep the emptied dirs, and
-/// report what the walk found.
+/// The finish half of [`plan_purge`]: total, sweep the emptied dirs, and
+/// report what the walk found. `walk.files` arrives sorted by path (see
+/// [`WalkResult`]); that order is the deterministic delete order, so a
+/// rerun's log is comparable without re-sorting here.
 fn finish_plan(game_dir: &Path, walk: WalkResult) -> PurgePlan {
     let WalkResult {
-        mut files,
+        files,
         all_dirs,
         kept_dirs,
         hidden,
         errors,
     } = walk;
 
-    // Deterministic delete order, so a rerun's log is comparable.
-    files.sort_by(|a, b| a.path.cmp(&b.path));
+    debug_assert!(
+        files.windows(2).all(|w| w[0].path <= w[1].path),
+        "walk candidates are path-sorted"
+    );
     let mut dirs: Vec<PathBuf> = all_dirs
         .into_iter()
         .filter(|d| *d != game_dir && !kept_dirs.contains(d))
@@ -1692,11 +1699,13 @@ mod tests {
         );
     }
 
-    /// The finish step sorts the delete list by path, keeps only directories
-    /// no kept file reaches, totals the bytes, and carries the walk's hidden and
-    /// error counts through unchanged.
+    /// The finish step totals the walk's path-sorted delete list, keeps only
+    /// directories no kept file reaches, and carries the walk's hidden and
+    /// error counts through unchanged. The input is already sorted, as
+    /// [`walk_and_classify`] hands it over; sorting the walk's output is
+    /// covered by the `plan_purge` tests above.
     #[test]
-    fn the_finish_step_sorts_and_totals_the_walk() {
+    fn the_finish_step_totals_the_sorted_walk() {
         let dir = TempDir::new("girpr_test_purge", "finish");
         let a = dir.join("a.dat");
         let b = dir.join("b.dat");
@@ -1705,14 +1714,14 @@ mod tests {
         let walk = WalkResult {
             files: vec![
                 PurgeCandidate {
-                    rel: "b.dat".into(),
-                    path: b,
-                    bytes: 3,
-                },
-                PurgeCandidate {
                     rel: "a.dat".into(),
                     path: a,
                     bytes: 5,
+                },
+                PurgeCandidate {
+                    rel: "b.dat".into(),
+                    path: b,
+                    bytes: 3,
                 },
             ],
             all_dirs: vec![nested.clone(), kept.clone()],
@@ -1723,7 +1732,7 @@ mod tests {
 
         let pp = finish_plan(&dir, walk);
         let rels: Vec<&str> = pp.files.iter().map(|c| c.rel.as_str()).collect();
-        assert_eq!(rels, vec!["a.dat", "b.dat"], "sorted by path");
+        assert_eq!(rels, vec!["a.dat", "b.dat"], "walk order preserved");
         assert_eq!(pp.total_bytes, 8);
         assert_eq!(pp.dirs, vec![nested], "a kept file protects its dir");
         assert_eq!(pp.hidden, 2);

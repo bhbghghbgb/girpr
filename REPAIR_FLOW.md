@@ -559,7 +559,7 @@ flowchart TD
     RULES -->|"4. audio_lang_&lt;n&gt; or Audio_&lt;lang&gt;_pkg_version (closed locale set)"| KEEP
     RULES -->|"5. verification-state markers<br/>*_versions_persist, *_revision + res_revision_eternal, ChannelName,<br/>ScriptVersion, PatchDone, base_res_version_hash, cache_versions*,<br/>ctable.dat, ctable_streaming.dat"| KEEP
     RULES -->|"everything else"| DEL["PURGE candidate<br/>temps, ScreenShot, logs, exe, versions_remote,<br/>VideoAssets/*.tmp, unused audio"]
-    KEEP --> FIN["finish_plan: sort by path, dirs = walked minus kept ancestors,<br/>deepest-first, sum total_bytes"]
+    KEEP --> FIN["finish_plan: files arrive path-sorted from the walk,<br/>dirs = walked minus kept ancestors, deepest-first, sum total_bytes"]
     DEL --> FIN
     FIN --> PP[("PurgePlan { files, dirs, total_bytes, hidden, errors }")]
     PP --> CEIL{"--max-delete-bytes active?"}
