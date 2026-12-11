@@ -12,9 +12,9 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 2 | [R3](tasks/R3-larger-copy-pieces.md) | done | |
 | 3 | [R2](tasks/R2-buffered-download-writes.md) | done | |
 | 4 | [R8](tasks/R8-purge-double-sort.md) | done | |
-| 5 | [R1](tasks/R1-persistent-hotfix-io.md) | pending review | |
-| 6 | [R6](tasks/R6-contained-join-root-reuse.md) | pending review | |
-| 7 | [R7](tasks/R7-check-only-persistent-parallel.md) | pending review | |
+| 5 | [R1](tasks/R1-persistent-hotfix-io.md) | done | |
+| 6 | [R6](tasks/R6-contained-join-root-reuse.md) | done | |
+| 7 | [R7](tasks/R7-check-only-persistent-parallel.md) | done | |
 | 8 | [B1](tasks/B1-reqwest-features.md) | todo | |
 | 9 | [B2](tasks/B2-prost-generated-code.md) | todo | |
 | 10 | [B4a](tasks/B4a-async-trait-and-tracing-attrs.md) | todo | |
@@ -56,7 +56,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | Checkpoint | Tasks | Status |
 |---|---|---|
 | 1 — quick wins + 30 s test fix | T1, R3, R2, R8 | done | |
-| 2 — persistent hotfix core | R1, R6, R7 | todo |
+| 2 — persistent hotfix core | R1, R6, R7 | done | |
 | 3 — reqwest trim (large alone) | B1 | todo |
 | 4 — prost codegen + macro trim | B2, B4a | todo |
 | 5 — test grouping (large alone) | T2 | todo |
@@ -82,11 +82,11 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] If user-set job counts can grow very large, consider whether the per-publish 512 KiB buffer + 512 KiB copy piece transient footprint needs tying to the job bound (from: R3; disposition: deferred — consistent with existing per-worker 512 KiB allocations; revisit only if the jobs bound changes)
 - [follow-up] Consider whether the manifest streaming path's Vec<u8> sink or other RestartableWrite implementors want the same buffered treatment (from: R2; disposition: rejected — the Vec<u8> sink is in-memory, no write syscalls to coalesce; the only other file-backed impl is not a product download path)
 - [follow-up] If a future task measures download throughput, revisit the sink buffer size (e.g. 1 MiB) (from: R2; disposition: deferred — 512 KiB matches the established COPY_BUF precedent; nothing measured suggests it is insufficient)
-- [follow-up] Dropping the post-publish re-read on the rename path (plus the after_publish seam, its three tests, and the "mandatory re-read" doc wording) would save one more read on repaired/absent assets — deliberate contract decision (from: R1; disposition: unevaluated)
-- [follow-up] Threading an "already checked" flag from the execute half to skip the inner intact check would save one more (mostly page-cache) read per corrupt asset, at the cost of the concurrent-publish TOCTOU defence (from: R1; disposition: unevaluated)
-- [follow-up] download_one could accept ctx.file.root from jobs dispatch and join via the root; benefit small next to network/dual-hash work (from: R6; disposition: unevaluated)
-- [follow-up] Post-phase publish_bytes still calls contained_join per mirror/marker; threading the root through post::run is a wider signature change (from: R6; disposition: unevaluated)
-- [follow-up] persistent::mirrored_expected_rels does three standalone joins — negligible, probably not worth threading (from: R6; disposition: unevaluated)
+- [follow-up] Dropping the post-publish re-read on the rename path (plus the after_publish seam, its three tests, and the "mandatory re-read" doc wording) would save one more read on repaired/absent assets — deliberate contract decision (from: R1; disposition: rejected — the re-read is an explicit landed-bytes defence; the rename already removed the copy read/write)
+- [follow-up] Threading an "already checked" flag from the execute half to skip the inner intact check would save one more (mostly page-cache) read per corrupt asset, at the cost of the concurrent-publish TOCTOU defence (from: R1; disposition: rejected — the inner check is the skip contract and concurrent-publish defence; plumbing a flag across the fetch boundary weakens it for one warm read)
+- [follow-up] download_one could accept ctx.file.root from jobs dispatch and join via the root; benefit small next to network/dual-hash work (from: R6; disposition: rejected — one join per asset is dwarfed by the mandatory full read/hash in the same unit, and it churns the dispatch signature and many test sites)
+- [follow-up] Post-phase publish_bytes still calls contained_join per mirror/marker; threading the root through post::run is a wider signature change (from: R6; disposition: rejected — mirrors/markers are a per-run handful of joins, not a per-file loop; widening post::run costs more than it saves)
+- [follow-up] persistent::mirrored_expected_rels does three standalone joins — negligible, probably not worth threading (from: R6; disposition: rejected — three joins once per run in a plan helper; threading would invert the helper's layering for negligible stats)
 
 ## Warnings sweeps
 
@@ -108,4 +108,6 @@ Durable technical context only (skip/revert reasons worth keeping, premise corre
 - Purge `finish_plan` trusts the sorted-input invariant from `walk_and_classify`, guarded only by `debug_assert`: any future stage inserted between the sort and `finish_plan` must preserve order or re-sort (release builds will not assert).
 - In the chunk sink, flush-before-seek in `restart` and the final flush in `write_downloaded_chunk` are load-bearing for correctness; write errors surface at flush points by design.
 - The girsync copy-gate `GATE_WAIT` bound is unchanged (30 s); the explicit caller-held release is additional to, not a replacement for, the failure-release path.
+- Hotfix rename publish and single-digest observation are the landed savings; both intact checks and the mandatory post-publish re-read are deliberately retained as concurrent-publish and landed-bytes defences and must not be trimmed without a contract change.
+- Check-only persistent verification runs per-item on the jobs window sharing the execute `PathRoot` (Mutex parent cache, stale re-check per hit); counters fold on completion, warnings strictly assets→mirrors→markers after the base pass and summary line, marker refresh (with its one-tick unreadable-base early return) off-worker before the window. Parallel mirror leaves can each hold up to the 16 MiB capped mirror buffer simultaneously (bounded by `--jobs`); revisit only if the jobs bound grows substantially.
 
