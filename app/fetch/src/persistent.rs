@@ -23,7 +23,7 @@
 
 use std::fmt;
 use std::fs::File;
-use std::io::{Seek, SeekFrom, Write};
+use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -74,6 +74,12 @@ pub const MAX_MANIFEST_BYTES: usize = 16 << 20;
 /// Both algorithms in one pass: the row decides which one gates, but the
 /// downloader always has the other one available for the re-read report.
 const DIGEST_ALGOS: Algorithms = Algorithms::new(true, false, true);
+/// Capacity of the hotfix temp's write buffer: large enough that the
+/// network pieces coalesce into large writes instead of one syscall per
+/// piece. A body smaller than the buffer lands in the single flush at the
+/// end of the stream, so the capacity is allocation spent once per attempt,
+/// not extra writes.
+const HOTFIX_BUFFER: usize = 512 * 1024;
 
 // ---------------------------------------------------------------------------
 // Manifests: fetch -> verify -> parse, bytes never written
@@ -688,6 +694,11 @@ where
     E: std::error::Error + Send + Sync + 'static,
 {
     let mut sink = girpr_digest::Sink::new(DIGEST_ALGOS);
+    // Pieces land through a large buffer so they coalesce into big writes;
+    // the flush at the end of the stream is what forces the tail out, and a
+    // refused flush there fails the attempt instead of leaving the temp
+    // short under a successful verdict.
+    let mut buffered = BufWriter::with_capacity(HOTFIX_BUFFER, &mut *file);
     let mut size = 0u64;
     let started = tokio::time::Instant::now();
     while let Some(piece) = match next_piece(&mut body, deadlines, started).await {
@@ -722,10 +733,11 @@ where
                 "hotfix body exceeds the {expected} bytes the manifest declares"
             )));
         }
-        file.write_all(chunk).context("write hotfix temp")?;
+        buffered.write_all(chunk).context("write hotfix temp")?;
         sink.update(chunk);
         size = total;
     }
+    buffered.flush().context("write hotfix temp")?;
     Ok(observed_from(sink.finish()))
 }
 
