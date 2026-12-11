@@ -8,10 +8,10 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 
 | # | Task | Status | Note |
 |---|---|---|---|
-| 1 | [T1](tasks/T1-girsync-gate-timeout.md) | pending review | |
-| 2 | [R3](tasks/R3-larger-copy-pieces.md) | pending review | |
-| 3 | [R2](tasks/R2-buffered-download-writes.md) | pending review | |
-| 4 | [R8](tasks/R8-purge-double-sort.md) | pending review | |
+| 1 | [T1](tasks/T1-girsync-gate-timeout.md) | done | |
+| 2 | [R3](tasks/R3-larger-copy-pieces.md) | done | |
+| 3 | [R2](tasks/R2-buffered-download-writes.md) | done | |
+| 4 | [R8](tasks/R8-purge-double-sort.md) | done | |
 | 5 | [R1](tasks/R1-persistent-hotfix-io.md) | todo | |
 | 6 | [R6](tasks/R6-contained-join-root-reuse.md) | todo | |
 | 7 | [R7](tasks/R7-check-only-persistent-parallel.md) | todo | |
@@ -55,7 +55,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 
 | Checkpoint | Tasks | Status |
 |---|---|---|
-| 1 — quick wins + 30 s test fix | T1, R3, R2, R8 | todo |
+| 1 — quick wins + 30 s test fix | T1, R3, R2, R8 | done | |
 | 2 — persistent hotfix core | R1, R6, R7 | todo |
 | 3 — reqwest trim (large alone) | B1 | todo |
 | 4 — prost codegen + macro trim | B2, B4a | todo |
@@ -78,10 +78,10 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 
 Unevaluated suggestions land here verbatim-short from implementer/reviewer returns; dispositions are set only by checkpoint review or triage. Format: `- [follow-up] <one-line technical suggestion> (from: <task/checkpoint id>; disposition: unevaluated | accepted | rejected | deferred — <one-line reason>)`. Triage batches accepted items before any is implemented.
 
-- [follow-up] Re-measure stranded-AV move / hotfix publish throughput on the HDD host class to confirm the expected syscall reduction in practice (from: R3; disposition: unevaluated)
-- [follow-up] If user-set job counts can grow very large, consider whether the per-publish 512 KiB buffer + 512 KiB copy piece transient footprint needs tying to the job bound (from: R3; disposition: unevaluated)
-- [follow-up] Consider whether the manifest streaming path's Vec<u8> sink or other RestartableWrite implementors want the same buffered treatment (from: R2; disposition: unevaluated)
-- [follow-up] If a future task measures download throughput, revisit the sink buffer size (e.g. 1 MiB) (from: R2; disposition: unevaluated)
+- [follow-up] Re-measure stranded-AV move / hotfix publish throughput on the HDD host class to confirm the expected syscall reduction in practice (from: R3; disposition: deferred — syscall reduction is arithmetic (8 KiB → 512 KiB pieces); measure only if a future task tunes sizes)
+- [follow-up] If user-set job counts can grow very large, consider whether the per-publish 512 KiB buffer + 512 KiB copy piece transient footprint needs tying to the job bound (from: R3; disposition: deferred — consistent with existing per-worker 512 KiB allocations; revisit only if the jobs bound changes)
+- [follow-up] Consider whether the manifest streaming path's Vec<u8> sink or other RestartableWrite implementors want the same buffered treatment (from: R2; disposition: rejected — the Vec<u8> sink is in-memory, no write syscalls to coalesce; the only other file-backed impl is not a product download path)
+- [follow-up] If a future task measures download throughput, revisit the sink buffer size (e.g. 1 MiB) (from: R2; disposition: deferred — 512 KiB matches the established COPY_BUF precedent; nothing measured suggests it is insufficient)
 
 ## Warnings sweeps
 
@@ -100,5 +100,7 @@ Format: `- [flaky] <test name> — <symptom/evidence> (status: recorded | invest
 
 Durable technical context only (skip/revert reasons worth keeping, premise corrections, blocked questions, sweep leftovers, game-artifact incidents). No dates, session identifiers, machine data, or history narration.
 
-- (none yet)
+- Purge `finish_plan` trusts the sorted-input invariant from `walk_and_classify`, guarded only by `debug_assert`: any future stage inserted between the sort and `finish_plan` must preserve order or re-sort (release builds will not assert).
+- In the chunk sink, flush-before-seek in `restart` and the final flush in `write_downloaded_chunk` are load-bearing for correctness; write errors surface at flush points by design.
+- The girsync copy-gate `GATE_WAIT` bound is unchanged (30 s); the explicit caller-held release is additional to, not a replacement for, the failure-release path.
 
