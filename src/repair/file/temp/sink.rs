@@ -1,10 +1,11 @@
-use std::io::{Seek, SeekFrom, Write};
+use std::io::{BufWriter, Seek, SeekFrom, Write};
 
 use anyhow::{Context, Result};
 use girpr_chunk_cost::nonneg;
 
 use super::super::{
-    ChunkStats, FileCtx, FileWrites, note_write, reserve_write, settle_download_reservation,
+    COPY_BUF, ChunkStats, FileCtx, FileWrites, note_write, reserve_write,
+    settle_download_reservation,
 };
 
 use crate::repair::scope::ledger::StoppedBy;
@@ -24,9 +25,15 @@ use crate::sophon::{self, SophonChunk};
 /// middle of a chunk stops the run in the middle of a chunk. The README
 /// already documents that a runtime hard stop leaves the work done in place,
 /// and the next run re-verifies and continues.
+/// Capacity of the sink's write buffer: the repair writers' shared piece
+/// size, so the pieces arriving from the decoder coalesce into large writes
+/// instead of one syscall per piece. The write ceiling is still charged per
+/// piece on the logical bytes; only the syscalls coalesce.
+const SINK_BUFFER: usize = COPY_BUF;
+
 struct ChunkFileSink<'a, W: Write + Seek> {
     ctx: &'a FileCtx,
-    file: &'a mut W,
+    file: BufWriter<&'a mut W>,
     offset: u64,
     written: u64,
 }
@@ -39,7 +46,7 @@ impl<'a, W: Write + Seek> ChunkFileSink<'a, W> {
         file.seek(SeekFrom::Start(offset))?;
         Ok(Self {
             ctx,
-            file,
+            file: BufWriter::with_capacity(SINK_BUFFER, file),
             offset,
             written: 0,
         })
@@ -58,7 +65,10 @@ impl<W: Write + Seek> Write for ChunkFileSink<'_, W> {
         reserve_write(self.ctx, buf.len() as u64).map_err(std::io::Error::other)?;
         // The cursor was placed at the chunk's offset in `new`, and this sink
         // is the only writer for the stream, so the piece lands where the
-        // previous one ended. `restart` is what repositions it.
+        // previous one ended. The buffer coalesces pieces into large writes;
+        // `restart` and `flush` are what force them out, so a write error
+        // surfaces at those points rather than at the piece that failed.
+        // `restart` is what repositions the cursor.
         self.file.write_all(buf)?;
         self.written += buf.len() as u64;
         Ok(buf.len())
@@ -71,11 +81,17 @@ impl<W: Write + Seek> Write for ChunkFileSink<'_, W> {
 
 impl<W: Write + Seek> sophon::ChunkSink for ChunkFileSink<'_, W> {
     fn restart(&mut self) -> std::io::Result<()> {
+        // Flush first: the failed attempt's buffered tail must land at its
+        // sequential position before the cursor moves back to the offset, or
+        // the seek would reposition a dirty buffer and the retry's bytes
+        // would land at the wrong place. A refused flush fails the restart
+        // here rather than seeking over unwritten bytes.
+        self.file.flush()?;
         // A retry starts the chunk over. The failed attempt's bytes are in the
         // file, and they are about to be overwritten by the same chunk's
         // bytes — the region was wrong before the write and it is wrong now.
         self.written = 0;
-        self.file.seek(SeekFrom::Start(self.offset))?;
+        self.file.get_mut().seek(SeekFrom::Start(self.offset))?;
         Ok(())
     }
 }
@@ -182,6 +198,16 @@ pub(in super::super) async fn write_downloaded_chunk<W: Write + Seek>(
             return Err(e).with_context(|| format!("chunk {}", c.id));
         }
     };
+    // The decoded bytes are buffered in the sink, so the stream ending is not
+    // the chunk landing: force the tail out now, and let a refused flush fail
+    // the chunk here — with the reservation settled on the wire bytes —
+    // instead of leaving the bytes unwritten under a successful verdict.
+    // Callers read the file back through their own handle after this returns,
+    // so nothing may still be sitting in the sink's buffer.
+    if let Err(e) = sink.flush() {
+        settle_download_reservation(&ctx.summary, reserved, consumed, "a body");
+        return Err(e).with_context(|| format!("chunk {}", c.id));
+    }
     // The body may not exceed its reservation (`stream_chunk_to` refuses one
     // that does), and a failed attempt's partial body is in `consumed` too, so
     // the live figure is what crossed the wire rather than the manifest's claim.
@@ -411,6 +437,104 @@ mod tests {
             std::fs::read(&path).unwrap(),
             b"0123XYcd89abcdef",
             "the retry overwrites from the offset rather than appending"
+        );
+    }
+
+    /// A restart with a still-buffered tail: the tail lands at its sequential
+    /// position before the cursor moves back, so the retry overwrites from
+    /// the offset instead of flushing the old bytes behind the new ones.
+    /// No explicit `flush` intervenes — `restart` alone must force the tail
+    /// out, or the buffered bytes would be written at the retried position.
+    #[test]
+    fn a_restart_flushes_the_buffered_tail_before_repositioning() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "sink_restart_buffer");
+        let path = dir.join("out.bin");
+        std::fs::write(&path, b"0123456789abcdef").unwrap();
+        let mut out = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        let ctx = test_ctx();
+
+        let mut sink = ChunkFileSink::new(&ctx, &mut out, 4).expect("seek to the chunk offset");
+        sink.write_all(b"ab").unwrap();
+        assert_eq!(sink.written(), 2, "the buffered piece is already counted");
+        sink.restart().unwrap();
+        assert_eq!(sink.written(), 0, "a retry starts the chunk over");
+        sink.write_all(b"Z").unwrap();
+        sink.flush().unwrap();
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"0123Zb6789abcdef",
+            "the failed attempt's tail landed at its own position, then the retry overwrote from the offset"
+        );
+    }
+
+    /// A writer that refuses every write but seeks freely, so a small piece
+    /// sits in the sink's buffer untouched until a flush forces it out.
+    struct RefusingWrites {
+        seeks: Arc<std::sync::atomic::AtomicUsize>,
+        pos: u64,
+    }
+
+    impl Write for RefusingWrites {
+        fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("write refused"))
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Seek for RefusingWrites {
+        fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+            self.seeks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if let SeekFrom::Start(n) = pos {
+                self.pos = n;
+            }
+            Ok(self.pos)
+        }
+    }
+
+    /// Buffering moves write failures to the flush points: a refused flush
+    /// surfaces from `flush` itself, and a restart whose flush is refused
+    /// fails without seeking — repositioning over an unflushed tail would
+    /// put the retry's bytes at a position the failed attempt never reached.
+    #[test]
+    fn a_sink_surfaces_a_refused_flush_at_flush_and_at_restart() {
+        let ctx = test_ctx();
+
+        let seeks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut out = RefusingWrites {
+            seeks: Arc::clone(&seeks),
+            pos: 0,
+        };
+        let mut sink = ChunkFileSink::new(&ctx, &mut out, 4).expect("seek to the chunk offset");
+        sink.write_all(b"ab").unwrap();
+        let err = sink.flush().expect_err("the buffered tail cannot land");
+        assert_eq!(err.to_string(), "write refused");
+
+        let seeks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut out = RefusingWrites {
+            seeks: Arc::clone(&seeks),
+            pos: 0,
+        };
+        let mut sink = ChunkFileSink::new(&ctx, &mut out, 4).expect("seek to the chunk offset");
+        let seeks_after_new = seeks.load(std::sync::atomic::Ordering::SeqCst);
+        sink.write_all(b"ab").unwrap();
+        let err = sink.restart().expect_err("a restart cannot skip its flush");
+        assert_eq!(err.to_string(), "write refused");
+        assert_eq!(
+            seeks.load(std::sync::atomic::Ordering::SeqCst),
+            seeks_after_new,
+            "the refused flush stops the restart before it repositions"
+        );
+        assert_eq!(
+            sink.written(),
+            2,
+            "the failed attempt's count survives until a restart actually repositions"
         );
     }
 }
