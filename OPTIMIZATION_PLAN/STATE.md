@@ -15,7 +15,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 5 | [R1](tasks/R1-persistent-hotfix-io.md) | done | |
 | 6 | [R6](tasks/R6-contained-join-root-reuse.md) | done | |
 | 7 | [R7](tasks/R7-check-only-persistent-parallel.md) | done | |
-| 8 | [B1](tasks/B1-reqwest-features.md) | todo | |
+| 8 | [B1](tasks/B1-reqwest-features.md) | pending review | |
 | 9 | [B2](tasks/B2-prost-generated-code.md) | todo | |
 | 10 | [B4a](tasks/B4a-async-trait-and-tracing-attrs.md) | todo | |
 | 11 | [T2](tasks/T2-test-binary-grouping.md) | todo | |
@@ -87,6 +87,8 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] download_one could accept ctx.file.root from jobs dispatch and join via the root; benefit small next to network/dual-hash work (from: R6; disposition: rejected — one join per asset is dwarfed by the mandatory full read/hash in the same unit, and it churns the dispatch signature and many test sites)
 - [follow-up] Post-phase publish_bytes still calls contained_join per mirror/marker; threading the root through post::run is a wider signature change (from: R6; disposition: rejected — mirrors/markers are a per-run handful of joins, not a per-file loop; widening post::run costs more than it saves)
 - [follow-up] persistent::mirrored_expected_rels does three standalone joins — negligible, probably not worth threading (from: R6; disposition: rejected — three joins once per run in a plan helper; threading would invert the helper's layering for negligible stats)
+- [follow-up] Decide explicitly whether a Linux build of the shipped binary is a supported target; if yes, either document the OpenSSL dev-file requirement or revert/replace the native-tls swap with a ring-provider install at the production builder sites plus the test client sites (from: B1; disposition: unevaluated)
+- [follow-up] The dev-only axum/hyper graph still pulls h2 into the lockfile; trimming that is a test-graph matter outside the shipped-graph scope (from: B1; disposition: unevaluated)
 
 ## Warnings sweeps
 
