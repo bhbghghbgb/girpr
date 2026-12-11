@@ -12,6 +12,13 @@ path = "src/lib.rs"
 [lints]
 workspace = true
 
+[features]
+# Test-only seams on the batched-write handle (quiet limits, lowering the
+# durability, backdating the last commit). Off in shipped builds; each
+# consumer enables it through a dev-dependency for its own tests. The
+# leaf's own unit tests reach the seams through `cfg(test)`.
+test-support = []
+
 [dependencies]
 # The database itself. This leaf owns the mechanics both redb records share
 # — batched commits, the marked postcard row framing and the sidecar lock —

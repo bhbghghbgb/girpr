@@ -29,3 +29,8 @@ serde = { workspace = true, features = ["derive"] }
 # and the sidecar-lock mechanics. The leaf owns `redb`/`postcard`/`tracing`;
 # this crate keeps its schema, tables, row types and error wording.
 girpr-redb-batch = { path = "../../crates/redb-batch" }
+
+[dev-dependencies]
+# The leaf's test seams (quiet limits, lowering durability, backdating the
+# last commit) sit behind its test-support feature; enable it only here.
+girpr-redb-batch = { path = "../../crates/redb-batch", features = ["test-support"] }

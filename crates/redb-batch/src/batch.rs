@@ -70,6 +70,7 @@ impl CommitLimits {
     /// Every threshold effectively disabled. The seam tests use to observe
     /// a batch without an accidental commit; no environment variable
     /// changes the thresholds a production handle runs with.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn quiet() -> Self {
         Self {
             max_ops: usize::MAX,
@@ -329,6 +330,7 @@ impl<'a> BatchWrite<'a> {
 
     /// Test seam: lower the durability of this handle and its current
     /// transaction.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_durability(&mut self, durability: Durability) -> Result<(), BatchError> {
         self.policy.durability = durability;
         self.txn_mut()?
@@ -338,6 +340,7 @@ impl<'a> BatchWrite<'a> {
 
     /// Test seam: pretend the last commit happened `by` earlier, so an
     /// interval-trigger test needs no wall-clock sleep.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn backdate_last_commit(&mut self, by: Duration) {
         self.last_commit -= by;
     }

@@ -60,3 +60,6 @@ girsync-cache-names = { path = "../cache-names" }
 # The cache's unit tests build fixture trees with the workspace's one scratch
 # directory helper.
 girpr-tempdir = { path = "../../../crates/tempdir" }
+# The leaf's backdating seam sits behind its test-support feature; enable
+# it only here, for this crate's unit tests.
+girpr-redb-batch = { path = "../../../crates/redb-batch", features = ["test-support"] }
