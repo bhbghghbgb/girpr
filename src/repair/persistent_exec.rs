@@ -21,7 +21,7 @@ use girpr_fetch::persistent::{
     download_hotfix, hotfix_is_intact,
 };
 use girpr_persistent_plan::{PersistentAsset, PersistentRow, data_dir_name};
-use girpr_util_path::atomic::write_atomic_with;
+use girpr_util_path::atomic::{publish_if_differs, write_atomic_with};
 use girpr_util_path::readonly::{ReadOnlyOutcome, clear_readonly};
 use reqwest::Client;
 use walkdir::WalkDir;
@@ -282,25 +282,30 @@ pub(super) fn prerequisites(game_dir: &Path, exe_file_name: &str) -> Result<(), 
                 .with_context(|| format!("read {}", source.display()))
                 .map_err(RunFailure::write)?,
         );
-        let differs = match util::files_equal(&source, &target) {
-            Ok(equal) => !equal,
-            // The source was just proved readable, so absence here is the
-            // target's: a missing target differs, as it always has.
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
-            Err(e) => {
-                return Err(RunFailure::write(anyhow!("read {}: {e}", target.display())));
-            }
-        };
-        if differs {
-            write_atomic_with(&target, false, |writer| {
-                let mut file = std::fs::File::open(&source)
-                    .with_context(|| format!("read {}", source.display()))?;
-                std::io::copy(&mut file, writer)?;
-                Ok(())
-            })
-            .with_context(|| format!("copy ctable.dat to {}", target.display()))
-            .map_err(RunFailure::write)?;
-        }
+        // The compare-then-publish order and the parent creation are the
+        // shared helper's; this site's equality classification and copy
+        // label stay here. The classification is unchanged: the source was
+        // just proved readable, so absence here is the target's — a missing
+        // target differs, as it always has — and any other read failure is
+        // fatal with the target's read error.
+        publish_if_differs(
+            &target,
+            || match util::files_equal(&source, &target) {
+                Ok(equal) => Ok(equal),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+                Err(e) => Err(anyhow!("read {}: {e}", target.display())),
+            },
+            || {
+                write_atomic_with(&target, false, |writer| {
+                    let mut file = std::fs::File::open(&source)
+                        .with_context(|| format!("read {}", source.display()))?;
+                    std::io::copy(&mut file, writer)?;
+                    Ok(())
+                })
+                .with_context(|| format!("copy ctable.dat to {}", target.display()))
+            },
+        )
+        .map_err(RunFailure::write)?;
     }
 
     // The stranded-AV relocation is deliberately NOT here: the execute half
@@ -461,22 +466,25 @@ fn move_non_patch_av(
 /// sides were buffered.
 fn move_file(source: &Path, dest: &Path) -> anyhow::Result<bool> {
     drop(std::fs::File::open(source).with_context(|| format!("read {}", source.display()))?);
-    let equal = util::files_equal(source, dest).unwrap_or(false);
-    if !equal {
-        if let Some(parent) = dest.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("create {}", parent.display()))?;
-        }
-        write_atomic_with(dest, false, |writer| {
-            let mut file = std::fs::File::open(source)
-                .with_context(|| format!("read {}", source.display()))?;
-            std::io::copy(&mut file, writer)?;
-            Ok(())
-        })
-        .with_context(|| format!("write {}", dest.display()))?;
-    }
+    // The compare-then-publish order and the parent creation are the shared
+    // helper's; any failure to read the destination as equal takes the copy
+    // path, and the copy's label stays here. The helper's did-publish
+    // answer is this move's: a copy happened exactly when it published.
+    let published = publish_if_differs(
+        dest,
+        || Ok(util::files_equal(source, dest).unwrap_or(false)),
+        || {
+            write_atomic_with(dest, false, |writer| {
+                let mut file = std::fs::File::open(source)
+                    .with_context(|| format!("read {}", source.display()))?;
+                std::io::copy(&mut file, writer)?;
+                Ok(())
+            })
+            .with_context(|| format!("write {}", dest.display()))
+        },
+    )?;
     std::fs::remove_file(source).with_context(|| format!("remove {}", source.display()))?;
-    Ok(!equal)
+    Ok(published)
 }
 
 /// Clear the read-only bit on this one prerequisite before deleting it.
