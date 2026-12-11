@@ -18,7 +18,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 8 | [B1](tasks/B1-reqwest-features.md) | done | |
 | 9 | [B2](tasks/B2-prost-generated-code.md) | done | |
 | 10 | [B4a](tasks/B4a-async-trait-and-tracing-attrs.md) | done | |
-| 11 | [T2](tasks/T2-test-binary-grouping.md) | pending review | |
+| 11 | [T2](tasks/T2-test-binary-grouping.md) | done | |
 | 12 | [T3](tasks/T3-buffered-sibling-gates.md) | todo | |
 | 13 | [T4](tasks/T4-overlap-arrival-gates.md) | todo | |
 | 14 | [T5](tasks/T5-paused-clock-sleeps.md) | todo | |
@@ -59,7 +59,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 2 — persistent hotfix core | R1, R6, R7 | done | |
 | 3 — reqwest trim (large alone) | B1 | done | |
 | 4 — prost codegen + macro trim | B2, B4a | done | |
-| 5 — test grouping (large alone) | T2 | todo |
+| 5 — test grouping (large alone) | T2 | done | |
 | 6 — gated/arrival test proofs | T3, T4 | todo |
 | 7 — paused clocks + CLI spawns + fixture start | T5, T6, T7 | todo |
 | 8 — remaining runtime | R11, R9, R10, R12, R5 | todo |
@@ -91,8 +91,9 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] The dev-only axum/hyper graph still pulls h2 into the lockfile; trimming that is a test-graph matter outside the shipped-graph scope (from: B1; disposition: deferred — h2 is now confined to the test graph; the shipped graph is verified h2-free)
 - [follow-up] Re-measure the proc-macro/syn graph now that async-trait is gone workspace-wide and tracing-attributes survives only in girsync builds, before considering any syn-major elimination alongside the remaining consumers (from: B4a; disposition: deferred — fold the re-measurement into B4b scoping; its implementer revalidates anyway and a standalone measurement goes stale when B4b lands)
 - [follow-up] Separately measure whether tracing-subscriber's default features (e.g. tracing-log, smallvec) can be trimmed in crates/log without changing log behaviour (from: B4a; disposition: deferred — benefit is two small crates already confined to the log facade, and trimming re-opens log-interop proof for minimal gain)
-- [follow-up] tools/sync/tests/helpers.rs keeps its historic name/path (other docs and comments cite it); renaming the file/module to something like primitives is now purely cosmetic since it is no longer a binary name (from: T2; disposition: unevaluated)
-- [follow-up] tools/capture/docs/02-plan.md's test table still lists per-file suites; the files/modules are unchanged so it remains accurate, but a note that they compile into the capture/bundles binaries could be added if that table is ever revised (from: T2; disposition: unevaluated)
+- [follow-up] tools/sync/tests/helpers.rs keeps its historic name/path (other docs and comments cite it); renaming the file/module to something like primitives is now purely cosmetic since it is no longer a binary name (from: T2; disposition: rejected — purely cosmetic; the path is cited from product code, README, and test comments, all still accurate, so renaming churns citations for zero benefit)
+- [follow-up] tools/capture/docs/02-plan.md's test table still lists per-file suites; the files/modules are unchanged so it remains accurate, but a note that they compile into the capture/bundles binaries could be added if that table is ever revised (from: T2; disposition: deferred — add the note only if that table is next revised for another reason; a standalone edit is not worth a commit)
+- [follow-up] zz_probe bin() assumes a deps/ exe layout while this repo builds exes under build/gircap/<hash>/out/ — pre-existing deterministic failure at probe_captures, identical pre/post T2; fixing bin() (e.g. CARGO_BIN_EXE_gircap or an ancestor search) recommended as separate work (from: checkpoint 5 review; disposition: unevaluated)
 
 ## Warnings sweeps
 
@@ -121,4 +122,6 @@ Durable technical context only (skip/revert reasons worth keeping, premise corre
 - No test in the suite performs an actual TLS handshake (all mocks are plaintext loopback; TLS is exercised only through client construction) — pre-existing, so the native-tls change's live-TLS behaviour rests on construction + feature resolution, not an end-to-end encrypted request.
 - The prost drift guard is fail-closed by design: its narrow schema parser panics on any construct it does not understand, so a future schema feature fails the test loudly rather than drifting (verified biting in both directions).
 - Closure counting caveat: default `cargo tree -p girpr-proto` includes dev edges (19 pkgs); the build-relevant normal+build closure is 15. `tracing-attributes` remaining in the root lock is expected (girsync members); absence claims are per-`-p girpr` graph. All three standalone lockfiles verified resolving `--locked` after Checkpoint 4.
+- Hand-run capture probe parity was restored after test grouping (copied-in `zz_probe` target now declared explicitly where autodiscovery is off) and a pre-existing `probe.ps1` short-hash breakage (variable-length `--short` output vs a hardcoded 7-char compare) was fixed in its own commit; the probe still cannot complete a capture due to the pre-existing `zz_probe` `bin()` layout assumption (see follow-ups).
+- Reviewer-process caveat: building a throwaway worktree against the main `CARGO_TARGET_DIR` leaves stale units embedding the worktree's `CARGO_MANIFEST_DIR` that combined-package invocations can reuse after the worktree is deleted — use a separate target dir for throwaway worktrees, or `cargo clean -p <pkgs>` afterwards. Contaminated runs from this are not suite flakes.
 
