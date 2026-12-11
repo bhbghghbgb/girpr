@@ -95,7 +95,7 @@ pub struct Transport {
     /// arrive (so a server that lies about or omits the header is still stopped).
     ///
     /// What exceeding it *means* depends on the response. A successful body over
-    /// the ceiling is a [`super::ApiError::Shape`], so it is **not** retried: an
+    /// the ceiling is a [`super::ApiError::TooBig`], so it is **not** retried: an
     /// origin that sent too much will send too much again. An error body is only
     /// counted: the `4xx`/`5xx` status is still the failure reported, because the
     /// body is not worth reading and the status is what the caller needs.

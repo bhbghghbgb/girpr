@@ -183,14 +183,16 @@ impl FetchError {
                 attempts: *attempts,
                 detail: error.to_string(),
             },
-            ApiError::Shape { .. } => FetchError {
-                source: source.map(str::to_string),
-                url: Some(url.to_string()),
-                status: None,
-                transport: None,
-                attempts: 1,
-                detail: error.to_string(),
-            },
+            ApiError::Shape { .. } | ApiError::TooBig { .. } | ApiError::Retcode { .. } => {
+                FetchError {
+                    source: source.map(str::to_string),
+                    url: Some(url.to_string()),
+                    status: None,
+                    transport: None,
+                    attempts: 1,
+                    detail: error.to_string(),
+                }
+            }
         }
     }
 }

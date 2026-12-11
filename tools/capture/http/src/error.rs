@@ -27,6 +27,30 @@ pub enum ApiError {
         /// Attempts made.
         attempts: u32,
     },
+    /// A body larger than the ceiling this fetcher will hold.
+    #[error(
+        "{url}: the response body reached {seen} B, over the {cap} B ceiling \
+         (--max-response-bytes); raise it with --max-response-bytes if this \
+         origin is one you meant to trust"
+    )]
+    TooBig {
+        /// The URL whose body was too large.
+        url: String,
+        /// Bytes seen when the ceiling was hit.
+        seen: u64,
+        /// The ceiling that was exceeded, in bytes.
+        cap: u64,
+    },
+    /// A `200` whose API wrapper reports a non-zero `retcode`.
+    #[error("{url}: retcode {retcode} ({message})")]
+    Retcode {
+        /// The URL that was fetched.
+        url: String,
+        /// The non-zero `retcode` the wrapper carried.
+        retcode: i64,
+        /// The wrapper's `message`, or the refusal to invent one.
+        message: String,
+    },
     /// A `200` whose body is not a usable API answer.
     #[error("{subject}: {detail}")]
     Shape {
@@ -46,7 +70,7 @@ impl ApiError {
         }
     }
 
-    // No exit-code mapping lives here. `ApiError::Shape` covers around fifty
+    // No exit-code mapping lives here. `ApiError::Shape` covers many
     // conditions with nothing to do with the network, and the same value is
     // legitimately reported as exit 2 or exit 3 depending on where it happened;
     // only the caller knows which. gircap keeps that policy on its side of the
@@ -55,7 +79,10 @@ impl ApiError {
     /// The URL this failure is about, when it is about one.
     pub fn url(&self) -> Option<&str> {
         match self {
-            ApiError::Transport { url, .. } | ApiError::Status { url, .. } => Some(url),
+            ApiError::Transport { url, .. }
+            | ApiError::Status { url, .. }
+            | ApiError::TooBig { url, .. }
+            | ApiError::Retcode { url, .. } => Some(url),
             ApiError::Shape { subject, .. } => Some(subject),
         }
     }

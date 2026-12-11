@@ -1180,24 +1180,37 @@ async fn a_body_over_the_ceiling_is_refused_rather_than_buffered() {
         body.len() as u64 - 1,
     );
 
+    let u = url(&mock, "/big");
     let err = f
-        .get(&url(&mock, "/big"), Kind::Chunk, None)
+        .get(&u, Kind::Chunk, None)
         .await
         .expect_err("a body over the ceiling must not be buffered");
-    let text = err.to_string();
     assert!(
-        text.contains("ceiling"),
-        "the message must name the ceiling: {text}"
+        matches!(
+            err,
+            ApiError::TooBig {
+                seen: 4096,
+                cap: 4095,
+                ..
+            }
+        ),
+        "the refusal must carry the bytes seen and the ceiling, got {err:?}"
     );
-    assert!(
-        text.contains("--max-response-bytes"),
-        "and how to raise it: {text}"
+    assert_eq!(err.url(), Some(u.as_str()));
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "{u}: the response body reached 4096 B, over the 4095 B ceiling \
+             (--max-response-bytes); raise it with --max-response-bytes if this \
+             origin is one you meant to trust"
+        ),
+        "the whole message, byte for byte, names the ceiling and how to raise it"
     );
     // **Not retried.** An origin that sent too much will send too much again.
     assert_eq!(
         mock.hits().await,
         1,
-        "a `Shape` is not retried, so one attempt is all it gets"
+        "a `TooBig` is not retried, so one attempt is all it gets"
     );
 }
 
@@ -1598,7 +1611,7 @@ async fn a_write_failure_is_not_retried_as_if_it_were_the_network() {
     // `run`.)
     let retryable = |e: &ApiError| match e {
         ApiError::Transport { .. } => true,
-        ApiError::Shape { .. } => false,
+        ApiError::Shape { .. } | ApiError::TooBig { .. } | ApiError::Retcode { .. } => false,
         ApiError::Status { .. } => true,
     };
     assert!(retryable(&read));
@@ -1698,6 +1711,33 @@ async fn a_body_that_is_not_a_wrapper_is_an_error_not_a_silent_pass() {
     let f = fetcher(1, Arc::new(RecordingSleep::default()));
     let err = f.get_json(&url(&mock, "/g"), Kind::Api).await.unwrap_err();
     assert!(err.to_string().contains("retcode"), "{err}");
+    assert_eq!(mock.hits().await, 1);
+}
+
+/// A `200` whose wrapper reports a failure is refused with the code and the
+/// wrapper's own message, whole and byte for byte.
+async fn a_nonzero_retcode_is_refused_with_its_code_and_message() {
+    let mock = spawn(
+        vec![(
+            200,
+            br#"{"retcode":-202,"message":"not found","data":null}"#.as_slice(),
+        )],
+        &[],
+    )
+    .await;
+    let f = fetcher(1, Arc::new(RecordingSleep::default()));
+    let u = url(&mock, "/g");
+    let err = f.get_json(&u, Kind::Api).await.unwrap_err();
+    assert!(
+        matches!(err, ApiError::Retcode { retcode: -202, .. }),
+        "the refusal must carry the reported retcode, got {err:?}"
+    );
+    assert_eq!(err.url(), Some(u.as_str()));
+    assert_eq!(
+        err.to_string(),
+        format!("{u}: retcode -202 (not found)"),
+        "the whole message, byte for byte"
+    );
     assert_eq!(mock.hits().await, 1);
 }
 
@@ -2112,6 +2152,11 @@ async fn fetch_and_body_cases() {
     check_async_case(
         "a_body_that_is_not_a_wrapper_is_an_error_not_a_silent_pass",
         a_body_that_is_not_a_wrapper_is_an_error_not_a_silent_pass(),
+    )
+    .await;
+    check_async_case(
+        "a_nonzero_retcode_is_refused_with_its_code_and_message",
+        a_nonzero_retcode_is_refused_with_its_code_and_message(),
     )
     .await;
     check_async_case(

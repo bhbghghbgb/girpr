@@ -391,18 +391,15 @@ fn is_read_failure(e: &ApiError) -> bool {
 
 /// A body that was larger than the ceiling allows.
 ///
-/// A `Shape` and not a `Transport`, so it is not retried: the network worked, the
+/// A `TooBig` and not a `Transport`, so it is not retried: the network worked, the
 /// origin simply sent more than this tool will hold, and asking again produces the
 /// same answer at the same cost.
 fn too_big(url: &str, seen: u64, cap: u64) -> ApiError {
-    ApiError::shape(
-        url,
-        format!(
-            "the response body reached {seen} B, over the {cap} B ceiling \
-             (--max-response-bytes); raise it with --max-response-bytes if this \
-             origin is one you meant to trust"
-        ),
-    )
+    ApiError::TooBig {
+        url: url.to_string(),
+        seen,
+        cap,
+    }
 }
 
 /// One response as observed, whatever its status.
@@ -900,7 +897,9 @@ impl Fetcher {
                                     ApiError::Status { status, .. } => {
                                         RetryPolicy::should_retry_status(*status)
                                     }
-                                    ApiError::Shape { .. } => false,
+                                    ApiError::Shape { .. }
+                                    | ApiError::TooBig { .. }
+                                    | ApiError::Retcode { .. } => false,
                                 };
                                 if !retryable {
                                     return Step::Fatal(FetchFailure { error: err, seq });
@@ -955,14 +954,14 @@ impl Fetcher {
             ApiError::shape(url, "response has no `retcode`; this is not an API wrapper")
         })?;
         if retcode != 0 {
-            return Err(ApiError::Shape {
-                subject: url.to_string(),
-                detail: format!(
-                    "retcode {retcode} ({})",
-                    v.get("message")
-                        .and_then(|m| m.as_str())
-                        .unwrap_or("no message")
-                ),
+            return Err(ApiError::Retcode {
+                url: url.to_string(),
+                retcode,
+                message: v
+                    .get("message")
+                    .and_then(|m| m.as_str())
+                    .unwrap_or("no message")
+                    .to_string(),
             });
         }
         Ok((f.body, v))
