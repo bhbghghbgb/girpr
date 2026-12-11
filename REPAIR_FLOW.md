@@ -117,7 +117,7 @@ rg -n 'pub struct Meter|fn reserve_|fn settle_' app/report/src/ledger.rs
 rg -n 'fn query|fn build\b' src/repair/persistent.rs
 rg -n 'fn fetch_all_manifests|fn parse_manifest' app/fetch/src/persistent.rs
 rg -n 'async fn download_one|fn relocate_stranded_av|fn prerequisites' src/repair/persistent_exec.rs
-rg -n 'pub async fn run\b|fn move_audio_cache|fn purge_after_pass|fn publish_persistent|write_config_ini' src/repair/phases/post.rs app/util-ini/src
+rg -n 'pub async fn run\b|fn move_audio_cache|fn purge_after_pass|fn publish_persistent|write_config_ini' src/repair/phases/post.rs crates/util-ini/src
 
 # 14  records
 rg -n 'pub fn emit\b|pub fn summary_record' app/report/src/emit.rs
@@ -1159,7 +1159,7 @@ flowchart TB
     REPAIR --> AUDIO
     FILE --> UPATH["crates/util-path"]
     PERS --> UPATH
-    PH --> INI["app/util-ini"]
+    PH --> INI["crates/util-ini"]
     REPAIR --> LOCK["app/lock"]
     SCOPE --> REPORT["app/report"]
 
@@ -1184,8 +1184,8 @@ flowchart TB
 
     class MAIN,LIB bin
     class REPAIR,PH,CHECK,JOBS,FILE,SCAN,PURGE,PERS,SCOPE facade
-    class CLI,POL,PLAN,PPLAN,VERIFY,FETCH,AUDIO,INI,LOCK,REPORT,DISPATCH,UHASH,LR leaf
-    class ID,PROTO,DIGEST,WIRE,LT,RCORE,CCLI,FS,ASJOIN,UPATH shared
+    class CLI,POL,PLAN,PPLAN,VERIFY,FETCH,AUDIO,LOCK,REPORT,DISPATCH,UHASH,LR leaf
+    class ID,PROTO,DIGEST,WIRE,LT,RCORE,CCLI,FS,ASJOIN,UPATH,INI shared
 ```
 
 ---
@@ -1346,5 +1346,5 @@ Shared leaves behind the facade aliases (`src/lib.rs`) that several diagrams rel
 `crates/chunk-identity`, `crates/chunk-layout`, `crates/chunk-cost`, `crates/hyp-wire`,
 `crates/request-url`, `crates/log`, `crates/cli`,
 `app/chunk-verify` (`Verdict`, `verify_whole_file`), `app/audio`
-(`resolve_effective_audio`, `write_scan_file`), `app/dispatch`, `app/util-ini`,
+(`resolve_effective_audio`, `write_scan_file`), `app/dispatch`, `crates/util-ini`,
 and `app/repair-plan/src/path_scope.rs`.

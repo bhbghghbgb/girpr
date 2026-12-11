@@ -35,7 +35,7 @@ app/fetch/src/hyp.rs        # HYP client: getGameConfigs/getGameBranches/getBuil
 app/fetch/src/sophon/      # prost chunk-manifest structs, manifest fetch+verify+parse, the streamed chunk fetch, filtering, local chunk map
 crates/util-path/     # server-path containment, atomic publish, shared junction/symlink fixtures
 app/util-hash/        # md5 helpers and the one-read file scan
-app/util-ini/         # config.ini read/write, ignore/blacklist files
+crates/util-ini/      # config.ini read/write, ignore/blacklist files
 src/repair/mod.rs     # phase coordinator + exit-code contract: run()
 src/repair/phases/metadata.rs # local config.ini version, ignore/blacklist files, server metadata (step 1-2)
 src/repair/phases/manifest.rs # select+fetch latest manifests, build the local chunk-reuse map (step 3)

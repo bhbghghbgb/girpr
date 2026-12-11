@@ -99,7 +99,7 @@ search and read the owning crate for its current surface.
 | `crates/path-shape/` | the shared lexical relative-path shape validator: component checks and their order only, with each caller's normalization and device rule and its own mapping from reasons to wording and byte-stable identifiers | `validate`, `ShapePolicy`, `Normalization`, `ShapeProblem` |
 | `app/util-hash/` | MD5 and the one-read scan | `md5::md5_file`, `md5::md5_file_slice`, `md5::scan_file`, `md5::scan_reader` |
 | `app/util-io/` | the bounded byte-I/O mechanics both repair writers share: piece-wise bounded copy, in-file copy and hole zero-fill, plus a reserved-capacity bounded read; the ceiling checks, byte accounting and each path's short/read-failed/done vocabulary stay at the call sites | `PIECE`, `zeros`, `scratch`, `CopyEnd`, `copy_bounded`, `CopyWithinEnd`, `copy_within_classified`, `copy_within_bounded`, `zero_bounded`, `Capture`, `capture_bounded` |
-| `app/util-ini/` | `config.ini`, ignore/blacklist files and the pure `game_version` line scan whose selection and section rule the caller passes in | `read_game_version`, `write_config_ini`, `read_ignore_categories`, `read_blacklist`, `game_version_from_text`, `Selection`, `SectionRequirement` |
+| `crates/util-ini/` | `config.ini`, ignore/blacklist files and the pure `game_version` line scan whose selection and section rule the caller passes in | `read_game_version`, `write_config_ini`, `read_ignore_categories`, `read_blacklist`, `game_version_from_text`, `Selection`, `SectionRequirement` |
 | `app/line-reader/` | the line mechanics girpr's audio, config, descriptor and manifest readers use: one optional leading BOM, 1-based physical line numbers and blank-line skipping; BOM-only meaning, key shape, malformed-line handling and error wording stay at each caller | `BomPolicy`, `NonBlankLines`, `non_blank_lines` |
 | `tests/repair.rs` | the repair `[[test]]` root. `Cargo.toml` sets `autotests = false`, so the sibling files are `#[path]` modules of this root, not separate binaries: `repair_machinery` (per-file decisions on crafted fixtures), `repair_offline` (offline e2e on the mock API), `repair_plan`, `repair_scan`, `repair_scope`, `repair_limits`, `repair_purge`, `repair_writer`, `repair_persistent`, plus `common` | the per-file decisions and offline e2e cases |
 | `tests/contracts.rs` | the process-contract `[[test]]` root; modules `cli_contract` (arg handling + exit codes), `process`, `run_lock`, `artifact_server` (the replay server's route families, against a synthetic mini-bundle), plus `common` | the usage-error classes, the live lock and the replay cases |
@@ -1006,7 +1006,7 @@ keeps its own resolve policy, override seam and URL builders, so no region
 policy is shared. `crates/filter/` supplies the shared `--include`/`--exclude`
 glob-filter rules to this binary and `girsync`, pinning one glob version and one
 set of matching rules for both. `crates/util-path/`, `app/util-hash/` and
-`app/util-ini/` hold this binary's low-level
+`crates/util-ini/` hold the low-level
 containment, atomic-publish, scan/digest and config.ini mechanics. They
 are separate leaves: the repair, report, fetch, audio and CLI code depend only
 on the ones they use, so an edit to one leaf leaves the others cached.

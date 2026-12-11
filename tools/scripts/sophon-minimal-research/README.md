@@ -211,7 +211,7 @@ selection + optional SDK/WPF + cleanup**. No `Persistent/` verification state.
    reference. `config.ini` is not in Sophon but girpr already writes it in the post
    phase through `util::write_config_ini` (definition in the `util-ini` crate) and
    keeps it in the purge; find the definition and its call site with
-   `rg -n 'write_config_ini' app/util-ini src/repair` rather than a line number.
+   `rg -n 'write_config_ini' crates/util-ini src/repair` rather than a line number.
 4. **"Does not re-verify" is the remaining gap, and it is already scoped.** With no
    `Persistent/` the game does a one-time 2,632-file check + ~1.08 GiB dispatcher
    hotfix download. That is fixed by the opt-in dispatcher/Persistent support in

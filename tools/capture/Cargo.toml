@@ -263,7 +263,7 @@ walkdir = { workspace = true }
 # The shared pure `game_version` line scan. gircap passes its own FIRST-match,
 # `[General]`-only selection and keeps its A13 failure wording; the repair
 # binary passes LAST-match, no-section. No INI parser dependency is needed here.
-girpr-util-ini = { path = "../../app/util-ini" }
+girpr-util-ini = { path = "../../crates/util-ini" }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter", "fmt", "json"] }
 # Only the `non_blocking` writer guard, which is what flushes the tail of a

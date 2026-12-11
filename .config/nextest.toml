@@ -33,7 +33,7 @@ experimental = ["setup-scripts"]
 # Test-only hooks, all default-off in production:
 #
 # * `GIRPR_TEST_NO_FSYNC=1` — `write_config_ini` skips its `sync_all` before the
-#   rename (see `app/util-ini/src/ini.rs::test_no_fsync`). The temp-file write
+#   rename (see `crates/util-ini/src/ini.rs::test_no_fsync`). The temp-file write
 #   and rename are unchanged.
 #
 # The sync binary reads no test-hook environment variable: its commit
