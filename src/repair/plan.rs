@@ -745,9 +745,9 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
     if ctx.with_persistent {
         let (files, status, omitted) = match persistent.as_deref() {
             Some(p) => (p.plan.assets.len() as u64, p.status, p.base_hash_omitted),
-            None => (0, "skipped", false),
+            None => (0, persistent::PersistentStatus::Skipped, false),
         };
-        summary.flags.persistent = Some(status);
+        summary.flags.persistent = Some(status.as_str());
         summary.flags.persistent_files = Some(files);
         summary.flags.persistent_repaired = Some(0);
         summary.flags.persistent_failed = Some(0);
@@ -1167,7 +1167,7 @@ async fn publish_plan(ctx: &RunCtx, work: &PlanWork) -> Result<(), RunFailure> {
                 files: p.plan.assets.len() as u64,
                 bytes: p.plan.total_bytes,
                 scan_excludes_persistent: ctx.scan,
-                status: p.status,
+                status: p.status.as_str(),
                 assets: p.plan.assets.iter().map(|a| a.rel.clone()).collect(),
                 markers: p.plan.marker_paths().map(str::to_owned).collect(),
                 mirrors: p.plan.mirrors.iter().map(|(rel, _)| rel.clone()).collect(),

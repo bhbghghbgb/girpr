@@ -1930,7 +1930,7 @@ mod tests {
                 total_bytes: 0,
             },
             suppression: persistent::Suppression::Proceed,
-            status: "listed",
+            status: persistent::PersistentStatus::Listed,
             base_hash_omitted: true,
         }
     }

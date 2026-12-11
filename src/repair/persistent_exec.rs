@@ -532,6 +532,7 @@ fn rel_from(game_dir: &Path, path: &Path) -> anyhow::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::repair::persistent::PersistentStatus;
     use crate::retry::BackoffPolicy;
     use girpr_dispatch::ManifestKind;
     use girpr_loopback_mock::{Reply, ScriptedServer};
@@ -902,7 +903,7 @@ mod tests {
                 total_bytes: 0,
             },
             suppression: crate::repair::persistent::Suppression::Proceed,
-            status: "published",
+            status: PersistentStatus::Published,
             base_hash_omitted: true,
         }
     }

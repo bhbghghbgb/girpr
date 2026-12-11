@@ -106,7 +106,7 @@ pub(super) async fn execute_phase(
     // 5.5 check-only: verify only, then return. Nothing is written.
     if ctx.check_only {
         if ctx.with_persistent {
-            summary.flags.persistent = Some("listed");
+            summary.flags.persistent = Some(persistent::PersistentStatus::Listed.as_str());
         }
         return run_check_only(
             ctx,
@@ -268,7 +268,7 @@ fn finish_with_store(
         summary.flags.resume_state = Some("discarded");
         summary.flags.resume_skipped = Some(0);
     } else if let Some(outcome) = outcome {
-        summary.flags.resume_state = Some(outcome.state);
+        summary.flags.resume_state = Some(outcome.state.as_str());
         summary.flags.resume_skipped = Some(outcome.skipped);
     }
     Ok((summary, code))
@@ -560,7 +560,7 @@ async fn run_purge_only(
 ) -> Result<(Summary, RunExit), RunFailure> {
     summary.flags.config_bumped_zero = true;
     if ctx.with_persistent {
-        summary.flags.persistent = Some("skipped");
+        summary.flags.persistent = Some(persistent::PersistentStatus::Skipped.as_str());
     }
     tracing::warn!("--purge-only: cleaning up without repairing; config.ini is not bumped");
     let outcome = phases::post::run(
@@ -606,7 +606,7 @@ async fn run_post(
     mut summary: Summary,
 ) -> Result<(Summary, RunExit), RunFailure> {
     if ctx.with_persistent && ctx.dry_run {
-        summary.flags.persistent = Some("listed");
+        summary.flags.persistent = Some(persistent::PersistentStatus::Listed.as_str());
     }
     let outcome = phases::post::run(
         ctx,

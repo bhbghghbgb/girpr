@@ -293,6 +293,7 @@ mod tests {
     use super::*;
     use std::time::{Duration, SystemTime};
 
+    use crate::repair::persistent::PersistentStatus;
     use crate::repair::purge;
     use girpr_repair_plan::PathScope;
 
@@ -429,7 +430,7 @@ mod tests {
                 total_bytes: 0,
             },
             suppression: Suppression::Proceed,
-            status: "published",
+            status: PersistentStatus::Published,
             base_hash_omitted: true,
         }
     }

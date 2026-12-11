@@ -47,13 +47,34 @@ use crate::config::{RunCtx, RunFailure};
 use crate::repair::Meta;
 use crate::util;
 
+/// What a committed store did with the record, as reported to `SUMMARY`.
+/// A whole-record roll (`discarded`) is not a store state: no store runs
+/// for it, and the execute half reports it directly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoreState {
+    /// A fresh record.
+    Written,
+    /// The batch changes nothing that was recorded.
+    Reused,
+    /// Any row or manifest identity written differs from the recorded one.
+    Updated,
+}
+
+impl StoreState {
+    /// The published word for this state, at the emit boundary.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StoreState::Written => "written",
+            StoreState::Reused => "reused",
+            StoreState::Updated => "updated",
+        }
+    }
+}
+
 /// What a committed store reports to `SUMMARY`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StoreOutcome {
-    /// `written` for a fresh record, `reused` when the batch changes
-    /// nothing that was recorded, `updated` when any row or manifest
-    /// identity it writes differs from the recorded one.
-    pub state: &'static str,
+    pub state: StoreState,
     /// Files the recorded session's plan filter skipped without reading.
     pub skipped: u64,
 }
@@ -730,7 +751,7 @@ pub fn store(
 
     let outcome = StoreOutcome {
         state: match session.mode {
-            SessionMode::Fresh => "written",
+            SessionMode::Fresh => StoreState::Written,
             SessionMode::Reuse { .. }
                 if written_changed
                     || reproved_removed
@@ -739,9 +760,9 @@ pub fn store(
                     || !swept.is_empty()
                     || session.manifest_rolled =>
             {
-                "updated"
+                StoreState::Updated
             }
-            SessionMode::Reuse { .. } => "reused",
+            SessionMode::Reuse { .. } => StoreState::Reused,
             _ => unreachable!("gated by should_store"),
         },
         skipped: session.resume_skipped,
@@ -1307,7 +1328,7 @@ mod tests {
         assert_eq!(
             outcome,
             StoreOutcome {
-                state: "written",
+                state: StoreState::Written,
                 skipped: 0
             }
         );
@@ -1371,7 +1392,7 @@ mod tests {
             .unwrap()
             .unwrap()
             .state,
-            "written"
+            StoreState::Written
         );
 
         // Re-proving the same row leaves the verified set unchanged.
@@ -1395,7 +1416,7 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .state,
-            "reused"
+            StoreState::Reused
         );
 
         // A new row and a dropped row make it an update.
@@ -1413,7 +1434,7 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .state,
-            "updated"
+            StoreState::Updated
         );
         let db = StateDb::open_existing(&game_dir).unwrap();
         let rows: Vec<_> = db
@@ -1502,7 +1523,7 @@ mod tests {
         )
         .unwrap()
         .expect("a reused session stores");
-        assert_eq!(outcome.state, "reused");
+        assert_eq!(outcome.state, StoreState::Reused);
 
         let db = StateDb::open_existing(&game_dir).unwrap();
         assert_eq!(
@@ -1569,7 +1590,7 @@ mod tests {
         )
         .unwrap()
         .expect("a reused session stores");
-        assert_eq!(outcome.state, "updated");
+        assert_eq!(outcome.state, StoreState::Updated);
 
         let db = StateDb::open_existing(&game_dir).unwrap();
         assert_eq!(
@@ -1637,7 +1658,7 @@ mod tests {
         )
         .unwrap()
         .expect("a reused session stores");
-        assert_eq!(outcome.state, "updated");
+        assert_eq!(outcome.state, StoreState::Updated);
 
         let db = StateDb::open_existing(&game_dir).unwrap();
         assert_eq!(
@@ -1706,7 +1727,8 @@ mod tests {
         .unwrap()
         .expect("a reused session stores");
         assert_eq!(
-            outcome.state, "updated",
+            outcome.state,
+            StoreState::Updated,
             "sweeping rows is an update, not a plain reuse"
         );
 
@@ -1782,7 +1804,7 @@ mod tests {
         )
         .unwrap()
         .expect("a reused session stores");
-        assert_eq!(outcome.state, "updated");
+        assert_eq!(outcome.state, StoreState::Updated);
 
         let db = StateDb::open_existing(&game_dir).unwrap();
         assert_eq!(
@@ -1995,7 +2017,7 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .state,
-            "written"
+            StoreState::Written
         );
 
         let mut reuse = Session::new(state_path(&game_dir));
@@ -2009,7 +2031,7 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .state,
-            "reused"
+            StoreState::Reused
         );
 
         let mut rolled = Session::new(state_path(&game_dir));
@@ -2024,7 +2046,7 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .state,
-            "updated"
+            StoreState::Updated
         );
     }
 
@@ -2309,7 +2331,7 @@ mod tests {
         )
         .unwrap()
         .expect("a fresh session stores");
-        assert_eq!(outcome.state, "written");
+        assert_eq!(outcome.state, StoreState::Written);
 
         let db = StateDb::open_existing(&game_dir).unwrap();
         assert!(

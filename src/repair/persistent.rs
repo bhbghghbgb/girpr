@@ -280,6 +280,34 @@ pub enum Suppression {
     Suppressed,
 }
 
+/// What the plan decided the persistent tier may claim, carried to the
+/// execute and post halves so both publish from the same decision. The
+/// `SUMMARY persistent=` word and the plan-out `scope` word are renderings
+/// of this, via [`PersistentStatus::as_str`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PersistentStatus {
+    /// A writable run with nothing withheld: markers and mirrors publish.
+    Published,
+    /// A read-only mode or a printed plan: listed, nothing written.
+    Listed,
+    /// A suppressed scope withholds the revision claim.
+    Suppressed,
+    /// Purge-only does no persistent work.
+    Skipped,
+}
+
+impl PersistentStatus {
+    /// The published word for this status, at the emit boundary.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PersistentStatus::Published => "published",
+            PersistentStatus::Listed => "listed",
+            PersistentStatus::Suppressed => "suppressed",
+            PersistentStatus::Skipped => "skipped",
+        }
+    }
+}
+
 /// Everything the execute and post halves read about the persistent tier.
 /// The dispatcher values are carried here so the later halves publish from the
 /// same decisions the plan made; the rendered marker block lives in the plan
@@ -290,9 +318,9 @@ pub struct PersistentState {
     pub dispatch: DispatchInfo,
     pub plan: PersistentPlan,
     pub suppression: Suppression,
-    /// The `SUMMARY persistent=` word: read-only modes only list, purge-only
-    /// does no work, and a suppressed scope withholds the revision claim.
-    pub status: &'static str,
+    /// Read-only modes only list, purge-only does no work, and a suppressed
+    /// scope withholds the revision claim.
+    pub status: PersistentStatus,
     /// `true` when `res_versions_streaming` was absent, so no
     /// `base_res_version_hash` marker was rendered.
     pub base_hash_omitted: bool,
@@ -611,13 +639,13 @@ pub fn build(
     // the same root it uses today.
     let _ = game_dir;
     let status = if ctx.purge_only {
-        "skipped"
+        PersistentStatus::Skipped
     } else if ctx.readonly() || ctx.print_plan {
-        "listed"
+        PersistentStatus::Listed
     } else if suppression == Suppression::Suppressed {
-        "suppressed"
+        PersistentStatus::Suppressed
     } else {
-        "published"
+        PersistentStatus::Published
     };
     Ok(PersistentState {
         dispatch: dispatch.clone(),
@@ -991,7 +1019,7 @@ mod tests {
                 total_bytes: 0,
             },
             suppression: Suppression::Proceed,
-            status: "published",
+            status: PersistentStatus::Published,
             base_hash_omitted: source.is_none(),
         }
     }

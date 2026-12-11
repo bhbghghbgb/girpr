@@ -781,7 +781,7 @@ fn fold(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::repair::persistent::Suppression;
+    use crate::repair::persistent::{PersistentStatus, Suppression};
     use crate::test_support::ctx_default;
     use girpr_persistent_plan::PersistentPlan;
 
@@ -811,7 +811,7 @@ mod tests {
                 total_bytes: 0,
             },
             suppression: Suppression::Proceed,
-            status: "published",
+            status: PersistentStatus::Published,
             base_hash_omitted: false,
         }
     }
