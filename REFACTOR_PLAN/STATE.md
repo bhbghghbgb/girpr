@@ -35,7 +35,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 05 | Root-or-contained-join helper | F4E | done | Reviewed and accepted as-is; placement confirmed |
 | 06 | Recorder-gate and fail-fast-fold helpers | F4C, F4D | done | Reviewed and accepted as-is; interleave change and test-seam non-migration confirmed sound |
 | 07 | Endpoint-pair and bounded-range helpers | F4G | done | Reviewed and accepted as-is; re-validation preserved |
-| 08 | Unify the write-charge pair behind one guard | F4B | pending | Careful: refund semantics pinned by tests |
+| 08 | Unify the write-charge pair behind one guard | F4B | pending review | WriteCharge guard done; refund/refusal semantics claimed identical per arm |
 | 09 | Unify the three-site publish skeleton | F4H | pending | Careful: partial unify only |
 | 10 | Sink util-counter into the report crate | F6 | pending | |
 | 11 | Merge exit and value-ranges into the cli leaf | F6 | pending | |
@@ -131,3 +131,4 @@ commit references, spawning-mechanism notes, or machine-local data
 | FU-09 | 06 | OPERATOR/BEHAVIOR DECISION: should the persistent_exec path-refused arm arm fail-fast like the download-error arm, despite a comment claiming it already does? Not a pure refactor; reviewer recommends making it fail-fast (alternative: correct the comments), operator decides | open |
 | FU-10 | 07 | Make validate_endpoint_base and endpoint_from_env_value private (fn): only remaining callers are endpoint_pair and in-module tests in config.rs; endpoint_pair stays pub(crate) for cli.rs | open |
 | FU-11 | 06 review | The file/mod.rs test driver still duplicates recorder/fail-fast folds; revisit migrating it to production helpers only if that seam is reworked for another reason, not as standalone churn | open |
+| FU-12 | 08 | Consider a download-side guard unifying the download-reservation refusal pair (persistent vs chunk path), mirroring the write-charge guard | open |
