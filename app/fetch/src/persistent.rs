@@ -39,7 +39,9 @@ use crate::bounded::{
     next_piece, read_capped_body,
 };
 use crate::budget::{Budgeted, ManifestBudget, ManifestPriority};
-use girpr_persistent_plan::{ObservedDigest, PersistentRow, parse_rows, verify_observed};
+use girpr_persistent_plan::{
+    ExpectedDigest, ObservedDigest, PersistentRow, expected_digest, parse_rows, verify_observed,
+};
 use girpr_util_path::atomic::write_atomic_with;
 use girpr_util_path::copy_stream;
 use girpr_util_path::readonly::{ReadOnlyOutcome, clear_readonly};
@@ -71,9 +73,17 @@ const MANIFEST_BODY_DEADLINE: Duration = Duration::from_secs(30);
 /// base-hash marker hashes) share this ceiling: a mirror a fetch could
 /// never have accepted is refused locally too, at the same line.
 pub const MAX_MANIFEST_BYTES: usize = 16 << 20;
-/// Both algorithms in one pass: the row decides which one gates, but the
-/// downloader always has the other one available for the re-read report.
-const DIGEST_ALGOS: Algorithms = Algorithms::new(true, false, true);
+/// The one algorithm a row's gate consults, chosen by the gate's own
+/// preference: XXH64 when the row carries a `hash`, MD5 otherwise. Only
+/// that algorithm runs, in the stream sink and in the file re-reads alike;
+/// the other digest is never consulted for the row, so computing it would
+/// spend a full hashing pass over every byte for no decision.
+fn digest_algos_for(row: &PersistentRow) -> Algorithms {
+    match expected_digest(row) {
+        ExpectedDigest::Xxh64(_) => Algorithms::XXHASH64,
+        ExpectedDigest::Md5(_) => Algorithms::MD5,
+    }
+}
 /// Capacity of the hotfix temp's write buffer: large enough that the
 /// network pieces coalesce into large writes instead of one syscall per
 /// piece. A body smaller than the buffer lands in the single flush at the
@@ -608,6 +618,7 @@ async fn fetch_to_temp(
                 resp.bytes_stream(),
                 row.file_size,
                 temp.as_file_mut(),
+                digest_algos_for(row),
                 deadlines,
                 &mut received,
             )
@@ -671,8 +682,9 @@ impl From<anyhow::Error> for HotfixStreamError {
 }
 
 /// Feed a body into the temp file, hashing on the way past and refusing a
-/// body that crosses the row's declared size. The row's digest decides which
-/// of the two algorithms gates, but both are computed in one pass.
+/// body that crosses the row's declared size. `algos` is the one algorithm
+/// the row's gate consults (see [`digest_algos_for`]), so the streamed pass
+/// hashes each byte once, for that algorithm only.
 ///
 /// Each wait for a piece runs under `deadlines` (see [`next_piece`]): a
 /// stall or a sub-idle trickle ends the stream as
@@ -685,6 +697,7 @@ async fn stream_hotfix<S, B, E>(
     mut body: S,
     expected: u64,
     file: &mut File,
+    algos: Algorithms,
     deadlines: BodyDeadlines,
     received: &mut u64,
 ) -> Result<ObservedDigest, HotfixStreamError>
@@ -693,7 +706,7 @@ where
     B: AsRef<[u8]>,
     E: std::error::Error + Send + Sync + 'static,
 {
-    let mut sink = girpr_digest::Sink::new(DIGEST_ALGOS);
+    let mut sink = girpr_digest::Sink::new(algos);
     // Pieces land through a large buffer so they coalesce into big writes;
     // the flush at the end of the stream is what forces the tail out, and a
     // refused flush there fails the attempt instead of leaving the temp
@@ -741,6 +754,9 @@ where
     Ok(observed_from(sink.finish()))
 }
 
+/// Build the observation from a sink that ran only the preferred algorithm:
+/// the unrequested digest field carries a placeholder the gate never
+/// consults, because the gate reads only the field its preference named.
 fn observed_from(bytes: DigestBytes) -> ObservedDigest {
     ObservedDigest::of_stream(
         bytes.bytes,
@@ -749,15 +765,16 @@ fn observed_from(bytes: DigestBytes) -> ObservedDigest {
     )
 }
 
-/// Re-read a file and observe its size and both digests. The read buffer is the
-/// per-thread hash pool's 512 KiB block, borrowed only for this synchronous read:
-/// a run of verifications allocates it once per worker, not once per file, and
-/// full-file bodies are never resident as a whole.
-fn observe_file(path: &Path) -> Result<ObservedDigest> {
+/// Re-read a file and observe its size and the one digest `row` gates on.
+/// The read buffer is the per-thread hash pool's 512 KiB block, borrowed only
+/// for this synchronous read: a run of verifications allocates it once per
+/// worker, not once per file, and full-file bodies are never resident as a
+/// whole.
+fn observe_file(row: &PersistentRow, path: &Path) -> Result<ObservedDigest> {
     let mut file =
         File::open(path).with_context(|| format!("open {} for verify", path.display()))?;
     girpr_util_hash::md5::with_hash_scratch(|buf| {
-        let bytes = hash_reader(&mut file, DIGEST_ALGOS, buf)
+        let bytes = hash_reader(&mut file, digest_algos_for(row), buf)
             .with_context(|| format!("read {} for verify", path.display()))?;
         Ok(observed_from(bytes))
     })
@@ -765,7 +782,7 @@ fn observe_file(path: &Path) -> Result<ObservedDigest> {
 
 /// `Ok(true)` means the file at `path` already satisfies the row.
 fn verify_path(row: &PersistentRow, path: &Path) -> Result<bool> {
-    let observed = observe_file(path)?;
+    let observed = observe_file(row, path)?;
     Ok(verify_observed(row, &observed).is_ok())
 }
 
@@ -1753,6 +1770,39 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(std::fs::read(target(&dir)).unwrap(), HOTFIX_A);
+    }
+
+    /// The algorithm chosen for a row is the one its gate consults, and an
+    /// observation built from that single-algorithm sink gates on its own:
+    /// the uncomputed digest is a placeholder the gate never reads.
+    #[test]
+    fn only_the_preferred_digest_is_computed_and_gates() {
+        let row = fixture_row();
+        assert!(row.hash.is_some(), "the fixture row carries an XXH64 hash");
+        assert_eq!(digest_algos_for(&row), Algorithms::XXHASH64);
+        let md5_row = PersistentRow {
+            hash: None,
+            ..row.clone()
+        };
+        assert_eq!(digest_algos_for(&md5_row), Algorithms::MD5);
+
+        let mut sink = girpr_digest::Sink::new(digest_algos_for(&row));
+        sink.update(HOTFIX_A);
+        let observed = observed_from(sink.finish());
+        assert!(verify_observed(&row, &observed).is_ok());
+        let wrong_hash_row = PersistentRow {
+            hash: Some(row.hash.unwrap() ^ 1),
+            ..row.clone()
+        };
+        assert!(
+            !verify_observed(&wrong_hash_row, &observed).is_ok(),
+            "a wrong XXH64 still fails on the single-algorithm observation"
+        );
+
+        let mut sink = girpr_digest::Sink::new(digest_algos_for(&md5_row));
+        sink.update(HOTFIX_A);
+        let observed = observed_from(sink.finish());
+        assert!(verify_observed(&md5_row, &observed).is_ok());
     }
 
     #[tokio::test]
