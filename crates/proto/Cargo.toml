@@ -19,13 +19,6 @@ prost = { workspace = true }
 # of the artifact's byte layout, not a program's report format.
 serde = { workspace = true, features = ["derive"] }
 
-[build-dependencies]
-# Generate the message types from the vendored `.proto` instead of maintaining
-# tags by hand. The bundled protoc means neither Windows nor Linux needs a
-# system protobuf installation.
-prost-build = { workspace = true }
-protoc-bin-vendored = { workspace = true }
-
 [dev-dependencies]
 # The dump-key regression serializes a generated message to a JSON value.
 serde_json = { workspace = true }

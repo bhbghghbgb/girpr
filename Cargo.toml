@@ -85,8 +85,6 @@ percent-encoding = "2.3.2"
 postcard = { version = "1.2.0", default-features = false }
 predicates = "3.1.4"
 prost = "0.14.6"
-prost-build = "0.14.6"
-protoc-bin-vendored = "3.3.0"
 quick-xml = "0.42.0"
 rand = "0.10.4"
 rayon = "1.12.0"

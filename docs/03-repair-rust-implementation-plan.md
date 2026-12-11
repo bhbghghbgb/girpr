@@ -64,8 +64,9 @@ tests/artifact_repair_bridge.rs  # the bundle-backed end-to-end suite (docs/05)
 tests/common/mod.rs       # thin shims over the two shared test libraries listed above
 ```
 
-One build script: `crates/proto/build.rs` runs prost-build over
-`proto/Sophon.proto` with a vendored protoc (`protoc-bin-vendored`), so no
+The Sophon types in `crates/proto/src/generated.rs` are committed
+prost-build output for `proto/Sophon.proto`, guarded by a drift test in
+`crates/proto/tests/generated_surface.rs`; there is no build script and no
 system protobuf is needed. No SQLite, no GUI, no speed limiter.
 
 ## 2. CLI
