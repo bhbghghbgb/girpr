@@ -642,35 +642,97 @@ mod tests {
         assert_eq!(blobs.requests().len(), 1);
     }
 
-    /// Two delayed manifests overlap in the best-effort pool, and the union
-    /// still follows selection order even though the replies race.
+    /// Two patch manifests are in flight at the origin at the same time,
+    /// and the union still follows selection order even though the replies
+    /// race. Both replies wait on one gate, so the overlap is read from the
+    /// gate's counters while the replies are held, not from how long the
+    /// fetch took: a client that fetched serially would leave the second
+    /// request unsent while the first sits at the gate, and the wait for two
+    /// arrivals would time out. The timeouts only guard against hanging;
+    /// the wall bound is a loose backstop — the gated bodies are already in
+    /// hand once released, so a multi-second total means the fetch itself
+    /// serialized or stalled somewhere after arrival.
     #[tokio::test]
     async fn patch_manifests_overlap_and_keep_first_seen_order() {
-        let delay = Duration::from_millis(250);
         let (game, game_md5, game_len) = blob(vec![tag("7.1.0", &["game/old.dat", "shared.dat"])]);
         let (audio, audio_md5, audio_len) =
             blob(vec![tag("7.1.0", &["en-us/old.dat", "shared.dat"])]);
-        let blobs = ScriptedServer::start_routed(vec![
-            ("/manifests/m_game", Reply::delayed(200, game, delay)),
-            ("/manifests/m_en", Reply::delayed(200, audio, delay)),
-        ]);
-        let prefix = format!("{}/manifests", blobs.uri());
+        let gate = Arc::new(InFlight::new());
+        let hits = Arc::new(AtomicUsize::new(0));
+        let blobs = girpr_test_http::serve({
+            let gate = Arc::clone(&gate);
+            let hits = Arc::clone(&hits);
+            move |_stopping| {
+                let policy = Arc::new(BlobPolicy {
+                    route: Arc::new(move |target: &str| {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        match target.rsplit('/').next().unwrap_or("") {
+                            "m_game" => Some(BlobReply::GatedBody {
+                                body: game.clone(),
+                                gate: Arc::clone(&gate),
+                            }),
+                            "m_en" => Some(BlobReply::GatedBody {
+                                body: audio.clone(),
+                                gate: Arc::clone(&gate),
+                            }),
+                            _ => None,
+                        }
+                    }),
+                });
+                Router::new().fallback(blob_handle).with_state(policy)
+            }
+        })
+        .await;
+        let prefix = format!("{}/manifests", blobs.base());
         let build = build_server(serde_json::json!([
             descriptor("game", "m_game", &game_md5, game_len, &prefix, ""),
             descriptor("en-us", "m_en", &audio_md5, audio_len, &prefix, ""),
         ]));
         let budget = ManifestBudget::new();
+        let hyp = client_for(&build.uri());
+        let backoff = BackoffPolicy::none();
+        let package = pkg();
+        let audio_langs: HashSet<AudioCode> = [AudioCode::EN_US].into_iter().collect();
+        let ignore = HashSet::new();
         let start = Instant::now();
-        let got = fetch_patch_deletes(
-            &client_for(&build.uri()),
-            &BackoffPolicy::none(),
-            &pkg(),
-            &[AudioCode::EN_US].into_iter().collect(),
-            &HashSet::new(),
+        let mut fetched = Box::pin(fetch_patch_deletes(
+            &hyp,
+            &backoff,
+            &package,
+            &audio_langs,
+            &ignore,
             &budget,
-        )
+        ));
+        // Race the wait for two arrivals against the fetch itself, so the
+        // fetch is driven while waiting (awaiting the gate alone would
+        // never poll it) and an early finish is reported, not hidden.
+        let mut early_finish = None;
+        let both_arrived = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::select! {
+                () = gate.wait_for(2) => true,
+                result = &mut fetched => {
+                    early_finish = Some(result);
+                    false
+                }
+            }
+        })
         .await
-        .expect("both delayed manifests verify");
+        .unwrap_or(false);
+        let at_gate = gate.current.load(Ordering::SeqCst);
+        let peak_at_gate = gate.peak.load(Ordering::SeqCst);
+        // Release before asserting, so a failed wait cannot strand the fetch
+        // (and the handlers behind it) on a gate nobody opens.
+        let _ = gate.release.send(true);
+        assert!(
+            both_arrived && early_finish.is_none(),
+            "both manifests reach the origin gate together (arrived: {at_gate}, early finish: {early_finish:?})"
+        );
+        assert_eq!(at_gate, 2, "both replies were held at the gate at once");
+        assert_eq!(peak_at_gate, 2);
+        let got = tokio::time::timeout(Duration::from_secs(5), fetched.as_mut())
+            .await
+            .expect("the released fetch finishes")
+            .expect("both gated manifests verify");
         let wall = start.elapsed();
         assert_eq!(
             got,
@@ -678,10 +740,10 @@ mod tests {
             "the first sighting of a duplicate still wins"
         );
         assert!(
-            wall < Duration::from_millis(450),
-            "two 250 ms bodies should overlap: {wall:?}"
+            wall < Duration::from_secs(5),
+            "loose backstop only: the released fetch should settle promptly: {wall:?}"
         );
-        assert_eq!(blobs.requests().len(), 2);
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
         assert_eq!(budget.in_flight_bytes(), 0);
         assert!(
             budget.peak_bytes() <= game_len + audio_len,
