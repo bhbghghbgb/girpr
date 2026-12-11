@@ -10,7 +10,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 |---|---|---|---|
 | 1 | [T1](tasks/T1-girsync-gate-timeout.md) | pending review | |
 | 2 | [R3](tasks/R3-larger-copy-pieces.md) | pending review | |
-| 3 | [R2](tasks/R2-buffered-download-writes.md) | todo | |
+| 3 | [R2](tasks/R2-buffered-download-writes.md) | pending review | |
 | 4 | [R8](tasks/R8-purge-double-sort.md) | todo | |
 | 5 | [R1](tasks/R1-persistent-hotfix-io.md) | todo | |
 | 6 | [R6](tasks/R6-contained-join-root-reuse.md) | todo | |
@@ -80,6 +80,8 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 
 - [follow-up] Re-measure stranded-AV move / hotfix publish throughput on the HDD host class to confirm the expected syscall reduction in practice (from: R3; disposition: unevaluated)
 - [follow-up] If user-set job counts can grow very large, consider whether the per-publish 512 KiB buffer + 512 KiB copy piece transient footprint needs tying to the job bound (from: R3; disposition: unevaluated)
+- [follow-up] Consider whether the manifest streaming path's Vec<u8> sink or other RestartableWrite implementors want the same buffered treatment (from: R2; disposition: unevaluated)
+- [follow-up] If a future task measures download throughput, revisit the sink buffer size (e.g. 1 MiB) (from: R2; disposition: unevaluated)
 
 ## Warnings sweeps
 
