@@ -53,7 +53,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 16 | Split repair/session.rs along its concern seams | F3 | done | Reviewed; fixture placement defect fixed in review; move-only verified |
 | 17 | Split repair/file/temp.rs | F3 | done | Reviewed and accepted as-is; fixtures genuinely shared, seam untouched |
 | 18 | Split repair/file/inplace.rs | F3 | done | Reviewed and accepted as-is; pin no-edit claims verified by exact filters |
-| 19 | Split repair/phases/post.rs | F3 | pending | Move-only |
+| 19 | Split repair/phases/post.rs | F3 | pending review | Move-only split done (audio_move, purge_after, stale_sweep) |
 | 20 | Extract the large-function sections in jobs, cli, metadata | F3 | pending | `into_ctx` endpoint sections already extracted by task 07 |
 | 21 | Named types for fetched manifests and endpoint pairs | F5 | pending | |
 | 22 | Canonical audio-code newtype | F5 | pending | |
