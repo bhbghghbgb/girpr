@@ -1,9 +1,8 @@
 //! The temp-path repair: `{path}_tmp` is written and renamed over the target.
 //!
-//! Moved byte-for-byte from `file.rs`. Uses `super::{ChunkStats, FileCtx,
-//! FileId, FileWrites, Inplace, Mode, PlannedFile, reusable_verdict,
-//! zero_fill}`, re-exports the download sink from `sink` for the in-place
-//! path, and uses crate paths for `sophon` and `util`.
+//! Same-file reuse lives in `reuse_slice`; the streamed chunk download
+//! both paths share lives in `sink` and is re-exported here for the
+//! in-place path.
 
 mod reuse_slice;
 mod sink;
@@ -478,13 +477,8 @@ fn delete_refused_tmp(tmp_path: &std::path::Path) {
 
 /// Final gate: length + whole-file MD5, then the atomic promote. On mismatch the
 /// tmp is deleted so the next attempt starts from a clean state and a bad file
-/// can never be promoted partially.
-///
-/// NOTE(starward-parity): final MD5 gates promotion; on mismatch the tmp is
-/// deleted and the file is retried/failed, never promoted partially.
-/// Starward parity (pinned checkout): the final MD5 gate, `File.Move` and
-/// mismatch `File.Delete` of `GameInstallHelper.DownloadChunksToFileAsync` in
-/// `reference-projects/Starward/src/Starward.RPC/GameInstall/GameInstallHelper.cs`.
+/// can never be promoted partially. The temp-then-promote shape is stated at
+/// the `_tmp` construction in `repair_one_file`.
 fn promote_tmp(
     file: &PlannedFile,
     tmp_path: &std::path::Path,
