@@ -110,7 +110,6 @@
 //! them.
 
 use anyhow::{Context, Result, bail};
-use redb::ReadableTable;
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -122,10 +121,8 @@ use crate::helpers::ts_now;
 
 use girpr_redb_batch::lock::{SidecarLock as TryLock, try_lock_sidecar};
 
-use super::db::{CacheDb, ReadableDb, redb_builder};
-use super::schema::{CACHE_VERSION, FileRec, Meta, PREVIOUS_READABLE_VERSION};
-use super::wire::decode_meta;
-use super::{META_KEY, META_TBL};
+use super::db::{CacheDb, redb_builder};
+use super::schema::FileRec;
 
 // The copy/flush/publish mechanics now live in `backup`. They are re-exported
 // here so the rest of this module — and its tests, which pin the names the
@@ -139,9 +136,11 @@ pub(super) use super::backup::{
     claim_sibling, drop_the_claim, publish_gate,
 };
 
+mod meta;
 mod registries;
 mod retain;
 
+pub(super) use meta::{is_table_missing, read_meta, read_meta_bytes, require_supported_version};
 pub(super) use registries::{Claim, Hold};
 use registries::{
     begin_after_a_failed_open, begin_run, discard_hold, keep_hold, release_holds_under,
@@ -307,7 +306,7 @@ pub enum CacheOpen {
 /// schema version, because a cache this build cannot decode is useless
 /// whatever the mode. A `case_sensitive` flag disagreeing with the run's mode
 /// only warns — a read/write open would silently rewrite `meta` to match, and
-/// that flag is informational (see [`Meta::case_sensitive`]).
+/// that flag is informational (see [`super::schema::Meta::case_sensitive`]).
 #[tracing::instrument(skip_all, fields(db = %db_path.display(), mode = ?mode))]
 pub fn open_db(db_path: &Path, case_sensitive: bool, mode: CacheOpen) -> Result<CacheDb> {
     match mode {
@@ -509,66 +508,6 @@ pub(super) fn open_read_only(db_path: &Path) -> Result<redb::ReadOnlyDatabase> {
             db_path.display()
         )
     })
-}
-
-/// The `meta` row's bytes, or `None` when the table or the key is absent.
-///
-/// Absence is reported rather than invented: a read-only open cannot create
-/// the row a read/write open would, so the caller has to decide what a
-/// meta-less cache means.
-///
-/// The bytes rather than a decoded row, because the two callers word a
-/// corrupt row differently: an observer of a cache can only say it is
-/// corrupt, while a read/write open can also say that `--ignore-cache`
-/// rebuilds it. The decoding is therefore the caller's, and so is the
-/// wording.
-///
-/// The row is read from a transaction the caller already holds, so a caller
-/// that needs more than the row (the read/write open needs to know whether
-/// the cache is whole as well) reads it from the same snapshot as the rest
-/// of what it is checking.
-pub(super) fn read_meta_bytes(txn: &redb::ReadTransaction) -> Result<Option<Vec<u8>>> {
-    let tbl = match txn.open_table(META_TBL) {
-        Ok(t) => t,
-        Err(e) if is_table_missing(&e) => return Ok(None),
-        Err(e) => bail!("open meta table: {e:#}"),
-    };
-    let g = tbl.get(META_KEY).context("read meta")?;
-    Ok(g.map(|g| g.value().to_vec()))
-}
-
-/// The `meta` row, or `None` when the table or the key is absent.
-pub(super) fn read_meta(db: &impl ReadableDb) -> Result<Option<Meta>> {
-    let txn = db.begin_read().context("begin read (meta)")?;
-    match read_meta_bytes(&txn)? {
-        None => Ok(None),
-        Some(raw) => Ok(Some(
-            decode_meta(&raw).context("parse cache meta (corrupt?)")?,
-        )),
-    }
-}
-
-/// Refuse a cache this build cannot interpret, whatever the open mode: a
-/// wrong version means every row would be decoded under the wrong
-/// assumptions. The previous readable version (see
-/// `PREVIOUS_READABLE_VERSION` in [`super::schema`]) is accepted here and
-/// left to the caller: a read/write open migrates it, a read-only open
-/// simply reads it.
-pub(super) fn require_supported_version(version: u32, db_path: &Path, label: &str) -> Result<()> {
-    if version != CACHE_VERSION && version != PREVIOUS_READABLE_VERSION {
-        bail!(
-            "unsupported {label} version {} in {} (want {CACHE_VERSION} or {PREVIOUS_READABLE_VERSION}; use --ignore-cache to rebuild)",
-            version,
-            db_path.display()
-        );
-    }
-    Ok(())
-}
-
-/// A missing table is a *fresh* cache, not a corrupt one — so this is a
-/// predicate rather than an error every caller has to write out.
-pub(super) fn is_table_missing(e: &redb::TableError) -> bool {
-    matches!(e, redb::TableError::TableDoesNotExist(_))
 }
 
 /// Every cached path.
