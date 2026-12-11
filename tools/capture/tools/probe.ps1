@@ -52,7 +52,7 @@ if (-not (Test-Path "$H\wt\.git")) {
 }
 Set-Location "$H\wt"
 git checkout --force --detach $Commit 2>&1 | Out-Null
-$head = (git rev-parse --short HEAD).Trim()
+$head = (git rev-parse --short=7 HEAD).Trim()
 if ($head -ne $short) { throw "checkout landed on $head, wanted $short" }
 # Hostile-input profiles need a patched *mock* and the arming probe.  The
 # ordinary search path uses neither, so the mock is byte-identical to the tree's
