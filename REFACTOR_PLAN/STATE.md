@@ -55,7 +55,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 18 | Split repair/file/inplace.rs | F3 | done | Reviewed and accepted as-is; pin no-edit claims verified by exact filters |
 | 19 | Split repair/phases/post.rs | F3 | done | Reviewed and accepted as-is; third stale_sweep module justified |
 | 20 | Extract the large-function sections in jobs, cli, metadata | F3 | done | Reviewed and accepted as-is; all adaptations confirmed behavior-preserving |
-| 21 | Named types for fetched manifests and endpoint pairs | F5 | pending | |
+| 21 | Named types for fetched manifests and endpoint pairs | F5 | pending review | FetchedManifest + ApiBases done; audio bool dropped; persistent pair skipped as different shape |
 | 22 | Canonical audio-code newtype | F5 | pending | |
 | 23 | Enums for the stringly status vocabularies | F5 | pending | Keep the `stopped=` SUMMARY string at the emit boundary |
 | 24 | Extract the shared mtime-nanosecond fold | F9, F12 | pending | Per-caller edge policy stays |
@@ -153,3 +153,4 @@ commit references, spawning-mechanism notes, or machine-local data
 | FU-24 | 17 | Repoint the three write_downloaded_chunk references in REPAIR_FLOW (rg recipe, prose, diagram) from temp.rs to temp/sink.rs; optionally bundle docs/04 streaming-writer parenthetical and write_downloaded_chunk '(see the module doc)' nit | open |
 | FU-25 | 18 | Add one header-doc sentence to inplace.rs noting the bounded download window lives in window and step 5's verify/redo tail in verify (matching temp.rs header style) | open |
 | FU-26 | 20 | Optional, low priority: further section extractions in run_units arms and fetch first wave, only if touching those functions for other reasons; into_ctx needs none | open |
+| FU-27 | 21 | Name the base_md5_entries rel->md5 entry list type for its BaseIndex consumer if a later task touches that seam | open |
