@@ -157,7 +157,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 36 | Typed errors for the http/async-join string returns and the app sibling | F10 | done | Reviewed and accepted as-is; placement deviations confirmed, FU-18 guard intact |
 | 37 | Trim repeated rationale in manifests, lib.rs docs, nextest config | F11 | done | Reviewed; docs-only audit passes, two wording defects fixed in review |
 | 38 | Trim repeated paragraphs and stale archaeology in hot files | F11 | done | Reviewed; functional identity verified, one pointer fix in review |
-| 39 | Trim derived markdown to links plus diagram-only content | F11 | pending review | REPAIR_FLOW trimmed + absorbed repoints done; DESIGN-NOTES largely non-trim deliberate |
+| 39 | Trim derived markdown to links plus diagram-only content | F11 | done | Reviewed and accepted as-is; all 45 rg recipes verified, DESIGN-NOTES non-trim confirmed |
 
 ## Checkpoints
 
@@ -194,7 +194,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 29 | 36 | done | Accepted with no fix commits; remaining shape producers absorbed to follow-ups phase |
 | 30 | 37 | done | Accepted after reviewer wording fix; keep-list intact |
 | 31 | 38 | done | Accepted after reviewer docs fix; absorbed items discharged |
-| 32 | 39 + final sweep | pending | Docs trim; final review after follow-ups phase |
+| 32 | 39 + final sweep | done | Task 39 accepted; final sweep + final review occur in follow-ups phase |
 
 ## Warning sweeps
 
