@@ -14,8 +14,8 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use super::counter::{add_saturating, try_charge, try_refund};
 use super::summary::Summary;
-use girpr_util_counter::{add_saturating, try_charge, try_refund};
 
 /// Which runtime ceiling bound, if any.
 ///

@@ -29,14 +29,13 @@ app/test-support/  # facade-coupled run glue (RunCtx construction, pipeline driv
 tools/sync/cache/    # girsync's redb hash cache, its postcard wire codec and digest vocabulary; consumed directly by girsync
 tools/sync/leaves/    # girsync's acyclic rw limiter, include/exclude filter, link classifier and hardlink facts, consumed directly by girsync so a high-level edit leaves them cached
 tools/sync/test-support/ # girsync-coupled option/cache/planner fixtures shared by girsync; keeps crates/tempdir/ girsync-free
-app/report/src/    # Summary/Meter/StoppedBy counters + record data plane, REPORT / PROGRESS / SUMMARY emission, phase timer (plan_record lives in the scope reporter)
+app/report/src/    # Summary/Meter/StoppedBy counters + saturating atomic counter module + record data plane, REPORT / PROGRESS / SUMMARY emission, phase timer (plan_record lives in the scope reporter)
 src/biz.rs            # re-exports girpr_model::region::Region as Biz; ids/channels/base URLs live in crates/model/
 app/fetch/src/hyp.rs        # HYP client: getGameConfigs/getGameBranches/getBuild/getDeprecated
 app/fetch/src/sophon/      # prost chunk-manifest structs, manifest fetch+verify+parse, the streamed chunk fetch, filtering, local chunk map
 app/util-path/        # server-path containment, atomic publish, shared junction/symlink fixtures
 app/util-hash/        # md5 helpers and the one-read file scan
 app/util-ini/         # config.ini read/write, ignore/blacklist files
-app/util-counter/     # the saturating atomic byte counter
 src/repair/mod.rs     # phase coordinator + exit-code contract: run()
 src/repair/phases/metadata.rs # local config.ini version, ignore/blacklist files, server metadata (step 1-2)
 src/repair/phases/manifest.rs # select+fetch latest manifests, build the local chunk-reuse map (step 3)

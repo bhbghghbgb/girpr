@@ -3,7 +3,7 @@
 # Every crate here runs its tests with `cargo nextest run`: `girpr`,
 # `girpr-async-join`, `girpr-fetch`, `girpr-lock`, `girpr-audio`, `girpr-chunk-cost`, `girpr-chunk-identity`, `girpr-util-path`,
 # `girpr-path-shape`,
-# `girpr-util-hash`, `girpr-util-ini`, `girpr-util-counter`, `girpr-log`,
+# `girpr-util-hash`, `girpr-util-ini`, `girpr-log`,
 # `girpr-report`, `girpr-tempdir`, `girsync-cache`, `girsync-leaves`,
 # `gircap`, `gircap-http`, `gircap-hash` and `girsync`.
 # This file is where the

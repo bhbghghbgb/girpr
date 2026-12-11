@@ -1478,7 +1478,6 @@ version = "0.1.0"
 dependencies = [
  "girpr-log",
  "girpr-report-core",
- "girpr-util-counter",
  "serde",
  "serde_json",
  "tokio",
@@ -1574,10 +1573,6 @@ version = "0.1.0"
 dependencies = [
  "chrono",
 ]
-
-[[package]]
-name = "girpr-util-counter"
-version = "0.1.0"
 
 [[package]]
 name = "girpr-util-hash"

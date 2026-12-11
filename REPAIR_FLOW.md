@@ -1177,7 +1177,6 @@ flowchart TB
     AUDIO --> LR["app/line-reader"]
     INI --> LR
     REPORT --> RCORE
-    REPORT --> COUNTER["app/util-counter"]
     FILE --> ASJOIN["crates/async-join (join_iter)"]
     PH --> ASJOIN
     VERIFY --> UHASH
@@ -1185,7 +1184,7 @@ flowchart TB
 
     class MAIN,LIB bin
     class REPAIR,PH,CHECK,JOBS,FILE,SCAN,PURGE,PERS,SCOPE facade
-    class CLI,POL,PLAN,PPLAN,VERIFY,FETCH,AUDIO,UPATH,INI,LOCK,REPORT,DISPATCH,UHASH,COUNTER,LR leaf
+    class CLI,POL,PLAN,PPLAN,VERIFY,FETCH,AUDIO,UPATH,INI,LOCK,REPORT,DISPATCH,UHASH,LR leaf
     class ID,PROTO,DIGEST,WIRE,LT,RCORE,CCLI,FS,ASJOIN shared
 ```
 
@@ -1348,4 +1347,4 @@ Shared leaves behind the facade aliases (`src/lib.rs`) that several diagrams rel
 `crates/request-url`, `crates/value-ranges`, `crates/log`, `crates/cli`, `crates/exit`,
 `app/chunk-verify` (`Verdict`, `verify_whole_file`), `app/audio`
 (`resolve_effective_audio`, `write_scan_file`), `app/dispatch`, `app/util-ini`,
-`app/util-counter`, and `app/repair-plan/src/path_scope.rs`.
+and `app/repair-plan/src/path_scope.rs`.

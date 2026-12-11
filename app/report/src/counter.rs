@@ -1,4 +1,4 @@
-//! Saturating atomic counters shared by the report and the repair ledger.
+//! Saturating atomic counters for the report plane's own tallies.
 //!
 //! A counter that is charged from several worker threads cannot use
 //! `fetch_add`: it wraps, and a wrapped byte total reads near `u64::MAX` — which
@@ -9,7 +9,7 @@
 //!
 //! Sites that also need a ceiling or a refund use [`try_charge`] and
 //! [`try_refund`]: the same saturating arithmetic in one compare-exchange loop,
-//! returning a structured outcome so the caller — not this leaf — decides what
+//! returning a structured outcome so the caller — not this module — decides what
 //! a refusal or a saturated subtraction means.
 
 use std::sync::atomic::{AtomicU64, Ordering};

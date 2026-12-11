@@ -19,6 +19,7 @@
 //! order, casing, spacing, the pinned timestamp spellings and the three
 //! distinct report vocabularies are all outside this crate.
 
+pub(crate) mod counter;
 pub mod emit;
 pub mod ledger;
 pub mod phase;
