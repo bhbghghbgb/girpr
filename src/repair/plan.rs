@@ -569,16 +569,15 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
         Some(dispatch) => {
             let base_entries = persistent::base_md5_entries(&per_manifest);
             let source = persistent::read_base_hash_source(game_dir, &meta.config.exe_file_name)?;
-            let state = persistent::build(
+            let state = persistent::build(persistent::BuildInputs {
                 ctx,
-                game_dir,
-                &meta.config.exe_file_name,
-                &meta.config.audio_pkg_scan_dir,
+                exe_file_name: &meta.config.exe_file_name,
+                audio_scan_dir: &meta.config.audio_pkg_scan_dir,
                 dispatch,
-                persistent_fetched,
-                &base_entries,
-                source.as_deref(),
-            )?;
+                fetched: persistent_fetched,
+                base_entries: &base_entries,
+                base_hash_source: source.as_deref(),
+            })?;
             // The authoritative (post-scope) asset rels are the ones the
             // executor may prove. Tag them with their manifest's subsystem so
             // the recorder can attribute a row without guessing. First wins.

@@ -563,22 +563,38 @@ pub fn scope_usage_failure(scope: &PathScope, decision: &ScopeDecision<'_>) -> O
     )))
 }
 
+/// What one persistent plan build reads: the run context the scope guards
+/// consult, the two path spellings the parity check compares (the executable
+/// name and the audio scan directory — same-typed, so named rather than
+/// positional), the dispatcher answer, the already-fetched manifests, the
+/// base-file entries, and the base version-hash bytes when the base file
+/// supplied them.
+pub struct BuildInputs<'a> {
+    pub ctx: &'a RunCtx,
+    pub exe_file_name: &'a str,
+    pub audio_scan_dir: &'a str,
+    pub dispatch: &'a DispatchInfo,
+    pub fetched: Vec<ManifestInput>,
+    pub base_entries: &'a [(String, String)],
+    pub base_hash_source: Option<&'a [u8]>,
+}
+
 /// Build the plan and apply the two path-scope guards.
 ///
 /// The byte for `base_res_version_hash` is read once by the caller and reused
 /// for the plan's single marker render, so the guard sees exactly the marker
 /// the post phase would publish. `meta.audio` is reused as-is: this tier never
 /// writes a second `audio_lang_14`.
-#[allow(clippy::too_many_arguments)]
 pub fn build(
-    ctx: &RunCtx,
-    game_dir: &Path,
-    exe_file_name: &str,
-    audio_scan_dir: &str,
-    dispatch: &DispatchInfo,
-    fetched: Vec<ManifestInput>,
-    base_entries: &[(String, String)],
-    base_hash_source: Option<&[u8]>,
+    BuildInputs {
+        ctx,
+        exe_file_name,
+        audio_scan_dir,
+        dispatch,
+        fetched,
+        base_entries,
+        base_hash_source,
+    }: BuildInputs<'_>,
 ) -> std::result::Result<PersistentState, RunFailure> {
     // Verify the two paths name one file before assuming parity. The
     // selection itself is `meta.audio`, read-only; nothing is written here.
@@ -634,10 +650,7 @@ pub fn build(
             .fold(0u64, |sum, a| sum.saturating_add(a.size));
     }
 
-    // The cache of the pure plan is not mutated by the scope filter above;
-    // `game_dir` is passed through so the post phase can resolve rels against
-    // the same root it uses today.
-    let _ = game_dir;
+    // The cache of the pure plan is not mutated by the scope filter above.
     let status = if ctx.purge_only {
         PersistentStatus::Skipped
     } else if ctx.readonly() || ctx.print_plan {
