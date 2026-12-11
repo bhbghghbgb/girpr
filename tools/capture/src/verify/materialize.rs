@@ -22,6 +22,8 @@ use crate::blobs::ChunkIndex;
 use crate::blobs::chunks::Set;
 use crate::hash;
 
+use super::error::RebuildError;
+
 /// One side of a capture, rebuilt from the index alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rebuilt {
@@ -54,12 +56,12 @@ pub fn chunks_for(
     capture_id: &str,
     path: &str,
     role: Set,
-) -> Result<Vec<(String, i64)>, String> {
-    Ok(by_file
-        .get(tag, capture_id, path, role)?
+) -> Vec<(String, i64)> {
+    by_file
+        .get(tag, capture_id, path, role)
         .into_iter()
         .map(|(id, offset)| (id.to_string(), offset))
-        .collect())
+        .collect()
 }
 
 /// One reference: the bytes of `chunk_id`, at `offset`, inside one file.
@@ -148,13 +150,7 @@ impl<'i> ChunksByFile<'i> {
     /// has five chunk ids that appear two or three times each. The blob is
     /// stored once and *placed* at every offset it is referenced at, which is
     /// what the capture's own assembly does with the manifest.
-    pub fn get(
-        &self,
-        tag: &str,
-        capture_id: &str,
-        path: &str,
-        role: Set,
-    ) -> Result<Vec<(&'i str, i64)>, String> {
+    pub fn get(&self, tag: &str, capture_id: &str, path: &str, role: Set) -> Vec<(&'i str, i64)> {
         let key = (tag, capture_id, path, role);
         let start = self.rows.partition_point(|r| r.key() < key);
         let run = &self.rows[start..];
@@ -164,7 +160,7 @@ impl<'i> ChunksByFile<'i> {
         // The offsets are what places the bytes, and two references to the same
         // chunk id at two offsets are two placements of the same content.
         hits.sort_by_key(|r| r.offset);
-        Ok(hits.into_iter().map(|r| (r.chunk_id, r.offset)).collect())
+        hits.into_iter().map(|r| (r.chunk_id, r.offset)).collect()
     }
 
     /// The decompressed size the index records for a chunk.
@@ -198,18 +194,19 @@ pub fn rebuild(
     path: &str,
     role: Set,
     declared_size: i64,
-) -> Result<Rebuilt, String> {
+) -> Result<Rebuilt, RebuildError> {
     let label = format!("{tag} {path} ({role})");
     if declared_size < 0 {
-        return Err(format!(
-            "{label}: declares a negative size {declared_size} B"
-        ));
+        return Err(RebuildError::NegativeDeclaredSize {
+            label: label.clone(),
+            declared_size,
+        });
     }
-    let chunks = by_file.get(tag, capture_id, path, role)?;
+    let chunks = by_file.get(tag, capture_id, path, role);
     if chunks.is_empty() {
-        return Err(format!(
-            "{tag} {path} ({role}): the index references no chunks for it"
-        ));
+        return Err(RebuildError::NoReferences {
+            label: label.clone(),
+        });
     }
     // Every offset and length here came out of `chunks/index.json`. `rebuild` is
     // public and some callers (tests, the offline commands' own seams) do not go
@@ -221,26 +218,36 @@ pub fn rebuild(
     for (id, offset) in &chunks {
         let len = by_file.size(id);
         if *offset < 0 {
-            return Err(format!(
-                "{label}: chunk {id} declares offset {offset}, which is negative"
-            ));
+            return Err(RebuildError::NegativeOffset {
+                label: label.clone(),
+                chunk_id: (*id).to_string(),
+                offset: *offset,
+            });
         }
         if len < 0 {
-            return Err(format!(
-                "{label}: chunk {id} declares length {len}, which does not fit i64"
-            ));
+            return Err(RebuildError::LengthDoesNotFit {
+                label: label.clone(),
+                chunk_id: (*id).to_string(),
+                length: len,
+            });
         }
         if offset.checked_add(len).is_none() {
-            return Err(format!(
-                "{label}: chunk {id} at offset {offset} + length {len} overflows i64"
-            ));
+            return Err(RebuildError::OffsetLengthOverflow {
+                label: label.clone(),
+                chunk_id: (*id).to_string(),
+                offset: *offset,
+                length: len,
+            });
         }
-        chunk_sum = chunk_sum.checked_add(len).ok_or_else(|| {
-            format!(
-                "{label}: the chunk lengths overflow i64 at chunk {id} \
-                 (length {len}, running total {chunk_sum} B)"
-            )
-        })?;
+        chunk_sum =
+            chunk_sum
+                .checked_add(len)
+                .ok_or_else(|| RebuildError::ChunkLengthsOverflow {
+                    label: label.clone(),
+                    chunk_id: (*id).to_string(),
+                    length: len,
+                    running_total: chunk_sum,
+                })?;
         parts.push((*offset, len));
     }
     let layout = Layout::of(parts.iter().copied(), declared_size);
@@ -248,10 +255,7 @@ pub fn rebuild(
     // capture's own: the tiling, and every message it can produce, is one
     // function. See `assemble::tile`.
     let ids: Vec<&str> = chunks.iter().map(|(id, _)| *id).collect();
-    // The rebuild reports plain strings, so the assembly error renders to its
-    // established wording here, at this boundary.
-    let bytes = crate::assemble::tile(&label, &layout, declared_size, &ids, |id| src.decoded(id))
-        .map_err(|e| e.to_string())?;
+    let bytes = crate::assemble::tile(&label, &layout, declared_size, &ids, |id| src.decoded(id))?;
     Ok(Rebuilt {
         tag: tag.to_string(),
         path: path.to_string(),
@@ -290,7 +294,7 @@ pub fn rebuild_all(
     index: &ChunkIndex,
     patchmaps: &BTreeMap<String, crate::assemble::PatchMap>,
     max_decompressed_bytes: u64,
-) -> Result<Vec<Pair>, String> {
+) -> Result<Vec<Pair>, RebuildError> {
     rebuild_all_with(
         &ChunksByFile::build(index),
         root,
@@ -313,7 +317,7 @@ pub fn rebuild_all(
 /// coverage) and the cross-check against the capture's recording. None of that
 /// is needed to write files, so callers that need those verdicts must use
 /// `reverify` explicitly.
-pub fn rebuild_from_bundle(bundle: &super::bundle::Bundle) -> Result<Vec<Pair>, String> {
+pub fn rebuild_from_bundle(bundle: &super::bundle::Bundle) -> Result<Vec<Pair>, RebuildError> {
     rebuild_all_with(
         &ChunksByFile::build(&bundle.index),
         &bundle.root,
@@ -335,7 +339,7 @@ pub fn rebuild_all_with(
     index: &ChunkIndex,
     patchmaps: &BTreeMap<String, crate::assemble::PatchMap>,
     max_decompressed_bytes: u64,
-) -> Result<Vec<Pair>, String> {
+) -> Result<Vec<Pair>, RebuildError> {
     let src = ChunkSource::from_index(root, index, max_decompressed_bytes).memoizing();
     rebuild_pairs_from(by_file, &src, patchmaps)
 }
@@ -350,7 +354,7 @@ pub fn rebuild_pairs_from(
     by_file: &ChunksByFile<'_>,
     src: &ChunkSource<'_>,
     patchmaps: &BTreeMap<String, crate::assemble::PatchMap>,
-) -> Result<Vec<Pair>, String> {
+) -> Result<Vec<Pair>, RebuildError> {
     let mut names: Vec<&String> = patchmaps.keys().collect();
     names.sort();
     let mut out = Vec::new();
@@ -394,16 +398,18 @@ fn rebuild_side(
     path: &str,
     side: Option<&crate::assemble::Side>,
     role: Set,
-) -> Result<Option<Rebuilt>, String> {
+) -> Result<Option<Rebuilt>, RebuildError> {
     let Some(side) = side else {
         return Ok(None);
     };
     let r = rebuild(by_file, src, &side.tag, capture_id, path, role, side.size)?;
     if r.nchunks != side.nchunks {
-        return Err(format!(
-            "{capture_id}: the index names {} {role} chunks, the patchmap says {}",
-            r.nchunks, side.nchunks
-        ));
+        return Err(RebuildError::SideChunkCountMismatch {
+            capture_id: capture_id.to_string(),
+            named: r.nchunks,
+            role,
+            declared: side.nchunks,
+        });
     }
     Ok(Some(r))
 }
@@ -414,7 +420,7 @@ fn rebuild_side(
 /// `cmp` the two trees, and a digest comparison would hide a difference that
 /// `cmp` would find. The first differing offset is named because "they differ"
 /// without a position is the least useful possible report.
-pub fn compare(label: &str, rebuilt: &[u8], shipped: &[u8]) -> Result<(), String> {
+pub fn compare(label: &str, rebuilt: &[u8], shipped: &[u8]) -> Result<(), RebuildError> {
     if rebuilt == shipped {
         return Ok(());
     }
@@ -423,11 +429,12 @@ pub fn compare(label: &str, rebuilt: &[u8], shipped: &[u8]) -> Result<(), String
         .zip(shipped)
         .position(|(a, b)| a != b)
         .unwrap_or(rebuilt.len().min(shipped.len()));
-    Err(format!(
-        "{label}: {} B rebuilt vs {} B shipped, first difference at offset {first}",
-        rebuilt.len(),
-        shipped.len()
-    ))
+    Err(RebuildError::ShippedBytesMismatch {
+        label: label.to_string(),
+        rebuilt_len: rebuilt.len(),
+        shipped_len: shipped.len(),
+        first_difference: first,
+    })
 }
 
 #[cfg(test)]
@@ -605,14 +612,14 @@ mod tests {
     fn the_index_names_every_chunk_of_a_side_with_its_offset() {
         let f = Fixture::build("index");
         let by_file = f.by_file();
-        let old = chunks_for(&by_file, "7.0.0", "c", DLL, Set::MaterializeOld).unwrap();
+        let old = chunks_for(&by_file, "7.0.0", "c", DLL, Set::MaterializeOld);
         assert_eq!(old.len(), 3);
         assert_eq!(
             old.iter().map(|(_, o)| *o).collect::<Vec<_>>(),
             vec![0, 64, 192],
             "ordered by offset, the way a reader walks a file"
         );
-        let new = chunks_for(&by_file, "7.1.0", "c", DLL, Set::MaterializeNew).unwrap();
+        let new = chunks_for(&by_file, "7.1.0", "c", DLL, Set::MaterializeNew);
         assert_eq!(new.len(), 3);
         assert_eq!(
             new.iter().map(|(_, o)| *o).collect::<Vec<_>>(),
@@ -620,9 +627,7 @@ mod tests {
             "same layout, different content at offset 0"
         );
         assert_eq!(
-            chunks_for(&by_file, "7.1.0", "c", DLL, Set::PatchFetch)
-                .unwrap()
-                .len(),
+            chunks_for(&by_file, "7.1.0", "c", DLL, Set::PatchFetch).len(),
             1
         );
     }
@@ -640,8 +645,8 @@ mod tests {
             ("7.1.0", Set::MaterializeNew, 3),
             ("7.1.0", Set::PatchFetch, 1),
         ] {
-            let one = by_file.get(tag, "c", DLL, role).unwrap();
-            let many = chunks_for(&by_file, tag, "c", DLL, role).unwrap();
+            let one = by_file.get(tag, "c", DLL, role);
+            let many = chunks_for(&by_file, tag, "c", DLL, role);
             assert_eq!(one.len(), want, "{tag} {role}");
             assert_eq!(
                 one.iter()
@@ -654,7 +659,6 @@ mod tests {
         assert!(
             by_file
                 .get("6.7.0", "c", DLL, Set::MaterializeOld)
-                .unwrap()
                 .is_empty()
         );
     }
@@ -679,8 +683,7 @@ mod tests {
                 .clone()
         };
         let by_file = f.by_file();
-        let old = chunks_for(&by_file, "7.0.0", "c", DLL, Set::MaterializeOld)
-            .expect("one build, one lookup");
+        let old = chunks_for(&by_file, "7.0.0", "c", DLL, Set::MaterializeOld);
         assert_eq!(
             old,
             vec![(id_at(0), 0), (id_at(64), 64), (id_at(192), 192)],
@@ -794,7 +797,8 @@ mod tests {
             Set::MaterializeOld,
             SIDE_SIZE,
         )
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert!(e.contains("decodes to md5"), "{e}");
         assert!(e.contains(&victim), "and names the blob: {e}");
         // And the magic: not a frame at all, reported as such.
@@ -810,7 +814,8 @@ mod tests {
             Set::MaterializeOld,
             SIDE_SIZE,
         )
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert!(e.contains("not a decodable zstd blob"), "{e}");
         assert!(e.contains("no-zstd-magic"), "{e}");
     }
@@ -826,7 +831,8 @@ mod tests {
             Set::MaterializeOld,
             SIDE_SIZE,
         )
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert!(e.contains("references no chunks"), "{e}");
     }
 
@@ -843,7 +849,7 @@ mod tests {
             .referenced_by
             .push(reference("7.0.0", "c", DLL, Set::MaterializeOld, 999));
         let by_file = ChunksByFile::build(&index);
-        let hits = chunks_for(&by_file, "7.0.0", "c", DLL, Set::MaterializeOld).expect("both");
+        let hits = chunks_for(&by_file, "7.0.0", "c", DLL, Set::MaterializeOld);
         let offsets: Vec<i64> = hits.iter().map(|(_, o)| *o).collect();
         assert_eq!(offsets, vec![0, 64, 192, 999], "every offset is kept");
         assert_eq!(
@@ -868,7 +874,8 @@ mod tests {
             Set::MaterializeOld,
             SIDE_SIZE,
         )
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert!(e.contains(&victim), "{e}");
     }
 
@@ -922,12 +929,14 @@ mod tests {
 
     fn comparing_identical_bytes_is_quiet_and_names_the_first_difference_otherwise() {
         assert!(compare("x", b"abc", b"abc").is_ok());
-        let e = compare("game/dll", b"abcd", b"abXd").unwrap_err();
+        let e = compare("game/dll", b"abcd", b"abXd")
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("first difference at offset 2"), "{e}");
         assert!(e.contains("4 B rebuilt vs 4 B shipped"), "{e}");
         // A length difference is reported too, and the offset is the end of the
         // shorter one rather than a byte index that does not exist.
-        let e = compare("x", b"abc", b"abcd").unwrap_err();
+        let e = compare("x", b"abc", b"abcd").unwrap_err().to_string();
         assert!(e.contains("first difference at offset 3"), "{e}");
     }
 
@@ -992,7 +1001,8 @@ mod tests {
             &wrong_maps,
             crate::config::DEFAULT_MAX_DECOMPRESSED_BYTES,
         )
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert!(
             e.contains("the index names 3 materialize_old chunks"),
             "{e}"
@@ -1015,7 +1025,8 @@ mod tests {
             &maps,
             crate::config::DEFAULT_MAX_DECOMPRESSED_BYTES,
         )
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert!(e.contains("A11"), "reports the layout check: {e}");
         assert!(
             e.contains("224") && e.contains("999"),
@@ -1036,7 +1047,8 @@ mod tests {
             Set::MaterializeOld,
             SIDE_SIZE + 1,
         )
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert!(e.contains("A11"), "reports the layout check: {e}");
         assert!(
             e.contains("224") && e.contains("225"),
@@ -1057,7 +1069,8 @@ mod tests {
             Set::MaterializeOld,
             SIDE_SIZE - 1,
         )
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert!(e.contains("A11"), "reports the layout check: {e}");
         assert!(
             e.contains("224") && e.contains("223"),
@@ -1099,7 +1112,8 @@ mod tests {
             Set::MaterializeOld,
             -1,
         )
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert!(e.contains("negative"), "{e}");
         assert!(e.contains("-1"), "names the value: {e}");
         assert!(e.contains("materialize_old"), "names the side: {e}");
@@ -1125,7 +1139,8 @@ mod tests {
             &renamed_maps,
             crate::config::DEFAULT_MAX_DECOMPRESSED_BYTES,
         )
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert!(e.contains("references no chunks"), "{e}");
     }
 
@@ -1180,7 +1195,8 @@ mod tests {
             Set::MaterializeNew,
             SIDE_SIZE,
         )
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert!(
             e.contains("overflows i64") && e.contains(&i64::MAX.to_string()),
             "names the arithmetic and the value: {e}"
@@ -1208,7 +1224,8 @@ mod tests {
             Set::MaterializeNew,
             SIDE_SIZE,
         )
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert!(
             e.contains("length -1") && e.contains("does not fit i64"),
             "names the cast and the value: {e}"

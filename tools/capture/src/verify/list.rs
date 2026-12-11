@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
 use super::bundle::Bundle;
+use super::error::ListError;
 
 /// One row of `list`: a bundle found under a root.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,7 +89,7 @@ pub struct Unreadable {
 /// `list` returned a confident, incomplete answer with exit `0`. An audit
 /// command fails fast instead and names the directory, entry or manifest it
 /// could not read.
-pub fn list(root: &Path) -> Result<Index, String> {
+pub fn list(root: &Path) -> Result<Index, ListError> {
     // `WalkDir` reads the directories itself, so the only pre-descent check
     // production needs is the containment probe below; a real read failure is
     // reported as a `WalkDir` error and surfaced by the walk loop.
@@ -104,17 +105,21 @@ pub fn list_with(
     root: &Path,
     mut check_dir: impl FnMut(&Path) -> std::io::Result<()>,
     mut read_manifest: impl FnMut(&Path) -> std::io::Result<Vec<u8>>,
-) -> Result<Index, String> {
+) -> Result<Index, ListError> {
     if !root.is_dir() {
-        return Err(format!("{} is not a directory", root.display()));
+        return Err(ListError::NotADirectory {
+            root: root.display().to_string(),
+        });
     }
-    let canonical_root =
-        std::fs::canonicalize(root).map_err(|e| format!("cannot read {}: {e}", root.display()))?;
+    let canonical_root = std::fs::canonicalize(root).map_err(|e| ListError::CannotRead {
+        path: root.display().to_string(),
+        detail: e.to_string(),
+    })?;
     let mut visited: HashSet<PathBuf> = HashSet::new();
     visited.insert(canonical_root.clone());
     let mut found = Vec::new();
     let mut unreadable = Vec::new();
-    let mut failure: Option<String> = None;
+    let mut failure: Option<ListError> = None;
 
     let entries = WalkDir::new(root)
         .follow_links(true)
@@ -152,7 +157,7 @@ pub fn list_with(
             let probe = match super::bundle::probe_manifest(&manifest, &mut read_manifest) {
                 Ok(probe) => probe,
                 Err(err) => {
-                    failure.get_or_insert(err);
+                    failure.get_or_insert(err.into());
                     return false;
                 }
             };
@@ -172,7 +177,7 @@ pub fn list_with(
                         Err(e) => {
                             unreadable.push(Unreadable {
                                 path: crate::emit::index::rel(root, dir),
-                                reason: e.clone(),
+                                reason: e.to_string(),
                             });
                             tracing::warn!(
                                 dir = %dir.display(),
@@ -187,7 +192,10 @@ pub fn list_with(
             // About to descend: a directory the walk cannot read is an error,
             // not a shorter inventory.
             if let Err(err) = check_dir(dir) {
-                failure.get_or_insert(format!("cannot read {}: {err}", dir.display()));
+                failure.get_or_insert(ListError::CannotRead {
+                    path: dir.display().to_string(),
+                    detail: err.to_string(),
+                });
                 return false;
             }
             true
@@ -205,7 +213,10 @@ pub fn list_with(
                     continue;
                 }
                 let path = err.path().unwrap_or(root).to_path_buf();
-                failure.get_or_insert(format!("cannot read {}: {err}", path.display()));
+                failure.get_or_insert(ListError::CannotRead {
+                    path: path.display().to_string(),
+                    detail: err.to_string(),
+                });
                 break;
             }
         }

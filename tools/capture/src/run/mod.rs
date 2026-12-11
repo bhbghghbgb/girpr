@@ -949,6 +949,7 @@ pub async fn materialize(plan: MaterializePlan) -> Result<Outcome, Failure> {
         Ok(p) => p,
         Err(e) => {
             tracing::error!(subject = "closure", error = %e, "the retained blobs cannot rebuild the bundle");
+            let e = e.to_string();
             let summary = rebuild_only_summary(&plan.artifact, &out, 0, &[], 0, false, Some(&e));
             return Ok((summary, ExitCode::AssertionFailed));
         }
@@ -999,7 +1000,7 @@ pub async fn materialize(plan: MaterializePlan) -> Result<Outcome, Failure> {
 /// wrong. So the count is on the summary and the path and the reason are on
 /// stderr.
 pub async fn list(root: PathBuf, output: OutputFormat) -> Result<Outcome, Failure> {
-    let index = crate::verify::list(&root).map_err(|e| Failure::usage(e.to_string()))?;
+    let index = crate::verify::list(&root).map_err(Failure::usage)?;
     let found = index.bundles;
     let capturing = found.iter().filter(|f| f.selfcheck == "pass").count() as u64;
     let blobs: u64 = found.iter().map(|f| f.blobs as u64).sum();

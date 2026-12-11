@@ -879,7 +879,9 @@ fn a_bundle_whose_stored_path_leaves_the_root_is_refused() {
     index.blobs[0].props.stored_path = Some("../../../outside.zst".into());
     write_json(&index_path, &index);
 
-    let e = gircap::verify::Bundle::open(&b.root).unwrap_err();
+    let e = gircap::verify::Bundle::open(&b.root)
+        .unwrap_err()
+        .to_string();
     assert!(e.contains("stored_path"), "{e}");
     assert!(e.contains("outside.zst"), "{e}");
 
@@ -906,7 +908,9 @@ fn a_bundle_whose_index_offset_overflows_is_refused() {
     blob.referenced_by[0].offset = i64::MAX;
     write_json(&index_path, &index);
 
-    let e = gircap::verify::Bundle::open(&b.root).unwrap_err();
+    let e = gircap::verify::Bundle::open(&b.root)
+        .unwrap_err()
+        .to_string();
     assert!(e.contains(&id), "names the blob: {e}");
     assert!(
         e.contains(&i64::MAX.to_string()) && e.contains("overflows i64"),
@@ -976,7 +980,9 @@ fn a_bundle_whose_capture_id_is_not_one_file_name_component_is_refused() {
     manifest.capture.id = "../../escape".into();
     write_json(&manifest_path, &manifest);
 
-    let e = gircap::verify::Bundle::open(&b.root).unwrap_err();
+    let e = gircap::verify::Bundle::open(&b.root)
+        .unwrap_err()
+        .to_string();
     assert!(e.contains("capture.id"), "{e}");
     assert!(e.contains("escape"), "{e}");
 }
@@ -995,7 +1001,9 @@ fn two_patchmaps_declaring_one_capture_id_are_refused() {
     let map: PatchMap = read_json(&original);
     write_json(&b.root.join("patchmaps/added+1.json"), &map);
 
-    let e = gircap::verify::Bundle::open(&b.root).unwrap_err();
+    let e = gircap::verify::Bundle::open(&b.root)
+        .unwrap_err()
+        .to_string();
     assert!(e.contains("two patchmaps"), "{e}");
     assert!(e.contains("declare capture_id"), "{e}");
     assert!(e.contains(CAPTURE), "the repeated id is named: {e}");

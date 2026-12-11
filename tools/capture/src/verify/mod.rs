@@ -49,6 +49,7 @@
 
 mod bundle;
 mod checks;
+pub mod error;
 mod list;
 mod report;
 
@@ -56,6 +57,7 @@ pub mod materialize;
 
 // Preserve the module's existing public paths.
 pub use bundle::Bundle;
+pub use error::{BundleError, ListError, RebuildError};
 pub use list::{Index, Listed, Unreadable, list};
 pub use report::{A18, DERIVED_UNRECORDED, REDERIVED, Report, derived_ids, reverify};
 

@@ -200,6 +200,7 @@ pub fn reverify(bundle: Bundle) -> Report {
     let rebuilt = match rebuilt {
         Ok(p) => p,
         Err(e) => {
+            let e = e.to_string();
             tracing::error!(subject = "closure", error = %e, "the retained blobs cannot rebuild the bundle");
             rows.extend(super::checks::check_blobs_with(
                 &root,

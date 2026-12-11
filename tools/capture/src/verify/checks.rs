@@ -311,7 +311,7 @@ pub fn check_pair(root: &Path, pair: &materialize::Pair, map: &PatchMap) -> Vec<
                     A18,
                     &rel,
                     &format!("{} B md5 {}", r.bytes.len(), r.md5),
-                    &e,
+                    &e.to_string(),
                 )),
             },
             Err(e) => rows.push(Assertion::fail(
@@ -531,23 +531,16 @@ fn indexed_patch<'i>(map: &PatchMap, by_file: &ChunksByFile<'i>) -> IndexedPatch
     let tag_new = map.new.as_ref().map_or("", |s| s.tag.as_str());
     let tag_old = map.old.as_ref().map_or("", |s| s.tag.as_str());
     let mut new_by_offset = BTreeMap::new();
-    for (id, offset) in by_file
-        .get(tag_new, &map.capture_id, &map.path, Set::MaterializeNew)
-        .unwrap_or_default()
-    {
+    for (id, offset) in by_file.get(tag_new, &map.capture_id, &map.path, Set::MaterializeNew) {
         new_by_offset.entry(offset).or_insert(id);
     }
     let fetch_offsets = by_file
         .get(tag_new, &map.capture_id, &map.path, Set::PatchFetch)
-        .unwrap_or_default()
         .into_iter()
         .map(|(_, offset)| offset)
         .collect();
     let mut old_by_offset = BTreeMap::new();
-    for (id, offset) in by_file
-        .get(tag_old, &map.capture_id, &map.path, Set::MaterializeOld)
-        .unwrap_or_default()
-    {
+    for (id, offset) in by_file.get(tag_old, &map.capture_id, &map.path, Set::MaterializeOld) {
         old_by_offset.entry(offset).or_insert(id);
     }
     IndexedPatch {

@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use super::error::BundleError;
 use super::list::canonical_under_root;
 
 use crate::assemble::PatchMap;
@@ -71,13 +72,11 @@ impl Bundle {
     /// It is read back through [`crate::http::probe::ErrorShapes`], the type that
     /// wrote it, so a document that is present and unusable fails here, by name,
     /// rather than at some consumer that happened to parse it.
-    pub fn open(root: &Path) -> Result<Bundle, String> {
+    pub fn open(root: &Path) -> Result<Bundle, BundleError> {
         if !root.is_dir() {
-            return Err(format!(
-                "{} is not a directory; --artifact takes the bundle root, the directory \
-                 holding MANIFEST.json",
-                root.display()
-            ));
+            return Err(BundleError::NotADirectory {
+                root: root.display().to_string(),
+            });
         }
         let manifest_path = root.join("MANIFEST.json");
         // The schema version is read **first, and on its own**, because it is
@@ -106,29 +105,28 @@ impl Bundle {
         let version = match probe {
             ManifestProbe::Version(v) => v,
             ManifestProbe::Missing => {
-                return Err(format!(
-                    "{}: not found; a bundle root holds a MANIFEST.json",
-                    manifest_path.display()
-                ));
+                return Err(BundleError::ManifestNotFound {
+                    path: manifest_path.display().to_string(),
+                });
             }
             ManifestProbe::NotABundle(why) => return Err(why),
         };
         if version != crate::SCHEMA_VERSION {
-            return Err(format!(
-                "{}: schema version {} is not the current {}; this bundle was written \
-                 by an older gircap and its patchmaps carry a different shape.\n\
-                 \x20   capture a current bundle with:  cargo run -p gircap -- capture --out {}",
-                manifest_path.display(),
+            return Err(BundleError::UnsupportedManifestVersion {
+                path: manifest_path.display().to_string(),
                 version,
-                crate::SCHEMA_VERSION,
-                root.display(),
-            ));
+                current: crate::SCHEMA_VERSION,
+                root: root.display().to_string(),
+            });
         }
         // The manifest's version was checked above with its tailored refusal.
         // The typed parse still reads the original bytes, so a shape error
         // carries serde's line and column exactly as it always did.
-        let manifest: Manifest = serde_json::from_slice(&manifest_raw)
-            .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
+        let manifest: Manifest =
+            serde_json::from_slice(&manifest_raw).map_err(|e| BundleError::InvalidJson {
+                path: manifest_path.display().to_string(),
+                detail: e.to_string(),
+            })?;
         // Every other document carries its own version, checked before its full
         // shape: a document written to another schema is refused at the file
         // that caused it, not reported as a missing field at some consumer.
@@ -136,7 +134,7 @@ impl Bundle {
         // Arithmetic on the index's offsets and sizes is checked before any
         // command assembles a byte: a crafted `offset` must not reach
         // `Layout::of` as a panic. See `ChunkIndex::validate_arithmetic`.
-        index.validate_arithmetic().map_err(|e| e.to_string())?;
+        index.validate_arithmetic()?;
         let checksums: Checksums = read_versioned_json(&root.join("verify/checksums.json"))?;
         let recorded: Selfcheck = read_versioned_json(&root.join("verify/selfcheck.json"))?;
         let error_shapes: ErrorShapes = read_versioned_json(&root.join("api/error_shapes.json"))?;
@@ -208,7 +206,7 @@ impl Bundle {
 /// bundle can legitimately have none - `--no-chunk-blobs` admits captures and
 /// stores no blobs, so there is nothing to map. Refusing to open such a bundle
 /// would hide the finding a reader wants behind a layout complaint.
-fn read_patchmaps(root: &Path) -> Result<BTreeMap<String, PatchMap>, String> {
+fn read_patchmaps(root: &Path) -> Result<BTreeMap<String, PatchMap>, BundleError> {
     let dir = root.join("patchmaps");
     let rd = match std::fs::read_dir(&dir) {
         Ok(rd) => rd,
@@ -220,12 +218,18 @@ fn read_patchmaps(root: &Path) -> Result<BTreeMap<String, PatchMap>, String> {
             return Ok(BTreeMap::new());
         }
         Err(e) => {
-            return Err(format!("cannot read {}: {e}", dir.display()));
+            return Err(BundleError::CannotRead {
+                path: dir.display().to_string(),
+                detail: e.to_string(),
+            });
         }
     };
     let mut paths: Vec<PathBuf> = Vec::new();
     for entry in rd {
-        let entry = entry.map_err(|e| format!("cannot read an entry of {}: {e}", dir.display()))?;
+        let entry = entry.map_err(|e| BundleError::CannotReadEntry {
+            dir: dir.display().to_string(),
+            detail: e.to_string(),
+        })?;
         let path = entry.path();
         if path.extension().is_some_and(|e| e == "json") {
             paths.push(path);
@@ -240,11 +244,11 @@ fn read_patchmaps(root: &Path) -> Result<BTreeMap<String, PatchMap>, String> {
         let map: PatchMap = read_versioned_json(&p)?;
         let id = map.capture_id.clone();
         if let Some(first) = from.get(&id) {
-            return Err(format!(
-                "two patchmaps declare capture_id {id:?}: {} and {}",
-                first.display(),
-                p.display()
-            ));
+            return Err(BundleError::DuplicatePatchmap {
+                capture_id: id,
+                first: first.display().to_string(),
+                second: p.display().to_string(),
+            });
         }
         from.insert(id.clone(), p);
         out.insert(id, map);
@@ -283,34 +287,37 @@ fn validate_document_paths(
     patchmaps: &BTreeMap<String, PatchMap>,
     error_responses: &crate::http::ErrorResponses,
     path_map: &PathMapDocument,
-) -> Result<(), String> {
+) -> Result<(), BundleError> {
     if let Some(problem) = crate::paths::field_component_problem(&manifest.capture.id) {
-        return Err(format!("MANIFEST.json capture.id {problem}"));
+        return Err(BundleError::CaptureIdProblem { problem });
     }
     for blob in &index.blobs {
         if let Some(rel) = blob.props.stored_path.as_deref()
             && let Some(problem) = crate::paths::relative_path_problem(rel)
         {
-            return Err(format!(
-                "chunks/index.json blob {} stored_path {problem}",
-                blob.props.chunk_id
-            ));
+            return Err(BundleError::BlobStoredPathProblem {
+                chunk_id: blob.props.chunk_id.clone(),
+                problem,
+            });
         }
         for reference in &blob.referenced_by {
             // A reference is a **logical** path: the game's spelling, which may
             // name a device component. The on-disk twin is the escaped
             // `stored_path`, checked above.
             if let Some(problem) = crate::paths::logical_path_problem(&reference.path) {
-                return Err(format!(
-                    "chunks/index.json blob {} referenced_by path {problem}",
-                    blob.props.chunk_id
-                ));
+                return Err(BundleError::BlobReferencePathProblem {
+                    chunk_id: blob.props.chunk_id.clone(),
+                    problem,
+                });
             }
         }
     }
     for map in patchmaps.values() {
         if let Some(problem) = crate::paths::logical_path_problem(&map.path) {
-            return Err(format!("patchmaps/{}.json path {problem}", map.capture_id));
+            return Err(BundleError::PatchmapPathProblem {
+                capture_id: map.capture_id.clone(),
+                problem,
+            });
         }
         // `result_path` carries the `expected/` tree, but its tail is written
         // from the game's own path (`expected/<path>`), so it uses the logical
@@ -321,20 +328,20 @@ fn validate_document_paths(
         if let Some(result_path) = map.expectations.result_path.as_deref()
             && let Some(problem) = crate::paths::logical_path_problem(result_path)
         {
-            return Err(format!(
-                "patchmaps/{}.json expectations.result_path {problem}",
-                map.capture_id
-            ));
+            return Err(BundleError::PatchmapResultPathProblem {
+                capture_id: map.capture_id.clone(),
+                problem,
+            });
         }
     }
     for row in &error_responses.responses {
         if let Some(rel) = row.stored_path.as_deref()
             && let Some(problem) = crate::paths::relative_path_problem(rel)
         {
-            return Err(format!(
-                "api/error_responses.json seq {} stored_path {problem}",
-                row.seq
-            ));
+            return Err(BundleError::ErrorResponseStoredPathProblem {
+                seq: row.seq,
+                problem,
+            });
         }
     }
     // The mapping document is the reader's authority for escaped names, so it
@@ -344,17 +351,18 @@ fn validate_document_paths(
     // be a way past every join above.
     for entry in &path_map.entries {
         if let Some(problem) = crate::paths::logical_path_problem(&entry.logical) {
-            return Err(format!("diagnostics/path_map.json logical path {problem}"));
+            return Err(BundleError::PathMapLogicalPathProblem { problem });
         }
         if let Some(problem) = crate::paths::relative_path_problem(&entry.on_disk) {
-            return Err(format!("diagnostics/path_map.json on_disk path {problem}"));
+            return Err(BundleError::PathMapOnDiskPathProblem { problem });
         }
         let expected = crate::paths::escape_path(&entry.logical);
         if entry.on_disk != expected {
-            return Err(format!(
-                "diagnostics/path_map.json maps {:?} to {:?}, but the rule gives {:?}",
-                entry.logical, entry.on_disk, expected
-            ));
+            return Err(BundleError::PathMapMappingMismatch {
+                logical: entry.logical.clone(),
+                on_disk: entry.on_disk.clone(),
+                expected,
+            });
         }
     }
     Ok(())
@@ -437,8 +445,11 @@ fn declared_version(raw: &[u8]) -> Result<Option<u64>, serde_json::Error> {
 /// [`declared_version`], with the path prefixed on a syntax error so a failure
 /// inside a 95-file bundle is findable without a second pass to work out which
 /// file the tool was reading.
-fn declared_version_at(path: &Path, raw: &[u8]) -> Result<Option<u64>, String> {
-    declared_version(raw).map_err(|e| format!("{}: {e}", path.display()))
+fn declared_version_at(path: &Path, raw: &[u8]) -> Result<Option<u64>, BundleError> {
+    declared_version(raw).map_err(|e| BundleError::InvalidJson {
+        path: path.display().to_string(),
+        detail: e.to_string(),
+    })
 }
 
 /// Read one JSON document whose schema version must match this build's.
@@ -454,27 +465,30 @@ fn declared_version_at(path: &Path, raw: &[u8]) -> Result<Option<u64>, String> {
 /// version found and the version expected. A document with no readable version
 /// is refused too: every document this bundle requires carries one, so there is
 /// no safe default to fall back to.
-fn read_versioned_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
-    let raw = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+fn read_versioned_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, BundleError> {
+    let raw = std::fs::read(path).map_err(|e| BundleError::ReadFailed {
+        path: path.display().to_string(),
+        detail: e.to_string(),
+    })?;
     match declared_version_at(path, &raw)? {
         Some(v) if v == u64::from(crate::SCHEMA_VERSION) => {}
         Some(v) => {
-            return Err(format!(
-                "{}: schema version {v} is not the current {}; this document was \
-                 written by a different gircap schema and cannot be read safely",
-                path.display(),
-                crate::SCHEMA_VERSION
-            ));
+            return Err(BundleError::UnsupportedDocumentVersion {
+                path: path.display().to_string(),
+                version: v,
+                current: crate::SCHEMA_VERSION,
+            });
         }
         None => {
-            return Err(format!(
-                "{}: no schema_version; this document was not written by a gircap \
-                 build this reader understands",
-                path.display()
-            ));
+            return Err(BundleError::DocumentWithoutVersion {
+                path: path.display().to_string(),
+            });
         }
     }
-    serde_json::from_slice(&raw).map_err(|e| format!("{}: {e}", path.display()))
+    serde_json::from_slice(&raw).map_err(|e| BundleError::InvalidJson {
+        path: path.display().to_string(),
+        detail: e.to_string(),
+    })
 }
 
 /// What a directory's `MANIFEST.json` says about whether it is a bundle.
@@ -489,7 +503,7 @@ pub enum ManifestProbe {
     Missing,
     /// A manifest exists but declares no schema version this build can read:
     /// not a bundle.
-    NotABundle(String),
+    NotABundle(BundleError),
     /// A readable manifest declaring this schema version.
     Version(u32),
 }
@@ -538,7 +552,7 @@ pub(super) fn manifest_under_root(root: &Path, manifest: &Path) -> bool {
 pub fn probe_manifest(
     path: &Path,
     read: impl FnOnce(&Path) -> std::io::Result<Vec<u8>>,
-) -> Result<ManifestProbe, String> {
+) -> Result<ManifestProbe, BundleError> {
     Ok(probe_manifest_with(path, read)?.0)
 }
 
@@ -547,7 +561,7 @@ pub fn probe_manifest(
 fn probe_manifest_with(
     path: &Path,
     read: impl FnOnce(&Path) -> std::io::Result<Vec<u8>>,
-) -> Result<(ManifestProbe, Vec<u8>), String> {
+) -> Result<(ManifestProbe, Vec<u8>), BundleError> {
     match std::fs::metadata(path) {
         Ok(m) if m.is_file() => {}
         // A `MANIFEST.json` that is not a file is not a manifest: the directory
@@ -558,7 +572,12 @@ fn probe_manifest_with(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Ok((ManifestProbe::Missing, Vec::new()));
         }
-        Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+        Err(e) => {
+            return Err(BundleError::CannotRead {
+                path: path.display().to_string(),
+                detail: e.to_string(),
+            });
+        }
     }
     // `metadata` followed the link; check containment before reading the bytes.
     // The root a manifest belongs to is the directory that holds it.
@@ -567,22 +586,23 @@ fn probe_manifest_with(
         .is_some_and(|root| manifest_under_root(root, path));
     if !contained {
         return Ok((
-            ManifestProbe::NotABundle(format!(
-                "{}: MANIFEST.json resolves outside the bundle root; refused",
-                path.display()
-            )),
+            ManifestProbe::NotABundle(BundleError::ManifestOutsideRoot {
+                path: path.display().to_string(),
+            }),
             Vec::new(),
         ));
     }
-    let raw = read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let raw = read(path).map_err(|e| BundleError::CannotRead {
+        path: path.display().to_string(),
+        detail: e.to_string(),
+    })?;
     let probe = match declared_version_at(path, &raw) {
         Ok(Some(v)) => ManifestProbe::Version(v as u32),
         Ok(None) => {
             return Ok((
-                ManifestProbe::NotABundle(format!(
-                    "{}: no schema_version; this is not a bundle gircap wrote",
-                    path.display()
-                )),
+                ManifestProbe::NotABundle(BundleError::ManifestWithoutVersion {
+                    path: path.display().to_string(),
+                }),
                 raw,
             ));
         }

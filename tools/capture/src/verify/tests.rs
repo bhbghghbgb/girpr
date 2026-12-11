@@ -24,7 +24,9 @@ fn link_file(target: &Path, link: &Path) -> bool {
 }
 
 fn opening_a_path_that_is_not_a_directory_says_what_the_flag_takes() {
-    let e = Bundle::open(Path::new("E:/definitely/not/here")).unwrap_err();
+    let e = Bundle::open(Path::new("E:/definitely/not/here"))
+        .unwrap_err()
+        .to_string();
     assert!(e.contains("not a directory"), "{e}");
     assert!(e.contains("--artifact"), "{e}");
     assert!(e.contains("MANIFEST.json"), "{e}");
@@ -32,7 +34,7 @@ fn opening_a_path_that_is_not_a_directory_says_what_the_flag_takes() {
 
 fn opening_a_directory_with_no_manifest_names_the_missing_document() {
     let d = girpr_tempdir::TempDir::new("gircap-m9-empty", "no_manifest");
-    let e = Bundle::open(&d).unwrap_err();
+    let e = Bundle::open(&d).unwrap_err().to_string();
     assert!(e.contains("MANIFEST.json"), "{e}");
 }
 
@@ -52,7 +54,7 @@ fn a_v1_bundle_is_refused_with_the_command_that_makes_a_current_one() {
     let d = girpr_tempdir::TempDir::new("gircap-v1", "v1_bundle");
     std::fs::write(d.join("MANIFEST.json"), br#"{"schema_version": 1}"#)
         .expect("writes the manifest");
-    let e = Bundle::open(&d).unwrap_err();
+    let e = Bundle::open(&d).unwrap_err().to_string();
     assert!(e.contains("schema version 1"), "{e}");
     assert!(e.contains("is not the current"), "{e}");
     assert!(
@@ -122,7 +124,8 @@ fn a_walk_that_cannot_read_a_directory_names_it() {
         },
         |p| std::fs::read(p),
     )
-    .expect_err("a directory the walk cannot read is not skipped");
+    .expect_err("a directory the walk cannot read is not skipped")
+    .to_string();
     assert!(e.contains("cannot read"), "{e}");
     assert!(e.contains("not_a_directory"), "the path is named: {e}");
 }
@@ -141,7 +144,8 @@ fn a_list_walk_that_cannot_read_a_directory_fails_instead_of_answering() {
         },
         |p| std::fs::read(p),
     )
-    .expect_err("the walk did not finish");
+    .expect_err("the walk did not finish")
+    .to_string();
     assert!(e.contains("cannot read"), "{e}");
     assert!(
         e.contains(&d.display().to_string()),
@@ -176,7 +180,8 @@ fn a_list_walk_that_cannot_read_a_manifest_fails_instead_of_dropping_the_bundle(
             ))
         },
     )
-    .expect_err("a manifest that cannot be read is not a shorter inventory");
+    .expect_err("a manifest that cannot be read is not a shorter inventory")
+    .to_string();
     assert!(e.contains("cannot read"), "{e}");
     assert!(e.contains("MANIFEST.json"), "the manifest is named: {e}");
     assert!(
@@ -198,7 +203,8 @@ fn a_manifest_that_cannot_be_stat_ed_fails_the_probe() {
     let e = probe_manifest(&bad, |_| {
         panic!("the read is not reached when the stat fails")
     })
-    .expect_err("a stat failure is not an absent manifest");
+    .expect_err("a stat failure is not an absent manifest")
+    .to_string();
     assert!(e.contains("cannot read"), "{e}");
     assert!(e.contains("MANIFEST.json"), "the manifest is named: {e}");
 }
@@ -217,7 +223,8 @@ fn a_walk_that_loses_one_entry_names_the_directory() {
         },
         |p| std::fs::read(p),
     )
-    .expect_err("an entry error is not a shorter listing");
+    .expect_err("an entry error is not a shorter listing")
+    .to_string();
     assert!(e.contains("cannot read"), "{e}");
     assert!(e.contains("denied"), "the cause is kept: {e}");
 }
@@ -237,7 +244,8 @@ fn a_walk_that_cannot_stat_one_entry_names_it() {
         },
         |p| std::fs::read(p),
     )
-    .expect_err("a missing entry is not a file");
+    .expect_err("a missing entry is not a file")
+    .to_string();
     assert!(e.contains("cannot read"), "{e}");
     assert!(e.contains("vanished"), "the path is named: {e}");
 }
@@ -262,7 +270,9 @@ fn a_real_walkdir_error_stops_the_walk_without_an_injected_check() {
         return;
     }
 
-    let e = list(&d).expect_err("a real WalkDir error is not a shorter inventory");
+    let e = list(&d)
+        .expect_err("a real WalkDir error is not a shorter inventory")
+        .to_string();
     assert!(e.contains("cannot read"), "{e}");
     assert!(e.contains("dangling"), "the path is named: {e}");
 }
@@ -361,7 +371,7 @@ fn an_escaping_manifest_link_is_refused_at_open() {
         eprintln!("skipping escaping-manifest test: file symlinks unavailable on this host");
         return;
     }
-    let e = Bundle::open(&root).unwrap_err();
+    let e = Bundle::open(&root).unwrap_err().to_string();
     assert!(e.contains("MANIFEST.json"), "{e}");
     assert!(e.contains("outside"), "the refusal names the escape: {e}");
 }
@@ -644,7 +654,7 @@ fn currently_a_malformed_secondary_document_is_refused_at_open() {
     Bundle::open(&d).expect("opens while every document is well formed");
 
     std::fs::write(d.join("api/error_shapes.json"), b"{ not json").expect("writes it");
-    let e = Bundle::open(&d).unwrap_err();
+    let e = Bundle::open(&d).unwrap_err().to_string();
     assert!(e.contains("error_shapes.json"), "{e}");
 
     let index = list(&d).expect("lists");
@@ -667,7 +677,7 @@ fn an_escaping_result_path_is_refused_at_open() {
     map.expectations.result_path = Some("../escaped/result".into());
     write_patchmap(&d, &map);
 
-    let e = Bundle::open(&d).unwrap_err();
+    let e = Bundle::open(&d).unwrap_err().to_string();
     assert!(e.contains("a20.json"), "the patchmap is named: {e}");
     assert!(e.contains("result_path"), "the field is named: {e}");
     assert!(e.contains("escapes the bundle root"), "{e}");
@@ -706,7 +716,7 @@ fn a_wrong_version_in_any_secondary_document_is_named_at_open() {
         std::fs::write(&path, serde_json::to_vec(&value).expect("serializes"))
             .expect("writes the version-only edit");
 
-        let e = Bundle::open(&d).unwrap_err();
+        let e = Bundle::open(&d).unwrap_err().to_string();
         assert!(e.contains(doc), "{doc}: {e}");
         assert!(e.contains("schema version 1"), "{doc}: {e}");
         assert!(
@@ -731,7 +741,7 @@ fn a_wrong_version_in_a_secondary_document_beats_a_missing_field() {
         write_minimal_bundle(&d, "c");
         std::fs::write(d.join(doc), br#"{"schema_version": 1}"#).expect("writes version only");
 
-        let e = Bundle::open(&d).unwrap_err();
+        let e = Bundle::open(&d).unwrap_err().to_string();
         assert!(e.contains(doc), "{doc}: {e}");
         assert!(e.contains("schema version 1"), "{doc}: {e}");
         assert!(
@@ -752,7 +762,7 @@ fn a_wrong_version_in_one_patchmap_names_that_file_before_any_rebuild() {
     map.schema_version = 1;
     write_patchmap(&d, &map);
 
-    let e = Bundle::open(&d).unwrap_err();
+    let e = Bundle::open(&d).unwrap_err().to_string();
     assert!(e.contains("a20.json"), "the patchmap file is named: {e}");
     assert!(e.contains("schema version 1"), "{e}");
     assert!(
@@ -777,7 +787,7 @@ fn result_path_variants_are_checked_at_the_door() {
         map.expectations.result_path = Some(bad.into());
         write_patchmap(&d, &map);
 
-        let e = Bundle::open(&d).unwrap_err();
+        let e = Bundle::open(&d).unwrap_err().to_string();
         assert!(e.contains("result_path"), "{bad:?}: {e}");
         assert!(e.contains(want), "{bad:?}: {e}");
     }
