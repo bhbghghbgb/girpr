@@ -4,8 +4,10 @@
 //!   `contained_rel`, `clean_rel`, `contained_join`, `resolve_rel`, `PathRoot`,
 //!   `rel_from_base`, `rel_pair_from_base`, `join_rel`: one stat classification
 //!   with thin views, lexical + filesystem checks and `/`-form rel spellings.
-//! - [`atomic`] — `write_atomic`: temp-sibling-then-rename publishing for every
-//!   artifact girpr writes.
+//! - [`atomic`] — `write_atomic`, `write_atomic_with`, `publish_if_differs`:
+//!   temp-sibling-then-rename publishing for every artifact girpr writes, and
+//!   the compare-then-publish order for targets that already carry the right
+//!   bytes.
 //! - [`bounded`] — `read_capped`, `file_equals_bytes`, `files_equal`: local
 //!   whole-file reads that refuse the piece past a caller-chosen cap, and
 //!   streamed comparisons that never hold a file whole.

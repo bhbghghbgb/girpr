@@ -211,6 +211,42 @@ pub fn write_atomic_with(
     Ok(())
 }
 
+/// Publish to `path` only when `already_equal` says the target differs.
+///
+/// The shared order is: compare first, skip the publish when the target
+/// already carries the same bytes, create the parent when a publish is
+/// actually going to happen, then publish. A skipped publish creates no
+/// parent and leaves no temp behind: the equality closure runs before any
+/// directory is created, so a clean run over a correct install touches
+/// nothing.
+///
+/// Both closures carry their caller's policy and error contexts. How an
+/// equality error is classified — a read failure meaning "different" at one
+/// site and a fatal error at another — and how the publish is written and
+/// labelled stay at the call site; this helper owns only the ordering and
+/// the parent creation, whose failure is reported as `create <parent>`. A
+/// caller that must refuse a skipped publish for a target the atomic
+/// publisher would reject runs [`check_atomic_target`] before calling, so
+/// the refusal fires whether or not the publish is skipped.
+///
+/// Returns whether a publish happened.
+pub fn publish_if_differs(
+    path: &Path,
+    already_equal: impl FnOnce() -> Result<bool>,
+    publish: impl FnOnce() -> Result<()>,
+) -> Result<bool> {
+    if already_equal()? {
+        return Ok(false);
+    }
+    // `persist` does not create the parent, and a bare file name has no
+    // directory component to create.
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
+    }
+    publish()?;
+    Ok(true)
+}
+
 /// Does `path` end in a file name rather than a directory spelling?
 ///
 /// [`Path::file_name`] ignores a trailing `.`, so it reports `Some("dir")` for
@@ -619,5 +655,113 @@ mod tests {
             assert!(checked.contains(expected), "{checked}");
             assert_eq!(checked, published, "a skipped write keeps the same refusal");
         }
+    }
+
+    /// An equal target skips the publish entirely: the publish closure never
+    /// runs and the parent is not created for a publish that will not happen.
+    #[test]
+    fn an_equal_target_skips_the_publish_and_the_parent_creation() {
+        let d = dir("if_differs_equal");
+        let path = d.join("nested").join("artifact.bin");
+        let published = std::cell::Cell::new(false);
+
+        let did_publish = publish_if_differs(
+            &path,
+            || Ok(true),
+            || {
+                published.set(true);
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert!(!did_publish, "nothing was published");
+        assert!(!published.get(), "the publish closure never ran");
+        assert!(
+            !path.parent().unwrap().exists(),
+            "a skipped publish creates no parent"
+        );
+    }
+
+    /// A differing target takes the publish: the parent is created first and
+    /// the publish closure lands the bytes there.
+    #[test]
+    fn a_differing_target_creates_the_parent_and_publishes() {
+        let d = dir("if_differs_published");
+        let path = d.join("nested").join("artifact.bin");
+
+        let did_publish =
+            publish_if_differs(&path, || Ok(false), || write_atomic(&path, b"bytes", false))
+                .unwrap();
+
+        assert!(did_publish, "the publish happened");
+        assert_eq!(std::fs::read(&path).unwrap(), b"bytes");
+        assert_eq!(
+            entries(&d.join("nested")),
+            ["artifact.bin"],
+            "the publish left no temp behind"
+        );
+    }
+
+    /// A bare file name has no directory component, so a differing target
+    /// publishes without a parent creation to fail on the empty spelling.
+    #[test]
+    fn a_bare_name_publishes_without_a_parent_to_create() {
+        let did_publish =
+            publish_if_differs(Path::new("bare.bin"), || Ok(false), || Ok(())).unwrap();
+        assert!(did_publish, "the publish closure ran");
+    }
+
+    /// An equality failure propagates as the caller classified it, before
+    /// any parent is created or publish attempted.
+    #[test]
+    fn an_equality_error_propagates_without_publishing() {
+        let d = dir("if_differs_equal_error");
+        let path = d.join("nested").join("artifact.bin");
+        let published = std::cell::Cell::new(false);
+
+        let err = publish_if_differs(
+            &path,
+            || Err(anyhow::anyhow!("compare failed")),
+            || {
+                published.set(true);
+                Ok(())
+            },
+        )
+        .unwrap_err();
+
+        assert!(
+            format!("{err:#}").contains("compare failed"),
+            "the caller's error is kept: {err:#}"
+        );
+        assert!(!published.get(), "the publish closure never ran");
+        assert!(
+            !path.parent().unwrap().exists(),
+            "no parent was created ahead of the failure"
+        );
+    }
+
+    /// A publish failure propagates after the parent creation, with the
+    /// caller's context intact.
+    #[test]
+    fn a_publish_error_propagates_after_the_parent_creation() {
+        let d = dir("if_differs_publish_error");
+        let path = d.join("nested").join("artifact.bin");
+
+        let err = publish_if_differs(
+            &path,
+            || Ok(false),
+            || Err(anyhow::anyhow!("publish labelled by the caller")),
+        )
+        .unwrap_err();
+
+        assert!(
+            format!("{err:#}").contains("publish labelled by the caller"),
+            "the caller's error is kept: {err:#}"
+        );
+        assert!(
+            path.parent().unwrap().is_dir(),
+            "the parent was created before the publish ran"
+        );
     }
 }
