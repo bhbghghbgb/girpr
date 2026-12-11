@@ -37,9 +37,9 @@ commit references, spawning-mechanism notes, or machine-local data
 | 07 | Endpoint-pair and bounded-range helpers | F4G | done | Reviewed and accepted as-is; re-validation preserved |
 | 08 | Unify the write-charge pair behind one guard | F4B | done | Reviewed; per-arm refund/refusal verified identical, one doc fix in review |
 | 09 | Unify the three-site publish skeleton | F4H | done | Reviewed; parent-creation label defect fixed in review via caller closure |
-| 10 | Sink util-counter into the report crate | F6 | pending review | Counter sunk into report; consumers/docs/lockfile updated |
-| 11 | Merge exit and value-ranges into the cli leaf | F6 | pending review | Both crates merged into cli; consumers repointed, docs/locks updated |
-| 12 | Merge retry-driver into the retry leaf | F6 | pending review | Driver merged into retry; consumer-set deviation for review |
+| 10 | Sink util-counter into the report crate | F6 | done | Reviewed and accepted as-is; verbatim move verified |
+| 11 | Merge exit and value-ranges into the cli leaf | F6 | done | Reviewed and accepted as-is; minimal lockfile correction ratified |
+| 12 | Merge retry-driver into the retry leaf | F6 | done | Reviewed; consumer-superset deviation ratified, one docs fix in review |
 | 13 | Make the app/ vs crates/ directory convention honest | F6 | pending | Optional; document-or-move decision in task file |
 | 14 | Delete duplicated test copies (hyp-wire, async-join smoke) | F12 | pending | Tests only |
 | 15 | Split repair/mod.rs into plan and execute modules | F3 | pending | Move-only |
@@ -78,7 +78,7 @@ commit references, spawning-mechanism notes, or machine-local data
 | 4 | 06–07 | done | Accepted as-is; no fix or revert commits |
 | 5 | 08 | done | Behavior accepted; doc-only reviewer fix on top |
 | 6 | 09 | done | Partial unify verified; one reviewer fix, excluded sites untouched |
-| 7 | 10–12 | pending | Dependency-graph sink/merges |
+| 7 | 10–12 | done | All verified verbatim; one reviewer docs fix; workspace 54→50 members |
 | 8 | 13–14 | pending | Optional honesty task + tests-only deletions |
 | 9 | 15 | pending | Move-only split |
 | 10 | 16 | pending | Move-only split |
@@ -133,4 +133,4 @@ commit references, spawning-mechanism notes, or machine-local data
 | FU-11 | 06 review | The file/mod.rs test driver still duplicates recorder/fail-fast folds; revisit migrating it to production helpers only if that seam is reworked for another reason, not as standalone churn | open |
 | FU-12 | 08 | Consider a download-side guard unifying the download-reservation refusal pair (persistent vs chunk path), mirroring the write-charge guard | dropped | Merged into FU-06: same reserve+stop pair and same gated decision; WriteCharge shape is a template if ever taken |
 | FU-13 | 09 | DECISION: move check_atomic_target into the publish helper? Narrowed delta: would newly refuse equal targets at exec sites only where the game_dir base prefix carries an alias component (differing targets already refused in write_atomic_with); separate behavior-change commit with tests if taken; reviewer leans implement, operator decides | open |
-| FU-14 | 12 | Audit and possibly remove apparently unused girpr-retry dependencies in root and capture manifests (no code use found); verify with unused-dependency check first | open |
+| FU-14 | 12 | Audit and possibly remove apparently unused girpr-retry dependencies in root and capture manifests (no code use found); verify with unused-dependency check first; own change with minimal lockfile updates, not folded into merges | open |
