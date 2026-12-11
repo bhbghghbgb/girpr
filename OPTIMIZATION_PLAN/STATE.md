@@ -22,7 +22,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 12 | [T3](tasks/T3-buffered-sibling-gates.md) | done | |
 | 13 | [T4](tasks/T4-overlap-arrival-gates.md) | done | |
 | 14 | [T5](tasks/T5-paused-clock-sleeps.md) | pending review | |
-| 15 | [T6](tasks/T6-cli-contract-in-process.md) | todo | |
+| 15 | [T6](tasks/T6-cli-contract-in-process.md) | pending review | |
 | 16 | [T7](tasks/T7-mockserver-manifest-length.md) | todo | |
 | 17 | [R11](tasks/R11-audio-move-byte-compare.md) | todo | |
 | 18 | [R9](tasks/R9-fast-resume-snapshot-reuse.md) | todo | |
@@ -100,6 +100,7 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] If a third gated-origin copy appears, consider hoisting the handler shape into shared test support (from: T4; disposition: deferred — two fetch-local copies with different routing/hit-counting plus the root's pre-existing test_origin shape; revisit only on a third fetch-crate copy)
 - [follow-up] Other delayed-reply tests exist outside T4's three sites (hyp.rs node/direct delayed servers, stream.rs frame delays, prefetch.rs 10s stamp-delay drop test which bounds Drop rather than proving overlap); worth a separate audit if desired (from: T4; disposition: deferred — hyp/stream delays are T5's paused-clock scope and the prefetch test bounds Drop detachment; a separate audit should start from those distinctions, not a blanket conversion)
 - [follow-up] Convert the remaining socket-origin delay tests with gated/counted shapes (checkpoint-6 arrival-gate precedent) rather than paused clocks; measured costs from a full-suite run: byte-dribble deadline hit 1.152s, both-json header timeout 0.922s, both-json stalled body 0.774s, manifest-at-ceiling accepted 0.770s, headerless stream tests ~0.47s each, persistent headerless tests 0.16–0.45s (from: T5; disposition: unevaluated)
+- [follow-up] Extract gircap's exit-code mapping closure to its lib, then convert its pure rejection rows to the in-process pattern (from: T6; disposition: unevaluated)
 
 ## Warnings sweeps
 
