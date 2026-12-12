@@ -31,7 +31,7 @@ the end.
 | # | Task | Status | Note |
 |---|---|---|---|
 | 1 | [T01](tasks/T01-gate-command-shape.md) | done |  |
-| 2 | [T02](tasks/T02-shared-target-dir.md) | pending review |  |
+| 2 | [T02](tasks/T02-shared-target-dir.md) | done |  |
 | 3 | [T03](tasks/T03-girsync-mem-backend-audit.md) | todo |  |
 | 4 | [T04](tasks/T04-girsync-publish-flush.md) | todo | conditional on T03 exposure + measurement |
 | 5 | [T05](tasks/T05-fixture-redb-durability.md) | todo |  |
@@ -52,7 +52,7 @@ the end.
 | Checkpoint | Tasks | Status |
 |---|---|---|
 | 1 — gate shape (alone) | T01 | done |
-| 2 — shared target dir (alone) | T02 | todo |
+| 2 — shared target dir (alone) | T02 | done |
 | 3 — girsync mem-backend audit (alone) | T03 | todo |
 | 4 — girsync publish flush | T04 | todo |
 | 5 — fixture redb durability (alone) | T05 | todo |
@@ -97,9 +97,9 @@ and at any time run-away is suspected.
 - [follow-up] Consider lint parity for simultaneous-feature code in the scoped all-features pass (from: T01; disposition: deferred — no current lint gap; revisit if a default-off shipped feature lands)
 - [follow-up] Harmonizing the dev-tools example commands elsewhere in the development doc with the gate prose as optional tidying (from: T01; disposition: rejected — targeted examples already consistent, cosmetic churn only)
 
-- [follow-up] Drop vestigial private-target ignore lines once outside-tree launches are treated as unsupported (from: T02; disposition: unevaluated)
-- [follow-up] Note criterion output now living under the shared target directory in the bench docs if tidy-up expectations matter (from: T02; disposition: unevaluated)
-- [follow-up] Revisit pointing the I/O-profile tools at the shared target root if their sweep tooling is ever reworked (from: T02; disposition: unevaluated)
+- [follow-up] Drop vestigial private-target ignore lines once outside-tree launches are treated as unsupported (from: T02; disposition: rejected — zero-cost guard against staging a recreated private tree)
+- [follow-up] Note criterion output now living under the shared target directory in the bench docs if tidy-up expectations matter (from: T02; disposition: rejected — premise stale for documented launches, nothing to correct)
+- [follow-up] Revisit pointing the I/O-profile tools at the shared target root if their sweep tooling is ever reworked (from: T02; disposition: deferred — revisit only alongside an actual tooling rework)
 
 ## Persistent notes
 
@@ -111,6 +111,7 @@ and at any time run-away is suspected.
   technical notes here — conclusions in words, never timing figures,
   dates, session identifiers, or machine data.
 - Ratified gate shape (from checkpoint 1): `cargo clippy --workspace --all-targets`, then `cargo check --workspace --lib --bins --all-features`, then `cargo nextest run --workspace`. The workspace dependency-edge feature union currently equals the all-features set; the scoped pass guards shipped-code feature combinations no edge selects. All later sweeps, timings, and verification runs use this shape. A default-off shipped feature would reopen the scoped pass's lint-parity question (deferred follow-up above).
+- Ratified shared-target mechanism (from checkpoint 2): a repository-level cargo config target-dir entry points standalone packages at the shared workspace `target/`; closer per-package configs and explicit flags/env still win where they exist. The manual-tests package carries the workspace test profile in its own manifest so shared-target builds actually reuse fingerprints; the bench package keeps its own bench profile. The standalone-workspace exclusion from the gate is unchanged and was demonstrated, not assumed. Premise correction proved by checkpoint 2: the I/O-profile tools were already redirected under the shared target by closer configs and explicit flags, so their private duplication was already negligible.
 - Deletion readiness: this directory and
   `docs/test-optimization-research.md` are deleted together at the end
   (see ORCHESTRATION.md, Finish).
