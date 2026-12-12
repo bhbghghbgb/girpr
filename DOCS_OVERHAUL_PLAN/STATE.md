@@ -76,7 +76,7 @@ the research report; both are deleted at the end.
 - [x] After T06 (girpr core landed)
 - [x] After T13 (all three projects' content landed)
 - [x] After T17 (crate headers/manifests landed)
-- [ ] Final sweep before deletion (mandatory)
+- [x] Final sweep before deletion (mandatory)
 
 ## Flaky tests
 
@@ -201,6 +201,11 @@ All other open items dispositioned at triage below (reject / defer-drop with liv
   armed-probe repoint-vs-remove, cache-json publish --force semantics,
   differ selfcheck blank reconsideration, archive-sample dedup; bridge
   renumber retargets ride any renumbering commit.
+- Finish state: all 20 tasks and 18 checkpoints done; follow-up triage
+  batches F1-F4 implemented and reviewed; every other follow-up
+  dispositioned (rejected/deferred above, none unevaluated); final
+  warnings sweep clean with zero repo warnings (environmental leftover
+  above unchanged). Ready for package deletion.
 - Help-text gate invocation: the snapshot test lives in the consolidated
   contracts target (filter help_output_matches_the_snapshot), not a
   cli_contract target.
