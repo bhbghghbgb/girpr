@@ -39,60 +39,13 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use common::{Dispatch, Mock, World, dispatch_with, python};
-use girpr_tempdir::TempDir;
+use common::{BundleVariant, python, shared_bundle};
 
 /// The instrument, beside the crate it measures.
 fn script() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tools")
         .join("case_coverage.py")
-}
-
-/// A scratch root that is removed when the test ends, whatever happens.
-struct Scratch {
-    root: TempDir,
-}
-
-impl Scratch {
-    fn new(name: &str) -> Scratch {
-        Scratch {
-            root: TempDir::new("gircap-case-coverage", name),
-        }
-    }
-
-    fn out(&self) -> PathBuf {
-        self.root.join("artifacts")
-    }
-}
-
-/// The one bundle under a scratch root, whichever way the layout nests it.
-fn bundle_in(out: &Path, d: &Dispatch) -> PathBuf {
-    let mut found = Vec::new();
-    walk(out, &mut found);
-    found
-        .into_iter()
-        .find(|p| p.join("MANIFEST.json").is_file())
-        .unwrap_or_else(|| {
-            panic!(
-                "no bundle under {}\n--- failure ---\n{:?}",
-                out.display(),
-                d.detail.as_deref()
-            )
-        })
-}
-
-fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for e in rd.flatten() {
-        let p = e.path();
-        if p.is_dir() {
-            out.push(p.clone());
-            walk(&p, out);
-        }
-    }
 }
 
 /// The script's own JSON, for one section.
@@ -153,28 +106,18 @@ fn the_instrument_reproduces_the_patchmaps_own_arithmetic() {
         );
         return;
     };
-    let mock = Mock::in_memory(World::all_shapes());
-    let scratch = Scratch::new("outcome");
-    let d = dispatch_with(
-        &[
-            "capture",
-            "--out",
-            &scratch.out().to_string_lossy(),
-            "--hyp-base",
-            &mock.hyp_base(),
-            "--sophon-base",
-            &mock.sophon_base(),
-        ],
-        Some(mock.transport()),
-    );
-    assert_eq!(d.code, 0, "capture failed: {:?}", d.detail.as_deref());
-    let bundle = bundle_in(&scratch.out(), &d);
+    // The shared bundle is read-only for its consumers — the handle holds
+    // the revision's shared lock until it drops — and the instrument only
+    // reads it, so both gates share the one capture instead of paying a
+    // fresh capture per section.
+    let shared = shared_bundle(BundleVariant::Default);
+    let bundle: &Path = &shared;
 
-    let doc = instrument_json(py, &bundle, "outcome");
+    let doc = instrument_json(py, bundle, "outcome");
     let rows = doc["outcome"].as_array().expect("an outcome array");
 
     let mut checked = 0;
-    for (id, totals) in totals_of(&bundle) {
+    for (id, totals) in totals_of(bundle) {
         if totals.is_null() {
             // `removed`: there is nothing to patch, so there is no total.
             continue;
@@ -243,24 +186,10 @@ fn the_instrument_reproduces_the_crates_class_populations() {
         );
         return;
     };
-    let mock = Mock::in_memory(World::all_shapes());
-    let scratch = Scratch::new("population");
-    let d = dispatch_with(
-        &[
-            "capture",
-            "--out",
-            &scratch.out().to_string_lossy(),
-            "--hyp-base",
-            &mock.hyp_base(),
-            "--sophon-base",
-            &mock.sophon_base(),
-        ],
-        Some(mock.transport()),
-    );
-    assert_eq!(d.code, 0, "capture failed: {:?}", d.detail.as_deref());
-    let bundle = bundle_in(&scratch.out(), &d);
+    let shared = shared_bundle(BundleVariant::Default);
+    let bundle: &Path = &shared;
 
-    let doc = instrument_json(py, &bundle, "population");
+    let doc = instrument_json(py, bundle, "population");
     let proposed = &doc["population"]["current"];
     let raw = std::fs::read(bundle.join("diff/matrix.json")).expect("the matrix");
     let matrix: serde_json::Value = serde_json::from_slice(&raw).expect("json");
