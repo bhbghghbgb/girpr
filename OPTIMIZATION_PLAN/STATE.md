@@ -46,7 +46,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 36 | [D1](tasks/D1-root-manifest-essays.md) | done | |
 | 37 | [D7](tasks/D7-crate-doc-headers.md) | done | |
 | 38 | [D3](tasks/D3-manifest-boundary-essays.md) | done | |
-| 39 | [D5](tasks/D5-readme-sections.md) | todo | |
+| 39 | [D5](tasks/D5-readme-sections.md) | pending review | |
 | 40 | [D10](tasks/D10-bridge-spec-dedup.md) | todo | |
 | 41 | [D6](tasks/D6-docs03-docs02.md) | todo | |
 | 42 | [D11](tasks/D11-description-fields.md) | todo | |
@@ -149,6 +149,8 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] Two "acyclic leaf" instances remain (dispatch title, repair-plan) as deliberate canonical claims intertwined with no-socket/no-write/exit facts; evaluate only if zero occurrences is wanted (from: D7; disposition: rejected — retention accepted: both are canonical claims in their owning headers, precisely the homes D1 now points at)
 - [follow-up] Apply the same verified-home treatment to remaining template instances: tools/sync cluster, app/audio, app/report, app/dispatch, app/lock, app/fast-resume, app/repair-plan, app/util-hash, crates/{time,request-url,redb-batch} manifests, and the per-dep boundary notes in tools/capture/http (deviation sentence done; per-dep notes remain) (from: D3; disposition: deferred — fold each into that crate's next docs/manifest touch under the per-file stop-a-file rule; several carry manifest-local facts with no verified home, so a standalone sweep would either lose facts or churn N6-compact manifests)
 - [follow-up] tools/capture's chrono dep (default-features=false + clock) carries no comment while sibling manifests explain equivalent choices — reviewer may want a one-line note or none (from: D3; disposition: deferred — the choice is self-evident (clock ↔ the sole Utc::now(); mirrors crates/time) and does not earn a standalone commit; add the one-liner only if/when the capture manifest is next touched for another reason)
+- [follow-up] Harmonize the --chunk-window help's opening "Keep 4 on HDD" clause with the product-sizing sentence in src/cli.rs (and its help.trycmd snapshot) — code-side change, outside D5's docs scope (from: D5; disposition: unevaluated)
+- [follow-up] The tools' own READMEs still restate nextest/lint rationale; a later cross-doc pass could pointer-ify those (from: D5; disposition: unevaluated)
 
 ## Warnings sweeps
 
