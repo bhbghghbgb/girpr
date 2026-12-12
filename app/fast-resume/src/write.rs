@@ -396,7 +396,7 @@ mod tests {
 
     fn meta(db: &mut StateDb) -> MetaRows {
         {
-            let mut w = db.begin_write().unwrap();
+            let mut w = db.begin_write_fixture().unwrap();
             w.put_meta_schema(crate::STATE_VERSION).unwrap();
             w.put_meta_config_revision(crate::CONFIG_REVISION).unwrap();
             w.put_meta_fingerprint(&crate::Fingerprint {

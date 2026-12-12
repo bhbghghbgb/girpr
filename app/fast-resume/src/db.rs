@@ -625,7 +625,7 @@ mod tests {
     }
 
     fn seed(db: &mut StateDb) {
-        let mut w = db.begin_write().unwrap();
+        let mut w = db.begin_write_fixture().unwrap();
         w.put_meta_schema(STATE_VERSION).unwrap();
         w.put_meta_config_revision(CONFIG_REVISION).unwrap();
         w.put_meta_fingerprint(&fingerprint()).unwrap();
@@ -717,7 +717,7 @@ mod tests {
         let mut db = fixture.db();
         seed(&mut db);
         {
-            let mut w = db.begin_write().unwrap();
+            let mut w = db.begin_write_fixture().unwrap();
             w.put_meta_schema(STATE_VERSION + 1).unwrap();
             w.commit().unwrap();
         }
@@ -738,7 +738,7 @@ mod tests {
         let mut db = fixture.db();
         seed(&mut db);
         {
-            let mut w = db.begin_write().unwrap();
+            let mut w = db.begin_write_fixture().unwrap();
             w.put_meta_config_revision(CONFIG_REVISION + 7).unwrap();
             w.commit().unwrap();
         }
@@ -866,7 +866,8 @@ mod tests {
         bytes: &[u8],
     ) {
         let db = builder().create(state_path(dir)).unwrap();
-        let txn = db.begin_write().unwrap();
+        let mut txn = db.begin_write().unwrap();
+        txn.set_durability(Durability::None).unwrap();
         {
             let mut tbl = txn.open_table(definition).unwrap();
             tbl.insert(key, bytes).unwrap();
@@ -1154,7 +1155,8 @@ mod tests {
         let fixture = Fixture::new("missing_manifests");
         {
             let db = builder().create(state_path(&fixture.0)).unwrap();
-            let txn = db.begin_write().unwrap();
+            let mut txn = db.begin_write().unwrap();
+            txn.set_durability(Durability::None).unwrap();
             {
                 let _ = txn.open_table(META_TBL).unwrap();
                 let _ = txn.open_table(FILES_TBL).unwrap();
