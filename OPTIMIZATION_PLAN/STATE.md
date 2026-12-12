@@ -36,9 +36,9 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 26 | [B9](tasks/B9-small-fry-manifest-trims.md) | done | |
 | 27 | [B10](tasks/B10-feature-unification-trial.md) | done | |
 | 28 | [B6](tasks/B6-sole-source-parsers.md) | done | |
-| 29 | [T8](tasks/T8-fetch-origin-dedup.md) | pending review | |
-| 30 | [T9](tasks/T9-python-gate-shared-bundle.md) | pending review | |
-| 31 | [T10](tasks/T10-nextest-terminate-after.md) | pending review | |
+| 29 | [T8](tasks/T8-fetch-origin-dedup.md) | done | |
+| 30 | [T9](tasks/T9-python-gate-shared-bundle.md) | done | |
+| 31 | [T10](tasks/T10-nextest-terminate-after.md) | done | |
 | 32 | [D2](tasks/D2-verbatim-boilerplate.md) | todo | |
 | 33 | [D9](tasks/D9-template-rationales.md) | todo | |
 | 34 | [D8](tasks/D8-long-function-docs.md) | todo | |
@@ -65,7 +65,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 8 — remaining runtime | R11, R9, R10, R12, R5 | done | |
 | 9 — concurrency default decision (alone) | R4 | done | |
 | 10 — remaining build + parser investigation | B4b, B5, B7, B9, B10, B6 | done | |
-| 11 — test hygiene remainder | T8, T9, T10 | todo |
+| 11 — test hygiene remainder | T8, T9, T10 | done | |
 | 12 — mechanical docs | D2, D9 | todo |
 | 13 — stale-doc fixes + module maps | D8, D4 | todo |
 | 14 — manifest essays + crate headers | D1, D7 | todo |
@@ -127,11 +127,11 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] Revisit globset only if the tracing-subscriber env-filter surface and the girsync::globset public re-export are ever deliberately re-decided; measure the actual binary/build delta first (from: B6; disposition: deferred — trigger absent: regex stack remains via tracing-subscriber env-filter and the re-export contract stands; measure before any reopening)
 - [follow-up] A separate, conscious bug-fix (not dep removal) for the ini trailing-backslash continuation swallowing the next key (from: B6; disposition: accepted — separate conscious bug-fix; the landed suite pinpoints the swallowing behaviour and must be updated deliberately by that fix)
 - [follow-up] Any future parser replacement attempt should start from the landed suites and add the unpinned arcana (glob POSIX fallbacks/escapes; ini unbalanced-quote asymmetries, [[General]]/[a]b] leftovers) before writing code (from: B6; disposition: accepted — standing rule for any future parser attempt: start from the kept suites and add the named unpinned arcana before writing code)
-- [follow-up] The stalled-body and dribble origins in hyp/persistent share scaffolding and could take the announced Content-Length (and drip cadence) as parameters — only with the differing lengths called out explicitly at each site, since they are currently load-bearing literals (from: T8; disposition: unevaluated)
-- [follow-up] The dropped_hotfix_origin/stalled_hotfix_origin pair in persistent.rs share their write-then-probe shape minus the final read; a future pass could unify them behind a "hold or drop after partial body" flag, only if the partial-body bytes stay identical (from: T8; disposition: unevaluated)
-- [follow-up] If operators ever run the throughput probes with massively env-inflated sizes, a per-test override exempting just those two ignored probes from termination would preserve measurement freedom (from: T10; disposition: unevaluated)
-- [follow-up] If a future pre-release bridge run on a much slower host ever approaches the 600 s per-case bound, a per-binary override raising only the bridge cases would be the precise lever (from: T10; disposition: unevaluated)
-- [follow-up] A run-level global-timeout remains available upstream if a whole-run ceiling is ever wanted in addition to the per-test bound (from: T10; disposition: unevaluated)
+- [follow-up] The stalled-body and dribble origins in hyp/persistent share scaffolding and could take the announced Content-Length (and drip cadence) as parameters — only with the differing lengths called out explicitly at each site, since they are currently load-bearing literals (from: T8; disposition: deferred — real but small maintenance; bundle with the next fetch-origin touch, keeping lengths 16/64/4096 explicit at each site)
+- [follow-up] The dropped_hotfix_origin/stalled_hotfix_origin pair in persistent.rs share their write-then-probe shape minus the final read; a future pass could unify them behind a "hold or drop after partial body" flag, only if the partial-body bytes stay identical (from: T8; disposition: deferred — verified write-identical so unification is trivially safe, but ~25 lines in one file does not earn standalone churn; bundle with the next persistent-test touch)
+- [follow-up] If operators ever run the throughput probes with massively env-inflated sizes, a per-test override exempting just those two ignored probes from termination would preserve measurement freedom (from: T10; disposition: deferred — only if/when env-inflated probe runs actually approach 600 s; defaults are seconds-scale, trigger absent)
+- [follow-up] If a future pre-release bridge run on a much slower host ever approaches the 600 s per-case bound, a per-binary override raising only the bridge cases would be the precise lever (from: T10; disposition: deferred — only if a future slower host's measured per-case time approaches 600 s (~10× slowdown); raising it preemptively would blunt hang detection)
+- [follow-up] A run-level global-timeout remains available upstream if a whole-run ceiling is ever wanted in addition to the per-test bound (from: T10; disposition: rejected — no whole-run-ceiling scenario exists in-tree; the per-test bound is the precise lever and a global kill risks false-aborting legitimately long gates)
 
 ## Warnings sweeps
 
@@ -176,6 +176,9 @@ Durable technical context only (skip/revert reasons worth keeping, premise corre
 - The standalone bench lock already drifts at patch level from workspace pins (e.g. chrono 0.4.46 vs root 0.4.45) despite matching manifest reqs; harmless but why bench pin bumps must include a lock refresh.
 - The B6 suites deliberately pin current behaviour including the ini trailing-backslash swallowing bug and globset error wording; any future fix/bump must update those tests consciously — never adjust tests to match a silent drift.
 - Operator-visible: in girpr builds, third-party `log`-crate records (globset/reqwest still link `log`) are no longer forwarded since the tracing-log drop; girsync builds retain the bridge via their own tracing-subscriber defaults.
+- The case_coverage gate depends on the python instrument staying strictly read-only against the shared bundle tree; any future write into the bundle by the instrument would corrupt parallel gates sharing the revision (the hash/mtime snapshot check reproduces the verification cheaply).
+- Root `.config/nextest.toml` changes (incl. terminate-after) do not reach the standalone manual-tests workspace under either invocation shape (empirically verified) — manual bundle-shape runs remain unbounded by design.
+- differ_smoke remaining probe-only is deliberate (it builds synthetic bundles and mutates them by design), not a missed half of the shared-bundle change.
 - R4 decision question (open): the shipped 4×4 default (jobs × chunk-window = 16 writers) stands unless a decider chooses otherwise. Evidence: help already warns HDD users to size the product (`--jobs 1-2` or `--chunk-window 1`); a scattered-write probe on an HDD host found product 16 not slower than 1 (41 vs 37 MiB/s, flush-timed) and flat on SSD; seek-penalty detection discriminated correctly on that host but is unproven for RAID/USB/UNC/junction paths and would be invasive. Caveat: the probe was single-file on a mostly-empty volume (physical contiguity likely), burst local writes rather than CDN-paced, no concurrent scan/read load, one run per configuration, direct-attached drives only for detection — "hazard unconfirmed," not refuted; do not overweight the 16-vs-1 result. Options: (1) keep 4×4 with documented HDD guidance (implementer's recommendation, confirmed at checkpoint review), (2) commission repair-level HDD-vs-SSD timing across products 16/8/4 on a fragmented install with network pacing, then pick shape + number, (3) direct a specific shape (which dimension) and value anyway, accepting judgment over measurement. Nothing was measured end-to-end (repair wall-clock vs flags); no bench harness exists. See also the accepted wording-tension follow-up (README "non-contending" claim at the default product).
 - R4 premise correction: the chunk window engages only for disjoint staged in-place layouts (ordered-salvage/overlap/temp stay sequential per file), so product 16 is an upper bound, not the typical case; `--jobs` also bounds scan/hash phases, so lowering jobs has effects beyond writes.
 
