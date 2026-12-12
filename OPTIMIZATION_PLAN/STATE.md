@@ -38,7 +38,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 28 | [B6](tasks/B6-sole-source-parsers.md) | done | |
 | 29 | [T8](tasks/T8-fetch-origin-dedup.md) | pending review | |
 | 30 | [T9](tasks/T9-python-gate-shared-bundle.md) | pending review | |
-| 31 | [T10](tasks/T10-nextest-terminate-after.md) | todo | |
+| 31 | [T10](tasks/T10-nextest-terminate-after.md) | pending review | |
 | 32 | [D2](tasks/D2-verbatim-boilerplate.md) | todo | |
 | 33 | [D9](tasks/D9-template-rationales.md) | todo | |
 | 34 | [D8](tasks/D8-long-function-docs.md) | todo | |
@@ -129,6 +129,9 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] Any future parser replacement attempt should start from the landed suites and add the unpinned arcana (glob POSIX fallbacks/escapes; ini unbalanced-quote asymmetries, [[General]]/[a]b] leftovers) before writing code (from: B6; disposition: accepted — standing rule for any future parser attempt: start from the kept suites and add the named unpinned arcana before writing code)
 - [follow-up] The stalled-body and dribble origins in hyp/persistent share scaffolding and could take the announced Content-Length (and drip cadence) as parameters — only with the differing lengths called out explicitly at each site, since they are currently load-bearing literals (from: T8; disposition: unevaluated)
 - [follow-up] The dropped_hotfix_origin/stalled_hotfix_origin pair in persistent.rs share their write-then-probe shape minus the final read; a future pass could unify them behind a "hold or drop after partial body" flag, only if the partial-body bytes stay identical (from: T8; disposition: unevaluated)
+- [follow-up] If operators ever run the throughput probes with massively env-inflated sizes, a per-test override exempting just those two ignored probes from termination would preserve measurement freedom (from: T10; disposition: unevaluated)
+- [follow-up] If a future pre-release bridge run on a much slower host ever approaches the 600 s per-case bound, a per-binary override raising only the bridge cases would be the precise lever (from: T10; disposition: unevaluated)
+- [follow-up] A run-level global-timeout remains available upstream if a whole-run ceiling is ever wanted in addition to the per-test bound (from: T10; disposition: unevaluated)
 
 ## Warnings sweeps
 
