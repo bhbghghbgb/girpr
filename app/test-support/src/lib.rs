@@ -14,7 +14,7 @@
 //!
 //! This crate depends on the facade, so a product edit recompiles it; that is
 //! unavoidable for glue that names facade types. The win is compilation volume:
-//! eleven binaries no longer each compile a copy of these helpers.
+//! the helpers compile once instead of once per integration binary.
 
 // Test glue asserts with `expect`; these are not production paths.
 #![allow(clippy::unwrap_used, clippy::expect_used)]

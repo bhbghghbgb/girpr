@@ -3,7 +3,8 @@
 //! This crate owns the value type a scan produces about a file, the range/owner
 //! remaps that turn a scan's per-range answers into per-chunk verdicts (and
 //! back), and the in-place writer's verify pass. It depends only on other
-//! leaves — the wire chunk, the hash/scan mechanics and `anyhow` — and a
+//! leaves — the wire chunk, the chunk-cost fold, the hash/scan mechanics
+//! and `anyhow` — and a
 //! narrow test target can link it without the binary. It holds no scan-
 //! planning policy, no write-direction decision and no published bytes.
 //!

@@ -8,8 +8,8 @@
 //!   the streaming fetch/decode/verify path and the local chunk-reuse map.
 //!
 //! It also owns the attempt loop ([`retry`]) the fetch path drives. It
-//! depends only on leaf crates, so the repair, report and CLI modules
-//! consume it directly.
+//! depends only on leaf crates, so the facade, the repair-plan leaf and
+//! the test fixtures consume it directly.
 //!
 //! The wire types stay in `girpr-proto` and the field spellings (`chuncks`,
 //! opaque tag 6) are unchanged. Nothing about the report plane lives here;

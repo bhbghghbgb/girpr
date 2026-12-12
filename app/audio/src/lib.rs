@@ -10,7 +10,8 @@
 //! crate owns only the file format and the read/write policy, not that decision.
 //!
 //! Its only dependencies are other shared leaves
-//! ([`girpr_audio_language`] for the code/display-name table and
+//! ([`girpr_audio_language`] for the code/display-name table,
+//! [`girpr_line_reader`] for the BOM-stripping blank-line iterator and
 //! [`girpr_util_path`] for path containment and atomic publish) plus
 //! `anyhow`/`tracing`, and nothing here names a product data model. The
 //! repair facade depends on the crate directly under a module alias; narrow
