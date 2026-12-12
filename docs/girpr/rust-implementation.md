@@ -9,7 +9,7 @@ verdict claims for this series.
 This document is third in the repair-spec series — findings, then the chunk
 spec, then this Rust implementation — describing the whole-install repair
 patcher as one argument.
-[`docs/04-scope-limitation-spec.md`](../04-scope-limitation-spec.md) is a separate
+[`docs/girpr/scope-limitations.md`](scope-limitations.md) is a separate
 tier and does not amend that series.
 
 ## 1. Crate layout
@@ -40,7 +40,7 @@ pinned in `tests/cmd/help.trycmd`); the operator manual
 `SUMMARY` semantics. This document does not restate them. The path scope, the
 byte ceilings, `--fail-fast`, `--purge-only`, `--print-plan`/`--plan-out` and
 the endpoint overrides are
-[`docs/04-scope-limitation-spec.md`](../04-scope-limitation-spec.md)'s tier.
+[`docs/girpr/scope-limitations.md`](scope-limitations.md)'s tier.
 
 Inside one file the ordered/overlapping tiers and the temp path
 write sequentially; the disjoint staged tier overlaps up to `--chunk-window`
@@ -211,7 +211,7 @@ names and the root `pkg_version` are kept by the purge on every run, flag or no
 flag; this is the tier's only run-wide effect.
 
 The two delivery paths are described in [`docs/girpr/repair-findings-and-verdict.md`](repair-findings-and-verdict.md#6-persistent-directory-update)
-§6, the scope and ceiling rules in [`docs/04-scope-limitation-spec.md`](../04-scope-limitation-spec.md#9-persistent-tier) §9,
+§6, the scope and ceiling rules in [`docs/girpr/scope-limitations.md`](scope-limitations.md#9-persistent-tier) §9,
 and the exit/`SUMMARY` contract in
 [machine contracts](machine-contracts.md) (`--help` owns the flag
 spelling).
@@ -408,7 +408,7 @@ and exact value; any mismatch is damage (exit `4`).
 `--with-persistent` is the only new flag; it adds no exit-code class.
 [machine contracts](machine-contracts.md) owns the exact assignments,
 `--help` owns the flag spelling, and
-[`docs/04-scope-limitation-spec.md`](../04-scope-limitation-spec.md#9-persistent-tier) §9 owns the scope, ceiling and
+[`docs/girpr/scope-limitations.md`](scope-limitations.md#9-persistent-tier) §9 owns the scope, ceiling and
 read-only rules for the tier (including the flag-only `PLAN`/`SUMMARY` keys),
 and `RunFailure` in `src/config.rs` owns the raise sites. Which existing
 class each persistent failure joins: usage (a marker or mirror outside

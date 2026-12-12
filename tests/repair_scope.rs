@@ -59,7 +59,7 @@ async fn include_repairs_exactly_the_selected_file() {
             .collect::<BTreeSet<_>>(),
         "only the selected file's chunks are fetched"
     );
-    // `docs/04-scope-limitation-spec.md`, A filtered-out path does not exist: a scoped run must not advance config.ini.
+    // `docs/girpr/scope-limitations.md`, A filtered-out path does not exist: a scoped run must not advance config.ini.
     assert!(
         !dir.join("config.ini").exists(),
         "a scoped run does not bump config.ini"

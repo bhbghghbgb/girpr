@@ -1,5 +1,5 @@
 //! Resource ceilings. See
-//! `docs/04-scope-limitation-spec.md`.
+//! `docs/girpr/scope-limitations.md`.
 //!
 //! **Every ceiling here is an enforcement bound, not a selector.** A run whose
 //! plan exceeds one *refuses before it does the work*. There is deliberately no

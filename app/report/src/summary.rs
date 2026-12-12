@@ -288,7 +288,7 @@ impl Summary {
 }
 
 /// The **conditional** `SUMMARY` keys — see
-/// `docs/04-scope-limitation-spec.md`, `SUMMARY` additions.
+/// `docs/girpr/scope-limitations.md`, `SUMMARY` additions.
 ///
 /// Every one is emitted *only* when its flag is active — the same discipline
 /// `girsync` used for `identical=N`: an unflagged run's output is byte-identical
