@@ -424,7 +424,7 @@ scope, dry run and `--purge-only`.
    An in-install `--plan-out` document is an ordinary unexpected file: the
    `--purge-after`/`--purge-only` re-plan runs after it is written and deletes
    it, while `--purge-before` acts on the cleanup plan built before the document
-   exists and leaves it in place. The full order and its rationale are owned by
+   exists and leaves it in place. The full order is owned by
    [machine contracts](machine-contracts.md#purge); write it outside `game_dir`
    when combining it with `--purge-after`/`--purge-only`.
 
