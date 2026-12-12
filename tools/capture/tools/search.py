@@ -30,6 +30,10 @@ from pathlib import Path
 
 H = Path(os.environ.get("GIRCAP_PROBE_HOME", str(Path(tempfile.gettempdir()) / "gircap-probe")))
 STATE = H / "search-state.json"
+# Sibling tools are found beside this script, resolved: the probe subprocess
+# runs with cwd=H, so a relative path would resolve inside the probe home,
+# where no copy of probe.ps1 is ever placed.
+HERE = Path(__file__).resolve().parent
 
 
 def git(repo, *a):
@@ -86,7 +90,7 @@ def probe(sha, repo, profile):
     if (H / "fp" / profile / f"{sha[:7]}.done").is_file():
         return True
     r = subprocess.run(
-        ["pwsh", "-NoProfile", "-File", str(H / "probe.ps1"), "-Commit", sha, "-Profile", profile],
+        ["pwsh", "-NoProfile", "-File", str(HERE / "probe.ps1"), "-Commit", sha, "-Profile", profile],
         capture_output=True, text=True, cwd=str(H),
     )
     tag = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else "NO-OUTPUT"
@@ -111,7 +115,7 @@ def main():
     cs = commit_list(repo, since)
     subj = {s: git(repo, "log", "-1", "--format=%s", s).strip() for s in cs}
     n = len(cs)
-    differ = Path(__file__).with_name("bundle_differ.py")
+    differ = HERE / "bundle_differ.py"
 
     print(f"baseline {cs[0]}  ({subj[cs[0]]})")
     print(f"range    {since}..HEAD, {n - 1} commits touching tools/capture/src\n")
