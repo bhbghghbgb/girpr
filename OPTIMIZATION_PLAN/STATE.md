@@ -48,7 +48,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 38 | [D3](tasks/D3-manifest-boundary-essays.md) | done | |
 | 39 | [D5](tasks/D5-readme-sections.md) | done | |
 | 40 | [D10](tasks/D10-bridge-spec-dedup.md) | pending review | |
-| 41 | [D6](tasks/D6-docs03-docs02.md) | todo | |
+| 41 | [D6](tasks/D6-docs03-docs02.md) | pending review | |
 | 42 | [D11](tasks/D11-description-fields.md) | todo | |
 
 ## Review checkpoints
@@ -154,6 +154,8 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] tests/artifact_repair_bridge.rs header (~106 lines) restates docs/05 §1.1/§3.1/§3.2 at length — candidate for a later pointer pass if keeper-header churn is accepted (from: D10; disposition: unevaluated)
 - [follow-up] ~20 (docs/05 §4.x) citations inside artifact_server.rs item docs now land on stubs that point back to those items; repointing them at the item docs directly would remove the hop but churns many lines (from: D10; disposition: unevaluated)
 - [follow-up] REPAIR_FLOW diagrams 1–3 vs README action graph overlap revisited only if losing process-lifecycle/exit-branch/half-split content is acceptable; implementer recommendation is to keep them (from: D10; disposition: unevaluated)
+- [follow-up] docs/01 §4 repeats the expected set without the plain-run mirrored-rows clause — same parity gap docs/02 Step 7 had; candidate for a careful docs/01 touch (N6 keeper) (from: D6; disposition: unevaluated)
+- [follow-up] README's purge bullet does not list the fast-resume record pair in its expected-set sentence (carried instead at the fast-resume section); a future README purge-bullet touch could cross-reference it there (from: D6; disposition: unevaluated)
 
 ## Warnings sweeps
 
