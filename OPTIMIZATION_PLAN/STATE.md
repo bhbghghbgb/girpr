@@ -43,7 +43,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 33 | [D9](tasks/D9-template-rationales.md) | done | |
 | 34 | [D8](tasks/D8-long-function-docs.md) | done | |
 | 35 | [D4](tasks/D4-module-maps.md) | done | |
-| 36 | [D1](tasks/D1-root-manifest-essays.md) | todo | |
+| 36 | [D1](tasks/D1-root-manifest-essays.md) | pending review | |
 | 37 | [D7](tasks/D7-crate-doc-headers.md) | todo | |
 | 38 | [D3](tasks/D3-manifest-boundary-essays.md) | todo | |
 | 39 | [D5](tasks/D5-readme-sections.md) | todo | |
@@ -142,6 +142,8 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] Remaining purge repeats live in README/docs/02 (temps and marker enumerations) — candidates for a cross-doc pass if the full report-estimate saving is still wanted (from: D8; disposition: deferred — to D6: collapse only inside D6 with a chosen canonical home, not as a standalone saving chase)
 - [follow-up] Consider exact rows for tools/capture and tools/sync roots if the README entry-point table should be exhaustive over all 51 members rather than production-complete (from: D4; disposition: deferred — to D5: covered by subcrate rows + Tools prose under the table's own "index, not a count" disclaimer; exhaustive-vs-production-complete is a policy call for the README dedupe pass)
 - [follow-up] README's later leaf-prose paragraphs (digest/fs-names/cli/model/filter/proto restatements) now duplicate the new entry-point rows and could be collapsed by a later dedupe pass (from: D4; disposition: deferred — to D5: squarely D5's target surface; a pre-D5 collapse would redo D5)
+- [follow-up] The tools/capture tokio copy still restates the default-features rationale; collapsing it onto the root normal-dep comment (or deleting in favour of it) remains for the tools-manifest task (from: D1; disposition: unevaluated)
+- [follow-up] Member-manifest essays still duplicate several lib.rs boundaries now that root no longer does; the same verified-home treatment applies cleanly there (from: D1; disposition: unevaluated)
 
 ## Warnings sweeps
 
