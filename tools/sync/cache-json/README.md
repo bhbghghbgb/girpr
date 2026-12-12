@@ -5,10 +5,9 @@
 A standalone dev tool that reads a girsync redb cache (`girpr-cache`) and writes
 it as **newline-delimited JSON**, and builds a new redb cache from that same
 format. It is a text view of the current cache schema — not a migration tool for
-old caches. The current schema version only is accepted on both sides,
-previous readable versions included: migration is the cache open's business
-(see `girsync`'s README), and a stream or cache stamped with any other
-version is refused here.
+old caches. Only the current schema version is accepted on both sides:
+migration is the cache open's business (see `girsync`'s README), and a
+stream or cache stamped with any other version is refused here.
 
 It serves [`girsync`](../README.md), which owns the command synopsis and the
 operator-facing view of this format; this file owns the wire shape and the
@@ -77,8 +76,12 @@ newline after the last object does not produce one.
 `from-json` writes the new cache under a random temporary name beside the
 destination (`girpr-cache-json-<random>.redb`) and publishes the finished file
 in one rename. A bad line at the end of a large stream therefore leaves the
-previous cache exactly as it was. Without `--force` the publish is no-clobber,
-so a destination that appears during the import is not overwritten. The
+previous cache exactly as it was. `--force` is checked only up front, before
+the entries are read: without it, a destination that already exists is
+refused then. The publish does not recheck it — a destination that is a file
+at publish time is replaced by the one rename (so a file appearing
+mid-import is overwritten), and a destination that is not a file at publish
+time takes the no-clobber rename. The
 temporary is owned by a handle whose drop removes it on any error path, and its
 lock sidecar is removed with it. A process killed mid-import can leave the
 temporary behind; its name is inside the `girpr-cache` namespace, so it reads as

@@ -281,10 +281,11 @@ fn build_cache(
 
 /// Move the finished claimed sibling onto the destination.
 ///
-/// An existing file is replaced by one rename, so the destination is either
-/// the old cache or the new one, never a half-written mixture. A fresh file is
-/// published with a no-clobber rename, which refuses a destination that
-/// appeared after the initial check.
+/// The branch is on whether the destination is a file **at publish time**:
+/// a file there is replaced by one rename, so the destination is either
+/// the old cache or the new one, never a half-written mixture; anything
+/// else takes the no-clobber rename. `force` is not consulted here — it
+/// gates only the upfront check in [`import_cache`].
 fn replace_destination(temp: ClaimedTemp, dst: &Path) -> Result<()> {
     let temp_display = temp.path().display().to_string();
     let result = if dst.is_file() {
