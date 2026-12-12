@@ -418,7 +418,8 @@ scope, dry run and `--purge-only`.
    `audio_lang_<n>` scan list and the closed locale set of
    `Audio_<lang>_pkg_version` names are kept by filename pattern (the purge
    bullet in README's "Machine contracts" enumerates the pattern keeps and
-   the temp spellings that purge, `*versions_remote*`/`*.tmp` included; the
+   `*versions_remote*`/`*.tmp`; `classify_purge_path_visible` in
+   `src/repair/purge.rs` enumerates the temp spellings that purge; the
    launcher evidence for those spellings is
    [`docs/01`](01-repair-findings-and-verdict.md) §3);
    `*versions_remote*` and `*.tmp` names purge even when they resemble a kept
@@ -462,7 +463,7 @@ are already right where they belong, the temp path resumes the `*_tmp` prefix).
 ## 3. Disk-usage argument (why minimal)
 
 The operator-facing claims — the pre/post cleanup bound, per-file transient
-growth with no blob store, zip staging or in-game manifest cache, and
+growth with no blob store or zip staging, and
 chunk-level fetching with local reuse — are stated in README's "How it keeps
 disk usage low" ([`README.md`](../README.md)). The peak across a run is
 `jobs ×` the per-file peak in the table below (0 for a same-size in-place
