@@ -382,7 +382,7 @@ fn a_copy_that_wipes_a_blocking_dir_is_not_also_planned_for_removal() {
 #[cfg(not(windows))]
 #[test]
 fn a_backslash_in_a_posix_filename_stays_literal_and_the_copy_stays_under_dst() {
-    let (t, src, dst) = dirs("posix_backslash");
+    let (_t, src, dst) = dirs("posix_backslash");
     wfile(&src, "a\\b.txt", b"inside");
     wfile(&src, "\\lead.txt", b"leading");
 
