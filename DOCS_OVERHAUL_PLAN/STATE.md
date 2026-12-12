@@ -36,8 +36,8 @@ the research report; both are deleted at the end.
 | 7 | [T07](tasks/T07-gircap-spec-plan.md) | done | CP6 review: sound as landed (sweep commit also confirmed) |
 | 8 | [T08](tasks/T08-gircap-schema-owner.md) | done | CP7 review: sound as landed |
 | 9 | [T09](tasks/T09-gircap-single-owner-dedup.md) | done | CP8 review: sound, one contained reviewer fix |
-| 10 | [T10](tasks/T10-bridge-spec-alignment.md) | pending review | |
-| 11 | [T11](tasks/T11-gircap-differ-tools.md) | pending review | |
+| 10 | [T10](tasks/T10-bridge-spec-alignment.md) | done | CP9 review: sound as landed |
+| 11 | [T11](tasks/T11-gircap-differ-tools.md) | done | CP9 review: sound, one contained reviewer fix |
 | 12 | [T12](tasks/T12-girsync-readme.md) | todo | |
 | 13 | [T13](tasks/T13-girsync-design-cachejson.md) | todo | |
 | 14 | [T14](tasks/T14-research-freeze.md) | todo | |
@@ -60,7 +60,7 @@ the research report; both are deleted at the end.
 | 6 — gircap spec/plan (alone) | T07 | done |
 | 7 — gircap schema owner | T08 | done |
 | 8 — gircap dedup web (alone) | T09 | done |
-| 9 — bridge alignment + differ tools | T10, T11 | todo |
+| 9 — bridge alignment + differ tools | T10, T11 | done |
 | 10 — girsync README (alone) | T12 | todo |
 | 11 — girsync design notes/cache-json | T13 | todo |
 | 12 — research freeze (alone) | T14 | todo |
@@ -127,11 +127,12 @@ follow-ups to prevent run-away.
 - [follow-up] Reword the bridge volatile capture-case count (from: T09; disposition: deferred — bridge task).
 - [follow-up] Date-or-delete the undated measured live-evidence tables retained in the spec (from: T09; disposition: deferred — volatile sweep).
 - [follow-up] Name the gzip-threshold constant alongside its literal in the spec CLI section (from: T09; disposition: deferred — volatile sweep, low priority).
-- [follow-up] Sweep remaining bare shorthand references to not-yet-moved docs in code comments (from: T10; disposition: unevaluated).
-- [follow-up] Retarget fine-grained spec citations into the bridge spec if it is ever renumbered (from: T10; disposition: unevaluated).
-- [follow-up] Repoint or remove the armed-probe path against the current mock (from: T11; disposition: unevaluated).
-- [follow-up] Delete the inert selfcheck prose blank and reconsider the Python differ's derived set once historical-search support for pre-fix emitters is dropped or scoped (from: T11; disposition: unevaluated).
-- [follow-up] Fix the probe-count default stated in the probe test-file header comments to match the code default (from: T11; disposition: unevaluated).
+- [follow-up] Sweep remaining bare shorthand references to not-yet-moved docs in code comments (from: T10; disposition: deferred — rides those docs' move commits).
+- [follow-up] Retarget fine-grained spec citations into the bridge spec if it is ever renumbered (from: T10; disposition: deferred — no renumber planned; same-commit retarget if it happens).
+- [follow-up] Repoint or remove the armed-probe path against the current mock (from: T11; disposition: accepted — for triage as its own scoped task).
+- [follow-up] Delete the inert selfcheck prose blank and reconsider the Python differ's derived set once historical-search support for pre-fix emitters is dropped or scoped (from: T11; disposition: deferred — blank is live for historical-baseline search).
+- [follow-up] Fix the probe-count default stated in the probe test-file header comments to match the code default (from: T11; disposition: accepted — trivial comment fix).
+- [follow-up] Resolve HEAD to a short sha in the mutation tool so its documented default works (from: CP9; disposition: unevaluated).
 
 ## Persistent notes
 
