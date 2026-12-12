@@ -44,8 +44,8 @@ use girpr_repair_plan::{PathScope, PurgeCandidate, PurgeKeys, PurgePlan};
 ///
 /// The verification-state markers and the root `pkg_version` are kept for
 /// **all** runs (rules 2 and 5 in [`classify_purge_path_visible`]): leaving an
-/// install's existing verification state deletable by a default run was a
-/// correctness bug, independent of the persistent-update feature. The
+/// existing install's verification state deletable by a default run was a
+/// correctness bug. The
 /// dispatcher's *hotfix files* join the expected set two ways: an opted-in
 /// run adds the live query's rels, and a plain purge-enabled run reads the
 /// on-disk mirrors an earlier run (or the game) published — both
@@ -54,19 +54,12 @@ use girpr_repair_plan::{PathScope, PurgeCandidate, PurgeKeys, PurgePlan};
 /// is still a candidate; the plan phase warns when that happens under
 /// `Persistent/`.
 ///
-/// Temps (`*_tmp`, `*.hdiff`, `chunk/`, `ldiff/`, `staging/`, legacy `*.diff` /
-/// `*deletefiles*`) are NOT skipped — they are not in the live manifest, so they
-/// purge here like any other orphan, into the single `deleted_extra_bytes`
-/// counter.
-///
-/// `server_keep` comes from [`keep_set`]: files that live inside `game_dir` but
-/// NEVER appear in chunk manifests.
-///
-/// `blacklist` is the launcher's `blacklist_dir` set (already cleaned at its
-/// reader). A blacklisted path is excluded from the *repair work list*, not
-/// from the install: it is still an expected file and is **never** deleted
-/// (docs/01). It is a separate input from `server_keep` so the two keep rules
-/// keep their distinct provenance.
+/// The keep rules are stated once, in order, on
+/// [`classify_purge_path_visible`]: the expected set, [`keep_set`] (its
+/// rule-2 input), the launcher blacklist (rule 3, already cleaned at its
+/// reader), the audio pkg-versions and verification markers (rules 4-5),
+/// and the temps that purge like any orphan into the single
+/// `deleted_extra_bytes` counter.
 ///
 /// Pure with respect to the walk's contents: it reads the filesystem and
 /// decides, but deletes nothing.
@@ -414,7 +407,10 @@ fn remove_emptied_dirs(dirs: &[PathBuf]) {
     }
 }
 
-/// Root-level files the files-cleanup must keep.
+/// Root-level files the files-cleanup must keep: rule 2 of
+/// [`classify_purge_path_visible`], which states the whole keep set. This doc
+/// is only these entries; blacklisted paths are a separate input (rule 3),
+/// not part of this set.
 ///
 /// `config.ini` lives inside `game_dir` but NEVER appears in Sophon chunk
 /// manifests, and the tool rewrites it after patching — purging it would break
@@ -429,23 +425,18 @@ fn remove_emptied_dirs(dirs: &[PathBuf]) {
 /// launcher-side re-check (docs/01 §6). It is kept for **all** runs, not only
 /// persistent ones.
 ///
-/// The rest of the verification state (`*_versions_persist`, names ending
-/// `_revision`, the marker names, `cache_versions_*`, the two `ctable`
-/// database names, the numbered `audio_lang_<n>` scan list and the closed
-/// locale set of `Audio_*_pkg_version` names) is matched by filename in
-/// rule 5 of
-/// [`classify_purge_path_visible`], not here, because its parent directory
-/// varies by channel and exe stem. Everything else (exe, res-category /
-/// audio-scan bookkeeping, `ScreenShot/`, logs, temps) is intentionally NOT
-/// kept: Collapse's `GenshinInstall.GetUnusedFileInfoList` protects only
-/// `FilesCleanupIgnoreList` (empty for GI) plus the `Audio_*_pkg_version`
-/// regexes, and this tool maximizes free space — if the user wants anything
-/// else kept, that needs an explicit `--keep` flag (not implemented in v1).
+/// The fast-resume record and its sidecar are internal metadata, never
+/// manifest entries: a cleanup must not eat either one (the record survives
+/// `--purge-before` / `--purge-after` / `--purge-only` and is discarded, when
+/// appropriate, by the resume layer itself), and both names come from the
+/// leaf so the keep rule cannot drift from the writer.
 ///
-/// Blacklisted paths are a **separate** keep input to [`plan_purge`] (rule 3),
-/// not part of this set: they come from the launcher's `blacklist_dir`, while
-/// these are metadata keeps the cleanup recognizes. The doc for [`keep_set`]
-/// is not the whole expected set; [`classify_purge_path_visible`] is.
+/// Everything else is intentionally NOT kept here: verification state and the
+/// audio pkg-versions are matched by filename in rules 4-5 of
+/// [`classify_purge_path_visible`] (their parent directory varies by channel
+/// and exe stem), and the rest — exe, bookkeeping, `ScreenShot/`, logs, temps
+/// — purges. Keeping anything else would need an explicit `--keep` flag (not
+/// implemented in v1).
 ///
 /// NOTE: the game flags unknown executables inside the game folder, so the
 /// tool binary itself must never live there; the exe needs no keep rule.
@@ -465,20 +456,8 @@ pub fn keep_set() -> &'static HashSet<String> {
     KEEP.get_or_init(|| {
         HashSet::from([
             "config.ini".to_string(),
-            // The single-writer lock lives at the game dir's root and is not
-            // in the manifest. The sweep must not eat it: a run holding it
-            // would keep excluding on an unlinked file while the next run
-            // locks a fresh one.
             girpr_lock::LOCK_FILE.to_string(),
-            // The launcher's verification list. Kept at the root only: a
-            // nested file with the same name is not that list (docs/01 §6).
             "pkg_version".to_string(),
-            // The fast-resume record and its sidecar are internal metadata,
-            // never manifest entries. A cleanup must not eat either one: the
-            // record survives `--purge-before` / `--purge-after` /
-            // `--purge-only` and is discarded, when appropriate, by the
-            // resume layer itself. Both names come from the leaf so the keep
-            // rule cannot drift from the writer.
             girpr_fast_resume::STATE_FILE.to_string(),
             girpr_fast_resume::STATE_LOCK_FILE.to_string(),
         ])
@@ -526,8 +505,9 @@ pub fn classify_purge_path(
 ///    here would leave the cleanup with a *narrower* keep set than an
 ///    unfiltered run, and the fixture `gircap` hands us would be eaten.
 /// 1. Manifest membership (Collapse expected set).
-/// 2. `config.ini`, the single-writer lock and the fast-resume record plus
-///    its sidecar ([`keep_set`] — the metadata keeps the tool itself owns).
+/// 2. `config.ini`, the root `pkg_version`, the single-writer lock and the
+///    fast-resume record plus its sidecar ([`keep_set`] — the metadata keeps
+///    the tool itself owns).
 /// 3. Blacklist membership (the launcher's `blacklist_dir`): a blacklisted
 ///    path is excluded from the work list but is still part of the expected
 ///    install, so the cleanup must never delete it (docs/01).
