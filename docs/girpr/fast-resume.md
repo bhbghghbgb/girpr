@@ -40,8 +40,8 @@ ordinary root artifact inside the install. It also has an empty sidecar,
 `<game-dir>/girpr_fast_resume.redb-lock` (`STATE_LOCK_FILE`), which is tried
 non-blockingly before redb is opened so a second writer is refused immediately
 instead of waiting on redb's byte-range lock. Both exact root-relative names
-are in `purge::keep_set()` alongside `config.ini`, `girpr.lock` and
-`pkg_version`, so girpr's own `--purge-*` passes never delete them. The install
+are entries in `purge::keep_set()` in `src/repair/purge.rs`, so girpr's
+own `--purge-*` passes never delete them. The install
 path is implicit in the location and is never recorded. No `*_persist` rule
 applies to either file; `is_verification_state_file` is unchanged.
 

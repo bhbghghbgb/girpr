@@ -198,7 +198,7 @@ contract for what they do:
 1. **In-place repair (the default).** A repair writes only the bytes that are wrong, at the
    offsets they belong at, into the file itself. The peak extra disk is the file's
    **growth**, not its size — so a same-size repair needs **0** extra bytes.
-2. Files-cleanup (`--purge-before`/`--purge-after`): delete everything not in the live manifest.
+2. Files-cleanup (`--purge-before`/`--purge-after`): delete everything the purge keep rules do not keep (see [machine contracts](docs/girpr/machine-contracts.md#purge)).
 3. Skip intact files (size + full MD5): 0 bytes for healthy files.
 4. Chunk-level repair: only missing/corrupt chunks fetched; unchanged chunks kept in place, or
    copied from a verified local slice (hash-gated, network fallback).
@@ -225,8 +225,8 @@ and continues it.
 v1 gap: expected set = latest Sophon manifest paths plus the dispatcher
 persistent paths (live under `--with-persistent`, mirrored rows on a plain
 purge run — see [Persistent tier](#persistent-tier)), with no SDK/WPF/plugin zips
-(the game launches without them), plus the verification-state markers and
-root `pkg_version` kept for every run. Chunk-repair only: no hdiff,
+(the game launches without them); the full keep rules are in
+[machine contracts](docs/girpr/machine-contracts.md#purge). Chunk-repair only: no hdiff,
 no 7z legacy path, no predownload, no speed limiter. Reruns are idempotent
 (intact skipped, partial files finished by verification, final MD5 re-verified).
 

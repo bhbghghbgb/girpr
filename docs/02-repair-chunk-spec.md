@@ -25,7 +25,8 @@ compressed_md5)` — the `SophonChunkManifest` fields in
 
 ## 1. Inputs / outputs
 
-README's "Machine contracts" is the single authority for exact flag values, defaults, caps,
+`--help` is the single authority for exact flag spellings and defaults;
+[machine contracts](girpr/machine-contracts.md) is the single authority for
 exit-code assignments and report keys. Exit codes and defaults mentioned below are shorthand
 for the outcome this algorithm requires, not a second CLI reference.
 
@@ -33,14 +34,14 @@ Inputs: `game_dir`, `biz ∈ {hk4e_cn, hk4e_global, hk4e_bilibili}`,
 `audio_langs ⊆ {zh-cn,en-us,ja-jp,ko-kr}` or explicit empty (game-only; Step 1
 owns the omitted-flag default and the scan-file rules), and the run flags
 (`--purge-before`, `--purge-after`, `--check-only`, `--dry-run`, …). Flag
-spellings, aliases, defaults, caps and usage-error classes are README's flag
-table and "Machine contracts" ([`README.md`](../README.md)); this spec states
-only the outcome each input requires.
+spellings, aliases and defaults are owned by `--help`, and usage-error classes
+and exit assignments by [machine contracts](girpr/machine-contracts.md); this
+spec states only the outcome each input requires.
 Outputs: the game at the latest version, `config.ini:game_version=<latest>` on
 a fully verified run, the record stream (begin `REPORT`, Step 2.5; `PROGRESS`
 ticks and a `PLAN` line when asked; final `SUMMARY`, all mirrored to the log)
-and the exit code. Numeric exit-code assignments are owned by README's
-"Machine contracts" and drawn, with the fatal-vs-counted split, in
+and the exit code. Numeric exit-code assignments are owned by
+[machine contracts](girpr/machine-contracts.md) and drawn, with the fatal-vs-counted split, in
 [`REPAIR_FLOW.md`](../REPAIR_FLOW.md) §2: fatal errors carry their class at the
 raise site (`config::RunFailure`, `FATAL` only, no `SUMMARY`); per-file verify
 failures are the exception — counted across files into `Ok(summary, 3)` with
@@ -185,7 +186,7 @@ sequential; the disjoint staged tier overlaps the fetch and zstd decode of up to
 checked-out handle from a pool (`window_download_chunks` in
 `src/repair/file/inplace.rs`, with `CHUNK_FETCH_WINDOW` defined in
 `src/repair/file/mod.rs`). The flag that raises that window and its default belong to
-README's "Machine contracts". Failed units are retried with backoff.
+`--help`. Failed units are retried with backoff.
 
 The write modes, chosen per file by `--repair-mode`; §3 owns the per-mode
 disk model and comparison, and README's "Machine contracts" owns the values:
@@ -397,34 +398,21 @@ scope, dry run and `--purge-only`.
 
 **Files-cleanup** (optional `--purge-after`, same function as Step 5 —
 `GenshinInstall.GetUnusedFileInfoList` parity; no SDK/WPF union):
-1. Build expected set = `{live manifest paths}` ∪ `{config.ini}` ∪
-   `{the in-install girpr.lock}` ∪ `{the root fast-resume record
-   `girpr_fast_resume.redb` and its sidecar `girpr_fast_resume.redb-lock`}` ∪
-   `{blacklisted paths}` ∪
-   `{verification-state names and root pkg_version}`, plus the dispatcher
-   persistent paths when `--with-persistent` is set — or, on a plain
-   (unflagged) purge-enabled run, both placements of every row listed in the
-   on-disk mirrors (`Persistent/{res,data,silence_data}_versions_persist`,
-   published by an earlier run or by the game), so mirror-listed hotfix files
-   survive a later plain cleanup; a `Persistent/` candidate no readable
-   mirror lists still purges, with a warning. `config.ini`, the lock
-   and the fast-resume record pair are metadata keeps that never appear in a
-   chunk manifest; root `pkg_version` is kept as well, although it is a
-   Sophon-tracked base file today, because an install restored by other means
-   may carry one that is not in the current plan. `config.ini` lives inside
-   `game_dir` and the tool rewrites it after patching. The exe needs no keep
-   (the game flags unknown exes in the folder, so the tool binary must live
-   elsewhere). The numbered
-   `audio_lang_<n>` scan list and the closed locale set of
-   `Audio_<lang>_pkg_version` names are kept by filename pattern (the purge
-   bullet in README's "Machine contracts" enumerates the pattern keeps and
-   `*versions_remote*`/`*.tmp`; `classify_purge_path_visible` in
-   `src/repair/purge.rs` enumerates the temp spellings that purge; the
-   launcher evidence for those spellings is
-   [`docs/01`](01-repair-findings-and-verdict.md) §3);
-   `*versions_remote*` and `*.tmp` names purge even when they resemble a kept
-   pattern; everything else not in the manifest purges — including temps,
-   unselected audio, `ScreenShot/`, logs and server bookkeeping files.
+1. Build expected set + keeps, else purge: a path in the live manifest
+   expected set or kept by the purge keep rules survives; everything else
+   purges (including temps, unselected audio, `ScreenShot/`, logs and server
+   bookkeeping files). The keep rules are stated once, in order, by
+   `classify_purge_path_visible` in `src/repair/purge.rs` (rule-2 root keeps:
+   `purge::keep_set` there; the filename-pattern families are
+   `is_audio_version_file` and `is_verification_state_file`), with timing and
+   `--plan-out` consequences in [machine contracts](girpr/machine-contracts.md#purge);
+   the Collapse evidence for the temp spellings is
+   [`docs/01`](01-repair-findings-and-verdict.md) §3. The dispatcher persistent
+   paths join the expected set when `--with-persistent` is set — or, on a
+   plain (unflagged) purge-enabled run, both placements of every row listed in
+   the on-disk mirrors survive, so mirror-listed hotfix files survive a later
+   plain cleanup; a `Persistent/` candidate no readable mirror lists still
+   purges, with a warning.
 2. Enumerate `game_dir/**/*` (files only); delete anything not in the expected
    set, then remove emptied dirs (dir sweep runs whenever a purge runs with writes
    enabled, i.e. both `--purge-before` and `--purge-after`; skipped in `--dry-run`).
@@ -455,7 +443,7 @@ scope, dry run and `--purge-only`.
 Log + stdout summary: `{total, skipped, repaired, failed, download_bytes,
 deleted_extra_bytes, exit}` (numeric-only; the versions were already
 reported at Step 2.5; conditional keys such as `limited` and `stopped` appear only when
-their flag is active). The exit-code class follows §1; README's "Machine contracts" owns
+their flag is active). The exit-code class follows §1; [machine contracts](girpr/machine-contracts.md) owns
 the numeric assignment. Rerun is safe
 (skips intact files, and re-verifies the rest: the in-place path finds the chunks that
 are already right where they belong, the temp path resumes the `*_tmp` prefix).

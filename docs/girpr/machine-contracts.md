@@ -31,12 +31,10 @@ here rather than restate the semantics.
   (`scoped=1`, `config_bumped=0`, `plan_files=…`, `limited=1`, …). Every one is
   emitted **only** when its flag is active, so an unflagged run's `SUMMARY` is
   byte-identical to one that never passes them. That promise is about **flags**,
-  not about installs whose contents changed: verification-state files
-  (`Persistent/*_versions_persist`, names ending `_revision` plus
-  `res_revision_eternal`, `ChannelName`, `ScriptVersion`, `PatchDone`,
-  `base_res_version_hash`, `cache_versions*`, `ctable.dat`,
-  `ctable_streaming.dat` and the root `pkg_version`) are kept for every
-  run, so they never appear in `deleted_extra_bytes`. No flag is involved.
+  not about installs whose contents changed: the verification-state
+  files the purge keep rules protect (see [Purge](#purge) below) are
+  kept for every run, so they never appear in `deleted_extra_bytes`.
+  No flag is involved.
   An **always-on stale-file sweep** runs in the prerequisite phase: it
   deletes the union of the `getGameDeprecatedFileConfigs` names and every
   delete tag in the selected `getPatchBuild` patch manifests, minus any path
@@ -44,8 +42,7 @@ here rather than restate the semantics.
   best-effort — a failed fetch only warns — and the sweep is skipped by
   `--check-only` and `--print-plan`, listed under `--dry-run`, and also run
   under `--purge-only`. A name the files-cleanup's keep rules protect
-  (`config.ini`, `pkg_version`, verification-state files, blacklisted paths)
-  survives the sweep too. Its bytes count into `deleted_extra_bytes` and are
+  (see [Purge](#purge) below) survives the sweep too. Its bytes count into `deleted_extra_bytes` and are
   charged to `--max-delete-bytes` on the sweep's own total: over the ceiling
   the sweep deletes nothing and the run refuses (exit `5`,
   `stopped=--max-delete-bytes`) before any repair. No new flag or version key is
@@ -248,24 +245,17 @@ Diagnostics stay on stderr as structured `tracing` logs; stdout is the record st
 ## Purge
 
 - purge: `--purge-before` and `--purge-after` run the **same** cleanup, in two
-  calls — `purge::plan_purge` decides, `purge::apply_purge` acts —
-  (expected set = live-manifest paths + `config.ini` + the in-install
-  `girpr.lock` + the root `pkg_version` + the fast-resume record pair (see
-  [fast resume](fast-resume.md)) + the cleaned blacklist +
-  the numbered `audio_lang_<n>` scan list and the closed locale set of
-  `Audio_<lang>_pkg_version` names + the verification-state markers
-  `*_versions_persist`, names ending `_revision` plus `res_revision_eternal`,
-  `ChannelName`, `ScriptVersion`, `PatchDone`, `base_res_version_hash`,
-  `cache_versions*`, `ctable.dat`, `ctable_streaming.dat`, all kept for every
-  run. A plain purge-enabled run (no `--with-persistent`) also keeps both
-  placements of every row listed in the on-disk mirrors
-  (`<exe>_Data/Persistent/res_versions_persist`, `data_versions_persist`,
-  `silence_data_versions_persist`, published by an earlier run or by the
-  game), so hotfix files survive a later plain cleanup; a `Persistent/`
-  candidate no readable mirror lists still purges, with a warning naming
-  `--with-persistent --purge-only`;
-  **everything not kept by the rules purges**, incl. temps, exe, logs,
-  `ScreenShot/`, `*versions_remote*` and `VideoAssets/*.tmp`). The whole plan is
+  calls — `purge::plan_purge` decides, `purge::apply_purge` acts. The keep
+  rules are stated once, in order, by `classify_purge_path_visible` in
+  `src/repair/purge.rs` (its rule-2 root keeps are `purge::keep_set` in the
+  same file): expected set (live-manifest paths, widened by the persistent
+  expected set under `--with-persistent`) plus those keeps; **everything not
+  kept by the rules purges**. A plain purge-enabled run (no
+  `--with-persistent`) also keeps both placements of every row listed in the
+  on-disk mirrors published by an earlier run or by the game, so hotfix files
+  survive a later plain cleanup; a `Persistent/` candidate no readable mirror
+  lists still purges, with a warning naming `--with-persistent --purge-only`.
+  The whole plan is
   built before the first delete.
   The `--plan-out` document is an ordinary unexpected file if it is written
   inside the install: the `--purge-after`/`--purge-only` re-plan runs after the
@@ -335,7 +325,9 @@ The two delivery paths and their design are stated in
 
 **Deliberate simplifications (do NOT "fix" without reading the linked code).**
 S1 no manifest cache in `game_dir` (`sophon/`, `src/repair/phases/manifest.rs`) · S2 same-file-only chunk reuse
-(`src/repair/file/mod.rs`, `sophon::build_local_chunk_map`). The purge keep-set is
-`purge::keep_set` — see the purge bullet above and [fast resume](fast-resume.md) for its entries; the cleaned blacklist is a separate keep input
-(`purge::plan_purge`). Version parse is last-match-wins
+(`src/repair/file/mod.rs`, `sophon::build_local_chunk_map`). The purge keep
+rules are stated once by `classify_purge_path_visible` in `src/repair/purge.rs`
+(rule-2 entries: `purge::keep_set` there, the fast-resume record pair among
+them — see [fast resume](fast-resume.md); the cleaned blacklist is a separate
+keep input (`purge::plan_purge`)). Version parse is last-match-wins
 (`util::read_game_version`, Starward parity).

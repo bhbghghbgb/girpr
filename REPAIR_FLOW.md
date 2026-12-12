@@ -544,6 +544,8 @@ Executor ticker and persistent folding: `src/repair/jobs.rs`, `README.md`.
 
 `src/repair/purge.rs`, values from `app/repair-plan/src/purge_values.rs`. One cleanup
 function called twice (before and after repair), planned fully before the first delete.
+Keep membership is stated once, in order, by `classify_purge_path_visible`
+(`src/repair/purge.rs`); this diagram shows the flow, not the member values.
 
 ```mermaid
 flowchart TD
@@ -555,10 +557,10 @@ flowchart TD
     WALK --> RULES{"classify_purge_path_visible — ordered rules"}
     RULES -->|"0. out of path scope"| KEEP["KEEP — out-of-scope paths do not exist"]
     RULES -->|"1. in live manifest expected set"| KEEP
-    RULES -->|"2. server keep: config.ini, girpr.lock, pkg_version, fast-resume record + sidecar"| KEEP
+    RULES -->|"2. server keep (purge::keep_set)"| KEEP
     RULES -->|"3. launcher blacklist"| KEEP
     RULES -->|"4. audio_lang_&lt;n&gt; or Audio_&lt;lang&gt;_pkg_version (closed locale set)"| KEEP
-    RULES -->|"5. verification-state markers<br/>*_versions_persist, *_revision + res_revision_eternal, ChannelName,<br/>ScriptVersion, PatchDone, base_res_version_hash, cache_versions*,<br/>ctable.dat, ctable_streaming.dat"| KEEP
+    RULES -->|"5. verification-state markers<br/>(filename families in is_verification_state_file)"| KEEP
     RULES -->|"everything else"| DEL["PURGE candidate<br/>temps, ScreenShot, logs, exe, versions_remote,<br/>VideoAssets/*.tmp, unused audio"]
     KEEP --> FIN["finish_plan: files arrive path-sorted from the walk,<br/>dirs = walked minus kept ancestors, deepest-first, sum total_bytes"]
     DEL --> FIN

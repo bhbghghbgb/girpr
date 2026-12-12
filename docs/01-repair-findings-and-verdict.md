@@ -6,8 +6,9 @@ corrupt or any older version; after the run the game must be at the current live
 
 This file owns the launcher evidence and the verdict; the language-agnostic algorithm is
 [`docs/02`](02-repair-chunk-spec.md) and the Rust module plan is
-[`docs/03`](03-repair-rust-implementation-plan.md). README's "Machine contracts" owns the CLI
-contract, and this series points there rather than repeating it.
+[`docs/03`](03-repair-rust-implementation-plan.md). `--help` owns flag spellings and
+defaults and [machine contracts](girpr/machine-contracts.md) owns the exit/`SUMMARY`
+contract; this series points there rather than repeating them.
 
 ## Reference projects (`reference-projects/`)
 
@@ -31,8 +32,9 @@ reference-projects/Starward/src/Starward.RPC/GameInstall/GamePackageService.cs`,
 `rg -n 'GetUnusedFileInfoList' reference-projects/Collapse/CollapseLauncher/Classes/InstallManagement/Genshin/GenshinInstall.cs`.
 The submodules are not updated here, so a path such as `src/Starward.RPC/GameInstall/` describes the
 pinned checkout only: upstream head has renamed that tree to `src/Starward.GameInstall/`, and no claim
-in this series should be read as an upstream-head claim. Exact CLI defaults, caps, exit codes and
-report keys are owned by README's "Machine contracts"; the other documents point there.
+in this series should be read as an upstream-head claim. Exact flag defaults are owned by
+`--help`, and exit codes and report keys by [machine contracts](girpr/machine-contracts.md);
+the other documents point there.
 
 ## 1. How each launcher discovers the file list
 
@@ -180,26 +182,17 @@ Collapse (`Hi3Helper.Sophon/*`, `InstallManagerBase.Sophon*.cs`, `GenshinInstall
     marks `*deletefiles*` entries + `*.diff/*_tmp/*.hdiff` (`Check.cs`) as `Unused`, deleted in
     `Repair.cs` during `RepairAssetTypeGeneric`.
 - **Files-cleanup scope for this tool (Collapse-handling, no SDK/WPF/dispatcher)**:
-  expected set = `{live chunk-manifest paths} ∪ {config.ini} ∪ {the
-  in-install girpr.lock} ∪ {the root fast-resume record
-  `girpr_fast_resume.redb` and its sidecar `girpr_fast_resume.redb-lock`} ∪
-  {cleaned blacklist paths} ∪ {verification-state names
-  and root pkg_version}`, plus dispatcher persistent paths under
-  `--with-persistent` — or, on a plain purge-enabled run (no
-  `--with-persistent`), both placements of every row listed in the on-disk
-  mirrors (`Persistent/{res,data,silence_data}_versions_persist`, published
-  by an earlier run or by the game), so mirror-listed hotfix files survive
-  a later plain cleanup; a `Persistent/` candidate no readable mirror lists
-  still purges, with a warning (§4) — plus filename-pattern keeps
-  for the numbered `audio_lang_<n>` scan list and the closed locale set of
-  `Audio_<lang>_pkg_version` names (Collapse `GenshinInstall.cs` parity,
-  narrowed to those spellings). Everything not
-  kept by these rules purges into the
-  single `deleted_extra_bytes` counter — including temps (`*_tmp`, `*.hdiff`, `chunk/`,
-  `ldiff/`, `staging/`, legacy `*.diff`, `*deletefiles*`), unselected audio, `ScreenShot/`,
-  logs, and server bookkeeping files (`ctable*` is kept for every run as a
-  verification-state pattern; the exe is normally kept via manifest membership).
-  `--purge-before` and `--purge-after` run this same cleanup; only the timing differs.
+  expected set + keeps, else purge: a path in the live chunk-manifest expected
+  set or kept by the purge keep rules survives, and everything not kept purges
+  into the single `deleted_extra_bytes` counter. The keep rules are stated
+  once, in order, by `classify_purge_path_visible` in `src/repair/purge.rs`
+  (rule-2 root keeps: `purge::keep_set` there), with the timing and `--plan-out`
+  consequences in [machine contracts](girpr/machine-contracts.md#purge). On a
+  plain purge-enabled run (no `--with-persistent`), both placements of every
+  row listed in the on-disk mirrors survive too, so mirror-listed hotfix files
+  survive a later plain cleanup; a `Persistent/` candidate no readable mirror
+  lists still purges, with a warning (§4). `--purge-before` and `--purge-after`
+  run this same cleanup; only the timing differs.
 
 ## 4. Verdict
 
@@ -233,19 +226,15 @@ Reasons:
 
 The resulting tool:
 - Runs the same files-cleanup before or after (`--purge-before` / `--purge-after`);
-  dry-run lists bytes. Expected set per §3: `config.ini`, an in-install
-  `girpr.lock`, the root fast-resume record and its sidecar, manifest
-  membership, blacklisted paths, verification-state names
-  and root `pkg_version`, and the numbered `audio_lang_<n>` scan list plus the
-  closed locale set of `Audio_<lang>_pkg_version` names, plus — on a plain
-  purge-enabled run (no `--with-persistent`) — both placements of every row
-  listed in the on-disk mirrors (`Persistent/{res,data,silence_data}_versions_persist`,
-  published by an earlier run or by the game), so mirror-listed hotfix files
-  survive a later plain cleanup; a `Persistent/` candidate no readable
-  mirror lists still purges, with a warning.
+  dry-run lists bytes. Expected set + keeps, else purge — keep membership is
+  stated once by `classify_purge_path_visible` in `src/repair/purge.rs` (see
+  §3), including, on a plain purge-enabled run, both placements of every row
+  listed in the on-disk mirrors, so mirror-listed hotfix files survive a later
+  plain cleanup; a `Persistent/` candidate no readable mirror lists still
+  purges, with a warning.
 - Bounds file parallelism (`--jobs`); inside a file the ordered and overlapping tiers stay
   sequential while the disjoint staged tier overlaps up to `--chunk-window` chunk fetches
-  (docs/02 §Step 6; the flag default is README's "Machine contracts").
+  (docs/02 §Step 6; the flag default is owned by `--help`).
 - Does not download SDK/WPF/plugin content. Dispatcher persistent files are an opt-in
   tier (`--with-persistent`, §6). Audio cache→res moves run whenever the game config
   names distinct dirs (Starward parity).
@@ -304,8 +293,9 @@ writes both halves in its repair routine; Starward writes neither.
 dispatcher or persistent request and writes no markers. The reference evidence above —
 which launcher writes both halves, the marker names, and the key/seed source — is what the
 design is built on; the implementation design, phase order and flag-only report keys are
-owned by [`docs/03`](03-repair-rust-implementation-plan.md) §7, and the flag contract by
-README's "Machine contracts". In short, with the flag the dispatcher is queried with
+owned by [`docs/03`](03-repair-rust-implementation-plan.md) §7; flag spellings and
+defaults are owned by `--help`, and exit/`SUMMARY` semantics by
+[machine contracts](girpr/machine-contracts.md). In short, with the flag the dispatcher is queried with
 `meta.latest` for the selected `--biz`, its descriptors' manifests are mirrored after a
 size+MD5 gate, and rows are placed by suffix and base-manifest MD5 comparison before a
 full-file, gated, atomic publish. The prerequisites, stranded-AV relocation, scope and

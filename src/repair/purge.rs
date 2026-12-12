@@ -518,11 +518,11 @@ pub fn classify_purge_path(
 /// 5. Verification-state markers and Sophon bookkeeping
 ///    (`*_versions_persist`, names ending `_revision` plus
 ///    `res_revision_eternal`, `ChannelName`, `ScriptVersion`, `PatchDone`,
-///    `base_res_version_hash`, `cache_versions_*`, `ctable.dat`,
-///    `ctable_streaming.dat`). Matched by
+///    `base_res_version_hash`, `cache_versions` or `cache_versions_*`,
+///    `ctable.dat`, `ctable_streaming.dat`). Matched by
 ///    filename because their parent dir varies by channel and exe stem.
-///    `*versions_remote*` and `VideoAssets/*.tmp` are explicitly NOT kept:
-///    they are stale game-generated download state (docs/01 §6).
+///    `*versions_remote*` and `*.tmp` names are explicitly NOT kept by
+///    rules 4–5: they are stale game-generated download state (docs/01 §6).
 ///
 ///    Everything else purges — including temps (`*_tmp`, `*.hdiff`, `chunk/`,
 ///    `ldiff/`, `staging/`, `*.diff`, `*deletefiles*`), `ScreenShot/`, logs,
