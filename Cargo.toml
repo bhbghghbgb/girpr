@@ -222,7 +222,6 @@ girpr-model = { path = "crates/model", features = ["clap"] }
 # that cross the same digest/text boundary. A leaf crate with no program logic.
 girpr-digest = { path = "crates/digest" }
 tracing = { workspace = true }
-tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
 # The file layer's writer: a non-blocking queue drained by a worker thread, so
 # logging never blocks the run and the worker guard flushes the tail on exit.
 tracing-appender = { workspace = true }

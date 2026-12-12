@@ -156,8 +156,7 @@ thiserror = { workspace = true }
 # The log-file and log-level policy, shared with the repair binary and with
 # `girsync`: the flag *names* and defaults are shared on purpose, the
 # behaviour is not (tools/capture/docs/00-spec.md §2).
-# `json` supplies the file layer's formatter in the shared subscriber stack;
-# this tool already enables the same feature on its own tracing-subscriber dep.
+# `json` supplies the file layer's formatter in the shared subscriber stack.
 girpr-log = { path = "../../crates/log", features = ["json"] }
 # The named UTC timestamp formats. The compact stamp names capture and manifest
 # ids; gircap keeps its own artifact bytes and the other formats stay distinct.
@@ -260,7 +259,6 @@ walkdir = { workspace = true }
 # INI parser dependency is needed here.
 girpr-util-ini = { path = "../../crates/util-ini" }
 tracing = { workspace = true }
-tracing-subscriber = { workspace = true, features = ["env-filter", "fmt", "json"] }
 # Only the `non_blocking` writer guard, which is what flushes the tail of a
 # --log-file run. No rolling: a capture writes one log, it is not a daemon.
 tracing-appender = { workspace = true }

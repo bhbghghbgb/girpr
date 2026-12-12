@@ -176,7 +176,7 @@ each phase of a capture lives in the module that owns the work it does.
 ### Dependencies
 
 The direct dependency set is the CLI/runtime/report stack (`clap`, `tokio`,
-`serde`, `serde_json`, `tracing`, `tracing-subscriber`, `tracing-appender`,
+`serde`, `serde_json`, `tracing`, `tracing-appender`,
 `chrono`), the file/format helpers (`url`, `prost`, `flate2`, `walkdir`,
 `percent-encoding`), typed errors (`thiserror`), the gircap-owned
 `gircap-http` / `gircap-hash`, and the shared logic-free leaves. `reqwest` is no
