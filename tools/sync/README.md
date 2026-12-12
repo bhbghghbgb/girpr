@@ -44,7 +44,7 @@ module tree holds only in a test build (`#[cfg(test)]`).
 | `tools/sync/cache/` | the redb cache, its wire codec and the digest vocabulary the codec stores: `schema` (`Meta`/`FileRec`), `wire` (the marked `postcard` row framing, via the `girpr-redb-batch` leaf), `db/` (`CacheDb`, `Handle`, backend), `write` (`CacheWrite`, `CommitLimits`), `open` (`open_db`, backups/snapshots, retention), `backup` (the partial-write/link/claim publish mechanics), `hash`, `helpers` (the `ts_now` timestamp shim and the file-identity helpers). There is no `lock` module: the sidecar-lock mechanics live in the `girpr-redb-batch` leaf. `src/lib.rs` aliases the crate as `cache`, so no public path moves. `CacheDb::visit_entries` and `CacheDb::meta` are the streaming reads the NDJSON converter uses. |
 | `tools/sync/cache-names/` | the std-only `girsync-cache-names` leaf: the one `girpr-cache*` reservation (`CACHE_PREFIX`, `has_cache_prefix`, `is_cache_name`), shared by production code and the test fixtures so the name has one spelling. |
 | `tools/sync/cache-json/` | the standalone `cache-json` converter: NDJSON export/import of a current-schema cache, reading and writing through `girsync-cache` without opening redb itself. It has no dependency on girsync's lib facade, so a command edit leaves it cached. |
-| `tools/sync/leaves/` | the acyclic leaves this lib depends on directly: `rw/` (`mod.rs` = `RwRuntime`, `limits.rs` = the flag shape, `gate.rs` = the counters and src-then-dst ordering, `fixtures.rs` = test limiters), `filter.rs` (include/exclude rules over `girpr-filter`'s globset mechanics), `heartbeat.rs` (the progress clock and reset shared by the walk and the two effective phases; each caller injects its own trigger predicate), `link.rs` (link classification and removal) and `hardlink.rs` (link count and identity from `girpr-fs-identity`). `src/lib.rs` re-exports them under their old module names, so no public path moves; `heartbeat` is reached as `girsync_leaves::heartbeat` by its three callers. |
+| `tools/sync/leaves/` | the acyclic leaves this lib depends on directly: `rw/` (`mod.rs` = `RwRuntime`, `limits.rs` = the flag shape, `gate.rs` = the counters and src-then-dst ordering, `fixtures.rs` = test limiters), `filter.rs` (include/exclude rules over `girpr-filter`'s globset mechanics), `heartbeat.rs` (the progress clock and reset shared by the walk and the two effective phases; each caller injects its own trigger predicate), `link.rs` (link classification and removal) and `hardlink.rs` (link count and identity from `girpr-fs-identity`). `src/lib.rs` re-exports them under their old module names, so no public path moves; `heartbeat` is reached as `girsync_leaves::heartbeat` by its callers. |
 | `tools/sync/test-support/` | the girsync-coupled test fixtures (option/cache/planner builders and the in-process CLI runner glue) shared by the integration tests; a dev-dependency only, so `girpr-tempdir` stays girsync-free. |
 | `scan.rs` | `walk_live` (the on-disk walk) and `check_mixed_case` |
 | `effective/mod.rs` | the two-phase facade for one side of a comparison |
@@ -216,7 +216,7 @@ here touches.
 The flags are **not** interchangeable, and the difference is worth knowing:
 
 - **`--no-trust-mtime` can change a verdict.** A file whose mtime moved but whose
-  bytes did not — a `touch`, an extractor rewriting identical bytes — is currently
+  bytes did not — a `touch`, an extractor rewriting identical bytes — is
   `CHANGED`. Distrusting mtime is how you ask whether that is really so, and it may
   come back equal.
 - **`--no-trust-size` cannot.** Different lengths are different content, so the digest
@@ -1532,8 +1532,8 @@ binary reads no hook variable, so they open the real cache file.
 The harness is criterion, in the standalone `girsync-bench` package at
 `tools/sync/bench/` (`benches/tree_shapes.rs`, `harness = false`; its own
 workspace root, so a workspace command does not build it — name the manifest
-explicitly). It measures two routines over three tree shapes — **many tiny
-files**, **few large files**, **deep nesting**: `walk` (one capped traversal,
+explicitly). It measures the `walk` and `hash` routines over the tree
+shapes — **many tiny files**, **few large files**, **deep nesting**: `walk` (one capped traversal,
 `walk_live` at the `WALK_DEPTH` constant) with throughput in walked files and
 tree bytes, and `hash` (one representative file per shape) with throughput in
 bytes per second. Criterion owns warm-up, statistics and baseline
