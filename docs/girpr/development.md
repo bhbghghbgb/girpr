@@ -174,6 +174,30 @@ cargo build -p gircap --bin gircap
 cargo nextest run --manifest-path tools/capture/manual-tests/Cargo.toml --run-ignored only
 ```
 
+**Standalone packages build into the shared `target/`.** The bench
+package, the hand-run shape checks above and the I/O profiler tools are
+separate workspace roots, so no workspace command compiles them; sharing
+a target directory does not change that. The repository
+[`.cargo/config.toml`](../../.cargo/config.toml) points `build.target-dir`
+at the repository `target/`, and Cargo discovers that config from the
+repository root and every directory under it, so a standalone run reuses
+dependency artifacts already built there instead of maintaining a private
+target tree of its own. An explicit `--target-dir` or `CARGO_TARGET_DIR`
+still wins — the I/O profiler's named target subdirectories under
+`target/io-profile/` rely on that, and a config closer to the launch
+directory (the profiler tools' own) overrides the root entry. Run these
+commands from the repository root: launching Cargo from outside the tree
+bypasses the config and recreates a private target. Two profile
+consequences follow. The bench package already carries the bench profile
+in its own manifest, and that remains the profile its build uses. The
+shape-check package carries the workspace test-profile settings in its
+own manifest for the same reason: a standalone root otherwise falls back
+to Cargo's defaults, whose fingerprints match nothing the workspace
+built. Finally, a plain `cargo clean` launched inside a standalone
+package would clear the whole shared `target/`; use
+`cargo clean -p <package>` there. The workspace-root cleanup below is
+unaffected.
+
 **Cleaning up `target/`.** Every source edit leaves another hash-named
 directory under `target/debug/build/<package>/<hash>/out/` with a copy of the
 dev-profile binary and its PDB; neither Cargo nor nextest collects the older

@@ -89,7 +89,9 @@ have to descend into a generated target tree. Both standalone tools also carry
 a `.cargo/config.toml` pointing `build.target-dir` at the matching
 `target/io-profile/<tool>-target` directory, so a cargo command launched from
 inside `iotime/` or `iot-bench/` lands there too; commands launched from the
-repository root keep the explicit `--target-dir` shown above.
+repository root keep the explicit `--target-dir` shown above. A root-launched
+command without the flag lands in the repository `target/` under the
+repository-root config instead of recreating a private target tree here.
 
 The `redb` requirement is pinned in `iot-bench/Cargo.toml`, which owns it;
 this README does not restate the version. There is no old-toolchain pin to

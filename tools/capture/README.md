@@ -63,6 +63,11 @@ cargo build -p gircap --bin gircap
 cargo nextest run --manifest-path tools/capture/manual-tests/Cargo.toml --run-ignored only
 ```
 
+The package carries the workspace test-profile settings in its own
+manifest and builds into the repository's shared `target/`; naming the
+manifest explicitly is what keeps it out of workspace commands, not a
+private target directory of its own.
+
 Why the suite is safe under both runners, and what each gate can and cannot
 see, are owned by
 [the implementation plan's test strategy](../../docs/gircap/implementation.md#3-test-strategy);

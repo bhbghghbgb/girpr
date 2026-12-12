@@ -1553,6 +1553,11 @@ $env:GIRSYNC_BENCH_SCALE = 4
 cargo bench --manifest-path tools/sync/bench/Cargo.toml --bench tree_shapes
 ```
 
+The package keeps its own bench profile (its manifest states it) and
+builds into the repository's shared `target/`; naming the manifest
+explicitly is what keeps it out of workspace commands, not a private
+target directory of its own.
+
 It is a **local measurement aid, not a gate**: criterion asserts no timing
 bound, so a slow disk is not a failure, nothing in CI runs it, and no timing
 threshold exists anywhere in it. `GIRSYNC_BENCH_SCALE` multiplies the fixture
