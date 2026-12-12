@@ -49,7 +49,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 39 | [D5](tasks/D5-readme-sections.md) | done | |
 | 40 | [D10](tasks/D10-bridge-spec-dedup.md) | done | |
 | 41 | [D6](tasks/D6-docs03-docs02.md) | done | |
-| 42 | [D11](tasks/D11-description-fields.md) | pending review | |
+| 42 | [D11](tasks/D11-description-fields.md) | done | |
 
 ## Review checkpoints
 
@@ -72,7 +72,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 15 — per-crate manifest essays (large alone) | D3 | done | |
 | 16 — README sections (large alone) | D5 | done | |
 | 17 — spec dedup | D10, D6 | done | |
-| 18 — optional descriptions + final review | D11 | todo |
+| 18 — optional descriptions + final review | D11 | done | |
 
 ## Follow-ups
 
@@ -156,7 +156,7 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] REPAIR_FLOW diagrams 1–3 vs README action graph overlap revisited only if losing process-lifecycle/exit-branch/half-split content is acceptable; implementer recommendation is to keep them (from: D10; disposition: rejected — keep: diagrams 1–3 carry unique lifecycle/exit-branch/half-split content the README graph lacks; skip endorsed at review)
 - [follow-up] docs/01 §4 repeats the expected set without the plain-run mirrored-rows clause — same parity gap docs/02 Step 7 had; candidate for a careful docs/01 touch (N6 keeper) (from: D6; disposition: accepted — parity correctness gap vs shipped behaviour, cheap to close in a careful docs/01 touch)
 - [follow-up] README's purge bullet does not list the fast-resume record pair in its expected-set sentence (carried instead at the fast-resume section); a future README purge-bullet touch could cross-reference it there (from: D6; disposition: accepted — bundle a cross-reference into the next README purge-bullet touch)
-- [follow-up] If a house length threshold for crate descriptions is ever wanted, the 10 kept >110-char fields (notably tools/capture at 182) would be candidates for a separate explicitly-scoped pass (from: D11; disposition: unevaluated)
+- [follow-up] If a house length threshold for crate descriptions is ever wanted, the 10 kept >110-char fields (notably tools/capture at 182) would be candidates for a separate explicitly-scoped pass (from: D11; disposition: deferred — no house length threshold exists and the spot-checked long fields carry substantive enumeration/ownership content; revisit only if a display-length policy is adopted, then per-field)
 
 ## Warnings sweeps
 
@@ -216,6 +216,7 @@ Durable technical context only (skip/revert reasons worth keeping, premise corre
 - Compression caution realized twice in D5's Testing collapse (a false "documented on the tests" pointer; exception-free generalizations each with exactly one exception — app/fast-resume lint subset, tools/sync/cache-names workspace lints): for later doc compressions, verify every "documented at X" pointer actually carries the fact and hunt exceptions before generalizing a subject. Both fixed at checkpoint review.
 - Accepted residual after D5: fetch/report/lock cached-tree consequences are implicit-only (headers state direct consumption; expensive-tree naming survives for sync-cache/fast-resume/capture leaves in rows + headers). No contract lost.
 - Checkpoint 17 pointer fixes (reviewer, contained): docs/05 §4.2 absent-manifest attribution to the response branch, docs/03 §7.4 persistent failure classes restored + §7.6 constants homes corrected, docs/02 purge temp spellings attributed to the classify doc. Pointer targets in compressed docs need the same exception/attribution hunt as pointers themselves.
+- Description fields >110 chars now total 13 = 10 kept-long + 3 shortened-but-still-long (fs-names 135, retry 123, audio-language 121); the still-long shortened fields retain their distinguishing parameters deliberately. path-shape inclusion in D11 was same-pattern and lossless.
 - R4 decision question (open): the shipped 4×4 default (jobs × chunk-window = 16 writers) stands unless a decider chooses otherwise. Evidence: help already warns HDD users to size the product (`--jobs 1-2` or `--chunk-window 1`); a scattered-write probe on an HDD host found product 16 not slower than 1 (41 vs 37 MiB/s, flush-timed) and flat on SSD; seek-penalty detection discriminated correctly on that host but is unproven for RAID/USB/UNC/junction paths and would be invasive. Caveat: the probe was single-file on a mostly-empty volume (physical contiguity likely), burst local writes rather than CDN-paced, no concurrent scan/read load, one run per configuration, direct-attached drives only for detection — "hazard unconfirmed," not refuted; do not overweight the 16-vs-1 result. Options: (1) keep 4×4 with documented HDD guidance (implementer's recommendation, confirmed at checkpoint review), (2) commission repair-level HDD-vs-SSD timing across products 16/8/4 on a fragmented install with network pacing, then pick shape + number, (3) direct a specific shape (which dimension) and value anyway, accepting judgment over measurement. Nothing was measured end-to-end (repair wall-clock vs flags); no bench harness exists. See also the accepted wording-tension follow-up (README "non-contending" claim at the default product).
 - R4 premise correction: the chunk window engages only for disjoint staged in-place layouts (ordered-salvage/overlap/temp stay sequential per file), so product 16 is an upper bound, not the typical case; `--jobs` also bounds scan/hash phases, so lowering jobs has effects beyond writes.
 
