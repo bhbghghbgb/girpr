@@ -8,7 +8,7 @@ behind the parts of the tool that look surprising, so that the next person does
 not "fix" them.
 
 Companions: [`implementation.md`](../../../docs/gircap/implementation.md) (shape, tests, risks),
-[`04-bundle-differ.md`](04-bundle-differ.md) (the cross-binary instrument).
+[`docs/gircap/bundle-differ.md`](../../../docs/gircap/bundle-differ.md) (the cross-binary instrument).
 
 ---
 
@@ -108,7 +108,7 @@ What stays unpinned, deliberately: every digest in `MANIFEST.json`,
 mean pinning a timestamp.
 
 The cross-binary instrument is described in
-[`04-bundle-differ.md`](04-bundle-differ.md). Its own governing rule is the same
+[`docs/gircap/bundle-differ.md`](../../../docs/gircap/bundle-differ.md). Its own governing rule is the same
 one: **a self-check that only ever compares one binary to itself cannot find a
 field that one binary happens to share with itself.** That is a real failure mode
 here, not a hypothetical — the mock's ephemeral port is recorded throughout a

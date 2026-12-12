@@ -10,10 +10,10 @@ fixture at two different commits and compares the results.
 The tool is `tools/capture/tools/bundle_differ.py`. It has no dependencies beyond
 the Python standard library, and it reads bundles; it never runs `gircap` itself
 (the probe driver builds a commit and runs the binary). Read
-[`../tools/README.md`](../tools/README.md) for how to run it.
+[the bundle differ manual](../../tools/capture/tools/README.md) for how to run it.
 
 Which gate to reach for is in
-[§3 of the design notes](03-design-notes.md#3-the-gates-and-what-each-one-cannot-see).
+[§3 of the design notes](../../tools/capture/docs/03-design-notes.md#3-the-gates-and-what-each-one-cannot-see).
 This document owns the instrument's mechanism — what is compared, what is
 scrubbed or exempted, how it is proven, and how the search is driven; the design
 notes own the side-by-side comparison of the gates and their blind spots.
@@ -57,11 +57,22 @@ check that the normalisation is not vacuous, and it is re-run for **every** comm
 probed (see §5).
 
 `verify/selfcheck.json` does not appear in that raw diff: A16 states a file
-count, not a byte total. It is nevertheless one of the paths in the differ's
-`DERIVED` set (§3), so the digest row that names it is blanked in `MANIFEST.json`
-and `verify/checksums.json` along with the other volatile paths. The document is
-scrubbed and otherwise compared byte-for-byte; that exemption is by name, not a
-claim that the recorded count can never move.
+count, not a byte total, so nothing in the document moves between two captures
+of one binary. The gate's behaviour is the reference behaviour stated here:
+`selfcheck.json` is **not** one of the derived paths (`DERIVED_PATHS` in
+`tests/bundle_diff.rs` names only `api/requests.ndjson`, `MANIFEST.json` and
+`README.md`), and after scrubbing it is compared byte-for-byte.
+
+The Python differ's status is wider, and is stated so it is not mistaken for
+the gate: its `DERIVED` set also names `verify/selfcheck.json`, so the digest
+rows that name it are blanked in `MANIFEST.json` and `verify/checksums.json`
+along with the other volatile paths. Its prose blank for the document — the
+byte total preceding `B, every digest re-hashed` — matches nothing a current
+emitter writes (the A16 forms in `src/emit/index.rs` state the file count
+only), so on a current bundle that blank is inert and the document itself is
+compared byte-for-byte after scrubbing, as in the gate. The blank is left in
+place because the search probes historical commits whose emitters did write
+that byte total; it is dead for current captures, not deleted here.
 
 | token | where it appears |
 |---|---|
@@ -97,7 +108,10 @@ volatile = {rel for rel, b in raws.items() if b"127.0.0.1:" in b or rel in DERIV
 ```
 
 A set of files qualifies under the mock, and the digest rows for exactly those
-are blanked. All the others — every chunk blob, every assembled `game/`
+are blanked. This detection is the Python differ's own: the gate captures twice
+through one mock instance, so the port is the same in both captures and needs
+no scrubbing there, and its derived rows are the fixed `DERIVED_PATHS` list
+(§3). All the others — every chunk blob, every assembled `game/`
 and `expected/` file, every `diff/` and `manifests/` document — keep their
 digests compared, which is most of the signal a change would show up in.
 
@@ -113,26 +127,37 @@ taken raw first.
 digest. So does every file that embeds the port. For those, the digest row is
 blanked rather than compared:
 
+The gate's exemptions, which are the reference behaviour, are:
+
 | document | what is blanked |
 |---|---|
-| `MANIFEST.json` | the `files[]` digest triple of each volatile path; `bytes_on_disk` |
+| `MANIFEST.json` | the `files[]` digest triple of the `api/requests.ndjson` row; `bytes_on_disk`; the `tool_argv_raw` argument carrying the `--out` root |
 | `README.md` | the `N` in "… B on disk" |
-| `verify/checksums.json` | the same rows; `total_bytes` |
+| `verify/checksums.json` | the digest triples of the derived rows (`api/requests.ndjson`, `MANIFEST.json`, `README.md`); `total_bytes` |
 
 Every other byte in those three documents is still compared, and every byte of
-every other document. The crate's per-document pins catch drift *within* one
+every other document — `verify/selfcheck.json` included (§2). The Python
+differ blanks a wider set in the two digest-carrying documents: the rows for
+its whole volatile set (its `DERIVED` paths, `verify/selfcheck.json`
+included, plus every file whose bytes carry the mock's port), not only the
+gate's rows. That wider blanking is the one disagreement between the two
+normalisers; the documents themselves are scrubbed and compared the same way.
+
+The crate's per-document pins catch drift *within* one
 binary and this catches drift *across* commits; the two mechanisms are
 complementary — neither replaces the other.
 
-The exemption list **must match something**, or the differ fails rather than
-quietly comparing nothing (`--strict`).
+The exemption list **must match something**, or the comparison fails rather than
+quietly comparing nothing: the gate asserts every blank matched, and the
+Python differ's `--strict` asserts at least one row was blanked in each of
+`MANIFEST.json` and `verify/checksums.json`.
 
 ### A note on `encoding: gzip`
 
 For a gzipped document, `files[].bytes` and its digests are the
 **decompressed** size and digest, not the `.gz` bytes on disk. That rule — and
 the compression decision itself — is owned by
-[`artifact-schema.md` §15](../../../docs/gircap/artifact-schema.md) and the
+[`artifact-schema.md`](artifact-schema.md#15-verifychecksumsjson) and the
 gzip rule in the `gircap-hash` crate doc (`tools/capture/hash/src/lib.rs`);
 this note keeps only what it means for the differ.
 
@@ -271,18 +296,19 @@ reports a result rather than failing.
 ## 8. Validated against the real bundles, not only the mock
 
 The mock is convenient and deterministic; it is also not the thing anybody
-reads. So the same differ is run over the reference bundles, with no build at
+reads. So the same differ was run over the reference bundles, with no build at
 all. Comparing captures of the same world — an earlier capture against a later
-one — shows the same small set of volatile documents changing.
+one — showed the same small set of volatile documents changing.
 
-These are recorded outcomes, not a recipe: the bundles compared are snapshots,
-and the current reference bundle under `artifacts/` is the one
-`docs/gircap/spec.md` §4.1 describes. The property to check is the same either way —
-a small set of documents move on a capture of the same world.
+These are recorded outcomes, not a recipe and not a standing claim about
+today's bundles: the bundles compared were snapshots under `artifacts/` of
+the kind `docs/gircap/spec.md` §4.1 describes. The property to re-check is
+the same either way — a small set of documents moves on a capture of the
+same world.
 
-The volatility floor of a real capture is that small set of documents, and it is
-close to the mock's volatility floor — close enough to be a check on the
-normaliser rather than a coincidence:
+The volatility floor recorded for a real capture was that small set of
+documents, close to the mock's volatility floor — close enough to be a check
+on the normaliser rather than a coincidence:
 
 | document | why it moves on a live capture |
 |---|---|
@@ -297,11 +323,11 @@ differ over real bundles once: a live capture has an extra volatile document
 compared with a mock capture, and a gate that only ever sees mock captures will
 not know that.
 
-The reusable finding is: **every chunk blob, every assembled
+The recorded finding was: **every chunk blob, every assembled
 `game/` and `expected/` file, every `patchmaps/`, every `diff/`, every
-`manifests/` document is byte-identical across captures of the same world taken
-at different times.** That is the claim worth re-checking after any change to the
-writer, and it is a cheap check — no build required.
+`manifests/` document was byte-identical across the captures of the same
+world taken at different times.** That is the property worth re-checking
+after any change to the writer, and it is a cheap check — no build required.
 
 ## 9. Cost
 

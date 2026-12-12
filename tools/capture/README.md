@@ -36,7 +36,7 @@ Every flag and its default, and what each exit code means, are in
 | [`docs/gircap/artifact-schema.md`](../../docs/gircap/artifact-schema.md) | the bundle's byte layout and every field of every document |
 | [`docs/gircap/implementation.md`](../../docs/gircap/implementation.md) | the crate's shape, its test strategy and its risks |
 | [`docs/03-design-notes.md`](docs/03-design-notes.md) | why the awkward parts are the way they are |
-| [`docs/04-bundle-differ.md`](docs/04-bundle-differ.md) | the cross-commit bundle comparison, and what it can and cannot see |
+| [`docs/gircap/bundle-differ.md`](../../docs/gircap/bundle-differ.md) | the cross-commit bundle comparison, and what it can and cannot see |
 
 Start with the spec.
 
@@ -171,7 +171,7 @@ The crate's shape, its test strategy and its risks are in
 [`docs/gircap/implementation.md`](../../docs/gircap/implementation.md);
 [`docs/03-design-notes.md`](docs/03-design-notes.md) holds the reasoning behind
 the parts that look surprising, and
-[`docs/04-bundle-differ.md`](docs/04-bundle-differ.md) is the instrument for
+[`docs/gircap/bundle-differ.md`](../../docs/gircap/bundle-differ.md) is the instrument for
 comparing two commits' bundles.
 
 ```powershell

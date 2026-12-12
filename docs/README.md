@@ -225,7 +225,7 @@ Start with the spec; the rest is lookup by topic.
 | [Artifact schema](gircap/artifact-schema.md) | `docs/gircap/artifact-schema.md` | The bundle's byte layout and every field of every document in it. |
 | [Implementation](gircap/implementation.md) | `docs/gircap/implementation.md` | The crate's shape, module tree, dependencies, test layering and risks. |
 | [Design notes](../tools/capture/docs/03-design-notes.md) | `docs/gircap/design-notes.md` | Rationale and gotchas that are not contracts. |
-| [Bundle differ](../tools/capture/docs/04-bundle-differ.md) | `docs/gircap/bundle-differ.md` | Comparing bundles across commits: what the comparison can and cannot see. |
+| [Bundle differ](gircap/bundle-differ.md) | `docs/gircap/bundle-differ.md` | Comparing bundles across commits: what the comparison can and cannot see. |
 
 ### girsync developer documents
 

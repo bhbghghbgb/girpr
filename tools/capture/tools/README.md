@@ -1,6 +1,6 @@
 # `gircap` bundle differ
 
-The instrument behind [`../docs/04-bundle-differ.md`](../docs/04-bundle-differ.md),
+The instrument behind [`docs/gircap/bundle-differ.md`](../../../docs/gircap/bundle-differ.md),
 which is how it works and why. This file is how to run it.
 
 Standard library only. Nothing here is part of the crate: `gircap` has no

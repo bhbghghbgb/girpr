@@ -217,7 +217,7 @@ the written expectations that catch uniform drift.
 
 Which gate sees what, and each one's blind spot, is owned by
 [§3 of the design notes](../../tools/capture/docs/03-design-notes.md#3-the-gates-and-what-each-one-cannot-see).
-[The bundle differ](../../tools/capture/docs/04-bundle-differ.md#1-what-is-compared) is the cross-binary
+[The bundle differ](bundle-differ.md#1-what-is-compared) is the cross-binary
 instrument for the same question; this plan does not restate either comparison.
 
 ---
