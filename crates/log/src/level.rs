@@ -12,45 +12,53 @@
 
 use std::str::FromStr;
 
-use strum::IntoEnumIterator;
-
 /// How verbose one sink is.
 ///
 /// Ordered from quietest to loudest, so `Level::Error <= Level::Trace` is the
 /// comparison a filter is asking about.
+///
+/// The spellings live in the one `as_str` table below, and `Display` renders
+/// through it. `FromStr` is this wrapper's own parser rather than a generated
+/// one: it must keep accepting a trimmed, mixed-case name and report the same
+/// normalized spelling in its error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
-// strum owns the filter spellings; `as_str` is the thin const seam over them.
-// No `EnumString` derive: `FromStr` must keep accepting a trimmed, mixed-case
-// name and report the same normalized spelling in its error, which is this
-// wrapper's policy rather than a property of strum's generated parser.
-#[derive(strum::Display, strum::EnumIter, strum::IntoStaticStr)]
-#[strum(const_into_str)]
 pub enum Level {
     /// Only failures.
-    #[strum(serialize = "error")]
     Error,
     /// Failures and things that look like them.
-    #[strum(serialize = "warn")]
     Warn,
     /// The run's own milestones. The **console** default.
-    #[strum(serialize = "info")]
     #[default]
     Info,
     /// The detail behind the milestones. The **log file** default.
-    #[strum(serialize = "debug")]
     Debug,
     /// Everything, including the per-entry chatter.
-    #[strum(serialize = "trace")]
     Trace,
 }
 
 impl Level {
+    /// Every level, in declaration order: the one canonical list `parse`
+    /// matches and names against.
+    pub const ALL: [Level; 5] = [
+        Level::Error,
+        Level::Warn,
+        Level::Info,
+        Level::Debug,
+        Level::Trace,
+    ];
+
     /// The `tracing` filter spelling of this verbosity.
     ///
     /// The same word in every filter spec this workspace builds, so a reader
     /// who knows one knows all three.
     pub const fn as_str(self) -> &'static str {
-        self.into_str()
+        match self {
+            Level::Error => "error",
+            Level::Warn => "warn",
+            Level::Info => "info",
+            Level::Debug => "debug",
+            Level::Trace => "trace",
+        }
     }
 
     /// Parse a level name, case-insensitively.
@@ -61,23 +69,27 @@ impl Level {
     pub fn parse(s: &str) -> Result<Self, String> {
         let normalized = s.trim().to_ascii_lowercase();
         // The alias is this wrapper's policy, not a second spelling of `warn`
-        // in the vocabulary: strum's `Warn` stays `warn` for Display and logs.
+        // in the vocabulary: `Warn` stays `warn` for Display and logs.
         if normalized == "warning" {
             return Ok(Level::Warn);
         }
-        // The canonical names come from strum's iteration over the enum, so
-        // there is no second list of spellings here to fall out of step.
-        Level::iter()
+        // The canonical names come from `ALL`, the same list `as_str` spells,
+        // so there is no second list of spellings here to fall out of step.
+        Level::ALL
+            .into_iter()
             .find(|level| level.as_str() == normalized)
             .ok_or_else(|| {
                 format!(
                     "unknown log level {normalized:?}; expected one of {}",
-                    Level::iter()
-                        .map(|level| level.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
+                    Level::ALL.map(|level| level.as_str()).join(", ")
                 )
             })
+    }
+}
+
+impl std::fmt::Display for Level {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.pad(self.as_str())
     }
 }
 

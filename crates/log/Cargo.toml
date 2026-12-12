@@ -45,9 +45,6 @@ tempfile = { workspace = true }
 # The one compact stamp in a default log file name. The format lives in the
 # time leaf; this crate only asks it to stamp "now".
 girpr-time = { path = "../time" }
-# Owns the five filter spellings and their declaration-order iteration; the
-# wrapper `parse` keeps the `warning` alias and the custom error text. No serde.
-strum = { workspace = true, features = ["derive"] }
 # For building the console's filter from `--log-level` or `RUST_LOG`, for the
 # one place a broken spec is turned into a warning, and for the `info!` that
 # announces where the log file went.
