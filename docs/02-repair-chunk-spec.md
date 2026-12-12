@@ -455,17 +455,14 @@ are already right where they belong, the temp path resumes the `*_tmp` prefix).
 
 ## 3. Disk-usage argument (why minimal)
 
-- Pre/post files-cleanup bounds "before/after" to exactly the live file set plus
-  the metadata keeps (`config.ini` and an in-install lock) and the blacklist.
-- During: transient per active file = the file's **growth** under the in-place path
-  (`≤ 1 × file size` under `--repair-mode temp`, where the `_tmp` grows beside the old
-  file) plus pipe buffers; no `chunk_collapse/` blob store, no `ldiff/` store, no zip
-  staging, no in-game manifest cache. Peak ≈ `jobs × largest growth`, which is 0
-  for a same-size repair. Under `--repair-mode temp` the peak is
-  `jobs × largest_file`, and with `jobs=1` the tool needs only
-  `max_file_size` free bytes beyond the game (vs 2× game for zip-based installers).
-- Network-optimal without extra disk: unchanged files skipped (0 bytes), changed files fetch only
-  missing chunks (dedup via local manifest), reused slices copied locally (no download, no extra file).
+The operator-facing claims — the pre/post cleanup bound, per-file transient
+growth with no blob store, zip staging or in-game manifest cache, and
+chunk-level fetching with local reuse — are stated in README's "How it keeps
+disk usage low" ([`README.md`](../README.md)). The peak across a run is
+`jobs ×` the per-file peak in the table below (0 for a same-size in-place
+repair); under `--repair-mode temp` with `jobs=1` the tool needs only
+`max_file_size` free bytes beyond the game (vs 2× game for zip-based
+installers).
 
 This is the single per-mode disk model for this series; §Step 6 owns the procedure and
 points here. With `S` = target size, `O` = current on-disk size (0 if absent) and `G` = growth:
