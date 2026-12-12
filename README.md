@@ -195,7 +195,7 @@ contract for what they do:
 
 ## Write modes and disk use
 
-1. **In-place repair (the default).** A repair writes only the bytes that are wrong, at the
+1. **In-place repair.** A repair writes only the bytes that are wrong, at the
    offsets they belong at, into the file itself. The peak extra disk is the file's
    **growth**, not its size — so a same-size repair needs **0** extra bytes.
 2. Files-cleanup (`--purge-before`/`--purge-after`): delete everything the purge keep rules do not keep (see [machine contracts](docs/girpr/machine-contracts.md#purge)).
