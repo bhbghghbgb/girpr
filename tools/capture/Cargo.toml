@@ -15,7 +15,7 @@ description = "Dev-only live-artifact capture tool: builds self-contained fixtur
 # "Independence") and in `docs/gircap/spec.md` §2. This manifest keeps only
 # the dependency choices themselves.
 
-# The tools-only lint subset described in `docs/girpr/development.md` (Testing, lints).
+# The tools-only lint subset described in `../../docs/girpr/development.md` (Testing, lints).
 [lints.rust]
 unsafe_code = "deny"
 
@@ -30,7 +30,7 @@ path = "src/lib.rs"
 name = "gircap"
 path = "src/main.rs"
 
-# The integration roots replace the thirteen auto-discovered suites. Each
+# The integration roots replace the auto-discovered suites. Each
 # grouped root pulls its case files in as modules under one crate-root
 # `common` shim, so the lib tree links once per group instead of once per
 # file. The `case_coverage` and `differ_smoke` roots stay separate because

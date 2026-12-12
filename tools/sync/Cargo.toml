@@ -8,7 +8,7 @@ edition.workspace = true
 autotests = false
 description = "Dev-only one-way folder mirror (src old-version -> dst working dir) with redb hash cache"
 
-# The tools-only lint subset described in `docs/girpr/development.md` (Testing, lints).
+# The tools-only lint subset described in `../../docs/girpr/development.md` (Testing, lints).
 [lints.rust]
 unsafe_code = "deny"
 
@@ -23,7 +23,7 @@ path = "src/lib.rs"
 name = "girsync"
 path = "src/main.rs"
 
-# The integration roots replace the sixteen auto-discovered suites. Each root
+# The integration roots replace the auto-discovered suites. Each root
 # pulls its case files in as modules under one crate-root `common` shim, so
 # the lib tree links once per group instead of once per file.
 [[test]]
@@ -64,8 +64,8 @@ girpr-fs-names = { path = "../../crates/fs-names" }
 girsync-cache-names = { path = "cache-names" }
 anyhow = { workspace = true }
 walkdir = { workspace = true }
-# The redb cache (with `redb`, its positional `postcard` codec and `tempfile`
-# working names) lives in its own crate below this lib, depended on directly
+# The redb cache (with `redb` and its positional `postcard` codec) lives in
+# its own crate below this lib, depended on directly
 # by this binary and its tests. It also owns the digest vocabulary the wire
 # format pins, so girsync's `hash` module is a re-export of it and the cache
 # never depends back on this lib.

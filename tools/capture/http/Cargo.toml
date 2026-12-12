@@ -8,7 +8,7 @@ description = "The logic-free HTTP mechanics owned by gircap: the reqwest transp
 name = "gircap_http"
 path = "src/lib.rs"
 
-# The tools-only lint subset described in `docs/girpr/development.md`
+# The tools-only lint subset described in `../../../docs/girpr/development.md`
 # (Testing, lints). The
 # `gircap-` prefix, home and local lint table deliberately deviate from
 # the shared-crate convention; do not "correct" them (see

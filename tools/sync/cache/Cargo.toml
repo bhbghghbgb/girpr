@@ -8,7 +8,7 @@ description = "The girsync-owned redb-backed hash cache that the girsync mirror 
 name = "girsync_cache"
 path = "src/lib.rs"
 
-# The tools-only lint subset described in `docs/girpr/development.md` (Testing, lints).
+# The tools-only lint subset described in `../../../docs/girpr/development.md` (Testing, lints).
 [lints.rust]
 unsafe_code = "deny"
 

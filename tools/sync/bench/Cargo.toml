@@ -10,7 +10,7 @@ description = "Hand-run tree-shape benchmarks for girsync, kept outside the work
 # Run it explicitly from the repository root:
 #   cargo bench --manifest-path tools/sync/bench/Cargo.toml --bench tree_shapes
 
-# The tools-only lint subset described in `docs/girpr/development.md` (Testing, lints).
+# The tools-only lint subset described in `../../../docs/girpr/development.md` (Testing, lints).
 [lints.rust]
 unsafe_code = "deny"
 

@@ -8,7 +8,7 @@ description = "The self-contained offline capture mock and fixture builders shar
 name = "gircap_test_support"
 path = "src/lib.rs"
 
-# The tools-only lint subset described in `docs/girpr/development.md`
+# The tools-only lint subset described in `../../../docs/girpr/development.md`
 # (Testing, lints). The
 # `gircap-` prefix, home and local lint table deliberately deviate from
 # the shared-crate convention; do not "correct" them (see
@@ -51,7 +51,7 @@ prost = { workspace = true }
 # writing. A regular dependency, not a dev-dependency: this crate is consumed as
 # a library by gircap's integration tests, and a dev-dependency of a library is
 # not linked into those consumers. Only `http1`/`tokio` are needed (the mock is
-# HTTP/1.1); the rest of the workspace already resolves the same axum 0.8.9.
+# HTTP/1.1); the rest of the workspace already resolves the same axum version.
 axum = { workspace = true, default-features = false, features = ["http1", "tokio"] }
 # `block_on` drives gircap's async command dispatch on a current-thread runtime;
 # `net`/`time`/`sync` drive the axum server's listener, idle connections and

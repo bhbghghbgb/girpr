@@ -14,7 +14,7 @@ path = "src/lib.rs"
 [features]
 test-support = []
 
-# The tools-only lint subset described in `docs/girpr/development.md`
+# The tools-only lint subset described in `../../../docs/girpr/development.md`
 # (Testing, lints). The
 # `gircap-` prefix, home and local lint table deliberately deviate from
 # the shared-crate convention; do not "correct" them (see
