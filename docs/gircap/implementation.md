@@ -21,6 +21,7 @@ goes stale the moment a module is added.
 | artifact root | **`artifacts/` in the repo, gitignored** — bundles are large and fully regenerable |
 | `--audio` default | **`en-us`** — a launchable-install default, and it widens the selection pool (§0.1) |
 | per-class variants | **no individual flags**; `--per-class N` only, default 1 |
+| `schema_version` | **owned by code** — the `SCHEMA_VERSION` constant in the crate root (`tools/capture/src/lib.rs`) owns the current value; [`artifact-schema.md`](artifact-schema.md) owns the version history and the fields each version makes required |
 | commit discipline | **one commit per change, each with its own gate result in the message** |
 
 ### 0.1 `--audio` and the selection pool (why the default matters)
@@ -39,22 +40,12 @@ naturally avoids them unless a class has no cheaper candidate.
 
 ## 1. The `girpr` side: path scope
 
-`girpr` ships `--include` / `--exclude`, plus `--max-files`,
-`--max-download-bytes`, `--print-plan` and `--purge-only`. A path outside the
-scope is treated as nonexistent — invisible to the repair *and* to the
-files-cleanup — and a scoped run does not bump `config.ini`. Without that, a run
-against `game/` would build its plan from the whole live manifest and fetch the
-entire game instead of the one captured file.
-
-The end-to-end check lives on `girpr`'s side, as
-`girpr`'s `tests/artifact_repair_bridge.rs`. It is `#[ignore]`d because it needs a
-bundle and is expensive, and it is run by hand. That is
-also the only arrangement that keeps §2 of the spec honest: `gircap` does not
-invoke `girpr`, read its flags or share its exit codes, so the grep over
-`tools/capture/src/` returns doc comments only.
-
-The procedure and the figures it must produce are in
-[`spec.md` §8.1.1](spec.md#811-the-procedure-and-the-numbers-it-must-produce).
+The `girpr`-side path scope and the bridge procedure that uses it are owned by
+the [artifact bridge spec](../05-artifact-bridge-spec.md) — what a scoped run
+guarantees, the driver flags, the pre-pass and the per-capture assertions live
+there. The end-to-end check lives on the `girpr` side for the independence
+reason in [the spec §2](spec.md#2-independence-non-negotiable): `gircap` does
+not invoke `girpr`.
 
 ---
 
@@ -240,7 +231,7 @@ instrument for the same question; this plan does not restate either comparison.
 | `flate2` output is not byte-stable across zlib versions | re-running produces a different `manifest.json.gz` | `checksums.json` records the *decompressed* digest for gzipped files, so artifact identity does not depend on the compressor |
 | The tool drifts toward "also do repair" | loses its purpose | assembly exists purely to *prove* the artifact, never to ship a patched game; there is no output path outside `game/` and `expected/` |
 | An audio manifest supplies a capture | `game/` then holds a VO asset the fixture was not designed around | captures record `matching_field`; `game` wins every cost tie, so audio is only reached when the `game` pool has no candidate |
-| A document or field is added and an existing bundle stops verifying | a bundle you already paid for becomes unreadable | a new *field* is additive within a version — a reader must tolerate an unknown field and reject only an unknown `schema_version`. Version 3 deliberately made the evidence fields and documents **required**, because a bundle that omitted them could not distinguish "nothing was there" from "nobody looked": the cost is one re-capture, and it is paid rather than teaching every reader two shapes. What is never acceptable is a **required field that defaults**, because the default is indistinguishable from the real value. |
+| A document or field is added and an existing bundle stops verifying | a bundle you already paid for becomes unreadable | a new *field* is additive within a version — a reader must tolerate an unknown field and reject only an unknown `schema_version`. What each version dropped or added, and which fields it made **required**, is owned by [`artifact-schema.md`](artifact-schema.md) §2; what is never acceptable is a **required field that defaults**, because the default is indistinguishable from the real value. |
 
 ---
 
