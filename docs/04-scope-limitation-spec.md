@@ -202,13 +202,15 @@ writes and deletes. It is not a bandwidth cap and must not be described as one.
 
 ## 3. The flags
 
-Ordered by value. **P0** unblocks `gircap`; **P1** is what makes the resulting
-test rigour rather than a demo; **P2** is worth having if cheap. README's
-"Machine contracts" section is the single authority for flag spellings,
-defaults and exit codes; this section is the rationale for why each flag exists,
-not a second flag table.
+Grouped by mechanism: path scope (A), resource ceilings (B), observability
+(C), endpoint overrides (D) and run-shape flags (E). `--help` is the single
+authority for flag spellings and defaults, and
+[machine contracts](girpr/machine-contracts.md) for exit codes and `SUMMARY`
+semantics; this section is the rationale for why each flag exists and how the
+scope tier uses it, not a second flag table. Flags that are not shipped are
+listed once, in §8.
 
-### A1 · `--include <GLOB>` / `--exclude <GLOB>` (repeatable) — **P0** — path scope
+### A1 · `--include <GLOB>` / `--exclude <GLOB>` (repeatable) — path scope
 
 `globset` globs matched against the `/`-separated, game-dir-rooted rel path —
 the same string `girpr_repair_plan::build_plan` stores; `util::path::contained_rel` validates it
@@ -222,16 +224,16 @@ Some spec details worth stating rather than re-deriving:
 - **`*` crosses `/`.** With `literal_separator(false)`, `--include
   "*.blk"` matches a path such as `GenshinImpact_Data/StreamingAssets/.../00/<name>.blk`. A
   user expecting `*.blk` to mean "in the current directory" will be surprised;
-  the flag help must say so, because every `*.blk`-shaped include in a shell is
+  the flag help says so, because every `*.blk`-shaped include in a shell is
   at risk of it.
 - **Case-insensitive**, as in `girsync` (`--case-sensitive` default *false*).
   Game paths are Windows and the live manifests are lowercase anyway, so `girpr`
   hardcodes insensitive rather than growing a second spelling of that decision.
 - **A bad pattern is exit `1`**, naming the offending glob.
 
-**Guards against misuse.** A filter that matches nothing currently produces a
-cheerful `exit 0` having done nothing, which is the single most likely way this feature is
-misused:
+**Guards against misuse.** A filter that matches nothing is refused rather
+than producing an empty successful run, which is the single most likely way
+this feature is misused:
 
 1. **A run that selected nothing at all → exit `1`**, naming the globs. The test
    spans *both* plans: a repair plan and a purge-candidate list that are both
@@ -256,14 +258,14 @@ misused:
 `glob` resolves offline through the shared `girpr-filter` crate (the same rules
 `girsync` uses), not through a second, locally spelled glob dependency.
 
-### B1 · `--max-files <N>` — **P0** — pre-flight refusal
+### B1 · `--max-files <N>` — pre-flight refusal
 
 Refuse when `plan.files.len() > N`: before any file task spawns, before any
 directory is created, before any `_tmp` is opened. Checked on the **filtered**
 plan, so `--max-files` always means "the files the scope selected". `N == len`
 does not refuse; the boundary is the point. `0` is a valid ceiling.
 
-### B2 · `--max-download-bytes <N>` — **P0** — pre-flight refusal **plus** runtime hard stop
+### B2 · `--max-download-bytes <N>` — pre-flight refusal **plus** runtime hard stop
 
 This is the ceiling the `gircap` byte assertion is written against, so its
 accuracy matters.
@@ -329,7 +331,7 @@ so a failed-and-retried attempt does not inflate the reported total; the bytes
 that attempt did fetch are still counted against the ceiling, because they
 crossed the wire.
 
-### B3 · `--max-write-bytes <N>` — **P1** — runtime hard stop
+### B3 · `--max-write-bytes <N>` — runtime hard stop
 
 The only ceiling that *cannot* be a refusal, and the reason it exists:
 **`download_bytes` does not count most of the disk the run touches.** Every
@@ -347,7 +349,7 @@ The number that matters for capacity is *peak* disk (`jobs × largest
 file`). This bounds the cumulative counterpart, which is what a runaway actually
 blows.
 
-### B4 · `--max-delete-bytes <N>` — **P0** — pre-flight refusal
+### B4 · `--max-delete-bytes <N>` — pre-flight refusal
 
 Deletion is the one irreversible act in the tool, and a partial purge is worse
 than no purge: it leaves a tree that is neither the old install nor the new one.
@@ -374,8 +376,8 @@ verdict is not the whole contract: as described above, the ceiling is checked a
 that pass deletes anything (`check_delete` in `src/repair/scope/limits.rs`, called
 from `post::run`). The two checks are complementary — one over what exists when
 the run starts, one over what the repair created since — not a single evaluation.
-README's `--max-delete-bytes` row is the authority for the flag's exact contract;
-this paragraph is the rationale.
+`--help` and [machine contracts](girpr/machine-contracts.md) own the flag's
+exact contract; this paragraph is the rationale.
 
 **Interaction with path scope.** A hidden path is not a purge candidate, so it
 never counts toward the total. That is the reason the scope and the ceiling are
@@ -384,7 +386,7 @@ ceiling bounds what is *done*.
 
 `post::delete_deprecated` is a handful of files and needs no ceiling.
 
-### B5 · `--max-verified-download-bytes <N>` / `--max-verified-write-bytes <N>` — **P1** — runtime hard stop
+### B5 · `--max-verified-download-bytes <N>` / `--max-verified-write-bytes <N>` — runtime hard stop
 
 The ceilings the **live/settled** split makes possible.
 
@@ -431,9 +433,9 @@ in-place repair may stage while moving bytes inside a file; a file that cannot
 get its reservation is written in the other direction instead of failing, so
 it is a runtime budget rather than a refusal. Being a manually requested
 ceiling it still sets `limited=1`, and its peak is reported as the conditional
-`SUMMARY ram_bytes=` key. The full flag table is in `README.md`.
+`SUMMARY ram_bytes=` key. `--help` owns the flag's spelling and default.
 
-### C1 · `--print-plan` + `--plan-out <FILE>` — **P0** — observability
+### C1 · `--print-plan` + `--plan-out <FILE>` — observability
 
 **`--dry-run` does not cover this,** for concrete reasons:
 
@@ -501,7 +503,7 @@ local, free operation.
 wrong". A ceiling still trips it — narrowing what is verified is not a licence to
 skip the assertion.
 
-### D1 · `--hyp-base <URL>` / `--sophon-base <URL>` — **P1** — endpoint override
+### D1 · `--hyp-base <URL>` / `--sophon-base <URL>` — endpoint override
 
 The seam already exists end to end: `RunCtx` has `endpoints.hyp_base_override` /
 `endpoints.sophon_base_override`, `RunCtx::api_bases` resolves explicit > env > production,
@@ -511,8 +513,8 @@ so that one invocation works against either tool.
 **The caveat is the important part.** `--hyp-base` redirects the HYP metadata
 calls (`getGameConfigs`, `getGameBranches`, `getGameDeprecatedFileConfigs`);
 `--sophon-base` redirects the Sophon metadata calls — `getBuild` and the
-best-effort `getPatchBuild` the stale sweep uses (README's flag table is the
-authority for the spellings and defaults). Neither flag reaches the manifest or
+best-effort `getPatchBuild` the stale sweep uses (`--help` is the authority
+for the spellings and defaults). Neither flag reaches the manifest or
 chunk fetches, which are not built from the configured base at all —
 `sophon::fetch_manifest` and `sophon::stream_chunk_to` both resolve a base from
 a `url_prefix` read out of the **response body**
@@ -522,12 +524,12 @@ manifest and chunk fetch wherever the mock's own body says.
 
 Consequently a consumer needs a thin **artifact-serving shim**: serve
 `api/*.json`, `manifests/*` and `chunks/blobs/*` with each body's `url_prefix`
-rewritten to the shim's own origin. That shim is consumer-side work, and it is
-what `docs/05` designs.
+rewritten to the shim's own origin. That shim is consumer-side work;
+[`docs/05`](05-artifact-bridge-spec.md) specifies it.
 
-### E1 · `--fail-fast` — **P1**
+### E1 · `--fail-fast`
 
-The single most valuable thing for a mock-server test.
+For a mock-server test this is the flag that keeps a failing run short.
 
 `repair_one_file` retries a file several times with jittered exponential
 backoff, **and** each attempt's chunk fetches retry internally with their own
@@ -546,7 +548,7 @@ Worth setting when retries are likely: `girpr` retries `408`, `429` and
 `5xx` only, so an ordinary 4xx such as a 404 already fails on its own; the two
 retried 4xx codes are the exception.
 
-### E2 · `--purge-only` — **P1**
+### E2 · `--purge-only`
 
 `--check-only` answers "is it intact"; this answers "make it match the manifest".
 Together they cover the read and write halves of the cleanup contract — and
