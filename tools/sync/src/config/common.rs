@@ -318,11 +318,7 @@ pub struct CommonOpts {
     pub max_depth: usize,
     /// Back up + delete the cache before opening, forcing a rebuild.
     pub ignore_cache: bool,
-    /// What a run copies aside, and how much of it it keeps.
-    ///
-    /// A policy rather than a fixed step, because the copies are a recovery
-    /// aid rather than part of the answer: the live cache is authoritative,
-    /// and nothing reads a backup or an `old-*` snapshot back. See
+    /// What a run copies aside, and how much of it it keeps. See
     /// [`BackupPolicy`].
     pub backup: BackupPolicy,
     /// `--dry-run`: write nothing at all.
@@ -370,32 +366,19 @@ impl CommonOpts {
 
 /// What a run copies aside, and how much of it it keeps.
 ///
-/// A **policy**, not a fixed step, because the copies are a recovery aid and
-/// not part of the answer: the live `<root>/girpr-cache` is authoritative, and
-/// a `girpr-cache-backup-*` copy or a `girpr-cache-old-*` snapshot is never
-/// read back automatically. So this decides what a run *leaves behind*, and
-/// nothing about what it reports.
-///
-/// The default is "back up, keep everything" — the copies are cheap insurance
-/// and nobody has to think about them. `--no-backup` turns the copying off
-/// and `--backup-retain N` bounds what accumulates; both are opt-in, because
-/// a run that quietly stopped keeping a recovery point would be a surprise in
-/// the direction that hurts.
+/// A **policy**, not a fixed step: it decides what a run *leaves behind*,
+/// and nothing about what it reports. Both switches are opt-in
+/// deliberately — a run that quietly stopped keeping a recovery point
+/// would be a surprise in the direction that hurts. The operator contract
+/// lives in `tools/sync/README.md`, "Backups and failures"; the invariants
+/// behind the publish protocol are in `tools/sync/DESIGN-NOTES.md`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct BackupPolicy {
     /// `--no-backup`: copy nothing aside.
     pub disabled: bool,
-    /// `--backup-retain N`: bound each prefix to N copies.
-    ///
-    /// The oldest copies are removed until the folder holds N of them. A
-    /// copy another run is still using is kept as well, and it does not
-    /// spend the removal budget: the bound walks on to the next copy in age
-    /// order, and that one may be among the newest. The copies a folder
-    /// keeps are therefore not necessarily its newest, and a folder holds
-    /// more than N while there are not enough copies the bound may remove
-    /// to make the count up.
-    ///
-    /// `None` keeps them all, which is the default.
+    /// `--backup-retain N`: bound each prefix to N copies. `None` keeps
+    /// them all, which is the default; retention semantics are the
+    /// README's, above.
     pub retain: Option<NonZeroUsize>,
 }
 

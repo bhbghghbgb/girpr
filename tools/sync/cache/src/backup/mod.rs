@@ -9,8 +9,9 @@
 //! The one-syscall gaps the protocol documents — a published name never
 //! holding half a copy, and a publish failing loudly when its claim is no
 //! longer this run's — are properties of the code in [`publish`]. Delegating
-//! the working name to `tempfile` adds uniqueness and atomic creation; it does
-//! not put a lock or a second conditional call into the publish path.
+//! the working name to the `girpr-util-path` claim primitive adds uniqueness
+//! and atomic creation; it does not put a lock or a second conditional call
+//! into the publish path.
 
 mod publish;
 

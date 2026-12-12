@@ -1,16 +1,13 @@
 //! girsync — dev-only one-way mirror src(old) -> dst(working dir) with a redb hash cache.
 //!
-//! Layout: `<folder>/girpr-cache` is a redb file.
-//! Backups: `<folder>/girpr-cache-backup-<ts>` and `<folder>/girpr-cache-old-<ts>`
-//! (file copies; kept all by default, bounded by `--backup-retain N`). A copy
-//! is written under `<folder>/girpr-cache-partial-<ts>` and published under its
-//! own name once it is complete, so a name in a copy list never holds half a
-//! copy. A published copy carries a record of its own beside it —
-//! `<folder>/girpr-cache-hold-backup-<ts>` or
-//! `<folder>/girpr-cache-hold-old-<ts>` — which says the copy is in use by
-//! the run that published it.
-//! Record-only inputs: any path whose final component
-//! starts with `girpr-cache`.
+//! Layout: `<folder>/girpr-cache` is a redb file. Record-only inputs: any
+//! path whose final component starts with `girpr-cache`.
+//!
+//! Backup copies, their publish protocol and retention bounds are owned by
+//! `tools/sync/README.md`, "Backups and failures"; why that protocol is
+//! shaped as it is — the invariants a tidy-up would break — is in
+//! `tools/sync/DESIGN-NOTES.md`, "A copy is published, and the bound runs
+//! under the cache's lock".
 //!
 //! Module map: `tools/sync/README.md`, "Source layout", is the canonical
 //! table (a `mod.rs` is a facade where a module is a directory).
