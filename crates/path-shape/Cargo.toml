@@ -2,7 +2,7 @@
 name = "girpr-path-shape"
 version.workspace = true
 edition.workspace = true
-description = "Shared lexical relative-path shape validation mechanics, parameterised by each caller's normalization and device rules"
+description = "Shared lexical relative-path shape validation, parameterised by normalization and device rules"
 
 [lib]
 name = "girpr_path_shape"

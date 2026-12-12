@@ -2,7 +2,7 @@
 name = "girpr-audio-language"
 version.workspace = true
 edition.workspace = true
-description = "The shared audio-language normalisation and display-name ordering mechanics, parameterised by each caller's own alias map, sentinel and validation policy"
+description = "Shared audio-language normalisation and display-name ordering, parameterised by alias map, sentinel and validation policy"
 
 [lib]
 name = "girpr_audio_language"

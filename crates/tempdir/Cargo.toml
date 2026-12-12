@@ -2,7 +2,7 @@
 name = "girpr-tempdir"
 version.workspace = true
 edition.workspace = true
-description = "The scratch-directory policy every project in the girpr workspace follows: a name nothing collides with, and a tree removed when the test ends"
+description = "A scratch directory for one test: collision-free name, removed when the test ends"
 
 [lib]
 name = "girpr_tempdir"

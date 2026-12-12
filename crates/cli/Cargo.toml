@@ -2,7 +2,7 @@
 name = "girpr-cli"
 version.workspace = true
 edition.workspace = true
-description = "The shared clap-error/exit decision, exit-table generation, inclusive-range facts, global-flag and log-announcement mechanics, parameterised by each caller's own policy"
+description = "Shared clap-error/exit decision, global-flag, log-announcement, exit-table and inclusive-range mechanics"
 
 [lib]
 name = "girpr_cli"

@@ -2,7 +2,7 @@
 name = "girpr-retry"
 version.workspace = true
 edition.workspace = true
-description = "The shared retry schedule factory, injectable sleep driver and policy-free attempt loop, parameterised by each caller's delay, jitter and cap"
+description = "Shared retry schedule factory, injectable sleep driver and policy-free attempt loop, parameterised by delay, jitter and cap"
 
 [lib]
 name = "girpr_retry"

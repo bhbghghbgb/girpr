@@ -2,7 +2,7 @@
 name = "girpr-fs-names"
 version.workspace = true
 edition.workspace = true
-description = "The shared Windows path-name and canonical-path mechanics, each parameterised by the caller's rule: device names, trailing dot/space, ASCII case fold, forward slash and verbatim-free canonicalization"
+description = "Shared Windows path-name mechanics: device names, trailing dot/space, ASCII case fold, forward slash and verbatim-free canonicalization"
 
 [lib]
 name = "girpr_fs_names"
