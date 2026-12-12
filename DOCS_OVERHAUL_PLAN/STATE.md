@@ -33,7 +33,7 @@ the research report; both are deleted at the end.
 | 4 | [T04](tasks/T04-girpr-asbuilt-specs.md) | done | CP4 review: sound, one contained reviewer fix |
 | 5 | [T05](tasks/T05-girpr-evidence-chunk-panic.md) | done | CP5 review: sound, one contained reviewer fix |
 | 6 | [T06](tasks/T06-repair-flow-atlas.md) | done | CP5 review: sound, one contained reviewer fix |
-| 7 | [T07](tasks/T07-gircap-spec-plan.md) | pending review | |
+| 7 | [T07](tasks/T07-gircap-spec-plan.md) | done | CP6 review: sound as landed (sweep commit also confirmed) |
 | 8 | [T08](tasks/T08-gircap-schema-owner.md) | todo | |
 | 9 | [T09](tasks/T09-gircap-single-owner-dedup.md) | todo | |
 | 10 | [T10](tasks/T10-bridge-spec-alignment.md) | todo | |
@@ -57,7 +57,7 @@ the research report; both are deleted at the end.
 | 3 — girpr single-owner dedup | T03 | done |
 | 4 — as-built specs 03/04 (alone) | T04 | done |
 | 5 — evidence/chunk/panic + atlas | T05, T06 | done |
-| 6 — gircap spec/plan (alone) | T07 | todo |
+| 6 — gircap spec/plan (alone) | T07 | done |
 | 7 — gircap schema owner | T08 | todo |
 | 8 — gircap dedup web (alone) | T09 | todo |
 | 9 — bridge alignment + differ tools | T10, T11 | todo |
@@ -118,8 +118,8 @@ follow-ups to prevent run-away.
 - [follow-up] Development doc still cites the interim scope-limitations location; update when that doc moves (from: T06; disposition: accepted — deferred to the scope-limitations move; interim-link retargets ride their move commits).
 - [follow-up] Link-ify the backticked machine-contracts path in the atlas whole-run diagram intro (cosmetic style) (from: CP5; disposition: unevaluated).
 - [follow-up] Pointer-ify the findings successor's mirror-placement restatements of the machine-contracts purge mirror rule (from: CP5; disposition: unevaluated).
-- [follow-up] Retarget remaining interim capture-doc links (artifact-schema/design-notes/bundle-differ) to their ratified homes in their owning later tasks (from: T07; disposition: unevaluated).
-- [follow-up] Pointer-ify the spec decisions table mirroring the implementation plan's opening section (from: T07; disposition: unevaluated).
+- [follow-up] Retarget remaining interim capture-doc links (artifact-schema/design-notes/bundle-differ) to their ratified homes in their owning later tasks (from: T07; disposition: accepted — rides each owning task's move commit).
+- [follow-up] Pointer-ify the spec decisions table mirroring the implementation plan's opening section (from: T07; disposition: accepted — deferred to the dedup task).
 
 ## Persistent notes
 
