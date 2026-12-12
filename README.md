@@ -973,17 +973,22 @@ cargo nextest run --release -p girpr-util-hash --lib --run-ignored only -E 'test
   print MiB/s; run them with `--release`, because the debug profile measures
   the compiler, not the hasher. Their sizing env vars
   (`GIRPR_MD5_BENCH_MIB` / `GIRPR_SCAN_BENCH_MIB` for the files,
-  `GIRPR_MD5_BENCH_RUNS` / `GIRPR_SCAN_BENCH_RUNS` for the repetitions) and
-  the plain-`cargo test` equivalents are documented on the tests themselves;
+  `GIRPR_MD5_BENCH_RUNS` / `GIRPR_SCAN_BENCH_RUNS` for the repetitions) are
+  documented (names and defaults) on the tests themselves; the
+  plain-`cargo test` equivalents are
+  `cargo test --release -p girpr-util-hash --lib -- --ignored --nocapture --test-threads=1 md5_throughput`
+  (and `scan_throughput`);
   `--test-threads=1` there keeps concurrent tests from skewing the figure,
   the way nextest's `--no-capture` does.
 
 - **Lints — the values live in the manifests; this bullet is the rationale.**
-  The product and its shared crates opt into `[workspace.lints]` in the root
+  The product and its shared crates — the fast-resume leaf excepted, which
+  sets the smaller subset below — opt into `[workspace.lints]` in the root
   `Cargo.toml` (`clippy::all` and the `unwrap_used`/`expect_used` pair warn;
   `unsafe_code` is denied with no exceptions; nothing denies warnings at
   crate level — the commands above add `-D warnings`). The dev tools and the
-  crates they own set the smaller subset in their own manifests
+  crates they own — the std-only `cache-names` leaf excepted, which takes
+  the workspace table — set the smaller subset in their own manifests
   (`unsafe_code = "deny"`, `clippy::all = "warn"`, no unwrap pair): a panic
   in a repair run is a failed run, while in a dev tool it is a failed
   developer run, and those paths may assert. Test code may
