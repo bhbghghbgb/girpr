@@ -31,8 +31,8 @@ the research report; both are deleted at the end.
 | 2 | [T02](tasks/T02-girpr-readme-split.md) | done | CP2 review: sound as landed |
 | 3 | [T03](tasks/T03-girpr-single-owner-dedup.md) | done | CP3 review: sound, one contained reviewer fix |
 | 4 | [T04](tasks/T04-girpr-asbuilt-specs.md) | done | CP4 review: sound, one contained reviewer fix |
-| 5 | [T05](tasks/T05-girpr-evidence-chunk-panic.md) | pending review | |
-| 6 | [T06](tasks/T06-repair-flow-atlas.md) | pending review | |
+| 5 | [T05](tasks/T05-girpr-evidence-chunk-panic.md) | done | CP5 review: sound, one contained reviewer fix |
+| 6 | [T06](tasks/T06-repair-flow-atlas.md) | done | CP5 review: sound, one contained reviewer fix |
 | 7 | [T07](tasks/T07-gircap-spec-plan.md) | todo | |
 | 8 | [T08](tasks/T08-gircap-schema-owner.md) | todo | |
 | 9 | [T09](tasks/T09-gircap-single-owner-dedup.md) | todo | |
@@ -56,7 +56,7 @@ the research report; both are deleted at the end.
 | 2 — girpr README split (alone) | T02 | done |
 | 3 — girpr single-owner dedup | T03 | done |
 | 4 — as-built specs 03/04 (alone) | T04 | done |
-| 5 — evidence/chunk/panic + atlas | T05, T06 | todo |
+| 5 — evidence/chunk/panic + atlas | T05, T06 | done |
 | 6 — gircap spec/plan (alone) | T07 | todo |
 | 7 — gircap schema owner | T08 | todo |
 | 8 — gircap dedup web (alone) | T09 | todo |
@@ -110,12 +110,14 @@ follow-ups to prevent run-away.
 - [follow-up] Fix the findings doc's stale "Rust module plan" name for the implementation doc (from: T04; disposition: accepted — deferred to the findings-doc task).
 - [follow-up] Convert the implementation doc's provenance labels to full pinned citations (from: T04; disposition: accepted — deferred to the citation task).
 - [follow-up] Drop the redundant speed-limiter clause from the implementation doc §1 layout sentence, whose single not-shipped list now owns that claim (from: CP4; disposition: unevaluated).
-- [follow-up] Bulk reference-citation conversion now has its structural prerequisite (index pointer in place, five-project list correct) (from: T05; disposition: unevaluated).
-- [follow-up] When the Rust-implementation doc moves to its ratified home, its links to the findings/chunk successors become same-folder links (from: T05; disposition: unevaluated).
-- [follow-up] At research freeze, decide whether historical findings-doc mentions inside the archived research trees get a forwarding note (from: T05; disposition: unevaluated).
-- [follow-up] Add the stale-sweep ceiling refusal as a state in the atlas ceilings diagram, whose detail owner currently omits it (covered by the whole-run/execute diagrams) (from: T06; disposition: unevaluated).
-- [follow-up] When the Rust-implementation doc moves to its ratified home, its atlas links become same-folder links (from: T06; disposition: unevaluated).
-- [follow-up] Development doc still cites the interim scope-limitations location; update when that doc moves (from: T06; disposition: unevaluated).
+- [follow-up] Bulk reference-citation conversion now has its structural prerequisite (index pointer in place, five-project list correct) (from: T05; disposition: accepted — deferred to the planned citation task).
+- [follow-up] When the Rust-implementation doc moves to its ratified home, its links to the findings/chunk successors become same-folder links (incl. the plain-text section reference in the findings successor becoming a link) (from: T05; disposition: accepted — rides the implementation-doc move commit; tracked together with the T06 item below).
+- [follow-up] At research freeze, decide whether historical findings-doc mentions inside the archived research trees get a forwarding note (from: T05; disposition: accepted — freeze-time decision in the archive home; editing the frozen records rejected).
+- [follow-up] Add the stale-sweep ceiling refusal as a state in the atlas ceilings diagram, whose detail owner currently omits it (covered by the whole-run/execute diagrams) (from: T06; disposition: accepted — non-blocking; own small atlas commit later).
+- [follow-up] When the Rust-implementation doc moves to its ratified home, its atlas links become same-folder links (from: T06; disposition: accepted — merged with the T05 same-folder item; rides the move commit).
+- [follow-up] Development doc still cites the interim scope-limitations location; update when that doc moves (from: T06; disposition: accepted — deferred to the scope-limitations move; interim-link retargets ride their move commits).
+- [follow-up] Link-ify the backticked machine-contracts path in the atlas whole-run diagram intro (cosmetic style) (from: CP5; disposition: unevaluated).
+- [follow-up] Pointer-ify the findings successor's mirror-placement restatements of the machine-contracts purge mirror rule (from: CP5; disposition: unevaluated).
 
 ## Persistent notes
 
