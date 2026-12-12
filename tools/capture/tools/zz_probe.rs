@@ -7,7 +7,7 @@
 //!
 //! Environment:
 //!   GIRCAP_PROBE_OUT  directory to write `a/` and `b/` into
-//!   GIRCAP_PROBE_N    number of captures (default 2)
+//!   GIRCAP_PROBE_N    number of captures (default 1; probe.ps1 sets 2)
 
 mod common;
 
