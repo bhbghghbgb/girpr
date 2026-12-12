@@ -34,7 +34,7 @@ the research report; both are deleted at the end.
 | 5 | [T05](tasks/T05-girpr-evidence-chunk-panic.md) | done | CP5 review: sound, one contained reviewer fix |
 | 6 | [T06](tasks/T06-repair-flow-atlas.md) | done | CP5 review: sound, one contained reviewer fix |
 | 7 | [T07](tasks/T07-gircap-spec-plan.md) | done | CP6 review: sound as landed (sweep commit also confirmed) |
-| 8 | [T08](tasks/T08-gircap-schema-owner.md) | todo | |
+| 8 | [T08](tasks/T08-gircap-schema-owner.md) | pending review | |
 | 9 | [T09](tasks/T09-gircap-single-owner-dedup.md) | todo | |
 | 10 | [T10](tasks/T10-bridge-spec-alignment.md) | todo | |
 | 11 | [T11](tasks/T11-gircap-differ-tools.md) | todo | |
@@ -120,6 +120,7 @@ follow-ups to prevent run-away.
 - [follow-up] Pointer-ify the findings successor's mirror-placement restatements of the machine-contracts purge mirror rule (from: CP5; disposition: unevaluated).
 - [follow-up] Retarget remaining interim capture-doc links (artifact-schema/design-notes/bundle-differ) to their ratified homes in their owning later tasks (from: T07; disposition: accepted — rides each owning task's move commit).
 - [follow-up] Pointer-ify the spec decisions table mirroring the implementation plan's opening section (from: T07; disposition: accepted — deferred to the dedup task).
+- [follow-up] Reconcile the spec's schema_version decisions-table row and volatile-field copies (still saying HostId is synthesised) onto the schema owner's corrected record (from: T08; disposition: unevaluated).
 
 ## Persistent notes
 
