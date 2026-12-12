@@ -8,7 +8,7 @@ This file owns the algorithm; the launcher evidence is in [`docs/01`](01-repair-
 claim in this series), and the Rust mapping is in [`docs/03`](03-repair-rust-implementation-plan.md).
 
 Non-goals (v1): hdiff/patch-diff updates, 7z package installs, predownload, speed limit, SDK/WPF
-downloads, dispatcher persistent revisions, quota dialogs, hardlinks, UI/progress bars.
+downloads, quota dialogs, hardlinks, UI/progress bars.
 
 ## 0. Constants (GI)
 
@@ -402,7 +402,12 @@ scope, dry run and `--purge-only`.
    `girpr_fast_resume.redb` and its sidecar `girpr_fast_resume.redb-lock`}` ∪
    `{blacklisted paths}` ∪
    `{verification-state names and root pkg_version}`, plus the dispatcher
-   persistent paths when `--with-persistent` is set. `config.ini`, the lock
+   persistent paths when `--with-persistent` is set — or, on a plain
+   (unflagged) purge-enabled run, both placements of every row listed in the
+   on-disk mirrors (`Persistent/{res,data,silence_data}_versions_persist`,
+   published by an earlier run or by the game), so mirror-listed hotfix files
+   survive a later plain cleanup; a `Persistent/` candidate no readable
+   mirror lists still purges, with a warning. `config.ini`, the lock
    and the fast-resume record pair are metadata keeps that never appear in a
    chunk manifest; root `pkg_version` is kept as well, although it is a
    Sophon-tracked base file today, because an install restored by other means
@@ -411,13 +416,14 @@ scope, dry run and `--purge-only`.
    (the game flags unknown exes in the folder, so the tool binary must live
    elsewhere). The numbered
    `audio_lang_<n>` scan list and the closed locale set of
-   `Audio_<lang>_pkg_version` names are kept by filename pattern (Collapse
-   `GenshinInstall.cs`, narrowed to those spellings);
+   `Audio_<lang>_pkg_version` names are kept by filename pattern (the purge
+   bullet in README's "Machine contracts" enumerates the pattern keeps and
+   the temp spellings that purge, `*versions_remote*`/`*.tmp` included; the
+   launcher evidence for those spellings is
+   [`docs/01`](01-repair-findings-and-verdict.md) §3);
    `*versions_remote*` and `*.tmp` names purge even when they resemble a kept
-   pattern; everything else not in the manifest purges —
-   including temps (`*_tmp`, `*.hdiff`, `chunk/`, `ldiff/`, `staging/`,
-   `*.diff`, `*deletefiles*`), unselected audio, `ScreenShot/`, logs, server
-   bookkeeping files.
+   pattern; everything else not in the manifest purges — including temps,
+   unselected audio, `ScreenShot/`, logs and server bookkeeping files.
 2. Enumerate `game_dir/**/*` (files only); delete anything not in the expected
    set, then remove emptied dirs (dir sweep runs whenever a purge runs with writes
    enabled, i.e. both `--purge-before` and `--purge-after`; skipped in `--dry-run`).
