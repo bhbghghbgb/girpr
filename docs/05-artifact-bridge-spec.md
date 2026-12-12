@@ -114,36 +114,24 @@ nothing about the surface.
 
 ### 2.1 The server is its own library module
 
-```rust
-// tests/artifact_repair_bridge.rs
-#[path = "artifact_repair_bridge/bundle.rs"]
-mod bundle;
-#[path = "common/mod.rs"]
-mod common;
-
-use girpr_test_fixtures::artifact_server as server;
-use server::{Bridge, Bundle, HitKind, Origins};
-```
-
 The replay server lives in
 `app/test-fixtures/src/artifact_server.rs` as a public library module, reached
-through a `use` shim in each consuming binary so the replay mechanics compile
-once.
-The `#[path]` on `bundle.rs` remains: that module has no other consumer, so
-there is nothing to share it with.
+through a thin `use girpr_test_fixtures::artifact_server as server;` shim in
+each consuming test, so the replay mechanics compile once (the bridge root's
+imports are the live spelling). Why a library rather than inlined
+`tests/common` modules, and why the server stays a **distinct** fake from
+the offline HYP/Sophon mock in the same crate — different route family,
+different request log, different contract, no shared code — are kept in
+`app/test-fixtures/src/lib.rs` ("Why a library, not an inlined
+`tests/common` module", plus the `artifact_server` module comment) and in
+the server's own module header.
 
-The server remains a **distinct** fake HTTP server from the offline HYP/
-Sophon mock in the same crate — different route family, different request log,
-different contract — and shares no code with it. Keeping it a library module is
-what lets the bridge and the contracts binary's `artifact_server` module compile
-the same replay mechanics once; neither the repair-only suite nor the CLI cases
-want a replayed bundle in their own test bodies.
-
-**The split is a split of concerns, not of convenience.** `artifact_server` knows
-the **routes**: it serves bytes and answers requests. `bundle.rs` knows the
-**records**: it reads the matrix and the patchmaps. The server's own tests
-(`tests/artifact_server.rs`) run against a synthetic mini-bundle and must not
-depend on the reader — so the reader is not what they use.
+**The split is a split of concerns, not of convenience.** `artifact_server`
+knows the **routes**: it serves bytes and answers requests. `bundle.rs`
+knows the **records**: it reads the matrix and the patchmaps, and keeps its
+`#[path]` module because it has no other consumer. The server's own tests
+(`tests/artifact_server.rs`) run against a synthetic mini-bundle and must
+not depend on the reader — so the reader is not what they use.
 
 ---
 
