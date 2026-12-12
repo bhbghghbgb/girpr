@@ -39,7 +39,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 29 | [T8](tasks/T8-fetch-origin-dedup.md) | done | |
 | 30 | [T9](tasks/T9-python-gate-shared-bundle.md) | done | |
 | 31 | [T10](tasks/T10-nextest-terminate-after.md) | done | |
-| 32 | [D2](tasks/D2-verbatim-boilerplate.md) | todo | |
+| 32 | [D2](tasks/D2-verbatim-boilerplate.md) | pending review | |
 | 33 | [D9](tasks/D9-template-rationales.md) | todo | |
 | 34 | [D8](tasks/D8-long-function-docs.md) | todo | |
 | 35 | [D4](tasks/D4-module-maps.md) | todo | |
@@ -132,6 +132,9 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] If operators ever run the throughput probes with massively env-inflated sizes, a per-test override exempting just those two ignored probes from termination would preserve measurement freedom (from: T10; disposition: deferred — only if/when env-inflated probe runs actually approach 600 s; defaults are seconds-scale, trigger absent)
 - [follow-up] If a future pre-release bridge run on a much slower host ever approaches the 600 s per-case bound, a per-binary override raising only the bridge cases would be the precise lever (from: T10; disposition: deferred — only if a future slower host's measured per-case time approaches 600 s (~10× slowdown); raising it preemptively would blunt hang detection)
 - [follow-up] A run-level global-timeout remains available upstream if a whole-run ceiling is ever wanted in addition to the per-test bound (from: T10; disposition: rejected — no whole-run-ceiling scenario exists in-tree; the per-test bound is the precise lever and a global kill risks false-aborting legitimately long gates)
+- [follow-up] tools/capture/Cargo.toml's large header essay still restates log/tempdir/deviation policy that also appears at dep sites — candidate for the later capture-header docs task (from: D2; disposition: unevaluated)
+- [follow-up] The deliberate-deviation sentence is near-identical in gircap-http, gircap-hash, gircap-test-support (plus a fuller copy in the capture main header); a later task could collapse the three siblings to a pointer at the capture header (from: D2; disposition: unevaluated)
+- [follow-up] Root Cargo.toml's "see their manifests" pointer could eventually point at the README lint bullet instead; left alone as a canonical statement (from: D2; disposition: unevaluated)
 
 ## Warnings sweeps
 
