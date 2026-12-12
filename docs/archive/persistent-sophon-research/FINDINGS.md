@@ -1,5 +1,11 @@
 # Findings — short version
 
+> **Frozen research record (experiments recorded 2026-11-23 to 2026-12-02).**
+> This file is dated evidence preserved in the research archive, in the voice
+> recorded at the time; it is not living guidance. See
+> `docs/archive/README.md` for the archive index and its forwarding notes for
+> historical mentions in records like this one.
+
 Condensed summary of `README.md` (full report) and `CHANNELS.md` (three-biz
 authority); those two documents own every fact below. Numbers here are recorded
 measurements with their 2026-11-23 context, not current values.

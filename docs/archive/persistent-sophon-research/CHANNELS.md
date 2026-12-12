@@ -1,5 +1,11 @@
 # B4 channel gate — `hk4e_global` / `hk4e_cn` / `hk4e_bilibili`
 
+> **Frozen research record (experiments recorded 2026-11-23 to 2026-12-02).**
+> This file is dated evidence preserved in the research archive, in the voice
+> recorded at the time; it is not living guidance. See
+> `docs/archive/README.md` for the archive index and its forwarding notes for
+> historical mentions in records like this one.
+
 **Verdict: B4(b) — all three channels verified. Ship `--with-persistent` for every
 `--biz`.** No unverified channel needs the B4(a) usage-error fallback. Recorded
 2026-11-24 UTC by re-running the three scripts with `--biz`; metadata fetched

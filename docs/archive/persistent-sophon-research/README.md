@@ -1,5 +1,11 @@
 # Does the server provide Sophon for GI `Persistent/`? — live research
 
+> **Frozen research record (experiments recorded 2026-11-23 to 2026-12-02).**
+> This file is dated evidence preserved in the research archive, in the voice
+> recorded at the time; it is not living guidance. See
+> `docs/archive/README.md` for the archive index and its forwarding notes for
+> historical mentions in records like this one.
+
 **Headline answer: CONFIRMED NO — for the actual hotfix bytes.**
 The server does **not** advertise any Sophon chunk manifest containing the bytes
 of GI's in-game `Persistent/` hotfix files. It *does* advertise Sophon

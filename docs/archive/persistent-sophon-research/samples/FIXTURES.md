@@ -1,5 +1,11 @@
 # Synthetic fixtures for offline tests
 
+> **Frozen with its research tree.** This provenance note is preserved with
+> the archived record it travels with; the fixture bytes it describes are
+> kept byte-for-byte, and it is not living guidance. See
+> `docs/archive/README.md` for the archive index and its forwarding notes for
+> historical mentions in records like this one.
+
 Small, fully synthetic stand-ins for the live dispatcher, the three persistent
 manifests and a couple of full-file hotfix blobs. They are the source for the
 mock routes used by the persistent-tier tests (docs/03 §7.5). **No production
