@@ -66,22 +66,20 @@ bumped while damaged).
 | One heterogeneous unit executor | `repair::jobs::run_units` — persistent-asset units (`persistent_exec::download_one`) and base-file units (`file::repair_one_file`) in one bounded `--jobs` window with one ticker; a base unit does one scan (whole-file MD5 + per-chunk verdicts) → stage the bytes that must move → write only the wrong chunks: staged copy, else `GET chunk_prefix/id` → zstd decode **streamed straight into the file**, digested on the way past → trim → final md5 (6) | Starward's chunk repair; the in-place write is what the launcher does too |
 | Check-only | `repair::jobs::run_units` with `Purpose::Check`: base `GameFile` checks via `check::check_one` plus one work item per persistent asset/mirror/refreshed marker via the `check` leaves, warnings folded in plan order (6.5) | Starward |
 | Post deletes/config | `repair::phases::post::run` — deprecated delete + audio cache→res + `util::write_config_ini` (7) | Collapse-handling (section-preserving `config.ini` bump; `game_biz` force is a Starward carryover) |
-| Files-cleanup after | `repair::purge::plan_purge` → `apply_purge` when `--purge-after` (7) → `deleted_extra_bytes` | Collapse-handling (`GetUnusedFileInfoList` parity: expected = live manifest paths + `config.ini` + the in-install `girpr.lock` + the cleaned blacklist + verification-state names) |
+| Files-cleanup after | `repair::purge::plan_purge` → `apply_purge` when `--purge-after` (7) → `deleted_extra_bytes` | Collapse-handling (`GetUnusedFileInfoList` parity; expected set per README's purge rule, "Machine contracts") |
 | Summary | `report::summary_record` + `report::emit`, emitted by `main` (8) | — |
 
 Every reference-project claim in the Provenance column follows the citation convention owned by
 [`docs/01`](01-repair-findings-and-verdict.md) (Reference projects): symbol plus a targeted lookup
 in the pinned checkout, never a line number.
 
-Concurrency: a bounded spawn/join window over files (`repair::file::join_file_tasks`, at most
-`jobs` tasks in flight); a single `reqwest::Client` whose per-host idle cap is sized for
+Concurrency: the bounded unit window, the in-file tiers, the streamed decode and
+the retry backoff are specified in [`docs/02`](02-repair-chunk-spec.md) §Step 6
+(with Steps 3–4 for the manifest and plan-time gates) and drawn in
+[`REPAIR_FLOW.md`](../REPAIR_FLOW.md) §15–§18. The one sizing fact kept here is
+the single `reqwest::Client` per-host idle cap, sized for
 `jobs × chunk_window` (`chunk_host_idle_cap`, `DEFAULT_MAX_IDLE_PER_HOST` in
-`app/fetch/src/hyp.rs` and `src/repair/file/mod.rs`). Inside a file the ordered/overlapping
-tiers and the temp path keep their per-chunk `GET` sequential; the disjoint staged tier
-fetches and decodes up to `chunk_window` chunks in a bounded window and writes each at its
-own offset through a checked-out handle (`window_download_chunks` in
-`src/repair/file/inplace.rs`). MD5 streaming with fixed-size buffers. Manifest/chunk/file
-ops are retried with jittered exponential backoff.
+`app/fetch/src/hyp.rs` and `src/repair/file/mod.rs`).
 
 ## 4. Testing
 
