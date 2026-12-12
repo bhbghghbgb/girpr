@@ -1415,8 +1415,10 @@ chunks that are already right and rewrites only the rest, so it has no artefact 
 from and cannot inherit a corrupt prefix; the temp mode keeps the completed `*_tmp` prefix
 and continues it.
 
-v1 gap: expected set = latest Sophon manifest paths only (no dispatcher union, no
-SDK/WPF/plugin zips — game launches without them), plus the verification-state
-markers and root `pkg_version` kept for every run. Chunk-repair only: no hdiff,
+v1 gap: expected set = latest Sophon manifest paths plus the dispatcher
+persistent paths (live under `--with-persistent`, mirrored rows on a plain
+purge run — see `--with-persistent` above), with no SDK/WPF/plugin zips
+(the game launches without them), plus the verification-state markers and
+root `pkg_version` kept for every run. Chunk-repair only: no hdiff,
 no 7z legacy path, no predownload, no speed limiter. Reruns are idempotent
 (intact skipped, partial files finished by verification, final MD5 re-verified).
