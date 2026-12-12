@@ -12,19 +12,16 @@ downloads, dispatcher persistent revisions, quota dialogs, hardlinks, UI/progres
 
 ## 0. Constants (GI)
 
-- HYP hosts: CN `https://hyp-api.mihoyo.com`, global `https://sg-hyp-api.hoyoverse.com`,
-  path prefix `/hyp/hyp-connect/api/`. Query always `?launcher_id={L}&language=en-us`.
-  Launcher IDs: CN `jGHBHlcOq1`, global `VYTpXlbWo8`, bili `umfgRO5gh5`.
-  Game IDs: `hk4e_cn=1Z8W5NHUQb`, `hk4e_global=gopR6Cufr3`, `hk4e_bilibili=T2S0Gz4Dr2`.
-- Sophon hosts: CN `https://downloader-api.mihoyo.com/downloader/sophon_chunk/api/`,
-  global `https://sg-downloader-api.hoyoverse.com/downloader/sophon_chunk/api/`.
-  These mirror `crates/model/src/region.rs` (`Host::hyp_base` / `Host::sophon_base` and
-  `Region::endpoints`) and change only with that code; the launcher evidence behind them is
-  in [`docs/01`](01-repair-findings-and-verdict.md) §1.
-- Audio matching fields: `zh-cn, en-us, ja-jp, ko-kr` (also `mini-*` variants, treated as audio).
-  Base field is `game`.
-- Hashes are lowercase-hex **MD5**; every file and every chunk carries `(size, md5)`.
-  Chunks additionally carry `(offset, compressed_size, uncompressed_size, compressed_md5)`.
+HYP and Sophon hosts, launcher/game ids and channel tuples live in
+`crates/model/src/region.rs` (`Host::hyp_base` / `Host::sophon_base`,
+`Region::endpoints` / `channel_tuple`) and change only with that code; the
+launcher evidence behind them is [`docs/01`](01-repair-findings-and-verdict.md)
+§1. Audio matching fields are `zh-cn, en-us, ja-jp, ko-kr` (plus `mini-*`
+variants, treated as audio; base field is `game` — Step 3 owns the filter).
+Hashes are lowercase-hex **MD5**: every file and chunk carries `(size, md5)`,
+chunks additionally `(offset, compressed_size, uncompressed_size,
+compressed_md5)` — the `SophonChunkManifest` fields in
+[`docs/01`](01-repair-findings-and-verdict.md) §1.
 
 ## 1. Inputs / outputs
 
