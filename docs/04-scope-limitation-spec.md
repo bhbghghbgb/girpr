@@ -837,9 +837,14 @@ Touch points outside the scope directory:
   profile is a second surface to document, test and keep in sync.
 - **Rate limiting / bandwidth caps.** Nothing here needs a throttle, and
   ceilings do not bound metadata traffic (§2.2).
-- **Sharing code with `gircap` or `girsync`.** Independence between the tools is
-  a design constraint, and the filter and the budget are each small
-  that will be written more than once.
+- **Sharing program logic with `gircap` or `girsync`.** Independence between
+  the tools is a design constraint for each tool's own policy. Logic-free
+  mechanics are the shipped exception (§A1): glob matching lives in the
+  shared `girpr-filter` crate both `girpr` and `girsync` use, each keeping
+  only its own policy on top, and `girpr`'s ledger `Meter` lives in
+  `girpr-report` (§7) where `girsync`'s rw budget is its own `RwLimits`
+  because the semantics differ. Smallness is not a reason to write shared
+  mechanics twice.
 - **Making any of this default.** Every option here produces an install that is
   not a working install. Defaults stay as they are.
 
