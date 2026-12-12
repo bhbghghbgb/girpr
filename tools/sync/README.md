@@ -949,232 +949,97 @@ depends on one, and no run restores from one for you.
 
 What a run leaves behind is therefore a **policy**, not a fixed step:
 
-| | a `sync` copies aside |
+| | copies aside |
 | --- | --- |
-| default | src: `girpr-cache-backup-<ts>`; dst: `girpr-cache-old-<ts>` (dst's pre-sync state) |
+| default | `update`/`compare`: `girpr-cache-backup-<ts>` beside the folder cache opened. `sync`: that for src, plus `girpr-cache-old-<ts>` (dst's pre-sync state) for dst |
 | `--no-backup` | nothing — no copy, no snapshot |
-| `--backup-retain N` | the same, but the folder is bounded to `N` copies of each prefix — the oldest are removed, and a copy a live run is still using is left alone |
+| `--backup-retain N` | the same copies, but each folder is bounded to `N` of each prefix (below) |
 
-`update` and `compare` copy the cache they open — `girpr-cache-backup-<ts>`
-beside that folder's cache — and `sync` adds dst's `old-*` snapshot on top.
-`--no-backup` skips every one of them, and a record side is never copied at
-all: it is opened read-only.
+A record side is never copied at all: it is opened read-only. `--no-backup`
+skips every copy; `--ignore-cache` still removes the caches themselves.
 
-`--backup-retain N` counts **per prefix and per directory**: the
-`girpr-cache-backup-…` copies beside src's cache and the `girpr-cache-old-…`
-snapshots beside dst's cache are separate lists, each bounded to its own
-N. The bound covers both lists in every folder the run touches, so a
-folder used as a source and as a destination is bounded on its copies and on
-its snapshots alike. `N` must be at least 1 — `--backup-retain 0` is refused
-with exit `3`, and `--no-backup` is how you ask for no copies at all. Without
-the flag the copies accumulate and are cleaned by hand.
+**Retention.** `--backup-retain N` counts **per prefix and per directory**:
+the `girpr-cache-backup-…` copies and the `girpr-cache-old-…` snapshots beside
+a folder are separate lists, each bounded to its own `N`, and the bound covers
+both lists in every folder the run touches. `N` must be at least 1 —
+`--backup-retain 0` is refused with exit `3`, and `--no-backup` is how you ask
+for no copies at all. Without the flag the copies accumulate and are cleaned
+by hand.
 
-The bound holds a folder to `N` copies while no copy in it is spoken for by a
-live run. It removes the **oldest** copies it is allowed to remove, and a
-copy that is spoken for is left alone and does not spend the removal budget —
-the bound walks on to the next copy in age order instead. That next copy may
-be one of the newest ones, so the bound can take a copy that is among the
-newest `N` and leave an older copy in its place: the copies a folder keeps
-are not necessarily its newest. A folder holds more than `N` for as long as
-there are not enough copies the bound may remove to make the count up.
+The bound is about the **folder**, not about the run. It is applied when a
+folder's cache is opened for writing — under that cache's lock — whether or
+not this run copied anything aside, so an absent cache and a `--no-backup`
+run are bounded just the same. A cache that does **not** open is bounded too:
+the bound runs under the cache's lock taken for the bound (the cache file is
+locked whatever it can be opened for; only a cache that cannot be opened at
+all, not even for reading, is bounded without one). A dry run writes nothing
+and bounds nothing.
 
-The bound is about the **folder**, not about the run: it is applied whether or
-not this run copied anything aside. A folder whose cache is absent, and a
-`--no-backup` run, are bounded just the same — the copies already sitting
-beside a folder are the ones the bound is about, and a bound that only took
-effect when a new copy was made would leave them there forever. A dry run
-still writes nothing at all, so it bounds nothing.
+The bound removes the **oldest** copies it is allowed to remove, oldest first
+by the stamp in the published name. A copy that is spoken for is left alone
+and does not spend the removal budget — the bound walks on to the next copy
+in age order, which may be one of the newest `N`, so the copies a folder
+keeps are not necessarily its newest, and a folder can hold more than `N`
+while copies in it are spoken for. Two things speak for a copy: it is the
+copy **this run published** (a bound never removes the copy its own run is
+about to report; another run's copy is ordinary again), and a live run is
+still using it, which its record says (next paragraph).
 
-The bound is applied when a folder's cache is **opened for writing**, so it
-runs under that cache's own lock. While one run holds it, no other run is in
-its run phase for that folder's cache.
+**Publish.** A copy appears whole, or not at all. It is written under a
+working name (`girpr-cache-partial-…`), flushed, and only then published
+under `girpr-cache-backup-<ts>` or `girpr-cache-old-<ts>`, so a name in a
+copy list never holds half a backup and a copy still being made — under its
+working name — is never counted or taken by a bound. Where the filesystem
+allows it, the publish is a hard link: the name is created with the copy's
+bytes in it and the link fails if the name is taken, so two runs cannot
+publish onto one name. Where it cannot link, the copy is renamed onto a name
+claimed first — briefly empty, and the publish checks the name still holds
+**this run's** claim (the object it created, not merely something at the
+name) and fails loudly if it does not. A taken name is stepped over, not
+reused: the plain name, then its numbered spellings, a bounded family, so a
+pathological folder cannot spin the claim forever — exhausting the family
+fails the publish, and the run reports the failure rather than a backup that
+is not on disk.
 
-A cache that does **not** open is bounded as well, because the bound is about
-the folder and not about the open: a corrupt cache that the open refuses would
-otherwise leave the copies beside it to accumulate until `--ignore-cache`
-rebuilt the cache. The bound runs under the
-cache's own lock there too, taken for the bound; a lock another run holds
-means that run is in its run phase for the folder and bounds it itself, so
-that run's copies are left alone. The lock is taken on the cache file
-whatever the file can be opened for, so a cache that is not writable is still
-locked; only a cache that cannot be opened at all — not even for reading —
-has no lock to take, and is bounded without one.
-
-**A copy appears whole, or not at all.** It is written under a working name
-(`girpr-cache-partial-` with a start stamp and a unique suffix) and published
-under `girpr-cache-backup-<ts>` (or `girpr-cache-old-<ts>`) once it is complete,
-so a name in a copy list never
-holds half a backup. A file copy is published by linking it into place, so the
-name is created with the copy's bytes in it — there is no moment at which the
-name is there and empty — and the link fails if the name is taken, so two runs
-cannot publish onto one name. A filesystem that cannot link a file has no such
-publish: the copy is renamed onto a name it claims first, and the name is
-briefly empty until the rename lands. The rename has to be able to replace
-the claim for the copy to land at all; where it cannot, the publish fails
-loudly and the run reports the failure rather than a backup that is not
-there.
-
-**A name of that shape that is taken is stepped over, not reused.** The copy
-is published under the next name of the family instead: `girpr-cache-backup-<ts>`
-and then its numbered spellings, and the same
-family of names for the `girpr-cache-old-…` snapshots and for the working
-`girpr-cache-partial-…` name. **That family of names is bounded** — the plain
-name and its numbered variants up to a generous limit — so a
-claim cannot spin forever over a pathological folder: a publish that finds
-every one of them taken fails loudly, and the run reports the failure rather
-than a backup that is not on disk.
-
-The claim is what keeps two runs off one name, and a bound that meets one
-cannot tell it from a published copy, so on a filesystem that cannot lock a
-file the claim can be taken away; a publish that finds its claim gone fails the
-run loudly rather than landing the copy on a name it no longer holds. The claim
-has to be **this run's** for that check to mean anything, so the publish asks
-whether the name still holds the object it created, and not merely whether
-something is at the name: if the claim was taken away and another run took the
-name and published there, the copy is not landed on it either, and that run's
-copy is left alone.
-
-Dropping a claim retries a removal that fails transiently a few times; a
-removal that still will not go **renames the claim aside** under the working
-prefix `girpr-cache-partial-<ts>`, so the empty leftover is not a name the
-bound reads as a published copy: it never counts towards the bound and is
-never the one the bound keeps in place of a whole copy. Only a claim that
-can neither be removed nor renamed aside is left behind — an empty file
-under `girpr-cache-backup-<ts>`, which the bound does read as a published
-copy — and that leftover is **warned** about rather than failing silently.
-
-That check and the rename that follows it are two calls, and there is no
-portable rename that is conditional on the name holding this run's claim, so
-a claim taken away between the two is still landed on: the gap is narrow
-and it cannot be closed. It is only reachable on a filesystem
-that can neither link nor lock a file — with a link the publish is atomic,
-and with a lock the record below keeps a bound off the claim until the run
-opens the folder's cache.
-
-The ask and the removal are two calls: no portable call removes a claim by
-what it is rather than by what it is called, so a claim taken away in between
-is still removed. The same goes for the claim a file copy drops when its
-rename does not land — the name is asked about again first, so another run's
-published copy is left alone, and the gap between the ask and the removal
-cannot be closed. Renaming a claim aside after its removal retries fail is
-two calls the same way — the name is asked about again immediately before
-the rename, onto a working name claimed exclusively first, so the rename
-can only ever replace that claimed name — and its gap cannot be closed
-either. These gaps are only reachable on a filesystem that cannot
-lock a file, because the record below keeps a bound — and another publisher —
-off the name until the run opens the folder's cache.
-
-A copy that is still being written is not one of the copies the bound ranges
-over: a run that merely opens a folder cannot remove the copy another run is
-making there, however often the bound is applied. The bound never removes the
-copy the run itself made either — the run that reports a backup is the run
-that has to keep it — and the count is made up from the next copy in age
-order instead, so the folder ends within its bound as long as there are
-enough copies the bound may remove to make the count up.
-
-**The copy a bound spares is the one the run applying it made.** A copy
-another run published is an ordinary copy again, so the bound takes it like
-any other and keeps the newer copies in its place. A run that published a copy
-and never opened the folder's cache is the exception: the copy waits for the
-next run that opens that folder, which adopts it and spares it too — an older
-copy kept in place of a newer one, for one bound cycle. The command line runs
-one command per process and the copies waiting live in the process, so this
-needs two runs in one process to happen.
-
-A run whose open **failed** is not that next run: the open is the boundary,
-and an open that failed did not cross it, so the copies keep waiting for the
-run that opens the folder. The bound that failed run makes — a cache that
-does not open is bounded as well — still spares them: it cannot tell which
-of the waiting copies are its own from the ones an earlier run in the same
-process published, so it spares them all, and the folder can hold more
-copies than its bound for a cycle.
-
-**A copy another run has published is spared while that run is still using
-it.** A copy is published before the run opens the folder's cache, so there is
-a short window in which the cache's own lock does not yet speak for it, and a
-bound running in that window could take the copy away from the run that is
-about to report it. So a published copy carries a **record** of its own —
-`girpr-cache-hold-backup-<ts>` beside `girpr-cache-backup-<ts>`, and
-`girpr-cache-hold-old-<ts>` beside `girpr-cache-old-<ts>` — and the run that
-published it holds a lock on that record until it opens the cache. A bound
-that finds the record locked leaves the copy alone; a bound that finds it
-unlocked takes the copy like any other, because the lock is released when the
-run ends and when the run is killed, and a record that nothing holds says
-nothing. A record that cannot be read, or whose lock the filesystem cannot
-test, says nothing either: nobody can be holding a lock on a file that cannot
-be locked, so it does not spare the copy for good. A spared copy does not
-spend the removal budget either, so a folder can hold more than `N` copies
-while one of them is spoken for. The name a copy is
-published under still says when that copy became whole, so a bound takes the
-oldest copies first — a copy that took a while to make is not treated as an
-old one the moment it lands.
-
-A record is tool state: it is never mirrored as content, it is not one of the
-copies the bound counts, and one left behind by a killed run is reclaimed by
-the next bound.
-
-A filesystem that cannot lock a file cannot say any of this: there is no
-record to take, so the copy is published as it was before records existed —
-spared by the run that published it, but not by another run's bound — and the
-run does not fail over a mark it cannot make.
+A published copy carries a **record** of its own —
+`girpr-cache-hold-backup-<ts>` beside `girpr-cache-backup-<ts>`,
+`girpr-cache-hold-old-<ts>` beside `girpr-cache-old-<ts>` — because a copy is
+published before the cache lock is taken, and the publishing run holds a lock
+on the record until it opens the cache. A bound that finds the record locked
+leaves the copy alone and spends no budget on it; a record nothing holds says
+nothing (the lock is released when the run ends or is killed), and neither
+does a record that cannot be read or whose lock the filesystem cannot test.
+On a filesystem that cannot lock a file there is no record: the copy is still
+spared by its own run's bound, but another run's bound need not spare it, and
+the run does not fail over a mark it cannot make. A record is tool state: it
+is never mirrored as content, never counted by the bound, and one left behind
+by a killed run is reclaimed by the next bound. Why the protocol is shaped
+this way — impossibility arguments, ordering, and the narrow check-then-act
+gaps that remain where a filesystem can neither link nor lock — is in
+`DESIGN-NOTES.md` under "A copy is published, and the bound runs under the
+cache's lock".
 
 **What a failure leaves behind.** The copies are made *before* the caches are
-removed, so a run that fails while removing them never loses the copy:
+removed, so a run that fails while removing them (`--ignore-cache`) never
+loses the copy: src keeps its `girpr-cache-backup-<ts>` (plus the live
+`girpr-cache` if src's own removal failed), dst its `girpr-cache-old-<ts>`
+(plus the live cache likewise). The removals run src first, so a failure on
+dst's side leaves src with its copy and **no** live cache; that cache is
+rebuilt from disk on the next run. With `--no-backup` there is no copy at
+all, so `--no-backup --ignore-cache` removes the cache and keeps nothing —
+the one combination where the removal has no safety net.
 
-- src: `girpr-cache-backup-<ts>`, plus the live `girpr-cache` if src's own
-  removal is the one that failed;
-- dst: `girpr-cache-old-<ts>`, plus the live `girpr-cache` if dst's own
-  removal is the one that failed.
-
-The removals run src first, so a failure on dst's side leaves src with its
-copy and **no** live cache — that one is rebuilt from disk on the next run.
-
-That is not a bug — the copy is what the removal was for — but it is the state
-a failed `--ignore-cache` leaves, and it is worth knowing before you go
-looking for "the missing cache". The next run with `--ignore-cache` removes
-what is left again; the copies are there to look at, and the tool will not
-look at them for you.
-
-With `--no-backup` there is no copy at all, so `--no-backup --ignore-cache`
-removes the cache and keeps nothing: the cache is rebuilt from disk on the next
-run. That is the one combination where the removal has no safety net.
-
-A copy that fails is not left behind — the working file is removed rather than
-sitting there looking like a backup — and the run fails rather than report a
-backup it does not have. A sibling's name is *claimed* — the link that publishes a file copy — so two
-runs against one root cannot end up writing the same file.
-
-A run that is killed mid-copy can leave the working file behind — under the
-`girpr-cache-partial-` prefix — because the process died before the copy was
-published. A run that was *not* killed can leave it behind too: once the copy
-is published the working file is scratch and is removed, and that removal can
-fail, which the run warns about. The copy itself is published and whole
-either way, so the run does not fail over the leftover. It is tool state and
-is never mirrored as content, and **the bound never ranges over a working
-name**: the bound ranges over the published copies — the `girpr-cache-backup-*`
-copies and the `girpr-cache-old-*` snapshots — and a working name is a copy
-that is still being made, so a bound that could select it could take away the
-copy another run is making there. Nothing reclaims a working name, so remove
-it by hand. That is the same answer a converter's temporary gets, and for the
-same reason: a name a live run is writing is not the tool's to sweep away —
-see [Commands](#commands).
-
-A run killed between publishing a copy and opening the folder's cache can also
-leave that copy's record behind — `girpr-cache-hold-backup-<ts>` or
-`girpr-cache-hold-old-<ts>`. Unlike the working file, a record nothing holds
-says nothing: the next bound takes the copy like any other copy and reclaims
-the record with it.
-
-A publish that could not land its copy can leave the **claim** behind,
-because the claim's removal can fail even after its retries. The claim is
-then renamed aside under the working prefix `girpr-cache-partial-<ts>`:
-it is tool state and is never mirrored as content, and no bound ranges
-over a working name, so the bound never counts it. Only a claim that can
-neither be removed nor renamed aside stays where it was — an empty file
-under `girpr-cache-backup-<ts>` — and that leftover is warned about. The
-bound reads that name as a published copy, so it counts towards the bound
-and the bound reclaims it like any other copy once the folder is over its
-bound.
+A copy that fails is not left behind: the working file is removed and the run
+fails rather than report a backup it does not have. A run killed mid-copy can
+leave the working file behind, and so can a failed removal of the working
+file after a successful publish (that one warns; the copy is whole either
+way). Nothing reclaims a working name — the bound never ranges over one — so
+remove it by hand; that is the same answer a converter's temporary gets, and
+for the same reason (see [Commands](#commands)). A claim whose removal fails
+is renamed aside under the working prefix, where no bound counts it; only a
+claim that can neither be removed nor renamed aside stays behind, as an
+empty file under a published prefix, warned about and counted by the bound
+like any other copy.
 
 ### `--dry-run`
 
