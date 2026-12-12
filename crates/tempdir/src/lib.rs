@@ -32,21 +32,12 @@
 //! ## One root, so a leftover is recognisable
 //!
 //! Every scratch tree this workspace makes lives under **one** directory:
-//! `<temp>/girpr-test/`. Not directly in the system temp directory, where it
-//! would be one anonymous entry among a thousand that belong to other
-//! programs, but under a name that says whose it is.
-//!
-//! The reason is the question a leftover raises. When a directory survives a
-//! run that was killed mid-test, somebody has to decide whether it is this
-//! project's to remove or somebody else's to leave alone. In the system temp
-//! directory that question has no answer — the name is all there is, and it
-//! does not say. Under `girpr-test/` it does: the whole directory is this
-//! project's, and everything in it is either live or a leftover of a run that
-//! did not finish.
-//!
-//! It also makes the cost of a leak visible. "What did this project leave in
-//! the temp directory" becomes "what is under `girpr-test/`", instead of a
-//! question about the history of a machine.
+//! `<temp>/girpr-test/`, not directly in the system temp directory, where it
+//! would be one anonymous entry among other programs'. Under `girpr-test/`
+//! a leftover's ownership is answerable — the whole directory is this
+//! project's, and everything in it is either live or a leftover of a run
+//! that did not finish — and a leak's cost is visible as what is under
+//! `girpr-test/`.
 //!
 //! Nothing sweeps that root automatically: recognising a leftover as ours
 //! is not a licence to delete everything under the root, which would take
