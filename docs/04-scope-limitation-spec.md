@@ -1,25 +1,33 @@
 # Scope-of-work limitations for `girpr`
 
-**Status: shipped.**
+This document specifies the shipped scope-of-work tier: the path scope and the
+resource ceilings that bound what one `girpr` run may touch. Flag spellings
+and defaults are owned by `--help`; exit-code and `SUMMARY` semantics are
+owned by [machine contracts](girpr/machine-contracts.md). This document states
+the rationale for the tier and the rules the tier contributes; it does not
+restate those contracts.
 
 **Scope:** the `girpr` crate. `gircap` is named because it is the consumer that
 motivated the work, not because anything here changes it. `tools/sync`
 (`girsync`) is named because some of the rules below are specified to match its
-behaviour.
+behaviour, and because glob matching is shared with it through the
+`girpr-filter` crate.
 
 ---
 
-## 1. The problem
+## 1. Why the tier exists
 
 `gircap` writes a self-contained artifact bundle per version pair: a real
 `game/` fixture holding real files for the test-matrix variants, the API
 responses and manifests behind them, every chunk blob, `expected/` ground truth,
 and a `patchmaps/<id>.json` per capture. The bundle can be inspected from
 metadata alone, rebuilt old/new offline (`gircap materialize`), and checked for
-its own integrity (`gircap verify`). What it cannot yet do is **run `girpr
---game-path <artifact>/game` and assert it patches to the new version.**
+its own integrity (`gircap verify`). A consumer check against such a bundle
+runs **`girpr --game-path <artifact>/game` and asserts it patches to the new
+version`** — against a fixture that is a small slice of a whole install.
 
-Pointed at such a fixture, `girpr` does exactly what it is specified to do:
+Pointed at such a fixture without a scope, `girpr` does exactly what it is
+specified to do:
 
 - `girpr_repair_plan::build_plan` builds the work list from the **whole live `game` manifest**
   — every common path in the live pair, and many more across the audio fields;
@@ -30,8 +38,9 @@ Pointed at such a fixture, `girpr` does exactly what it is specified to do:
   not contain**, which for a fixture that small is most of it.
 
 None of that is a bug. It is the correct behaviour of a whole-install patcher
-given a whole-install input, and `gircap` must not shim around it — the fix
-belongs in `girpr`.
+given a whole-install input, and `gircap` must not shim around it — the scope
+belongs in `girpr`, where the whole-install behaviour can be narrowed for one
+run without changing what an unscoped run does.
 
 ### 1.1 Path scope and resource scope
 
@@ -56,16 +65,18 @@ An end-to-end check against a bundle makes the following per-capture assertions:
    assertion that is invisible in a byte count, and the one that actually catches
    a broken reuse path.
 
-**The fetch-set assertion cannot be made from the data plane at all.** `SUMMARY` is
-byte-level by design — that is what makes the byte assertions cheap and
-diffable — and per-chunk request detail exists only as `trace` lines in the log
-file (by default `logs/girpr_<ts>.log` beside the executable in a release build).
-It needs a **request log**: the file's level is set by `--log-file-level trace`
-(the console `--log-level` is a separate filter), then grep it for the ids, or
-make the requests observable another way (a server under test can record them
-itself).
+**The fetch-set assertion cannot be made from the data plane at all.**
+[machine contracts](girpr/machine-contracts.md) ("Chunk requests are not
+reported") owns that statement in full: `SUMMARY` is byte-level by design, and
+per-chunk request detail exists only as `trace` lines in the log file. Asserting
+the fetch set therefore needs a **request log** — the log file's level set by
+`--log-file-level trace` (the console `--log-level` is a separate filter), then
+grepped for the ids — or requests made observable another way, such as a server
+under test recording them itself. (The manual's Logging section owns where the
+log file goes.)
 
 The key-adjacent fact that *is* on the data plane is `local_manifest` (§6):
+[machine contracts](girpr/machine-contracts.md) owns its semantics;
 `unavailable` means `getBuild(local)` could not be served, so the reuse map was
 empty and **no chunk could have been reused at all**. That makes the fetch-set
 assertion vacuously true and explains a `download_bytes` far above the capture's
@@ -106,15 +117,15 @@ A content glob such as `mods/*` hides the files under `mods` but not `mods`
 itself, so an empty `mods` directory is still visible and may be swept; a
 directory is hidden only when the glob matches the directory path itself.
 
-There are ways to make a path invisible to the purge: filter inside the
-purge walk (the classifier takes the scope verdict and returns `Keep` *before*
-the manifest check — the test-facing `classify_purge_path` computes the verdict
-itself, while the walk passes it to `classify_purge_path_visible`), or push every
-hidden path into `server_keep`. The first is the better fit. The classifier is a
-pure function with exhaustive unit tests, and a scope input keeps it one;
-widening `server_keep` grows a `HashSet<String>` to hold a large part of the
-install, turns a pure
-classifier into one that needs an answer computed elsewhere first, and gets the
+A path is made invisible to the purge by filtering inside the purge walk: the
+classifier takes the scope verdict and returns `Keep` *before* the manifest
+check — the test-facing `classify_purge_path` computes the verdict itself,
+while the walk passes it to `classify_purge_path_visible`. The alternative,
+pushing every hidden path into `server_keep`, is not how the shipped purge
+works, and would fit worse: the classifier is a pure function with exhaustive
+unit tests, and a scope input keeps it one; widening `server_keep` grows a
+`HashSet<String>` to hold a large part of the install, turns a pure classifier
+into one that needs an answer computed elsewhere first, and gets the
 emptied-dir sweep wrong for free — an emptied directory has no files left to
 classify.
 
@@ -166,7 +177,7 @@ adjusts.
 **3. Admission wants a different verb.** "Take the first N" / "take the cheapest
 N" is a *selection*, not an *enforcement*. It should be `--first <N>` or
 `--limit <N>`, and a name that says "limit" for a flag that quietly truncates is
-its own hazard. Deferred (§8).
+its own hazard. Admission is not shipped; it is listed in §8.
 
 Enforcement points are not interchangeable:
 
