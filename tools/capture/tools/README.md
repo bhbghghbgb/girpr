@@ -14,11 +14,11 @@ reading bundles and, for the probe driver, running the `gircap` binary.
 | `bundle_differ.py` | **the instrument.** normalises a bundle and compares two of them, file-set first then byte-for-byte |
 | `case_coverage.py` | the instrument behind [the spec's matrix and class section](../../../docs/gircap/spec.md#41-matrix-not-a-single-file): the class population, what the in-place repair would do with each captured file, and the candidate ranking. It carries **both** class sets so they can be compared, and it is gated against the artifact by `tests/case_coverage.rs` |
 | `mutation_control.py` | proves the instrument: injects the kinds of change this tool's output has actually been through, and requires them all to be caught |
-| `search.py` | the divide-and-conquer that finds which commits moved the output |
+| `search.py` | the divide-and-conquer that finds which commits moved the output; it finds `probe.ps1` and `bundle_differ.py` beside itself |
 | `probe.ps1` | build one commit, capture it and fingerprint the result; rejects it if the captures disagree |
 | `zz_probe.rs` | the capture driver, copied into `tests/` by `probe.ps1` |
-| `zz_probe_arm.rs` | the same, plus the mock arming that produces degraded inputs |
-| `mockpatch.py` | teaches the loopback mock to misbehave; anchored, refuses to half-apply |
+| `zz_probe_arm.rs` | the same, plus the mock arming that produces degraded inputs. **Broken against the current mock** (below) |
+| `mockpatch.py` | teaches the loopback mock to misbehave; anchored, refuses to half-apply. **Broken against the current mock** (below) |
 
 ## What checks each file
 
@@ -62,6 +62,126 @@ python tools/capture/tools/bundle_differ.py fingerprint <bundle> --digest-gz
 Set `GIRCAP_PROBE_HOME` to choose the scratch root; it defaults to
 `%TEMP%\gircap-probe`. A `git worktree` and a shared `CARGO_TARGET_DIR` live
 under it, which is what keeps a rebuild cheap.
+
+### `bundle_differ.py`
+
+Modes are `fingerprint` and `save` (one bundle: the first path, plus `--out`
+to write the fingerprint to a directory) and `diff` (two fingerprints: both
+paths). A path that is not itself a bundle is searched for the directory
+holding `MANIFEST.json`.
+
+| flag | meaning |
+|---|---|
+| `--out <dir>` | with `fingerprint`/`save`, write the fingerprint files under this directory |
+| `--out-root <dir>` | the `--out` root recorded in the bundle, scrubbed as run-local; defaults to the bundle path given |
+| `--strict` | fail when `MANIFEST.json` or `verify/checksums.json` matched no exemption row |
+| `--raw` | fingerprint without normalisation (`.gz` payloads are still decompressed, unless `--digest-gz`) |
+| `--digest-gz` | compare `.gz` files by a digest of their compressed bytes instead of their decompressed payloads |
+| `--limit <n>` | with `diff`, how many changed files get a byte-level detail account (default 40) |
+
+Success exits `0`; a missing bundle and a `--strict` miss stop with a message
+instead of a fingerprint.
+
+### `case_coverage.py`
+
+```
+python tools/capture/tools/case_coverage.py <bundle-dir> [--section population|outcome|ranking|all] [--json]
+```
+
+`--section` selects one of the three sections or all of them (the default).
+`--json` prints the population and outcome sections as JSON for the gate;
+ranking is printed as text only. The population and ranking sections read
+the manifests the bundle carries for its two tags (`7.0.0` and `7.1.0` as
+the script names them); the outcome section reads `patchmaps/`. A directory
+with no `MANIFEST.json` exits `1` naming it; otherwise the exit is `0`.
+
+### `probe.ps1`
+
+Builds one commit in a detached worktree under the probe home, captures it
+twice through the copied probe test, fingerprints both captures, and caches
+the fingerprint only when they agree. It invokes `git`, `cargo` (a release
+build of the `gircap` tests, then the probe under nextest), and `python`, so
+all four must be on `PATH`. `CARGO_TARGET_DIR` is set to `<home>\target` for
+the run, so dependencies compile once across commits.
+
+| parameter | meaning |
+|---|---|
+| `-Commit <sha>` | required; the commit to probe, checked out detached in the worktree |
+| `-Profile <name>` | cache label (default `default`); `gzip512` also passes `--gzip-threshold 512` to the capture, every other name only labels the cache and logs |
+| `-Arm <spec>` | arm the mock for a degraded-input profile: `fail\|<needle>\|<status>\|<body>\|<times>` or `body\|<needle>\|<body>\|<times>` (see the broken-armed note below) |
+| `-NoCache` | ignore a cached fingerprint for this commit and probe it again |
+
+Prints `OK <short-sha>` and exits `0` on success, `CACHED <short-sha>` and
+exits `0` when a fingerprint for the profile already exists and `-NoCache`
+was not given. Failures are the last word on stdout, with the exit code:
+
+| exit | word | meaning |
+|---|---|---|
+| `7` | `MOCKPATCH-FAIL` | `mockpatch.py` refused to patch the mock for an `-Arm` run |
+| `2` | `BUILD-FAIL` | the release test build failed |
+| `3` | `CAPTURE-FAIL` | the probe test failed |
+| `6` | `NONDETERMINISTIC` | the two captures of the one commit disagree after normalisation; nothing is cached |
+
+Fingerprints land in `<home>\fp\<profile>\<short-sha>` with a
+`<short-sha>.done` marker beside them; captures in `<home>\caps\...` and the
+run log in `<home>\log\<profile>-<short-sha>.txt`.
+
+### `search.py`
+
+```
+python tools/capture/tools/search.py [--repo <path>] [--since <sha>] [--profile <name>]
+```
+
+`--repo` defaults to the repository root resolved from this script's own
+path; `--since` is the baseline commit, included as index 0 (the default is
+the first commit that ever touched `tools/capture/src`); `--profile`
+(default `default`) is handed to `probe.ps1`. No copy step is needed to
+probe: `search.py` runs the `probe.ps1` beside itself, and diffs with the
+`bundle_differ.py` beside itself. Progress and boundaries persist in
+`<home>\search-state.json`, so a re-run resumes from cached fingerprints. A
+failed probe, a missing fingerprint, or a differ that keeps failing stops
+the search with a message rather than a boundary list.
+
+### `mutation_control.py`
+
+Hand-run proof of the differ. It needs a cached `default`-profile
+fingerprint under the probe home for the commit named by
+`GIRCAP_MUTATION_SRC` (default `HEAD`; only its first seven characters name
+the fingerprint directory), so probe that commit first. It exits `0` only
+when every mutation is caught and the unmutated copy reads identical; any
+miss, or a broken negative control, exits `1`. With no fingerprint cached it
+stops with a message naming the probe command that produces one.
+
+### The armed path is broken
+
+`mockpatch.py` (invoked as `python tools/capture/tools/mockpatch.py
+<file>...`, printing `<file>: patched` or `already patched` per file) and
+the `-Arm` profiles built on it do not work against the current mock, and
+are not coverage: the patcher targets the test shim
+`tools/capture/tests/common/mod.rs`, whose anchors it no longer finds
+anywhere, so it refuses and `probe.ps1` exits `7`; the arming probe
+additionally calls mock methods the current mock does not provide. The
+differ document states the same status and why. Until the patcher and
+`zz_probe_arm.rs` are repointed at the live mock in
+`tools/capture/test-support/src/server.rs`, an `-Arm` run produces no
+capture.
+
+### Environment
+
+The probe home variable is read by `probe.ps1`, `search.py` and
+`mutation_control.py`; the rest are read by the copied probe tests
+(`zz_probe.rs`, and `zz_probe_arm.rs` where noted). `probe.ps1` sets the
+`GIRCAP_PROBE_*` values itself for the runs it drives.
+
+| variable | meaning |
+|---|---|
+| `GIRCAP_PROBE_HOME` | scratch root: worktree, target dir, captures, fingerprints, logs, search state (default `%TEMP%\gircap-probe`) |
+| `GIRCAP_PROBE_OUT` | required by the probe tests: directory the captures are written into |
+| `GIRCAP_PROBE_N` | number of captures per probe; the probe tests default to `1` when unset, and `probe.ps1` always sets `2` |
+| `GIRCAP_PROBE_ARGS` | extra capture flags, space-separated (how `gzip512` passes its threshold) |
+| `GIRCAP_PROBE_ARM` | armed probe only: the `-Arm` spec; the first non-empty `;`-separated entry is used |
+| `GIRCAP_PROBE_ALLOW_FAIL` | presence (any value) lets a capture exit non-zero without failing the probe; `probe.ps1` sets it only for `-Arm` runs |
+| `GIRCAP_MUTATION_SRC` | `mutation_control.py` only: commit whose cached fingerprint is mutated (default `HEAD`) |
 
 ## The rules that make it mean something
 

@@ -344,16 +344,13 @@ takes a target-directory lock — so this is deliberately serial.
 
 ## 10. Reproducing it
 
-```powershell
-# one commit
-pwsh -File tools/capture/tools/probe.ps1 -Commit <sha> -Profile default
-
-# the whole history (caches; safe to re-run, safe to interrupt)
-python tools/capture/tools/search.py
-
-# prove the differ still works - run this after any edit to bundle_differ.py
-python tools/capture/tools/mutation_control.py
-```
+How to run every tool in this directory — invocations, flags, environment
+variables, exit codes and preconditions — is owned by
+[the bundle differ manual](../../tools/capture/tools/README.md#running-it),
+which states them once; this document does not restate them. The one local
+rule worth repeating here is the proof obligation: after any edit to
+`bundle_differ.py`, run `mutation_control.py` (§4) before trusting a result
+from it.
 
 The driver checks out each commit in a `git worktree`, copies in the probe, and
 leaves the build cache alone. No packet leaves the host: the mock is the only
