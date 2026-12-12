@@ -57,7 +57,9 @@ python tools/capture/tools/bundle_differ.py fingerprint <bundle> --digest-gz
 ```
 
 `mutation_control.py` mutates the fingerprint of the commit named by
-`GIRCAP_MUTATION_SRC` (default `HEAD`), so probe that commit first.
+`GIRCAP_MUTATION_SRC` — its first seven characters name the fingerprint
+directory, so set it to a probed commit's sha and probe that commit first
+(the `HEAD` default names no fingerprint a probe creates).
 
 Set `GIRCAP_PROBE_HOME` to choose the scratch root; it defaults to
 `%TEMP%\gircap-probe`. A `git worktree` and a shared `CARGO_TARGET_DIR` live
@@ -146,8 +148,9 @@ the search with a message rather than a boundary list.
 
 Hand-run proof of the differ. It needs a cached `default`-profile
 fingerprint under the probe home for the commit named by
-`GIRCAP_MUTATION_SRC` (default `HEAD`; only its first seven characters name
-the fingerprint directory), so probe that commit first. It exits `0` only
+`GIRCAP_MUTATION_SRC` (its first seven characters name the fingerprint
+directory, so set it to a probed commit's sha and probe that commit first;
+the `HEAD` default names no fingerprint a probe creates). It exits `0` only
 when every mutation is caught and the unmutated copy reads identical; any
 miss, or a broken negative control, exits `1`. With no fingerprint cached it
 stops with a message naming the probe command that produces one.
@@ -181,7 +184,7 @@ The probe home variable is read by `probe.ps1`, `search.py` and
 | `GIRCAP_PROBE_ARGS` | extra capture flags, space-separated (how `gzip512` passes its threshold) |
 | `GIRCAP_PROBE_ARM` | armed probe only: the `-Arm` spec; the first non-empty `;`-separated entry is used |
 | `GIRCAP_PROBE_ALLOW_FAIL` | presence (any value) lets a capture exit non-zero without failing the probe; `probe.ps1` sets it only for `-Arm` runs |
-| `GIRCAP_MUTATION_SRC` | `mutation_control.py` only: commit whose cached fingerprint is mutated (default `HEAD`) |
+| `GIRCAP_MUTATION_SRC` | `mutation_control.py` only: commit whose cached fingerprint is mutated (default `HEAD`, which names no probed fingerprint — set it to a probed commit's sha) |
 
 ## The rules that make it mean something
 

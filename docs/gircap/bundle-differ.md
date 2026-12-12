@@ -148,9 +148,11 @@ binary and this catches drift *across* commits; the two mechanisms are
 complementary — neither replaces the other.
 
 The exemption list **must match something**, or the comparison fails rather than
-quietly comparing nothing: the gate asserts every blank matched, and the
-Python differ's `--strict` asserts at least one row was blanked in each of
-`MANIFEST.json` and `verify/checksums.json`.
+quietly comparing nothing: the gate asserts its derived-row, number and prose
+blanks matched (its `tool_argv_raw` blank is not asserted — a missing field is
+left unchanged for `schema.rs` to pin), and the Python differ's `--strict`
+asserts at least one row was blanked in each of `MANIFEST.json` and
+`verify/checksums.json`.
 
 ### A note on `encoding: gzip`
 
