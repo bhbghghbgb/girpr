@@ -44,8 +44,6 @@ path = "tests/reporting.rs"
 
 [dependencies]
 clap = { workspace = true, features = ["derive"] }
-# The log-file and log-level policy, shared with the repair binary and with
-# `gircap`.
 # `json` supplies the file layer's formatter in the shared subscriber stack;
 # this tool already enables the same feature on its own tracing-subscriber dep.
 girpr-log = { path = "../../crates/log", features = ["json"] }
@@ -129,10 +127,6 @@ serde_json = { workspace = true }
 # than spawning the binary, so a mutual-exclusion table can be stated exhaustively
 # for the price of a table. Same crate the lib already uses, so it costs no build.
 clap = { workspace = true, features = ["derive"] }
-# The scratch-directory helper, shared with the repair binary and with
-# `gircap`: one name, one construction and one cleanup for every test in the
-# workspace. A dev-dependency, because nothing that ships creates a scratch
-# directory.
 girpr-tempdir = { path = "../../crates/tempdir" }
 # The unit tests build scratch directories with tempfile directly.
 tempfile = { workspace = true }

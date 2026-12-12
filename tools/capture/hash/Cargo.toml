@@ -44,6 +44,4 @@ thiserror = { workspace = true }
 [dev-dependencies]
 # The `Encoding` wire-spelling test serialises a value.
 serde_json = { workspace = true }
-# The scratch-directory helper, shared with the repair binary and girsync, so
-# the tree a test writes into is named and removed the same way everywhere.
 girpr-tempdir = { path = "../../../crates/tempdir" }

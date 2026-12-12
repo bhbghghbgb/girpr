@@ -36,6 +36,4 @@ girpr-filter = { path = "../../../crates/filter" }
 girpr-fs-identity = { path = "../../../crates/fs-identity" }
 
 [dev-dependencies]
-# The leaves' own unit tests build fixture trees with the workspace's one
-# scratch-directory helper.
 girpr-tempdir = { path = "../../../crates/tempdir" }
