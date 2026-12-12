@@ -3,7 +3,7 @@
 The shape of the crate: where its module map lives, its dependencies, its
 style constraints, how its tests are layered, and the risks worth knowing.
 Companions: [`spec.md`](spec.md) (what),
-[`01-artifact-schema.md`](../../tools/capture/docs/01-artifact-schema.md) (the bytes),
+[`artifact-schema.md`](artifact-schema.md) (the bytes),
 [`03-design-notes.md`](../../tools/capture/docs/03-design-notes.md) (why the awkward parts are the way
 they are).
 
@@ -262,7 +262,7 @@ nobody mistakes them for tidying.
 | | why |
 |---|---|
 | Renaming, renumbering or removing **A1–A23** | the vocabulary is spec'd at [the spec's invariants section](spec.md#6-invariants-asserted-in-verifyselfcheckjson). The ids are a published contract: `girpr`'s `artifact_repair_bridge` and any recorded bundle refer to them. |
-| Changing `SCHEMA_VERSION` or any document's required fields | [`01-artifact-schema.md`](../../tools/capture/docs/01-artifact-schema.md); a reader must reject an unknown value rather than guess. |
+| Changing `SCHEMA_VERSION` or any document's required fields | [`artifact-schema.md`](artifact-schema.md); a reader must reject an unknown value rather than guess. |
 | Any dependency on `girpr`, or a `Command` against its binary | the independence invariant, spec §2. A grep over `tools/capture/src/` must keep returning doc comments only. |
 | Turning on `clippy::pedantic` crate-wide | clippy is clean today on the default lints, which is worth preserving. Enabling pedantic in one commit rewrites the whole crate. If wanted, adopt lint groups one at a time. |
 | Release-profile tuning (LTO, `codegen-units`, `panic=abort`) | untested for a tool whose output *is* a fixture, and the perf headroom is in the algorithms, not in codegen. |

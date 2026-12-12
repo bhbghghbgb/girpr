@@ -411,7 +411,7 @@ impl BlobProps {
     /// decided from the compressed bytes, and the two decode-dependent keys are
     /// `false` because the decode was attempted and did not produce a file. This
     /// is the spec's row shape (`docs/gircap/spec.md` §4.2 and
-    /// `docs/01-artifact-schema.md`), and the same shape a framed blob whose
+    /// `docs/gircap/artifact-schema.md`), and the same shape a framed blob whose
     /// decode fails gets from `BlobProps::assemble`.
     pub fn undecodable(raw: &[u8], chunk: &SophonChunk, why: String) -> BlobProps {
         Self::undecodable_from_digests(hash::md5_sha256(raw), chunk, why)
@@ -978,7 +978,7 @@ mod tests {
                 "unknown_field6",
                 "verified",
             ],
-            "docs/01-artifact-schema.md §12: the four checks, the decode reason, \
+            "docs/gircap/artifact-schema.md §12: the four checks, the decode reason, \
              and version 3's fetch/partial/measurement evidence"
         );
         assert_eq!(

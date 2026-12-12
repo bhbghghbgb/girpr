@@ -1206,7 +1206,7 @@ fn the_map_carries_the_field_names_the_schema_doc_lists() {
             "schema_version",
             "totals",
         ],
-        "docs/01-artifact-schema.md §13"
+        "docs/gircap/artifact-schema.md §13"
     );
     let entry = &v["plan"][0];
     let mut ek: Vec<&str> = entry

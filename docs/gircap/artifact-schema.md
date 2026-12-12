@@ -958,7 +958,7 @@ A chunk's URL is `…/chunks/<series>/<build_id>/<16hex>_<32hex>`, so the build 
 is **where the bytes live**, not a label on them. The same chunk id under the
 other build's prefix answers `404` with an `application/xml` `NoSuchKey` body
 (measured against `autopatchhk.yuanshen.com`, `Server: AliyunOSS`) — see
-[`spec.md` §3.7](../../../docs/gircap/spec.md). `tag` does not determine `build_id`: different tags can
+[`spec.md` §3.7](spec.md). `tag` does not determine `build_id`: different tags can
 map to different build ids over time, so a consumer that has to build a chunk URL,
 or decide whether an observed request was namespaced correctly, cannot derive it
 from the tag.
@@ -1128,7 +1128,7 @@ whose two sides are deliberately byte-identical.
 > manifest and would fetch the entire game. Point it at a **copy** of `game/` and
 > name one capture per run with `--include` (`removed` takes
 > `--purge-only --include` instead). See
-> [`spec.md` §8](../../../docs/gircap/spec.md#8-consuming-the-bundle-with-girpr) for the
+> [`spec.md` §8](spec.md#8-consuming-the-bundle-with-girpr) for the
 > procedure and the per-capture figures.
 
 ## 15. `verify/checksums.json`
@@ -1187,7 +1187,7 @@ The count is safe, because no file appears or disappears between the passes.
 ## 16. `verify/selfcheck.json`
 
 The A-ID vocabulary itself is owned by
-[the spec's invariants section](../../../docs/gircap/spec.md#6-invariants-asserted-in-verifyselfcheckjson);
+[the spec's invariants section](spec.md#6-invariants-asserted-in-verifyselfcheckjson);
 this section describes only the on-disk shape of a row and which ids a capture
 may record.
 

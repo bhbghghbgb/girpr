@@ -46,7 +46,7 @@ Every flag and its default, and what each exit code means, are in
 | | |
 |---|---|
 | [`docs/gircap/spec.md`](../../docs/gircap/spec.md) | what it captures, from where, and the invariants it asserts |
-| [`docs/01-artifact-schema.md`](docs/01-artifact-schema.md) | the bundle's byte layout and every field of every document |
+| [`docs/gircap/artifact-schema.md`](../../docs/gircap/artifact-schema.md) | the bundle's byte layout and every field of every document |
 | [`docs/gircap/implementation.md`](../../docs/gircap/implementation.md) | the crate's shape, its test strategy and its risks |
 | [`docs/03-design-notes.md`](docs/03-design-notes.md) | why the awkward parts are the way they are |
 | [`docs/04-bundle-differ.md`](docs/04-bundle-differ.md) | the cross-commit bundle comparison, and what it can and cannot see |
@@ -99,7 +99,7 @@ makes a bundle a **cache of the live world** rather than a build output.
 `artifacts/<biz>/<old_tag>__<new_tag>/<capture_id>/`. The directory is gitignored:
 bundles are large and regenerable, so they belong on disk, not in history.
 The full tree and the role of each file are in
-[the artifact schema](docs/01-artifact-schema.md); the served `*.manifest.zst`
+[the artifact schema](../../docs/gircap/artifact-schema.md); the served `*.manifest.zst`
 archives are the only manifests fetched, alongside their decoded copies and
 `.meta.json` / `.paths.tsv` sidecars. **This is the project location**: anything a
 test or another tool is expected to rely on lives here.
@@ -137,7 +137,7 @@ difference between a quick loop and a slow one.
 
 **Compatibility.** Every document carries a `schema_version`; the current value,
 the fields it makes required and the pointer to the code constant that owns the
-value are in [the artifact schema](docs/01-artifact-schema.md). A reader should
+value are in [the artifact schema](../../docs/gircap/artifact-schema.md). A reader should
 reject an unknown value rather than guess, and an older bundle is re-captured
 rather than read with a default substituted for what nobody recorded. `verify`
 reports what it cannot re-derive instead of refusing, so a bundle whose
@@ -152,7 +152,7 @@ bundle whose selfcheck does not pass is not a fixture: re-capture it.
 Complete. A live `capture` fetches and verifies the `game` manifests for the
 pair, diffs them, writes the API responses and generated measurements, and
 assembles a complete artifact. What each directory holds, and every field in it,
-are in [the artifact schema](docs/01-artifact-schema.md); what the capture
+are in [the artifact schema](../../docs/gircap/artifact-schema.md); what the capture
 asserts and why are in [the spec](../../docs/gircap/spec.md). The commands are `capture`,
 `verify`, `materialize` and `list`.
 

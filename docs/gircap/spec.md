@@ -158,7 +158,7 @@ with the volatile fields named (`RequestId`, `HostId`, `Key`, and the body lengt
 that follows from `Key`), an explicit `error` flag, and a `retryable` flag
 **derived from the tool's own retry policy** — so the policy is readable from the
 artifact and not only from the fetcher. See
-[`01-artifact-schema.md` §5a](../../tools/capture/docs/01-artifact-schema.md).
+[`artifact-schema.md` §5a](artifact-schema.md).
 
 ### 3.4 Version pair *(measured)*
 
@@ -1263,7 +1263,7 @@ patchmaps; `added` contributes its whole-file download cost.
 | `--audio` default | **`en-us`** — launchable default, and it widens the selection pool | §4.3 |
 | `--per-class` default | **1** | §4.1 |
 | per-class variants | **no individual flags** — the matrix is the interface | §4.1 |
-| `schema_version` | the artifact schema owns the current value and the fields it makes required, and points at the crate's `SCHEMA_VERSION`; a bump is a deliberate decision, not a default | [`01-artifact-schema.md`](../../tools/capture/docs/01-artifact-schema.md) |
+| `schema_version` | the artifact schema owns the current value and the fields it makes required, and points at the crate's `SCHEMA_VERSION`; a bump is a deliberate decision, not a default | [`artifact-schema.md`](artifact-schema.md) |
 | commit discipline | **one commit per change, each with its own gate result in the message** | [`implementation.md`](implementation.md) §0 |
 
 ---

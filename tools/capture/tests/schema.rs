@@ -616,7 +616,7 @@ fn the_request_log_is_one_json_object_per_line_in_sequence_order(b: &Path) {
     );
 }
 /// The one-sided captures carry a plan, totals and expectations - the shapes
-/// `01-artifact-schema.md` §13 promises.
+/// `docs/gircap/artifact-schema.md` §13 promises.
 ///
 /// This exists because three documents state the shape and the writer is a
 /// fourth: nothing checked that they agreed. `added` in particular must carry a

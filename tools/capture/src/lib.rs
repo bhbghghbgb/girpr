@@ -92,7 +92,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The artifact schema version stamped on every machine-readable document.
 ///
 /// A reader must reject an unknown value rather than guess
-/// (`tools/capture/docs/01-artifact-schema.md`). It is bumped only for a breaking change to
+/// (`docs/gircap/artifact-schema.md`). It is bumped only for a breaking change to
 /// the bundle's byte layout. That document owns the version history — what each
 /// version dropped or added and why an older bundle is refused — and the
 /// field-by-field layout this value stamps.
