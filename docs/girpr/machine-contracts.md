@@ -14,8 +14,8 @@ here rather than restate the semantics.
   then zero or more `PROGRESS …` ticks (a single periodic ticker), then
   `SUMMARY total=… skipped=… repaired=… failed=… download_bytes=… deleted_extra_bytes=… exit=…`
   last. No phase emits `SUMMARY`; only the caller does, once, and a run that
-  fails fatally prints `FATAL` instead and has no `SUMMARY` (see the action graph in
-  [development](development.md)).
+  fails fatally prints `FATAL` instead and has no `SUMMARY` (see the whole-run
+  diagram in the [repair-flow atlas](../../REPAIR_FLOW.md)).
   `--output json` emits the same records in the same order as NDJSON objects,
   each carrying an `event` name.
   `PROGRESS total=` and `SUMMARY total=` are the **same public `total`**: every unit the

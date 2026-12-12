@@ -253,7 +253,10 @@ flowchart TD
 ## 3. L1 — The whole run in one picture: two halves, all stages
 
 Order: `repair::run` (`src/repair/mod.rs`), `plan_phase` (`src/repair/plan.rs`),
-`execute_phase` (`src/repair/execute.rs`). Contract: `README.md`.
+`execute_phase` (`src/repair/execute.rs`). Values (exits, `SUMMARY` keys):
+`docs/girpr/machine-contracts.md` (machine contracts). This is the single
+whole-run diagram for the tree; other documents point here rather than
+restating it.
 
 ```mermaid
 flowchart TD

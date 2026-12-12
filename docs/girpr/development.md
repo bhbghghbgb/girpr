@@ -1,6 +1,6 @@
 # girpr development
 
-Developer/agent companion to the [`girpr` operator manual](../../README.md). This document owns the entry-point map, the action graph and the testing mechanics that used to sit in the manual's developer section. Machine-contract semantics live in [machine contracts](machine-contracts.md); the fast-resume record format lives in [fast resume](fast-resume.md). The workspace document index is [`docs/README.md`](../README.md).
+Developer/agent companion to the [`girpr` operator manual](../../README.md). This document owns the entry-point map and the testing mechanics that used to sit in the manual's developer section. Machine-contract semantics live in [machine contracts](machine-contracts.md); the fast-resume record format lives in [fast resume](fast-resume.md). The workspace document index is [`docs/README.md`](../README.md).
 
 ## Orientation
 
@@ -123,52 +123,14 @@ diagrams connect.
 
 ## Action graph
 
-**Action graph** — what one `repair::run(ctx)` does:
-
-```mermaid
-flowchart TD
-    A["parse Args<br/>cli.rs: validate jobs, audio, globs, ceilings → RunCtx"] --> B["metadata::fetch<br/>config.ini game_version (last-match-wins)<br/>ignore + blacklist files<br/>getGameConfigs → getGameBranches<br/>→ getBuild(latest) → getBuild(local, best-effort)"]
-    B -->|FILE mode| X1["exit 1 (usage)"]
-    B -->|retcode/http fail| X2["exit 2 (metadata)"]
-    B --> C["print REPORT to stdout+log<br/>local vs latest + API fields"]
-    C --> D["phases::manifest::fetch_latest<br/>drop ignores + unselected audio<br/>fetch + zstd + MD5 + protobuf<br/>+ local_reuse_map"]
-    D -->|manifest bad| X2
-    D --> E["girpr_repair_plan::build_plan: sort, dedup, blacklist-filter, scope-filter<br/>+ purge plan (+ persistent plan under --with-persistent)"]
-    E --> E2{"any ceiling requested?"}
-    E2 --> F{"purge-before?"}
-    E2 -->|over a ceiling| X4["exit 5 — nothing written<br/>SUMMARY limited=1"]
-    E2 -->|"--print-plan"| P["emit PLAN … (+ --plan-out JSON)<br/>exit 0, install untouched"]
-    E -->|"--scan"| SCAN["scan::scan_plan: one read per planned file<br/>download estimate for the resolved write path + damaged chunks"]
-    SCAN --> E2
-    F -->|yes, not check-only| G["purge::plan_purge → apply_purge<br/>count → deleted_extra_bytes"]
-    F -->|no| H{"check-only?"}
-    G --> H
-    H -->|yes| I["unit executor (Purpose::Check): base-file checks plus per-item<br/>persistent checks in one window, warnings in plan order<br/>exit 0 clean / 4 damaged — no writes, no lock"]
-    H -->|no| J{"--purge-only?"}
-    J -->|yes| MP["post::run, no unit window<br/>cleanup + post-phase<br/>exit 0, config.ini not bumped"]
-    J -->|no| J2["unit executor (Purpose::Repair): ONE bounded ≤jobs window<br/>persistent-asset units + base-file units, one progress ticker<br/>run limits installed once before the window"]
-    J2 --> JP["persistent-asset unit: hotfix_is_intact → skip,<br/>else download + gate → atomic publish → mandatory re-read"]
-    J2 -->|base-file units| J1
-    subgraph perfile ["one base-file unit — verify → repair → reverify"]
-        J1["scan: ONE read → whole-file MD5,<br/>which chunks are already correct,<br/>which reuse sources are intact"] --> J1b{"size+MD5 match?"}
-        J1b -->|yes| J9["skip (counted as verified)"]
-        J1b -->|no| J2a["stage the bytes that must MOVE inside the file<br/>(RAM tier) — else pick the salvage order"]
-        J2a --> J3["write only the WRONG chunks:<br/>staged copy, or download → zstd (streamed)<br/>→ write at offset, MD5 when the stream ends"]
-        J3 --> J5["final whole-file MD5 gates"]
-        J5 -->|mismatch| J5b["redo only the chunks the verdicts name"]
-        J5b --> J5
-        J5 -->|ok| J3b["in place: done, no _tmp<br/>temp: rename _tmp → final"]
-        J5 -->|mismatch after the retry budget| J4["count failed, continue"]
-        J2a -->|"the target cannot be opened"| J2b["write it the temp way<br/>(the target is never modified)"]
-    end
-    J2 --> K{"any failed?"}
-    K -->|yes| L["SUMMARY with failed>0<br/>exit 3 (skip post-phase)"]
-    J2 -->|"a byte ceiling hit mid-flight"| X5["SUMMARY stopped=--max-download-bytes\|--max-write-bytes<br/>exit 5, the next run re-verifies"]
-    K -->|no| M["post::run (skipped when readonly)<br/>audio cache→res move → purge-after?<br/>→ persistent mirrors + markers → config.ini bump"]
-    M -->|"delete ceiling hit"| X6["SUMMARY stopped=--max-delete-bytes<br/>exit 5, that pass deleted nothing"]
-    M -->|write fails| X3["FATAL, exit 3 (no SUMMARY)"]
-    M --> N["SUMMARY to stdout+log<br/>exit 0"]
-```
+One `repair::run(ctx)` is two halves: a read-only plan half, then a
+write-capable execute half. The whole-run diagram — both halves and every
+stage between them — is owned by the repair-flow atlas
+([`REPAIR_FLOW.md`](../../REPAIR_FLOW.md), "The whole run in one picture:
+two halves, all stages"); the "`plan_phase` in full" and "`execute_phase`
+in full" diagrams there detail the phase glue this document's entry-point
+table names, and its per-file diagram details one base-file unit. This
+document does not restate the graph.
 
 ## Build checks and workspace hygiene
 
