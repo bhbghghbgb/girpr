@@ -1,11 +1,14 @@
-# Repair spec - Rust implementation plan - `girpr` v1 (GI low-disk repair patcher)
+# Rust implementation for `girpr`
 
-Implements [`docs/02`](02-repair-chunk-spec.md). Findings:
-[`docs/01`](01-repair-findings-and-verdict.md), which also owns the citation convention for
-reference-project claims in this series.
+This document describes how the shipped `girpr` binary maps the repair chunk
+spec to Rust modules and code. It implements
+[`docs/02`](02-repair-chunk-spec.md); the launcher evidence behind the spec is
+[`docs/01`](01-repair-findings-and-verdict.md), which owns the reference-project
+verdict claims for this series.
 
-The `repair-` prefix on the repair-spec documents is load-bearing: this file, the spec
-and the findings are one series describing the whole-install repair patcher.
+This document is third in the repair-spec series — findings, then the chunk
+spec, then this Rust implementation — describing the whole-install repair
+patcher as one argument.
 [`docs/04-scope-limitation-spec.md`](04-scope-limitation-spec.md) is a separate
 tier and does not amend that series.
 
@@ -16,38 +19,41 @@ one command split into phases — the coordinator (`mod.rs`) owns phase order an
 the exit-code contract, the submodules own the work.
 
 The crate and module map — every workspace crate, what it owns and its defining
-symbols — is the entry-point table in [`README.md`](../README.md) ("Entry
-points", under "For developers / AI agents — read this first"); workspace
-membership itself is `Cargo.toml`'s `members` list. This plan does not restate
-that map: the sections below name the owning crate or module for each decision
-they specify (for example §7.1), and the table is where a new or moved crate is
-registered.
+symbols — is the entry-point table in
+[development](girpr/development.md) ("Entry points"); workspace
+membership itself is `Cargo.toml`'s `members` list. This document does not
+restate that map: the sections below name the owning crate or module for each
+decision they specify (for example §7.1), and the table is where a new or moved
+crate is registered.
 
 The Sophon types in `crates/proto/src/generated.rs` are committed
-prost-build output for `proto/Sophon.proto`, guarded by a drift test in
-`crates/proto/tests/generated_surface.rs`; there is no build script and no
-system protobuf is needed. No SQLite, no GUI, no speed limiter.
+prost-build output for `proto/Sophon.proto` in the same crate, guarded by a
+drift test in `crates/proto/tests/generated_surface.rs`; there is no build
+script and no system protobuf is needed. No SQLite, no GUI, no speed limiter.
 
 ## 2. CLI
 
-The flag list, every default and every value rule are owned by README's flag
-table and "Machine contracts" ([`README.md`](../README.md)); this plan does not
-restate them. The path scope, the byte ceilings, `--fail-fast`, `--purge-only`,
-`--print-plan`/`--plan-out` and the endpoint overrides are
+Flag spellings, defaults and value rules are owned by `--help` (`src/cli.rs`,
+pinned in `tests/cmd/help.trycmd`); the operator manual
+([`README.md`](../README.md)) indexes the flags by purpose, and
+[machine contracts](girpr/machine-contracts.md) owns the exit-code and
+`SUMMARY` semantics. This document does not restate them. The path scope, the
+byte ceilings, `--fail-fast`, `--purge-only`, `--print-plan`/`--plan-out` and
+the endpoint overrides are
 [`docs/04`](04-scope-limitation-spec.md)'s tier.
 
 Inside one file the ordered/overlapping tiers and the temp path
 write sequentially; the disjoint staged tier overlaps up to `--chunk-window`
 chunk fetches. The algorithm is [`docs/02`](02-repair-chunk-spec.md) §Step 6;
-README owns the flag and its default.
+`--help` owns the flag and its default.
 
-README's "Machine contracts" owns the numeric exit-code assignment and the
-record stream; the plan needs only the control-flow split, drawn in
-[`REPAIR_FLOW.md`](../REPAIR_FLOW.md) §2 ("L0 — Exit-code decision map"): fatal
-errors carry their class via `config::RunFailure` at the raise site (`Err` →
-`FATAL` only, no `SUMMARY`); per-file verify failures are counted instead
-(`Ok(summary, 3)` with `SUMMARY`, post-phase skipped so `config.ini` is not
-bumped while damaged).
+[machine contracts](girpr/machine-contracts.md) owns the numeric exit-code
+assignment and the record stream; this document needs only the control-flow
+split, drawn in [`REPAIR_FLOW.md`](../REPAIR_FLOW.md) §2 ("L0 — Exit-code
+decision map"): fatal errors carry their class via `config::RunFailure` at the
+raise site (`Err` → `FATAL` only, no `SUMMARY`); per-file verify failures are
+counted instead (`Ok(summary, 3)` with `SUMMARY`, post-phase skipped so
+`config.ini` is not bumped while damaged).
 
 ## 3. Key flows → code mapping
 
@@ -62,16 +68,18 @@ bumped while damaged).
 | Exact plan figures (`--scan`) | `repair::scan::scan_plan` — reads each planned file, parallel over `jobs`, giving the download estimate and the damaged-chunk count (4) | — |
 | Deprecated-file list (fetched in the plan phase, per-launcher `channel`/`sub_channel`) | `hyp::HypClient::deprecated_files` → `hyp_url(api, with_channel)` (2.6) | Starward |
 | Files-cleanup before | `repair::purge::plan_purge` → `apply_purge` when `--purge-before` (5) → `deleted_extra_bytes` | Collapse-handling (`GetUnusedFileInfoList` parity) |
-| Single-writer lock | `girpr_lock::Lock::acquire` — an OS advisory lock on `{game_dir}/girpr.lock` at the root of the canonical game dir, so every process computes the same path; a live lock refuses the run with exit 3 (5, taken in the execute phase) | — |
+| Single-writer lock | `girpr_lock::Lock::acquire` — an OS advisory lock on `{game_dir}/girpr.lock` at the root of the canonical game dir, so every process computes the same path; a live lock refuses the run before any unit write (5, taken in the execute phase) | — |
 | One heterogeneous unit executor | `repair::jobs::run_units` — persistent-asset units (`persistent_exec::download_one`) and base-file units (`file::repair_one_file`) in one bounded `--jobs` window with one ticker; a base unit does one scan (whole-file MD5 + per-chunk verdicts) → stage the bytes that must move → write only the wrong chunks: staged copy, else `GET chunk_prefix/id` → zstd decode **streamed straight into the file**, digested on the way past → trim → final md5 (6) | Starward's chunk repair; the in-place write is what the launcher does too |
 | Check-only | `repair::jobs::run_units` with `Purpose::Check`: base `GameFile` checks via `check::check_one` plus one work item per persistent asset/mirror/refreshed marker via the `check` leaves, warnings folded in plan order (6.5) | Starward |
 | Post deletes/config | `repair::phases::post::run` — deprecated delete + audio cache→res + `util::write_config_ini` (7) | Collapse-handling (section-preserving `config.ini` bump; `game_biz` force is a Starward carryover) |
-| Files-cleanup after | `repair::purge::plan_purge` → `apply_purge` when `--purge-after` (7) → `deleted_extra_bytes` | Collapse-handling (`GetUnusedFileInfoList` parity; expected set per README's purge rule, "Machine contracts") |
+| Files-cleanup after | `repair::purge::plan_purge` → `apply_purge` when `--purge-after` (7) → `deleted_extra_bytes` | Collapse-handling (`GetUnusedFileInfoList` parity; the keep rules are owned by `classify_purge_path_visible` in `src/repair/purge.rs`, pointed at from [machine contracts](girpr/machine-contracts.md#purge)) |
 | Summary | `report::summary_record` + `report::emit`, emitted by `main` (8) | — |
 
-Every reference-project claim in the Provenance column follows the citation convention owned by
-[`docs/01`](01-repair-findings-and-verdict.md) (Reference projects): symbol plus a targeted lookup
-in the pinned checkout, never a line number.
+Provenance column values are labels naming the reference project whose evidence
+[`docs/01`](01-repair-findings-and-verdict.md) carries; they are not citations
+themselves. The cited reference-project claims live in that document, and the
+citation form for them is owned by [`docs/README.md`](README.md) ("Citing
+code").
 
 Concurrency: the bounded unit window, the in-file tiers, the streamed decode and
 the retry backoff are specified in [`docs/02`](02-repair-chunk-spec.md) §Step 6
