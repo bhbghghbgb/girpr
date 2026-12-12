@@ -35,7 +35,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 25 | [B7](tasks/B7-bench-gate-and-profile.md) | pending review | |
 | 26 | [B9](tasks/B9-small-fry-manifest-trims.md) | pending review | |
 | 27 | [B10](tasks/B10-feature-unification-trial.md) | pending review | |
-| 28 | [B6](tasks/B6-sole-source-parsers.md) | todo | |
+| 28 | [B6](tasks/B6-sole-source-parsers.md) | pending review | |
 | 29 | [T8](tasks/T8-fetch-origin-dedup.md) | todo | |
 | 30 | [T9](tasks/T9-python-gate-shared-bundle.md) | todo | |
 | 31 | [T10](tasks/T10-nextest-terminate-after.md) | todo | |
@@ -124,6 +124,9 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] If girpr-loopback-mock ever drops wiremock, gircap-http's dead futures dev-dep (and then the workspace futures entry, whose last remaining consumer it is) becomes removable with a real saving; a future hygiene pass could also remove the unused declaration knowing the graph is unchanged (from: B9; disposition: unevaluated)
 - [follow-up] Gircap could later declare exact tracing-subscriber features (ansi, env-filter, fmt, json, defaults off) in its own manifest to drop tracing-log/smallvec from girsync-only builds too — separate trial; its console colour currently depends on the default ansi (from: B10; disposition: unevaluated)
 - [follow-up] Consider one line in user-facing logging docs noting third-party log-crate records are no longer forwarded into the tracing file/console (operator-visible change from the tracing-log drop) (from: B10; disposition: unevaluated)
+- [follow-up] Revisit globset only if the tracing-subscriber env-filter surface and the girsync::globset public re-export are ever deliberately re-decided; measure the actual binary/build delta first (from: B6; disposition: unevaluated)
+- [follow-up] A separate, conscious bug-fix (not dep removal) for the ini trailing-backslash continuation swallowing the next key (from: B6; disposition: unevaluated)
+- [follow-up] Any future parser replacement attempt should start from the landed suites and add the unpinned arcana (glob POSIX fallbacks/escapes; ini unbalanced-quote asymmetries, [[General]]/[a]b] leftovers) before writing code (from: B6; disposition: unevaluated)
 
 ## Warnings sweeps
 
