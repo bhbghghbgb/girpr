@@ -46,7 +46,7 @@ the research report; both are deleted at the end.
 | 17 | [T17](tasks/T17-crate-headers-manifests.md) | done | CP15 review: sound as landed |
 | 18 | [T18](tasks/T18-volatile-sweep.md) | done | CP16 review: sound as landed |
 | 19 | [T19](tasks/T19-anchors-links.md) | done | CP17 review: sound as landed |
-| 20 | [T20](tasks/T20-index-final-polish.md) | todo | |
+| 20 | [T20](tasks/T20-index-final-polish.md) | pending review | |
 
 ## Review checkpoints
 
