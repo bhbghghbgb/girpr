@@ -1016,7 +1016,7 @@ mod tests {
         // successful fetch wrote.
         {
             let mut db = StateDb::open_create(&game_dir).unwrap();
-            let mut w = db.begin_write().unwrap();
+            let mut w = db.begin_write_fixture().unwrap();
             w.put_manifest(recorded_manifests.patch.as_ref().unwrap())
                 .unwrap();
             w.commit().unwrap();
@@ -1430,7 +1430,7 @@ mod tests {
     /// observations, so a reuse store starts from a known recorded state.
     fn seed_record(game_dir: &Path, manifest: &ManifestObservations, rel: &str, row: VerifiedRow) {
         let mut db = StateDb::open_create(game_dir).unwrap();
-        let mut w = db.begin_write().unwrap();
+        let mut w = db.begin_write_fixture().unwrap();
         for id in manifest.all() {
             w.put_manifest(id).unwrap();
         }
@@ -1680,7 +1680,7 @@ mod tests {
         };
         {
             let mut db = StateDb::open_create(&game_dir).unwrap();
-            let mut w = db.begin_write().unwrap();
+            let mut w = db.begin_write_fixture().unwrap();
             w.put_manifest(&obsolete).unwrap();
             w.put_manifest(&build).unwrap();
             w.put_file("fr.dat", row("chunk:fr-fr")).unwrap();
@@ -1748,7 +1748,7 @@ mod tests {
         };
         {
             let mut db = StateDb::open_create(&game_dir).unwrap();
-            let mut w = db.begin_write().unwrap();
+            let mut w = db.begin_write_fixture().unwrap();
             w.put_manifest(&identity(ManifestFamily::Chunk, "en-us", "d1"))
                 .unwrap();
             w.put_manifest(&identity(ManifestFamily::Chunk, "zh-cn", "d2"))
@@ -1823,7 +1823,7 @@ mod tests {
         };
         {
             let mut db = StateDb::open_create(&game_dir).unwrap();
-            let mut w = db.begin_write().unwrap();
+            let mut w = db.begin_write_fixture().unwrap();
             w.put_manifest(&identity(ManifestFamily::Chunk, "en-us", "d1"))
                 .unwrap();
             w.put_manifest(&identity(ManifestFamily::Chunk, "zh-cn", "d2"))
@@ -2042,7 +2042,7 @@ mod tests {
         let id = identity(ManifestFamily::Chunk, "en-us", "d1");
         {
             let mut db = StateDb::open_create(&game_dir).unwrap();
-            let mut w = db.begin_write().unwrap();
+            let mut w = db.begin_write_fixture().unwrap();
             w.put_meta_schema(STATE_VERSION).unwrap();
             w.put_meta_config_revision(CONFIG_REVISION).unwrap();
             w.put_meta_fingerprint(&fp).unwrap();
@@ -2123,7 +2123,7 @@ mod tests {
             let path = state_path(&game_dir);
             if bump_version {
                 let mut db = StateDb::open_create(&game_dir).unwrap();
-                let mut w = db.begin_write().unwrap();
+                let mut w = db.begin_write_fixture().unwrap();
                 w.put_meta_schema(STATE_VERSION + 1).unwrap();
                 w.commit().unwrap();
                 drop(db);
@@ -2155,7 +2155,7 @@ mod tests {
         let path = state_path(&game_dir);
         {
             let mut db = StateDb::open_create(&game_dir).unwrap();
-            let mut w = db.begin_write().unwrap();
+            let mut w = db.begin_write_fixture().unwrap();
             w.put_meta_schema(STATE_VERSION + 1).unwrap();
             w.commit().unwrap();
         }
@@ -2239,7 +2239,7 @@ mod tests {
         ctx.check_only = true;
         {
             let mut db = StateDb::open_create(&game_dir).unwrap();
-            let mut w = db.begin_write().unwrap();
+            let mut w = db.begin_write_fixture().unwrap();
             w.put_meta_schema(STATE_VERSION).unwrap();
             w.put_meta_config_revision(CONFIG_REVISION).unwrap();
             w.put_meta_fingerprint(&fingerprint_of(&ctx)).unwrap();
@@ -2275,7 +2275,7 @@ mod tests {
         let chunk = identity(ManifestFamily::Chunk, "en-us", "d1");
         {
             let mut db = StateDb::open_create(&game_dir).unwrap();
-            let mut w = db.begin_write().unwrap();
+            let mut w = db.begin_write_fixture().unwrap();
             w.put_manifest(&chunk).unwrap();
             w.put_manifest(&identity(ManifestFamily::Patch, "patch", "p-old"))
                 .unwrap();

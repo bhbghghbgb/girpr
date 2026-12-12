@@ -202,6 +202,10 @@ girpr-test-support = { path = "app/test-support" }
 girpr-log = { path = "crates/log", features = ["test-support-async"] }
 # `test-support` exposes `ReuseEntry` for hand-built `FileReuse` in unit tests.
 girpr-fetch = { path = "app/fetch", features = ["test-support"] }
+# `test-support` exposes the non-durable fixture write handle for arranging
+# resume-state records in this package's tests; shipped builds keep the
+# durable production policy.
+girpr-fast-resume = { path = "app/fast-resume", features = ["test-support"] }
 girpr-tempdir = { path = "crates/tempdir" }
 # `test_support` gate: byte-level key-order scanner for data-plane goldens.
 girpr-report-core = { path = "crates/report-core", features = ["test_support"] }
