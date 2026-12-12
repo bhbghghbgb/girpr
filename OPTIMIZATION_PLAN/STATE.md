@@ -42,7 +42,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 32 | [D2](tasks/D2-verbatim-boilerplate.md) | done | |
 | 33 | [D9](tasks/D9-template-rationales.md) | done | |
 | 34 | [D8](tasks/D8-long-function-docs.md) | pending review | |
-| 35 | [D4](tasks/D4-module-maps.md) | todo | |
+| 35 | [D4](tasks/D4-module-maps.md) | pending review | |
 | 36 | [D1](tasks/D1-root-manifest-essays.md) | todo | |
 | 37 | [D7](tasks/D7-crate-doc-headers.md) | todo | |
 | 38 | [D3](tasks/D3-manifest-boundary-essays.md) | todo | |
@@ -140,6 +140,8 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] The app/test-support header's bulk-moved sentence and the sync test-support divider's moved-from path could shrink if losing those pointers is acceptable (from: D9; disposition: rejected — standalone shrink loses boundary/moved-from maps that are N6 short-header keeper content; revisit only inside a D3/D7 rewrite with a chosen canonical home)
 - [follow-up] docs/02 step 7's expected-set enumeration mentions dispatcher paths only "when --with-persistent is set"; adding the plain-run mirrored-rows clause (as in README/docs/03) would complete parity — belongs to the cross-doc pointer work (from: D8; disposition: unevaluated)
 - [follow-up] Remaining purge repeats live in README/docs/02 (temps and marker enumerations) — candidates for a cross-doc pass if the full report-estimate saving is still wanted (from: D8; disposition: unevaluated)
+- [follow-up] Consider exact rows for tools/capture and tools/sync roots if the README entry-point table should be exhaustive over all 51 members rather than production-complete (from: D4; disposition: unevaluated)
+- [follow-up] README's later leaf-prose paragraphs (digest/fs-names/cli/model/filter/proto restatements) now duplicate the new entry-point rows and could be collapsed by a later dedupe pass (from: D4; disposition: unevaluated)
 
 ## Warnings sweeps
 
