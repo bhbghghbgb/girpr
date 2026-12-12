@@ -1292,7 +1292,7 @@ mod tests {
             dispatch: None,
         };
         let mut db = StateDb::open_create(dir).expect("fixture state opens");
-        let mut write = db.begin_write().expect("fixture write starts");
+        let mut write = db.begin_write_fixture().expect("fixture write starts");
         write.put_meta_schema(schema).expect("schema row");
         write
             .put_meta_config_revision(revision)

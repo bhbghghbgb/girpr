@@ -68,7 +68,7 @@ fn edit_meta(dir: &Path, edit: impl FnOnce(&mut MetaRows)) {
     let mut db = StateDb::open_create(dir).expect("open the record for a meta edit");
     let mut meta = db.read_meta().expect("read the meta rows");
     edit(&mut meta);
-    let mut w = db.begin_write().expect("a write handle");
+    let mut w = db.begin_write_fixture().expect("a write handle");
     w.put_meta_schema(meta.schema).unwrap();
     w.put_meta_config_revision(meta.config_revision).unwrap();
     w.put_meta_fingerprint(&meta.fingerprint).unwrap();
