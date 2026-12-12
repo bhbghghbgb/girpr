@@ -37,7 +37,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 27 | [B10](tasks/B10-feature-unification-trial.md) | done | |
 | 28 | [B6](tasks/B6-sole-source-parsers.md) | done | |
 | 29 | [T8](tasks/T8-fetch-origin-dedup.md) | pending review | |
-| 30 | [T9](tasks/T9-python-gate-shared-bundle.md) | todo | |
+| 30 | [T9](tasks/T9-python-gate-shared-bundle.md) | pending review | |
 | 31 | [T10](tasks/T10-nextest-terminate-after.md) | todo | |
 | 32 | [D2](tasks/D2-verbatim-boilerplate.md) | todo | |
 | 33 | [D9](tasks/D9-template-rationales.md) | todo | |
