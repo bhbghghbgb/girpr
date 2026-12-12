@@ -713,8 +713,11 @@ pub fn emit(line: &str) {
     // fields become its own event's payload, any other line is a generic one.
     // `gircap` ignores write errors; that policy stays at this call site.
     let _ = write_record_line(&mut out, line, |line| {
+        // The summary is the log's terminal record, so it is emitted at
+        // `info`: a release file sink defaults to `info` and would filter
+        // a `debug` record out.
         if let Some(rest) = line.strip_prefix("SUMMARY ") {
-            tracing::debug!(summary = rest, "summary");
+            tracing::info!(summary = rest, "summary");
         } else {
             tracing::debug!(line, "stdout");
         }
