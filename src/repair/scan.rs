@@ -180,7 +180,6 @@ impl ScanReport {
     ) -> Vec<u64> {
         plan.iter()
             .map(|(id, f)| {
-                let sources = reuse::sources_for(&f.chunks, local_map.get(&f.rel));
                 // The run's cached root when it has one; otherwise resolve the
                 // base here, exactly as `contained_join` always did.
                 let joined = util::resolve_rel(game_dir, root, &f.rel);
@@ -190,13 +189,23 @@ impl ScanReport {
                     // escapes is not readable, so nothing is reusable.
                     Err(_) => return all_chunks_download_bytes(&f.chunks),
                 };
-                est_file_download_bytes(
-                    &f.chunks,
-                    self.get(plan, id),
-                    &sources,
-                    requested,
-                    resolved,
-                )
+                let verdict = self.get(plan, id);
+                // Only the in-place figure consults a chunk's reuse source:
+                // temp is settled by `source_ok`, and discard and an unreached
+                // file download everything. Looking the sources up for those
+                // files would parse every chunk digest for an answer nothing
+                // reads, so the lookup runs only on the path that uses it.
+                let owned_sources;
+                let sources: &[Option<u64>] = if requested != RepairMode::Discard
+                    && verdict.is_some()
+                    && matches!(resolved, Mode::Inplace)
+                {
+                    owned_sources = reuse::sources_for(&f.chunks, local_map.get(&f.rel));
+                    &owned_sources
+                } else {
+                    &[]
+                };
+                est_file_download_bytes(&f.chunks, verdict, sources, requested, resolved)
             })
             .collect()
     }
@@ -571,6 +580,50 @@ mod tests {
         assert_eq!(
             est_file_download_bytes(&chunks, None, &sources, RepairMode::Auto, Mode::Inplace),
             30
+        );
+    }
+
+    /// The by-file estimate's figures do not depend on looking up reuse
+    /// sources the figure cannot use: temp is settled by `source_ok`, discard
+    /// downloads everything, and in place a chunk whose source the scan did
+    /// not find intact downloads too.
+    #[test]
+    fn the_by_file_estimate_agrees_across_write_paths() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_scan", "est_paths");
+        let plan = RepairPlan::from_files(
+            "1.0",
+            vec![PlannedFile {
+                rel: "a.dat".into(),
+                size: 30,
+                md5: "m".into(),
+                url_prefix: Arc::from(""),
+                chunks: vec![chunk_at("c0", "m0", 0, 10), chunk_at("c1", "m1", 10, 20)],
+            }],
+        );
+        let verdict = Verdict {
+            file_md5: Md5::EMPTY,
+            dest_ok: vec![true, false],
+            source_ok: vec![true, false],
+            file_len: 30,
+            modified: None,
+        };
+        let report = ScanReport::for_test(&plan, vec![Some(verdict)]);
+        let local_map = LocalChunkMap::new();
+        // Temp rewrites the correct chunk and has no intact source answers
+        // beyond `source_ok`: only c1 downloads.
+        assert_eq!(
+            report.est_download_bytes_by_file(&plan, &dir, None, RepairMode::Temp, &local_map),
+            vec![20]
+        );
+        // In place keeps the correct chunk; c1 has no source to salvage.
+        assert_eq!(
+            report.est_download_bytes_by_file(&plan, &dir, None, RepairMode::Auto, &local_map),
+            vec![20]
+        );
+        // Discard deletes first: everything downloads.
+        assert_eq!(
+            report.est_download_bytes_by_file(&plan, &dir, None, RepairMode::Discard, &local_map),
+            vec![30]
         );
     }
 
