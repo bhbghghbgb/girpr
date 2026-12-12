@@ -861,7 +861,7 @@ named below exists in `--help`.
 ## 9. Persistent tier
 
 The shipped `--with-persistent` tier
-([`docs/03`](03-repair-rust-implementation-plan.md) §7) adds persistent assets to
+([`docs/03-repair-rust-implementation-plan.md`](03-repair-rust-implementation-plan.md) §7) adds persistent assets to
 the same pipeline; the rules above apply to them unchanged.
 
 - **Path scope (§2.1, A1).** A filtered-out persistent path is treated as

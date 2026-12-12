@@ -6,7 +6,7 @@ version with minimal extra disk usage, unattended (args + exit code + logs).
 This file owns the algorithm; the launcher evidence is in
 [repair findings and verdict](repair-findings-and-verdict.md), the citation rules for
 reference-project claims are owned by [`docs/README.md`](../README.md) ("Citing code"), and the
-Rust mapping is in [`docs/03`](../03-repair-rust-implementation-plan.md).
+Rust mapping is in [`docs/03-repair-rust-implementation-plan.md`](../03-repair-rust-implementation-plan.md).
 
 Non-goals (v1): hdiff/patch-diff updates, 7z package installs, predownload, speed limit, SDK/WPF
 downloads, quota dialogs, hardlinks, UI/progress bars.
@@ -500,4 +500,4 @@ attempt landed is not "kept" on the next attempt. The full contract is owned by
   launcher conveniences; the game launches without them.
 - Dispatcher persistent files and `ctable.dat` are maintained by the `--with-persistent` opt-in tier
   ([repair findings and verdict](repair-findings-and-verdict.md) §6; implementation design in
-  [`docs/03`](../03-repair-rust-implementation-plan.md) §7).
+  [`docs/03-repair-rust-implementation-plan.md`](../03-repair-rust-implementation-plan.md) §7).
