@@ -47,7 +47,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 37 | [D7](tasks/D7-crate-doc-headers.md) | done | |
 | 38 | [D3](tasks/D3-manifest-boundary-essays.md) | done | |
 | 39 | [D5](tasks/D5-readme-sections.md) | done | |
-| 40 | [D10](tasks/D10-bridge-spec-dedup.md) | todo | |
+| 40 | [D10](tasks/D10-bridge-spec-dedup.md) | pending review | |
 | 41 | [D6](tasks/D6-docs03-docs02.md) | todo | |
 | 42 | [D11](tasks/D11-description-fields.md) | todo | |
 
@@ -151,6 +151,9 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] tools/capture's chrono dep (default-features=false + clock) carries no comment while sibling manifests explain equivalent choices — reviewer may want a one-line note or none (from: D3; disposition: deferred — the choice is self-evident (clock ↔ the sole Utc::now(); mirrors crates/time) and does not earn a standalone commit; add the one-liner only if/when the capture manifest is next touched for another reason)
 - [follow-up] Harmonize the --chunk-window help's opening "Keep 4 on HDD" clause with the product-sizing sentence in src/cli.rs (and its help.trycmd snapshot) — code-side change, outside D5's docs scope (from: D5; disposition: accepted — wording-only code-side fix, no number invented; merges with the accepted R4 wording-tension follow-up below, bundle both at the next cli.rs touch)
 - [follow-up] The tools' own READMEs still restate nextest/lint rationale; a later cross-doc pass could pointer-ify those (from: D5; disposition: deferred — fold into the cross-doc pass (D6) or the next tools-README touch; a standalone pointer-ify churns large keeper module maps)
+- [follow-up] tests/artifact_repair_bridge.rs header (~106 lines) restates docs/05 §1.1/§3.1/§3.2 at length — candidate for a later pointer pass if keeper-header churn is accepted (from: D10; disposition: unevaluated)
+- [follow-up] ~20 (docs/05 §4.x) citations inside artifact_server.rs item docs now land on stubs that point back to those items; repointing them at the item docs directly would remove the hop but churns many lines (from: D10; disposition: unevaluated)
+- [follow-up] REPAIR_FLOW diagrams 1–3 vs README action graph overlap revisited only if losing process-lifecycle/exit-branch/half-split content is acceptable; implementer recommendation is to keep them (from: D10; disposition: unevaluated)
 
 ## Warnings sweeps
 
