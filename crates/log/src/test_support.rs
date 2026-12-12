@@ -20,8 +20,7 @@
 //! - [`logs_of`](crate::test_support::logs_of) and [`logs_of_json`](crate::test_support::logs_of_json)
 //!   use `with_default` for a synchronous closure and need nothing but the
 //!   `test-support` feature;
-//! - [`logs_of_async`](crate::test_support::logs_of_async) and
-//!   [`logs_of_async_json`](crate::test_support::logs_of_async_json) use `set_default` across an
+//! - `logs_of_async` and `logs_of_async_json` use `set_default` across an
 //!   `.await` and assert a current-thread runtime on every build — a multi-thread
 //!   runtime would move spawned work onto threads with no subscriber and
 //!   silently lose its events. They are behind `test-support-async`, which
