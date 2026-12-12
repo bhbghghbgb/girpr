@@ -153,12 +153,11 @@ it*: the launcher answered correctly, there are no branches for that game. Any
 consumer that treats "empty node" as "retry me" turns a real answer into a retry
 loop.
 
-`gircap` records every error shape in **`api/error_shapes.json`** on every capture,
-with the volatile fields named (`RequestId`, `HostId`, `Key`, and the body length
-that follows from `Key`), an explicit `error` flag, and a `retryable` flag
-**derived from the tool's own retry policy** — so the policy is readable from the
-artifact and not only from the fetcher. See
-[`artifact-schema.md` §5a](artifact-schema.md).
+`gircap` records every error shape in **`api/error_shapes.json`** on every capture.
+The record — the shape ids, the `error` and policy-derived `retryable` flags, the
+volatile fields it names and what a replayer synthesizes from it — is owned by
+[`artifact-schema.md` §5a](artifact-schema.md); the table above is the measured
+observation behind it.
 
 ### 3.4 Version pair *(measured)*
 
@@ -433,37 +432,11 @@ in the resolved plan rather than at each consumer, and `--jobs`, `--retries` and
 
 ### 4.1a What `api/` carries, including the failures
 
-`api/` holds the response bodies **byte-exact**, the request log, and two
-generated documents that are this tool's own measurements rather than the API's
-words:
-
-| document | what it is |
-|---|---|
-| `tag_probe.json` | which tags the API will actually serve |
-| `error_shapes.json` | what the API does with a request it will not serve |
-
-The second exists because **a bundle otherwise contains no not-found evidence at
-all** — every request a capture makes succeeds, so a recorded bundle says nothing
-about what a missing object looks like. A tool that replays a bundle would have
-to invent that, and its "the API 404s things" would be unfounded.
-
-The route families disagree about failure, and the document records both
-(measured against `hk4e_global`):
-
-| family | missing object | measured answer |
-|---|---|---|
-| blob (`autopatchhk.yuanshen.com`, `Server: AliyunOSS`) | manifest, chunk, unknown `build_id`, **a valid id under the other build's prefix** | `404` + `application/xml` `NoSuchKey` — never a `200` with a code |
-| JSON (`sg-hyp-api`, `sg-downloader-api`) | bad `package_id` / `game_ids[]`, unknown tag | `200`, failure in `retcode`: `-201`, `-1001`, `-202` |
-
-And one answer in that table is **not a failure**: `getGameBranches` with an
-unknown `game_ids[]` returns `{"retcode":0,…,"data":{"game_branches":[]}}`. It is
-recorded with `error: false` so a later reader cannot infer a failure from the
-shape of the rows around it.
-
-**A consumer must not synthesize its own failure shapes.** Replay `status`,
-`content-type` and `body` from `api/error_shapes.json`, substituting only the
-fields that entry marks volatile (`RequestId`, `HostId`, `Key` and the body
-length that follows from `Key`; the JSON envelopes have none).
+What `api/` carries — the byte-exact bodies, the request log and the generated
+documents — is owned by [`artifact-schema.md`](artifact-schema.md) §§3–5b. The
+failure shapes are the measured table in §3.3a above and the record in
+[`artifact-schema.md` §5a](artifact-schema.md); this section does not restate
+either.
 
 ### 4.2 Chunk retention — named sets
 
