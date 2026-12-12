@@ -671,46 +671,13 @@ documented last resort for a human, not an input to this harness.
 - **Sharing code with `gircap`.** A server that replays a bundle's bytes shares no
   knowledge of how the bundle was made. Sharing a crate that held either tool's
   program logic would make two tools that must stay independent depend on each
-  other to prove one of them works. Logic-free leaves such as
-  `girpr-report-core` (ordered-JSON and line-writing mechanics, parameterised by
-  each caller's own field order, event placement, value types, escaping and
-  boolean spelling), `girpr-time` (the named UTC timestamp formats — the compact
-  sortable stamp, the RFC 3339 spellings and chrono's default, each with its own
-  pinned spelling and its instant injected by the caller), `girpr-digest`
-  (hex spelling and fixed-width digest mechanics), `girpr-fs-names` (Windows
-  path-name and canonical-path mechanics — device names, trailing dot/space,
-  ASCII case fold, forward slash and verbatim-free canonicalization —
-  parameterised by each caller's rule), `girpr-path-shape` (the lexical
-   relative-path shape validator — component checks and their order only, with
-   each caller's normalization and device rule and its own reason-to-wording
-   and stable-identifier mapping), and
-   `girpr-retry` (the retry schedule
-  factory, sleep driver and policy-free attempt loop, parameterised by each
-  caller's delay, jitter and cap), and `girpr-cli` (the clap-error to usage-code mapping, parameterised by
-  each caller's own usage code, the exit-table generation mechanism,
-  parameterised by each caller's own codes and meanings, and pure
-  inclusive-range facts — below-min/above-max/in-range and the offending
-  value only, with each caller's own bounds, error wording and exit class
-  kept locally),
-  and `girpr-audio-language` (the token spelling and canonical code/display-name
-  table, parameterised by each caller's case folding and kept beside each tool's
-  own alias map and validation), and `girpr-proto` (the Sophon protobuf wire
-  types — tags, the misspelled `chuncks` and opaque tag 6 — with each caller's
-  own decode boundary, dump format and validation kept locally), and
-  `girpr-chunk-identity` (the digest/length identity key and borrowed view, the
-  case-insensitive parse and the lowercase-normalisation rule, with each
-  caller's own selection, collision policy, first-match order and published
-  bytes kept locally), and
-  `girpr-chunk-cost` (the saturating Σ compressed_size download-projection
-  fold over caller-supplied `(compressed_size, downloads)` entries, with each
-  caller's own selection, reuse decision, ranking and published bytes kept
-  locally), and
-  `girpr-model` (the region identity, ids, channel tuples and API bases, with
-  each caller's own resolve policy, override seam and URL builders kept
-  locally), are not that kind of sharing: they carry no
-  program behavior, and the bridge
-  does not depend on `gircap`. `girpr-loopback-mock` (a wiremock-backed
-  loopback HTTP server for canned replies, used only as a dev-dependency by
-  the repair, fetch and capture test suites, with each caller keeping its own
-  scripting contract) is likewise a shared mechanics leaf, never a shared fake
-  server with a single policy.
+  other to prove one of them works. The logic-free leaves the two tools'
+  manifests both depend on are not that kind of sharing: each carries mechanics
+  only, parameterised by its caller, so no flag, exit code, report shape,
+  fake-server policy or other program decision crosses between the tools — a
+  shared loopback test server is likewise a mechanics leaf, never a shared fake
+  server with a single policy. Which leaves those are on the `girpr` side is
+  stated by the manifests `girpr` depends on, and what each one carries (and
+  what its caller keeps) is named in the
+  [entry-point map](development.md#entry-points) in `docs/girpr/development.md`;
+  this document does not enumerate them. The bridge does not depend on `gircap`.
