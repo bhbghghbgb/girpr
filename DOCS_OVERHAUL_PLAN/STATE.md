@@ -35,7 +35,7 @@ the research report; both are deleted at the end.
 | 6 | [T06](tasks/T06-repair-flow-atlas.md) | done | CP5 review: sound, one contained reviewer fix |
 | 7 | [T07](tasks/T07-gircap-spec-plan.md) | done | CP6 review: sound as landed (sweep commit also confirmed) |
 | 8 | [T08](tasks/T08-gircap-schema-owner.md) | done | CP7 review: sound as landed |
-| 9 | [T09](tasks/T09-gircap-single-owner-dedup.md) | todo | |
+| 9 | [T09](tasks/T09-gircap-single-owner-dedup.md) | pending review | |
 | 10 | [T10](tasks/T10-bridge-spec-alignment.md) | todo | |
 | 11 | [T11](tasks/T11-gircap-differ-tools.md) | todo | |
 | 12 | [T12](tasks/T12-girsync-readme.md) | todo | |
@@ -122,6 +122,11 @@ follow-ups to prevent run-away.
 - [follow-up] Pointer-ify the spec decisions table mirroring the implementation plan's opening section (from: T07; disposition: accepted — deferred to the dedup task).
 - [follow-up] Reconcile the spec's schema_version decisions-table row and volatile-field copies (still saying HostId is synthesised) onto the schema owner's corrected record (from: T08; disposition: deferred — the dedup task owns pointer-ifying the spec/bridge copies onto the schema record).
 - [follow-up] Disambiguate the bare capture_id glyph used for both namespaces in the schema §1 tree diagram (adjacent bullets already disambiguate) (from: CP7; disposition: unevaluated).
+- [follow-up] Shrink the bridge §10 shared-leaf enumeration to a pointer to the spec ownership row (from: T09; disposition: unevaluated).
+- [follow-up] Align or pointer-ify the bridge §4.4 catalog table duplicating the schema error-shape record; its volatile sentence is already code-correct (from: T09; disposition: unevaluated).
+- [follow-up] Reword the bridge volatile capture-case count (from: T09; disposition: unevaluated).
+- [follow-up] Date-or-delete the undated measured live-evidence tables retained in the spec (from: T09; disposition: unevaluated).
+- [follow-up] Name the gzip-threshold constant alongside its literal in the spec CLI section (from: T09; disposition: unevaluated).
 
 ## Persistent notes
 
