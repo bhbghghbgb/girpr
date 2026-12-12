@@ -30,7 +30,7 @@ the research report; both are deleted at the end.
 | 1 | [T01](tasks/T01-structure-citation-index.md) | done | CP1 review: sound as landed |
 | 2 | [T02](tasks/T02-girpr-readme-split.md) | done | CP2 review: sound as landed |
 | 3 | [T03](tasks/T03-girpr-single-owner-dedup.md) | done | CP3 review: sound, one contained reviewer fix |
-| 4 | [T04](tasks/T04-girpr-asbuilt-specs.md) | todo | |
+| 4 | [T04](tasks/T04-girpr-asbuilt-specs.md) | pending review | |
 | 5 | [T05](tasks/T05-girpr-evidence-chunk-panic.md) | todo | |
 | 6 | [T06](tasks/T06-repair-flow-atlas.md) | todo | |
 | 7 | [T07](tasks/T07-gircap-spec-plan.md) | todo | |
@@ -106,6 +106,9 @@ follow-ups to prevent run-away.
 - [follow-up] Pointer-ify the chunk spec's dry-run per-pass statement duplicating the machine-contracts read-only modes section (from: T03; disposition: accepted — low priority, chunk-spec pass).
 - [follow-up] Fold the atlas entry-point-table pointer (still aimed at the manual) into the atlas-move alignment pass (from: CP3; disposition: unevaluated).
 - [follow-up] Consider pointer-ifying the findings doc §4 verdict instance of the restated mirror-survival gist paragraph (from: CP3; disposition: unevaluated).
+- [follow-up] Move the two rewritten as-built specs to their ratified slug homes when a move task runs, updating inbound anchors including depth-relative code-comment links and section-number citations (from: T04; disposition: unevaluated).
+- [follow-up] Fix the findings doc's stale "Rust module plan" name for the implementation doc (from: T04; disposition: unevaluated).
+- [follow-up] Convert the implementation doc's provenance labels to full pinned citations (from: T04; disposition: unevaluated).
 
 ## Persistent notes
 
