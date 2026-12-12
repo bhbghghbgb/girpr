@@ -70,7 +70,7 @@ the end.
 ## Warnings sweeps
 
 - [x] After T02 (build-config batch landed; gate as ratified by T01)
-- [ ] After T05 (fixture durability sweep landed)
+- [x] After T05 (fixture durability sweep landed)
 - [ ] After T08 (tempdir helpers landed)
 - [ ] After T13 (experiments landed)
 - [ ] Final sweep before deletion (mandatory)
