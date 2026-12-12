@@ -2438,7 +2438,10 @@ fn run_sync_leaves_a_leftover_conversion_temporary_alone() {
         b"half a database",
     );
 
-    assert_eq!(cmd_sync(sync(src.clone(), dst.clone()), &log()).unwrap(), 0);
+    assert_eq!(
+        cmd_sync(sync_mem(src.clone(), dst.clone()), &log()).unwrap(),
+        0
+    );
 
     assert!(
         !dst.join("girpr-cache-convert-1234-20240101T000000.000000Z.redb")
