@@ -7,18 +7,21 @@
 //!
 //! The canned replies' listener, response writer and request journal come
 //! from the wiremock-backed loopback leaf; those helpers only script the
-//! status/body sequence and read back the hit count. The one exception is
-//! the stalled-headers origin below: it never writes a response, so it stays
-//! a hand-rolled socket that reads the request and holds the connection
-//! open in silence. This contract stays local to fetch — the product's and
-//! both capture mocks script different replies and pin different parts of
-//! the journal.
+//! status/body sequence and read back the hit count. The exceptions are the
+//! hand-rolled sockets below: the stalled-headers origin never writes a
+//! response, so it reads the request and holds the connection open in
+//! silence, and the gated-reply origin holds its one reply until the test
+//! releases it, so a slow-but-steady answer is observed by arrival instead
+//! of being modelled with a timed delay. This contract stays local to
+//! fetch — the product's and both capture mocks script different replies
+//! and pin different parts of the journal.
 
 use girpr_loopback_mock::{Reply, ScriptedServer};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+use tokio::sync::{mpsc, watch};
 
 /// A canned server. The hit count is the only record fetch's tests read.
 pub(crate) struct Mock {
@@ -90,9 +93,11 @@ pub(crate) async fn stalled_headers_origin() -> (String, Arc<AtomicUsize>) {
             let Ok((mut socket, _)) = listener.accept().await else {
                 break;
             };
-            let hits = Arc::clone(&accepted);
+            // Count at accept, before the handler task runs: the hit is
+            // recorded as soon as the connection lands, not whenever the
+            // handler happens to be scheduled.
+            accepted.fetch_add(1, Ordering::SeqCst);
             tokio::spawn(async move {
-                hits.fetch_add(1, Ordering::SeqCst);
                 let mut request = [0u8; 1024];
                 let _ = socket.read(&mut request).await;
                 // No response is ever written: the client's send can only
@@ -104,4 +109,72 @@ pub(crate) async fn stalled_headers_origin() -> (String, Arc<AtomicUsize>) {
         }
     });
     (uri, hits)
+}
+
+/// A loopback origin whose one reply is held behind a gate the test opens.
+///
+/// Each accepted connection is counted at accept, reported on `arrivals`
+/// once its request has been read, and answered only after `release` is
+/// sent `true` — so a test that needs headers to arrive *inside* its bound
+/// observes the arrival and lets the reply through, instead of delaying
+/// the reply by a fixed span and hoping the bound stays wider. Release
+/// before asserting on the arrival: a failed wait must not strand the
+/// fetch behind a gate nobody opens. Dropping the origin's handles ends
+/// the wait, so a handler cannot outlive its test.
+pub(crate) struct GatedReply {
+    /// `http://127.0.0.1:<port>`.
+    pub uri: String,
+    /// Connections accepted so far, counted at accept.
+    pub hits: Arc<AtomicUsize>,
+    /// One message per request read, in arrival order.
+    pub arrivals: mpsc::UnboundedReceiver<()>,
+    /// Send `true` to let every held reply through.
+    pub release: watch::Sender<bool>,
+}
+
+/// Start a [`GatedReply`] origin answering every request with `body`.
+pub(crate) async fn gated_reply_origin(body: Vec<u8>) -> GatedReply {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let uri = format!("http://{}", listener.local_addr().unwrap());
+    let hits = Arc::new(AtomicUsize::new(0));
+    let accepted = Arc::clone(&hits);
+    let (arrivals_tx, arrivals) = mpsc::unbounded_channel();
+    let (release, _) = watch::channel(false);
+    let body = Arc::new(body);
+    let release_loop = release.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                break;
+            };
+            accepted.fetch_add(1, Ordering::SeqCst);
+            let body = Arc::clone(&body);
+            let arrivals_tx = arrivals_tx.clone();
+            let mut held = release_loop.subscribe();
+            tokio::spawn(async move {
+                let mut request = [0u8; 1024];
+                let _ = socket.read(&mut request).await;
+                let _ = arrivals_tx.send(());
+                while !*held.borrow() {
+                    if held.changed().await.is_err() {
+                        return;
+                    }
+                }
+                let mut response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .into_bytes();
+                response.extend_from_slice(&body);
+                let _ = socket.write_all(&response).await;
+                let _ = socket.flush().await;
+            });
+        }
+    });
+    GatedReply {
+        uri,
+        hits,
+        arrivals,
+        release,
+    }
 }

@@ -868,7 +868,9 @@ pub fn production_bases(host: &str) -> Result<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_http::{serve_bodies, serve_with_status, stalled_headers_origin};
+    use crate::test_http::{
+        gated_reply_origin, serve_bodies, serve_with_status, stalled_headers_origin,
+    };
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1095,13 +1097,12 @@ mod tests {
     /// both JSON paths: the failure is transport-class, so it is retried
     /// through the whole five-attempt loop and reported with the bound, not
     /// held open indefinitely. The other side of the bound: headers that
-    /// arrive inside it — here, delayed fifty milliseconds against a two-second
-    /// bound — still succeed on the first attempt.
+    /// arrive inside it — here, held at a gate the test opens once the
+    /// request is observed there, against a two-second bound — still
+    /// succeed on the first attempt.
     #[tokio::test]
     async fn both_json_paths_time_out_waiting_for_response_headers() {
-        use girpr_loopback_mock::{Reply, ScriptedServer};
-
-        let deadline = Duration::from_millis(60);
+        let deadline = Duration::from_millis(20);
 
         let (node_uri, node_hits) = stalled_headers_origin().await;
         let mut client = client_for(Biz::Hk4eGlobal);
@@ -1120,7 +1121,7 @@ mod tests {
             "the header wait must be the reported cause: {chain}"
         );
         assert!(
-            chain.contains("timed out after 60ms"),
+            chain.contains("timed out after 20ms"),
             "the attempt must end at the bound: {chain}"
         );
         assert!(
@@ -1157,35 +1158,59 @@ mod tests {
             "one fresh connection per attempt"
         );
 
-        // Headers that arrive inside the bound are unchanged: a slow but
-        // steady answer succeeds on the first attempt in both paths.
-        let slow = Duration::from_millis(50);
-        let node_server = ScriptedServer::start(vec![Reply::delayed(
-            200,
-            r#"{"retcode":0,"message":"OK","data":{"launch_configs":[]}}"#,
-            slow,
-        )]);
+        // Headers that arrive inside the bound are unchanged: each reply is
+        // held at its gate until the request is observed there, then let
+        // through well inside the two-second bound, so both paths succeed
+        // on the first attempt without a timed delay.
+        let mut gated = gated_reply_origin(
+            r#"{"retcode":0,"message":"OK","data":{"launch_configs":[]}}"#
+                .as_bytes()
+                .to_vec(),
+        )
+        .await;
         let mut client = client_for(Biz::Hk4eGlobal);
         client.json_body_idle = Duration::from_secs(2);
-        let list: Vec<GameConfig> = client
-            .get_node(&node_server.uri(), "launch_configs")
+        let uri = gated.uri.clone();
+        let fetch = tokio::spawn(async move {
+            client
+                .get_node::<Vec<GameConfig>>(&uri, "launch_configs")
+                .await
+        });
+        let arrived = tokio::time::timeout(Duration::from_secs(5), gated.arrivals.recv())
             .await
+            .map(|received| received.is_some())
+            .unwrap_or(false);
+        // Release before asserting, so a failed wait cannot strand the
+        // fetch behind a gate nobody opens.
+        let _ = gated.release.send(true);
+        assert!(arrived, "the request reaches the gated origin");
+        let list: Vec<GameConfig> = tokio::time::timeout(Duration::from_secs(5), fetch)
+            .await
+            .expect("the released fetch finishes")
+            .expect("the fetch task stays joined")
             .expect("headers inside the bound still succeed");
         assert!(list.is_empty());
-        assert_eq!(node_server.hits(), 1, "no retry was spent");
+        assert_eq!(gated.hits.load(Ordering::SeqCst), 1, "no retry was spent");
 
-        let direct_server = ScriptedServer::start(vec![Reply::delayed(
-            200,
-            r#"{"retcode":0,"message":"OK","data":{}}"#,
-            slow,
-        )]);
+        let mut gated =
+            gated_reply_origin(r#"{"retcode":0,"message":"OK","data":{}}"#.as_bytes().to_vec())
+                .await;
         let mut client = client_for(Biz::Hk4eGlobal);
         client.json_body_idle = Duration::from_secs(2);
-        client
-            .get_direct::<ChunkBuild>(&direct_server.uri())
+        let uri = gated.uri.clone();
+        let fetch = tokio::spawn(async move { client.get_direct::<ChunkBuild>(&uri).await });
+        let arrived = tokio::time::timeout(Duration::from_secs(5), gated.arrivals.recv())
             .await
+            .map(|received| received.is_some())
+            .unwrap_or(false);
+        let _ = gated.release.send(true);
+        assert!(arrived, "the request reaches the gated origin");
+        tokio::time::timeout(Duration::from_secs(5), fetch)
+            .await
+            .expect("the released fetch finishes")
+            .expect("the fetch task stays joined")
             .expect("headers inside the bound still succeed");
-        assert_eq!(direct_server.hits(), 1, "no retry was spent");
+        assert_eq!(gated.hits.load(Ordering::SeqCst), 1, "no retry was spent");
     }
 
     /// `JSON_BODY_IDLE` is a fixed deadline on the buffered body, not a
