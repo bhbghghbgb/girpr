@@ -5,13 +5,20 @@
 //! logic: the tests that need per-target replies or a gated response own those
 //! servers themselves, because that routing is the thing they exercise.
 //!
-//! The listener, response writer and request journal come from the
-//! wiremock-backed loopback leaf; these helpers only script the status/body
-//! sequence and read back the hit count. This contract stays local to fetch —
-//! the product's and both capture mocks script different replies and pin
-//! different parts of the journal.
+//! The canned replies' listener, response writer and request journal come
+//! from the wiremock-backed loopback leaf; those helpers only script the
+//! status/body sequence and read back the hit count. The one exception is
+//! the stalled-headers origin below: it never writes a response, so it stays
+//! a hand-rolled socket that reads the request and holds the connection
+//! open in silence. This contract stays local to fetch — the product's and
+//! both capture mocks script different replies and pin different parts of
+//! the journal.
 
 use girpr_loopback_mock::{Reply, ScriptedServer};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tokio::io::AsyncReadExt;
+use tokio::net::TcpListener;
 
 /// A canned server. The hit count is the only record fetch's tests read.
 pub(crate) struct Mock {
@@ -66,4 +73,35 @@ async fn serve(status: u16, bodies: Vec<&'static str>) -> Mock {
     Mock {
         server: ScriptedServer::start(replies),
     }
+}
+
+/// A loopback origin that accepts the connection, reads the request, then
+/// never sends response headers: it holds the socket open in silence until
+/// the timed-out client closes its side. Each connection gets its own task
+/// so a retried attempt opens a fresh socket while an earlier stalled one
+/// is still held.
+pub(crate) async fn stalled_headers_origin() -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let uri = format!("http://{}", listener.local_addr().unwrap());
+    let hits = Arc::new(AtomicUsize::new(0));
+    let accepted = Arc::clone(&hits);
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                break;
+            };
+            let hits = Arc::clone(&accepted);
+            tokio::spawn(async move {
+                hits.fetch_add(1, Ordering::SeqCst);
+                let mut request = [0u8; 1024];
+                let _ = socket.read(&mut request).await;
+                // No response is ever written: the client's send can only
+                // finish by hitting its header deadline, which drops the
+                // connection and ends this read.
+                let mut probe = [0u8; 1];
+                let _ = socket.read(&mut probe).await;
+            });
+        }
+    });
+    (uri, hits)
 }

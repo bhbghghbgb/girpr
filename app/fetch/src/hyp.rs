@@ -868,7 +868,7 @@ pub fn production_bases(host: &str) -> Result<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_http::{serve_bodies, serve_with_status};
+    use crate::test_http::{serve_bodies, serve_with_status, stalled_headers_origin};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -986,36 +986,6 @@ mod tests {
                     let _ = socket.flush().await;
                     // A read on a quiet connection is the stall: it returns only
                     // when the timed-out client drops the body and closes.
-                    let mut probe = [0u8; 1];
-                    let _ = socket.read(&mut probe).await;
-                });
-            }
-        });
-        (uri, hits)
-    }
-
-    /// A loopback origin that accepts the connection, reads the request, then
-    /// never sends response headers: it holds the socket open in silence until
-    /// the timed-out client closes its side. Each connection gets its own task
-    /// so retries open fresh sockets while an earlier stalled one is still held.
-    async fn stalled_headers_origin() -> (String, Arc<AtomicUsize>) {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let uri = format!("http://{}", listener.local_addr().unwrap());
-        let hits = Arc::new(AtomicUsize::new(0));
-        let accepted = Arc::clone(&hits);
-        tokio::spawn(async move {
-            loop {
-                let Ok((mut socket, _)) = listener.accept().await else {
-                    break;
-                };
-                let hits = Arc::clone(&accepted);
-                tokio::spawn(async move {
-                    hits.fetch_add(1, Ordering::SeqCst);
-                    let mut request = [0u8; 1024];
-                    let _ = socket.read(&mut request).await;
-                    // No response is ever written: the client's send can only
-                    // finish by hitting its header deadline, which drops the
-                    // connection and ends this read.
                     let mut probe = [0u8; 1];
                     let _ = socket.read(&mut probe).await;
                 });
