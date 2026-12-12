@@ -30,27 +30,21 @@ exit-code assignments and report keys. Exit codes and defaults mentioned below a
 for the outcome this algorithm requires, not a second CLI reference.
 
 Inputs: `game_dir`, `biz ∈ {hk4e_cn, hk4e_global, hk4e_bilibili}`,
-`audio_langs ⊆ {zh-cn,en-us,ja-jp,ko-kr}` or explicit empty (`--audio none` = game-only;
-default when omitted: keep currently selected, else `en-us`, see Step 1). `--audio` values are
-matched case-insensitively, `_` is accepted for `-`, and the display names `chinese` /
-`english` / `english(us)` / `japanese` / `korean` are aliases; anything else is a usage error
-(exit 1), as is mixing `none` with a language. Unknown flags, missing/duplicate-incompatible
-values and `jobs = 0` are also exit 1 (clap-level errors included); `--help` is exit 0.
-`jobs ≥ 1` (a modest default; lower for HDDs, higher for SSDs; values above a hard
-cap are a usage error), flags `--purge-before`, `--purge-after`, `--check-only`,
-`--dry-run`.
-Outputs: game at latest version; `config.ini:game_version=<latest>`; exit `0` ok,
-`1` usage/config error, `2` metadata/network error (including a malformed manifest
-path or chunk range, refused at plan time), `3` write/verify error,
-`4` check-only found damage, `5` a requested enforcement ceiling bound the run;
-a begin `REPORT` line (versions + API-sourced fields, Step 2.5) and a machine-readable
-final `SUMMARY` line (counts + bytes + exit), both mirrored to the log, plus `PROGRESS`
-ticks and a `PLAN` line when asked, and structured logs (per-file start/skip/repair/fail
-with reason). Fatal errors carry their class at the raise site (`config::RunFailure`), so the
-exit code matches the class even for post-phase write failures. Per-file verify
-failures are the exception: they continue across files and return `Ok(summary, 3)`
-(counted, with `SUMMARY … failed>0`) instead of `Err(RunFailure::write)` (fatal,
-`FATAL` only, no `SUMMARY`).
+`audio_langs ⊆ {zh-cn,en-us,ja-jp,ko-kr}` or explicit empty (game-only; Step 1
+owns the omitted-flag default and the scan-file rules), and the run flags
+(`--purge-before`, `--purge-after`, `--check-only`, `--dry-run`, …). Flag
+spellings, aliases, defaults, caps and usage-error classes are README's flag
+table and "Machine contracts" ([`README.md`](../README.md)); this spec states
+only the outcome each input requires.
+Outputs: the game at the latest version, `config.ini:game_version=<latest>` on
+a fully verified run, the record stream (begin `REPORT`, Step 2.5; `PROGRESS`
+ticks and a `PLAN` line when asked; final `SUMMARY`, all mirrored to the log)
+and the exit code. Numeric exit-code assignments are owned by README's
+"Machine contracts" and drawn, with the fatal-vs-counted split, in
+[`REPAIR_FLOW.md`](../REPAIR_FLOW.md) §2: fatal errors carry their class at the
+raise site (`config::RunFailure`, `FATAL` only, no `SUMMARY`); per-file verify
+failures are the exception — counted across files into `Ok(summary, 3)` with
+`SUMMARY … failed>0`, post-phase skipped. Step 8 reports the summary shape.
 
 ## 2. Procedure
 
