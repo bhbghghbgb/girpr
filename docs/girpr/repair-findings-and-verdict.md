@@ -6,7 +6,7 @@ corrupt or any older version; after the run the game must be at the current live
 
 This file owns the launcher evidence and the verdict; the language-agnostic algorithm is
 the [repair chunk spec](repair-chunk-spec.md) and the Rust implementation is
-[`docs/03-repair-rust-implementation-plan.md`](../03-repair-rust-implementation-plan.md). `--help` owns flag spellings and
+[`docs/girpr/rust-implementation.md`](rust-implementation.md). `--help` owns flag spellings and
 defaults and [machine contracts](machine-contracts.md) owns the exit/`SUMMARY`
 contract; this series points there rather than repeating them.
 
@@ -292,12 +292,12 @@ writes both halves in its repair routine; Starward writes neither ([Collapse@b4a
 dispatcher or persistent request and writes no markers. The reference evidence above —
 which launcher writes both halves, the marker names, and the key/seed source — is what the
 design is built on; the implementation design, phase order and flag-only report keys are
-owned by [`docs/03-repair-rust-implementation-plan.md`](../03-repair-rust-implementation-plan.md) §7; flag spellings and
+owned by [`docs/girpr/rust-implementation.md`](rust-implementation.md#7-persistent-directory-update---with-persistent) §7; flag spellings and
 defaults are owned by `--help`, and exit/`SUMMARY` semantics by
 [machine contracts](machine-contracts.md). In short, with the flag the dispatcher is queried with
 `meta.latest` for the selected `--biz`, its descriptors' manifests are mirrored after a
 size+MD5 gate, and rows are placed by suffix and base-manifest MD5 comparison before a
 full-file, gated, atomic publish. The prerequisites, stranded-AV relocation, scope and
-ceiling rules, and the marker publication order are specified in [`docs/03-repair-rust-implementation-plan.md` §7.3](../03-repair-rust-implementation-plan.md); the
+ceiling rules, and the marker publication order are specified in [`docs/girpr/rust-implementation.md` §7.3](rust-implementation.md#73-phase-integration); the
 verification-state files are kept by the purge on every run, flag or no flag. The repair
 core, exit codes and record stream stay as described above; the flag adds no new exit code.

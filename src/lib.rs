@@ -11,7 +11,7 @@
 //! phase. Background:
 //! `docs/girpr/repair-findings-and-verdict.md`, spec:
 //! `docs/girpr/repair-chunk-spec.md`, Rust implementation:
-//! `docs/03-repair-rust-implementation-plan.md`.
+//! `docs/girpr/rust-implementation.md`.
 //!
 //! ## Public surface
 //!

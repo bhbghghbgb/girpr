@@ -206,7 +206,7 @@ no order.
 |---|---|---|---|
 | 1 | [Repair findings and verdict](girpr/repair-findings-and-verdict.md) | `docs/girpr/repair-findings-and-verdict.md` | Launcher evidence and the verdict it supports; owns reference-project verdict claims. |
 | 2 | [Repair chunk spec](girpr/repair-chunk-spec.md) | `docs/girpr/repair-chunk-spec.md` | The language-agnostic repair-by-chunk algorithm. |
-| 3 | [Rust implementation](03-repair-rust-implementation-plan.md) | `docs/girpr/rust-implementation.md` | How the chunk spec maps to Rust modules. |
+| 3 | [Rust implementation](girpr/rust-implementation.md) | `docs/girpr/rust-implementation.md` | How the chunk spec maps to Rust modules. |
 | — | [Scope limitations](04-scope-limitation-spec.md) | `docs/girpr/scope-limitations.md` | Path scope, byte and file ceilings, and related run limitations. |
 | — | [Artifact bridge](girpr/artifact-bridge.md) | `docs/girpr/artifact-bridge.md` | Serving a `gircap` bundle to `girpr`'s end-to-end bridge test, and what that test claims. |
 | — | [Panic audit](girpr/panic-audit.md) | `docs/girpr/panic-audit.md` | Server-derived panic-capable sites and their dispositions. |

@@ -2,14 +2,14 @@
 
 This document describes how the shipped `girpr` binary maps the repair chunk
 spec to Rust modules and code. It implements
-[`docs/girpr/repair-chunk-spec.md`](girpr/repair-chunk-spec.md); the launcher evidence behind the spec is
-[`docs/girpr/repair-findings-and-verdict.md`](girpr/repair-findings-and-verdict.md), which owns the reference-project
+[`docs/girpr/repair-chunk-spec.md`](repair-chunk-spec.md); the launcher evidence behind the spec is
+[`docs/girpr/repair-findings-and-verdict.md`](repair-findings-and-verdict.md), which owns the reference-project
 verdict claims for this series.
 
 This document is third in the repair-spec series — findings, then the chunk
 spec, then this Rust implementation — describing the whole-install repair
 patcher as one argument.
-[`docs/04-scope-limitation-spec.md`](04-scope-limitation-spec.md) is a separate
+[`docs/04-scope-limitation-spec.md`](../04-scope-limitation-spec.md) is a separate
 tier and does not amend that series.
 
 ## 1. Crate layout
@@ -20,7 +20,7 @@ the exit-code contract, the submodules own the work.
 
 The crate and module map — every workspace crate, what it owns and its defining
 symbols — is the entry-point table in
-[development](girpr/development.md) ("Entry points"); workspace
+[development](development.md) ("Entry points"); workspace
 membership itself is `Cargo.toml`'s `members` list. This document does not
 restate that map: the sections below name the owning crate or module for each
 decision they specify (for example §7.1), and the table is where a new or moved
@@ -35,21 +35,21 @@ script and no system protobuf is needed. No SQLite, no GUI, no speed limiter.
 
 Flag spellings, defaults and value rules are owned by `--help` (`src/cli.rs`,
 pinned in `tests/cmd/help.trycmd`); the operator manual
-([`README.md`](../README.md)) indexes the flags by purpose, and
-[machine contracts](girpr/machine-contracts.md) owns the exit-code and
+([`README.md`](../../README.md)) indexes the flags by purpose, and
+[machine contracts](machine-contracts.md) owns the exit-code and
 `SUMMARY` semantics. This document does not restate them. The path scope, the
 byte ceilings, `--fail-fast`, `--purge-only`, `--print-plan`/`--plan-out` and
 the endpoint overrides are
-[`docs/04-scope-limitation-spec.md`](04-scope-limitation-spec.md)'s tier.
+[`docs/04-scope-limitation-spec.md`](../04-scope-limitation-spec.md)'s tier.
 
 Inside one file the ordered/overlapping tiers and the temp path
 write sequentially; the disjoint staged tier overlaps up to `--chunk-window`
-chunk fetches. The algorithm is [`docs/girpr/repair-chunk-spec.md`](girpr/repair-chunk-spec.md) §Step 6;
+chunk fetches. The algorithm is [`docs/girpr/repair-chunk-spec.md`](repair-chunk-spec.md#step-6--repair-files-bounded-parallelism-resume-safe-idempotent) §Step 6;
 `--help` owns the flag and its default.
 
-[machine contracts](girpr/machine-contracts.md) owns the numeric exit-code
+[machine contracts](machine-contracts.md) owns the numeric exit-code
 assignment and the record stream; this document needs only the control-flow
-split, drawn in [`repair-flow.md`](girpr/repair-flow.md) §2 ("L0 — Exit-code
+split, drawn in [`repair-flow.md`](repair-flow.md#2-l0--exit-code-decision-map) §2 ("L0 — Exit-code
 decision map"): fatal errors carry their class via `config::RunFailure` at the
 raise site (`Err` → `FATAL` only, no `SUMMARY`); per-file verify failures are
 counted instead (`Ok(summary, 3)` with `SUMMARY`, post-phase skipped so
@@ -72,19 +72,19 @@ counted instead (`Ok(summary, 3)` with `SUMMARY`, post-phase skipped so
 | One heterogeneous unit executor | `repair::jobs::run_units` — persistent-asset units (`persistent_exec::download_one`) and base-file units (`file::repair_one_file`) in one bounded `--jobs` window with one ticker; a base unit does one scan (whole-file MD5 + per-chunk verdicts) → stage the bytes that must move → write only the wrong chunks: staged copy, else `GET chunk_prefix/id` → zstd decode **streamed straight into the file**, digested on the way past → trim → final md5 (6) | Starward's chunk repair; the in-place write is what the launcher does too |
 | Check-only | `repair::jobs::run_units` with `Purpose::Check`: base `GameFile` checks via `check::check_one` plus one work item per persistent asset/mirror/refreshed marker via the `check` leaves, warnings folded in plan order (6.5) | Starward |
 | Post deletes/config | `repair::phases::post::run` — deprecated delete + audio cache→res + `util::write_config_ini` (7) | Collapse-handling (section-preserving `config.ini` bump; `game_biz` force is a Starward carryover) |
-| Files-cleanup after | `repair::purge::plan_purge` → `apply_purge` when `--purge-after` (7) → `deleted_extra_bytes` | Collapse-handling (`GetUnusedFileInfoList` parity; the keep rules are owned by `classify_purge_path_visible` in `src/repair/purge.rs`, pointed at from [machine contracts](girpr/machine-contracts.md#purge)) |
+| Files-cleanup after | `repair::purge::plan_purge` → `apply_purge` when `--purge-after` (7) → `deleted_extra_bytes` | Collapse-handling (`GetUnusedFileInfoList` parity; the keep rules are owned by `classify_purge_path_visible` in `src/repair/purge.rs`, pointed at from [machine contracts](machine-contracts.md#purge)) |
 | Summary | `report::summary_record` + `report::emit`, emitted by `main` (8) | — |
 
 Provenance column values are labels naming the reference project whose evidence
-[`docs/girpr/repair-findings-and-verdict.md`](girpr/repair-findings-and-verdict.md) carries; they are not citations
+[`docs/girpr/repair-findings-and-verdict.md`](repair-findings-and-verdict.md) carries; they are not citations
 themselves. The cited reference-project claims live in that document, and the
-citation form for them is owned by [`docs/README.md`](README.md) ("Citing
+citation form for them is owned by [`docs/README.md`](../README.md) ("Citing
 code").
 
 Concurrency: the bounded unit window, the in-file tiers, the streamed decode and
-the retry backoff are specified in [`docs/girpr/repair-chunk-spec.md`](girpr/repair-chunk-spec.md) §Step 6
+the retry backoff are specified in [`docs/girpr/repair-chunk-spec.md`](repair-chunk-spec.md#step-6--repair-files-bounded-parallelism-resume-safe-idempotent) §Step 6
 (with Steps 3–4 for the manifest and plan-time gates) and drawn in
-[`repair-flow.md`](girpr/repair-flow.md) §15–§18. The one sizing fact kept here is
+[`repair-flow.md`](repair-flow.md#15-l3--per-file-repair-complete-decision-flow) §15–§18. The one sizing fact kept here is
 the single `reqwest::Client` per-host idle cap, sized for
 `jobs × chunk_window` (`chunk_host_idle_cap`, `DEFAULT_MAX_IDLE_PER_HOST` in
 `app/fetch/src/hyp.rs` and `src/repair/file/mod.rs`).
@@ -94,11 +94,11 @@ the single `reqwest::Client` per-host idle cap, sized for
 How to run the layers, their offline-by-construction shape (the loopback
 `MockServer`, the endpoint-override seams, no live-game dependency), what the
 tests actually drive and how to add a case: the Testing section of
-[development](girpr/development.md). The test-root and module map — unit tests
+[development](development.md). The test-root and module map — unit tests
 beside the code, the `repair_offline` integration cases in the `tests/repair.rs`
 root, the binary-level `cli_contract` cases in `tests/contracts.rs`, and the
 `#[ignore]`d bundle bridge suite in `tests/artifact_repair_bridge.rs`
-(development's bridge bullet and [`docs/girpr/artifact-bridge.md`](girpr/artifact-bridge.md) own
+(development's bridge bullet and [`docs/girpr/artifact-bridge.md`](artifact-bridge.md) own
 its gates and assertions) — is the "Entry points" table's `tests/*` rows
 there.
 - **The streaming invariant** (`app/fetch/src/sophon/stream.rs`): an always-on unit test
@@ -111,7 +111,7 @@ there.
 
 `tracing` to stderr plus a file log, the two levels, the environment seams
 and the unopenable-file degradation are owned by the manual's Logging section
-([`README.md`](../README.md)), which points at the shared policy in
+([`README.md`](../../README.md)), which points at the shared policy in
 `crates/log/` and this binary's layers in `src/logging.rs`. What each target
 emits — this document's correlation guide — is below.
 - `hyp` (debug): every HYP/Sophon JSON call with full request URL, retcode,
@@ -130,7 +130,7 @@ emits — this document's correlation guide — is below.
 ## 6. Write modes, RAM, and deliberate limits
 
 **The write modes** (`inplace`/`auto`, `temp`, `discard`), their resume artefacts and their
-per-mode disk model are specified in [`docs/girpr/repair-chunk-spec.md`](girpr/repair-chunk-spec.md) §Step 6 and §3,
+per-mode disk model are specified in [`docs/girpr/repair-chunk-spec.md`](repair-chunk-spec.md#step-6--repair-files-bounded-parallelism-resume-safe-idempotent) §Step 6 and §3,
 which own that algorithm; this document consumes them and adds no flag values (`--help`
 owns the spellings and defaults). Every mode gates
 the file on the same whole-file MD5, and `config.ini` advances only when every planned
@@ -147,7 +147,7 @@ only RAM that scales with the file is the in-place tier's staging, and that is w
 them, which is the one term the decode cannot remove.
 
 Dispatcher/persistent updates are the separate `--with-persistent` tier described in
-[`docs/girpr/repair-findings-and-verdict.md`](girpr/repair-findings-and-verdict.md) §6 and implemented in §7 below; that tier is
+[`docs/girpr/repair-findings-and-verdict.md`](repair-findings-and-verdict.md#6-persistent-directory-update) §6 and implemented in §7 below; that tier is
 shipped. The following are deliberately not shipped, each with its reason:
 
 ### Deliberately not shipped
@@ -155,7 +155,7 @@ shipped. The following are deliberately not shipped, each with its reason:
 - **hdiff fast-update, the 7z legacy path, predownload, and a speed limiter.** The binary
   is chunk-repair only: a server whose `default_download_mode` is not
   `DOWNLOAD_MODE_CHUNK` is refused before `getBuild` (the server-mode gate in
-  [machine contracts](girpr/machine-contracts.md)), and neither `--help` nor the CLI
+  [machine contracts](machine-contracts.md)), and neither `--help` nor the CLI
   surface carries a predownload or rate-limiting flag. No phase reads the pre-download
   branch of the metadata response.
 - **SDK/WPF/plugin zip entries in the purge expected set.** The expected set is the latest
@@ -210,10 +210,10 @@ Sophon chunks, so the chunk writer is not reused for them. The verification-stat
 names and the root `pkg_version` are kept by the purge on every run, flag or no
 flag; this is the tier's only run-wide effect.
 
-The two delivery paths are described in [`docs/girpr/repair-findings-and-verdict.md`](girpr/repair-findings-and-verdict.md)
-§6, the scope and ceiling rules in [`docs/04-scope-limitation-spec.md`](04-scope-limitation-spec.md) §9,
+The two delivery paths are described in [`docs/girpr/repair-findings-and-verdict.md`](repair-findings-and-verdict.md#6-persistent-directory-update)
+§6, the scope and ceiling rules in [`docs/04-scope-limitation-spec.md`](../04-scope-limitation-spec.md#9-persistent-tier) §9,
 and the exit/`SUMMARY` contract in
-[machine contracts](girpr/machine-contracts.md) (`--help` owns the flag
+[machine contracts](machine-contracts.md) (`--help` owns the flag
 spelling).
 
 ### 7.1 Crates
@@ -328,7 +328,7 @@ per-biz preset named by the stamp); `app/dispatch/src/metadata.rs` owns the fetc
 and pins the master key blob by SHA256 (`MASTER_KEY_BLOB_SHA256`, checked by
 `load_dispatch_keys_with_pin`), while `pinned_seed` checks the live seed for the
 query version. The query uses `meta.latest`, never the local version; a version
-or codename disagreement is a metadata failure ([machine contracts](girpr/machine-contracts.md) owns the exit-code assignment). The
+or codename disagreement is a metadata failure ([machine contracts](machine-contracts.md) owns the exit-code assignment). The
 codename check is biz-aware: `check_response_codename` in `app/dispatch/src/dispatch.rs`
 accepts `hk4e_cn` for `--biz hk4e_bilibili` because the Bilibili dispatcher answers with that
 codename. It is the only channel assertion: protobuf field 2 is `ServerProtoPort` in
@@ -406,9 +406,9 @@ and exact value; any mismatch is damage (exit `4`).
 ### 7.4 User-facing contracts
 
 `--with-persistent` is the only new flag; it adds no exit-code class.
-[machine contracts](girpr/machine-contracts.md) owns the exact assignments,
+[machine contracts](machine-contracts.md) owns the exact assignments,
 `--help` owns the flag spelling, and
-[`docs/04-scope-limitation-spec.md`](04-scope-limitation-spec.md) §9 owns the scope, ceiling and
+[`docs/04-scope-limitation-spec.md`](../04-scope-limitation-spec.md#9-persistent-tier) §9 owns the scope, ceiling and
 read-only rules for the tier (including the flag-only `PLAN`/`SUMMARY` keys),
 and `RunFailure` in `src/config.rs` owns the raise sites. Which existing
 class each persistent failure joins: usage (a marker or mirror outside
@@ -431,8 +431,8 @@ manifest routes live in the mock under `app/test-fixtures`, with inputs under
 `tests/fixtures/persistent_inputs/`), binary-contract cases in the
 `cli_contract` module of the `tests/contracts.rs` root, the `#[ignore]`d bridge
 suite in `tests/artifact_repair_bridge.rs`, and the manual operator check in
-the manual's persistent contract ([`README.md`](../README.md)). How to run
-them: the Testing section of [development](girpr/development.md).
+the manual's persistent contract ([`README.md`](../../README.md)). How to run
+them: the Testing section of [development](development.md).
 
 ### 7.6 Constants
 

@@ -106,7 +106,7 @@ editing the records:
   `docs/girpr/repair-findings-and-verdict.md` §6 ("Persistent-directory
   update"), which owns the shipped conclusion.
 - **`docs/03` §7, §7.3 and §7.5** refer to the Rust implementation plan as
-  it then stood, now at `docs/03-repair-rust-implementation-plan.md` §7
+  it then stood, now at `docs/girpr/rust-implementation.md` §7
   ("Persistent-directory update"). Two of those mentions in particular:
   the channel gate's codename discussion in `CHANNELS.md` is settled by
   §7.3 there (`check_response_codename` accepts `hk4e_cn` for

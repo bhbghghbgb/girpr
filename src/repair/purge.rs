@@ -37,10 +37,10 @@ use girpr_repair_plan::{PathScope, PurgeCandidate, PurgeKeys, PurgePlan};
 /// (`res_versions_external`, `data_versions`) + plugin/SDK/WPF zip entries,
 /// minus `EliminateUnnecessaryAssetIndex` (unselected audio) and `ctable*`.
 /// The expected set takes no plugin/SDK/WPF zip entries (the game launches without them;
-/// see `docs/03-repair-rust-implementation-plan.md`, Write modes, RAM, and deliberate limits). Its dispatcher side is narrower than Collapse's union:
+/// see `docs/girpr/rust-implementation.md`, Write modes, RAM, and deliberate limits). Its dispatcher side is narrower than Collapse's union:
 /// the next paragraph is how hotfix files join the expected set.
 /// Do not "fix" the missing zip union without reading the deliberate-limits
-/// section (`docs/03-repair-rust-implementation-plan.md`, Write modes, RAM, and deliberate limits).
+/// section (`docs/girpr/rust-implementation.md`, Write modes, RAM, and deliberate limits).
 ///
 /// The verification-state markers and the root `pkg_version` are kept for
 /// **all** runs (rules 2 and 5 in [`classify_purge_path_visible`]): leaving an

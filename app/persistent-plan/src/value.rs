@@ -1,5 +1,5 @@
 //! The value types of a persistent plan. No behaviour beyond the spellings
-//! the other modules need; `docs/03-repair-rust-implementation-plan.md`, Persistent-directory update, pins the shapes.
+//! the other modules need; `docs/girpr/rust-implementation.md`, Persistent-directory update, pins the shapes.
 
 use std::sync::Arc;
 

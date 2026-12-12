@@ -1190,6 +1190,6 @@ in verify-only mode, else repair: persistent-asset + base-file units in one boun
 Authority: [`girpr` manual](../../README.md);
 [machine contracts](machine-contracts.md);
 [repair chunk spec](repair-chunk-spec.md);
-[`docs/03-repair-rust-implementation-plan.md`](../03-repair-rust-implementation-plan.md).
+[`docs/girpr/rust-implementation.md`](rust-implementation.md).
 Symbols: the lookups under **Locating a node**; leaf map: [`development.md`](development.md)'s
 entry-point table (see §21).

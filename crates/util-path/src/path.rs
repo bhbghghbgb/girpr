@@ -1578,7 +1578,7 @@ mod tests {
     /// present. A failure whose cause cannot be proved a host refusal fails
     /// loudly instead of skipping.
     /// Link support is host-dependent — see
-    /// `docs/03-repair-rust-implementation-plan.md`, Write modes, RAM, and
+    /// `docs/girpr/rust-implementation.md`, Write modes, RAM, and
     /// deliberate limits ("hard-link dedup": NTFS only, exFAT has no hard links).
     #[cfg(windows)]
     #[test]
