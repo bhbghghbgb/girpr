@@ -43,7 +43,7 @@ the research report; both are deleted at the end.
 | 14 | [T14](tasks/T14-research-freeze.md) | done | CP12 review: sound, one contained reviewer fix (sweep commits confirmed) |
 | 15 | [T15](tasks/T15-fixtures-io-profile.md) | done | CP13 review: sound as landed |
 | 16 | [T16](tasks/T16-reference-citations.md) | done | CP14 review: sound, one contained reviewer fix |
-| 17 | [T17](tasks/T17-crate-headers-manifests.md) | pending review | |
+| 17 | [T17](tasks/T17-crate-headers-manifests.md) | done | CP15 review: sound as landed |
 | 18 | [T18](tasks/T18-volatile-sweep.md) | todo | |
 | 19 | [T19](tasks/T19-anchors-links.md) | todo | |
 | 20 | [T20](tasks/T20-index-final-polish.md) | todo | |
@@ -66,7 +66,7 @@ the research report; both are deleted at the end.
 | 12 — research freeze (alone) | T14 | done |
 | 13 — fixtures/io-profile | T15 | done |
 | 14 — reference citations (alone) | T16 | done |
-| 15 — crate headers/manifests | T17 | todo |
+| 15 — crate headers/manifests | T17 | done |
 | 16 — volatile sweep | T18 | todo |
 | 17 — anchors/links (alone) | T19 | todo |
 | 18 — final index + final review | T20 | todo |
@@ -133,10 +133,11 @@ follow-ups to prevent run-away.
 - [follow-up] Delete the inert selfcheck prose blank and reconsider the Python differ's derived set once historical-search support for pre-fix emitters is dropped or scoped (from: T11; disposition: deferred — blank is live for historical-baseline search).
 - [follow-up] Fix the probe-count default stated in the probe test-file header comments to match the code default (from: T11; disposition: accepted — trivial comment fix).
 - [follow-up] Resolve HEAD to a short sha in the mutation tool so its documented default works (from: CP9; disposition: unevaluated).
-- [follow-up] Fix the sync manifest comment still describing the old auto-discovered test-suite layout (from: T12; disposition: accepted — deferred, one-line comment fix).
+- [follow-up] Fix the sync manifest comment still describing the old auto-discovered test-suite layout (from: T12; disposition: accepted — landed with the crate-headers task's manifest pass).
 - [follow-up] Fix the cache backup docstring crediting the wrong crate for the working name (from: T12; disposition: accepted — landed with the design-notes task's comment pass).
 - [follow-up] Remove the empty untracked sync benches directory from the working tree (from: T12; disposition: accepted — housekeeping, deferred).
-- [follow-up] Fix the sync manifest comment likewise crediting the cache with tempfile working names, in the same comment pass (from: CP10; disposition: unevaluated).
+- [follow-up] Fix the sync manifest comment likewise crediting the cache with tempfile working names, in the same comment pass (from: CP10; disposition: accepted — landed with the crate-headers task's manifest pass).
+- [follow-up] Record one consistent naming line for routine reference-project names in shipped crate descriptions (from: T17; disposition: accepted — record later, non-blocking).
 - [follow-up] Thread --force through cache-json publish so mid-import destinations survive without it (behavior change, out of docs scope) (from: T13; disposition: deferred — needs a product decision, not a docs fix).
 - [follow-up] Pointer pass over the cache open/retain retention comments still restating bound semantics (from: T13; disposition: accepted — deferred follow-up; keep unique held-lock rationale while pointing).
 - [follow-up] Past-tense the docs index's archive-move sentence in a future living-docs pass (from: CP12; disposition: unevaluated).
@@ -147,7 +148,7 @@ follow-ups to prevent run-away.
 - [follow-up] Decide the routine format-name/data mentions (dispatch metadata constants, vendored proto header, crate descriptions, captured fixture URLs) under the citation rule (from: T16; disposition: accepted — deferred recorded decision; one consistent line for shipped-surface descriptions).
 - [follow-up] Name the launcher in the implementation doc provenance cell that currently says only "the launcher" (from: CP14; disposition: unevaluated).
 - [follow-up] Record one consistent line for routine reference-project naming in shipped crate descriptions (from: T17; disposition: unevaluated).
-- [follow-up] Sweep remaining generic/root-relative doc pointers in manifests and headers in the later comment-anchor pass (from: T17; disposition: unevaluated).
+- [follow-up] Sweep remaining generic/root-relative doc pointers in manifests and headers in the later comment-anchor pass (from: T17; disposition: deferred — comment-anchor pass; make them manifest-relative).
 - [follow-up] Dispose of the three kept notes-short summaries (fold their unique numbers into surviving notes, or accept losing them) (from: T14; disposition: rejected — unique numbers cannot be regenerated from committed material and folding them in would break frozen-body integrity; archive index already explains the keeps).
 
 ## Persistent notes
