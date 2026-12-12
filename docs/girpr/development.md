@@ -9,7 +9,7 @@ flush → exit). All behavior is in the library; `src/repair/mod.rs::run` is the
 pipeline coordinator and holds no logic beyond phase order and the exit-code
 contract.
 
-The repair-spec series describes the whole-install patcher and is unaffected by the scope-limitations tier: a flag list and a byte ceiling are not a change to the repair algorithm. `docs/04` names every `girpr` site a path scope has to reach.
+The repair-spec series describes the whole-install patcher and is unaffected by the scope-limitations tier: a flag list and a byte ceiling are not a change to the repair algorithm. [Scope limitations](../04-scope-limitation-spec.md) names every `girpr` site a path scope has to reach.
 
 ## Entry points
 

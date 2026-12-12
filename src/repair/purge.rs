@@ -39,8 +39,8 @@ use girpr_repair_plan::{PathScope, PurgeCandidate, PurgeKeys, PurgePlan};
 /// v1 takes no plugin/SDK/WPF zip entries (the game launches without them;
 /// see docs/03 §6). Its dispatcher side is narrower than Collapse's union:
 /// the next paragraph is how hotfix files join the expected set.
-/// Do not "fix" the missing zip union without reading the v1-limits section
-/// (docs/03 §6).
+/// Do not "fix" the missing zip union without reading the deliberate-limits
+/// section (docs/03 §6).
 ///
 /// The verification-state markers and the root `pkg_version` are kept for
 /// **all** runs (rules 2 and 5 in [`classify_purge_path_visible`]): leaving an

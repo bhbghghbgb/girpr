@@ -319,7 +319,7 @@ placements of every row they list, so hotfix files from an earlier run survive a
 later plain cleanup; the flag remains the way to protect the *live* hotfix set.
 The two delivery paths and their design are stated in
 [repair findings](../01-repair-findings-and-verdict.md) and
-[Rust implementation plan](../03-repair-rust-implementation-plan.md).
+[Rust implementation](../03-repair-rust-implementation-plan.md).
 
 ## Deliberate simplifications
 
