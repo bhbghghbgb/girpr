@@ -17,7 +17,7 @@ description = "GI low-disk repair patcher (chunk-repair core + extra-file purge)
 name = "girpr"
 path = "src/main.rs"
 
-# The integration roots replace the fourteen auto-discovered files. The two
+# The integration roots replace the auto-discovered files. The two
 # bridge/post roots stay separate because their cases are named by nextest
 # overrides (host-dependent skips whose lines must stay visible); grouping
 # those would move their fully-qualified paths out from under pinned filters.

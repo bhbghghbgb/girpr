@@ -4,9 +4,11 @@
 //! current live version with minimal extra disk. Unattended by design: args in,
 //! exit code + `REPORT`/`PROGRESS`/`SUMMARY` stdout lines out, no UI.
 //!
-//! Core = Starward's repair-in-chunk-mode (version-agnostic, per-file
-//! `{path}_tmp` streaming repair, verified local-chunk reuse, atomic promote)
-//! plus Collapse's extra-file purge as a pre/post phase. Background:
+//! Core = chunk-mode repair (version-agnostic, verified local-chunk
+//! reuse): by default only the wrong bytes are written in place, and the
+//! opt-in `temp` mode instead assembles each file in `{path}_tmp` and
+//! renames it over the target. Plus the extra-file purge as a pre/post
+//! phase. Background:
 //! `docs/girpr/repair-findings-and-verdict.md`, spec:
 //! `docs/girpr/repair-chunk-spec.md`, Rust implementation:
 //! `docs/03-repair-rust-implementation-plan.md`.
@@ -32,7 +34,7 @@
 //! `Meter`/`StoppedBy` group that was mutually recursive with `Summary`; the
 //! HYP/Sophon fetch path (`hyp`, `sophon`) and the attempt loop (`retry`)
 //! live in `girpr-fetch`, the audio scan-file boundary in `girpr-audio`, and the
-//! low-level scan/hash/path/ini/counter mechanics in narrow `girpr-util-*`
+//! low-level scan/hash/path/ini mechanics in narrow `girpr-util-*`
 //! leaves. This crate depends on all of them directly under module aliases.
 //!
 //! The binary (`main`) is: parse → install tracing → build the
