@@ -43,7 +43,7 @@ the research report; both are deleted at the end.
 | 14 | [T14](tasks/T14-research-freeze.md) | done | CP12 review: sound, one contained reviewer fix (sweep commits confirmed) |
 | 15 | [T15](tasks/T15-fixtures-io-profile.md) | done | CP13 review: sound as landed |
 | 16 | [T16](tasks/T16-reference-citations.md) | done | CP14 review: sound, one contained reviewer fix |
-| 17 | [T17](tasks/T17-crate-headers-manifests.md) | todo | |
+| 17 | [T17](tasks/T17-crate-headers-manifests.md) | pending review | |
 | 18 | [T18](tasks/T18-volatile-sweep.md) | todo | |
 | 19 | [T19](tasks/T19-anchors-links.md) | todo | |
 | 20 | [T20](tasks/T20-index-final-polish.md) | todo | |
@@ -146,6 +146,8 @@ follow-ups to prevent run-away.
 - [follow-up] Convert or point the bare one-line reference-parity mentions scattered in code comments (from: T16; disposition: accepted — deferred; findings-section pointers where an owner claim exists).
 - [follow-up] Decide the routine format-name/data mentions (dispatch metadata constants, vendored proto header, crate descriptions, captured fixture URLs) under the citation rule (from: T16; disposition: accepted — deferred recorded decision; one consistent line for shipped-surface descriptions).
 - [follow-up] Name the launcher in the implementation doc provenance cell that currently says only "the launcher" (from: CP14; disposition: unevaluated).
+- [follow-up] Record one consistent line for routine reference-project naming in shipped crate descriptions (from: T17; disposition: unevaluated).
+- [follow-up] Sweep remaining generic/root-relative doc pointers in manifests and headers in the later comment-anchor pass (from: T17; disposition: unevaluated).
 - [follow-up] Dispose of the three kept notes-short summaries (fold their unique numbers into surviving notes, or accept losing them) (from: T14; disposition: rejected — unique numbers cannot be regenerated from committed material and folding them in would break frozen-body integrity; archive index already explains the keeps).
 
 ## Persistent notes
