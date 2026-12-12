@@ -33,15 +33,12 @@ second happens after `sync_all()`, it is a digest of the bytes that actually
 reached the disk — which is the only way a copy catches silent corruption on the
 way down. A failed `sync_all` therefore aborts the copy: ignoring it would make
 the second read come from the same page cache the flush never wrote through.
-`--hash-all-of none` takes a different arm and keeps `std::io::copy`'s fast
-path, since there is no digest to justify giving it up.
+The operator-facing shape (error text, log event, canonical algorithm) is
+owned by `README.md` under "What a copy costs".
 
-**Enforced by:** `verify_digests` takes two maps and is unreachable with one.
-The enforcement tests cover a disagreement between the digests, a digest only
-one side has (the `Some != None` case a loop over `src`'s keys would skip), and
-the canonical algorithm named on failure — read both from the error *text* and
-from the error **event**'s `algo` field, which is the other channel a parser can
-read.
+**Enforced by:** `verify_digests` takes two maps and is unreachable with one,
+and its tests cover a disagreement, a digest only one side has, and the
+canonical algorithm named on failure in both the error text and the event.
 
 ### src → dst, always, for lock ordering
 
@@ -144,21 +141,23 @@ equal. Each site says which question it asks, and the ASCII-only path key
 stays a rule of its own.
 
 **The cache reservation is another site, and it folds the path key's way.**
-`util::has_cache_prefix` asks a narrower question than any of the others above:
-is this path component one of the tool's own names (`girpr-cache` and its
-copies)? The prefix it matches is ASCII, so an ASCII-only comparison states it
-without borrowing the identity rule's Unicode fallback — that rule answers
-whether two spellings open the same place on disk, which is not the question
-here. On POSIX neither fold applies at all: the two spellings are distinct
-entries, so the reservation is an exact prefix match and `GIRPR-CACHE` is
-ordinary content.
+`girsync_cache_names::has_cache_prefix` asks a narrower question than any of
+the others above: is this path component one of the tool's own names
+(`girpr-cache` and its copies)? The prefix it matches is ASCII, so an
+ASCII-only comparison states it without borrowing the identity rule's Unicode
+fallback — that rule answers whether two spellings open the same place on
+disk, which is not the question here. On POSIX neither fold applies at all:
+the two spellings are distinct entries, so the reservation is an exact prefix
+match and `GIRPR-CACHE` is ordinary content.
 
 **The reservation's rules each state that comparison, once.** The prefix
-helper `util::has_cache_prefix` reserves the whole `girpr-cache*` prefix, and
-its exact-name counterpart `util::is_cache_name` asks whether the component is
-the cache's own name, `girpr-cache`, rather than one of its copies. The prefix
-and both name rules live in `girsync-cache-names`, which spells the fold on
-Windows and the exact match elsewhere; `util` keeps the two call sites, so a
+helper `girsync_cache_names::has_cache_prefix` reserves the whole
+`girpr-cache*` prefix, and its exact-name counterpart
+`girsync_cache_names::is_cache_name` asks whether the component is the cache's
+own name, `girpr-cache`, rather than one of its copies. The prefix and both
+name rules live in `girsync-cache-names`, which spells the fold on Windows and
+the exact match elsewhere; `util` keeps the path-form call sites over them
+(`is_record_path`, `is_cache_rel`, and the `is_cache_name` wrapper), so a
 reader who follows one finds the other.
 
 **Enforced by:** the enforcement tests cover the key's ASCII-only fold and its
@@ -424,294 +423,176 @@ still finds it.
 
 ### A copy is published, and the bound runs under the cache's lock
 
-The copies the tool keeps beside a cache are written under a **working name**
-(`girpr-cache-partial-` with a start stamp and a unique suffix) and are
-**published** under a name of a copy list
-(`girpr-cache-backup-<ts>`, `girpr-cache-old-<ts>`) once the copy is complete.
+What a run leaves behind — which copies are made, what the bound keeps, and
+what a failure leaves in the folder — is the operator contract in `README.md`
+under "Backups and failures". This section keeps only why the protocol is
+shaped as it is. Do not "tidy" any of these into the simpler shape they look
+like; each one is load-bearing.
 
-What follows is load-bearing.
+**The bound can only ever select a whole copy.** A published name holds the
+whole copy or none of it — a file copy is **linked** into place, created with
+its bytes in it — and a copy still being written, under the working name, is
+in no list, so no bound can take it. That is the whole reason for publishing
+rather than writing in place: written straight into `girpr-cache-backup-<ts>`,
+a half-written file under a name the bound reads could be removed by a run
+that merely opens the folder, leaving the maker reporting a backup that is
+not on disk. The bound's count is therefore a count of whole copies, never a
+half-written one kept in place of a good one. The working name is scratch —
+two names for one copy, removed once published; a failed removal leaves it
+behind, warned about, and the run does not fail over it, because the copy is
+published and whole either way.
 
-**The bound can only ever select a whole copy.** The bound ranges over the
-published names, and a published name holds the whole copy or none of it: a
-file copy is **linked** into place, so the name is created with the copy's
-bytes in it, and a name in a list never carries part of a backup. A copy that
-is still being written is not a member of any list, so no bound — however
-often it is applied — can take it away. That is the whole reason the copy is
-published rather than written in place: writing it straight into
-`girpr-cache-backup-<ts>` puts a half-written file under a name the bound
-reads, and a run that merely opens the folder can then remove the copy
-another run is making there, leaving that run reporting a backup that is not
-on disk. It also means the bound's count is a count of whole copies: it never
-keeps a half-written one in place of a good one.
+**A claim left behind is counted only where it stays.** A removal that fails
+after its retries renames the claim aside under the working prefix, where no
+bound ranges over it: never counted as a published copy, never kept in place
+of a whole copy. Only a claim that can neither be removed nor renamed aside
+stays under a published prefix, counts towards the bound, may be the copy it
+keeps in place of a whole one, and is warned about.
 
-The one name in a list that can hold no copy at all is a **claim left
-behind**: a removal that fails after its retries renames the claim aside
-under the working prefix, where no bound ranges over it, so the leftover
-empty file is never counted as a published copy and never kept by a bound
-in place of a whole copy. Only a claim that can neither be removed nor
-renamed aside stays under a published prefix, where the bound reads that
-name as a published copy: it counts towards the bound, and it may be the
-one the bound keeps in place of a whole copy. That leftover is warned
-about.
+**The publish is the claim where the filesystem can link.** A link fails when
+the name is taken, so the publishing link also keeps two runs off one name;
+there is no separate claim a rename could undo. A rename cannot do that job:
+it must be preceded by a claim, which leaves the name empty while the rename
+takes — a published name with no bytes in it.
 
-**The working name is scratch, and it goes.** A file copy is linked into
-place, so the published name and the working name are two names for one copy,
-and the working one is removed once the copy is published. A removal that
-fails leaves the working name behind, and the run warns about it: the copy is
-published and whole either way, so the run does not fail over the leftover —
-and the leftover is tool state that nothing reclaims.
+**Where the filesystem cannot link, the publish checks its own claim, by
+identity.** The copy is renamed onto a name claimed first, briefly empty, and
+landing is refused — loudly — unless the name still holds this run's own
+claim: landing on a name no longer held would publish over whatever holds it
+now, the one thing the claim exists to prevent. The check reads the claim's
+identity from its **handle**, not from the name: *something* at a briefly
+empty name says only that the name is taken, while a handle names the object
+it was opened on even after the name has gone. The check matters because a
+bound cannot tell a claim from a published copy (both are names under a
+list's prefix), and where the filesystem cannot lock a file there is no
+record beside the name to say it is being claimed, so the bound can take the
+claim away. A file copy does not drop its claim and try again: a rename of a
+file replaces whatever is at the name, so a second try could put the copy
+over another run's published copy — and the only platform whose rename
+cannot replace anything is the one where the copy never lands, so there is
+nowhere a second try would be worth making.
 
-**The publish is the claim.** A link fails when the name is taken, so the link
-that publishes a file copy is also what keeps two runs off one name — there is
-no separate claim that a rename could undo. A rename cannot do that job: it
-has to be preceded by a claim, and the claim leaves the name empty for as
-long as the rename takes, so the name would be a published name with no bytes
-in it. A filesystem that cannot link a file has no such publish, and the copy
-is renamed onto a name it claims first there — the name is briefly empty, and
-the copy lands on it as long as the platform's rename can replace what is at
-a name. Where it cannot, the copy never lands there: the publish fails
-loudly, the claim is dropped and the name left free, and the run reports the
-failure rather than a backup that is not on disk. The drop's removal is
-retried, and a removal that still fails renames the claim aside under the
-working prefix — onto a name claimed exclusively first, so the rename can
-only replace that claimed name — leaving the published name free and the
-leftover outside every bounded list. Only a claim that can neither be
-removed nor renamed aside stays under the published prefix, and that
-leftover is warned about. A file copy does not drop its claim
-and try again: a rename of a file replaces whatever is at the name, so a
-second try could put the copy over another run's published copy — and the
-only platform whose rename cannot replace anything at all is the one where
-the copy never lands, so there is nowhere a second try would be worth
-making.
+**Both checks are check-then-act, and neither gap can be closed.** The
+identity check and the rename are two calls: a claim taken away between them
+is still landed on, and there is no portable rename conditional on the name
+holding this run's claim. Likewise the ask and the removal: a claim taken
+away between reading the name and removing it is still removed, and no
+portable call removes a claim by what it is rather than by what it is called
+— the handle a file claim keeps does not name it for a removal. The same
+shape recurs when a file copy drops its claim after a rename that did not
+land: the name is asked about again before the claim goes, and the gap
+between ask and removal remains. Each gap is reachable only where the
+filesystem cannot supply the mechanism that closes it: with a link the
+publish is atomic and needs no claim at all, and with a lock the record
+beside the name keeps a bound off the claim until the run opens the folder's
+cache.
 
-**A claim that is taken away fails the publish.** A bound cannot tell a claim
-from a published copy — both are a name under a list's prefix — and on a
-filesystem that cannot lock a file there is no record beside the name to say
-the name is being claimed, so the bound can take the claim away. The publish
-checks that the name still holds **its own** claim before the copy lands on
-it — the same object the run created, and not merely *something* at the name —
-and fails loudly when it does not: landing the copy on a name this run no
-longer holds would publish it over whatever holds it now, which is the one
-thing the claim exists to prevent.
+**There is no age and no lease; the published name says when the copy became
+whole.** Finished and in flight are told apart by the name alone, the only
+thing the bound reads. Sparing the young instead — "only remove a copy older
+than an hour" — is a weaker guarantee in the same clothes: a slow run's copy
+would still be taken, and the hour is a number nobody could check. The
+published stamp is therefore the completion time, not the start, or a slow
+copy would look old the moment it landed and the bound would take it from
+the run that just made it; the working name carries the start, being scratch
+nothing else reads. Age is the stamp plus, for fallback-suffix names, the
+number after it read **as a number** — the suffix does not sort numerically,
+so same-instant copies could otherwise be ordered wrongly and the bound
+would take the newest; the order it walks copies in and the order it picks
+the newest by are one order. A taken name is stepped over, not reused,
+through a bounded family of numbered spellings: the bound exists so a
+pathological folder cannot spin the claim loop forever, not because the
+limit is expected to be reached, and exhausting it fails the run loudly.
 
-The check is an identity check, and it has to be: the name is briefly empty,
-so *something* being at it says only that the name is taken, not that the
-claim is this run's. A bound that took the claim away leaves the name free,
-and another run can take it and publish there — the claim is exactly what
-keeps two runs off one name, so the run whose claim was taken away has to
-notice that the name is no longer its own. The identity of a file claim is
-read from the **handle** the claim was created with, not from the name: a
-handle names the object it was opened on even after the name has gone, so the
-answer cannot be another run's file.
+**The bound runs under the cache's lock, over one enumeration.** It runs
+after the cache is opened, under the sidecar lock (`girpr-cache-lock` beside
+the cache) the open holds until the run is done with the cache, taken
+non-blockingly — at most one run in its run phase for a folder, where the
+filesystem can lock a file. The sidecar, rather than a lock on the cache
+itself, because redb's byte-range locking takes a blocking lock on a
+reserved byte on Windows when a byte-range lock is refused: a whole-file
+lock on the cache would block rather than fail fast. Where the filesystem
+cannot lock a file there is neither sidecar nor redb lock, the exclusion is
+gone, and the bound runs under no lock. It enumerates the folder once, at
+its start: a copy published after that is not a candidate, spared by the
+enumeration rather than by any rule about ages.
 
-**The check is a check-then-act, and the gap is a narrow one.** The
-check and the rename that follows it are two calls, and a claim taken away
-between them is still landed on. There is no portable rename that is
-conditional on the name holding this run's claim, so the gap cannot be
-closed. It is reachable only where the filesystem can neither link nor lock
-a file: with a link the publish is atomic and needs no claim at all, and
-with a lock the record beside the name keeps a bound off the claim until the
-run opens the folder's cache.
+**An unopenable cache is bounded under a lock taken for the bound; a cache
+that cannot be opened for writing is still locked.** The bound is about the
+folder, not the open, so a cache that does not open is bounded too, under
+the cache's own lock taken for the bound — a lock another run holds says
+that run is in its run phase and bounds the folder itself, so its copies are
+not touched. Without this, copies beside a corrupt cache would accumulate
+until `--ignore-cache` rebuilt it. The cache file is opened for reading when
+it cannot be opened for writing, because the lock on it is what says no
+other run is in its run phase: a run in its run phase holds the cache open
+for writing, so a cache nobody can open for writing is ordinarily one no run
+has open — but a run that opened it before it stopped being writable is
+still holding it, and the lock says so. Only a cache that cannot be opened
+at all, or one on a filesystem that cannot lock a file, is bounded without
+one.
 
-**The ask is a check-then-act too.** The name is read, and the claim is
-removed in the next call, so a claim taken away in between is still removed.
-No portable call removes a claim by what it is rather than by what it is
-called — the handle a file claim keeps does not name it for a removal — so
-this gap cannot be closed either. It is reachable only where the filesystem
-cannot lock a file, since a record a live run holds keeps a bound off the name until the
-run opens the folder's cache. The same goes for the claim a **file** copy
-drops when its rename does not land: the name is asked about again before
-the claim goes, so another run's published copy is left alone, and the gap
-between the ask and the removal is still there.
+**A spoken-for copy spends no removal budget.** The bound never removes the
+copy its own run is about to report, nor a copy a live run is using, and
+neither spends budget: the count is made up from the next copy in age order,
+which may be among the newest kept, so what a folder keeps need not be its
+newest copies and can exceed the bound while copies are spoken for. The
+sparing lasts for every bound that run makes, not only the first; an earlier
+run's copies are ordinary again. The operator semantics are `README.md`'s;
+the invariant here is only that the make-up rule is deliberate, not a
+counting oversight to be "fixed" into keeping the newest N.
 
-**There is no age and no lease.** "Finished" and "in flight" are told apart by
-the name, and the name is the only thing the bound reads to make that
-distinction. A rule that spared the young copies instead — "only remove a copy
-older than an hour" — would be a weaker guarantee wearing the same clothes: the
-copy of a slow run would still be taken, and the hour would be a number nobody
-could check.
+**The run is the boundary, and the boundary is the open.** A run's own
+copies are those published since the folder's cache was last opened; a run
+that publishes nothing into a list spares nothing there, so the previous
+run's copy is ordinary again — sparing it would keep an older copy in place
+of a newer one. The registry keeping this per folder (copies waiting for the
+next open, copies the last open adopted) is process-wide because copies are
+made in more than one place, and run-scoped because the guarantee is about a
+run's copy, not a process's. A copy published by a run that never opens the
+folder's cache waits for the next open, which adopts and spares it for one
+bound cycle; the next open clears the list. The command line runs one
+command per process, so a waiting copy is forgotten with its process and
+adoption is reachable only when two runs share a process. An open that
+failed does not adopt: it did not cross the boundary, the copies keep
+waiting for the next open, and the failed run's own bound spares them all
+anyway, because it cannot tell its own waiting copies from an earlier run's
+in the same process — its own are the ones it is about to report, the rest
+are spared at the price of holding more than the bound for a cycle.
 
-That is also why the **published** name says when the copy became *whole* and
-not when the copy started. The bound orders the copies by that name, so a name
-that said "started" would make the copy of a slow run look old the moment it
-landed, and the bound would take it away from the run that had just made it.
-The working name carries the start, because it is scratch: nothing but the
-run making it ever reads it.
+**A copy is published before the lock that would protect it is taken, so it
+carries a record.** That gap is the one place a live run's copy can be lost:
+the publisher has not opened the cache yet, another run in its run phase can
+bound the folder and take the copy from the run about to report it, and by
+name the two are indistinguishable. So a published copy carries a **record**
+(`girpr-cache-hold-backup-<ts>` / `girpr-cache-hold-old-<ts>` beside it) on
+which the publishing run holds an exclusive OS lock, taken **before** the
+copy's name is claimed, so a published name never appears without one —
+except where the filesystem cannot lock a file, which has none to take. The
+record is per copy, not per run: a name whose record is already held is
+another run publishing under it, and the run moves to the next name rather
+than racing; taking the record before the claim is what keeps two runs off
+one name. The record is a lock and nothing else — an empty file; no age, no
+lease: the OS releases it when the process ends or is killed, so a dead
+run's record is **stale**, and a bound takes the copy like any other and
+reclaims the record, while a record a live run holds spares the copy. Once
+the run holds the cache's own lock that lock is the protection, and the
+record is released. A record that cannot be read or whose lock cannot be
+tested spares nothing: nobody can hold a lock on a file the filesystem
+cannot lock, and an unreadable record cannot be a live run's. It is left
+where it is — a bound that cannot judge a record cannot claim it either —
+but its copy is ordinary again, lest a leftover record from an older build
+defeat the bound for that copy for good. Where the filesystem cannot take
+the record's lock the copy is simply unmarked; the bound still runs under
+the cache's sidecar where the open took one, and a publish that fails fails
+the run loudly rather than leaving a run reporting a backup that is not
+there.
 
-The order is the order of **age**, read off the name: the stamp it carries,
-and — for a name that carries the fallback suffix — the number after it. The
-suffix does not sort as a number, so copies published in the same instant could
-be ordered wrongly by the name alone, and the bound would take the newest of
-them away. The number is therefore read as a number, and the orders the bound
-uses — the one it walks the copies in and the one it picks the newest by — are
-the same one.
-
-**The family of names has a limit of its own.** A name of that shape that is
-taken is stepped over rather than reused, so the published name is one of a
-family: the plain `girpr-cache-backup-<ts>` and its numbered spellings. The
-family is bounded by a generous limit on purpose, because a name is only ever
-stepped over when a run collided at the same instant; it is there so a
-pathological folder cannot spin the claim loop forever, not because the limit
-is expected to be reached.
-A claim that finds no free name within the limit fails the run loudly rather
-than spinning: the run reports the failure rather than a backup that is not on
-disk.
-
-The bound is applied **after** the cache is opened, and the open holds the
-cache's sidecar lock (`girpr-cache-lock`, a file of its own beside the cache)
-until the run is done with the cache. The crate takes that lock non-blockingly,
-so at most one run is in its run phase for a folder's cache at a time —
-**where the filesystem can lock a file at all**. The sidecar is used because
-redb locks the database with byte ranges and, on Windows, takes a blocking
-lock on a reserved byte when a byte-range lock is refused: a whole-file lock on
-the cache itself would block rather than fail fast. A filesystem that cannot
-lock a file has neither sidecar nor redb lock, and there the exclusion is gone:
-the bound runs under no lock at all, and nothing says that another run is in
-its run phase for the folder. The bound
-also enumerates the folder once, at its start, so a copy published after that
-is not a candidate at all: a run that publishes while another run is bounding
-the folder is spared by the enumeration, not by a rule about ages.
-
-A cache that does **not** open is bounded as well, because the bound is about
-the folder and not about the open. The bound runs under the cache's own lock
-there too — taken for the bound, since the open did not take it — and a lock
-another run holds says that run is in its run phase for the folder and bounds
-it itself, so that run's copies are not touched. Without this, a corrupt
-cache that the open refuses would leave the copies beside it to accumulate
-until `--ignore-cache` rebuilt the cache.
-
-**A cache file that cannot be opened for writing is still locked.** The lock
-is taken on the cache file, and it is what says that no other run is in its
-run phase for the folder — so the file is opened for reading when it cannot
-be opened for writing. A run in its run phase holds the cache open for
-writing, so a cache nobody can open for writing is a cache no run has open;
-but a run that opened it before the file stopped being writable is still
-holding it, and the lock is exactly what says so. Only a cache that cannot be
-opened at all — not even for reading — has no lock to take, and the bound
-runs without one there.
-
-**A filesystem that cannot lock a file has no lock to take either.** The lock
-cannot be taken there, so the bound runs without one there as well, and
-nothing says that another run is in its run phase for the folder.
-
-The bound also never removes the copy the run applying it published: that run
-is the one reporting the copy. The count is made up from the next copy in age
-order instead, so the folder ends within its bound — but only while there are
-enough copies the bound may remove to make the count up. A copy that is spoken
-for does not spend the removal budget either: the bound walks on to the next
-copy in age order, and the count is made up from there — and that copy may be
-one of the newest ones, so the bound can take a copy that is among the newest
-it keeps and leave an older copy in its place. The copies a folder keeps are
-therefore not necessarily its newest, and a folder whose oldest copies are
-spoken for ends with more copies than the bound asks for as long as there are
-not enough copies the bound may remove to make the count up. The copy is
-spared by every bound **that run** makes for that list, and not only by the
-first one; the copies an earlier run in this process published belong to
-earlier runs, and those are ordinary copies again.
-
-**The run is the boundary, and the boundary is the open.** The copies a run
-published are the ones published since the folder's cache was last opened:
-the run that opens the cache is the run that published them, and the run
-before it published the ones before that. A run that publishes nothing into a
-list has nothing of its own to spare there — so the copy the run before it
-published is an ordinary copy again, and sparing it would keep an older copy
-in place of a newer one. The registry that says this keeps, per folder, the
-copies waiting for the next open and the copies the last open adopted. It is
-process-wide because the copies are made in more than one
-place, and it is scoped to a run because the guarantee is about a run's copy
-and not about a process's.
-
-**A copy published by a run that never opens the folder's cache is adopted by
-the next run that opens it.** The boundary is the open, and a run that
-publishes a copy without opening the folder's cache leaves that copy waiting:
-the next run to open the folder adopts it and spares it, so an older copy is
-kept in place of a newer one for one bound cycle — after which it is an
-ordinary copy again, because the next open clears the list. The registry lives
-in the process, and the command line runs one command per process, so a copy
-left waiting is forgotten with the process that published it and is an ordinary
-copy again for the next run. The adoption is reachable only when two runs
-share a process.
-
-**A run whose open failed does not adopt them.** The boundary is the open,
-and an open that failed did not cross it: the copies keep waiting, and the
-next run that opens the folder adopts them. A run that adopted them would
-take them off the waiting list, and the run that opens the folder next would
-spare nothing — the copy that was waiting would be an ordinary copy again.
-The bound that run makes — a cache that does not open is bounded as well —
-spares them all the same. The waiting list holds the copies this process
-published since the folder's cache was last opened, and this run cannot tell
-its own from an earlier run's in the same process, so it spares them all:
-the ones that are its own are the ones it is about to report, and the ones
-that are not are spared at the price of the folder holding more copies than
-its bound for a cycle.
-
-**A copy is published before the lock that would protect it is taken.** That
-gap is the one place where a live run's copy can be lost: the run that
-published it has not opened the folder's cache yet, so another run can be in
-its run phase for the folder, and its bound can take the copy away from the
-run that is about to report it. The bound cannot tell the two apart by name —
-both are published names — so a published copy carries a **record** of its
-own: `girpr-cache-hold-backup-<ts>` beside `girpr-cache-backup-<ts>`, and
-`girpr-cache-hold-old-<ts>` beside `girpr-cache-old-<ts>`. The publishing run
-holds an exclusive OS lock on that record, and the record is taken **before**
-the copy's name is claimed, so a published name never appears without one —
-except on a filesystem that cannot lock a file, which has no record to take.
-
-The record is a lock and nothing else: it is an empty file, and the lock on it
-is the whole of what it says. There is no age and no lease in it: the
-OS releases the lock when the process ends, and it releases it when the
-process is killed, so a record left behind by a dead run is **stale** rather
-than a claim that never expires. A bound that meets a record a live run holds
-leaves the copy alone; a bound that meets a stale record takes the copy like
-any other and reclaims the record with it. Once the run holds the cache's own
-exclusive lock, that lock is the protection — no other run is in its run phase
-for the folder — and the record is released, because it has nothing left to
-say.
-
-A record that cannot be **read**, or whose lock cannot be **tested**, says
-nothing either, and says it without sparing the copy: nobody can be holding a
-lock on a file the filesystem cannot lock, and a record that cannot be read
-cannot be the record of a live run. Such a record is left where it is — a
-bound that cannot judge a record cannot claim it either — but the copy it
-spoke for is an ordinary copy again. Otherwise a record left behind by an
-older build would defeat the bound for that copy for good, on a filesystem
-that cannot lock a file.
-
-The record is **per copy**, not per run, so two runs on one folder never
-share one: a run that finds the record for a name already held is looking at a
-name another run is publishing under, and it moves on to the next name rather
-than racing for it. Taking the record before the claim is also what keeps two
-runs from publishing onto one name.
-
-The tool takes **locks of its own**: the per-copy record's and the
-cache's sidecar. The bound itself still runs under the cache's sidecar, which
-the open holds: a folder whose filesystem cannot lock a file still gets the
-bound, and its copies are
-published and reclaimed as they were before a record existed — the record's
-lock is per copy, and a filesystem that cannot take one leaves the copy
-unmarked rather than failing the run. A publish that fails fails the run
-loudly, rather than leaving a run reporting a backup that is not there.
-
-**Enforced by:** the enforcement tests cover the publish — a copy still being
-written is out of the bound's reach, a published name holds the whole copy, a
-failed removal leaves the working name behind, and the copy is published whole
-under a claimed name, including on a filesystem that cannot link. They cover a claim that went away or was taken over by another
-run failing the publish loudly, a publish that fails when its rename does not
-land, and a publish not dropping another run's copy. They pin that the bound
-orders copies by age and not by name (the name says when a copy became whole),
-keeps the copy the run published, keeps sparing it on a later bound in the same
-run, treats an earlier run's copy as ordinary again (also when that run published
-nothing), and adopts a copy left waiting for an open; a run whose open failed
-neither adopts nor loses those copies. They cover bounding a folder seen through
-a whole run, and bounding a folder whose cache is absent, corrupt or held by
-another run, as well as a cache not openable for writing still being locked and
-the protection the cache's own lock gives once a record is released. Finally
-they cover the per-copy record: published copies carry one, a live run's copy is
-spared by the bound, a spared copy does not spend the removal budget, a record
-whose run is gone or whose lock cannot be tested does not spare its copy, a
-record of a gone copy is reclaimed, a record is not one of the copies the bound
-counts, a record carries nothing but its lock, concurrent publishes get copies
-and records of their own, and the record is released once the cache is open.
+**Enforced by:** the cache backup and open tests — whole-copy publish out of
+the bound's reach while in flight, a taken-away claim failing the publish,
+age order and sparing including adoption and failed opens, bounding
+absent/corrupt/held/unwritable caches, and live, stale, unreadable and
+untestable records.
 
 ---
 
@@ -753,22 +634,22 @@ rule is a rule that can drift — and this one drifts quietly, because a row
 that grew a second entry under one name still answers its lookups. If the
 arm's exact-match rule ever stops being exact, this is where it changes.
 
-**Do not add `bitflags` (or any dependency) for `AlgoSet`.** `bitflags` is already
-in `Cargo.lock` transitively, so it would cost nothing to compile — which is
-exactly why it is worth refusing. `AlgoSet` is a newtype whose `Debug`
-has to be hand-written anyway to keep printing `["md5", "sha256", "xxhash64"]`,
-and this crate hand-rolls `RwLimits`, `StatTrust` and `CasePairing` in preference
-to derives.
-Consistency wins, and a bitset crate is not a rule the crate can enforce for us.
+**Do not replace the `AlgoSet` wrapper with the bare `bitflags` type.**
+`bitflags` owns the masks and set arithmetic behind the private `AlgoBits` in
+the cache crate's hash set, but the public `AlgoSet` wrapper owns what the
+bare type cannot: canonical-order `iter`, and the hand-written `Debug` that
+keeps printing `["md5", "sha256", "xxhash64"]` for log lines. The bits are
+also pinned to the `HashAlg` discriminants by a compile-time assertion, so an
+algorithm added to `HashAlg` without a matching bit is a build error rather
+than a value silently dropped by `from_bits_truncate` at runtime.
 
 **Do not weaken `plan_pairs`' coverage check or `pair_verdict`'s `unverifiable`
-clause.** Together they close the last path by which a run can report a confident
-answer about content nobody read. `hashes_differ` skips an algorithm either side
-lacks, so without them an uncovered pair falls back to size+mtime — which had
-already agreed — and the run reports `CHANGED = 0` about a file it never opened.
-That is a **false clean**, the worst outcome this tool can produce, and the
-failure mode of a regression here is invisible: the counters look fine, the rows
-look fine, only the verdict is wrong.
+clause.** Together they close the false-clean path — an uncovered pair falling
+back to the size+mtime that had already agreed, and a run reporting
+`CHANGED = 0` about a file it never opened. That is the worst outcome this
+tool can produce, and a regression here is invisible in the counters and rows:
+only the verdict is wrong. The operator-facing shape is owned by `README.md`'s
+compare and compare-self sections.
 
 **Do not fold the rename failure hooks into one.** `fail_rename_before_claim`,
 `fail_rename_step1` and `fail_rename_step2` are separate hooks
