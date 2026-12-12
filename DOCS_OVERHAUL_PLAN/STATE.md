@@ -93,7 +93,7 @@ Triage batches accepted items before any is implemented; it may also delete
 follow-ups to prevent run-away. Triage after the main list (all 20 tasks +
 18 checkpoints done) ordered four implement-now batches:
 - F1 Discard help/rustdoc peak-disk fix + trycmd — done (review: sound)
-- F2 Docs pointer-ify + shipped-surface naming line — todo
+- F2 Docs pointer-ify + shipped-surface naming line — pending review
 - F3 Atlas ceilings stale-sweep state — todo
 - F4 Comment/script truth fixes (probe headers, mutation HEAD, COR labels, ini path, open.rs pointers) — todo
 All other open items dispositioned at triage below (reject / defer-drop with living-doc records).
