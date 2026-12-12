@@ -901,7 +901,7 @@ async fn try_stream_chunk<S: ChunkSink>(
     // can parse `chunk downloaded chunk=<id>` from the trace lines to see what
     // was downloaded rather than reused, so it has to say which chunk it was
     // about. The bridge does not parse it — it reads the server's hit log
-    // (`chunk_ids_since`) instead (`docs/05` §4.7).
+    // (`chunk_ids_since`) instead (`docs/girpr/artifact-bridge.md` §4.7).
     //
     // **It is emitted as soon as the origin has answered with the chunk**, not
     // when the body has been decoded: the marker means "this chunk was

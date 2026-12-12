@@ -208,7 +208,7 @@ no order.
 | 2 | [Repair chunk spec](girpr/repair-chunk-spec.md) | `docs/girpr/repair-chunk-spec.md` | The language-agnostic repair-by-chunk algorithm. |
 | 3 | [Rust implementation](03-repair-rust-implementation-plan.md) | `docs/girpr/rust-implementation.md` | How the chunk spec maps to Rust modules. |
 | — | [Scope limitations](04-scope-limitation-spec.md) | `docs/girpr/scope-limitations.md` | Path scope, byte and file ceilings, and related run limitations. |
-| — | [Artifact bridge](05-artifact-bridge-spec.md) | `docs/girpr/artifact-bridge.md` | Serving a `gircap` bundle to `girpr`'s end-to-end bridge test, and what that test claims. |
+| — | [Artifact bridge](girpr/artifact-bridge.md) | `docs/girpr/artifact-bridge.md` | Serving a `gircap` bundle to `girpr`'s end-to-end bridge test, and what that test claims. |
 | — | [Panic audit](girpr/panic-audit.md) | `docs/girpr/panic-audit.md` | Server-derived panic-capable sites and their dispositions. |
 | — | [Repair-flow atlas](girpr/repair-flow.md) | `docs/girpr/repair-flow.md` | Derived visual flow from launch to exit, one diagram per stage; an index over the code, not a contract owner. |
 | — | [Development](girpr/development.md) | `docs/girpr/development.md` | Entry-point map and testing mechanics, moved out of the girpr manual. |

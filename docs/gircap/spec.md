@@ -962,7 +962,7 @@ from its metadata alone (`MANIFEST.json`, `patchmaps/`, `verify/`), rebuilt
 offline with `gircap materialize`, or handed to `girpr` scoped to one capture
 path. The bridge procedure — the driver flags, the pre-pass, the isolation and
 the per-capture assertions — is owned by the
-[artifact bridge spec](../05-artifact-bridge-spec.md); this section does not
+[artifact bridge spec](../girpr/artifact-bridge.md); this section does not
 restate it. `girpr`'s README is the authority on what its flags guarantee — in
 particular that a filtered-out path is treated as nonexistent and so is
 invisible to the files-cleanup as well as to the repair, and that a scoped run
@@ -985,7 +985,7 @@ lives on the `girpr` side.
 ### 8.1.1 The procedure, and the numbers it must produce
 
 The procedure and the figures it must produce are owned by the
-[artifact bridge spec](../05-artifact-bridge-spec.md) §§5-7 (the driver, the
+[artifact bridge spec](../girpr/artifact-bridge.md) §§5-7 (the driver, the
 isolation and free pre-pass, and the assertions), gated as in its §3. Every
 figure is checked against the bundle's **own** patchmap — nothing is a constant
 to hard-code; the patchmap fields are owned by

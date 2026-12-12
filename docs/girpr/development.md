@@ -115,7 +115,7 @@ diagrams connect.
 | `tests/contracts.rs` | the process-contract `[[test]]` root; modules `cli_contract` (arg handling + exit codes), `process`, `run_lock`, `artifact_server` (the replay server's route families, against a synthetic mini-bundle), plus `common` |
 | `tests/fast_resume.rs` | the fast-resume offline `[[test]]` root against the local mock: record write, reuse and skip, unflagged discard, mismatch and roll handling, partial runs and purge keeps |
 | `tests/repair_post.rs` | the post-phase `[[test]]` root (module `common`) |
-| `tests/artifact_repair_bridge.rs` | `#[ignore]`d e2e `[[test]]` root against a real `gircap` bundle (docs/05); modules `bundle` and `common` |
+| `tests/artifact_repair_bridge.rs` | `#[ignore]`d e2e `[[test]]` root against a real `gircap` bundle (`docs/girpr/artifact-bridge.md`); modules `bundle` and `common` |
 | `tests/artifact_repair_bridge/bundle.rs` | the bundle's records: the matrix and the patchmaps |
 | `app/test-fixtures/src/artifact_server.rs` | the loopback replay server, a module distinct from the offline mock and reached through one-line `use` shims |
 | `src/repair/test_support.rs` | test-only helpers shared by the repair unit tests (log capture over the shared `girpr_log` test support) |
@@ -223,7 +223,7 @@ cargo clippy -p girsync -p gircap -p girsync-cache-json --all-targets -- -D warn
 # need a run to be covered.
 cargo nextest run --release -p girpr-log
 
-# the artifact bridge: #[ignore]d, needs a bundle (docs/05); a pre-release run
+# the artifact bridge: #[ignore]d, needs a bundle (docs/girpr/artifact-bridge.md); a pre-release run
 # builds gircap first so the `gircap verify` precondition executes
 # explained under the bridge bullet below
 # optional: GIRPR_ARTIFACT_BUNDLE names one bundle explicitly
@@ -361,7 +361,7 @@ cargo nextest run --release -p girpr-util-hash --lib --run-ignored only -E 'test
   **pre-release gate: run it by hand before any release that changes the
   repair spec, and whenever a regression in that spec is suspected** (the
   commands above). What it claims, its gates and its assertions are
-  [`docs/05-artifact-bridge-spec.md`](../05-artifact-bridge-spec.md)
+  [`docs/girpr/artifact-bridge.md`](artifact-bridge.md)
   (§1, §3, §7); a missing bundle is an error, not a skip (§3.2 there —
   `GIRPR_ARTIFACT_BUNDLE` names one bundle explicitly, `GIRPR_ARTIFACT_ROOT`
   names the search root).

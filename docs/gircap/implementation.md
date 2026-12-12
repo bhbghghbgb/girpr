@@ -41,7 +41,7 @@ naturally avoids them unless a class has no cheaper candidate.
 ## 1. The `girpr` side: path scope
 
 The `girpr`-side path scope and the bridge procedure that uses it are owned by
-the [artifact bridge spec](../05-artifact-bridge-spec.md) — what a scoped run
+the [artifact bridge spec](../girpr/artifact-bridge.md) — what a scoped run
 guarantees, the driver flags, the pre-pass and the per-capture assertions live
 there. The end-to-end check lives on the `girpr` side for the independence
 reason in [the spec §2](spec.md#2-independence-non-negotiable): `gircap` does

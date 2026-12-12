@@ -525,7 +525,7 @@ manifest and chunk fetch wherever the mock's own body says.
 Consequently a consumer needs a thin **artifact-serving shim**: serve
 `api/*.json`, `manifests/*` and `chunks/blobs/*` with each body's `url_prefix`
 rewritten to the shim's own origin. That shim is consumer-side work;
-[`docs/05`](05-artifact-bridge-spec.md) specifies it.
+[`docs/girpr/artifact-bridge.md`](girpr/artifact-bridge.md) specifies it.
 
 ### E1 · `--fail-fast`
 

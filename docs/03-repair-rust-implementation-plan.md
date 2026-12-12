@@ -98,7 +98,7 @@ tests actually drive and how to add a case: the Testing section of
 beside the code, the `repair_offline` integration cases in the `tests/repair.rs`
 root, the binary-level `cli_contract` cases in `tests/contracts.rs`, and the
 `#[ignore]`d bundle bridge suite in `tests/artifact_repair_bridge.rs`
-(development's bridge bullet and [`docs/05`](05-artifact-bridge-spec.md) own
+(development's bridge bullet and [`docs/girpr/artifact-bridge.md`](girpr/artifact-bridge.md) own
 its gates and assertions) — is the "Entry points" table's `tests/*` rows
 there.
 - **The streaming invariant** (`app/fetch/src/sophon/stream.rs`): an always-on unit test

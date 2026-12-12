@@ -1157,7 +1157,7 @@ whose two sides are deliberately byte-identical.
 > name one capture per run with `--include` (`removed` takes
 > `--purge-only --include` instead). The procedure and the per-capture
 > assertions are owned by the
-> [artifact bridge spec](../05-artifact-bridge-spec.md);
+> [artifact bridge spec](../girpr/artifact-bridge.md);
 > [`spec.md` §8](spec.md#8-consuming-the-bundle-with-girpr) states what the
 > bundle provides a consumer.
 
