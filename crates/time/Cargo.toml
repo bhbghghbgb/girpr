@@ -15,4 +15,4 @@ workspace = true
 [dependencies]
 # The formats are pure wrappers over chrono's formatting; the leaf owns chrono
 # so the programs that stamp a name need only this dependency.
-chrono = { workspace = true, features = ["clock"] }
+chrono = { workspace = true, default-features = false, features = ["clock"] }

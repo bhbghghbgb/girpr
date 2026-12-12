@@ -264,7 +264,7 @@ tracing-subscriber = { workspace = true, features = ["env-filter", "fmt", "json"
 # Only the `non_blocking` writer guard, which is what flushes the tail of a
 # --log-file run. No rolling: a capture writes one log, it is not a daemon.
 tracing-appender = { workspace = true }
-chrono = { workspace = true, features = ["clock"] }
+chrono = { workspace = true, default-features = false, features = ["clock"] }
 # Bounded CPU parallelism for the two independent per-item loops: verify's A6
 # per-blob measure and capture's per-capture assembly. Already in the workspace
 # lockfile through girsync, so this adds no new crate to the graph. Both loops
