@@ -30,41 +30,24 @@ system protobuf is needed. No SQLite, no GUI, no speed limiter.
 
 ## 2. CLI
 
-```text
-girpr --game-path <DIR> --biz <hk4e_cn|hk4e_global|hk4e_bilibili>
-      [--audio <zh-cn,en-us,ja-jp,ko-kr|none>]...   (repeatable; `none` = explicit game-only, overwrites scan file, cannot mix)
-      [--jobs <N>]                            (concurrent FILES; `--io-threads` is a deprecated alias)
-      [--purge-after] [--purge-before]          (same files-cleanup after / before; timing only)
-      [--check-only] [--dry-run]               (verify / print actions, write nothing)
-      [--repair-mode <auto|inplace|temp|discard>]  (how each file is written)
-      [--with-persistent]                      (opt in to the dispatcher + Persistent tier, §7)
-      [--max-ram-bytes <N>]                    (cap the RAM the in-place repair may stage)
-      [--scan]                                 (read the install once, for exact plan figures)
-      [--log-level error|warn|info|debug|trace] [--log-file-level error|warn|info|debug|trace] [--output text|json] [--log-file <FILE>] [--no-log-file]
-```
-
-The path scope, the byte ceilings, `--fail-fast`, `--purge-only`,
+The flag list, every default and every value rule are owned by README's flag
+table and "Machine contracts" ([`README.md`](../README.md)); this plan does not
+restate them. The path scope, the byte ceilings, `--fail-fast`, `--purge-only`,
 `--print-plan`/`--plan-out` and the endpoint overrides are
-[`docs/04`](04-scope-limitation-spec.md)'s tier; README's "Machine contracts" flag table owns
-the whole list, every default and every value. Inside one file the ordered/overlapping tiers and the temp path
+[`docs/04`](04-scope-limitation-spec.md)'s tier.
+
+Inside one file the ordered/overlapping tiers and the temp path
 write sequentially; the disjoint staged tier overlaps up to `--chunk-window`
 chunk fetches. The algorithm is [`docs/02`](02-repair-chunk-spec.md) §Step 6;
 README owns the flag and its default.
 
-README's "Machine contracts" owns the numeric exit-code assignment; the plan needs only the
-classes and the control-flow split below:
-0 ok (incl. check-only clean), 1 usage/config (bad args — clap-level
-included, so the code remaps clap's default 2 — unusable game path, non-chunk
-`default_download_mode`), 2 metadata/network, 3 write/verify (counted per-file repair
-failures via `Ok(summary, 3)` with `SUMMARY`, plus fatal config.ini / audio-scan write,
-files-cleanup, game-dir creation and a live single-writer lock via `Err(RunFailure::write)`
-with `FATAL` only), 4 check-only found damage,
-5 a requested enforcement ceiling bound the run (`SUMMARY stopped=…`, `limited=1`). `--help`
-is the only other 0. Fatal
-errors carry their class via `config::RunFailure` at the raise site; per-file verify
-failures continue and skip the post-phase instead. Automation: `tracing` diagnostics
-on stderr; the begin `REPORT` line (versions + API fields), `PROGRESS` lines, and
-the final `SUMMARY key=value` (NDJSON with `--output json`) go to stdout and are mirrored to the log.
+README's "Machine contracts" owns the numeric exit-code assignment and the
+record stream; the plan needs only the control-flow split, drawn in
+[`REPAIR_FLOW.md`](../REPAIR_FLOW.md) §2 ("L0 — Exit-code decision map"): fatal
+errors carry their class via `config::RunFailure` at the raise site (`Err` →
+`FATAL` only, no `SUMMARY`); per-file verify failures are counted instead
+(`Ok(summary, 3)` with `SUMMARY`, post-phase skipped so `config.ini` is not
+bumped while damaged).
 
 ## 3. Key flows → code mapping
 
