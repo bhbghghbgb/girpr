@@ -137,7 +137,7 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 ## Warnings sweeps
 
 - [x] Periodic sweep (after a checkpoint whose batch touched manifests/features/profiles, or when a session reports new warnings) — clean, zero warnings, no fixes needed
-- [ ] Final sweep before finishing (mandatory)
+- [x] Final sweep before finishing (mandatory) — clean after fixing 2 warnings (util-path rustdoc private links, iotime clippy::manual_is_multiple_of); workspace check/clippy/doc 0 warnings incl. forced-recompile pass
 
 Leftovers deliberately kept (with reason) go under Persistent notes.
 
@@ -184,7 +184,7 @@ Durable technical context only (skip/revert reasons worth keeping, premise corre
 - Lint pointer premise corrected at triage: root Cargo.toml already points directly at the README lint section (the former two-hop chain no longer exists; D1's repoint landed it).
 - D8's "never-gate rationale restored" provenance is overstated (the clause was dropped in compaction; the rationale survives elsewhere in the doc and code comments) — record-keeping only; behaviour/docs remain correct.
 - docs/03 §1 says the README table covers "every workspace crate"; strictly it is production-complete (35/35 girpr-reachable) plus subcrate rows for both tool trees — accurate in effect given the table disclaimer, exhaustiveness wording is the loose end behind the deferred tools-roots follow-up.
-- Two pre-existing `cargo doc` warnings in crates/util-path (`readers_equal`/`copy_stream` link to private `STREAM_PIECE`) predate Checkpoint 13; left for whoever next touches that crate.
+- Two pre-existing `cargo doc` warnings in crates/util-path (`readers_equal`/`copy_stream` link to private `STREAM_PIECE`) predated Checkpoint 13; both fixed in the final warnings sweep (doc links demoted to code spans), workspace `cargo doc` now reports 0 warnings.
 - Two minor pre-existing wording imprecisions preserved (not introduced) by the D1 compression: "process/test-util are dev-only below" (root dev-deps enable `process` only; `test-util` lives in girpr-report/girpr-fetch dev-deps, as the following comment clarifies), and the tempfile line's clean-artifact list (direct root use is the audio-move fallback; the broader atomic-publish surface is via util-path). Awareness only; neither justifies a fix.
 - D7's net −27 lines vs the report's ~250–350 estimate: after prior cuts the 41 headers are predominantly unique boundary prose and the templated tails were the only safely removable material — estimate miss is a property of the baseline, not over/under-trimming.
 - The capture-header clause cut by D3 ("the config writer … stay[s] in the repair binary") was already false at HEAD — `write_config_ini` is public in the util-ini leaf; the cut removed a stale claim, not a fact.
