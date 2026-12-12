@@ -36,7 +36,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 26 | [B9](tasks/B9-small-fry-manifest-trims.md) | done | |
 | 27 | [B10](tasks/B10-feature-unification-trial.md) | done | |
 | 28 | [B6](tasks/B6-sole-source-parsers.md) | done | |
-| 29 | [T8](tasks/T8-fetch-origin-dedup.md) | todo | |
+| 29 | [T8](tasks/T8-fetch-origin-dedup.md) | pending review | |
 | 30 | [T9](tasks/T9-python-gate-shared-bundle.md) | todo | |
 | 31 | [T10](tasks/T10-nextest-terminate-after.md) | todo | |
 | 32 | [D2](tasks/D2-verbatim-boilerplate.md) | todo | |
@@ -127,6 +127,8 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] Revisit globset only if the tracing-subscriber env-filter surface and the girsync::globset public re-export are ever deliberately re-decided; measure the actual binary/build delta first (from: B6; disposition: deferred — trigger absent: regex stack remains via tracing-subscriber env-filter and the re-export contract stands; measure before any reopening)
 - [follow-up] A separate, conscious bug-fix (not dep removal) for the ini trailing-backslash continuation swallowing the next key (from: B6; disposition: accepted — separate conscious bug-fix; the landed suite pinpoints the swallowing behaviour and must be updated deliberately by that fix)
 - [follow-up] Any future parser replacement attempt should start from the landed suites and add the unpinned arcana (glob POSIX fallbacks/escapes; ini unbalanced-quote asymmetries, [[General]]/[a]b] leftovers) before writing code (from: B6; disposition: accepted — standing rule for any future parser attempt: start from the kept suites and add the named unpinned arcana before writing code)
+- [follow-up] The stalled-body and dribble origins in hyp/persistent share scaffolding and could take the announced Content-Length (and drip cadence) as parameters — only with the differing lengths called out explicitly at each site, since they are currently load-bearing literals (from: T8; disposition: unevaluated)
+- [follow-up] The dropped_hotfix_origin/stalled_hotfix_origin pair in persistent.rs share their write-then-probe shape minus the final read; a future pass could unify them behind a "hold or drop after partial body" flag, only if the partial-body bytes stay identical (from: T8; disposition: unevaluated)
 
 ## Warnings sweeps
 
