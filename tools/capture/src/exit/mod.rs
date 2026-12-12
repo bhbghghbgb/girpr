@@ -8,8 +8,7 @@
 //! |---|---|
 //! | `0` | artifact complete and every asserted invariant green |
 //! | `1` | usage / configuration error |
-//! | `2` | network or API failure (incl. an unservable `--old-tag` and a writer
-//! | `io::Error`, via [`crate::failure::write_err`]) |
+//! | `2` | network or API failure (incl. an unservable `--old-tag` and a writer `io::Error`, via [`crate::failure::write_err`]) |
 //! | `3` | an assertion failed — the artifact is **not** trustworthy |
 //! | `4` | a `--require-class` could not be satisfied |
 //!
