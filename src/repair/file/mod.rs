@@ -222,34 +222,24 @@ pub(crate) fn verdict_is_reusable(
 /// caller is about to write is still the one that was scanned.
 ///
 /// Shared by the in-place and temp paths so the two apply **identical** guard
-/// conditions. The caller supplies the stat: in-place passes its open handle's
-/// `metadata()` (so a path replacement between open and check cannot swap in
-/// another file's metadata), while temp passes a path stat of the target (it
-/// has no handle on the target at the skip check). Both stats follow symlinks,
-/// which is what the scan's own `modified` stat did, so the two agree on a
-/// symlinked target too.
-///
-/// Reuse is deliberately conservative: [`verdict_is_reusable`] states every
-/// guard condition it applies, and a missing report or a failed stat stops
-/// short here before it is called. A stale verdict describes a layout that
-/// is no longer on disk, so every uncertainty costs the read rather than
-/// risking a wrong write.
+/// conditions: [`verdict_is_reusable`] states every one of them. The caller
+/// supplies the stat — in-place its open handle's `metadata()` (so a path
+/// replacement between open and check cannot swap in another file's
+/// metadata), temp a path stat of the target (it has no handle at the skip
+/// check); both follow symlinks, as the scan's own `modified` stat did. A
+/// missing report or a failed stat stops short here, before the predicate is
+/// called: every uncertainty costs the read rather than risking a wrong write.
 ///
 /// # The coarse-timestamp limit
 ///
-/// A **coarse** filesystem - FAT/exFAT (2 s), HFS+, and some SMB/NFS servers
-/// (1-2 s) - can let a rewrite keep the length and land inside the same
-/// timestamp tick as the scan. The recorded and current mtimes are then equal,
-/// and without more information the guard would accept a verdict that
-/// describes the previous bytes. The natural evasion window is exactly that:
-/// the recorded mtime must share the coarse tick with the post-scan rewrite.
-///
-/// [`mtime_predates_scan`] closes the **intact**-verdict gap. A rewrite at or
-/// after the scan has a timestamp at least as new as the scan start, so when
-/// the recorded mtime predates the scan start by more than one coarse tick,
-/// no such rewrite can present the recorded timestamp. Only a file whose mtime
-/// is within the tick of the scan start pays the extra read on a normal
-/// filesystem; files installed or last changed earlier keep the reuse.
+/// A **coarse** filesystem ([`COARSE_MTIME_TICK`]) can let a rewrite keep the
+/// length and land inside the same timestamp tick as the scan, so the
+/// recorded and current mtimes are equal and the guard would accept a verdict
+/// describing the previous bytes. The evasion window is exactly that: the
+/// recorded mtime must share the coarse tick with the post-scan rewrite.
+/// [`mtime_predates_scan`] states the age rule that closes the
+/// **intact**-verdict gap; only a file whose mtime is within the tick of the
+/// scan start pays the extra read.
 ///
 /// What a stale verdict costs depends on what the plan scan found:
 ///
@@ -260,10 +250,10 @@ pub(crate) fn verdict_is_reusable(
 ///   one extra verify pass and a redo, never a wrong byte left in the file.
 /// - A verdict that found the file **intact** is also the skip check: its
 ///   digest matches the manifest's, so the writer reports the file skipped
-///   without reading or writing it. The age check above rejects the same-tick
-///   rewrite, but it cannot cover every store or writer. The residual is a
-///   post-scan rewrite that can still present the recorded mtime even though
-///   it is older than the scan:
+///   without reading or writing it. The age check in [`mtime_predates_scan`]
+///   rejects the same-tick rewrite, but it cannot cover every store or writer.
+///   The residual is a post-scan rewrite that can still present the recorded
+///   mtime even though it is older than the scan:
 ///
 ///   - a store that does not advance the mtime on a write at all, where the
 ///     recorded value is preserved no matter how old it is;
@@ -287,7 +277,7 @@ pub(crate) fn verdict_is_reusable(
 /// jump during the scan is per file, because the scan start is one timestamp
 /// taken before the files are read: one scanned before the jump recorded a
 /// time at or after the scan start and is read again, while one scanned after
-/// the jump recorded a lower time and the after-scan caveat below applies.
+/// the jump recorded a lower time and the after-scan caveat above applies.
 /// If the jump happens after the scan, a post-scan rewrite can stamp a time
 /// earlier than the scan start, so "a later write is at least as new as the
 /// scan" no longer holds. Should that rewrite then
