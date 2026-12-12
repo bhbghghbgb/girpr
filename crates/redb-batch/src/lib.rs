@@ -14,10 +14,8 @@
 //! sidecar so a second open is refused at once instead of blocking inside
 //! redb.
 //!
-//! This crate is an acyclic leaf below both records: it holds `redb`,
-//! `postcard` and `tracing` so an edit to either record — or to the
-//! programs above them — leaves those dependencies compiled. It owns no
-//! schema, no table name and no published byte of either record.
+//! It holds `redb`, `postcard` and `tracing` below both records, and owns
+//! no schema, no table name and no published byte of either record.
 //!
 //! ## The modules
 //!

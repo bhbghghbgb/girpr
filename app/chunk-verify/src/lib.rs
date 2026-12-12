@@ -1,12 +1,11 @@
-//! Chunk-verification mechanics, held at an acyclic leaf.
+//! Chunk-verification mechanics.
 //!
 //! This crate owns the value type a scan produces about a file, the range/owner
 //! remaps that turn a scan's per-range answers into per-chunk verdicts (and
 //! back), and the in-place writer's verify pass. It depends only on other
-//! leaves — the wire chunk, the hash/scan mechanics and `anyhow` — so an edit
-//! here leaves the repair facade cached and a narrow test target can link it
-//! without the binary. It holds no scan-planning policy, no write-direction
-//! decision and no published bytes.
+//! leaves — the wire chunk, the hash/scan mechanics and `anyhow` — and a
+//! narrow test target can link it without the binary. It holds no scan-
+//! planning policy, no write-direction decision and no published bytes.
 //!
 //! The file-reuse guard (the coarse-MTIME proof) deliberately stays with the
 //! writer in the facade: it reads the plan and the scan report together, so it

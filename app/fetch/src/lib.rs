@@ -7,10 +7,9 @@
 //! - [`sophon`] — the chunk-manifest protobuf wrapper, the manifest filter,
 //!   the streaming fetch/decode/verify path and the local chunk-reuse map.
 //!
-//! It also owns the attempt loop ([`retry`]) the fetch path drives. The crate
-//! depends only on logic-free leaves, so the repair, report and CLI modules
-//! that consume it can depend on it directly: an edit to those modules leaves
-//! this crate, and the whole reqwest/zstd/prost tree behind it, cached.
+//! It also owns the attempt loop ([`retry`]) the fetch path drives. It
+//! depends only on leaf crates, so the repair, report and CLI modules
+//! consume it directly.
 //!
 //! The wire types stay in `girpr-proto` and the field spellings (`chuncks`,
 //! opaque tag 6) are unchanged. Nothing about the report plane lives here;

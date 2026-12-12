@@ -10,10 +10,8 @@
 //! gates (`Fingerprint`, `TargetIdentity`) discard the record when they roll;
 //! a per-manifest roll discards only that manifest's rows.
 //!
-//! This crate is an acyclic leaf: it owns the storage mechanics and the pure
-//! identity comparisons, but no CLI flags, no API client and no repair path.
-//! An edit to the facade leaves the `girpr-redb-batch` leaf (owner of
-//! `redb`/`postcard`) cached, exactly as girsync-cache does for its hash cache.
+//! It owns the storage mechanics and the pure identity comparisons, but no
+//! CLI flags, no API client and no repair path.
 //!
 //! ## Durability contract
 //!

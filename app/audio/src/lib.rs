@@ -9,14 +9,13 @@
 //! [`resolve_effective_audio`], which needs the server-side `GameConfig`; this
 //! crate owns only the file format and the read/write policy, not that decision.
 //!
-//! This is an acyclic leaf: its only dependencies are other shared leaves
+//! Its only dependencies are other shared leaves
 //! ([`girpr_audio_language`] for the code/display-name table and
 //! [`girpr_util_path`] for path containment and atomic publish) plus
-//! `anyhow`/`tracing`. Nothing
-//! here names a product data model, and the repair facade depends on the crate
-//! directly under a module alias. Narrow consumers — this crate's own tests and
-//! its integration tests — link it without the facade, so an edit to the
-//! repair, report or CLI modules leaves them cached.
+//! `anyhow`/`tracing`, and nothing here names a product data model. The
+//! repair facade depends on the crate directly under a module alias; narrow
+//! consumers — this crate's own tests and its integration tests — link it
+//! without the facade.
 
 use std::collections::HashSet;
 use std::path::Path;

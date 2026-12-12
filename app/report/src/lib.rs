@@ -9,9 +9,8 @@
 //! The crate owns the whole `Summary`/`Meter`/`StoppedBy` group together. Those
 //! types are mutually recursive (`Summary` holds two `Meter`s; `StoppedBy`
 //! reads a `Summary`), so the boundary sits around the group rather than
-//! cutting the cycle inside the facade. The repair pipeline consumes the group
-//! directly, so an edit to repair internals leaves this crate and its tests
-//! cached.
+//! cutting the cycle inside the facade. The repair pipeline consumes the
+//! group directly.
 //!
 //! The ordered-JSON and line-writing mechanics stay in `girpr-report-core`.
 //! This crate keeps girpr's event-first key order, unsigned counts and 1/0
