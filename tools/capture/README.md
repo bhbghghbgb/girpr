@@ -157,9 +157,10 @@ The end-to-end check — replaying a bundle over loopback and running the real
 `girpr` against a copy of `game/` — is automated but `#[ignore]`d for cost and
 run by hand. It needs exactly one bundle. The procedure, its preconditions and
 the per-capture assertions are in
-[the spec's bridge section](../../docs/gircap/spec.md#8-consuming-the-bundle-with-girpr);
-the harness is `girpr`'s `tests/artifact_repair_bridge.rs`, specified in
-`girpr`'s `docs/05-artifact-bridge-spec.md`. From the repository root:
+[the artifact bridge spec](../../docs/05-artifact-bridge-spec.md); what the
+bundle provides a consumer is in
+[the spec's bridge section](../../docs/gircap/spec.md#8-consuming-the-bundle-with-girpr).
+The harness is `girpr`'s `tests/artifact_repair_bridge.rs`. From the repository root:
 
 ```powershell
 # in the girpr package. Needs exactly one bundle and FAILS without one.

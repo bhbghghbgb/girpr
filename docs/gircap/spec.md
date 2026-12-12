@@ -977,238 +977,65 @@ inventory honest.
 
 ## 8. Consuming the bundle with `girpr`
 
-The bundle is built to be handed to the main tool.
-
-**The example paths and figures in this section are illustrative**, drawn from
-an earlier live capture. The bundle under test names its own captured paths in
-`MANIFEST.json` and `patchmaps/` and carries its own figures there; those are
-authoritative. Read the steps below as a recipe, not as a table of constants.
-
-| what you want to do | needs | status |
-|---|---|---|
-| inspect / assert from the metadata alone | nothing — `MANIFEST.json`, `patchmaps/`, `verify/` | ✅ works |
-| rebuild old/new files offline | `gircap materialize` | ✅ works |
-| **run `girpr --game-path <copy-of-game>` and check it patches to the new version** | **`girpr` path inclusion/exclusion** | ✅ **shipped** — `girpr --include <GLOB>` |
-
-`girpr`'s README is the authority on what its flags guarantee — in particular
-that a filtered-out path is treated as nonexistent and so is invisible to the
-files-cleanup as well as to the repair, and that a scoped run does not bump
-`config.ini`.
+The bundle is built to be handed to the main tool. This section owns only the
+`gircap`-facing consumer contract: that a bundle can be inspected and asserted
+from its metadata alone (`MANIFEST.json`, `patchmaps/`, `verify/`), rebuilt
+offline with `gircap materialize`, or handed to `girpr` scoped to one capture
+path. The bridge procedure — the driver flags, the pre-pass, the isolation and
+the per-capture assertions — is owned by the
+[artifact bridge spec](../05-artifact-bridge-spec.md); this section does not
+restate it. `girpr`'s README is the authority on what its flags guarantee — in
+particular that a filtered-out path is treated as nonexistent and so is
+invisible to the files-cleanup as well as to the repair, and that a scoped run
+does not bump `config.ini`.
 
 ### 8.1 Why the scope is needed, and what it changed
 
-`game/` holds a handful of files. Run the main tool against it unscoped and the
-main tool does what it is specified to do: build the plan from the **whole live
-manifest** and fetch every file in it. A run meant to repair one small file would
-pull the entire live game, and a `--purge-after` run would also delete every file in the
-bundle that the live manifest happens not to contain.
-
-That is correct behaviour for the main tool and not something `gircap` should
-work around — which is why the fix belongs in `girpr` rather than shimmed here.
-The invocation is:
-
-```
-girpr --game-path <copy-of-game> --biz hk4e_global
-      --include "GenshinImpact_Data/Plugins/HoYoChannel.dll"
-      …
-```
-
-and `SUMMARY download_bytes` can be compared against each capture's
-`patchmaps/<id>.json → totals.download_bytes`.
+`game/` holds a handful of files. Run the main tool against it unscoped and it
+does what it is specified to do: build the plan from the **whole live
+manifest** and fetch every file in it — and a cleanup run would also delete
+bundle files the live manifest happens not to contain. That is correct
+behaviour for the main tool and not something `gircap` should work around,
+which is why the scope belongs in `girpr` rather than shimmed here.
 
 **`gircap` does not depend on `girpr`.** It does not invoke it, does not read
 its flags, and does not shim them; §2's independence rule holds and the grep over
 `tools/capture/src/` returns doc comments only. The end-to-end check therefore
-lives on the `girpr` side (`girpr`'s `tests/artifact_repair_bridge.rs`), is `#[ignore]`d
-because it needs a bundle and takes minutes, and is run by hand.
+lives on the `girpr` side.
 
 ### 8.1.1 The procedure, and the numbers it must produce
 
-Recorded so that whoever runs it does not have to reconstruct it, and so that a
-result can be checked rather than believed. Every figure below is checked against
-the bundle's **own** patchmap — nothing here is a constant to hard-code.
-
-1. **Copy `game/` to scratch.** `girpr` writes into the game directory, so point
-   `--game-path` at the copy and never at the bundle: that is what keeps a
-   cleanup flag from turning into a way to destroy the evidence. Give each capture
-   its own minimal scratch copy of the one path it is about (plus `config.ini` and
-   the audio scan file), so the reuse map stays anchored to the old version and one
-   capture cannot see another's writes. Afterwards
-   `gircap verify --artifact <bundle>` must still exit `0`.
-
-2. **Pre-flight for free, before spending anything.** `--print-plan` does not
-   repair, purge or bump, and it is not an offline mode — it still fetches the
-   API — but it costs no payload:
-
-   ```
-   PLAN files=1 est_download_bytes=<download bytes> purge_files=0 purge_bytes=0 scoped=1
-   ```
-
-   `est_download_bytes` is **`totals.download_bytes`**. `files=1` proves the glob
-   selected the intended path and nothing else, and `purge_files=0` is the scope
-   holding over the cleanup.
-
-   `--check-only` is the other free check, and it **is expected to report
-   damage**: under `--include <a capture path>` the run verifies only that one
-   path against the *new* manifest while the copy still holds the *old* bytes,
-   so the repairable captures come back damaged and exit **`4`**. Only
-   `identical` is clean and exits `0`, because its bytes already match. A `0`
-   here would mean the check looked at nothing.
-
-   What it names is what makes it useful:
-
-   ```
-   CHECK fail: md5 file=GenshinImpact_Data/… expect_md5=<new md5> actual_md5=<old md5>
-   ```
-
-   this capture's `new.md5` and `old.md5`. Those two come from `tracing::warn!`
-   in `src/repair/phases/check.rs`, so they reach **stderr and the log file
-   only, never stdout** — on the data plane the only signal is `exit 4`. A
-   mismatch means the fixture and the tool disagree about the file before a
-   single byte moves.
-
-3. **Repair, once per capture**, with `--include` naming exactly that capture's
-   path, plus `--jobs 1` and `--fail-fast`. That single-path scope is the bound:
-   a file ceiling would be vacuous here. Captured paths can contain a space, so
-   quote the glob. One run per capture is what
-   makes `download_bytes` attributable; a single run over all captures sums to the
-   same total but cannot be compared per capture. `removed` is the exception and
-   takes `--purge-only` instead of `--repair-mode inplace` (§8.1.2).
-
-4. **Assert the cross-tool claim**, per capture — the assertions, and the
-   run's preconditions:
-
-   | # | assertion | read from |
-   |---|---|---|
-   | 1 | the patched file's bytes are `expectations.result_md5`, and its length is `new.size` | the file on disk |
-   | 2 | the chunks asked for are exactly the `plan[]` entries whose decision is `FETCH`, and **none** of the `REUSE` ones was asked for | **the replay server's own request log** — see below |
-   | 3 | `SUMMARY download_bytes` equals `patchmaps/<id>.json → totals.download_bytes` | `SUMMARY` |
-   | — | *precondition:* exit `0`, `local_manifest=ok`, `scoped=1`, `config_bumped=0` | `SUMMARY` |
-   | — | for `removed`: the path is gone, and `deleted_extra_bytes` equals `old.size` | `SUMMARY` + the tree diff |
-
-   **The normative source for assertion 2 is the server's.** The bridge runs a
-   shim that records what it was asked for, and that record is the primary
-   answer: it is the only one that sees every request, including any that no
-   client-side log line describes.
-
-   The procedure reads assertion 2 out of a log file at `--log-file-level trace`
-   as the fallback for a reader with no shim — name one with `--log-file <path>`,
-   which is written in any build. Its own caveat
-   is the reason the server log is better: **a reused chunk is logged too**, as
-   `reuse slice md5 ok -> copy chunk=<id>`, so a naive substring search for the id
-   reports a violation on a perfectly correct reuse. Match on the *download*
-   record, never on the bare id: `chunk downloaded chunk=<id>` and
-   `no local reuse candidate -> download chunk=<id>`.
-
-   `local_manifest=ok` is the precondition's teeth. Without it a run whose local
-   manifest failed to load still exits `0` with a plausible byte count, having
-   reused nothing; the key is emitted only when a local version was known and the
-   lookup was attempted, so it separates a real reuse from a full re-fetch.
-
-   **"Nothing outside the scope moved" is `girpr`'s own claim, not this
-   bundle's**, and it is asserted where the tool is: on a crafted multi-file
-   manifest, in `girpr`'s `tests/repair_machinery.rs`.
-
-5. **Do not pass `--purge-after` / `--purge-before` for a repair run anyway.**
-   There is nothing to delete under a one-path scope, and a run that deletes
-   something is a run whose evidence you then have to reason about. Passing them
-   is not *unsafe* — `repair::purge::classify_purge_path_visible` tests the scope
-   first and returns `Keep` for anything not visible, so a scoped cleanup cannot
-   reach the rest of the fixture — but `purge_files=0` in the `PLAN` line above
-   is the direct evidence that the cleanup had nothing to do.
+The procedure and the figures it must produce are owned by the
+[artifact bridge spec](../05-artifact-bridge-spec.md) §§5-7 (the driver, the
+isolation and free pre-pass, and the assertions), gated as in its §3. Every
+figure is checked against the bundle's **own** patchmap — nothing is a constant
+to hard-code; the patchmap fields are owned by
+[`artifact-schema.md`](artifact-schema.md) §13.
 
 ### 8.1.2 `removed` needs a different run, and a different assertion
 
-A `removed` path is absent from the new manifest by construction, therefore
-absent from every repair plan. The only work that can touch it is the
-files-cleanup, so it gets a **cleanup-only run** scoped to that one path — add
-`--purge-only` — and its assertion is that the path is **gone afterwards** and
-that nothing was downloaded. Not a byte total, because there is no patch to cost.
-
-```
-girpr --game-path <copy-of-game> --biz hk4e_global --purge-only
-      --include "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/00664172.blk"
-→ SUMMARY total=0 … download_bytes=0 deleted_extra_bytes=<old size> exit=0
-      scoped=1 config_bumped=0 plan_files=0 local_manifest=ok
-```
-
-`plan_files=0` is correct and is not a failure: there is nothing to repair. The
-two figures worth checking are `deleted_extra_bytes=<old size>`, which is the
-patchmap's `old.size`, and `download_bytes=0`. `expectations.absent_after: true`
-says exactly this, so the artifact's contract and the run's output agree.
-
-Only the `--include` glob is shared with the other captures; `--purge-only` is the
-one flag that makes this capture different, and leaving it off would make the run
-exit non-zero for the same reason a repair run would.
+A `removed` path is absent from the new manifest by construction, so it gets a
+cleanup-only run rather than a repair run. The bridge spec owns that run and
+its assertion: the driver keys `--purge-only` off the capture's `totals: null`
+(its §5), the pre-pass exception is its §6.1, and the assertion is its §7. The
+one-sided shape itself is owned by [`artifact-schema.md`](artifact-schema.md)
+§13.1.
 
 ### 8.1.3 Do not pass `--audio` under a scope
 
-A consumer reaching for `--audio en-us` — the natural reflex, and the flag this
-capture was itself made with — is **refused**, not silently honoured. Verified by
-hand against this bundle:
-
-```
-girpr --game-path <copy-of-game> --biz hk4e_global
-      --include "GenshinImpact_Data/Plugins/HoYoChannel.dll" --audio en-us
-→ exit 1: --audio writes the scan file at 'GenshinImpact_Data/Persistent/audio_lang_14',
-  which is outside the active path scope; include it or drop one of the two flags
-```
-
-That path is this bundle's own audio scan file, which holds `English(US)`. The
-refusal is right: an explicit `--audio` mutates a path the scope has declared
-nonexistent, and the scan file is the one file a consumer is most likely to
-invalidate by accident. Omitting the flag is also what makes the run a no-op here —
-the run autodetects from the scan file and resolves to `en-us`, which is exactly
-the state the bundle was captured in.
-
-Three details worth knowing rather than rediscovering:
-
-- **The escape hatch is to include the scan file.** Adding
-  `--include "GenshinImpact_Data/Persistent/audio_lang_14"` makes the same run
-  exit `0`. It is never hardcoded in `girpr`; the path comes from
-  `getGameConfigs`. Including it does not add it to the repair plan — `files=1`
-  either way — so this is a legitimate alternative if a run really does need to
-  set audio.
-- **The refusal is skipped on a read-only run.** `ctx.readonly()` is
-  `dry_run || check_only`, and the guard is behind it, so `--check-only` or
-  `--dry-run` can carry `--audio` under a scope without complaint. That is not
-  inconsistency: neither writes the scan file, so there is no conflict to refuse.
-- **The path is `/`-separated and case-insensitive**, like every other glob, and
-  `*` also crosses `/` — which is why step 3 names the path with `--include`.
-
-The expected per-capture figures come from each artifact's own patchmap, never
-from a fixed table: `expectations.download_bytes` (which must equal the run's
-total), the plan's reuse / fetch / moved counts, and `expectations.must_not_fetch`
-(the chunk ids a working reuse path skips). `removed` is the exception — it is a
-cleanup run with no plan, and downloads nothing.
-
-Every capture exits `0`. The sum of the patchmaps' `download_bytes` figures is
-the cross-tool total, and the chunks named in each capture's `must_not_fetch`
-are never downloaded. Only the captures' own paths changed on the
-scratch copy — the `added` file appeared, the `removed` file disappeared, the
-`identical` one was left alone, and the remaining two-sided ones were modified in place — so
-the scope held across every run (a `--print-plan` pre-pass plus a real run
-per capture). The bundle itself was never a working tree and still verifies.
-
-**One capture, one class.** The class set is a partition on the content, so a
-file answers exactly one class and the bundle holds a capture for each class.
-
-`added` and `removed` are the two one-sided captures and they are not shaped like
-the rest, so read them with §13.1 of the schema:
-
-- **`added` has a `plan` and `totals` after all.** Every entry is `FETCH`, and
-  `download_bytes` is the whole file's compressed download cost. The figure
-  is real, not a defaulted zero; see §13.2 of the schema.
-- **`removed` has no `plan` and no `totals`** — there is no new side to patch to,
-  so the reuse / fetch / moved cells above are empty rather than `0 / 0 / 0`.
-  Its `download_bytes` is `0`, and that is a true value: a removal downloads
-  nothing. The run that produces it is a cleanup run, and the size it reports is
-  `deleted_extra_bytes` = `old.size`; see §8.1.2.
-
-The captures that carry a total of their own are summed by the bridge from the
-patchmaps; `added` contributes its whole-file download cost.
+A consumer must not pass `--audio` under a scope: an explicit audio selection
+whose scan file falls outside the scope is refused by `girpr`. The bridge
+driver therefore omits the flag deliberately and lets the run autodetect from
+the bundle's own scan file (bridge spec §5). The refusal is `girpr`'s own
+behaviour, stated where it is implemented; this spec does not restate it.
 
 ### 8.2 What the artifact provides so that the check is cheap to run
+
+The expected per-capture figures come from each capture's own patchmap, never
+from a fixed table, and the field meanings are owned by
+[`artifact-schema.md`](artifact-schema.md) §13 — including the two one-sided
+shapes: `added` carries a `plan` and `totals` whose every entry is `FETCH`
+(§13.2 there), while `removed` carries neither and downloads nothing (§13.1).
 
 - `expected/` gives the exact bytes a correct run must produce, so the
   comparison is `md5`, not eyeballing.

@@ -1155,9 +1155,11 @@ whose two sides are deliberately byte-identical.
 > this directory unscoped, the main tool builds its plan from the whole live
 > manifest and would fetch the entire game. Point it at a **copy** of `game/` and
 > name one capture per run with `--include` (`removed` takes
-> `--purge-only --include` instead). See
-> [`spec.md` §8](spec.md#8-consuming-the-bundle-with-girpr) for the
-> procedure and the per-capture figures.
+> `--purge-only --include` instead). The procedure and the per-capture
+> assertions are owned by the
+> [artifact bridge spec](../05-artifact-bridge-spec.md);
+> [`spec.md` §8](spec.md#8-consuming-the-bundle-with-girpr) states what the
+> bundle provides a consumer.
 
 ## 15. `verify/checksums.json`
 
