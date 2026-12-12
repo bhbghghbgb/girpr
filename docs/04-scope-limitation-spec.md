@@ -754,12 +754,12 @@ app/repair-plan/src/plan.rs
                 RepairPlan, PlannedFile, est_download_bytes, build_plan
 app/repair-plan/src/purge_values.rs
                 PurgePlan, PurgeCandidate
+app/repair-plan/src/path_scope.rs
+                PathScope, is_visible, compile_patterns   (pure)
 src/repair/purge.rs
                 plan_purge, apply_purge
 src/repair/scope/
   mod.rs      re-exports (Limits, Preflight), no policy of its own
-app/repair-plan/src/path_scope.rs
-                PathScope, is_visible, compile_patterns   (pure)
   limits.rs   Limits (files / download / write / verified / delete / ram)
               + the pre-flight assertion that turns a plan into pass/refuse (pure)
   ledger.rs   thin alias re-exporting Meter and StoppedBy from girpr-report;
@@ -796,7 +796,7 @@ crate and the gate calls in `file/mod.rs`.
 
 Touch points outside the scope directory:
 
-| file | change |
+| file | scope-tier role |
 |---|---|
 | `src/cli.rs` | flags + `into_ctx` |
 | `src/config.rs` | `PathScope` + `Limits` on `RunCtx`; `readonly()` and `api_bases()` |
@@ -805,7 +805,7 @@ Touch points outside the scope directory:
 | `src/repair/file/mod.rs` | download/write reservation calls and their hard stops + fail-fast |
 | `app/report/src/ledger.rs` | `Meter`, `StoppedBy` and the runtime reservation methods |
 | `app/report/src/summary.rs` | the conditional `SUMMARY` keys |
-| `README.md` | flag table, machine-contract table, exit-code table |
+| `README.md` (operator manual) + [machine contracts](girpr/machine-contracts.md) | flag index by purpose; exit/`SUMMARY` semantics owned by machine contracts, values by the generating code |
 
 ---
 
