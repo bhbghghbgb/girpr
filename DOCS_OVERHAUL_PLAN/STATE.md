@@ -41,7 +41,7 @@ the research report; both are deleted at the end.
 | 12 | [T12](tasks/T12-girsync-readme.md) | done | CP10 review: sound, one contained reviewer fix |
 | 13 | [T13](tasks/T13-girsync-design-cachejson.md) | done | CP11 review: sound as landed |
 | 14 | [T14](tasks/T14-research-freeze.md) | done | CP12 review: sound, one contained reviewer fix (sweep commits confirmed) |
-| 15 | [T15](tasks/T15-fixtures-io-profile.md) | todo | |
+| 15 | [T15](tasks/T15-fixtures-io-profile.md) | pending review | |
 | 16 | [T16](tasks/T16-reference-citations.md) | todo | |
 | 17 | [T17](tasks/T17-crate-headers-manifests.md) | todo | |
 | 18 | [T18](tasks/T18-volatile-sweep.md) | todo | |
@@ -140,6 +140,8 @@ follow-ups to prevent run-away.
 - [follow-up] Thread --force through cache-json publish so mid-import destinations survive without it (behavior change, out of docs scope) (from: T13; disposition: deferred — needs a product decision, not a docs fix).
 - [follow-up] Pointer pass over the cache open/retain retention comments still restating bound semantics (from: T13; disposition: accepted — deferred follow-up; keep unique held-lock rationale while pointing).
 - [follow-up] Past-tense the docs index's archive-move sentence in a future living-docs pass (from: CP12; disposition: unevaluated).
+- [follow-up] Decide whether the sibling recorded summaries under the archive samples (byte-identical to tests-side copies) should also be deduped (from: T15; disposition: unevaluated).
+- [follow-up] Note the canonical fixtures output path in the frozen generator's header via a future freeze amendment (from: T15; disposition: unevaluated).
 - [follow-up] Dispose of the three kept notes-short summaries (fold their unique numbers into surviving notes, or accept losing them) (from: T14; disposition: rejected — unique numbers cannot be regenerated from committed material and folding them in would break frozen-body integrity; archive index already explains the keeps).
 
 ## Persistent notes
