@@ -45,7 +45,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 35 | [D4](tasks/D4-module-maps.md) | done | |
 | 36 | [D1](tasks/D1-root-manifest-essays.md) | done | |
 | 37 | [D7](tasks/D7-crate-doc-headers.md) | done | |
-| 38 | [D3](tasks/D3-manifest-boundary-essays.md) | todo | |
+| 38 | [D3](tasks/D3-manifest-boundary-essays.md) | pending review | |
 | 39 | [D5](tasks/D5-readme-sections.md) | todo | |
 | 40 | [D10](tasks/D10-bridge-spec-dedup.md) | todo | |
 | 41 | [D6](tasks/D6-docs03-docs02.md) | todo | |
@@ -147,6 +147,8 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] The README Logging section still restates the full log policy; collapsing it to a pointer at crates/log plan.rs is the remaining log duplication, presumably owned by the README docs task (from: D7; disposition: accepted — via the README task: collapse to a plan.rs pointer there while keeping the user flag/default contract that task must preserve)
 - [follow-up] app/test-fixtures retains the last "leaves … cached" clause as part of its why-a-library rationale; trim only if phrase-zero in product headers is wanted (from: D7; disposition: rejected — the clause is load-bearing inside its unique why-a-library rationale (facade-free ⇒ cached), not a templated tail; trimming it for phrase-zero would weaken that argument for one clause)
 - [follow-up] Two "acyclic leaf" instances remain (dispatch title, repair-plan) as deliberate canonical claims intertwined with no-socket/no-write/exit facts; evaluate only if zero occurrences is wanted (from: D7; disposition: rejected — retention accepted: both are canonical claims in their owning headers, precisely the homes D1 now points at)
+- [follow-up] Apply the same verified-home treatment to remaining template instances: tools/sync cluster, app/audio, app/report, app/dispatch, app/lock, app/fast-resume, app/repair-plan, app/util-hash, crates/{time,request-url,redb-batch} manifests, and the per-dep boundary notes in tools/capture/http (deviation sentence done; per-dep notes remain) (from: D3; disposition: unevaluated)
+- [follow-up] tools/capture's chrono dep (default-features=false + clock) carries no comment while sibling manifests explain equivalent choices — reviewer may want a one-line note or none (from: D3; disposition: unevaluated)
 
 ## Warnings sweeps
 
