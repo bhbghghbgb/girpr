@@ -10,9 +10,9 @@
 //!
 //! Cross-cutting, and early: the manifest path hashes archives, the blob path
 //! hashes chunk bodies, assembly MD5s a rebuilt file, and the index writer
-//! digests everything it writes. Four call sites, one rule each ("MD5 what the
+//! digests everything it writes. Each path follows one rule ("MD5 what the
 //! manifest says, SHA-256 so a reader can verify with a stock tool"), so the
-//! helpers live here rather than being re-derived four times.
+//! helpers live here rather than being re-derived at each site.
 //!
 //! ## Why two algorithms
 //!
@@ -59,8 +59,8 @@ pub struct Digests {
 /// MD5 is the manifest and CDN language; SHA-256 is what `checksums.json`
 /// publishes. Nearly every buffer in this crate needs **both**, and the one-shot
 /// [`md5_hex`] / [`sha256_hex`] pair turns that into two passes over the same
-/// bytes — which for the raw blob path is ~27 MB of chunk bodies read twice per
-/// capture, and for a manifest archive another 9 MB.
+/// bytes — the raw blob path would read every chunk body twice per capture,
+/// and a manifest archive likewise.
 ///
 /// It implements [`std::io::Write`] so [`std::io::copy`] drives it: there is no
 /// hand-rolled buffer here to get the block boundaries wrong, and it works
@@ -151,10 +151,10 @@ pub fn md5_sha256(bytes: &[u8]) -> Digests {
 
 /// A file that digests every byte written to it, on the way past.
 ///
-/// A chunk blob is 3 689 476 B at its largest, so holding one in a `Vec<u8>`
-/// before writing it means up to ~30 MB of bodies resident at `--jobs 8`. This
-/// writes as it reads and hashes what passes through: the digests are the same
-/// numbers over the same bytes, and no caller ever holds the body — peak memory
+/// Holding a chunk blob in a `Vec<u8>` before writing it would keep every
+/// in-flight body resident at whatever `--jobs` concurrency the run uses.
+/// This writes as it reads and hashes what passes through: the digests are
+/// the same numbers over the same bytes, and no caller ever holds the body — peak memory
 /// is one network chunk.
 ///
 /// **Writes the file before it hashes the buffer.** A partial `write` returns
@@ -298,7 +298,7 @@ pub fn should_gzip(len: usize, threshold: u64) -> bool {
 /// through the encoder and never holds the whole body. This function is
 /// test-only — and that is the point. The signature is
 /// `&[u8] -> Vec<u8>`, which is precisely the shape that invites someone to go
-/// back to serialising a 27 MB manifest decode into a `String` and compressing it
+/// back to serialising a whole manifest decode into a `String` and compressing it
 /// in one shot. The `test-support` feature (or this crate's own `cfg(test)`)
 /// turns "please don't" into "you can't" for shipped builds, and this stays
 /// available because the gate that proves streaming is byte-equal needs something
@@ -600,7 +600,7 @@ fn over_limit_streamed(
 /// is a typed error, before the rest of the frame is materialised.
 ///
 /// Fails with a message that names the bytes it was handed, because "zstd error"
-/// on a 9 MB blob with no identifier is a useless error report.
+/// on a blob with no identifier is a useless error report.
 pub fn zstd_decompress(bytes: &[u8], what: &str, limit: u64) -> Result<Vec<u8>, ZstdDecodeError> {
     use std::io::Read as _;
     let mut dec = zstd::stream::read::Decoder::new(bytes)
@@ -625,8 +625,8 @@ pub fn zstd_decompress(bytes: &[u8], what: &str, limit: u64) -> Result<Vec<u8>, 
 ///
 /// This is what makes a chunk blob measurable without being held: decoding
 /// straight from the file drops peak memory from `compressed + decompressed` to
-/// the decompressed buffer plus one read window, which on a 22 MB file with a
-/// 2 MB blob is the difference between two buffers and one.
+/// the decompressed buffer plus one read window — the difference between two
+/// buffers and one.
 ///
 /// `expected` is the decompressed length when the caller knows it, which for a
 /// chunk it does — the index carries it. It is both a capacity hint and the
@@ -726,9 +726,9 @@ pub struct Measure {
 ///
 /// [`zstd_decompress`] returns the frame because its callers assemble files and
 /// need every byte. Measuring a blob does not: `chunks/index.json` wants a
-/// length and a digest and nothing else, and the largest chunk in the reference
-/// bundle is 3 689 476 B — so holding those buffers is ~30 MB of peak RSS at
-/// `--jobs 8` on top of the eight raw bodies already in flight, for two numbers.
+/// length and a digest and nothing else, so holding the decoded buffers for
+/// every in-flight blob at `--jobs` concurrency would cost peak memory on top
+/// of the raw bodies already in flight, for two numbers.
 ///
 /// **Same answers, same errors.** This is `zstd_decompress` with the output
 /// buffer replaced by a hasher and a counter, and
@@ -756,7 +756,7 @@ pub fn zstd_measure(bytes: &[u8], what: &str, ceiling: u64) -> Result<Measure, Z
 ///
 /// The reason a chunk blob can be measured without being held: the file it was
 /// streamed into is the source, and this walks it with a 16 KB window instead of
-/// a 3.7 MB `Vec`.
+/// a whole-blob `Vec`.
 ///
 /// **The same answers, and the same refusals — one deliberate difference in the
 /// error text.** The buffered refusal quotes the blob's total length, and a reader
