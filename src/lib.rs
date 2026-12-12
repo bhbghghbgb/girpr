@@ -33,11 +33,9 @@
 //! HYP/Sophon fetch path (`hyp`, `sophon`) and the attempt loop (`retry`)
 //! live in `girpr-fetch`, the audio scan-file boundary in `girpr-audio`, and the
 //! low-level scan/hash/path/ini/counter mechanics in narrow `girpr-util-*`
-//! leaves. This crate depends on all of them directly under module aliases, so
-//! edits here leave their code cached, and an edit to one leaf leaves the others
-//! cached too.
+//! leaves. This crate depends on all of them directly under module aliases.
 //!
-//! The binary (`main`, a thin shim) is: parse → install tracing → build the
+//! The binary (`main`) is: parse → install tracing → build the
 //! run config → [`run`] → print `SUMMARY` → flush the log → return the exit
 //! code.
 
