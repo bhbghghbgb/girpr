@@ -90,7 +90,7 @@ instead of a fingerprint.
 python tools/capture/tools/case_coverage.py <bundle-dir> [--section population|outcome|ranking|all] [--json]
 ```
 
-`--section` selects one of the three sections or all of them (the default).
+`--section` selects one named section or all of them (the default).
 `--json` prints the population and outcome sections as JSON for the gate;
 ranking is printed as text only. The population and ranking sections read
 the manifests the bundle carries for its two tags (`7.0.0` and `7.1.0` as

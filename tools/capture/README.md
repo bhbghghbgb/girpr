@@ -89,7 +89,7 @@ this tool moved:
 - you need a version pair the existing bundles do not cover;
 - `gircap`'s own output changed — a new document, a changed field, a bumped
   `schema_version` — and an existing bundle no longer represents what the tool
-  writes today;
+  writes;
 - a test wants a pair that only exists upstream now.
 
 Do **not** re-capture merely to refresh a bundle you are not otherwise changing.

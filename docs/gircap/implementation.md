@@ -240,8 +240,8 @@ instrument for the same question; this plan does not restate either comparison.
 
 ## 5. Explicitly deferred
 
-- `hk4e_cn` / `hk4e_bilibili` captures — the code paths exist, but only
-  `hk4e_global` is exercised against the live API.
+- `hk4e_cn` / `hk4e_bilibili` captures — the code paths exist; exercising
+  those biz values against the live API is deferred.
 - audio **bulk** — audio manifests are captured for the selection pool and a
   selected audio file is materialised like any other, but no audio data is ever
   fetched speculatively.
@@ -258,6 +258,6 @@ nobody mistakes them for tidying.
 | Renaming, renumbering or removing **A1–A23** | the vocabulary is spec'd at [the spec's invariants section](spec.md#6-invariants-asserted-in-verifyselfcheckjson). The ids are a published contract: `girpr`'s `artifact_repair_bridge` and any recorded bundle refer to them. |
 | Changing `SCHEMA_VERSION` or any document's required fields | [`artifact-schema.md`](artifact-schema.md); a reader must reject an unknown value rather than guess. |
 | Any dependency on `girpr`, or a `Command` against its binary | the independence invariant, spec §2. A grep over `tools/capture/src/` must keep returning doc comments only. |
-| Turning on `clippy::pedantic` crate-wide | clippy is clean today on the default lints, which is worth preserving. Enabling pedantic in one commit rewrites the whole crate. If wanted, adopt lint groups one at a time. |
+| Turning on `clippy::pedantic` crate-wide | Enabling pedantic in one commit rewrites the whole crate. If wanted, adopt lint groups one at a time. |
 | Release-profile tuning (LTO, `codegen-units`, `panic=abort`) | untested for a tool whose output *is* a fixture, and the perf headroom is in the algorithms, not in codegen. |
 | `rustfmt` / `clippy --fix` sweeps over untouched files | a reformat makes every other change unreviewable. |

@@ -101,8 +101,10 @@ the digest mechanics and the scratch-directory policy, on the same grounds.
 
 ## 3. Live API surface used
 
-All of the following were **measured** against `hk4e_global`. Anything in this
-section marked *(measured)* is an observation, not an assumption, and `gircap`
+All of the following were **measured** against `hk4e_global` on 2026-10-14 —
+the 7.0.0 → 7.1.0 pair behind `MEASURED` in
+`tools/capture/tests/measured_fixture.rs`. Anything in this section marked
+*(measured)* is an observation of that pair, not an assumption, and `gircap`
 records it in the artifact as evidence.
 
 ### 3.1 HYP (JSON, cheap — always captured verbatim)
@@ -175,7 +177,7 @@ getGameBranches → main.tag       = "<the current version>"
 | a tag **not** in `diff_tags` | ✅ still a served build |
 
 `diff_tags` is a **patch-support** list, not a retention list. A full old-version
-file is therefore reconstructible **today** without the legacy zip path, so the
+file is therefore reconstructible without the legacy zip path, so the
 legacy API is irrelevant to the capture. `getGamePackages` is captured anyway,
 purely as dated evidence:
 
@@ -796,15 +798,19 @@ gircap capture
   [--audio <code>…|none]                      (default en-us; sets the scan file AND
                                                the selection pool — see §4.1/§4.3)
   [--manifest-detail full|paths-only]         (default full)
-  [--gzip-threshold <bytes>]                  (default 1048576)
+  [--gzip-threshold <bytes>]                  (default 1048576,
+                                                `DEFAULT_GZIP_THRESHOLD` in
+                                                `tools/capture/src/cli/mod.rs`)
   [--probe-tags <tag>…]                       (default: diff_tags ∪ {old,new}; JSON only)
   [--no-chunk-blobs]                          (metadata only; declares A6–A12,
                                              A19 and A21–A23 skipped)
   [--hyp-base <URL>]                          (testing seam; default: the
                                              production base for --biz)
   [--sophon-base <URL>]                       (testing seam; see --hyp-base)
-  [--max-response-bytes <bytes>]              (default 67108864; one response
-                                             body's ceiling)
+  [--max-response-bytes <bytes>]              (default 67108864,
+                                             `DEFAULT_MAX_RESPONSE_BYTES` in
+                                             `tools/capture/http/src/transport.rs`;
+                                             one response body's ceiling)
   [--max-decompressed-bytes <bytes>]          (default: one decompressed body's
                                              ceiling; recorded in MANIFEST.json)
   [--jobs N]                                  (default 4)

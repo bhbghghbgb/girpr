@@ -223,7 +223,7 @@ capture, and a healthy capture cannot see several things:
 | a mis-served chunk | every blob the mock serves is a real zstd frame | **not covered — the armed path that would serve non-frame bytes is broken (below)** |
 | a non-2xx on the retryable path | the world answers 200, and the probes' 404s go through `observe`, which read the body regardless | **not covered — the armed path that would answer 503/429 with a body is broken (below)** |
 
-**The armed profiles are broken against the current mock and are not
+**The armed profiles are broken against the live mock and are not
 coverage.** The live mock is `impl Mock` in
 `tools/capture/test-support/src/server.rs`, serving through axum routes;
 `tools/capture/tests/common/mod.rs` is a thin shim that re-exports that
@@ -235,7 +235,7 @@ on the worktree's `tests/common/mod.rs`, and the patcher's anchors — the
 refuses rather than half-applying, and `probe.ps1` reports that as exit `7`;
 an armed run never reaches a capture. The arming probe
 (`tools/capture/tools/zz_probe_arm.rs`) also calls `arm_fail`/`arm_body` on
-the mock and `_probe_reset` through the shim, none of which the current
+the mock and `_probe_reset` through the shim, none of which that
 mock provides. Until the patcher and the arming probe are repointed at the
 live mock, degraded-input profiles produce nothing and the two rows above
 stay uncovered. The ordinary and `gzip512` profiles are unaffected: they
@@ -299,8 +299,8 @@ reads. So the same differ was run over the reference bundles, with no build at
 all. Comparing captures of the same world — an earlier capture against a later
 one — showed the same small set of volatile documents changing.
 
-These are recorded outcomes, not a recipe and not a standing claim about
-today's bundles: the bundles compared were snapshots under `artifacts/` of
+These are recorded outcomes, not a recipe and not a standing claim:
+the bundles compared were snapshots under `artifacts/` of
 the kind `docs/gircap/spec.md` §4.1 describes. The property to re-check is
 the same either way — a small set of documents moves on a capture of the
 same world.
@@ -333,7 +333,7 @@ after any change to the writer, and it is a cheap check — no build required.
 | | |
 |---|---|
 | commits built for the search | a few midpoints and leaves, for a few boundaries among many commits |
-| commits built for the degraded-input pairs (armed profiles, currently broken — §6) | one before/after pair per degraded input, when they run |
+| commits built for the degraded-input pairs (armed profiles broken — §6) | one before/after pair per degraded input, when they run |
 | what a sweep would have built | one build per adjacent pair |
 
 That ratio is the whole argument for §7: O(k·log(n/k)) behaving as advertised,
