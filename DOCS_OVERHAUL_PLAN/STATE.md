@@ -92,7 +92,7 @@ dispositions are set only by checkpoint review or triage. Format:
 Triage batches accepted items before any is implemented; it may also delete
 follow-ups to prevent run-away. Triage after the main list (all 20 tasks +
 18 checkpoints done) ordered four implement-now batches:
-- F1 Discard help/rustdoc peak-disk fix + trycmd — todo
+- F1 Discard help/rustdoc peak-disk fix + trycmd — pending review
 - F2 Docs pointer-ify + shipped-surface naming line — todo
 - F3 Atlas ceilings stale-sweep state — todo
 - F4 Comment/script truth fixes (probe headers, mutation HEAD, COR labels, ini path, open.rs pointers) — todo
