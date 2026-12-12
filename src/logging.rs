@@ -14,16 +14,12 @@
 //!   this program or another crate) still applies.
 //! - The file is filtered by `--log-file-level`, which defaults to `debug` in
 //!   a debug build and `info` in a release build (see
-//!   [`girpr_log::plan::default_file_level`]). The two levels are separate because
-//!   they answer separate questions: the console is for the person watching,
-//!   the file is for the person reading it afterwards. A shipped binary keeps
-//!   per-chunk lines off by default; `--log-file-level debug` (or `trace`)
-//!   brings them back.
+//!   [`girpr_log::plan::default_file_level`]).
 //! - The file is written when it is asked for: by `--log-file`, by
-//!   `GIRPR_LOG_FILE`, or — in a **release** build — by the default, which is
-//!   [`girpr_log::default_log_path`]'s timestamped path in a `logs/` directory beside
-//!   the executable. A **debug** build writes no file unless it is asked to, and
-//!   `--no-log-file` turns it off in any build.
+//!   `GIRPR_LOG_FILE`, or — in a **release** build — by the default,
+//!   [`girpr_log::default_log_path`]'s timestamped path in a `logs/`
+//!   directory beside the executable. A **debug** build writes no file
+//!   unless it is asked to, and `--no-log-file` turns it off in any build.
 //! - Data-plane output (`REPORT` / `PROGRESS` / `SUMMARY`) stays on stdout via
 //!   [`mod@crate::report::emit`]; the file layer is plain text, not JSON, because
 //!   it is meant to be read with `grep 'path=<file>'`.

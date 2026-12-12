@@ -1,13 +1,12 @@
 //! The log-file and log-level policy every project in this workspace follows.
 //!
 //! One crate, three projects: the repair binary (`girpr`), the capture tool
-//! (`gircap`) and the mirror (`girsync`). They are separate programs with
-//! separate purposes, but they answer the same three questions the same way:
-//! where the log file goes, how loud each sink is, and that a log file that
-//! cannot be opened is a warning on stderr, never a failed run. The rules,
-//! and the reasoning behind them, are in [`plan`]; the level names are in
-//! [`level`]; the places a broken filter spec is turned into a warning are
-//! in [`filter()`] and [`console_filter()`].
+//! (`gircap`) and the mirror (`girsync`). They answer the same three
+//! questions the same way: where the log file goes, how loud each sink is,
+//! and that a log file that cannot be opened is a warning on stderr, never a
+//! failed run. The rules, and the reasoning behind them, are in [`plan`];
+//! the level names are in [`level`]; the places a broken filter spec is
+//! turned into a warning are in [`filter()`] and [`console_filter()`].
 //!
 //! # What this crate is not
 //!
@@ -18,10 +17,7 @@
 //! the precedence, and the names of the environment variables — plus the
 //! mechanics in [`install`]: assembling the layer stack, opening the file,
 //! making the non-blocking writer and filter, installing the subscriber,
-//! and saying where the file went or what went wrong. Two projects that
-//! each re-decided those would drift,
-//! and the drift would show up as "why does this tool's log file live somewhere
-//! else".
+//! and saying where the file went or what went wrong.
 //!
 //! # Using it
 //!
