@@ -178,7 +178,7 @@ unlike a filter on a module nested inside `tests/contracts.rs`.
 
 The `-E` expression narrows the set nextest has already selected; it does not
 add `#[ignore]`d cases to it. A command without `--run-ignored only` (or `all`)
-runs none of the six capture cases, and `cargo nextest list` needs
+runs none of the capture cases, and `cargo nextest list` needs
 `--run-ignored only` (or `all`) to list them at all. The bridge binary also has
 one **always-on** case (`the_sophon_listener_serves_an_empty_patch_build_and_logs_it`)
 that pins the synthesized empty patch build; `--run-ignored all` would select it
