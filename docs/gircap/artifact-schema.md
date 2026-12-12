@@ -37,6 +37,11 @@ bundle's own documents are authoritative, and these examples are not constants
 to copy. To see the paths a real capture chose, read its `MANIFEST.json →
 matrix` and `patchmaps/`.
 
+**Numbering is frozen.** Headings and section numbers here are anchors that
+other documents and code cite, so they never renumber: the letter-suffixed
+sections (§5a–§5c) stay as they are, and new material is added by letter or
+word under an existing heading, never by shifting later numbers.
+
 ---
 
 ## 1. Tree
@@ -87,8 +92,19 @@ artifacts/<biz>/<old_tag>__<new_tag>/<capture_id>/
     └── selfcheck.json
 ```
 
-`capture_id` is `<class>` or `<class>+<n>` (e.g. `reuse_in_place`,
-`reuse_moved+2`). It appears in `patchmaps/` and in `MANIFEST.json`.
+Two different values are both called a capture id in this bundle, and they
+never take each other's form:
+
+- **The bundle id** is the tree's `<capture_id>` directory component above
+  and `MANIFEST.json → capture.id` (§2): one compact UTC timestamp stamp of
+  when the run started. It names the bundle directory.
+- **A per-capture id** is `<class>` or `<class>+<n>` (e.g. `reuse_in_place`,
+  `reuse_moved+2`), where `+n` distinguishes a further capture taken under
+  the same class from the first, which carries the bare class name. It
+  appears as `matrix[].capture_id` in `MANIFEST.json`, as the `capture_id`
+  field of each document in `patchmaps/` — whose file name it also is — and
+  as `referenced_by[].capture_id` in the chunk index (§12). It identifies
+  one captured file inside the bundle, not the bundle.
 
 An API tag directory or capture path that names a Windows device —
 `manifests/CON/`, `game/…/NUL` — is written under an escaped component (`%CON`,
@@ -131,7 +147,7 @@ is the completion proof.
   "schema_version": <SCHEMA_VERSION>,
   "tool":   { "name": "gircap", "version": "<tool version>" },
   "capture": {
-    "id": "<capture id>",
+    "id": "<bundle timestamp>",
     "captured_at": "<RFC 3339 instant>",
     "host_os": "windows",
     "tool_argv": ["target\\release\\gircap.exe", "capture", "--biz", "hk4e_global", …],
@@ -177,6 +193,10 @@ is the completion proof.
   "totals_by_set": { "materialize_old": <count>, "materialize_new": <count>, "patch_fetch": <count> }
 }
 ```
+
+`capture.id` is the bundle timestamp of §1 — the name of the directory this
+document sits in — not a per-capture id. `matrix[].capture_id`, by contrast,
+is the per-capture `<class>` id of §1, and names a file under `patchmaps/`.
 
 `matrix[].status` ∈ `captured` | `covered_by` | `over_budget` | `unavailable`.
 A class is never simply absent (assertion A17). All recorded states are acceptable
@@ -798,8 +818,8 @@ simplification in the main tool; `gircap` never acts on it.
 { "schema_version": <SCHEMA_VERSION>,
   "new_chunks_total": <count>,
   "new_chunks_md5_present_in_old_manifest": <count>,
-  "files_with_a_cross_file_only_chunk": <count>,
   "cross_file_only_chunks": <count>,
+  "files_with_a_cross_file_only_chunk": <count>,
   "cross_file_only_bytes_forgone": <bytes>,
   "note": "same-file-only reuse is a deliberate simplification; this quantifies its cost" }
 ```
@@ -830,7 +850,7 @@ when several files or different builds reference it.
       "measurement_error": null,
       "referenced_by": [
         { "tag": "<tag>", "build_id": "<build id>",
-          "capture_id": "<capture id>",
+          "capture_id": "<per-capture id>",
           "path": "<path>", "role": "materialize_old", "offset": <offset> }
       ],
       "sets": ["materialize_old"] }
