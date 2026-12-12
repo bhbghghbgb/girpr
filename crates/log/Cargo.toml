@@ -40,8 +40,6 @@ tokio = { workspace = true, default-features = false, features = ["rt-multi-thre
 tempfile = { workspace = true }
 
 [dependencies]
-# The one compact stamp in a default log file name. The format lives in the
-# time leaf; this crate only asks it to stamp "now".
 girpr-time = { path = "../time" }
 # For building the console's filter from `--log-level` or `RUST_LOG`, for the
 # one place a broken spec is turned into a warning, and for the `info!` that
@@ -52,8 +50,6 @@ tracing = { workspace = true }
 # colouring for the console. The upstream defaults would also pull the `log`
 # bridge and `smallvec`, neither of which this crate uses.
 tracing-subscriber = { workspace = true, default-features = false, features = ["ansi", "env-filter", "fmt"] }
-# For the non-blocking file writer shared by the three installations. The
-# guard it returns is stored by each project, not by this crate.
 tracing-appender = { workspace = true }
 # Only the JSON capture surface parses `serde_json::Value`s. Optional so
 # shipped builds of this policy crate stay dependency-free; no feature that
