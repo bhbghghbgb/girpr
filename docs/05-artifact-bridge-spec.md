@@ -288,12 +288,14 @@ module header's "`build_id` invariant" paragraph is the keeper.
 
 ### 4.2 How a manifest id resolves to a file
 
-Built **while rewriting the body**: `ManifestEntry`'s doc is the keeper —
-the loop over `manifests[]` is where every id passes through, the key
-includes the build (both builds may declare the same id), absent ids are
-`404` with a distinct shape for an id declared under the other build, and
-the `.meta.json` sidecars are deliberately not wired in (§4.1's
-invariant is about declaration, not presence).
+Built **while rewriting the body**: `ManifestEntry`'s doc is the keeper
+for the index — the loop over `manifests[]` is where every id passes
+through, the key includes the build (both builds may declare the same
+id), and the `.meta.json` sidecars are deliberately not wired in
+(§4.1's invariant is about declaration, not presence). Absent-from-index
+handling is `manifest_response`'s declared-elsewhere branch: a `404`
+with the distinct `blob_wrong_build` shape for an id declared under
+the other build, `blob_missing` otherwise.
 
 ### 4.3 `getBuild`, and what happens when it is wrong
 
