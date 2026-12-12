@@ -75,7 +75,7 @@ the research report; both are deleted at the end.
 
 - [x] After T06 (girpr core landed)
 - [x] After T13 (all three projects' content landed)
-- [ ] After T17 (crate headers/manifests landed)
+- [x] After T17 (crate headers/manifests landed)
 - [ ] Final sweep before deletion (mandatory)
 
 ## Flaky tests
