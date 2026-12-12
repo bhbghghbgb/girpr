@@ -2,10 +2,14 @@
 
 Byte-level layout and every field of every machine-readable file.
 
-**Every generated JSON document below carries `"schema_version": 3`.** This is
-the one place that states the current value: the code's `SCHEMA_VERSION`
-constant in the crate root is the authority, and a reader should re-derive the
-value from it rather than copy it across documents. `tests/schema.rs` pins which
+**`schema_version` is owned by code.** Every generated JSON document below
+carries a `schema_version` stamped from `SCHEMA_VERSION`, the constant in the
+crate root (`tools/capture/src/lib.rs`). That constant owns the current
+value: a reader re-derives the value from it rather than copying it across
+documents, and the examples below therefore write `<SCHEMA_VERSION>` where
+the stamped value belongs. This document owns the version history — what
+each version dropped or added, in the refusal paragraph of §2 — and the
+field-by-field layout the value stamps. `tests/schema.rs` pins which
 generated `*.json` documents must agree with that constant; the byte-exact API
 response bodies, the NDJSON rows, the TSV sidecars and the rendered `README.md`
 carry no version of their own. A reader should reject an unknown
@@ -20,8 +24,9 @@ trap for whoever reads it next. Where a field is genuinely optional within a
 document, it is marked below and is optional *everywhere*.
 
 **Compression rule.** A document is gzipped (`*.json.gz`) only when its
-uncompressed body exceeds `--gzip-threshold` (default 1 MiB). The decision is
-recorded in `MANIFEST.json → files[].encoding`, so a reader never has to guess.
+uncompressed body exceeds `--gzip-threshold` (whose default is the
+`DEFAULT_GZIP_THRESHOLD` constant in `cli/mod.rs`). The decision is recorded
+in `MANIFEST.json → files[].encoding`, so a reader never has to guess.
 In a real capture the full decoded manifests trip it; every gzipped document
 ships a plain-text sidecar (`*.tsv`) so an agent can `grep` it without
 decompressing.
@@ -123,7 +128,7 @@ is the completion proof.
 
 ```jsonc
 {
-  "schema_version": 3,
+  "schema_version": <SCHEMA_VERSION>,
   "tool":   { "name": "gircap", "version": "<tool version>" },
   "capture": {
     "id": "<capture id>",
@@ -143,8 +148,8 @@ is the completion proof.
   },
   "field": "game",                       // matching_field the captures were drawn from
   "audio": ["en-us"],                    // codes written into game/…/audio_lang_14
-  "gzip_threshold": 1048576,             // --gzip-threshold this run used
-  "max_decompressed_bytes": 268435456,   // --max-decompressed-bytes this run used
+  "gzip_threshold": 1048576,             // --gzip-threshold this run used; its default is DEFAULT_GZIP_THRESHOLD
+  "max_decompressed_bytes": 268435456,   // --max-decompressed-bytes this run used; its default is DEFAULT_MAX_DECOMPRESSED_BYTES
   "selection_pool": {                    // matching_fields scored and diffed
     "fields": ["game", "en-us"],
     "manifest_entries": { "game": <count>, "en-us": <count> },
@@ -324,7 +329,7 @@ or `null` when it was not kept. Per kind:
 Which tags the API actually serves, with no blob downloads.
 
 ```jsonc
-{ "schema_version": 3,
+{ "schema_version": <SCHEMA_VERSION>,
   "requested": ["<new tag>", "<old tag>", "<tag>"],
   "results": [
     { "tag": "<old tag>", "in_diff_tags": true, "http": 200, "retcode": 0,
@@ -360,7 +365,7 @@ to invent them, and its claim that "the API 404s things" would be unfounded —
 a bundle recorded only successes contains no not-found evidence at all.
 
 ```jsonc
-{ "schema_version": 3,
+{ "schema_version": <SCHEMA_VERSION>,
   "shapes": [
     { "id": "chunk_missing", "family": "blob",
       "request": "a chunk id under the new build's prefix that the build does not have",
@@ -440,8 +445,8 @@ the other half of §5a: that document records the *deliberate* negative probes,
 this one records what the origin said when it refused something the run wanted.
 
 ```jsonc
-{ "schema_version": 3,
-  "budget_bytes": 8388608,                 // the run-wide retention budget
+{ "schema_version": <SCHEMA_VERSION>,
+  "budget_bytes": 8388608,                 // the run-wide retention budget (ERROR_BODY_BUDGET_BYTES)
   "total_retained_bytes": <bytes>,
   "responses": [
     { "seq": <seq>,                        // this attempt's row in requests.ndjson
@@ -463,7 +468,8 @@ origin's body. `stored_path` is `null` only when zero bytes were retained.
 Two budgets keep an error body from becoming the artifact:
 
 - `--max-response-bytes` bounds **reading**, exactly as it does for a success.
-- `budget_bytes` (8 MiB) bounds **retention** for the whole run. A throttled run
+- `budget_bytes` (`ERROR_BODY_BUDGET_BYTES` in the `gircap-http` crate's
+  `error_bodies.rs`) bounds **retention** for the whole run. A throttled run
   can fail thousands of chunk requests, and keeping every `429` page would make
   the bundle larger than the data it exists to describe.
 
@@ -502,8 +508,8 @@ recorded. They abort before a bundle exists and their only trace is the error
 text.
 
 ```jsonc
-{ "schema_version": 3,
-  "cap_bytes": 512,                        // per-value cap this run used
+{ "schema_version": <SCHEMA_VERSION>,
+  "cap_bytes": 512,                        // per-value cap this run used (MAX_RETAINED_VALUE_BYTES)
   "total": <count>,
   "omitted": <count>,                      // refusals not retained (cap or duplicate key)
   "rejections": [
@@ -516,9 +522,10 @@ text.
 
 `rule` is a stable identifier — `path.device`, `path.windows-fold`,
 `chunk-id.shape`, `chunk-id.empty`, … — and is the thing to assert on. `value` is
-JSON-escaped and capped at `cap_bytes` (512); `truncated` says whether it was
-cut. `value` is text, never joined to a filesystem path. The store keeps the
-4096 smallest rows by `(source, value, rule)`; `omitted` counts refusals that
+JSON-escaped and capped at `cap_bytes` (`MAX_RETAINED_VALUE_BYTES` in
+`rejections.rs`); `truncated` says whether it was cut. `value` is text,
+never joined to a filesystem path. The store keeps the `MAX_ROWS` smallest
+rows by `(source, value, rule)`; `omitted` counts refusals that
 were not retained — rows past the cap and repeats of a key already kept — so a
 hostile manifest cannot make the document unbounded, the sample is independent
 of fetch order, and the loss is still visible.
@@ -537,7 +544,7 @@ value is **kept** in every document — `entries[].file`, `patchmaps/*.json`'s
 escaped.
 
 ```jsonc
-{ "schema_version": 3,
+{ "schema_version": <SCHEMA_VERSION>,
   "entries": [
     { "logical": "game/GenshinImpact_Data/Resources/CON",
       "on_disk": "game/GenshinImpact_Data/Resources/%CON" }
@@ -585,7 +592,7 @@ device-named tag the API supplied is escaped instead.
 Everything known about one archive blob.
 
 ```jsonc
-{ "schema_version": 3,
+{ "schema_version": <SCHEMA_VERSION>,
   "tag": "<tag>", "build_id": "<build id>", "matching_field": "game",
   "category_id": "<id>", "category_name": "…",   // the API's own name for the category
   "manifest": { "id": "manifest_<prefix>_<suffix>",
@@ -647,7 +654,7 @@ The whole protobuf, verbatim, so no consumer has to re-download to inspect it.
 
 ```jsonc
 {
-  "schema_version": 3, "tag": "<tag>", "build_id": "<build id>",
+  "schema_version": <SCHEMA_VERSION>, "tag": "<tag>", "build_id": "<build id>",
   "matching_field": "game", "entries": [
     { "file": "GenshinImpact_Data/Plugins/HoYoChannel.dll",
       "is_folder": false, "size": <bytes>, "md5": "<md5>",
@@ -690,7 +697,7 @@ This is the sidecar that makes the gzipped JSON greppable without decompression.
 ## 9. `diff/paths.diff.json`
 
 ```jsonc
-{ "schema_version": 3,
+{ "schema_version": <SCHEMA_VERSION>,
   "old_tag": "<old tag>", "new_tag": "<new tag>",
   "fields": ["game", "en-us"],
   "counts": { "common": <count>, "identical": <count>, "changed": <count>,
@@ -728,7 +735,7 @@ The scoring table, with a row for **every** common path, not just the winners.
 Lets a later run ask "why did it pick that?"
 
 ```jsonc
-{ "schema_version": 3,
+{ "schema_version": <SCHEMA_VERSION>,
   "columns": ["path","matching_field","old_size","new_size","nchunks","reused","moved",
               "moved_later","moved_earlier","old_max_end","same_md5","old_bytes","new_bytes",
               "patch_bytes","total_cost","classes","rank","admission_rank"],
@@ -788,7 +795,7 @@ Quantifies same-file-only reuse. Recorded because it bounds a deliberate
 simplification in the main tool; `gircap` never acts on it.
 
 ```jsonc
-{ "schema_version": 3,
+{ "schema_version": <SCHEMA_VERSION>,
   "new_chunks_total": <count>,
   "new_chunks_md5_present_in_old_manifest": <count>,
   "files_with_a_cross_file_only_chunk": <count>,
@@ -805,7 +812,7 @@ One blob per distinct `chunk_id`, byte-exact (zstd as served), stored once even
 when several files or different builds reference it.
 
 ```jsonc
-{ "schema_version": 3,
+{ "schema_version": <SCHEMA_VERSION>,
   "blobs": [
     { "chunk_id": "<chunk id>",
       "stored_path": "chunks/blobs/<chunk id>.zst",
@@ -979,7 +986,7 @@ manifests survived but whose index is incomplete fails here, and should.
 Per target chunk: where its bytes come from.
 
 ```jsonc
-{ "schema_version": 3,
+{ "schema_version": <SCHEMA_VERSION>,
   "capture_id": "reuse_in_place",
   "path": "GenshinImpact_Data/Plugins/HoYoChannel.dll",
   "matching_field": "game",
@@ -1135,7 +1142,7 @@ whose two sides are deliberately byte-identical.
 ## 15. `verify/checksums.json`
 
 ```jsonc
-{ "schema_version": 3,
+{ "schema_version": <SCHEMA_VERSION>,
   "algorithm": "sha256",
   "entries": [
     { "path": "expected/GenshinImpact_Data/Plugins/HoYoChannel.dll",
@@ -1193,7 +1200,7 @@ this section describes only the on-disk shape of a row and which ids a capture
 may record.
 
 ```jsonc
-{ "schema_version": 3,
+{ "schema_version": <SCHEMA_VERSION>,
   "result": "pass",                                  // pass | fail | incomplete
   "counts": { "total": <count>, "passed": <count>, "failed": <count> },
   "assertions": [
