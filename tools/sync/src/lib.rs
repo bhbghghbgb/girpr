@@ -6,7 +6,7 @@
 //! Backup copies, their publish protocol and retention bounds are owned by
 //! `tools/sync/README.md`, "Backups and failures"; why that protocol is
 //! shaped as it is — the invariants a tidy-up would break — is in
-//! `tools/sync/DESIGN-NOTES.md`, "A copy is published, and the bound runs
+//! `docs/girsync/design-notes.md`, "A copy is published, and the bound runs
 //! under the cache's lock".
 //!
 //! Module map: `tools/sync/README.md`, "Source layout", is the canonical

@@ -231,7 +231,7 @@ Start with the spec; the rest is lookup by topic.
 
 | Document | Ratified home | Scope |
 |---|---|---|
-| [Design notes](../tools/sync/DESIGN-NOTES.md) | `docs/girsync/design-notes.md` | Current design invariants and rationale that do not belong in the manual. |
+| [Design notes](girsync/design-notes.md) | `docs/girsync/design-notes.md` | Current design invariants and rationale that do not belong in the manual. |
 
 ### Crate documentation
 

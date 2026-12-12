@@ -382,7 +382,7 @@ A copy is read from src once (the stream), written, `sync_all`'d, and then
 **re-read from dst and hashed again** — that re-read is the verify; src's own
 digest comes from the copy's read rather than a second pass over src. Why two
 independent reads are required, and why they must not be folded into one pass,
-is in `DESIGN-NOTES.md` under "The verify needs two independent reads".
+is in `docs/girsync/design-notes.md` under "The verify needs two independent reads".
 
 **A failed flush is a failed copy.** A `sync_all` error aborts the copy, so the
 run exits `3` and writes no cache row for that file. Ignoring it would let the
@@ -905,7 +905,7 @@ not that internal order.
 load-bearing.** The planner pairs the two sides as they are *on disk* — by the
 ASCII-case fold in insensitive mode — and the rename then collapses exactly
 those pairs onto the exact keys the diff compares. Why the two pairings must
-differ, and what silently breaks if they do not, is in `DESIGN-NOTES.md` under
+differ, and what silently breaks if they do not, is in `docs/girsync/design-notes.md` under
 "The plan must precede the rename"; the case-only fixtures that pin it are
 named there too.
 
@@ -1016,7 +1016,7 @@ is never mirrored as content, never counted by the bound, and one left behind
 by a killed run is reclaimed by the next bound. Why the protocol is shaped
 this way — impossibility arguments, ordering, and the narrow check-then-act
 gaps that remain where a filesystem can neither link nor lock — is in
-`DESIGN-NOTES.md` under "A copy is published, and the bound runs under the
+`docs/girsync/design-notes.md` under "A copy is published, and the bound runs under the
 cache's lock".
 
 **What a failure leaves behind.** The copies are made *before* the caches are
@@ -1307,7 +1307,7 @@ fixture is guarded so neither equality can pass vacuously by hashing nothing.
   Both sides are keyed by that fold, so every src key is a hash lookup; that is
   equivalent to scanning dst only because a folded key maps to one path *per
   side*, which the mixed-case guard makes fatal. The rule, its two questions and
-  its enforcement are in `DESIGN-NOTES.md` under "The fold sites"; the cost of
+  its enforcement are in `docs/girsync/design-notes.md` under "The fold sites"; the cost of
   the index is in "Cost model" below.
 - **Filters.** globset patterns (compiled through `girpr-filter`, reached via the leaves crate's `filter.rs`) on relpaths; `--include` narrows, `--exclude`
   wins over include. Excluded paths are treated as nonexistent on **both** sides
@@ -1616,7 +1616,7 @@ them; `--dry-run` costs the same again.
   comparison rehashes it. The repairs are `--no-trust-size` / `--no-trust-mtime`
   (when the distrusted field is the only difference) and `girsync update --dir
   D:\game-old`, which rehashes every file and writes the digest back. The full
-  reasoning is in `DESIGN-NOTES.md` under "Known limits".
+  reasoning is in `docs/girsync/design-notes.md` under "Known limits".
 - **`hashes_differ` is silent, and silence is not the same claim as "equal".** An
   empty result means *no difference detected*, which is safe only while every
   pair reaching it has a digest — which `Required` guarantees for an undecided
@@ -1624,7 +1624,7 @@ them; `--dry-run` costs the same again.
   pair could come back clean; `pair_verdict` closes that gap by reporting a
   distrusted, unconfirmed difference as `CHANGED` (`unverifiable:<fields>`).
   The invariant and why it is the worst failure this tool can produce are in
-  `DESIGN-NOTES.md` under "Not on the table" ("Do not weaken `plan_pairs`' coverage
+  `docs/girsync/design-notes.md` under "Not on the table" ("Do not weaken `plan_pairs`' coverage
   check").
 - **Concurrency defaults to one rw operation.** `--rw-threads` defaults to `1`, so an
   unflagged `sync` runs one copy at a time. That is the right default for a single

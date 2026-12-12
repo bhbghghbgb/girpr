@@ -371,7 +371,7 @@ impl CommonOpts {
 /// deliberately — a run that quietly stopped keeping a recovery point
 /// would be a surprise in the direction that hurts. The operator contract
 /// lives in `tools/sync/README.md`, "Backups and failures"; the invariants
-/// behind the publish protocol are in `tools/sync/DESIGN-NOTES.md`.
+/// behind the publish protocol are in `docs/girsync/design-notes.md`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct BackupPolicy {
     /// `--no-backup`: copy nothing aside.

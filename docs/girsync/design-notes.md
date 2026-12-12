@@ -1,6 +1,6 @@
 # girsync — design notes
 
-Reasoning that fits nowhere else. `README.md` is the tool: what a flag means,
+Reasoning that fits nowhere else. `tools/sync/README.md` is the tool: what a flag means,
 what a run prints, what the gotchas are. This file is for the things a reader has
 to know *before* changing something and would otherwise have to re-derive — the
 invariants that are enforced by structure rather than by test, the changes that
@@ -34,7 +34,7 @@ reached the disk — which is the only way a copy catches silent corruption on t
 way down. A failed `sync_all` therefore aborts the copy: ignoring it would make
 the second read come from the same page cache the flush never wrote through.
 The operator-facing shape (error text, log event, canonical algorithm) is
-owned by `README.md` under "What a copy costs".
+owned by `tools/sync/README.md` under "What a copy costs".
 
 **Enforced by:** `verify_digests` takes two maps and is unreachable with one,
 and its tests cover a disagreement, a digest only one side has, and the
@@ -424,7 +424,7 @@ still finds it.
 ### A copy is published, and the bound runs under the cache's lock
 
 What a run leaves behind — which copies are made, what the bound keeps, and
-what a failure leaves in the folder — is the operator contract in `README.md`
+what a failure leaves in the folder — is the operator contract in `tools/sync/README.md`
 under "Backups and failures". This section keeps only why the protocol is
 shaped as it is. Do not "tidy" any of these into the simpler shape they look
 like; each one is load-bearing.
@@ -538,7 +538,7 @@ neither spends budget: the count is made up from the next copy in age order,
 which may be among the newest kept, so what a folder keeps need not be its
 newest copies and can exceed the bound while copies are spoken for. The
 sparing lasts for every bound that run makes, not only the first; an earlier
-run's copies are ordinary again. The operator semantics are `README.md`'s;
+run's copies are ordinary again. The operator semantics are `tools/sync/README.md`'s;
 the invariant here is only that the make-up rule is deliberate, not a
 counting oversight to be "fixed" into keeping the newest N.
 
@@ -648,7 +648,7 @@ clause.** Together they close the false-clean path — an uncovered pair falling
 back to the size+mtime that had already agreed, and a run reporting
 `CHANGED = 0` about a file it never opened. That is the worst outcome this
 tool can produce, and a regression here is invisible in the counters and rows:
-only the verdict is wrong. The operator-facing shape is owned by `README.md`'s
+only the verdict is wrong. The operator-facing shape is owned by `tools/sync/README.md`'s
 compare and compare-self sections.
 
 **Do not fold the rename failure hooks into one.** `fail_rename_before_claim`,
@@ -687,7 +687,7 @@ do not restate them in prose or in this crate's comments.
 They are several kinds of thing: state in the cache that the next run reclaims, a
 race the run cannot win, state in the cache or the folder that nothing reclaims
 on its own, a limit on what the host can create, and an approximation of the
-filesystem's own case table. Every one of them is stated in `README.md` where a
+filesystem's own case table. Every one of them is stated in `tools/sync/README.md` where a
 reader meets it — the host-coverage one in the suite's own section, since it is
 about the test suite rather than about a run. Recorded here so a reader deciding
 whether to "fix" one knows what the trade was.
@@ -705,7 +705,7 @@ only on a case-insensitive filesystem driven with `--case-sensitive`.
 faithful copy of a src that no longer exists, and the pair compares clean. The
 race is unwinnable by construction — phase A's stat sees the new mtime on the next
 run and re-copies — so it self-heals, but the run that did it reports no error.
-This is the price of not re-reading src, and it is recorded in `README.md`'s
+This is the price of not re-reading src, and it is recorded in `tools/sync/README.md`'s
 "What a copy costs" and in `copy_one`'s own doc.
 
 **A stat-only row can get stuck.** A row whose stat changed arrives in phase A with
@@ -728,12 +728,12 @@ stays in the folder until it is removed by hand.
 That is the same trade as the working copy a killed backup leaves, and for the
 same reason: a temporary is the file a live run is writing, and a sweep that
 could not tell a live one from a dead one would take the file a running
-converter is writing. Stated in `README.md`, where a user meets it.
+converter is writing. Stated in `tools/sync/README.md`, where a user meets it.
 
-**Host coverage of the link cases.** Stated in `README.md` ("The suite");
+**Host coverage of the link cases.** Stated in `tools/sync/README.md` ("The suite");
 the skip reason sits beside each case.
 
-**Neither fold is the filesystem's own case table.** Stated in `README.md`
+**Neither fold is the filesystem's own case table.** Stated in `tools/sync/README.md`
 ("Case rules") and in "The fold sites" above.
 
 ---

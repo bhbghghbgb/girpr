@@ -10,7 +10,7 @@
 //! The mechanism, the upstream issue and PR links and the locked `tracing-core`
 //! version are owned once by `girpr_log::test_support::keep_callsites_interested`
 //! (`crates/log/src/test_support.rs`); see there. This crate's prose summary of
-//! the consequence is `tools/sync/DESIGN-NOTES.md`. A product-side twin is the
+//! the consequence is `docs/girsync/design-notes.md`. A product-side twin is the
 //! `install_warn_capture` helper in `app/fetch` (search for that symbol).
 
 /// Register (and keep alive) two no-op, everything-enabling dispatchers.
