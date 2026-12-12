@@ -10,7 +10,7 @@
 //!
 //! # What this crate is not
 //!
-//! It is not a logging *policy*. Each project still owns the guard that keeps
+//! It is not a whole logging setup. Each project still owns the guard that keeps
 //! its non-blocking writer alive, because each one drains that guard
 //! differently, and still chooses its console filter, its file format and its
 //! own warning wording. What is shared is the policy — the path, the levels,
