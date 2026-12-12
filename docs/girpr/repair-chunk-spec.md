@@ -165,8 +165,8 @@ For each latest file `F{path,size,md5,chunks[]}`:
   never the file itself.
 
 ### Step 5 — Files-cleanup before (reclaim space before repairing)
-Optional `--purge-before` (Collapse `GenshinInstall.GetUnusedFileInfoList` parity
-`Collapse/.../InstallManagement/Genshin/GenshinInstall.cs`): run the
+Optional `--purge-before` (Collapse `GenshinInstall.GetUnusedFileInfoList` parity —
+evidence in [repair findings §3](repair-findings-and-verdict.md#3-disk-space-behavior-the-deciding-factor)): run the
 §Step-7 cleanup *now* — after the plan exists, before any repair — to free space
 for the repair itself. Same file set as `--purge-after`; only the timing differs.
 Counts to `deleted_extra_bytes`; `--dry-run` only logs; skipped entirely in
@@ -365,7 +365,8 @@ the base hash marker is re-read from the post-unit bytes, never from the pre-rep
 file. The whole publication is withheld on a failed unit, a delete ceiling, path
 scope, dry run and `--purge-only`.
 
-**Starward-handling remainder** (`GameInstallService.cs:ClearDeprecatedFiles` + audio/config):
+**Starward-handling remainder** (`GameInstallService.cs:ClearDeprecatedFiles` + audio/config;
+evidence in [repair findings §3](repair-findings-and-verdict.md#3-disk-space-behavior-the-deciding-factor)):
 1. The stale-file sweep runs in the prerequisite phase, before any repair or
    purge: it deletes the union of `getGameDeprecatedFileConfigs` names and the
    delete tags in the selected `getPatchBuild` patch manifests, minus every path
@@ -376,13 +377,14 @@ scope, dry run and `--purge-only`.
     total; over the ceiling the sweep deletes nothing and the run refuses with the
     limit exit before repairing.
 2. If audio cache dir ≠ res dir and both configured: move `cache/**/*` → `res/<relative>` (overwrite)
-   (Starward parity `GameInstallService.cs`). Only files are moved;
+   (Starward parity — [repair findings §3](repair-findings-and-verdict.md#3-disk-space-behavior-the-deciding-factor)). Only files are moved;
    leftover empty cache dirs are removed by the files-cleanup's emptied-dir sweep
    whenever either `--purge-before` or `--purge-after` runs (the sweep is the
    `remove_emptied_dirs` step at the end of `repair::purge::apply_purge`, and a
    `--dry-run` returns before it).
 3. Rewrite `config.ini` (Collapse `GameVersionBase` parity:
-    section-preserving surgical update, never a wholesale rewrite):
+    section-preserving surgical update, never a wholesale rewrite; evidence in
+    [repair findings §3](repair-findings-and-verdict.md#3-disk-space-behavior-the-deciding-factor)):
     every `[section]` survives in first-seen order (duplicates merged, names
     case-insensitive); only keys inside `[General]` (case-insensitive) are
     touched. Force `game_version=<latest>`, `game_biz`,
@@ -397,7 +399,7 @@ scope, dry run and `--purge-only`.
     after each section. Create `[General]` if missing.
 
 **Files-cleanup** (optional `--purge-after`, same function as Step 5 —
-`GenshinInstall.GetUnusedFileInfoList` parity; no SDK/WPF union):
+`GenshinInstall.GetUnusedFileInfoList` parity — [repair findings §3](repair-findings-and-verdict.md#3-disk-space-behavior-the-deciding-factor); no SDK/WPF union):
 1. Build expected set + keeps, else purge: a path in the live manifest
    expected set or kept by the purge keep rules survives; everything else
    purges (including temps, unselected audio, `ScreenShot/`, logs and server

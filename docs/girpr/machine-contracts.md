@@ -330,4 +330,5 @@ rules are stated once by `classify_purge_path_visible` in `src/repair/purge.rs`
 (rule-2 entries: `purge::keep_set` there, the fast-resume record pair among
 them — see [fast resume](fast-resume.md); the cleaned blacklist is a separate
 keep input (`purge::plan_purge`)). Version parse is last-match-wins
-(`util::read_game_version`, Starward parity).
+(`util::read_game_version`; the Starward parse is evidenced in
+[repair findings §1](repair-findings-and-verdict.md#1-how-each-launcher-discovers-the-file-list)).

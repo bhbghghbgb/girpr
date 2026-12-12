@@ -59,6 +59,8 @@ pub struct IdParts {
     /// blob, the decompressed blob, the checksum, the id, the URL, or
     /// `build_id + id`. Collapse's cache validator assumes it is an xxh64, so
     /// for GI that validation can never pass. It is recorded, never checked.
+    /// The pinned Collapse evidence is in `docs/gircap/spec.md`, Hashes and
+    /// containers.
     pub prefix_semantics: &'static str,
     /// The trailing 32 hex, which *is* the archive's MD5.
     pub suffix_32hex: String,

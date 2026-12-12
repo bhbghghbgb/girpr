@@ -332,7 +332,7 @@ or codename disagreement is a metadata failure ([machine contracts](girpr/machin
 codename check is biz-aware: `check_response_codename` in `app/dispatch/src/dispatch.rs`
 accepts `hk4e_cn` for `--biz hk4e_bilibili` because the Bilibili dispatcher answers with that
 codename. It is the only channel assertion: protobuf field 2 is `ServerProtoPort` in
-Collapse's `GenshinGateway.proto` (paired with `ServerProtoIP`), not a channel discriminator;
+Collapse's `GenshinGateway.proto` (paired with `ServerProtoIP`), not a channel discriminator ([Collapse@b4a3805…:20](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/Hi3Helper.EncTool/Parser/Proto/GenshinGateway.proto#L20), [Collapse@b4a3805…:21](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/Hi3Helper.EncTool/Parser/Proto/GenshinGateway.proto#L21));
 identical global queries have returned both `22101` and `22102` live. The request host and
 query tuple are pinned per biz by `dispatch_host` and `validate_dispatcher_url` in
 `app/dispatch/src/url.rs` (`crates/model` holds the HYP/Sophon host keys, not the dispatcher

@@ -240,7 +240,7 @@ on the specific file that broke.
 not xxh64 of the compressed blob, the decompressed blob, the checksum, the id,
 the URL, or `build_id + id`. Collapse's cache validator
 (`Hi3Helper.Sophon/Helper/Extension.cs:TryReadFromCached`) assumes it is an
-xxh64, so for GI that validation can never pass and the cache is re-fetched
+xxh64 ([Collapse@b4a3805…:521](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/Hi3Helper.Sophon/Helper/Extension.cs#L521), [Collapse@b4a3805…:552](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/Hi3Helper.Sophon/Helper/Extension.cs#L552)), so for GI that validation can never pass and the cache is re-fetched
 every time. `gircap` records the prefix verbatim, asserts **only** the 32-hex
 suffix, and labels the prefix `opaque` in the artifact so a later reader does not
 repeat the mistake.
