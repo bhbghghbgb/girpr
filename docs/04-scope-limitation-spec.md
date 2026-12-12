@@ -562,45 +562,9 @@ version would be the launcher desync the ordering exists to prevent, and on an
 already-current install it is a no-op anyway. `SUMMARY config_bumped=0` says
 so.
 
-### E3 · `--max-chunk-bytes <N>` — **P2, not shipped**
-
-One job is left, and it is real:
-
-- **Targeting.** A ceiling on chunk size would be a way to *deliberately*
-  exercise the largest-chunk branch without depending on which file a capture
-  happens to carry; today the same effect comes from `--include`-ing the file
-  that carries the largest chunk in the plan. This is a statement of intent,
-  not a measurement of any capture.
-
-The chunk path is **streamed**: the body is decoded as it arrives and the
-decoded bytes are written into the target as they are produced, so the peak
-per active chunk is one read window, not the chunk. Skipping files whose
-largest chunk exceeds `N` would bound nothing about RAM any more.
-
-There is no `--max-chunk-bytes` flag today. `PLAN max_chunk_bytes=` reports the
-largest compressed chunk in the plan unconditionally, without enforcing a
-ceiling — it is printed because printing it costs one line.
-
-### E4 · `--no-skip-intact` — **P2, not shipped**
-
-There is no `--no-skip-intact` flag today. The skip check is `size + full-file
-MD5`; on a full-size install that is a full-size read before a single byte is
-downloaded — the largest fixed cost in the tool. Under a path scope it is paid
-only for the files the scope selected, which is already a large improvement.
-Such a flag would skip the check and force every selected file down the download
-path, so a test could exercise reuse and downloading *without* paying for the
-hash. Deliberately not a production flag: it forfeits the skip, which is the main
-reason the tool is low-disk.
-
-### E5 · `--manifest-field <NAME>` (repeatable) — **P2, not shipped**
-
-There is no `--manifest-field` flag today. `sophon::select_manifests` returns
-the `game` field plus one per selected audio language, each carrying many
-further file entries; languages are chosen with `--audio`. Capping to `game`
-would cut fetch and parse cost when the audio manifests cannot hold the file
-under test. Low value — `--audio none` plus `--audio en-us` already spans it —
-and it would add another way to say "which manifests", so it should stay cut
-unless the surface needs it.
+Three further flags considered for this tier are not shipped —
+`--max-chunk-bytes`, `--no-skip-intact` and `--manifest-field`. They are listed
+once, with their reasons, in §8.
 
 ---
 
@@ -844,8 +808,36 @@ Touch points outside the scope directory:
 
 ## 8. Deliberately not shipped
 
+This is the single list of scope-tier features that are not shipped; no flag
+named below exists in `--help`.
+
 - **Admission** — `--first <N>` / `--limit <N>`, "take the cheapest N". It is a
   selection, not an enforcement, and it wants its own name (§2.2 reason 3).
+- **`--max-chunk-bytes <N>`.** A chunk-size ceiling would be a way to
+  *deliberately* exercise the largest-chunk branch without depending on which
+  file a capture happens to carry; today the same effect comes from
+  `--include`-ing the file that carries the largest chunk in the plan. It would
+  bound nothing about RAM: the chunk path is **streamed**, decoded as it
+  arrives and written into the target as produced, so peak per active chunk is
+  one read window, not the chunk. `PLAN max_chunk_bytes=` already reports the
+  largest compressed chunk in the plan unconditionally (the emitter is
+  `plan_record` in `src/repair/scope/report.rs`) — printed because printing it
+  costs one line, without enforcing a ceiling.
+- **`--no-skip-intact`.** The skip check is `size + full-file MD5`; on a
+  full-size install that is a full-size read before a single byte is
+  downloaded — the largest fixed cost in the tool. Under a path scope it is
+  paid only for the files the scope selected, which is already a large
+  improvement. Such a flag would skip the check and force every selected file
+  down the download path, so a test could exercise reuse and downloading
+  *without* paying for the hash. Deliberately not a production flag: it
+  forfeits the skip, which is the main reason the tool is low-disk.
+- **`--manifest-field <NAME>` (repeatable).** `sophon::select_manifests`
+  returns the `game` field plus one per selected audio language, each carrying
+  many further file entries; languages are chosen with `--audio`. Capping to
+  `game` would cut fetch and parse cost when the audio manifests cannot hold
+  the file under test. Low value — `--audio none` plus `--audio en-us` already
+  spans it — and it would add another way to say "which manifests", so it
+  stays cut unless the surface needs it.
 - **A `--scope-profile` file.** Readable, but the flags compose fine and a
   profile is a second surface to document, test and keep in sync.
 - **Rate limiting / bandwidth caps.** Nothing here needs a throttle, and
