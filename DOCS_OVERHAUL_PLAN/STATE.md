@@ -36,7 +36,7 @@ the research report; both are deleted at the end.
 | 7 | [T07](tasks/T07-gircap-spec-plan.md) | done | CP6 review: sound as landed (sweep commit also confirmed) |
 | 8 | [T08](tasks/T08-gircap-schema-owner.md) | done | CP7 review: sound as landed |
 | 9 | [T09](tasks/T09-gircap-single-owner-dedup.md) | done | CP8 review: sound, one contained reviewer fix |
-| 10 | [T10](tasks/T10-bridge-spec-alignment.md) | todo | |
+| 10 | [T10](tasks/T10-bridge-spec-alignment.md) | pending review | |
 | 11 | [T11](tasks/T11-gircap-differ-tools.md) | todo | |
 | 12 | [T12](tasks/T12-girsync-readme.md) | todo | |
 | 13 | [T13](tasks/T13-girsync-design-cachejson.md) | todo | |
@@ -127,6 +127,8 @@ follow-ups to prevent run-away.
 - [follow-up] Reword the bridge volatile capture-case count (from: T09; disposition: deferred — bridge task).
 - [follow-up] Date-or-delete the undated measured live-evidence tables retained in the spec (from: T09; disposition: deferred — volatile sweep).
 - [follow-up] Name the gzip-threshold constant alongside its literal in the spec CLI section (from: T09; disposition: deferred — volatile sweep, low priority).
+- [follow-up] Sweep remaining bare shorthand references to not-yet-moved docs in code comments (from: T10; disposition: unevaluated).
+- [follow-up] Retarget fine-grained spec citations into the bridge spec if it is ever renumbered (from: T10; disposition: unevaluated).
 
 ## Persistent notes
 
