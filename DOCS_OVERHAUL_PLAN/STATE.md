@@ -40,7 +40,7 @@ the research report; both are deleted at the end.
 | 11 | [T11](tasks/T11-gircap-differ-tools.md) | done | CP9 review: sound, one contained reviewer fix |
 | 12 | [T12](tasks/T12-girsync-readme.md) | done | CP10 review: sound, one contained reviewer fix |
 | 13 | [T13](tasks/T13-girsync-design-cachejson.md) | done | CP11 review: sound as landed |
-| 14 | [T14](tasks/T14-research-freeze.md) | pending review | |
+| 14 | [T14](tasks/T14-research-freeze.md) | done | CP12 review: sound, one contained reviewer fix (sweep commits confirmed) |
 | 15 | [T15](tasks/T15-fixtures-io-profile.md) | todo | |
 | 16 | [T16](tasks/T16-reference-citations.md) | todo | |
 | 17 | [T17](tasks/T17-crate-headers-manifests.md) | todo | |
@@ -63,7 +63,7 @@ the research report; both are deleted at the end.
 | 9 — bridge alignment + differ tools | T10, T11 | done |
 | 10 — girsync README (alone) | T12 | done |
 | 11 — girsync design notes/cache-json | T13 | done |
-| 12 — research freeze (alone) | T14 | todo |
+| 12 — research freeze (alone) | T14 | done |
 | 13 — fixtures/io-profile | T15 | todo |
 | 14 — reference citations (alone) | T16 | todo |
 | 15 — crate headers/manifests | T17 | todo |
@@ -112,7 +112,7 @@ follow-ups to prevent run-away.
 - [follow-up] Drop the redundant speed-limiter clause from the implementation doc §1 layout sentence, whose single not-shipped list now owns that claim (from: CP4; disposition: unevaluated).
 - [follow-up] Bulk reference-citation conversion now has its structural prerequisite (index pointer in place, five-project list correct) (from: T05; disposition: accepted — deferred to the planned citation task).
 - [follow-up] When the Rust-implementation doc moves to its ratified home, its links to the findings/chunk successors become same-folder links (incl. the plain-text section reference in the findings successor becoming a link) (from: T05; disposition: accepted — rides the implementation-doc move commit; tracked together with the T06 item below).
-- [follow-up] At research freeze, decide whether historical findings-doc mentions inside the archived research trees get a forwarding note (from: T05; disposition: accepted — freeze-time decision in the archive home; editing the frozen records rejected).
+- [follow-up] At research freeze, decide whether historical findings-doc mentions inside the archived research trees get a forwarding note (from: T05; disposition: accepted — landed at freeze: bodies stay byte-true, archive index forwards historical mentions; editing frozen records rejected).
 - [follow-up] Add the stale-sweep ceiling refusal as a state in the atlas ceilings diagram, whose detail owner currently omits it (covered by the whole-run/execute diagrams) (from: T06; disposition: accepted — non-blocking; own small atlas commit later).
 - [follow-up] When the Rust-implementation doc moves to its ratified home, its atlas links become same-folder links (from: T06; disposition: accepted — merged with the T05 same-folder item; rides the move commit).
 - [follow-up] Development doc still cites the interim scope-limitations location; update when that doc moves (from: T06; disposition: accepted — deferred to the scope-limitations move; interim-link retargets ride their move commits).
@@ -139,7 +139,8 @@ follow-ups to prevent run-away.
 - [follow-up] Fix the sync manifest comment likewise crediting the cache with tempfile working names, in the same comment pass (from: CP10; disposition: unevaluated).
 - [follow-up] Thread --force through cache-json publish so mid-import destinations survive without it (behavior change, out of docs scope) (from: T13; disposition: deferred — needs a product decision, not a docs fix).
 - [follow-up] Pointer pass over the cache open/retain retention comments still restating bound semantics (from: T13; disposition: accepted — deferred follow-up; keep unique held-lock rationale while pointing).
-- [follow-up] Dispose of the three kept notes-short summaries (fold their unique numbers into surviving notes, or accept losing them) (from: T14; disposition: unevaluated).
+- [follow-up] Past-tense the docs index's archive-move sentence in a future living-docs pass (from: CP12; disposition: unevaluated).
+- [follow-up] Dispose of the three kept notes-short summaries (fold their unique numbers into surviving notes, or accept losing them) (from: T14; disposition: rejected — unique numbers cannot be regenerated from committed material and folding them in would break frozen-body integrity; archive index already explains the keeps).
 
 ## Persistent notes
 
