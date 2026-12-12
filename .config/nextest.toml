@@ -96,10 +96,13 @@ setup = 'test-hooks-windows'
 # than the first one scrolling the rest of the list away.
 failure-output = "final"
 
-# A test that has said nothing for a minute is marked slow. Nothing is killed:
-# the bundle-backed suites are legitimately slow, and a killed test is a false
-# alarm dressed up as a hang.
-slow-timeout = { period = "60s" }
+# A test that has said nothing for a minute is marked slow, and ten such
+# periods later — ten minutes of elapsed time — it is terminated. The bound
+# sits far past the slowest legitimate case rather than near it: the
+# bundle-backed suites are legitimately slow (the hand-run bridge cases take
+# roughly a minute of wall-clock between them in a debug build), so a test
+# killed at ten minutes is a hang, not a slow suite mistaken for one.
+slow-timeout = { period = "60s", terminate-after = 10 }
 
 # The two non-UTF8 audio-cache cases: host-dependent skip on stderr, then pass.
 [[profile.default.overrides]]
