@@ -211,9 +211,16 @@ contract for what they do:
 
 | mode | how the file is written | peak extra disk | the property it gives you |
 |---|---|---|---|
-| `inplace` (default) | the wrong bytes are written into the file, at the offsets they belong at | the file's **growth** (0 for a same-size repair) | the least disk and the least writing, and a rerun that re-verifies and continues |
+| `inplace` | the wrong bytes are written into the file, at the offsets they belong at | the file's **growth** (0 for a same-size repair) | the least disk and the least writing, and a rerun that re-verifies and continues |
 | `temp` (`--repair-mode temp`) | the repair is assembled in `{path}_tmp` and swapped over the target with an atomic rename | the whole file | **the target file is never modified** — a repair that fails leaves it exactly as it was, and the swap is atomic |
 | `discard` (`--repair-mode discard`) | the target is deleted and written from scratch | the file's **growth** (0 when the target is already full size), never a second copy | a file with nothing reusable in it, written without asking the network twice |
+
+These rows are the operator summary. The default (`auto`) resolves per file to
+`inplace`, or to `temp` when the target cannot be written in place; the full
+per-mode model (bytes written per file, the peak formula, the interrupted
+outcome, and the run peak across concurrent files) is owned by the chunk
+spec's disk-usage section
+([`docs/02-repair-chunk-spec.md`](docs/02-repair-chunk-spec.md#3-disk-usage-argument-why-minimal)).
 
 The whole-file MD5 is the gate in every mode, `config.ini` advances only when every planned
 file verified, and `--scan` reports the exact figures before any of it starts. The two modes

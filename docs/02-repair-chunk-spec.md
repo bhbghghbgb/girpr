@@ -189,7 +189,7 @@ checked-out handle from a pool (`window_download_chunks` in
 `--help`. Failed units are retried with backoff.
 
 The write modes, chosen per file by `--repair-mode`; §3 owns the per-mode
-disk model and comparison, and README's "Machine contracts" owns the values:
+disk model and comparison, and flag values are owned by `--help`:
 
 - **in place**: the target is opened `read+write` and only the bytes that are
   wrong are written, at the offsets they belong at. No `_tmp` file is created.
@@ -450,21 +450,21 @@ are already right where they belong, the temp path resumes the `*_tmp` prefix).
 
 ## 3. Disk-usage argument (why minimal)
 
-The operator-facing claims — the pre/post cleanup bound, per-file transient
-growth with no blob store or zip staging, and
-chunk-level fetching with local reuse — are stated in README's "How it keeps
-disk usage low" ([`README.md`](../README.md)). The peak across a run is
-`jobs ×` the per-file peak in the table below (0 for a same-size in-place
-repair); under `--repair-mode temp` with `jobs=1` the tool needs only
-`max_file_size` free bytes beyond the game (vs 2× game for zip-based
-installers).
-
-This is the single per-mode disk model for this series; §Step 6 owns the procedure and
-points here. With `S` = target size, `O` = current on-disk size (0 if absent) and `G` = growth:
+This section is the single per-mode disk model for this series; §Step 6 owns
+the procedure and points here, and the operator manual's "Write modes and disk
+use" ([`README.md`](../README.md#write-modes-and-disk-use)) keeps only the
+per-mode peak-extra-disk summary rows. With `S` = target size and `O` =
+current on-disk size (0 if absent), growth is `max(0, S − min(O, S))`. The
+peak across a run is `jobs ×` the per-file peak in the table below (0 for a
+same-size in-place repair); under `--repair-mode temp` with `jobs=1` the tool
+needs only `max_file_size` free bytes beyond the game (vs 2× game for
+zip-based installers). `auto` (the default) resolves per file to `inplace`,
+or to `temp` when the target is not an in-place target or cannot be opened
+for writing (`resolve_mode_from_target` in `app/repair-policy/`).
 
 | mode | bytes written per repaired file | peak extra free space | if the run is interrupted |
 |---|---|---|---|
-| `inplace` (default) | only the chunks that are wrong *or moved* | `max(0, S − min(O, S))` | a mixed file, re-verified next run |
+| `inplace` | only the chunks that are wrong *or moved* | `max(0, S − min(O, S))` | a mixed file, re-verified next run |
 | `temp` | `S` — the whole file | `S`, so `jobs × S_max` across a run | the old file untouched + a partial `*_tmp` |
 | `discard` | `S` | `max(0, S − min(O, S))` | a partial file |
 
@@ -480,8 +480,9 @@ space is the same as `inplace` (0 only when the target is already full size).
 **The bytes the repair did not have to touch.** `SUMMARY kept_bytes` is the run's disk claim:
 the bytes already correct where they belonged. It is the complement of the **settled** writes —
 the file's, accumulated across its attempts, not the last attempt's — so a chunk an abandoned
-attempt landed is not "kept" on the next attempt. The full contract is owned by README's
-"Machine contracts"; the counter is `Summary::kept_bytes` in `app/report/src/summary.rs`.
+attempt landed is not "kept" on the next attempt. The full contract is owned by
+[machine contracts](girpr/machine-contracts.md#record-stream); the counter is
+`Summary::kept_bytes` in `app/report/src/summary.rs`.
 
 ## 4. Failure modes
 
