@@ -745,14 +745,19 @@ counts, not the work done. An unflagged run is byte-identical to one without the
 ```
 
 Each record is *also* logged, as a `debug` `tracing` event carrying the same
-`event` name and fields, so the log file contains the same data plane without
-being asked for it twice in two shapes.
+`event` name and fields — its run's terminal record excepted, as below — so the
+log file contains the same data plane without being asked for it twice in two
+shapes.
 
 Whether that event is written is decided by what the run has a subscriber for,
 not by `--log-level`: the console layer is filtered by that flag, but the file
 layer is filtered by `--log-file-level`, which defaults to `debug` in a debug
 build and `info` in a release build. So a debug-build file log captures more than
 the default `info` console; a release build needs a higher file level for that.
+The exception is the terminal record — a run's `SUMMARY`, or `update`'s sole
+record — which is logged at `info` under the same `report` message, so a release
+build's default file level still keeps it (the default `info` console shows that
+one event too; `--log-level warn` hides the console copy and keeps the file's).
 
 ### sync
 

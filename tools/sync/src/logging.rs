@@ -20,9 +20,14 @@
 //! - Nothing is printed raw: every diagnostic is a `tracing` event with named
 //!   fields, so the JSON log and the console are the same records rendered twice.
 //! - Per-command spans carry config so every event inside is correlated.
-//! - Data-plane records reach this channel too: `Report::emit` logs each one as a
-//!   `debug` event with the same `event` name and fields it printed, so a log file
-//!   carries the answer without stdout having been captured.
+//! - Data-plane records reach this channel too: `Report::emit` logs each one
+//!   with the same `event` name and fields it printed, so a log file carries the
+//!   answer without stdout having been captured. Non-terminal records are
+//!   `debug` events; the terminal record of a run (a `SUMMARY`, or `update`'s sole
+//!   record) is `info`, so the shared default file level — `debug` in a debug
+//!   build, `info` in a release build — keeps the terminal record in a release
+//!   file log too. The default console is `info`, so the terminal event also
+//!   appears on stderr once per run.
 //!
 //! The *policy* — where the file goes, which level each sink gets, which
 //! environment variable answers for which flag — is the workspace's and lives

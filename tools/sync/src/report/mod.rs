@@ -12,8 +12,15 @@
 //! Diagnostics are a different channel and do not come through here. They are
 //! `tracing` events on stderr (and optionally a JSON log file) — see
 //! [`crate::logging`]. A record is logged *as well as* printed, as one structured
-//! `debug` event carrying the same `event` name and fields, so the log file
-//! carries the same data plane a caller parsing stdout would see.
+//! event carrying the same `event` name and fields, so the log file carries
+//! the same data plane a caller parsing stdout would see. Non-terminal records
+//! are logged at `debug`; the terminal record of a run — a `SUMMARY`, or
+//! `update`'s sole record — is logged at `info`, because the shared default
+//! file level is `debug` only in a debug build and `info` in a release build,
+//! and a release file log would otherwise filter the run's last record out.
+//! The default console is `info` too, so that terminal event also appears on
+//! stderr; `--log-level warn` suppresses the console copy while the file
+//! keeps it.
 //!
 //! ## The two renderings
 //!
@@ -49,6 +56,7 @@ use std::sync::{Arc, Mutex};
 
 use tracing::Level;
 use tracing::debug;
+use tracing::info;
 use tracing::level_filters::STATIC_MAX_LEVEL;
 
 use crate::diff::Diff;
@@ -111,43 +119,71 @@ impl Report {
     /// The `tracing` event is emitted here rather than beside each call site so
     /// that "what was printed" and "what was logged" are the same event, and a
     /// record whose payload has no natural fields of its own still lands in the
-    /// log file. It is `debug`: the data plane is the answer, the log is the
-    /// narration around it.
+    /// log file. Non-terminal records are `debug`: the data plane is the answer,
+    /// the log is the narration around it. The terminal record of a run is
+    /// `info` instead — see below — under the same `"report"` message and with
+    /// the same `event` and `fields` payload, so only the level differs.
+    ///
+    /// ## Why the terminal record is `info`
+    ///
+    /// The shared default file level is build-dependent: `debug` in a debug
+    /// build, `info` in a release build. A run's last record is the one a log
+    /// reader most needs — the `SUMMARY` every command ends with, or `update`'s
+    /// sole record — and a release file log at its default level would filter
+    /// a `debug` terminal record out entirely, losing the record mirror of the
+    /// run's outcome even though the commands' own info `"end"` events (which
+    /// carry the outcome counters and are kept) survive. So the terminal
+    /// records — label `SUMMARY`, plus `update`, whose label is constructed only
+    /// by [`update_summary`] and emitted only by `update`, where it is the one
+    /// record of the run — are emitted at `info`, which a release default file
+    /// level admits. The same event is then also visible on the default `info`
+    /// console as one stderr line per run; `--log-level warn` suppresses the
+    /// console copy while the file record is retained.
     ///
     /// ## Why the payload is built conditionally
     ///
     /// `event()` lowercases a string and `fields_json()` builds and serialises a
     /// whole JSON object, and `tracing` evaluates both *before* deciding whether
     /// the event is enabled. At the default `--log-level info` that is a JSON
-    /// serialisation per record, built and thrown away — on a `--show-identical`
-    /// run over 200k files, 200k of them.
+    /// serialisation per non-terminal record, built and thrown away — on a
+    /// `--show-identical` run over 200k files, 200k of them.
     ///
     /// `enabled!` consults the installed subscriber, so the check is against what
     /// *this run* actually logs — which is not the same as the console level. With
-    /// `--log-file` the console layer may discard a debug event while the always-
-    /// `trace` file layer still wants it, and a check against `--log-level` would
-    /// drop those records from the log file. A compile-time constant cannot express
-    /// that either.
+    /// `--log-file` the console layer may discard a debug event while the file
+    /// layer still wants it (its level is `--log-file-level`, or the shared
+    /// build-dependent default above — `debug` in a debug build, `info` in a
+    /// release build), and a check against `--log-level` would drop those records
+    /// from the log file. A compile-time constant cannot express that either.
     ///
     /// `STATIC_MAX_LEVEL` is checked first so the branch folds away entirely in a
-    /// build that has debug compiled out. **Today it never does**: `tracing` is
-    /// depended on without a `release_max_level_*` feature, so the ceiling is
+    /// build that has the level compiled out. **Today it never does**: `tracing`
+    /// is depended on without a `release_max_level_*` feature, so the ceiling is
     /// `TRACE` in every profile and this term is currently just a cheaper test
     /// ahead of the call. It is kept because it is the term that starts doing the
     /// work the day someone adds such a feature, and because `enabled!` must not
     /// be the only thing standing between a release build and a file log.
     ///
-    /// The gate is on *construction*, not on *emission*: whenever debug is enabled
-    /// the log event is emitted exactly as before, carrying the same event name and
-    /// the same fields. `tests/output.rs` pins that at both ends — the console at
-    /// `debug`, and the file layer at the default level — so this cannot later be
-    /// read as "logging was dropped".
+    /// The gate is on *construction*, not on *emission*: whenever the record's
+    /// level is enabled the log event is emitted exactly as before, carrying the
+    /// same event name and the same fields. `tests/output.rs` pins that at both
+    /// ends — the console at `debug` with the file level pinned to `debug`, and
+    /// the default levels, where only the terminal record mirrors at `info` in a
+    /// release build — so this cannot later be read as "logging was dropped".
     pub fn emit(&self, rec: Record) {
         // girsync logs the structured record, not the rendered line, and the
         // event name is derived here. The sink takes the line; the hook keeps
         // this plane's payload and runs for both sinks.
         let log = || {
-            if Level::DEBUG <= STATIC_MAX_LEVEL && tracing::enabled!(Level::DEBUG) {
+            // The terminal record of a run mirrors at `info` so a release
+            // build's default file level keeps it; every other record keeps the
+            // `debug` gate exactly. `update` is here because it is that
+            // command's sole record (see `emit`'s docs).
+            if rec.label() == "SUMMARY" || rec.label() == "update" {
+                if Level::INFO <= STATIC_MAX_LEVEL && tracing::enabled!(Level::INFO) {
+                    info!(event = %rec.event(), fields = %rec.fields_json(), "report");
+                }
+            } else if Level::DEBUG <= STATIC_MAX_LEVEL && tracing::enabled!(Level::DEBUG) {
                 debug!(event = %rec.event(), fields = %rec.fields_json(), "report");
             }
         };
