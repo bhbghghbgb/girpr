@@ -421,9 +421,11 @@ fn an_unknown_output_format_is_rejected_by_the_parser() {
 /// and this is the assertion that it was not: at debug, each printed record must
 /// appear in the log carrying the same event name and the same fields.
 ///
-/// The file log is read rather than stderr because the file layer is always at
-/// trace and its output is JSON, so an event can be checked field by field
-/// instead of by substring.
+/// The file log is read rather than stderr because its output is JSON, so an
+/// event can be checked field by field instead of by substring. The file level
+/// is pinned explicitly here: the shared default is `debug` only in a debug
+/// build (`info` in release), at which the non-terminal `debug` mirrors would be
+/// filtered out of the file before this assertion could see them.
 #[test]
 fn a_record_is_logged_with_its_fields_at_debug_level() {
     let t = temp_root("out_debug_log");
@@ -432,6 +434,8 @@ fn a_record_is_logged_with_its_fields_at_debug_level() {
     let mut args = compare_args(&src, &dst, &["--output", "json", "--log-level", "debug"]);
     args.push("--log-file".into());
     args.push(logfile.display().to_string());
+    args.push("--log-file-level".into());
+    args.push("debug".into());
 
     let r = logged(&args);
     assert_eq!(r.code, 4, "differences exit 4: {}", r.show());
@@ -492,14 +496,21 @@ fn a_record_is_logged_with_its_fields_at_debug_level() {
     }
 }
 
-/// **The file log carries every record at the *default* `--log-level`.**
+/// **Every record reaches the file log when only the file layer wants it at
+/// `debug`.**
 ///
 /// The case that pins `Report::emit`'s gate to the installed subscriber rather
 /// than to the console level. The console layer is filtered by `--log-level` and
-/// defaults to `info`, but the file layer is always `trace` — so with
-/// `--log-file` and *no* `--log-level`, the record event is wanted by the file
-/// layer even though the console would discard it. A gate that consulted
+/// defaults to `info`, but the file layer is filtered by `--log-file-level` —
+/// pinned to `debug` here, so with `--log-file` and *no* `--log-level` (the
+/// console at its default `info`), the record events are wanted by the file
+/// layer even though the console discards them. A gate that consulted
 /// `--log-level` instead would silently drop every record from the log file.
+///
+/// The file level is explicit rather than the shared default because that
+/// default is `info` in a release build, where the non-terminal `debug` mirrors
+/// are filtered out by design (the terminal exception is pinned by
+/// `the_terminal_record_reaches_the_file_log_at_info_at_the_default_levels`).
 ///
 /// The previous test pins the opposite pole: the console at `debug` wants the
 /// event. This one pins the case where only the file layer does.
@@ -511,15 +522,17 @@ fn a_record_is_logged_with_its_fields_at_debug_level() {
 /// discriminating the day such a feature is added; until then the promise being
 /// pinned here is the one the gate actually makes.
 #[test]
-fn a_record_reaches_the_file_log_at_the_default_log_level() {
+fn a_record_reaches_the_file_log_when_only_the_file_wants_it() {
     let t = temp_root("out_default_log");
     let (src, dst) = fixture(&t);
     let logfile = t.subdir("logs").join("run.json");
     // No --log-level at all: the default `info`, where the console layer discards
-    // a debug event and only the file layer wants it.
+    // a debug event and only the (explicitly `debug`) file layer wants it.
     let mut args = compare_args(&src, &dst, &["--output", "json"]);
     args.push("--log-file".into());
     args.push(logfile.display().to_string());
+    args.push("--log-file-level".into());
+    args.push("debug".into());
 
     let r = logged(&args);
     assert_eq!(r.code, 4, "differences exit 4: {}", r.show());
@@ -532,7 +545,7 @@ fn a_record_reaches_the_file_log_at_the_default_log_level() {
     assert_eq!(
         report_events.len(),
         r.records.len(),
-        "the always-trace file layer captured every record at the default level: {}",
+        "the `debug` file layer captured every record while the console stayed at its default: {}",
         serde_json::to_string(&logged_events).unwrap()
     );
     // And with its fields, so the gate did not degenerate into logging the name.
@@ -543,13 +556,136 @@ fn a_record_reaches_the_file_log_at_the_default_log_level() {
         "each logged record carries its payload"
     );
     // The console half of the same default: the file wanted every record at
-    // `debug`, but the console's default `info` kept none of them. Folded in
-    // from the old `the_file_is_louder_than_the_console_by_default`, which
-    // built this same fixture and ran this same binary just to assert this.
+    // `debug`, but the console's default `info` kept none of the `debug` mirrors
+    // (the terminal record's `info` mirror does appear there — the accepted
+    // terminal exception). Folded in from the old
+    // `the_file_is_louder_than_the_console_by_default`, which built this same
+    // fixture and ran this same binary just to assert this.
     assert!(
         !strip_ansi(&r.stderr).contains(" DEBUG "),
-        "the console's default level is `info`, so none of them is on it:\n{}",
+        "the console's default level is `info`, so none of the debug mirrors is on it:\n{}",
         r.stderr
+    );
+}
+
+/// **At the default levels, the terminal record reaches the file log at `info`.**
+///
+/// Neither level is pinned here: no `--log-level`, no `--log-file-level`. The
+/// shared default file level is `debug` in a debug build and `info` in a release
+/// build, so what the file holds differs by build — every record in a debug
+/// build, only the terminal record in a release build — while the terminal
+/// record's mirror is at `info` in both. The `level` field is what discriminates:
+/// it stays `INFO` for the terminal record in a debug build too, where every
+/// other record's mirror is `DEBUG`.
+///
+/// The terminal records are the `SUMMARY` a compare run ends with and `update`'s
+/// sole record; both legs pin the one `report` event, its `INFO` level and its
+/// payload, so demoting the terminal branch back to `debug` fails here in either
+/// profile (absent at the release default, `DEBUG`-levelled in a debug build).
+#[test]
+fn the_terminal_record_reaches_the_file_log_at_info_at_the_default_levels() {
+    let t = temp_root("out_terminal_default");
+    let (src, dst) = fixture(&t);
+    let logfile = t.subdir("logs").join("run.json");
+    let mut args = compare_args(&src, &dst, &["--output", "json"]);
+    args.push("--log-file".into());
+    args.push(logfile.display().to_string());
+
+    let r = logged(&args);
+    assert_eq!(r.code, 4, "differences exit 4: {}", r.show());
+
+    let logged_events = parse_ndjson(&std::fs::read(&logfile).expect("the run wrote its log"));
+    let report_events: Vec<&serde_json::Value> = logged_events
+        .iter()
+        .filter(|e| e["fields"]["message"] == "report")
+        .collect();
+    let summaries: Vec<&serde_json::Value> = report_events
+        .iter()
+        .copied()
+        .filter(|e| e["fields"]["event"] == "summary")
+        .collect();
+    assert_eq!(
+        summaries.len(),
+        1,
+        "exactly one terminal SUMMARY mirror at the default levels: {}",
+        serde_json::to_string(&logged_events).unwrap()
+    );
+    assert_eq!(
+        summaries[0]["level"], "INFO",
+        "the terminal record mirrors at `info` in both profiles"
+    );
+    let payload: serde_json::Value = serde_json::from_str(
+        summaries[0]["fields"]["fields"]
+            .as_str()
+            .expect("the terminal mirror carries its payload"),
+    )
+    .expect("the terminal payload is JSON");
+    assert_eq!(
+        payload["total_diff"], 5,
+        "the SUMMARY mirror carries its fields"
+    );
+
+    if cfg!(debug_assertions) {
+        // The debug-build default file level is `debug`, so every record
+        // mirrors — the terminal at `info`, the rest at `debug`.
+        assert_eq!(
+            report_events.len(),
+            r.records.len(),
+            "a debug build's default file level keeps every record: {}",
+            serde_json::to_string(&logged_events).unwrap()
+        );
+        assert!(
+            report_events
+                .iter()
+                .filter(|e| e["fields"]["event"] != "summary")
+                .all(|e| e["level"] == "DEBUG"),
+            "non-terminal mirrors stay at `debug`"
+        );
+    } else {
+        // The release-build default file level is `info`: only the terminal
+        // record's mirror survives it.
+        assert_eq!(
+            report_events.len(),
+            1,
+            "at the release default only the terminal record mirrors: {}",
+            serde_json::to_string(&logged_events).unwrap()
+        );
+    }
+
+    // `update`'s sole record is its run's terminal record, so it takes the same
+    // `info` mirror at the default levels in either profile.
+    let t = temp_root("out_terminal_update");
+    let dir = t.subdir("w");
+    wfile(&dir, "a.txt", b"hello");
+    let logfile = t.subdir("logs").join("run.json");
+    let r = logged(&[
+        "update".to_string(),
+        "--dir".to_string(),
+        dir.display().to_string(),
+        "--output".to_string(),
+        "json".to_string(),
+        "--log-file".to_string(),
+        logfile.display().to_string(),
+    ]);
+    assert_eq!(r.code, 0, "update failed: {}", r.stderr);
+    let logged_events = parse_ndjson(&std::fs::read(&logfile).expect("the run wrote its log"));
+    let report_events: Vec<&serde_json::Value> = logged_events
+        .iter()
+        .filter(|e| e["fields"]["message"] == "report")
+        .collect();
+    assert_eq!(
+        report_events.len(),
+        1,
+        "update's sole record mirrors once at the default levels: {}",
+        serde_json::to_string(&logged_events).unwrap()
+    );
+    assert_eq!(
+        report_events[0]["fields"]["event"], "update",
+        "the sole mirrored record is update's own"
+    );
+    assert_eq!(
+        report_events[0]["level"], "INFO",
+        "update's terminal record mirrors at `info`"
     );
 }
 
@@ -593,7 +729,7 @@ fn the_file_level_can_be_narrowed_by_the_flag_or_the_environment() {
                 .filter(|e| e["fields"]["message"] == "report")
                 .count(),
             0,
-            "{name}: the file is at `error`, so it kept no debug record: {}",
+            "{name}: the file is at `error`, so it kept no report record (not even the terminal `info` mirror): {}",
             serde_json::to_string(&logged_events).unwrap()
         );
     }
@@ -726,11 +862,25 @@ fn concurrent_logged_runs_do_not_share_the_file_level() {
         .iter()
         .filter(|e| e["fields"]["message"] == "report")
         .count();
+    // The victim pins no file level, so it resolves the shared build-dependent
+    // default: `debug` in a debug build, where every record mirrors, and `info`
+    // in a release build, where only the terminal record's `info` mirror
+    // survives (`tests` above pin that shape directly). The expected count is
+    // therefore build-aware rather than pinned to an explicit victim level: an
+    // explicit `--log-file-level` on the victim would outrank the leaked
+    // environment and mask exactly the race this test exists to catch — if the
+    // aggressor's `error` level reached the victim's plan, the count would fall
+    // to zero in either profile and fail here.
+    let expected = if cfg!(debug_assertions) {
+        out.records.len()
+    } else {
+        1
+    };
     assert_eq!(
         reports,
-        out.records.len(),
-        "a concurrent run's error file level must not silence this run's \
-         debug report events: {}",
+        expected,
+        "a concurrent run's error file level must not silence this run's report \
+         events at its own default level ({expected} expected in this build): {}",
         serde_json::to_string(&logged_events).unwrap()
     );
 
