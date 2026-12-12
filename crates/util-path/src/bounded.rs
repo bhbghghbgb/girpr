@@ -151,7 +151,7 @@ pub fn files_equal(a: &Path, b: &Path) -> io::Result<bool> {
 }
 
 /// [`files_equal`] over readers the caller already holds open. Each side is
-/// read in [`STREAM_PIECE`] pieces through `fill`, so a short read from an
+/// read in `STREAM_PIECE` pieces through `fill`, so a short read from an
 /// interruptible source is completed rather than mistaken for a difference
 /// of length.
 pub fn readers_equal(a: &mut dyn Read, b: &mut dyn Read) -> io::Result<bool> {
@@ -172,7 +172,7 @@ pub fn readers_equal(a: &mut dyn Read, b: &mut dyn Read) -> io::Result<bool> {
     }
 }
 
-/// Copy everything `reader` yields into `writer` in [`STREAM_PIECE`]
+/// Copy everything `reader` yields into `writer` in `STREAM_PIECE`
 /// pieces, returning how many bytes were copied. An interrupted read is
 /// retried rather than reported as the end of the stream. A writer handed
 /// pieces this large flushes them as large writes instead of buffering
