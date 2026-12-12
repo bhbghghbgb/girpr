@@ -1012,7 +1012,7 @@ pub async fn download_hotfix(request: DownloadRequest<'_>) -> Result<DownloadOut
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_http::stalled_headers_origin;
+    use crate::test_http::{gated_reply_origin, stalled_headers_origin};
     use axum::Router;
     use axum::extract::{Request, State};
     use axum::http::StatusCode;
@@ -1509,7 +1509,7 @@ mod tests {
                 &client(),
                 &BackoffPolicy::none(),
                 &d,
-                Duration::from_millis(60),
+                Duration::from_millis(20),
             ),
         )
         .await
@@ -1521,7 +1521,7 @@ mod tests {
             "the header wait must be the reported cause: {chain}"
         );
         assert!(
-            chain.contains("timed out after 60ms"),
+            chain.contains("timed out after 20ms"),
             "the attempt must end at the bound: {chain}"
         );
         assert!(
@@ -1534,21 +1534,35 @@ mod tests {
             "one fresh connection per attempt"
         );
 
-        // Headers that arrive inside the bound are unchanged: a slow but
-        // steady answer verifies and parses on the first attempt.
-        let server =
-            ScriptedServer::start(vec![Reply::delayed(200, RES, Duration::from_millis(50))]);
-        let d = descriptor(format!("{}/res.ndjson", server.base()), RES);
-        let fetched = fetch_manifest_with_header_deadline(
-            &client(),
-            &BackoffPolicy::none(),
-            &d,
-            Duration::from_secs(2),
-        )
-        .await
-        .expect("headers inside the bound still succeed");
+        // Headers that arrive inside the bound are unchanged: the reply is
+        // held at its gate until the request is observed there, then let
+        // through, and the answer verifies and parses on the first attempt.
+        let mut gated = gated_reply_origin(RES.to_vec()).await;
+        let d = descriptor(format!("{}/res.ndjson", gated.uri), RES);
+        let fetch = tokio::spawn(async move {
+            fetch_manifest_with_header_deadline(
+                &client(),
+                &BackoffPolicy::none(),
+                &d,
+                Duration::from_secs(2),
+            )
+            .await
+        });
+        let arrived = tokio::time::timeout(Duration::from_secs(5), gated.arrivals.recv())
+            .await
+            .map(|received| received.is_some())
+            .unwrap_or(false);
+        // Release before asserting, so a failed wait cannot strand the
+        // fetch behind a gate nobody opens.
+        let _ = gated.release.send(true);
+        assert!(arrived, "the request reaches the gated origin");
+        let fetched = tokio::time::timeout(Duration::from_secs(5), fetch)
+            .await
+            .expect("the released fetch finishes")
+            .expect("the fetch task stays joined")
+            .expect("headers inside the bound still succeed");
         assert_eq!(fetched.raw, RES);
-        assert_eq!(server.hits(), 1, "no retry was spent");
+        assert_eq!(gated.hits.load(Ordering::SeqCst), 1, "no retry was spent");
     }
 
     /// A bare redirect (a `3xx` with no `Location`) is not a success on the
