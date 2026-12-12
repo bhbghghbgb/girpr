@@ -45,7 +45,7 @@ the research report; both are deleted at the end.
 | 16 | [T16](tasks/T16-reference-citations.md) | done | CP14 review: sound, one contained reviewer fix |
 | 17 | [T17](tasks/T17-crate-headers-manifests.md) | done | CP15 review: sound as landed |
 | 18 | [T18](tasks/T18-volatile-sweep.md) | done | CP16 review: sound as landed |
-| 19 | [T19](tasks/T19-anchors-links.md) | todo | |
+| 19 | [T19](tasks/T19-anchors-links.md) | pending review | |
 | 20 | [T20](tasks/T20-index-final-polish.md) | todo | |
 
 ## Review checkpoints
@@ -142,6 +142,9 @@ follow-ups to prevent run-away.
 - [follow-up] Add a recoverable date to the design-notes historical perf finding (from: T18; disposition: accepted — deferred; recover from evidence, do not guess).
 - [follow-up] Re-anchor the sync planner's temporal comments to planner invariants in a future comment pass (from: T18; disposition: accepted — deferred).
 - [follow-up] Anchor the scope-limitations fixed-amount metadata claim in the machine-contracts metadata request set if the figure matters (from: T18; disposition: accepted — deferred, low priority).
+- [follow-up] Move the four still-interim living docs to their ratified homes in their own move commits (from: T19; disposition: unevaluated).
+- [follow-up] Dispose of the COR test-label taxonomy in the chunk-reuse implementation file (from: T19; disposition: unevaluated).
+- [follow-up] Optionally spell the sync manual path in remaining in-tree "the README" comments for uniformity (from: T19; disposition: unevaluated).
 - [follow-up] Thread --force through cache-json publish so mid-import destinations survive without it (behavior change, out of docs scope) (from: T13; disposition: deferred — needs a product decision, not a docs fix).
 - [follow-up] Pointer pass over the cache open/retain retention comments still restating bound semantics (from: T13; disposition: accepted — deferred follow-up; keep unique held-lock rationale while pointing).
 - [follow-up] Past-tense the docs index's archive-move sentence in a future living-docs pass (from: CP12; disposition: unevaluated).
