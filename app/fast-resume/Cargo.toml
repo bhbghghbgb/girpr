@@ -17,6 +17,14 @@ unsafe_code = "deny"
 [lints.clippy]
 all = "warn"
 
+[features]
+# Test-only seams for arranging fixture state (a write handle whose commits
+# are not durable). Off in shipped builds; each consumer enables it through
+# a dev-dependency for its own tests, exactly as the batched-write leaf's
+# own test-support feature is enabled here. Production handles always
+# resolve the durable policy regardless.
+test-support = ["girpr-redb-batch/test-support"]
+
 [dependencies]
 # The state file itself; pinned to the version the byte contract was validated
 # against, and opened through a sidecar so a writer is refused without redb's

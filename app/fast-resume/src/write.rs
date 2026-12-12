@@ -19,7 +19,7 @@
 //! row this handle holds, not the last committed state.
 
 use girpr_redb_batch::{BatchError, BatchWrite};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use redb::Durability;
 use redb::{Database, ReadableTable, WriteTransaction};
 use serde::{Serialize, de::DeserializeOwned};
@@ -314,15 +314,15 @@ impl<'a> StateWrite<'a> {
 
     /// The durability this handle commits with. Production is always
     /// [`Durability::Immediate`]; the test seam is below.
-    #[cfg(test)]
-    pub(crate) fn durability(&self) -> Durability {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn durability(&self) -> Durability {
         self.batch.durability()
     }
 
     /// Test seam: lower the durability of this handle and its current
     /// transaction without touching the process environment.
-    #[cfg(test)]
-    pub(crate) fn set_durability(&mut self, durability: Durability) -> crate::Result<()> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_durability(&mut self, durability: Durability) -> crate::Result<()> {
         self.batch
             .set_durability(durability)
             .map_err(|e| corrupt(e, "commit state batch"))

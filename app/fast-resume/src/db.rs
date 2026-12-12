@@ -513,6 +513,20 @@ impl StateDb {
         write.pin();
         Ok(write)
     }
+
+    /// Start a write handle for arranging fixture state in a test: the
+    /// default thresholds, but commits that are not durable
+    /// ([`Durability::None`]). The rows exist only so the case under test
+    /// can run, they are rebuilt on every run, and no crash is being
+    /// exercised through them — so a fixture commit need not pay for a
+    /// sync. A handle from [`begin_write`](Self::begin_write) is
+    /// unaffected and still resolves the production policy.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn begin_write_fixture(&mut self) -> crate::Result<StateWrite<'_>> {
+        let mut write = StateWrite::new(self.handle.writable()?)?;
+        write.set_durability(Durability::None)?;
+        Ok(write)
+    }
 }
 
 fn remove_if_exists(path: &Path) -> crate::Result<()> {
@@ -617,6 +631,42 @@ mod tests {
         w.put_meta_fingerprint(&fingerprint()).unwrap();
         w.put_meta_target(&target()).unwrap();
         w.put_meta_session_end_ns(123).unwrap();
+        w.commit().unwrap();
+    }
+
+    /// The fixture handle starts with non-durable commits and lands its
+    /// rows, while a production handle opened afterwards resolves the
+    /// durable policy again: lowering one fixture never leaks into the
+    /// next write.
+    #[test]
+    fn a_fixture_write_starts_non_durable_and_the_next_write_still_starts_durable() {
+        let fixture = Fixture::new("fixture_write");
+        let mut db = fixture.db();
+        let mut w = db.begin_write_fixture().unwrap();
+        assert!(matches!(w.durability(), Durability::None));
+        w.put_file(
+            "a",
+            crate::VerifiedRow {
+                rec: crate::VerifiedRec {
+                    size: 1,
+                    mtime_ns: -9,
+                },
+                subsystem: "en-us".into(),
+            },
+        )
+        .unwrap();
+        w.commit().unwrap();
+        assert_eq!(
+            db.snapshot_files().unwrap().len(),
+            1,
+            "the fixture rows land"
+        );
+
+        let w = db.begin_write().unwrap();
+        assert!(
+            matches!(w.durability(), Durability::Immediate),
+            "a fresh handle resolves the production policy again"
+        );
         w.commit().unwrap();
     }
 
