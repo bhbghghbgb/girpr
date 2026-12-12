@@ -1110,7 +1110,7 @@ mod tests {
 
     /// **The published wording is the specification's wording.**
     ///
-    /// `docs/gircap/spec.md` §6 is the specification of the rows a bundle
+    /// `docs/gircap/spec.md`, Invariants asserted in `verify/selfcheck.json`, is the specification of the rows a bundle
     /// publishes, and its table is what a reader reads before the bundle. The
     /// wording table here is what the bundle actually carries — the row's
     /// `assertion` field, next to the row's own `expected` and `actual` — so

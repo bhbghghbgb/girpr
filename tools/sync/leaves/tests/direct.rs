@@ -1,6 +1,6 @@
 //! A consumer that reaches the leaves without going through girsync's lib.
 //!
-//! This is the §A2 edge made concrete: the integration test depends on this
+//! This is the direct-leaf edge made concrete (`tools/sync/README.md`, Source layout): the integration test depends on this
 //! crate directly, so an edit to girsync's planner, commands or other high-level
 //! modules leaves this target cached. It exercises the public surface each
 //! leaf exposes, with no girsync module in the path.

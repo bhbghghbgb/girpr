@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""The instrument behind `../../../docs/gircap/spec.md` section 4.1.
+"""The instrument behind `docs/gircap/spec.md`, Matrix, not a single file.
 
 Standard library only, like every other script in this directory. It reads a
 bundle and nothing else: no network, no writes, no `gircap` binary.
 
 It is worth re-running after any change to the class set: the populations it
-measures are the ones `docs/gircap/spec.md` section 4.1 publishes, and a class
+measures are the ones `docs/gircap/spec.md`, Matrix, not a single file, publishes, and a class
 added or a predicate moved makes them stale.
 
 Three sections, one per question the findings ask:

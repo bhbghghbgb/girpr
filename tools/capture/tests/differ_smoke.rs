@@ -1,7 +1,7 @@
-//! A smoke gate for `tools/bundle_differ.py`, the cross-commit differ.
+//! A smoke gate for `tools/capture/tools/bundle_differ.py`, the cross-commit differ.
 //!
-//! The differ's full proof is `tools/mutation_control.py`, hand-run against a
-//! cached probe fingerprint (see `tools/README.md`); it cannot run here
+//! The differ's full proof is `tools/capture/tools/mutation_control.py`, hand-run against a
+//! cached probe fingerprint (see `tools/capture/tools/README.md`); it cannot run here
 //! because that fingerprint is external state. What can run anywhere is the
 //! differ's core contract on synthetic bundles: scrubbing makes two runs
 //! that differ only in a volatile field compare identical, and a real

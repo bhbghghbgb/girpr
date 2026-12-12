@@ -24,7 +24,7 @@
 //! **A chunk id is stricter still.** It is interpolated into a CDN URL
 //! ([`crate::manifest::CapturedManifest::chunk_url`]) and into
 //! `chunks/blobs/<id>.zst`, and its documented shape is `<16 hex>_<32 hex>`
-//! (`docs/gircap/artifact-schema.md` §12). That shape is also what keeps URL
+//! (`docs/gircap/artifact-schema.md`, `chunks/index.json` and `chunks/blobs/`). That shape is also what keeps URL
 //! metacharacters out of the path, not only what keeps `..` out of it.
 
 /// Why `value` cannot be a bundle-relative path, or `None` when it can.

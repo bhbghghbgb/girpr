@@ -1,6 +1,6 @@
 //! The measured 7.0.0 → 7.1.0 numbers, as a frozen fixture.
 //!
-//! `docs/gircap/spec.md` §4.1 and §10 record what a capture of `hk4e_global` at that
+//! `docs/gircap/spec.md`, Matrix, not a single file, and Out of scope, record what a capture of `hk4e_global` at that
 //! pair looks like. This test pins those numbers against a *stored* fixture
 //! rather than eyeballing a live run, so a future version drifting away from them
 //! shows up as a named test failure.
@@ -101,7 +101,7 @@ fn fixture() -> (Vec<SophonChunkFile>, Vec<SophonChunkFile>) {
         // common + changed, several chunks, nothing reusable -> `no_reuse`
         //
         // 634 000 B uncompressed is the measured size of the live
-        // `unity default resources`, the cheapest `no_reuse` in §4.1.
+        // `unity default resources`, the cheapest `no_reuse` in the Matrix, not a single file section of `docs/gircap/spec.md`.
         file(
             "GenshinImpact_Data/StreamingAssets/unity default resources",
             "rrrr-old",
@@ -349,7 +349,7 @@ fn the_reuse_pool_separates_manifest_wide_reach_from_same_file_reach() {
     );
 }
 
-/// The §5 ranking key, on a fixture whose arithmetic can be done by hand.
+/// The Scoring ranking key in `docs/gircap/spec.md`, on a fixture whose arithmetic can be done by hand.
 fn total_cost_is_what_the_table_says_and_patch_bytes_is_not() {
     let d = game();
     let dll = d
@@ -514,7 +514,7 @@ fn the_flat_tsv_carries_every_row_of_both_sides() {
     );
 }
 
-/// The matrix the spec's §4.1 table records, the greedy admission built on it,
+/// The matrix recorded in the Matrix, not a single file table in `docs/gircap/spec.md`, the greedy admission built on it,
 /// and the budget that funds some of it.
 ///
 /// Nothing in this module touches the network, so "score only, fetch nothing"

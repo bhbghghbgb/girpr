@@ -1,4 +1,4 @@
-//! Offline integration coverage for fast resume (plan §11.4).
+//! Offline integration coverage for fast resume (`docs/girpr/fast-resume.md`).
 //!
 //! Every case runs against the shared local HYP + Sophon mock (`mod common`);
 //! no external network is touched. Scratch trees come from the one
@@ -127,7 +127,7 @@ fn plan_args<'a>(game: &'a str, mock: &'a MockServer) -> Vec<&'a str> {
 }
 
 // ---------------------------------------------------------------------------
-// §11.4 — write, reuse and skip
+// write, reuse and skip
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -251,7 +251,7 @@ async fn a_reused_session_scans_fewer_bytes_than_a_fresh_one() {
 }
 
 // ---------------------------------------------------------------------------
-// §11.4 — unflagged discard is non-breaking
+// unflagged discard is non-breaking
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -306,7 +306,7 @@ async fn an_unflagged_run_discards_the_record_and_keeps_the_summary_line() {
 }
 
 // ---------------------------------------------------------------------------
-// §1.2 / §7 — a plain run discards only after it succeeds
+// a plain run discards only after it succeeds
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -358,7 +358,7 @@ async fn a_plain_run_keeps_the_record_on_a_fatal_error_and_deletes_it_on_success
 }
 
 // ---------------------------------------------------------------------------
-// §11.4 — mismatches and rolled targets
+// mismatches and rolled targets
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -911,7 +911,7 @@ async fn a_chunk_manifest_identity_change_drops_only_its_own_rows() {
 }
 
 // ---------------------------------------------------------------------------
-// §11.4 — --resume with no config flags
+// --resume with no config flags
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -977,7 +977,7 @@ async fn resume_with_no_config_flags_reaches_the_live_apis() {
 }
 
 // ---------------------------------------------------------------------------
-// §11.4 — partial runs
+// partial runs
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -1084,7 +1084,7 @@ async fn a_runtime_ceiling_leaves_a_partial_record_that_resume_finishes() {
 }
 
 // ---------------------------------------------------------------------------
-// §11.4 — persistent assets
+// persistent assets
 // ---------------------------------------------------------------------------
 
 const HOTFIX_A: &[u8] = include_bytes!("fixtures/persistent_inputs/samples/fixtures/hotfix_a.blk");
@@ -1239,7 +1239,7 @@ async fn a_persistent_identity_change_drops_only_persistent_rows() {
 }
 
 // ---------------------------------------------------------------------------
-// §11.4 — purge keeps and a concurrent run
+// purge keeps and a concurrent run
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -1356,7 +1356,7 @@ async fn a_run_while_the_install_lock_is_held_refuses_without_consuming_the_reco
 }
 
 // ---------------------------------------------------------------------------
-// §11.2 at process level — the stat guard drops stale rows
+// the stat guard drops stale rows
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -1432,7 +1432,7 @@ async fn the_stat_guard_drops_rows_for_changed_size_changed_mtime_and_missing_fi
 }
 
 // ---------------------------------------------------------------------------
-// §11.3 at process level — CLI exclusivity
+// CLI exclusivity
 // ---------------------------------------------------------------------------
 
 #[tokio::test]

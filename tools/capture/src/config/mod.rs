@@ -195,7 +195,7 @@ impl VersionPair {
 
 /// Why there is no default old version, stated as a remedy rather than a fact.
 const NO_DIFF_TAGS: &str = "the branch lists no diff_tags, so there is no default old version; pass --old-tag with a \
-     tag the API serves (see `gircap capture --probe-tags`, or spec section 3.4)";
+     tag the API serves (see `gircap capture --probe-tags`, or the Version pair section of `docs/gircap/spec.md`)";
 
 impl CapturePlan {
     /// The `--new-tag` selector this plan asks for.

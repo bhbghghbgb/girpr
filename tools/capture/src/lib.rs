@@ -36,8 +36,8 @@
 //! ## Two channels
 //!
 //! **stdout** is the answer and **stderr** is the narration; neither writes to
-//! the other's channel. The record contract is owned by `docs/gircap/spec.md`
-//! §7 (Output); [`report`] owns stdout and [`logging`] owns stderr, as the
+//! the other's channel. The record contract is owned by `docs/gircap/spec.md`,
+//! CLI (Output); [`report`] owns stdout and [`logging`] owns stderr, as the
 //! module map above says.
 //!
 //! ## Independence
@@ -45,7 +45,7 @@
 //! There is no dependency on the repair crate, no `Command` against its binary,
 //! no shared exit-code contract and no shared flags apart from the log ones.
 //! The only other shared vocabulary is the README's version strings
-//! (`docs/gircap/spec.md` §2). Shared crates are logic-free leaves; `gircap-http`
+//! (`docs/gircap/spec.md`, Independence). Shared crates are logic-free leaves; `gircap-http`
 //! and `gircap-hash` are this tool's own such crates, depended on directly.
 
 pub mod assemble;

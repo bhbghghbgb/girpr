@@ -117,7 +117,7 @@ fn a_manifest_that_cannot_be_built_on_is_refused_by_name() {
     );
 
     // 3. Everything green passes, and a structural violation does not stop
-    //    it — spec §3.6 says the capture still happens and M8 makes it a row.
+    //    it — the Manifest structure section of `docs/gircap/spec.md` says the capture still happens and M8 makes it a row.
     let d = decode_counts(&[file("a", vec![chunk(0, 150)], 150)]);
     let ok = Some(crate::hyp::Stats {
         compressed_size: Some("100".into()),
@@ -128,7 +128,7 @@ fn a_manifest_that_cannot_be_built_on_is_refused_by_name() {
     assert!(verify(&good(d.clone(), ok.clone()), "7.0.0", "game").is_ok());
 
     // A gap between the chunks, which reconciles byte-for-byte anyway: the
-    // chunks still total 140, so A5 is satisfied and only §3.6's structural
+    // chunks still total 140, so A5 is satisfied and only the Manifest structure section's structural
     // property is broken.
     let holed = decode_counts(&[file("a", vec![chunk(0, 50), chunk(60, 90)], 140)]);
     let holed_stats = Some(crate::hyp::Stats {
@@ -232,7 +232,7 @@ fn captured(
 
 /// Each input breaks exactly one structural counter.
 ///
-/// Spec §3.6: a violation must be *counted*, not fatal — the capture still
+/// The Manifest structure section of `docs/gircap/spec.md`: a violation must be *counted*, not fatal — the capture still
 /// works and the selfcheck says which property broke.
 ///
 /// Asserting *containment* rather than equality is deliberate, and is the honest
@@ -380,7 +380,7 @@ fn the_largest_chunk_is_recorded_across_every_entry() {
     let mut big = chunk(0, 10);
     big.compressed_size = 3_689_476;
     let d = decode_counts(&[file("a", vec![big, chunk(10, 10)], 20)]);
-    // The measured ceiling for 7.0.0 and 7.1.0, spec §3.6.
+    // The measured ceiling for 7.0.0 and 7.1.0, the Manifest structure section of `docs/gircap/spec.md`.
     assert_eq!(d.max_chunk_compressed_bytes, 3_689_476);
 }
 

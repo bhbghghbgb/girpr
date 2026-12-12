@@ -7,7 +7,7 @@
 //!    removed. Cheap, and the only thing a reader needs to know whether a
 //!    version pair was interesting at all.
 //! 2. **Per-path scoring** — `reused`, `moved`, `patch_bytes`, `total_cost`.
-//!    Spec §5 defines these; this module computes them and `select` *acts* on
+//!    The Scoring section of `docs/gircap/spec.md` defines these; this module computes them and `select` *acts* on
 //!    them.
 //! 3. **The reuse pool** — how much same-file-only reuse forgoes. This is a
 //!    measurement of a deliberate simplification in the tool under test, and
@@ -15,7 +15,7 @@
 //! 4. **Two identities, deliberately different.** Scoring compares chunks by
 //!    `(uncompressed_md5, uncompressed_size)` — MD5 alone is not enough,
 //!    because a truncated chunk can share one. The reuse-pool headline number is
-//!    defined in spec §10 as *"an MD5 present somewhere in the old manifest"* and
+//!    defined in the Out of scope section of `docs/gircap/spec.md` as *"an MD5 present somewhere in the old manifest"* and
 //!    is counted that way, so it measures what the document says it measures.
 //!
 //! ## What "moved" means, and why it is not a bug
@@ -69,7 +69,7 @@ impl State {
 // for a key that already exists inside it — roughly 454 000 of them for a
 // `game` field diff.
 
-/// One common path's score (spec §5).
+/// One common path's score (`docs/gircap/spec.md`, Scoring).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PathScore {
     /// Manifest-relative path.
@@ -228,7 +228,7 @@ pub struct PathDiff {
     pub new_chunks_reusable_at_all: u64,
 }
 
-/// `diff/reuse_pool.json` — the cost of same-file-only reuse (spec §10).
+/// `diff/reuse_pool.json` — the cost of same-file-only reuse (`docs/gircap/spec.md`, Out of scope).
 ///
 /// Recorded because it bounds a deliberate simplification in the tool under test.
 /// `gircap` never acts on any of it.
@@ -238,7 +238,7 @@ pub struct ReusePool {
     pub new_chunks_total: u64,
     /// How many of them have an MD5 present *somewhere* in the old manifest.
     ///
-    /// MD5-only, because that is what the number in §10 measures. spec §5's scoring
+    /// MD5-only, because that is what the number in the Out of scope section measures. The Scoring section's scoring in `docs/gircap/spec.md`
     /// uses `(md5, size)`; the two differ, and mixing them up would make this
     /// number unreproducible against the document it comes from.
     pub new_chunks_md5_present_in_old_manifest: u64,
@@ -460,7 +460,7 @@ fn build_md5_path_index(entries: &[SophonChunkFile]) -> HashSet<&str> {
     m
 }
 
-/// Score one common path (spec §5).
+/// Score one common path (`docs/gircap/spec.md`, Scoring).
 ///
 /// **"Moved" is one fact, and this is where it is decided.** A chunk is moved
 /// when the *source* it would be copied from does not sit at its destination —
@@ -751,7 +751,7 @@ pub fn paths_tsv(diffs: &[FieldDiff]) -> String {
     String::from_utf8(bytes).expect("csv writes UTF-8")
 }
 
-/// The cheapest scores, already ordered for spec §5's tie-break.
+/// The cheapest scores, already ordered for the Scoring section's tie-break in `docs/gircap/spec.md`.
 ///
 /// Order: `total_cost`, then the field — `game` **before** the audio fields —
 /// then `moved` desc, then `reused` desc, then `path` asc. Fully deterministic:
@@ -759,7 +759,7 @@ pub fn paths_tsv(diffs: &[FieldDiff]) -> String {
 ///
 /// The field term is deliberately *not* plain ascending. `en-us` sorts before
 /// `game` alphabetically, so "field asc" alone would put a voice pack ahead of a
-/// game file on a cost tie — the opposite of what §5 asks for, and wrong for a
+/// game file on a cost tie — the opposite of what the Scoring section in `docs/gircap/spec.md` asks for, and wrong for a
 /// fixture whose `game/` is meant to be a game install. `game` is therefore
 /// ranked ahead explicitly and the name is only a tie-break within a rank, which
 /// keeps the order total and reproducible.
@@ -1213,9 +1213,9 @@ mod tests {
         assert_eq!(agg.counts.folders, 0);
     }
 
-    /// spec §5's formulas, computed by hand on the fixture above.
+    /// the Scoring section's formulas in `docs/gircap/spec.md`, computed by hand on the fixture above.
     #[test]
-    fn reuse_moved_and_the_two_byte_totals_follow_section_five() {
+    fn reuse_moved_and_the_two_byte_totals_follow_scoring() {
         let d = three_state_pair();
         let moved = d.scores.iter().find(|s| s.path == "moved").unwrap();
         assert_eq!(moved.nchunks, 2);
@@ -1313,13 +1313,13 @@ mod tests {
         );
     }
 
-    /// The §10 measurement: content reachable from *anywhere* in the old
+    /// The Out of scope measurement in `docs/gircap/spec.md`: content reachable from *anywhere* in the old
     /// manifest, versus from this file only.
     ///
     /// The new file `hungry` has one chunk it already holds and one it could
     /// only get from `donor`. Both are md5-present in the old manifest; only one
     /// is unreachable under same-file-only reuse, and that one is the number
-    /// §10 records.
+    /// the Out of scope section records.
     #[test]
     fn the_reuse_pool_separates_manifest_wide_from_same_file_reach() {
         let old = manifest(
@@ -1452,7 +1452,7 @@ mod tests {
 
     // ------------------------------------------------------------- ordering
 
-    /// spec §5's tie-break chain, asserted on inputs designed to collide at each
+    /// the Scoring section's tie-break chain in `docs/gircap/spec.md`, asserted on inputs designed to collide at each
     /// step. Determinism is the property: the same pair must always admit the
     /// same files.
     #[test]
@@ -1505,7 +1505,7 @@ mod tests {
     }
 
     /// `en-us` sorts before `game` alphabetically, so a plain `field asc` would
-    /// put a voice pack ahead of a game file on a cost tie — the opposite of spec §5.
+    /// put a voice pack ahead of a game file on a cost tie — the opposite of the Scoring section in `docs/gircap/spec.md`.
     #[test]
     fn game_ranks_before_the_audio_fields_not_alphabetically() {
         assert!(field_rank(GAME_FIELD) < field_rank("en-us"));

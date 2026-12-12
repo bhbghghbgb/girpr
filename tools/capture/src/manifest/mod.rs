@@ -9,12 +9,12 @@
 //! evidence that it decodes to the *right* something: the decompressed MD5 is
 //! checked against `checksum`, and `checksum` against the manifest id's 32-hex
 //! suffix. The id's 16-hex prefix is recorded as `opaque` and never checked —
-//! it is not a hash of anything observable (spec §3.7), and the field saying so
+//! it is not a hash of anything observable (`docs/gircap/spec.md`, Hashes and containers), and the field saying so
 //! exists so a later reader does not repeat the mistake.
 //!
 //! ## Structure violations are recorded, not fatal
 //!
-//! Spec §3.6 lists six structural properties that hold for the live manifests
+//! The Manifest structure section of `docs/gircap/spec.md` lists six structural properties that hold for the live manifests
 //! today. A future version violating one must still produce a capture, with
 //! `selfcheck.json` naming what broke — so nothing here *rejects* a non-gapless
 //! or out-of-order chunk list. The counters are measured and stored, and M8
@@ -48,7 +48,7 @@ pub use proto::{
 /// What the manifest id's two halves mean.
 ///
 /// Split out because they mean *different* things, and conflating them is the
-/// mistake spec §3.7 exists to prevent.
+/// mistake the Hashes and containers section of `docs/gircap/spec.md` exists to prevent.
 #[derive(Debug, Clone, Serialize)]
 pub struct IdParts {
     /// The leading half, e.g. `manifest_671e1a92a6cf53ff`.
@@ -109,7 +109,7 @@ impl Verified {
     }
 }
 
-/// Counts of the six structural properties in spec §3.6.
+/// Counts of the six structural properties in the Manifest structure section of `docs/gircap/spec.md`.
 ///
 /// All zero on the live manifests as measured. Non-zero is not fatal here; M8
 /// turns a non-zero into a failed selfcheck row, which is the right place for
@@ -603,7 +603,7 @@ pub async fn capture(
 /// Refuse a decoded manifest entry whose path or chunk id cannot be joined onto
 /// the bundle without leaving it.
 ///
-/// **This is not one of §3.6's structural counters.** A non-gapless chunk list
+/// **This is not one of the Manifest structure section's structural counters in `docs/gircap/spec.md`.** A non-gapless chunk list
 /// is a fact worth recording and still captureable; a path that escapes `--out`
 /// is an arbitrary write, so it is a shape error and stops the run before the
 /// artifact directory exists. The rule and its rationale live in
@@ -880,7 +880,7 @@ pub fn verify(m: &CapturedManifest, tag: &str, field: &str) -> Result<(), Failur
     }
     dump::note_reconciliation(m);
     if !m.meta.decoded.structure.clean() {
-        // Recorded, not fatal: spec §3.6 says a violation must still produce
+        // Recorded, not fatal: the Manifest structure section of `docs/gircap/spec.md` says a violation must still produce
         // a capture with the selfcheck naming what broke. M8 makes it a row.
         tracing::warn!(
             tag,

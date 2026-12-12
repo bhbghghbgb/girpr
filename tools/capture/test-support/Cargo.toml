@@ -12,7 +12,7 @@ path = "src/lib.rs"
 # (Testing, lints). The
 # `gircap-` prefix, home and local lint table deliberately deviate from
 # the shared-crate convention; do not "correct" them (see
-# `docs/gircap/spec.md` §2).
+# `../../../docs/gircap/spec.md`, Independence).
 [lints.rust]
 unsafe_code = "deny"
 
@@ -22,7 +22,7 @@ all = "warn"
 [dependencies]
 # A test-only inversion: the mock drives gircap's own public run/HTTP seams so it
 # agrees with the code under test by construction, never by borrowing the repair
-# binary's mock (docs/gircap/spec.md §2: no shared fixtures, no coupling).
+# binary's mock (`../../../docs/gircap/spec.md`, Independence: no shared fixtures, no coupling).
 gircap = { path = ".." }
 # The shared clamp-then-widen byte arithmetic, so a fixture's declared totals
 # are folded by the same rule the manifest decoder applies to them.

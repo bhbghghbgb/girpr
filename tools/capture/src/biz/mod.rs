@@ -7,7 +7,7 @@
 //! resolution below is this tool's own policy.
 //!
 //! The measured global values — launcher `VYTpXlbWo8`, game `gopR6Cufr3`, cn
-//! channel `1/1`, global `1/0`, bili `14/0` — are the ones spec §3.4 pins.
+//! channel `1/1`, global `1/0`, bili `14/0` — are the ones the Version pair section of `docs/gircap/spec.md` pins.
 //! `hk4e_cn` and `hk4e_bilibili` carry the same shape but were **not** measured
 //! by this tool; only `hk4e_global` is exercised live, and a capture against the
 //! other two is not yet a supported claim.

@@ -285,7 +285,7 @@ mod tests {
         assert_eq!(got.chuncks[0].md5, "d41d8cd98f00b204e9800998ecf8427e");
     }
 
-    /// Spec §3.6 records zero `is_folder` entries in the live manifests, and says
+    /// The Manifest structure section of `docs/gircap/spec.md` records zero `is_folder` entries in the live manifests, and says
     /// a violation must be *recorded* rather than fatal. So the entry has to
     /// decode and be identifiable, not be rejected.
     #[test]

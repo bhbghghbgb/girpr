@@ -1,7 +1,7 @@
 //! The bundle's own records: the capture matrix and the patchmaps.
 //!
-//! Spec: [`docs/girpr/artifact-bridge.md`](../../docs/girpr/artifact-bridge.md)
-//! §7. This is the **artifact suite's** half of a bundle: the cross-tool
+//! Spec: `docs/girpr/artifact-bridge.md`,
+//! The assertions. This is the **artifact suite's** half of a bundle: the cross-tool
 //! claim is a comparison between what `girpr` did and what the patchmap says
 //! the patch is, so the patchmap has to be read by the same code that runs
 //! the binary.

@@ -616,7 +616,7 @@ fn the_request_log_is_one_json_object_per_line_in_sequence_order(b: &Path) {
     );
 }
 /// The one-sided captures carry a plan, totals and expectations - the shapes
-/// `docs/gircap/artifact-schema.md` §13 promises.
+/// `docs/gircap/artifact-schema.md`, the patchmaps core, promises.
 ///
 /// This exists because three documents state the shape and the writer is a
 /// fourth: nothing checked that they agreed. `added` in particular must carry a
@@ -629,7 +629,7 @@ fn the_request_log_is_one_json_object_per_line_in_sequence_order(b: &Path) {
 fn a_one_sided_capture_carries_the_plan_and_totals_the_schema_promises(b: &Path) {
     let added = json(&b.join("patchmaps/added.json"));
 
-    // §13: "for `added` there is no `old`, and every `plan` entry is `FETCH`
+    // The patchmaps core in `docs/gircap/artifact-schema.md`: "for `added` there is no `old`, and every `plan` entry is `FETCH`
     // with `source_range: null`".
     assert!(added["old"].is_null(), "`added` has no old side");
     let plan = added["plan"]

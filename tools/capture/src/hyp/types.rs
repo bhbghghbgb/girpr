@@ -246,7 +246,7 @@ pub struct Branch {
     pub password: String,
     /// The version the branch currently serves. *Measured* `7.1.0`.
     pub tag: String,
-    /// The patch-support list. **Not** a retention list — see the spec §3.4.
+    /// The patch-support list. **Not** a retention list — see the Version pair section of `docs/gircap/spec.md`.
     #[serde(default)]
     pub diff_tags: Vec<String>,
     /// The manifest categories this branch publishes.

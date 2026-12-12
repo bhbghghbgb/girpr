@@ -18,7 +18,7 @@ test-support = []
 # (Testing, lints). The
 # `gircap-` prefix, home and local lint table deliberately deviate from
 # the shared-crate convention; do not "correct" them (see
-# `docs/gircap/spec.md` §2).
+# `../../../docs/gircap/spec.md`, Independence).
 [lints.rust]
 unsafe_code = "deny"
 

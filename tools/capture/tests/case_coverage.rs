@@ -1,7 +1,8 @@
 //! The instrument, gated against the artifact it measures.
 //!
-//! `tools/case_coverage.py` is the instrument behind `docs/gircap/spec.md` §4.1's
-//! published populations, and it is supposed to **reproduce the crate's rules
+//! `tools/capture/tools/case_coverage.py` is the instrument behind the
+//! Matrix, not a single file section of `docs/gircap/spec.md`: the published
+//! populations it states, and it is supposed to **reproduce the crate's rules
 //! exactly**. Nothing checked that, so it drifted once: it counted a *kept*
 //! chunk toward the two salvage counts, where the artifact counts only the
 //! damaged ones, and it always named a write direction, where the artifact
@@ -176,7 +177,7 @@ fn the_instrument_reproduces_the_patchmaps_own_arithmetic() {
 /// The matrix's `candidates_considered` is the number of paths the crate
 /// scored for each class, and the instrument's population is the number of
 /// paths that satisfy it. They are the same fact, stated twice, and the
-/// published table in `docs/gircap/spec.md` §4.1 is a third statement of it.
+/// published table in `docs/gircap/spec.md`, Matrix, not a single file, is a third statement of it.
 #[test]
 fn the_instrument_reproduces_the_crates_class_populations() {
     let Some(py) = python() else {

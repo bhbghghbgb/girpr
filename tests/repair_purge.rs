@@ -196,8 +196,8 @@ async fn a_dry_run_with_both_purge_flags_lists_each_candidate_once() {
 #[tokio::test]
 async fn blacklisted_files_survive_every_purge_spelling() {
     // The blacklist excludes a file from the *work list*; it does not remove
-    // it from the expected install. docs/girpr/repair-findings-and-verdict.md says blacklisted entries are
-    // "never deleted" and docs/girpr/repair-chunk-spec.md defines the cleanup's expected set from the
+    // it from the expected install. `docs/girpr/repair-findings-and-verdict.md` says blacklisted entries are
+    // "never deleted" and `docs/girpr/repair-chunk-spec.md` defines the cleanup's expected set from the
     // manifest, so the blacklist must also be a keep input.
     let fx = build_fixture();
     let mock = MockServer::start(
