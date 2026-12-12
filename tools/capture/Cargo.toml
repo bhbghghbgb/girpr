@@ -8,93 +8,12 @@ edition.workspace = true
 autotests = false
 description = "Dev-only live-artifact capture tool: builds self-contained fixture bundles (real game_dir, real API bodies, real chunk blobs) plus offline ground truth, for testing the repair binary"
 
-# gircap shares no code with the repair binary: no path dep on the `girpr`
-# package, no registry dep, and no `Command` against its binary anywhere in
-# the tree (tools/capture/docs/00-spec.md §2). Its shared path deps are leaf crates
-# holding a shared *policy* or *mechanics* and no logic of any program: `girpr-log` (the
-# log-file and log-level policy — flag names, environment variables, default
-# levels and default paths), `girpr-time` (the named UTC timestamp formats —
-# the compact sortable stamp, two RFC 3339 spellings and chrono's default, each
-# with its own spelling; gircap keeps every stamped artifact byte),
-# `girpr-report-core` (ordered-JSON and line-writing
-# mechanics — gircap supplies its own event-first order, event field, value
-# types, percent-encoding and boolean spelling), `girpr-digest` (the hex
-# spelling and fixed-width digest mechanics — no flag, no exit code and no
-# published shape), `girpr-chunk-identity` (the digest/length identity key, the
-# borrowed view and the case-insensitive parse, plus the lowercase-normalisation
-# rule — gircap normalises at its own decode boundary and keeps its sets,
-# collision policy, first-match order and every published byte),
-# `girpr-chunk-cost` (the saturating Σ compressed_size projection fold — gircap
-# marks every wanted chunk as a download and keeps its retention sets, its
-# ranking and every published byte),
-# `girpr-fs-names` (the Windows device-name predicate mechanism — gircap passes
-# its own reserved set and raw-stem comparison; no program rule is borrowed),
-# `girpr-path-shape` (the lexical relative-path shape validator — gircap passes
-# its strict spelling policy and raw-stem device rule and keeps its own stable
-# rule IDs, messages and every published refusal byte),
-# `girpr-cli` (the clap-error to usage-code mapping mechanics — help/version map
-# to 0 and every other error to the usage code gircap passes in — the
-# exit-table generation mechanism — the enum/`ALL`/code/pin pattern only; gircap
-# supplies its own codes and meanings — and pure inclusive-range facts —
-# below-min/above-max/in-range and the offending value only; gircap keeps its
-# own messages, its bounds and its exit-1 class),
-# `girpr-audio-language` (the lower + `_`→`-` token primitive, the four
-# code/display-name pairs and the canonical scan-file join — gircap keeps its
-# own trim, none sentinel, validation and trailing-newline flag),
-# `girpr-util-ini` (the pure `game_version` line scan — gircap passes its own
-# first-match/`[General]` policy and keeps every A13 failure byte; the config
-# writer and launcher-list readers stay in the repair binary),
-# `girpr-proto` (the Sophon protobuf wire types — tags, the misspelled `chuncks`
-# and opaque tag 6 — and the shared pre-decode walk counting file/chunk entries
-# against shared caps before allocating a struct per entry; gircap keeps its
-# own dump format and all measurement, validation and normalisation logic),
-# `girpr-model` (the region identity, ids, channel tuples, base URLs and the
-# chunk-mode/channel-endpoint values — gircap keeps its `Biz::resolve` policy,
-# its `Endpoints` override seam and every URL builder in this crate),
-# `girpr-request-url` (the query pair/encoding/rewrite mechanics and CDN path
-# append — gircap keeps its URL builders, its literal bracketed key and every
-# recorded byte) and `girpr-tempdir` (the scratch-directory policy, a
-# dev-dependency, so the
-# tree a test writes into is named and removed the same way in all three
-# projects), and `girpr-loopback-mock` (a wiremock-backed loopback HTTP server
-# for canned replies, a dev-dependency shared by the repair, fetch and both
-# capture test suites; it holds no program logic and each caller keeps its own
-# scripting contract on top of it).
-#
-# The offline mock is **not** a shared leaf: `gircap-test-support` below
-# is a gircap-only dev library that inverts onto this package's public seams. It
-# borrows nothing from the repair binary, so the "no shared fixtures" rule in
-# tools/capture/docs/00-spec.md §2 is unchanged.
-#
-# The HTTP mechanics are likewise not a shared leaf: `gircap-http` below
-# is gircap's own logic-free crate for the reqwest transport, the retrying
-# fetcher, the request log and the error-body budget. gircap depends on it
-# directly so an edit to emit/blobs/manifest leaves it cached; it owns no exit
-# code, version pair, region value, probe decision or artifact writer, depends
-# on no program crate, and invokes no binary. The digesting-file trait lives in
-# the shared `girpr-digest` leaf (re-exported here); the fixed User-Agent and the
-# ordered-join loop's consumers stay in this package.
-# `reqwest` is a direct dependency of `gircap-http` only: gircap parses the two
-# API base overrides with the `url` crate directly, with no transport dependency.
-#
-# The digest/zstd mechanics are likewise not a shared leaf: `gircap-hash` below
-# is gircap's own logic-free crate for the one-pass/one-shot digests, the hex
-# spelling, the gzip rule and the bounded zstd decode/measure helpers. gircap
-# depends on it directly so an edit to emit/blobs/manifest leaves it and its
-# native zstd tree cached. It owns no exit code, version pair, region value,
-# probe decision or artifact writer, depends on no program crate (only the
-# logic-free `girpr-digest` leaf), and invokes no binary.
-# The zstd_measure/zstd_measure_from pair shares its decode-and-measure body
-# there, with each caller injecting its own error text; the two messages stay
-# deliberately distinct.
-#
-# The three gircap-owned crates below (`gircap-http`, `gircap-hash`,
-# `gircap-test-support`) deliberately deviate from the shared-crate convention:
-# they use the `gircap-` prefix, live under `tools/capture/` rather than
-# `crates/`, and set their own tools-only lint policy instead of
-# `[lints] workspace = true`. That convention is for crates shared between
-# programs; these hold gircap's own mechanics and test fixtures, so a later
-# session should not "correct" the prefix, the location or the lint table.
+# The shared-leaf boundaries this package lives under — which mechanics are
+# shared and which decisions stay gircap's own, including why the
+# gircap-owned crates below deliberately deviate from the shared-crate
+# convention — are stated once in the crate docs (`src/lib.rs`,
+# "Independence") and in `docs/00-spec.md` §2. This manifest keeps only
+# the dependency choices themselves.
 
 # The tools-only lint subset described in the README lint section.
 [lints.rust]
@@ -135,31 +54,19 @@ name = "differ_smoke"
 path = "tests/differ_smoke.rs"
 
 [dependencies]
-# Gircap's own reqwest transport crate (see the header note above), depended
-# on directly rather than through a re-export. Gircap keeps the probe
-# decisions, negative-probe inputs, region resolution, artifact writing and
-# exit-code mapping. It depends on no girpr crate and invokes no binary.
+# Gircap's own reqwest transport crate, depended on directly rather than
+# through a re-export so an edit to emit/blobs/manifest leaves it cached.
 gircap-http = { path = "http" }
-# Gircap's own digest/zstd mechanics crate (see the header note above).
-# Gircap keeps the gzip threshold flag, the report bytes and every call site
-# here; it depends on no program crate and invokes no binary.
+# Gircap's own digest/zstd mechanics crate, depended on directly for the
+# same caching reason.
 gircap-hash = { path = "hash" }
 clap = { workspace = true, features = ["derive"] }
 # Derive `Display`/`Error` for the error types instead of hand-writing
 # them; the format strings are unchanged. Already in the workspace lockfile.
 thiserror = { workspace = true }
-# The log-file and log-level policy, shared with the repair binary and with
-# `girsync`: the flag *names* and defaults are shared on purpose, the
-# behaviour is not (tools/capture/docs/00-spec.md §2).
 # `json` supplies the file layer's formatter in the shared subscriber stack.
 girpr-log = { path = "../../crates/log", features = ["json"] }
-# The named UTC timestamp formats. The compact stamp names capture and manifest
-# ids; gircap keeps its own artifact bytes and the other formats stay distinct.
 girpr-time = { path = "../../crates/time" }
-# Gircap keeps its own `ExitCode` type, codes, meanings, helper methods,
-# `UsageError` wording, bounds, exit-1 class and `exit_with` process
-# boundary — no exit-code value, message or range constant crosses between
-# the tools.
 girpr-cli = { path = "../../crates/cli" }
 # The runtime (`#[tokio::main]` runs the multi-threaded one), its macros
 # (`#[tokio::main]`, `#[tokio::test]`) and the timers the retry backoff awaits.
@@ -172,72 +79,36 @@ girpr-cli = { path = "../../crates/cli" }
 # `reqwest`'s `stream` feature is what pulls `tokio/fs`, and this manifest does
 # not enable it. A `--workspace` build unifies the repair binary's
 # `reqwest/stream` into the same tokio, and then it is.
-# `default-features = false` keeps the request to exactly this list; reqwest's
-# dependency tree still enables tokio's empty `default` feature, which adds
-# nothing. `spawn`/`spawn_blocking`/`JoinSet` come with `rt`, which
-# `rt-multi-thread` already includes.
 tokio = { workspace = true, default-features = false, features = ["rt-multi-thread", "macros", "time"] }
-# URL parsing for `config::validate_base`: the absolute/https/loopback checks on
-# the two API base overrides. This is the same `url` crate that `reqwest`
-# re-exports as `Url` (already in the lockfile), so parsing, `scheme()`,
-# `host_str()` and `as_str()` are unchanged. The transport and its native TLS /
-# hyper tree are owned solely by `gircap-http`; gircap no longer takes a direct
-# `reqwest` dependency. No `json` and no `stream` were requested here either:
-# every body is decoded with `serde_json::from_slice` or handed on as raw bytes.
+# URL parsing for `config::validate_base`: the absolute/https/loopback checks
+# on the two API base overrides. No transport dependency: the transport and
+# its native TLS / hyper tree are owned solely by `gircap-http`, and no
+# `json`/`stream` features were requested — every body is decoded with
+# `serde_json::from_slice` or handed on as raw bytes.
 url = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 # TSV sidecars are written by `csv` with a tab delimiter: it owns field
 # quoting and the LF terminator, while the pinned headers and sort stay local.
 csv = { workspace = true }
-# Strict `major.minor.patch` parsing for the legacy staleness comparison. Already
-# in the lockfile through `rustc_version`; gircap only compares `.major`, keeps
-# `checked_sub` and the `(u64, Vec<String>)` return, and leaves the dispatcher's
-# permissive version spellings (which semver rejects) untouched.
+# Strict `major.minor.patch` parsing for the legacy staleness comparison.
+# Already in the lockfile through `rustc_version`; gircap only compares
+# `.major` and keeps `checked_sub` and the `(u64, Vec<String>)` return.
 semver = { workspace = true }
 prost = { workspace = true }
-# The shared Sophon wire types and the pre-decode entry-count walk (see the
-# header note): the leaf owns tags, field names and the entry-count caps;
-# gircap's dump key names are preserved and every measurement/validation
-# helper stays local.
 girpr-proto = { path = "../../crates/proto" }
 # The shared region values, including the four production bases and the two
 # byte-stable constants. `clap` is on because `Biz` is the `--biz` flag type.
 girpr-model = { path = "../../crates/model", features = ["clap"] }
-# The shared HYP/Sophon wire values: the envelope shape, the number-or-string
-# fields and the API identity. gircap keeps its own typed dumps, its verbatim
-# raw bodies and its non-zero-retcode exit policy on this side of the boundary.
 girpr-hyp-wire = { path = "../../crates/hyp-wire" }
-# This tool keeps its own URL builders, base override seam, channel decision
-# and every recorded URL byte; the leaf only supplies the spelling.
 girpr-request-url = { path = "../../crates/request-url" }
-# Gircap still publishes lowercase hex strings and owns its own algorithm
-# set; it only borrows the spelling.
 girpr-digest = { path = "../../crates/digest" }
-# Gircap keeps the normalisation at its single decode boundary, its
-# set/collision policy, first-match order and every published byte.
 girpr-chunk-identity = { path = "../../crates/chunk-identity" }
-# Gircap marks every wanted chunk as a download and keeps its retention
-# sets, its artifact ranking and every published byte.
 girpr-chunk-cost = { path = "../../crates/chunk-cost" }
-# Gircap keeps its A11 wording, its structure counters and every published
-# byte; it only borrows the range predicates, the cursor rule and the typed
-# range checks.
 girpr-chunk-layout = { path = "../../crates/chunk-layout" }
-# Gircap keeps its exact rule (no `CLOCK$`, raw-stem comparison) by passing
-# the reserved set and trim flag.
 girpr-fs-names = { path = "../../crates/fs-names" }
-# Gircap passes its strict spelling policy and its own device rule, and
-# keeps its stable rule IDs, messages and every published byte here.
 girpr-path-shape = { path = "../../crates/path-shape" }
-# Gircap keeps its own trimming, ASCII folding, `none` sentinel, unknown-code
-# validation and path-component validation. The scan-file join is the same
-# for both programs, but the trailing newline is an explicit flag: gircap
-# ends every line with `\n`, the repair binary writes no final newline.
 girpr-audio-language = { path = "../../crates/audio-language" }
-# It emits the entries in the order gircap supplies, with gircap's own
-# `event` value, `Val` types, `serde_json` escaping and `true`/`false`
-# spelling.
 girpr-report-core = { path = "../../crates/report-core", features = ["clap"] }
 # Percent-escape spelling for query values and the stdout text form. Already in
 # the lockfile through `reqwest`/`url`; named here so this crate uses it directly.
@@ -249,9 +120,6 @@ flate2 = { workspace = true }
 # Directory walks in the index and inventory passes. Already in the shared
 # lockfile through the other workspace members; no new dependency is fetched.
 walkdir = { workspace = true }
-# Gircap passes its own FIRST-match, `[General]`-only selection and keeps its
-# A13 failure wording; the repair binary passes LAST-match, no-section. No
-# INI parser dependency is needed here.
 girpr-util-ini = { path = "../../crates/util-ini" }
 tracing = { workspace = true }
 # Only the `non_blocking` writer guard, which is what flushes the tail of a
@@ -260,8 +128,7 @@ tracing-appender = { workspace = true }
 chrono = { workspace = true, default-features = false, features = ["clock"] }
 # Bounded CPU parallelism for the two independent per-item loops: verify's A6
 # per-blob measure and capture's per-capture assembly. Already in the workspace
-# lockfile through girsync, so this adds no new crate to the graph. Both loops
-# collect results in input order and do every ordered write on the caller thread.
+# lockfile through girsync, so this adds no new crate to the graph.
 rayon = { workspace = true }
 
 [dev-dependencies]
@@ -276,15 +143,12 @@ serde_json = { workspace = true }
 # Only the unit/integration tests build zstd frames to feed the decode
 # helpers. Production zstd lives in `gircap-hash`.
 zstd = { workspace = true }
-# The self-contained offline capture mock and fixture builders, reached through
-# the thin `tests/common/mod.rs` shim so they compile once for all integration
-# binaries. A gircap-only dev library: it depends on this package's public
-# seams, not on the repair binary's mock.
+# The self-contained offline capture mock and fixture builders, reached
+# through the thin `tests/common/mod.rs` shim so they compile once for all
+# integration binaries.
 gircap-test-support = { path = "test-support" }
 girpr-tempdir = { path = "../../crates/tempdir" }
-# Canned reply servers in the HTTP unit tests use the wiremock-backed loopback
-# leaf: it owns the listener, request journal and invocation counts, and these
-# tests script its statuses/bodies and assert on what it recorded. The
+# Canned replies use the wiremock-backed loopback leaf. The
 # malformed-response tests keep a small raw-socket helper, because a
 # well-behaved mock server cannot lie about `Content-Length`.
 girpr-loopback-mock = { path = "../../crates/loopback-mock" }
