@@ -31,7 +31,7 @@ the research report; both are deleted at the end.
 | 2 | [T02](tasks/T02-girpr-readme-split.md) | done | CP2 review: sound as landed |
 | 3 | [T03](tasks/T03-girpr-single-owner-dedup.md) | done | CP3 review: sound, one contained reviewer fix |
 | 4 | [T04](tasks/T04-girpr-asbuilt-specs.md) | done | CP4 review: sound, one contained reviewer fix |
-| 5 | [T05](tasks/T05-girpr-evidence-chunk-panic.md) | todo | |
+| 5 | [T05](tasks/T05-girpr-evidence-chunk-panic.md) | pending review | |
 | 6 | [T06](tasks/T06-repair-flow-atlas.md) | todo | |
 | 7 | [T07](tasks/T07-gircap-spec-plan.md) | todo | |
 | 8 | [T08](tasks/T08-gircap-schema-owner.md) | todo | |
@@ -110,6 +110,9 @@ follow-ups to prevent run-away.
 - [follow-up] Fix the findings doc's stale "Rust module plan" name for the implementation doc (from: T04; disposition: accepted — deferred to the findings-doc task).
 - [follow-up] Convert the implementation doc's provenance labels to full pinned citations (from: T04; disposition: accepted — deferred to the citation task).
 - [follow-up] Drop the redundant speed-limiter clause from the implementation doc §1 layout sentence, whose single not-shipped list now owns that claim (from: CP4; disposition: unevaluated).
+- [follow-up] Bulk reference-citation conversion now has its structural prerequisite (index pointer in place, five-project list correct) (from: T05; disposition: unevaluated).
+- [follow-up] When the Rust-implementation doc moves to its ratified home, its links to the findings/chunk successors become same-folder links (from: T05; disposition: unevaluated).
+- [follow-up] At research freeze, decide whether historical findings-doc mentions inside the archived research trees get a forwarding note (from: T05; disposition: unevaluated).
 
 ## Persistent notes
 
