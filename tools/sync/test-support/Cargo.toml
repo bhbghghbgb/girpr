@@ -2,7 +2,6 @@
 name = "girsync-test-support"
 version.workspace = true
 edition.workspace = true
-# Built with the stable Rust toolchain selected at the workspace root.
 description = "The girsync-owned test fixtures: builders for the option, cache and planner types the dev tools' tests hand to girsync"
 
 [lib]

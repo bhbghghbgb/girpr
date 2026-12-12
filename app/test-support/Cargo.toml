@@ -2,7 +2,6 @@
 name = "girpr-test-support"
 version.workspace = true
 edition.workspace = true
-# Built with the stable Rust toolchain selected at the workspace root.
 description = "The facade-coupled run glue used by the girpr integration tests"
 
 [lib]

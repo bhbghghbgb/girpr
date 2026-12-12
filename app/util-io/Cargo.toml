@@ -2,7 +2,6 @@
 name = "girpr-util-io"
 version.workspace = true
 edition.workspace = true
-# Built with the stable Rust toolchain selected at the workspace root.
 description = "Bounded byte-copy, zero-fill and reserved-capacity capture mechanics shared by the repair writers"
 
 [lib]

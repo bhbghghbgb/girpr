@@ -2,7 +2,6 @@
 name = "girpr-proto"
 version.workspace = true
 edition.workspace = true
-# Built with the stable Rust toolchain selected at the workspace root.
 description = "The shared Sophon chunk-manifest protobuf wire types the girpr workspace decodes"
 
 [lib]

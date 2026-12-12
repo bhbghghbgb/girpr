@@ -2,7 +2,6 @@
 name = "girpr-audio"
 version.workspace = true
 edition.workspace = true
-# Built with the stable Rust toolchain selected at the workspace root.
 description = "The audio scan-file read/write and effective-selection mechanics the girpr repair pipeline uses"
 
 [lib]

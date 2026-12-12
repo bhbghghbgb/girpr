@@ -2,7 +2,6 @@
 name = "girpr-lock"
 version.workspace = true
 edition.workspace = true
-# Built with the stable Rust toolchain selected at the workspace root.
 description = "The single-writer run lock, used by the girpr product and its lock-only tests"
 
 [lib]

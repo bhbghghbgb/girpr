@@ -2,7 +2,6 @@
 name = "girpr-report"
 version.workspace = true
 edition.workspace = true
-# Built with the stable Rust toolchain selected at the workspace root.
 description = "The run counters and stdout report plane the girpr repair pipeline reads with"
 
 [lib]

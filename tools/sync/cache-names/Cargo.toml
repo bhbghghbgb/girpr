@@ -2,7 +2,6 @@
 name = "girsync-cache-names"
 version.workspace = true
 edition.workspace = true
-# Built with the stable Rust toolchain selected at the workspace root.
 description = "The girpr-cache name reservation girsync owns: one prefix and the predicates that recognise it, used by its production code and its test fixtures"
 
 [lib]

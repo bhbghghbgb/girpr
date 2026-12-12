@@ -6,7 +6,6 @@ edition.workspace = true
 # a single `common` module and one link of the lib tree; auto-discovery
 # would bring back a separate binary for every file under `tests/`.
 autotests = false
-# Built with the stable Rust toolchain selected at the workspace root.
 description = "Dev-only one-way folder mirror (src old-version -> dst working dir) with redb hash cache"
 
 # A tools-only subset of the shared policy. The dev tools do not inherit the

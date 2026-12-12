@@ -2,7 +2,6 @@
 name = "gircap-http"
 version.workspace = true
 edition.workspace = true
-# Built with the stable Rust toolchain selected at the workspace root.
 description = "The logic-free HTTP mechanics owned by gircap: the reqwest transport, the retrying fetcher, the request log and the error-body budget"
 
 [lib]

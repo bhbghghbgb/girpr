@@ -6,7 +6,6 @@ edition.workspace = true
 # a single `common` module and one link of the lib tree; auto-discovery
 # would bring back a separate binary for every file under `tests/`.
 autotests = false
-# Built with the stable Rust toolchain selected at the workspace root.
 description = "Dev-only live-artifact capture tool: builds self-contained fixture bundles (real game_dir, real API bodies, real chunk blobs) plus offline ground truth, for testing the repair binary"
 
 # gircap shares no code with the repair binary: no path dep on the `girpr`

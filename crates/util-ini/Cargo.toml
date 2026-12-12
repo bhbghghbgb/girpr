@@ -2,7 +2,6 @@
 name = "girpr-util-ini"
 version.workspace = true
 edition.workspace = true
-# Built with the stable Rust toolchain selected at the workspace root.
 description = "The launcher config.ini, ignore-list and blacklist mechanics the girpr workspace reads and bumps"
 
 [lib]

@@ -2,7 +2,6 @@
 name = "girpr-log"
 version.workspace = true
 edition.workspace = true
-# Built with the stable Rust toolchain selected at the workspace root.
 description = "The log-file and log-level policy every project in the girpr workspace follows"
 
 [lib]

@@ -2,7 +2,6 @@
 name = "girpr-request-url"
 version.workspace = true
 edition.workspace = true
-# Built with the stable Rust toolchain selected at the workspace root.
 description = "The shared HYP/Sophon query grammar and CDN path-append mechanics"
 
 [lib]

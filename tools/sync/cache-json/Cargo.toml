@@ -2,7 +2,6 @@
 name = "girsync-cache-json"
 version.workspace = true
 edition.workspace = true
-# Built with the stable Rust toolchain selected at the workspace root.
 description = "NDJSON export/import for the girsync redb cache, current schema only"
 
 # The same tools-only policy girsync and its other crates use: this crate holds
