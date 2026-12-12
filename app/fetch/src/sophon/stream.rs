@@ -2520,7 +2520,7 @@ mod tests {
                     consumed: &mut consumed,
                     sink: &mut sink,
                 },
-                Duration::from_millis(60),
+                Duration::from_millis(20),
             ),
         )
         .await
@@ -2532,7 +2532,7 @@ mod tests {
             "the header wait must be the reported cause: {chain}"
         );
         assert!(
-            chain.contains("timed out after 60ms"),
+            chain.contains("timed out after 20ms"),
             "the attempt must end at the bound: {chain}"
         );
         assert!(
@@ -2547,37 +2547,54 @@ mod tests {
         assert_eq!(consumed, 0, "no body bytes crossed the wire");
         assert!(sink.is_empty(), "nothing was written");
 
-        // Headers that arrive inside the bound are unchanged: a slow but
-        // steady answer downloads on the first attempt.
+        // Headers that arrive inside the bound are unchanged: the reply is
+        // held at its gate until the request is observed there, then let
+        // through, and the answer downloads on the first attempt.
         let payload = vec![7u8; 4096];
         let compressed = frame(&payload);
-        let server = ScriptedServer::start(vec![Reply::delayed(
-            200,
-            compressed.clone(),
-            Duration::from_millis(50),
-        )]);
-        let base = url_base(&server.uri()).expect("the slow origin resolves");
-        let mut sink: Vec<u8> = Vec::new();
-        let mut consumed = 0u64;
-        let digest = stream_chunk_to_with_header_deadline(
-            ChunkFetch {
-                client: &client,
-                backoff: &backoff,
-                base: &base,
-                id: "chunk1",
-                decoders: &pool,
-                expected: payload.len() as u64,
-                max_compressed: compressed.len() as u64,
-                consumed: &mut consumed,
-                sink: &mut sink,
-            },
-            Duration::from_secs(2),
-        )
-        .await
-        .expect("headers inside the bound still succeed");
+        let mut gated = gated_reply_origin(compressed.clone()).await;
+        let base = url_base(&gated.uri).expect("the gated origin resolves");
+        let client = client.clone();
+        let expected = payload.len() as u64;
+        let max_compressed = compressed.len() as u64;
+        let fetch = tokio::spawn(async move {
+            let backoff = BackoffPolicy::none();
+            let pool = DecodePool::new();
+            let mut sink: Vec<u8> = Vec::new();
+            let mut consumed = 0u64;
+            let result = stream_chunk_to_with_header_deadline(
+                ChunkFetch {
+                    client: &client,
+                    backoff: &backoff,
+                    base: &base,
+                    id: "chunk1",
+                    decoders: &pool,
+                    expected,
+                    max_compressed,
+                    consumed: &mut consumed,
+                    sink: &mut sink,
+                },
+                Duration::from_secs(2),
+            )
+            .await;
+            result.map(|digest| (digest, sink, consumed))
+        });
+        let arrived = tokio::time::timeout(Duration::from_secs(5), gated.arrivals.recv())
+            .await
+            .map(|received| received.is_some())
+            .unwrap_or(false);
+        // Release before asserting, so a failed wait cannot strand the
+        // fetch behind a gate nobody opens.
+        let _ = gated.release.send(true);
+        assert!(arrived, "the request reaches the gated origin");
+        let (digest, sink, _consumed) = tokio::time::timeout(Duration::from_secs(5), fetch)
+            .await
+            .expect("the released fetch finishes")
+            .expect("the fetch task stays joined")
+            .expect("headers inside the bound still succeed");
         assert_eq!(sink, payload, "the sink got the decoded bytes");
         assert_eq!(digest.compressed_bytes, compressed.len() as u64);
-        assert_eq!(server.hits(), 1, "no retry was spent");
+        assert_eq!(gated.hits.load(Ordering::SeqCst), 1, "no retry was spent");
     }
 
     /// The ceiling check itself: exactly at a ceiling is admitted, one byte
