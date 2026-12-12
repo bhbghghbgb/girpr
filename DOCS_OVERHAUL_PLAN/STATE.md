@@ -28,7 +28,7 @@ the research report; both are deleted at the end.
 | # | Task | Status | Note |
 |---|---|---|---|
 | 1 | [T01](tasks/T01-structure-citation-index.md) | done | CP1 review: sound as landed |
-| 2 | [T02](tasks/T02-girpr-readme-split.md) | todo | |
+| 2 | [T02](tasks/T02-girpr-readme-split.md) | pending review | |
 | 3 | [T03](tasks/T03-girpr-single-owner-dedup.md) | todo | |
 | 4 | [T04](tasks/T04-girpr-asbuilt-specs.md) | todo | |
 | 5 | [T05](tasks/T05-girpr-evidence-chunk-panic.md) | todo | |
@@ -96,6 +96,10 @@ follow-ups to prevent run-away.
 - [follow-up] Add a root-README pointer to the docs index during the README split (from: T01; disposition: accepted — during the README split).
 - [follow-up] Evidence doc's successor should point to the index-owned citation rule rather than restating it (from: T01; disposition: accepted — single-owner pointer in the evidence successor task).
 - [follow-up] Final polish add the bundle-differ manual to the layout diagram/manuals prose and harmonize the index Home/Ratified-home column headers (from: CP1; disposition: unevaluated).
+- [follow-up] Retarget docs/01-04 references to the slimmed manual's moved sections (Machine contracts/Testing/Logging/Entry) and the docs/04 deferral target to the new girpr dev-docs homes (from: T02; disposition: unevaluated).
+- [follow-up] Retarget atlas README pointers (Machine contracts, Fast resume, Entry points) to the new girpr dev-docs homes, update the development phase-glue inbound link when the atlas moves, and dedup the action graph against atlas §3 (from: T02; disposition: unevaluated).
+- [follow-up] Refresh tools/sync README shared-leaf authority pointer to the development entry-point map (from: T02; disposition: unevaluated).
+- [follow-up] Refine remaining generic "see README" code comments that still resolve in the slimmed manual (from: T02; disposition: unevaluated).
 
 ## Persistent notes
 
