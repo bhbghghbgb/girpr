@@ -40,7 +40,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 30 | [T9](tasks/T9-python-gate-shared-bundle.md) | done | |
 | 31 | [T10](tasks/T10-nextest-terminate-after.md) | done | |
 | 32 | [D2](tasks/D2-verbatim-boilerplate.md) | pending review | |
-| 33 | [D9](tasks/D9-template-rationales.md) | todo | |
+| 33 | [D9](tasks/D9-template-rationales.md) | pending review | |
 | 34 | [D8](tasks/D8-long-function-docs.md) | todo | |
 | 35 | [D4](tasks/D4-module-maps.md) | todo | |
 | 36 | [D1](tasks/D1-root-manifest-essays.md) | todo | |
@@ -135,6 +135,9 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] tools/capture/Cargo.toml's large header essay still restates log/tempdir/deviation policy that also appears at dep sites — candidate for the later capture-header docs task (from: D2; disposition: unevaluated)
 - [follow-up] The deliberate-deviation sentence is near-identical in gircap-http, gircap-hash, gircap-test-support (plus a fuller copy in the capture main header); a later task could collapse the three siblings to a pointer at the capture header (from: D2; disposition: unevaluated)
 - [follow-up] Root Cargo.toml's "see their manifests" pointer could eventually point at the README lint bullet instead; left alone as a canonical statement (from: D2; disposition: unevaluated)
+- [follow-up] If desired, add one general caching-mechanism sentence to the README Logging opener, then trim the per-leaf cached tails in README prose — needs an editorial decision on whether naming each native tree is worth keeping (from: D9; disposition: unevaluated)
+- [follow-up] A manifest-scoped pass could address the remaining template instances in Cargo.toml files if that scope is ever reopened (from: D9; disposition: unevaluated)
+- [follow-up] The app/test-support header's bulk-moved sentence and the sync test-support divider's moved-from path could shrink if losing those pointers is acceptable (from: D9; disposition: unevaluated)
 
 ## Warnings sweeps
 
