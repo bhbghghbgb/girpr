@@ -2,7 +2,7 @@
 //! properties that make it `update` and not `compare`.
 
 use crate::common::{
-    compare, compare_self_opts, log, poison_digest, recs_of, sync_mem, sync_mtime, temp_root,
+    compare_mem, compare_self_opts, log, poison_digest, recs_of, sync_mem, sync_mtime, temp_root,
     update_mem, wfile,
 };
 use girsync::{
@@ -80,12 +80,11 @@ fn run_update_prunes_and_excludes() {
             .set_modified(mtime)
             .unwrap();
     }
-    let mut filtered = compare(dir.clone(), other.clone());
+    let mut filtered = compare_mem(dir.clone(), other.clone());
     filtered.common = excluding.clone();
     let code = cmd_compare(filtered, &log()).unwrap();
     assert_eq!(code, 0, "excluded difference is invisible");
-    let mut unfiltered = compare(dir.clone(), other.clone());
-    unfiltered.common = crate::common::opts_mem();
+    let unfiltered = compare_mem(dir.clone(), other.clone());
     let code = cmd_compare(unfiltered, &log()).unwrap();
     assert_eq!(code, 4, "same files differ without the filter");
 }

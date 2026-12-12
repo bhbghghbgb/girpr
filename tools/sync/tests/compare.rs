@@ -4,9 +4,9 @@ use std::num::NonZeroUsize;
 
 use crate::common::{
     TempDir, compare, compare_dry, compare_mem, compare_self_opts, has_backup_sibling, log,
-    recs_of, rfile, sync, sync_mtime, temp_root, update, update_dry, update_mem, wfile,
+    recs_of, rfile, sync_mem, sync_mtime, temp_root, update, update_dry, update_mem, wfile,
 };
-use girsync::cache::{CACHE_PREFIX, CacheDb, FileRec, TestCacheBackend, open_db, put_rec};
+use girsync::cache::{CACHE_PREFIX, CacheDb, FileRec, open_db, put_rec};
 use girsync::config::CommonOpts;
 use girsync::effective::{EffRec, ScanStats};
 use girsync::hash::{AlgoSet, DigestSet, HashAlg, hash_file};
@@ -362,8 +362,7 @@ fn run_compare_detects_diff_then_sync_converges() {
     let code = cmd_compare(compare_mem(src.clone(), dst.clone()), &log()).unwrap();
     assert_eq!(code, 4, "differences must exit 4");
 
-    let mut o = sync(src.clone(), dst.clone());
-    o.common.test_cache = TestCacheBackend::Memory;
+    let mut o = sync_mem(src.clone(), dst.clone());
     o.common.rw = RwLimits::Shared(NonZeroUsize::new(2).unwrap());
     let code = cmd_sync(o, &log()).unwrap();
     assert_eq!(code, 0);
