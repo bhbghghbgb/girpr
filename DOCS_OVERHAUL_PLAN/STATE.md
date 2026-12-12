@@ -93,7 +93,7 @@ Triage batches accepted items before any is implemented; it may also delete
 follow-ups to prevent run-away. Triage after the main list (all 20 tasks +
 18 checkpoints done) ordered four implement-now batches:
 - F1 Discard help/rustdoc peak-disk fix + trycmd — done (review: sound)
-- F2 Docs pointer-ify + shipped-surface naming line — pending review
+- F2 Docs pointer-ify + shipped-surface naming line — done (review: sound)
 - F3 Atlas ceilings stale-sweep state — todo
 - F4 Comment/script truth fixes (probe headers, mutation HEAD, COR labels, ini path, open.rs pointers) — todo
 All other open items dispositioned at triage below (reject / defer-drop with living-doc records).
@@ -108,10 +108,10 @@ All other open items dispositioned at triage below (reject / defer-drop with liv
 - [follow-up] Refine remaining generic "see README" code comments that still resolve in the slimmed manual (from: T02; disposition: accepted — landed in the anchor pass for girpr sites).
 - [follow-up] Fix the Discard mode rustdoc/help-text peak-disk claim to match the DiskPlan estimate/test (growth-sized peak, never a second copy), updating the pinned help output with it (from: T03; disposition: accepted — triage batch 1).
 - [follow-up] When the atlas moves, verify its whole-run diagram against current pipeline code for the summary-level edges owned by its ceiling/exit sections (from: T03; disposition: accepted — landed at the atlas move: diagram edges verified and fixed against pipeline code).
-- [follow-up] Pointer-ify the persistent marker-block name list restated near-verbatim in the manual Persistent tier and machine-contracts (machine-contracts owns; manual keeps gist+pointer); the findings doc's evidence list is a different genre and stays (from: T03; disposition: accepted — triage batch 2, narrow: name enumeration only).
+- [follow-up] Pointer-ify the persistent marker-block name list restated near-verbatim in the manual Persistent tier and machine-contracts (machine-contracts owns; manual keeps gist+pointer); the findings doc's evidence list is a different genre and stays (from: T03; disposition: accepted — landed triage batch 2, narrow: name enumeration only).
 - [follow-up] Pointer-ify the chunk spec's dry-run per-pass statement duplicating the machine-contracts read-only modes section (from: T03; disposition: accepted — landed in the chunk-spec successor pass).
 - [follow-up] Fold the atlas entry-point-table pointer (still aimed at the manual) into the atlas-move alignment pass (from: CP3; disposition: accepted — landed at the atlas move).
-- [follow-up] Consider pointer-ifying the findings doc §4 verdict instance of the restated mirror-survival gist paragraph (from: CP3; disposition: accepted — triage batch 2, merged with the mirror-placement item).
+- [follow-up] Consider pointer-ifying the findings doc §4 verdict instance of the restated mirror-survival gist paragraph (from: CP3; disposition: accepted — landed triage batch 2, merged with the mirror-placement item).
 - [follow-up] Move the two rewritten as-built specs to their ratified slug homes when a move task runs, updating inbound anchors including depth-relative code-comment links and section-number citations (from: T04; disposition: accepted — landed at final polish moves with anchor/heading retargets).
 - [follow-up] Fix the findings doc's stale "Rust module plan" name for the implementation doc (from: T04; disposition: accepted — landed in the findings successor pass).
 - [follow-up] Convert the implementation doc's provenance labels to full pinned citations (from: T04; disposition: accepted — landed in the citation task: verdict claim pinned in place, table labels remain declared non-citation pointers per the ratified rule).
@@ -123,11 +123,11 @@ All other open items dispositioned at triage below (reject / defer-drop with liv
 - [follow-up] When the Rust-implementation doc moves to its ratified home, its atlas links become same-folder links (from: T06; disposition: accepted — landed at final polish move, merged with the T05 same-folder item).
 - [follow-up] Development doc still cites the interim scope-limitations location; update when that doc moves (from: T06; disposition: accepted — landed at final polish move).
 - [follow-up] Link-ify the backticked machine-contracts path in the atlas whole-run diagram intro (cosmetic style) (from: CP5; disposition: accepted — landed at final polish).
-- [follow-up] Pointer-ify the findings successor's mirror-placement restatements of the machine-contracts purge mirror rule (from: CP5; disposition: accepted — triage batch 2 merged in part: §4 instance only, §3 first statement stays).
+- [follow-up] Pointer-ify the findings successor's mirror-placement restatements of the machine-contracts purge mirror rule (from: CP5; disposition: accepted — landed triage batch 2 merged in part: §4 instance only, §3 first statement stays).
 - [follow-up] Retarget remaining interim capture-doc links (artifact-schema/design-notes/bundle-differ) to their ratified homes in their owning later tasks (from: T07; disposition: accepted — landed: each doc moved by its owning task with same-commit retargets).
 - [follow-up] Pointer-ify the spec decisions table mirroring the implementation plan's opening section (from: T07; disposition: accepted — landed in the dedup task: single home in implementation opening).
 - [follow-up] Reconcile the spec's schema_version decisions-table row and volatile-field copies (still saying HostId is synthesised) onto the schema owner's corrected record (from: T08; disposition: accepted — landed in the dedup task).
-- [follow-up] Disambiguate the bare capture_id glyph used for both namespaces in the schema §1 tree diagram (adjacent bullets already disambiguate) (from: CP7; disposition: accepted — triage batch 2).
+- [follow-up] Disambiguate the bare capture_id glyph used for both namespaces in the schema §1 tree diagram (adjacent bullets already disambiguate) (from: CP7; disposition: accepted — landed triage batch 2).
 - [follow-up] Shrink the bridge §10 shared-leaf enumeration to a girpr-side owner/pointer (not blindly to the gircap spec ownership row — the two enumerations cover different sets) (from: T09; disposition: accepted — landed in the bridge task with girpr-side manifests/entry-map pointers).
 - [follow-up] Align or pointer-ify the bridge §4.4 catalog table duplicating the schema error-shape record; its volatile sentence is already code-correct and must not be "fixed" backward (from: T09; disposition: accepted — landed in the bridge task).
 - [follow-up] Reword the bridge volatile capture-case count (from: T09; disposition: accepted — landed in the bridge task).
@@ -143,7 +143,7 @@ All other open items dispositioned at triage below (reject / defer-drop with liv
 - [follow-up] Fix the cache backup docstring crediting the wrong crate for the working name (from: T12; disposition: accepted — landed with the design-notes task's comment pass).
 - [follow-up] Remove the empty untracked sync benches directory from the working tree (from: T12; disposition: accepted — landed: directory removed from working tree at final polish).
 - [follow-up] Fix the sync manifest comment likewise crediting the cache with tempfile working names, in the same comment pass (from: CP10; disposition: accepted — landed with the crate-headers task's manifest pass).
-- [follow-up] Record one consistent naming line for routine reference-project names in shipped crate descriptions (from: T17; disposition: accepted — triage batch 2 merged trio, recorded in docs index citation rules).
+- [follow-up] Record one consistent naming line for routine reference-project names in shipped crate descriptions (from: T17; disposition: accepted — landed triage batch 2, recorded in docs index citation rules).
 - [follow-up] Date-stamp the bridge-suite timing figures on their next hand-run (or re-measure) (from: T18; disposition: rejected — premise evaporated at triage: bridge doc states no timing figures).
 - [follow-up] Add a recoverable date to the design-notes historical perf finding (from: T18; disposition: rejected — premise evaporated at triage: girsync design-notes states no perf figure).
 - [follow-up] Re-anchor the sync planner's temporal comments to planner invariants in a future comment pass (from: T18; disposition: rejected — comments already state phase-order invariants; rewording would be churn).
@@ -159,9 +159,10 @@ All other open items dispositioned at triage below (reject / defer-drop with liv
 - [follow-up] Note the canonical fixtures output path in the frozen generator's header via a future freeze amendment (from: T15; disposition: rejected — would break byte-true freeze discipline; archive index forwarding note already covers it).
 - [follow-up] Convert the routine "(pinned checkout)" symbol+lookup code comments (12 files, largest cluster in the ini leaf) to the ratified pinned form or pointers (from: T16; disposition: rejected — premise satisfied at triage: sites already carry symbol+checkout path+lookup, the ratified routine form).
 - [follow-up] Convert or point the bare one-line reference-parity mentions scattered in code comments (from: T16; disposition: accepted — triage batch 4 narrow: ini leaf site only, purge site already covered in-file).
-- [follow-up] Decide the routine format-name/data mentions (dispatch metadata constants, vendored proto header, crate descriptions, captured fixture URLs) under the citation rule (from: T16; disposition: accepted — triage batch 2 merged naming line in docs index).
-- [follow-up] Name the launcher in the implementation doc provenance cell that currently says only "the launcher" (from: CP14; disposition: accepted — triage batch 2: name Collapse plain-HTTP path).
-- [follow-up] Record one consistent line for routine reference-project naming in shipped crate descriptions (from: T17; disposition: accepted — triage batch 2 merged duplicate of the naming-line item).
+- [follow-up] Decide the routine format-name/data mentions (dispatch metadata constants, vendored proto header, crate descriptions, captured fixture URLs) under the citation rule (from: T16; disposition: accepted — landed triage batch 2 merged naming line in docs index).
+- [follow-up] Name the launcher in the implementation doc provenance cell that currently says only "the launcher" (from: CP14; disposition: accepted — landed triage batch 2).
+- [follow-up] Rename the schema §13 patchmaps heading glyph for consistency with the §1 tree (from: F2; disposition: deferred — frozen heading anchors; separate coordinated change only, cosmetic).
+- [follow-up] Record one consistent line for routine reference-project naming in shipped crate descriptions (from: T17; disposition: accepted — landed triage batch 2, duplicate of the naming-line item).
 - [follow-up] Sweep remaining generic/root-relative doc pointers in manifests and headers in the later comment-anchor pass (from: T17; disposition: accepted — landed manifest-relative in the anchor pass, all resolve).
 - [follow-up] Dispose of the three kept notes-short summaries (fold their unique numbers into surviving notes, or accept losing them) (from: T14; disposition: rejected — unique numbers cannot be regenerated from committed material and folding them in would break frozen-body integrity; archive index already explains the keeps).
 
