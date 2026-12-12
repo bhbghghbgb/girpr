@@ -28,9 +28,10 @@
 //!
 //! Not "it would be rude under `cargo nextest run`". These cases are
 //! **expensive**. One capture is a `--print-plan` pre-pass plus a real run, and
-//! each run fetches four manifests — ~19 MiB of real bundle bytes — before it
-//! can plan a single file. The six cases take roughly a minute of wall-clock
-//! in a debug build (measured: 63 s wall for the whole six-test run — the
+//! each run fetches the `game` and `en-us` manifests for both builds —
+//! ~19 MiB of real bundle bytes — before it can plan a single file. The
+//! capture cases take roughly a minute of wall-clock in a debug build
+//! (measured: 63 s wall for the whole capture-case run — the
 //! cases run in parallel, so that is not the sum of their durations — and 67 s
 //! wall including the rebuild, on a 4-core Windows x86_64 host with
 //! `cargo nextest run -p girpr --test artifact_repair_bridge --run-ignored only`
@@ -58,7 +59,7 @@
 //! serialize against it with `RUN_LOCK`, while each case still gets its own
 //! scratch tree, so its writes and its checkpointed fetch log stay its own.
 //! The `[[profile.default.overrides]]` in
-//! `.config/nextest.toml` whose `filter` names these six cases sets
+//! `.config/nextest.toml` whose `filter` names these cases sets
 //! `success-output = "immediate"`, so the precondition and per-capture lines
 //! are printed even though the cases pass.
 //!

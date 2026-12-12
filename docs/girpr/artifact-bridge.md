@@ -317,7 +317,7 @@ shape by shape in `tests/artifact_server.rs`. The measured observation
 behind that record is
 [`spec.md` §3.3a](../gircap/spec.md#33a-the-route-families-disagree-about-failure-measured).
 They are fixture facts, not a live measurement or a durable claim about
-today's endpoints, and this section does not restate the catalog.
+the endpoints, and this section does not restate the catalog.
 
 Replay mechanics — status, content-type and body from the record,
 synthesizing only the volatile `RequestId`/`Key` (and the length that
@@ -415,7 +415,7 @@ the **shared listener set** (§6.2 for why):
 | `--biz hk4e_global` | matches `MANIFEST.json → biz` | all |
 | `--hyp-base`, `--sophon-base` | the listener's own origins | all |
 | `--include "<the `path` field of `patchmaps/<id>.json>`" | exactly one path | all |
-| `--purge-only` | the files-cleanup, without the unit window | the real run of the purge-only capture (today `removed`); never the `--print-plan` pre-pass — the two are mutually exclusive run modes, and `--print-plan` plans the purge candidates on its own |
+| `--purge-only` | the files-cleanup, without the unit window | the real run of the purge-only capture (`removed`, the capture whose `totals` is `null`); never the `--print-plan` pre-pass — the two are mutually exclusive run modes, and `--print-plan` plans the purge candidates on its own |
 | `--jobs 1` | one planned file; determinism over throughput | all |
 | `--fail-fast` | a shim fault should stop the run, not spend the budget discovering the same 404 on every remaining file | all |
 | `--output json` | NDJSON, so the driver reads the `plan` and `summary` records by name rather than scraping `key=value` | all |
@@ -425,8 +425,8 @@ the **shared listener set** (§6.2 for why):
 **Every capture gets `--include`, `removed` included.** `--purge-only --include
 <that path>` is precisely the request that deletes a path the new manifest
 dropped, and `scoped=1` is only reachable with a scope flag. The driver keys
-`--purge-only` off the capture's `totals: null` rather than its id; today
-`removed` is the only such capture. No run sets `--max-files`: the scope
+`--purge-only` off the capture's `totals: null` rather than its id. No run
+sets `--max-files`: the scope
 selects exactly one path, so such a ceiling would be vacuous — and for the
 deletion capture the repair plan is empty by construction.
 

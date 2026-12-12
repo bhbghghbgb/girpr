@@ -835,13 +835,14 @@ fn last_two(path: &str) -> Option<(String, String)> {
 // served-manifest bytes cache (`docs/girpr/artifact-bridge.md` §4.6)
 // ---------------------------------------------------------------------------
 
-/// Manifest archives are immutable per bundle, and the four a run fetches —
-/// `game` and `en-us` for the latest build and for the local build — are
-/// ~19 MiB of the ~97.7 MiB bundle. The `manifests/` **directory** is ~41 MiB,
-/// but the rest of it is the `.manifest.json.gz` copies and the `.meta.json` /
-/// `.paths.tsv` sidecars, which the server never serves: the cache holds the
-/// archives and nothing else. Re-reading them across the suite's `girpr` runs —
-/// six cases, each a `--print-plan` pre-pass and a real run — is pure cost.
+/// Manifest archives are immutable per bundle, and the manifests a run
+/// fetches — `game` and `en-us` for the latest build and for the local
+/// build — are ~19 MiB of the ~97.7 MiB bundle. The `manifests/`
+/// **directory** is ~41 MiB, but the rest of it is the `.manifest.json.gz`
+/// copies and the `.meta.json` / `.paths.tsv` sidecars, which the server
+/// never serves: the cache holds the archives and nothing else. Re-reading
+/// them across the suite's `girpr` runs — the capture cases, each a
+/// `--print-plan` pre-pass and a real run — is pure cost.
 ///
 /// There are two cache layers:
 ///

@@ -160,7 +160,7 @@ folded into them:
 | --- | --- | --- |
 | `chunk:<matching_field>` | one per selected chunk manifest (`game` and each selected language, e.g. `en-us`): its checksum, id and declared uncompressed size | the files that manifest proved |
 | `persistent:<ManifestKind::as_str()>` | `res`, `data`, `silence_data`: descriptor MD5 and size plus the same response's revision and hash | the assets that descriptor proved |
-| `persistent:audio` | the audio revision and hash (no descriptor) | none recorded today |
+| `persistent:audio` | the audio revision and hash (no descriptor) | none recorded |
 | `patch:patch` | the `getPatchBuild` build id, patch id and tag | none — a no-row identity |
 | `chunk:build` | the latest chunk build id | none — a no-row identity |
 

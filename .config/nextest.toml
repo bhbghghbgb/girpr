@@ -1,15 +1,9 @@
 # The workspace's test runner.
 #
-# Every crate here runs its tests with `cargo nextest run`: `girpr`,
-# `girpr-async-join`, `girpr-fetch`, `girpr-lock`, `girpr-audio`, `girpr-chunk-cost`, `girpr-chunk-identity`, `girpr-util-path`,
-# `girpr-path-shape`,
-# `girpr-util-hash`, `girpr-util-ini`, `girpr-log`,
-# `girpr-report`, `girpr-tempdir`, `girpr-redb-batch`, `girsync-cache`,
-# `girsync-leaves`,
-# `gircap`, `gircap-http`, `gircap-hash` and `girsync`.
-# This file is where the
-# runner's defaults live, so the behaviour is the same whoever typed the
-# command and whichever crate the command names.
+# Every workspace member runs its tests with `cargo nextest run` — the
+# members are the `members` list in the root `Cargo.toml`. This file is
+# where the runner's defaults live, so the behaviour is the same whoever
+# typed the command and whichever crate the command names.
 #
 # `cargo nextest` needs the `cargo-nextest` binary:
 #
@@ -19,10 +13,10 @@
 # <https://github.com/nextest-rs/nextest/releases>).
 #
 # What this file cannot do is run **doctests**: nextest does not support them.
-# The workspace's doctests — the examples in `crates/log/src/lib.rs` and
-# `crates/tempdir/src/lib.rs` — are therefore mirrored by unit tests beside
-# them, so `cargo nextest run` on its own still covers everything the suite
-# covers.
+# The workspace's doctests — the examples in doc comments, for example in
+# `crates/log/src/lib.rs` and `crates/tempdir/src/lib.rs` — are therefore
+# mirrored by unit tests beside them, so `cargo nextest run` on its own
+# still covers everything the suite covers.
 #
 # The `success-output` overrides below pin `package` + `binary` (and, where
 # a case is named, its test path) and show a passing test's output immediately.

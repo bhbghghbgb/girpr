@@ -195,7 +195,7 @@ so, the better.
 
 **What refusal does not bound.** Metadata and manifest traffic. Those fetches
 happen before the plan exists, and nothing here changes them (a small, fixed
-amount per run, measured against a live pair). A ceiling bounds chunk downloads,
+amount per run). A ceiling bounds chunk downloads,
 writes and deletes. It is not a bandwidth cap and must not be described as one.
 
 ---
@@ -818,7 +818,7 @@ named below exists in `--help`.
   selection, not an enforcement, and it wants its own name (§2.2 reason 3).
 - **`--max-chunk-bytes <N>`.** A chunk-size ceiling would be a way to
   *deliberately* exercise the largest-chunk branch without depending on which
-  file a capture happens to carry; today the same effect comes from
+  file a capture happens to carry; the same effect comes from
   `--include`-ing the file that carries the largest chunk in the plan. It would
   bound nothing about RAM: the chunk path is **streamed**, decoded as it
   arrives and written into the target as produced, so peak per active chunk is
