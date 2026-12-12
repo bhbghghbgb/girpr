@@ -258,7 +258,7 @@ fn main() {
                 .unwrap();
                 let mut d = done.lock().unwrap();
                 *d += 1;
-                if *d % 50 == 0 {
+                if (*d).is_multiple_of(50) {
                     eprintln!("{}/{}", *d, total);
                 }
             }
