@@ -244,9 +244,13 @@ or developer document that points at it.
 
 | Record tree | Ratified home | Scope |
 |---|---|---|
-| [Persistent launch research](../tools/scripts/persistent-launch-research/README.md) | `docs/archive/persistent-launch-research/` | Frozen record of the real-install persistent-launch experiments. |
-| [Persistent Sophon research](../tools/scripts/persistent-sophon-research/README.md) | `docs/archive/persistent-sophon-research/` | Frozen record of the live Sophon-for-`Persistent/` research. |
-| [Sophon-minimal research](../tools/scripts/sophon-minimal-research/README.md) | `docs/archive/sophon-minimal-research/` | Frozen record of the Sophon-only install research. |
+| [Persistent launch research](archive/persistent-launch-research/README.md) | `docs/archive/persistent-launch-research/` | Frozen record of the real-install persistent-launch experiments. |
+| [Persistent Sophon research](archive/persistent-sophon-research/README.md) | `docs/archive/persistent-sophon-research/` | Frozen record of the live Sophon-for-`Persistent/` research. |
+| [Sophon-minimal research](archive/sophon-minimal-research/README.md) | `docs/archive/sophon-minimal-research/` | Frozen record of the Sophon-only install research. |
+
+The [archive index](archive/README.md) states what is frozen and what is
+kept beside the records (scripts, samples and fixtures), and how to read
+the historical document mentions the preserved records still carry.
 
 Each tree moves whole, preserving its internal structure, so its
 records, scripts and sample data stay together as the frozen record
