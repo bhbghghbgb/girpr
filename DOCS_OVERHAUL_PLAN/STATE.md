@@ -42,7 +42,7 @@ the research report; both are deleted at the end.
 | 13 | [T13](tasks/T13-girsync-design-cachejson.md) | done | CP11 review: sound as landed |
 | 14 | [T14](tasks/T14-research-freeze.md) | done | CP12 review: sound, one contained reviewer fix (sweep commits confirmed) |
 | 15 | [T15](tasks/T15-fixtures-io-profile.md) | done | CP13 review: sound as landed |
-| 16 | [T16](tasks/T16-reference-citations.md) | pending review | |
+| 16 | [T16](tasks/T16-reference-citations.md) | done | CP14 review: sound, one contained reviewer fix |
 | 17 | [T17](tasks/T17-crate-headers-manifests.md) | todo | |
 | 18 | [T18](tasks/T18-volatile-sweep.md) | todo | |
 | 19 | [T19](tasks/T19-anchors-links.md) | todo | |
@@ -65,7 +65,7 @@ the research report; both are deleted at the end.
 | 11 — girsync design notes/cache-json | T13 | done |
 | 12 — research freeze (alone) | T14 | done |
 | 13 — fixtures/io-profile | T15 | done |
-| 14 — reference citations (alone) | T16 | todo |
+| 14 — reference citations (alone) | T16 | done |
 | 15 — crate headers/manifests | T17 | todo |
 | 16 — volatile sweep | T18 | todo |
 | 17 — anchors/links (alone) | T19 | todo |
@@ -142,9 +142,10 @@ follow-ups to prevent run-away.
 - [follow-up] Past-tense the docs index's archive-move sentence in a future living-docs pass (from: CP12; disposition: unevaluated).
 - [follow-up] Decide whether the sibling recorded summaries under the archive samples (byte-identical to tests-side copies) should also be deduped (from: T15; disposition: deferred — needs its own freeze-policy amendment decision).
 - [follow-up] Note the canonical fixtures output path in the frozen generator's header via a future freeze amendment (from: T15; disposition: rejected — would break byte-true freeze discipline; archive index forwarding note already covers it).
-- [follow-up] Convert the routine "(pinned checkout)" symbol+lookup code comments (12 files, largest cluster in the ini leaf) to the ratified pinned form or pointers (from: T16; disposition: unevaluated).
-- [follow-up] Convert or point the bare one-line reference-parity mentions scattered in code comments (from: T16; disposition: unevaluated).
-- [follow-up] Decide the routine format-name/data mentions (dispatch metadata constants, vendored proto header, crate descriptions, captured fixture URLs) under the citation rule (from: T16; disposition: unevaluated).
+- [follow-up] Convert the routine "(pinned checkout)" symbol+lookup code comments (12 files, largest cluster in the ini leaf) to the ratified pinned form or pointers (from: T16; disposition: accepted — deferred; pointer form to findings preferred over per-site blob links, ini leaf first).
+- [follow-up] Convert or point the bare one-line reference-parity mentions scattered in code comments (from: T16; disposition: accepted — deferred; findings-section pointers where an owner claim exists).
+- [follow-up] Decide the routine format-name/data mentions (dispatch metadata constants, vendored proto header, crate descriptions, captured fixture URLs) under the citation rule (from: T16; disposition: accepted — deferred recorded decision; one consistent line for shipped-surface descriptions).
+- [follow-up] Name the launcher in the implementation doc provenance cell that currently says only "the launcher" (from: CP14; disposition: unevaluated).
 - [follow-up] Dispose of the three kept notes-short summaries (fold their unique numbers into surviving notes, or accept losing them) (from: T14; disposition: rejected — unique numbers cannot be regenerated from committed material and folding them in would break frozen-body integrity; archive index already explains the keeps).
 
 ## Persistent notes
