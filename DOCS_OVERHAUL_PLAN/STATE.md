@@ -45,7 +45,7 @@ the research report; both are deleted at the end.
 | 16 | [T16](tasks/T16-reference-citations.md) | done | CP14 review: sound, one contained reviewer fix |
 | 17 | [T17](tasks/T17-crate-headers-manifests.md) | done | CP15 review: sound as landed |
 | 18 | [T18](tasks/T18-volatile-sweep.md) | done | CP16 review: sound as landed |
-| 19 | [T19](tasks/T19-anchors-links.md) | pending review | |
+| 19 | [T19](tasks/T19-anchors-links.md) | done | CP17 review: sound as landed |
 | 20 | [T20](tasks/T20-index-final-polish.md) | todo | |
 
 ## Review checkpoints
@@ -68,7 +68,7 @@ the research report; both are deleted at the end.
 | 14 — reference citations (alone) | T16 | done |
 | 15 — crate headers/manifests | T17 | done |
 | 16 — volatile sweep | T18 | done |
-| 17 — anchors/links (alone) | T19 | todo |
+| 17 — anchors/links (alone) | T19 | done |
 | 18 — final index + final review | T20 | todo |
 
 ## Warnings sweeps
@@ -99,7 +99,7 @@ follow-ups to prevent run-away.
 - [follow-up] Retarget docs/01-04 references to the slimmed manual's moved sections (Machine contracts/Testing/Logging/Entry) and the docs/04 deferral target to the new girpr dev-docs homes (from: T02; disposition: deferred — planned T03/T04/T05 own those files; T04 retargets the deferral).
 - [follow-up] Retarget atlas README pointers (Machine contracts, Fast resume, Entry points) to the new girpr dev-docs homes, update the development phase-glue inbound link when the atlas moves, and dedup the action graph against atlas §3 (from: T02; disposition: deferred — T03 decides diagram ownership, T06 lands move/inbound updates).
 - [follow-up] Refresh tools/sync README shared-leaf authority pointer to the development entry-point map (from: T02; disposition: deferred — T12 rewrite owns that file, T19/T20 sweeps backstop).
-- [follow-up] Refine remaining generic "see README" code comments that still resolve in the slimmed manual (from: T02; disposition: deferred — T17/T19 comment-anchor passes own this polish).
+- [follow-up] Refine remaining generic "see README" code comments that still resolve in the slimmed manual (from: T02; disposition: accepted — landed in the anchor pass for girpr sites).
 - [follow-up] Fix the Discard mode rustdoc/help-text peak-disk claim to match the DiskPlan estimate/test (growth-sized peak, never a second copy), updating the pinned help output with it (from: T03; disposition: accepted — premise verified; help-text owner + trycmd update, outside docs-only scope).
 - [follow-up] When the atlas moves, verify its whole-run diagram against current pipeline code for the summary-level edges owned by its ceiling/exit sections (from: T03; disposition: accepted — deferred to the atlas-move alignment).
 - [follow-up] Pointer-ify the persistent marker-block name list restated near-verbatim in the manual Persistent tier and machine-contracts (machine-contracts owns; manual keeps gist+pointer); the findings doc's evidence list is a different genre and stays (from: T03; disposition: accepted in part — CP3 trimmed scope).
@@ -127,7 +127,7 @@ follow-ups to prevent run-away.
 - [follow-up] Reword the bridge volatile capture-case count (from: T09; disposition: deferred — bridge task).
 - [follow-up] Date-or-delete the undated measured live-evidence tables retained in the spec (from: T09; disposition: accepted — landed dated via the MEASURED corpus provenance in the volatile sweep).
 - [follow-up] Name the gzip-threshold constant alongside its literal in the spec CLI section (from: T09; disposition: accepted — landed in the volatile sweep).
-- [follow-up] Sweep remaining bare shorthand references to not-yet-moved docs in code comments (from: T10; disposition: deferred — rides those docs' move commits).
+- [follow-up] Sweep remaining bare shorthand references to not-yet-moved docs in code comments (from: T10; disposition: accepted — landed in the anchor pass: zero bare shorthands remain; full interim filenames ride their move commits).
 - [follow-up] Retarget fine-grained spec citations into the bridge spec if it is ever renumbered (from: T10; disposition: deferred — no renumber planned; same-commit retarget if it happens).
 - [follow-up] Repoint or remove the armed-probe path against the current mock (from: T11; disposition: accepted — for triage as its own scoped task).
 - [follow-up] Delete the inert selfcheck prose blank and reconsider the Python differ's derived set once historical-search support for pre-fix emitters is dropped or scoped (from: T11; disposition: deferred — blank is live for historical-baseline search).
@@ -142,9 +142,10 @@ follow-ups to prevent run-away.
 - [follow-up] Add a recoverable date to the design-notes historical perf finding (from: T18; disposition: accepted — deferred; recover from evidence, do not guess).
 - [follow-up] Re-anchor the sync planner's temporal comments to planner invariants in a future comment pass (from: T18; disposition: accepted — deferred).
 - [follow-up] Anchor the scope-limitations fixed-amount metadata claim in the machine-contracts metadata request set if the figure matters (from: T18; disposition: accepted — deferred, low priority).
-- [follow-up] Move the four still-interim living docs to their ratified homes in their own move commits (from: T19; disposition: unevaluated).
-- [follow-up] Dispose of the COR test-label taxonomy in the chunk-reuse implementation file (from: T19; disposition: unevaluated).
-- [follow-up] Optionally spell the sync manual path in remaining in-tree "the README" comments for uniformity (from: T19; disposition: unevaluated).
+- [follow-up] Move the four still-interim living docs to their ratified homes in their own move commits (from: T19; disposition: accepted — mechanical; MD section refs in the numbered docs need their heading pass in the same commits).
+- [follow-up] Dispose of the COR test-label taxonomy in the chunk-reuse implementation file (from: T19; disposition: accepted — owner doc deleted; delete labels or re-home in their own commit).
+- [follow-up] Optionally spell the sync manual path in remaining in-tree "the README" comments for uniformity (from: T19; disposition: deferred — optional uniformity only, sites unambiguous).
+- [follow-up] State the manifest-relative TOML exception in the docs index anchor rules (from: CP17; disposition: unevaluated).
 - [follow-up] Thread --force through cache-json publish so mid-import destinations survive without it (behavior change, out of docs scope) (from: T13; disposition: deferred — needs a product decision, not a docs fix).
 - [follow-up] Pointer pass over the cache open/retain retention comments still restating bound semantics (from: T13; disposition: accepted — deferred follow-up; keep unique held-lock rationale while pointing).
 - [follow-up] Past-tense the docs index's archive-move sentence in a future living-docs pass (from: CP12; disposition: unevaluated).
@@ -155,7 +156,7 @@ follow-ups to prevent run-away.
 - [follow-up] Decide the routine format-name/data mentions (dispatch metadata constants, vendored proto header, crate descriptions, captured fixture URLs) under the citation rule (from: T16; disposition: accepted — deferred recorded decision; one consistent line for shipped-surface descriptions).
 - [follow-up] Name the launcher in the implementation doc provenance cell that currently says only "the launcher" (from: CP14; disposition: unevaluated).
 - [follow-up] Record one consistent line for routine reference-project naming in shipped crate descriptions (from: T17; disposition: unevaluated).
-- [follow-up] Sweep remaining generic/root-relative doc pointers in manifests and headers in the later comment-anchor pass (from: T17; disposition: deferred — comment-anchor pass; make them manifest-relative).
+- [follow-up] Sweep remaining generic/root-relative doc pointers in manifests and headers in the later comment-anchor pass (from: T17; disposition: accepted — landed manifest-relative in the anchor pass, all resolve).
 - [follow-up] Dispose of the three kept notes-short summaries (fold their unique numbers into surviving notes, or accept losing them) (from: T14; disposition: rejected — unique numbers cannot be regenerated from committed material and folding them in would break frozen-body integrity; archive index already explains the keeps).
 
 ## Persistent notes
