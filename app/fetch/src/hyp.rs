@@ -1012,9 +1012,11 @@ mod tests {
                 let Ok((mut socket, _)) = listener.accept().await else {
                     break;
                 };
-                let hits = Arc::clone(&accepted);
+                // Count at accept, before the handler task runs: the hit is
+                // recorded as soon as the connection lands, not whenever the
+                // handler happens to be scheduled.
+                accepted.fetch_add(1, Ordering::SeqCst);
                 tokio::spawn(async move {
-                    hits.fetch_add(1, Ordering::SeqCst);
                     let mut request = [0u8; 1024];
                     let _ = socket.read(&mut request).await;
                     let _ = socket
@@ -1188,7 +1190,7 @@ mod tests {
     /// per-byte resetting idle timer. The origin above goes quiet after two
     /// bytes, so it proves only that the read is bounded — either deadline
     /// semantic would satisfy it. This fixture is the one that distinguishes
-    /// them: a byte arrives every 20 ms (five times inside the 100 ms injected
+    /// them: a byte arrives every 5 ms (five times inside the 25 ms injected
     /// deadline), so a resetting idle timer would never fire while they keep
     /// coming. Both JSON paths must still report the fixed deadline, and the
     /// call must finish inside the outer guard rather than tracking the
@@ -1198,11 +1200,12 @@ mod tests {
     /// bodies' bound.
     #[tokio::test]
     async fn a_sub_deadline_byte_dribble_still_hits_the_fixed_body_deadline() {
-        let deadline = Duration::from_millis(100);
-        // 20 ms gaps and 400 bytes (8 s of dribbling) give a resetting timer no
+        let deadline = Duration::from_millis(25);
+        // 5 ms gaps and 400 bytes (2 s of dribbling) give a resetting timer no
         // gap to expire in and outlast the 6 s outer guard; a fixed window fires
-        // after ~5 * 100 ms of retries and closes each socket early.
-        let (uri, hits) = dribbling_body_origin(Duration::from_millis(20), 400).await;
+        // after the five attempts of each path spend their 25 ms windows and
+        // closes each socket early.
+        let (uri, hits) = dribbling_body_origin(Duration::from_millis(5), 400).await;
         let mut client = client_for(Biz::Hk4eGlobal);
         client.json_body_idle = deadline;
 
