@@ -73,12 +73,14 @@ girpr-cli = { path = "../../crates/cli" }
 # No source here calls `tokio::fs`, `io`, `process`, `net`, `sync` or `signal`.
 # The graph still receives `net` and `sync` because `reqwest` enables them in
 # every build, and `io-util` through reqwest's h2/hyper tree. Those are
-# requests made by dependencies, not features this package asks for; the
-# saving is every feature that neither this list nor a dependency requests.
-# `fs` is not in this package's own graph:
-# `reqwest`'s `stream` feature is what pulls `tokio/fs`, and this manifest does
-# not enable it. A `--workspace` build unifies the repair binary's
-# `reqwest/stream` into the same tokio, and then it is.
+# requests made by dependencies, not features this package asks for; why
+# `default-features = false` withholds nothing is stated on the root
+# manifest's normal-dependency tokio comment.
+# `fs` is not requested here either: it enters only through `reqwest`'s
+# `stream` feature (`tokio/fs` via `reqwest/stream`, pulled in by
+# `gircap-http`'s workspace reqwest), so a build whose reqwest has no
+# `stream` has no `fs`, while a `--workspace` build unifies the repair
+# binary's `reqwest/stream` into the same tokio.
 tokio = { workspace = true, default-features = false, features = ["rt-multi-thread", "macros", "time"] }
 # URL parsing for `config::validate_base`: the absolute/https/loopback checks
 # on the two API base overrides. No transport dependency: the transport and
