@@ -532,7 +532,7 @@ flowchart TD
     PURGE --> CHK{"--check-only?"}
     CHK -->|yes| CHKOUT["5.5 run_check_only → one unit executor (Purpose::Check)<br/>base GameFile checks plus per-item persistent checks in one window, warnings folded in plan order<br/>0 clean / 4 damaged — writes nothing, no lock"]
     CHK -->|no| PO{"--purge-only?"}
-    PO -->|yes| POOUT["5.6 run_purge_only → post::run then finish<br/>no unit window, no config.ini bump"]
+    PO -->|yes| POOUT["5.6 run_purge_only → post::run then finish<br/>no unit window, no config.ini bump — exit 0, or 5 if its delete ceiling trips"]
     PO -->|no| LIM1["6. install_run_limits once, before the window"]
     LIM1 --> UNITS["run_units — ONE bounded jobs window over persistent-asset<br/>and base-file units, one ProgressGuard ticker owned by the executor<br/>persistent_repaired/failed folded from persistent outcomes only"]
     UNITS --> FLAGS["apply_run_flags — record SUMMARY stopped=flag<br/>failed_file_outranks_limit: failed greater than 0 → exit 3;<br/>no failure but stopped → exit 5, post-phase skipped"]
