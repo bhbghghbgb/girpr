@@ -27,7 +27,7 @@ the research report; both are deleted at the end.
 
 | # | Task | Status | Note |
 |---|---|---|---|
-| 1 | [T01](tasks/T01-structure-citation-index.md) | todo | |
+| 1 | [T01](tasks/T01-structure-citation-index.md) | pending review | |
 | 2 | [T02](tasks/T02-girpr-readme-split.md) | todo | |
 | 3 | [T03](tasks/T03-girpr-single-owner-dedup.md) | todo | |
 | 4 | [T04](tasks/T04-girpr-asbuilt-specs.md) | todo | |
@@ -90,7 +90,11 @@ Unevaluated suggestions land here short, from implementer/reviewer returns;
 dispositions are set only by checkpoint review or triage. Format:
 `- [follow-up] <one-line technical suggestion> (from: <task/checkpoint id>; disposition: unevaluated | accepted | rejected | deferred — <one-line reason>)`.
 Triage batches accepted items before any is implemented; it may also delete
-follow-ups to prevent run-away. Nothing recorded yet.
+follow-ups to prevent run-away.
+- [follow-up] Final polish retire the docs index transition paragraph and current-vs-ratified-home column once all moves land (from: T01; disposition: unevaluated).
+- [follow-up] Each move commit updates inbound anchors, including the runtime-read spec path in the capture emit selfcheck, and runs that consumer's checks (from: T01; disposition: unevaluated).
+- [follow-up] Add a root-README pointer to the docs index during the README split (from: T01; disposition: unevaluated).
+- [follow-up] Evidence doc's successor should point to the index-owned citation rule rather than restating it (from: T01; disposition: unevaluated).
 
 ## Persistent notes
 
