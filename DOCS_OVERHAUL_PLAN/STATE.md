@@ -95,7 +95,7 @@ follow-ups to prevent run-away. Triage after the main list (all 20 tasks +
 - F1 Discard help/rustdoc peak-disk fix + trycmd — done (review: sound)
 - F2 Docs pointer-ify + shipped-surface naming line — done (review: sound)
 - F3 Atlas ceilings stale-sweep state — done (review: sound)
-- F4 Comment/script truth fixes (probe headers, mutation HEAD, COR labels, ini path, open.rs pointers) — pending review
+- F4 Comment/script truth fixes (probe headers, mutation HEAD, COR labels, ini path, open.rs pointers) — done (review: sound)
 All other open items dispositioned at triage below (reject / defer-drop with living-doc records).
 - [follow-up] Final polish retire the docs index transition paragraph and current-vs-ratified-home column once all moves land (from: T01; disposition: accepted — landed at final polish: columns and paragraph retired).
 - [follow-up] Each move commit updates inbound anchors, including the runtime-read spec path in the capture emit selfcheck, and runs that consumer's checks (from: T01; disposition: accepted — landed across all move tasks under the ratified anchor rule).
@@ -137,8 +137,8 @@ All other open items dispositioned at triage below (reject / defer-drop with liv
 - [follow-up] Retarget fine-grained spec citations into the bridge spec if it is ever renumbered (from: T10; disposition: deferred — dropped beyond orchestration; conditional retarget rides the renumbering commit itself).
 - [follow-up] Repoint or remove the armed-probe path against the current mock (from: T11; disposition: deferred — dropped beyond orchestration as a tooling investment decision; broken-state record survives in tools manual + differ doc).
 - [follow-up] Delete the inert selfcheck prose blank and reconsider the Python differ's derived set once historical-search support for pre-fix emitters is dropped or scoped (from: T11; disposition: deferred — dropped beyond orchestration as a tool-horizon decision; rationale survives in differ doc).
-- [follow-up] Fix the probe-count default stated in the probe test-file header comments to match the code default (from: T11; disposition: accepted — triage batch 4).
-- [follow-up] Resolve HEAD to a short sha in the mutation tool so its documented default works (from: CP9; disposition: accepted — triage batch 4, doc-facing script precondition fix).
+- [follow-up] Fix the probe-count default stated in the probe test-file header comments to match the code default (from: T11; disposition: accepted — landed triage batch 4).
+- [follow-up] Resolve HEAD to a short sha in the mutation tool so its documented default works (from: CP9; disposition: accepted — landed triage batch 4).
 - [follow-up] Fix the sync manifest comment still describing the old auto-discovered test-suite layout (from: T12; disposition: accepted — landed with the crate-headers task's manifest pass).
 - [follow-up] Fix the cache backup docstring crediting the wrong crate for the working name (from: T12; disposition: accepted — landed with the design-notes task's comment pass).
 - [follow-up] Remove the empty untracked sync benches directory from the working tree (from: T12; disposition: accepted — landed: directory removed from working tree at final polish).
@@ -149,20 +149,20 @@ All other open items dispositioned at triage below (reject / defer-drop with liv
 - [follow-up] Re-anchor the sync planner's temporal comments to planner invariants in a future comment pass (from: T18; disposition: rejected — comments already state phase-order invariants; rewording would be churn).
 - [follow-up] Anchor the scope-limitations fixed-amount metadata claim in the machine-contracts metadata request set if the figure matters (from: T18; disposition: rejected — qualitative parenthetical with no figure to anchor).
 - [follow-up] Move the four still-interim living docs to their ratified homes in their own move commits (from: T19; disposition: accepted — landed at final polish, each own commit with heading pass).
-- [follow-up] Dispose of the COR test-label taxonomy in the chunk-reuse implementation file (from: T19; disposition: accepted — triage batch 4: delete labels, keep sentences).
+- [follow-up] Dispose of the COR test-label taxonomy in the chunk-reuse implementation file (from: T19; disposition: accepted — landed triage batch 4: labels deleted, sentences kept).
 - [follow-up] Optionally spell the sync manual path in remaining in-tree "the README" comments for uniformity (from: T19; disposition: rejected — optional uniformity only; sites unambiguous).
 - [follow-up] State the manifest-relative TOML exception in the docs index anchor rules (from: CP17; disposition: accepted — landed at final polish).
 - [follow-up] Thread --force through cache-json publish so mid-import destinations survive without it (behavior change, out of docs scope) (from: T13; disposition: deferred — dropped beyond orchestration as a product decision; current semantics recorded in cache-json README).
-- [follow-up] Pointer pass over the cache open/retain retention comments still restating bound semantics (from: T13; disposition: accepted — triage batch 4; keep open-specific rationale while pointing).
+- [follow-up] Pointer pass over the cache open/retain retention comments still restating bound semantics (from: T13; disposition: accepted — landed triage batch 4; open-specific rationale kept).
 - [follow-up] Past-tense the docs index's archive-move sentence in a future living-docs pass (from: CP12; disposition: accepted — landed at final polish).
 - [follow-up] Decide whether the sibling recorded summaries under the archive samples (byte-identical to tests-side copies) should also be deduped (from: T15; disposition: deferred — dropped beyond orchestration pending a freeze-policy amendment decision; archive index explains keeps).
 - [follow-up] Note the canonical fixtures output path in the frozen generator's header via a future freeze amendment (from: T15; disposition: rejected — would break byte-true freeze discipline; archive index forwarding note already covers it).
 - [follow-up] Convert the routine "(pinned checkout)" symbol+lookup code comments (12 files, largest cluster in the ini leaf) to the ratified pinned form or pointers (from: T16; disposition: rejected — premise satisfied at triage: sites already carry symbol+checkout path+lookup, the ratified routine form).
-- [follow-up] Convert or point the bare one-line reference-parity mentions scattered in code comments (from: T16; disposition: accepted — triage batch 4 narrow: ini leaf site only, purge site already covered in-file).
+- [follow-up] Convert or point the bare one-line reference-parity mentions scattered in code comments (from: T16; disposition: accepted — landed triage batch 4 narrow: ini leaf site only, purge site already covered in-file).
 - [follow-up] Decide the routine format-name/data mentions (dispatch metadata constants, vendored proto header, crate descriptions, captured fixture URLs) under the citation rule (from: T16; disposition: accepted — landed triage batch 2 merged naming line in docs index).
 - [follow-up] Name the launcher in the implementation doc provenance cell that currently says only "the launcher" (from: CP14; disposition: accepted — landed triage batch 2).
 - [follow-up] Rename the schema §13 patchmaps heading glyph for consistency with the §1 tree (from: F2; disposition: deferred — frozen heading anchors; separate coordinated change only, cosmetic).
-- [follow-up] Tidy the duplicated Collapse path list within the ini leaf doc comment (paths now at first mention and in later See list) (from: F4; disposition: unevaluated).
+- [follow-up] Tidy the duplicated Collapse path list within the ini leaf doc comment (paths now at first mention and in later See list) (from: F4; disposition: deferred — dropped beyond orchestration; cosmetic redundancy only, paths accurate).
 - [follow-up] Record one consistent line for routine reference-project naming in shipped crate descriptions (from: T17; disposition: accepted — landed triage batch 2, duplicate of the naming-line item).
 - [follow-up] Sweep remaining generic/root-relative doc pointers in manifests and headers in the later comment-anchor pass (from: T17; disposition: accepted — landed manifest-relative in the anchor pass, all resolve).
 - [follow-up] Dispose of the three kept notes-short summaries (fold their unique numbers into surviving notes, or accept losing them) (from: T14; disposition: rejected — unique numbers cannot be regenerated from committed material and folding them in would break frozen-body integrity; archive index already explains the keeps).
