@@ -976,7 +976,7 @@ cargo nextest run --release -p girpr-log
 
 # the artifact bridge: #[ignore]d, needs a bundle (docs/05); a pre-release run
 # builds gircap first so the `gircap verify` precondition executes
-# the same commands, explained in "Real bytes, real flags — and expensive" below
+# explained under the bridge bullet below
 # optional: GIRPR_ARTIFACT_BUNDLE names one bundle explicitly
 cargo build -p gircap
 cargo nextest run -p girpr --run-ignored only -E 'binary(artifact_repair_bridge)'
@@ -987,66 +987,43 @@ cargo nextest run --release -p girpr-util-hash --lib --run-ignored only -E 'test
 ```
 
 - **Hash and scan throughput is measured by hand, not asserted.** The ignored
-  `md5::tests::md5_throughput` in `girpr-util-hash` (`app/util-hash/`) hashes a
-  generated file through the same whole-file path the repair gate uses (`md5_file`
-  → `md5_reader_digest`). The ignored `md5::tests::scan_throughput` in the same
-  crate reads destination ranges and a source range for every chunk through
-  `scan_file` and `scan_reader`, the path a repair scan takes. Both print MiB/s; run them with
-  `--release`, because the debug profile measures the compiler, not the
-  hasher. `GIRPR_MD5_BENCH_MIB`/`GIRPR_SCAN_BENCH_MIB` size the
-  files and `GIRPR_MD5_BENCH_RUNS`/`GIRPR_SCAN_BENCH_RUNS` the
-  repetitions. Under plain `cargo test` the equivalents are
-  `cargo test --release -p girpr-util-hash --lib -- --ignored --nocapture --test-threads=1 md5_throughput`
-  (and `scan_throughput`); `--test-threads=1` keeps concurrent tests from
-  skewing the printed figure, the way nextest's `--no-capture` does.
+  `md5_throughput` / `scan_throughput` cases in `app/util-hash/src/md5.rs`
+  print MiB/s; run them with `--release`, because the debug profile measures
+  the compiler, not the hasher. Their sizing env vars
+  (`GIRPR_MD5_BENCH_MIB` / `GIRPR_SCAN_BENCH_MIB` for the files,
+  `GIRPR_MD5_BENCH_RUNS` / `GIRPR_SCAN_BENCH_RUNS` for the repetitions) and
+  the plain-`cargo test` equivalents are documented on the tests themselves;
+  `--test-threads=1` there keeps concurrent tests from skewing the figure,
+  the way nextest's `--no-capture` does.
 
-- **One lint policy for the product and its shared policy crates.** The root
-  `Cargo.toml` holds `[workspace.lints]`; `girpr`, `girpr-log` and
-  `girpr-tempdir` opt in with `[lints] workspace = true`. `clippy::all` and the
-  `unwrap_used`/`expect_used` pair warn; `unsafe_code` is denied with no
-  exceptions. Test code may `unwrap`/`expect` — those are assertions, and the
-  lint is about the paths a user runs. Nothing denies warnings at the crate
-  level: CI, or the command above, is free to add `-D warnings`.
-
-  Test allowances stay in the code. On the pinned toolchain `clippy.toml`'s
-  `allow-unwrap-in-tests` and `allow-expect-in-tests` exempt only code inside a
-  `#[cfg(test)]` module or a `#[test]` function. The
-  shared helpers now live in library crates (`app/test-fixtures`,
-  `app/test-support`, `tools/capture/test-support`), where each crate's own
-  `allow` covers them; only the tiny binary-runner shim in `tests/common/mod.rs`
-  is still compiled straight into every integration target, and its target-root
-  `allow` covers that module tree. The library's `#[cfg_attr(test, allow(...))]`
-  covers its unit tests without a second lint policy file. Re-test the options
-  before moving these allowances to a config file.
-
-- **The dev tools and their project-owned crates opt into a smaller lint subset.**
-  `girsync`, `gircap` and `girsync-cache-json`, plus the crates they own (`girsync-cache`,
-  `girsync-leaves`, `girsync-test-support`, `gircap-http`, `gircap-hash`,
-  `gircap-test-support`), set `[lints.rust] unsafe_code = "deny"` and
-  `[lints.clippy] all = "warn"` themselves instead of inheriting the workspace
-  table, and the command above checks them with `-D warnings`. The `unwrap_used`/`expect_used` pair is
-  deliberately absent: for a repair run a panic is a failed run, while for a
-  dev tool it is a failed developer run, and those paths may assert. There is no
-  `unsafe` in `tools/sync/leaves/src/hardlink.rs`: its link-count and file-identity
-  facts come from the shared `girpr-fs-identity` leaf, which uses the
-  `same-file`/`winapi-util` seams. No test in these crates mutates the process
-  environment: spawned children get a cleared environment plus explicit pins,
-  and in-process runs carry their test settings as data. The workspace's one
-  deliberate `unsafe` environment setter is the fast-resume unit-test guard in
-  `app/fast-resume/src/write.rs`, annotated at its item, which restores every
-  variable it sets on drop.
+- **Lints — the values live in the manifests; this bullet is the rationale.**
+  The product and its shared crates opt into `[workspace.lints]` in the root
+  `Cargo.toml` (`clippy::all` and the `unwrap_used`/`expect_used` pair warn;
+  `unsafe_code` is denied with no exceptions; nothing denies warnings at
+  crate level — the commands above add `-D warnings`). The dev tools and the
+  crates they own set the smaller subset in their own manifests
+  (`unsafe_code = "deny"`, `clippy::all = "warn"`, no unwrap pair): a panic
+  in a repair run is a failed run, while in a dev tool it is a failed
+  developer run, and those paths may assert. Test code may
+  `unwrap`/`expect` — those are assertions, and the lint is about the paths
+  a user runs. `clippy.toml`'s `allow-unwrap-in-tests` /
+  `allow-expect-in-tests` cover only `#[cfg(test)]` modules and `#[test]`
+  functions on the pinned toolchain; the shared helpers live in library
+  crates, where each crate's own `allow` covers them, and only the tiny
+  `tests/common/mod.rs` shim is compiled straight into every integration
+  target, under its target-root `allow`. Re-test those options before
+  moving the allowances to a config file.
 
 - **`cargo nextest run` is not `cargo test`.** Nextest runs each test in its
   own process; plain `cargo test` runs the tests of a binary as concurrent
-  threads in one process. **The suite is deliberately safe under both.** Do not
-  rely on process isolation: scratch trees get random names, shared fixtures
-  are published under a file lock, process-global test seams are thread-local
-  or carried as data, spawned binaries start from a cleared environment with
-  only spawn mechanics and explicit pins forwarded, and in-process runs carry
-  their log and test settings on hooks and options values rather than mutating
-  the process environment (the one remaining process-environment setter, a
-  fast-resume unit-test guard, restores its variables on drop). Several things
-  follow from the runner difference.
+  threads in one process. **The suite is deliberately safe under both.** Do
+  not rely on process isolation: scratch trees get random names
+  ([`crates/tempdir/src/lib.rs`](crates/tempdir/src/lib.rs) states the
+  policy), spawned binaries start from a cleared environment with only
+  spawn mechanics and explicit pins forwarded
+  (`crates/tempdir/src/test_support.rs`), and in-process runs carry their
+  log and test settings as data rather than mutating the process
+  environment. Several things follow from the runner difference.
   - A `#[ignore]`d test is skipped unless `--run-ignored only` (or
     `--run-ignored all`) says otherwise — same rule as `cargo test -- --ignored`,
     different spelling. nextest also accepts libtest's `-- --ignored`, but the
@@ -1054,13 +1031,14 @@ cargo nextest run --release -p girpr-util-hash --lib --run-ignored only -E 'test
   - **`--nocapture` is `--no-capture`** — nextest's spelling. Nextest's
     `--no-capture` also runs the suite serially; `cargo test -- --nocapture`
     does **not** serialize, so use `-- --test-threads=1` when a run needs that
-    property (for example the throughput measurements below). The
+    property (for example the throughput measurements above). The
     `success-output` overrides in `.config/nextest.toml` that print a
     host-dependent skip line under nextest have no plain-cargo equivalent: use
     `-- --nocapture` to see those lines.
-  - **Doctests are not run by nextest.** It has no doctest support at all, so
-    the examples in `crates/log/src/lib.rs` and `crates/tempdir/src/lib.rs` are
-    mirrored by unit tests beside them. Plain `cargo test` additionally runs
+  - **Doctests are not run by nextest.** It has no doctest support at all; the
+    examples in `crates/log/src/lib.rs` and `crates/tempdir/src/lib.rs` are
+    mirrored by unit tests beside them (the header of
+    `.config/nextest.toml` states this). Plain `cargo test` additionally runs
     the doctests; that is added coverage, not a different assertion.
 
 - **The non-UTF-8 audio-cache cases, the Windows junction case and the
@@ -1097,129 +1075,50 @@ cargo nextest run --release -p girpr-util-hash --lib --run-ignored only -E 'test
   `127.0.0.1:<ephemeral>` and injects it via `RunCtx::endpoints.hyp_base_override` /
   `endpoints.sophon_base_override` (`src/config.rs`; resolved in `src/repair/phases/metadata.rs`;
   `HypClient::new_with_bases` in `app/fetch/src/hyp.rs`).
-- **One scratch-directory policy.** A test that needs a tree of
-  its own gets it from `crates/tempdir/` — a dev-dependency of `girpr`,
-  `gircap` and `girsync` alike. Each tree gets a fresh random name (with a
-  readable prefix and tag), so two runs — or two `cargo nextest run`
-  invocations — never share a tree, and the guard removes the tree when the
-  test ends however it ends. One policy, one implementation, shared by all
-  projects that use it.
-  Every one of those trees lives under **one** directory in the system temp
-  directory: `<temp>/girpr-test/`. So a directory left behind by a killed run
-  is recognisable as this project's — "whose leftover is this?" has an answer —
-  and the whole of what this workspace wrote to the temp directory is one
-  directory to look at.
+- **One scratch-directory policy.** A test that needs a tree of its own gets
+  it from `crates/tempdir/` — a dev-dependency of `girpr`, `gircap` and
+  `girsync` alike: a fresh random name (with a readable prefix and tag), so
+  two runs never share a tree, and the guard removes it however the test
+  ends. Every such tree lives under one directory,
+  `<temp>/girpr-test/`, so a leftover is recognisable as this project's.
+  The rationale is the header of
+  [`crates/tempdir/src/lib.rs`](crates/tempdir/src/lib.rs).
 - Binary-level e2e without code changes: set `GIRPR_HYP_BASE` / `GIRPR_SOPHON_BASE`
   env vars, or pass `--hyp-base` / `--sophon-base` (explicit > env > production;
-  the binary hands `Args::into_ctx` the process environment, which resolves
-  and validates the values once and stores them for `RunCtx::api_bases` — an empty, whitespace-only,
-  non-http(s), or non-UTF-8 value from either source is a usage error naming
-  its source, and a present flag means the env var is not consulted).
-- **What the tests actually drive.** `tests/repair_offline.rs` holds the offline
-  integration cases, and most of them call `repair::run(ctx)` **in-process**
-  with a hand-built `RunCtx` — that exercises the library, not the flag surface.
-  A few of them — the plan-print and manifest-selection cases — spawn the real
-  binary through `CARGO_BIN_EXE_girpr`; the endpoint-override, `--output`
-  format, scan-estimate and scoped-cleanup cases do the same from their own
-  integration files. Those spawns are how the `--hyp-base` / `--sophon-base`
-  precedence is pinned; they still run against the mock, not against real bytes.
-  `tests/cli_contract.rs` also spawns the binary, and it never reaches the API
-  at all — it is argument handling and exit codes only.
-- **The repair's own decisions are on crafted fixtures.**
-  `tests/repair_machinery.rs` covers each decision the repair makes
-  per file — the tier, the write direction, the trim, the growth, the mode, the
-  resume, and what a malformed manifest does — plus the facts the run
-  reports on its data plane (the live and the settled byte figures agree,
-  `local_manifest` says `ok` or `unavailable`, the scope contains the run, and
-  the trace log's download records agree with the server's request log). Most
-  cases drive the library in-process against the mock — `run_lib` maps each
-  flag spelling onto a hand-built `RunCtx` by hand, so those spellings bypass
-  clap validation — and assert on the public `Summary` record and the
-  structured repair diagnostics. `--output json` rendering and flag wiring are
-  pinned in `tests/cli_contract.rs`. One case still runs the **real binary**
-  against the mock, because the trace log's per-chunk download records are a
-  process-level artifact only a spawned binary produces.
-  The fixtures are **described**, not hardcoded: `app/test-fixtures` takes a
-  `FixtureSpec` — the new side, the old side and the bytes on disk — so a
-  uniform shift, a mixed shift, a shrinking file, a file with a hole in its
-  coverage and a path with a space in it are all a description rather than a
-  builder of their own. A case costs kilobytes.
-- **The replay server has its own tests, against a synthetic mini-bundle.**
-  `tests/artifact_server.rs` builds a synthetic mini-bundle — recorded `getBuild`
-  bodies, a carried manifest per build, a chunk blob and the recorded failure
-  shapes — and drives the server over it: the surgical `url_prefix` rewrite,
-  the `build_id` invariant, the request log, and the recorded not-found shapes.
-  It is always on and it is quick, because the server's behaviour does not
-  depend on the bundle holding real game bytes.
-- **Real bytes, real flags — and expensive.** `tests/artifact_repair_bridge.rs` runs
-  the built binary against a `gircap` artifact bundle replayed over loopback,
-  which is what proves `--include` and `--hyp-base` / `--sophon-base` reach
-  `HypClient` through the real flag-parsing path. The repair-only cross-tool
-  cases drive it, each asserting the patched bytes, the exact fetch set and the
-  patch's byte total. They are **`#[ignore]`d because
-  they cost real binary runs over real bundle bytes**, and the suite is a
-  **pre-release gate: run it by hand before any release that changes the repair
-  spec, and whenever a regression in that spec is suspected**:
-  ```powershell
-  # optional: GIRPR_ARTIFACT_BUNDLE names one bundle explicitly
-  cargo build -p gircap   # so `gircap verify` runs instead of printing a skip
-  cargo nextest run -p girpr --run-ignored only -E 'binary(artifact_repair_bridge)'
-  ```
-  The cases share a process-wide fixture — a verified bundle and a listener
-  set — and serialize against it with a run lock; under nextest each case has a
-  process of its own. Each case still gets its own scratch tree and log file,
-  and checkpoints the shared request log so its fetch set holds only its own
-  requests. Neither `--no-capture` nor `--test-threads=1` is needed: the per-case
-  `success-output` override in `.config/nextest.toml` prints each case's
-  precondition and summary lines even though it passes. To reproduce one
-  failure, put that case's test name in the filter of the same command.
-
-  The `-E` expression narrows the set nextest has already selected; it does not
-  add `#[ignore]`d cases to it. A command without `--run-ignored only` (or
-  `all`) runs none of them, and `cargo nextest list` needs `--run-ignored only`
-  (or `all`) to list them at all.
-  It still *compiles* under `cargo nextest run`, so a broken bridge fails to
-  build rather than failing silently. And because it only ever runs
-  deliberately, a **missing prerequisite is an error**: no bundle under the
-  search root (`artifacts/`, or `GIRPR_ARTIFACT_ROOT` when set; an explicit
-  `GIRPR_ARTIFACT_BUNDLE` outranks both) fails the run with the command that
-  would produce one, rather than passing quietly having checked nothing.
-  - The spec is [`docs/05-artifact-bridge-spec.md`](docs/05-artifact-bridge-spec.md).
-  - The server rewrites only the **scheme and authority** of the `url_prefix`
-    inside each `getBuild` body, because manifest and chunk URLs are built from
-    that body rather than from the flags. It never writes to the bundle; the
-    working tree is a scratch copy, and `gircap verify` must still pass
-    afterwards.
-  - **What it claims, and only that:** `girpr`'s output is identical to what
-    another repair tool computes. The assertions per capture — the patched
-    file's bytes are the reference bytes, the chunks asked for are exactly the
-    chunks the patch says must be fetched (and none of the ones it says can be
-    reused), and the byte total is the patch's byte total — plus the run's
-    preconditions: exit `0`, `local_manifest` did not come back `unavailable` (a
-    run with no local manifest still exits `0`, downloads everything, and is the
-    failure mode byte counts alone will not catch), `scoped=1` and
-    `config_bumped=0`.
-  - **Everything else about `girpr` is tested elsewhere**, on fixtures where the
-    answer is exact and the cost is nothing: the tier, the direction, the trim
-    and the rest are in `tests/repair_machinery.rs`.
-- Mock shapes mirror live `hk4e_global` responses: same wrappers,
-  node names, int-or-string sizes, `url_prefix + "/" + id` joining. `getBuild?tag=<unknown>`
-  returns `retcode -202` to exercise the local-build fallback.
-- Fixture: fixed bytes (`build_fixture`), plus a
-  **moved** fixture (`build_moved_fixture`) whose old file has a different
-  chunk layout from the new one — the case where the bytes have to move
-  *inside* the file. Chunk fetches are logged (`mock.chunk_hits()`) so
-  reuse/resume tests assert exact download sets.
-- Unit tests sit next to the code they cover, in per-module `mod tests` blocks: pure
-  phases only (plan, purge classification, audio scan file, `config.ini`, URL and
-  query building, REPORT/SUMMARY formatting, flag validation, manifest filter,
-  local chunk map).
-- `tests/cli_contract.rs` runs the built binary to pin the process-level contract
-  (every arg error → `1`, `--help` → `0`); it never touches a game directory.
+  resolved and validated once by `Args::into_ctx` — see the flag table above).
+- **What the tests actually drive** is stated per file, in the headers the
+  entry-point table rows for `tests/*` point at: most repair cases call
+  `repair::run(ctx)` in-process with a hand-built `RunCtx`
+  (`tests/repair_offline.rs`); a few spawn the real binary through
+  `CARGO_BIN_EXE_girpr` to pin the flag surface, the endpoint precedence and
+  the trace log. `tests/repair_machinery.rs` lists the per-file decisions
+  it covers on crafted fixtures — described via `FixtureSpec`, not
+  hardcoded builders — and `tests/cli_contract.rs` pins argument handling
+  and exit codes at process level. The mock shapes mirror live
+  `hk4e_global` responses (stated in `app/test-fixtures/src/lib.rs`), and
+  chunk fetches are logged (`mock.chunk_hits()`) so reuse/resume tests
+  assert exact download sets.
+- **The replay server and the real-bytes bridge.** The replay server's own
+  tests run always against a synthetic mini-bundle
+  (`tests/artifact_server.rs`). The bridge cases in
+  `tests/artifact_repair_bridge.rs` run the built binary against a `gircap`
+  bundle replayed over loopback; they are **`#[ignore]`d because they cost
+  real binary runs over real bundle bytes**, and the suite is a
+  **pre-release gate: run it by hand before any release that changes the
+  repair spec, and whenever a regression in that spec is suspected** (the
+  commands above). What it claims, its gates and its assertions are
+  [`docs/05-artifact-bridge-spec.md`](docs/05-artifact-bridge-spec.md)
+  (§1, §3, §7); a missing bundle is an error, not a skip (§3.2 there —
+  `GIRPR_ARTIFACT_BUNDLE` names one bundle explicitly, `GIRPR_ARTIFACT_ROOT`
+  names the search root).
+- Unit tests sit next to the code they cover, in per-module `mod tests`
+  blocks: pure phases only (plan, purge classification, audio scan file,
+  `config.ini`, URL and query building, REPORT/SUMMARY formatting, flag
+  validation, manifest filter, local chunk map).
 - To add a case: extend `MockOpts` (deprecated list, audio dirs) or describe a
-  new fixture, then write one `#[tokio::test]` calling `repair::run` and
-  asserting `(summary, exit code)` + on-disk state. Use `jobs=1` when asserting
-  chunk order.
+  new fixture with `FixtureSpec`, then write one `#[tokio::test]` calling
+  `repair::run` and asserting `(summary, exit code)` + on-disk state. Use
+  `jobs=1` when asserting chunk order.
 
 ## How it keeps disk usage low
 
