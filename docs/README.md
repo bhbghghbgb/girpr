@@ -211,9 +211,9 @@ no order.
 | — | [Artifact bridge](05-artifact-bridge-spec.md) | `docs/girpr/artifact-bridge.md` | Serving a `gircap` bundle to `girpr`'s end-to-end bridge test, and what that test claims. |
 | — | [Panic audit](06-panic-audit.md) | `docs/girpr/panic-audit.md` | Server-derived panic-capable sites and their dispositions. |
 | — | [Repair-flow atlas](../REPAIR_FLOW.md) | `docs/girpr/repair-flow.md` | Derived visual flow from launch to exit, one diagram per stage; an index over the code, not a contract owner. |
-| — | `docs/girpr/development.md` (created by the manual split) | `docs/girpr/development.md` | Entry-point map and testing mechanics, moved out of the girpr manual. |
-| — | `docs/girpr/machine-contracts.md` (created by the manual split) | `docs/girpr/machine-contracts.md` | The full machine contracts in one owner: exit and `SUMMARY` semantics and their rationale. |
-| — | `docs/girpr/fast-resume.md` (created by the manual split) | `docs/girpr/fast-resume.md` | The fast-resume record format. |
+| — | [Development](girpr/development.md) | `docs/girpr/development.md` | Entry-point map and testing mechanics, moved out of the girpr manual. |
+| — | [Machine contracts](girpr/machine-contracts.md) | `docs/girpr/machine-contracts.md` | The full machine contracts in one owner: exit and `SUMMARY` semantics and their rationale. |
+| — | [Fast resume](girpr/fast-resume.md) | `docs/girpr/fast-resume.md` | The fast-resume record format. |
 
 ### gircap developer documents
 
