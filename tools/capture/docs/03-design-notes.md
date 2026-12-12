@@ -7,7 +7,7 @@ spec or the schema. Nothing here is a contract: a reader who needs what a bundle
 behind the parts of the tool that look surprising, so that the next person does
 not "fix" them.
 
-Companions: [`02-plan.md`](02-plan.md) (shape, tests, risks),
+Companions: [`implementation.md`](../../../docs/gircap/implementation.md) (shape, tests, risks),
 [`04-bundle-differ.md`](04-bundle-differ.md) (the cross-binary instrument).
 
 ---

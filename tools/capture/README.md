@@ -47,7 +47,7 @@ Every flag and its default, and what each exit code means, are in
 |---|---|
 | [`docs/gircap/spec.md`](../../docs/gircap/spec.md) | what it captures, from where, and the invariants it asserts |
 | [`docs/01-artifact-schema.md`](docs/01-artifact-schema.md) | the bundle's byte layout and every field of every document |
-| [`docs/02-plan.md`](docs/02-plan.md) | the crate's shape, its test strategy and its risks |
+| [`docs/gircap/implementation.md`](../../docs/gircap/implementation.md) | the crate's shape, its test strategy and its risks |
 | [`docs/03-design-notes.md`](docs/03-design-notes.md) | why the awkward parts are the way they are |
 | [`docs/04-bundle-differ.md`](docs/04-bundle-differ.md) | the cross-commit bundle comparison, and what it can and cannot see |
 
@@ -188,7 +188,7 @@ the two tools. The consumer never regenerates or repairs a bundle — it reads
 precondition.
 
 The crate's shape, its test strategy and its risks are in
-[`docs/02-plan.md`](docs/02-plan.md);
+[`docs/gircap/implementation.md`](../../docs/gircap/implementation.md);
 [`docs/03-design-notes.md`](docs/03-design-notes.md) holds the reasoning behind
 the parts that look surprising, and
 [`docs/04-bundle-differ.md`](docs/04-bundle-differ.md) is the instrument for

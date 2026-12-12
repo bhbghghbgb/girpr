@@ -1258,13 +1258,13 @@ patchmaps; `added` contributes its whole-file download cost.
 
 | decision | value | where |
 |---|---|---|
-| workspace membership | **workspace member** — the root `Cargo.toml` lists the product, the shared `crates/*` leaves, the dev tools and gircap's own mechanics/test-support crates; `default-members` keeps a plain root build to the product | [`02-plan.md`](../../tools/capture/docs/02-plan.md) §0 |
-| artifact root | **`artifacts/` in the repo, gitignored** — bundles are large and regenerable | [`02-plan.md`](../../tools/capture/docs/02-plan.md) §0 |
+| workspace membership | **workspace member** — the root `Cargo.toml` lists the product, the shared `crates/*` leaves, the dev tools and gircap's own mechanics/test-support crates; `default-members` keeps a plain root build to the product | [`implementation.md`](implementation.md) §0 |
+| artifact root | **`artifacts/` in the repo, gitignored** — bundles are large and regenerable | [`implementation.md`](implementation.md) §0 |
 | `--audio` default | **`en-us`** — launchable default, and it widens the selection pool | §4.3 |
 | `--per-class` default | **1** | §4.1 |
 | per-class variants | **no individual flags** — the matrix is the interface | §4.1 |
 | `schema_version` | the artifact schema owns the current value and the fields it makes required, and points at the crate's `SCHEMA_VERSION`; a bump is a deliberate decision, not a default | [`01-artifact-schema.md`](../../tools/capture/docs/01-artifact-schema.md) |
-| commit discipline | **one commit per change, each with its own gate result in the message** | [`02-plan.md`](../../tools/capture/docs/02-plan.md) §0 |
+| commit discipline | **one commit per change, each with its own gate result in the message** | [`implementation.md`](implementation.md) §0 |
 
 ---
 

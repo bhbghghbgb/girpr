@@ -1,10 +1,10 @@
 # Implementation — `gircap`
 
-The shape of the crate: its module tree, its dependencies, its style
-constraints, how its tests are layered, and the risks worth knowing.
-Companions: [`spec.md`](../../../docs/gircap/spec.md) (what),
-[`01-artifact-schema.md`](01-artifact-schema.md) (the bytes),
-[`03-design-notes.md`](03-design-notes.md) (why the awkward parts are the way
+The shape of the crate: where its module map lives, its dependencies, its
+style constraints, how its tests are layered, and the risks worth knowing.
+Companions: [`spec.md`](spec.md) (what),
+[`01-artifact-schema.md`](../../tools/capture/docs/01-artifact-schema.md) (the bytes),
+[`03-design-notes.md`](../../tools/capture/docs/03-design-notes.md) (why the awkward parts are the way
 they are).
 
 The build order this crate was written in is in `git log`, not here. The commit
@@ -54,136 +54,56 @@ invoke `girpr`, read its flags or share its exit codes, so the grep over
 `tools/capture/src/` returns doc comments only.
 
 The procedure and the figures it must produce are in
-[`spec.md` §8.1.1](../../../docs/gircap/spec.md#811-the-procedure-and-the-numbers-it-must-produce).
+[`spec.md` §8.1.1](spec.md#811-the-procedure-and-the-numbers-it-must-produce).
 
 ---
 
 ## 2. Shape of the crate
 
-```
-tools/capture/
-├── Cargo.toml            # package gircap
-├── README.md             # orientation only — no spec duplication
-├── docs/                 # 00-spec, 01-artifact-schema, this file, 03-design-notes, 04-bundle-differ
-├── test-support/         # gircap-only dev library: the offline mock and fixture builders, reached through the thin tests/common/mod.rs shim so they compile once; borrows nothing from the repair binary
-├── src/
-│   ├── main.rs           # shim: parse -> tracing -> run -> records -> exit
-│   ├── lib.rs            # module map + re-exports + VERSION + SCHEMA_VERSION
-│   ├── encoding.rs       # shared percent-encoding (text + URL)
-│   ├── cli/mod.rs        # clap surface
-│   ├── exit/mod.rs       # ExitCode enum + the exit-code table
-│   ├── failure/mod.rs    # Failure, its constructors, the failure summary
-│   ├── config/
-│   │   ├── mod.rs        # the resolved run plan: tags, classes, budgets, paths
-│   │   └── tests.rs      # plan-resolution and validation tests
-│   ├── biz/mod.rs        # launcher/game ids, hyp+sophon bases, channel tuple
-│   ├── (no hash/ dir)    # md5/sha256, hex, gzip rule and zstd helpers moved to the
-│   │                     # logic-free tools/capture/hash/ crate; `pub use gircap_hash
-│   │                     # as hash` keeps every crate::hash::* path unchanged
-│   ├── run/mod.rs        # command dispatch: the four entry points
-│   ├── report/
-│   │   ├── mod.rs        # stdout data plane (single owner of println!)
-│   │   └── tests.rs      # record ordering, escaping and event-name tests
-│   ├── logging/mod.rs    # tracing init + the log file (JSON lines), over the shared log policy
-│   ├── http/
-│   │   ├── mod.rs        # thin re-export facade over gircap-http + the two policy modules
-│   │   ├── probe.rs      # tag_probe.json + error_shapes.json (gircap policy: stays local)
-│   │   ├── negative.rs   # choosing the inputs for the negative probes (stays local)
-│   │   └── tests.rs      # mechanics tests over the public seams (stays local)
-│   │
-│   │   The mechanics moved to the logic-free `tools/capture/http/` crate:
-│   │   error.rs (ApiError), transport.rs (RetryPolicy, Sleep,
-│   │   RealSleep, RecordingSleep, DEFAULT_MAX_RESPONSE_BYTES, Transport),
-│   │   record.rs (Kind, RequestRecord, ACCEPT, ACCEPT_ENCODING, header_map),
-│   │   log.rs (RequestLog, now_rfc3339), error_bodies.rs, tasks.rs and
-│   │   fetcher.rs (Fetcher, Fetched, Streamed, Destination). gircap consumes it
-│   │   directly so an emit/blobs/manifest edit leaves it cached.
-│   ├── hyp/
-│   │   ├── mod.rs        # the HYP endpoints + getBuild + the captured bodies
-│   │   └── types.rs      # DTOs, incl. the fields most clients drop
-│   ├── pathmap.rs        # logical→on-disk escapes (device names) and the run-wide store
-│   ├── paths.rs          # the shape rules for values that name something in a bundle
-│   ├── rejections.rs     # refused manifest paths/chunk ids, kept as evidence
-│   ├── tasks.rs          # the ordered-join helper for concurrent fetches
-│   ├── manifest/
-│   │   ├── mod.rs        # zstd -> verify -> decode; the decoded-graph arithmetic
-│   │   ├── fetch.rs      # one manifest per (field, build), and filing each where it belongs
-│   │   ├── proto.rs      # prost structs + opaque field 6
-│   │   ├── dump.rs       # full JSON/gz dump + paths.tsv sidecar
-│   │   ├── diff.rs       # path diff, reuse pool, scoring, stats reconciliation
-│   │   └── tests.rs      # decode, verification and diff tests
-│   ├── select/
-│   │   ├── mod.rs        # scoring + admission
-│   │   ├── classes.rs    # the patch-shape predicates
-│   │   ├── budget.rs     # smallest-first under --max-download-bytes
-│   │   ├── decide.rs     # the selection decision, and the narration that reports it
-│   │   ├── require.rs    # --require-class, and the one pass that builds its detail
-│   │   └── tests.rs      # scoring and admission tests
-│   ├── blobs/
-│   │   ├── mod.rs        # content-addressed store, streaming fetch, A6 rows
-│   │   ├── plan.rs       # the retention plan, A12 and the byte ceiling, before any fetch
-│   │   ├── fill.rs       # execute the plan, or record that there is nothing to fill
-│   │   ├── props.rs      # container sniff, md5/sha256, streaming measurement
-│   │   ├── chunks.rs     # the retention sets: materialize_old / _new / patch_fetch
-│   │   └── tests.rs      # store and measurement tests
-│   ├── assemble/
-│   │   ├── mod.rs        # the assembly facade and re-exports
-│   │   ├── assembly.rs   # build a side from chunks, and the REUSE/FETCH patch flow
-│   │   ├── source.rs     # where each reused chunk's bytes come from
-│   │   ├── types.rs      # plan entries, patchmaps, totals, expectations, outcomes
-│   │   └── ranges.rs     # range algebra + gap/overlap checks
-│   ├── emit/
-│   │   ├── mod.rs        # artifact writer; document/tree helpers, api/ docs, diff/candidates + matrix
-│   │   ├── tree.rs       # the part of the tree that exists before any chunk arrives
-│   │   ├── fixture.rs    # game/, expected/, scan/ from the stored chunks
-│   │   ├── gamedir.rs    # config.ini + audio scan file + variant files
-│   │   ├── index.rs      # MANIFEST.json, checksums.json, the file entry, README rendering
-│   │   ├── selfcheck.rs  # the A1–A17, A19 and A21–A23 assertion log (A18/A20 are verify-only)
-│   │   └── closeout.rs   # the close-out documents with an ordering constraint, and A16's independent passes
-│   └── verify/
-│       ├── mod.rs        # `verify` / `materialize` / `list`, offline
-│       ├── bundle.rs     # opening a bundle and its recorded manifest
-│       ├── checks.rs     # the re-derived A6/A7/A8/A11/A18/A20 checks
-│       ├── list.rs       # walking a root and inventorying bundles
-│       ├── report.rs     # the verify report and re-derived-id sets
-│       ├── materialize.rs# `materialize`, rebuild from chunks/ with no network
-│       └── tests.rs      # verify, list and materialize tests
-└── tests/
-    ├── common/mod.rs     # thin shim over the gircap-only test-support library (mock, world builders, shared-bundle publisher); the mock borrows nothing from girpr
-    ├── bundle_consistency.rs # the matrix, patchmaps and bundle discovery must describe each other
-    ├── capture_layout.rs # end-to-end artifact shape + selfcheck green + document pins
-    ├── case_coverage.rs  # gates tools/case_coverage.py against the bundle it measures
-    ├── cli_contract.rs   # argv -> exit code, the process-level contract
-    ├── matrix.rs         # class predicates + greedy admission + budget
-    ├── measured_fixture.rs # the synthetic corpus the costs are measured against
-    ├── offline_bundle.rs # build a bundle with the crate's own writers, read it back
-    ├── schema.rs         # JSON schema stability, gzip rule, checksums coverage
-    └── bundle_diff.rs    # captures of one fixture must agree
-```
+The package lives at `tools/capture/`: `src/main.rs` is the shim (parse ->
+tracing -> run -> records -> exit), and the library holds everything else.
+The orchestrator (`src/run/mod.rs`) only dispatches; each phase of a capture
+lives in the module that owns the work it does.
 
-Beside `tests/` sits `manual-tests/`, a standalone package holding the three
-`#[ignore]`d whole-capture shape checks. It is not a workspace member, so the
-workspace's `--all-features` gate cannot compile or link that test target.
+**The module map is single-owned by
+[`tools/capture/src/lib.rs`](../../tools/capture/src/lib.rs).** That header
+names what every module declared there owns; this plan does not restate the
+tree or the map, because a second copy drifts from the first. To find a
+concern, search for its symbol rather than judging by module size. Two facts
+the map's rows assume, stated here once:
 
-The module map in `src/lib.rs` names what each module owns; to find a concern,
-search for its symbol rather than judging by module size. `src/http/mod.rs` is
-a thin re-export facade over the logic-free `gircap-http` crate (the transport,
-retrying fetcher, body ceiling and request log) plus the two modules that carry
-gircap's own policy, `probe` and `negative`; the mechanics live in
-`tools/capture/http/`. The orchestrator (`src/run/mod.rs`) only dispatches:
-each phase of a capture lives in the module that owns the work it does.
+- `src/http/mod.rs` is a thin re-export facade over the logic-free
+  `gircap-http` crate plus the two modules that carry gircap's own policy,
+  `probe` and `negative`. The http crate's own module list — including
+  `bounded_store` — is stated in its crate documentation
+  ([`tools/capture/http/src/lib.rs`](../../tools/capture/http/src/lib.rs));
+  this plan does not restate it either.
+- `hash` in the map is the alias `pub use gircap_hash as hash` in `lib.rs`:
+  the digest and zstd mechanics live in `tools/capture/hash/`, and the alias
+  keeps every `crate::hash::*` path unchanged.
+
+Typed errors live beside the work that raises them: `BlobError` in
+`src/blobs/error.rs`, `ManifestError` in `src/manifest/error.rs`, and
+`BundleError` in `src/verify/error.rs`.
+
+The offline mock and fixture builders are the gircap-only dev library
+`tools/capture/test-support/`, reached by the tests through the thin
+`tests/common/mod.rs` shim so they compile once. Beside `tests/` sits
+`manual-tests/`, a standalone package (not a workspace member) holding the
+`#[ignore]`d whole-capture shape checks; it reaches the same library through
+its own `tests/common/mod.rs` shim, and the workspace's `--all-features`
+gate cannot compile or link that test target.
 
 ### Dependencies
 
-The direct dependency set is the CLI/runtime/report stack (`clap`, `tokio`,
-`serde`, `serde_json`, `tracing`, `tracing-appender`,
-`chrono`), the file/format helpers (`url`, `prost`, `flate2`, `walkdir`,
-`percent-encoding`), typed errors (`thiserror`), the gircap-owned
-`gircap-http` / `gircap-hash`, and the shared logic-free leaves. `reqwest` is no
-longer a direct dependency: the transport is owned by the logic-free
-`gircap-http` crate, which gircap depends on directly. MD5/SHA-256 are spelled
-by `girpr-digest` and the digests and zstd decoding live in `gircap-hash`; zstd
-is a dev-dependency here only for tests that build frames.
+The direct dependency set is declared in
+[`tools/capture/Cargo.toml`](../../tools/capture/Cargo.toml), and that
+manifest owns the list — including the rationale comment beside each entry —
+so this plan does not restate it. Two consequences are worth recording here
+because they shape the paragraphs below: `reqwest` is not a direct dependency
+(the transport is owned by the logic-free `gircap-http` crate, which gircap
+depends on directly), and zstd is a dev-dependency here only for tests that
+build frames (production zstd lives in `gircap-hash`).
 
 `tokio` is requested with only `rt-multi-thread`, `macros` and `time`, which
 also brings `rt`. `reqwest` (via `gircap-http`) resolves tokio with `net`,
@@ -215,7 +135,7 @@ no logic of any program, no dependency between programs (docs/gircap/spec.md §2
 
 ### Style constraints (inherited from this repo)
 
-- One writer per channel: `report.rs` owns stdout, `logging.rs` owns stderr. The
+- One writer per channel: the `report` module owns stdout, `logging` owns stderr. The
   only `println!` is the record emitter.
 - Structured events only — a value belongs in a field, not in prose.
 - `mod.rs` is a facade re-exporting its children; leaf files each own one concern.
@@ -237,20 +157,25 @@ log chatter mixed in.
 
 ## 3. Test strategy
 
+`tools/capture/Cargo.toml` sets `autotests = false` and declares its
+integration roots explicitly; that manifest is the owner of the root list.
+The `capture` and `bundles` roots pull their case files in as modules under
+one crate-root `common` shim, so the library tree links once per group; the
+`case_coverage` root declares the same shim, and `differ_smoke` imports
+`gircap-test-support` directly. The python-gated roots (`case_coverage`,
+`differ_smoke`) probe for an interpreter through the test-support `python`
+helper (`tools/capture/test-support/src/python.rs`) and skip with a note
+when none runs cleanly.
+
 | layer | what it pins | network |
 |---|---|---|
 | unit, inline | URL building, protobuf decode, range algebra, class predicates, greedy admission, budget trim, the gzip rule, hash helpers, `config.ini` + audio-scan writers, one-pass digests vs whole-buffer digests | never |
-| `tests/common` | a local HTTP/1.1 server on `127.0.0.1:0` serving synthetic `hk4e_global`-shaped manifests and chunk blobs | never |
-| `tests/capture_layout` | the emitted tree matches the schema doc's paths and key names; `MANIFEST.json` is complete; per-document field pins for the volatile documents | never |
-| `tests/cli_contract` | argv → exit code, at the process level, including `--help` and a missing subcommand | never |
-| `tests/matrix` | each class admits the expected path; `covered_by` / `over_budget` / `unavailable` are all reachable | never |
-| `tests/measured_fixture` | the measured costs and cheapest-candidate-per-class, against a synthetic corpus sized to reproduce them | never |
-| `tests/offline_bundle` | a bundle built by the crate's own writers, read back through its own readers | never |
-| `tests/schema` | `schema_version` present everywhere, the gzip decision recorded, `checksums.json` covers the tree, the patchmap arithmetic | never |
-| `tests/bundle_consistency` | the matrix, patchmaps and bundle discovery describe the same bundle | never |
+| `tests/common` shim | a local HTTP/1.1 server on `127.0.0.1:0` (the `gircap-test-support` mock, reached through the shim) serving synthetic `hk4e_global`-shaped manifests and chunk blobs | never |
+| `capture` root (`tests/capture.rs`) | its modules: `capture_layout` (the emitted tree matches the schema doc's paths and key names; `MANIFEST.json` complete; per-document field pins for the volatile documents), `cli_contract` (argv -> exit code at process level, including `--help` and a missing subcommand), and the recorded-JSON fixture/golden pair (the `api/` JSON byte-for-byte, volatile fields scrubbed) | never |
+| `bundles` root (`tests/bundles.rs`) | its modules: `bundle_consistency` (matrix, patchmaps and bundle discovery describe the same bundle), `bundle_diff` (captures of one fixture agree once never-deterministic fields are normalised), `matrix` (each class admits the expected path; `covered_by` / `over_budget` / `unavailable` reachable), `measured_fixture` (measured costs and cheapest-candidate-per-class against a synthetic corpus), `offline_bundle` (a bundle built by the crate's own writers, read back through its readers), `published_checksums_symlink` (a file link sorting before its target must not drop the real path from `checksums.json`), and `schema` (`schema_version` present everywhere, the gzip decision recorded, `checksums.json` covering the tree, patchmap arithmetic) | never |
+| `case_coverage` root (`tests/case_coverage.rs`) | gates `tools/case_coverage.py` against the bundle it measures | never |
+| `differ_smoke` root (`tests/differ_smoke.rs`) | the cross-commit bundle differ's core contract on synthetic bundles (scrubbing volatile fields; a real content change caught and named) | never |
 | `manual-tests/tests/bundle_shapes` | expensive whole-capture shapes (metadata-only, lying manifest, mis-served chunk); ignored and kept in a standalone package outside the workspace, run with `--run-ignored only` from that package | never |
-| `tests/case_coverage` | gates `tools/case_coverage.py` against the bundle it measures | never |
-| `tests/bundle_diff` | captures of one fixture agree, once the never-deterministic fields are normalised | never |
 | live (manual) | a capture against the real API, and `girpr`'s `artifact_repair_bridge` against the result | yes, deliberately |
 
 **There is no stored decoded-manifest fixture, and that is a decision, not an
@@ -290,14 +215,15 @@ Neither changes what a case asserts.
 
 ### The gate that compares captures, and what it cannot see
 
-`tests/bundle_diff.rs` captures the same fixture and compares the trees
-byte-for-byte after normalising the never-deterministic fields. It is the gate
-for a change that must not move a bundle byte; the per-document pins in
-`tests/capture_layout.rs` are the written expectations that catch uniform drift.
+The `bundle_diff` module of the `bundles` root captures the same fixture and
+compares the trees byte-for-byte after normalising the never-deterministic
+fields. It is the gate for a change that must not move a bundle byte; the
+per-document pins in the `capture_layout` module of the `capture` root are
+the written expectations that catch uniform drift.
 
 Which gate sees what, and each one's blind spot, is owned by
-[§3 of the design notes](03-design-notes.md#3-the-gates-and-what-each-one-cannot-see).
-[The bundle differ](04-bundle-differ.md#1-what-is-compared) is the cross-binary
+[§3 of the design notes](../../tools/capture/docs/03-design-notes.md#3-the-gates-and-what-each-one-cannot-see).
+[The bundle differ](../../tools/capture/docs/04-bundle-differ.md#1-what-is-compared) is the cross-binary
 instrument for the same question; this plan does not restate either comparison.
 
 ---
@@ -335,8 +261,8 @@ nobody mistakes them for tidying.
 
 | | why |
 |---|---|
-| Renaming, renumbering or removing **A1–A23** | the vocabulary is spec'd at [the spec's invariants section](../../../docs/gircap/spec.md#6-invariants-asserted-in-verifyselfcheckjson). The ids are a published contract: `girpr`'s `artifact_repair_bridge` and any recorded bundle refer to them. |
-| Changing `SCHEMA_VERSION` or any document's required fields | [`01-artifact-schema.md`](01-artifact-schema.md); a reader must reject an unknown value rather than guess. |
+| Renaming, renumbering or removing **A1–A23** | the vocabulary is spec'd at [the spec's invariants section](spec.md#6-invariants-asserted-in-verifyselfcheckjson). The ids are a published contract: `girpr`'s `artifact_repair_bridge` and any recorded bundle refer to them. |
+| Changing `SCHEMA_VERSION` or any document's required fields | [`01-artifact-schema.md`](../../tools/capture/docs/01-artifact-schema.md); a reader must reject an unknown value rather than guess. |
 | Any dependency on `girpr`, or a `Command` against its binary | the independence invariant, spec §2. A grep over `tools/capture/src/` must keep returning doc comments only. |
 | Turning on `clippy::pedantic` crate-wide | clippy is clean today on the default lints, which is worth preserving. Enabling pedantic in one commit rewrites the whole crate. If wanted, adopt lint groups one at a time. |
 | Release-profile tuning (LTO, `codegen-units`, `panic=abort`) | untested for a tool whose output *is* a fixture, and the perf headroom is in the algorithms, not in codegen. |
