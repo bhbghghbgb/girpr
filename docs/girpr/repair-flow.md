@@ -612,7 +612,15 @@ stateDiagram-v2
     end note
     Refused --> [*]
 
-    Preflight --> Armed: no hit -> install_run_limits
+    Preflight --> StaleSweep: no hit -> run_stale_sweep in execute phase, after lock and audio
+    StaleSweep --> StaleRefused: stale_ceiling_refuses over --max-delete-bytes, or unknown size
+    note right of StaleRefused
+        exit 5, SUMMARY stopped=--max-delete-bytes
+        sweep deletes nothing; run refuses
+        before purge-before and any repair
+    end note
+    StaleRefused --> [*]
+    StaleSweep --> Armed: sweep passes -> install_run_limits
     Armed --> Live: reserve_* charges meter BEFORE the write
     Live --> Settled: settle_* validates; live and settled figures
     Live --> Stopped: live or settled crosses a ceiling
