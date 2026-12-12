@@ -218,20 +218,29 @@ capture, and a healthy capture cannot see several things:
 | not seen | why | how it is covered |
 |---|---|---|
 | the `.gz` write path | the synthetic manifests are below the default threshold, so nothing is ever gzipped | a second profile with a lowered `--gzip-threshold` |
-| a mis-served chunk | every blob the mock serves is a real zstd frame | the mock patched to serve non-frame bytes |
-| a non-2xx on the retryable path | the world answers 200, and the probes' 404s go through `observe`, which read the body regardless | the mock patched to answer 503/429 with a body |
+| a mis-served chunk | every blob the mock serves is a real zstd frame | **not covered — the armed path that would serve non-frame bytes is broken (below)** |
+| a non-2xx on the retryable path | the world answers 200, and the probes' 404s go through `observe`, which read the body regardless | **not covered — the armed path that would answer 503/429 with a body is broken (below)** |
 
-The mock patch (`tools/capture/tools/mockpatch.py`) adds builder methods and
-a dispatch check in `serve`. It is anchored, so it refuses to half-apply if
-the mock's shape has moved, and it is idempotent.
+**The armed profiles are broken against the current mock and are not
+coverage.** The live mock is `impl Mock` in
+`tools/capture/test-support/src/server.rs`, serving through axum routes;
+`tools/capture/tests/common/mod.rs` is a thin shim that re-exports that
+library and defines no `impl` and no `serve` of its own. The armed path
+patches the shim: `probe.ps1 -Arm` runs `tools/capture/tools/mockpatch.py`
+on the worktree's `tests/common/mod.rs`, and the patcher's anchors — the
+`#![allow(dead_code)]` line, `impl Mock {`, and either of the two historical
+`serve` dispatch shapes — are none of them present in the shim. The patcher
+refuses rather than half-applying, and `probe.ps1` reports that as exit `7`;
+an armed run never reaches a capture. The arming probe
+(`tools/capture/tools/zz_probe_arm.rs`) also calls `arm_fail`/`arm_body` on
+the mock and `_probe_reset` through the shim, none of which the current
+mock provides. Until the patcher and the arming probe are repointed at the
+live mock, degraded-input profiles produce nothing and the two rows above
+stay uncovered. The ordinary and `gzip512` profiles are unaffected: they
+never patch, and their fingerprints come from the repository's own mock.
 
-The relevant `serve` shapes have to be anchored, because the mock's `serve` has
-changed over the ranges this has been run over: one variant handled one request
-per connection and returned, the other speaks keep-alive and loops. The anchors are matched as *line
-prefixes* — deliberately omitting whatever follows — so a change further along
-the line does not break them.
-
-A few more details are not obvious, and each cost a run to find:
+Two requirements any repoint must keep, both learned from runs that failed
+for exactly these reasons:
 
 - **The needle is matched against the whole request target, path *and* query.**
   The negative probes share their *paths* with the metadata capture
@@ -246,26 +255,14 @@ A few more details are not obvious, and each cost a run to find:
   for a reason that has nothing to do with the tool. The guard is right to
   reject; the instrument was wrong.
 
-**The patcher was wrong several times before it was right**, and each failure had the
-same shape: a textual edit that silently did not do what it looked like it did,
-surfacing as a syntax error far from the cause — a block substituted
-*in place of* its anchor instead of inserted before it; an anchor constant that
-lost its closing bracket; a guard that compared a *stripped* line against an
-*indented* anchor, so it could never fire; and an "insert after" splice that
-*replaced* the anchor line, dropping the `{` that opened `impl Mock {`.
-
-The patcher now requires each anchor to match exactly one line, requires exactly
-one of the two `serve` variants to match, verifies the inserted block adds as many
-`{` as `}`, and verifies every anchor survives the write. A check that cannot
-fail is not a check, and that is the lesson §4's negative control teaches,
-applied to the instrument rather than to the tool.
-
-**It is applied only for the armed profiles, never for the ordinary search**, and
-that is not tidiness. The arming probe names `arm_fail`/`arm_body`
-unconditionally and Rust type-checks both match arms whatever the runtime
-condition is, so a single probe binary cannot serve both cases; and keeping the
-search path on the tree's own unmodified mock means every fingerprint was
-produced by a mock that is byte-for-byte the one in the repository.
+The patcher's remaining property is worth keeping in a repoint: each anchor
+must match exactly one line, exactly one dispatch shape must match, the
+inserted block's braces must balance, and every anchor must survive the
+write — a check that cannot fail is not a check, which is the lesson §4's
+negative control teaches, applied to the instrument rather than to the tool.
+The patcher is applied only for the armed profiles, never for the ordinary
+search, so every ordinary fingerprint was produced by a mock byte-for-byte
+the one in the repository.
 
 ## 7. The search, and why it is not a sweep
 
@@ -334,7 +331,7 @@ after any change to the writer, and it is a cheap check — no build required.
 | | |
 |---|---|
 | commits built for the search | a few midpoints and leaves, for a few boundaries among many commits |
-| commits built for the degraded-input pairs | one before/after pair per degraded input |
+| commits built for the degraded-input pairs (armed profiles, currently broken — §6) | one before/after pair per degraded input, when they run |
 | what a sweep would have built | one build per adjacent pair |
 
 That ratio is the whole argument for §7: O(k·log(n/k)) behaving as advertised,
