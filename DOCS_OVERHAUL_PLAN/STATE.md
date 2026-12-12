@@ -32,7 +32,7 @@ the research report; both are deleted at the end.
 | 3 | [T03](tasks/T03-girpr-single-owner-dedup.md) | done | CP3 review: sound, one contained reviewer fix |
 | 4 | [T04](tasks/T04-girpr-asbuilt-specs.md) | done | CP4 review: sound, one contained reviewer fix |
 | 5 | [T05](tasks/T05-girpr-evidence-chunk-panic.md) | pending review | |
-| 6 | [T06](tasks/T06-repair-flow-atlas.md) | todo | |
+| 6 | [T06](tasks/T06-repair-flow-atlas.md) | pending review | |
 | 7 | [T07](tasks/T07-gircap-spec-plan.md) | todo | |
 | 8 | [T08](tasks/T08-gircap-schema-owner.md) | todo | |
 | 9 | [T09](tasks/T09-gircap-single-owner-dedup.md) | todo | |
@@ -113,6 +113,9 @@ follow-ups to prevent run-away.
 - [follow-up] Bulk reference-citation conversion now has its structural prerequisite (index pointer in place, five-project list correct) (from: T05; disposition: unevaluated).
 - [follow-up] When the Rust-implementation doc moves to its ratified home, its links to the findings/chunk successors become same-folder links (from: T05; disposition: unevaluated).
 - [follow-up] At research freeze, decide whether historical findings-doc mentions inside the archived research trees get a forwarding note (from: T05; disposition: unevaluated).
+- [follow-up] Add the stale-sweep ceiling refusal as a state in the atlas ceilings diagram, whose detail owner currently omits it (covered by the whole-run/execute diagrams) (from: T06; disposition: unevaluated).
+- [follow-up] When the Rust-implementation doc moves to its ratified home, its atlas links become same-folder links (from: T06; disposition: unevaluated).
+- [follow-up] Development doc still cites the interim scope-limitations location; update when that doc moves (from: T06; disposition: unevaluated).
 
 ## Persistent notes
 
