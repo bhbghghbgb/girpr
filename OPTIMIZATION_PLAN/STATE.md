@@ -47,8 +47,8 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 37 | [D7](tasks/D7-crate-doc-headers.md) | done | |
 | 38 | [D3](tasks/D3-manifest-boundary-essays.md) | done | |
 | 39 | [D5](tasks/D5-readme-sections.md) | done | |
-| 40 | [D10](tasks/D10-bridge-spec-dedup.md) | pending review | |
-| 41 | [D6](tasks/D6-docs03-docs02.md) | pending review | |
+| 40 | [D10](tasks/D10-bridge-spec-dedup.md) | done | |
+| 41 | [D6](tasks/D6-docs03-docs02.md) | done | |
 | 42 | [D11](tasks/D11-description-fields.md) | todo | |
 
 ## Review checkpoints
@@ -71,7 +71,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 14 — manifest essays + crate headers | D1, D7 | done | |
 | 15 — per-crate manifest essays (large alone) | D3 | done | |
 | 16 — README sections (large alone) | D5 | done | |
-| 17 — spec dedup | D10, D6 | todo |
+| 17 — spec dedup | D10, D6 | done | |
 | 18 — optional descriptions + final review | D11 | todo |
 
 ## Follow-ups
@@ -151,11 +151,11 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] tools/capture's chrono dep (default-features=false + clock) carries no comment while sibling manifests explain equivalent choices — reviewer may want a one-line note or none (from: D3; disposition: deferred — the choice is self-evident (clock ↔ the sole Utc::now(); mirrors crates/time) and does not earn a standalone commit; add the one-liner only if/when the capture manifest is next touched for another reason)
 - [follow-up] Harmonize the --chunk-window help's opening "Keep 4 on HDD" clause with the product-sizing sentence in src/cli.rs (and its help.trycmd snapshot) — code-side change, outside D5's docs scope (from: D5; disposition: accepted — wording-only code-side fix, no number invented; merges with the accepted R4 wording-tension follow-up below, bundle both at the next cli.rs touch)
 - [follow-up] The tools' own READMEs still restate nextest/lint rationale; a later cross-doc pass could pointer-ify those (from: D5; disposition: deferred — fold into the cross-doc pass (D6) or the next tools-README touch; a standalone pointer-ify churns large keeper module maps)
-- [follow-up] tests/artifact_repair_bridge.rs header (~106 lines) restates docs/05 §1.1/§3.1/§3.2 at length — candidate for a later pointer pass if keeper-header churn is accepted (from: D10; disposition: unevaluated)
-- [follow-up] ~20 (docs/05 §4.x) citations inside artifact_server.rs item docs now land on stubs that point back to those items; repointing them at the item docs directly would remove the hop but churns many lines (from: D10; disposition: unevaluated)
-- [follow-up] REPAIR_FLOW diagrams 1–3 vs README action graph overlap revisited only if losing process-lifecycle/exit-branch/half-split content is acceptable; implementer recommendation is to keep them (from: D10; disposition: unevaluated)
-- [follow-up] docs/01 §4 repeats the expected set without the plain-run mirrored-rows clause — same parity gap docs/02 Step 7 had; candidate for a careful docs/01 touch (N6 keeper) (from: D6; disposition: unevaluated)
-- [follow-up] README's purge bullet does not list the fast-resume record pair in its expected-set sentence (carried instead at the fast-resume section); a future README purge-bullet touch could cross-reference it there (from: D6; disposition: unevaluated)
+- [follow-up] tests/artifact_repair_bridge.rs header (~106 lines) restates docs/05 §1.1/§3.1/§3.2 at length — candidate for a later pointer pass if keeper-header churn is accepted (from: D10; disposition: deferred — keeper-header churn not justified standalone)
+- [follow-up] ~20 (docs/05 §4.x) citations inside artifact_server.rs item docs now land on stubs that point back to those items; repointing them at the item docs directly would remove the hop but churns many lines (from: D10; disposition: rejected — the hop is harmless and repointing churns many lines for no correctness gain; stubs preserve citation validity)
+- [follow-up] REPAIR_FLOW diagrams 1–3 vs README action graph overlap revisited only if losing process-lifecycle/exit-branch/half-split content is acceptable; implementer recommendation is to keep them (from: D10; disposition: rejected — keep: diagrams 1–3 carry unique lifecycle/exit-branch/half-split content the README graph lacks; skip endorsed at review)
+- [follow-up] docs/01 §4 repeats the expected set without the plain-run mirrored-rows clause — same parity gap docs/02 Step 7 had; candidate for a careful docs/01 touch (N6 keeper) (from: D6; disposition: accepted — parity correctness gap vs shipped behaviour, cheap to close in a careful docs/01 touch)
+- [follow-up] README's purge bullet does not list the fast-resume record pair in its expected-set sentence (carried instead at the fast-resume section); a future README purge-bullet touch could cross-reference it there (from: D6; disposition: accepted — bundle a cross-reference into the next README purge-bullet touch)
 
 ## Warnings sweeps
 
@@ -214,6 +214,7 @@ Durable technical context only (skip/revert reasons worth keeping, premise corre
 - Pre-existing wording tension (not introduced by D3; later spec-dedup territory): the capture spec §2 hash row says the `zstd_measure` pair "stays deliberately duplicated", while the hash crate doc says the loop is shared and only the formatter differs.
 - Compression caution realized twice in D5's Testing collapse (a false "documented on the tests" pointer; exception-free generalizations each with exactly one exception — app/fast-resume lint subset, tools/sync/cache-names workspace lints): for later doc compressions, verify every "documented at X" pointer actually carries the fact and hunt exceptions before generalizing a subject. Both fixed at checkpoint review.
 - Accepted residual after D5: fetch/report/lock cached-tree consequences are implicit-only (headers state direct consumption; expensive-tree naming survives for sync-cache/fast-resume/capture leaves in rows + headers). No contract lost.
+- Checkpoint 17 pointer fixes (reviewer, contained): docs/05 §4.2 absent-manifest attribution to the response branch, docs/03 §7.4 persistent failure classes restored + §7.6 constants homes corrected, docs/02 purge temp spellings attributed to the classify doc. Pointer targets in compressed docs need the same exception/attribution hunt as pointers themselves.
 - R4 decision question (open): the shipped 4×4 default (jobs × chunk-window = 16 writers) stands unless a decider chooses otherwise. Evidence: help already warns HDD users to size the product (`--jobs 1-2` or `--chunk-window 1`); a scattered-write probe on an HDD host found product 16 not slower than 1 (41 vs 37 MiB/s, flush-timed) and flat on SSD; seek-penalty detection discriminated correctly on that host but is unproven for RAID/USB/UNC/junction paths and would be invasive. Caveat: the probe was single-file on a mostly-empty volume (physical contiguity likely), burst local writes rather than CDN-paced, no concurrent scan/read load, one run per configuration, direct-attached drives only for detection — "hazard unconfirmed," not refuted; do not overweight the 16-vs-1 result. Options: (1) keep 4×4 with documented HDD guidance (implementer's recommendation, confirmed at checkpoint review), (2) commission repair-level HDD-vs-SSD timing across products 16/8/4 on a fragmented install with network pacing, then pick shape + number, (3) direct a specific shape (which dimension) and value anyway, accepting judgment over measurement. Nothing was measured end-to-end (repair wall-clock vs flags); no bench harness exists. See also the accepted wording-tension follow-up (README "non-contending" claim at the default product).
 - R4 premise correction: the chunk window engages only for disjoint staged in-place layouts (ordered-salvage/overlap/temp stay sequential per file), so product 16 is an upper bound, not the typical case; `--jobs` also bounds scan/hash phases, so lowering jobs has effects beyond writes.
 
