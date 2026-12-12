@@ -34,7 +34,7 @@ the end.
 | 2 | [T02](tasks/T02-shared-target-dir.md) | done |  |
 | 3 | [T03](tasks/T03-girsync-mem-backend-audit.md) | done |  |
 | 4 | [T04](tasks/T04-girsync-publish-flush.md) | skipped | post-T03 remaining publishes are publish-subject or publish nothing; measured no-flush ceiling within noise, so no seam justified |
-| 5 | [T05](tasks/T05-fixture-redb-durability.md) | pending review |  |
+| 5 | [T05](tasks/T05-fixture-redb-durability.md) | done |  |
 | 6 | [T06](tasks/T06-target-copy-cleanup-wiring.md) | todo |  |
 | 7 | [T07](tasks/T07-tempdir-root-and-drop.md) | todo |  |
 | 8 | [T08](tasks/T08-fixture-writer-parents.md) | todo | measure first; may skip |
@@ -55,7 +55,7 @@ the end.
 | 2 — shared target dir (alone) | T02 | done |
 | 3 — girsync mem-backend audit (alone) | T03 | done |
 | 4 — girsync publish flush | T04 | done |
-| 5 — fixture redb durability (alone) | T05 | todo |
+| 5 — fixture redb durability (alone) | T05 | done |
 | 6 — target-copy cleanup wiring | T06 | todo |
 | 7 — tempdir syscalls | T07, T08 | todo |
 | 8 — girsync roots merge experiment (alone) | T09 | todo |
@@ -111,8 +111,8 @@ and at any time run-away is suspected.
 - [follow-up] Check folder-side memory for the hash-mode end-to-end compares if that suite ever profiles hot; the record side must stay a real file (from: T04; disposition: deferred — single-case saving, no evidence the suite profiles hot)
 - [follow-up] Consistency look at the sync pre-step backup publish ignoring the memory-backend choice (behavior, not flush timing) (from: T04; disposition: rejected — latent only; memory is test-only in-process and no caller mixes modes)
 
-- [follow-up] A fixture seam for the fast-resume open-create table-creation commit (production path here; belongs with the later seam design if anywhere) (from: T05; disposition: unevaluated)
-- [follow-up] An analogous fixture handle for girsync-cache test fixture commits when that territory is scheduled (from: T05; disposition: unevaluated)
+- [follow-up] A fixture seam for the fast-resume open-create table-creation commit (production path here; belongs with the later seam design if anywhere) (from: T05; disposition: deferred — production-path commit; belongs with the later seam-design task)
+- [follow-up] An analogous fixture handle for girsync-cache test fixture commits when that territory is scheduled (from: T05; disposition: deferred — no girsync-cache task scheduled; revisit when that territory opens)
 
 ## Persistent notes
 
