@@ -29,7 +29,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 19 | [R10](tasks/R10-plan-clone-range-checks.md) | done | |
 | 20 | [R12](tasks/R12-minor-cpu-repetitions.md) | done | |
 | 21 | [R5](tasks/R5-pathroot-join-allocation.md) | done | |
-| 22 | [R4](tasks/R4-default-concurrency-product.md) | todo | |
+| 22 | [R4](tasks/R4-default-concurrency-product.md) | skipped | Evidence insufficient for any shape: scattered-write probe found no HDD penalty at product 16, and every alternative needs an invented number — decision question recorded under Persistent notes. |
 | 23 | [B4b](tasks/B4b-remaining-proc-macros.md) | todo | |
 | 24 | [B5](tasks/B5-duplicate-version-edges.md) | todo | |
 | 25 | [B7](tasks/B7-bench-gate-and-profile.md) | todo | |
@@ -111,6 +111,9 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] If a future profile shows non-I/O plan-phase CPU mattering, cache Sources in the scan report and serve estimate + in-place writer from it (guarded by the existing plan fingerprint), and/or add a sorted-offset salvage fast path with a property test against survives (from: R12; disposition: deferred — trigger is a future profile showing non-I/O plan-phase CPU mattering; salvage fast path would need a property test against survives)
 - [follow-up] For the JSON routes, a RawValue envelope could keep retcode-first classification while avoiding the second parse, if those bodies ever grow (from: R12; disposition: deferred — only if route bodies grow materially; retcode-first classification must be preserved)
 - [follow-up] The stale-swap test family is Windows-junction-only; a Unix symlink counterpart for the swapped-ancestor cases would give parity on Unix hosts, where symlinks are unprivileged (from: R5; disposition: accepted — bounded test-only work giving Unix hosts parity on a deliberate security re-check (N3) that currently has zero Unix coverage; bundle with next util-path test touch)
+- [follow-up] Build the repair-level bench: download-heavy fixture on a fragmented multi-file install, HDD vs SSD, varying --jobs/--chunk-window with network-paced fetches — settles both the R4 hazard and the optimal product (from: R4; disposition: unevaluated)
+- [follow-up] If drive detection is ever pursued: spec fallback semantics first (any doubt ⇒ current defaults), add an injection seam so into_ctx tests stay drive-independent, and validate RAID/USB/UNC/junction cases (from: R4; disposition: unevaluated)
+- [follow-up] Minor wording tension: chunk-window help says "Keep 4 on HDD" unqualified while jobs help suggests --chunk-window 1 as an HDD option; README's "HDD writes stay non-contending" at the default product should be re-checked against any future bench before being repeated (from: R4; disposition: unevaluated)
 
 ## Warnings sweeps
 
@@ -150,4 +153,6 @@ Durable technical context only (skip/revert reasons worth keeping, premise corre
 - Fast-resume prepare's second-read error contexts were removed with the redundant reads; decode failures surface only at the validated open, under the same classification.
 - Audio-move byte-compare is stricter than MD5-equality on crafted collisions (safer direction: Different keeps the source); its `Unverifiable` log error no longer names the failing open path (warning fields still carry both paths).
 - R12's salvage/JSON bullets were skipped on re-derived op/alloc counts, not implementer numbers alone; both revisit only on profiling evidence.
+- R4 decision question (open): the shipped 4×4 default (jobs × chunk-window = 16 writers) stands unless a decider chooses otherwise. Evidence: help already warns HDD users to size the product (`--jobs 1-2` or `--chunk-window 1`); a scattered-write probe on an HDD host found product 16 not slower than 1 (41 vs 37 MiB/s, flush-timed) and flat on SSD; seek-penalty detection discriminated correctly on that host but is unproven for RAID/USB/UNC/junction paths and would be invasive. Options: (1) keep 4×4 with documented HDD guidance (implementer's recommendation), (2) commission repair-level HDD-vs-SSD timing across products 16/8/4 on a fragmented install with network pacing, then pick shape + number, (3) direct a specific shape (which dimension) and value anyway, accepting judgment over measurement. Nothing was measured end-to-end (repair wall-clock vs flags); no bench harness exists.
+- R4 premise correction: the chunk window engages only for disjoint staged in-place layouts (ordered-salvage/overlap/temp stay sequential per file), so product 16 is an upper bound, not the typical case; `--jobs` also bounds scan/hash phases, so lowering jobs has effects beyond writes.
 
