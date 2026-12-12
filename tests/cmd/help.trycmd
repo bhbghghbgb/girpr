@@ -40,7 +40,7 @@ Options:
           [default: 4]
 
       --purge-after
-          Delete files not in the live manifest after patching (Collapse files-cleanup parity). Same cleanup as `--purge-before`, only the timing differs
+          Delete files not in the live manifest after patching. Same cleanup as `--purge-before`, only the timing differs
 
       --purge-before
           Same files-cleanup as `--purge-after`, but run before patching (frees space for the repair itself)

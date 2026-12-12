@@ -6,7 +6,8 @@ args in, exit code + `REPORT`/`SUMMARY` stdout lines out, no UI.
 
 Core = **Starward's repair-in-chunk-mode** (version-agnostic, per-file repair that
 writes only the bytes that are wrong, verified local-chunk reuse, a whole-file MD5
-gate) **+ Collapse's extra-file purge** as a pre/post phase.
+gate) **+ Collapse's extra-file purge** as a pre/post phase. The evidence and verdict
+behind that pairing live in [repair findings](docs/girpr/repair-findings-and-verdict.md).
 
 ## Quickstart
 

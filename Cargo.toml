@@ -11,7 +11,7 @@ autotests = false
 # `rust-version` floor: edition 2024 and the stable compiler are the only
 # requirement, so newer language features and library versions are never
 # blocked by an old minimum.
-description = "GI low-disk repair patcher (Starward chunk-repair core + Collapse extra purge)"
+description = "GI low-disk repair patcher (chunk-repair core + extra-file purge)"
 
 [[bin]]
 name = "girpr"

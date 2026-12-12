@@ -186,7 +186,7 @@ pub struct Args {
     )]
     pub chunk_window: Option<usize>,
 
-    /// Delete files not in the live manifest after patching (Collapse files-cleanup parity).
+    /// Delete files not in the live manifest after patching.
     /// Same cleanup as `--purge-before`, only the timing differs.
     #[arg(long)]
     pub purge_after: bool,
