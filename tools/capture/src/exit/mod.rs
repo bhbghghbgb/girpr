@@ -8,9 +8,19 @@
 //! |---|---|
 //! | `0` | artifact complete and every asserted invariant green |
 //! | `1` | usage / configuration error |
-//! | `2` | network or API failure (incl. an unservable `--old-tag`) |
+//! | `2` | network or API failure (incl. an unservable `--old-tag` and a writer
+//! | `io::Error`, via [`crate::failure::write_err`]) |
 //! | `3` | an assertion failed — the artifact is **not** trustworthy |
 //! | `4` | a `--require-class` could not be satisfied |
+//!
+//! Two readings of the table are load-bearing. Exit `0` is not by itself proof:
+//! a `--no-chunk-blobs` capture exits `0` with `result: "incomplete"` and the
+//! checks it could not establish recorded as skipped, so a harness that treats
+//! "exited 0" as "every claim is proven" is wrong about exactly the bundles
+//! that prove least — read `result`, not only the code. And a matrix class the
+//! budget refused (`over_budget`, recorded with its reason) is not a failure
+//! and still exits `0`; `--require-class` is the lever that makes an unmet
+//! class fatal, at `4`.
 //!
 //! Note the deliberate overlap with the repair binary's table: `1`/`2` mean the
 //! same thing in both tools. That is a coincidence of two independently designed

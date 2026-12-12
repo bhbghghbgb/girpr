@@ -126,8 +126,8 @@ no logic of any program, no dependency between programs (docs/gircap/spec.md §2
 
 ### Style constraints (inherited from this repo)
 
-- One writer per channel: the `report` module owns stdout, `logging` owns stderr. The
-  only `println!` is the record emitter.
+- One writer per channel, per the channel contract owned by
+  [the spec §7](spec.md#7-cli): `report` owns stdout, `logging` owns stderr.
 - Structured events only — a value belongs in a field, not in prose.
 - `mod.rs` is a facade re-exporting its children; leaf files each own one concern.
 - Inline `#[cfg(test)]` tests travel with the code they cover; `tests/` drives
@@ -138,11 +138,8 @@ no logic of any program, no dependency between programs (docs/gircap/spec.md §2
 
 ### Output channels
 
-**stdout** is the answer: a stream of `report::Record`s, one per line, the
-terminal one last, or the same records as NDJSON objects under `--output json`.
-**stderr** is the narration, via `tracing`. Neither writes to the other's
-channel, which is what lets `--output json` hand a caller a clean stream with no
-log chatter mixed in.
+The channel contract is owned by [the spec §7 Output section](spec.md#7-cli);
+this plan does not restate it.
 
 ---
 
@@ -186,23 +183,29 @@ any change to it:
   not asserted.
 - **no silently skipped checks** — the expensive whole-capture cases in
   `manual-tests/tests/bundle_shapes.rs` are `#[ignore]`d and run by hand from
-  that standalone package with `cargo nextest run --manifest-path
-  tools/capture/manual-tests/Cargo.toml --run-ignored only`; an ignored case is
-  named, not hidden in the default run. Keeping the target outside the workspace
-  guarantees a normal build, test run or `--all-features` gate does not compile
-  or link that binary.
+  that standalone package (the hand-run commands are in the README's Tests
+  section); an ignored case is named, not hidden in the default run. Keeping
+  the target outside the workspace guarantees a normal build, test run or
+  `--all-features` gate does not compile or link that binary.
 - **no fixture files under `tests/`** — the directory holds only Rust sources,
   and every fixture is generated at test time.
 
 **Cheap enough to gate every commit.** The default run has no sleeps and no
 retry loops — which is the property that makes the suite usable as a gate rather
-than something run occasionally. The runner is `cargo nextest run`, which runs
-**each test in its own process**; plain `cargo test` runs the cases of a binary
-as concurrent threads in one. The suite is safe under both: isolation comes
-from random scratch names, a file-locked shared fixture, thread-local counters
-and explicit child environments, not from the process boundary. Nextest builds
-the mock's world once per test process; `cargo test` shares it within a binary.
-Neither changes what a case asserts.
+than something run occasionally. The runner is `cargo nextest run` (the shared
+defaults are in [`../../.config/nextest.toml`](../../.config/nextest.toml)),
+which runs **each test in its own process**; plain `cargo test` runs the cases
+of a binary as concurrent threads in one. The suite is safe under both:
+isolation comes from random scratch names, a file-locked shared fixture,
+thread-local counters and explicit child environments, not from the process
+boundary. Nextest builds the mock's world once per test process; `cargo test`
+shares it within a binary. Neither changes what a case asserts. No test relies
+on process exit to clean up its state. The HTTP mechanics tests live with the
+mechanics in the `gircap-http` package (`cargo nextest run -p gircap-http`);
+the probe and negative cases, which depend on gircap's own contracts, remain
+in this package. **Doctests are not run**: nextest has no doctest support at
+all, and this crate has none, so nothing is lost. The run commands themselves
+are in the README's Tests section; this section owns the contract behind them.
 
 ### The gate that compares captures, and what it cannot see
 
@@ -227,8 +230,8 @@ instrument for the same question; this plan does not restate either comparison.
 | A future version violates the structural invariants of spec §3.6 (non-gapless chunks, unsorted offsets, folders) | assembly or diff logic silently wrong | they are **assertions** (A11) and recorded per manifest in `decoded.structure`; a violation exits `3`, it does not pass quietly |
 | A matrix class has no candidate | incomplete test matrix | `status:"unavailable"` + reason, run still exits `0`; `--require-class` turns it into exit `4` |
 | a two-sided reuse class can be the most expensive | a default capture is large | `--max-download-bytes`, smallest-first admission, and the exact cost is printed *before* fetching so a run is never a surprise |
-| gzip hurts agent readability | an agent tries to `cat` a `.gz` | the threshold is a flag, every gzipped doc ships a plain `.tsv` sidecar, and `MANIFEST.json → files[].encoding` is authoritative |
-| `flate2` output is not byte-stable across zlib versions | re-running produces a different `manifest.json.gz` | `checksums.json` records the *decompressed* digest for gzipped files, so artifact identity does not depend on the compressor |
+| gzip hurts agent readability | an agent tries to `cat` a `.gz` | owned by [`artifact-schema.md`](artifact-schema.md)'s Compression rule (the threshold flag, the recorded `encoding`, the plain `.tsv` sidecar) |
+| `flate2` output is not byte-stable across zlib versions | re-running produces a different `manifest.json.gz` | owned by the `gircap-hash` crate doc's gzip rule and [`artifact-schema.md`](artifact-schema.md) §15 (the *decompressed* digest), so artifact identity does not depend on the compressor |
 | The tool drifts toward "also do repair" | loses its purpose | assembly exists purely to *prove* the artifact, never to ship a patched game; there is no output path outside `game/` and `expected/` |
 | An audio manifest supplies a capture | `game/` then holds a VO asset the fixture was not designed around | captures record `matching_field`; `game` wins every cost tie, so audio is only reached when the `game` pool has no candidate |
 | A document or field is added and an existing bundle stops verifying | a bundle you already paid for becomes unreadable | a new *field* is additive within a version — a reader must tolerate an unknown field and reject only an unknown `schema_version`. What each version dropped or added, and which fields it made **required**, is owned by [`artifact-schema.md`](artifact-schema.md) §2; what is never acceptable is a **required field that defaults**, because the default is indistinguishable from the real value. |

@@ -829,33 +829,12 @@ the command for checking a bundle without writing anything.
 
 ### Exit codes
 
-| code | meaning |
-|---|---|
-| `0` | the run completed. **Read `result`**: `pass` means every asserted invariant is green, `incomplete` means rows were *skipped* (a `--no-chunk-blobs` bundle) rather than proven |
-| `1` | usage / configuration error |
-| `2` | network or API failure (incl. an unservable `--old-tag`, and a writer `io::Error`) |
-| `3` | an assertion failed — the artifact is **not** trustworthy |
-| `4` | a `--require-class` could not be satisfied |
-
-Codes `3` and `4` are the two that leave a tree behind, and they are the two the
-failure summary marks `artifact_trustworthy=false`. Exit `0` with `result:
-incomplete` is not a pass: a `--no-chunk-blobs` capture provably cannot establish
-A6–A12, A19 or A21–A23, so it exits `0` and records them as skipped; a harness
-that treats "exited 0" as "every claim in this bundle is proven" will be wrong
-about exactly the bundles that prove least.
-
-**A class the budget refused is not a failure, and that is a change worth
-stating.** `--max-download-bytes` can refuse a class the capture cannot afford;
-the matrix records it as `over_budget` with its reason, and the run exits `0`.
-A17 accepts that row, because a matrix that says "a candidate existed and this
-run's budget would not pay for it" is *more* honest than one that fails — and
-the information is not lost: the row's reason, the `SUMMARY` line's
-`captures_over_budget=` and the `budget` block in `diff/matrix.json` all carry
-it. The guard rail is `--require-class`: naming a class makes it fatal, and an
-unmet one is exit `4`. Before this, A17 failed on `over_budget` and the run
-exited `3`, which made a capture that had dropped most of its classes look
-untrustworthy rather than incomplete. The row is a fact about the run; the
-exit code is a verdict on the bundle.
+The exit table is owned by the generating code's doc — the `ExitCode` table in
+[`tools/capture/src/exit/mod.rs`](../../tools/capture/src/exit/mod.rs), whose
+`describe()` strings are what a failure summary carries. This spec does not
+restate the codes or their meanings; the two load-bearing readings of the
+table (`0` with `result: incomplete` is not a pass, and a budget-refused class
+is not a failure) are stated with it there.
 
 ### Environment, parse exits and `SUMMARY` fields
 

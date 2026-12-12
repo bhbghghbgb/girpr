@@ -51,8 +51,7 @@ cargo nextest run -p gircap   # no network
 ```
 
 The HTTP mechanics tests live with the mechanics in the `gircap-http` package
-(`cargo nextest run -p gircap-http`); the probe and negative cases, which depend
-on gircap's own contracts, remain in this package.
+(`cargo nextest run -p gircap-http`).
 
 The whole-capture shape checks are `#[ignore]`d and hand-run. They live in the
 standalone package `tools/capture/manual-tests/`, which is not a workspace
@@ -64,17 +63,10 @@ cargo build -p gircap --bin gircap
 cargo nextest run --manifest-path tools/capture/manual-tests/Cargo.toml --run-ignored only
 ```
 
-Nextest runs **each test in its own process**; plain `cargo test` runs a
-binary's tests as concurrent threads in one process. The suite is deliberately
-safe under both: scratch trees get random names, the shared bundle is published
-under a file lock, walk counters are thread-local, and child processes get their
-test environment explicitly rather than by mutating the parent's. No test relies
-on process exit to clean up its state. The difference is only in how often the
-mock's world is built — once per test process under nextest, shared under
-`cargo test` — not in what any case asserts.
-
-**Doctests are not run**: nextest has no doctest support at all. This crate has
-none, so nothing is lost.
+Why the suite is safe under both runners, and what each gate can and cannot
+see, are owned by
+[the implementation plan's test strategy](../../docs/gircap/implementation.md#3-test-strategy);
+this page keeps only how to run it.
 
 ## Artifact bundles
 

@@ -130,9 +130,11 @@ quietly comparing nothing (`--strict`).
 ### A note on `encoding: gzip`
 
 For a gzipped document, `files[].bytes` and its digests are the
-**decompressed** size and digest, not the `.gz` bytes on disk: the recorded size
-is that of the decompressed payload, and the recorded digest is of the payload,
-not of the compressed file.
+**decompressed** size and digest, not the `.gz` bytes on disk. That rule — and
+the compression decision itself — is owned by
+[`artifact-schema.md` §15](../../../docs/gircap/artifact-schema.md) and the
+gzip rule in the `gircap-hash` crate doc (`tools/capture/hash/src/lib.rs`);
+this note keeps only what it means for the differ.
 
 So the compressed bytes are **not** part of the recorded contract at all, and
 comparing `.gz` payloads decompressed is the right granularity. If a change ever
