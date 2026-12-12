@@ -17,3 +17,15 @@ serde_json = "1.0.154"
 # Standalone: a separate workspace root, so the repository's
 # `--all-features` gate cannot compile or link the hand-run test target.
 [workspace]
+
+# This package is its own workspace root, so the repository's test
+# profile does not apply to a `--manifest-path` run; carry the same
+# settings here. Matching settings mean matching fingerprints in the
+# shared target directory, so dependencies the workspace test build
+# already produced are reused instead of recompiled under the standalone
+# defaults, and incremental artifacts stay off for the same disk bound
+# the workspace profile states.
+[profile.test]
+debug = 0
+codegen-units = 4
+incremental = false
