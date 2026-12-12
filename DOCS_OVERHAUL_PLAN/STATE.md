@@ -40,7 +40,7 @@ the research report; both are deleted at the end.
 | 11 | [T11](tasks/T11-gircap-differ-tools.md) | done | CP9 review: sound, one contained reviewer fix |
 | 12 | [T12](tasks/T12-girsync-readme.md) | done | CP10 review: sound, one contained reviewer fix |
 | 13 | [T13](tasks/T13-girsync-design-cachejson.md) | done | CP11 review: sound as landed |
-| 14 | [T14](tasks/T14-research-freeze.md) | todo | |
+| 14 | [T14](tasks/T14-research-freeze.md) | pending review | |
 | 15 | [T15](tasks/T15-fixtures-io-profile.md) | todo | |
 | 16 | [T16](tasks/T16-reference-citations.md) | todo | |
 | 17 | [T17](tasks/T17-crate-headers-manifests.md) | todo | |
@@ -139,6 +139,7 @@ follow-ups to prevent run-away.
 - [follow-up] Fix the sync manifest comment likewise crediting the cache with tempfile working names, in the same comment pass (from: CP10; disposition: unevaluated).
 - [follow-up] Thread --force through cache-json publish so mid-import destinations survive without it (behavior change, out of docs scope) (from: T13; disposition: deferred — needs a product decision, not a docs fix).
 - [follow-up] Pointer pass over the cache open/retain retention comments still restating bound semantics (from: T13; disposition: accepted — deferred follow-up; keep unique held-lock rationale while pointing).
+- [follow-up] Dispose of the three kept notes-short summaries (fold their unique numbers into surviving notes, or accept losing them) (from: T14; disposition: unevaluated).
 
 ## Persistent notes
 
