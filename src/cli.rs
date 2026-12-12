@@ -71,10 +71,10 @@ pub const MAX_CHUNK_WINDOW: usize = 16;
 fn chunk_window_help() -> String {
     format!(
         "Max concurrent chunk WRITES inside one file (default {CHUNK_FETCH_WINDOW}, \
-         max {MAX_CHUNK_WINDOW}). Keep {CHUNK_FETCH_WINDOW} on HDD: overlapping \
-         writes contend for the same disk, and writes across files multiply this \
-         one — peak in-flight writes can reach --jobs × --chunk-window, so size \
-         that product on HDD. Wider windows overlap more decode and network work \
+         max {MAX_CHUNK_WINDOW}). On HDD size the --jobs × --chunk-window product, \
+         not this flag alone: overlapping writes contend for the same disk, and \
+         writes across files multiply this one — peak in-flight writes can reach \
+         --jobs × --chunk-window. Wider windows overlap more decode and network work \
          on SSD. Values above {MAX_CHUNK_WINDOW} are a usage error."
     )
 }

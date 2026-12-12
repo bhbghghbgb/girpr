@@ -35,7 +35,7 @@ Options:
           [alias: --io-threads]
 
       --chunk-window <CHUNK_WINDOW>
-          Max concurrent chunk WRITES inside one file (default 4, max 16). Keep 4 on HDD: overlapping writes contend for the same disk, and writes across files multiply this one — peak in-flight writes can reach --jobs × --chunk-window, so size that product on HDD. Wider windows overlap more decode and network work on SSD. Values above 16 are a usage error.
+          Max concurrent chunk WRITES inside one file (default 4, max 16). On HDD size the --jobs × --chunk-window product, not this flag alone: overlapping writes contend for the same disk, and writes across files multiply this one — peak in-flight writes can reach --jobs × --chunk-window. Wider windows overlap more decode and network work on SSD. Values above 16 are a usage error.
           
           [default: 4]
 
