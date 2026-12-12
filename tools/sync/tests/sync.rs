@@ -1175,8 +1175,7 @@ fn a_case_only_difference_in_content_is_copied_not_merely_renamed() {
 
     // The dry run must plan the copy, so the failure is visible before it is
     // committed to disk.
-    let mut dry = sync(src.clone(), dst.clone());
-    dry.common.test_cache = TestCacheBackend::Memory;
+    let mut dry = sync_mem(src.clone(), dst.clone());
     dry.common.set_case_sensitive(false);
     dry.common.dry_run = true;
     assert_eq!(cmd_sync(dry, &log()).unwrap(), 0);
@@ -1186,8 +1185,7 @@ fn a_case_only_difference_in_content_is_copied_not_merely_renamed() {
         "a dry run copies nothing"
     );
 
-    let mut real = sync(src.clone(), dst.clone());
-    real.common.test_cache = TestCacheBackend::Memory;
+    let mut real = sync_mem(src.clone(), dst.clone());
     real.common.set_case_sensitive(false);
     assert_eq!(cmd_sync(real, &log()).unwrap(), 0);
 
@@ -2133,8 +2131,7 @@ fn run_sync_renames_a_case_only_directory_before_its_children() {
     wfile(&dst, "dir/file.txt", b"payload");
     sync_mtime(&src.join("Dir/file.txt"), &dst.join("dir/file.txt"));
 
-    let mut o = sync(src.clone(), dst.clone());
-    o.common.test_cache = TestCacheBackend::Memory;
+    let mut o = sync_mem(src.clone(), dst.clone());
     // The setter, not the field: the filter caches the options it matches with,
     // and the case mode is one of them, so assigning the field alone would leave
     // the filter matching under the old mode.
