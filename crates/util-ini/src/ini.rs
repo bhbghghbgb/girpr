@@ -546,13 +546,23 @@ fn ensure_general(sections: &mut Vec<SectionOut>) -> usize {
 /// only recognises column-zero comments and treats a keyless line as the
 /// start of a multi-line key, so this keeps the old fail-closed shape while
 /// leaving section/key/value tokenisation to the library.
+///
+/// One kept line needs more than filtering: a value ending in an unpaired
+/// backslash would make the library treat the newline as a continuation and
+/// swallow the next kept line — a key, or even a whole section header —
+/// into the value, dropping the backslash. A trailing space after the
+/// backslash keeps it ordinary value text (the library trims it back off a
+/// standard value), so the backslash survives verbatim and the next kept
+/// line parses on its own. The last kept line is left alone: with nothing
+/// after it, the library's end-of-stream handling of a trailing backslash
+/// is the behaviour to keep.
 fn strip_ignored_lines(text: &str) -> String {
     // A leading BOM is an encoding marker, not part of the first line:
     // U+FEFF is not whitespace, so without this a BOM'd `[section]` header
     // is not recognised as one and its keys land in the previous section
     // (and a BOM'd first key keeps the BOM glued to its name).
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut kept = String::with_capacity(text.len());
+    let mut kept_lines: Vec<&str> = Vec::new();
     for line in text.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with(';') || trimmed.starts_with('#') {
@@ -561,8 +571,7 @@ fn strip_ignored_lines(text: &str) -> String {
         if trimmed.starts_with('[') && trimmed.ends_with(']') {
             // An empty `[]` header is ignored by the launcher's loader too.
             if trimmed.len() > 2 {
-                kept.push_str(line);
-                kept.push('\n');
+                kept_lines.push(line);
             }
             continue;
         }
@@ -575,8 +584,7 @@ fn strip_ignored_lines(text: &str) -> String {
             if let Some(comment) = trimmed.find([';', '#']) {
                 let header = trimmed[..comment].trim_end();
                 if header.len() > 2 && header.ends_with(']') {
-                    kept.push_str(header);
-                    kept.push('\n');
+                    kept_lines.push(header);
                     continue;
                 }
             }
@@ -587,10 +595,26 @@ fn strip_ignored_lines(text: &str) -> String {
         if key.trim_end().is_empty() {
             continue;
         }
+        kept_lines.push(line);
+    }
+    let mut kept = String::with_capacity(text.len());
+    let last = kept_lines.len().saturating_sub(1);
+    for (index, line) in kept_lines.iter().enumerate() {
         kept.push_str(line);
+        if index < last && ends_with_unpaired_backslash(line) {
+            kept.push(' ');
+        }
         kept.push('\n');
     }
     kept
+}
+
+/// Whether the line ends in an odd number of backslashes. In the library's
+/// no-escape value scan, backslashes pair up as ordinary text and only an
+/// unpaired final one — odd trailing count — escapes the newline into a
+/// line continuation; an even count already ends the value cleanly.
+fn ends_with_unpaired_backslash(line: &str) -> bool {
+    line.bytes().rev().take_while(|byte| *byte == b'\\').count() % 2 == 1
 }
 
 /// Load the existing text with `rust-ini` owning tokenisation and duplicate
@@ -2089,12 +2113,13 @@ mod tests {
         assert!(!text.contains("\nkey="), "{text}");
     }
 
-    /// A value ending in a single backslash continues onto the next kept
-    /// line verbatim — the next key line becomes part of this value — while
-    /// a doubled backslash at end of line does not continue, and a lone
-    /// trailing backslash at end of file is dropped.
+    /// A value ending in a single backslash keeps that backslash verbatim
+    /// and does not swallow the next kept line into the value: the next key
+    /// stays its own line. A doubled backslash at end of line already kept
+    /// both characters and stays that way, and a lone trailing backslash at
+    /// end of file is still dropped.
     #[test]
-    fn config_bump_continues_a_value_ending_in_a_single_backslash() {
+    fn config_bump_keeps_a_value_ending_in_a_single_backslash_intact() {
         let dir = girpr_tempdir::TempDir::new("girpr_test_cfg", "backslash_continuation");
         std::fs::write(
             dir.join("config.ini"),
@@ -2103,9 +2128,43 @@ mod tests {
         .unwrap();
         write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
         let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
-        assert!(text.contains("path=C:\\gameskey=v\n"), "{text}");
-        assert!(!text.contains("\nkey=v"), "{text}");
+        assert!(text.contains("path=C:\\games\\\n"), "{text}");
+        assert!(text.contains("\nkey=v\n"), "{text}");
         assert!(text.contains("other=1\n"), "{text}");
+
+        // An odd trailing count above one behaves the same way: the paired
+        // backslashes stay paired, the unpaired final one is kept verbatim,
+        // and the next key is intact.
+        std::fs::write(dir.join("config.ini"), "[General]\na=one\\\\\\\nb=two\n").unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
+        assert!(text.contains("a=one\\\\\\\n"), "{text}");
+        assert!(text.contains("b=two\n"), "{text}");
+
+        // Lines the pre-pass drops between the value and the next key do not
+        // change that: the next kept line is the one that stays intact.
+        std::fs::write(
+            dir.join("config.ini"),
+            "[General]\npath=C:\\games\\\n; a note\n\nkey=v\n",
+        )
+        .unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
+        assert!(text.contains("path=C:\\games\\\n"), "{text}");
+        assert!(text.contains("\nkey=v\n"), "{text}");
+
+        // CRLF endings are the same case: the rewrite is LF and the value
+        // keeps its single trailing backslash.
+        std::fs::write(
+            dir.join("config.ini"),
+            "[General]\r\npath=C:\\games\\\r\nkey=v\r\n",
+        )
+        .unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
+        assert!(text.contains("path=C:\\games\\\n"), "{text}");
+        assert!(text.contains("\nkey=v\n"), "{text}");
+        assert!(!text.contains('\r'), "{text}");
 
         std::fs::write(dir.join("config.ini"), "[General]\na=one\\\\\nb=two\n").unwrap();
         write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
@@ -2118,6 +2177,28 @@ mod tests {
         let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         assert!(text.contains("a=one\n"), "{text}");
         assert!(!text.contains("a=one\\"), "{text}");
+    }
+
+    /// The line a trailing backslash would swallow can be a section header:
+    /// the header still opens its section and its key stays under it.
+    #[test]
+    fn config_bump_keeps_a_trailing_backslash_from_swallowing_a_section_header() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_cfg", "backslash_section_header");
+        std::fs::write(
+            dir.join("config.ini"),
+            "[General]\npath=C:\\games\\\n[Launcher]\nlog_level=3\n",
+        )
+        .unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
+        assert!(text.contains("path=C:\\games\\\n"), "{text}");
+        assert_eq!(text.matches("[Launcher]").count(), 1, "{text}");
+        let launcher_at = text.find("[Launcher]").unwrap();
+        let log_at = text.find("log_level=3").unwrap();
+        assert!(
+            log_at > launcher_at,
+            "log_level stays in [Launcher], after its header: {text}"
+        );
     }
 
     /// CR-only and CRLF line endings both parse; the rewrite is LF.
