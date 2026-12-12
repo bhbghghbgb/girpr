@@ -1323,7 +1323,6 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "percent-encoding",
- "strum",
 ]
 
 [[package]]

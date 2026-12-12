@@ -20,9 +20,6 @@ clap = ["dep:clap"]
 
 [dependencies]
 clap = { workspace = true, features = ["derive"], optional = true }
-# Owns the region id spellings once: `Display`, iteration and the const
-# `as_str` seam all come from the same `serialize` attributes. No serde.
-strum = { workspace = true, features = ["derive"] }
 # Owns the exact byte table that spells HYP/Sophon query values. Both programs
 # already depend on this locked crate directly; holding the table in this value
 # leaf keeps their request URLs from drifting apart.
