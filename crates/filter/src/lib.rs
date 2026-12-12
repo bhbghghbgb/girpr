@@ -987,4 +987,308 @@ mod tests {
             assert!(msg.contains("'..' component"), "{glob}: {msg}");
         }
     }
+
+    /// The underlying parser's refusal wording is part of the diagnostic a
+    /// user sees for a bad `--include`/`--exclude`, after the `bad glob`
+    /// context naming the pattern as written. Pin each refusal shape
+    /// exactly, so a change in that wording is a deliberate test change.
+    #[test]
+    fn syntax_errors_keep_their_wording_after_the_bad_glob_context() {
+        for (glob, expected) in [
+            (
+                "[",
+                "bad glob '[': error parsing glob '[': unclosed character \
+                 class; missing ']'",
+            ),
+            (
+                "a[",
+                "bad glob 'a[': error parsing glob 'a[': unclosed character \
+                 class; missing ']'",
+            ),
+            (
+                "[]",
+                "bad glob '[]': error parsing glob '[]': unclosed character \
+                 class; missing ']'",
+            ),
+            (
+                "{a",
+                "bad glob '{a': error parsing glob '{a': unclosed alternate \
+                 group; missing '}' (maybe escape '{' with '[{]'?)",
+            ),
+            (
+                "{{a,b}",
+                "bad glob '{{a,b}': error parsing glob '{{a,b}': unclosed \
+                 alternate group; missing '}' (maybe escape '{' with '[{]'?)",
+            ),
+            (
+                "a}",
+                "bad glob 'a}': error parsing glob 'a}': unopened alternate \
+                 group; missing '{' (maybe escape '}' with '[}]'?)",
+            ),
+            (
+                "{a,b}}",
+                "bad glob '{a,b}}': error parsing glob '{a,b}}': unopened \
+                 alternate group; missing '{' (maybe escape '}' with '[}]'?)",
+            ),
+            (
+                "[z-a]",
+                "bad glob '[z-a]': error parsing glob '[z-a]': invalid \
+                 range; 'z' > 'a'",
+            ),
+            (
+                "[b-a]",
+                "bad glob '[b-a]': error parsing glob '[b-a]': invalid \
+                 range; 'b' > 'a'",
+            ),
+            (
+                "[a-\\]",
+                "bad glob '[a-\\]': error parsing glob '[a-\\]': invalid \
+                 range; 'a' > '\\'",
+            ),
+            (
+                "\\",
+                "bad glob '\\': error parsing glob '\\': dangling '\\'",
+            ),
+            (
+                "x\\",
+                "bad glob 'x\\': error parsing glob 'x\\': dangling '\\'",
+            ),
+        ] {
+            let err = compile(&[glob.to_string()], Backslash::Escape).unwrap_err();
+            assert_eq!(format!("{err:#}"), expected, "glob {glob:?}");
+        }
+        // The context names the pattern as written, while the underlying
+        // message names the normalized spelling the matcher was built from.
+        let err = compile(&["./game[".to_string()], Backslash::Separator).unwrap_err();
+        assert_eq!(
+            format!("{err:#}"),
+            "bad glob './game[': error parsing glob 'game[': unclosed \
+             character class; missing ']'"
+        );
+    }
+
+    /// `?` and a character class each match exactly one byte, and that byte
+    /// may be the `/` separator: matching is byte-wise under
+    /// `literal_separator(false)`, so a non-ASCII character (more than one
+    /// byte in UTF-8) needs one `?` per byte and no class can match it.
+    #[test]
+    fn a_question_mark_is_one_byte_and_the_separator_is_a_byte_too() {
+        let patterns = compiled(&["a?b"], Backslash::Escape);
+        assert!(matches_any(&patterns, "a/b", true));
+        assert!(matches_any(&patterns, "axb", true));
+        assert!(!matches_any(&patterns, "ab", true));
+
+        let one = compiled(&["?"], Backslash::Escape);
+        assert!(matches_any(&one, "/", true));
+        assert!(matches_any(&one, "a", true));
+        assert!(!matches_any(&one, "", true));
+        assert!(!matches_any(&one, "é", true), "é is two bytes");
+
+        let two = compiled(&["??"], Backslash::Escape);
+        assert!(matches_any(&two, "é", true));
+        assert!(!matches_any(&two, "a", true));
+
+        let patterns = compiled(&["a??b"], Backslash::Escape);
+        assert!(matches_any(&patterns, "aéb", true));
+
+        let class = compiled(&["[é]"], Backslash::Escape);
+        assert!(!matches_any(&class, "é", true), "a class is one byte");
+        assert!(!matches_any(&class, "É", true));
+    }
+
+    /// Case-insensitive matching folds ASCII letters only: bytes above
+    /// ASCII compare exactly, in literals and in classes alike, so `é`
+    /// never matches `É` and no multi-byte fold (`ß`/`ss`, `ſ`/`s`, the
+    /// Kelvin sign) is applied.
+    #[test]
+    fn case_insensitive_folding_is_ascii_only() {
+        for (glob, hit, misses) in [
+            ("k", "K", &["\u{212a}"][..]),
+            ("s", "S", &["\u{017f}"][..]),
+            ("é", "é", &["É"][..]),
+            ("É", "É", &["é"][..]),
+            ("σ", "σ", &["Σ", "ς"][..]),
+            ("Σ", "Σ", &["σ", "ς"][..]),
+            ("ß", "ß", &["\u{1e9e}", "ss"][..]),
+            ("ss", "SS", &["ß"][..]),
+        ] {
+            let patterns = compiled(&[glob], Backslash::Escape);
+            assert!(
+                matches_any(&patterns, hit, false),
+                "{glob:?} must match {hit:?} case-insensitively"
+            );
+            for miss in misses {
+                assert!(
+                    !matches_any(&patterns, miss, false),
+                    "{glob:?} must not fold onto {miss:?}"
+                );
+            }
+        }
+        let lower = compiled(&["[a-z]"], Backslash::Escape);
+        assert!(matches_any(&lower, "A", false));
+        let upper = compiled(&["[A-Z]"], Backslash::Escape);
+        assert!(matches_any(&upper, "a", false));
+        // The sensitive mode folds nothing at all.
+        let patterns = compiled(&["k"], Backslash::Escape);
+        assert!(!matches_any(&patterns, "K", true));
+    }
+
+    /// POSIX classes inside `[...]` are class members like any other, and
+    /// both `!` and `^` negate a class — including a class holding nothing
+    /// but a POSIX class. A POSIX class beside ordinary members unions
+    /// with them.
+    #[test]
+    fn posix_classes_and_both_negation_spellings_match() {
+        for backslash in [Backslash::Separator, Backslash::Escape] {
+            for (glob, hits, misses) in [
+                ("[[:alpha:]]", &["a", "Z"][..], &["5", "."][..]),
+                ("[[:digit:]]", &["5"][..], &["a"][..]),
+                ("[[:alnum:]]", &["a", "5"][..], &["."][..]),
+                ("[[:space:]]", &[" ", "\t"][..], &["a"][..]),
+                ("[[:punct:]]", &["."][..], &["a", "5"][..]),
+                ("[![:alpha:]]", &["5", ".", "/"][..], &["a"][..]),
+                ("[^[:alpha:]]", &["5", ".", "/"][..], &["a"][..]),
+                ("[^a-z]", &["A", "5"][..], &["a"][..]),
+                ("[a[:digit:]]", &["a", "5"][..], &["b"][..]),
+                ("[[:digit:]x]", &["5", "x"][..], &["a"][..]),
+            ] {
+                let patterns = compiled(&[glob], backslash);
+                for hit in hits {
+                    assert!(
+                        matches_any(&patterns, hit, true),
+                        "{glob:?} ({backslash:?}) must match {hit:?}"
+                    );
+                }
+                for miss in misses {
+                    assert!(
+                        !matches_any(&patterns, miss, true),
+                        "{glob:?} ({backslash:?}) must not match {miss:?}"
+                    );
+                }
+            }
+        }
+        // Inside a class a backslash is a range endpoint, not an escape:
+        // `[a\-z]` is the range from `\` to `z`, so `-` itself is not a
+        // member but the letters and punctuation in between are.
+        let patterns = compiled(&["[a\\-z]"], Backslash::Escape);
+        for hit in ["a", "k", "z", "]", "^"] {
+            assert!(
+                matches_any(&patterns, hit, true),
+                "[a\\-z] must match {hit:?}"
+            );
+        }
+        assert!(!matches_any(&patterns, "-", true));
+        // A `-` between two ranges is a member of the second range's span
+        // spelling: `[a-c-e]` covers a-e without covering `-` or `f`, and
+        // `[--/]` is the range from `-` to `/`.
+        let patterns = compiled(&["[a-c-e]"], Backslash::Escape);
+        for hit in ["a", "b", "c", "d", "e"] {
+            assert!(
+                matches_any(&patterns, hit, true),
+                "[a-c-e] must match {hit:?}"
+            );
+        }
+        assert!(!matches_any(&patterns, "-", true));
+        assert!(!matches_any(&patterns, "f", true));
+        let patterns = compiled(&["[--/]"], Backslash::Escape);
+        for hit in ["-", ".", "/"] {
+            assert!(
+                matches_any(&patterns, hit, true),
+                "[--/] must match {hit:?}"
+            );
+        }
+        assert!(!matches_any(&patterns, "0", true));
+    }
+
+    /// In escape mode `\` makes the next metacharacter a literal — except
+    /// that an escaped `{` leaves its `}` unopened, which is an error, so
+    /// the brace characters are matched through classes instead.
+    #[test]
+    fn escapes_make_metacharacters_literal() {
+        for (glob, hit, miss) in [
+            ("\\*", "*", "a"),
+            ("\\?", "?", "a"),
+            ("a\\?b", "a?b", "axb"),
+            ("\\a", "a", "\\a"),
+            ("\\}x", "}x", "x"),
+        ] {
+            let patterns = compiled(&[glob], Backslash::Escape);
+            assert!(
+                matches_any(&patterns, hit, true),
+                "{glob:?} must match {hit:?}"
+            );
+            assert!(
+                !matches_any(&patterns, miss, true),
+                "{glob:?} must not match {miss:?}"
+            );
+        }
+        let patterns = compiled(&["*\\**"], Backslash::Escape);
+        assert!(matches_any(&patterns, "a*b", true));
+        assert!(matches_any(&patterns, "*x*", true));
+        assert!(!matches_any(&patterns, "ab", true));
+        let patterns = compiled(&["[{]a[}]"], Backslash::Escape);
+        assert!(matches_any(&patterns, "{a}", true));
+
+        let err = compile(&["\\{a,b}".to_string()], Backslash::Escape).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("unopened alternate group"),
+            "{err:#}"
+        );
+    }
+
+    /// Adjacent alternates multiply out, a one-alternate group is the
+    /// alternate itself, an escaped comma stays inside its alternate, and
+    /// a `**` component may stand for zero directories.
+    #[test]
+    fn alternates_multiply_out_and_double_star_may_match_no_directory() {
+        let patterns = compiled(&["{a,b}{c,d}"], Backslash::Escape);
+        for hit in ["ac", "ad", "bc", "bd"] {
+            assert!(
+                matches_any(&patterns, hit, true),
+                "{{a,b}}{{c,d}} must match {hit}"
+            );
+        }
+        assert!(!matches_any(&patterns, "ab", true));
+
+        let patterns = compiled(&["{a}", "{{a}}"], Backslash::Escape);
+        assert!(matches_any(&patterns[..1], "a", true));
+        assert!(matches_any(&patterns[1..], "a", true));
+
+        let patterns = compiled(&["x{a,b}y"], Backslash::Escape);
+        assert!(matches_any(&patterns, "xay", true));
+        assert!(matches_any(&patterns, "xby", true));
+        assert!(!matches_any(&patterns, "xy", true));
+
+        let patterns = compiled(&["{a\\,b,c}"], Backslash::Escape);
+        assert!(matches_any(&patterns, "a,b", true));
+        assert!(matches_any(&patterns, "c", true));
+        assert!(!matches_any(&patterns, "b", true));
+
+        let patterns = compiled(&["a/**/b"], Backslash::Escape);
+        for hit in ["a/b", "a/x/b", "a/x/y/b"] {
+            assert!(matches_any(&patterns, hit, true), "a/**/b must match {hit}");
+        }
+        assert!(!matches_any(&patterns, "a/x", true));
+        let patterns = compiled(&["**/b"], Backslash::Escape);
+        assert!(matches_any(&patterns, "b", true));
+        assert!(matches_any(&patterns, "x/b", true));
+    }
+
+    /// A subtree pattern built on `**` covers everything under the
+    /// directory but not the directory itself: the added `glob/**`
+    /// spelling still needs the separator, unlike a plain directory glob
+    /// whose subtree form covers the directory and all under it.
+    #[test]
+    fn a_double_star_subtree_pattern_does_not_cover_the_directory_itself() {
+        let patterns = compiled(&["a/**"], Backslash::Escape);
+        assert!(!matches_any(&patterns, "a", true));
+        assert!(!any_matches_or_ancestor(&patterns, "a", true));
+        assert!(matches_any(&patterns, "a/b", true));
+        assert!(any_matches_or_ancestor(&patterns, "a/b/c", true));
+
+        let patterns = compiled(&["a"], Backslash::Escape);
+        assert!(any_matches_or_ancestor(&patterns, "a", true));
+        assert!(any_matches_or_ancestor(&patterns, "a/b/c", true));
+        assert!(!any_matches_or_ancestor(&patterns, "ab", true));
+    }
 }
