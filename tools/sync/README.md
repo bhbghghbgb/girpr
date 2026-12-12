@@ -75,7 +75,7 @@ rendered by `--output` (see "Output" below). **stderr** is the narration:
 a JSON log file. `logging.rs` owns stderr and `report/` owns stdout; neither
 writes to the other's, which is what lets `--output json` hand a caller a clean
 stream of JSON records with no log chatter mixed in. The only `println!` in the
-program is `Report::emit`; the benchmark under `benches/` is a separate binary
+program is `Report::emit`; the benchmark under `tools/sync/bench/benches/` is a separate binary
 and prints its own numbers. The raw stderr writes are the few that are not
 diagnostics at all — the `WARN` lines the log policy raises before a subscriber
 exists, and the log file's path when the caller named one.
@@ -1467,7 +1467,7 @@ the hook value it wants.
 | `fail_rename_step2: <rel>` | the same rename fails after step 1, so the entry is in the temporary |
 | `gate_copy: <wait>:<on>` | the copy of `<wait>` does not begin until the copy of `<on>` has **failed** |
 | `gate_release: Arc<GateRelease>` | a caller-held latch the same gate also waits on; releasing it lets the waiting copy proceed without `<on>` failing, for a run a test keeps in flight while work outside it completes |
-| `heartbeat_entries: <n>` | lowers the walk's heartbeat period so a small fixture can trip the `scan progress: walk` event; unset leaves the production period of 2,000 in place |
+| `heartbeat_entries: <n>` | lowers the walk's heartbeat period so a small fixture can trip the `scan progress: walk` event; unset leaves the production period (`HEARTBEAT_ENTRIES` in `src/scan.rs`) in place |
 | `commit: CommitLimits { max_ops, max_bytes, max_interval }` | the copy phase's cache commits at the injected thresholds instead of the production constants; a test that needs a commit policy elsewhere passes its limits to `begin_write_with` directly |
 
 There is no durability hook: every cache commit is
@@ -1529,13 +1529,21 @@ binary reads no hook variable, so they open the real cache file.
 
 ### Benchmarks
 
-A small harness walks several tree shapes — **many tiny files**, **few large
-files**, **deep nesting** — and prints the elapsed time and a throughput
-number for each:
+The harness is criterion, in the standalone `girsync-bench` package at
+`tools/sync/bench/` (`benches/tree_shapes.rs`, `harness = false`; its own
+workspace root, so a workspace command does not build it — name the manifest
+explicitly). It measures two routines over three tree shapes — **many tiny
+files**, **few large files**, **deep nesting**: `walk` (one capped traversal,
+`walk_live` at the `WALK_DEPTH` constant) with throughput in walked files and
+tree bytes, and `hash` (one representative file per shape) with throughput in
+bytes per second. Criterion owns warm-up, statistics and baseline
+comparison; fixture construction is `iter_batched` setup, outside the
+measured region, so only the walk or the hash is timed. The deep shape's
+chain is deeper than `WALK_DEPTH`, so its walked-file throughput counts only
+the levels the capped walk reaches.
 
 ```text
 cargo bench --manifest-path tools/sync/bench/Cargo.toml --bench tree_shapes
-GIRSYNC_BENCH_SCALE=4 cargo bench --manifest-path tools/sync/bench/Cargo.toml --bench tree_shapes
 ```
 
 On PowerShell the scale is an environment variable:
@@ -1545,18 +1553,12 @@ $env:GIRSYNC_BENCH_SCALE = 4
 cargo bench --manifest-path tools/sync/bench/Cargo.toml --bench tree_shapes
 ```
 
-It is a **local measurement aid, not a gate**: it prints numbers and asserts
-nothing about them, so a slow disk is not a failure, nothing in CI runs it,
-and no timing threshold exists anywhere in it. `GIRSYNC_BENCH_SCALE`
-multiplies the fixture size (default `1`, and a value that is not a positive
-whole number is read as `1`); the tree is built in a scratch directory and
-removed when the run ends, so nothing is left behind.
-
-Each shape's line carries the walk's own counts beside the fixture's:
-`files` and `bytes` are what the walk saw — the files' sizes, not the
-directory's size on disk — while `fixture_files` and `fixture_bytes` are what
-the tree holds. The two differ for the deep shape, whose chain is deeper
-than the walk's depth cap.
+It is a **local measurement aid, not a gate**: criterion asserts no timing
+bound, so a slow disk is not a failure, nothing in CI runs it, and no timing
+threshold exists anywhere in it. `GIRSYNC_BENCH_SCALE` multiplies the fixture
+size (default `1`, and a value that is not a positive whole number is read as
+`1`); each tree is built in its own scratch directory and removed when the
+fixture goes out of scope, so nothing is left behind.
 
 ## Cost model
 
