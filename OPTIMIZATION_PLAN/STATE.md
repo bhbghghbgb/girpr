@@ -31,7 +31,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 21 | [R5](tasks/R5-pathroot-join-allocation.md) | done | |
 | 22 | [R4](tasks/R4-default-concurrency-product.md) | skipped | Evidence insufficient for any shape: scattered-write probe found no HDD penalty at product 16, and every alternative needs an invented number — decision question recorded under Persistent notes. |
 | 23 | [B4b](tasks/B4b-remaining-proc-macros.md) | pending review | |
-| 24 | [B5](tasks/B5-duplicate-version-edges.md) | todo | |
+| 24 | [B5](tasks/B5-duplicate-version-edges.md) | pending review | |
 | 25 | [B7](tasks/B7-bench-gate-and-profile.md) | todo | |
 | 26 | [B9](tasks/B9-small-fry-manifest-trims.md) | todo | |
 | 27 | [B10](tasks/B10-feature-unification-trial.md) | todo | |
@@ -116,6 +116,8 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] Minor wording tension: chunk-window help says "Keep 4 on HDD" unqualified while jobs help suggests --chunk-window 1 as an HDD option; README's "HDD writes stay non-contending" at the default product should be re-checked against any future bench before being repeated (from: R4; disposition: accepted — bundled with the next help/README touch; the tension is verified in current text and a wording fix needs no invented number, but the README claim must be re-checked against the repair-level bench before being repeated)
 - [follow-up] Scope a separate removal of the prost runtime derive feature (hand-written Message impls for the generated and dispatch types, with wire-format byte tests) — the only remaining syn-2 parent in the girpr graph and the real blocker for syn-major elimination (from: B4b; disposition: unevaluated)
 - [follow-up] Revisit the async-join thiserror hand impl only if the cobs/tracing-appender thiserror edges ever leave the shipped graph; until then it buys nothing (from: B4b; disposition: unevaluated)
+- [follow-up] Measure the release binary size delta from the eight crates removed by the backoff hand-roll if a size figure is wanted for the record (from: B5; disposition: unevaluated)
+- [follow-up] The sole shipped hashbrown (0.14 via rust-ini→ordered-multimap) and the syn 2/3 split via prost-derive remain upstream-shaped items for their own vehicles, not standalone tasks (from: B5; disposition: unevaluated)
 
 ## Warnings sweeps
 
