@@ -32,7 +32,7 @@ the end.
 |---|---|---|---|
 | 1 | [T01](tasks/T01-gate-command-shape.md) | done |  |
 | 2 | [T02](tasks/T02-shared-target-dir.md) | done |  |
-| 3 | [T03](tasks/T03-girsync-mem-backend-audit.md) | todo |  |
+| 3 | [T03](tasks/T03-girsync-mem-backend-audit.md) | pending review |  |
 | 4 | [T04](tasks/T04-girsync-publish-flush.md) | todo | conditional on T03 exposure + measurement |
 | 5 | [T05](tasks/T05-fixture-redb-durability.md) | todo |  |
 | 6 | [T06](tasks/T06-target-copy-cleanup-wiring.md) | todo |  |
@@ -100,6 +100,11 @@ and at any time run-away is suspected.
 - [follow-up] Drop vestigial private-target ignore lines once outside-tree launches are treated as unsupported (from: T02; disposition: rejected — zero-cost guard against staging a recreated private tree)
 - [follow-up] Note criterion output now living under the shared target directory in the bench docs if tidy-up expectations matter (from: T02; disposition: rejected — premise stale for documented launches, nothing to correct)
 - [follow-up] Revisit pointing the I/O-profile tools at the shared target root if their sweep tooling is ever reworked (from: T02; disposition: deferred — revisit only alongside an actual tooling rework)
+
+- [follow-up] Correct test-support documentation that lists suites as keeping the file backend inaccurately (from: T03; disposition: unevaluated)
+- [follow-up] Correct girsync suite headers that overstate real-cache usage after the memory conversions (from: T03; disposition: unevaluated)
+- [follow-up] Pin the memory backend in the stat-trust logged update case (from: T03; disposition: unevaluated)
+- [follow-up] Respell an output-suite compare call to its memory variant (from: T03; disposition: unevaluated)
 
 ## Persistent notes
 
