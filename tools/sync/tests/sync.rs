@@ -416,12 +416,12 @@ fn run_sync_rejects_bad_inputs() {
     wfile(&dst, "a.txt", b"x");
 
     // src == dst
-    let mut o = sync_mem(src.clone(), src.clone());
+    let o = sync_mem(src.clone(), src.clone());
     assert!(cmd_sync(o, &log()).is_err());
 
     // record inputs are compare-only
     cmd_update(update_mem(src.clone()), &log()).unwrap();
-    let mut o = sync_mem(src.join(CACHE_PREFIX), dst.clone());
+    let o = sync_mem(src.join(CACHE_PREFIX), dst.clone());
     assert!(cmd_sync(o, &log()).is_err());
 
     // A zero thread count has no equivalent to assert at this layer: `SyncOpts`
@@ -685,7 +685,7 @@ fn run_sync_resolves_type_conflicts() {
     wfile(&src, "node2/f.txt", b"in src dir");
     wfile(&dst, "node2", b"i am a file");
 
-    let mut o = sync_mem(src.clone(), dst.clone());
+    let o = sync_mem(src.clone(), dst.clone());
     let code = cmd_sync(o, &log()).unwrap();
     assert_eq!(code, 0);
     assert_eq!(rfile(&dst, "node"), b"i am a file");
@@ -858,7 +858,7 @@ fn a_nested_case_rename_rekeys_the_destination_map_and_cache() {
     sync_mtime(&src.join("Dir/keep.txt"), &dst.join("dir/keep.txt"));
 
     // Seed dst's cache on its own casing, so the rename pass has rows to move.
-    assert_eq!(cmd_update(update(dst.clone()), &log()).unwrap(), 0);
+    assert_eq!(cmd_update(update_mem(dst.clone()), &log()).unwrap(), 0);
     let before = recs(&dst);
     for old in ["dir", "dir/file.txt", "dir/keep.txt"] {
         assert!(
@@ -868,16 +868,9 @@ fn a_nested_case_rename_rekeys_the_destination_map_and_cache() {
         );
     }
 
-    // The binary with the real cache: the rows it leaves are the assertion.
-    // Opt out of the memory default — `recs(&dst)` below reads the on-disk rows.
-    let out = run_binary_raw(&src, &dst, &[], &[("GIRSYNC_TEST_CACHE", "file")]);
-    assert!(
-        out.status.success(),
-        "sync failed: {}\n{}",
-        String::from_utf8_lossy(&out.stderr),
-        String::from_utf8_lossy(&out.stdout)
-    );
-    let records = parse_ndjson(&out.stdout);
+    // The shared in-memory cache: the rows it leaves are the assertion, and
+    // `recs(&dst)` below reads them from there.
+    let records = run_binary_mem(&src, &dst, &[], &[]);
     let steps: Vec<(&str, &str)> = records
         .iter()
         .filter(|r| r["event"] == "rename")
