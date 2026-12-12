@@ -815,7 +815,7 @@ pub(super) async fn repair_one_file(ctx: &FileCtx, idx: usize) -> Result<Repaire
     // path; the rest decide from what the target is.
     let mode = resolve_mode(ctx.repair_mode, &final_path);
     // `--fail-fast` caps a file's attempts at one instead of [`MAX_ATTEMPTS`].
-    // docs/04 E1 asks for "the run reaches its SUMMARY in seconds", and it cannot
+    // `docs/04-scope-limitation-spec.md` (`--fail-fast`) asks for "the run reaches its SUMMARY in seconds", and it cannot
     // mean that while the *first* file alone spends a whole budget of chunk-fetch
     // backoff plus file-level backoff in pure sleeping before anyone else is
     // spared (one failing chunk per attempt). The flag is an explicit "tell me

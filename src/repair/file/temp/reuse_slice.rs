@@ -87,7 +87,7 @@ pub(super) fn try_reuse_slice<W: Write + Seek>(
     call: &mut ReuseCall<'_, W>,
 ) -> Result<ChunkOutcome> {
     let c = call.c;
-    // Resume-by-length: the temp mode's resume property (see README). A
+    // Resume-by-length: the temp mode's resume property (see `README.md`, Write modes and disk use). A
     // completed prefix is kept without per-chunk re-verification; the final
     // whole-file MD5 gates promotion, so a corrupt prefix only wastes work
     // before failing shut. Mirrors Starward's

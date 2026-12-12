@@ -1578,8 +1578,8 @@ mod tests {
     /// present. A failure whose cause cannot be proved a host refusal fails
     /// loudly instead of skipping.
     /// Link support is host-dependent — see
-    /// docs/03-repair-rust-implementation-plan.md ("hard-link dedup": NTFS
-    /// only, exFAT has no hard links).
+    /// `docs/03-repair-rust-implementation-plan.md`, Write modes, RAM, and
+    /// deliberate limits ("hard-link dedup": NTFS only, exFAT has no hard links).
     #[cfg(windows)]
     #[test]
     fn contained_join_resolves_a_junction_and_refuses_the_escape() {

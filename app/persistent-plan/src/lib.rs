@@ -16,7 +16,7 @@
 //! - [`marker`] — the exact marker bytes and the path-scope predicates;
 //! - [`plan`] — the fold that produces [`PersistentPlan`] from the inputs.
 //!
-//! docs/03 §7 is the authority for the shapes and the constants.
+//! `docs/03-repair-rust-implementation-plan.md`, Persistent-directory update, is the authority for the shapes and the constants.
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 

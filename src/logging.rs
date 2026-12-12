@@ -7,7 +7,7 @@
 //! same thing in all three. What is here is what is *this* binary's: the two
 //! layers, their formats, and the writer behind the file.
 //!
-//! Design (automation contract, see README):
+//! Design (automation contract, see `README.md`, Logging):
 //! - Console (stderr) is filtered by `--log-level`, with `RUST_LOG`
 //!   prepended: the flag's own directive is appended last and wins a tie
 //!   on the same target, while a more specific `RUST_LOG` directive (for

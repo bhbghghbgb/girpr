@@ -37,10 +37,10 @@ use girpr_repair_plan::{PathScope, PurgeCandidate, PurgeKeys, PurgePlan};
 /// (`res_versions_external`, `data_versions`) + plugin/SDK/WPF zip entries,
 /// minus `EliminateUnnecessaryAssetIndex` (unselected audio) and `ctable*`.
 /// The expected set takes no plugin/SDK/WPF zip entries (the game launches without them;
-/// see docs/03 §6). Its dispatcher side is narrower than Collapse's union:
+/// see `docs/03-repair-rust-implementation-plan.md`, Write modes, RAM, and deliberate limits). Its dispatcher side is narrower than Collapse's union:
 /// the next paragraph is how hotfix files join the expected set.
 /// Do not "fix" the missing zip union without reading the deliberate-limits
-/// section (docs/03 §6).
+/// section (`docs/03-repair-rust-implementation-plan.md`, Write modes, RAM, and deliberate limits).
 ///
 /// The verification-state markers and the root `pkg_version` are kept for
 /// **all** runs (rules 2 and 5 in [`classify_purge_path_visible`]): leaving an
@@ -422,7 +422,7 @@ fn remove_emptied_dirs(dirs: &[PathBuf]) {
 /// `pkg_version` is the HYP launcher's verification list. It is a
 /// Sophon-tracked base file today, but an install restored by other means may
 /// carry one that is not in the current plan; deleting it invites a
-/// launcher-side re-check (docs/girpr/repair-findings-and-verdict.md §6). It is kept for **all** runs, not only
+/// launcher-side re-check (`docs/girpr/repair-findings-and-verdict.md`, Persistent-directory update). It is kept for **all** runs, not only
 /// persistent ones.
 ///
 /// The fast-resume record and its sidecar are internal metadata, never
@@ -522,7 +522,7 @@ pub fn classify_purge_path(
 ///    `ctable.dat`, `ctable_streaming.dat`). Matched by
 ///    filename because their parent dir varies by channel and exe stem.
 ///    `*versions_remote*` and `*.tmp` names are explicitly NOT kept by
-///    rules 4–5: they are stale game-generated download state (docs/girpr/repair-findings-and-verdict.md §6).
+///    rules 4–5: they are stale game-generated download state (`docs/girpr/repair-findings-and-verdict.md`, Persistent-directory update).
 ///
 ///    Everything else purges — including temps (`*_tmp`, `*.hdiff`, `chunk/`,
 ///    `ldiff/`, `staging/`, `*.diff`, `*deletefiles*`), `ScreenShot/`, logs,
@@ -588,7 +588,7 @@ pub fn classify_purge_path_visible(
 /// The rejection from [`is_verification_state_file`] is repeated here because
 /// this rule runs first: `VideoAssets/*.tmp` and `*versions_remote*` are stale
 /// game-generated download state and must stay purge candidates even when an
-/// audio-style name would otherwise keep them (docs/girpr/repair-findings-and-verdict.md §6).
+/// audio-style name would otherwise keep them (`docs/girpr/repair-findings-and-verdict.md`, Persistent-directory update).
 fn is_audio_version_file(file_name: &str) -> bool {
     let lower = file_name.to_ascii_lowercase();
     if lower.contains("versions_remote") || lower.ends_with(".tmp") {
@@ -613,7 +613,7 @@ fn is_audio_version_file(file_name: &str) -> bool {
 /// moves with the game's exe stem, and the same revision / mirror names
 /// occur in both the base and hotfix trees. Without this rule a marker
 /// absent from the live Sophon manifest is deleted by `--purge-after` /
-/// `--purge-only`, and the game re-verifies at next launch (docs/girpr/repair-findings-and-verdict.md §6).
+/// `--purge-only`, and the game re-verifies at next launch (`docs/girpr/repair-findings-and-verdict.md`, Persistent-directory update).
 ///
 /// `*versions_remote*` and `*.tmp` are rejected first: they are stale
 /// game-generated download state and must stay purge candidates even when
@@ -1225,7 +1225,7 @@ mod tests {
                 PurgeVerdict::Keep,
             ),
             // Negative: game-generated partial-download state stays purgeable
-            // even when its name contains a protected token (docs/girpr/repair-findings-and-verdict.md §6).
+            // even when its name contains a protected token (`docs/girpr/repair-findings-and-verdict.md`, Persistent-directory update).
             (
                 "GenshinImpact_Data/Persistent/res_versions_remote",
                 &open,

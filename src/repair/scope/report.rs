@@ -257,7 +257,7 @@ pub struct PlanTotals {
     /// disk, times the number of files in flight.
     ///
     /// Zero for a same-size in-place repair, and `jobs × largest file` for
-    /// the temp path — which is the number the README has always stated.
+    /// the temp path — which is the number `README.md`, Write modes and disk use, has always stated.
     pub est_extra_bytes: u64,
     /// The bytes the `--scan` read. `None` when no scan was asked for, and
     /// the key is then absent: the figure is the scan's own, and a run that

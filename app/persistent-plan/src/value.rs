@@ -1,5 +1,5 @@
 //! The value types of a persistent plan. No behaviour beyond the spellings
-//! the other modules need; docs/03 §7 pins the shapes.
+//! the other modules need; `docs/03-repair-rust-implementation-plan.md`, Persistent-directory update, pins the shapes.
 
 use std::sync::Arc;
 
@@ -49,7 +49,7 @@ impl Folder {
 /// One recognised NDJSON line of a persistent manifest.
 ///
 /// `isPatch`, `category` and `localName` are deliberately absent. The server
-/// does send them, but Collapse discards them and so do we (docs/girpr/repair-findings-and-verdict.md §6).
+/// does send them, but Collapse discards them and so do we (`docs/girpr/repair-findings-and-verdict.md`, Persistent-directory update).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PersistentRow {
     pub remote_name: String,
