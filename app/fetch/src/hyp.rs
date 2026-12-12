@@ -971,9 +971,11 @@ mod tests {
                 let Ok((mut socket, _)) = listener.accept().await else {
                     break;
                 };
-                let hits = Arc::clone(&accepted);
+                // Count at accept, before the handler task runs: the hit is
+                // recorded as soon as the connection lands, not whenever the
+                // handler happens to be scheduled.
+                accepted.fetch_add(1, Ordering::SeqCst);
                 tokio::spawn(async move {
-                    hits.fetch_add(1, Ordering::SeqCst);
                     let mut request = [0u8; 1024];
                     let _ = socket.read(&mut request).await;
                     // Announce 16 body bytes but write two. The body read waits
@@ -1054,7 +1056,7 @@ mod tests {
     /// or a silent success.
     #[tokio::test]
     async fn both_json_paths_time_out_a_stalled_body() {
-        let deadline = Duration::from_millis(60);
+        let deadline = Duration::from_millis(20);
         let (uri, hits) = stalled_body_origin().await;
         let mut client = client_for(Biz::Hk4eGlobal);
         client.json_body_idle = deadline;
