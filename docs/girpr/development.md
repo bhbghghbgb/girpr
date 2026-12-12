@@ -163,8 +163,13 @@ never compiles or links it. The nextest gate runs every workspace test.
 cargo clippy --workspace --all-targets
 cargo check --workspace --lib --bins --all-features
 cargo nextest run --workspace
+pwsh -File tests/scripts/clean-target-copies.ps1
 ```
 
+The last line is the cleanup step described under **Cleaning up
+`target/`** below: it runs only after the gate commands above have
+exited, so sequencing keeps it between sessions rather than concurrent
+with a build, test or debugger.
 
 The hand-only `bundle_shapes` cases are run explicitly from the repository
 root with:
@@ -203,9 +208,12 @@ directory under `target/debug/build/<package>/<hash>/out/` with a copy of the
 dev-profile binary and its PDB; neither Cargo nor nextest collects the older
 ones. On a disk-bound workflow those copies grow without bound, and a single
 full-debug PDB is hundreds of megabytes (the dev profile now emits line tables
-only, so new copies are much smaller). Run the cleanup periodically, between
-build sessions rather than while a build, test or debugger is using the
-copies:
+only, so new copies are much smaller). The cleanup is the final step of
+the gate above, so a completed gate bounds the growth at the newest pair
+for each binary name within a package; run it only after that gate's
+commands have exited, between build sessions rather than while a build,
+test or debugger is using the copies. Outside a gate run, the same
+command is the standalone between-session cleanup:
 
 ```powershell
 pwsh -File tests/scripts/clean-target-copies.ps1

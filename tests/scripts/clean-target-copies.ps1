@@ -9,10 +9,13 @@
 # bound. For each package and binary name the newest fingerprint is kept, since
 # that is the one a current build or test could still reference; older
 # fingerprints hold only archival copies. Build-script executables and the
-# PDBs of proc-macro DLLs are not copies and are left alone. Run this between
-# build sessions, not while a build, test or debugger is using the copies. It
-# never touches the live artifacts in target/debug/, build-script outputs, or
-# anything outside those fingerprint directories.
+# PDBs of proc-macro DLLs are not copies and are left alone. In the documented
+# gate (`docs/girpr/development.md`, "Build checks and workspace hygiene")
+# this runs as the final step, after the gate commands have exited;
+# standalone, run it between build sessions, not while a build, test or
+# debugger is using the copies. It never touches the live artifacts in
+# target/debug/, build-script outputs, or anything outside those fingerprint
+# directories.
 param(
     [switch]$DryRun
 )
