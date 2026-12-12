@@ -1263,7 +1263,7 @@ pub fn retryable(status: u16) -> bool {
 mod tests {
     use super::super::proto::{SophonChunk, SophonChunkFile, SophonChunkManifest};
     use super::*;
-    use crate::test_http::{serve_status, stalled_headers_origin};
+    use crate::test_http::{gated_reply_origin, serve_status, stalled_headers_origin};
     use girpr_loopback_mock::{Reply, ScriptedServer};
     use girpr_proto::MAX_MANIFEST_CHUNKS;
 
@@ -2425,7 +2425,7 @@ mod tests {
                 "manifest1",
                 "00000000000000000000000000000000",
                 0,
-                Duration::from_millis(60),
+                Duration::from_millis(20),
                 |raw: &[u8], _attempt: u32| -> Result<usize> { Ok(raw.len()) },
             ),
         )
@@ -2438,7 +2438,7 @@ mod tests {
             "the header wait must be the reported cause: {chain}"
         );
         assert!(
-            chain.contains("timed out after 60ms"),
+            chain.contains("timed out after 20ms"),
             "the attempt must end at the bound: {chain}"
         );
         assert!(
@@ -2451,30 +2451,45 @@ mod tests {
             "one fresh connection per attempt"
         );
 
-        // Headers that arrive inside the bound are unchanged: a slow but
-        // steady answer verifies and parses on the first attempt.
+        // Headers that arrive inside the bound are unchanged: the reply is
+        // held at its gate until the request is observed there, then let
+        // through, and the answer verifies and parses on the first attempt.
         let payload = vec![9u8; 4096];
         let compressed = frame(&payload);
         let checksum = girpr_util_hash::md5::md5_digest(&payload).to_hex();
-        let server = ScriptedServer::start(vec![Reply::delayed(
-            200,
-            compressed,
-            Duration::from_millis(50),
-        )]);
-        let decoded_len = fetch_verified_blob_with_header_deadline(
-            &client,
-            &BackoffPolicy::none(),
-            &server.uri(),
-            "manifest1",
-            &checksum,
-            payload.len() as i64,
-            Duration::from_secs(2),
-            |raw: &[u8], _attempt: u32| -> Result<usize> { Ok(raw.len()) },
-        )
-        .await
-        .expect("headers inside the bound still succeed");
+        let mut gated = gated_reply_origin(compressed.clone()).await;
+        let uri = gated.uri.clone();
+        let client = client.clone();
+        let checksum = checksum.clone();
+        let payload_len = payload.len() as i64;
+        let fetch = tokio::spawn(async move {
+            fetch_verified_blob_with_header_deadline(
+                &client,
+                &BackoffPolicy::none(),
+                &uri,
+                "manifest1",
+                &checksum,
+                payload_len,
+                Duration::from_secs(2),
+                |raw: &[u8], _attempt: u32| -> Result<usize> { Ok(raw.len()) },
+            )
+            .await
+        });
+        let arrived = tokio::time::timeout(Duration::from_secs(5), gated.arrivals.recv())
+            .await
+            .map(|received| received.is_some())
+            .unwrap_or(false);
+        // Release before asserting, so a failed wait cannot strand the
+        // fetch behind a gate nobody opens.
+        let _ = gated.release.send(true);
+        assert!(arrived, "the request reaches the gated origin");
+        let decoded_len = tokio::time::timeout(Duration::from_secs(5), fetch)
+            .await
+            .expect("the released fetch finishes")
+            .expect("the fetch task stays joined")
+            .expect("headers inside the bound still succeed");
         assert_eq!(decoded_len, payload.len());
-        assert_eq!(server.hits(), 1, "no retry was spent");
+        assert_eq!(gated.hits.load(Ordering::SeqCst), 1, "no retry was spent");
     }
 
     /// An origin that accepts the connection but never sends response headers
