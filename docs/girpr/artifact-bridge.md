@@ -309,25 +309,23 @@ exits `0`** — caught only by §7's byte comparison and its
 
 ### 4.4 Not-found is replayed, not chosen
 
-The catalog below stays here: it is a fact about the bundle's record
-(`api/error_shapes.json`), pinned shape by shape in
-`tests/artifact_server.rs`, not a property of any one code doc. They are
-fixture facts, not a live measurement or a durable claim about today's
-endpoints.
-
-| family | request | answer |
-|---|---|---|
-| blob (`autopatchhk.yuanshen.com`, `Server: AliyunOSS`) | bogus / short id, unknown `build_id`, **a valid id under the other build's prefix** | **`404`** + `application/xml` `<Error><Code>NoSuchKey</Code>…` |
-| JSON (`sg-hyp-api`, `sg-downloader-api`) | `getBuild?tag=<unknown>` | `200` + `retcode -202` |
-| | `getBuild` bad `package_id` | `200` + `retcode -201` |
-| | `getGameConfigs` bad `game_ids[]` | `200` + `retcode -1001` |
-| | `getGameBranches` bad `game_ids[]` | `200` + `retcode 0`, **empty node — not an error** |
+The catalog of recorded failure shapes is owned by
+[`artifact-schema.md` §5a](../gircap/artifact-schema.md#5a-apierror_shapesjson):
+the shape ids, families, statuses, content types, retcodes and
+`error`/`retryable` flags as recorded in `api/error_shapes.json`, pinned
+shape by shape in `tests/artifact_server.rs`. The measured observation
+behind that record is
+[`spec.md` §3.3a](../gircap/spec.md#33a-the-route-families-disagree-about-failure-measured).
+They are fixture facts, not a live measurement or a durable claim about
+today's endpoints, and this section does not restate the catalog.
 
 Replay mechanics — status, content-type and body from the record,
 synthesizing only the volatile `RequestId`/`Key` (and the length that
 follows from `Key`; `HostId` recorded empty, left as recorded), with
 status and content-type as the contract and the body as fidelity — are
-`error_shape`'s doc. Two consequences stay with the spec:
+`error_shape`'s doc in `app/test-fixtures/src/artifact_server.rs` and the
+replaying paragraph in the schema section above. Two consequences stay
+with the spec:
 
 - **A bundle with no `error_shapes.json` is not a real capture.**
   `gircap verify` requires the document, so Gate 2 (§3.2) rules such a

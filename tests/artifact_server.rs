@@ -671,7 +671,8 @@ async fn a_shaped_bundle_serves_the_rewrite_origins_index_and_failure_shapes() {
     {
         // The two route families answer failure **differently**, and both answers are
         // replayed from what the bundle recorded rather than chosen here. Measured on
-        // 2026-10-16 and tabulated in `docs/girpr/artifact-bridge.md` §4.4:
+        // 2026-10-16 and recorded in `docs/gircap/artifact-schema.md` §5a (the
+        // measured observation is `docs/gircap/spec.md` §3.3a):
         //
         // | family | request | answer |
         // |---|---|---|

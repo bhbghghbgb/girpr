@@ -761,7 +761,7 @@ fn replace_element(body: &str, tag: &str, value: &str) -> String {
 }
 
 /// The AliyunOSS `NoSuchKey` body, used only when the bundle has no recorded
-/// shape to replay. `docs/girpr/artifact-bridge.md` §4.4 measured it; nothing here is invented.
+/// shape to replay. `docs/gircap/spec.md` §3.3a measured it; nothing here is invented.
 fn no_such_key_body(key: &str) -> Vec<u8> {
     let mut b = String::new();
     b.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error>\n  <Code>NoSuchKey</Code>\n");
