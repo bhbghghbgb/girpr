@@ -44,7 +44,7 @@ the research report; both are deleted at the end.
 | 15 | [T15](tasks/T15-fixtures-io-profile.md) | done | CP13 review: sound as landed |
 | 16 | [T16](tasks/T16-reference-citations.md) | done | CP14 review: sound, one contained reviewer fix |
 | 17 | [T17](tasks/T17-crate-headers-manifests.md) | done | CP15 review: sound as landed |
-| 18 | [T18](tasks/T18-volatile-sweep.md) | todo | |
+| 18 | [T18](tasks/T18-volatile-sweep.md) | pending review | |
 | 19 | [T19](tasks/T19-anchors-links.md) | todo | |
 | 20 | [T20](tasks/T20-index-final-polish.md) | todo | |
 
@@ -138,6 +138,10 @@ follow-ups to prevent run-away.
 - [follow-up] Remove the empty untracked sync benches directory from the working tree (from: T12; disposition: accepted — housekeeping, deferred).
 - [follow-up] Fix the sync manifest comment likewise crediting the cache with tempfile working names, in the same comment pass (from: CP10; disposition: accepted — landed with the crate-headers task's manifest pass).
 - [follow-up] Record one consistent naming line for routine reference-project names in shipped crate descriptions (from: T17; disposition: accepted — record later, non-blocking).
+- [follow-up] Date-stamp the bridge-suite timing figures on their next hand-run (or re-measure) (from: T18; disposition: unevaluated).
+- [follow-up] Add a recoverable date to the design-notes historical perf finding (from: T18; disposition: unevaluated).
+- [follow-up] Re-anchor the sync planner's temporal comments to planner invariants in a future comment pass (from: T18; disposition: unevaluated).
+- [follow-up] Anchor the scope-limitations fixed-amount metadata claim in the machine-contracts metadata request set if the figure matters (from: T18; disposition: unevaluated).
 - [follow-up] Thread --force through cache-json publish so mid-import destinations survive without it (behavior change, out of docs scope) (from: T13; disposition: deferred — needs a product decision, not a docs fix).
 - [follow-up] Pointer pass over the cache open/retain retention comments still restating bound semantics (from: T13; disposition: accepted — deferred follow-up; keep unique held-lock rationale while pointing).
 - [follow-up] Past-tense the docs index's archive-move sentence in a future living-docs pass (from: CP12; disposition: unevaluated).
