@@ -32,7 +32,7 @@ the end.
 |---|---|---|---|
 | 1 | [T01](tasks/T01-gate-command-shape.md) | done |  |
 | 2 | [T02](tasks/T02-shared-target-dir.md) | done |  |
-| 3 | [T03](tasks/T03-girsync-mem-backend-audit.md) | pending review |  |
+| 3 | [T03](tasks/T03-girsync-mem-backend-audit.md) | done |  |
 | 4 | [T04](tasks/T04-girsync-publish-flush.md) | todo | conditional on T03 exposure + measurement |
 | 5 | [T05](tasks/T05-fixture-redb-durability.md) | todo |  |
 | 6 | [T06](tasks/T06-target-copy-cleanup-wiring.md) | todo |  |
@@ -53,7 +53,7 @@ the end.
 |---|---|---|
 | 1 — gate shape (alone) | T01 | done |
 | 2 — shared target dir (alone) | T02 | done |
-| 3 — girsync mem-backend audit (alone) | T03 | todo |
+| 3 — girsync mem-backend audit (alone) | T03 | done |
 | 4 — girsync publish flush | T04 | todo |
 | 5 — fixture redb durability (alone) | T05 | todo |
 | 6 — target-copy cleanup wiring | T06 | todo |
@@ -101,10 +101,11 @@ and at any time run-away is suspected.
 - [follow-up] Note criterion output now living under the shared target directory in the bench docs if tidy-up expectations matter (from: T02; disposition: rejected — premise stale for documented launches, nothing to correct)
 - [follow-up] Revisit pointing the I/O-profile tools at the shared target root if their sweep tooling is ever reworked (from: T02; disposition: deferred — revisit only alongside an actual tooling rework)
 
-- [follow-up] Correct test-support documentation that lists suites as keeping the file backend inaccurately (from: T03; disposition: unevaluated)
-- [follow-up] Correct girsync suite headers that overstate real-cache usage after the memory conversions (from: T03; disposition: unevaluated)
-- [follow-up] Pin the memory backend in the stat-trust logged update case (from: T03; disposition: unevaluated)
-- [follow-up] Respell an output-suite compare call to its memory variant (from: T03; disposition: unevaluated)
+- [follow-up] Correct test-support documentation that lists suites as keeping the file backend inaccurately (from: T03; disposition: accepted — suite list now factually wrong for converted suites)
+- [follow-up] Correct girsync suite headers that overstate real-cache usage after the memory conversions (from: T03; disposition: accepted — bundle with the test-support doc correction)
+- [follow-up] Pin the memory backend in the stat-trust logged update case (from: T03; disposition: deferred — single-case saving against a deliberate suite-wide pin; revisit only if profiled hot)
+- [follow-up] Respell an output-suite compare call to its memory variant (from: T03; disposition: rejected — extracted options already feed a memory-backed resolution; respelling changes nothing)
+- [follow-up] CLI-runner girsync suites remain file-pinned as a scope boundary; any per-case memory conversion there needs cold-start handling (from: CP3; disposition: unevaluated)
 
 ## Persistent notes
 
@@ -117,6 +118,7 @@ and at any time run-away is suspected.
   dates, session identifiers, or machine data.
 - Ratified gate shape (from checkpoint 1): `cargo clippy --workspace --all-targets`, then `cargo check --workspace --lib --bins --all-features`, then `cargo nextest run --workspace`. The workspace dependency-edge feature union currently equals the all-features set; the scoped pass guards shipped-code feature combinations no edge selects. All later sweeps, timings, and verification runs use this shape. A default-off shipped feature would reopen the scoped pass's lint-parity question (deferred follow-up above).
 - Ratified shared-target mechanism (from checkpoint 2): a repository-level cargo config target-dir entry points standalone packages at the shared workspace `target/`; closer per-package configs and explicit flags/env still win where they exist. The manual-tests package carries the workspace test profile in its own manifest so shared-target builds actually reuse fingerprints; the bench package keeps its own bench profile. The standalone-workspace exclusion from the gate is unchanged and was demonstrated, not assumed. Premise correction proved by checkpoint 2: the I/O-profile tools were already redirected under the shared target by closer configs and explicit flags, so their private duplication was already negligible.
+- Premise correction proved at checkpoint 3: most counted girsync file-backend call sites were already effectively memory-backed through harness overrides; only a small number of runs truly flipped backend. Remaining file-backend sites are file-subject (backup/bound, byte-identity, existence, record inputs, durable-commit hooks) or effective-memory spellings. T04's conditional question therefore rests on the genuinely remaining file-backed exposure, as its task file scopes it.
 - Deletion readiness: this directory and
   `docs/test-optimization-research.md` are deleted together at the end
   (see ORCHESTRATION.md, Finish).
