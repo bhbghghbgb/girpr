@@ -41,8 +41,8 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 31 | [T10](tasks/T10-nextest-terminate-after.md) | done | |
 | 32 | [D2](tasks/D2-verbatim-boilerplate.md) | done | |
 | 33 | [D9](tasks/D9-template-rationales.md) | done | |
-| 34 | [D8](tasks/D8-long-function-docs.md) | pending review | |
-| 35 | [D4](tasks/D4-module-maps.md) | pending review | |
+| 34 | [D8](tasks/D8-long-function-docs.md) | done | |
+| 35 | [D4](tasks/D4-module-maps.md) | done | |
 | 36 | [D1](tasks/D1-root-manifest-essays.md) | todo | |
 | 37 | [D7](tasks/D7-crate-doc-headers.md) | todo | |
 | 38 | [D3](tasks/D3-manifest-boundary-essays.md) | todo | |
@@ -67,7 +67,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 10 — remaining build + parser investigation | B4b, B5, B7, B9, B10, B6 | done | |
 | 11 — test hygiene remainder | T8, T9, T10 | done | |
 | 12 — mechanical docs | D2, D9 | done | |
-| 13 — stale-doc fixes + module maps | D8, D4 | todo |
+| 13 — stale-doc fixes + module maps | D8, D4 | done | |
 | 14 — manifest essays + crate headers | D1, D7 | todo |
 | 15 — per-crate manifest essays (large alone) | D3 | todo |
 | 16 — README sections (large alone) | D5 | todo |
@@ -138,10 +138,10 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] If desired, add one general caching-mechanism sentence to the README Logging opener, then trim the per-leaf cached tails in README prose — needs an editorial decision on whether naming each native tree is worth keeping (from: D9; disposition: deferred — D5 scope; needs the editorial decision on keeping native-tree names before any prose trim)
 - [follow-up] A manifest-scoped pass could address the remaining template instances in Cargo.toml files if that scope is ever reopened (from: D9; disposition: deferred — no standalone pass; fold remaining instances into D1/D3 per-file scoping under the stop-a-family rule)
 - [follow-up] The app/test-support header's bulk-moved sentence and the sync test-support divider's moved-from path could shrink if losing those pointers is acceptable (from: D9; disposition: rejected — standalone shrink loses boundary/moved-from maps that are N6 short-header keeper content; revisit only inside a D3/D7 rewrite with a chosen canonical home)
-- [follow-up] docs/02 step 7's expected-set enumeration mentions dispatcher paths only "when --with-persistent is set"; adding the plain-run mirrored-rows clause (as in README/docs/03) would complete parity — belongs to the cross-doc pointer work (from: D8; disposition: unevaluated)
-- [follow-up] Remaining purge repeats live in README/docs/02 (temps and marker enumerations) — candidates for a cross-doc pass if the full report-estimate saving is still wanted (from: D8; disposition: unevaluated)
-- [follow-up] Consider exact rows for tools/capture and tools/sync roots if the README entry-point table should be exhaustive over all 51 members rather than production-complete (from: D4; disposition: unevaluated)
-- [follow-up] README's later leaf-prose paragraphs (digest/fs-names/cli/model/filter/proto restatements) now duplicate the new entry-point rows and could be collapsed by a later dedupe pass (from: D4; disposition: unevaluated)
+- [follow-up] docs/02 step 7's expected-set enumeration mentions dispatcher paths only "when --with-persistent is set"; adding the plain-run mirrored-rows clause (as in README/docs/03) would complete parity — belongs to the cross-doc pointer work (from: D8; disposition: accepted — into D6: a parity correctness gap vs plan.rs/README, cheap to close in the cross-doc pass)
+- [follow-up] Remaining purge repeats live in README/docs/02 (temps and marker enumerations) — candidates for a cross-doc pass if the full report-estimate saving is still wanted (from: D8; disposition: deferred — to D6: collapse only inside D6 with a chosen canonical home, not as a standalone saving chase)
+- [follow-up] Consider exact rows for tools/capture and tools/sync roots if the README entry-point table should be exhaustive over all 51 members rather than production-complete (from: D4; disposition: deferred — to D5: covered by subcrate rows + Tools prose under the table's own "index, not a count" disclaimer; exhaustive-vs-production-complete is a policy call for the README dedupe pass)
+- [follow-up] README's later leaf-prose paragraphs (digest/fs-names/cli/model/filter/proto restatements) now duplicate the new entry-point rows and could be collapsed by a later dedupe pass (from: D4; disposition: deferred — to D5: squarely D5's target surface; a pre-D5 collapse would redo D5)
 
 ## Warnings sweeps
 
@@ -191,6 +191,9 @@ Durable technical context only (skip/revert reasons worth keeping, premise corre
 - differ_smoke remaining probe-only is deliberate (it builds synthetic bundles and mutates them by design), not a missed half of the shared-bundle change.
 - D9's remaining cached/historical instances are site-specific rebuild-set/boundary facts, kept per the stop rule — later docs tasks (D1/D3/D5/D7) must re-check per instance rather than chase the report's line estimate; canonical mechanisms already live in README/nextest.toml/root manifests.
 - Lint pointer chain is currently root ("see their manifests") → tool manifests → README: accurate in two hops; repoint the root sentence at the README bullet when root manifests are next touched (accepted follow-up above).
+- D8's "never-gate rationale restored" provenance is overstated (the clause was dropped in compaction; the rationale survives elsewhere in the doc and code comments) — record-keeping only; behaviour/docs remain correct.
+- docs/03 §1 says the README table covers "every workspace crate"; strictly it is production-complete (35/35 girpr-reachable) plus subcrate rows for both tool trees — accurate in effect given the table disclaimer, exhaustiveness wording is the loose end behind the deferred tools-roots follow-up.
+- Two pre-existing `cargo doc` warnings in crates/util-path (`readers_equal`/`copy_stream` link to private `STREAM_PIECE`) predate Checkpoint 13; left for whoever next touches that crate.
 - R4 decision question (open): the shipped 4×4 default (jobs × chunk-window = 16 writers) stands unless a decider chooses otherwise. Evidence: help already warns HDD users to size the product (`--jobs 1-2` or `--chunk-window 1`); a scattered-write probe on an HDD host found product 16 not slower than 1 (41 vs 37 MiB/s, flush-timed) and flat on SSD; seek-penalty detection discriminated correctly on that host but is unproven for RAID/USB/UNC/junction paths and would be invasive. Caveat: the probe was single-file on a mostly-empty volume (physical contiguity likely), burst local writes rather than CDN-paced, no concurrent scan/read load, one run per configuration, direct-attached drives only for detection — "hazard unconfirmed," not refuted; do not overweight the 16-vs-1 result. Options: (1) keep 4×4 with documented HDD guidance (implementer's recommendation, confirmed at checkpoint review), (2) commission repair-level HDD-vs-SSD timing across products 16/8/4 on a fragmented install with network pacing, then pick shape + number, (3) direct a specific shape (which dimension) and value anyway, accepting judgment over measurement. Nothing was measured end-to-end (repair wall-clock vs flags); no bench harness exists. See also the accepted wording-tension follow-up (README "non-contending" claim at the default product).
 - R4 premise correction: the chunk window engages only for disjoint staged in-place layouts (ordered-salvage/overlap/temp stay sequential per file), so product 16 is an upper bound, not the typical case; `--jobs` also bounds scan/hash phases, so lowering jobs has effects beyond writes.
 
