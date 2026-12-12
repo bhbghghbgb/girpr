@@ -96,11 +96,7 @@ description = "Dev-only live-artifact capture tool: builds self-contained fixtur
 # programs; these hold gircap's own mechanics and test fixtures, so a later
 # session should not "correct" the prefix, the location or the lint table.
 
-# A tools-only subset of the shared policy. The dev tools do not inherit the
-# workspace table because `unwrap_used`/`expect_used` are deliberate there for
-# the repair path and would be noise here: a panic in a dev tool is a failed
-# developer run, not a failed repair of a user's install. What is checked is
-# `clippy::all` plus denied `unsafe_code`, the same as the product otherwise.
+# The tools-only lint subset described in the README lint section.
 [lints.rust]
 unsafe_code = "deny"
 

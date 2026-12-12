@@ -4,9 +4,7 @@ version.workspace = true
 edition.workspace = true
 description = "NDJSON export/import for the girsync redb cache, current schema only"
 
-# The same tools-only policy girsync and its other crates use: this crate holds
-# conversion mechanics, not a repair path, so `unwrap_used`/`expect_used`
-# warnings would be noise. `clippy::all` and denied `unsafe_code` still apply.
+# The tools-only lint subset described in the README lint section.
 [lints.rust]
 unsafe_code = "deny"
 

@@ -8,9 +8,7 @@ description = "The girsync-owned test fixtures: builders for the option, cache a
 name = "girsync_test_support"
 path = "src/lib.rs"
 
-# The same tools-only policy girsync and its other crates use: these fixtures
-# hold no repair path, so `unwrap_used`/`expect_used` warnings would be noise.
-# `clippy::all` and denied `unsafe_code` still apply.
+# The tools-only lint subset described in the README lint section.
 [lints.rust]
 unsafe_code = "deny"
 

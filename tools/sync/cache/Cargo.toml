@@ -8,9 +8,7 @@ description = "The girsync-owned redb-backed hash cache that the girsync mirror 
 name = "girsync_cache"
 path = "src/lib.rs"
 
-# The same tools-only policy girsync and the other dev tools use: this crate
-# holds cache mechanics, not a repair path, so `unwrap_used`/`expect_used`
-# warnings would be noise. `clippy::all` and denied `unsafe_code` still apply.
+# The tools-only lint subset described in the README lint section.
 [lints.rust]
 unsafe_code = "deny"
 

@@ -10,8 +10,7 @@ description = "Hand-run tree-shape benchmarks for girsync, kept outside the work
 # Run it explicitly from the repository root:
 #   cargo bench --manifest-path tools/sync/bench/Cargo.toml --bench tree_shapes
 
-# A tools-only subset of the shared policy, matching the girsync manifest:
-# `clippy::all` plus denied `unsafe_code`.
+# The tools-only lint subset described in the README lint section.
 [lints.rust]
 unsafe_code = "deny"
 

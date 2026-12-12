@@ -8,9 +8,7 @@ description = "The girsync-owned acyclic leaves: rw limits, filter rules, progre
 name = "girsync_leaves"
 path = "src/lib.rs"
 
-# The same tools-only policy girsync and the other dev tools use: these leaves
-# hold mechanics, not a repair path, so `unwrap_used`/`expect_used` warnings
-# would be noise. `clippy::all` and denied `unsafe_code` still apply.
+# The tools-only lint subset described in the README lint section.
 [lints.rust]
 unsafe_code = "deny"
 
