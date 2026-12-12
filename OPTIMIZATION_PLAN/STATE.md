@@ -24,11 +24,11 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 14 | [T5](tasks/T5-paused-clock-sleeps.md) | done | |
 | 15 | [T6](tasks/T6-cli-contract-in-process.md) | done | |
 | 16 | [T7](tasks/T7-mockserver-manifest-length.md) | done | |
-| 17 | [R11](tasks/R11-audio-move-byte-compare.md) | pending review | |
-| 18 | [R9](tasks/R9-fast-resume-snapshot-reuse.md) | pending review | |
-| 19 | [R10](tasks/R10-plan-clone-range-checks.md) | pending review | |
-| 20 | [R12](tasks/R12-minor-cpu-repetitions.md) | pending review | |
-| 21 | [R5](tasks/R5-pathroot-join-allocation.md) | pending review | |
+| 17 | [R11](tasks/R11-audio-move-byte-compare.md) | done | |
+| 18 | [R9](tasks/R9-fast-resume-snapshot-reuse.md) | done | |
+| 19 | [R10](tasks/R10-plan-clone-range-checks.md) | done | |
+| 20 | [R12](tasks/R12-minor-cpu-repetitions.md) | done | |
+| 21 | [R5](tasks/R5-pathroot-join-allocation.md) | done | |
 | 22 | [R4](tasks/R4-default-concurrency-product.md) | todo | |
 | 23 | [B4b](tasks/B4b-remaining-proc-macros.md) | todo | |
 | 24 | [B5](tasks/B5-duplicate-version-edges.md) | todo | |
@@ -62,7 +62,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 5 — test grouping (large alone) | T2 | done | |
 | 6 — gated/arrival test proofs | T3, T4 | done | |
 | 7 — paused clocks + CLI spawns + fixture start | T5, T6, T7 | done | |
-| 8 — remaining runtime | R11, R9, R10, R12, R5 | todo |
+| 8 — remaining runtime | R11, R9, R10, R12, R5 | done | |
 | 9 — concurrency default decision (alone) | R4 | todo |
 | 10 — remaining build + parser investigation | B4b, B5, B7, B9, B10, B6 | todo |
 | 11 — test hygiene remainder | T8, T9, T10 | todo |
@@ -103,14 +103,14 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] Extract gircap's exit-code mapping closure to its lib, then convert its pure rejection rows to the in-process pattern (from: T6; disposition: deferred — it churns a deliberately documented main/lib boundary for a sub-second saving in a non-default-member suite; revisit only if gircap contract timing becomes a target)
 - [follow-up] build_responses clones local/extra manifest bodies into Responses per start while the fixture Arc also retains them; serving those from the fixture Arc directly would remove the copies (small, invasive-ish) (from: T7; disposition: deferred — the clones are builder-tiny and the change must re-prove served-filter/routing semantics; bundle it with the next MockServer::start change)
 - [follow-up] serve_one clones JSON bodies per request; a Cow/borrowed body would trim per-request allocation, but that is per-request, not per-start, and outside T7's scope (from: T7; disposition: rejected — per-request clones of a few hundred bytes are dwarfed by per-request socket work, and a Cow conversion churns every serve_one branch with no measured gain)
-- [follow-up] validate() still uses four read transactions (table check + meta + files + manifests); folding them would change error precedence (missing-table vs version-gate) for negligible gain — only worth a deliberate decision (from: R9; disposition: unevaluated)
-- [follow-up] store()'s two snapshots under the exclusive sidecar could share one read transaction; semantics identical, benefit trivial (from: R9; disposition: unevaluated)
-- [follow-up] The discarding open_existing wrapper still allocates full row vectors for probe-only callers; a decode-without-collecting fast path is possible but saves only allocations, not the decode itself (from: R9; disposition: unevaluated)
-- [follow-up] If plan-build ever profiles hot on the fast-resume path, combining cached per-file hashes for the subset fingerprint would cut most of filter's ~47 ms without an index view (from: R10; disposition: unevaluated)
-- [follow-up] If a hand-built plan ever feeds the writer in production, consider encoding "ranges validated" as state on RepairPlan (set by build_plan, preserved by filter) instead of relying on the documented caller contract (from: R10; disposition: unevaluated)
-- [follow-up] If a future profile shows non-I/O plan-phase CPU mattering, cache Sources in the scan report and serve estimate + in-place writer from it (guarded by the existing plan fingerprint), and/or add a sorted-offset salvage fast path with a property test against survives (from: R12; disposition: unevaluated)
-- [follow-up] For the JSON routes, a RawValue envelope could keep retcode-first classification while avoiding the second parse, if those bodies ever grow (from: R12; disposition: unevaluated)
-- [follow-up] The stale-swap test family is Windows-junction-only; a Unix symlink counterpart for the swapped-ancestor cases would give parity on Unix hosts, where symlinks are unprivileged (from: R5; disposition: unevaluated)
+- [follow-up] validate() still uses four read transactions (table check + meta + files + manifests); folding them would change error precedence (missing-table vs version-gate) for negligible gain — only worth a deliberate decision (from: R9; disposition: rejected — saves three begin_read opens per run-open, permanently negligible; snapshot grouping/precedence churn not worth it)
+- [follow-up] store()'s two snapshots under the exclusive sidecar could share one read transaction; semantics identical, benefit trivial (from: R9; disposition: rejected — one begin_read per store (once per run) against new crate API surface)
+- [follow-up] The discarding open_existing wrapper still allocates full row vectors for probe-only callers; a decode-without-collecting fast path is possible but saves only allocations, not the decode itself (from: R9; disposition: rejected — no production caller discards rows anymore (all remaining callers are tests); saves test-only allocations)
+- [follow-up] If plan-build ever profiles hot on the fast-resume path, combining cached per-file hashes for the subset fingerprint would cut most of filter's ~47 ms without an index view (from: R10; disposition: deferred — only if a profile shows filter/fingerprint hot on the fast-resume path)
+- [follow-up] If a hand-built plan ever feeds the writer in production, consider encoding "ranges validated" as state on RepairPlan (set by build_plan, preserved by filter) instead of relying on the documented caller contract (from: R10; disposition: deferred — trigger is a future production hand-built-plan→writer path; none exists today and the caller contract is documented at from_files)
+- [follow-up] If a future profile shows non-I/O plan-phase CPU mattering, cache Sources in the scan report and serve estimate + in-place writer from it (guarded by the existing plan fingerprint), and/or add a sorted-offset salvage fast path with a property test against survives (from: R12; disposition: deferred — trigger is a future profile showing non-I/O plan-phase CPU mattering; salvage fast path would need a property test against survives)
+- [follow-up] For the JSON routes, a RawValue envelope could keep retcode-first classification while avoiding the second parse, if those bodies ever grow (from: R12; disposition: deferred — only if route bodies grow materially; retcode-first classification must be preserved)
+- [follow-up] The stale-swap test family is Windows-junction-only; a Unix symlink counterpart for the swapped-ancestor cases would give parity on Unix hosts, where symlinks are unprivileged (from: R5; disposition: accepted — bounded test-only work giving Unix hosts parity on a deliberate security re-check (N3) that currently has zero Unix coverage; bundle with next util-path test touch)
 
 ## Warnings sweeps
 
@@ -146,4 +146,8 @@ Durable technical context only (skip/revert reasons worth keeping, premise corre
 - Paused-clock rule: `start_paused` is safe/deterministic for in-memory streams whose deadlines read the tokio clock, but must not be used against socket/loopback origins (auto-advance fires timeout guards against real I/O) — those cases need counted/gated seams or injected deadlines.
 - The 429 test now proves the requested wait at the `Sleep` seam exactly, rather than wall-clock spend of the production sleeper; `RealSleep` itself is no longer exercised with a nonzero duration by that test. Accepted trade; do not cite the test as end-to-end sleeper proof.
 - Mock manifest `uncompressed_size` is derived from the served bytes themselves (encoder-written frame header, decode fallback otherwise), never stored separately; the pre-existing local-manifest `uncompressed_size: 0` in the mock's local build answer is a deliberate leftover outside that task's scope.
+- The writer no longer re-checks chunk ranges; safety rests on the documented `from_files` caller contract (audit: only `build_plan`/`filter` plans reach the writer in production today — a future production hand-built-plan path must validate first).
+- Fast-resume prepare's second-read error contexts were removed with the redundant reads; decode failures surface only at the validated open, under the same classification.
+- Audio-move byte-compare is stricter than MD5-equality on crafted collisions (safer direction: Different keeps the source); its `Unverifiable` log error no longer names the failing open path (warning fields still carry both paths).
+- R12's salvage/JSON bullets were skipped on re-derived op/alloc counts, not implementer numbers alone; both revisit only on profiling evidence.
 
