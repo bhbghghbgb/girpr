@@ -19,7 +19,7 @@
 //! branch of `GamePackageService.PrepareGameInstallContextFilesAsync`
 //! (`rg -n 'DeleteTags.FirstOrDefault|PrepareGameInstallContextFilesAsync'
 //! reference-projects/Starward/src/Starward.RPC/GameInstall/GamePackageService.cs`).
-//! `docs/01` owns the pinned-checkout/head-tree caveat.
+//! `docs/girpr/repair-findings-and-verdict.md` owns the pinned-checkout/head-tree caveat.
 
 use std::collections::HashSet;
 

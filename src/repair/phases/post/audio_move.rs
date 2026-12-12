@@ -180,7 +180,7 @@ fn existing_target(src: &Path, target: &Path) -> ExistingTarget {
 /// (`GameInstallService.ExecuteUpdateTaskAsnyc` / `ExecuteRepairTaskAsync`;
 /// `rg -n 'ExecuteUpdateTaskAsnyc|ExecuteRepairTaskAsync'
 /// reference-projects/Starward/src/Starward.RPC/GameInstall/GameInstallService.cs`).
-/// `docs/01` owns the pinned-checkout/head-tree caveat.
+/// `docs/girpr/repair-findings-and-verdict.md` owns the pinned-checkout/head-tree caveat.
 ///
 /// Both dirs must be configured and distinct. Leftover empty cache dirs are
 /// cleaned by the files-cleanup's emptied-dir sweep, whenever a purge is

@@ -204,7 +204,7 @@ no order.
 
 | Order | Document | Ratified home | Scope |
 |---|---|---|---|
-| 1 | [Repair findings and verdict](01-repair-findings-and-verdict.md) | `docs/girpr/repair-findings-and-verdict.md` | Launcher evidence and the verdict it supports; owns reference-project verdict claims. |
+| 1 | [Repair findings and verdict](girpr/repair-findings-and-verdict.md) | `docs/girpr/repair-findings-and-verdict.md` | Launcher evidence and the verdict it supports; owns reference-project verdict claims. |
 | 2 | [Repair chunk spec](02-repair-chunk-spec.md) | `docs/girpr/repair-chunk-spec.md` | The language-agnostic repair-by-chunk algorithm. |
 | 3 | [Rust implementation](03-repair-rust-implementation-plan.md) | `docs/girpr/rust-implementation.md` | How the chunk spec maps to Rust modules. |
 | — | [Scope limitations](04-scope-limitation-spec.md) | `docs/girpr/scope-limitations.md` | Path scope, byte and file ceilings, and related run limitations. |

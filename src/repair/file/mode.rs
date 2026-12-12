@@ -23,7 +23,7 @@ use super::FileCtx;
 /// read-only attribute, and that is cleared first — Starward does the same in
 /// `PrepareGameInstallTaskAsync`
 /// (`rg -n 'FileAttributes.Normal' reference-projects/Starward/src/Starward.RPC/GameInstall/GameInstallService.cs`).
-/// `docs/01` owns the pinned-checkout/head-tree caveat.
+/// `docs/girpr/repair-findings-and-verdict.md` owns the pinned-checkout/head-tree caveat.
 pub(super) fn open_inplace(ctx: &FileCtx, path: &std::path::Path) -> Result<Option<File>> {
     if ctx.dry_run {
         // A dry run changes nothing: no file is created and no attribute is

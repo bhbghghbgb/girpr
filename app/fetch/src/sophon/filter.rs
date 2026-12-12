@@ -10,7 +10,7 @@
 //! Starward parity (pinned checkout): `GamePackageService.GetAvailableGameSophonChunkManifests`
 //! (`rg -n 'GetAvailableGameSophonChunkManifests|GetAvaliableGameSophonPatchManifests'
 //! reference-projects/Starward/src/Starward.RPC/GameInstall/GamePackageService.cs`).
-//! `docs/01` owns the pinned-checkout/head-tree caveat.
+//! `docs/girpr/repair-findings-and-verdict.md` owns the pinned-checkout/head-tree caveat.
 //! Audio fields look like `zh-cn` (len 5 with '-') or `mini-zh-cn` (len 10 with '-').
 use std::collections::HashSet;
 

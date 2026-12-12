@@ -49,7 +49,7 @@ impl Folder {
 /// One recognised NDJSON line of a persistent manifest.
 ///
 /// `isPatch`, `category` and `localName` are deliberately absent. The server
-/// does send them, but Collapse discards them and so do we (docs/01 §6).
+/// does send them, but Collapse discards them and so do we (docs/girpr/repair-findings-and-verdict.md §6).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PersistentRow {
     pub remote_name: String,

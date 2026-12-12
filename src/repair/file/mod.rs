@@ -803,7 +803,7 @@ pub(super) async fn repair_one_file(ctx: &FileCtx, idx: usize) -> Result<Repaire
     // Starward parity (pinned checkout): `GameInstallHelper.DownloadChunksToFileAsync`
     // in `reference-projects/Starward/src/Starward.RPC/GameInstall/GameInstallHelper.cs`
     // (`rg -n 'DownloadChunksToFileAsync' reference-projects/Starward/src/Starward.RPC/GameInstall`).
-    // `docs/01` owns the pinned-checkout/head-tree caveat.
+    // `docs/girpr/repair-findings-and-verdict.md` owns the pinned-checkout/head-tree caveat.
     // Append the suffix to the path's `OsString` rather than its `display()`:
     // `display()` is lossy, so a non-UTF-8 install path would name a different
     // temp file than the one intended.

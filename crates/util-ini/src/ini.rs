@@ -107,7 +107,7 @@ pub fn game_version_from_text(
 /// version on the next bump.
 /// Starward parity (pinned checkout): `GamePackageService.GetLocalGameVersionAsync`
 /// (`rg -n 'GetLocalGameVersionAsync' reference-projects/Starward/src/Starward.RPC/GameInstall/GamePackageService.cs`).
-/// `docs/01` owns the pinned-checkout/head-tree caveat.
+/// `docs/girpr/repair-findings-and-verdict.md` owns the pinned-checkout/head-tree caveat.
 pub fn read_game_version(game_dir: &Path) -> anyhow::Result<Option<String>> {
     let p = game_dir.join("config.ini");
     let text = match read_bounded_text(&p) {

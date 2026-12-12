@@ -423,7 +423,7 @@ pub fn validate_chunk_ranges(file: &PlannedFile) -> Result<()> {
 /// A blacklisted path leaves the **work list** here but does not leave the
 /// expected install: the facade's `purge::plan_purge` receives the same
 /// blacklist as a keep input, so a blacklisted entry can never be deleted
-/// by `--purge-*` (docs/01: blacklisted entries are never deleted). The
+/// by `--purge-*` (docs/girpr/repair-findings-and-verdict.md: blacklisted entries are never deleted). The
 /// blacklist is keyed with `path_key`, the same fold the purge keep set
 /// uses, so exclusion and keeping answer to one spelling rule where the
 /// filesystem folds case.

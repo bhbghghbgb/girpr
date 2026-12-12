@@ -3,7 +3,7 @@
 Goal: bring a possibly-corrupt, possibly-any-older-version GI install to the current live
 version with minimal extra disk usage, unattended (args + exit code + logs).
 
-This file owns the algorithm; the launcher evidence is in [`docs/01`](01-repair-findings-and-verdict.md)
+This file owns the algorithm; the launcher evidence is in [`docs/girpr/repair-findings-and-verdict.md`](girpr/repair-findings-and-verdict.md)
 (and its "Reference projects" section owns the citation convention for every reference-project
 claim in this series), and the Rust mapping is in [`docs/03`](03-repair-rust-implementation-plan.md).
 
@@ -15,13 +15,13 @@ downloads, quota dialogs, hardlinks, UI/progress bars.
 HYP and Sophon hosts, launcher/game ids and channel tuples live in
 `crates/model/src/region.rs` (`Host::hyp_base` / `Host::sophon_base`,
 `Region::endpoints` / `channel_tuple`) and change only with that code; the
-launcher evidence behind them is [`docs/01`](01-repair-findings-and-verdict.md)
+launcher evidence behind them is [`docs/girpr/repair-findings-and-verdict.md`](girpr/repair-findings-and-verdict.md)
 §1. Audio matching fields are `zh-cn, en-us, ja-jp, ko-kr` (plus `mini-*`
 variants, treated as audio; base field is `game` — Step 3 owns the filter).
 Hashes are lowercase-hex **MD5**: every file and chunk carries `(size, md5)`,
 chunks additionally `(offset, compressed_size, uncompressed_size,
 compressed_md5)` — the `SophonChunkManifest` fields in
-[`docs/01`](01-repair-findings-and-verdict.md) §1.
+[`docs/girpr/repair-findings-and-verdict.md`](girpr/repair-findings-and-verdict.md) §1.
 
 ## 1. Inputs / outputs
 
@@ -407,7 +407,7 @@ scope, dry run and `--purge-only`.
    `is_audio_version_file` and `is_verification_state_file`), with timing and
    `--plan-out` consequences in [machine contracts](girpr/machine-contracts.md#purge);
    the Collapse evidence for the temp spellings is
-   [`docs/01`](01-repair-findings-and-verdict.md) §3. The dispatcher persistent
+   [`docs/girpr/repair-findings-and-verdict.md`](girpr/repair-findings-and-verdict.md) §3. The dispatcher persistent
    paths join the expected set when `--with-persistent` is set — or, on a
    plain (unflagged) purge-enabled run, both placements of every row listed in
    the on-disk mirrors survive, so mirror-listed hotfix files survive a later
@@ -508,5 +508,5 @@ attempt landed is not "kept" on the next attempt. The full contract is owned by
 - 7z/legacy package path, predownload, SDK/WPF/plugin zips, quota dialogs, hardlinks, speed limiter —
   launcher conveniences; the game launches without them.
 - Dispatcher persistent files and `ctable.dat` are maintained by the `--with-persistent` opt-in tier
-  ([`docs/01`](01-repair-findings-and-verdict.md) §6; implementation design in
+  ([`docs/girpr/repair-findings-and-verdict.md`](girpr/repair-findings-and-verdict.md) §6; implementation design in
   [`docs/03`](03-repair-rust-implementation-plan.md) §7).

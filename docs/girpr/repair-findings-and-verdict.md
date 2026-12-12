@@ -5,9 +5,9 @@ Scope: GI only (`hk4e_cn` / `hk4e_global` / `hk4e_bilibili`), Rust tool, automat
 corrupt or any older version; after the run the game must be at the current live version.
 
 This file owns the launcher evidence and the verdict; the language-agnostic algorithm is
-[`docs/02`](02-repair-chunk-spec.md) and the Rust module plan is
-[`docs/03`](03-repair-rust-implementation-plan.md). `--help` owns flag spellings and
-defaults and [machine contracts](girpr/machine-contracts.md) owns the exit/`SUMMARY`
+the [repair chunk spec](../02-repair-chunk-spec.md) and the Rust implementation is
+[`docs/03`](../03-repair-rust-implementation-plan.md). `--help` owns flag spellings and
+defaults and [machine contracts](machine-contracts.md) owns the exit/`SUMMARY`
 contract; this series points there rather than repeating them.
 
 ## Reference projects (`reference-projects/`)
@@ -24,17 +24,17 @@ imports them. Each one covers a different part of the GI update/repair mechanism
 - `reference-projects/GI-Live-Hotfix-Downloader` — reference for fetching the persistent hotfix file
   set from a configured CDN by live version/revision; the revisions it uses come from query-region
   information obtained elsewhere, so this checkout does not query the dispatcher itself (§6).
+- `reference-projects/CollapseLauncher-ReleaseRepo` — reference for the Collapse release metadata
+  (`metadata/v3/stable/config_master.json`, `stamp.json` and the per-biz presets) whose master key
+  and seed the dispatcher query unwraps (§6).
 
-**Citation convention for this series.** A reference-project claim names the checkout pinned by the
-gitlink in `.gitmodules` and identifies code by symbol plus a targeted lookup, never by a line number:
-for example `rg -n 'GetLocalGameVersionAsync|EnsureSophonManifestFileAsync'
-reference-projects/Starward/src/Starward.RPC/GameInstall/GamePackageService.cs`, or
-`rg -n 'GetUnusedFileInfoList' reference-projects/Collapse/CollapseLauncher/Classes/InstallManagement/Genshin/GenshinInstall.cs`.
-The submodules are not updated here, so a path such as `src/Starward.RPC/GameInstall/` describes the
-pinned checkout only: upstream head has renamed that tree to `src/Starward.GameInstall/`, and no claim
-in this series should be read as an upstream-head claim. Exact flag defaults are owned by
-`--help`, and exit codes and report keys by [machine contracts](girpr/machine-contracts.md);
-the other documents point there.
+**Citation rules.** Reference-project evidence claims and this repository's own code follow the
+two conventions owned by [`docs/README.md`](../README.md) ("Citing code"): pinned hash, line and
+GitHub link for reference projects; symbol plus targeted lookup, never line numbers, for own code.
+This series does not restate them. The submodules are not updated here, so a path such as
+`src/Starward.RPC/GameInstall/` describes the pinned checkout only: upstream head has renamed that
+tree to `src/Starward.GameInstall/`, and no claim in this series should be read as an upstream-head
+claim.
 
 ## 1. How each launcher discovers the file list
 
@@ -79,7 +79,7 @@ the other documents point there.
   `GetAvaliableGameSophonPatchManifests`).
 - Legacy fallback (`res_list_url` + `pkg_version` / `Audio_*_pkg_version` NDJSON
   `{remoteName,md5,fileSize}`) only if download mode is `FILE` or `getBuild` returns -202.
-  This is the launcher's behaviour; `girpr` has no legacy path (docs/02 §5).
+  This is the launcher's behaviour; `girpr` has no legacy path ([repair chunk spec](../02-repair-chunk-spec.md) §5).
 
 ### Collapse (`reference-projects/Collapse`)
 
@@ -187,7 +187,7 @@ Collapse (`Hi3Helper.Sophon/*`, `InstallManagerBase.Sophon*.cs`, `GenshinInstall
   into the single `deleted_extra_bytes` counter. The keep rules are stated
   once, in order, by `classify_purge_path_visible` in `src/repair/purge.rs`
   (rule-2 root keeps: `purge::keep_set` there), with the timing and `--plan-out`
-  consequences in [machine contracts](girpr/machine-contracts.md#purge). On a
+  consequences in [machine contracts](machine-contracts.md#purge). On a
   plain purge-enabled run (no `--with-persistent`), both placements of every
   row listed in the on-disk mirrors survive too, so mirror-listed hotfix files
   survive a later plain cleanup; a `Persistent/` candidate no readable mirror
@@ -234,7 +234,7 @@ The resulting tool:
   purges, with a warning.
 - Bounds file parallelism (`--jobs`); inside a file the ordered and overlapping tiers stay
   sequential while the disjoint staged tier overlaps up to `--chunk-window` chunk fetches
-  (docs/02 §Step 6; the flag default is owned by `--help`).
+  ([repair chunk spec](../02-repair-chunk-spec.md) §Step 6; the flag default is owned by `--help`).
 - Does not download SDK/WPF/plugin content. Dispatcher persistent files are an opt-in
   tier (`--with-persistent`, §6). Audio cache→res moves run whenever the game config
   names distinct dirs (Starward parity).
@@ -243,9 +243,9 @@ The resulting tool:
 
 ## 5. File / API reference (for implementers)
 
-This is a file index, not a second set of behavioural claims: every claim above names its
-symbol and a targeted lookup under the citation convention, and every path below exists in
-the pinned checkout that convention names.
+This is a file index, not a second set of behavioural claims: every claim above is tied to its
+source under the citation rules named above, and every path below exists in the pinned checkout
+those rules name.
 
 Starward: `src/Starward.Core/HoYoPlay/{HoYoPlayClient.cs,GameId.cs,LauncherId.cs,
 GameBranch.cs,GameSophonChunkBuild.cs,GameSophonPatchBuild.cs,GamePackage.cs,GameConfig.cs,
@@ -293,9 +293,9 @@ writes both halves in its repair routine; Starward writes neither.
 dispatcher or persistent request and writes no markers. The reference evidence above —
 which launcher writes both halves, the marker names, and the key/seed source — is what the
 design is built on; the implementation design, phase order and flag-only report keys are
-owned by [`docs/03`](03-repair-rust-implementation-plan.md) §7; flag spellings and
+owned by [`docs/03`](../03-repair-rust-implementation-plan.md) §7; flag spellings and
 defaults are owned by `--help`, and exit/`SUMMARY` semantics by
-[machine contracts](girpr/machine-contracts.md). In short, with the flag the dispatcher is queried with
+[machine contracts](machine-contracts.md). In short, with the flag the dispatcher is queried with
 `meta.latest` for the selected `--biz`, its descriptors' manifests are mirrored after a
 size+MD5 gate, and rows are placed by suffix and base-manifest MD5 comparison before a
 full-file, gated, atomic publish. The prerequisites, stranded-AV relocation, scope and

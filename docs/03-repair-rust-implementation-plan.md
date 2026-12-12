@@ -3,7 +3,7 @@
 This document describes how the shipped `girpr` binary maps the repair chunk
 spec to Rust modules and code. It implements
 [`docs/02`](02-repair-chunk-spec.md); the launcher evidence behind the spec is
-[`docs/01`](01-repair-findings-and-verdict.md), which owns the reference-project
+[`docs/girpr/repair-findings-and-verdict.md`](girpr/repair-findings-and-verdict.md), which owns the reference-project
 verdict claims for this series.
 
 This document is third in the repair-spec series — findings, then the chunk
@@ -76,7 +76,7 @@ counted instead (`Ok(summary, 3)` with `SUMMARY`, post-phase skipped so
 | Summary | `report::summary_record` + `report::emit`, emitted by `main` (8) | — |
 
 Provenance column values are labels naming the reference project whose evidence
-[`docs/01`](01-repair-findings-and-verdict.md) carries; they are not citations
+[`docs/girpr/repair-findings-and-verdict.md`](girpr/repair-findings-and-verdict.md) carries; they are not citations
 themselves. The cited reference-project claims live in that document, and the
 citation form for them is owned by [`docs/README.md`](README.md) ("Citing
 code").
@@ -147,7 +147,7 @@ only RAM that scales with the file is the in-place tier's staging, and that is w
 them, which is the one term the decode cannot remove.
 
 Dispatcher/persistent updates are the separate `--with-persistent` tier described in
-[`docs/01`](01-repair-findings-and-verdict.md) §6 and implemented in §7 below; that tier is
+[`docs/girpr/repair-findings-and-verdict.md`](girpr/repair-findings-and-verdict.md) §6 and implemented in §7 below; that tier is
 shipped. The following are deliberately not shipped, each with its reason:
 
 ### Deliberately not shipped
@@ -210,7 +210,7 @@ Sophon chunks, so the chunk writer is not reused for them. The verification-stat
 names and the root `pkg_version` are kept by the purge on every run, flag or no
 flag; this is the tier's only run-wide effect.
 
-The two delivery paths are described in [`docs/01`](01-repair-findings-and-verdict.md)
+The two delivery paths are described in [`docs/girpr/repair-findings-and-verdict.md`](girpr/repair-findings-and-verdict.md)
 §6, the scope and ceiling rules in [`docs/04`](04-scope-limitation-spec.md) §9,
 and the exit/`SUMMARY` contract in
 [machine contracts](girpr/machine-contracts.md) (`--help` owns the flag

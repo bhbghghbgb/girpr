@@ -182,7 +182,7 @@ pub struct ReportProvenance<'a> {
 ///
 /// Provenance: Starward `GameInstallService.SetGameConfigIniAsync`
 /// (`rg -n 'SetGameConfigIniAsync' reference-projects/Starward/src/Starward.RPC/GameInstall/GameInstallService.cs`),
-/// the same field set the launcher shows the user before installing. `docs/01`
+/// the same field set the launcher shows the user before installing. `docs/girpr/repair-findings-and-verdict.md`
 /// owns the pinned-checkout/head-tree caveat.
 pub fn report_record(provenance: &ReportProvenance<'_>) -> Record {
     // A code's ordering is its spelling's, so the sorted join spells the

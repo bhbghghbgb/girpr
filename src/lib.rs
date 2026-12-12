@@ -7,7 +7,7 @@
 //! Core = Starward's repair-in-chunk-mode (version-agnostic, per-file
 //! `{path}_tmp` streaming repair, verified local-chunk reuse, atomic promote)
 //! plus Collapse's extra-file purge as a pre/post phase. Background:
-//! `docs/01-repair-findings-and-verdict.md`, spec:
+//! `docs/girpr/repair-findings-and-verdict.md`, spec:
 //! `docs/02-repair-chunk-spec.md`, Rust implementation:
 //! `docs/03-repair-rust-implementation-plan.md`.
 //!

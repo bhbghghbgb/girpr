@@ -4,7 +4,7 @@
 //! spelling.
 //! Starward parity (pinned checkout): `reference-projects/Starward/src/Starward.RPC/GameInstall/Sophon.proto`
 //! (`rg -n 'message SophonChunkManifest' reference-projects/Starward/src/Starward.RPC/GameInstall`).
-//! `docs/01` owns the pinned-checkout/head-tree caveat.
+//! `docs/girpr/repair-findings-and-verdict.md` owns the pinned-checkout/head-tree caveat.
 //! message SophonChunkManifest { repeated SophonChunkFile chuncks = 1; }
 //!
 //! The three wire types now live in `girpr-proto` so this binary and `gircap`

@@ -36,7 +36,7 @@
 //!
 //! Starward parity (pinned checkout): `reference-projects/Starward/src/Starward.RPC/GameInstall/Sophon.proto`
 //! (marked with `rg -n 'message SophonChunkManifest' reference-projects/Starward/src/Starward.RPC/GameInstall`).
-//! The checkout is pinned at the .gitmodules gitlink; `docs/01` owns the
+//! The checkout is pinned at the .gitmodules gitlink; `docs/girpr/repair-findings-and-verdict.md` owns the
 //! pinned-checkout/head-tree caveat.
 
 mod generated;

@@ -422,7 +422,7 @@ fn remove_emptied_dirs(dirs: &[PathBuf]) {
 /// `pkg_version` is the HYP launcher's verification list. It is a
 /// Sophon-tracked base file today, but an install restored by other means may
 /// carry one that is not in the current plan; deleting it invites a
-/// launcher-side re-check (docs/01 §6). It is kept for **all** runs, not only
+/// launcher-side re-check (docs/girpr/repair-findings-and-verdict.md §6). It is kept for **all** runs, not only
 /// persistent ones.
 ///
 /// The fast-resume record and its sidecar are internal metadata, never
@@ -510,7 +510,7 @@ pub fn classify_purge_path(
 ///    the tool itself owns).
 /// 3. Blacklist membership (the launcher's `blacklist_dir`): a blacklisted
 ///    path is excluded from the work list but is still part of the expected
-///    install, so the cleanup must never delete it (docs/01).
+///    install, so the cleanup must never delete it (docs/girpr/repair-findings-and-verdict.md).
 /// 4. Collapse audio pkg-version parity (the numbered `audio_lang_<n>`
 ///    scan list + the closed locale set of case-insensitive
 ///    `Audio_<lang>_pkg_version` names, the ignore-list block of
@@ -522,7 +522,7 @@ pub fn classify_purge_path(
 ///    `ctable.dat`, `ctable_streaming.dat`). Matched by
 ///    filename because their parent dir varies by channel and exe stem.
 ///    `*versions_remote*` and `*.tmp` names are explicitly NOT kept by
-///    rules 4–5: they are stale game-generated download state (docs/01 §6).
+///    rules 4–5: they are stale game-generated download state (docs/girpr/repair-findings-and-verdict.md §6).
 ///
 ///    Everything else purges — including temps (`*_tmp`, `*.hdiff`, `chunk/`,
 ///    `ldiff/`, `staging/`, `*.diff`, `*deletefiles*`), `ScreenShot/`, logs,
@@ -588,7 +588,7 @@ pub fn classify_purge_path_visible(
 /// The rejection from [`is_verification_state_file`] is repeated here because
 /// this rule runs first: `VideoAssets/*.tmp` and `*versions_remote*` are stale
 /// game-generated download state and must stay purge candidates even when an
-/// audio-style name would otherwise keep them (docs/01 §6).
+/// audio-style name would otherwise keep them (docs/girpr/repair-findings-and-verdict.md §6).
 fn is_audio_version_file(file_name: &str) -> bool {
     let lower = file_name.to_ascii_lowercase();
     if lower.contains("versions_remote") || lower.ends_with(".tmp") {
@@ -613,7 +613,7 @@ fn is_audio_version_file(file_name: &str) -> bool {
 /// moves with the game's exe stem, and the same revision / mirror names
 /// occur in both the base and hotfix trees. Without this rule a marker
 /// absent from the live Sophon manifest is deleted by `--purge-after` /
-/// `--purge-only`, and the game re-verifies at next launch (docs/01 §6).
+/// `--purge-only`, and the game re-verifies at next launch (docs/girpr/repair-findings-and-verdict.md §6).
 ///
 /// `*versions_remote*` and `*.tmp` are rejected first: they are stale
 /// game-generated download state and must stay purge candidates even when
@@ -797,7 +797,7 @@ mod tests {
 
     /// V-1: a blacklisted path is dropped from the **repair** plan but is
     /// still part of the expected install. The cleanup must keep it even when
-    /// the manifest no longer lists it (the "never deleted" claim in docs/01).
+    /// the manifest no longer lists it (the "never deleted" claim in docs/girpr/repair-findings-and-verdict.md).
     #[test]
     fn a_blacklisted_path_is_kept_by_the_cleanup() {
         let (expected, keep) = purge_fixture();
@@ -1225,7 +1225,7 @@ mod tests {
                 PurgeVerdict::Keep,
             ),
             // Negative: game-generated partial-download state stays purgeable
-            // even when its name contains a protected token (docs/01 §6).
+            // even when its name contains a protected token (docs/girpr/repair-findings-and-verdict.md §6).
             (
                 "GenshinImpact_Data/Persistent/res_versions_remote",
                 &open,
