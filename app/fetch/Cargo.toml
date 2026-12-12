@@ -25,9 +25,6 @@ serde_json = { workspace = true }
 # The HYP/Sophon JSON calls and the streamed downloads: the heavy
 # dependencies (the reqwest/zstd/prost tree) this crate isolates.
 reqwest = { workspace = true }
-# The shared query grammar: pair/encoding/URL-build mechanics spelled exactly
-# as the recorded requests. This crate keeps its HYP spelling (hardcoded
-# language, unencoded ids) and its request policy at its own call sites.
 girpr-request-url = { path = "../../crates/request-url" }
 # The idle window on the two buffered JSON body reads uses the timer directly;
 # a client-wide total timeout would abort large streamed bodies instead. `sync`
@@ -38,64 +35,30 @@ zstd = { workspace = true }
 # `StreamExt` combinators and the `Stream` trait the chunk sink is driven with.
 futures-util = { workspace = true, default-features = false, features = ["std"] }
 tracing = { workspace = true }
-# The region values, the digest/hex and protobuf byte mechanics, the shared
-# retry schedule and the low-level scan/digest helpers. This crate keeps its
-# own request policy, decode/verify seam and attempt loops; only the leaves
-# hold shared values or mechanics. The scan/digest helpers come from the
-# hash leaf directly.
 girpr-model = { path = "../../crates/model" }
-# The shared HYP/Sophon wire values: the envelope shape, the API identity sent
-# on every request, the number-or-string field decoder and the terminal-retcode
-# classifier. The leaf holds no client, retry loop or error mapping; this crate
-# keeps its own -202 -> SophonNotFound policy and its raw JSON handling.
 girpr-hyp-wire = { path = "../../crates/hyp-wire" }
 girpr-digest = { path = "../../crates/digest" }
 girpr-proto = { path = "../../crates/proto" }
-# The chunk-identity value types: the digest-bytes/length key and the borrowed
-# view the reuse map's match predicate and the manifest diff share. The leaf
-# holds no index, collision policy or first-match order — those stay here.
 girpr-chunk-identity = { path = "../../crates/chunk-identity" }
-# The half-open range leaf: the reuse map's early range gate borrows its typed
-# range check; the map's own first-match policy stays here.
 girpr-chunk-layout = { path = "../../crates/chunk-layout" }
-# The retry schedule, the injectable sleep driver and the policy-free attempt
-# loop over them. This crate keeps its own answer types, jitter and error
-# wording; the leaf only owns the loop mechanics shared with capture's fetcher.
 girpr-retry = { path = "../../crates/retry" }
-# The persistent plan's value types and pure rules. The manifest descriptors
-# are `girpr_dispatch` values; this crate owns only their fetch and the
-# full-file downloader, never the decisions made over the parsed rows.
 girpr-dispatch = { path = "../dispatch" }
 girpr-persistent-plan = { path = "../persistent-plan" }
-# The pure whole-file gate shared with the repair check and the persistent
-# plan. This crate keeps `ManifestVerifyError`, the alternate/fatal policy and
-# the MD5-only Sophon checksum rule; the leaf owns only the size-then-digest
-# decision over injected values.
 girpr-chunk-verify = { path = "../chunk-verify" }
 girpr-util-hash = { path = "../util-hash" }
 # The downloader writes a verified body to a temp sibling before publishing it.
 tempfile = { workspace = true }
-# The clean-rel spelling used to key the local reuse map. It is a path leaf,
-# not the config writer.
 girpr-util-path = { path = "../../crates/util-path" }
-# The canonical audio-code value the manifest selection carries: a selected
-# set is canonical by construction, and only the server's untrusted
-# `matching_field` spelling is matched against it, through the leaf's table
-# lookup. The zero-dependency leaf holds no selection policy.
 girpr-audio-language = { path = "../../crates/audio-language" }
 
 [dev-dependencies]
 # The shared log-capture helper the reuse-map warning test asserts through.
 girpr-log = { path = "../../crates/log", features = ["test-support"] }
-# The wiremock-backed loopback server the canned-reply helper scripts. This
-# fetch-side helper stays local and keeps its own contract: the product's and
-# both capture mocks script different replies and read different journals.
 girpr-loopback-mock = { path = "../../crates/loopback-mock" }
 # Download tests write into one scratch tree per case, under <temp>/girpr-test/.
 girpr-tempdir = { path = "../../crates/tempdir" }
 # Tests that observe in-flight counts hold their replies behind the axum
-# origin's in-flight gate instead of timing them, the same shape the repair
-# phases' tests use through their route origin.
+# origin's in-flight gate instead of timing them.
 axum = { workspace = true, default-features = false, features = ["http1", "tokio"] }
 girpr-test-http = { path = "../test-http" }
 # The `#[tokio::test]` driver. `reqwest` enables the network surface in every
