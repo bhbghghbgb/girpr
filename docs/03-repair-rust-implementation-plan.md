@@ -9,60 +9,19 @@ and the findings are one series describing the whole-install repair patcher.
 [`docs/04-scope-limitation-spec.md`](04-scope-limitation-spec.md) is a separate
 tier and does not amend that series.
 
-## 1. Crate layout (single binary, std + tokio)
+## 1. Crate layout
 
 The binary is a thin shim; everything else is in the library. `src/repair/` is
 one command split into phases — the coordinator (`mod.rs`) owns phase order and
 the exit-code contract, the submodules own the work.
 
-```text
-Cargo.toml            # runtime: clap, chrono, tokio, reqwest, serde(+json), tracing(+subscriber, appender), anyhow, walkdir, futures-util, tempfile, prost, zstd, plus the girpr-* path crates below; the loopback mock is dev-only; no regex dependency
-src/main.rs           # shim: Args::try_parse (arg errors -> exit 1) -> logging::init_tracing -> repair::run -> SUMMARY -> exit
-src/lib.rs            # module map + re-exports
-src/cli.rs            # clap Args, audio-lang normalize/validate, Args::into_ctx -> RunCtx
-src/config.rs         # RunCtx (validated run config) + RunFailure (typed exit code); imports RepairMode from app/repair-policy
-src/logging.rs        # console layer (--log-level/RUST_LOG) + file layer (--log-file-level), over the shared policy
-crates/log/           # the shared log policy: log file path, log levels, env vars (shared by girpr and the dev tools)
-crates/tempdir/       # the shared scratch-directory policy: a name nothing collides with, a tree removed with the test (also used by tools/)
-app/test-fixtures/ # facade-free offline HYP/Sophon mock, artifact replay server and deterministic fixtures for the root integration tests, reached through thin shims under tests/common/
-app/test-support/  # facade-coupled run glue (RunCtx construction, pipeline driver) shared by the root integration tests, reached through the thin tests/common/ shim
-tools/sync/cache/    # girsync's redb hash cache, its postcard wire codec and digest vocabulary; consumed directly by girsync
-tools/sync/leaves/    # girsync's acyclic rw limiter, include/exclude filter, link classifier and hardlink facts, consumed directly by girsync so a high-level edit leaves them cached
-tools/sync/test-support/ # girsync-coupled option/cache/planner fixtures shared by girsync; keeps crates/tempdir/ girsync-free
-app/report/src/    # Summary/Meter/StoppedBy counters + saturating atomic counter module + record data plane, REPORT / PROGRESS / SUMMARY emission, phase timer (plan_record lives in the scope reporter)
-src/biz.rs            # re-exports girpr_model::region::Region as Biz; ids/channels/base URLs live in crates/model/
-app/fetch/src/hyp.rs        # HYP client: getGameConfigs/getGameBranches/getBuild/getDeprecated
-app/fetch/src/sophon/      # prost chunk-manifest structs, manifest fetch+verify+parse, the streamed chunk fetch, filtering, local chunk map
-crates/util-path/     # server-path containment, atomic publish, shared junction/symlink fixtures
-app/util-hash/        # md5 helpers and the one-read file scan
-crates/util-ini/      # config.ini read/write, ignore/blacklist files
-src/repair/mod.rs     # phase coordinator + exit-code contract: run()
-src/repair/phases/metadata.rs # local config.ini version, ignore/blacklist files, server metadata (step 1-2)
-src/repair/phases/manifest.rs # select+fetch latest manifests, build the local chunk-reuse map (step 3)
-app/chunk-verify/      # chunk verdicts, range remap and the finished-file verify pass, consumed by the scan and the in-place writer
-app/repair-policy/     # owns RepairMode, the write-mode values and the one resolve rule shared by the writer and the estimates
-app/repair-plan/src/plan.rs # RepairPlan / PlannedFile, sorted+deduped+blacklist-filtered work list, chunk layout (step 4)
-app/dispatch/          # dispatcher metadata/query decoder (§7.1)
-app/persistent-plan/   # persistent value types and pure rules (§7.1)
-src/repair/persistent.rs      # persistent plan, marker rendering and scope guards (§7)
-src/repair/persistent_exec.rs # persistent prerequisites, stranded-AV move and download_one (§7)
-src/repair/jobs.rs            # one bounded heterogeneous unit executor: persistent-asset and base-file units under one --jobs window, one ticker; repair and verify-only purposes
-src/repair/purge.rs          # Collapse files-cleanup: plan_purge, apply_purge, keep_set, classify_purge_path_visible (step 5, 7); classify_purge_path is the test-facing wrapper
-src/repair/scope/     # the path scope and the byte ceilings: filter, limits, report (step 4, ceilings); ledger.rs is a thin alias for girpr-report's Meter/StoppedBy
-src/repair/phases/check.rs   # --check-only verification leaves (check_one, per-item persistent leaves; verify_persistent is test-only), driven by jobs.rs (step 6.5)
-src/repair/file/mod.rs       # per-file repair: the in-place tiers, the temp mode, reuse vs download (step 6)
-src/repair/reuse.rs   # the salvage order: which reuse source survives, in which direction (salvage_order_refs in production; salvage_order is test-only)
-src/repair/scan.rs    # the --scan pass: the plan's exact download estimate and damaged-chunk count
-app/lock/          # the single-writer lock (at the install root)
-app/audio/            # audio scan-file read/write + effective selection (acyclic leaf)
-src/repair/phases/post.rs    # deprecated/stale delete, audio cache->res move, purge-after, persistent mirrors + markers, config.ini bump (step 7)
-tests/repair.rs           # repair [[test]] root (autotests = false): repair_offline (offline e2e against a local mock server), repair_machinery, repair_plan, repair_scan, repair_scope, repair_limits, repair_purge, repair_writer, repair_persistent and common as #[path] modules
-tests/contracts.rs        # process-contract [[test]] root: cli_contract (binary-level argument handling and exit codes), process, run_lock and artifact_server as #[path] modules, plus common
-tests/fast_resume.rs      # fast-resume offline [[test]] root against the local mock
-tests/repair_post.rs      # post-phase [[test]] root
-tests/artifact_repair_bridge.rs  # the bundle-backed end-to-end suite (docs/05)
-tests/common/mod.rs       # thin shims over the two shared test libraries listed above
-```
+The crate and module map — every workspace crate, what it owns and its defining
+symbols — is the entry-point table in [`README.md`](../README.md) ("Entry
+points", under "For developers / AI agents — read this first"); workspace
+membership itself is `Cargo.toml`'s `members` list. This plan does not restate
+that map: the sections below name the owning crate or module for each decision
+they specify (for example §7.1), and the table is where a new or moved crate is
+registered.
 
 The Sophon types in `crates/proto/src/generated.rs` are committed
 prost-build output for `proto/Sophon.proto`, guarded by a drift test in
