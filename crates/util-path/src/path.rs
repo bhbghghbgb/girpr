@@ -514,13 +514,26 @@ impl PathRoot {
     /// re-resolving it on every hit would discard the cache without
     /// changing the answer.
     fn cached_parent_is_stale(&self, parent: &Path) -> bool {
-        let mut prefix = self.base.clone();
-        let mut prefixes = vec![prefix.clone()];
+        // Each prefix is checked as it is built, shallow to deep: the walk
+        // stops at the first component with no entry, and at the first link
+        // (the base itself excepted when it already was one at construction).
+        let Ok(md) = std::fs::symlink_metadata(&self.base) else {
+            return false;
+        };
+        if entry_is_link(&self.base, &md) && !self.base_is_link {
+            return true;
+        }
         if let Ok(below) = parent.strip_prefix(&self.base) {
+            let mut prefix = self.base.clone();
             for comp in below.components() {
                 if let Component::Normal(name) = comp {
                     prefix.push(name);
-                    prefixes.push(prefix.clone());
+                    let Ok(md) = std::fs::symlink_metadata(&prefix) else {
+                        return false;
+                    };
+                    if entry_is_link(&prefix, &md) {
+                        return true;
+                    }
                 }
             }
         } else {
@@ -537,19 +550,13 @@ impl PathRoot {
                 }
                 cur.push(comp.as_os_str());
                 if depth + 1 > base_depth {
-                    prefixes.push(cur.clone());
+                    let Ok(md) = std::fs::symlink_metadata(&cur) else {
+                        return false;
+                    };
+                    if entry_is_link(&cur, &md) {
+                        return true;
+                    }
                 }
-            }
-        }
-        for (index, prefix) in prefixes.iter().enumerate() {
-            let Ok(md) = std::fs::symlink_metadata(prefix) else {
-                break;
-            };
-            if entry_is_link(prefix, &md) {
-                if index == 0 && self.base_is_link {
-                    continue;
-                }
-                return true;
             }
         }
         false
@@ -1821,6 +1828,63 @@ mod tests {
         // tempdir guard tolerates the path it tracks being the link just
         // removed only if it still exists, so recreate it empty.
         std::fs::create_dir(&base).unwrap();
+    }
+
+    /// A parent whose spelling does not strip under the base is still
+    /// re-checked from the base's depth down: a link swapped in at the
+    /// checked depth discards the entry, and a missing component stops the
+    /// walk unstale, exactly as under the base spelling.
+    #[cfg(windows)]
+    #[test]
+    fn a_parent_beyond_the_base_spelling_is_rechecked_for_links() {
+        let outside = girpr_tempdir::TempDir::new("girpr_test_path_root", "swap_beyond_out");
+        let dir = girpr_tempdir::TempDir::new("girpr_test_path_root", "swap_beyond_in");
+        std::fs::create_dir_all(dir.join("base")).unwrap();
+        std::fs::create_dir_all(dir.join("game/sub")).unwrap();
+        let root = PathRoot::new(&dir.join("base")).unwrap();
+        let parent = dir.join("game/sub");
+        assert!(!root.cached_parent_is_stale(&parent));
+
+        std::fs::remove_dir(&parent).unwrap();
+        if let Err(e) = try_junction_dir(&outside, &parent) {
+            junction_fixture_decision(e, require_junction(), FixtureRefusal::Host);
+            return;
+        }
+        assert!(
+            root.cached_parent_is_stale(&parent),
+            "a link past the base depth must discard the entry"
+        );
+
+        std::fs::remove_dir(&parent).unwrap();
+        assert!(!root.cached_parent_is_stale(&parent));
+    }
+
+    /// A base that was already a link at construction does not invalidate
+    /// every cached parent under it: the re-check exempts the base itself
+    /// and still catches a link swapped in below it.
+    #[cfg(windows)]
+    #[test]
+    fn a_base_that_was_always_a_link_does_not_invalidate_cached_parents() {
+        let outside = girpr_tempdir::TempDir::new("girpr_test_path_root", "swap_always_out");
+        let dir = girpr_tempdir::TempDir::new("girpr_test_path_root", "swap_always_in");
+        std::fs::create_dir_all(dir.join("real/sub")).unwrap();
+        let base = dir.join("base");
+        if let Err(e) = try_junction_dir(&dir.join("real"), &base) {
+            junction_fixture_decision(e, require_junction(), FixtureRefusal::Host);
+            return;
+        }
+        let root = PathRoot::new(&base).unwrap();
+        let parent = base.join("sub");
+        assert!(!root.cached_parent_is_stale(&parent));
+        assert!(root.join("sub/a.dat").is_ok());
+
+        std::fs::remove_dir(dir.join("real/sub")).unwrap();
+        try_junction_dir(&outside, &dir.join("real/sub"))
+            .expect("this host already created one junction");
+        assert!(
+            root.cached_parent_is_stale(&parent),
+            "a link below an always-link base must still discard the entry"
+        );
     }
 
     /// T-2: `file_len` used `.ok()`, so every `metadata` error looked absent.
