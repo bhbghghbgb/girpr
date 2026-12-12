@@ -83,36 +83,15 @@ the single `reqwest::Client` per-host idle cap, sized for
 
 ## 4. Testing
 
-`cargo nextest run` runs its test layers, all offline by construction:
-
-- **Unit tests** (`#[cfg(test)] mod tests` next to the code): config.ini parse/bump,
-  audio-lang mapping and flag validation, API URL/query building (per-launcher
-  `channel`/`sub_channel`, `getBuild` tag encoding), local chunk-map build, manifest
-  filter, work-list build/dedup, expected-set/purge classification, audio scan file,
-  REPORT/PROGRESS/SUMMARY formatting, HYP wrapper and int-or-string parsing.
-- **Integration tests** (the `repair_offline` module of the `tests/repair.rs`
-  `[[test]]` root): dedicated `#[tokio::test]` cases
-  for the behaviors, each running the full `repair::run` pipeline against a `MockServer`
-  on `127.0.0.1:<ephemeral>` (`app/test-fixtures`, reached through the thin
-  `tests/common/mod.rs` shim) injected through
-  `RunCtx::endpoints.hyp_base_override` / `endpoints.sophon_base_override`. Covers repair, check-only
-  clean/dirty, dry-run, both purge timings, deprecated deletes, the non-chunk
-  `default_download_mode` refusal, the per-launcher channel on the deprecated
-  call, the local-slice reuse and the temp mode's resume-by-length (asserting the
-  exact chunk download set) and its rollback of a chunk that fails its digest, the
-  manifest's checksum gate, the in-place path's two tiers and the mode
-  resolution, the single-writer lock, and the audio scan file.
-  `--dry-run`/`--check-only` are covered here, so no live-game CI dependency exists.
-- **Binary-level tests** (the `cli_contract` module of the `tests/contracts.rs`
-  `[[test]]` root): run the built binary
-  (`CARGO_BIN_EXE_girpr`) to pin the process exit codes — every argument error is
-  `1`, never clap's `2`, and `--help` is `0`. No game directory is touched.
-- **The bundle-backed suite** (`tests/artifact_repair_bridge.rs`, [`docs/05`](05-artifact-bridge-spec.md)):
-  `#[ignore]`d, and it drives the real binary over a captured bundle — a `--print-plan`
-  pre-pass plus one real run per capture, the repair captures asking for
-  `--repair-mode inplace` explicitly. It asserts the patched bytes, the exact fetched-chunk
-  set and the reported download bytes against the bundle's ground truth; the other write
-  modes are tested on crafted fixtures, not here.
+How to run the layers, their offline-by-construction shape (the loopback
+`MockServer`, the endpoint-override seams, no live-game dependency), what the
+tests actually drive and how to add a case: README's Testing section
+([`README.md`](../README.md)). The test-root and module map — unit tests beside
+the code, the `repair_offline` integration cases in the `tests/repair.rs` root,
+the binary-level `cli_contract` cases in `tests/contracts.rs`, and the
+`#[ignore]`d bundle bridge suite in `tests/artifact_repair_bridge.rs` (README's
+bridge bullet and [`docs/05`](05-artifact-bridge-spec.md) own its gates and
+assertions) — is the "Entry points" table's `tests/*` rows there.
 - **The streaming invariant** (`app/fetch/src/sophon/stream.rs`): an always-on unit test
   (`the_streamed_decode_writes_in_pieces_not_one_buffer`) asserts that a decoded
   chunk reaches the sink in more than one write, every byte arrives, and no single
