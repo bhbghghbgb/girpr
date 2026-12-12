@@ -60,8 +60,10 @@ length is established in the same function or the same plan, not by the server.
 An out-of-range number in `deserialize_number_from_string` is a deserialization
 error rather than a wrapped negative size; a value that fits but is negative is
 still refused by the plan or clamped with `max(0)`. The plan-time range gate
-covers the temp-file overflow path, and the file-task window is bounded by
-`join_file_tasks` without a semaphore permit to unwrap.
+covers the temp-file overflow path. In production the file-task window is
+bounded by the unit executor `repair::jobs::run_units` (one `--jobs`-bounded
+window over units); `join_file_tasks` in `src/repair/file/mod.rs` is the
+whole-plan driver used as a test seam, not the production bound.
 
 ---
 
