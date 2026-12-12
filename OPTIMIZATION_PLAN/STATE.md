@@ -27,7 +27,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 17 | [R11](tasks/R11-audio-move-byte-compare.md) | pending review | |
 | 18 | [R9](tasks/R9-fast-resume-snapshot-reuse.md) | pending review | |
 | 19 | [R10](tasks/R10-plan-clone-range-checks.md) | pending review | |
-| 20 | [R12](tasks/R12-minor-cpu-repetitions.md) | todo | |
+| 20 | [R12](tasks/R12-minor-cpu-repetitions.md) | pending review | |
 | 21 | [R5](tasks/R5-pathroot-join-allocation.md) | todo | |
 | 22 | [R4](tasks/R4-default-concurrency-product.md) | todo | |
 | 23 | [B4b](tasks/B4b-remaining-proc-macros.md) | todo | |
@@ -108,6 +108,8 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] The discarding open_existing wrapper still allocates full row vectors for probe-only callers; a decode-without-collecting fast path is possible but saves only allocations, not the decode itself (from: R9; disposition: unevaluated)
 - [follow-up] If plan-build ever profiles hot on the fast-resume path, combining cached per-file hashes for the subset fingerprint would cut most of filter's ~47 ms without an index view (from: R10; disposition: unevaluated)
 - [follow-up] If a hand-built plan ever feeds the writer in production, consider encoding "ranges validated" as state on RepairPlan (set by build_plan, preserved by filter) instead of relying on the documented caller contract (from: R10; disposition: unevaluated)
+- [follow-up] If a future profile shows non-I/O plan-phase CPU mattering, cache Sources in the scan report and serve estimate + in-place writer from it (guarded by the existing plan fingerprint), and/or add a sorted-offset salvage fast path with a property test against survives (from: R12; disposition: unevaluated)
+- [follow-up] For the JSON routes, a RawValue envelope could keep retcode-first classification while avoiding the second parse, if those bodies ever grow (from: R12; disposition: unevaluated)
 
 ## Warnings sweeps
 
