@@ -385,7 +385,8 @@ other documents point here rather than restate the values.
 - purge: `--purge-before` and `--purge-after` run the **same** cleanup, in two
   calls — `purge::plan_purge` decides, `purge::apply_purge` acts —
   (expected set = live-manifest paths + `config.ini` + the in-install
-  `girpr.lock` + the root `pkg_version` + the cleaned blacklist +
+  `girpr.lock` + the root `pkg_version` + the fast-resume record pair (see
+  **Fast resume — session record** below) + the cleaned blacklist +
   the numbered `audio_lang_<n>` scan list and the closed locale set of
   `Audio_<lang>_pkg_version` names + the verification-state markers
   `*_versions_persist`, names ending `_revision` plus `res_revision_eternal`,
