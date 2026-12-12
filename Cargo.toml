@@ -402,3 +402,14 @@ incremental = false
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# Bench builds are measurement aids, not the shipped binary. They inherit
+# release's thin LTO, single codegen unit and strip by default, which slows
+# every bench rebuild for no measurement benefit; four codegen units match
+# this host the same way `dev`/`test` above do. Opt-level stays at the bench
+# default (3). Numbers measured under this profile are not comparable with
+# numbers measured under the release profile.
+[profile.bench]
+lto = false
+codegen-units = 4
+strip = false
