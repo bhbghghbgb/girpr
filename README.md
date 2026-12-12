@@ -334,33 +334,15 @@ other documents point here rather than restate the values.
   (unknown flag, bad enum value, `--jobs 0`, bad `--audio`, bad
   `--include` glob, non-numeric `--max-files`) is `1` — clap's default `2` is
   remapped so it cannot collide with "metadata/network". `--help` is `0`.
-- fast resume is an opt-in layer (see **Fast resume — session record** below).
-  `resume_state=written|reused|updated|discarded` and `resume_skipped=<N>` are
-  appended to `SUMMARY` only for a run that passed `--fast-resume` or `--resume`
-  **and** either committed its record, rolled the whole-record target
-  (`discarded`, with `resume_skipped=0`), or rolled only a manifest identity
-  (`updated`, which may still skip the untouched subsystems). A plain run has
-  neither key. A whole-record roll discards the record: a rolled
-  `--fast-resume` run reports `discarded` even though it then writes a fresh
-  record for the new target, while a rolled `--resume` run writes none. A scoped
-  manifest roll keeps the record and its config and needs no new `SUMMARY` key.
-  A plain run that finds a record
-  warns on stderr ("discarded the fast-resume record") at prepare time and
-  deletes it best-effort only once the invocation succeeds — a fatal `Err`
-  leaves it untouched, and a sidecar held by another run is skipped with a
-  warning. No `SUMMARY` key and a byte-identical `SUMMARY` line. Usage class
-  `1` covers a config mismatch under `--fast-resume`, a missing/corrupt/
-  incompatible record under `--resume`, and combining `--resume` with any
-  output-affecting flag or with `--fast-resume`; a record I/O failure —
-  opening, reading or writing the record (permission, disk, a sidecar held
-  by another run) — is write class `3` at prepare and store alike, and the
-  record is kept. A failed record delete is a warning only on a plain run,
-  and on a whole-record roll it leaves the run discarded (nothing is
-  written, so nothing stale can merge); but a discard at prepare that a
-  `--fast-resume` fresh start depends on — a version/config-revision
-  mismatch, a corrupt or non-database record — must succeed, and its
-  failure is write class `3` naming the discard. **No exit code was added**
-  — the existing table above is exhaustive.
+- fast resume is an opt-in layer — the canonical contract is **Fast resume —
+  session record** below. `resume_state=written|reused|updated|discarded` and
+  `resume_skipped=<N>` are appended to `SUMMARY` only for a
+  `--fast-resume`/`--resume` run that committed its record or rolled
+  (whole-record `discarded` with `resume_skipped=0`; manifest-only
+  `updated`); a plain run has neither key and its `SUMMARY` stays
+  byte-identical. A record I/O failure at prepare or store is write class
+  `3` and the record is kept. No exit code was added — the existing table
+  above is exhaustive.
 - `getGameConfigs.default_download_mode` must be `DOWNLOAD_MODE_CHUNK`; anything
   else (including `DOWNLOAD_MODE_FILE` / `DOWNLOAD_MODE_LDIFF`, which need the
   7z/hdiff paths v1 lacks) exits `1` instead of failing later at `getBuild`.
