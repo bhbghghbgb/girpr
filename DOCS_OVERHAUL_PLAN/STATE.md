@@ -95,7 +95,7 @@ follow-ups to prevent run-away. Triage after the main list (all 20 tasks +
 - F1 Discard help/rustdoc peak-disk fix + trycmd — done (review: sound)
 - F2 Docs pointer-ify + shipped-surface naming line — done (review: sound)
 - F3 Atlas ceilings stale-sweep state — done (review: sound)
-- F4 Comment/script truth fixes (probe headers, mutation HEAD, COR labels, ini path, open.rs pointers) — todo
+- F4 Comment/script truth fixes (probe headers, mutation HEAD, COR labels, ini path, open.rs pointers) — pending review
 All other open items dispositioned at triage below (reject / defer-drop with living-doc records).
 - [follow-up] Final polish retire the docs index transition paragraph and current-vs-ratified-home column once all moves land (from: T01; disposition: accepted — landed at final polish: columns and paragraph retired).
 - [follow-up] Each move commit updates inbound anchors, including the runtime-read spec path in the capture emit selfcheck, and runs that consumer's checks (from: T01; disposition: accepted — landed across all move tasks under the ratified anchor rule).
@@ -162,6 +162,7 @@ All other open items dispositioned at triage below (reject / defer-drop with liv
 - [follow-up] Decide the routine format-name/data mentions (dispatch metadata constants, vendored proto header, crate descriptions, captured fixture URLs) under the citation rule (from: T16; disposition: accepted — landed triage batch 2 merged naming line in docs index).
 - [follow-up] Name the launcher in the implementation doc provenance cell that currently says only "the launcher" (from: CP14; disposition: accepted — landed triage batch 2).
 - [follow-up] Rename the schema §13 patchmaps heading glyph for consistency with the §1 tree (from: F2; disposition: deferred — frozen heading anchors; separate coordinated change only, cosmetic).
+- [follow-up] Tidy the duplicated Collapse path list within the ini leaf doc comment (paths now at first mention and in later See list) (from: F4; disposition: unevaluated).
 - [follow-up] Record one consistent line for routine reference-project naming in shipped crate descriptions (from: T17; disposition: accepted — landed triage batch 2, duplicate of the naming-line item).
 - [follow-up] Sweep remaining generic/root-relative doc pointers in manifests and headers in the later comment-anchor pass (from: T17; disposition: accepted — landed manifest-relative in the anchor pass, all resolve).
 - [follow-up] Dispose of the three kept notes-short summaries (fold their unique numbers into surviving notes, or accept losing them) (from: T14; disposition: rejected — unique numbers cannot be regenerated from committed material and folding them in would break frozen-body integrity; archive index already explains the keeps).
