@@ -48,11 +48,13 @@
 mod bundle;
 mod dispatch;
 mod json;
+mod python;
 mod server;
 mod world;
 
 pub use bundle::{BundleVariant, SharedBundle, shared_bundle};
 pub use dispatch::{Dispatch, block_on, dispatch, dispatch_with};
 pub use json::J;
+pub use python::python;
 pub use server::{Mock, Recorded};
 pub use world::{Archive, Blob, Build, DEGENERATE_PATH, File, World, blob, minimal_bundle};

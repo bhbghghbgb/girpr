@@ -19,6 +19,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use gircap_test_support::python;
 use girpr_tempdir::TempDir;
 
 /// The differ, beside the crate it measures.
@@ -26,24 +27,6 @@ fn script() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tools")
         .join("bundle_differ.py")
-}
-
-/// A python that runs.
-fn python() -> Option<&'static str> {
-    for name in ["python", "python3"] {
-        if Command::new(name)
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success())
-        {
-            return Some(if name == "python" {
-                "python"
-            } else {
-                "python3"
-            });
-        }
-    }
-    None
 }
 
 fn run_differ(py: &str, args: &[&str]) -> serde_json::Value {

@@ -39,7 +39,7 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use common::{Dispatch, Mock, World, dispatch_with};
+use common::{Dispatch, Mock, World, dispatch_with, python};
 use girpr_tempdir::TempDir;
 
 /// The instrument, beside the crate it measures.
@@ -47,24 +47,6 @@ fn script() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tools")
         .join("case_coverage.py")
-}
-
-/// A python that runs.
-fn python() -> Option<&'static str> {
-    for name in ["python", "python3"] {
-        if Command::new(name)
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success())
-        {
-            return Some(if name == "python" {
-                "python"
-            } else {
-                "python3"
-            });
-        }
-    }
-    None
 }
 
 /// A scratch root that is removed when the test ends, whatever happens.
