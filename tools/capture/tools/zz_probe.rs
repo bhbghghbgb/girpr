@@ -16,13 +16,12 @@ use std::process::Command;
 
 use common::{Mock, World};
 
+/// The binary under test. Cargo points this at the built `gircap` executable
+/// for this package's integration tests, under both `cargo test` and
+/// `cargo nextest` (whose test binaries live in a build-script OUT_DIR, not in
+/// `deps/`, so locating the binary relative to `current_exe()` is unreliable).
 fn bin() -> PathBuf {
-    let mut p = std::env::current_exe().expect("the test binary has a path");
-    p.pop(); // deps/
-    if p.ends_with("deps") {
-        p.pop();
-    }
-    p.join(format!("gircap{}", std::env::consts::EXE_SUFFIX))
+    PathBuf::from(env!("CARGO_BIN_EXE_gircap"))
 }
 
 fn run(args: &[&str]) -> (i32, String, String) {
