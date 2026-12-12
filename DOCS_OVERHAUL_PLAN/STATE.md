@@ -46,7 +46,7 @@ the research report; both are deleted at the end.
 | 17 | [T17](tasks/T17-crate-headers-manifests.md) | done | CP15 review: sound as landed |
 | 18 | [T18](tasks/T18-volatile-sweep.md) | done | CP16 review: sound as landed |
 | 19 | [T19](tasks/T19-anchors-links.md) | done | CP17 review: sound as landed |
-| 20 | [T20](tasks/T20-index-final-polish.md) | pending review | |
+| 20 | [T20](tasks/T20-index-final-polish.md) | done | CP18 review: sound as landed (final review) |
 
 ## Review checkpoints
 
@@ -69,7 +69,7 @@ the research report; both are deleted at the end.
 | 15 — crate headers/manifests | T17 | done |
 | 16 — volatile sweep | T18 | done |
 | 17 — anchors/links (alone) | T19 | done |
-| 18 — final index + final review | T20 | todo |
+| 18 — final index + final review | T20 | done |
 
 ## Warnings sweeps
 
@@ -91,40 +91,40 @@ dispositions are set only by checkpoint review or triage. Format:
 `- [follow-up] <one-line technical suggestion> (from: <task/checkpoint id>; disposition: unevaluated | accepted | rejected | deferred — <one-line reason>)`.
 Triage batches accepted items before any is implemented; it may also delete
 follow-ups to prevent run-away.
-- [follow-up] Final polish retire the docs index transition paragraph and current-vs-ratified-home column once all moves land (from: T01; disposition: accepted — final polish, once moves land).
-- [follow-up] Each move commit updates inbound anchors, including the runtime-read spec path in the capture emit selfcheck, and runs that consumer's checks (from: T01; disposition: accepted — already mandated by the ratified anchor rule; fold into each move task's consumer check).
-- [follow-up] Add a root-README pointer to the docs index during the README split (from: T01; disposition: accepted — during the README split).
-- [follow-up] Evidence doc's successor should point to the index-owned citation rule rather than restating it (from: T01; disposition: accepted — single-owner pointer in the evidence successor task).
-- [follow-up] Final polish add the bundle-differ manual to the layout diagram/manuals prose and harmonize the index Home/Ratified-home column headers (from: CP1; disposition: unevaluated).
-- [follow-up] Retarget docs/01-04 references to the slimmed manual's moved sections (Machine contracts/Testing/Logging/Entry) and the docs/04 deferral target to the new girpr dev-docs homes (from: T02; disposition: deferred — planned T03/T04/T05 own those files; T04 retargets the deferral).
-- [follow-up] Retarget atlas README pointers (Machine contracts, Fast resume, Entry points) to the new girpr dev-docs homes, update the development phase-glue inbound link when the atlas moves, and dedup the action graph against atlas §3 (from: T02; disposition: deferred — T03 decides diagram ownership, T06 lands move/inbound updates).
-- [follow-up] Refresh tools/sync README shared-leaf authority pointer to the development entry-point map (from: T02; disposition: deferred — T12 rewrite owns that file, T19/T20 sweeps backstop).
+- [follow-up] Final polish retire the docs index transition paragraph and current-vs-ratified-home column once all moves land (from: T01; disposition: accepted — landed at final polish: columns and paragraph retired).
+- [follow-up] Each move commit updates inbound anchors, including the runtime-read spec path in the capture emit selfcheck, and runs that consumer's checks (from: T01; disposition: accepted — landed across all move tasks under the ratified anchor rule).
+- [follow-up] Add a root-README pointer to the docs index during the README split (from: T01; disposition: accepted — landed during the README split).
+- [follow-up] Evidence doc's successor should point to the index-owned citation rule rather than restating it (from: T01; disposition: accepted — landed in the evidence successor).
+- [follow-up] Final polish add the bundle-differ manual to the layout diagram/manuals prose and harmonize the index Home/Ratified-home column headers (from: CP1; disposition: accepted — landed at final polish: manual added to diagram/prose; header harmonization moot, columns retired).
+- [follow-up] Retarget docs/01-04 references to the slimmed manual's moved sections (Machine contracts/Testing/Logging/Entry) and the docs/04 deferral target to the new girpr dev-docs homes (from: T02; disposition: accepted — landed across the owning tasks, deferral retargeted by the as-built specs task).
+- [follow-up] Retarget atlas README pointers (Machine contracts, Fast resume, Entry points) to the new girpr dev-docs homes, update the development phase-glue inbound link when the atlas moves, and dedup the action graph against atlas §3 (from: T02; disposition: accepted — landed: diagram ownership to atlas, graph deleted to pointer, atlas moved with retargets).
+- [follow-up] Refresh tools/sync README shared-leaf authority pointer to the development entry-point map (from: T02; disposition: accepted — landed in the girsync README rewrite).
 - [follow-up] Refine remaining generic "see README" code comments that still resolve in the slimmed manual (from: T02; disposition: accepted — landed in the anchor pass for girpr sites).
 - [follow-up] Fix the Discard mode rustdoc/help-text peak-disk claim to match the DiskPlan estimate/test (growth-sized peak, never a second copy), updating the pinned help output with it (from: T03; disposition: accepted — premise verified; help-text owner + trycmd update, outside docs-only scope).
-- [follow-up] When the atlas moves, verify its whole-run diagram against current pipeline code for the summary-level edges owned by its ceiling/exit sections (from: T03; disposition: accepted — deferred to the atlas-move alignment).
+- [follow-up] When the atlas moves, verify its whole-run diagram against current pipeline code for the summary-level edges owned by its ceiling/exit sections (from: T03; disposition: accepted — landed at the atlas move: diagram edges verified and fixed against pipeline code).
 - [follow-up] Pointer-ify the persistent marker-block name list restated near-verbatim in the manual Persistent tier and machine-contracts (machine-contracts owns; manual keeps gist+pointer); the findings doc's evidence list is a different genre and stays (from: T03; disposition: accepted in part — CP3 trimmed scope).
-- [follow-up] Pointer-ify the chunk spec's dry-run per-pass statement duplicating the machine-contracts read-only modes section (from: T03; disposition: accepted — low priority, chunk-spec pass).
-- [follow-up] Fold the atlas entry-point-table pointer (still aimed at the manual) into the atlas-move alignment pass (from: CP3; disposition: unevaluated).
+- [follow-up] Pointer-ify the chunk spec's dry-run per-pass statement duplicating the machine-contracts read-only modes section (from: T03; disposition: accepted — landed in the chunk-spec successor pass).
+- [follow-up] Fold the atlas entry-point-table pointer (still aimed at the manual) into the atlas-move alignment pass (from: CP3; disposition: accepted — landed at the atlas move).
 - [follow-up] Consider pointer-ifying the findings doc §4 verdict instance of the restated mirror-survival gist paragraph (from: CP3; disposition: unevaluated).
-- [follow-up] Move the two rewritten as-built specs to their ratified slug homes when a move task runs, updating inbound anchors including depth-relative code-comment links and section-number citations (from: T04; disposition: accepted — deferred to the move task; must bundle the anchor sweep).
-- [follow-up] Fix the findings doc's stale "Rust module plan" name for the implementation doc (from: T04; disposition: accepted — deferred to the findings-doc task).
-- [follow-up] Convert the implementation doc's provenance labels to full pinned citations (from: T04; disposition: accepted — deferred to the citation task).
-- [follow-up] Drop the redundant speed-limiter clause from the implementation doc §1 layout sentence, whose single not-shipped list now owns that claim (from: CP4; disposition: unevaluated).
-- [follow-up] Bulk reference-citation conversion now has its structural prerequisite (index pointer in place, five-project list correct) (from: T05; disposition: accepted — deferred to the planned citation task).
-- [follow-up] When the Rust-implementation doc moves to its ratified home, its links to the findings/chunk successors become same-folder links (incl. the plain-text section reference in the findings successor becoming a link) (from: T05; disposition: accepted — rides the implementation-doc move commit; tracked together with the T06 item below).
+- [follow-up] Move the two rewritten as-built specs to their ratified slug homes when a move task runs, updating inbound anchors including depth-relative code-comment links and section-number citations (from: T04; disposition: accepted — landed at final polish moves with anchor/heading retargets).
+- [follow-up] Fix the findings doc's stale "Rust module plan" name for the implementation doc (from: T04; disposition: accepted — landed in the findings successor pass).
+- [follow-up] Convert the implementation doc's provenance labels to full pinned citations (from: T04; disposition: accepted — landed in the citation task: verdict claim pinned in place, table labels remain declared non-citation pointers per the ratified rule).
+- [follow-up] Drop the redundant speed-limiter clause from the implementation doc §1 layout sentence, whose single not-shipped list now owns that claim (from: CP4; disposition: accepted — landed at final polish).
+- [follow-up] Bulk reference-citation conversion now has its structural prerequisite (index pointer in place, five-project list correct) (from: T05; disposition: accepted — landed in the citation task).
+- [follow-up] When the Rust-implementation doc moves to its ratified home, its links to the findings/chunk successors become same-folder links (incl. the plain-text section reference in the findings successor becoming a link) (from: T05; disposition: accepted — landed at final polish move).
 - [follow-up] At research freeze, decide whether historical findings-doc mentions inside the archived research trees get a forwarding note (from: T05; disposition: accepted — landed at freeze: bodies stay byte-true, archive index forwards historical mentions; editing frozen records rejected).
 - [follow-up] Add the stale-sweep ceiling refusal as a state in the atlas ceilings diagram, whose detail owner currently omits it (covered by the whole-run/execute diagrams) (from: T06; disposition: accepted — non-blocking; own small atlas commit later).
-- [follow-up] When the Rust-implementation doc moves to its ratified home, its atlas links become same-folder links (from: T06; disposition: accepted — merged with the T05 same-folder item; rides the move commit).
-- [follow-up] Development doc still cites the interim scope-limitations location; update when that doc moves (from: T06; disposition: accepted — deferred to the scope-limitations move; interim-link retargets ride their move commits).
-- [follow-up] Link-ify the backticked machine-contracts path in the atlas whole-run diagram intro (cosmetic style) (from: CP5; disposition: unevaluated).
+- [follow-up] When the Rust-implementation doc moves to its ratified home, its atlas links become same-folder links (from: T06; disposition: accepted — landed at final polish move, merged with the T05 same-folder item).
+- [follow-up] Development doc still cites the interim scope-limitations location; update when that doc moves (from: T06; disposition: accepted — landed at final polish move).
+- [follow-up] Link-ify the backticked machine-contracts path in the atlas whole-run diagram intro (cosmetic style) (from: CP5; disposition: accepted — landed at final polish).
 - [follow-up] Pointer-ify the findings successor's mirror-placement restatements of the machine-contracts purge mirror rule (from: CP5; disposition: unevaluated).
-- [follow-up] Retarget remaining interim capture-doc links (artifact-schema/design-notes/bundle-differ) to their ratified homes in their owning later tasks (from: T07; disposition: accepted — rides each owning task's move commit).
-- [follow-up] Pointer-ify the spec decisions table mirroring the implementation plan's opening section (from: T07; disposition: accepted — deferred to the dedup task).
-- [follow-up] Reconcile the spec's schema_version decisions-table row and volatile-field copies (still saying HostId is synthesised) onto the schema owner's corrected record (from: T08; disposition: deferred — the dedup task owns pointer-ifying the spec/bridge copies onto the schema record).
+- [follow-up] Retarget remaining interim capture-doc links (artifact-schema/design-notes/bundle-differ) to their ratified homes in their owning later tasks (from: T07; disposition: accepted — landed: each doc moved by its owning task with same-commit retargets).
+- [follow-up] Pointer-ify the spec decisions table mirroring the implementation plan's opening section (from: T07; disposition: accepted — landed in the dedup task: single home in implementation opening).
+- [follow-up] Reconcile the spec's schema_version decisions-table row and volatile-field copies (still saying HostId is synthesised) onto the schema owner's corrected record (from: T08; disposition: accepted — landed in the dedup task).
 - [follow-up] Disambiguate the bare capture_id glyph used for both namespaces in the schema §1 tree diagram (adjacent bullets already disambiguate) (from: CP7; disposition: unevaluated).
-- [follow-up] Shrink the bridge §10 shared-leaf enumeration to a girpr-side owner/pointer (not blindly to the gircap spec ownership row — the two enumerations cover different sets) (from: T09; disposition: deferred — bridge task, accepted with qualification).
-- [follow-up] Align or pointer-ify the bridge §4.4 catalog table duplicating the schema error-shape record; its volatile sentence is already code-correct and must not be "fixed" backward (from: T09; disposition: deferred — bridge task).
-- [follow-up] Reword the bridge volatile capture-case count (from: T09; disposition: deferred — bridge task).
+- [follow-up] Shrink the bridge §10 shared-leaf enumeration to a girpr-side owner/pointer (not blindly to the gircap spec ownership row — the two enumerations cover different sets) (from: T09; disposition: accepted — landed in the bridge task with girpr-side manifests/entry-map pointers).
+- [follow-up] Align or pointer-ify the bridge §4.4 catalog table duplicating the schema error-shape record; its volatile sentence is already code-correct and must not be "fixed" backward (from: T09; disposition: accepted — landed in the bridge task).
+- [follow-up] Reword the bridge volatile capture-case count (from: T09; disposition: accepted — landed in the bridge task).
 - [follow-up] Date-or-delete the undated measured live-evidence tables retained in the spec (from: T09; disposition: accepted — landed dated via the MEASURED corpus provenance in the volatile sweep).
 - [follow-up] Name the gzip-threshold constant alongside its literal in the spec CLI section (from: T09; disposition: accepted — landed in the volatile sweep).
 - [follow-up] Sweep remaining bare shorthand references to not-yet-moved docs in code comments (from: T10; disposition: accepted — landed in the anchor pass: zero bare shorthands remain; full interim filenames ride their move commits).
@@ -135,20 +135,20 @@ follow-ups to prevent run-away.
 - [follow-up] Resolve HEAD to a short sha in the mutation tool so its documented default works (from: CP9; disposition: unevaluated).
 - [follow-up] Fix the sync manifest comment still describing the old auto-discovered test-suite layout (from: T12; disposition: accepted — landed with the crate-headers task's manifest pass).
 - [follow-up] Fix the cache backup docstring crediting the wrong crate for the working name (from: T12; disposition: accepted — landed with the design-notes task's comment pass).
-- [follow-up] Remove the empty untracked sync benches directory from the working tree (from: T12; disposition: accepted — housekeeping, deferred).
+- [follow-up] Remove the empty untracked sync benches directory from the working tree (from: T12; disposition: accepted — landed: directory removed from working tree at final polish).
 - [follow-up] Fix the sync manifest comment likewise crediting the cache with tempfile working names, in the same comment pass (from: CP10; disposition: accepted — landed with the crate-headers task's manifest pass).
 - [follow-up] Record one consistent naming line for routine reference-project names in shipped crate descriptions (from: T17; disposition: accepted — record later, non-blocking).
 - [follow-up] Date-stamp the bridge-suite timing figures on their next hand-run (or re-measure) (from: T18; disposition: accepted — deferred to next hand-run).
 - [follow-up] Add a recoverable date to the design-notes historical perf finding (from: T18; disposition: accepted — deferred; recover from evidence, do not guess).
 - [follow-up] Re-anchor the sync planner's temporal comments to planner invariants in a future comment pass (from: T18; disposition: accepted — deferred).
 - [follow-up] Anchor the scope-limitations fixed-amount metadata claim in the machine-contracts metadata request set if the figure matters (from: T18; disposition: accepted — deferred, low priority).
-- [follow-up] Move the four still-interim living docs to their ratified homes in their own move commits (from: T19; disposition: accepted — mechanical; MD section refs in the numbered docs need their heading pass in the same commits).
+- [follow-up] Move the four still-interim living docs to their ratified homes in their own move commits (from: T19; disposition: accepted — landed at final polish, each own commit with heading pass).
 - [follow-up] Dispose of the COR test-label taxonomy in the chunk-reuse implementation file (from: T19; disposition: accepted — owner doc deleted; delete labels or re-home in their own commit).
 - [follow-up] Optionally spell the sync manual path in remaining in-tree "the README" comments for uniformity (from: T19; disposition: deferred — optional uniformity only, sites unambiguous).
-- [follow-up] State the manifest-relative TOML exception in the docs index anchor rules (from: CP17; disposition: unevaluated).
+- [follow-up] State the manifest-relative TOML exception in the docs index anchor rules (from: CP17; disposition: accepted — landed at final polish).
 - [follow-up] Thread --force through cache-json publish so mid-import destinations survive without it (behavior change, out of docs scope) (from: T13; disposition: deferred — needs a product decision, not a docs fix).
 - [follow-up] Pointer pass over the cache open/retain retention comments still restating bound semantics (from: T13; disposition: accepted — deferred follow-up; keep unique held-lock rationale while pointing).
-- [follow-up] Past-tense the docs index's archive-move sentence in a future living-docs pass (from: CP12; disposition: unevaluated).
+- [follow-up] Past-tense the docs index's archive-move sentence in a future living-docs pass (from: CP12; disposition: accepted — landed at final polish).
 - [follow-up] Decide whether the sibling recorded summaries under the archive samples (byte-identical to tests-side copies) should also be deduped (from: T15; disposition: deferred — needs its own freeze-policy amendment decision).
 - [follow-up] Note the canonical fixtures output path in the frozen generator's header via a future freeze amendment (from: T15; disposition: rejected — would break byte-true freeze discipline; archive index forwarding note already covers it).
 - [follow-up] Convert the routine "(pinned checkout)" symbol+lookup code comments (12 files, largest cluster in the ini leaf) to the ratified pinned form or pointers (from: T16; disposition: accepted — deferred; pointer form to findings preferred over per-site blob links, ini leaf first).
@@ -172,9 +172,9 @@ follow-ups to prevent run-away.
   link, own code by symbol + targeted lookup. Watchpoint for the README
   split: the machine-contracts receiver scope stays under the landed
   "generated values are owned by generating code" clause.
-- Old->new path/anchor mapping while moves are in flight: carried by the
-  docs index tables (current location vs ratified home) until T19/T20
-  close the migration.
+- Old->new path/anchor mapping: migration closed at final polish — the
+  docs index lists final homes only (transition columns retired); no
+  living doc sits at an interim home.
 - Blocked questions: none yet. A blocked question is written here in plain
   text and surfaced to the user; do not guess around it.
 - Sweep leftovers, skip/revert reasons, premise corrections a session
