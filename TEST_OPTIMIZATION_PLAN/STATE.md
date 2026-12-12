@@ -54,7 +54,7 @@ the end.
 | 1 — gate shape (alone) | T01 | done |
 | 2 — shared target dir (alone) | T02 | done |
 | 3 — girsync mem-backend audit (alone) | T03 | done |
-| 4 — girsync publish flush | T04 | todo |
+| 4 — girsync publish flush | T04 | done |
 | 5 — fixture redb durability (alone) | T05 | todo |
 | 6 — target-copy cleanup wiring | T06 | todo |
 | 7 — tempdir syscalls | T07, T08 | todo |
@@ -107,9 +107,9 @@ and at any time run-away is suspected.
 - [follow-up] Respell an output-suite compare call to its memory variant (from: T03; disposition: rejected — extracted options already feed a memory-backed resolution; respelling changes nothing)
 - [follow-up] CLI-runner girsync suites remain file-pinned as a scope boundary; any per-case memory conversion there needs cold-start handling (from: CP3; disposition: unevaluated)
 
-- [follow-up] Revisit a data-carried flush skip scoped to setup publishes only if the cache publish tests ever profile hot (from: T04; disposition: unevaluated)
-- [follow-up] Check folder-side memory for the hash-mode end-to-end compares if that suite ever profiles hot; the record side must stay a real file (from: T04; disposition: unevaluated)
-- [follow-up] Consistency look at the sync pre-step backup publish ignoring the memory-backend choice (behavior, not flush timing) (from: T04; disposition: unevaluated)
+- [follow-up] Revisit a data-carried flush skip scoped to setup publishes only if the cache publish tests ever profile hot (from: T04; disposition: deferred — ceiling small on cache publish tests and nil on girsync suites; an in-crate test-only carrier precedent exists if ever triggered)
+- [follow-up] Check folder-side memory for the hash-mode end-to-end compares if that suite ever profiles hot; the record side must stay a real file (from: T04; disposition: deferred — single-case saving, no evidence the suite profiles hot)
+- [follow-up] Consistency look at the sync pre-step backup publish ignoring the memory-backend choice (behavior, not flush timing) (from: T04; disposition: rejected — latent only; memory is test-only in-process and no caller mixes modes)
 
 ## Persistent notes
 
@@ -123,6 +123,7 @@ and at any time run-away is suspected.
 - Ratified gate shape (from checkpoint 1): `cargo clippy --workspace --all-targets`, then `cargo check --workspace --lib --bins --all-features`, then `cargo nextest run --workspace`. The workspace dependency-edge feature union currently equals the all-features set; the scoped pass guards shipped-code feature combinations no edge selects. All later sweeps, timings, and verification runs use this shape. A default-off shipped feature would reopen the scoped pass's lint-parity question (deferred follow-up above).
 - Ratified shared-target mechanism (from checkpoint 2): a repository-level cargo config target-dir entry points standalone packages at the shared workspace `target/`; closer per-package configs and explicit flags/env still win where they exist. The manual-tests package carries the workspace test profile in its own manifest so shared-target builds actually reuse fingerprints; the bench package keeps its own bench profile. The standalone-workspace exclusion from the gate is unchanged and was demonstrated, not assumed. Premise correction proved by checkpoint 2: the I/O-profile tools were already redirected under the shared target by closer configs and explicit flags, so their private duplication was already negligible.
 - Premise correction proved at checkpoint 3: most counted girsync file-backend call sites were already effectively memory-backed through harness overrides; only a small number of runs truly flipped backend. Remaining file-backend sites are file-subject (backup/bound, byte-identity, existence, record inputs, durable-commit hooks) or effective-memory spellings. T04's conditional question therefore rests on the genuinely remaining file-backed exposure, as its task file scopes it.
+- T04 skip confirmed at checkpoint 4: the publish-flush ceiling measured small on the cache publish tests and nil on the girsync suites, and every remaining publisher is publish-subject, publish-nothing, or a setup publisher under that negligible ceiling — no seam justified. An environment-carried skip is correctly ruled out by girsync's injected-data contract; any future carrier is data/thread-local test-only.
 - Deletion readiness: this directory and
   `docs/test-optimization-research.md` are deleted together at the end
   (see ORCHESTRATION.md, Finish).
