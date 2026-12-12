@@ -94,7 +94,7 @@ follow-ups to prevent run-away. Triage after the main list (all 20 tasks +
 18 checkpoints done) ordered four implement-now batches:
 - F1 Discard help/rustdoc peak-disk fix + trycmd — done (review: sound)
 - F2 Docs pointer-ify + shipped-surface naming line — done (review: sound)
-- F3 Atlas ceilings stale-sweep state — todo
+- F3 Atlas ceilings stale-sweep state — pending review
 - F4 Comment/script truth fixes (probe headers, mutation HEAD, COR labels, ini path, open.rs pointers) — todo
 All other open items dispositioned at triage below (reject / defer-drop with living-doc records).
 - [follow-up] Final polish retire the docs index transition paragraph and current-vs-ratified-home column once all moves land (from: T01; disposition: accepted — landed at final polish: columns and paragraph retired).
