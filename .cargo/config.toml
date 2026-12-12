@@ -5,3 +5,18 @@
 # included) rather than assumed to hold everywhere.
 [target.x86_64-pc-windows-msvc]
 linker = "rust-lld"
+
+# One target directory for every cargo invocation launched from this
+# repository or a directory under it, including the standalone packages
+# that are deliberately not workspace members (their own manifests keep
+# them out of the workspace gate; sharing a target directory does not
+# admit them). This is the repository root's target/, so those packages
+# reuse artifacts the workspace build already produced instead of each
+# maintaining a private target tree. An explicit --target-dir or
+# CARGO_TARGET_DIR still wins over this entry. Launching cargo from
+# outside the repository is not covered.
+# Hazard: a plain `cargo clean` inside a standalone package therefore
+# clears the whole shared target/; clean one package with
+# `cargo clean -p <package>` there.
+[build]
+target-dir = "target"
