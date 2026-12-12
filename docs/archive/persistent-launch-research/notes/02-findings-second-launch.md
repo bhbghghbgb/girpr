@@ -1,5 +1,11 @@
 # Second launch of F: — verification skipped
 
+> **Frozen research record (experiments of 2026-11-24).** This file is dated
+> evidence preserved in the research archive, in the voice recorded at the
+> time; it is not living guidance. See `docs/archive/README.md` for the
+> archive index and its forwarding notes for historical mentions in records
+> like this one.
+
 User action: accidentally started the E: copy for a few seconds and killed it
 via Task Manager (E:'s marker mtimes were checked afterwards and are unchanged —
 the reference is intact), then launched F: again, logged in, chose a region,

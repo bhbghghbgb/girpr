@@ -1,5 +1,11 @@
 # Ablation B — remove `res_revision` + `res_revision_eternal`
 
+> **Frozen research record (experiments of 2026-11-24).** This file is dated
+> evidence preserved in the research archive, in the voice recorded at the
+> time; it is not living guidance. See `docs/archive/README.md` for the
+> archive index and its forwarding notes for historical mentions in records
+> like this one.
+
 Setup: clean synced state restored from the E: backup; only the two `res_*`
 revision files were moved out. Every other marker, the three persisted
 manifests and all 393 hotfix files were intact. User launched F:, logged in,

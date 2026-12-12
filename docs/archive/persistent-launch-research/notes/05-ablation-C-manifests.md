@@ -1,5 +1,11 @@
 # Ablation C — remove the three `*_versions_persist` mirrors
 
+> **Frozen research record (experiments of 2026-11-24).** This file is dated
+> evidence preserved in the research archive, in the voice recorded at the
+> time; it is not living guidance. See `docs/archive/README.md` for the
+> archive index and its forwarding notes for historical mentions in records
+> like this one.
+
 Setup: clean synced state restored from the E: backup; only
 `res_versions_persist`, `data_versions_persist` and
 `silence_data_versions_persist` were moved out. The base hash, all revision

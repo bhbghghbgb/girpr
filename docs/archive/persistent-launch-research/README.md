@@ -1,5 +1,18 @@
 # Persistent / hotfix launch research (real-install experiment)
 
+> **Frozen research record (experiments of 2026-11-24).** This file is dated
+> evidence preserved in the research archive, in the voice recorded at the
+> time; it is not living guidance. See `docs/archive/README.md` for the
+> archive index and its forwarding notes for historical mentions in records
+> like this one.
+>
+> Freeze-time correction to the Layout section below: `scripts/make_short.py`
+> regenerates only `logs-short/key-lines.md` and
+> `snapshots-short/marker-values.md`. The `notes-short/` files were
+> hand-written extracts, as `notes-short/README.md` states; the Layout
+> section's blanket "generated derivative" wording for every `*-short/` file
+> does not hold for them.
+
 Goal (see docs/01 §6 and docs/03 §7): determine empirically, on real game copies,
 
 1. what the game needs to launch / to skip verification;

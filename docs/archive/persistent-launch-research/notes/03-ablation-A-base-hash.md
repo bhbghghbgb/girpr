@@ -1,5 +1,11 @@
 # Ablation A — remove only `Persistent/base_res_version_hash`
 
+> **Frozen research record (experiments of 2026-11-24).** This file is dated
+> evidence preserved in the research archive, in the voice recorded at the
+> time; it is not living guidance. See `docs/archive/README.md` for the
+> archive index and its forwarding notes for historical mentions in records
+> like this one.
+
 Setup: F: was in the clean, synced state after the second launch
 (`File num to verify = 4`). `ablation.py backup` copied the whole `Persistent/`
 to E: (393 files, 1103.31 MB); `ablation.py remove base_res_version_hash`

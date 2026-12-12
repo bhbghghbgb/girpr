@@ -1,5 +1,11 @@
 # How to reproduce / continue this research
 
+> **Frozen research record (experiments of 2026-11-24).** This file is dated
+> evidence preserved in the research archive, in the voice recorded at the
+> time; it is not living guidance. See `docs/archive/README.md` for the
+> archive index and its forwarding notes for historical mentions in records
+> like this one.
+
 This document is the hand-off for another agent. It records the *procedure* that
 produced the answer, not just the conclusions. Read
 `00-findings-before-launch.md` through `05-ablation-C-manifests.md` for the

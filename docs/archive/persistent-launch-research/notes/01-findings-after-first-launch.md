@@ -1,5 +1,11 @@
 # Findings after the first launch of the fresh F: copy
 
+> **Frozen research record (experiments of 2026-11-24).** This file is dated
+> evidence preserved in the research archive, in the voice recorded at the
+> time; it is not living guidance. See `docs/archive/README.md` for the
+> archive index and its forwarding notes for historical mentions in records
+> like this one.
+
 User action (2026-11-24): launched `F:\Genshin Impact game\GenshinImpact.exe`
 directly (elevated), logged in, chose a region, pressed Start, let the game run
 the download + integrity check + "preparing to load data", entered the game and
