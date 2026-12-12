@@ -7,7 +7,7 @@
 
 Workspace member (`tools/sync`, binary `girsync`) for testing version upgrades/downgrades:
 snapshot a game folder's state, diff two folders/records, and restore `dst` to `src` content.
-Separate from the `girpr` binary; shares no flags, no exit-code contract and no program logic. It consumes the same logic-free shared leaves as the other binaries — log policy, report mechanics, filters, path-name and canonical-path mechanics, CLI error mapping and the rest. The workspace-wide ownership rule for those crates is the authority in the [root README](../../README.md) (the shared-leaf map in its "Logging" section, or search for `logic-free leaf` there): no shared crate carries a program's flags, exit codes, report key order or policy, and each caller passes its own rules. girsync's own concerns live in two crates it depends on directly: its redb cache and hash vocabulary in `girsync-cache` (`tools/sync/cache/`, with `redb`, `postcard` and `tempfile`), and its acyclic leaves — the rw limiter, include/exclude filter, link classifier and hardlink facts — in `girsync-leaves` (`tools/sync/leaves/`). Both are consumed directly so a high-level edit here leaves them cached, and their own integration tests reach them without this facade; the cache crate also owns the raw bytes and verbatim foreign algorithm names the wire format pins. What girsync deliberately does not share — its own exit literals, and the audio, proto, model and device-name policies that belong to the repair binary and `gircap` — follows from that boundary; the root map is the authority for the shared half.
+Separate from the `girpr` binary; shares no flags, no exit-code contract and no program logic. It consumes the same logic-free shared leaves as the other binaries — log policy, report mechanics, filters, path-name and canonical-path mechanics, CLI error mapping and the rest. The workspace-wide ownership rule for those crates is the authority in the [girpr development entry-point map](../../docs/girpr/development.md): no shared crate carries a program's flags, exit codes, report key order or policy, and each caller passes its own rules. girsync's own concerns live in the crates it depends on directly: its redb cache and hash vocabulary in `girsync-cache` (`tools/sync/cache/`, direct `redb` plus the `girpr-redb-batch` leaf that owns the `postcard` codec), its acyclic leaves — the rw limiter, include/exclude filter, link classifier, hardlink facts and progress heartbeat — in `girsync-leaves` (`tools/sync/leaves/`), and the `girpr-cache*` name reservation in `girsync-cache-names` (`tools/sync/cache-names/`). All are consumed directly so a high-level edit here leaves them cached, and their own integration tests reach them without this facade; the cache crate also owns the raw bytes and verbatim foreign algorithm names the wire format pins. What girsync deliberately does not share — its own exit literals, and the audio, proto, model and device-name policies that belong to the repair binary and `gircap` — follows from that boundary; the development map is the authority for the shared half.
 
 ## Source layout
 
@@ -41,9 +41,11 @@ module tree holds only in a test build (`#[cfg(test)]`).
 | `commands/sync/plan/` | `mod.rs` (the facade), `build.rs` (`Plan` + `build_plan`, pure), `link.rs` (link storage and the on-disk spellings), `safety.rs` (the plan-time guards), `records.rs` (the summary and the dry-run records); `open_folder_cache` (in `effective/side.rs`) is what makes `--dry-run` mean the same thing in every command |
 | `src/commands/sync/plan/tests.rs` | the plan module's own cases: the plan-time guards, the link storage they spare, and the on-disk spellings they name |
 | `commands/sync/apply/` | `mod.rs` (`Applier`: the ordered apply phases), `phases.rs` (the phases themselves), `copy.rs` (`copy_one`: the stream copy, the digest and the verify) |
-| `tools/sync/cache/` | the redb cache, its wire codec and the digest vocabulary the codec stores: `schema` (`Meta`/`FileRec`), `wire` (the `postcard` byte codec), `db/` (`CacheDb`, `Handle`, backend), `write` (`CacheWrite`, `CommitLimits`), `open` (`open_db`, backups/snapshots), `backup`, `lock`, `hash`, `helpers`. `src/lib.rs` aliases the crate as `cache`, so no public path moves. `CacheDb::visit_entries` and `CacheDb::meta` are the streaming reads the NDJSON converter uses. |
+| `tools/sync/cache/` | the redb cache, its wire codec and the digest vocabulary the codec stores: `schema` (`Meta`/`FileRec`), `wire` (the marked `postcard` row framing, via the `girpr-redb-batch` leaf), `db/` (`CacheDb`, `Handle`, backend), `write` (`CacheWrite`, `CommitLimits`), `open` (`open_db`, backups/snapshots, retention), `backup` (the partial-write/link/claim publish mechanics), `hash`, `helpers` (the `ts_now` timestamp shim and the file-identity helpers). There is no `lock` module: the sidecar-lock mechanics live in the `girpr-redb-batch` leaf. `src/lib.rs` aliases the crate as `cache`, so no public path moves. `CacheDb::visit_entries` and `CacheDb::meta` are the streaming reads the NDJSON converter uses. |
+| `tools/sync/cache-names/` | the std-only `girsync-cache-names` leaf: the one `girpr-cache*` reservation (`CACHE_PREFIX`, `has_cache_prefix`, `is_cache_name`), shared by production code and the test fixtures so the name has one spelling. |
 | `tools/sync/cache-json/` | the standalone `cache-json` converter: NDJSON export/import of a current-schema cache, reading and writing through `girsync-cache` without opening redb itself. It has no dependency on girsync's lib facade, so a command edit leaves it cached. |
-| `tools/sync/leaves/` | the acyclic leaves this lib depends on directly: `rw/` (`mod.rs` = `RwRuntime`, `limits.rs` = the flag shape, `gate.rs` = the counters and src-then-dst ordering, `fixtures.rs` = test limiters), `filter.rs` (include/exclude rules over `girpr-filter`), `link.rs` (link classification and removal) and `hardlink.rs` (link count and identity from `girpr-fs-identity`). `src/lib.rs` re-exports them under their old module names, so no public path moves. |
+| `tools/sync/leaves/` | the acyclic leaves this lib depends on directly: `rw/` (`mod.rs` = `RwRuntime`, `limits.rs` = the flag shape, `gate.rs` = the counters and src-then-dst ordering, `fixtures.rs` = test limiters), `filter.rs` (include/exclude rules over `girpr-filter`'s globset mechanics), `heartbeat.rs` (the progress clock and reset shared by the walk and the two effective phases; each caller injects its own trigger predicate), `link.rs` (link classification and removal) and `hardlink.rs` (link count and identity from `girpr-fs-identity`). `src/lib.rs` re-exports them under their old module names, so no public path moves; `heartbeat` is reached as `girsync_leaves::heartbeat` by its three callers. |
+| `tools/sync/test-support/` | the girsync-coupled test fixtures (option/cache/planner builders and the in-process CLI runner glue) shared by the integration tests; a dev-dependency only, so `girpr-tempdir` stays girsync-free. |
 | `scan.rs` | `walk_live` (the on-disk walk) and `check_mixed_case` |
 | `effective/mod.rs` | the two-phase facade for one side of a comparison |
 | `effective/entry.rs` | the entries (`EffRec`, `SideEntry`, `SideScan`, `ScanStats`, `SideCapability`) and the cache write rule (`merge_row`) |
@@ -60,7 +62,7 @@ module tree holds only in a test build (`#[cfg(test)]`).
 | `diff/mod.rs` | `Diff` buckets, `diff_maps`, `pair_verdict` and `hashes_differ`: the set of per-pair classifications |
 | `diff/verdict.rs` | `Verdict`: the per-pair classification and its reason tag — the one place a `why=` tag is assembled |
 | `hash.rs` | facade re-exporting the hash vocabulary from `tools/sync/cache/` (`HashAlg`, `AlgoSet`, `DigestSet`, `parse_hash_list`, `Digests`, `hash_file`); the vocabulary and `DigestSet`'s serde impl live in the cache crate whose wire format pins them |
-| `util.rs`, `logging.rs` | path/FS helpers, tracing setup over the shared log policy (`crates/log/`); the timestamp and recursive-copy helpers now live in `tools/sync/cache/` |
+| `util.rs`, `logging.rs` | path/FS helpers, tracing setup over the shared log policy (`crates/log/`); the cache crate's `helpers` holds the `ts_now` timestamp shim (delegating to `girpr-time`) and the file-identity helpers, and the backup copy mechanics live in `tools/sync/cache/`'s `backup/` module |
 
 Adding a flag: declare it in `cli.rs` (or `CommonArgs` if shared), read it from
 `CommonArgs` in `config/common.rs`'s `TryFrom`, then use
@@ -1417,7 +1419,7 @@ fixture is guarded so neither equality can pass vacuously by hashing nothing.
   side*, which the mixed-case guard makes fatal. The rule, its two questions and
   its enforcement are in `DESIGN-NOTES.md` under "The fold sites"; the cost of
   the index is in "Cost model" below.
-- **Filters.** `glob`-crate patterns on relpaths; `--include` narrows, `--exclude`
+- **Filters.** globset patterns (compiled through `girpr-filter`, reached via the leaves crate's `filter.rs`) on relpaths; `--include` narrows, `--exclude`
   wins over include. Excluded paths are treated as nonexistent on **both** sides
   (skipped in walks, filtered from records, pruned from DBs, kept untouched in
   dst during sync). An excluded directory excludes its whole subtree, so
@@ -1739,33 +1741,26 @@ them; `--dry-run` costs the same again.
 - **`--rw-dual-drive` on one physical disk is slower than doing nothing special.**
   It asserts a fact about your hardware that the tool cannot check. See
   [Concurrency](#concurrency).
-- **Integration tests** live in `tests/` and are grouped by concern: `helpers.rs`
-  (primitives), `cli_dispatch.rs`, `update.rs`, `compare.rs`, `compare_self.rs`,
-  `sync.rs`, `output.rs` (the stdout contract: `--output json` is the
-  library's `verdict`, and stdout stays a clean NDJSON stream while the run
-  narrates on stderr), `public_surface.rs` (what a caller reaches without a
-  dependency of its own), `symlink.rs` (links in the walk, in the copy and in
-  the deletion plan), `migration_lock.rs` (a behaviour lock for
-  the cache layer), with shared fixtures in `girsync-test-support` — reached
-  through the thin `tests/common/mod.rs` shim, so the girsync-coupled builders
-  stay out of `girpr-tempdir`. The tests run against the public API, so
-  anything they touch must stay `pub`.
+- **Integration tests** live in `tests/` under four declared `[[test]]` roots
+  (`autotests = false` in `Cargo.toml`, so nothing is auto-discovered): each
+  root pulls its case files in as modules under one crate-root `common` shim
+  (`tests/common/mod.rs`, reached by explicit `#[path]`), so the lib tree
+  links once per group instead of once per file. Shared girsync-coupled
+  fixtures live in `girsync-test-support` (`tools/sync/test-support/`), so
+  the girsync-free scratch-directory leaf stays out of it. The tests run
+  against the public API, so anything they touch must stay `pub`.
 
-  The largest are **directories**: each is a test target at
-  `tests/<name>/main.rs`, with the shared harness, fixtures and table in `main.rs`
-  and the cases grouped into sibling modules along the concern boundaries below.
-  (`main.rs` rather than `mod.rs` because Cargo only auto-discovers a test target
-  from a top-level `.rs` file; the shared fixtures are one level up, so each
-  declares them with an explicit `#[path]`.)
-  
-  | target | grouped into |
+  | root (`[[test]]`) | modules it pulls in |
   | --- | --- |
-  | `sync_plan/` | the table itself, `dry_run` (same document, no writes), `plan_print` (first segment), `as_done` (second segment) |
-  | `why/` | `table` (the pair-state table), `identical` (the second bucket), `flags` (both flags through the reporter and the binary), `disagreement` (what disagreed vs what was asked for) |
-  | `lazy/` | `compare_self` (the audit), `compare` (verdict *and* read count per case), `sync` (its scan, and the folder side's own cache) |
-  | `hash_mode/` | `planner` (the pick), `reaching_diff` (the diff consults it, per path), `end_to_end`, `read_count` (the tiers, measured) |
-  | `stat_trust/` | `counters`, `verdict`, `cache_repair`, `other_commands`, `flag_surface`, `no_fallback`, `refusal` |
-  | `rw_threads/` | `flag_surface` (what the family parses into), `limiter` (the gate, contended), `through_the_binary` |
+  | `planner` (`tests/planner.rs`) | `hash_mode/` (`planner` — the pick, `reaching_diff` — the diff consults it per path, `end_to_end`, `read_count` — the tiers, measured), `helpers.rs` (primitives), `lazy/` (`compare_self` — the audit, `compare` — verdict *and* read count per case, `sync` — its scan and the folder side's own cache), `stat_trust/` (`counters`, `verdict`, `cache_repair`, `other_commands`, `flag_surface`, `no_fallback`, `refusal`) |
+  | `commands` (`tests/commands.rs`) | `cli_dispatch.rs`, `compare.rs`, `compare_self.rs`, `migration_lock.rs` (a behaviour lock for the cache layer), `public_surface.rs` (what a caller reaches without a dependency of its own), `rw_threads/` (`flag_surface` — what the family parses into, `limiter` — the gate, contended, `through_the_binary`), `update.rs` |
+  | `apply` (`tests/apply.rs`) | `symlink.rs` (links in the walk, in the copy and in the deletion plan), `sync.rs` |
+  | `reporting` (`tests/reporting.rs`) | `output.rs` (the stdout contract: `--output json` is the library's `verdict`, and stdout stays a clean NDJSON stream while the run narrates on stderr), `sync_plan/` (the table itself, `dry_run` — same document, no writes, `plan_print` — first segment, `as_done` — second segment), `why/` (`table` — the pair-state table, `identical` — the second bucket, `flags` — both flags through the reporter and the binary, `disagreement` — what disagreed vs what was asked for) |
+
+  Directory groups keep their `main.rs` + sibling-module shape inside the
+  root that pulls them in; `main.rs` rather than `mod.rs` because Cargo only
+  auto-discovers a test target from a top-level `.rs` file, and the shared
+  fixtures are one level up, declared with an explicit `#[path]`.
 - **No goldens.** A whole-run transcript is a change detector wearing the costume
   of a specification: once no eager implementation exists to compare against, the
   only way to update one is to paste the actual output, which requires no
