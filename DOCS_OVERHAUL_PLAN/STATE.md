@@ -29,7 +29,7 @@ the research report; both are deleted at the end.
 |---|---|---|---|
 | 1 | [T01](tasks/T01-structure-citation-index.md) | done | CP1 review: sound as landed |
 | 2 | [T02](tasks/T02-girpr-readme-split.md) | done | CP2 review: sound as landed |
-| 3 | [T03](tasks/T03-girpr-single-owner-dedup.md) | pending review | |
+| 3 | [T03](tasks/T03-girpr-single-owner-dedup.md) | done | CP3 review: sound, one contained reviewer fix |
 | 4 | [T04](tasks/T04-girpr-asbuilt-specs.md) | todo | |
 | 5 | [T05](tasks/T05-girpr-evidence-chunk-panic.md) | todo | |
 | 6 | [T06](tasks/T06-repair-flow-atlas.md) | todo | |
@@ -54,7 +54,7 @@ the research report; both are deleted at the end.
 |---|---|---|
 | 1 — structure/citation decision (alone) | T01 | done |
 | 2 — girpr README split (alone) | T02 | done |
-| 3 — girpr single-owner dedup | T03 | todo |
+| 3 — girpr single-owner dedup | T03 | done |
 | 4 — as-built specs 03/04 (alone) | T04 | todo |
 | 5 — evidence/chunk/panic + atlas | T05, T06 | todo |
 | 6 — gircap spec/plan (alone) | T07 | todo |
@@ -100,10 +100,12 @@ follow-ups to prevent run-away.
 - [follow-up] Retarget atlas README pointers (Machine contracts, Fast resume, Entry points) to the new girpr dev-docs homes, update the development phase-glue inbound link when the atlas moves, and dedup the action graph against atlas §3 (from: T02; disposition: deferred — T03 decides diagram ownership, T06 lands move/inbound updates).
 - [follow-up] Refresh tools/sync README shared-leaf authority pointer to the development entry-point map (from: T02; disposition: deferred — T12 rewrite owns that file, T19/T20 sweeps backstop).
 - [follow-up] Refine remaining generic "see README" code comments that still resolve in the slimmed manual (from: T02; disposition: deferred — T17/T19 comment-anchor passes own this polish).
-- [follow-up] Fix the Discard mode rustdoc/help-text peak-disk claim to match the DiskPlan estimate/test (growth-sized peak, never a second copy), updating the pinned help output with it (from: T03; disposition: unevaluated).
-- [follow-up] When the atlas moves, verify its whole-run diagram against current pipeline code for the summary-level edges owned by its ceiling/exit sections (from: T03; disposition: unevaluated).
-- [follow-up] Pointer-ify the persistent marker-block name list restated in the manual summary, machine-contracts, and the findings doc (from: T03; disposition: unevaluated).
-- [follow-up] Pointer-ify the chunk spec's dry-run per-pass statement duplicating the machine-contracts read-only modes section (from: T03; disposition: unevaluated).
+- [follow-up] Fix the Discard mode rustdoc/help-text peak-disk claim to match the DiskPlan estimate/test (growth-sized peak, never a second copy), updating the pinned help output with it (from: T03; disposition: accepted — premise verified; help-text owner + trycmd update, outside docs-only scope).
+- [follow-up] When the atlas moves, verify its whole-run diagram against current pipeline code for the summary-level edges owned by its ceiling/exit sections (from: T03; disposition: accepted — deferred to the atlas-move alignment).
+- [follow-up] Pointer-ify the persistent marker-block name list restated near-verbatim in the manual Persistent tier and machine-contracts (machine-contracts owns; manual keeps gist+pointer); the findings doc's evidence list is a different genre and stays (from: T03; disposition: accepted in part — CP3 trimmed scope).
+- [follow-up] Pointer-ify the chunk spec's dry-run per-pass statement duplicating the machine-contracts read-only modes section (from: T03; disposition: accepted — low priority, chunk-spec pass).
+- [follow-up] Fold the atlas entry-point-table pointer (still aimed at the manual) into the atlas-move alignment pass (from: CP3; disposition: unevaluated).
+- [follow-up] Consider pointer-ifying the findings doc §4 verdict instance of the restated mirror-survival gist paragraph (from: CP3; disposition: unevaluated).
 
 ## Persistent notes
 
