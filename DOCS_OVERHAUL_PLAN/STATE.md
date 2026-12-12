@@ -1,0 +1,104 @@
+# Docs overhaul orchestration — state
+
+Committed checklist state. The orchestrator is the only writer, in separate
+STATE-only commits (task -> `pending review` right after its implementer
+returns; batch outcomes after each checkpoint review). Statuses: `todo` ·
+`pending review` · `done` · `skipped` (stale/blocked premise, reason noted) ·
+`reverted` (reviewer undid it; not retried unless a triaged follow-up
+re-scopes it) · `blocked` (needs a decision; question in persistent notes).
+
+Standing context (full text in ORCHESTRATION.md): never run the built girpr
+binary with the repo root or `.` as `--game-path` — fresh temp directory
+only, `git status` before/after, and if game artifacts unexpectedly appear
+at the repo root, stop the writer and record it under Persistent notes.
+Standing docs rules (full text in ORCHESTRATION.md): separate user docs from
+dev/agent docs (tool manuals may be technical — the tools are dev tools for
+the main projects); no volatile content in living docs where unnecessary
+(test counts, line numbers, before/after results, counts, dates) except
+where necessary such as a dated example (live API result); reference-project
+claims always carry a specific commit hash (plus line numbers where a
+focused scope is wanted) and a GitHub link; a complete rewrite is allowed —
+no obligation to keep current structure or backwards compatibility. No
+session mechanics/identifiers, dates, machine data, or change-history
+narration in this file. Implementation must not reference this directory or
+the research report; both are deleted at the end.
+
+## Tasks (execution order; dependencies noted in each task file)
+
+| # | Task | Status | Note |
+|---|---|---|---|
+| 1 | [T01](tasks/T01-structure-citation-index.md) | todo | |
+| 2 | [T02](tasks/T02-girpr-readme-split.md) | todo | |
+| 3 | [T03](tasks/T03-girpr-single-owner-dedup.md) | todo | |
+| 4 | [T04](tasks/T04-girpr-asbuilt-specs.md) | todo | |
+| 5 | [T05](tasks/T05-girpr-evidence-chunk-panic.md) | todo | |
+| 6 | [T06](tasks/T06-repair-flow-atlas.md) | todo | |
+| 7 | [T07](tasks/T07-gircap-spec-plan.md) | todo | |
+| 8 | [T08](tasks/T08-gircap-schema-owner.md) | todo | |
+| 9 | [T09](tasks/T09-gircap-single-owner-dedup.md) | todo | |
+| 10 | [T10](tasks/T10-bridge-spec-alignment.md) | todo | |
+| 11 | [T11](tasks/T11-gircap-differ-tools.md) | todo | |
+| 12 | [T12](tasks/T12-girsync-readme.md) | todo | |
+| 13 | [T13](tasks/T13-girsync-design-cachejson.md) | todo | |
+| 14 | [T14](tasks/T14-research-freeze.md) | todo | |
+| 15 | [T15](tasks/T15-fixtures-io-profile.md) | todo | |
+| 16 | [T16](tasks/T16-reference-citations.md) | todo | |
+| 17 | [T17](tasks/T17-crate-headers-manifests.md) | todo | |
+| 18 | [T18](tasks/T18-volatile-sweep.md) | todo | |
+| 19 | [T19](tasks/T19-anchors-links.md) | todo | |
+| 20 | [T20](tasks/T20-index-final-polish.md) | todo | |
+
+## Review checkpoints
+
+| Checkpoint | Tasks | Status |
+|---|---|---|
+| 1 — structure/citation decision (alone) | T01 | todo |
+| 2 — girpr README split (alone) | T02 | todo |
+| 3 — girpr single-owner dedup | T03 | todo |
+| 4 — as-built specs 03/04 (alone) | T04 | todo |
+| 5 — evidence/chunk/panic + atlas | T05, T06 | todo |
+| 6 — gircap spec/plan (alone) | T07 | todo |
+| 7 — gircap schema owner | T08 | todo |
+| 8 — gircap dedup web (alone) | T09 | todo |
+| 9 — bridge alignment + differ tools | T10, T11 | todo |
+| 10 — girsync README (alone) | T12 | todo |
+| 11 — girsync design notes/cache-json | T13 | todo |
+| 12 — research freeze (alone) | T14 | todo |
+| 13 — fixtures/io-profile | T15 | todo |
+| 14 — reference citations (alone) | T16 | todo |
+| 15 — crate headers/manifests | T17 | todo |
+| 16 — volatile sweep | T18 | todo |
+| 17 — anchors/links (alone) | T19 | todo |
+| 18 — final index + final review | T20 | todo |
+
+## Warnings sweeps
+
+- [ ] After T06 (girpr core landed)
+- [ ] After T13 (all three projects' content landed)
+- [ ] After T17 (crate headers/manifests landed)
+- [ ] Final sweep before deletion (mandatory)
+
+## Flaky tests
+
+None recorded. Entries: test name, symptom, reproduction evidence,
+investigation outcome. Pre-existing flakiness is fixed independently (see
+ORCHESTRATION.md) — record it here when found, do not silently retry past it.
+
+## Follow-ups
+
+Unevaluated suggestions land here short, from implementer/reviewer returns;
+dispositions are set only by checkpoint review or triage. Format:
+`- [follow-up] <one-line technical suggestion> (from: <task/checkpoint id>; disposition: unevaluated | accepted | rejected | deferred — <one-line reason>)`.
+Triage batches accepted items before any is implemented; it may also delete
+follow-ups to prevent run-away. Nothing recorded yet.
+
+## Persistent notes
+
+- Ratified target layout + citation rule: recorded here when T01's review
+  lands (later tasks follow it; they do not re-decide it).
+- Old->new path/anchor mapping while moves are in flight: recorded here,
+  removed when T19/T20 close the migration.
+- Blocked questions: none yet. A blocked question is written here in plain
+  text and surfaced to the user; do not guess around it.
+- Sweep leftovers, skip/revert reasons, premise corrections a session
+  proved: append short technical notes here.
