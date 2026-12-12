@@ -22,8 +22,9 @@ use crate::sophon::{self, SophonChunk};
 /// [`super::reuse_slice::try_reuse_slice`], while the in-place path copies inside the file in
 /// [`copy_within`](super::super::copy_within). Both reserve every piece before it
 /// lands, so a chunk is written piece by piece and a ceiling that trips in the
-/// middle of a chunk stops the run in the middle of a chunk. The README
-/// already documents that a runtime hard stop leaves the work done in place,
+/// middle of a chunk stops the run in the middle of a chunk.
+/// `docs/girpr/machine-contracts.md` (resource ceilings) already documents
+/// that a runtime hard stop leaves the work done in place,
 /// and the next run re-verifies and continues.
 /// Capacity of the sink's write buffer: the repair writers' shared piece
 /// size, so the pieces arriving from the decoder coalesce into large writes

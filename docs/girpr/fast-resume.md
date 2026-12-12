@@ -3,7 +3,7 @@
 Fast resume records a *patching session* so a later run can avoid re-reading and
 re-hashing whole files that the recorded session already verified against a
 specific target. It is an explicitly opt-in layer above the byte-level resume
-in the write modes described in the operator manual ([`README.md`](../../README.md), “How it keeps disk usage low”); the file is the atom
+in the write modes described in the operator manual ([`README.md`](../../README.md), “Write modes and disk use”); the file is the atom
 here, and there is no chunk- or byte-range resume in this layer.
 
 **The two opt-ins and the invocation modes.**

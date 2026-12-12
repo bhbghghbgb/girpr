@@ -15,7 +15,7 @@ description = "Dev-only live-artifact capture tool: builds self-contained fixtur
 # "Independence") and in `docs/00-spec.md` §2. This manifest keeps only
 # the dependency choices themselves.
 
-# The tools-only lint subset described in the README lint section.
+# The tools-only lint subset described in `docs/girpr/development.md` (Testing, lints).
 [lints.rust]
 unsafe_code = "deny"
 

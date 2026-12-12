@@ -43,7 +43,7 @@ fn main() -> ExitCode {
         Ok(c) => c,
         Err(e) => {
             // Post-parse validation failures are usage errors
-            // (`RunExit::Usage`, README / docs/02 §1), with one typed
+            // (`RunExit::Usage`, `docs/girpr/machine-contracts.md` / docs/02 §1), with one typed
             // exception: a `--resume` record that cannot be opened or read
             // for I/O reasons arrives as a `RunFailure` inside the error
             // and keeps the write class it was raised with.

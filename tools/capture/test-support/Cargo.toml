@@ -8,7 +8,8 @@ description = "The self-contained offline capture mock and fixture builders shar
 name = "gircap_test_support"
 path = "src/lib.rs"
 
-# The tools-only lint subset described in the README lint section. The
+# The tools-only lint subset described in `docs/girpr/development.md`
+# (Testing, lints). The
 # `gircap-` prefix, home and local lint table deliberately deviate from
 # the shared-crate convention; do not "correct" them (see
 # `tools/capture/docs/00-spec.md` §2).

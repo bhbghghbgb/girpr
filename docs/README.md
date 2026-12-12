@@ -187,7 +187,7 @@ so the receiving place is settled in advance.
 
 | Document | Home | Scope |
 |---|---|---|
-| [girpr manual](../README.md) | `README.md` | Operating `girpr`: install, run, flags, outputs and operator gates. Its developer sections move to the girpr developer documents below. |
+| [girpr manual](../README.md) | `README.md` | Operating `girpr`: install, run, flags, outputs and operator gates. Developer contracts live in the girpr developer documents below. |
 | [gircap manual](../tools/capture/README.md) | `tools/capture/README.md` | Operating `gircap`: capturing a bundle and what the capture asserts. |
 | [bundle differ manual](../tools/capture/tools/README.md) | `tools/capture/tools/README.md` | Running the bundle differ instruments that sit beside it. |
 | [girsync manual](../tools/sync/README.md) | `tools/sync/README.md` | Operating `girsync`: the one-way mirror contract. |

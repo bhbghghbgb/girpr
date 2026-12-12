@@ -69,8 +69,9 @@
 //! body, so the bridge deliberately answers an empty one: the always-on stale
 //! sweep then contributes no delete tags and every byte-stable artifact
 //! contract (`SUMMARY`, `PLAN`, `PLAN` JSON, hit expectations) stays unchanged.
-//! The user-visible sweep contract is documented in `README.md` under the
-//! `SUMMARY` / `deleted_extra_bytes` machine contract.
+//! The user-visible sweep contract is documented in
+//! `docs/girpr/machine-contracts.md`, under the `SUMMARY` /
+//! `deleted_extra_bytes` contract (record stream).
 //!
 //! **What this module does not know about.** The bundle's *records* — the
 //! capture matrix and the patchmaps — are read by

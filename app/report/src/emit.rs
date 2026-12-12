@@ -40,7 +40,7 @@ use girpr_report_core::write_record_line;
 /// log-file line is not byte-identical to the stdout line and a JSON-mode log
 /// file is not a bare NDJSON stream; only stdout is.
 /// NOTE(design-intent): the dual emission is deliberate (automation contract,
-/// see README).
+/// see `docs/girpr/machine-contracts.md`, record stream).
 pub fn emit(record: &Record, format: OutputFormat) {
     let line = record.render(format);
     // The log mirror is written first: a consumer that closed stdout must not

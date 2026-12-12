@@ -237,6 +237,14 @@ Diagnostics stay on stderr as structured `tracing` logs; stdout is the record st
   the run returns at the plan either way, so the combination is just
   `--print-plan`. A ceiling still trips a `--print-plan` run.
 
+  Under `--check-only --scan`, a file is answered from its scan verdict only
+  while a fresh stat still matches that verdict (regular file, same length and
+  exact mtime, aged past one coarse tick from the scan start); anything else
+  is hashed as it stands. The residual is a same-length change hidden behind
+  a matching stat — a store that does not advance mtime, a coarser tick, a
+  backdating writer or a backwards clock jump; omit `--scan` to hash every
+  file with no such residual. See `src/repair/phases/check.rs`.
+
 ## Purge
 
 - purge: `--purge-before` and `--purge-after` run the **same** cleanup, in two

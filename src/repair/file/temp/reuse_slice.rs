@@ -73,7 +73,8 @@ fn capture_slice<R: Read + Seek>(
 /// [`ChunkOutcome::Download`] when there is no candidate or the slice does not
 /// verify, so the caller falls back to downloading.
 ///
-/// V1-SIMPLIFICATION (S2, see README): same-file-only reuse. Starward maps each
+/// V1-SIMPLIFICATION (S2, see `docs/girpr/machine-contracts.md`,
+/// deliberate simplifications): same-file-only reuse. Starward maps each
 /// chunk to any local file via `OriginalFileFullPath/Offset` (cross-file dedup);
 /// we only reuse slices from the same path, which covers ~all GI wins at a
 /// fraction of the bookkeeping.

@@ -33,7 +33,8 @@ use girpr_proto::{
 /// geometrically, bounded by a hard ceiling instead of the API's size hint.
 ///
 /// Manifests are still never cached inside `game_dir` (V1-SIMPLIFICATION S1,
-/// see README). Starward caches the *compressed* manifest under the app
+/// see `docs/girpr/machine-contracts.md`, deliberate simplifications).
+/// Starward caches the *compressed* manifest under the app
 /// cache; `girpr` does not — lower disk use, and the manifest is fetched once
 /// per run.
 pub async fn fetch_manifest(
