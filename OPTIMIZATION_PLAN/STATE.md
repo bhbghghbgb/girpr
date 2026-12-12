@@ -33,7 +33,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 23 | [B4b](tasks/B4b-remaining-proc-macros.md) | pending review | |
 | 24 | [B5](tasks/B5-duplicate-version-edges.md) | pending review | |
 | 25 | [B7](tasks/B7-bench-gate-and-profile.md) | pending review | |
-| 26 | [B9](tasks/B9-small-fry-manifest-trims.md) | todo | |
+| 26 | [B9](tasks/B9-small-fry-manifest-trims.md) | pending review | |
 | 27 | [B10](tasks/B10-feature-unification-trial.md) | todo | |
 | 28 | [B6](tasks/B6-sole-source-parsers.md) | todo | |
 | 29 | [T8](tasks/T8-fetch-origin-dedup.md) | todo | |
@@ -121,6 +121,7 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] The workspace-root [profile.bench] now has no workspace bench targets (standalone bench carries its own profile); decide whether to keep it as standing policy for future workspace benches or drop the duplication (from: B7; disposition: unevaluated)
 - [follow-up] The standalone bench package pins anyhow/criterion versions directly (it cannot inherit workspace pins as its own root); bumps to those workspace pins should be mirrored there by hand (from: B7; disposition: unevaluated)
 - [follow-up] Cold-cache wall-time savings for the check/clippy gate were proven structurally (dependency graph) but not measured with a clean target/; a before/after timed cold gate run could quantify it (from: B7; disposition: unevaluated)
+- [follow-up] If girpr-loopback-mock ever drops wiremock, gircap-http's dead futures dev-dep (and then the workspace futures entry, whose last remaining consumer it is) becomes removable with a real saving; a future hygiene pass could also remove the unused declaration knowing the graph is unchanged (from: B9; disposition: unevaluated)
 
 ## Warnings sweeps
 
