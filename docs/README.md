@@ -14,6 +14,7 @@ of a document is visible from its path:
 ```text
 README.md                        girpr operator manual
 tools/capture/README.md          gircap manual
+tools/capture/tools/README.md    bundle differ manual
 tools/sync/README.md             girsync manual
 tools/sync/cache-json/README.md  cache-json manual (standalone binary)
 tests/scripts/io-profile/README.md       test I/O profiler manual
@@ -28,11 +29,13 @@ docs/archive/                    frozen research records (not living docs)
 
 - **Manuals.** A binary tool's operator manual is the `README.md` at the
   tool's root, beside its code: the root `README.md` for `girpr`,
-  `tools/capture/README.md` for `gircap`, `tools/sync/README.md` for
-  `girsync`, and the nested `tools/sync/cache-json/README.md` for the
-  standalone `cache-json` binary. Test tooling and test fixtures keep
-  their doc beside the tool or fixtures it describes, for the same
-  reason: the reader of the thing finds its doc next door.
+  `tools/capture/README.md` for `gircap` (with the bundle differ
+  instruments' manual beside them at `tools/capture/tools/README.md`),
+  `tools/sync/README.md` for `girsync`, and the nested
+  `tools/sync/cache-json/README.md` for the standalone `cache-json`
+  binary. Test tooling and test fixtures keep their doc beside the tool
+  or fixtures it describes, for the same reason: the reader of the thing
+  finds its doc next door.
 - **Developer documents.** Everything a maintainer needs beyond operating
   a tool — specs, schemas, evidence, audits, design rationale — lives
   under `docs/`, grouped by project in `docs/girpr/`, `docs/gircap/` and
@@ -156,6 +159,11 @@ mechanical retargeting rather than a search for lost references:
   example, `` `docs/girpr/artifact-bridge.md` ``, the build-id
   invariant. Section numbers are not the anchor, because a rewrite
   renumbers sections while headings keep their names.
+- **Manifest comments are the exception.** A `Cargo.toml` comment may
+  give the path relative to the manifest itself — resolved from the
+  manifest's directory — instead of the repository-root form; the
+  tools' manifests spell their document pointers this way. Both forms
+  name the same document.
 - **No depth-relative links in new code comments.** Existing clickable
   links from code comments are updated in the same change that moves
   their target; no stub or redirect file is left at the old location,
@@ -176,24 +184,21 @@ mechanical retargeting rather than a search for lost references:
 
 ## Index
 
-Until a document moves, its link below points at its current location
-and the home column names its ratified home; the change that moves a
-document updates both together, so every link here always resolves.
-Documents marked as created by a split do not exist yet: they receive
-the moved sections when the split lands, and their home is named here
-so the receiving place is settled in advance.
+Every living document is listed below at its home; the change that
+moves a document updates its link here in the same change, so every
+link here always resolves.
 
 ### Manuals
 
-| Document | Home | Scope |
-|---|---|---|
-| [girpr manual](../README.md) | `README.md` | Operating `girpr`: install, run, flags, outputs and operator gates. Developer contracts live in the girpr developer documents below. |
-| [gircap manual](../tools/capture/README.md) | `tools/capture/README.md` | Operating `gircap`: capturing a bundle and what the capture asserts. |
-| [bundle differ manual](../tools/capture/tools/README.md) | `tools/capture/tools/README.md` | Running the bundle differ instruments that sit beside it. |
-| [girsync manual](../tools/sync/README.md) | `tools/sync/README.md` | Operating `girsync`: the one-way mirror contract. |
-| [cache-json manual](../tools/sync/cache-json/README.md) | `tools/sync/cache-json/README.md` | Operating the standalone cache export/import binary. |
-| [test I/O profiler manual](../tests/scripts/io-profile/README.md) | `tests/scripts/io-profile/README.md` | The live test I/O profiling tool beside this doc. |
-| [persistent fixtures doc](../tests/fixtures/persistent_inputs/README.md) | `tests/fixtures/persistent_inputs/README.md` | The canonical persistent-fixture inputs beside this doc. |
+| Document | Scope |
+|---|---|
+| [girpr manual](../README.md) | Operating `girpr`: install, run, flags, outputs and operator gates. Developer contracts live in the girpr developer documents below. |
+| [gircap manual](../tools/capture/README.md) | Operating `gircap`: capturing a bundle and what the capture asserts. |
+| [bundle differ manual](../tools/capture/tools/README.md) | Running the bundle differ instruments that sit beside it. |
+| [girsync manual](../tools/sync/README.md) | Operating `girsync`: the one-way mirror contract. |
+| [cache-json manual](../tools/sync/cache-json/README.md) | Operating the standalone cache export/import binary. |
+| [test I/O profiler manual](../tests/scripts/io-profile/README.md) | The live test I/O profiling tool beside this doc. |
+| [persistent fixtures doc](../tests/fixtures/persistent_inputs/README.md) | The canonical persistent-fixture inputs beside this doc. |
 
 ### girpr developer documents
 
@@ -202,36 +207,36 @@ the language-agnostic chunk spec, then the Rust implementation. The
 remaining girpr documents are lookup-shaped and are read by topic, in
 no order.
 
-| Order | Document | Ratified home | Scope |
-|---|---|---|---|
-| 1 | [Repair findings and verdict](girpr/repair-findings-and-verdict.md) | `docs/girpr/repair-findings-and-verdict.md` | Launcher evidence and the verdict it supports; owns reference-project verdict claims. |
-| 2 | [Repair chunk spec](girpr/repair-chunk-spec.md) | `docs/girpr/repair-chunk-spec.md` | The language-agnostic repair-by-chunk algorithm. |
-| 3 | [Rust implementation](girpr/rust-implementation.md) | `docs/girpr/rust-implementation.md` | How the chunk spec maps to Rust modules. |
-| — | [Scope limitations](girpr/scope-limitations.md) | `docs/girpr/scope-limitations.md` | Path scope, byte and file ceilings, and related run limitations. |
-| — | [Artifact bridge](girpr/artifact-bridge.md) | `docs/girpr/artifact-bridge.md` | Serving a `gircap` bundle to `girpr`'s end-to-end bridge test, and what that test claims. |
-| — | [Panic audit](girpr/panic-audit.md) | `docs/girpr/panic-audit.md` | Server-derived panic-capable sites and their dispositions. |
-| — | [Repair-flow atlas](girpr/repair-flow.md) | `docs/girpr/repair-flow.md` | Derived visual flow from launch to exit, one diagram per stage; an index over the code, not a contract owner. |
-| — | [Development](girpr/development.md) | `docs/girpr/development.md` | Entry-point map and testing mechanics, moved out of the girpr manual. |
-| — | [Machine contracts](girpr/machine-contracts.md) | `docs/girpr/machine-contracts.md` | The full machine contracts in one owner: exit and `SUMMARY` semantics and their rationale. |
-| — | [Fast resume](girpr/fast-resume.md) | `docs/girpr/fast-resume.md` | The fast-resume record format. |
+| Order | Document | Scope |
+|---|---|---|
+| 1 | [Repair findings and verdict](girpr/repair-findings-and-verdict.md) | Launcher evidence and the verdict it supports; owns reference-project verdict claims. |
+| 2 | [Repair chunk spec](girpr/repair-chunk-spec.md) | The language-agnostic repair-by-chunk algorithm. |
+| 3 | [Rust implementation](girpr/rust-implementation.md) | How the chunk spec maps to Rust modules. |
+| — | [Scope limitations](girpr/scope-limitations.md) | Path scope, byte and file ceilings, and related run limitations. |
+| — | [Artifact bridge](girpr/artifact-bridge.md) | Serving a `gircap` bundle to `girpr`'s end-to-end bridge test, and what that test claims. |
+| — | [Panic audit](girpr/panic-audit.md) | Server-derived panic-capable sites and their dispositions. |
+| — | [Repair-flow atlas](girpr/repair-flow.md) | Derived visual flow from launch to exit, one diagram per stage; an index over the code, not a contract owner. |
+| — | [Development](girpr/development.md) | Entry-point map and testing mechanics, moved out of the girpr manual. |
+| — | [Machine contracts](girpr/machine-contracts.md) | The full machine contracts in one owner: exit and `SUMMARY` semantics and their rationale. |
+| — | [Fast resume](girpr/fast-resume.md) | The fast-resume record format. |
 
 ### gircap developer documents
 
 Start with the spec; the rest is lookup by topic.
 
-| Document | Ratified home | Scope |
-|---|---|---|
-| [Capture spec](gircap/spec.md) | `docs/gircap/spec.md` | What `gircap` captures, from where, and the invariants it asserts; owns the capture-class vocabulary. |
-| [Artifact schema](gircap/artifact-schema.md) | `docs/gircap/artifact-schema.md` | The bundle's byte layout and every field of every document in it. |
-| [Implementation](gircap/implementation.md) | `docs/gircap/implementation.md` | The crate's shape, module tree, dependencies, test layering and risks. |
-| [Design notes](gircap/design-notes.md) | `docs/gircap/design-notes.md` | Rationale and gotchas that are not contracts. |
-| [Bundle differ](gircap/bundle-differ.md) | `docs/gircap/bundle-differ.md` | Comparing bundles across commits: what the comparison can and cannot see. |
+| Document | Scope |
+|---|---|
+| [Capture spec](gircap/spec.md) | What `gircap` captures, from where, and the invariants it asserts; owns the capture-class vocabulary. |
+| [Artifact schema](gircap/artifact-schema.md) | The bundle's byte layout and every field of every document in it. |
+| [Implementation](gircap/implementation.md) | The crate's shape, module tree, dependencies, test layering and risks. |
+| [Design notes](gircap/design-notes.md) | Rationale and gotchas that are not contracts. |
+| [Bundle differ](gircap/bundle-differ.md) | Comparing bundles across commits: what the comparison can and cannot see. |
 
 ### girsync developer documents
 
-| Document | Ratified home | Scope |
-|---|---|---|
-| [Design notes](girsync/design-notes.md) | `docs/girsync/design-notes.md` | Current design invariants and rationale that do not belong in the manual. |
+| Document | Scope |
+|---|---|
+| [Design notes](girsync/design-notes.md) | Current design invariants and rationale that do not belong in the manual. |
 
 ### Crate documentation
 
@@ -242,17 +247,17 @@ or developer document that points at it.
 
 ### Frozen archive
 
-| Record tree | Ratified home | Scope |
-|---|---|---|
-| [Persistent launch research](archive/persistent-launch-research/README.md) | `docs/archive/persistent-launch-research/` | Frozen record of the real-install persistent-launch experiments. |
-| [Persistent Sophon research](archive/persistent-sophon-research/README.md) | `docs/archive/persistent-sophon-research/` | Frozen record of the live Sophon-for-`Persistent/` research. |
-| [Sophon-minimal research](archive/sophon-minimal-research/README.md) | `docs/archive/sophon-minimal-research/` | Frozen record of the Sophon-only install research. |
+| Record tree | Scope |
+|---|---|
+| [Persistent launch research](archive/persistent-launch-research/README.md) | Frozen record of the real-install persistent-launch experiments. |
+| [Persistent Sophon research](archive/persistent-sophon-research/README.md) | Frozen record of the live Sophon-for-`Persistent/` research. |
+| [Sophon-minimal research](archive/sophon-minimal-research/README.md) | Frozen record of the Sophon-only install research. |
 
 The [archive index](archive/README.md) states what is frozen and what is
 kept beside the records (scripts, samples and fixtures), and how to read
 the historical document mentions the preserved records still carry.
 
-Each tree moves whole, preserving its internal structure, so its
+Each tree was moved whole, preserving its internal structure, so its
 records, scripts and sample data stay together as the frozen record
 they are. A record removed as a pure duplicate in the freeze simply
 has no archived home. Nothing archived is a living contract: a
