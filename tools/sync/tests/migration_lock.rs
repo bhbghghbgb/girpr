@@ -427,8 +427,8 @@ fn lock_record_side_is_read_only() {
 
     let record = dir.join(CACHE_PREFIX);
     let before = recs(&dir);
-    let code =
-        crate::common::with_observed_rows(|| cmd_compare(compare(record, live), &log())).unwrap();
+    let code = crate::common::with_observed_rows(|| cmd_compare(compare_mem(record, live), &log()))
+        .unwrap();
     assert_eq!(code, 0);
     let after = recs(&dir);
     assert_eq!(before.len(), after.len(), "record compare writes no rows");

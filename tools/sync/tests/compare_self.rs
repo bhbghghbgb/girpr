@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::common::{
-    age, compare, log, recs_of, strip_algo, sync_mem, sync_mtime, temp_root, update, update_mem,
-    wfile,
+    age, compare_mem, log, recs_of, strip_algo, sync_mem, sync_mtime, temp_root, update,
+    update_mem, wfile,
 };
 use girsync::cache::CACHE_PREFIX;
 use girsync::{CommonOpts, CompareSelfOpts, cmd_compare, cmd_compare_self, cmd_sync, cmd_update};
@@ -457,7 +457,11 @@ fn a_record_side_is_named_the_same_way_by_both_commands() {
     cmd_update(update(rec_home.clone()), &log()).unwrap();
     strip_algo(&rec_home, "a.txt", "md5");
 
-    let err = cmd_compare(compare(rec_home.join(CACHE_PREFIX), live.clone()), &log()).unwrap_err();
+    let err = cmd_compare(
+        compare_mem(rec_home.join(CACHE_PREFIX), live.clone()),
+        &log(),
+    )
+    .unwrap_err();
     let msg = format!("{err:#}");
     let want = format!(
         "\n  src: record {}\n",
