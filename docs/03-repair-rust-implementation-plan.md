@@ -100,18 +100,11 @@ assertions) — is the "Entry points" table's `tests/*` rows there.
 
 ## 5. Logging & correlation
 
-`tracing` to stderr (`--log-level`, with `RUST_LOG` adding to
-it) plus a file log at `<exe-dir>/logs/girpr_<timestamp>.log` (`--log-file-level`).
-Both layers are built in `src/logging.rs` over the shared
-policy in `crates/log/` — the same policy the dev tools follow. The two
-levels are separate: `--log-level` only affects stderr, `--log-file-level` only
-the file. A log file that cannot be opened degrades to a warning and a sink,
-never a failure. `--no-log-file` and `--log-file` are mutually exclusive at the
-CLI: naming both is a usage error, not a precedence between them. When a file is
-wanted, its path comes from `--log-file`, then `GIRPR_LOG_FILE`, then the
-timestamped default; README's Logging section owns that contract and the shared
-plan in `crates/log/` owns it for non-CLI callers. The default itself is a
-release build's only: a debug build writes no file unless one was asked for.
+`tracing` to stderr plus a file log, the two levels, the environment seams
+and the unopenable-file degradation are owned by README's Logging section
+([`README.md`](../README.md)), which points at the shared policy in
+`crates/log/` and this binary's layers in `src/logging.rs`. What each target
+emits — this plan's correlation guide — is below.
 - `hyp` (debug): every HYP/Sophon JSON call with full request URL, retcode,
   node/attempt; (trace) full JSON response bodies (small metadata only, never chunk binaries).
 - `sophon` (debug): manifest GET, compressed/decompressed byte counts, expected vs actual
