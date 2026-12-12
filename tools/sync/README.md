@@ -89,17 +89,43 @@ trusting a half-written file.
 ## Commands
 
 ```
-girsync update    --dir <DIR>                        [--hash-all-of md5 --hash-all-of sha256 --hash-all-of xxhash64] [--hash-any-of md5 --hash-any-of sha256 --hash-any-of xxhash64] [--include G --exclude G] [--case-sensitive] [--max-depth 10] [--ignore-cache] [--dry-run] [...]
-girsync compare   --src <DIR|RECORD> --dst <DIR|RECORD>  [--hash-all-of md5 --hash-all-of sha256 --hash-all-of xxhash64] [--hash-any-of md5 --hash-any-of sha256 --hash-any-of xxhash64] [--no-trust-size] [--no-trust-mtime] [--why] [--show-identical] [--no-trust-cached-hashes src|dst] [--dry-run] [...]
-girsync compare-self --dir <DIR>                    [--hash-all-of md5 --hash-all-of sha256 --hash-all-of xxhash64] [--hash-any-of md5 --hash-any-of sha256 --hash-any-of xxhash64] [--no-trust-size] [--no-trust-mtime] [--why] [--show-identical] [--no-trust-cached-hashes] [--dry-run] [...]   # --no-trust-cached-hashes and --dry-run are accepted and do nothing
-girsync sync      --src <DIR> --dst <DIR>           [--missing-only] [--keep-extra] [--rw-threads N | --rw-threads-src S --rw-threads-dst D | --rw-dual-drive] [--hash-all-of md5 --hash-all-of sha256 --hash-all-of xxhash64] [--hash-any-of md5 --hash-any-of sha256 --hash-any-of xxhash64] [--no-trust-size] [--no-trust-mtime] [--no-trust-cached-hashes src|dst] [--dry-run] [...]
+girsync update        --dir <DIR>                                  [shared flags]
+girsync compare       --src <DIR|RECORD> --dst <DIR|RECORD>        [shared flags] [--no-trust-cached-hashes src|dst]
+girsync compare-self  --dir <DIR>                                  [shared flags] [--no-trust-cached-hashes]
+girsync sync          --src <DIR> --dst <DIR> [--missing-only] [--keep-extra]  [shared flags] [--no-trust-cached-hashes src|dst]
 ```
 
+**Shared flags** — every subcommand flattens the same `CommonArgs`, so one
+line serves all four (each command above also takes the global flags below):
+
+`[--hash-all-of <ALGO>... | --hash-any-of <ALGO>...] [--no-trust-size]
+[--no-trust-mtime] [--why] [--show-identical] [--include <GLOB>]...
+[--exclude <GLOB>]... [--case-sensitive] [--max-depth <N>] [--ignore-cache]
+[--no-backup] [--backup-retain <N>] [--dry-run] [--rw-threads <N> |
+--rw-threads-src <N> | --rw-threads-dst <N> | --rw-dual-drive]`
+
+`--help` prints the command's help and exits `0`. The command-specific
+extras are only `--missing-only`/`--keep-extra` on `sync` and the
+side-taking `--no-trust-cached-hashes src|dst` on `compare` and `sync`;
+`compare-self`'s `--no-trust-cached-hashes` is a bare switch with no side
+value, and `update` has no such flag at all (it never trusts a cached
+digest). `--no-backup` and `--backup-retain <N>` are part of the shared
+line — see [Backups and failures](#backups-and-failures).
+
+Because the shared line is flattened into every subcommand, a flag can be
+*accepted* by a command it does nothing for. The ones that exist:
+
+| command | accepted, but… |
+| --- | --- |
+| `update` | `--no-trust-size` / `--no-trust-mtime` — warns and rehashes every file regardless; there is no short circuit to switch off. `--hash-any-of` — warns and stores **every** algorithm named: with no other side to choose between, `update` treats an any-of request as all-of, so the cache ends up holding the whole named set. `--why` / `--show-identical` — accepted with no effect and no warning; `update` reports no diff records for them to annotate. |
+| `compare-self` | `--dry-run` — warns that it is redundant; the command already writes nothing. `--no-trust-cached-hashes` — warns that it is redundant; the folder side is scanned with no cache to consult. (`--ignore-cache` is different again: accepted by the parser, then refused with exit `3` — see [compare-self](#compare-self).) |
+| `compare`, `sync` | nothing in the shared line is ignored. |
+
 **Each occurrence of a hash flag names one algorithm**, and the flag is
-repeatable, so the synopsis above spells a request for several the way the parser
-takes it: `--hash-all-of md5 --hash-all-of sha256`. `--hash-all-of md5 sha256` —
+repeatable, so a request for several is spelled the way the parser takes it:
+`--hash-all-of md5 --hash-all-of sha256`. `--hash-all-of md5 sha256` —
 two values in one occurrence — is refused before the run starts. The default is
-`--hash-all-of md5` alone.
+`--hash-all-of md5` alone; `--max-depth` defaults to `10`.
 
 Global flags: `--log-level trace|debug|info|warn|error`, `--log-file-level
 trace|debug|info|warn|error`, `--log-file <PATH>`, `--no-log-file`, `--output
@@ -117,9 +143,6 @@ rename and refuses a foreign schema version. Build and test it with
 `cargo build -p girsync-cache-json` and
 `cargo nextest run -p girsync-cache-json`; the format and failure rules are in
 [`tools/sync/cache-json/README.md`](cache-json/README.md).
-
-`--no-backup` and `--backup-retain N` are on every subcommand too — see
-[Backups and failures](#backups-and-failures).
 
 ### Logging
 
@@ -434,7 +457,9 @@ empty dirs (presence-only), prunes rows for deleted/excluded paths. Backs up
 the old DB first (see below). Reports one record: the directory, the file and
 dir counts, and the algorithms it computed.
 
-It recomputes every algorithm named by `--hash-all-of` on every run, but that
+It recomputes every algorithm named by `--hash-all-of` on every run
+(`--hash-any-of` stores every algorithm named too — there is no other side
+to choose between, and the run warns; see [Commands](#commands)), but that
 does **not** mean every stored digest is replaced:
 
 - **stat unchanged** — algorithms this run did not ask for are kept, so
