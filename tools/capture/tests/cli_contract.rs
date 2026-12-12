@@ -486,6 +486,137 @@ fn the_log_file_ends_with_the_summary_record() {
     );
 }
 
+/// The same terminal-record guarantee in `--output json` mode: the summary
+/// is logged at `info` exactly once, last in the file, and its `summary`
+/// payload is the whole rendered JSON line (event first included) — the
+/// mirror the text-mode case above gets from the fields portion. Detection
+/// keys off the record label, because a JSON line never carries the text
+/// `SUMMARY ` prefix this used to be matched against.
+#[test]
+fn the_log_file_ends_with_the_summary_record_in_json_mode() {
+    let dir = TempDir::absent("gircap-contract", "log_summary_json");
+    let log = dir.join("summary.ndjson");
+
+    let r = run_owned(&offline_capture(&[
+        "--output",
+        "json",
+        "--log-file",
+        log.to_str().unwrap(),
+    ]));
+    assert_eq!(r.code, 2, "{}", r.stderr);
+    let stdout_line = r.stdout.trim();
+    let stdout_json: serde_json::Value =
+        serde_json::from_str(stdout_line).expect("stdout is one JSON object");
+    assert_eq!(stdout_json["event"], "capture", "{stdout_line:?}");
+
+    let text = std::fs::read_to_string(&log).expect("the log file was written");
+    let lines: Vec<&str> = text.lines().collect();
+    let summaries: Vec<&str> = lines
+        .iter()
+        .filter(|l| l.contains("\"message\":\"summary\""))
+        .copied()
+        .collect();
+    assert_eq!(
+        summaries.len(),
+        1,
+        "SUMMARY logged zero or more than once:\n{text}"
+    );
+    assert!(
+        !lines.iter().any(|l| l.contains("\"message\":\"stdout\"")),
+        "the summary record must not also take the generic debug mirror:\n{text}"
+    );
+
+    let last: serde_json::Value =
+        serde_json::from_str(lines.last().expect("at least one log record"))
+            .expect("the last log record is one JSON object");
+    assert_eq!(
+        last["level"], "INFO",
+        "the summary is logged at info: {last}"
+    );
+    assert_eq!(last["fields"]["message"], "summary", "{last}");
+    let payload = last["fields"]["summary"]
+        .as_str()
+        .expect("the summary payload is a string");
+    assert_eq!(
+        payload, stdout_line,
+        "the JSON-mode payload is the rendered JSON line itself"
+    );
+    let payload_json: serde_json::Value =
+        serde_json::from_str(payload).expect("the payload is the JSON record");
+    assert_eq!(payload_json["event"], "capture", "{payload:?}");
+    assert_eq!(payload_json["exit_code"], 2, "{payload:?}");
+}
+
+/// Non-terminal records stay generic debug mirrors in both modes: a `BUNDLE`
+/// line is a debug `stdout` log event (present only when the file level is
+/// pinned to `debug`, filtered at `info`), never the info `summary` event —
+/// while the terminal record after it still closes the file at `info`.
+#[test]
+fn bundle_records_stay_debug_stdout_mirrors_in_the_log_file() {
+    let (_scratch, bundle) = crate::common::minimal_bundle("bundle_stays_debug");
+    let root = bundle.parent().expect("the bundle has a parent root");
+
+    for (file_level, expect_bundle) in [("debug", true), ("info", false)] {
+        let dir = TempDir::absent("gircap-contract", "log_bundle");
+        let log = dir.join("bundle.ndjson");
+        let r = run_owned(&[
+            "list".to_string(),
+            "--root".to_string(),
+            root.to_string_lossy().into_owned(),
+            "--output".to_string(),
+            "json".to_string(),
+            "--log-file".to_string(),
+            log.to_str().unwrap().to_string(),
+            "--log-file-level".to_string(),
+            file_level.to_string(),
+        ]);
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        let stdout_lines: Vec<&str> = r.stdout.lines().filter(|l| !l.is_empty()).collect();
+        assert_eq!(
+            stdout_lines.len(),
+            2,
+            "one BUNDLE then one SUMMARY on stdout: {stdout_lines:?}"
+        );
+
+        let text = std::fs::read_to_string(&log).expect("the log file was written");
+        let lines: Vec<&str> = text.lines().collect();
+        let stdout_mirrors: Vec<serde_json::Value> = lines
+            .iter()
+            .filter(|l| l.contains("\"message\":\"stdout\""))
+            .map(|l| serde_json::from_str(l).expect("one JSON object"))
+            .collect();
+        assert_eq!(
+            stdout_mirrors.len(),
+            usize::from(expect_bundle),
+            "the BUNDLE mirror at file level {file_level}:\n{text}"
+        );
+        if expect_bundle {
+            let mirror = &stdout_mirrors[0];
+            assert_eq!(mirror["level"], "DEBUG", "{mirror}");
+            let mirrored: serde_json::Value =
+                serde_json::from_str(mirror["fields"]["line"].as_str().expect("a line"))
+                    .expect("the mirrored line is the BUNDLE JSON record");
+            assert_eq!(mirrored["event"], "bundle", "{mirrored}");
+        }
+
+        let summaries: Vec<&str> = lines
+            .iter()
+            .filter(|l| l.contains("\"message\":\"summary\""))
+            .copied()
+            .collect();
+        assert_eq!(
+            summaries.len(),
+            1,
+            "exactly one summary at file level {file_level}:\n{text}"
+        );
+        let last: serde_json::Value =
+            serde_json::from_str(lines.last().expect("at least one log record"))
+                .expect("the last log record is one JSON object");
+        assert_eq!(last["level"], "INFO", "{last}");
+        assert_eq!(last["fields"]["message"], "summary", "{last}");
+    }
+}
+
 /// `RUST_LOG` does not reach the log file.
 ///
 /// The two sinks have two levels; the environment variable is a console lever

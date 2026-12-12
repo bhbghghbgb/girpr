@@ -895,7 +895,9 @@ default). `RUST_LOG` *adds*
 to the console — it can turn up other crates, but it cannot change this
 program's own level, because a flag is what the person running the tool typed.
 The policy is the workspace's and lives in `crates/log/`, shared with the
-repair binary and `girsync` — see §2.
+repair binary and `girsync` — see §2. The terminal `SUMMARY` record also
+mirrors to the console at `info` in both output modes, and `--log-level warn`
+suppresses that console mirror while the file record is retained.
 
 **The console filter is scoped to `gircap`.** It was the bare level before the
 policy was shared, so `reqwest`'s and `hyper`'s own `info` lines reached

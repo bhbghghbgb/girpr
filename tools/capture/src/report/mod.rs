@@ -314,10 +314,26 @@ impl Record {
 
     /// Render and write the line to stdout, and log the same record.
     pub fn emit(&self, format: OutputFormat) {
-        emit(&match format {
+        let line = match format {
             OutputFormat::Text => self.to_text_line(),
             OutputFormat::Json => self.to_json_line(),
-        });
+        };
+        // Summary detection keys off the label, not the rendered line: a JSON
+        // line never starts with `SUMMARY `, so a rendered-line check would
+        // demote the terminal record to the generic debug mirror in that mode.
+        // The payload differs by mode: text carries only the fields portion
+        // (the `SUMMARY ` prefix stripped, as before), JSON carries the whole
+        // rendered line. Every `SUMMARY`-labelled record takes this branch —
+        // a failing capture emits two of them and both mirror at `info`.
+        let summary_payload = if self.label == "SUMMARY" {
+            Some(match format {
+                OutputFormat::Text => line.strip_prefix("SUMMARY ").unwrap_or(&line),
+                OutputFormat::Json => &line,
+            })
+        } else {
+            None
+        };
+        emit(&line, summary_payload);
     }
 }
 
@@ -695,8 +711,10 @@ pub fn capture_summary(s: &CaptureSummary<'_>) -> Record {
 /// The one place in the crate that writes to stdout.
 ///
 /// Everything else on the data plane goes through [`Record::emit`], so there is
-/// no second writer for a record to escape from.
-pub fn emit(line: &str) {
+/// no second writer for a record to escape from. `summary_payload` is
+/// `Some` exactly when the record's label is `SUMMARY`, carrying the payload
+/// that mode's log event bears; `None` is a non-terminal record.
+pub fn emit(line: &str, summary_payload: Option<&str>) {
     // An explicitly-locked handle, rather than `println!`.
     //
     // `println!` takes the stdout lock itself and then checks whether the
@@ -709,17 +727,15 @@ pub fn emit(line: &str) {
     // and the ignore-errors policy.
     let _guard = STDOUT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut out = std::io::stdout().lock();
-    // The event name is derived here, from the rendered line: a summary's
-    // fields become its own event's payload, any other line is a generic one.
-    // `gircap` ignores write errors; that policy stays at this call site.
+    // The caller has already classified the record by label. `gircap` ignores
+    // write errors; that policy stays at this call site.
     let _ = write_record_line(&mut out, line, |line| {
         // The summary is the log's terminal record, so it is emitted at
         // `info`: a release file sink defaults to `info` and would filter
-        // a `debug` record out.
-        if let Some(rest) = line.strip_prefix("SUMMARY ") {
-            tracing::info!(summary = rest, "summary");
-        } else {
-            tracing::debug!(line, "stdout");
+        // a `debug` record out. Any other record stays a generic debug mirror.
+        match summary_payload {
+            Some(payload) => tracing::info!(summary = payload, "summary"),
+            None => tracing::debug!(line, "stdout"),
         }
     });
 }
