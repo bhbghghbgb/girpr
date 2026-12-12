@@ -34,7 +34,7 @@ the research report; both are deleted at the end.
 | 5 | [T05](tasks/T05-girpr-evidence-chunk-panic.md) | done | CP5 review: sound, one contained reviewer fix |
 | 6 | [T06](tasks/T06-repair-flow-atlas.md) | done | CP5 review: sound, one contained reviewer fix |
 | 7 | [T07](tasks/T07-gircap-spec-plan.md) | done | CP6 review: sound as landed (sweep commit also confirmed) |
-| 8 | [T08](tasks/T08-gircap-schema-owner.md) | pending review | |
+| 8 | [T08](tasks/T08-gircap-schema-owner.md) | done | CP7 review: sound as landed |
 | 9 | [T09](tasks/T09-gircap-single-owner-dedup.md) | todo | |
 | 10 | [T10](tasks/T10-bridge-spec-alignment.md) | todo | |
 | 11 | [T11](tasks/T11-gircap-differ-tools.md) | todo | |
@@ -58,7 +58,7 @@ the research report; both are deleted at the end.
 | 4 — as-built specs 03/04 (alone) | T04 | done |
 | 5 — evidence/chunk/panic + atlas | T05, T06 | done |
 | 6 — gircap spec/plan (alone) | T07 | done |
-| 7 — gircap schema owner | T08 | todo |
+| 7 — gircap schema owner | T08 | done |
 | 8 — gircap dedup web (alone) | T09 | todo |
 | 9 — bridge alignment + differ tools | T10, T11 | todo |
 | 10 — girsync README (alone) | T12 | todo |
@@ -120,7 +120,8 @@ follow-ups to prevent run-away.
 - [follow-up] Pointer-ify the findings successor's mirror-placement restatements of the machine-contracts purge mirror rule (from: CP5; disposition: unevaluated).
 - [follow-up] Retarget remaining interim capture-doc links (artifact-schema/design-notes/bundle-differ) to their ratified homes in their owning later tasks (from: T07; disposition: accepted — rides each owning task's move commit).
 - [follow-up] Pointer-ify the spec decisions table mirroring the implementation plan's opening section (from: T07; disposition: accepted — deferred to the dedup task).
-- [follow-up] Reconcile the spec's schema_version decisions-table row and volatile-field copies (still saying HostId is synthesised) onto the schema owner's corrected record (from: T08; disposition: unevaluated).
+- [follow-up] Reconcile the spec's schema_version decisions-table row and volatile-field copies (still saying HostId is synthesised) onto the schema owner's corrected record (from: T08; disposition: deferred — the dedup task owns pointer-ifying the spec/bridge copies onto the schema record).
+- [follow-up] Disambiguate the bare capture_id glyph used for both namespaces in the schema §1 tree diagram (adjacent bullets already disambiguate) (from: CP7; disposition: unevaluated).
 
 ## Persistent notes
 
