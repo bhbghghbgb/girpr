@@ -136,17 +136,32 @@ document does not restate the graph.
 
 Commands in this document run from the repository root.
 
-Compiler checks cover the whole workspace on stable with all targets and all
-features; the nextest gate runs every workspace test with the features the suite
-actually needs. Test-support shims are dev-dependencies, so a test build enables
-them without `--all-features`. The hand-only, `#[ignore]`d `bundle_shapes` cases live
-in `tools/capture/manual-tests/`, a standalone package that is not a workspace
-member: `--all-features` cannot reach that target, so the gate never compiles or
-links it.
+Compiler checks cover the whole workspace on stable. The clippy pass is the
+all-targets pass: clippy type-checks every target the way `cargo check` does,
+with the lint driver in place of rustc, so a separate all-targets `cargo check`
+would repeat the same targets and features under a second driver. It runs
+without `--all-features`, on the feature set the workspace's own dependency
+edges select: the features shipped binaries link, enabled by ordinary
+dependencies (the `clap` derives on the flag value types, the log crate's
+`json` formatter), and the test-support features enabled by dev-dependencies
+(the log capture helpers, the fetch crate's hand-built reuse entries). A test
+build enables those test-support features the same way, so this pass checks
+the code the test gate links, not a combination nothing links.
+
+One all-features compile remains, scoped to libraries and binaries. It
+type-checks shipped targets with every feature enabled at once, so a
+combination no dependency edge selects — every feature on at once, or a
+future feature nothing enables yet — cannot break shipped code unnoticed.
+Test targets are not recompiled under that combination: nothing runs them
+with it, and the all-targets clippy pass already checks them under the
+features their builds select. The hand-only, `#[ignore]`d `bundle_shapes`
+cases live in `tools/capture/manual-tests/`, a standalone package that is not
+a workspace member: neither gate compile can reach that target, so the gate
+never compiles or links it. The nextest gate runs every workspace test.
 
 ```powershell
-cargo check --workspace --all-targets --all-features
-cargo clippy --workspace --all-targets --all-features
+cargo clippy --workspace --all-targets
+cargo check --workspace --lib --bins --all-features
 cargo nextest run --workspace
 ```
 
