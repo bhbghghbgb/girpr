@@ -414,10 +414,11 @@ infer a failure from the shape of the other rows.
 
 **Replaying.** `girpr` calls `.error_for_status()` and never reads the body, so
 **`status` and `content_type` are the contract**; the body is fidelity, for a
-human reading a replay server's log. For the blob rows the `volatile_fields`
-mean a replayer must synthesize `RequestId`, `HostId` and `Key` — and therefore
-the body length — and nothing else. The JSON rows have no volatile fields, so
-they replay exactly.
+human reading a replay server's log. For the blob rows a replayer synthesizes
+only `RequestId` and `Key` — and therefore the body length, which follows
+`Key` — and nothing else; `HostId` is recorded empty and left as recorded,
+even though the recorded row lists it among its `volatile_fields`. The JSON
+rows have no volatile fields, so they replay exactly.
 
 **The document is required.** `verify` and `materialize` refuse a bundle without
 it, because a bundle recorded only successes contains no not-found evidence at
@@ -1221,9 +1222,12 @@ silently narrowed, and "every reused chunk's old-file slice MD5 matches" and
 the specification's own table, so the wording a bundle publishes and the
 wording the specification states cannot drift apart.
 
-A skipped row is recorded too, and is **not** a failure: `ok` is absent and the
-row is listed under `skipped`. A `--no-chunk-blobs` capture skips A6–A12, A19 and
-A21–A23, reports `result: "incomplete"`, and exits `0`.
+A skipped id has no row, and is **not** a failure. There is no `skipped`
+field in this document and no row whose `ok` is absent: every row that is
+present carries `ok`. A `--no-chunk-blobs` capture skips A6–A12, A19 and
+A21–A23 (`SKIPPED_WITHOUT_CHUNK_BLOBS` in `emit/selfcheck.rs`), so those ids
+do not appear in `assertions` at all; `result: "incomplete"` is the record of
+that gap, and a skipped id alone ends the run `0`, not as a failure.
 
 A capture's `selfcheck.json` never contains an `A18` **or** an `A20` row: both
 are statements about the bundle rather than about the run, so only
