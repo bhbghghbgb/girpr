@@ -36,8 +36,9 @@ pub enum RepairMode {
     /// target file is never modified and the swap is atomic, and the peak
     /// extra disk is the whole file.
     Temp,
-    /// Delete the target and write the file from scratch. Zero peak extra
-    /// disk, and a full download for every file it touches.
+    /// Delete the target and write the file from scratch. The peak extra
+    /// disk is the file's *growth* (0 when the target is already full size),
+    /// never a second copy, and a full download for every file it touches.
     Discard,
 }
 

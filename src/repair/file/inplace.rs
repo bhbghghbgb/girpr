@@ -284,10 +284,11 @@ fn open_and_scan(
 
 /// `--repair-mode discard`: delete the target and write it from scratch.
 ///
-/// Zero peak extra disk, and a full download for the file — the trade the mode
-/// exists to offer. The delete happens *after* the skip check, so an intact
-/// file is never deleted. Every other mode returns the open handle and its scan
-/// unchanged.
+/// The peak extra disk is the file's growth (0 when the target is already
+/// full size), never a second copy, and a full download for the file — the
+/// trade the mode exists to offer. The delete happens *after* the skip check,
+/// so an intact file is never deleted. Every other mode returns the open
+/// handle and its scan unchanged.
 fn discard_if_requested(
     ctx: &FileCtx,
     final_path: &std::path::Path,
