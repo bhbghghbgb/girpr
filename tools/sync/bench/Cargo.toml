@@ -1,0 +1,51 @@
+[package]
+name = "girsync-bench"
+version = "0.1.0"
+edition = "2024"
+description = "Hand-run tree-shape benchmarks for girsync, kept outside the workspace gate"
+
+# Standalone: a separate workspace root, so the repository's
+# `--workspace --all-targets --all-features` gate cannot compile or link
+# criterion for this measurement aid. Nothing asserts on its output.
+# Run it explicitly from the repository root:
+#   cargo bench --manifest-path tools/sync/bench/Cargo.toml --bench tree_shapes
+
+# A tools-only subset of the shared policy, matching the girsync manifest:
+# `clippy::all` plus denied `unsafe_code`.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = "warn"
+
+# The benchmark target: criterion owns the harness. Fixture construction is
+# setup (outside the measured region); the walk and the hash sample are what
+# get measured. `harness = false` is required by criterion itself: with
+# Cargo's default libtest harness, rustc generates its own `main`,
+# `criterion_main!` never runs and the target reports "0 benchmarks" instead
+# of measuring anything.
+[[bench]]
+name = "tree_shapes"
+path = "benches/tree_shapes.rs"
+harness = false
+
+# Everything the bench target uses is a dev-dependency: this package has no
+# library or binary of its own. Versions pin the same releases the
+# repository workspace pins for these crates.
+[dev-dependencies]
+anyhow = "1.0.105"
+criterion = "0.8.2"
+girsync = { path = ".." }
+girpr-tempdir = { path = "../../../crates/tempdir" }
+
+# Standalone: a separate workspace root, so the repository's
+# `--all-features` gate cannot compile or link this bench target.
+[workspace]
+
+# This package is its own workspace root, so the bench profile at the
+# repository root does not apply to a `--manifest-path` run; carry the same
+# settings here. Four codegen units match the host.
+[profile.bench]
+lto = false
+codegen-units = 4
+strip = false

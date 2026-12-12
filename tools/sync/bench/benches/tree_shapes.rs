@@ -16,6 +16,13 @@
 //! become criterion's throughput estimates, with warm-up, distributions and
 //! regression output in place of a single hand-computed ratio.
 //!
+//! ## Running
+//!
+//! From the repository root:
+//! `cargo bench --manifest-path tools/sync/bench/Cargo.toml --bench tree_shapes`.
+//! This package is standalone (see its manifest), so workspace commands do
+//! not build it; it has to be named explicitly.
+//!
 //! ## The fixture
 //!
 //! Each shape is built in its own scratch directory ([`TempDir`]), which is

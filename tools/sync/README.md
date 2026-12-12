@@ -1637,15 +1637,15 @@ files**, **deep nesting** — and prints the elapsed time and a throughput
 number for each:
 
 ```text
-cargo bench -p girsync --bench tree_shapes
-GIRSYNC_BENCH_SCALE=4 cargo bench -p girsync --bench tree_shapes
+cargo bench --manifest-path tools/sync/bench/Cargo.toml --bench tree_shapes
+GIRSYNC_BENCH_SCALE=4 cargo bench --manifest-path tools/sync/bench/Cargo.toml --bench tree_shapes
 ```
 
 On PowerShell the scale is an environment variable:
 
 ```powershell
 $env:GIRSYNC_BENCH_SCALE = 4
-cargo bench -p girsync --bench tree_shapes
+cargo bench --manifest-path tools/sync/bench/Cargo.toml --bench tree_shapes
 ```
 
 It is a **local measurement aid, not a gate**: it prints numbers and asserts

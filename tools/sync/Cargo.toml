@@ -47,17 +47,6 @@ path = "tests/apply.rs"
 name = "reporting"
 path = "tests/reporting.rs"
 
-# The benchmark target: criterion owns the harness. Fixture construction is
-# setup (outside the measured region); the walk and the hash sample are what
-# get measured. This stays a local measurement aid — no assertion is a gate.
-# `harness = false` is required by criterion itself: with Cargo's default
-# libtest harness, rustc generates its own `main`, `criterion_main!` never
-# runs and the target reports "0 benchmarks" instead of measuring anything.
-[[bench]]
-name = "tree_shapes"
-path = "benches/tree_shapes.rs"
-harness = false
-
 [dependencies]
 clap = { workspace = true, features = ["derive"] }
 # The log-file and log-level policy, shared with the repair binary and with
@@ -157,6 +146,3 @@ tempfile = { workspace = true }
 # so it is the right place for them; the scratch-directory crate stays free of
 # girsync for the programs that do not otherwise use it.
 girsync-test-support = { path = "test-support" }
-# Statistics-driven harness for the tree-shape benchmark. Dev-only: nothing in
-# the shipped library or binary links against it.
-criterion = { workspace = true }
