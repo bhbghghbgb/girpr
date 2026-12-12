@@ -66,7 +66,7 @@ Colour legend used in flowcharts:
 | 18 | L3 | Streamed chunk fetch, decode and digest gate | sequenceDiagram |
 | 19 | L3 | `--check-only` verification detail | flowchart |
 | 20 | L4 | Write-mode resolution | flowchart |
-| 21 | L4 | Module / crate dependency map | flowchart |
+| 21 | L4 | Module / crate dependency map (pointer) | text |
 | 22 | L4 | Resume state machine — same install, next run | stateDiagram-v2 |
 | 23 | L4 | Fast-resume session state machine | stateDiagram-v2 |
 
@@ -1023,76 +1023,15 @@ Open helpers: `src/repair/file/mode.rs`. Flag defaults and `SUMMARY` group: `REA
 
 ## 21. L4 — Module / crate dependency map
 
-Membership: `Cargo.toml` (`members`, `default-members`). Production edges only;
-leaf ownership is described in `README.md`.
-
-```mermaid
-flowchart TB
-    classDef bin fill:#fff3e0,stroke:#ef6c00,color:#e65100
-    classDef facade fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
-    classDef leaf fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
-    classDef shared fill:#f3e5f5,stroke:#6a1b9a,color:#4a148c
-
-    MAIN["src/main.rs — thin shim"] --> LIB["src/lib.rs — facade<br/>aliases girpr_report, girpr_fetch, girpr_util_*"]
-    LIB --> CLI["src/cli.rs + config.rs + logging.rs + biz.rs"]
-    LIB --> REPAIR["src/repair/mod.rs + plan.rs + execute.rs<br/>coordinator, plan half, execute half"]
-    REPAIR --> PH["phases: metadata, manifest, post"]
-    REPAIR --> CHECK["phases/check.rs — check_one, per-item persistent leaves"]
-    REPAIR --> JOBS["src/repair/jobs.rs — one bounded unit executor<br/>repair units + check units, one --jobs window, one ticker"]
-    JOBS --> FILE
-    JOBS --> CHECK
-    JOBS --> PERS
-    REPAIR --> SCAN["scan.rs + reuse.rs"]
-    REPAIR --> PURGE["purge.rs"]
-    REPAIR --> PERS["persistent.rs + persistent_exec.rs<br/>prerequisites, relocate_stranded_av, download_one"]
-    REPAIR --> SCOPE["scope: limits, ledger, report"]
-
-    CLI --> POL["app/repair-policy"]
-    CLI --> CCLI["crates/cli + log + time"]
-    CLI --> RCORE["crates/report-core (OutputFormat)"]
-    FILE --> POL
-    SCAN --> POL
-    PH --> PLAN["app/repair-plan"]
-    SCAN --> PLAN
-    PURGE --> PLAN
-    PERS --> PPLAN["app/persistent-plan"]
-    FILE --> VERIFY["app/chunk-verify"]
-    SCAN --> VERIFY
-    PH --> FETCH["app/fetch (hyp + sophon)"]
-    PERS --> FETCH
-    PLAN --> FETCH
-    PH --> AUDIO["app/audio"]
-    REPAIR --> AUDIO
-    FILE --> UPATH["crates/util-path"]
-    PERS --> UPATH
-    PH --> INI["crates/util-ini"]
-    REPAIR --> LOCK["app/lock"]
-    SCOPE --> REPORT["app/report"]
-
-    PLAN --> ID["crates/chunk-cost + chunk-layout + filter<br/>+ path-shape"]
-    PLAN --> UPATH
-    FETCH --> PROTO["crates/proto"]
-    FETCH --> DIGEST["crates/digest + retry"]
-    FETCH --> WIRE["crates/hyp-wire + request-url + model<br/>+ crates/chunk-identity"]
-    FETCH --> DISPATCH["app/dispatch"]
-    FETCH --> PPLAN
-    FETCH --> VERIFY
-    FETCH --> UHASH["app/util-hash"]
-    FETCH --> UPATH
-    LOCK --> LT["crates/time + fs-identity"]
-    AUDIO --> LR["app/line-reader"]
-    INI --> LR
-    REPORT --> RCORE
-    FILE --> ASJOIN["crates/async-join (join_iter)"]
-    PH --> ASJOIN
-    VERIFY --> UHASH
-    UPATH --> FS["crates/fs-names + path-shape"]
-
-    class MAIN,LIB bin
-    class REPAIR,PH,CHECK,JOBS,FILE,SCAN,PURGE,PERS,SCOPE facade
-    class CLI,POL,PLAN,PPLAN,VERIFY,FETCH,AUDIO,LOCK,REPORT,DISPATCH,UHASH,LR leaf
-    class ID,PROTO,DIGEST,WIRE,LT,RCORE,CCLI,FS,ASJOIN,UPATH,INI shared
-```
+No diagram here: the module and crate map is the entry-point table in
+[`README.md`](README.md) ("Entry points"), which names the owning crate or
+facade module and its defining symbols for every boundary. Workspace
+membership is `Cargo.toml`'s `members` list, and crate-to-crate production
+edges are the normal (non-dev) path dependencies between workspace members
+in `cargo metadata` — derive the graph from the manifests rather than from
+a hand-kept picture. The symbol lookups under **Locating a node** (the
+`pub use girpr_` line for the facade re-exports) find the same boundaries
+in the current tree.
 
 ---
 
@@ -1236,4 +1175,5 @@ in verify-only mode, else repair: persistent-asset + base-file units in one boun
 Authority: [`README.md`](README.md);
 [`docs/02-repair-chunk-spec.md`](docs/02-repair-chunk-spec.md);
 [`docs/03-repair-rust-implementation-plan.md`](docs/03-repair-rust-implementation-plan.md).
-Symbols: the lookups under **Locating a node**; leaf map: diagram 21.
+Symbols: the lookups under **Locating a node**; leaf map: README's
+entry-point table (see §21).
