@@ -59,10 +59,10 @@ resource to be loaded.
 
 | | |
 |---|---|
-| **`biz.rs`** | all `const fn` tables and `match` over a small enum: `Biz::resolve`, `Host::hyp_base`/`sophon_base`, `HypEndpoint::path`. **Zero per-call table construction, zero repeated lookups.** The one note is `Endpoints::owned`'s `Box::leak` — see below. |
-| **`exit.rs`** | `const fn` tables over the exit-code enum, a `const ALL` pinned by a test, and a `From<ExitCode> for i32`. The cleanest file in the crate. |
+| **`biz/mod.rs`** | all `const fn` tables and `match` over a small enum: `Biz::resolve`, `Host::hyp_base`/`sophon_base`, `HypEndpoint::path`. **Zero per-call table construction, zero repeated lookups.** The one note is `Endpoints::owned`'s `Box::leak` — see below. |
+| **`exit/mod.rs`** | `const fn` tables over the exit-code enum, a `const ALL` pinned by a test, and a `From<ExitCode> for i32`. The cleanest file in the crate. |
 | **`select/budget.rs`** | **zero magic numbers.** `saturating_add`, a charge that saturates, a rejected candidate is never charged, and the tie-break is documented as the caller's. Use it as the model for the rest of `select`. |
-| **`report.rs` serialization** | there is **no `serde_json::Value` construction** — `Record`/`Val` implement `serde::Serialize` and `to_json_line` is `serde_json::to_string(self)`; the `Serialize` impl emits an ordered map with `event` first to keep field order (`preserve_order` would be a workspace-wide feature-unification hazard). `serde_json` owns escaping, so backslashes and control characters keep their prior bytes. |
+| **`report/mod.rs` serialization** | there is **no `serde_json::Value` construction** — `Record`/`Val` implement `serde::Serialize` and `to_json_line` is `serde_json::to_string(self)`; the `Serialize` impl emits an ordered map with `event` first to keep field order (`preserve_order` would be a workspace-wide feature-unification hazard). `serde_json` owns escaping, so backslashes and control characters keep their prior bytes. |
 | **`assemble/ranges.rs`** | already a **single forward pass**; there is no sort-then-merge to improve. |
 | **`assemble/assembly.rs` byte movement** | **no per-byte loops anywhere.** `copy_from_slice` per chunk and a zeroed `vec![0u8; size]` are already optimal. The waste is the *number of buffers*, not the copying. |
 | **`assemble_side`'s three-way `buffer` / `Layout::of` / `zip`** | correct. |

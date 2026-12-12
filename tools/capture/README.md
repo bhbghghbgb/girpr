@@ -195,7 +195,7 @@ the parts that look surprising, and
 comparing two commits' bundles.
 
 ```powershell
-# artifacts/hk4e_global/<old>__<new>/<id>/{api,manifests,diff,chunks,game,expected,patchmaps,verify}/
+# artifacts/hk4e_global/<old>__<new>/<id>/
 .\target\release\gircap.exe capture --out artifacts
 
 # Metadata-only, against a local server (the testing seam)

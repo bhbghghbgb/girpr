@@ -886,7 +886,7 @@ exit code is a verdict on the bundle.
 
 ### Environment, parse exits and `SUMMARY` fields
 
-Three environment variables reach this tool. Precedence for the log variables
+Three gircap-specific environment variables reach this tool. Precedence for the log variables
 is flag, then environment, then default (`LogPlan::resolve` in
 `crates/log/src/plan.rs`, reached through `girpr_log::env_options`):
 

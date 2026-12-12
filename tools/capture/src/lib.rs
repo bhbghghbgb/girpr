@@ -13,6 +13,7 @@
 //! | [`cli`] | the clap surface, verbatim |
 //! | [`exit`] | [`ExitCode`] and the exit-code table |
 //! | [`hash`] | digests, one-pass and one-shot; the gzip rule; zstd helpers |
+//! | `encoding` | shared percent-encoding: the stdout text escaping and the uppercase URL encoding |
 //! | [`report`] | the stdout data plane; the only `println!` in the crate |
 //! | [`logging`] | stderr narration via `tracing`, plus the log file |
 //! | [`config`] | the resolved run plan every command works from |
@@ -23,8 +24,11 @@
 //! | [`hyp`] | the four HYP endpoints + Sophon `getBuild` |
 //! | [`manifest`] | fetch → zstd → verify → decode → dump → diff |
 //! | [`paths`] | the shape rule for values that name something inside a bundle |
+//! | [`pathmap`] | logical-to-on-disk path escapes (device names) and the run-wide store |
+//! | [`rejections`] | values the capture refused (manifest paths and chunk ids), kept as evidence |
 //! | [`select`] | scoring, variant classes, budget admission |
 //! | [`blobs`] | the content-addressed chunk store and the three sets |
+//! | `tasks` | the ordered-join loop and panic-preserving join rule, a thin shim over the shared leaf reached through `gircap-http` |
 //! | [`assemble`] | building a file from chunks: old, new, and patch flow |
 //! | [`emit`] | the artifact writer |
 //! | [`verify`] | the offline `verify` / `materialize` / `list` commands |
