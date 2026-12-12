@@ -30,7 +30,7 @@ the end.
 
 | # | Task | Status | Note |
 |---|---|---|---|
-| 1 | [T01](tasks/T01-gate-command-shape.md) | todo |  |
+| 1 | [T01](tasks/T01-gate-command-shape.md) | pending review |  |
 | 2 | [T02](tasks/T02-shared-target-dir.md) | todo |  |
 | 3 | [T03](tasks/T03-girsync-mem-backend-audit.md) | todo |  |
 | 4 | [T04](tasks/T04-girsync-publish-flush.md) | todo | conditional on T03 exposure + measurement |
@@ -92,6 +92,10 @@ deferred — <one-line reason>)`. Triage batches accepted items before
 any is implemented; it may also delete follow-ups to prevent run-away.
 Triage after the main list (all 16 tasks + 15 checkpoints terminal),
 and at any time run-away is suspected.
+
+- [follow-up] Use the landed gate shape for later sweeps/verifications so timings stay comparable (from: T01; disposition: unevaluated)
+- [follow-up] Consider lint parity for simultaneous-feature code in the scoped all-features pass (from: T01; disposition: unevaluated)
+- [follow-up] Harmonizing the dev-tools example commands elsewhere in the development doc with the gate prose as optional tidying (from: T01; disposition: unevaluated)
 
 ## Persistent notes
 
