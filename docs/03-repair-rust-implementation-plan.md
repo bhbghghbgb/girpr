@@ -93,13 +93,14 @@ the single `reqwest::Client` per-host idle cap, sized for
 
 How to run the layers, their offline-by-construction shape (the loopback
 `MockServer`, the endpoint-override seams, no live-game dependency), what the
-tests actually drive and how to add a case: README's Testing section
-([`README.md`](../README.md)). The test-root and module map — unit tests beside
-the code, the `repair_offline` integration cases in the `tests/repair.rs` root,
-the binary-level `cli_contract` cases in `tests/contracts.rs`, and the
-`#[ignore]`d bundle bridge suite in `tests/artifact_repair_bridge.rs` (README's
-bridge bullet and [`docs/05`](05-artifact-bridge-spec.md) own its gates and
-assertions) — is the "Entry points" table's `tests/*` rows there.
+tests actually drive and how to add a case: the Testing section of
+[development](girpr/development.md). The test-root and module map — unit tests
+beside the code, the `repair_offline` integration cases in the `tests/repair.rs`
+root, the binary-level `cli_contract` cases in `tests/contracts.rs`, and the
+`#[ignore]`d bundle bridge suite in `tests/artifact_repair_bridge.rs`
+(development's bridge bullet and [`docs/05`](05-artifact-bridge-spec.md) own
+its gates and assertions) — is the "Entry points" table's `tests/*` rows
+there.
 - **The streaming invariant** (`app/fetch/src/sophon/stream.rs`): an always-on unit test
   (`the_streamed_decode_writes_in_pieces_not_one_buffer`) asserts that a decoded
   chunk reaches the sink in more than one write, every byte arrives, and no single
@@ -109,10 +110,10 @@ assertions) — is the "Entry points" table's `tests/*` rows there.
 ## 5. Logging & correlation
 
 `tracing` to stderr plus a file log, the two levels, the environment seams
-and the unopenable-file degradation are owned by README's Logging section
+and the unopenable-file degradation are owned by the manual's Logging section
 ([`README.md`](../README.md)), which points at the shared policy in
 `crates/log/` and this binary's layers in `src/logging.rs`. What each target
-emits — this plan's correlation guide — is below.
+emits — this document's correlation guide — is below.
 - `hyp` (debug): every HYP/Sophon JSON call with full request URL, retcode,
   node/attempt; (trace) full JSON response bodies (small metadata only, never chunk binaries).
 - `sophon` (debug): manifest GET, compressed/decompressed byte counts, expected vs actual
@@ -126,15 +127,12 @@ emits — this plan's correlation guide — is below.
   bytes, final md5). The temp mode adds `after: tmp ready for promote` before the rename.
   Check-only failures log `expect_*` vs `actual_*` at warn level.
 
-## 6. v1 limits (documented, not bugs)
-
-Chunk-repair only; no hdiff fast-update, no 7z legacy path, no SDK/WPF/plugin, inside-`game_dir`
-manifest cache never written, `chunk/` reuse dir not retained. Dispatcher/persistent updates are
-the separate `--with-persistent` tier described in docs/01 §6 and implemented in §7.
+## 6. Write modes, RAM, and deliberate limits
 
 **The write modes** (`inplace`/`auto`, `temp`, `discard`), their resume artefacts and their
 per-mode disk model are specified in [`docs/02`](02-repair-chunk-spec.md) §Step 6 and §3,
-which own that algorithm; this plan consumes them and adds no flag values. Every mode gates
+which own that algorithm; this document consumes them and adds no flag values (`--help`
+owns the spellings and defaults). Every mode gates
 the file on the same whole-file MD5, and `config.ini` advances only when every planned
 file verified.
 
@@ -148,17 +146,57 @@ only RAM that scales with the file is the in-place tier's staging, and that is w
 `uncompressed_size` sizes; its *decoded* bytes have to be resident for `prost` to parse
 them, which is the one term the decode cannot remove.
 
-**What is deliberately not implemented yet,** with the reason:
+Dispatcher/persistent updates are the separate `--with-persistent` tier described in
+[`docs/01`](01-repair-findings-and-verdict.md) §6 and implemented in §7 below; that tier is
+shipped. The following are deliberately not shipped, each with its reason:
 
-| item | why not now |
-|---|---|
-| the interval-graph optimum for the chunk order | the RAM tier removes the ordering constraint entirely wherever the payload fits, and the ordered-direction rule already captures a uniform shift — the dominant real shape — for the rest. It is a pure function (`repair::reuse::salvage_order_refs`, with test-only `salvage_order`) to swap, and the writer does not know which tier produced the order |
-| a speculative single-pass capture (capture every candidate source range during the scan, instead of a second pass over the bad ones only) | saves a read pass when the plan-time estimate fits the budget; costs RAM for sources that turn out not to be needed. The exact two-pass scheme is simpler to reason about, and the read is mostly served by the page cache |
-| cross-file salvage (a chunk from any local file, not just the same path) | mutually exclusive with an in-place repair absent a file-level order: repairing a donor destroys a donee's source. The reuse map is same-file-only, so the conflict is latent — but it must be settled before anyone adds it |
-| reclaim-on-demand (delete files mid-run to make room) | the in-place repair removes most of the pressure; it collides with `--max-delete-bytes`' "before anything is deleted" promise and deserves its own flag and its own doc |
-| an incremental protobuf parse of the manifest | the manifest's *decoded* bytes (the measured game manifest for a release build) must be resident for `prost` to parse them — the remaining term is protobuf, not zstd. The wire form is a sequence of `0x0A <varint len> <bytes>`, so each entry could be parsed on its own as the bytes arrive, but that needs the *read* side of the decoder (an async→sync bridge) and a small wire reader that must agree with `prost` on field order, unknown fields and framing. A separate piece of work with its own risk profile |
-| hard-link dedup of byte-identical manifest paths | permanent space rather than transient, NTFS-only (exFAT, where GI installs often live, has no hard links), and it interacts with the in-place write: rewriting one link rewrites both |
-| a compressed chunk cache on disk | strictly more disk, retained on purpose — the opposite of what this tool is for |
+### Deliberately not shipped
+
+- **hdiff fast-update, the 7z legacy path, predownload, and a speed limiter.** The binary
+  is chunk-repair only: a server whose `default_download_mode` is not
+  `DOWNLOAD_MODE_CHUNK` is refused before `getBuild` (the server-mode gate in
+  [machine contracts](girpr/machine-contracts.md)), and neither `--help` nor the CLI
+  surface carries a predownload or rate-limiting flag. No phase reads the pre-download
+  branch of the metadata response.
+- **SDK/WPF/plugin zip entries in the purge expected set.** The expected set is the latest
+  Sophon manifest paths plus the dispatcher persistent paths (live under
+  `--with-persistent`, mirrored rows on a plain purge run); it takes no plugin/SDK/WPF
+  zip entries, because the game launches without them. The keep rules themselves are
+  owned by `classify_purge_path_visible` in `src/repair/purge.rs`.
+- **A manifest cache inside `game_dir`, and a retained `chunk/` reuse directory.** No
+  manifest cache is written into the install, and `chunk/` is a purge candidate like any
+  orphan temp, not retained reuse storage. Reuse comes from the installed files
+  themselves, through the same-file reuse map.
+- **The interval-graph optimum for the chunk order.** The RAM tier removes the ordering
+  constraint entirely wherever the payload fits, and the ordered-direction rule already
+  captures a uniform shift — the dominant real shape — for the rest. It is a pure
+  function (`repair::reuse::salvage_order_refs`, with test-only `salvage_order`) to swap,
+  and the writer does not know which tier produced the order.
+- **A speculative single-pass capture** — capturing every candidate source range during
+  the scan, instead of a second pass over the bad ones only. It saves a read pass when
+  the plan-time estimate fits the budget; it costs RAM for sources that turn out not to
+  be needed. The exact two-pass scheme is simpler to reason about, and the read is
+  mostly served by the page cache.
+- **Cross-file salvage** — a chunk from any local file, not just the same path. It is
+  mutually exclusive with an in-place repair absent a file-level order: repairing a
+  donor destroys a donee's source. The reuse map (`sophon::build_local_chunk_map`) is
+  same-file-only, so the conflict is latent — but it must be settled before anyone adds
+  it.
+- **Reclaim-on-demand** — deleting files mid-run to make room. The in-place repair
+  removes most of the pressure; it collides with `--max-delete-bytes`' "before anything
+  is deleted" promise and deserves its own flag and its own document.
+- **An incremental protobuf parse of the manifest.** The manifest's *decoded* bytes (the
+  measured game manifest for a release build) must be resident for `prost` to parse
+  them — the remaining term is protobuf, not zstd. The wire form is a sequence of
+  `0x0A <varint len> <bytes>`, so each entry could be parsed on its own as the bytes
+  arrive, but that needs the *read* side of the decoder (an async→sync bridge) and a
+  small wire reader that must agree with `prost` on field order, unknown fields and
+  framing. A separate piece of work with its own risk profile.
+- **Hard-link dedup of byte-identical manifest paths.** Permanent space rather than
+  transient, NTFS-only (exFAT, where GI installs often live, has no hard links), and it
+  interacts with the in-place write: rewriting one link rewrites both.
+- **A compressed chunk cache on disk.** Strictly more disk, retained on purpose — the
+  opposite of what this tool is for.
 
 ---
 
