@@ -33,7 +33,7 @@ the end.
 | 1 | [T01](tasks/T01-gate-command-shape.md) | done |  |
 | 2 | [T02](tasks/T02-shared-target-dir.md) | done |  |
 | 3 | [T03](tasks/T03-girsync-mem-backend-audit.md) | done |  |
-| 4 | [T04](tasks/T04-girsync-publish-flush.md) | todo | conditional on T03 exposure + measurement |
+| 4 | [T04](tasks/T04-girsync-publish-flush.md) | skipped | post-T03 remaining publishes are publish-subject or publish nothing; measured no-flush ceiling within noise, so no seam justified |
 | 5 | [T05](tasks/T05-fixture-redb-durability.md) | todo |  |
 | 6 | [T06](tasks/T06-target-copy-cleanup-wiring.md) | todo |  |
 | 7 | [T07](tasks/T07-tempdir-root-and-drop.md) | todo |  |
@@ -106,6 +106,10 @@ and at any time run-away is suspected.
 - [follow-up] Pin the memory backend in the stat-trust logged update case (from: T03; disposition: deferred — single-case saving against a deliberate suite-wide pin; revisit only if profiled hot)
 - [follow-up] Respell an output-suite compare call to its memory variant (from: T03; disposition: rejected — extracted options already feed a memory-backed resolution; respelling changes nothing)
 - [follow-up] CLI-runner girsync suites remain file-pinned as a scope boundary; any per-case memory conversion there needs cold-start handling (from: CP3; disposition: unevaluated)
+
+- [follow-up] Revisit a data-carried flush skip scoped to setup publishes only if the cache publish tests ever profile hot (from: T04; disposition: unevaluated)
+- [follow-up] Check folder-side memory for the hash-mode end-to-end compares if that suite ever profiles hot; the record side must stay a real file (from: T04; disposition: unevaluated)
+- [follow-up] Consistency look at the sync pre-step backup publish ignoring the memory-backend choice (behavior, not flush timing) (from: T04; disposition: unevaluated)
 
 ## Persistent notes
 
