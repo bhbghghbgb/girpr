@@ -2153,7 +2153,7 @@ mod tests {
         let parent = path.parent().unwrap().to_path_buf();
         std::fs::create_dir_all(&parent).unwrap();
         let row = fixture_row();
-        let deadlines = BodyDeadlines::new(Duration::from_millis(100), Duration::from_millis(20));
+        let deadlines = BodyDeadlines::new(Duration::from_millis(100), Duration::from_millis(45));
         let mut consumed = 0u64;
         let err = tokio::time::timeout(
             Duration::from_secs(5),
