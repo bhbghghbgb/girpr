@@ -20,36 +20,35 @@ imports them. Each one covers a different part of the GI update/repair mechanism
 - `reference-projects/Collapse` — reference for the extra-file purge and the dispatcher/persistent
   manifest handling that Starward lacks (§1, §3; see also §6).
 - `reference-projects/GenshinSlimmer` — reference for the persistent files and revision markers the
-  game client writes (§6).
+  game client writes (§6) ([GenshinSlimmer@f008c64…:1004](https://github.com/dnullptr/GenshinSlimmer/blob/f008c6467b0e6fc09ae62a15d59b7eabc85d77d8/GenshinSlimmer.ps1#L1004)).
 - `reference-projects/GI-Live-Hotfix-Downloader` — reference for fetching the persistent hotfix file
   set from a configured CDN by live version/revision; the revisions it uses come from query-region
-  information obtained elsewhere, so this checkout does not query the dispatcher itself (§6).
+  information obtained elsewhere, so this checkout does not query the dispatcher itself (§6) ([GI-Live-Hotfix-Downloader@4e09a46…:38](https://github.com/GesthosNetwork/GI-Live-Hotfix-Downloader/blob/4e09a46fafac78da9937cd2631b478a4a5995937/FetchRel/Fetcher.cs#L38)).
 - `reference-projects/CollapseLauncher-ReleaseRepo` — reference for the Collapse release metadata
   (`metadata/v3/stable/config_master.json`, `stamp.json` and the per-biz presets) whose master key
-  and seed the dispatcher query unwraps (§6).
+  and seed the dispatcher query unwraps (§6) ([Collapse@b4a3805…:17](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/Classes/Helper/Metadata/MetadataHelper.Properties.cs#L17)).
 
 **Citation rules.** Reference-project evidence claims and this repository's own code follow the
 two conventions owned by [`docs/README.md`](../README.md) ("Citing code"): pinned hash, line and
 GitHub link for reference projects; symbol plus targeted lookup, never line numbers, for own code.
 This series does not restate them. The submodules are not updated here, so a path such as
-`src/Starward.RPC/GameInstall/` describes the pinned checkout only: upstream head has renamed that
-tree to `src/Starward.GameInstall/`, and no claim in this series should be read as an upstream-head
-claim.
+`src/Starward.RPC/GameInstall/` describes the pinned checkout only, and no claim in this series
+should be read as an upstream-head claim.
 
 ## 1. How each launcher discovers the file list
 
 ### Starward (`reference-projects/Starward`)
 
 - Local version: `src/Starward.RPC/GameInstall/GamePackageService.cs:GetLocalGameVersionAsync`
-  reads `config.ini` (`game_version=` regex, last match). Missing file = install.
+  reads `config.ini` (`game_version=` regex, last match). Missing file = install ([Starward@df8ae07…:47](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/GamePackageService.cs#L47)).
 - Metadata API: `src/Starward.Core/HoYoPlay/HoYoPlayClient.cs` — `BuildUrl` builds the HYP
   URLs; the Sophon `getBuild`/`getPatchBuild` URLs are built in the same file by
-  `GetGameChunkBuildAsync` / `GetGameSophonChunkBuildAsync` / `GetGameSophonPatchBuildAsync`.
+  `GetGameChunkBuildAsync` / `GetGameSophonChunkBuildAsync` / `GetGameSophonPatchBuildAsync` ([Starward@df8ae07…:88](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs#L88), [Starward@df8ae07…:565](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs#L565)).
   - CN host `https://hyp-api.mihoyo.com/hyp/hyp-connect/api/{api}?launcher_id=...&language=...`,
     global `https://sg-hyp-api.hoyoverse.com/...`. Launcher IDs
     (`src/Starward.Core/HoYoPlay/LauncherId.cs`): CN `jGHBHlcOq1`, global `VYTpXlbWo8`,
     bili-GI `umfgRO5gh5`. Game IDs (`GameId.cs`): `hk4e_cn=1Z8W5NHUQb`,
-    `hk4e_global=gopR6Cufr3`, `hk4e_bilibili=T2S0Gz4Dr2`.
+    `hk4e_global=gopR6Cufr3`, `hk4e_bilibili=T2S0Gz4Dr2` ([Starward@df8ae07…:93](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs#L93), [Starward@df8ae07…:10](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.Core/HoYoPlay/LauncherId.cs#L10), [Starward@df8ae07…:31](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.Core/HoYoPlay/GameId.cs#L31)).
     In `girpr` the host/id table is owned by `crates/model/src/region.rs`
     (`Host::hyp_base` / `Host::sophon_base`, `Region::endpoints`) and endpoint names are
     assembled by `app/fetch/src/hyp.rs` (`HypClient::hyp_url`); these literals mirror those
@@ -57,28 +56,28 @@ claim.
   - Used endpoints: `getGameConfigs` (exe name, audio scan/cache/res dirs, `default_download_mode`,
     `res_category_dir`, `blacklist_dir`, flags), `getGameBranches` (branch/package_id/password/tag/
     diff_tags), `getGameDeprecatedFileConfigs` (delete list), plus `getGamePackages` (legacy zip fallback),
-    `getGameChannelSDKs`, `getWPFPackages`, `getGameScanInfo` (detection only).
+    `getGameChannelSDKs`, `getWPFPackages`, `getGameScanInfo` (detection only) ([Starward HoYoPlayClient@df8ae07…:382](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs#L382), […:483](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs#L483), […:306](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs#L306), […:178](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs#L178), […:230](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs#L230), […:627](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs#L627), […:433](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs#L433)).
 - Sophon chunk API: `GET getBuild?branch=&package_id=&password=[&tag=]` →
   `GameSophonChunkBuild{build_id,tag,manifests[]}` (`GameSophonChunkBuild.cs`).
   Each manifest: `category_id/category_name/matching_field` (`game`, `zh-cn|en-us|ja-jp|ko-kr|mini-*`),
   `manifest{id,checksum,compressed_size,uncompressed_size}`, `chunk_download{url_prefix,...}`,
-  `manifest_download{...}`. Patch variant: `POST getPatchBuild` (diff manifests, `DeleteTag`s).
+  `manifest_download{...}`. Patch variant: `POST getPatchBuild` (diff manifests, `DeleteTag`s) ([Starward@df8ae07…:611](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs#L611), [Starward@df8ae07…:39](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.Core/HoYoPlay/GameSophonChunkBuild.cs#L39)).
 - Manifest fetch (`GamePackageService.cs:EnsureSophonManifestFileAsync`): cache under app cache
   `game/{manifest.id}`, zstd-decompress (`ZstdSharp`), verify decompressed **MD5 == checksum**,
-  else re-download `GET {UrlPrefix}/{id}`. Parse protobuf per `src/Starward.RPC/GameInstall/Sophon.proto`:
+  else re-download `GET {UrlPrefix}/{id}` ([Starward@df8ae07…:822](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/GamePackageService.cs#L822)). Parse protobuf per `src/Starward.RPC/GameInstall/Sophon.proto`:
   `SophonChunkManifest{chuncks: SophonChunkFile{file,chunks,is_folder,size,md5}}`
   (the repeated field is upstream's `chuncks`, kept verbatim in the local wire type),
   `SophonChunk{id,uncompressed_md5,offset,compressed_size,uncompressed_size,unknown_field6:int64=6,compressed_md5=7}`
   (the pinned upstream proto calls tag 6 `unknown`; the local wire type freezes that name as
   `unknown_field6` — see the pinned `Sophon.proto` and `crates/proto/src/lib.rs`. Keep tag 7 for
-  `compressed_md5` or protobuf misparses).
+  `compressed_md5` or protobuf misparses) ([Starward@df8ae07…:9](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/Sophon.proto#L9), [Starward@df8ae07…:28](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/Sophon.proto#L28)).
   Chunk bytes URL = `ChunkDownload.UrlPrefix/{chunk.id}`.
 - Manifest filtering: skip `matching_field` listed in `res_category_dir` file
   (`{"category":"...","is_delete":true}` lines), skip all `*-??` audio fields then re-add only selected
   `AudioLanguage`s. Same for patch manifests (`GetAvailableGameSophonChunkManifests`,
-  `GetAvaliableGameSophonPatchManifests`).
+  `GetAvaliableGameSophonPatchManifests`) ([Starward@df8ae07…:742](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/GamePackageService.cs#L742), [Starward@df8ae07…:773](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/GamePackageService.cs#L773)).
 - Legacy fallback (`res_list_url` + `pkg_version` / `Audio_*_pkg_version` NDJSON
-  `{remoteName,md5,fileSize}`) only if download mode is `FILE` or `getBuild` returns -202.
+  `{remoteName,md5,fileSize}`) only if download mode is `FILE` or `getBuild` returns -202 ([Starward@df8ae07…:197](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/GamePackageService.cs#L197), [Starward@df8ae07…:957](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/GamePackageService.cs#L957)).
   This is the launcher's behaviour; `girpr` has no legacy path ([repair chunk spec](repair-chunk-spec.md) §5).
 
 ### Collapse (`reference-projects/Collapse`)
@@ -87,18 +86,18 @@ Core lib `Hi3Helper.Sophon/` + glue `CollapseLauncher/Classes/{RepairManagement/
 - Same Sophon primitives, different shape: `Structs/SophonChunksBranch.cs:CreateSophonChunkManifestInfoPair`
   (`GET {BranchUrl}[&tag=]` → build JSON → pick `matchingField`), `SophonManifest.cs:EnumerateAsync`
   (`GET {ManifestBaseUrl}/{ManifestId}`, zstd + `Google.Protobuf` parse of `Protos/SophonManifestProto.proto`,
-  cached in `%LocalLow%/CollapseLauncher/_sophonMetadataCache/manifest_{xxh64}`),
-  `Helper/Extension.cs:GetChunkAndIfAltAsync` (`GET {ChunksBaseUrl}/{ChunkName}` + alt fallback).
+  cached in `%LocalLow%/CollapseLauncher/_sophonMetadataCache/manifest_{xxh64}`) ([Collapse@b4a3805…:505](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/Hi3Helper.Sophon/Helper/Extension.cs#L505)),
+  `Helper/Extension.cs:GetChunkAndIfAltAsync` (`GET {ChunksBaseUrl}/{ChunkName}` + alt fallback) ([Collapse@b4a3805…:68](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/Hi3Helper.Sophon/Structs/SophonChunksBranch.cs#L68), [Collapse@b4a3805…:104](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/Hi3Helper.Sophon/SophonManifest.cs#L104), [Collapse@b4a3805…:442](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/Hi3Helper.Sophon/Helper/Extension.cs#L442)).
   Repair/download chunk identity is MD5-only (`ChunkDecompressedHashMd5`); `xxh64` parsed from the
-  chunk name is only a preload/diff-staging resume probe, not the repair hash.
+  chunk name is only a preload/diff-staging resume probe, not the repair hash ([Collapse@b4a3805…:477](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/Hi3Helper.Sophon/SophonAsset.Download.cs#L477), [Collapse@b4a3805…:224](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/Hi3Helper.Sophon/SophonAsset.Diff.cs#L224)).
 - GI glue (`RepairManagement/Genshin/Fetch.cs:BuildPrimaryManifest`) fakes the legacy `pkg_version`
   from the Sophon manifest (HYV removed scattered zips in a recent release): `SophonAssetDictRef` map +
   `PkgVersionProperties{remoteName,fileSize,md5}` per asset + per-VO `Audio_*_pkg_version` from
-  `audio_lang_14`. `Fetch.Persistent.cs` additionally queries the **game dispatcher**
+  `audio_lang_14` ([Collapse@b4a3805…:183](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/Classes/RepairManagement/Genshin/Fetch.cs#L183)). `Fetch.Persistent.cs` additionally queries the **game dispatcher**
   (`ClientGameResURL/.../res_versions_external`, `ClientDesignDataURL/.../data_versions`) and can
-  override Sophon entries (`IsRequireForcePersistent`); writes `..._persist` revisions and updates
+  override Sophon entries (`IsRequireForcePersistent`) ([Collapse@b4a3805…:82](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/Classes/RepairManagement/Genshin/Fetch.Persistent.cs#L82), [Collapse@b4a3805…:98](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/Classes/RepairManagement/Genshin/Fetch.Persistent.cs#L98), [Collapse@b4a3805…:167](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/Classes/RepairManagement/Genshin/Fetch.Persistent.cs#L167)); writes `..._persist` revisions and updates
   `data_revision/res_revision/.../audio_revision/ChannelName/ScriptVersion/PatchDone` after repair.
-  Branch URLs come from `Helper/Metadata/PresetConfig.cs:SophonChunkUrls` after `EnsureReassociated`.
+  Branch URLs come from `Helper/Metadata/PresetConfig.cs:SophonChunkUrls` after `EnsureReassociated` ([Collapse@b4a3805…:147](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/Classes/RepairManagement/Genshin/Fetch.cs#L147)).
 - So Collapse's API surface is strictly larger: HYP-equivalent launcher resource API **plus**
   dispatcher + persistent manifests + `audio_lang_14` + `ctable.dat` handling + plugin/SDK/WPF zip
   enumeration for cleanup.
@@ -107,11 +106,11 @@ Core lib `Hi3Helper.Sophon/` + glue `CollapseLauncher/Classes/{RepairManagement/
 
 | | Starward | Collapse |
 |---|---|---|
-| Repair entry | `GamePackageService.cs:PrepareForInstallOrRepairAsync` → `GameInstallService.cs:ExecuteRepairTaskAsync` (latest chunk build + optional local-version build for dedup) | `RepairManagement/Genshin/GenshinRepair.cs:CheckRoutine`: `ResetAndFetchAssets→CountAssetIndex→Check→Summarize`; `Repair.cs:RepairAssetTypeGeneric` |
-| Update entry | `ExecuteUpdateTaskAsnyc`: Patch build if `localVersion ∈ DiffTags`, else latest+local chunk builds, else legacy package patch/major | `InstallManagerBase.Sophon*.cs`: (A) `SophonPatch` hdiff path `EnumerateUpdateAsync`+`DownloadPatchAsync`+`ApplyPatchUpdateAsync`, (B) `SophonUpdate` chunk-diff fallback `EnumerateUpdateAsync(oldPair,newPair)` + `WriteUpdateAsync` |
-| Hash | **MD5 (lowercase hex) + size only**. `GameInstallHelper.cs:CheckFileMD5Async` (streamed blocks). File-level skip, per-reused-chunk slice MD5 (`FileSliceStream`), chunk-cache compressed MD5, final `_tmp` MD5; mismatch → delete tmp + throw | Size first, then `XxHash64` if `xxh64hash` present else MD5 (`Check.cs:CheckAssetAllType`). Per-chunk decompressed hash verified on the fly during copy/download (`SophonAsset.Download.cs:InnerWriteStreamToAsync`); mismatch → retry from network. `UseFastMethod` can skip hashing (not for us) |
-| Full vs diff | **Repair never uses diffs**: every target file verified; missing/corrupt bytes re-fetched as **full chunks** (zstd blobs). Update prefers `Patch` (ldiff blobs + `HPatch.PatchZstandard`) or legacy `hdiffmap.json/hdifffiles.txt/deletefiles.txt` + 7z, falling back to chunk-dedup (only chunks with empty `OriginalFileFullPath` download; rest copied from `OriginalFileFullPath:Offset` after slice-MD5 check) | Repair: full-file `WriteToStreamAsync` per broken asset (chunk-parallel, per-chunk resume/skip via `CheckChunkMd5HashAsync`). Update (A) hdiff: needs intact `OriginalFile` (hash-checked, else `PatchMethod=DownloadOver` fallback; retries → force full). Update (B) chunk-diff: joins old+new **server** manifests by `AssetName` and `ChunkDecompressedHashMd5`; `ChunkOldOffset=-1` = download, else copy from old file / staged `chunk_collapse/` blob / network; old-reference bytes are hash-verified after copy with network fallback |
-| Version gate | **Repair = Install path: no `DiffTags` check.** Works from any/unknown local version (missing `config.ini` → `localFile=null` → full fetch, still skips already-correct files by MD5). This is the behavior the user relies on ("patch to new version directly") | Update refuses/redirects when local version has no diff entry (`SophonPatchBranch.IsFound=false` → fallback to B). Repair itself is version-agnostic, but the surrounding launcher gates repair on version checks (the user's complaint). Overall flow also depends on dispatcher persistent revisions |
+| Repair entry | `GamePackageService.cs:PrepareForInstallOrRepairAsync` → `GameInstallService.cs:ExecuteRepairTaskAsync` (latest chunk build + optional local-version build for dedup) ([Starward@df8ae07…:194](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/GamePackageService.cs#L194), [Starward@df8ae07…:640](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/GameInstallService.cs#L640)) | `RepairManagement/Genshin/GenshinRepair.cs:CheckRoutine`: `ResetAndFetchAssets→CountAssetIndex→Check→Summarize`; `Repair.cs:RepairAssetTypeGeneric` ([Collapse@b4a3805…:86](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/Classes/RepairManagement/Genshin/GenshinRepair.cs#L86), [Collapse@b4a3805…:131](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/Classes/RepairManagement/Genshin/Repair.cs#L131)) |
+| Update entry | `ExecuteUpdateTaskAsnyc`: Patch build if `localVersion ∈ DiffTags`, else latest+local chunk builds, else legacy package patch/major ([Starward@df8ae07…:253](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/GamePackageService.cs#L253)) | `InstallManagerBase.Sophon*.cs`: (A) `SophonPatch` hdiff path `EnumerateUpdateAsync`+`DownloadPatchAsync`+`ApplyPatchUpdateAsync`, (B) `SophonUpdate` chunk-diff fallback `EnumerateUpdateAsync(oldPair,newPair)` + `WriteUpdateAsync` ([Collapse@b4a3805…:398](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/Classes/InstallManagement/Base/InstallManagerBase.SophonPatch.cs#L398), [Collapse@b4a3805…:295](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/Hi3Helper.Sophon/SophonUpdate.cs#L295)) |
+| Hash | **MD5 (lowercase hex) + size only**. `GameInstallHelper.cs:CheckFileMD5Async` (streamed blocks). File-level skip, per-reused-chunk slice MD5 (`FileSliceStream`), chunk-cache compressed MD5, final `_tmp` MD5; mismatch → delete tmp + throw ([Starward@df8ae07…:121](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/GameInstallHelper.cs#L121)) | Size first, then `XxHash64` if `xxh64hash` present else MD5 (`Check.cs:CheckAssetAllType`). Per-chunk decompressed hash verified on the fly during copy/download (`SophonAsset.Download.cs:InnerWriteStreamToAsync`); mismatch → retry from network. `UseFastMethod` can skip hashing (not for us) ([Collapse@b4a3805…:170](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/Classes/RepairManagement/Genshin/Check.cs#L170), [Collapse@b4a3805…:185](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/Classes/RepairManagement/Genshin/Check.cs#L185)) |
+| Full vs diff | **Repair never uses diffs**: every target file verified; missing/corrupt bytes re-fetched as **full chunks** (zstd blobs). Update prefers `Patch` (ldiff blobs + `HPatch.PatchZstandard`) or legacy `hdiffmap.json/hdifffiles.txt/deletefiles.txt` + 7z, falling back to chunk-dedup (only chunks with empty `OriginalFileFullPath` download; rest copied from `OriginalFileFullPath:Offset` after slice-MD5 check) ([Starward@df8ae07…:316](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/GameInstallHelper.cs#L316), [Starward@df8ae07…:855](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/GameInstallHelper.cs#L855)) | Repair: full-file `WriteToStreamAsync` per broken asset (chunk-parallel, per-chunk resume/skip via `CheckChunkMd5HashAsync`). Update (A) hdiff: needs intact `OriginalFile` (hash-checked, else `PatchMethod=DownloadOver` fallback; retries → force full). Update (B) chunk-diff: joins old+new **server** manifests by `AssetName` and `ChunkDecompressedHashMd5`; `ChunkOldOffset=-1` = download, else copy from old file / staged `chunk_collapse/` blob / network; old-reference bytes are hash-verified after copy with network fallback ([Collapse@b4a3805…:183](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/Classes/RepairManagement/Genshin/Repair.cs#L183), [Collapse@b4a3805…:365](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/Hi3Helper.Sophon/SophonAsset.Update.cs#L365)) |
+| Version gate | **Repair = Install path: no `DiffTags` check.** Works from any/unknown local version (missing `config.ini` → `localFile=null` → full fetch, still skips already-correct files by MD5). This is the behavior the user relies on ("patch to new version directly") ([Starward@df8ae07…:205](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/GamePackageService.cs#L205)) | Update refuses/redirects when local version has no diff entry (`SophonPatchBranch.IsFound=false` → fallback to B). Repair itself is version-agnostic, but the surrounding launcher gates repair on version checks (the user's complaint). Overall flow also depends on dispatcher persistent revisions ([Collapse@b4a3805…:68](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/Hi3Helper.Sophon/Structs/SophonPatchBranch.cs#L68)) |
 
 Both therefore **can** repair corruption (final/full verification + network fallback), but only
 Starward's repair path is *unconditionally* version-agnostic by construction.
@@ -119,12 +118,12 @@ Starward's repair path is *unconditionally* version-agnostic by construction.
 ## 3. Disk-space behavior (the deciding factor)
 
 Starward (`GameInstallHelper.cs`, `GameInstallService.cs:ClearDeprecatedFiles`):
-- No sparse files / preallocation (`FileSliceStream.SetLength` throws).
+- No sparse files / preallocation (`FileSliceStream.SetLength` throws) ([Starward@df8ae07…:83](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/FileSliceStream.cs#L83)).
 - **Temp-then-atomic-move everywhere**: chunk mode writes `FullPath_tmp` (`OpenOrCreate`, resume by
   `Length < Offset+UncompressedSize`), streaming zstd-decompress via `Pipe+DecompressionStream`;
   single/package mode writes `path_tmp` with `Range:` resume; hdiff outputs `target_tmp`; hardlink via
   `*.link`. Verify MD5 → `Move(tmp,final,true)`, else `Delete(tmp)` + rollback. No separate retained
-  chunk cache in the common path (only transient `InstallPath/chunk/{id}` reuse probe); no preload blobs.
+  chunk cache in the common path (only transient `InstallPath/chunk/{id}` reuse probe); no preload blobs ([Starward@df8ae07…:330](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/GameInstallHelper.cs#L330), [Starward@df8ae07…:445](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/GameInstallHelper.cs#L445)).
 - Peak transient per file ≈ `old file + new _tmp` while that file is processed; files are
   processed in parallel. No whole-game duplicate.
 - **Starward-handling cleanup (post-task ONLY, never an orphan sweep)** — `ClearDeprecatedFiles`
@@ -133,34 +132,34 @@ Starward (`GameInstallHelper.cs`, `GameInstallService.cs:ClearDeprecatedFiles`):
   Otherwise it deletes exactly: downloaded compressed packages + each
   `DeprecatedFileConfig.deprecated_files[].Name` joined under install path (source:
   `GET getGameDeprecatedFileConfigs`, node `deprecated_file_configs`,
-  `GamePackageService.cs` via `HoYoPlayClient.cs`). Update-patch additionally
+  `GamePackageService.cs` via `HoYoPlayClient.cs`) ([Starward@df8ae07…:306](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs#L306)). Update-patch additionally
   deletes consumed diffs/sources/`hdiffmap.json|hdifffiles.txt|deletefiles.txt`
   (`GameInstallHelper.cs`) and per-`DeleteTags[localVersion]` files
   (`GameInstallService.cs`, populated `GamePackageService.cs`).
-  Pre-task does NO deletes (only `SetAttributes(Normal)`).
+  Pre-task does NO deletes (only `SetAttributes(Normal)`) ([Starward@df8ae07…:722](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/GameInstallService.cs#L722), [Starward@df8ae07…:235](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/GameInstallService.cs#L235)).
 - **Does NOT purge unknown extra files** (only the deprecated list; `GameInstallService.cs`
-  `// todo clear useless audio` — unselected audio is never cleaned). `res_category_dir`
+  `// todo celar useless audio` [sic] — unselected audio is never cleaned). `res_category_dir`
   (`{"category":"...","is_delete":true}`) and `blacklist_dir` (`{"fileName":"..."}`) only
   *exclude* entries from the download work list (`GamePackageService.cs` blacklist apply,
   `GamePackageService.cs` res-category read consumed by the `GamePackageService.cs` filter); they are
   never deleted. Audio `cache→res` move (`GameInstallService.cs`, `File.Move`
-  overwrite) and `config.ini` bump (`SetGameConfigIniAsync`) are moves/rewrites, not purges.
+  overwrite) and `config.ini` bump (`SetGameConfigIniAsync`) are moves/rewrites, not purges ([Starward@df8ae07…:681](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/GameInstallService.cs#L681), [Starward@df8ae07…:703](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/GamePackageService.cs#L703), [Starward@df8ae07…:130](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/GamePackageService.cs#L130)). The section-preserving rewrite girpr adopts is Collapse's: its `SaveInner` enumerates sections in stored order ([Collapse@b4a3805…:137](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/Hi3Helper.Core/Data/IniFile.cs#L137)), its default `[General]` section holds an empty `sdk_version` and no `game_biz` ([Collapse@b4a3805…:55](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/Classes/GameManagement/Versioning/GameVersionBase.IniConfig.cs#L55)), and the SDK version it writes is `plugin_sdk_version` ([Collapse@b4a3805…:300](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/Classes/GameManagement/Versioning/GameVersionBase.IniConfig.cs#L300)).
 
 Collapse (`Hi3Helper.Sophon/*`, `InstallManagerBase.Sophon*.cs`, `GenshinInstall.cs:GetUnusedFileInfoList`):
-- Quota gate `EnsureDiskSpaceSufficiencyAsync` (volume free space + dialog) — UI-oriented, skip for CLI.
+- Quota gate `EnsureDiskSpaceSufficiencyAsync` (volume free space + dialog) — UI-oriented, skip for CLI ([Collapse@b4a3805…:1033](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/Classes/InstallManagement/Base/InstallManagerBase.Sophon.cs#L1033)).
 - **Writes in place for its plain-HTTP repair path** (`Hi3Helper.Http/DownloadClient.cs` opens
   the final path directly, and `Hi3Helper.Http/ChunkSession.cs` deletes before writing when
   `overwrite` is on — the default, `CollapseLauncher/Classes/Interfaces/Class/ProgressBase.cs`).
   "Write the broken file where it lies" is therefore a shipped launcher behaviour, not an
-  invention: the chunk path below is the one that stages.
+  invention: the chunk path below is the one that stages ([Collapse@b4a3805…:236](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/Hi3Helper.Http/DownloadClient.cs#L236), [Collapse@b4a3805…:71](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/Hi3Helper.Http/ChunkSession.cs#L71), [Collapse@b4a3805…:1317](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/Classes/Interfaces/Class/ProgressBase.cs#L1317)).
 - Temps: `*_tempSophon`, `*_tempUpdate`, `*.temp`, plus retained `GamePath/chunk_collapse/` (preload
   compressed blobs + `.verified` + `preload.verified` flag) and `GamePath/ldiff/` (patch blobs),
   plus `%LocalLow%/_sophonMetadataCache/` manifests. Preload phase downloads compressed blobs **before**
   apply (extra transient ≈ compressed delta retained alongside game), then apply writes `_tempUpdate`
-  alongside the original → `Move`. Patch path holds `ldiff/{PatchName}` + `target.temp` + old file.
+  alongside the original → `Move`. Patch path holds `ldiff/{PatchName}` + `target.temp` + old file ([Collapse@b4a3805…:246](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/Hi3Helper.Sophon/SophonPatchAsset.Update.cs#L246), [Collapse@b4a3805…:47](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/Classes/InstallManagement/Base/InstallManagerBase.Sophon.cs#L47), [Collapse@b4a3805…:367](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/Classes/InstallManagement/Base/InstallManagerBase.Sophon.cs#L367)).
 - Streaming: `PerformWriteStreamThreadAsync` (`ResponseHeadersRead` + zstd stream, `MD5.TransformBlock`
   on the fly, pooled buffers, a bounded per-chunk `Parallel.ForEachAsync`, `FileStream.Lock`
-  disabled via `NOSTREAMLOCK`), a timeout/retry, speed limiter.
+  disabled via `NOSTREAMLOCK`), a timeout/retry, speed limiter ([Collapse@b4a3805…:461](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/Hi3Helper.Sophon/SophonAsset.Download.cs#L461), [Collapse@b4a3805…:555](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/Hi3Helper.Sophon/SophonAsset.Download.cs#L555)).
 - Deletion comes in **distinct Collapse-handling mechanisms** (do not conflate with Starward's
   post-task sweep above):
   - (a) **Manual orphan purge** — `GenshinInstall.GetUnusedFileInfoList` override
@@ -172,15 +171,15 @@ Collapse (`Hi3Helper.Sophon/*`, `InstallManagerBase.Sophon*.cs`, `GenshinInstall
     `GenshinInstall.PkgVersion.cs` + dispatcher persistent via `Fetch.Persistent.cs` +
     plugin/SDK/WPF zip entries via `SimpleZipArchiveReader`), diffed against full
     `EnumerateFiles("*", AllDirectories)`. Protected: server `FilesCleanupIgnoreList` regexes
-    (`PresetConfig.cs`, normally `[]` for GI — `GenshinInstall.cs` sets none) matched
+    (`PresetConfig.cs`, normally `[]` for GI — `GenshinInstall.cs` sets none) ([Collapse@b4a3805…:92](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/Classes/Helper/Metadata/PresetConfig.cs#L92)) matched
     against `RelativePath` via `WhereMatchPattern` (`PatternMatcher.cs`, case-insensitive,
     non-matching kept) **plus** per-line `^Audio_<entry>_pkg_version$` built from
     `..._Data/Persistent/audio_lang_14` (`GenshinInstall.cs`). Note the base-class
     `config.ini/pkg_version/Persistent/ScreenShot` protections (`InstallManagerBase.PkgVersion.cs`)
-    do NOT apply to this override (except insofar as those files are in the union).
+    do NOT apply to this override (except insofar as those files are in the union) ([Collapse@b4a3805…:177](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/Classes/InstallManagement/Genshin/GenshinInstall.cs#L177), [Collapse@b4a3805…:185](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/Classes/InstallManagement/Genshin/GenshinInstall.cs#L185), [Collapse@b4a3805…:967](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/XAMLs/MainApp/Pages/HomePage.xaml.cs#L967)).
   - (b) **Repair-time redundant pass** — `Check.cs` → `CheckRedundantFiles` (before the hash loop)
     marks `*deletefiles*` entries + `*.diff/*_tmp/*.hdiff` (`Check.cs`) as `Unused`, deleted in
-    `Repair.cs` during `RepairAssetTypeGeneric`.
+    `Repair.cs` during `RepairAssetTypeGeneric` ([Collapse@b4a3805…:233](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/Classes/RepairManagement/Genshin/Check.cs#L233), [Collapse@b4a3805…:151](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/Classes/RepairManagement/Genshin/Repair.cs#L151)).
 - **Files-cleanup scope for this tool (Collapse-handling, no SDK/WPF/dispatcher)**:
   expected set + keeps, else purge: a path in the live chunk-manifest expected
   set or kept by the purge keep rules survives, and everything not kept purges
@@ -276,18 +275,18 @@ under `*_Data/Persistent/`:
 
 - `res_versions_persist`, `data_versions_persist` and
   `silence_data_versions_persist` — the game's hotfix asset databases, mirrored
-  byte-for-byte from the dispatcher manifests;
+  byte-for-byte from the dispatcher manifests ([Collapse@b4a3805…:83](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/Classes/RepairManagement/Genshin/Fetch.Persistent.cs#L83));
 - `base_res_version_hash` — lowercase-hex MD5 of
-  `StreamingAssets/res_versions_streaming`, the base-install marker;
+  `StreamingAssets/res_versions_streaming`, the base-install marker ([Collapse@b4a3805…:266](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/Classes/RepairManagement/Genshin/Fetch.cs#L266));
 - `res_revision`, `res_revision_eternal`, `data_revision`, `silence_revision`,
   `audio_revision`, `ChannelName`, `ScriptVersion` and `PatchDone` — plain-text
-  revision values (no trailing newline) describing the installed hotfix set.
+  revision values (no trailing newline) describing the installed hotfix set ([Collapse@b4a3805…:277](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/Classes/RepairManagement/Genshin/Fetch.cs#L277)).
 
 The game trusts local state only when both halves agree with the dispatcher's
 current numbers. A missing or stale marker makes it re-verify and re-download
-hotfixes. Hotfix bytes are served as full files over HTTP; they are not in any
+hotfixes ([GenshinSlimmer@f008c64…:1036](https://github.com/dnullptr/GenshinSlimmer/blob/f008c6467b0e6fc09ae62a15d59b7eabc85d77d8/GenshinSlimmer.ps1#L1036)). Hotfix bytes are served as full files over HTTP; they are not in any
 Sophon chunk manifest, so the chunk repair path cannot repair them. Collapse
-writes both halves in its repair routine; Starward writes neither.
+writes both halves in its repair routine; Starward writes neither ([Collapse@b4a3805…:277](https://github.com/CollapseLauncher/Collapse/blob/b4a3805a4af0a9f382f907fb518a5ecb11c13f30/CollapseLauncher/Classes/RepairManagement/Genshin/Fetch.cs#L277)).
 
 `girpr` maintains this state under `--with-persistent`. The default repair makes no
 dispatcher or persistent request and writes no markers. The reference evidence above —
