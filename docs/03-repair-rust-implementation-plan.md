@@ -361,8 +361,12 @@ and exact value; any mismatch is damage (exit `4`).
 "Machine contracts" owns the exact assignments and the flag contract,
 [`docs/04`](04-scope-limitation-spec.md) §9 owns the scope, ceiling and
 read-only rules for the tier (including the flag-only `PLAN`/`SUMMARY` keys),
-and `RunFailure` in `src/config.rs` owns the raise sites; which existing class
-each persistent failure joins is stated where §7.3 raises it. The `--plan-out`
+and `RunFailure` in `src/config.rs` owns the raise sites. Which existing
+class each persistent failure joins: usage (a marker or mirror outside
+the scope), metadata/network (metadata unwrap, dispatcher
+query/decrypt/decode, version disagreement, manifest fetch/MD5), write
+(failed persistent file, publish failure, prerequisites), check-only
+damage, and a ceiling bound including persistent bytes. The `--plan-out`
 persistent object is assembled with the rest of the document in
 `src/repair/scope/report.rs` (`PersistentPlanTotals`). Existing keys keep
 their meaning, and unflagged lines are byte-identical.
@@ -395,11 +399,14 @@ here:
   (`MASTER_KEY_BLOB_SHA256`, `load_dispatch_keys_with_pin`, `pinned_seed`) and
   the decrypt path in `app/dispatch/src/dispatch.rs`.
 - Wire paths: the `DispatchInfo` decode in `app/dispatch/src/dispatch.rs` over
-  the generated types in `crates/proto/` (tags 3→22→1/5 res revision/hash;
+  the typed fields in `app/dispatch/src/proto.rs` (`GatewayProperties`,
+  `RepoResVersionProperties`; tags 3→22→1/5 res revision/hash;
   3→14/26 data; 3→18/27 silence; 3→8/9 repo URLs; 3→22→3 / 3→19 / 3→20
   descriptor NDJSON; 3→12 version; 3→7 server; 3→36 codename).
-- CDN shapes, mirrors (`Persistent/{res,data,silence_data}_versions_persist`),
-  placement, the force-persistent rule, the digest gate and the marker block:
+- CDN `output_<revision>_<hash>` shapes and manifest URLs:
+  `query_dispatch_with_master_pin` in `app/dispatch/src/dispatch.rs`.
+  Mirrors (`Persistent/{res,data,silence_data}_versions_persist`), placement,
+  the force-persistent rule, the digest gate and the marker block:
   §7.2 above and `app/persistent-plan/` (`folder_for`,
   `force_persistent_decision`, `render_markers`).
 - Prerequisites (create dirs, stale `ctable.dat`/`DXSETUP/` removal,
