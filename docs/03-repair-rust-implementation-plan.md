@@ -358,73 +358,49 @@ and exact value; any mismatch is damage (exit `4`).
 ### 7.4 User-facing contracts
 
 `--with-persistent` is the only new flag; it adds no exit-code class. README's
-"Machine contracts" owns the exact assignments and the flag contract. The plan needs only
-which existing class each persistent failure joins: usage (a marker or mirror outside the
-scope), metadata/network (metadata unwrap, dispatcher query/decrypt/decode, version
-disagreement, manifest fetch/MD5), write (failed persistent file, publish failure,
-prerequisites), check-only damage, and a ceiling bound including persistent bytes.
-`RunFailure` in `src/config.rs` owns the raise sites.
-
-`SUMMARY` gains flag-only `persistent` (`published` · `suppressed` · `listed`
-· `skipped` · `failed`), `persistent_files`, `persistent_repaired`,
-`persistent_failed` and `persistent_base_hash=omitted`. `PLAN` gains flag-only
-`persistent_files`, `persistent_bytes` and `scan_excludes_persistent`;
-`--plan-out` gains a `persistent` object with files, bytes, that exclusion,
-scope, assets, markers and mirrors. Existing keys keep their meaning, and
-unflagged lines are byte-identical.
+"Machine contracts" owns the exact assignments and the flag contract,
+[`docs/04`](04-scope-limitation-spec.md) §9 owns the scope, ceiling and
+read-only rules for the tier (including the flag-only `PLAN`/`SUMMARY` keys),
+and `RunFailure` in `src/config.rs` owns the raise sites; which existing class
+each persistent failure joins is stated where §7.3 raises it. The `--plan-out`
+persistent object is assembled with the rest of the document in
+`src/repair/scope/report.rs` (`PersistentPlanTotals`). Existing keys keep
+their meaning, and unflagged lines are byte-identical.
 
 ### 7.5 Testing
 
 All tier tests are offline; no test scans a directory it does not own.
-A deterministic encrypted dispatcher body, a fixed test key/seed and the
+Locations: decoder unit tests in `app/dispatch/`, pure-plan unit tests in
+`app/persistent-plan/`, purge keep-rule unit tests in `src/repair/purge.rs`,
+integration cases in the `repair_persistent` module of the `tests/repair.rs`
+root (a deterministic encrypted dispatcher body, a fixed test key/seed and the
 manifest routes live in the mock under `app/test-fixtures`, with inputs under
-`tests/fixtures/persistent_inputs/`.
-
-| layer | location | what it pins |
-|---|---|---|
-| unit — decoder | `app/dispatch/` | metadata blob unwrap, protobuf field decode, version match, key/seed pin, URL and channel constants |
-| unit — pure plan | `app/persistent-plan/` | suffix→folder table, force-persistent MD5 diff, primary/alternate swap, digest preference, blank-line tolerance, marker bytes and scope predicate |
-| unit — purge | `src/repair/purge.rs` | keep patterns for verification-state names and root `pkg_version`; `*versions_remote*` and `*.tmp` still purge |
-| integration | `tests/repair.rs` root (`repair_persistent` module + the other `repair_*` modules) | dispatcher and manifest failures → `2`; version disagreement → `2`; mirror publication; primary 404 → alternate; corrupt body → `3` with no markers; read-only handling; prerequisites; read-only modes list-only; `--purge-only` keeps manifest bytes; stranded AV survives `--purge-before`; scope guards; ceilings; check-only marker damage → `4` |
-| binary contract | `tests/contracts.rs` root (`cli_contract` module) | flag parse, help text, exit codes, conditional keys absent unflagged and present under the flag |
-| bridge (`#[ignore]`d) | `tests/artifact_repair_bridge.rs` | repair-only cross-tool cases over captured bundles |
-| manual, real install | `README.md` | operator check that a copied install does not re-verify |
+`tests/fixtures/persistent_inputs/`), binary-contract cases in the
+`cli_contract` module of the `tests/contracts.rs` root, the `#[ignore]`d bridge
+suite in `tests/artifact_repair_bridge.rs`, and the manual operator check in
+README's persistent contract. How to run them: README's Testing section.
 
 ### 7.6 Constants
 
-```text
-Dispatcher template: https://{host}.yuanshen.com/query_cur_region?version={1}
-  &lang=1&platform=3&binary=1&time=260&channel_id=1&sub_channel_id=1
-  &account_type=1&dispatchSeed={2}&key_id=5
-Hosts by biz: pinned in girpr-dispatch (`app/dispatch/src/url.rs`); channel OSRELWin or CNRELWin
-Query version: channel prefix + meta.latest
-Key/response: RSA-2048 PKCS#1 v1.5, 256-byte blocks; metadata master key
-  RSA-1024, 128-byte blocks; seed pinned per game version
-Proto paths: 3→22→1/5 res revision/hash; 3→14/26 data; 3→18/27 silence;
-  3→8/9 repo URLs; 3→22→3 / 3→19 / 3→20 descriptor NDJSON; 3→12 version;
-  3→7 server; 3→36 codename
-CDN shapes:
-  {resBase}/output_{resNum}_{resHash}/client/StandaloneWindows64/res_versions_external
-  {resBase}/output_{resNum}_{resHash}/client/StandaloneWindows64/base_revision
-    (body: "<revision> <hash>", split on one space)
-  {dataBase}/output_{dataNum}_{dataHash}/client/General/AssetBundles/data_versions
-  {dataBase}/output_{silNum}_{silHash}/client_silence/General/AssetBundles/data_versions
-  {resBase}/output_{audioRev}_{audioHash}/client/StandaloneWindows64/<folder>/<remoteName>
-Mirrors: Persistent/{res,data,silence_data}_versions_persist
-Placement: .pck → AudioAssets; contains("blocks") && .blk OR .svc_catalog →
-  AssetBundles; .usm / .cuepoint → VideoAssets; else root
-Force-persistent: base-path MD5 (case-insensitive) != dispatcher md5 → Persistent
-Gate: XXH64 from `hash` when present, else MD5; size first
-Marker block: base_res_version_hash, res_revision, res_revision_eternal,
-  data_revision, silence_revision, audio_revision, ChannelName, ScriptVersion,
-  PatchDone (= audio_revision); no trailing newline
-Prerequisites: create Persistent + StreamingAssets; delete Persistent/ctable.dat;
-  delete DXSETUP/; copy StreamingAssets/ctable.dat → ctable_streaming.dat only
-  when the source exists and the target differs; a missing source is a no-op
-```
+The tier's constants live with the code that pins them, not in a second table
+here:
 
-The dispatcher template above is the global shape, not a fetchable URL: its host and
-query placeholders are filled per biz at runtime. `DEFAULT_URL_TEMPLATES`,
-`dispatch_host`, `query_channel_tuple` and `query_version` in `app/dispatch/src/url.rs`
-select the per-biz host and query constants — CN and Bilibili pin their host outright
-rather than using the `{host}` placeholder.
+- Dispatcher template (the global shape, filled per biz at runtime — CN and
+  Bilibili pin their host outright rather than using the `{host}` placeholder),
+  per-biz hosts, channel tuple and query version:
+  `DEFAULT_URL_TEMPLATES`, `dispatch_host`, `query_channel_tuple` and
+  `query_version` in `app/dispatch/src/url.rs`.
+- Key/response cryptography (RSA block sizes, PKCS#1 v1.5, the master-key
+  blob pin) and seed pinning: `app/dispatch/src/metadata.rs`
+  (`MASTER_KEY_BLOB_SHA256`, `load_dispatch_keys_with_pin`, `pinned_seed`) and
+  the decrypt path in `app/dispatch/src/dispatch.rs`.
+- Wire paths: the `DispatchInfo` decode in `app/dispatch/src/dispatch.rs` over
+  the generated types in `crates/proto/` (tags 3→22→1/5 res revision/hash;
+  3→14/26 data; 3→18/27 silence; 3→8/9 repo URLs; 3→22→3 / 3→19 / 3→20
+  descriptor NDJSON; 3→12 version; 3→7 server; 3→36 codename).
+- CDN shapes, mirrors (`Persistent/{res,data,silence_data}_versions_persist`),
+  placement, the force-persistent rule, the digest gate and the marker block:
+  §7.2 above and `app/persistent-plan/` (`folder_for`,
+  `force_persistent_decision`, `render_markers`).
+- Prerequisites (create dirs, stale `ctable.dat`/`DXSETUP/` removal,
+  conditional `ctable_streaming.dat` copy): §7.3 above.
