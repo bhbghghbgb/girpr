@@ -4,7 +4,7 @@ The shape of the crate: where its module map lives, its dependencies, its
 style constraints, how its tests are layered, and the risks worth knowing.
 Companions: [`spec.md`](spec.md) (what),
 [`artifact-schema.md`](artifact-schema.md) (the bytes),
-[`03-design-notes.md`](../../tools/capture/docs/03-design-notes.md) (why the awkward parts are the way
+[`design-notes.md`](design-notes.md) (why the awkward parts are the way
 they are).
 
 The build order this crate was written in is in `git log`, not here. The commit
@@ -216,7 +216,7 @@ per-document pins in the `capture_layout` module of the `capture` root are
 the written expectations that catch uniform drift.
 
 Which gate sees what, and each one's blind spot, is owned by
-[§3 of the design notes](../../tools/capture/docs/03-design-notes.md#3-the-gates-and-what-each-one-cannot-see).
+[§3 of the design notes](design-notes.md#3-the-gates-and-what-each-one-cannot-see).
 [The bundle differ](bundle-differ.md#1-what-is-compared) is the cross-binary
 instrument for the same question; this plan does not restate either comparison.
 

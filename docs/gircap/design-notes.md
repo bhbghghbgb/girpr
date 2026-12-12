@@ -2,13 +2,13 @@
 
 Findings, rationale and gotchas that are worth keeping but do not belong in the
 spec or the schema. Nothing here is a contract: a reader who needs what a bundle
-*means* wants [`spec.md`](../../../docs/gircap/spec.md) or
-[`artifact-schema.md`](../../../docs/gircap/artifact-schema.md). What follows is the reasoning
+*means* wants [`spec.md`](spec.md) or
+[`artifact-schema.md`](artifact-schema.md). What follows is the reasoning
 behind the parts of the tool that look surprising, so that the next person does
 not "fix" them.
 
-Companions: [`implementation.md`](../../../docs/gircap/implementation.md) (shape, tests, risks),
-[`docs/gircap/bundle-differ.md`](../../../docs/gircap/bundle-differ.md) (the cross-binary instrument).
+Companions: [`implementation.md`](implementation.md) (shape, tests, risks),
+[`docs/gircap/bundle-differ.md`](bundle-differ.md) (the cross-binary instrument).
 
 ---
 
@@ -108,7 +108,7 @@ What stays unpinned, deliberately: every digest in `MANIFEST.json`,
 mean pinning a timestamp.
 
 The cross-binary instrument is described in
-[`docs/gircap/bundle-differ.md`](../../../docs/gircap/bundle-differ.md). Its own governing rule is the same
+[`docs/gircap/bundle-differ.md`](bundle-differ.md). Its own governing rule is the same
 one: **a self-check that only ever compares one binary to itself cannot find a
 field that one binary happens to share with itself.** That is a real failure mode
 here, not a hypothetical — the mock's ephemeral port is recorded throughout a

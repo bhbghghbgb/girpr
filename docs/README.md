@@ -224,7 +224,7 @@ Start with the spec; the rest is lookup by topic.
 | [Capture spec](gircap/spec.md) | `docs/gircap/spec.md` | What `gircap` captures, from where, and the invariants it asserts; owns the capture-class vocabulary. |
 | [Artifact schema](gircap/artifact-schema.md) | `docs/gircap/artifact-schema.md` | The bundle's byte layout and every field of every document in it. |
 | [Implementation](gircap/implementation.md) | `docs/gircap/implementation.md` | The crate's shape, module tree, dependencies, test layering and risks. |
-| [Design notes](../tools/capture/docs/03-design-notes.md) | `docs/gircap/design-notes.md` | Rationale and gotchas that are not contracts. |
+| [Design notes](gircap/design-notes.md) | `docs/gircap/design-notes.md` | Rationale and gotchas that are not contracts. |
 | [Bundle differ](gircap/bundle-differ.md) | `docs/gircap/bundle-differ.md` | Comparing bundles across commits: what the comparison can and cannot see. |
 
 ### girsync developer documents
