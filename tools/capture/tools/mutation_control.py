@@ -30,7 +30,29 @@ H = Path(
 )
 # Which cached fingerprint to mutate.  Produce one with
 # `pwsh -File tools/capture/tools/probe.ps1 -Commit <sha> -Profile default`.
-BASELINE = os.environ.get("GIRCAP_MUTATION_SRC", "HEAD")
+# Unset or "HEAD" resolves to the current HEAD's 7-char sha (the name a probe
+# creates); any other value is used as-is.  Git resolution runs from the repo
+# root derived from this script's own path, and falls back to "HEAD" if it
+# fails.
+def _resolve_baseline():
+    raw = os.environ.get("GIRCAP_MUTATION_SRC", "HEAD")
+    if raw != "HEAD":
+        return raw
+    repo = Path(__file__).resolve().parents[3]
+    try:
+        r = subprocess.run(
+            ["git", "rev-parse", "--short=7", "HEAD"],
+            cwd=str(repo),
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return raw
+    sha = r.stdout.strip() if r.returncode == 0 else ""
+    return sha if sha else raw
+
+
+BASELINE = _resolve_baseline()
 SRC = H / "fp" / "default" / BASELINE[:7]
 WORK = H / "fp" / ".mutants"
 
