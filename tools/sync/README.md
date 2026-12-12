@@ -1650,9 +1650,8 @@ them; `--dry-run` costs the same again.
   | `reporting` (`tests/reporting.rs`) | `output.rs` (the stdout contract: `--output json` is the library's `verdict`, and stdout stays a clean NDJSON stream while the run narrates on stderr), `sync_plan/` (the table itself, `dry_run` — same document, no writes, `plan_print` — first segment, `as_done` — second segment), `why/` (`table` — the pair-state table, `identical` — the second bucket, `flags` — both flags through the reporter and the binary, `disagreement` — what disagreed vs what was asked for) |
 
   Directory groups keep their `main.rs` + sibling-module shape inside the
-  root that pulls them in; `main.rs` rather than `mod.rs` because Cargo only
-  auto-discovers a test target from a top-level `.rs` file, and the shared
-  fixtures are one level up, declared with an explicit `#[path]`.
+  root that pulls them in by explicit `#[path]`; the groups reach the shared
+  fixtures as `crate::common`, declared once at the root.
 - **No goldens.** A whole-run transcript is a change detector wearing the costume
   of a specification: once no eager implementation exists to compare against, the
   only way to update one is to paste the actual output, which requires no
