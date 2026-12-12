@@ -1,5 +1,11 @@
 # Hand-off / how to reproduce
 
+> **Frozen research record (snapshot of 2026-11-24).** This file is dated
+> evidence preserved in the research archive, in the voice recorded at the
+> time; it is not living guidance. See `docs/archive/README.md` for the
+> archive index and its forwarding notes for historical mentions in records
+> like this one.
+
 Companion to `README.md`. Only `README.md`, this file, `.gitignore` and `scripts/`
 are committed. Everything under `generated/` is regenerated and gitignored.
 

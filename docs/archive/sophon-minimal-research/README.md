@@ -1,5 +1,11 @@
 # What does a Sophon-only GI 7.2.0 install contain — and is it launchable?
 
+> **Frozen research record (snapshot of 2026-11-24).** This file is dated
+> evidence preserved in the research archive, in the voice recorded at the
+> time; it is not living guidance. See `docs/archive/README.md` for the
+> archive index and its forwarding notes for historical mentions in records
+> like this one.
+
 **Research question (adjacent to `tools/scripts/persistent-launch-research`).** The F: torrent
 copy is known runnable but has no `Persistent/`. Launchers repair via Sophon (HYP
 `getBuild` chunk manifests). Does a copy containing *only* Sophon-tracked files
