@@ -30,7 +30,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 20 | [R12](tasks/R12-minor-cpu-repetitions.md) | done | |
 | 21 | [R5](tasks/R5-pathroot-join-allocation.md) | done | |
 | 22 | [R4](tasks/R4-default-concurrency-product.md) | skipped | Evidence insufficient for any shape: scattered-write probe found no HDD penalty at product 16, and every alternative needs an invented number — decision question recorded under Persistent notes. |
-| 23 | [B4b](tasks/B4b-remaining-proc-macros.md) | todo | |
+| 23 | [B4b](tasks/B4b-remaining-proc-macros.md) | pending review | |
 | 24 | [B5](tasks/B5-duplicate-version-edges.md) | todo | |
 | 25 | [B7](tasks/B7-bench-gate-and-profile.md) | todo | |
 | 26 | [B9](tasks/B9-small-fry-manifest-trims.md) | todo | |
@@ -114,6 +114,8 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] Build the repair-level bench: download-heavy fixture on a fragmented multi-file install, HDD vs SSD, varying --jobs/--chunk-window with network-paced fetches — settles both the R4 hazard and the optimal product (from: R4; disposition: accepted — it is the only measurement that can settle the hazard and pick a product value for any alternative shape; until it exists every alternative number is invented and 4×4 stands)
 - [follow-up] If drive detection is ever pursued: spec fallback semantics first (any doubt ⇒ current defaults), add an injection seam so into_ctx tests stay drive-independent, and validate RAID/USB/UNC/junction cases (from: R4; disposition: deferred — only worth designing if seek-penalty auto-adjust is reopened; direct-drive discrimination does not generalize)
 - [follow-up] Minor wording tension: chunk-window help says "Keep 4 on HDD" unqualified while jobs help suggests --chunk-window 1 as an HDD option; README's "HDD writes stay non-contending" at the default product should be re-checked against any future bench before being repeated (from: R4; disposition: accepted — bundled with the next help/README touch; the tension is verified in current text and a wording fix needs no invented number, but the README claim must be re-checked against the repair-level bench before being repeated)
+- [follow-up] Scope a separate removal of the prost runtime derive feature (hand-written Message impls for the generated and dispatch types, with wire-format byte tests) — the only remaining syn-2 parent in the girpr graph and the real blocker for syn-major elimination (from: B4b; disposition: unevaluated)
+- [follow-up] Revisit the async-join thiserror hand impl only if the cobs/tracing-appender thiserror edges ever leave the shipped graph; until then it buys nothing (from: B4b; disposition: unevaluated)
 
 ## Warnings sweeps
 
