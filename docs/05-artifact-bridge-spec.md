@@ -261,128 +261,69 @@ skip — a corrupt bundle is a real problem and must not hide behind a green run
 
 ## 4. The server
 
-An ephemeral `127.0.0.1:<port>` listener per route family — hyp metadata,
-`getBuild`, manifests and chunks. **A listener per route family** — the only
-load-bearing requirement is that *manifests and chunks are on different ports*
-(§4.1's `build_id` invariant), and extra listeners buy nothing that one port
-plus a `build_id` check inside it does not. One listener set is bound per process
-and shared by the cases (§6.2).
+**The replay mechanics live with the server that implements them** —
+`app/test-fixtures/src/artifact_server.rs`: the module header (listener
+table, rewrite, `build_id` invariant, synthesised empty patch build), the
+three HYP calls in `hyp_response`, and the item docs named below. The
+server's behaviour is pinned by `tests/artifact_server.rs` (§1.2). What
+remains here is only what no single code doc owns: the recorded
+failure-shape catalog (§4.4) and the operator log fallback (§4.7).
 
-| request | served from | rewritten? |
-|---|---|---|
-| `GET <hyp>/getGameConfigs` | `api/getGameConfigs.json` | no |
-| `GET <hyp>/getGameBranches` | `api/getGameBranches.json` | no |
-| `GET <hyp>/getGameDeprecatedFileConfigs` | `api/getGameDeprecatedFileConfigs.json` | no |
-| `GET <sophon>/getBuild[?tag=]` | `api/getBuild.<tag>.json`, or `api/error_shapes.json` | **yes** |
-| `POST <sophon>/getPatchBuild` | synthesized empty patch build — captures carry no patch-build body | no |
-| `GET <manifest-prefix>/<manifest-id>` | `manifests/<tag>/<field>.manifest.zst` | origin only |
-| `GET <chunk-prefix>/<chunk-id>` | `chunks/blobs/<chunk-id>.zst` | origin only |
-
-The empty patch build is the one deliberate synthesis in the route table: it
-keeps the always-on stale sweep free of delete tags, so the artifact contracts
-stay byte-stable, and the always-on bridge case pins both its shape and that the
-hit is recorded like any other API call.
+Four listeners, one route family each — hyp metadata, `getBuild`/
+`getPatchBuild`, manifests, chunks — with the one load-bearing requirement
+that **manifests and chunks are on different ports**, so a crossed prefix
+is impossible rather than merely unlikely. One listener set is bound per
+process and shared by the cases (§6.2). The empty `getPatchBuild` answer
+is the one deliberate synthesis: it keeps the always-on stale sweep free
+of delete tags, so the artifact contracts stay byte-stable (module
+header, "Nothing here invents a byte").
 
 ### 4.1 Change the scheme and authority; keep the path
 
-`--hyp-base` / `--sophon-base` redirect the **metadata calls only**. Manifest and
-chunk URLs are built by `sophon::join_url` from a `url_prefix` read out of the
-**response body**, so a body served verbatim sends `girpr` to the production CDN
-regardless of the flags. Rewriting the bundle on disk is not an option twice
-over: the port is not known until the listener binds, and the bundle has to stay
-byte-identical so `gircap verify` still passes afterwards.
+The rewrite, in full, is the module header's "The rewrite" plus
+`swap_authority` and `last_two`: `--hyp-base`/`--sophon-base` redirect
+metadata only, so each `manifests[].manifest_download.url_prefix` and
+`manifests[].chunk_download.url_prefix` has its **scheme and authority**
+swapped for its listener's own, path kept byte-for-byte, in memory only —
+the bundle is opened read-only and never written (the ports are only
+known after binding, and the bundle must still pass `gircap verify`).
+Each blob listener takes the last two path segments and ignores the rest,
+as production's route does. `manifest.checksum` and `manifest.id` are
+load-bearing and pass through untouched; `url_suffix` is never read by
+`sophon::join_url` (all in the module header).
 
-So: parse `api/getBuild.<tag>.json`, replace the **scheme and authority** of every
-`manifests[].chunk_download.url_prefix` and
-`manifests[].manifest_download.url_prefix` with the listener's own, re-serialize,
-serve that. **In memory only — the bundle is opened read-only and never written.**
+> **A blob request's `<build_id>` must name the build that declared the id.**
 
-**Keep the path.** Replacing the whole prefix with one origin would collapse the
-manifest and chunk namespaces into a single root and stop the two namespaces
-being *distinguishable*. They stay distinguishable **by port**: one listener on
-the manifest prefix's port, one on the chunk prefix's port. The shapes `girpr`
-builds are then
-
-```
-manifest : <origin>/client_app/sophon/manifests/<game-id>/<build_id>/manifest_<16hex>_<32hex>
-chunk    : <origin>/client_app/sophon/chunks/<game-id>/<build_id>/<16hex>_<32hex>
-```
-
-Each blob listener **takes the last two path segments and ignores the rest**. The
-route is then indistinguishable from production's, and the bridge still proves
-`girpr` builds URLs from `url_prefix` + `id` alone.
-
-The invariant this buys is the one worth stating out loud:
-
-> **a blob request's `<build_id>` must name the build that declared the id.**
-
-For manifests that is enforced strictly: the index is keyed by `(build_id, id)`,
-so an id one build declared is not served under the other build's prefix. For
-chunks the bundle records no per-build declaration — chunk URLs come from the
-*latest* build's `chunk_download.url_prefix` — so the check is that the request
-carries the latest build's id. A request under a build that did not declare it is
-a `404` (`blob_wrong_build`), so a shim that got the prefixes crossed would
-produce a `404` it had manufactured itself — which is precisely the failure the
-separate ports exist to make impossible.
-
-The rewrite is otherwise deliberately narrow. Everything else in the body passes
-through untouched, and these fields are **load-bearing and must not change**:
-
-- `manifest.checksum` — `sophon::fetch_manifest` MD5-verifies the *decompressed*
-  manifest against it. Alter it and the run dies at metadata with exit `2`,
-  looking like a product bug.
-- `manifest.id` — it is the URL path segment and the `url_suffix` pairing.
-
-`url_suffix` is irrelevant: `sophon::join_url` builds `{prefix}/{id}` and never
-reads it.
+Enforced strictly for manifests (index keyed by `(build_id, id)`, §4.2)
+and, for chunks, as "the latest build's id or `blob_wrong_build`" — the
+module header's "`build_id` invariant" paragraph is the keeper.
 
 ### 4.2 How a manifest id resolves to a file
 
-The live ids are `manifest_<16hex>_<32hex>`; the bundle stores archives under
-*matching field* names (`manifests/<tag>/game.manifest.zst`). So there is a
-translation, and the `(build_id, id) → (tag, field, archive)` map is built
-**while rewriting the body** — the loop over `manifests[]` is where every id
-passes through, and it already reads each entry's `matching_field`. Both builds
-may declare the same id, so the key includes the build; keying by id alone would
-let one build's declaration overwrite the other's. **404 anything absent from
-that map**, with a distinct recorded shape for an id declared under the other
-build.
-
-Doing it with a filesystem scan over `manifests/*/*.meta.json` instead would be
-slower and would answer a different question: it would find any archive in the
-bundle rather than the one *this* build declared, which is the distinction the
-`build_id` invariant above is about. The `.meta.json` sidecars carry the same
-facts but are deliberately not wired in: `getBuild.<tag>.json` is the
-authoritative body the client actually parses, and a second source of truth for
-the same fact is the kind of thing that drifts.
+Built **while rewriting the body**: `ManifestEntry`'s doc is the keeper —
+the loop over `manifests[]` is where every id passes through, the key
+includes the build (both builds may declare the same id), absent ids are
+`404` with a distinct shape for an id declared under the other build, and
+the `.meta.json` sidecars are deliberately not wired in (§4.1's
+invariant is about declaration, not presence).
 
 ### 4.3 `getBuild`, and what happens when it is wrong
 
-**A tagless request serves `api/getBuild.<versions.new.tag>.json`.**
-
-**An unserved tag returns the recorded `retcode -202` body from
-`api/error_shapes.json`** (`getbuild_unknown_tag`) — **not one the shim made
-up.** The second `getBuild` is `?tag=<game_version from config.ini>`, and it is
-the one that populates the chunk-reuse map.
-
-The consequence of getting it wrong is the worst failure in this document,
-because it is **green**:
-
-> A tag the shim does not serve degrades to the local-build fallback: the run
-> proceeds with an **empty reuse map**, downloads every chunk, and **still exits
-> `0`** — reporting `local_manifest=unavailable`, a `download_bytes` total far
-> larger than the patch's own, and requesting the `must_not_fetch` chunk.
-
-The assertions below catch it, and all are required: the byte comparison of §7.1, and
-the assertion that `local_manifest` did not come back `unavailable`.
+Tagless serves the new tag; an unserved tag returns the recorded
+retcode `-202` body (§4.4). The keeper is `build_response`'s doc,
+including why getting it wrong is the worst failure here: the local
+build degrades to the fallback with an **empty reuse map**, every chunk
+downloads, `local_manifest` reports `unavailable` and the run **still
+exits `0`** — caught only by §7's byte comparison and its
+`local_manifest == "ok"` precondition.
 
 ### 4.4 Not-found is replayed, not chosen
 
-The bundle records the two route families' different failure answers in
-`api/error_shapes.json`, and the server replays that record rather than choosing
-one. The shapes below are the recorded ones, pinned by `tests/artifact_server.rs`;
-they are fixture facts, not a live measurement or a durable claim about today's
-endpoints:
+The catalog below stays here: it is a fact about the bundle's record
+(`api/error_shapes.json`), pinned shape by shape in
+`tests/artifact_server.rs`, not a property of any one code doc. They are
+fixture facts, not a live measurement or a durable claim about today's
+endpoints.
 
 | family | request | answer |
 |---|---|---|
@@ -392,133 +333,81 @@ endpoints:
 | | `getGameConfigs` bad `game_ids[]` | `200` + `retcode -1001` |
 | | `getGameBranches` bad `game_ids[]` | `200` + `retcode 0`, **empty node — not an error** |
 
-Consequences for the shim:
+Replay mechanics — status, content-type and body from the record,
+synthesizing only the volatile `RequestId`/`Key` (and the length that
+follows from `Key`; `HostId` recorded empty, left as recorded), with
+status and content-type as the contract and the body as fidelity — are
+`error_shape`'s doc. Two consequences stay with the spec:
 
-1. **Replay status, content-type and body from `api/error_shapes.json`**, and
-   synthesize only the fields that document marks volatile — `RequestId` and
-   `Key`, and the body length that follows from `Key`. `HostId` is recorded
-   empty and is left as recorded. `girpr` calls `.error_for_status_ref()` and
-   never reads the body, so **status and content-type are the contract and the
-   body is fidelity**, for a human reading the shim's log.
-2. **A bundle with no `error_shapes.json` is not a real capture.** Current
-   `gircap verify` requires the document, so Gate 2 rules such a bundle out
-   before the bridge runs. The server's synthesis branch — an `application/xml`
-   404 with a `NoSuchKey` body and an explicit "shapes are synthesized" report
-   — is exercised by the synthetic mini-bundle in `tests/artifact_server.rs`,
-   not by real captures. It never passes invented statuses off as replayed
-   evidence.
-3. **A 404 costs almost nothing.** `girpr` retries only `408 | 429 | 5xx`
-   (`sophon::retryable` via `girpr_retry::should_retry_status`), so a 404 is
-   asked **once, with no backoff**. A run whose chunk 404s therefore fails at
-   the first request, remains a write failure (`3`), and under `--fail-fast`
-   stops starting further files.
+- **A bundle with no `error_shapes.json` is not a real capture.**
+  `gircap verify` requires the document, so Gate 2 (§3.2) rules such a
+  bundle out before the bridge runs; the synthesis branch is exercised
+  only by the synthetic mini-bundle, and `shapes_synthesized` says so
+  rather than passing invented statuses off as replayed evidence.
+- **A 404 costs almost nothing.** Only `408 | 429 | 5xx` is retried
+  (`sophon::retryable` in `app/fetch/src/sophon/stream.rs`, over
+  `girpr_retry::should_retry_status`), so a 404 is asked **once, with no
+  backoff** — the run fails at the first request as a write failure
+  (`3`), and `--fail-fast` (§5) stops further files.
 
-Shapes with no route are still checked for presence, status, content-type and
-retcode, so the bundle's record is read rather than assumed — but they are not
-asserted as replayed, because the bridge never issues such a request (a bad
+Shapes with no route are still checked for presence, status,
+content-type and retcode in `tests/artifact_server.rs`, so the bundle's
+record is read rather than assumed — but they are not asserted as
+replayed, because the bridge never issues such a request (a bad
 `package_id` or `game_ids[]` is something only `gircap capture` sends).
 
 ### 4.5 Which manifests to serve
 
-**Index the entries the `getBuild` body declares**, and let `manifests/<tag>/`
-supply the archive bytes for those entries. Do not hardcode a language or treat
-an undeclared archive as indexable — that would answer a different question from
-the one the build declared (§4.2).
-
-The `getBuild` body carries a `game` manifest plus language manifests for the
-biz. `sophon::select_manifests` drops every field in the scan's res-category
-ignore set or whose name is a 5- or 10-character token containing a hyphen, then
-re-adds only the selected languages; the bundle's scan file selects a language,
-and only the blobs the capture stored are present. So a run fetches **`game`
-plus the selected language**, and it does so for each build: the latest and the
-local one (the one the installed game names, for the chunk-reuse map — the
-bridge's scratch tree always installs one), with the `--print-plan` pre-pass
-(§6.1) repeating the fetches — while the other language fields are never
-requested.
-
-The rule generalises to whatever the bundle holds, so the run's selection and the
-bundle's contents decide the set between them. **Keep the `--audio` warning:**
-adding a language widens the selection, and a bundle that does not carry that
-field's manifest will 404 on it — which, after §4.4, fails immediately and
-visibly rather than after a long silence.
+The selection rule is the product's, kept in `sophon::select_manifests`
+(`app/fetch/src/sophon/filter.rs` module header): drop every field in
+the scan's res-category ignore set or whose name is a 5- or 10-character
+token containing a hyphen, then re-add only the selected languages. The
+server indexes only the entries the `getBuild` body declares
+(`ManifestEntry`); a run therefore fetches **`game` plus the selected
+language, for each build** (latest and local), with the `--print-plan`
+pre-pass (§6.1) repeating the fetches. **Keep the `--audio` warning:**
+widening the selection asks for an archive the bundle may not carry,
+which 404s immediately and visibly (§4.4).
 
 ### 4.6 Cache served manifest bytes
 
-Each run fetches its selected manifests (§4.5) — the archives for the latest
-build and for the local build — and those archives are only a fraction of the
-bundle's bytes. The `manifests/` **directory** is larger still, but the cache
-holds the archives and nothing else: the rest of that directory is the
-`.manifest.json.gz` copies and the `.meta.json` / `.paths.tsv` sidecars, which
-the server never serves. Each case makes a pre-pass run and a real run, so the
-suite re-reads the same served archives repeatedly for nothing. They are
-immutable per bundle, so cache them.
-
-The cache is **outside the listeners** and has two layers. A process-global
-`OnceLock` — a static per binary, not per bridge and not per capture — shares
-one `Arc` of each archive between every listener in that process, keyed by the
-archive's own path — `<bundle>/manifests/<tag>/<field>.manifest.zst`, the
-`(bundle, tag, field)` triple spelled as a path, so only the `.manifest.zst`
-archives are ever in it. A second, on-disk layer reaches across processes,
-which a static cannot: on a miss it publishes the archive's bytes once under
-an exclusive file lock, keyed by a stable fingerprint of the archive's path
-and a digest of its bytes rather than by a test or capture name, under the
-ignored `<target>/tmp/` tree. Path, size and modification time would not
-tell a same-size replacement inside the mtime granularity from the archive
-it replaced, so the digest is taken over the bytes the process read and a
-published copy is served only when its length and digest both match the
-source. Later processes read that published copy instead of the bundle's.
-Both layers hold bytes that are a function of the bundle alone, so nothing
-about per-capture isolation is lost by sharing them: the publish is a
-write-to-temp-then-rename, so a killed process cannot leave a truncated
-entry, and a digest check rejects a damaged one. Publishing a new entry
-reclaims entries past the newest few — an entry is removed only while its
-own lock is held exclusively, which proves no other process is publishing
-or checking it — so the cache stays bounded at a bundle's worth of
-archives rather than growing one entry per revision ever published. The server module
-is compiled into the bridge binary and into the `contracts` binary (whose
-`artifact_server` module is `tests/artifact_server.rs`), so each binary has its
-own static, but the published files are shared across those binaries and across
-`cargo test` and `cargo nextest` processes.
+The keeper is the cache doc on `MANIFEST_CACHE` in
+`app/test-fixtures/src/artifact_server.rs`, with
+`sweep_published_manifests` for the reclamation: archives only (never
+the sidecars), a process-global `OnceLock` per binary outside the
+listeners, and a shared on-disk layer under the ignored `<target>/tmp/`
+tree keyed by path plus a digest of the bytes, published under an
+exclusive lock by write-to-temp-then-rename and reclaimed past the
+newest few entries only under each entry's own lock. Both layers hold
+bytes that are a function of the bundle alone, so per-capture isolation
+(§6.2) is unchanged; the published files are shared across the bridge
+and `contracts` binaries and across `cargo test`/`cargo nextest`
+processes.
 
 ### 4.7 The request log is not optional, and it is the primary source
 
-`SUMMARY` is byte-level. For the **fetch set** — "these chunks were requested
-and none of the others was" — **the server's own record of what it was asked for
-is the clean source**: a `Mutex<Vec<Hit>>` on the server, each hit carrying the
-route kind, the id and the `<build_id>` path segment, appended before each
-response is written. A byte count cannot see a chunk that was fetched when it
-should have been reused *locally*, and that is exactly the failure the fetch-set
-assertion exists to catch.
+The keeper for the log itself is `Hit`'s doc in
+`app/test-fixtures/src/artifact_server.rs`: a `Mutex<Vec<Hit>>` (kind,
+id, `<build_id>` segment) recorded before each response is written —
+not `SUMMARY`, not the trace log — compared against the patchmap's
+`plan[]` verdicts, with `must_not_fetch` carried but not the assertion's
+source (§7). A forbidden-set mechanism (answering such a request with a
+manufactured 404) would blur the two failure modes; the log alone is
+the mechanism.
 
-A forbidden-set — answering such a request with an error instead of bytes —
-would answer with a 404 the shim manufactured and blur the two failure modes, so
-the log alone is the mechanism.
-
-`--log-file` is the **documented last resort**, not the first choice: a human
-can parse `chunk downloaded chunk=<id>` and `no local reuse candidate -> download
-chunk=<id>` out of the trace lines. The bridge itself does **not** parse the
-file — it reads the server's `Hit` log through `chunk_ids_since` — so the log
-file is a fallback for an operator, not an input to this harness. Those records
-are `trace` level, and the log file's own level defaults to `debug` in a debug
-build and `info` in a release build, so collecting them needs
-`--log-file-level trace` (`--log-level trace` would only make them visible on
-the console).
-
-**What the two records mean.** `chunk downloaded chunk=<id>` is emitted as soon as the
-origin has answered with the chunk — it says **the origin was asked for this chunk
-and served it**, not that its body decoded. A body that turned out to be corrupt
-was still fetched, and the record has to say so: the assertion it serves is
-"this id was not requested", and a request that is invisible to the log is a
-request the log cannot rule out. The compressed byte count is on the
-`chunk decoded compressed_bytes=… decompressed_bytes=…` line, which is emitted
-when the stream ends. `no local reuse candidate -> download chunk=<id>` is the
-*decision*, before the fetch.
-
-**Match on the download record, never on the bare id.** A reused chunk is logged
-too (`reuse slice md5 ok -> copy chunk=<id>`), so a substring search for an id
-finds it in the "reused it" line and false-positives. The pre-pass gets its **own**
-log file, because `logging::open_log_file` opens with `append` and one shared file
-could not say which run downloaded what.
+`--log-file` is the operator's fallback, kept here because it spans the
+product's trace lines and the driver's files: `chunk downloaded
+chunk=<id>` means the origin was asked and served the chunk (streamed
+NOTE in `app/fetch/src/sophon/stream.rs` — emitted before decoding, with
+the byte count on the later `chunk decoded` line), `no local reuse
+candidate -> download` is the decision before the fetch, and a reused
+chunk is logged too, so match the download record, never the bare id
+(`downloaded_chunks` in `tests/repair_machinery.rs`). The bridge does
+**not** parse the file — it reads the server's `Hit` log through
+`chunk_ids_since` (§9). Those records are `trace` level: collecting
+them needs `--log-file-level trace` (the file level defaults to `debug`
+in a debug build, `info` in release — README's flag table), and the
+pre-pass gets its own log file because `open_log_file` appends (§5).
 
 ---
 

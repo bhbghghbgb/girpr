@@ -1,7 +1,10 @@
 //! The loopback replay server.
 //!
-//! Spec: [`docs/05-artifact-bridge-spec.md`](../../../docs/05-artifact-bridge-spec.md)
-//! §4. This module is reached from `tests/artifact_repair_bridge.rs` (the cross-tool
+//! The replay mechanics are documented here, on the items that implement
+//! them; the claim, gates and assertions they serve are
+//! [`docs/05-artifact-bridge-spec.md`](../../../docs/05-artifact-bridge-spec.md)
+//! §§1, 3 and 7. This module is reached from
+//! `tests/artifact_repair_bridge.rs` (the cross-tool
 //! claim) and from `tests/artifact_server.rs` (the server's own tests), through
 //! thin `use girpr_test_fixtures::artifact_server as server;` shims, so the
 //! several-hundred-line replay server compiles once instead of being inlined
@@ -41,6 +44,9 @@
 //! `sophon::fetch_manifest` before the protobuf is parsed — altering it kills
 //! the run at metadata with exit `2`) and `manifest.id` (it is the URL path
 //! segment). `rewrite_changes_only_the_two_url_prefixes` pins that.
+//! `url_suffix` is irrelevant either way: `sophon::join_url` builds
+//! `{prefix}/{id}` and never reads it, though the recorded value still passes
+//! through unchanged (the same test pins that too).
 //!
 //! **The `build_id` invariant (`docs/05` §4.1).** Every blob request carries
 //! `<build_id>` as the second-to-last path segment, and it must name the build
@@ -251,9 +257,13 @@ pub struct Origins {
 /// over `manifests[]` is where every id in the bundle passes through, and a
 /// filesystem scan over `manifests/*/*.meta.json` would answer a different
 /// question — "is this archive in the bundle" rather than "did *this build*
-/// declare it", which is exactly the `build_id` distinction. Entries are keyed
-/// by `(build_id, id)`: two builds may declare the same id, and keying by id
-/// alone would let the second overwrite the first's tag, field and archive.
+/// declare it", which is exactly the `build_id` distinction. The `.meta.json`
+/// sidecars carry the same facts but are deliberately not wired in:
+/// `getBuild.<tag>.json` is the authoritative body the client actually
+/// parses, and a second source of truth for the same fact is the kind of
+/// thing that drifts. Entries are keyed by `(build_id, id)`: two builds may
+/// declare the same id, and keying by id alone would let the second
+/// overwrite the first's tag, field and archive.
 #[derive(Clone, Debug)]
 struct ManifestEntry {
     id: String,
@@ -697,8 +707,9 @@ impl Served {
     }
 
     /// Replay a recorded failure shape, synthesizing only the fields
-    /// `docs/05` §4.4 marks volatile: `RequestId`, `HostId` and `Key` (and
-    /// the body length that follows from `Key`). `girpr` calls
+    /// `docs/05` §4.4 marks volatile: `RequestId` and `Key` (and the body
+    /// length that follows from `Key`); `HostId` is recorded empty and left
+    /// as recorded. `girpr` calls
     /// `.error_for_status()` and never reads the body, so **status and
     /// content-type are the contract** and the body is fidelity, for a human
     /// reading this server's log.
