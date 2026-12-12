@@ -212,7 +212,9 @@ flag; this is the tier's only run-wide effect.
 
 The two delivery paths are described in [`docs/01`](01-repair-findings-and-verdict.md)
 §6, the scope and ceiling rules in [`docs/04`](04-scope-limitation-spec.md) §9,
-and the CLI contract in `README.md`.
+and the exit/`SUMMARY` contract in
+[machine contracts](girpr/machine-contracts.md) (`--help` owns the flag
+spelling).
 
 ### 7.1 Crates
 
@@ -326,7 +328,7 @@ per-biz preset named by the stamp); `app/dispatch/src/metadata.rs` owns the fetc
 and pins the master key blob by SHA256 (`MASTER_KEY_BLOB_SHA256`, checked by
 `load_dispatch_keys_with_pin`), while `pinned_seed` checks the live seed for the
 query version. The query uses `meta.latest`, never the local version; a version
-or codename disagreement is a metadata failure (README owns the exit-code assignment). The
+or codename disagreement is a metadata failure ([machine contracts](girpr/machine-contracts.md) owns the exit-code assignment). The
 codename check is biz-aware: `check_response_codename` in `app/dispatch/src/dispatch.rs`
 accepts `hk4e_cn` for `--biz hk4e_bilibili` because the Bilibili dispatcher answers with that
 codename. It is the only channel assertion: protobuf field 2 is `ServerProtoPort` in
@@ -403,8 +405,9 @@ and exact value; any mismatch is damage (exit `4`).
 
 ### 7.4 User-facing contracts
 
-`--with-persistent` is the only new flag; it adds no exit-code class. README's
-"Machine contracts" owns the exact assignments and the flag contract,
+`--with-persistent` is the only new flag; it adds no exit-code class.
+[machine contracts](girpr/machine-contracts.md) owns the exact assignments,
+`--help` owns the flag spelling, and
 [`docs/04`](04-scope-limitation-spec.md) §9 owns the scope, ceiling and
 read-only rules for the tier (including the flag-only `PLAN`/`SUMMARY` keys),
 and `RunFailure` in `src/config.rs` owns the raise sites. Which existing
@@ -428,7 +431,8 @@ manifest routes live in the mock under `app/test-fixtures`, with inputs under
 `tests/fixtures/persistent_inputs/`), binary-contract cases in the
 `cli_contract` module of the `tests/contracts.rs` root, the `#[ignore]`d bridge
 suite in `tests/artifact_repair_bridge.rs`, and the manual operator check in
-README's persistent contract. How to run them: README's Testing section.
+the manual's persistent contract ([`README.md`](../README.md)). How to run
+them: the Testing section of [development](girpr/development.md).
 
 ### 7.6 Constants
 
