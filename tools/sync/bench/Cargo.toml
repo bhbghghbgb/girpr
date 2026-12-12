@@ -4,9 +4,9 @@ version = "0.1.0"
 edition = "2024"
 description = "Hand-run tree-shape benchmarks for girsync, kept outside the workspace gate"
 
-# Standalone: a separate workspace root, so the repository's
-# `--workspace --all-targets --all-features` gate cannot compile or link
-# criterion for this measurement aid. Nothing asserts on its output.
+# Standalone: a separate workspace root, so the repository's workspace
+# gate cannot compile or link criterion for this measurement aid.
+# Nothing asserts on its output.
 # Run it explicitly from the repository root:
 #   cargo bench --manifest-path tools/sync/bench/Cargo.toml --bench tree_shapes
 
