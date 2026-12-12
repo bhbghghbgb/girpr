@@ -967,7 +967,7 @@ fn a_sync_that_removes_a_link_leaves_compare_self_clean() {
     skip_if_no_link!("directory", dir_link(&dst.join("real"), &dst.join("link")));
 
     assert_eq!(
-        cmd_sync(crate::common::sync(src.clone(), dst.clone()), &log()).unwrap(),
+        cmd_sync(crate::common::sync_mem(src.clone(), dst.clone()), &log()).unwrap(),
         0
     );
     assert!(!dst.join("link").exists(), "the link is removed");
@@ -1008,7 +1008,7 @@ fn a_sync_that_removes_several_links_prunes_every_descendant_row() {
     );
 
     assert_eq!(
-        cmd_sync(crate::common::sync(src.clone(), dst.clone()), &log()).unwrap(),
+        cmd_sync(crate::common::sync_mem(src.clone(), dst.clone()), &log()).unwrap(),
         0
     );
     assert!(!dst.join("alpha").exists(), "the first link is removed");
@@ -1050,7 +1050,7 @@ fn a_type_conflict_fix_leaves_compare_self_clean() {
     wfile(&dst, "dir", b"blocking file");
 
     assert_eq!(
-        cmd_sync(crate::common::sync(src.clone(), dst.clone()), &log()).unwrap(),
+        cmd_sync(crate::common::sync_mem(src.clone(), dst.clone()), &log()).unwrap(),
         0
     );
     assert!(dst.join("dir").is_dir());
