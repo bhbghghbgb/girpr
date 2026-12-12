@@ -94,7 +94,7 @@ follow-ups to prevent run-away. Triage after the main list (all 20 tasks +
 18 checkpoints done) ordered four implement-now batches:
 - F1 Discard help/rustdoc peak-disk fix + trycmd — done (review: sound)
 - F2 Docs pointer-ify + shipped-surface naming line — done (review: sound)
-- F3 Atlas ceilings stale-sweep state — pending review
+- F3 Atlas ceilings stale-sweep state — done (review: sound)
 - F4 Comment/script truth fixes (probe headers, mutation HEAD, COR labels, ini path, open.rs pointers) — todo
 All other open items dispositioned at triage below (reject / defer-drop with living-doc records).
 - [follow-up] Final polish retire the docs index transition paragraph and current-vs-ratified-home column once all moves land (from: T01; disposition: accepted — landed at final polish: columns and paragraph retired).
@@ -119,7 +119,7 @@ All other open items dispositioned at triage below (reject / defer-drop with liv
 - [follow-up] Bulk reference-citation conversion now has its structural prerequisite (index pointer in place, five-project list correct) (from: T05; disposition: accepted — landed in the citation task).
 - [follow-up] When the Rust-implementation doc moves to its ratified home, its links to the findings/chunk successors become same-folder links (incl. the plain-text section reference in the findings successor becoming a link) (from: T05; disposition: accepted — landed at final polish move).
 - [follow-up] At research freeze, decide whether historical findings-doc mentions inside the archived research trees get a forwarding note (from: T05; disposition: accepted — landed at freeze: bodies stay byte-true, archive index forwards historical mentions; editing frozen records rejected).
-- [follow-up] Add the stale-sweep ceiling refusal as a state in the atlas ceilings diagram, whose detail owner currently omits it (covered by the whole-run/execute diagrams) (from: T06; disposition: accepted — triage batch 3).
+- [follow-up] Add the stale-sweep ceiling refusal as a state in the atlas ceilings diagram, whose detail owner currently omits it (covered by the whole-run/execute diagrams) (from: T06; disposition: accepted — landed triage batch 3).
 - [follow-up] When the Rust-implementation doc moves to its ratified home, its atlas links become same-folder links (from: T06; disposition: accepted — landed at final polish move, merged with the T05 same-folder item).
 - [follow-up] Development doc still cites the interim scope-limitations location; update when that doc moves (from: T06; disposition: accepted — landed at final polish move).
 - [follow-up] Link-ify the backticked machine-contracts path in the atlas whole-run diagram intro (cosmetic style) (from: CP5; disposition: accepted — landed at final polish).
