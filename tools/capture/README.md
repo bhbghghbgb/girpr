@@ -39,13 +39,13 @@ the chunks the artifact says it must fetch.
 ```
 
 Every flag and its default, and what each exit code means, are in
-[the spec's CLI section](docs/00-spec.md#7-cli); this page is orientation only.
+[the spec's CLI section](../../docs/gircap/spec.md#7-cli); this page is orientation only.
 
 ## Docs
 
 | | |
 |---|---|
-| [`docs/00-spec.md`](docs/00-spec.md) | what it captures, from where, and the invariants it asserts |
+| [`docs/gircap/spec.md`](../../docs/gircap/spec.md) | what it captures, from where, and the invariants it asserts |
 | [`docs/01-artifact-schema.md`](docs/01-artifact-schema.md) | the bundle's byte layout and every field of every document |
 | [`docs/02-plan.md`](docs/02-plan.md) | the crate's shape, its test strategy and its risks |
 | [`docs/03-design-notes.md`](docs/03-design-notes.md) | why the awkward parts are the way they are |
@@ -133,7 +133,7 @@ difference between a quick loop and a slow one.
 - **Keep the pair in mind.** The default tags follow the branch head, so an
   unpinned capture tracks whatever upstream has moved to. Pin both when you want
   a specific pair, especially when the result is going to be kept; the
-  resolution rule is in [the spec's "Version pair" section](docs/00-spec.md#34-version-pair-measured).
+  resolution rule is in [the spec's "Version pair" section](../../docs/gircap/spec.md#34-version-pair-measured).
 
 **Compatibility.** Every document carries a `schema_version`; the current value,
 the fields it makes required and the pointer to the code constant that owns the
@@ -153,7 +153,7 @@ Complete. A live `capture` fetches and verifies the `game` manifests for the
 pair, diffs them, writes the API responses and generated measurements, and
 assembles a complete artifact. What each directory holds, and every field in it,
 are in [the artifact schema](docs/01-artifact-schema.md); what the capture
-asserts and why are in [the spec](docs/00-spec.md). The commands are `capture`,
+asserts and why are in [the spec](../../docs/gircap/spec.md). The commands are `capture`,
 `verify`, `materialize` and `list`.
 
 A bundle you keep under `artifacts/<biz>/<old>__<new>/` should verify green
@@ -162,7 +162,7 @@ own `selfcheck`, and `gircap verify --artifact <dir>` is the check. The class se
 is a partition on the content, so
 a file answers exactly one patch shape — the shapes and the assertions that
 cover them are in
-[the spec's invariants section](docs/00-spec.md#6-invariants-asserted-in-verifyselfcheckjson).
+[the spec's invariants section](../../docs/gircap/spec.md#6-invariants-asserted-in-verifyselfcheckjson).
 A class the budget refused is recorded as `over_budget` rather than dropped;
 `--require-class` is the lever that makes an unmet class fatal.
 
@@ -170,7 +170,7 @@ The end-to-end check — replaying a bundle over loopback and running the real
 `girpr` against a copy of `game/` — is automated but `#[ignore]`d for cost and
 run by hand. It needs exactly one bundle. The procedure, its preconditions and
 the per-capture assertions are in
-[the spec's bridge section](docs/00-spec.md#8-consuming-the-bundle-with-girpr);
+[the spec's bridge section](../../docs/gircap/spec.md#8-consuming-the-bundle-with-girpr);
 the harness is `girpr`'s `tests/artifact_repair_bridge.rs`, specified in
 `girpr`'s `docs/05-artifact-bridge-spec.md`. From the repository root:
 

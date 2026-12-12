@@ -1,6 +1,6 @@
 //! The measured 7.0.0 → 7.1.0 numbers, as a frozen fixture.
 //!
-//! `docs/00-spec.md` §4.1 and §10 record what a capture of `hk4e_global` at that
+//! `docs/gircap/spec.md` §4.1 and §10 record what a capture of `hk4e_global` at that
 //! pair looks like. This test pins those numbers against a *stored* fixture
 //! rather than eyeballing a live run, so a future version drifting away from them
 //! shows up as a named test failure.

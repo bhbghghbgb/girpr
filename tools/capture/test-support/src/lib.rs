@@ -41,7 +41,7 @@
 //! world builders and the shared-bundle publisher compile
 //! once. It depends on gircap's own public seams (a test-only inversion) and on
 //! nothing from the repair binary, so the independence rule in
-//! `docs/00-spec.md` §2 still holds.
+//! `docs/gircap/spec.md` §2 still holds.
 
 #![allow(dead_code)]
 

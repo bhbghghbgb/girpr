@@ -413,7 +413,7 @@ pub fn assemble(input: &AssemblyInput<'_, '_>) -> Result<Assembled, AssemblyErro
     // settled here rather than inside the flow — and `patch_bytes` dies on the
     // next line, so the ~22 MB is not resident while the bundle is written.
     //
-    // **A byte comparison, not a digest comparison**, because `docs/00-spec.md` §6
+    // **A byte comparison, not a digest comparison**, because `docs/gircap/spec.md` §6
     // specifies A9 as byte equality. Both buffers are therefore necessarily alive
     // for the compare; what this buys is that they are not alive afterwards.
     //

@@ -43,7 +43,7 @@
 //! There is no dependency on the repair crate, no `Command` against its binary,
 //! no shared exit-code contract and no shared flags apart from the log ones.
 //! The only other shared vocabulary is the README's version strings
-//! (`tools/capture/docs/00-spec.md` §2). Shared crates are logic-free leaves; `gircap-http`
+//! (`docs/gircap/spec.md` §2). Shared crates are logic-free leaves; `gircap-http`
 //! and `gircap-hash` are this tool's own such crates, depended on directly.
 
 pub mod assemble;

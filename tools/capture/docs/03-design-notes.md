@@ -2,7 +2,7 @@
 
 Findings, rationale and gotchas that are worth keeping but do not belong in the
 spec or the schema. Nothing here is a contract: a reader who needs what a bundle
-*means* wants [`00-spec.md`](00-spec.md) or
+*means* wants [`spec.md`](../../../docs/gircap/spec.md) or
 [`01-artifact-schema.md`](01-artifact-schema.md). What follows is the reasoning
 behind the parts of the tool that look surprising, so that the next person does
 not "fix" them.

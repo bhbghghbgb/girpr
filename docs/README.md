@@ -221,7 +221,7 @@ Start with the spec; the rest is lookup by topic.
 
 | Document | Ratified home | Scope |
 |---|---|---|
-| [Capture spec](../tools/capture/docs/00-spec.md) | `docs/gircap/spec.md` | What `gircap` captures, from where, and the invariants it asserts; owns the capture-class vocabulary. |
+| [Capture spec](gircap/spec.md) | `docs/gircap/spec.md` | What `gircap` captures, from where, and the invariants it asserts; owns the capture-class vocabulary. |
 | [Artifact schema](../tools/capture/docs/01-artifact-schema.md) | `docs/gircap/artifact-schema.md` | The bundle's byte layout and every field of every document in it. |
 | [Implementation](../tools/capture/docs/02-plan.md) | `docs/gircap/implementation.md` | The crate's shape, module tree, dependencies, test layering and risks. |
 | [Design notes](../tools/capture/docs/03-design-notes.md) | `docs/gircap/design-notes.md` | Rationale and gotchas that are not contracts. |

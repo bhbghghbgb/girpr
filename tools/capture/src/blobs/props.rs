@@ -410,7 +410,7 @@ impl BlobProps {
     /// `verified` keeps the four A6 checks: the two that need no decode are
     /// decided from the compressed bytes, and the two decode-dependent keys are
     /// `false` because the decode was attempted and did not produce a file. This
-    /// is the spec's row shape (`docs/00-spec.md` §4.2 and
+    /// is the spec's row shape (`docs/gircap/spec.md` §4.2 and
     /// `docs/01-artifact-schema.md`), and the same shape a framed blob whose
     /// decode fails gets from `BlobProps::assemble`.
     pub fn undecodable(raw: &[u8], chunk: &SophonChunk, why: String) -> BlobProps {

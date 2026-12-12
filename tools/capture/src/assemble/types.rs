@@ -279,7 +279,7 @@ pub struct PatchOutcome {
     /// sides are alive; it is settled before these bytes are returned. So this does
     /// not turn A9 into a digest-only check — see
     /// [`Assembled::selfcheck_rows`] for what the *artifact's* A9 row compares,
-    /// which is `md5` against `md5`, and `docs/00-spec.md` §6 for what the spec
+    /// which is `md5` against `md5`, and `docs/gircap/spec.md` §6 for what the spec
     /// says A9 is. Those two are not the same claim, which is worth knowing.
     pub md5: String,
     /// A9: byte-equal to the direct `materialize_new` assembly.

@@ -275,7 +275,7 @@ one — shows the same small set of volatile documents changing.
 
 These are recorded outcomes, not a recipe: the bundles compared are snapshots,
 and the current reference bundle under `artifacts/` is the one
-`docs/00-spec.md` §4.1 describes. The property to check is the same either way —
+`docs/gircap/spec.md` §4.1 describes. The property to check is the same either way —
 a small set of documents move on a capture of the same world.
 
 The volatility floor of a real capture is that small set of documents, and it is

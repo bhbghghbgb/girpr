@@ -12,7 +12,7 @@ path = "src/lib.rs"
 # (Testing, lints). The
 # `gircap-` prefix, home and local lint table deliberately deviate from
 # the shared-crate convention; do not "correct" them (see
-# `tools/capture/docs/00-spec.md` §2).
+# `docs/gircap/spec.md` §2).
 [lints.rust]
 unsafe_code = "deny"
 
@@ -62,6 +62,6 @@ futures = { workspace = true }
 # The mechanics tests build scratch directories and script canned replies on a
 # loopback server. Neither is needed by a shipped build of this crate; gircap's
 # own canned mock encodes different contracts and is deliberately not borrowed
-# here (tools/capture/docs/00-spec.md §2).
+# here (docs/gircap/spec.md §2).
 girpr-tempdir = { path = "../../../crates/tempdir" }
 girpr-loopback-mock = { path = "../../../crates/loopback-mock" }

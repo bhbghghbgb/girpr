@@ -2,7 +2,7 @@
 
 The shape of the crate: its module tree, its dependencies, its style
 constraints, how its tests are layered, and the risks worth knowing.
-Companions: [`00-spec.md`](00-spec.md) (what),
+Companions: [`spec.md`](../../../docs/gircap/spec.md) (what),
 [`01-artifact-schema.md`](01-artifact-schema.md) (the bytes),
 [`03-design-notes.md`](03-design-notes.md) (why the awkward parts are the way
 they are).
@@ -54,7 +54,7 @@ invoke `girpr`, read its flags or share its exit codes, so the grep over
 `tools/capture/src/` returns doc comments only.
 
 The procedure and the figures it must produce are in
-[`00-spec.md` §8.1.1](00-spec.md#811-the-procedure-and-the-numbers-it-must-produce).
+[`spec.md` §8.1.1](../../../docs/gircap/spec.md#811-the-procedure-and-the-numbers-it-must-produce).
 
 ---
 
@@ -211,7 +211,7 @@ is not a daemon.
 The log *policy* — where the file goes, which level each sink gets, which env
 var answers for which flag — is the workspace's and lives in `crates/log/`
 (`girpr-log`), shared with the repair binary and `girsync`. It is a leaf crate:
-no logic of any program, no dependency between programs (docs/00-spec.md §2).
+no logic of any program, no dependency between programs (docs/gircap/spec.md §2).
 
 ### Style constraints (inherited from this repo)
 
@@ -335,7 +335,7 @@ nobody mistakes them for tidying.
 
 | | why |
 |---|---|
-| Renaming, renumbering or removing **A1–A23** | the vocabulary is spec'd at [the spec's invariants section](00-spec.md#6-invariants-asserted-in-verifyselfcheckjson). The ids are a published contract: `girpr`'s `artifact_repair_bridge` and any recorded bundle refer to them. |
+| Renaming, renumbering or removing **A1–A23** | the vocabulary is spec'd at [the spec's invariants section](../../../docs/gircap/spec.md#6-invariants-asserted-in-verifyselfcheckjson). The ids are a published contract: `girpr`'s `artifact_repair_bridge` and any recorded bundle refer to them. |
 | Changing `SCHEMA_VERSION` or any document's required fields | [`01-artifact-schema.md`](01-artifact-schema.md); a reader must reject an unknown value rather than guess. |
 | Any dependency on `girpr`, or a `Command` against its binary | the independence invariant, spec §2. A grep over `tools/capture/src/` must keep returning doc comments only. |
 | Turning on `clippy::pedantic` crate-wide | clippy is clean today on the default lints, which is worth preserving. Enabling pedantic in one commit rewrites the whole crate. If wanted, adopt lint groups one at a time. |

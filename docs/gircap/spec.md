@@ -7,6 +7,12 @@ what a correct artifact looks like.
 this document and the code disagree, the code is right and this document is a
 bug.
 
+**Numbering is frozen.** Headings and section numbers here are anchors that
+other documents and code cite by section, so they do not renumber: new
+material is added under an existing heading or as a new lettered or worded
+subsection, never by shifting later numbers. The ids in §6 are likewise a
+published vocabulary; renaming or renumbering them is out of scope here.
+
 ---
 
 ## 1. What this is
@@ -40,8 +46,8 @@ main tool, and never imports its code.
 | No shared contracts, except the log policy | own exit codes, own report format, own flag set apart from the log flags (`--log-level`, `--log-file-level`, `--log-file`, `--no-log-file`) and their environment variables. The README is the only other shared vocabulary (version strings). The scratch-directory policy below is a test concern: it shares no flag, no exit code and no output of any program. The shared exit-table mechanism below generates each tool's table from the tool's own list — no code or meaning crosses between the tools. The shared audio-language mechanics below carry only the code/display-name pairs and the lower + `_`→`-` spelling; each tool keeps its own alias map, `none` sentinel and validation, so no audio policy crosses between the tools. The shared clap-error mapping below turns help/version into `0` and every other error into the usage code the caller supplies — no exit code or exit table crosses between the tools |
 | No shared fixtures | `gircap` builds its own mock server for its own tests, in the gircap-only dev library `test-support/` reached through the thin `tests/common/mod.rs` shim; the mock inverts onto gircap's own public seams and borrows nothing from the repair binary |
 | The shared *leaf* crates: the log policy, the named UTC timestamp formats, the ordered-JSON/line-writing mechanics, the digest mechanics, the chunk-identity mechanics, the chunk-cost projection mechanics, the half-open byte ranges and chunk-tiling cursor, the Windows path-name and canonical-path mechanics (device names, trailing dot/space, ASCII case fold, forward slash and verbatim-free canonicalization), the relative-path shape validation mechanics, the value-range predicate facts, the retry mechanics, the policy-free async retry driver, the indexed bounded async-join window and panic-payload recovery, the exit-table generation mechanism, the clap-error to usage-code mapping mechanics, the audio-language mechanics, the pure `game_version` line-scan mechanics, the Sophon protobuf wire types and their pre-decode entry-count walk, the shared region values, the request-URL grammar and the HYP/Sophon wire values, the scratch-directory policy and the loopback test server | `girpr-log` (`crates/log/`): where the log file goes, what each sink's level is, which env var answers for which flag. `girpr-time` (`crates/time/`): the named UTC timestamp formats — the compact sortable stamp, the RFC 3339 spellings and chrono's default — each with its own pinned spelling; gircap injects its run-start instant and keeps every stamped artifact byte. `girpr-report-core` (`crates/report-core/`): ordered-JSON and line-writing mechanics — each tool passes its own field order, event placement, value types, escaping and boolean spelling, so no report format crosses between the tools. `girpr-digest` (`crates/digest/`): hex spelling and fixed-width digest mechanics — no flag, no exit code, no published shape. `girpr-chunk-identity` (`crates/chunk-identity/`): the digest-bytes/length key and borrowed `(digest hex, length)` view, the case-insensitive parse and the lowercase-normalisation rule; each tool keeps its own selection, collision policy, first-match order and published bytes, so no identity decision crosses between the tools. `girpr-chunk-cost` (`crates/chunk-cost/`): the saturating Σ compressed_size download-projection fold over `(compressed_size, downloads)` entries — each tool marks its own chunks as downloads and keeps its own selection, reuse decision, ranking and published bytes, so no cost or ranking policy crosses between the tools. `girpr-chunk-layout` (`crates/chunk-layout/`): half-open byte ranges and the one chunk-tiling cursor, with typed problems for callers to diagnose — no diagnostic wording, file-size policy or write decision crosses between the tools. `girpr-fs-names` (`crates/fs-names/`): the Windows path-name and canonical-path mechanics — device names, trailing dot/space, ASCII case fold, forward slash and verbatim-free canonicalization — each tool passes its own reserved set and rule flags, so no program rule is borrowed. `girpr-path-shape` (`crates/path-shape/`): the lexical relative-path shape validator — the component checks and their fixed order are shared, but gircap passes its strict spelling policy and raw-stem device rule and keeps its own stable rule IDs, messages and every published refusal byte, so no program wording crosses between the tools. `girpr-retry` (`crates/retry/`): the retry schedule factory, injectable sleep driver and policy-free async attempt loop over them — each tool passes its own base delay, multiplier, jitter and cap, its own answer classification and side effects, and keeps how errors are worded, so no retry policy of either program is borrowed; the loop owns the attempt budget, the first/last-attempt wait rule, the immediate stop on a fatal answer and retention of the last error. `girpr-async-join` (`crates/async-join/`): the indexed bounded async-join window and panic-payload recovery — results restored to their input slots and a caught panic's own message; the caller supplies the task label, fallback wording and failure policy, so no failure meaning crosses between the tools. `girpr-audio-language` (`crates/audio-language/`): the lower + `_`→`-` token primitive and the code/display-name pairs in the game's canonical order — each tool passes its own case-folding flavour and keeps its own alias map, `none` sentinel and path-component validation, so no audio policy is borrowed. `girpr-util-ini` (`crates/util-ini/`): the pure `game_version` line scan — gircap passes its own first-match/`[General]` selection and keeps every A13 failure byte, so no config policy is borrowed. `girpr-proto` (`crates/proto/`): the Sophon protobuf wire types — the message types, their tags, the misspelled `chuncks` and opaque tag 6 — and the shared pre-decode walk counting file and chunk entries against shared caps before allocating a struct per entry; each tool keeps its own decode boundary, dump format, validation and normalisation, and words the walk's refusal in its own idiom, so no program logic is borrowed. `girpr-model` (`crates/model/`): the region identity, ids, channel tuples and base URLs — each tool keeps its own resolve policy, `Endpoints` override seam and URL builders, so no program logic is borrowed. `girpr-hyp-wire` (`crates/hyp-wire/`): the shared HYP/Sophon JSON wire values — request identity, response envelope, the number-or-string fields and the terminal-retcode rule; no client, retry loop, exit code or artifact format crosses between the tools. `girpr-request-url` (`crates/request-url/`): the shared request-URL grammar — percent-encoding of query values, literal `key=value` append and rewrite, and CDN path-segment append; it picks no endpoint, base, language or channel tuple, so no endpoint policy crosses between the tools. `girpr-cli` (`crates/cli/`): the clap-error to usage-code mapping — help/version map to `0` and every other error to the usage code the caller passes in — the exit-table generation mechanism, the enum/`ALL`/code/pin pattern only, with each tool supplying its own codes and meanings, and pure inclusive-range facts — below-min/above-max/in-range and the offending value only, with gircap passing its own bounds and keeping its own messages, its `UsageError` and its exit-1 class — so no exit code, exit table, wording or range constant crosses between the tools. `girpr-tempdir` (`crates/tempdir/`): how a test's scratch directory is named and when it is removed. `girpr-loopback-mock` (`crates/loopback-mock/`): a wiremock-backed loopback HTTP server for canned test replies — each caller scripts its own statuses, bodies and headers and keeps its own journal assertions, so no fake-server policy crosses between the tools. None holds any logic of any program, and no test of one program depends on another's |
-| A gircap-owned mechanics crate, not a shared leaf | `gircap-http` (`tools/capture/http/`): the reqwest transport, the retrying fetcher, the request log and the error-body budget. gircap depends on it directly, so an edit to emit/blobs/manifest leaves this crate and its native tree cached. It holds no program policy — no exit codes, no version pairs, no region resolution, no probe decisions, no artifact writing — and depends on no program crate (only the shared logic-free leaves `girpr-retry`, `girpr-digest` and `girpr-time`), and invokes no binary. It is the only crate that depends on `reqwest` directly; `config::validate_base` parses the API base overrides with the `url` crate, so no transport dependency crosses into gircap. gircap keeps the narrow seams on its side: the digesting-file trait, the fixed `User-Agent` value and the ordered-join loop's consumers |
-| A second gircap-owned mechanics crate, still not a shared leaf | `gircap-hash` (`tools/capture/hash/`): the one-pass/one-shot digests, hex spelling, gzip rule and bounded zstd decode/measure helpers. gircap depends on it directly, so an edit to emit/blobs/manifest leaves it and its native zstd tree cached. It holds no program policy — no exit codes, no version pairs, no region resolution, no artifact writing — and depends on no program crate (only the shared logic-free `girpr-digest` and the logic-free `gircap-http` leaf), and invokes no binary. gircap keeps the `--gzip-threshold` and `--max-decompressed-bytes` flags, every call site and all artifact bytes on its side — including the `DEFAULT_MAX_DECOMPRESSED_BYTES` default in its config policy, so the leaf only enforces the ceiling it is handed; the `zstd_measure`/`zstd_measure_from` pair stays deliberately duplicated there |
+| A gircap-owned mechanics crate, not a shared leaf | `gircap-http` (`tools/capture/http/`): the reqwest transport, the retrying fetcher, the request log and the error-body budget. gircap depends on it directly, so an edit to emit/blobs/manifest leaves this crate and its native tree cached. It holds no program policy — no exit codes, no version pairs, no region resolution, no probe decisions, no artifact writing — and depends on no program crate: its direct dependencies are exactly the ones its manifest declares (`tools/capture/http/Cargo.toml`), and that manifest is the owner of the list. Its module list, including `bounded_store`, is stated in its crate documentation (`tools/capture/http/src/lib.rs`), and this spec does not restate either list. It invokes no binary. It is the only crate that depends on `reqwest` directly; `config::validate_base` parses the API base overrides with the `url` crate, so no transport dependency crosses into gircap. gircap keeps the narrow seams on its side: the digesting-file trait, the fixed `User-Agent` value and the ordered-join loop's consumers |
+| A second gircap-owned mechanics crate, still not a shared leaf | `gircap-hash` (`tools/capture/hash/`): the one-pass/one-shot digests, hex spelling, gzip rule and bounded zstd decode/measure helpers. gircap depends on it directly, so an edit to emit/blobs/manifest leaves it and its native zstd tree cached. It holds no program policy — no exit codes, no version pairs, no region resolution, no artifact writing — and depends on no program crate: its direct dependencies are exactly the ones its manifest declares (`tools/capture/hash/Cargo.toml`), and that manifest is the owner of the list. It invokes no binary. gircap keeps the `--gzip-threshold` and `--max-decompressed-bytes` flags, every call site and all artifact bytes on its side — including the `DEFAULT_MAX_DECOMPRESSED_BYTES` default in its config policy, so the leaf only enforces the ceiling it is handed; the `zstd_measure`/`zstd_measure_from` pair stays deliberately duplicated there |
 
 Some deviations from the shared-crate convention are deliberate and must not be
 "corrected" by a later session. The gircap-owned crates (`gircap-http`,
@@ -152,7 +158,7 @@ with the volatile fields named (`RequestId`, `HostId`, `Key`, and the body lengt
 that follows from `Key`), an explicit `error` flag, and a `retryable` flag
 **derived from the tool's own retry policy** — so the policy is readable from the
 artifact and not only from the fetcher. See
-[`01-artifact-schema.md` §5a](01-artifact-schema.md).
+[`01-artifact-schema.md` §5a](../../tools/capture/docs/01-artifact-schema.md).
 
 ### 3.4 Version pair *(measured)*
 
@@ -664,8 +670,9 @@ the plan names the ids without redefining them; neither restates this table.
 | A22 | the bundle covers both sides of the moved boundary: at least one capture whose reused chunks are in place and at least one whose reused chunks moved |
 | A23 | the bundle covers both sides of the size boundary: at least one capture whose file grows and at least one whose file shrinks |
 
-The ids split by origin: A1–A17 and A19 come from this spec, A21–A23 are the
-coverage assertions from a capture, and A18 and A20 come from `verify` only.
+The ids split by recorder: A1–A17 and A19 are the run assertions, A21–A23 are
+the capture-coverage assertions, and A18 and A20 come from `verify` only — so
+a capture records the first two groups and never the last.
 
 ### A21, A22 and A23 — the coverage the class set exists to buy
 
@@ -701,7 +708,7 @@ and "this bundle does not cover both sides of the reuse boundary" is a thing it
 said.
 
 **Which ids a `capture` records, and which fail the run.** `capture` records
-**A1–A17 and A19** — A18 and A20 are statements about the bundle rather than
+**A1–A17, A19 and A21–A23** — A18 and A20 are statements about the bundle rather than
 about the run, so no capture records them and a reader who sees either id in a
 capture's `selfcheck.json` has been handed a `verify` report. **Every** recorded
 id is fatal: a failure in any of them ends the run with exit `3`, because a
@@ -876,6 +883,46 @@ unmet one is exit `4`. Before this, A17 failed on `over_budget` and the run
 exited `3`, which made a capture that had dropped most of its classes look
 untrustworthy rather than incomplete. The row is a fact about the run; the
 exit code is a verdict on the bundle.
+
+### Environment, parse exits and `SUMMARY` fields
+
+Three environment variables reach this tool. Precedence for the log variables
+is flag, then environment, then default (`LogPlan::resolve` in
+`crates/log/src/plan.rs`, reached through `girpr_log::env_options`):
+
+| variable | answers for | when it applies |
+|---|---|---|
+| `GIRCAP_LOG_FILE_LEVEL` | `--log-file-level` | only when the flag is absent. An empty value is unset; an unparseable one is dropped with a warning and the default file level takes its place — a stale export must not stop a run |
+| `GIRCAP_LOG_FILE` | `--log-file` | only when the flag is absent (and `--no-log-file` is not given, which turns the file off regardless). An empty value is unset |
+| `GIRCAP_TEST_ZERO_BACKOFF` | the capture retry sleeper | test-only hook: the exact value `1` selects the zero-delay sleeper (`zero_backoff`/`zero_backoff_from` in `src/run/mod.rs`) instead of the production backoff, and the run logs a `hook=GIRCAP_TEST_ZERO_BACKOFF` marker at that point. Unset, empty or any other value is off. It is deliberately not `cfg(test)`, because the integration tests spawn the real binary and set it on the child |
+
+`RUST_LOG` is covered under Output below: it adds console directives and
+cannot change this program's own level.
+
+Parse exits are remapped before they reach the table above, in
+`clap_error_code` (`src/cli/mod.rs`, delegating to
+`girpr_cli::clap_error_code` with this tool's usage code): `--help` and
+`--version` map to `0`, and every other clap error maps to `1` — including a
+missing subcommand, which clap renders as a help screen but which is a usage
+error, not a help request. A flag typo therefore never exits with clap's
+default `2`, which this tool reserves for network or API failure.
+
+**`SUMMARY` key lists are owned by their builders, not enumerated here.**
+This section states what the records mean; the exact keys each command's
+terminal record carries are the generating code's contract, so a reader who
+needs the field list reads the builder named for the command:
+
+| command | summary builder |
+|---|---|
+| `capture` | `capture_summary` over `CaptureSummary` (`src/report/mod.rs`) |
+| `verify` | `run::verify` (`src/run/mod.rs`) |
+| `materialize` | `run::materialize`, through `rebuild_only_summary` and `materialize_verified` (`src/run/mod.rs`) |
+| `list` | `run::list` (`src/run/mod.rs`) |
+
+The meanings that are contracts are stated where they belong: the
+derived/skipped id sets in §6, and below, the rule that a failing `capture`
+emits its measured summary before its failure summary, so the last record is
+the verdict.
 
 ### Output
 
@@ -1211,13 +1258,13 @@ patchmaps; `added` contributes its whole-file download cost.
 
 | decision | value | where |
 |---|---|---|
-| workspace membership | **workspace member** — the root `Cargo.toml` lists the product, the shared `crates/*` leaves, the dev tools and gircap's own mechanics/test-support crates; `default-members` keeps a plain root build to the product | [`02-plan.md`](02-plan.md) §0 |
-| artifact root | **`artifacts/` in the repo, gitignored** — bundles are large and regenerable | [`02-plan.md`](02-plan.md) §0 |
+| workspace membership | **workspace member** — the root `Cargo.toml` lists the product, the shared `crates/*` leaves, the dev tools and gircap's own mechanics/test-support crates; `default-members` keeps a plain root build to the product | [`02-plan.md`](../../tools/capture/docs/02-plan.md) §0 |
+| artifact root | **`artifacts/` in the repo, gitignored** — bundles are large and regenerable | [`02-plan.md`](../../tools/capture/docs/02-plan.md) §0 |
 | `--audio` default | **`en-us`** — launchable default, and it widens the selection pool | §4.3 |
 | `--per-class` default | **1** | §4.1 |
 | per-class variants | **no individual flags** — the matrix is the interface | §4.1 |
-| `schema_version` | the artifact schema owns the current value and the fields it makes required, and points at the crate's `SCHEMA_VERSION`; a bump is a deliberate decision, not a default | [`01-artifact-schema.md`](01-artifact-schema.md) |
-| commit discipline | **one commit per change, each with its own gate result in the message** | [`02-plan.md`](02-plan.md) §0 |
+| `schema_version` | the artifact schema owns the current value and the fields it makes required, and points at the crate's `SCHEMA_VERSION`; a bump is a deliberate decision, not a default | [`01-artifact-schema.md`](../../tools/capture/docs/01-artifact-schema.md) |
+| commit discipline | **one commit per change, each with its own gate result in the message** | [`02-plan.md`](../../tools/capture/docs/02-plan.md) §0 |
 
 ---
 

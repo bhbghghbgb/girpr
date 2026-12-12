@@ -12,7 +12,7 @@ description = "Dev-only live-artifact capture tool: builds self-contained fixtur
 # shared and which decisions stay gircap's own, including why the
 # gircap-owned crates below deliberately deviate from the shared-crate
 # convention — are stated once in the crate docs (`src/lib.rs`,
-# "Independence") and in `docs/00-spec.md` §2. This manifest keeps only
+# "Independence") and in `docs/gircap/spec.md` §2. This manifest keeps only
 # the dependency choices themselves.
 
 # The tools-only lint subset described in `docs/girpr/development.md` (Testing, lints).
@@ -156,5 +156,5 @@ girpr-tempdir = { path = "../../crates/tempdir" }
 girpr-loopback-mock = { path = "../../crates/loopback-mock" }
 
 # Deliberately absent: `twox-hash`. The 16-hex manifest-id prefix is not a hash
-# of any observable input (tools/capture/docs/00-spec.md §3.7), so an xxh64 implementation
+# of any observable input (docs/gircap/spec.md §3.7), so an xxh64 implementation
 # would be unused code asserting something false.

@@ -1110,7 +1110,7 @@ mod tests {
 
     /// **The published wording is the specification's wording.**
     ///
-    /// `docs/00-spec.md` §6 is the specification of the rows a bundle
+    /// `docs/gircap/spec.md` §6 is the specification of the rows a bundle
     /// publishes, and its table is what a reader reads before the bundle. The
     /// wording table here is what the bundle actually carries — the row's
     /// `assertion` field, next to the row's own `expected` and `actual` — so
@@ -1123,7 +1123,7 @@ mod tests {
     #[test]
     fn the_published_wording_is_the_specifications_wording() {
         let spec = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/00-spec.md"),
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/gircap/spec.md"),
         )
         .expect("the spec is beside the crate");
 

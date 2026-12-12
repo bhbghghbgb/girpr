@@ -267,7 +267,7 @@ pub fn blob(seed: u64, len: usize) -> Blob {
             let raw = zstd::encode_all(body.as_slice(), 3).expect("zstd encode");
             let uncompressed_md5 = gircap::hash::md5_hex(&body);
             // The 16-hex prefix is deliberately *not* a function of anything a reader
-            // could check, because upstream's is not either (docs/00-spec.md §3.7).
+            // could check, because upstream's is not either (docs/gircap/spec.md §3.7).
             let prefix =
                 gircap::hash::md5_hex(format!("prefix/{seed}").as_bytes())[..16].to_string();
             Blob {
