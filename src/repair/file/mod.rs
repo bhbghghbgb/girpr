@@ -1,5 +1,5 @@
 //! Per-file repair: skip check, in-place patch, chunk reuse vs download,
-//! final MD5 (docs/02 step 6).
+//! final MD5 (docs/girpr/repair-chunk-spec.md step 6).
 //!
 //! Per file, in order:
 //! 1. `size + whole-file MD5` match → [`Repaired::Skipped`], 0 bytes touched.

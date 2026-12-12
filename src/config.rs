@@ -7,7 +7,7 @@
 //! user input.
 //!
 //! [`RunFailure`] is the single error type [`crate::repair::run`] returns, so
-//! the exit-code contract in `docs/girpr/machine-contracts.md` / docs/02 (§1) is enforced at the raise
+//! the exit-code contract in `docs/girpr/machine-contracts.md` / docs/girpr/repair-chunk-spec.md (§1) is enforced at the raise
 //! site instead of a blanket `2`.
 
 use std::collections::HashSet;

@@ -1,5 +1,5 @@
 //! `--check-only` verification leaves: verify planned files and report damage,
-//! write nothing (docs/02 step 6.5). The production entry is the unit executor
+//! write nothing (docs/girpr/repair-chunk-spec.md step 6.5). The production entry is the unit executor
 //! in [`super::super::jobs`], which drives `check_one`, `record_check`,
 //! `report_check_failure` and the per-item persistent leaves in plan order.
 //!

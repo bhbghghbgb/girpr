@@ -4,7 +4,7 @@
 //! These run the real binary (`CARGO_BIN_EXE_girpr`) because the contract being
 //! checked is process-level: which exit code a given kind of bad input
 //! produces, and that clap's own `2` never leaks into the "2 = metadata/network"
-//! slot (docs/02 §1).
+//! slot (docs/girpr/repair-chunk-spec.md §1).
 //!
 //! The rendered `--help` is a trycmd snapshot under `tests/cmd`; flag presence
 //! and descriptions are checked through clap's own introspection, never by

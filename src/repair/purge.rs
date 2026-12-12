@@ -1,4 +1,4 @@
-//! Collapse-style files-cleanup — docs/02 steps 5 and 7.
+//! Collapse-style files-cleanup — docs/girpr/repair-chunk-spec.md steps 5 and 7.
 //!
 //! There is exactly **one** cleanup: `--purge-before` and `--purge-after` call
 //! [`plan_purge`] then [`apply_purge`]; only the timing differs. It is a

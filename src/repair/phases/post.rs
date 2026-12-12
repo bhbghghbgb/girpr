@@ -1,5 +1,5 @@
 //! The post-phase: Starward-handling audio move + `config.ini` bump, then the
-//! optional files-cleanup (docs/02 step 7).
+//! optional files-cleanup (docs/girpr/repair-chunk-spec.md step 7).
 //!
 //! Order matters and is load-bearing:
 //! 1. audio cache → res move (Starward parity; prevents stranded duplicates),

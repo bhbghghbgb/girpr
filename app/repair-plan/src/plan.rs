@@ -312,7 +312,7 @@ impl RepairPlan {
         Self::new(latest.into(), files)
     }
 
-    /// Paths the files-cleanup must treat as expected (docs/02 step 7).
+    /// Paths the files-cleanup must treat as expected (docs/girpr/repair-chunk-spec.md step 7).
     ///
     /// Borrowed so a caller that needs its own key (the purge keys the keep
     /// set with `path_key`) does not pay for two sets and two clones per file.

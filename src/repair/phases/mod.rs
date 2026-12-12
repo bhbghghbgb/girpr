@@ -1,9 +1,9 @@
 //! The run's phases: metadata → manifests → plan → check → post.
 //!
 //! [`crate::repair::run`] (in `src/repair/mod.rs`) owns phase order; each
-//! phase here owns its own step of docs/02. No phase imports another phase.
+//! phase here owns its own step of docs/girpr/repair-chunk-spec.md. No phase imports another phase.
 //!
-//! | phase | module | docs/02 |
+//! | phase | module | docs/girpr/repair-chunk-spec.md |
 //! |---|---|---|
 //! | local state + server metadata | `metadata` | steps 1–2 |
 //! | manifests + local chunk map | `manifest` | step 3 |

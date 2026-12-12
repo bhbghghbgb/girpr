@@ -2,7 +2,7 @@
 
 This document describes how the shipped `girpr` binary maps the repair chunk
 spec to Rust modules and code. It implements
-[`docs/02`](02-repair-chunk-spec.md); the launcher evidence behind the spec is
+[`docs/girpr/repair-chunk-spec.md`](girpr/repair-chunk-spec.md); the launcher evidence behind the spec is
 [`docs/girpr/repair-findings-and-verdict.md`](girpr/repair-findings-and-verdict.md), which owns the reference-project
 verdict claims for this series.
 
@@ -44,7 +44,7 @@ the endpoint overrides are
 
 Inside one file the ordered/overlapping tiers and the temp path
 write sequentially; the disjoint staged tier overlaps up to `--chunk-window`
-chunk fetches. The algorithm is [`docs/02`](02-repair-chunk-spec.md) §Step 6;
+chunk fetches. The algorithm is [`docs/girpr/repair-chunk-spec.md`](girpr/repair-chunk-spec.md) §Step 6;
 `--help` owns the flag and its default.
 
 [machine contracts](girpr/machine-contracts.md) owns the numeric exit-code
@@ -82,7 +82,7 @@ citation form for them is owned by [`docs/README.md`](README.md) ("Citing
 code").
 
 Concurrency: the bounded unit window, the in-file tiers, the streamed decode and
-the retry backoff are specified in [`docs/02`](02-repair-chunk-spec.md) §Step 6
+the retry backoff are specified in [`docs/girpr/repair-chunk-spec.md`](girpr/repair-chunk-spec.md) §Step 6
 (with Steps 3–4 for the manifest and plan-time gates) and drawn in
 [`REPAIR_FLOW.md`](../REPAIR_FLOW.md) §15–§18. The one sizing fact kept here is
 the single `reqwest::Client` per-host idle cap, sized for
@@ -130,7 +130,7 @@ emits — this document's correlation guide — is below.
 ## 6. Write modes, RAM, and deliberate limits
 
 **The write modes** (`inplace`/`auto`, `temp`, `discard`), their resume artefacts and their
-per-mode disk model are specified in [`docs/02`](02-repair-chunk-spec.md) §Step 6 and §3,
+per-mode disk model are specified in [`docs/girpr/repair-chunk-spec.md`](girpr/repair-chunk-spec.md) §Step 6 and §3,
 which own that algorithm; this document consumes them and adds no flag values (`--help`
 owns the spellings and defaults). Every mode gates
 the file on the same whole-file MD5, and `config.ini` advances only when every planned

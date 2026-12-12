@@ -3,7 +3,7 @@
 //! [`run`] is the coordinator and holds no logic of its own beyond phase order
 //! and the exit-code contract; the work lives in the submodules:
 //!
-//! | Phase | Module | docs/02 |
+//! | Phase | Module | docs/girpr/repair-chunk-spec.md |
 //! |---|---|---|
 //! | local state + server metadata | `metadata` | steps 1–2 |
 //! | begin `REPORT` | [`crate::report`] | step 2.5 |

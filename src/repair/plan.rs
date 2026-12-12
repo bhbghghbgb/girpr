@@ -463,7 +463,7 @@ async fn fetch_plan_network(
     // reported numbers while leaving the exit code at `0`: with no local build
     // the reuse map is empty, so every chunk downloads and both
     // `download_bytes` and `est_download_bytes` rise. The fallback is correct
-    // (`docs/02`: more downloads, never a wrong result) — this only makes the
+    // (`docs/girpr/repair-chunk-spec.md`: more downloads, never a wrong result) — this only makes the
     // degradation visible on the data plane, so a consumer can tell "reused 8,
     // fetched 2" from "fetched all 10". Emitted only when a local version was
     // known and the lookup was therefore actually attempted, so a fresh install

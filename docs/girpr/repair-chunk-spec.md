@@ -3,9 +3,10 @@
 Goal: bring a possibly-corrupt, possibly-any-older-version GI install to the current live
 version with minimal extra disk usage, unattended (args + exit code + logs).
 
-This file owns the algorithm; the launcher evidence is in [`docs/girpr/repair-findings-and-verdict.md`](girpr/repair-findings-and-verdict.md)
-(and its "Reference projects" section owns the citation convention for every reference-project
-claim in this series), and the Rust mapping is in [`docs/03`](03-repair-rust-implementation-plan.md).
+This file owns the algorithm; the launcher evidence is in
+[repair findings and verdict](repair-findings-and-verdict.md), the citation rules for
+reference-project claims are owned by [`docs/README.md`](../README.md) ("Citing code"), and the
+Rust mapping is in [`docs/03`](../03-repair-rust-implementation-plan.md).
 
 Non-goals (v1): hdiff/patch-diff updates, 7z package installs, predownload, speed limit, SDK/WPF
 downloads, quota dialogs, hardlinks, UI/progress bars.
@@ -15,18 +16,18 @@ downloads, quota dialogs, hardlinks, UI/progress bars.
 HYP and Sophon hosts, launcher/game ids and channel tuples live in
 `crates/model/src/region.rs` (`Host::hyp_base` / `Host::sophon_base`,
 `Region::endpoints` / `channel_tuple`) and change only with that code; the
-launcher evidence behind them is [`docs/girpr/repair-findings-and-verdict.md`](girpr/repair-findings-and-verdict.md)
+launcher evidence behind them is [repair findings and verdict](repair-findings-and-verdict.md)
 §1. Audio matching fields are `zh-cn, en-us, ja-jp, ko-kr` (plus `mini-*`
 variants, treated as audio; base field is `game` — Step 3 owns the filter).
 Hashes are lowercase-hex **MD5**: every file and chunk carries `(size, md5)`,
 chunks additionally `(offset, compressed_size, uncompressed_size,
 compressed_md5)` — the `SophonChunkManifest` fields in
-[`docs/girpr/repair-findings-and-verdict.md`](girpr/repair-findings-and-verdict.md) §1.
+[repair findings and verdict](repair-findings-and-verdict.md) §1.
 
 ## 1. Inputs / outputs
 
 `--help` is the single authority for exact flag spellings and defaults;
-[machine contracts](girpr/machine-contracts.md) is the single authority for
+[machine contracts](machine-contracts.md) is the single authority for
 exit-code assignments and report keys. Exit codes and defaults mentioned below are shorthand
 for the outcome this algorithm requires, not a second CLI reference.
 
@@ -35,14 +36,14 @@ Inputs: `game_dir`, `biz ∈ {hk4e_cn, hk4e_global, hk4e_bilibili}`,
 owns the omitted-flag default and the scan-file rules), and the run flags
 (`--purge-before`, `--purge-after`, `--check-only`, `--dry-run`, …). Flag
 spellings, aliases and defaults are owned by `--help`, and usage-error classes
-and exit assignments by [machine contracts](girpr/machine-contracts.md); this
+and exit assignments by [machine contracts](machine-contracts.md); this
 spec states only the outcome each input requires.
 Outputs: the game at the latest version, `config.ini:game_version=<latest>` on
 a fully verified run, the record stream (begin `REPORT`, Step 2.5; `PROGRESS`
 ticks and a `PLAN` line when asked; final `SUMMARY`, all mirrored to the log)
 and the exit code. Numeric exit-code assignments are owned by
-[machine contracts](girpr/machine-contracts.md) and drawn, with the fatal-vs-counted split, in
-[`REPAIR_FLOW.md`](../REPAIR_FLOW.md) §2: fatal errors carry their class at the
+[machine contracts](machine-contracts.md) and drawn, with the fatal-vs-counted split, in
+[`REPAIR_FLOW.md`](../../REPAIR_FLOW.md) §2: fatal errors carry their class at the
 raise site (`config::RunFailure`, `FATAL` only, no `SUMMARY`); per-file verify
 failures are the exception — counted across files into `Ok(summary, 3)` with
 `SUMMARY … failed>0`, post-phase skipped. Step 8 reports the summary shape.
@@ -169,9 +170,8 @@ Optional `--purge-before` (Collapse `GenshinInstall.GetUnusedFileInfoList` parit
 §Step-7 cleanup *now* — after the plan exists, before any repair — to free space
 for the repair itself. Same file set as `--purge-after`; only the timing differs.
 Counts to `deleted_extra_bytes`; `--dry-run` only logs; skipped entirely in
-`--check-only` (verification must not delete). In `--dry-run` the purge
-passes share their listing: because nothing was deleted, the after pass names
-only candidates the before pass did not, so each candidate is reported once.
+`--check-only` (verification must not delete). The per-pass dry-run listing
+rules are owned by [machine contracts](machine-contracts.md) ("Read-only modes").
 
 ### Step 6 — Repair files (bounded parallelism, resume-safe, idempotent)
 Concurrency: one bounded spawn/join window over **units** — base files and persistent
@@ -184,7 +184,7 @@ unit. Inside one file the ordered and overlapping tiers and the temp path stay s
 sequential; the disjoint staged tier overlaps the fetch and zstd decode of up to
 `chunk_window` download chunks, each written at its own offset through its own
 checked-out handle from a pool (`window_download_chunks` in
-`src/repair/file/inplace.rs`, with `CHUNK_FETCH_WINDOW` defined in
+`src/repair/file/inplace/window.rs`, with `CHUNK_FETCH_WINDOW` defined in
 `src/repair/file/mod.rs`). The flag that raises that window and its default belong to
 `--help`. Failed units are retried with backoff.
 
@@ -403,25 +403,17 @@ scope, dry run and `--purge-only`.
    purges (including temps, unselected audio, `ScreenShot/`, logs and server
    bookkeeping files). The keep rules are stated once, in order, by
    `classify_purge_path_visible` in `src/repair/purge.rs` (rule-2 root keeps:
-   `purge::keep_set` there; the filename-pattern families are
-   `is_audio_version_file` and `is_verification_state_file`), with timing and
-   `--plan-out` consequences in [machine contracts](girpr/machine-contracts.md#purge);
-   the Collapse evidence for the temp spellings is
-   [`docs/girpr/repair-findings-and-verdict.md`](girpr/repair-findings-and-verdict.md) §3. The dispatcher persistent
-   paths join the expected set when `--with-persistent` is set — or, on a
-   plain (unflagged) purge-enabled run, both placements of every row listed in
-   the on-disk mirrors survive, so mirror-listed hotfix files survive a later
-   plain cleanup; a `Persistent/` candidate no readable mirror lists still
-   purges, with a warning.
+   `purge::keep_set` there); timing, the dispatcher persistent paths in the
+   expected set (and the on-disk mirror placements on a plain purge-enabled
+   run), and `--plan-out` consequences are owned by
+   [machine contracts](machine-contracts.md#purge); the Collapse evidence for
+   the temp spellings is [repair findings and verdict](repair-findings-and-verdict.md) §3.
 2. Enumerate `game_dir/**/*` (files only); delete anything not in the expected
    set, then remove emptied dirs (dir sweep runs whenever a purge runs with writes
    enabled, i.e. both `--purge-before` and `--purge-after`; skipped in `--dry-run`).
    `--dry-run` only logs candidates + bytes and leaves `deleted_extra_bytes` at 0 by design.
-   Its final `purge dry-run: N bytes would be freed` line is per pass and is
-   emitted even when `N = 0`, so a pass that ran and found nothing stays
-   distinguishable from one that was skipped or deduplicated.
-   When the before pass already ran in the same dry run, this pass lists only the
-   candidates the before pass did not name.
+   The per-pass `purge dry-run` line and the shared listing across passes are
+   owned by [machine contracts](machine-contracts.md) ("Read-only modes").
    Counts to the single `deleted_extra_bytes` counter (shared with deprecated-file
    deletes above). `--purge-before` runs
    this same cleanup at Step 5. Manifests are never cached inside `game_dir`; the only
@@ -431,19 +423,16 @@ scope, dry run and `--purge-only`.
    `config.ini`).
    An in-install `--plan-out` document is an ordinary unexpected file: the
    `--purge-after`/`--purge-only` re-plan runs after it is written and deletes
-   it. `--purge-before` acts on the cleanup plan built before the document
-   exists, so it leaves the document in place. That order is deliberate: the
-   cleanup plan is part of the pre-flight decision, so every candidate is known
-   before the first write and the delete ceilings are asserted against exactly
-   that set. Publishing the document first would add a file the run created to
-   the delete set after the ceilings had been checked. Write it outside
-   `game_dir` when combining it with `--purge-after`/`--purge-only`.
+   it, while `--purge-before` acts on the cleanup plan built before the document
+   exists and leaves it in place. The full order and its rationale are owned by
+   [machine contracts](machine-contracts.md#purge); write it outside `game_dir`
+   when combining it with `--purge-after`/`--purge-only`.
 
 ### Step 8 — Report
 Log + stdout summary: `{total, skipped, repaired, failed, download_bytes,
 deleted_extra_bytes, exit}` (numeric-only; the versions were already
 reported at Step 2.5; conditional keys such as `limited` and `stopped` appear only when
-their flag is active). The exit-code class follows §1; [machine contracts](girpr/machine-contracts.md) owns
+their flag is active). The exit-code class follows §1; [machine contracts](machine-contracts.md) owns
 the numeric assignment. Rerun is safe
 (skips intact files, and re-verifies the rest: the in-place path finds the chunks that
 are already right where they belong, the temp path resumes the `*_tmp` prefix).
@@ -452,7 +441,7 @@ are already right where they belong, the temp path resumes the `*_tmp` prefix).
 
 This section is the single per-mode disk model for this series; §Step 6 owns
 the procedure and points here, and the operator manual's "Write modes and disk
-use" ([`README.md`](../README.md#write-modes-and-disk-use)) keeps only the
+use" ([`README.md`](../../README.md#write-modes-and-disk-use)) keeps only the
 per-mode peak-extra-disk summary rows. With `S` = target size and `O` =
 current on-disk size (0 if absent), growth is `max(0, S − min(O, S))`. The
 peak across a run is `jobs ×` the per-file peak in the table below (0 for a
@@ -481,7 +470,7 @@ space is the same as `inplace` (0 only when the target is already full size).
 the bytes already correct where they belonged. It is the complement of the **settled** writes —
 the file's, accumulated across its attempts, not the last attempt's — so a chunk an abandoned
 attempt landed is not "kept" on the next attempt. The full contract is owned by
-[machine contracts](girpr/machine-contracts.md#record-stream); the counter is
+[machine contracts](machine-contracts.md#record-stream); the counter is
 `Summary::kept_bytes` in `app/report/src/summary.rs`.
 
 ## 4. Failure modes
@@ -508,5 +497,5 @@ attempt landed is not "kept" on the next attempt. The full contract is owned by
 - 7z/legacy package path, predownload, SDK/WPF/plugin zips, quota dialogs, hardlinks, speed limiter —
   launcher conveniences; the game launches without them.
 - Dispatcher persistent files and `ctable.dat` are maintained by the `--with-persistent` opt-in tier
-  ([`docs/girpr/repair-findings-and-verdict.md`](girpr/repair-findings-and-verdict.md) §6; implementation design in
-  [`docs/03`](03-repair-rust-implementation-plan.md) §7).
+  ([repair findings and verdict](repair-findings-and-verdict.md) §6; implementation design in
+  [`docs/03`](../03-repair-rust-implementation-plan.md) §7).

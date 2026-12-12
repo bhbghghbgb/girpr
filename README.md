@@ -220,7 +220,7 @@ These rows are the operator summary. The default (`auto`) resolves per file to
 per-mode model (bytes written per file, the peak formula, the interrupted
 outcome, and the run peak across concurrent files) is owned by the chunk
 spec's disk-usage section
-([`docs/02-repair-chunk-spec.md`](docs/02-repair-chunk-spec.md#3-disk-usage-argument-why-minimal)).
+([`docs/girpr/repair-chunk-spec.md`](docs/girpr/repair-chunk-spec.md#3-disk-usage-argument-why-minimal)).
 
 The whole-file MD5 is the gate in every mode, `config.ini` advances only when every planned
 file verified, and `--scan` reports the exact figures before any of it starts. The two modes

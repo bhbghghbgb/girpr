@@ -482,7 +482,7 @@ where
 // of a decoded stream is known only when the stream ends, and the stream ends
 // *after* the last byte has been written. The check therefore happens one byte
 // too late to gate the write, which is the invariant the streaming path
-// changes (see `docs/02` step 6).
+// changes (see `docs/girpr/repair-chunk-spec.md` step 6).
 // ---------------------------------------------------------------------------
 
 /// What a streamed blob produced: how many bytes came down, how many landed,

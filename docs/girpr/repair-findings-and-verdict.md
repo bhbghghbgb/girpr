@@ -5,7 +5,7 @@ Scope: GI only (`hk4e_cn` / `hk4e_global` / `hk4e_bilibili`), Rust tool, automat
 corrupt or any older version; after the run the game must be at the current live version.
 
 This file owns the launcher evidence and the verdict; the language-agnostic algorithm is
-the [repair chunk spec](../02-repair-chunk-spec.md) and the Rust implementation is
+the [repair chunk spec](repair-chunk-spec.md) and the Rust implementation is
 [`docs/03`](../03-repair-rust-implementation-plan.md). `--help` owns flag spellings and
 defaults and [machine contracts](machine-contracts.md) owns the exit/`SUMMARY`
 contract; this series points there rather than repeating them.
@@ -79,7 +79,7 @@ claim.
   `GetAvaliableGameSophonPatchManifests`).
 - Legacy fallback (`res_list_url` + `pkg_version` / `Audio_*_pkg_version` NDJSON
   `{remoteName,md5,fileSize}`) only if download mode is `FILE` or `getBuild` returns -202.
-  This is the launcher's behaviour; `girpr` has no legacy path ([repair chunk spec](../02-repair-chunk-spec.md) §5).
+  This is the launcher's behaviour; `girpr` has no legacy path ([repair chunk spec](repair-chunk-spec.md) §5).
 
 ### Collapse (`reference-projects/Collapse`)
 
@@ -234,7 +234,7 @@ The resulting tool:
   purges, with a warning.
 - Bounds file parallelism (`--jobs`); inside a file the ordered and overlapping tiers stay
   sequential while the disjoint staged tier overlaps up to `--chunk-window` chunk fetches
-  ([repair chunk spec](../02-repair-chunk-spec.md) §Step 6; the flag default is owned by `--help`).
+  ([repair chunk spec](repair-chunk-spec.md) §Step 6; the flag default is owned by `--help`).
 - Does not download SDK/WPF/plugin content. Dispatcher persistent files are an opt-in
   tier (`--with-persistent`, §6). Audio cache→res moves run whenever the game config
   names distinct dirs (Starward parity).

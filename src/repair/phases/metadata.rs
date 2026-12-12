@@ -1,4 +1,4 @@
-//! Local state + server metadata (docs/02 steps 1–2).
+//! Local state + server metadata (docs/girpr/repair-chunk-spec.md steps 1–2).
 //!
 //! Four HYP calls: `getGameConfigs` and `getGameBranches` run as one
 //! wave, then `getBuild(latest)` and `getBuild(local, best-effort)` as another,

@@ -1,4 +1,4 @@
-//! Manifest selection, fetch, and the local chunk-reuse map (docs/02 step 3).
+//! Manifest selection, fetch, and the local chunk-reuse map (docs/girpr/repair-chunk-spec.md step 3).
 //!
 //! Two things come out of here:
 //! 1. the per-manifest file lists of the **latest** build (the plan's input),

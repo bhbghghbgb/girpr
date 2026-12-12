@@ -809,7 +809,7 @@ flowchart TD
     class FATALTRY exit
 ```
 
-Invariant: `src/repair/file/mod.rs`, `docs/02-repair-chunk-spec.md`.
+Invariant: `src/repair/file/mod.rs`, `docs/girpr/repair-chunk-spec.md`.
 
 ---
 
@@ -1178,7 +1178,7 @@ in verify-only mode, else repair: persistent-asset + base-file units in one boun
 ```
 
 Authority: [`README.md`](README.md);
-[`docs/02-repair-chunk-spec.md`](docs/02-repair-chunk-spec.md);
+[`docs/girpr/repair-chunk-spec.md`](docs/girpr/repair-chunk-spec.md);
 [`docs/03-repair-rust-implementation-plan.md`](docs/03-repair-rust-implementation-plan.md).
 Symbols: the lookups under **Locating a node**; leaf map: README's
 entry-point table (see §21).
