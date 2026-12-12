@@ -1959,4 +1959,252 @@ mod tests {
             "the last value wins and the first-seen key spelling is kept: {text}"
         );
     }
+
+    /// Only whole-line comments are dropped: a `;` or `#` after a value is
+    /// value text and survives a bump verbatim, JSON payload included.
+    #[test]
+    fn config_bump_keeps_inline_comment_text_in_values() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_cfg", "inline_comment_values");
+        std::fs::write(
+            dir.join("config.ini"),
+            "[General]\n\
+             a=value ; comment\n\
+             b=value;comment\n\
+             c=value # comment\n\
+             semi={\"x\":1;\"y\":2}\n",
+        )
+        .unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
+        for line in [
+            "a=value ; comment",
+            "b=value;comment",
+            "c=value # comment",
+            "semi={\"x\":1;\"y\":2}",
+        ] {
+            assert!(text.contains(line), "missing {line:?}: {text}");
+        }
+    }
+
+    /// A value wrapped in quotes (either kind) is stored without the
+    /// wrapping quotes and with the inside verbatim — padding, separators
+    /// and backslashes included; text after the closing quote is appended
+    /// to the unquoted inside.
+    #[test]
+    fn config_bump_unquotes_values_and_keeps_the_inside_verbatim() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_cfg", "quoted_values");
+        std::fs::write(
+            dir.join("config.ini"),
+            "[General]\n\
+             path=\"C:\\games\\Genshin\"\n\
+             remark='hello world'\n\
+             spaced=\"  padded  \"\n\
+             semi=\"x;y#z\"\n\
+             partial=\"x\"extra\n\
+             empty=\"\"\n\
+             single=''\n",
+        )
+        .unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
+        assert!(text.contains("path=C:\\games\\Genshin\n"), "{text}");
+        assert!(text.contains("remark=hello world\n"), "{text}");
+        assert!(text.contains("spaced=  padded  \n"), "{text}");
+        assert!(text.contains("semi=x;y#z\n"), "{text}");
+        assert!(text.contains("partial=xextra\n"), "{text}");
+        assert!(text.contains("empty=\n"), "{text}");
+        assert!(text.contains("single=\n"), "{text}");
+    }
+
+    /// Section names are trimmed, so spaced spellings of `[General]` are
+    /// the one section, merged in file order.
+    #[test]
+    fn config_bump_trims_section_names_and_merges_spaced_spellings() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_cfg", "spaced_sections");
+        std::fs::write(
+            dir.join("config.ini"),
+            "[ General ]\na=1\n[General ]\nb=2\n[General]\nc=3\n",
+        )
+        .unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
+        assert_eq!(text.matches("[General]").count(), 1, "{text}");
+        for line in ["a=1", "b=2", "c=3"] {
+            assert!(text.contains(line), "{text}");
+        }
+        assert!(!text.contains("[ General"), "{text}");
+    }
+
+    /// An empty `[]` header is dropped (its keys are header-less), while a
+    /// blank-named `[ ]` header survives as the empty-name section.
+    #[test]
+    fn config_bump_drops_an_empty_bracket_header_but_keeps_a_blank_named_one() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_cfg", "empty_section_header");
+        std::fs::write(dir.join("config.ini"), "[]\nx=1\n[General]\ny=2\n").unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
+        assert_eq!(text.matches("[General]").count(), 1, "{text}");
+        assert!(
+            text.find("[General]").unwrap() < text.find("x=1").unwrap(),
+            "x under the dropped header is a [General] key: {text}"
+        );
+
+        std::fs::write(dir.join("config.ini"), "[ ]\na=1\n[General]\nb=2\n").unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
+        assert!(text.contains("[]\na=1\n"), "{text}");
+    }
+
+    /// Keys are trimmed at both ends, however they were indented.
+    #[test]
+    fn config_bump_trims_keys_at_both_ends() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_cfg", "key_trim");
+        std::fs::write(
+            dir.join("config.ini"),
+            "[General]\n  indented_key  =  value  \n\t tabbed_key\t=\tv\t\n",
+        )
+        .unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
+        assert!(text.contains("indented_key=value\n"), "{text}");
+        assert!(text.contains("tabbed_key=v\n"), "{text}");
+    }
+
+    /// A line whose only separator is `:` never reaches the loader, but on
+    /// a kept line a `:` before the first `=` is the separator, so `a:b=c`
+    /// is the key `a` with value `b=c`; a `:` after the `=` stays a value.
+    #[test]
+    fn config_bump_splits_at_a_colon_that_precedes_the_equals() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_cfg", "colon_separator");
+        std::fs::write(
+            dir.join("config.ini"),
+            "[General]\nkey:value\na:b=c\nurl=http://x?a=b\n",
+        )
+        .unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
+        assert!(text.contains("a=b=c\n"), "{text}");
+        assert!(text.contains("url=http://x?a=b\n"), "{text}");
+        assert!(!text.contains("key:value"), "{text}");
+        assert!(!text.contains("\nkey="), "{text}");
+    }
+
+    /// A value ending in a single backslash continues onto the next kept
+    /// line verbatim — the next key line becomes part of this value — while
+    /// a doubled backslash at end of line does not continue, and a lone
+    /// trailing backslash at end of file is dropped.
+    #[test]
+    fn config_bump_continues_a_value_ending_in_a_single_backslash() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_cfg", "backslash_continuation");
+        std::fs::write(
+            dir.join("config.ini"),
+            "[General]\npath=C:\\games\\\nkey=v\nother=1\n",
+        )
+        .unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
+        assert!(text.contains("path=C:\\gameskey=v\n"), "{text}");
+        assert!(!text.contains("\nkey=v"), "{text}");
+        assert!(text.contains("other=1\n"), "{text}");
+
+        std::fs::write(dir.join("config.ini"), "[General]\na=one\\\\\nb=two\n").unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
+        assert!(text.contains("a=one\\\\\n"), "{text}");
+        assert!(text.contains("b=two\n"), "{text}");
+
+        std::fs::write(dir.join("config.ini"), "[General]\na=one\\").unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
+        assert!(text.contains("a=one\n"), "{text}");
+        assert!(!text.contains("a=one\\"), "{text}");
+    }
+
+    /// CR-only and CRLF line endings both parse; the rewrite is LF.
+    #[test]
+    fn config_bump_reads_cr_and_crlf_line_endings() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_cfg", "cr_line_endings");
+        std::fs::write(
+            dir.join("config.ini"),
+            "[General]\rgame_version=1.0.0\rfps=120\r",
+        )
+        .unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
+        assert!(text.contains("fps=120\n"), "{text}");
+        assert!(text.contains("game_version=5.1.0\n"), "{text}");
+        assert!(!text.contains('\r'), "{text}");
+
+        std::fs::write(
+            dir.join("config.ini"),
+            "[General]\r\ngame_version=1.0.0\r\nfps=60\r\n",
+        )
+        .unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
+        assert!(text.contains("fps=60\n"), "{text}");
+        assert!(!text.contains('\r'), "{text}");
+    }
+
+    /// Section and key identity folds case beyond ASCII in the loader's
+    /// storage: `CAFÉ`/`café` sections merge and keys collapse last-wins
+    /// keeping the first-seen spelling, `I`/`i` collapse, while the
+    /// Turkish dotted and dotless letters stay distinct keys.
+    #[test]
+    fn config_bump_merges_non_ascii_case_variants() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_cfg", "nonascii_case_merge");
+        std::fs::write(
+            dir.join("config.ini"),
+            "[CAFÉ]\na=1\n[café]\nb=2\n[General]\n\
+             CAFÉ=first\ncafé=second\nI=first\n\u{130}=keep-dotted\n\
+             \u{131}=keep-dotless\ni=second\n",
+        )
+        .unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
+        assert_eq!(text.matches("[CAFÉ]").count(), 1, "{text}");
+        let section = text.find("[CAFÉ]").unwrap();
+        assert!(section < text.find("a=1").unwrap(), "{text}");
+        assert!(
+            text.find("a=1").unwrap() < text.find("b=2").unwrap(),
+            "{text}"
+        );
+        assert!(text.contains("CAFÉ=second\n"), "{text}");
+        assert_eq!(text.matches("CAFÉ=").count(), 1, "{text}");
+        assert!(!text.contains("café="), "{text}");
+        assert!(text.contains("I=second\n"), "{text}");
+        assert!(text.contains("\u{130}=keep-dotted\n"), "{text}");
+        assert!(text.contains("\u{131}=keep-dotless\n"), "{text}");
+    }
+
+    /// Loader refusals name the position in the kept stream (the lines the
+    /// pre-pass passes on, not the file's lines) and keep their wording; a
+    /// refused bump leaves the file untouched.
+    #[test]
+    fn config_bump_surfaces_loader_errors_at_their_kept_stream_position() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_cfg", "ini_loader_errors");
+        let input = "; comment\n\n# hash\n[General]\n[a]=1\n";
+        std::fs::write(dir.join("config.ini"), input).unwrap();
+        let err = write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse"))
+            .expect_err("a bracketed key line is refused");
+        assert!(
+            format!("{err:#}").contains("parse config.ini: 2:5 missing key"),
+            "{err:#}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("config.ini")).unwrap(),
+            input
+        );
+
+        std::fs::write(dir.join("config.ini"), "[General]\na=\"\n").unwrap();
+        let err = write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse"))
+            .expect_err("a lone opening quote at end of file is refused");
+        let quote = '"';
+        assert!(
+            format!("{err:#}").contains(&format!(
+                "parse config.ini: 3:1 expecting \"[Some('{quote}')]\" but found EOF."
+            )),
+            "{err:#}"
+        );
+    }
 }
