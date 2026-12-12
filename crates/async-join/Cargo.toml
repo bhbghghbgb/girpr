@@ -28,4 +28,4 @@ thiserror = { workspace = true }
 [dev-dependencies]
 tokio = { workspace = true, default-features = false, features = ["macros", "rt", "time"] }
 # The cancellation test needs an in-flight signal from each buffered future.
-futures = { workspace = true }
+futures-channel = { workspace = true }

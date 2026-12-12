@@ -635,7 +635,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_stream_yields_the_input_index_not_the_returned_one() {
-        use futures::StreamExt;
+        use futures_util::StreamExt;
 
         let mut stream = std::pin::pin!(join_stream(2, 2, wording(), |i| async move {
             let returned = if i == 0 { 7 } else { i };
@@ -678,7 +678,7 @@ mod tests {
 
     #[tokio::test]
     async fn dropping_the_stream_cancels_in_flight_work() {
-        use futures::StreamExt;
+        use futures_util::StreamExt;
         use std::sync::Arc;
 
         struct CancelGuard(Arc<AtomicUsize>);
@@ -689,7 +689,7 @@ mod tests {
         }
 
         let cancelled = Arc::new(AtomicUsize::new(0));
-        let (started_tx, mut started_rx) = futures::channel::mpsc::channel(3);
+        let (started_tx, mut started_rx) = futures_channel::mpsc::channel(3);
         let futures_started_tx = started_tx.clone();
         let futures_cancelled = Arc::clone(&cancelled);
         let stream = join_stream(8, 3, wording(), move |i| {
