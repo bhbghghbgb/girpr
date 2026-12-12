@@ -278,8 +278,7 @@ fn run_sync_keep_extra_and_missing_only() {
     wfile(&src, "newfile.txt", b"brand new");
     wfile(&dst, "extra.txt", b"keep me");
 
-    let mut o = sync(src.clone(), dst.clone());
-    o.common.test_cache = TestCacheBackend::Memory;
+    let mut o = sync_mem(src.clone(), dst.clone());
     o.missing_only = true; // copy newfile, skip content update
     o.keep_extra = true; // leave extra.txt alone
     let code = cmd_sync(o, &log()).unwrap();
@@ -317,8 +316,7 @@ fn run_sync_keep_extra_spares_extra_dirs_too() {
     wfile(&dst, "extradir/top.bin", b"x");
     wfile(&dst, "extradir/nested/deep.bin", b"y");
 
-    let mut o = sync(src.clone(), dst.clone());
-    o.common.test_cache = TestCacheBackend::Memory;
+    let mut o = sync_mem(src.clone(), dst.clone());
     o.keep_extra = true;
     assert_eq!(cmd_sync(o, &log()).unwrap(), 0);
 
@@ -418,14 +416,12 @@ fn run_sync_rejects_bad_inputs() {
     wfile(&dst, "a.txt", b"x");
 
     // src == dst
-    let mut o = sync(src.clone(), src.clone());
-    o.common.test_cache = TestCacheBackend::Memory;
+    let mut o = sync_mem(src.clone(), src.clone());
     assert!(cmd_sync(o, &log()).is_err());
 
     // record inputs are compare-only
     cmd_update(update_mem(src.clone()), &log()).unwrap();
-    let mut o = sync(src.join(CACHE_PREFIX), dst.clone());
-    o.common.test_cache = TestCacheBackend::Memory;
+    let mut o = sync_mem(src.join(CACHE_PREFIX), dst.clone());
     assert!(cmd_sync(o, &log()).is_err());
 
     // A zero thread count has no equivalent to assert at this layer: `SyncOpts`
@@ -689,8 +685,7 @@ fn run_sync_resolves_type_conflicts() {
     wfile(&src, "node2/f.txt", b"in src dir");
     wfile(&dst, "node2", b"i am a file");
 
-    let mut o = sync(src.clone(), dst.clone());
-    o.common.test_cache = TestCacheBackend::Memory;
+    let mut o = sync_mem(src.clone(), dst.clone());
     let code = cmd_sync(o, &log()).unwrap();
     assert_eq!(code, 0);
     assert_eq!(rfile(&dst, "node"), b"i am a file");
@@ -717,8 +712,7 @@ fn run_sync_case_only_difference_renames_instead_of_copying() {
     sync_mtime(&src.join("Data.txt"), &dst.join("data.txt"));
 
     // Dry run: prints the rename, changes nothing.
-    let mut dry = sync(src.clone(), dst.clone());
-    dry.common.test_cache = TestCacheBackend::Memory;
+    let mut dry = sync_mem(src.clone(), dst.clone());
     dry.common.set_case_sensitive(false);
     dry.common.dry_run = true;
     assert_eq!(cmd_sync(dry, &log()).unwrap(), 0);
@@ -729,8 +723,7 @@ fn run_sync_case_only_difference_renames_instead_of_copying() {
     );
 
     // Real run: dst adopts src's casing.
-    let mut real = sync(src.clone(), dst.clone());
-    real.common.test_cache = TestCacheBackend::Memory;
+    let mut real = sync_mem(src.clone(), dst.clone());
     real.common.set_case_sensitive(false);
     assert_eq!(cmd_sync(real, &log()).unwrap(), 0);
     assert_eq!(
