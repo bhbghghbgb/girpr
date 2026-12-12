@@ -640,8 +640,7 @@ mod tests {
     /// chunk falls back to a download instead of earning an intact/copy verdict.
     /// The identical entry against a source whose real length *does* cover the
     /// offset verifies — showing it is the real length, not the declared one,
-    /// that decides. Neither the map (T12/COR-03) nor the downstream guards
-    /// change.
+    /// that decides. Neither the map nor the downstream guards change.
     #[test]
     fn a_lying_declared_size_cannot_make_a_bad_offset_an_intact_temp_reuse() {
         use crate::hyp::ChunkManifestMeta;
@@ -790,7 +789,7 @@ mod tests {
             "nothing is positioned or written on the download fallback"
         );
     }
-    /// COR-04: an unreadable reuse source is an unexpected I/O failure and is
+    /// An unreadable reuse source is an unexpected I/O failure and is
     /// recorded in the structured diagnostics; the ordinary MD5 mismatch is
     /// the expected "candidate did not verify" outcome and is not counted.
     #[test]
