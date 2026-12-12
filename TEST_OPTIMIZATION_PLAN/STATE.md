@@ -1,0 +1,107 @@
+# Test optimization orchestration — state
+
+Committed checklist state. The orchestrator is the only writer, in
+separate STATE-only commits (task -> `pending review` right after its
+implementer returns; batch outcomes after each checkpoint review).
+Statuses: `todo` · `pending review` · `done` · `skipped` (stale/blocked
+premise or measurement did not support it, reason noted) · `reverted`
+(reviewer undid it; not retried unless a triaged follow-up re-scopes it)
+· `blocked` (needs a decision; question in persistent notes).
+
+Standing context (full text in ORCHESTRATION.md): never run the built
+girpr binary with the repo root or `.` as `--game-path` — fresh temp
+directory only, `git status` before/after, and if game artifacts
+unexpectedly appear at the repo root, stop the writer and record it
+under Persistent notes. Standing citation rules (full text in
+ORCHESTRATION.md and `docs/README.md`, "Citing code"): file/line
+citations belong only in temporary report/plan files, never in retained
+documentation; retained docs cite this repository's own code by symbol
+plus targeted lookup, do not write volatile content (counts, timings,
+before/after results) where unnecessary, and cite referenced projects
+only with a specific commit hash (with line numbers where a focused
+scope is wanted) and a GitHub link. Goal: reduce build time on change,
+test run time, and resource use in tests — especially HDD traffic.
+No session mechanics/identifiers, dates, machine data, timing figures,
+or change-history narration in this file. Implementation must not
+reference this directory or the research report; both are deleted at
+the end.
+
+## Tasks (execution order; dependencies noted in each task file)
+
+| # | Task | Status | Note |
+|---|---|---|---|
+| 1 | [T01](tasks/T01-gate-command-shape.md) | todo |  |
+| 2 | [T02](tasks/T02-shared-target-dir.md) | todo |  |
+| 3 | [T03](tasks/T03-girsync-mem-backend-audit.md) | todo |  |
+| 4 | [T04](tasks/T04-girsync-publish-flush.md) | todo | conditional on T03 exposure + measurement |
+| 5 | [T05](tasks/T05-fixture-redb-durability.md) | todo |  |
+| 6 | [T06](tasks/T06-target-copy-cleanup-wiring.md) | todo |  |
+| 7 | [T07](tasks/T07-tempdir-root-and-drop.md) | todo |  |
+| 8 | [T08](tasks/T08-fixture-writer-parents.md) | todo | measure first; may skip |
+| 9 | [T09](tasks/T09-girsync-test-roots-merge.md) | todo | experiment: timing decides |
+| 10 | [T10](tasks/T10-gircap-test-roots-merge.md) | todo | experiment: timing decides |
+| 11 | [T11](tasks/T11-nextest-parallelism.md) | todo | experiment: do not pin blind |
+| 12 | [T12](tasks/T12-paused-clock-deadlines.md) | todo | experiment: proof run per case |
+| 13 | [T13](tasks/T13-fast-resume-test-seam.md) | todo | experiment/design choice |
+| 14 | [T14](tasks/T14-bench-fixture-reuse.md) | todo | low priority; hand-run only |
+| 15 | [T15](tasks/T15-trycmd-removal.md) | todo | low priority |
+| 16 | [T16](tasks/T16-mock-stack-unification.md) | todo | conditional; likely skip/defer unless forced |
+
+## Review checkpoints
+
+| Checkpoint | Tasks | Status |
+|---|---|---|
+| 1 — gate shape (alone) | T01 | todo |
+| 2 — shared target dir (alone) | T02 | todo |
+| 3 — girsync mem-backend audit (alone) | T03 | todo |
+| 4 — girsync publish flush | T04 | todo |
+| 5 — fixture redb durability (alone) | T05 | todo |
+| 6 — target-copy cleanup wiring | T06 | todo |
+| 7 — tempdir syscalls | T07, T08 | todo |
+| 8 — girsync roots merge experiment (alone) | T09 | todo |
+| 9 — gircap roots merge experiment (alone) | T10 | todo |
+| 10 — nextest parallelism decision (alone) | T11 | todo |
+| 11 — paused-clock deadlines | T12 | todo |
+| 12 — fast-resume seam design (alone) | T13 | todo |
+| 13 — bench fixture reuse | T14 | todo |
+| 14 — trycmd removal | T15 | todo |
+| 15 — mock unification disposition + final review | T16 | todo |
+
+## Warnings sweeps
+
+- [ ] After T02 (build-config batch landed; gate as ratified by T01)
+- [ ] After T05 (fixture durability sweep landed)
+- [ ] After T08 (tempdir helpers landed)
+- [ ] After T13 (experiments landed)
+- [ ] Final sweep before deletion (mandatory)
+
+## Flaky tests
+
+None recorded. Entries: test name, symptom, reproduction evidence,
+investigation outcome. Pre-existing flakiness is fixed independently
+(see ORCHESTRATION.md) — record it here when found, do not silently
+retry past it.
+
+## Follow-ups
+
+Unevaluated suggestions land here short, from implementer/reviewer
+returns; dispositions are set only by checkpoint review or triage.
+Format: `- [follow-up] <one-line technical suggestion> (from:
+<task/checkpoint id>; disposition: unevaluated | accepted | rejected |
+deferred — <one-line reason>)`. Triage batches accepted items before
+any is implemented; it may also delete follow-ups to prevent run-away.
+Triage after the main list (all 16 tasks + 15 checkpoints terminal),
+and at any time run-away is suspected.
+
+## Persistent notes
+
+- Blocked questions: none yet. A blocked question is written here in
+  plain text and surfaced to the user; do not guess around it.
+- Ratified decisions (gate shape, parallelism pin, seam designs),
+  skip/revert reasons, triage dispositions, flaky conclusions, sweep
+  leftovers, and premise corrections a session proved: append short
+  technical notes here — conclusions in words, never timing figures,
+  dates, session identifiers, or machine data.
+- Deletion readiness: this directory and
+  `docs/test-optimization-research.md` are deleted together at the end
+  (see ORCHESTRATION.md, Finish).
