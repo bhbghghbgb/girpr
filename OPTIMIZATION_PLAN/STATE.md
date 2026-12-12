@@ -45,7 +45,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 35 | [D4](tasks/D4-module-maps.md) | done | |
 | 36 | [D1](tasks/D1-root-manifest-essays.md) | done | |
 | 37 | [D7](tasks/D7-crate-doc-headers.md) | done | |
-| 38 | [D3](tasks/D3-manifest-boundary-essays.md) | pending review | |
+| 38 | [D3](tasks/D3-manifest-boundary-essays.md) | done | |
 | 39 | [D5](tasks/D5-readme-sections.md) | todo | |
 | 40 | [D10](tasks/D10-bridge-spec-dedup.md) | todo | |
 | 41 | [D6](tasks/D6-docs03-docs02.md) | todo | |
@@ -69,7 +69,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 12 — mechanical docs | D2, D9 | done | |
 | 13 — stale-doc fixes + module maps | D8, D4 | done | |
 | 14 — manifest essays + crate headers | D1, D7 | done | |
-| 15 — per-crate manifest essays (large alone) | D3 | todo |
+| 15 — per-crate manifest essays (large alone) | D3 | done | |
 | 16 — README sections (large alone) | D5 | todo |
 | 17 — spec dedup | D10, D6 | todo |
 | 18 — optional descriptions + final review | D11 | todo |
@@ -147,8 +147,8 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] The README Logging section still restates the full log policy; collapsing it to a pointer at crates/log plan.rs is the remaining log duplication, presumably owned by the README docs task (from: D7; disposition: accepted — via the README task: collapse to a plan.rs pointer there while keeping the user flag/default contract that task must preserve)
 - [follow-up] app/test-fixtures retains the last "leaves … cached" clause as part of its why-a-library rationale; trim only if phrase-zero in product headers is wanted (from: D7; disposition: rejected — the clause is load-bearing inside its unique why-a-library rationale (facade-free ⇒ cached), not a templated tail; trimming it for phrase-zero would weaken that argument for one clause)
 - [follow-up] Two "acyclic leaf" instances remain (dispatch title, repair-plan) as deliberate canonical claims intertwined with no-socket/no-write/exit facts; evaluate only if zero occurrences is wanted (from: D7; disposition: rejected — retention accepted: both are canonical claims in their owning headers, precisely the homes D1 now points at)
-- [follow-up] Apply the same verified-home treatment to remaining template instances: tools/sync cluster, app/audio, app/report, app/dispatch, app/lock, app/fast-resume, app/repair-plan, app/util-hash, crates/{time,request-url,redb-batch} manifests, and the per-dep boundary notes in tools/capture/http (deviation sentence done; per-dep notes remain) (from: D3; disposition: unevaluated)
-- [follow-up] tools/capture's chrono dep (default-features=false + clock) carries no comment while sibling manifests explain equivalent choices — reviewer may want a one-line note or none (from: D3; disposition: unevaluated)
+- [follow-up] Apply the same verified-home treatment to remaining template instances: tools/sync cluster, app/audio, app/report, app/dispatch, app/lock, app/fast-resume, app/repair-plan, app/util-hash, crates/{time,request-url,redb-batch} manifests, and the per-dep boundary notes in tools/capture/http (deviation sentence done; per-dep notes remain) (from: D3; disposition: deferred — fold each into that crate's next docs/manifest touch under the per-file stop-a-file rule; several carry manifest-local facts with no verified home, so a standalone sweep would either lose facts or churn N6-compact manifests)
+- [follow-up] tools/capture's chrono dep (default-features=false + clock) carries no comment while sibling manifests explain equivalent choices — reviewer may want a one-line note or none (from: D3; disposition: deferred — the choice is self-evident (clock ↔ the sole Utc::now(); mirrors crates/time) and does not earn a standalone commit; add the one-liner only if/when the capture manifest is next touched for another reason)
 
 ## Warnings sweeps
 
@@ -203,6 +203,8 @@ Durable technical context only (skip/revert reasons worth keeping, premise corre
 - Two pre-existing `cargo doc` warnings in crates/util-path (`readers_equal`/`copy_stream` link to private `STREAM_PIECE`) predate Checkpoint 13; left for whoever next touches that crate.
 - Two minor pre-existing wording imprecisions preserved (not introduced) by the D1 compression: "process/test-util are dev-only below" (root dev-deps enable `process` only; `test-util` lives in girpr-report/girpr-fetch dev-deps, as the following comment clarifies), and the tempfile line's clean-artifact list (direct root use is the audio-move fallback; the broader atomic-publish surface is via util-path). Awareness only; neither justifies a fix.
 - D7's net −27 lines vs the report's ~250–350 estimate: after prior cuts the 41 headers are predominantly unique boundary prose and the templated tails were the only safely removable material — estimate miss is a property of the baseline, not over/under-trimming.
+- The capture-header clause cut by D3 ("the config writer … stay[s] in the repair binary") was already false at HEAD — `write_config_ini` is public in the util-ini leaf; the cut removed a stale claim, not a fact.
+- Pre-existing wording tension (not introduced by D3; later spec-dedup territory): the capture spec §2 hash row says the `zstd_measure` pair "stays deliberately duplicated", while the hash crate doc says the loop is shared and only the formatter differs.
 - R4 decision question (open): the shipped 4×4 default (jobs × chunk-window = 16 writers) stands unless a decider chooses otherwise. Evidence: help already warns HDD users to size the product (`--jobs 1-2` or `--chunk-window 1`); a scattered-write probe on an HDD host found product 16 not slower than 1 (41 vs 37 MiB/s, flush-timed) and flat on SSD; seek-penalty detection discriminated correctly on that host but is unproven for RAID/USB/UNC/junction paths and would be invasive. Caveat: the probe was single-file on a mostly-empty volume (physical contiguity likely), burst local writes rather than CDN-paced, no concurrent scan/read load, one run per configuration, direct-attached drives only for detection — "hazard unconfirmed," not refuted; do not overweight the 16-vs-1 result. Options: (1) keep 4×4 with documented HDD guidance (implementer's recommendation, confirmed at checkpoint review), (2) commission repair-level HDD-vs-SSD timing across products 16/8/4 on a fragmented install with network pacing, then pick shape + number, (3) direct a specific shape (which dimension) and value anyway, accepting judgment over measurement. Nothing was measured end-to-end (repair wall-clock vs flags); no bench harness exists. See also the accepted wording-tension follow-up (README "non-contending" claim at the default product).
 - R4 premise correction: the chunk window engages only for disjoint staged in-place layouts (ordered-salvage/overlap/temp stay sequential per file), so product 16 is an upper bound, not the typical case; `--jobs` also bounds scan/hash phases, so lowering jobs has effects beyond writes.
 
