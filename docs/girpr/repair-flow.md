@@ -258,9 +258,9 @@ flowchart TD
 
 Order: `repair::run` (`src/repair/mod.rs`), `plan_phase` (`src/repair/plan.rs`),
 `execute_phase` (`src/repair/execute.rs`). Values (exits, `SUMMARY` keys):
-`docs/girpr/machine-contracts.md` (machine contracts). This is the single
-whole-run diagram for the tree; other documents point here rather than
-restating it.
+[`docs/girpr/machine-contracts.md`](machine-contracts.md) (machine
+contracts). This is the single whole-run diagram for the tree; other
+documents point here rather than restating it.
 
 ```mermaid
 flowchart TD

@@ -805,7 +805,7 @@ Touch points outside the scope directory:
 | `src/repair/file/mod.rs` | download/write reservation calls and their hard stops + fail-fast |
 | `app/report/src/ledger.rs` | `Meter`, `StoppedBy` and the runtime reservation methods |
 | `app/report/src/summary.rs` | the conditional `SUMMARY` keys |
-| `README.md` (operator manual) + [machine contracts](machine-contracts.md) | flag index by purpose; exit/`SUMMARY` semantics owned by machine contracts, values by the generating code |
+| [`README.md`](../../README.md) (operator manual) + [machine contracts](machine-contracts.md) | flag index by purpose; exit/`SUMMARY` semantics owned by machine contracts, values by the generating code |
 
 ---
 

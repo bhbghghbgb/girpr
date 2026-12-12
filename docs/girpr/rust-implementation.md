@@ -29,7 +29,7 @@ crate is registered.
 The Sophon types in `crates/proto/src/generated.rs` are committed
 prost-build output for `proto/Sophon.proto` in the same crate, guarded by a
 drift test in `crates/proto/tests/generated_surface.rs`; there is no build
-script and no system protobuf is needed. No SQLite, no GUI, no speed limiter.
+script and no system protobuf is needed. No SQLite, no GUI.
 
 ## 2. CLI
 
