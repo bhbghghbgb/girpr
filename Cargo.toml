@@ -117,7 +117,7 @@ walkdir = "2.5.1"
 winapi-util = "0.1.11"
 wiremock = "0.6.5"
 xxhash-rust = "0.8.21"
-zstd = "0.14.5"
+zstd = { version = "0.14.5", default-features = false, features = ["legacy"] }
 
 # The shared policy for packages that opt in with `[lints] workspace = true`.
 # Deliberately small: a lint joins this table only when a real class of bug
