@@ -49,7 +49,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 39 | [D5](tasks/D5-readme-sections.md) | done | |
 | 40 | [D10](tasks/D10-bridge-spec-dedup.md) | done | |
 | 41 | [D6](tasks/D6-docs03-docs02.md) | done | |
-| 42 | [D11](tasks/D11-description-fields.md) | todo | |
+| 42 | [D11](tasks/D11-description-fields.md) | pending review | |
 
 ## Review checkpoints
 
@@ -156,6 +156,7 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] REPAIR_FLOW diagrams 1–3 vs README action graph overlap revisited only if losing process-lifecycle/exit-branch/half-split content is acceptable; implementer recommendation is to keep them (from: D10; disposition: rejected — keep: diagrams 1–3 carry unique lifecycle/exit-branch/half-split content the README graph lacks; skip endorsed at review)
 - [follow-up] docs/01 §4 repeats the expected set without the plain-run mirrored-rows clause — same parity gap docs/02 Step 7 had; candidate for a careful docs/01 touch (N6 keeper) (from: D6; disposition: accepted — parity correctness gap vs shipped behaviour, cheap to close in a careful docs/01 touch)
 - [follow-up] README's purge bullet does not list the fast-resume record pair in its expected-set sentence (carried instead at the fast-resume section); a future README purge-bullet touch could cross-reference it there (from: D6; disposition: accepted — bundle a cross-reference into the next README purge-bullet touch)
+- [follow-up] If a house length threshold for crate descriptions is ever wanted, the 10 kept >110-char fields (notably tools/capture at 182) would be candidates for a separate explicitly-scoped pass (from: D11; disposition: unevaluated)
 
 ## Warnings sweeps
 
