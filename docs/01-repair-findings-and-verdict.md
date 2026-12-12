@@ -185,8 +185,13 @@ Collapse (`Hi3Helper.Sophon/*`, `InstallManagerBase.Sophon*.cs`, `GenshinInstall
   `girpr_fast_resume.redb` and its sidecar `girpr_fast_resume.redb-lock`} ∪
   {cleaned blacklist paths} ∪ {verification-state names
   and root pkg_version}`, plus dispatcher persistent paths under
-  `--with-persistent`, plus filename-pattern keeps for the numbered
-  `audio_lang_<n>` scan list and the closed locale set of
+  `--with-persistent` — or, on a plain purge-enabled run (no
+  `--with-persistent`), both placements of every row listed in the on-disk
+  mirrors (`Persistent/{res,data,silence_data}_versions_persist`, published
+  by an earlier run or by the game), so mirror-listed hotfix files survive
+  a later plain cleanup; a `Persistent/` candidate no readable mirror lists
+  still purges, with a warning (§4) — plus filename-pattern keeps
+  for the numbered `audio_lang_<n>` scan list and the closed locale set of
   `Audio_<lang>_pkg_version` names (Collapse `GenshinInstall.cs` parity,
   narrowed to those spellings). Everything not
   kept by these rules purges into the

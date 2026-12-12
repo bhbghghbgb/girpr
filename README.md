@@ -432,8 +432,9 @@ other documents point here rather than restate the values.
 
 **Deliberate simplifications (do NOT "fix" without reading the linked code).**
 S1 no manifest cache in `game_dir` (`sophon/`, `src/repair/phases/manifest.rs`) · S2 same-file-only chunk reuse
-(`src/repair/file/mod.rs`, `sophon::build_local_chunk_map`). Purge keep-set is `config.ini` + the
-in-install `girpr.lock` (`purge::keep_set`); the cleaned blacklist is a separate keep input
+(`src/repair/file/mod.rs`, `sophon::build_local_chunk_map`). The purge keep-set is
+`purge::keep_set` — see the purge bullet above and **Fast resume — session record**
+below for its entries; the cleaned blacklist is a separate keep input
 (`purge::plan_purge`). Version parse is last-match-wins
 (`util::read_game_version`, Starward parity).
 
