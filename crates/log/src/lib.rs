@@ -45,10 +45,8 @@
 //! }
 //! ```
 //!
-//! The example is also **run**, as an ordinary test: `cargo nextest` has no
-//! doctest support, so a doctest alone would leave the public surface this
-//! example uses checked by nothing. See `the_documented_usage_resolves_a_plan`
-//! below.
+//! The example is also **run**, as an ordinary test: see
+//! `the_documented_usage_resolves_a_plan` below.
 
 // Unit tests assert with `unwrap`/`expect`; the lint is for code a user runs.
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
@@ -90,9 +88,7 @@ pub fn parse_level(s: &str) -> Result<Level, String> {
 mod tests {
     use super::*;
 
-    /// The example in the module docs, **run**: nextest has no doctest
-    /// support, so the example would otherwise be checked by nothing (see
-    /// the crate docs).
+    /// The example in the module docs, **run** (see the crate docs).
     ///
     /// The environment is read rather than assumed — `env_options` may find
     /// a `GIRPR_LOG_FILE` or a `RUST_LOG` in the shell that ran the test — so

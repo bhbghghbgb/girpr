@@ -8,8 +8,8 @@
 //! `Arc<Mutex<Vec<u8>>>`. They live here, once, in a library crate.
 //!
 //! Why a public module in a library crate and not a `tests/common` module:
-//! `cargo nextest` runs one process per test and does not build doctests, so a
-//! helper can only reach the test binaries through a public library surface.
+//! `cargo nextest` runs one process per test, so a helper can only reach the
+//! test binaries through a public library surface.
 //! Each consumer keeps a thin `logs_of` shim (a re-export or a one-line
 //! delegate) so every call site is unchanged.
 //!

@@ -21,9 +21,9 @@
 //! ## Why a library, not an inlined `tests/common` module
 //!
 //! This is a public library surface reached through thin per-consumer shims.
-//! nextest runs one process per test and skips doctests, so a helper inlined
-//! with `mod common;` would be compiled into every integration binary; here the
-//! mock and fixture builders compile once. The crate is deliberately
+//! nextest runs one process per test, so a helper inlined with `mod common;`
+//! would be compiled into every integration binary; here the mock and fixture
+//! builders compile once. The crate is deliberately
 //! facade-free: it borrows only the narrow leaves that own the Sophon DTOs, the
 //! retcode classifier, the launcher identity values, digests, locks and the
 //! scratch-directory policy, so a product edit leaves this crate cached. The

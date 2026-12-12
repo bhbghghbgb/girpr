@@ -12,9 +12,9 @@
 //! (only `main` does).
 //!
 //! The implementation lives once, in [`girpr_log::test_support`], as a public
-//! library surface: nextest runs one process per test and skips doctests, so a
-//! helper hidden in one test module cannot be reached by the other test
-//! binaries. This module is the thin shim that keeps the existing
+//! library surface: nextest runs one process per test, so a helper hidden in
+//! one test module cannot be reached by the other test binaries. This module
+//! is the thin shim that keeps the existing
 //! `crate::repair::test_support::logs_of` call sites unchanged.
 
 pub(crate) use girpr_log::test_support::logs_of;

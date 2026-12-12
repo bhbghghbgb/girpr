@@ -64,10 +64,8 @@
 //! // `dir` is removed here, however the test ends.
 //! ```
 //!
-//! The example is also **run**, as an ordinary test: `cargo nextest` has no
-//! doctest support, so a doctest alone would leave the public surface this
-//! example uses checked by nothing. See `the_documented_usage_writes_into_the
-//! _scratch_directory` below.
+//! The example is also **run**, as an ordinary test: see
+//! `the_documented_usage_writes_into_the_scratch_directory` below.
 
 // Unit tests assert with `unwrap`/`expect`; the lint is for code a user runs.
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
@@ -306,12 +304,6 @@ mod tests {
     use super::*;
 
     /// The example in the module docs, **run**.
-    ///
-    /// `cargo nextest` — the runner this workspace uses — does not support
-    /// doctests at all, so the example above would be checked by nothing: the
-    /// suite would stay green, and the documentation would be the only place
-    /// left claiming otherwise. Mirroring the example here is what keeps it
-    /// honest under the runner that is actually used.
     #[test]
     fn the_documented_usage_writes_into_the_scratch_directory() {
         let dir = TempDir::new("girpr_tempdir_example", "one_case");
