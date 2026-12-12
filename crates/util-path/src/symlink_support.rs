@@ -132,7 +132,7 @@ fn unix_unsupported_codes() -> &'static [i32] {
 /// The codes are the platform's own "there is no symlink here" answers:
 ///
 /// - Unix: `ENOSYS` and `EOPNOTSUPP`/`ENOTSUP`, as
-///   [`unix_unsupported_codes`] numbers them for this target. A Unix target
+///   `unix_unsupported_codes` numbers them for this target. A Unix target
 ///   that table does not name names no code.
 /// - Windows: `ERROR_CALL_NOT_IMPLEMENTED` (1201).
 ///
