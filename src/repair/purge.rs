@@ -1,4 +1,4 @@
-//! Collapse-style files-cleanup (v1 scope) — docs/02 steps 5 and 7.
+//! Collapse-style files-cleanup — docs/02 steps 5 and 7.
 //!
 //! There is exactly **one** cleanup: `--purge-before` and `--purge-after` call
 //! [`plan_purge`] then [`apply_purge`]; only the timing differs. It is a
@@ -32,11 +32,11 @@ use girpr_repair_plan::{PathScope, PurgeCandidate, PurgeKeys, PurgePlan};
 /// (pinned checkout at the .gitmodules gitlink; find it with
 /// `rg -n 'GetUnusedFileInfoList' reference-projects/Collapse/CollapseLauncher/Classes/InstallManagement/Genshin`).
 ///
-/// V1 GAP (deliberate, documented): Collapse's expected set is the union of
+/// Deliberate gap (documented): Collapse's expected set is the union of
 /// the Sophon primary manifests + dispatcher persistent manifests
 /// (`res_versions_external`, `data_versions`) + plugin/SDK/WPF zip entries,
 /// minus `EliminateUnnecessaryAssetIndex` (unselected audio) and `ctable*`.
-/// v1 takes no plugin/SDK/WPF zip entries (the game launches without them;
+/// The expected set takes no plugin/SDK/WPF zip entries (the game launches without them;
 /// see docs/03 §6). Its dispatcher side is narrower than Collapse's union:
 /// the next paragraph is how hotfix files join the expected set.
 /// Do not "fix" the missing zip union without reading the deliberate-limits
@@ -436,7 +436,7 @@ fn remove_emptied_dirs(dirs: &[PathBuf]) {
 /// [`classify_purge_path_visible`] (their parent directory varies by channel
 /// and exe stem), and the rest — exe, bookkeeping, `ScreenShot/`, logs, temps
 /// — purges. Keeping anything else would need an explicit `--keep` flag (not
-/// implemented in v1).
+/// shipped).
 ///
 /// NOTE: the game flags unknown executables inside the game folder, so the
 /// tool binary itself must never live there; the exe needs no keep rule.
