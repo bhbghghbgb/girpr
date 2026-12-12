@@ -395,7 +395,9 @@ fn inspect_game_dir_error(game_dir: &Path, inspection: std::io::Error) -> anyhow
 /// turned into a stray file tree.
 ///
 /// Collapse parity (`GameVersionBase.UpdateGameVersion` /
-/// `UpdateGameChannels` and `Hi3Helper.Data.IniFile` load/save):
+/// `UpdateGameChannels` and `Hi3Helper.Data.IniFile` load/save;
+/// `reference-projects/Collapse/CollapseLauncher/Classes/GameManagement/Versioning/GameVersionBase.IniConfig.cs`
+/// and `reference-projects/Collapse/Hi3Helper.Core/Data/IniFile.cs`):
 /// section-preserving surgical update.
 /// Every `[section]` survives (duplicate sections merged, names matched
 /// case-insensitively); only keys inside `[General]` (matched
