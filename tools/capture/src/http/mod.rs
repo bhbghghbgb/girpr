@@ -24,7 +24,7 @@ use crate::exit::ExitCode;
 // Every public mechanics item is re-exported at the path callers already use.
 // The crate owns no program policy, so this is a thin alias, not a facade over
 // two halves of the same rebuild set: the heavy reqwest code compiles once in
-// gircap-http and stays cached across edits here.
+// gircap-http.
 pub use gircap_http::*;
 
 pub mod negative;

@@ -1,10 +1,10 @@
 //! Offline mock API for the root integration tests — thin facade glue.
 //!
 //! The mechanics live once in two libraries. `girpr-test-fixtures` is the
-//! facade-free mock, fixture builders, digest and lock cleanup; a product edit
-//! leaves it cached. `girpr-test-support` is the small facade-coupled glue that
-//! builds a `RunCtx` and drives the pipeline. nextest runs one process per test,
-//! so inlining either library here with `mod common;` would compile it into
+//! facade-free mock, fixture builders, digest and lock cleanup.
+//! `girpr-test-support` is the small facade-coupled glue that builds a
+//! `RunCtx` and drives the pipeline. nextest runs one process per test, so
+//! inlining either library here with `mod common;` would compile it into
 //! every integration binary; only this shim is inlined now.
 //!
 //! `run_binary*` stays here because `CARGO_BIN_EXE_girpr` is bound only into an
