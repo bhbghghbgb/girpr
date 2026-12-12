@@ -227,10 +227,7 @@ The resulting tool:
 - Runs the same files-cleanup before or after (`--purge-before` / `--purge-after`);
   dry-run lists bytes. Expected set + keeps, else purge — keep membership is
   stated once by `classify_purge_path_visible` in `src/repair/purge.rs` (see
-  §3), including, on a plain purge-enabled run, both placements of every row
-  listed in the on-disk mirrors, so mirror-listed hotfix files survive a later
-  plain cleanup; a `Persistent/` candidate no readable mirror lists still
-  purges, with a warning.
+  §3 and [machine contracts](machine-contracts.md#purge)).
 - Bounds file parallelism (`--jobs`); inside a file the ordered and overlapping tiers stay
   sequential while the disjoint staged tier overlaps up to `--chunk-window` chunk fetches
   ([repair chunk spec](repair-chunk-spec.md) §Step 6; the flag default is owned by `--help`).

@@ -83,7 +83,7 @@ artifacts/<biz>/<old_tag>__<new_tag>/<capture_id>/
 │   ├── blobs/<chunk_id>.zst                  # one per distinct chunk id
 │   └── index.json
 ├── patchmaps/
-│   └── <capture_id>.json
+│   └── <per-capture id>.json
 ├── diagnostics/
 │   ├── rejections.json                       # refused manifest paths and chunk ids
 │   └── path_map.json                         # every logical→on-disk escaped name

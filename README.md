@@ -241,10 +241,9 @@ no 7z legacy path, no predownload, no speed limiter. Reruns are idempotent
 ## Persistent tier
 
 `--with-persistent` is one **master flag** for the dispatcher → manifest →
-marker chain: the marker block (`base_res_version_hash`, the `*_revision`
-files, `ChannelName`, `ScriptVersion`, `PatchDone`), the mirrors
-(`res_versions_persist`, `data_versions_persist`,
-`silence_data_versions_persist`) and hotfix **full-file** downloads over HTTP
+marker chain: it publishes the marker block and the mirrors (their names are
+owned by the [Persistent tier](docs/girpr/machine-contracts.md#persistent-tier)
+in machine contracts) and hotfix **full-file** downloads over HTTP
 (primary URL with alternate fallback, gated by size + hash).
 
 Without the flag an unflagged run makes no dispatcher or persistent request
@@ -264,7 +263,7 @@ With it:
 
 The markers and root `pkg_version` are kept by the purge on every run, flag
 or no flag. A plain purge-enabled run (no flag, hence no dispatcher query)
-also reads the mirrors above from disk and keeps both placements of every row
+also reads the mirrors from disk and keeps both placements of every row
 they list, so hotfix files from an earlier run survive a later plain cleanup;
 the flag remains the way to protect the *live* hotfix set. Stranded
 non-patch `.pck`/`.usm`/`.cuepoint` files under `Persistent/` are moved back

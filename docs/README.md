@@ -138,6 +138,13 @@ about a reference project point at the checkout through `.gitmodules`
 or at the document carrying the claim; they never present the label
 itself as proof.
 
+Routine identifiers on the shipped surface — vendored-format names and
+namespaces, dispatch metadata constants and URLs, and project names in crate
+descriptions that identify the API shape implemented — are identifiers, not
+evidence claims, and need no pin. The pinned form applies when reference
+behavior is asserted as support for a claim; a bare label never stands as
+proof.
+
 ### This repository's own code: symbol and targeted lookup
 
 Code in this repository is cited by symbol plus a targeted lookup —
