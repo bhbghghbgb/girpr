@@ -74,7 +74,7 @@ the research report; both are deleted at the end.
 ## Warnings sweeps
 
 - [x] After T06 (girpr core landed)
-- [ ] After T13 (all three projects' content landed)
+- [x] After T13 (all three projects' content landed)
 - [ ] After T17 (crate headers/manifests landed)
 - [ ] Final sweep before deletion (mandatory)
 
@@ -134,7 +134,7 @@ follow-ups to prevent run-away.
 - [follow-up] Fix the probe-count default stated in the probe test-file header comments to match the code default (from: T11; disposition: accepted — trivial comment fix).
 - [follow-up] Resolve HEAD to a short sha in the mutation tool so its documented default works (from: CP9; disposition: unevaluated).
 - [follow-up] Fix the sync manifest comment still describing the old auto-discovered test-suite layout (from: T12; disposition: accepted — deferred, one-line comment fix).
-- [follow-up] Fix the cache backup docstring crediting the wrong crate for the working name (from: T12; disposition: accepted — deferred).
+- [follow-up] Fix the cache backup docstring crediting the wrong crate for the working name (from: T12; disposition: accepted — landed with the design-notes task's comment pass).
 - [follow-up] Remove the empty untracked sync benches directory from the working tree (from: T12; disposition: accepted — housekeeping, deferred).
 - [follow-up] Fix the sync manifest comment likewise crediting the cache with tempfile working names, in the same comment pass (from: CP10; disposition: unevaluated).
 - [follow-up] Thread --force through cache-json publish so mid-import destinations survive without it (behavior change, out of docs scope) (from: T13; disposition: deferred — needs a product decision, not a docs fix).
@@ -160,3 +160,9 @@ follow-ups to prevent run-away.
   text and surfaced to the user; do not guess around it.
 - Sweep leftovers, skip/revert reasons, premise corrections a session
   proved: append short technical notes here.
+- Sweep leftover (environmental, not a repo warning): full Linux-target
+  doc/clippy for openssl/zstd-dependent crates cannot complete on this
+  host (no cross C compiler); the remaining packages document clean for
+  the Linux target and a static cfg-gated-link audit found no opposite-
+  platform intra-doc links. The `cargo rustdoc --all-targets` form's
+  failures are invocation artifacts, not repo warnings — do not chase.
