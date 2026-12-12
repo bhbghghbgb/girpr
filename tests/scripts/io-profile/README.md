@@ -91,8 +91,9 @@ a `.cargo/config.toml` pointing `build.target-dir` at the matching
 inside `iotime/` or `iot-bench/` lands there too; commands launched from the
 repository root keep the explicit `--target-dir` shown above.
 
-Its `redb` requirement tracks the workspace's; there is no old-toolchain
-pin to keep buildable.
+The `redb` requirement is pinned in `iot-bench/Cargo.toml`, which owns it;
+this README does not restate the version. There is no old-toolchain pin to
+keep buildable.
 
 ## Reading the output
 
