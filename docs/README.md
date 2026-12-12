@@ -173,3 +173,85 @@ mechanical retargeting rather than a search for lost references:
   `#heading` fragment) must name a heading that exists in the settled
   target document; a link to the right file with a dead heading is
   still broken.
+
+## Index
+
+Until a document moves, its link below points at its current location
+and the home column names its ratified home; the change that moves a
+document updates both together, so every link here always resolves.
+Documents marked as created by a split do not exist yet: they receive
+the moved sections when the split lands, and their home is named here
+so the receiving place is settled in advance.
+
+### Manuals
+
+| Document | Home | Scope |
+|---|---|---|
+| [girpr manual](../README.md) | `README.md` | Operating `girpr`: install, run, flags, outputs and operator gates. Its developer sections move to the girpr developer documents below. |
+| [gircap manual](../tools/capture/README.md) | `tools/capture/README.md` | Operating `gircap`: capturing a bundle and what the capture asserts. |
+| [bundle differ manual](../tools/capture/tools/README.md) | `tools/capture/tools/README.md` | Running the bundle differ instruments that sit beside it. |
+| [girsync manual](../tools/sync/README.md) | `tools/sync/README.md` | Operating `girsync`: the one-way mirror contract. |
+| [cache-json manual](../tools/sync/cache-json/README.md) | `tools/sync/cache-json/README.md` | Operating the standalone cache export/import binary. |
+| [test I/O profiler manual](../tests/scripts/io-profile/README.md) | `tests/scripts/io-profile/README.md` | The live test I/O profiling tool beside this doc. |
+| [persistent fixtures doc](../tests/fixtures/persistent_inputs/README.md) | `tests/fixtures/persistent_inputs/README.md` | The canonical persistent-fixture inputs beside this doc. |
+
+### girpr developer documents
+
+The repair chain is one argument and is read in order: findings, then
+the language-agnostic chunk spec, then the Rust implementation. The
+remaining girpr documents are lookup-shaped and are read by topic, in
+no order.
+
+| Order | Document | Ratified home | Scope |
+|---|---|---|---|
+| 1 | [Repair findings and verdict](01-repair-findings-and-verdict.md) | `docs/girpr/repair-findings-and-verdict.md` | Launcher evidence and the verdict it supports; owns reference-project verdict claims. |
+| 2 | [Repair chunk spec](02-repair-chunk-spec.md) | `docs/girpr/repair-chunk-spec.md` | The language-agnostic repair-by-chunk algorithm. |
+| 3 | [Rust implementation plan](03-repair-rust-implementation-plan.md) | `docs/girpr/rust-implementation.md` | How the chunk spec maps to Rust modules. |
+| — | [Scope limitations](04-scope-limitation-spec.md) | `docs/girpr/scope-limitations.md` | Path scope, byte and file ceilings, and related run limitations. |
+| — | [Artifact bridge](05-artifact-bridge-spec.md) | `docs/girpr/artifact-bridge.md` | Serving a `gircap` bundle to `girpr`'s end-to-end bridge test, and what that test claims. |
+| — | [Panic audit](06-panic-audit.md) | `docs/girpr/panic-audit.md` | Server-derived panic-capable sites and their dispositions. |
+| — | [Repair-flow atlas](../REPAIR_FLOW.md) | `docs/girpr/repair-flow.md` | Derived visual flow from launch to exit, one diagram per stage; an index over the code, not a contract owner. |
+| — | `docs/girpr/development.md` (created by the manual split) | `docs/girpr/development.md` | Entry-point map and testing mechanics, moved out of the girpr manual. |
+| — | `docs/girpr/machine-contracts.md` (created by the manual split) | `docs/girpr/machine-contracts.md` | The full machine contracts in one owner: exit and `SUMMARY` semantics and their rationale. |
+| — | `docs/girpr/fast-resume.md` (created by the manual split) | `docs/girpr/fast-resume.md` | The fast-resume record format. |
+
+### gircap developer documents
+
+Start with the spec; the rest is lookup by topic.
+
+| Document | Ratified home | Scope |
+|---|---|---|
+| [Capture spec](../tools/capture/docs/00-spec.md) | `docs/gircap/spec.md` | What `gircap` captures, from where, and the invariants it asserts; owns the capture-class vocabulary. |
+| [Artifact schema](../tools/capture/docs/01-artifact-schema.md) | `docs/gircap/artifact-schema.md` | The bundle's byte layout and every field of every document in it. |
+| [Implementation](../tools/capture/docs/02-plan.md) | `docs/gircap/implementation.md` | The crate's shape, module tree, dependencies, test layering and risks. |
+| [Design notes](../tools/capture/docs/03-design-notes.md) | `docs/gircap/design-notes.md` | Rationale and gotchas that are not contracts. |
+| [Bundle differ](../tools/capture/docs/04-bundle-differ.md) | `docs/gircap/bundle-differ.md` | Comparing bundles across commits: what the comparison can and cannot see. |
+
+### girsync developer documents
+
+| Document | Ratified home | Scope |
+|---|---|---|
+| [Design notes](../tools/sync/DESIGN-NOTES.md) | `docs/girsync/design-notes.md` | Current design invariants and rationale that do not belong in the manual. |
+
+### Crate documentation
+
+Library crates carry no README. A crate's documentation is the `//!`
+header at the top of its `lib.rs` plus its `Cargo.toml` description;
+find a crate by searching for the symbol or module named in the manual
+or developer document that points at it.
+
+### Frozen archive
+
+| Record tree | Ratified home | Scope |
+|---|---|---|
+| [Persistent launch research](../tools/scripts/persistent-launch-research/README.md) | `docs/archive/persistent-launch-research/` | Frozen record of the real-install persistent-launch experiments. |
+| [Persistent Sophon research](../tools/scripts/persistent-sophon-research/README.md) | `docs/archive/persistent-sophon-research/` | Frozen record of the live Sophon-for-`Persistent/` research. |
+| [Sophon-minimal research](../tools/scripts/sophon-minimal-research/README.md) | `docs/archive/sophon-minimal-research/` | Frozen record of the Sophon-only install research. |
+
+Each tree moves whole, preserving its internal structure, so its
+records, scripts and sample data stay together as the frozen record
+they are. A record removed as a pure duplicate in the freeze simply
+has no archived home. Nothing archived is a living contract: a
+conclusion that still holds lives in the developer document that owns
+it, cited there — never by pointing back into the archive as current
+guidance.
