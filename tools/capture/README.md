@@ -1,23 +1,10 @@
 # gircap — live-artifact capture for `girpr` testing
 
 **Dev-only. Not a patcher, not part of the `girpr` binary, shares no program code
-with it — only logic-free leaf crates: the log policy, the named UTC timestamp
-formats (the compact sortable stamp, the RFC 3339 spellings and chrono's default,
-each with its own pinned spelling), the ordered-JSON/line-writing
-mechanics (each tool keeps its own key order, event placement, value types,
-escaping and boolean spelling), the digest hex mechanics,
-the Sophon protobuf wire types (tags and field names only; every measurement,
-validation and normalisation helper stays here),
-the shared region values (ids, channel tuples and API bases only; every resolve
-policy, override seam and URL builder stays here),
-the Windows path-name and canonical-path mechanics (device names, trailing
-dot/space, ASCII case fold, forward slash and verbatim-free canonicalization;
-each tool passes its own rule flags), the retry schedule/sleep driver
-(each tool passes its own rule, jitter and cap), the exit-table generation
-mechanism (each tool supplies its own codes and meanings), the clap-error to
-usage-code mapping (each tool passes its own usage code) and the audio-language
-mechanics (each tool keeps its own alias map, sentinel and validation), plus the
-test scratch-directory policy.** It talks to the real HYP + Sophon
+with it — only logic-free leaf crates. Which mechanics are shared, and which
+decisions stay gircap's own, are stated once in
+[the spec's independence section](../../docs/gircap/spec.md#2-independence-non-negotiable);
+this page does not restate the list.** It talks to the real HYP + Sophon
 APIs and writes a self-contained artifact bundle: a real `game_dir` fixture holding real files for the test-matrix
 variants, every API response and manifest behind it, every chunk blob needed to
 materialize the old file, the current file, and the patch between them, and
