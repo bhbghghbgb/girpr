@@ -32,7 +32,7 @@ Standing context (full text in ORCHESTRATION.md): never run the built girpr bina
 | 22 | [R4](tasks/R4-default-concurrency-product.md) | skipped | Evidence insufficient for any shape: scattered-write probe found no HDD penalty at product 16, and every alternative needs an invented number — decision question recorded under Persistent notes. |
 | 23 | [B4b](tasks/B4b-remaining-proc-macros.md) | pending review | |
 | 24 | [B5](tasks/B5-duplicate-version-edges.md) | pending review | |
-| 25 | [B7](tasks/B7-bench-gate-and-profile.md) | todo | |
+| 25 | [B7](tasks/B7-bench-gate-and-profile.md) | pending review | |
 | 26 | [B9](tasks/B9-small-fry-manifest-trims.md) | todo | |
 | 27 | [B10](tasks/B10-feature-unification-trial.md) | todo | |
 | 28 | [B6](tasks/B6-sole-source-parsers.md) | todo | |
@@ -118,6 +118,9 @@ Unevaluated suggestions land here verbatim-short from implementer/reviewer retur
 - [follow-up] Revisit the async-join thiserror hand impl only if the cobs/tracing-appender thiserror edges ever leave the shipped graph; until then it buys nothing (from: B4b; disposition: unevaluated)
 - [follow-up] Measure the release binary size delta from the eight crates removed by the backoff hand-roll if a size figure is wanted for the record (from: B5; disposition: unevaluated)
 - [follow-up] The sole shipped hashbrown (0.14 via rust-ini→ordered-multimap) and the syn 2/3 split via prost-derive remain upstream-shaped items for their own vehicles, not standalone tasks (from: B5; disposition: unevaluated)
+- [follow-up] The workspace-root [profile.bench] now has no workspace bench targets (standalone bench carries its own profile); decide whether to keep it as standing policy for future workspace benches or drop the duplication (from: B7; disposition: unevaluated)
+- [follow-up] The standalone bench package pins anyhow/criterion versions directly (it cannot inherit workspace pins as its own root); bumps to those workspace pins should be mirrored there by hand (from: B7; disposition: unevaluated)
+- [follow-up] Cold-cache wall-time savings for the check/clippy gate were proven structurally (dependency graph) but not measured with a clean target/; a before/after timed cold gate run could quantify it (from: B7; disposition: unevaluated)
 
 ## Warnings sweeps
 
