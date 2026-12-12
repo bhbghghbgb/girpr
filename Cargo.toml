@@ -123,7 +123,7 @@ zstd = { version = "0.14.5", default-features = false, features = ["legacy"] }
 # Deliberately small: a lint joins this table only when a real class of bug
 # motivates it. Warnings stay warnings; CI decides whether to deny them.
 # The dev tools and their project-owned crates set a smaller subset of their own;
-# see their manifests.
+# see the README lint section.
 [workspace.lints.rust]
 # The product and its tests have no `unsafe`.
 unsafe_code = "deny"
@@ -140,156 +140,55 @@ workspace = true
 
 [dependencies]
 clap = { workspace = true, features = ["derive"] }
-# The log-file and log-level policy, shared with the two dev tools so that
-# `--log-file`, the env vars and the default levels mean the same thing in
-# all three.
 girpr-log = { path = "crates/log" }
-# The shared lower + `_`→`-` audio-token primitive and the four code/display-name
-# pairs, used by this binary's CLI and scan-file writer. The capture tool borrows
-# the same mechanics but keeps its own trim, alias map, sentinel and validation.
 girpr-audio-language = { path = "crates/audio-language" }
-# The audio scan-file read/write and effective-selection boundary. This
-# binary depends on it directly under a module alias, and narrow consumers
-# link it without this facade.
 girpr-audio = { path = "app/audio" }
-# The run counters, the record data plane, every stdout line and the phase
-# timer. This binary consumes the crate directly under module aliases; the
-# begin report borrows scalar provenance values, so
-# no fetch DTO leaks into it. The ordered-JSON leaf is reused inside it. `clap`
-# is enabled because this binary defines `--output` with `OutputFormat` as its
-# value type; other report consumers do not pull in the CLI framework.
+# `clap` for `--output`'s `OutputFormat` value type; other consumers skip it.
 girpr-report = { path = "app/report", features = ["clap"] }
-# The clap-error to usage-code mapping mechanics, the exit-table generation
-# mechanism and the pure inclusive-range facts for numeric flags, shared with
-# the dev tools (gircap, girsync and cache-json). The leaf only decides
-# "help/version -> 0, otherwise the supplied usage code", generates the
-# enum/`ALL`/code/pin pattern from each caller's own list and answers
-# "below min / above max / in range" carrying the offending value; this
-# binary keeps its own `RunExit` codes, meanings, helper methods, `bail!`
-# wording and process-status boundary, so no exit-code value, message or
-# range constant is shared, and the tools keep theirs.
 girpr-cli = { path = "crates/cli" }
-# The runtime, its macros (`join!`) and the timers the pipeline awaits. This
-# list is the crate's own request; `reqwest` enables tokio's network surface in
-# every build anyway, so the real saving is what this list does *not* ask for:
-# `process` and `signal`. `process` is needed only by the CLI tests, which run
-# the built binary, so it stays a dev-only feature below; `test-util` is
-# dev-only for the same reason. A normal build compiles neither.
-# `default-features = false` withholds nothing on its own: tokio's `default`
-# set is empty. `reqwest`'s tree enables it anyway, so the resolved graph still
-# lists `default`, but it adds no feature or crate.
+# Requested: rt-multi-thread, macros, time. The saving is what is not asked:
+# `process`/`test-util` are dev-only below, and `signal` is never needed.
+# `default-features = false` withholds nothing (tokio's default set is empty;
+# reqwest enables it anyway, adding no feature or crate).
 tokio = { workspace = true, default-features = false, features = ["rt-multi-thread", "macros", "time"] }
 reqwest = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-# The shared Sophon wire types and the pre-decode entry-count walk over their
-# encoded bytes: one set of protobuf tags, misspelled `chuncks` and opaque
-# tag 6 as both programs decode them, counted against shared caps before a
-# struct is allocated per entry. The leaf owns the byte layout and the walk;
-# this binary keeps its own wrapper and validation around it.
 girpr-proto = { path = "crates/proto" }
-# The shared saturating download-projection fold. The `PLAN` total, the
-# `SUMMARY plan_download_bytes` key and the artifact ranking key are one figure
-# shared with gircap, so the arithmetic lives in one logic-free leaf. This
-# binary supplies its own chunk selection through the per-entry flag; the leaf
-# holds no reuse decision, collision handling or published-byte shape.
 girpr-chunk-cost = { path = "crates/chunk-cost" }
-# The half-open range and tiling leaf. The repair path borrows its bounds check
-# for reuse sources and its tiling cursor; gap-fill decisions stay here.
 girpr-chunk-layout = { path = "crates/chunk-layout" }
-# The chunk-verification leaf: the verdict a scan produces, the range/owner
-# remap shared by the scan and the in-place writer, and the verify pass that
-# re-derives the finished file from a fresh read. It depends only on the wire
-# chunk and hash/scan leaves, so the correctness-sensitive guard stays in the
-# facade while the mechanics compile and test in a narrow target.
 girpr-chunk-verify = { path = "app/chunk-verify" }
-# The write-mode values and the one resolve rule. They live in an acyclic leaf
-# so the writer, the disk estimate and the download estimate all consume the
-# same decision directly, and neither `file` nor `scan` owns it. `clap` is
-# enabled because this binary exposes `--repair-mode` as the enum's value type.
+# `clap` because `--repair-mode` names this enum.
 girpr-repair-policy = { path = "app/repair-policy", features = ["clap"] }
-# The repair-plan values and the pure decisions over them: the work list, the
-# cleanup-plan values, the path scope, and the download/summary figures. They
-# live in one acyclic leaf so the scope tier can consume both plans without the
-# plan modules pointing back at the facade. This binary keeps the fetch, walk,
-# publish and byte-emitting policies and consumes the values directly.
 girpr-repair-plan = { path = "app/repair-plan" }
-# The shared region identity, ids and base URLs. The leaf holds only values;
-# this binary keeps its `Biz` resolve/request policy at its own call sites.
-# `clap` is enabled because `Biz` is this binary's `--biz` flag type.
+# `clap` because `Biz` is `--biz`'s value type.
 girpr-model = { path = "crates/model", features = ["clap"] }
-# Hex spelling and fixed-width digest mechanics, shared with the dev tools
-# that cross the same digest/text boundary. A leaf crate with no program logic.
 girpr-digest = { path = "crates/digest" }
 tracing = { workspace = true }
-# The file layer's writer: a non-blocking queue drained by a worker thread, so
-# logging never blocks the run and the worker guard flushes the tail on exit.
 tracing-appender = { workspace = true }
 anyhow = { workspace = true }
-# The indexed bounded join window and the one panic-payload rule. The leaf owns
-# the concurrency bound, slot restoration, payload recovery and the
-# `spawn_blocking` entry point; every repair phase keeps its own failure policy
-# and its own thread-setup (dispatcher, diagnostics owner) at the call site.
 girpr-async-join = { path = "crates/async-join" }
 walkdir = { workspace = true }
-# Owns the purge stage's bounded parallel stat/delete: rayon's indexed collect
-# returns one result per candidate in input order, so the caller still emits
-# every purge line in plan order on its own tracing dispatcher.
 rayon = { workspace = true }
-# The shared --include/--exclude glob rules, used by this crate's repair scope
-# and by girsync. One glob version and one set of matching rules for both.
 girpr-filter = { path = "crates/filter" }
-# The shared Windows device-name predicate mechanism, used here with girpr's
-# exact rule (reserved set includes CLOCK$, trailing dot/space trimmed). The
-# capture tool borrows the same mechanism with its own rule parameters.
 girpr-fs-names = { path = "crates/fs-names" }
-# The link-count and file-identity facts read by the single-writer lock. The
-# leaf owns the platform wrappers and the error/option shapes; the guard here
-# keeps its own fail-closed policy and its no-follow path check.
 girpr-fs-identity = { path = "crates/fs-identity" }
-# The single-writer run lock. A lock-only integration test can depend on the
-# lock directly instead of linking this whole facade. The lock file lives at
-# the install root; the leaf owns only the file/identity mechanics it reads.
 girpr-lock = { path = "app/lock" }
-# The HYP/Sophon fetch path and the DTOs it decodes. This binary (and the
-# tests that link it) depends on the crate directly; the attempt loop and the
-# test HTTP seam kept with it stay local to the fetch side.
 girpr-fetch = { path = "app/fetch" }
-# The fast-resume state leaf: redb and postcard storage of one session's
-# fingerprint, target identity and per-file verdicts; this crate owns its
-# byte format.
 girpr-fast-resume = { path = "app/fast-resume" }
-# Exact mtime nanoseconds for the fast-resume stat guard. `filetime` owns the
-# seconds/nanos split, including the platform epoch; the shared fold of that
-# split into the exact count lives in `girpr-fs-identity` (above), so the
-# guard and girsync's cache agree on a row's stamp while each keeps its own
-# edge policy.
 filetime = { workspace = true }
-# The dispatcher query and the persistent plan values. Both are acyclic leaves:
-# no socket, no file write and no exit-code policy lives in either one.
 girpr-dispatch = { path = "app/dispatch" }
 girpr-persistent-plan = { path = "app/persistent-plan" }
-# The low-level path/atomic, hash/scan and ini mechanics, each depended on
-# directly. The `test-support` features are enabled only by the
-# dev-dependencies below, so the unit-test-only fixtures and scan helpers stay
-# out of shipped builds.
+# `test-support` fixtures are enabled only by the dev-dependencies below.
 girpr-util-path = { path = "crates/util-path" }
 girpr-util-hash = { path = "app/util-hash" }
-# The bounded byte-copy/zero-fill and reserved-capacity capture mechanics the
-# two correctness-critical repair writers share. The leaf composes util-hash's
-# bounded read; the ceiling charges and failure classifications stay at the
-# call sites.
 girpr-util-io = { path = "app/util-io" }
 girpr-util-ini = { path = "crates/util-ini" }
-# Only the `Stream`/`StreamExt` traits and `stream::iter` are used, never the
-# `join!`/`select!`-style macros, so the default `async-await-macro` feature
-# (and its `futures-macro` proc-macro) is not compiled. `std` is still needed:
-# it carries the `StreamExt` combinators, and it pulls `slab` along with it.
+# Only `Stream`/`StreamExt`/`stream::iter` are used (no join/select macros), so
+# `async-await-macro`/`futures-macro` stay uncompiled; `std` carries the combinators.
 futures-util = { workspace = true, default-features = false, features = ["std"] }
-# Atomic publish for the clean artifacts (config, scan, plan, and the audio
-# copy fallback): a temp file in the target's directory whose `persist()` is an
-# atomic rename (MoveFileEx + MOVEFILE_REPLACE_EXISTING on Windows). The resume
-# `_tmp` files are deliberately not built on this - see the file writer.
+# Atomic publish for clean artifacts: temp sibling + `persist()` rename
+# (MoveFileEx on Windows); resume `_tmp` files deliberately avoid it.
 tempfile = { workspace = true }
 
 [dev-dependencies]
