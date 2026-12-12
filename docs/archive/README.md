@@ -32,11 +32,13 @@ how that conclusion was reached.
   scripts resolve their sibling trees relative to their own location; the
   archive preserves that adjacency.
 - **Samples and fixtures (kept byte-for-byte).** Committed samples travel
-  with their trees unchanged, including the synthetic fixture set under
-  `persistent-sophon-research/samples/fixtures/` described by
-  `samples/FIXTURES.md`. A byte-identical copy of that fixture set is also
-  consumed by the offline tests from the test-fixtures home; both copies
-  are kept as they were at freeze time.
+  with their trees unchanged, including the trimmed summaries and head
+  samples. The synthetic fixture set that stood under
+  `persistent-sophon-research/samples/fixtures/` (described by the frozen
+  `samples/FIXTURES.md`) is the exception: the offline tests consume the
+  identical bytes from their test-fixtures home, so that set is
+  canonicalized to `tests/fixtures/persistent_inputs/samples/fixtures/`
+  and the archive copy is removed.
 
 ## Committed vs. generated, per tree
 
@@ -92,6 +94,13 @@ editing the records:
   `cd` line in `samples/FIXTURES.md` and the absolute working-tree paths
   in the hand-off files) refer to the same tree at
   `docs/archive/<tree>/…`, its home since the freeze.
+- **The synthetic fixture set.** Mentions of `samples/fixtures/…` in the
+  persistent-Sophon records — the `FIXTURES.md` file table and the output
+  list of the frozen `make_fixtures.py` included — refer to the canonical
+  copy at `tests/fixtures/persistent_inputs/samples/fixtures/`. The frozen
+  generator is preserved as part of the record; do not regenerate a second
+  copy into this tree. The fixture set's consumers are indexed in that
+  directory's README.
 - **`docs/01` §6** is the persistent-tier section of the findings document
   as it then stood; its living successor is
   `docs/girpr/repair-findings-and-verdict.md` §6 ("Persistent-directory
