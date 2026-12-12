@@ -36,15 +36,15 @@ impl RetryPolicy {
     ///
     /// The leaf's `Schedule` owns the doubling and the clamp: the delay before
     /// retry *k* is `BASE_DELAY * 2^(k-1)` capped at `MAX_DELAY`, with the
-    /// overflow-safe clamp coming from `backoff` rather than a hand-rolled
-    /// shift. A fresh `DelaySequence` is needed per request because the
-    /// schedule is stateful: every retry loop advances its own delay counter.
+    /// leaf's overflow-safe clamp rather than a hand-rolled shift here. A
+    /// fresh `DelaySequence` is needed per request because the schedule is
+    /// stateful: every retry loop advances its own delay counter.
     ///
-    /// `jitter = 0.0` is **jitter: None**. `next_delay` still draws an internal
-    /// random number, but with a zero-width range the drawn value cannot change
-    /// the returned duration, so the schedule — and every artifact derived from
-    /// a capture — stays deterministic and diffable. This is the opposite of
-    /// girpr, which deliberately passes `0.5` for RNG de-synchronization.
+    /// `jitter = 0.0` is **jitter: None**: `next_delay` returns the current
+    /// interval exactly and draws nothing, so the schedule — and every
+    /// artifact derived from a capture — stays deterministic and diffable.
+    /// This is the opposite of girpr, which deliberately passes `0.5` for RNG
+    /// de-synchronization.
     pub fn backoff(&self) -> DelaySequence {
         Schedule::exponential(Self::BASE_DELAY, 2.0, 0.0, Self::MAX_DELAY).build()
     }

@@ -24,10 +24,11 @@ use girpr_retry::{
 
 /// What waits between attempts.
 ///
-/// [`BackoffPolicy::real`] is production: `backoff`'s exponential schedule with
-/// ±50 % jitter, so loops that start together de-synchronise through the random
-/// spread instead of through a deterministic salt. [`BackoffPolicy::none`] is
-/// for tests that count attempts rather than durations. Both the schedule and
+/// [`BackoffPolicy::real`] is production: the shared leaf's exponential
+/// schedule with ±50 % jitter, so loops that start together de-synchronise
+/// through the random spread instead of through a deterministic salt.
+/// [`BackoffPolicy::none`] is for tests that count attempts rather than
+/// durations. Both the schedule and
 /// the sleeper come from the shared leaf; this program only chooses the jitter
 /// and the zero-wait mode.
 #[derive(Clone, Debug)]

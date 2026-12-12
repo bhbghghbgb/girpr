@@ -13,10 +13,9 @@ path = "src/lib.rs"
 workspace = true
 
 [dependencies]
-# Only the stateful delay sequence (`ExponentialBackoffBuilder`/`Zero` and the
-# `Backoff` trait) is used from this crate, and no clock feature, so the leaf
-# adds nothing to a program's runtime surface beyond the `time` feature below.
-backoff = { workspace = true }
+# The exponential delay sequence is spelled out in this leaf (see
+# `src/lib.rs`), so the only runtime surface it adds is the `time` feature
+# below.
 # `RealSleep` yields the current worker through `tokio::time::sleep` instead of
 # blocking it for the whole backoff. Nothing in the leaf needs timers paused or
 # advanced, so only the `time` feature is requested.

@@ -59,7 +59,6 @@ edition = "2024"
 anyhow = "1.0.105"
 assert_cmd = "2.2.2"
 axum = { version = "0.8.9", default-features = false }
-backoff = "0.4"
 base64 = "0.23.1"
 bitflags = "=2.13.2"
 brotli = "9.1.3"

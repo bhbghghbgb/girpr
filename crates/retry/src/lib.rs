@@ -26,10 +26,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
-
-use backoff::ExponentialBackoffBuilder;
-use backoff::backoff::{Backoff, Stop, Zero};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod driver;
 
@@ -83,7 +80,7 @@ pub fn retry_after_delay(header: Option<&str>, max: Duration) -> Option<Duration
 
 /// A caller-parameterised schedule for the waits between attempts.
 ///
-/// A fresh [`DelaySequence`] is built per loop: a `backoff` policy is stateful,
+/// A fresh [`DelaySequence`] is built per loop: a delay sequence is stateful,
 /// and loops can run concurrently, so the schedule itself holds no delay state.
 #[derive(Clone, Debug)]
 pub struct Schedule {
@@ -112,7 +109,7 @@ enum ScheduleKind {
 /// zero-wait hot loop (or, for a negative factor, jump about unpredictably) —
 /// is treated as `1.0`: a constant delay at the base, still clamped at the
 /// cap. The constructor is infallible, so nonsense degrades to that safest
-/// reading rather than reaching the backoff engine unexamined.
+/// reading rather than being fed to the delay sequence unexamined.
 fn sane_factor(factor: f64) -> f64 {
     if factor.is_finite() && factor >= 1.0 {
         factor
@@ -175,8 +172,8 @@ impl Schedule {
     ///
     /// The ended answer is part of the delay contract ([`DelaySequence::next_delay`]),
     /// so it is constructible here rather than only reachable inside the
-    /// backoff engine. A driver confronted with it stops retrying instead of
-    /// spinning on immediate retries.
+    /// sequence arithmetic. A driver confronted with it stops retrying instead
+    /// of spinning on immediate retries.
     pub fn ended() -> Self {
         Self {
             base_delay: Duration::ZERO,
@@ -189,21 +186,22 @@ impl Schedule {
 
     /// The stateful delay sequence for one retry loop.
     pub fn build(&self) -> DelaySequence {
+        // The caller bounds attempts, so no sequence carries a wall-clock
+        // cutoff: one would add a second bound and a source of
+        // nondeterminism for an injected sleeper that need not advance real
+        // time at all. An exponential sequence therefore never ends.
         match self.kind {
-            ScheduleKind::Zero => DelaySequence(Box::new(Zero {})),
-            ScheduleKind::Ended => DelaySequence(Box::new(Stop {})),
-            ScheduleKind::Exponential => DelaySequence(Box::new(
-                ExponentialBackoffBuilder::new()
-                    .with_initial_interval(self.base_delay)
-                    .with_multiplier(self.factor)
-                    .with_randomization_factor(self.jitter)
-                    .with_max_interval(self.cap)
-                    // The caller bounds attempts. A wall-clock cutoff would add a
-                    // second bound and a source of nondeterminism for an injected
-                    // sleeper that need not advance real time at all.
-                    .with_max_elapsed_time(None)
-                    .build(),
-            )),
+            ScheduleKind::Zero => DelaySequence(Sequence::Zero),
+            ScheduleKind::Ended => DelaySequence(Sequence::Ended),
+            ScheduleKind::Exponential => DelaySequence(Sequence::Exponential(ExponentialDelay {
+                current: self.base_delay,
+                multiplier: self.factor,
+                jitter: self.jitter,
+                cap: self.cap,
+                // A zero-width jitter never draws, so only a jittered
+                // sequence needs a seed.
+                rng_state: if self.jitter == 0.0 { 0 } else { fresh_seed() },
+            })),
         }
     }
 }
@@ -211,9 +209,126 @@ impl Schedule {
 /// The stateful view of a [`Schedule`] inside one retry loop.
 ///
 /// Callers get the next delay through [`DelaySequence::next_delay`] and need no
-/// knowledge of `backoff` or its `Backoff` trait, so the dependency stays in
-/// this leaf.
-pub struct DelaySequence(Box<dyn Backoff + Send>);
+/// knowledge of how the sequence advances its current interval or spreads it
+/// by jitter, so that arithmetic stays in this leaf.
+pub struct DelaySequence(Sequence);
+
+/// Which delay sequence a [`DelaySequence`] is.
+enum Sequence {
+    /// Never waits: every delay is exactly zero.
+    Zero,
+    /// Already ended: every delay query answers `None`.
+    Ended,
+    /// The exponential sequence.
+    Exponential(ExponentialDelay),
+}
+
+/// One exponential sequence: the current interval, how it grows, how far
+/// jitter spreads it, and the state of the small generator that draws the
+/// jitter.
+struct ExponentialDelay {
+    /// The interval the next delay is spread from. Advances (before jitter)
+    /// to the next interval after every delay, clamped at `cap`.
+    current: Duration,
+    multiplier: f64,
+    jitter: f64,
+    cap: Duration,
+    /// Counter-generator state; see [`ExponentialDelay::random_unit`].
+    rng_state: u64,
+}
+
+impl ExponentialDelay {
+    fn next_delay(&mut self) -> Duration {
+        // Jitter spreads the *current* interval; the interval then advances
+        // from that same un-jittered value, so a lucky or unlucky draw never
+        // shifts the steps that follow. A zero jitter is exact and draws
+        // nothing: the spread would be zero-width either way.
+        let delay = if self.jitter == 0.0 {
+            self.current
+        } else {
+            jittered_interval(self.current, self.jitter, self.random_unit())
+        };
+        self.current = advanced_interval(self.current, self.multiplier, self.cap);
+        delay
+    }
+
+    /// The next uniform draw in `[0.0, 1.0)`, from a counter generator
+    /// seeded once per sequence (see [`fresh_seed`]): the state advances by
+    /// the golden-gamma constant and passes through [`mix64`], a bijection,
+    /// so the sequence runs the full `2^64` period without repeating a draw.
+    /// Jitter only has to de-synchronise loops that start together, so a
+    /// fast non-cryptographic generator is enough; the 53-bit conversion
+    /// matches the granularity a `f64` draw usually carries.
+    fn random_unit(&mut self) -> f64 {
+        self.rng_state = self.rng_state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        (mix64(self.rng_state) >> 11) as f64 * (1.0 / 9_007_199_254_740_992.0)
+    }
+}
+
+/// Spread `current` by ±`jitter`: a uniform draw lands in
+/// `[current * (1 - jitter), current * (1 + jitter)]`, computed in
+/// nanoseconds — the endpoints included by way of the `+ 1.0`, then
+/// truncated to whole nanoseconds. The cap bounds `current`, never this
+/// spread result, so a jittered delay may exceed the cap by up to the
+/// jitter factor.
+fn jittered_interval(current: Duration, jitter: f64, random: f64) -> Duration {
+    let current_nanos = duration_to_nanos(current);
+    let delta = jitter * current_nanos;
+    let min_interval = current_nanos - delta;
+    let diff = 2.0 * delta;
+    nanos_to_duration(min_interval + random * (diff + 1.0))
+}
+
+/// The interval after `current`: `current * multiplier`, or `cap` once the
+/// next step would reach or pass it. Comparing against `cap / multiplier`
+/// keeps the choice overflow-safe: a current interval already at that
+/// threshold lands exactly on the cap instead of multiplying past it.
+fn advanced_interval(current: Duration, multiplier: f64, cap: Duration) -> Duration {
+    if duration_to_nanos(current) >= duration_to_nanos(cap) / multiplier {
+        cap
+    } else {
+        nanos_to_duration(duration_to_nanos(current) * multiplier)
+    }
+}
+
+fn duration_to_nanos(d: Duration) -> f64 {
+    d.as_secs() as f64 * 1_000_000_000.0 + f64::from(d.subsec_nanos())
+}
+
+fn nanos_to_duration(nanos: f64) -> Duration {
+    let secs = nanos / 1_000_000_000.0;
+    let nanos = nanos as u64 % 1_000_000_000;
+    Duration::new(secs as u64, nanos as u32)
+}
+
+/// The Murmur3 `fmix64` finaliser: a strong avalanche for one `u64`, used
+/// both to seed the generator and to stir each step of it.
+fn mix64(mut x: u64) -> u64 {
+    x ^= x >> 33;
+    x = x.wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+    x ^= x >> 33;
+    x = x.wrapping_mul(0xC4CE_B9FE_1A85_EC53);
+    x ^= x >> 33;
+    x
+}
+
+/// A seed for one jittered sequence, mixed from the current time, this
+/// process, and a process-wide counter. The counter is what separates
+/// sequences built back to back at the same instant: after mixing, nearby
+/// counter values produce unrelated generators, so loops that start together
+/// still draw unrelated jitter instead of moving in lockstep.
+fn fresh_seed() -> u64 {
+    static NEXT_SEED: AtomicU64 = AtomicU64::new(0);
+    let sequence = NEXT_SEED.fetch_add(1, Ordering::Relaxed);
+    let now_nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| (d.as_nanos() as u64) ^ ((d.as_nanos() >> 64) as u64));
+    mix64(
+        now_nanos
+            ^ u64::from(std::process::id()).rotate_left(32)
+            ^ mix64(sequence.wrapping_add(0x9E37_79B9_7F4A_7C15)),
+    )
+}
 
 impl DelaySequence {
     /// The delay before the next attempt. `None` means the schedule has ended.
@@ -225,7 +340,11 @@ impl DelaySequence {
     /// its last error — the shared driver does exactly that — rather than
     /// treating the ended schedule as a zero wait and spinning.
     pub fn next_delay(&mut self) -> Option<Duration> {
-        self.0.next_backoff()
+        match &mut self.0 {
+            Sequence::Zero => Some(Duration::ZERO),
+            Sequence::Ended => None,
+            Sequence::Exponential(state) => Some(state.next_delay()),
+        }
     }
 }
 
@@ -529,7 +648,7 @@ mod tests {
                 let cap = Duration::from_secs(10);
                 let mut delays =
                     Schedule::exponential(Duration::from_secs(1), 2.0, 0.5, cap).build();
-                // `backoff` spreads the *current* interval, which doubles
+                // Jitter spreads the *current* interval, which doubles
                 // each call up to the cap; the jitter is ±50 % of that
                 // interval, not of the base.
                 let mut current = Duration::from_secs(1);
@@ -545,6 +664,41 @@ mod tests {
                     };
                 }
             }),
+            (
+                "jittered_sequences_built_together_do_not_move_in_lockstep",
+                &|| {
+                    // Two sequences built back to back are the de-synchronisation
+                    // case jitter exists for: they must not draw the same delays.
+                    // Each sequence also varies its own delays rather than
+                    // repeating one draw.
+                    let build = || {
+                        Schedule::exponential(
+                            Duration::from_secs(1),
+                            2.0,
+                            0.5,
+                            Duration::from_secs(10),
+                        )
+                        .build()
+                    };
+                    let collect = |delays: &mut DelaySequence| {
+                        (0..16)
+                            .map(|_| delays.next_delay().expect("no elapsed-time cap"))
+                            .collect::<Vec<_>>()
+                    };
+                    let mut first = build();
+                    let mut second = build();
+                    let first_delays = collect(&mut first);
+                    let second_delays = collect(&mut second);
+                    assert_ne!(
+                        first_delays, second_delays,
+                        "loops that start together de-synchronise: {first_delays:?} vs {second_delays:?}"
+                    );
+                    assert!(
+                        first_delays.windows(2).any(|w| w[0] != w[1]),
+                        "one sequence draws varying jitter: {first_delays:?}"
+                    );
+                },
+            ),
             ("zero_schedule_never_waits", &|| {
                 let mut delays = Schedule::zero().build();
                 for _ in 0..8 {
@@ -615,8 +769,9 @@ mod tests {
     }
 
     /// Nonsense schedule numbers normalise to the safest honest reading
-    /// instead of reaching the backoff engine: a non-finite or sub-`1.0`
-    /// factor is a constant delay (never a shrink to a zero-wait hot loop),
+    /// instead of being fed to the delay sequence unexamined: a non-finite
+    /// or sub-`1.0` factor is a constant delay (never a shrink to a
+    /// zero-wait hot loop),
     /// NaN/negative jitter is exact, and jitter past ±100 % clamps to ±100 %.
     #[test]
     fn nonsense_schedule_numbers_degrade_to_safe_delays() {
