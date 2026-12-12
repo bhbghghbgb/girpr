@@ -375,9 +375,10 @@ processes.
 ### 4.7 The request log is not optional, and it is the primary source
 
 The keeper for the log itself is `Hit`'s doc in
-`app/test-fixtures/src/artifact_server.rs`: a `Mutex<Vec<Hit>>` (kind,
-id, `<build_id>` segment) recorded before each response is written —
-not `SUMMARY`, not the trace log — compared against the patchmap's
+`app/test-fixtures/src/artifact_server.rs` (its serve handlers record
+each hit before the response is written): a `Mutex<Vec<Hit>>` (kind,
+id, `<build_id>` segment) — not `SUMMARY`, not the trace log — compared
+against the patchmap's
 `plan[]` verdicts, with `must_not_fetch` carried but not the assertion's
 source (§7). A forbidden-set mechanism (answering such a request with a
 manufactured 404) would blur the two failure modes; the log alone is
@@ -385,8 +386,9 @@ the mechanism.
 
 `--log-file` is the operator's fallback, kept here because it spans the
 product's trace lines and the driver's files: `chunk downloaded
-chunk=<id>` means the origin was asked and served the chunk (streamed
-NOTE in `app/fetch/src/sophon/stream.rs` — emitted before decoding, with
+chunk=<id>` means the origin was asked and served the chunk (the NOTE
+at that emit in `app/fetch/src/sophon/stream.rs` — emitted before
+decoding, with
 the byte count on the later `chunk decoded` line), `no local reuse
 candidate -> download` is the decision before the fetch, and a reused
 chunk is logged too, so match the download record, never the bare id
