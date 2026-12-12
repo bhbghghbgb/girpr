@@ -27,7 +27,7 @@ the research report; both are deleted at the end.
 
 | # | Task | Status | Note |
 |---|---|---|---|
-| 1 | [T01](tasks/T01-structure-citation-index.md) | pending review | |
+| 1 | [T01](tasks/T01-structure-citation-index.md) | done | CP1 review: sound as landed |
 | 2 | [T02](tasks/T02-girpr-readme-split.md) | todo | |
 | 3 | [T03](tasks/T03-girpr-single-owner-dedup.md) | todo | |
 | 4 | [T04](tasks/T04-girpr-asbuilt-specs.md) | todo | |
@@ -52,7 +52,7 @@ the research report; both are deleted at the end.
 
 | Checkpoint | Tasks | Status |
 |---|---|---|
-| 1 — structure/citation decision (alone) | T01 | todo |
+| 1 — structure/citation decision (alone) | T01 | done |
 | 2 — girpr README split (alone) | T02 | todo |
 | 3 — girpr single-owner dedup | T03 | todo |
 | 4 — as-built specs 03/04 (alone) | T04 | todo |
@@ -91,17 +91,28 @@ dispositions are set only by checkpoint review or triage. Format:
 `- [follow-up] <one-line technical suggestion> (from: <task/checkpoint id>; disposition: unevaluated | accepted | rejected | deferred — <one-line reason>)`.
 Triage batches accepted items before any is implemented; it may also delete
 follow-ups to prevent run-away.
-- [follow-up] Final polish retire the docs index transition paragraph and current-vs-ratified-home column once all moves land (from: T01; disposition: unevaluated).
-- [follow-up] Each move commit updates inbound anchors, including the runtime-read spec path in the capture emit selfcheck, and runs that consumer's checks (from: T01; disposition: unevaluated).
-- [follow-up] Add a root-README pointer to the docs index during the README split (from: T01; disposition: unevaluated).
-- [follow-up] Evidence doc's successor should point to the index-owned citation rule rather than restating it (from: T01; disposition: unevaluated).
+- [follow-up] Final polish retire the docs index transition paragraph and current-vs-ratified-home column once all moves land (from: T01; disposition: accepted — final polish, once moves land).
+- [follow-up] Each move commit updates inbound anchors, including the runtime-read spec path in the capture emit selfcheck, and runs that consumer's checks (from: T01; disposition: accepted — already mandated by the ratified anchor rule; fold into each move task's consumer check).
+- [follow-up] Add a root-README pointer to the docs index during the README split (from: T01; disposition: accepted — during the README split).
+- [follow-up] Evidence doc's successor should point to the index-owned citation rule rather than restating it (from: T01; disposition: accepted — single-owner pointer in the evidence successor task).
+- [follow-up] Final polish add the bundle-differ manual to the layout diagram/manuals prose and harmonize the index Home/Ratified-home column headers (from: CP1; disposition: unevaluated).
 
 ## Persistent notes
 
-- Ratified target layout + citation rule: recorded here when T01's review
-  lands (later tasks follow it; they do not re-decide it).
-- Old->new path/anchor mapping while moves are in flight: recorded here,
-  removed when T19/T20 close the migration.
+- Ratified target layout + citation rule: landed in the docs index
+  (`docs/README.md`), which owns the layout, naming, citation, and anchor
+  rules in full — later tasks follow it and do not re-decide it; documents
+  point there instead of restating. In substance: manuals beside binary
+  code, developer docs grouped per project with de-numbered kebab-case
+  slugs (reading order lives in the index only), frozen research whole-tree
+  under the archive home, library crates keep header+manifest docs;
+  reference-project evidence claims always pinned hash + line + GitHub
+  link, own code by symbol + targeted lookup. Watchpoint for the README
+  split: the machine-contracts receiver scope stays under the landed
+  "generated values are owned by generating code" clause.
+- Old->new path/anchor mapping while moves are in flight: carried by the
+  docs index tables (current location vs ratified home) until T19/T20
+  close the migration.
 - Blocked questions: none yet. A blocked question is written here in plain
   text and surfaced to the user; do not guess around it.
 - Sweep leftovers, skip/revert reasons, premise corrections a session
