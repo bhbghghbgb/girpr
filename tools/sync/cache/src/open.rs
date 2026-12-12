@@ -142,9 +142,7 @@ pub enum CacheOpen {
     /// `girpr-cache-backup-<ts>` before opening, and `retain` says how many
     /// siblings of each prefix are kept beside it — `None` keeps them all.
     ///
-    /// The bound is about the **folder**, not about this open: it is applied
-    /// whether or not a copy was made, so a folder with no cache and an open
-    /// that copies nothing aside are bounded just the same. It is applied
+    /// See `retain::retain_copies` for the bound itself; this open applies it
     /// once the cache is open, so it runs under the cache's sidecar lock.
     ReadWrite {
         ignore_cache: bool,
@@ -169,15 +167,8 @@ pub enum CacheOpen {
 /// force a rebuild. A corrupt cache is a hard error; the message points at
 /// `--ignore-cache`.
 ///
-/// A read/write open applies the **bound** it was given to the folder the
-/// cache lives in: the oldest siblings of each prefix are removed until the
-/// folder holds `retain` of them, and so is any copy a live run is still
-/// using — so the folder can hold more than `retain` while one is, and the
-/// copy the bound takes in its place can be one of the newest. The bound is
-/// about the folder rather than about the copy this open made, so it holds
-/// for a folder whose cache is absent and for an open that copies nothing
-/// aside — the copies already sitting beside a folder are the ones the bound
-/// is about.
+/// A read/write open applies the **bound** it was given; see
+/// `retain::retain_copies` for what the bound keeps and takes.
 ///
 /// The bound runs **after** the cache is open, and the open holds the cache's
 /// sidecar lock until the run is done with it. That is what makes
