@@ -37,7 +37,7 @@ machine rather than the code.
 
 **Entry points.** This table is an index of module boundaries and their
 defining symbols, not a count or a contract: find a symbol with a targeted
-search and read the owning crate for its current surface.
+search and read the owning crate for its current surface. The dev-tool roots (`tools/sync/`, `tools/capture/`) are not rows: their own READMEs and crate docs hold their module maps, and only their split-out leaves appear here.
 
 | File | Owns | Key symbols |
 |---|---|---|
@@ -922,210 +922,35 @@ plane always carries each string value as a quoted string.
 
 ## Logging
 
-One policy, declared directly by this binary and two dev tools (`gircap`,
-`girsync`). It lives in `crates/log/` and is the only *policy* they share that
-ships; `girsync-cache-json` has no direct `girpr-log` dependency and reaches the
-leaf only through `girpr-cli`'s usage-error shim. It is a logic-free leaf, as is
-`crates/report-core/`, which owns the ordered record container, the JSON writer
-and the log-then-write emit sink used by all of them: each tool keeps its own key
-order, event placement, value types, escaping and boolean spelling, so no report
-format is shared.
-`crates/time/` supplies the named UTC timestamp
-formats used to stamp file names, ids, request logs and lock bodies: the compact
-sortable stamp, two RFC 3339 spellings and chrono's default, each kept distinct
-and byte-pinned; callers pass the instant, so no stamping policy crosses between
-the programs. `crates/digest/` supplies hex spelling and
-fixed-width digest mechanics to this binary, `gircap`
-and `cache-json`, and `crates/fs-names/`, which supplies the Windows path-name and
-canonical-path mechanics — device names, trailing dot/space, ASCII case fold,
-forward slash and verbatim-free canonicalization — to this binary, `gircap` and
-`girsync`; each caller passes its own reserved set and rule flags, so no program
-rule is shared. `crates/path-shape/` supplies the lexical relative-path shape
-validator to this binary and `gircap`: the component checks and their order are
-shared, while each caller passes its own normalization policy and device rule
-and maps a reason to its own error wording and, where it publishes one, its own
-byte-stable refusal identifier. The repair's `./` cleanup spelling and the
-capture's published rule IDs stay with their callers. `crates/retry/` supplies the
-retry schedule factory, injectable sleep driver and policy-free attempt loop
-to this binary and `gircap`; each passes its own delay, jitter and cap and
-keeps its own answer classification and error wording, so neither retry
-policy is shared. `crates/cli/` supplies the clap-error to usage-code mapping
-to this binary, `gircap`, `girsync` and `cache-json` — help/version map to `0`
-and every other error to the usage code each caller passes in — and the exit-table
-generation mechanism to this binary and `gircap`: the enum/`ALL`/code/pin pattern
-is shared, but each supplies its own codes, meanings and helper methods, so no
-exit code or exit table is shared. It also supplies pure inclusive-range facts
-for numeric CLI values to this binary, `gircap` and `girsync`: below-min/above-max/
-in-range plus the offending value only, with each caller passing its own bounds
-and mapping a fact to its own error wording and exit class — `bail!` here, a
-`UsageError` exiting 1 in capture, and girsync's deliberate zero-refusal exiting 3
-rather than clap's parse-error 2 — so no message, exit code or range constant is
-shared. `crates/audio-language/` supplies the lower + `_`→`-` token
-primitive and the code/display-name pairs to this binary and `gircap`;
-each passes its own case-folding flavour and keeps its own alias map, `none`
-sentinel and validation, so no audio policy is shared. `app/audio/` holds
-this binary's audio scan-file read/write and effective-selection policy; the
-repair code depends on it directly under a module alias, so an edit to repair,
-report or CLI leaves it cached for the narrow test targets that link it
-without this facade. `crates/proto/` supplies
-the Sophon protobuf wire types to this binary and `gircap` — the messages,
-their tags, the misspelled `chuncks` and opaque tag 6, and the shared
-pre-decode walk counting file and chunk entries against shared caps before
-either allocates a struct per entry, so both decode one byte layout; each
-keeps its own decode boundary, dump format, validation and normalisation,
-and words the walk's refusal in its own idiom, so no program logic is shared. `crates/chunk-identity/` supplies
-the chunk-identity value types to this binary and `gircap` — an owned
-digest/length key, a borrowed view that allocates nothing per comparison and a
-case-insensitive parse, plus the digest-lowercasing rule a caller applies at
-its own decode boundary; each keeps its own index, collision policy, first-match
-order and published bytes, so no selection rule is shared. `crates/chunk-cost/`
-supplies the saturating download-projection fold to this binary and `gircap` —
-both callers pass one `(compressed_size, downloads)` entry per candidate chunk
-and the leaf only sums the marked sizes, so the `PLAN` total, the
-`SUMMARY plan_download_bytes` key and the capture's projected bytes stay one
-figure; each keeps its own selection, reuse decision and published bytes.
-`app/chunk-verify/` owns the chunk-verification mechanics shared by the
-`--scan` pass and the in-place writer: the verdict a scan produces (including
-the `modified` timestamp the reuse guard checks), the range/owner remap that
-turns per-range answers into per-chunk verdicts and back, and the verify pass
-that re-derives the finished file from a fresh read. Both consumers depend on
-the leaf directly, so neither `file` nor `scan` owns those types and the two
-remap directions cannot drift; the coarse-MTIME guard stays with the writer
-because it reads the plan and the scan report together. The leaf depends only
-on the wire chunk and hash/scan leaves and re-exports nothing from the binary.
-`app/repair-policy/` owns the write-mode values and the one rule that
-resolves them. The in-place writer, the disk estimate's injected-target seam
-and the download estimate all consume that rule directly, so neither `file`
-nor `scan` owns the mode decision and the two estimates cannot disagree with
-the writer about which path a file takes. It re-exports nothing from the
-binary and depends only on the optional clap `ValueEnum` derive.
-`app/repair-plan/` owns the values the plan half decides over: the work list
-(`RepairPlan`/`PlannedFile`/`Layout`), the cleanup-plan values (`PurgePlan`/
-`PurgeKeys`), the path scope, and the download estimate and `SUMMARY` figures
-derived from them. Putting both plans and the selector in one leaf breaks the
-old `scope ↔ plan/limits` back-edge: the ceiling predicates and the `PLAN`
-renderer consume the leaf directly, and the plan modules no longer import the
-scope tier. The "an `--include` selected nothing" rule and its typed diagnosis
-live here too; this binary keeps the usage-error mapping, the fetch, the purge
-walk, the publish and every emitted byte, so no report key, wording or flag
-condition moves. `RepairPlan::filter` gives a later fast-resume run a view of
-the verified subset without changing the full plan, which still answers
-`plan_file_count` / `plan_files=`, purge keeps and publishing; the all-in
-`SUMMARY` / `PROGRESS total` is assembled in `run_units` from the dispatched unit
-list. It re-exports nothing from the binary.
-`crates/model/` supplies the region
-identity, ids, channel tuples and base URLs to this binary and `gircap`; each
-keeps its own resolve policy, override seam and URL builders, so no region
-policy is shared. `crates/filter/` supplies the shared `--include`/`--exclude`
-glob-filter rules to this binary and `girsync`, pinning one glob version and one
-set of matching rules for both. `crates/util-path/`, `app/util-hash/` and
-`crates/util-ini/` hold the low-level
-containment, atomic-publish, scan/digest and config.ini mechanics. They
-are separate leaves: the repair, report, fetch, audio and CLI code depend only
-on the ones they use, so an edit to one leaf leaves the others cached.
-`app/report/` holds this binary's run counters, record data plane, every
-stdout line and the phase timer. It also owns the mutually recursive
-`Summary`/`Meter`/`StoppedBy` group, so the old `report::summary` ↔
-`repair::scope::ledger` cycle is inside one crate; the repair code and the
-binary depend on it directly, so an edit to repair leaves it cached. It reuses
-`crates/report-core/` for the ordered record container, the JSON writer and the
-emit sink, and keeps this binary's event-first order, unsigned counts and 1/0
-flags distinct from the other report planes.
+The shared log policy — where the file goes, how loud each sink is, the
+environment seams and the failure mode — is declared once in
+[`crates/log/src/plan.rs`](crates/log/src/plan.rs) (crate intro in
+[`crates/log/src/lib.rs`](crates/log/src/lib.rs)) and shared by `girpr`,
+`gircap` and `girsync`; `girsync-cache-json` reaches it only through
+`girpr-cli`'s usage-error shim. This binary's console/file layers and their
+worker are in [`src/logging.rs`](src/logging.rs). Leaf boundaries are not
+restated here: the entry-point table above is the module map, and each
+leaf's header states what it owns and what stays with its caller.
 
-`app/fetch/` holds this binary's HYP client, Sophon manifest fetch,
-chunk streaming, manifest filter, local chunk map and attempt loop; the repair
-code depends on it directly, so an edit to the repair, report or CLI leaves the
-whole reqwest/zstd/prost tree cached. It reuses `crates/proto/` for the wire
-types and keeps the original `chuncks` / opaque-tag-6 spellings. An interface
-seam in the report plane takes scalar provenance values, so the report does not
-depend on the fetch crate. `tools/capture/http/` holds gircap's own logic-free
-HTTP mechanics — the reqwest transport, the retrying fetcher, the request log and
-the error-body budget; gircap depends on it directly, so an edit to its
-emit/blobs/manifest subsystems leaves the whole reqwest tree cached. It
-owns no program policy: exit codes, tag probing, negative-probe inputs, region
-resolution and artifact writing stay in gircap, behind a narrow digesting-file
-trait and a fixed `User-Agent` value, so no capture logic crosses the boundary.
-`tools/capture/hash/` holds gircap's own logic-free digest/zstd mechanics — the
-one-pass and one-shot digests, hex spelling, the gzip rule and the bounded zstd
-decode/measure helpers; gircap depends on it directly, so an edit to its
-emit/blobs/manifest subsystems leaves the native zstd tree cached. It owns no
-program policy: the gzip threshold, the decompressed-byte ceiling, every call
-site and all artifact bytes stay in gircap, behind the shared `girpr-digest`
-leaf, so no capture logic crosses the boundary. `tools/sync/cache/` holds
-girsync's redb hash cache: the schema, the
-positional `postcard` codec, the open/backup/publish protocol and the digest
-vocabulary that codec stores. `girsync` consumes it directly under a module
-alias, and the NDJSON converter names it directly too, so an
-edit to a planner, command or other girsync subsystem leaves the cache and its
-`redb`/`postcard`/`tempfile` tree cached; the cache wire format is pinned by
-literal-byte tests. `app/fast-resume/` holds girpr's own session record in the
-same mechanics — a redb `meta`/`files` schema, a `FMT_V2` postcard codec with a
-literal-byte pin, two version gates, a fail-fast sidecar lock and durable
-batched writes through `StateWrite`. The facade reaches it directly, so an edit
-to repair, CLI or report leaves the native `redb`/`postcard` tree cached; no
-CLI flag, API client or repair path crosses into the leaf.
-`app/lock/` holds this binary's single-writer
-run lock — the OS advisory lock at the install root and the no-follow body guard; the
-repair and the lock-only integration tests depend on it directly, while the dev
-tools never take it, so a repair edit leaves the lock cached. All share the
-test-only scratch-directory policy in `crates/tempdir/`, whose `test_support`
-holds only program-free
-fixtures. The girsync-specific fixtures (option/cache/planner builders) live in
-`tools/sync/test-support/` and are taken only by `girsync` itself — so a scratch directory never drags girsync
-into the repair binary's or `gircap`'s test builds. girsync's own acyclic
-production leaves — the rw limiter, the include/exclude filter policy, the link
-classifier and the hardlink facts — live in `tools/sync/leaves/` and are taken
-directly by `girsync` and its own integration tests, so an edit to a planner or
-command leaves them cached; it is girsync-only and shares no program policy.
-This package's integration
-fixtures — the offline HYP/Sophon mock, the manifest/chunk builders and
-the run-lock cleanup — live in `app/test-fixtures/`, reached through thin
-shims under `tests/common/`; the crate borrows only narrow leaves, never the
-repair facade, so a repair edit leaves the mock cached. The facade-coupled run
-glue that builds a `RunCtx` and drives the pipeline lives in
-`app/test-support/`, and gircap's independent mock lives in the gircap-only
-`tools/capture/test-support/`; both are reached through thin per-binary shims so
-each compiles once instead of being inlined into every test binary. None of the
-shared crates carries a program's flags, exit-code values or published shapes.
+Operator contract (the flag table above gives the same facts row by row):
 
-- **A release build always writes a log file; a debug build writes one only when
-  it is asked to.** A release build's default is
-  `<exe-dir>/logs/<project>_<timestamp>.log` — `logs/girpr_….log` here. A
-  debug build writes no file by default: it is the build a developer and a
-  test suite run, and a file per run in a directory nobody reads is a
-  directory that grows by one file per run, forever. `--no-log-file` turns the
-  file off in any build.
-- **Where it goes.** When a file is wanted, its path comes from `--log-file`,
-  else `GIRPR_LOG_FILE`, else the default: the flag beats the environment
-  because the flag was typed by the person running the tool and an environment
-  variable is whatever the shell happened to export. `--no-log-file` and
-  `--log-file` are mutually exclusive at the CLI: they say opposite things
-  about the same file, so naming both is a usage error (exit `1`) rather than
-  one of them silently winning. `--no-log-file` means no file at all in any
-  build; the underlying shared log plan in `crates/log/` owns this precedence
-  for callers that are not the CLI.
-- **Separate levels for the console and the file.** `--log-level` is the **console's** (`info` by
-  default); `--log-file-level` is the **file's** (`debug` in a debug build, `info` in
-  a release build, or `GIRPR_LOG_FILE_LEVEL`). They are separate because they answer separate
-  questions: the console is for the person watching the run, the file is for
-  the person reading it afterwards.
-- **`RUST_LOG` adds to the console; it does not replace it.** The console's
-  spec is this program's own directive (`girpr=info`) with `RUST_LOG`'s
-  directives in front of it, so `RUST_LOG=reqwest=debug` turns up `reqwest`
-  beside the program's own events, and cannot silence the program — and cannot
-  change *its* level either, because `--log-level` is what the person running
-  the tool typed.
-- **A log file that cannot be opened is a warning, never a failure.** A run
-  must not end differently because of where it was asked to log.
-- **The file is written by a background worker, not streamed in real time.**
-  Its writer queues records for a worker thread, and `flush_log` drains that
-  queue on every exit path the binary controls (the normal exit and the handled
-  fatal/usage paths). An external `tail -f` can therefore lag by the queued
-  records; the file is the durable record of the run, not a live feed, and an
+- `--log-level` defaults to `info` (console); `--log-file-level` defaults to
+  `debug` in a debug build and `info` in a release build, or
+  `GIRPR_LOG_FILE_LEVEL` when the flag is absent.
+- A release build writes `<exe-dir>/logs/girpr_<timestamp>.log` by default; a
+  debug build writes a file only when `--log-file` / `GIRPR_LOG_FILE` names
+  one. `--no-log-file` turns it off in any build; naming both it and
+  `--log-file` is a usage error (exit `1`).
+- `RUST_LOG` adds directives to the console filter; it cannot change this
+  program's own level, which `--log-level` owns.
+- A log file that cannot be opened is a warning on stderr, never a failure.
+- The file is written by a background worker: `flush_log` drains it on the
+  exit paths the binary controls, so an external `tail -f` can lag and an
   exit that skips the flush (such as `kill -9`) can lose the tail.
-- The **format** is not shared: this binary writes a human-readable text log,
-  meant to be read with `grep 'path=<file>'`; the dev tools write JSON
-  lines, meant to be parsed.
+- Third-party `log`-crate records are not forwarded into this binary's
+  tracing file or console in girpr builds.
+- The format is this binary's own: human-readable text, read with
+  `grep 'path=<file>'`; the dev tools write JSON lines.
 
 ## Testing (offline by construction)
 
