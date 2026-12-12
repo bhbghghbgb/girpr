@@ -44,7 +44,7 @@ For `girpr` itself, the contracts behind this manual live in
 [fast resume](docs/girpr/fast-resume.md) (the session-record format) and
 [development](docs/girpr/development.md) (entry-point map and testing
 mechanics); the derived visual flow is the
-[repair-flow atlas](REPAIR_FLOW.md).
+[repair-flow atlas](docs/girpr/repair-flow.md).
 
 ## Requirements and build
 

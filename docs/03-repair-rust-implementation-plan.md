@@ -49,7 +49,7 @@ chunk fetches. The algorithm is [`docs/girpr/repair-chunk-spec.md`](girpr/repair
 
 [machine contracts](girpr/machine-contracts.md) owns the numeric exit-code
 assignment and the record stream; this document needs only the control-flow
-split, drawn in [`REPAIR_FLOW.md`](../REPAIR_FLOW.md) §2 ("L0 — Exit-code
+split, drawn in [`repair-flow.md`](girpr/repair-flow.md) §2 ("L0 — Exit-code
 decision map"): fatal errors carry their class via `config::RunFailure` at the
 raise site (`Err` → `FATAL` only, no `SUMMARY`); per-file verify failures are
 counted instead (`Ok(summary, 3)` with `SUMMARY`, post-phase skipped so
@@ -84,7 +84,7 @@ code").
 Concurrency: the bounded unit window, the in-file tiers, the streamed decode and
 the retry backoff are specified in [`docs/girpr/repair-chunk-spec.md`](girpr/repair-chunk-spec.md) §Step 6
 (with Steps 3–4 for the manifest and plan-time gates) and drawn in
-[`REPAIR_FLOW.md`](../REPAIR_FLOW.md) §15–§18. The one sizing fact kept here is
+[`repair-flow.md`](girpr/repair-flow.md) §15–§18. The one sizing fact kept here is
 the single `reqwest::Client` per-host idle cap, sized for
 `jobs × chunk_window` (`chunk_host_idle_cap`, `DEFAULT_MAX_IDLE_PER_HOST` in
 `app/fetch/src/hyp.rs` and `src/repair/file/mod.rs`).

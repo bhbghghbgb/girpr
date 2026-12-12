@@ -23,7 +23,7 @@ tools' split-out leaves, and the test roots. The dev-tool roots
 docs hold their module maps, and only their split-out leaves appear here.
 Phase glue — how the plan and execute halves sequence the phases and hand
 work between them — is diagrammed in the repair-flow atlas
-([`REPAIR_FLOW.md`](../../REPAIR_FLOW.md), the "`plan_phase` in full" and
+([`repair-flow.md`](repair-flow.md), the "`plan_phase` in full" and
 "`execute_phase` in full" diagrams); this table names the modules those
 diagrams connect.
 
@@ -126,7 +126,7 @@ diagrams connect.
 One `repair::run(ctx)` is two halves: a read-only plan half, then a
 write-capable execute half. The whole-run diagram — both halves and every
 stage between them — is owned by the repair-flow atlas
-([`REPAIR_FLOW.md`](../../REPAIR_FLOW.md), "The whole run in one picture:
+([`repair-flow.md`](repair-flow.md), "The whole run in one picture:
 two halves, all stages"); the "`plan_phase` in full" and "`execute_phase`
 in full" diagrams there detail the phase glue this document's entry-point
 table names, and its per-file diagram details one base-file unit. This

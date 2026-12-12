@@ -210,7 +210,7 @@ no order.
 | — | [Scope limitations](04-scope-limitation-spec.md) | `docs/girpr/scope-limitations.md` | Path scope, byte and file ceilings, and related run limitations. |
 | — | [Artifact bridge](05-artifact-bridge-spec.md) | `docs/girpr/artifact-bridge.md` | Serving a `gircap` bundle to `girpr`'s end-to-end bridge test, and what that test claims. |
 | — | [Panic audit](girpr/panic-audit.md) | `docs/girpr/panic-audit.md` | Server-derived panic-capable sites and their dispositions. |
-| — | [Repair-flow atlas](../REPAIR_FLOW.md) | `docs/girpr/repair-flow.md` | Derived visual flow from launch to exit, one diagram per stage; an index over the code, not a contract owner. |
+| — | [Repair-flow atlas](girpr/repair-flow.md) | `docs/girpr/repair-flow.md` | Derived visual flow from launch to exit, one diagram per stage; an index over the code, not a contract owner. |
 | — | [Development](girpr/development.md) | `docs/girpr/development.md` | Entry-point map and testing mechanics, moved out of the girpr manual. |
 | — | [Machine contracts](girpr/machine-contracts.md) | `docs/girpr/machine-contracts.md` | The full machine contracts in one owner: exit and `SUMMARY` semantics and their rationale. |
 | — | [Fast resume](girpr/fast-resume.md) | `docs/girpr/fast-resume.md` | The fast-resume record format. |

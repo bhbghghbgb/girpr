@@ -43,7 +43,7 @@ a fully verified run, the record stream (begin `REPORT`, Step 2.5; `PROGRESS`
 ticks and a `PLAN` line when asked; final `SUMMARY`, all mirrored to the log)
 and the exit code. Numeric exit-code assignments are owned by
 [machine contracts](machine-contracts.md) and drawn, with the fatal-vs-counted split, in
-[`REPAIR_FLOW.md`](../../REPAIR_FLOW.md) §2: fatal errors carry their class at the
+[`repair-flow.md`](repair-flow.md) ("L0 — Exit-code decision map"): fatal errors carry their class at the
 raise site (`config::RunFailure`, `FATAL` only, no `SUMMARY`); per-file verify
 failures are the exception — counted across files into `Ok(summary, 3)` with
 `SUMMARY … failed>0`, post-phase skipped. Step 8 reports the summary shape.

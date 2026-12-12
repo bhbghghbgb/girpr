@@ -1029,7 +1029,7 @@ Open helpers: `src/repair/file/mode.rs`. Flag defaults and `SUMMARY` group: `REA
 ## 21. L4 — Module / crate dependency map
 
 No diagram here: the module and crate map is the entry-point table in
-[`README.md`](README.md) ("Entry points"), which names the owning crate or
+[`README.md`](../../README.md) ("Entry points"), which names the owning crate or
 facade module and its defining symbols for every boundary. Workspace
 membership is `Cargo.toml`'s `members` list, and crate-to-crate production
 edges are the normal (non-dev) path dependencies between workspace members
@@ -1177,8 +1177,8 @@ in verify-only mode, else repair: persistent-asset + base-file units in one boun
 → post: audio → purge-after → mirrors → markers → config.ini LAST] → SUMMARY → flush → exit code
 ```
 
-Authority: [`README.md`](README.md);
-[`docs/girpr/repair-chunk-spec.md`](docs/girpr/repair-chunk-spec.md);
-[`docs/03-repair-rust-implementation-plan.md`](docs/03-repair-rust-implementation-plan.md).
+Authority: [`README.md`](../../README.md);
+[`repair-chunk-spec.md`](repair-chunk-spec.md);
+[`docs/03-repair-rust-implementation-plan.md`](../03-repair-rust-implementation-plan.md).
 Symbols: the lookups under **Locating a node**; leaf map: README's
 entry-point table (see §21).
