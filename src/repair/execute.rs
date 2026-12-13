@@ -43,6 +43,9 @@ pub(super) async fn execute_phase(
         scan,
         stale,
         local_map,
+        // The old identities fed the plan half's trust filter and stale
+        // sweep; the execute half re-derives nothing from them.
+        old_files: _,
         persistent,
         recorder,
         observations,

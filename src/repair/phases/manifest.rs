@@ -48,7 +48,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use crate::hyp::ChunkBuild;
 use crate::hyp::ChunkManifestMeta;
 use crate::retry::BackoffPolicy;
-use crate::sophon::{self, FetchedManifest, SophonChunkFile, WantedManifest};
+use crate::sophon::{self, FetchedManifest, OldFileMap, SophonChunkFile, WantedManifest};
 
 use crate::config::RunFailure;
 
@@ -454,9 +454,12 @@ pub async fn fetch_latest(
     Ok(per_manifest)
 }
 
-/// Build the chunk-reuse map from the local build. Fully best-effort: a
+/// Build the chunk-reuse map and the old whole-file identities from the
+/// local build — one fetched set, folded into both maps over the shared
+/// cleaned walk ([`sophon::local_maps_from_files`]). Fully best-effort: a
 /// manifest that will not fetch is skipped, and a missing local build simply
-/// yields an empty map (every chunk then downloads).
+/// yields two empty maps (every chunk then downloads, and `--update` trust
+/// has no old manifest to key on).
 ///
 /// The fetches are concurrent and bounded the same way as [`fetch_latest`],
 /// and the assembled `wanted` list is in selection order: when two manifests
@@ -471,9 +474,9 @@ pub async fn local_reuse_map(
     ignore: &std::collections::HashSet<String>,
     jobs: usize,
     budget: ManifestBudget,
-) -> LocalChunkMap {
+) -> (LocalChunkMap, OldFileMap) {
     let Some(local_build) = local_build else {
-        return LocalChunkMap::new();
+        return (LocalChunkMap::new(), OldFileMap::new());
     };
     let mut fetches = ManifestFetches::start(
         ManifestFetch {
@@ -498,10 +501,11 @@ pub async fn local_reuse_map(
             Err(e) => tracing::warn!("local manifest {} failed: {}", m.matching_field, e),
         }
     }
-    sophon::build_local_chunk_map(&wanted)
+    sophon::local_maps_from_files(wanted.iter().flat_map(|m| m.files.iter()))
 }
 
-/// Rebuild the reuse map from the latest manifests the plan already fetched.
+/// Rebuild the reuse map — and the old whole-file identities — from the
+/// latest manifests the plan already fetched.
 ///
 /// When the installed version equals `latest`, the local build describes that
 /// same build: fetching and decoding its manifests again would only duplicate
@@ -509,9 +513,12 @@ pub async fn local_reuse_map(
 /// because the unscanned estimate asks it about chunk membership and the write
 /// paths ask it about offsets; both must stay exactly what they were.
 /// Selection order is the caller's, so first-occurrence dedup keeps its
-/// published behaviour.
-pub fn reuse_map_from_latest(per_manifest: &[FetchedManifest]) -> LocalChunkMap {
-    sophon::reuse_map_from_files(per_manifest.iter().flat_map(|fetched| fetched.files.iter()))
+/// published behaviour. The identities folded from the same lists are the
+/// old build's facts trivially (old == latest: every planned file whose
+/// identity the latest manifests carry matches itself), which is exactly
+/// what `--update`'s trust rule needs on a current install.
+pub fn reuse_map_from_latest(per_manifest: &[FetchedManifest]) -> (LocalChunkMap, OldFileMap) {
+    sophon::local_maps_from_files(per_manifest.iter().flat_map(|fetched| fetched.files.iter()))
 }
 
 #[cfg(test)]
@@ -983,7 +990,7 @@ mod tests {
             );
             let _ = gate.release.send(true);
         };
-        let (manifests, map, ()) =
+        let (manifests, (map, _identities), ()) =
             futures_util::future::join3(latest_fetch, local_fetch, observed).await;
 
         assert_eq!(
@@ -1265,7 +1272,7 @@ mod tests {
             ],
         );
         let client = Client::new();
-        let map = local_reuse_map(
+        let (map, _identities) = local_reuse_map(
             &client,
             &BackoffPolicy::none(),
             Some(&build),

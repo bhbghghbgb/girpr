@@ -16,7 +16,7 @@ use crate::config::{RunCtx, RunExit, RunFailure};
 use crate::hyp::{ChunkBuild, HypClient};
 use crate::phase::PhaseTimer;
 use crate::report::{self, Outcome, Summary};
-use crate::sophon::{FetchedManifest, SophonChunk};
+use crate::sophon::{FetchedManifest, OldFileMap, SophonChunk};
 use crate::util;
 
 use super::phases::manifest::ManifestBudget;
@@ -204,7 +204,7 @@ pub(super) async fn plan_phase(
     // observed identity values (deprecated-list hash, patch-build identity)
     // come back with them; they are the last best-effort answers this run gets.
     let http = meta.hyp.http();
-    let (per_manifest, local_map, stale, persistent_fetched, observations) =
+    let (per_manifest, local_map, old_files, stale, persistent_fetched, observations) =
         fetch_plan_network(ctx, &meta, &http, summary).await?;
     // The enumeration started before the metadata fetch, so this await
     // is normally already-settled. Empty when no store is configured.
@@ -287,6 +287,7 @@ pub(super) async fn plan_phase(
         meta: &meta,
         per_manifest,
         local_map: &local_map,
+        old_files: &old_files,
         stale,
         persistent_fetched,
         manifest_observations: &mut manifest_observations,
@@ -346,6 +347,7 @@ pub(super) async fn plan_phase(
         estimate: _,
         disk: _,
         persistent,
+        old_files,
         staging,
         staged_set,
         staging_root,
@@ -361,6 +363,7 @@ pub(super) async fn plan_phase(
         scan,
         stale,
         local_map,
+        old_files,
         persistent,
         recorder,
         observations,
@@ -396,6 +399,11 @@ struct PlanWork {
     disk: Option<scope::report::DiskPlan>,
     /// The persistent tier's decided work, when `--with-persistent` was passed.
     persistent: Option<Arc<persistent::PersistentState>>,
+    /// The old build's whole-file identities (empty when degraded), folded
+    /// beside the local reuse map and consumed by the trust filter and the
+    /// stale sweep in the plan half; carried to `PlanPhase`, never recorder
+    /// evidence.
+    old_files: Arc<OldFileMap>,
     /// The staging store at its resolved root, when `--staging-dir` was
     /// configured; `None` (with an empty `staged_set` and empty
     /// `stage_work`) on an unconfigured run.
@@ -614,6 +622,7 @@ async fn fetch_plan_network(
     (
         Vec<FetchedManifest>,
         Arc<LocalChunkMap>,
+        Arc<OldFileMap>,
         Arc<[String]>,
         Vec<ManifestInput>,
         session::TargetObservations,
@@ -650,9 +659,21 @@ async fn fetch_plan_network(
         effective_tag(meta),
         effective_local.is_some(),
     );
+    // Deletes degradation (lead decision, plan §8.5 vs §8.6): tag-keyed
+    // deletes iff trust is actually available — `--update` passed, a
+    // local version is known to key on, and an effective local build
+    // exists (an old manifest was served). A `-202`/failed local build
+    // has a version but no old manifest: the run then *is* plain repair
+    // (§8.0), union-all deletes and empty old identities included.
+    // Without a version there is no tag to key on at all.
+    let tag_keyed_deletes =
+        ctx.update_trusted && meta.local_version.is_some() && effective_local.is_some();
+    let deletes_tag: Option<&str> = tag_keyed_deletes
+        .then_some(meta.local_version.as_deref())
+        .flatten();
     let (
         per_manifest,
-        fetched_local_map,
+        fetched_local,
         deprecated,
         (patch_deletes, patch_identity),
         persistent_fetched,
@@ -672,7 +693,7 @@ async fn fetch_plan_network(
         ),
         async {
             Ok::<_, RunFailure>(if current_install {
-                LocalChunkMap::new()
+                (LocalChunkMap::new(), OldFileMap::new())
             } else {
                 manifest::local_reuse_map(
                     http,
@@ -698,24 +719,43 @@ async fn fetch_plan_network(
                 tracing::debug!("read-only mode: not fetching the patch-build delete list");
                 return Ok::<_, RunFailure>((Vec::new(), None));
             }
-            Ok::<_, RunFailure>(
-                match girpr_fetch::sophon::fetch_patch_deletes_with_identity(
-                    &meta.hyp,
-                    backoff,
-                    &meta.branch,
-                    &meta.audio,
-                    &meta.ignore,
-                    &patch_budget,
-                )
-                .await
-                {
-                    Ok((list, identity)) => (list, Some(identity)),
-                    Err(e) => {
-                        tracing::warn!("patch-build delete list unavailable: {e:#}");
-                        (Vec::new(), None)
-                    }
-                },
-            )
+            // Tag-keyed iff trust is available (see `tag_keyed_deletes`
+            // above); either variant fails the same way — warn, no paths,
+            // no identity — so a failed tag-keyed fetch narrows the patch
+            // deletes to nothing while the deprecated list and the
+            // old-only stale input still apply.
+            let fetched_deletes = match deletes_tag {
+                Some(tag) => {
+                    girpr_fetch::sophon::fetch_patch_deletes_for_tag_with_identity(
+                        &meta.hyp,
+                        backoff,
+                        &meta.branch,
+                        tag,
+                        &meta.audio,
+                        &meta.ignore,
+                        &patch_budget,
+                    )
+                    .await
+                }
+                None => {
+                    girpr_fetch::sophon::fetch_patch_deletes_with_identity(
+                        &meta.hyp,
+                        backoff,
+                        &meta.branch,
+                        &meta.audio,
+                        &meta.ignore,
+                        &patch_budget,
+                    )
+                    .await
+                }
+            };
+            Ok::<_, RunFailure>(match fetched_deletes {
+                Ok((list, identity)) => (list, Some(identity)),
+                Err(e) => {
+                    tracing::warn!("patch-build delete list unavailable: {e:#}");
+                    (Vec::new(), None)
+                }
+            })
         },
         async {
             match persistent_dispatch {
@@ -734,21 +774,36 @@ async fn fetch_plan_network(
         deprecated_list_hash: deprecated.as_deref().map(hash_deprecated_list),
         patch_build: patch_identity,
     };
+    // The reuse map and the old-file identities are one pair from here:
+    // fetched locally above, or folded from the latest manifests on a
+    // current install (old == latest there). Empty when degraded — no
+    // effective local build served any usable file.
+    let (reuse_map, fetched_old_files) = if current_install {
+        manifest::reuse_map_from_latest(&per_manifest)
+    } else {
+        fetched_local
+    };
+    let local_map = Arc::new(reuse_map);
+    let old_files = Arc::new(fetched_old_files);
+    if ctx.update_trusted {
+        tracing::debug!(
+            "--update: {} old file identities available",
+            old_files.len()
+        );
+    }
     // The live set comes from the chunk manifests that were fetched above, not
     // from the patch manifest's own patch list. Both inputs were normalised at
     // their fetch boundaries; the exemption folds case exactly as the
-    // filesystem does, like the files-cleanup's own keep sets.
+    // filesystem does, like the files-cleanup's own keep sets. An `--update`
+    // run adds the old-only paths as a third input — exact by subtraction,
+    // since old-only paths are by construction absent from the live set;
+    // every other run is byte-identical to the two-input union.
     let stale = build_stale_list(
         deprecated.unwrap_or_default().into(),
         patch_deletes,
         &per_manifest,
+        ctx.update_trusted.then_some(old_files.as_ref()),
     );
-    let reuse_map = if current_install {
-        manifest::reuse_map_from_latest(&per_manifest)
-    } else {
-        fetched_local_map
-    };
-    let local_map = Arc::new(reuse_map);
     timer.finish();
     // The local manifest loading is the one degradation that changes the
     // reported numbers while leaving the exit code at `0`: with no local build
@@ -772,6 +827,7 @@ async fn fetch_plan_network(
     Ok((
         per_manifest,
         local_map,
+        old_files,
         stale,
         persistent_fetched,
         observations,
@@ -805,6 +861,9 @@ struct PlanInputs<'a> {
     meta: &'a Meta,
     per_manifest: Vec<FetchedManifest>,
     local_map: &'a Arc<LocalChunkMap>,
+    /// The old build's whole-file identities beside the local map (empty
+    /// when degraded); the trust filter keys on them.
+    old_files: &'a Arc<OldFileMap>,
     /// The decided sweep target fetched and folded in step 3; passed through to
     /// the plan so step 4 only decides how it is used.
     stale: Arc<[String]>,
@@ -837,6 +896,27 @@ pub(super) fn disk_planning_join_failure(error: tokio::task::JoinError) -> RunFa
     ))
 }
 
+/// The `--update` trust rule as a pure predicate over a plan and the old
+/// build's identities: a planned file is trusted iff the old manifest
+/// carries the same cleaned rel with the same whole-file `(md5, size)` —
+/// the digest parsed once at this boundary (case-insensitive; an
+/// unparseable planned spelling never matches), the size compared
+/// exactly. Both facts are server-manifest facts; the target file is
+/// never opened, stat'd or presence-checked — an unchanged identity is
+/// the whole premise, and a missing or corrupt trusted file is the
+/// documented `--update` risk `--check-only` exists to catch. Returned
+/// in plan order.
+pub(crate) fn trusted_rels(plan: &RepairPlan, old: &OldFileMap) -> Vec<String> {
+    plan.files()
+        .iter()
+        .filter_map(|file| {
+            let old = old.get(&file.rel)?;
+            (old.size == file.size && util::Md5::try_parse_hex(&file.md5) == Some(old.md5))
+                .then(|| file.rel.clone())
+        })
+        .collect()
+}
+
 /// Step 4: the work list, the purge candidates, the scan, the download
 /// estimate, and the scope-of-work ceilings. The stale sweep target is decided
 /// in step 3 and only carried through here.
@@ -857,6 +937,7 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
         meta,
         per_manifest,
         local_map,
+        old_files,
         stale,
         persistent_fetched,
         manifest_observations,
@@ -1003,6 +1084,53 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
     // alone, and only a successful store adds the `SUMMARY` key.
     session.resume_skipped = skipped as u64;
 
+    // `--update` trust filter: after the resume survivors, before the
+    // disk pass starts, the scan and the stage walk, so neither the scan
+    // nor staging ever reads a trusted file. A second
+    // `RepairPlan::filter` complement over the
+    // survivors-filtered view, mirroring that block's shape exactly: the
+    // full plan still answers `plan_files=`, purge keep-sets and
+    // publishing, and only this work view loses the trusted files. A
+    // file both resume-surviving and trusted was already removed by the
+    // first filter, so it counts once, as resume-skipped. Presence of
+    // the target is not checked — trust means trust (see
+    // [`trusted_rels`]). Trusted files are pre-ticked `Skipped` like
+    // survivors and reported only in their own flag keys; they never
+    // become units, so the recorder never sees them. With no old
+    // manifest the trusted set is empty by construction and the run is
+    // plain repair, warned once here — never a refusal. An unflagged
+    // run takes neither branch: no flags, no ticks, byte-identical.
+    let filtered_plan = if ctx.update_trusted {
+        if old_files.is_empty() {
+            tracing::warn!("--update: no old manifest available; degrading to repair planning");
+        }
+        let trusted = trusted_rels(&filtered_plan, old_files);
+        let trusted_set: HashSet<&str> = trusted.iter().map(String::as_str).collect();
+        let trusted_bytes = filtered_plan
+            .files()
+            .iter()
+            .filter(|file| trusted_set.contains(file.rel.as_str()))
+            .fold(0u64, |total, file| total.saturating_add(nonneg(file.size)));
+        for _ in &trusted {
+            summary.tick_outcome(Outcome::Skipped);
+        }
+        summary.flags.trusted = Some(trusted.len() as u64);
+        summary.flags.trusted_bytes = Some(trusted_bytes);
+        if trusted.is_empty() {
+            filtered_plan
+        } else {
+            let work: HashSet<String> = filtered_plan
+                .files()
+                .iter()
+                .filter(|file| !trusted_set.contains(file.rel.as_str()))
+                .map(|file| file.rel.clone())
+                .collect();
+            Arc::new(filtered_plan.filter(&work))
+        }
+    } else {
+        filtered_plan
+    };
+
     // The disk figures stat every planned file, and under `--scan` the scan
     // stats the same files as it reads them. Start the disk pass as a blocking
     // task before the scan so the two O(n) passes overlap on the blocking pool
@@ -1147,6 +1275,7 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
         estimate,
         disk,
         persistent,
+        old_files: Arc::clone(old_files),
         staging,
         staged_set,
         staging_root,
@@ -1348,7 +1477,7 @@ async fn load_deprecated(ctx: &RunCtx, meta: &Meta) -> Option<Vec<String>> {
     }
 }
 
-/// Fold the two advisory stale inputs into the sweep's target list.
+/// Fold the advisory stale inputs into the sweep's target list.
 ///
 /// The legacy deprecated names and the patch-build deletes are unioned in that
 /// order, then every path still present in a fetched live chunk manifest is
@@ -1356,7 +1485,16 @@ async fn load_deprecated(ctx: &RunCtx, meta: &Meta) -> Option<Vec<String>> {
 /// patch manifest's own patch list — so a path the new version still ships is
 /// never swept even if an old tag asks for its deletion.
 ///
-/// Both inputs were normalised with `clean_rel` at their fetch boundaries.
+/// `--update` adds a third input, `old_only`: every path in the old build's
+/// manifest. The live subtraction makes it exact for free (old-only paths are
+/// by construction absent from the live set, so they survive; paths the new
+/// version still ships are exempted). Its keys enter sorted — map iteration
+/// order is not a contract, and the sweep order stays deterministic. Passed
+/// only when updating; otherwise the fold is byte-identical to the two-input
+/// union.
+///
+/// Both advisory inputs were normalised with `clean_rel` at their fetch
+/// boundaries, and the old identities were keyed by cleaned rels at theirs.
 /// Identity is the folded [`util::path::path_key`] the files-cleanup uses:
 /// where the filesystem folds case (Windows) a stale spelling that differs
 /// from a live path only in case names the same file, so it is exempt, and
@@ -1368,6 +1506,7 @@ fn build_stale_list(
     deprecated: Arc<[String]>,
     patch_deletes: Vec<String>,
     per_manifest: &[FetchedManifest],
+    old_only: Option<&OldFileMap>,
 ) -> Arc<[String]> {
     let mut live: HashSet<String> = HashSet::new();
     for fetched in per_manifest {
@@ -1388,13 +1527,20 @@ fn build_stale_list(
     }
     let mut seen: HashSet<String> = HashSet::new();
     let mut stale: Vec<String> = Vec::new();
-    for path in deprecated.iter().chain(patch_deletes.iter()) {
+    let mut push_stale = |path: &str| {
         let key = util::path::path_key(path);
-        if live.contains(&key) {
-            continue;
+        if !live.contains(&key) && seen.insert(key) {
+            stale.push(path.to_string());
         }
-        if seen.insert(key) {
-            stale.push(path.clone());
+    };
+    for path in deprecated.iter().chain(patch_deletes.iter()) {
+        push_stale(path);
+    }
+    if let Some(old_only) = old_only {
+        let mut keys: Vec<&String> = old_only.keys().collect();
+        keys.sort();
+        for path in keys {
+            push_stale(path);
         }
     }
     stale.into()
@@ -1675,7 +1821,7 @@ mod tests {
     use super::{
         build_stale_list, effective_build, effective_local_build, effective_tag, fetch_deprecated,
         hash_deprecated_list, normalize_deprecated, resolve_staging_path, reuse_from_latest,
-        stage_work,
+        stage_work, trusted_rels,
     };
     use crate::Biz;
     use std::collections::HashSet;
@@ -2022,7 +2168,7 @@ mod tests {
             },
         ];
 
-        let stale = build_stale_list(deprecated.into(), patch, &per_manifest);
+        let stale = build_stale_list(deprecated.into(), patch, &per_manifest, None);
 
         assert_eq!(
             &stale[..],
@@ -2051,7 +2197,7 @@ mod tests {
             files: vec![live("game/foo.dat")],
         }];
 
-        let stale = build_stale_list(deprecated.into(), patch, &per_manifest);
+        let stale = build_stale_list(deprecated.into(), patch, &per_manifest, None);
 
         if cfg!(windows) {
             assert_eq!(
@@ -2066,5 +2212,149 @@ mod tests {
                 "on a case-sensitive host each spelling is a distinct path"
             );
         }
+    }
+
+    /// The trust predicate is manifest-to-manifest only: same rel, parsed
+    /// digest equal (either case), size equal. A size or digest mismatch,
+    /// an unparseable planned digest, or a rel the old build never carried
+    /// is not trusted; an old-only rel (absent from the plan) contributes
+    /// nothing here.
+    #[test]
+    fn trusted_rels_match_only_identical_old_identities() {
+        use crate::sophon::{OldFile, OldFileMap};
+        use girpr_repair_plan::{PlannedFile, RepairPlan};
+        use std::sync::Arc as StdArc;
+
+        const A: &str = "d41d8cd98f00b204e9800998ecf8427e";
+        const B: &str = "0cc175b9c0f1b6a831c399e269772661";
+        fn planned(rel: &str, md5: &str, size: i64) -> PlannedFile {
+            PlannedFile {
+                rel: rel.into(),
+                size,
+                md5: md5.into(),
+                url_prefix: StdArc::from("http://x"),
+                chunks: Vec::new(),
+            }
+        }
+        let old: OldFileMap = [
+            (
+                "changed-size.dat".to_string(),
+                OldFile {
+                    md5: crate::util::Md5::parse_hex(A).expect("a digest"),
+                    size: 20,
+                },
+            ),
+            (
+                "changed-digest.dat".to_string(),
+                OldFile {
+                    md5: crate::util::Md5::parse_hex(B).expect("a digest"),
+                    size: 20,
+                },
+            ),
+            (
+                "same.dat".to_string(),
+                OldFile {
+                    md5: crate::util::Md5::parse_hex(A).expect("a digest"),
+                    size: 20,
+                },
+            ),
+            (
+                "upper.dat".to_string(),
+                OldFile {
+                    md5: crate::util::Md5::parse_hex(A).expect("a digest"),
+                    size: 20,
+                },
+            ),
+            (
+                "unparseable.dat".to_string(),
+                OldFile {
+                    md5: crate::util::Md5::parse_hex(A).expect("a digest"),
+                    size: 20,
+                },
+            ),
+            (
+                "old-only.dat".to_string(),
+                OldFile {
+                    md5: crate::util::Md5::parse_hex(B).expect("a digest"),
+                    size: 5,
+                },
+            ),
+        ]
+        .into_iter()
+        .collect();
+        let plan = RepairPlan::from_files(
+            "7.2.0",
+            vec![
+                planned("changed-digest.dat", A, 20),
+                planned("changed-size.dat", A, 21),
+                planned("new.dat", A, 20),
+                planned("same.dat", A, 20),
+                planned("unparseable.dat", "m-not-a-digest", 20),
+                planned("upper.dat", &A.to_uppercase(), 20),
+            ],
+        );
+
+        assert_eq!(
+            trusted_rels(&plan, &old),
+            ["same.dat", "upper.dat"],
+            "only identical (md5, size) identities, in plan order, either digest case"
+        );
+        assert!(
+            trusted_rels(&plan, &OldFileMap::new()).is_empty(),
+            "no old manifest trusts nothing (the degraded run)"
+        );
+    }
+
+    /// `--update`'s old-only input joins the sweep after both advisory
+    /// lists: an old path absent from the live manifests is swept even
+    /// with no delete entry, an old path the new version still ships is
+    /// exempted by the same live subtraction, and duplicates against the
+    /// advisory lists keep their first sighting. Old-only keys arrive
+    /// sorted, so the order is deterministic.
+    #[test]
+    fn the_stale_target_adds_old_only_paths_when_updating() {
+        use crate::sophon::{OldFile, OldFileMap};
+
+        fn live(rel: &str) -> SophonChunkFile {
+            SophonChunkFile {
+                file: rel.to_string(),
+                ..Default::default()
+            }
+        }
+        fn old_file() -> OldFile {
+            OldFile {
+                md5: crate::util::Md5::parse_hex("d41d8cd98f00b204e9800998ecf8427e")
+                    .expect("a digest"),
+                size: 1,
+            }
+        }
+        let deprecated: Vec<String> = vec!["old/legacy.dll".to_string()];
+        let patch = vec!["shared.dat".to_string()];
+        let per_manifest = vec![FetchedManifest {
+            url_prefix: "game".to_string(),
+            files: vec![live("game/kept.dat"), live("live.dat")],
+        }];
+        let old_only: OldFileMap = [
+            "game/kept.dat".to_string(),
+            "old/aaa.dat".to_string(),
+            "old/only.dat".to_string(),
+            "shared.dat".to_string(),
+        ]
+        .into_iter()
+        .map(|rel| (rel, old_file()))
+        .collect();
+
+        let stale = build_stale_list(deprecated.into(), patch, &per_manifest, Some(&old_only));
+
+        assert_eq!(
+            &stale[..],
+            [
+                "old/legacy.dll",
+                "shared.dat",
+                "old/aaa.dat",
+                "old/only.dat"
+            ],
+            "advisory lists first, then sorted old-only paths minus live ones"
+        );
     }
 }

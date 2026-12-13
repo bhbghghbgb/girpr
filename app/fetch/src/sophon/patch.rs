@@ -3,11 +3,14 @@
 //! NOTE(starward-parity): Starward reads `delete_tags` only for the version it
 //! is upgrading *from* (`DeleteTags.FirstOrDefault(x => x.Tag == localVersion)`),
 //! but girpr's repair path is version-agnostic: it has no reliable local version
-//! to key on, and the live patch build carries several tags. The settled policy
-//! is therefore to **union all tags across all selected manifests** and let the
-//! plan's live-manifest cross-check decide what is safe to delete. No version
-//! keying lives here. The settled policy and its user-visible contract are
-//! documented in `docs/girpr/machine-contracts.md`, under the `SUMMARY` /
+//! to key on, and the live patch build carries several tags. The settled repair
+//! policy is therefore to **union all tags across all selected manifests** and
+//! let the plan's live-manifest cross-check decide what is safe to delete.
+//! `--update` is the one version-keyed caller: its run knows the local tag
+//! under trust, so it asks for that tag's first entry per manifest
+//! ([`fetch_patch_deletes_for_tag_with_identity`]) instead of the union. The
+//! settled policy and its user-visible contract are documented in
+//! `docs/girpr/machine-contracts.md`, under the `SUMMARY` /
 //! `deleted_extra_bytes` contract (record stream).
 //!
 //! Nothing here deletes anything: this module only turns a live `getPatchBuild`
@@ -27,7 +30,7 @@ use anyhow::{Context, Result};
 use futures_util::StreamExt;
 use futures_util::stream::FuturesOrdered;
 use girpr_audio_language::AudioCode;
-use girpr_proto::SophonPatchManifest;
+use girpr_proto::{SophonPatchDeleteTag, SophonPatchManifest};
 use prost::Message;
 
 use crate::budget::{Budgeted, ManifestBudget, ManifestPriority};
@@ -61,7 +64,16 @@ pub async fn fetch_patch_deletes(
     budget: &ManifestBudget,
 ) -> Result<Vec<String>> {
     let build = hyp.get_patch_build(pkg).await?;
-    deletes_from_build(hyp.http(), build, backoff, audio_langs, ignore, budget).await
+    deletes_from_build(
+        hyp.http(),
+        build,
+        backoff,
+        audio_langs,
+        ignore,
+        budget,
+        all_delete_tags,
+    )
+    .await
 }
 
 /// The same fetch, but also returns the identity carried by the *same*
@@ -81,12 +93,71 @@ pub async fn fetch_patch_deletes_with_identity(
 ) -> Result<(Vec<String>, PatchBuildIdentity)> {
     let build = hyp.get_patch_build(pkg).await?;
     let identity = PatchBuildIdentity::from(&build);
-    let deletes =
-        deletes_from_build(hyp.http(), build, backoff, audio_langs, ignore, budget).await?;
+    let deletes = deletes_from_build(
+        hyp.http(),
+        build,
+        backoff,
+        audio_langs,
+        ignore,
+        budget,
+        all_delete_tags,
+    )
+    .await?;
     Ok((deletes, identity))
 }
 
+/// The tag-keyed variant `--update` uses: only the **first** `delete_tags`
+/// entry whose `tag` equals the local version, per selected manifest
+/// (Starward's `FirstOrDefault` shape), instead of repair's union over
+/// every tag. Same one `getPatchBuild` request, same selection, budget,
+/// clean-rel and first-seen dedup as [`fetch_patch_deletes_with_identity`];
+/// the identity return is the same response's, unchanged.
+pub async fn fetch_patch_deletes_for_tag_with_identity(
+    hyp: &HypClient,
+    backoff: &BackoffPolicy,
+    pkg: &GameBranchPackage,
+    tag: &str,
+    audio_langs: &HashSet<AudioCode>,
+    ignore: &HashSet<String>,
+    budget: &ManifestBudget,
+) -> Result<(Vec<String>, PatchBuildIdentity)> {
+    let build = hyp.get_patch_build(pkg).await?;
+    let identity = PatchBuildIdentity::from(&build);
+    let deletes = deletes_from_build(
+        hyp.http(),
+        build,
+        backoff,
+        audio_langs,
+        ignore,
+        budget,
+        |tags| first_delete_tag(tags, tag),
+    )
+    .await?;
+    Ok((deletes, identity))
+}
+
+/// Repair's selector: every delete-tag entry in the manifest, in order.
+fn all_delete_tags(tags: &[SophonPatchDeleteTag]) -> Vec<&SophonPatchDeleteTag> {
+    tags.iter().collect()
+}
+
+/// `--update`'s selector: the first delete-tag entry *tagged `wanted`*,
+/// or none — a later entry repeating the same tag never contributes,
+/// exactly as the from-version lookup it mirrors behaves.
+fn first_delete_tag<'a>(
+    tags: &'a [SophonPatchDeleteTag],
+    wanted: &str,
+) -> Vec<&'a SophonPatchDeleteTag> {
+    tags.iter()
+        .find(|tag| tag.tag == wanted)
+        .into_iter()
+        .collect()
+}
+
 /// The delete-list half of the fetch, working on an already-fetched build.
+/// `select` decides which of a manifest's delete-tag entries contribute:
+/// repair's union-all selector, or `--update`'s first-entry-for-a-tag one.
+/// Fetch, budget, clean-rel, dedup and order are shared by both.
 async fn deletes_from_build(
     client: reqwest::Client,
     build: PatchBuild,
@@ -94,6 +165,7 @@ async fn deletes_from_build(
     audio_langs: &HashSet<AudioCode>,
     ignore: &HashSet<String>,
     budget: &ManifestBudget,
+    select: impl Fn(&[SophonPatchDeleteTag]) -> Vec<&SophonPatchDeleteTag>,
 ) -> Result<Vec<String>> {
     let selected = select_patch_manifests(&build, audio_langs, ignore);
     // Each blob charges a best-effort slot in the run-wide budget. The pool is
@@ -153,7 +225,7 @@ async fn deletes_from_build(
         let meta = selected[next];
         next += 1;
         let parsed = parsed?;
-        for tag in &parsed.delete_tags {
+        for tag in select(&parsed.delete_tags) {
             let Some(collection) = &tag.delete_collection else {
                 continue;
             };
@@ -1098,6 +1170,111 @@ mod tests {
             blobs.requests().len(),
             1,
             "the verified body is not retried"
+        );
+    }
+
+    /// The tag selectors are pure per-manifest decisions: union-all keeps
+    /// every entry in order; the tag-keyed selector keeps only the first
+    /// entry carrying the wanted tag (a repeated tag entry contributes
+    /// nothing), and nothing when no entry carries it.
+    #[test]
+    fn tag_selectors_pick_all_or_only_the_first_matching_entry() {
+        let tags = vec![
+            tag("7.0.0", &["old/a.dat"]),
+            tag("7.1.0", &["old/b.dat"]),
+            tag("7.1.0", &["old/c.dat"]),
+        ];
+        fn tag_names<'a>(selected: &[&'a girpr_proto::SophonPatchDeleteTag]) -> Vec<&'a str> {
+            selected.iter().map(|t| t.tag.as_str()).collect()
+        }
+        assert_eq!(
+            tag_names(&all_delete_tags(&tags)),
+            ["7.0.0", "7.1.0", "7.1.0"],
+            "union-all keeps every entry in order"
+        );
+        let first = first_delete_tag(&tags, "7.1.0");
+        assert_eq!(tag_names(&first), ["7.1.0"]);
+        let files: Vec<&str> = first[0]
+            .delete_collection
+            .as_ref()
+            .expect("the entry carries a collection")
+            .delete_files
+            .iter()
+            .map(|f| f.file.as_str())
+            .collect();
+        assert_eq!(
+            files,
+            ["old/b.dat"],
+            "the first 7.1.0 entry, not its repeat"
+        );
+        assert!(
+            first_delete_tag(&tags, "9.9.9").is_empty(),
+            "an unlisted tag contributes nothing"
+        );
+    }
+
+    /// The tag-keyed variant honours only the wanted tag across manifests,
+    /// still in selection order with first-seen dedup, returns the same
+    /// one-request identity, and never touches `diff_download`.
+    #[tokio::test]
+    async fn tag_keyed_deletes_return_only_the_first_matching_tag_per_manifest() {
+        use crate::hyp::PatchBuildIdentity;
+
+        let (game, game_md5, game_len) = blob(vec![
+            tag("7.1.0", &["game/old.dat", "shared.dat"]),
+            tag("7.0.0", &["game/older.dat"]),
+            tag("7.1.0", &["game/repeated.dat"]),
+        ]);
+        let (audio, audio_md5, audio_len) =
+            blob(vec![tag("7.1.0", &["en-us/old.dat", "shared.dat"])]);
+        let blobs = ScriptedServer::start_routed(vec![
+            ("/manifests/m_game", Reply::new(200, game)),
+            ("/manifests/m_en", Reply::new(200, audio)),
+        ]);
+        let diffs = server(vec![Reply::new(500, "diff bundle trap")]);
+        let prefix = format!("{}/manifests", blobs.uri());
+        let diff_prefix = format!("{}/diffs", diffs.uri());
+        let build = build_server(serde_json::json!([
+            descriptor("game", "m_game", &game_md5, game_len, &prefix, &diff_prefix),
+            descriptor(
+                "en-us",
+                "m_en",
+                &audio_md5,
+                audio_len,
+                &prefix,
+                &diff_prefix
+            ),
+        ]));
+        let (deletes, identity) = fetch_patch_deletes_for_tag_with_identity(
+            &client_for(&build.uri()),
+            &BackoffPolicy::none(),
+            &pkg(),
+            "7.1.0",
+            &[AudioCode::EN_US].into_iter().collect(),
+            &HashSet::new(),
+            &ManifestBudget::new(),
+        )
+        .await
+        .expect("the build and both manifests are served");
+        assert_eq!(
+            deletes,
+            ["game/old.dat", "shared.dat", "en-us/old.dat"],
+            "only the first 7.1.0 entry per manifest, deduplicated in selection order"
+        );
+        assert_eq!(
+            identity,
+            PatchBuildIdentity {
+                build_id: "b".into(),
+                patch_id: "p".into(),
+                tag: "7.2.0".into(),
+            }
+        );
+        assert_eq!(build.requests().len(), 1, "one getPatchBuild POST");
+        assert_eq!(blobs.requests().len(), 2);
+        assert_eq!(
+            diffs.requests().len(),
+            0,
+            "diff_download is not a blob source"
         );
     }
 

@@ -7,9 +7,13 @@
 //!   ignores + audio selection, one shared predicate.
 //! - [`stream`] — fetching and streaming blobs: `fetch_manifest`,
 //!   `stream_chunk_to`, the digesting sink, and the retry policy.
-//! - [`patch`] — `fetch_patch_deletes` and `fetch_patch_deletes_with_identity`:
-//!   the patch-build delete-list union, with or without the build identity.
-//! - [`map`] — `build_local_chunk_map` / `reuse_map_from_files`: the local chunk-reuse map.
+//! - [`patch`] — `fetch_patch_deletes`, `fetch_patch_deletes_with_identity`
+//!   and `fetch_patch_deletes_for_tag_with_identity`: the patch-build
+//!   delete-list union (all tags, or one from-tag), with or without the
+//!   build identity.
+//! - [`map`] — `build_local_chunk_map` / `reuse_map_from_files` and
+//!   `file_identities_from_files`: the local chunk-reuse map and the
+//!   old build's whole-file identities.
 //!
 //! Every public name that lived in `crate::sophon` before this split still
 //! resolves here; this module only moves code into focused files.
@@ -26,8 +30,14 @@ pub use self::filter::{select_manifests, select_patch_manifests};
 // that seam instead, so the shipped crate does not expose this extra alias.
 #[cfg(feature = "test-support")]
 pub use self::map::ReuseEntry;
-pub use self::map::{FileReuse, build_local_chunk_map, reuse_map_from_files};
-pub use self::patch::{fetch_patch_deletes, fetch_patch_deletes_with_identity};
+pub use self::map::{
+    FileReuse, OldFile, OldFileMap, build_local_chunk_map, file_identities_from_files,
+    local_maps_from_files, reuse_map_from_files,
+};
+pub use self::patch::{
+    fetch_patch_deletes, fetch_patch_deletes_for_tag_with_identity,
+    fetch_patch_deletes_with_identity,
+};
 pub use self::proto::{
     FetchedManifest, SophonChunk, SophonChunkFile, SophonChunkManifest, WantedManifest,
 };

@@ -80,6 +80,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use girpr_chunk_identity::IdentityKey;
+use girpr_fetch::sophon::OldFileMap;
 
 // The plan values and their pure decisions live in an acyclic leaf. This module
 // keeps only the I/O, fetch, walk and publish policies that consume them.
@@ -168,6 +169,12 @@ struct PlanPhase {
     stale: Arc<[String]>,
     /// The local chunk map, shared with the unit executor and the scan.
     local_map: Arc<LocalChunkMap>,
+    /// The old build's whole-file identities, folded beside `local_map`
+    /// from the same effective local manifests (empty when degraded).
+    /// Consumed by the plan half's trust filter and stale sweep; carried
+    /// so the execute half never re-derives them.
+    #[allow(dead_code)] // plan-half trust filter and stale sweep only
+    old_files: Arc<OldFileMap>,
     /// The persistent plan and its scope verdict, when the flag was passed.
     /// The unit executor reads its assets and the post phase publishes the
     /// marker block from it.

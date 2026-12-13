@@ -114,24 +114,35 @@ impl FileReuse {
     }
 }
 
+/// One file's whole-file identity in the local (old) build: the parsed
+/// digest and declared size a later manifest's entry is compared against
+/// by `--update`'s trust rule. Parsed once, here at the map's boundary,
+/// exactly like [`ReuseEntry`]'s chunk digest, so comparisons are byte
+/// comparisons and never spelling-sensitive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OldFile {
+    /// The file's whole-file MD5 as the old manifest spells it.
+    pub md5: Md5,
+    /// The file's declared size.
+    pub size: i64,
+}
+
+/// Cleaned rel -> the old build's whole-file identity for that file.
+pub type OldFileMap = HashMap<String, OldFile>;
+
 /// Build local-chunk reuse map: path -> indexed reuse entries.
 pub fn build_local_chunk_map(manifests: &[WantedManifest]) -> HashMap<String, FileReuse> {
     reuse_map_from_files(manifests.iter().flat_map(|m| m.files.iter()))
 }
 
-/// Fold already-decoded manifest file lists into the same path-keyed reuse map
-/// [`build_local_chunk_map`] builds.
-///
-/// A run whose installed version already equals `latest` has the right reuse
-/// information in the latest manifests it just fetched. Folding those lists
-/// gives it the same map without a second manifest request or decode. The file
-/// order is the caller's: first occurrence per chunk identity, the same
-/// cleaning and range checks, so membership, offsets and warnings agree with
-/// the fetched-local path.
-pub fn reuse_map_from_files<'a>(
+/// The one per-file walk both local maps fold: skip folders, clean each
+/// remaining spelling once, and warn-and-skip what cannot be cleaned.
+/// Sharing this walk is what keeps the reuse map and the old-file
+/// identities from ever disagreeing about which rels exist.
+fn cleaned_files<'a>(
     files: impl IntoIterator<Item = &'a SophonChunkFile>,
-) -> HashMap<String, FileReuse> {
-    let mut map: HashMap<String, FileReuse> = HashMap::new();
+) -> Vec<(String, &'a SophonChunkFile)> {
+    let mut cleaned = Vec::new();
     for f in files {
         if f.is_folder {
             continue;
@@ -147,7 +158,31 @@ pub fn reuse_map_from_files<'a>(
                 continue;
             }
         };
-        let e = map.entry(key).or_default();
+        cleaned.push((key, f));
+    }
+    cleaned
+}
+
+/// Fold already-decoded manifest file lists into the same path-keyed reuse map
+/// [`build_local_chunk_map`] builds.
+///
+/// A run whose installed version already equals `latest` has the right reuse
+/// information in the latest manifests it just fetched. Folding those lists
+/// gives it the same map without a second manifest request or decode. The file
+/// order is the caller's: first occurrence per chunk identity, the same
+/// cleaning and range checks, so membership, offsets and warnings agree with
+/// the fetched-local path.
+pub fn reuse_map_from_files<'a>(
+    files: impl IntoIterator<Item = &'a SophonChunkFile>,
+) -> HashMap<String, FileReuse> {
+    reuse_map_from_cleaned(&cleaned_files(files))
+}
+
+/// Fold the cleaned walk into the reuse map; see [`reuse_map_from_files`].
+fn reuse_map_from_cleaned(cleaned: &[(String, &SophonChunkFile)]) -> HashMap<String, FileReuse> {
+    let mut map: HashMap<String, FileReuse> = HashMap::new();
+    for (key, f) in cleaned {
+        let e = map.entry(key.clone()).or_default();
         for c in &f.chunks {
             // Keep first occurrence per chunk: parsing the digest here
             // makes two spellings the same value, so they cannot both
@@ -193,6 +228,64 @@ pub fn reuse_map_from_files<'a>(
         }
     }
     map
+}
+
+/// Fold already-decoded manifest file lists into the path-keyed
+/// whole-file identities of the build they describe.
+///
+/// The trust rule's old half (`--update` §8.2): the same cleaned walk
+/// the reuse map folds, with the file-level facts the chunk fold cannot
+/// use — folders skipped, an unparseable whole-file MD5 warned and
+/// skipped, a negative declared size warned and skipped, and the first
+/// *usable* occurrence per cleaned rel winning, so an invalid entry
+/// never blocks a later valid spelling of the same file. A skipped
+/// file simply never matches a planned file: it degrades to a normal
+/// repair of that file, never to a wrong trust.
+pub fn file_identities_from_files<'a>(
+    files: impl IntoIterator<Item = &'a SophonChunkFile>,
+) -> OldFileMap {
+    identities_from_cleaned(&cleaned_files(files))
+}
+
+/// Fold the cleaned walk into the old-file identities; see
+/// [`file_identities_from_files`].
+fn identities_from_cleaned(cleaned: &[(String, &SophonChunkFile)]) -> OldFileMap {
+    let mut map: OldFileMap = HashMap::new();
+    for (key, f) in cleaned {
+        if f.size < 0 {
+            tracing::warn!(
+                file = %f.file,
+                size = f.size,
+                "local file identities: skipping a file with a negative size"
+            );
+            continue;
+        }
+        let Some(md5) = Md5::try_parse_hex(&f.md5) else {
+            tracing::warn!(
+                file = %f.file,
+                md5 = %f.md5,
+                "local file identities: skipping a file whose md5 is not a digest"
+            );
+            continue;
+        };
+        map.entry(key.clone())
+            .or_insert(OldFile { md5, size: f.size });
+    }
+    map
+}
+
+/// Both local maps from one cleaned walk of already-decoded file lists:
+/// the reuse map [`reuse_map_from_files`] builds and the identities
+/// [`file_identities_from_files`] builds, with each path cleaned (and
+/// warned about, when uncleanable) exactly once.
+pub fn local_maps_from_files<'a>(
+    files: impl IntoIterator<Item = &'a SophonChunkFile>,
+) -> (HashMap<String, FileReuse>, OldFileMap) {
+    let cleaned = cleaned_files(files);
+    (
+        reuse_map_from_cleaned(&cleaned),
+        identities_from_cleaned(&cleaned),
+    )
 }
 
 #[cfg(test)]
@@ -498,5 +591,65 @@ mod tests {
             "a non-contained path must not enter the map"
         );
         assert_eq!(map.len(), 1);
+    }
+
+    /// The identity fold shares the reuse map's cleaned walk: folders,
+    /// uncleanable paths, unparseable whole-file digests and negative
+    /// sizes never enter it, the key is the cleaned plan spelling, the
+    /// digest is parsed once (case-insensitively), and the first usable
+    /// occurrence per rel wins — an invalid first entry does not block
+    /// a later valid one, and a valid first entry is not replaced by a
+    /// later duplicate.
+    #[test]
+    fn file_identities_skip_unusable_entries_and_keep_the_first_usable() {
+        fn entry(file: &str, md5: &str, size: i64) -> SophonChunkFile {
+            SophonChunkFile {
+                file: file.into(),
+                chunks: Vec::new(),
+                is_folder: false,
+                size,
+                md5: md5.into(),
+            }
+        }
+        const A: &str = "d41d8cd98f00b204e9800998ecf8427e";
+        const B: &str = "0cc175b9c0f1b6a831c399e269772661";
+        let files = [
+            // Invalid first spelling of a rel: skipped, so the valid
+            // second entry below is the first *usable* occurrence.
+            entry("game/retry.dat", "not-a-digest", 10),
+            entry("./game/valid.dat", &A.to_uppercase(), 40),
+            // Duplicate cleaned rel with different facts: first wins.
+            entry("game//valid.dat", B, 99),
+            entry("game/retry.dat", B, 10),
+            SophonChunkFile {
+                file: "dir/".into(),
+                chunks: Vec::new(),
+                is_folder: true,
+                size: 0,
+                md5: A.into(),
+            },
+            entry("../escape.dat", A, 20),
+            entry("game/negative.dat", A, -1),
+        ];
+        let identities = file_identities_from_files(files.iter());
+        let expected: OldFileMap = [
+            (
+                "game/valid.dat".to_string(),
+                OldFile {
+                    md5: digest(A),
+                    size: 40,
+                },
+            ),
+            (
+                "game/retry.dat".to_string(),
+                OldFile {
+                    md5: digest(B),
+                    size: 10,
+                },
+            ),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(identities, expected);
     }
 }
