@@ -42,7 +42,7 @@ the end.
 | 10 | [T10](tasks/T10-gircap-test-roots-merge.md) | done | experiment: timing decides |
 | 11 | [T11](tasks/T11-nextest-parallelism.md) | done | experiment: do not pin blind |
 | 12 | [T12](tasks/T12-paused-clock-deadlines.md) | done | experiment: proof run per case |
-| 13 | [T13](tasks/T13-fast-resume-test-seam.md) | todo | experiment/design choice |
+| 13 | [T13](tasks/T13-fast-resume-test-seam.md) | pending review | experiment/design choice |
 | 14 | [T14](tasks/T14-bench-fixture-reuse.md) | todo | low priority; hand-run only |
 | 15 | [T15](tasks/T15-trycmd-removal.md) | todo | low priority |
 | 16 | [T16](tasks/T16-mock-stack-unification.md) | todo | conditional; likely skip/defer unless forced |
@@ -139,6 +139,9 @@ and at any time run-away is suspected.
 - [follow-up] Re-proof the remaining pure-stall paused cases under synthetic overload beyond the landed pin (from: T12; disposition: deferred — no concrete trigger; the pin re-measure follow-up covers re-validation if trigger conditions arise)
 - [follow-up] Convert the dispatch slow-fetcher real-sleep case only when that file is next touched (from: T12; disposition: deferred — trigger absent; revisit opportunistically when that file is next edited)
 - [follow-up] Alternative witness arrangement if the kept real-time dribble case is ever preferred converted (from: T12; disposition: rejected — the kept witness is mandated and no replacement preserves its subject)
+
+- [follow-up] Revisit a spawned-binary-only relaxation only with profile evidence (from: T13; disposition: unevaluated)
+- [follow-up] Consider whether other integration roots that set fast-resume state should share the relaxed-context opt-in (from: T13; disposition: unevaluated)
 
 ## Persistent notes
 
