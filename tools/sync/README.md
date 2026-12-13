@@ -1638,21 +1638,18 @@ them; `--dry-run` costs the same again.
 - **`--rw-dual-drive` on one physical disk is slower than doing nothing special.**
   It asserts a fact about your hardware that the tool cannot check. See
   [Concurrency](#concurrency).
-- **Integration tests** live in `tests/` under four declared `[[test]]` roots
-  (`autotests = false` in `Cargo.toml`, so nothing is auto-discovered): each
+- **Integration tests** live in `tests/` under one declared `[[test]]` root
+  (`autotests = false` in `Cargo.toml`, so nothing is auto-discovered): the
   root pulls its case files in as modules under one crate-root `common` shim
   (`tests/common/mod.rs`, reached by explicit `#[path]`), so the lib tree
-  links once per group instead of once per file. Shared girsync-coupled
+  links once for the suite instead of once per group or per file. Shared girsync-coupled
   fixtures live in `girsync-test-support` (`tools/sync/test-support/`), so
   the girsync-free scratch-directory leaf stays out of it. The tests run
   against the public API, so anything they touch must stay `pub`.
 
   | root (`[[test]]`) | modules it pulls in |
   | --- | --- |
-  | `planner` (`tests/planner.rs`) | `hash_mode/` (`planner` — the pick, `reaching_diff` — the diff consults it per path, `end_to_end`, `read_count` — the tiers, measured), `helpers.rs` (primitives), `lazy/` (`compare_self` — the audit, `compare` — verdict *and* read count per case, `sync` — its scan and the folder side's own cache), `stat_trust/` (`counters`, `verdict`, `cache_repair`, `other_commands`, `flag_surface`, `no_fallback`, `refusal`) |
-  | `commands` (`tests/commands.rs`) | `cli_dispatch.rs`, `compare.rs`, `compare_self.rs`, `migration_lock.rs` (a behaviour lock for the cache layer), `public_surface.rs` (what a caller reaches without a dependency of its own), `rw_threads/` (`flag_surface` — what the family parses into, `limiter` — the gate, contended, `through_the_binary`), `update.rs` |
-  | `apply` (`tests/apply.rs`) | `symlink.rs` (links in the walk, in the copy and in the deletion plan), `sync.rs` |
-  | `reporting` (`tests/reporting.rs`) | `output.rs` (the stdout contract: `--output json` is the library's `verdict`, and stdout stays a clean NDJSON stream while the run narrates on stderr), `sync_plan/` (the table itself, `dry_run` — same document, no writes, `plan_print` — first segment, `as_done` — second segment), `why/` (`table` — the pair-state table, `identical` — the second bucket, `flags` — both flags through the reporter and the binary, `disagreement` — what disagreed vs what was asked for) |
+  | `integration` (`tests/integration.rs`) | planner: `hash_mode/` (`planner` — the pick, `reaching_diff` — the diff consults it per path, `end_to_end`, `read_count` — the tiers, measured), `helpers.rs` (primitives), `lazy/` (`compare_self` — the audit, `compare` — verdict *and* read count per case, `sync` — its scan and the folder side's own cache), `stat_trust/` (`counters`, `verdict`, `cache_repair`, `other_commands`, `flag_surface`, `no_fallback`, `refusal`); commands: `cli_dispatch.rs`, `compare.rs`, `compare_self.rs`, `migration_lock.rs` (a behaviour lock for the cache layer), `public_surface.rs` (what a caller reaches without a dependency of its own), `rw_threads/` (`flag_surface` — what the family parses into, `limiter` — the gate, contended, `through_the_binary`), `update.rs`; apply: `symlink.rs` (links in the walk, in the copy and in the deletion plan), `sync.rs`; reporting: `output.rs` (the stdout contract: `--output json` is the library's `verdict`, and stdout stays a clean NDJSON stream while the run narrates on stderr), `sync_plan/` (the table itself, `dry_run` — same document, no writes, `plan_print` — first segment, `as_done` — second segment), `why/` (`table` — the pair-state table, `identical` — the second bucket, `flags` — both flags through the reporter and the binary, `disagreement` — what disagreed vs what was asked for) |
 
   Directory groups keep their `main.rs` + sibling-module shape inside the
   root that pulls them in by explicit `#[path]`; the groups reach the shared
