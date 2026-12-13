@@ -38,7 +38,7 @@ the end.
 | 6 | [T06](tasks/T06-target-copy-cleanup-wiring.md) | done |  |
 | 7 | [T07](tasks/T07-tempdir-root-and-drop.md) | done |  |
 | 8 | [T08](tasks/T08-fixture-writer-parents.md) | skipped | measured: correct prototype's suite delta inside noise; expected saving milliseconds per full gate |
-| 9 | [T09](tasks/T09-girsync-test-roots-merge.md) | pending review | experiment: timing decides |
+| 9 | [T09](tasks/T09-girsync-test-roots-merge.md) | done | experiment: timing decides |
 | 10 | [T10](tasks/T10-gircap-test-roots-merge.md) | todo | experiment: timing decides |
 | 11 | [T11](tasks/T11-nextest-parallelism.md) | todo | experiment: do not pin blind |
 | 12 | [T12](tasks/T12-paused-clock-deadlines.md) | todo | experiment: proof run per case |
@@ -58,7 +58,7 @@ the end.
 | 5 — fixture redb durability (alone) | T05 | done |
 | 6 — target-copy cleanup wiring | T06 | done |
 | 7 — tempdir syscalls | T07, T08 | done |
-| 8 — girsync roots merge experiment (alone) | T09 | todo |
+| 8 — girsync roots merge experiment (alone) | T09 | done |
 | 9 — gircap roots merge experiment (alone) | T10 | todo |
 | 10 — nextest parallelism decision (alone) | T11 | todo |
 | 11 — paused-clock deadlines | T12 | todo |
@@ -121,8 +121,8 @@ and at any time run-away is suspected.
 
 - [follow-up] Revisit a builder-scoped parent cache only if a future fixture builder writes hundreds of files into one directory per test (from: T08; disposition: deferred — trigger absent today; revisit only if such a builder pattern lands)
 
-- [follow-up] Reuse the identical lib-touch timing method (samples per side plus peak-memory sampling) for the later capture root-count task (from: T09; disposition: unevaluated)
-- [follow-up] Use firmer per-process peak accounting if a future root merge is larger than this one (from: T09; disposition: unevaluated)
+- [follow-up] Reuse the identical lib-touch timing method (samples per side plus peak-memory sampling) for the later capture root-count task (from: T09; disposition: accepted — method separated the sides despite HDD variance; retain alternated ordering)
+- [follow-up] Use firmer per-process peak accounting if a future root merge is larger than this one (from: T09; disposition: deferred — warranted only if a future merge is materially larger or peaks approach host limits)
 
 ## Persistent notes
 
@@ -137,6 +137,7 @@ and at any time run-away is suspected.
 - Ratified shared-target mechanism (from checkpoint 2): a repository-level cargo config target-dir entry points standalone packages at the shared workspace `target/`; closer per-package configs and explicit flags/env still win where they exist. The manual-tests package carries the workspace test profile in its own manifest so shared-target builds actually reuse fingerprints; the bench package keeps its own bench profile. The standalone-workspace exclusion from the gate is unchanged and was demonstrated, not assumed. Premise correction proved by checkpoint 2: the I/O-profile tools were already redirected under the shared target by closer configs and explicit flags, so their private duplication was already negligible.
 - Premise correction proved at checkpoint 3: most counted girsync file-backend call sites were already effectively memory-backed through harness overrides; only a small number of runs truly flipped backend. Remaining file-backend sites are file-subject (backup/bound, byte-identity, existence, record inputs, durable-commit hooks) or effective-memory spellings. T04's conditional question therefore rests on the genuinely remaining file-backed exposure, as its task file scopes it.
 - T04 skip confirmed at checkpoint 4: the publish-flush ceiling measured small on the cache publish tests and nil on the girsync suites, and every remaining publisher is publish-subject, publish-nothing, or a setup publisher under that negligible ceiling — no seam justified. An environment-carried skip is correctly ruled out by girsync's injected-data contract; any future carrier is data/thread-local test-only.
+- Experiment conclusion proved at checkpoint 8: girsync's four test roots are merged into one grouped integration root. The lib-edit compile cycle is faster merged and link output per cycle is structurally far smaller, run phase and peak single-process memory are flat, and the accepted cost is slower case-file edits in formerly small groups (grouping blast radius). No nextest override named the old girsync binaries.
 - Deletion readiness: this directory and
   `docs/test-optimization-research.md` are deleted together at the end
   (see ORCHESTRATION.md, Finish).
