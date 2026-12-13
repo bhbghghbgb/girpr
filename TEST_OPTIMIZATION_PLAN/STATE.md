@@ -40,7 +40,7 @@ the end.
 | 8 | [T08](tasks/T08-fixture-writer-parents.md) | skipped | measured: correct prototype's suite delta inside noise; expected saving milliseconds per full gate |
 | 9 | [T09](tasks/T09-girsync-test-roots-merge.md) | done | experiment: timing decides |
 | 10 | [T10](tasks/T10-gircap-test-roots-merge.md) | done | experiment: timing decides |
-| 11 | [T11](tasks/T11-nextest-parallelism.md) | pending review | experiment: do not pin blind |
+| 11 | [T11](tasks/T11-nextest-parallelism.md) | done | experiment: do not pin blind |
 | 12 | [T12](tasks/T12-paused-clock-deadlines.md) | todo | experiment: proof run per case |
 | 13 | [T13](tasks/T13-fast-resume-test-seam.md) | todo | experiment/design choice |
 | 14 | [T14](tasks/T14-bench-fixture-reuse.md) | todo | low priority; hand-run only |
@@ -60,7 +60,7 @@ the end.
 | 7 — tempdir syscalls | T07, T08 | done |
 | 8 — girsync roots merge experiment (alone) | T09 | done |
 | 9 — gircap roots merge experiment (alone) | T10 | done |
-| 10 — nextest parallelism decision (alone) | T11 | todo |
+| 10 — nextest parallelism decision (alone) | T11 | done |
 | 11 — paused-clock deadlines | T12 | todo |
 | 12 — fast-resume seam design (alone) | T13 | todo |
 | 13 — bench fixture reuse | T14 | todo |
@@ -82,8 +82,8 @@ outcome. Pre-existing flakiness is fixed independently (see
 ORCHESTRATION.md) — record it here when found, do not silently retry
 past it.
 
-- `repair_machinery::a_file_that_grows_writes_only_the_growth` and `repair_machinery::a_refused_reservation_is_not_the_same_thing_as_staging_nothing`: config.ini publish fails with access-denied at the atomic-writer rename; each passes isolated, no recurrence in later measurement runs at any setting. Investigation pending.
-- `persistent::tests::a_stalled_hotfix_body_times_out_and_is_retried` (girpr-fetch): consumed fewer stalls than expected under the highest candidate concurrency; the case uses a real short idle deadline, a load-sensitive signature. No failure at the landed pin during measurement. Investigation pending.
+- `repair_machinery::a_file_that_grows_writes_only_the_growth` and `repair_machinery::a_refused_reservation_is_not_the_same_thing_as_staging_nothing`: config.ini publish fails with access-denied at the atomic-writer rename; each passes isolated, no recurrence in later measurement runs at any setting and none in the checkpoint-10 review runs. Investigation pending.
+- `persistent::tests::a_stalled_hotfix_body_times_out_and_is_retried` (girpr-fetch): consumed fewer stalls than expected under the highest candidate concurrency; the case uses a real short idle deadline, a load-sensitive signature. No failure at the landed pin during measurement or in the checkpoint-10 review runs. Investigation pending.
 
 ## Follow-ups
 
@@ -127,8 +127,8 @@ and at any time run-away is suspected.
 - [follow-up] Reuse the identical lib-touch timing method (samples per side plus peak-memory sampling) for the later capture root-count task (from: T09; disposition: accepted — method separated the sides despite HDD variance; retain alternated ordering)
 - [follow-up] Use firmer per-process peak accounting if a future root merge is larger than this one (from: T09; disposition: deferred — warranted only if a future merge is materially larger or peaks approach host limits)
 
-- [follow-up] Re-measure the parallelism pin if host core count or the suite wait profile changes materially (from: T11; disposition: unevaluated)
-- [follow-up] Peak-memory accounting at the pin only if resource symptoms appear (from: T11; disposition: unevaluated)
+- [follow-up] Re-measure the parallelism pin if host core count or the suite wait profile changes materially (from: T11; disposition: accepted — concrete trigger, not least the paused-clock work changing the wait profile)
+- [follow-up] Peak-memory accounting at the pin only if resource symptoms appear (from: T11; disposition: deferred — no resource symptoms observed; revisit only if symptoms appear)
 
 ## Persistent notes
 
@@ -145,6 +145,7 @@ and at any time run-away is suspected.
 - T04 skip confirmed at checkpoint 4: the publish-flush ceiling measured small on the cache publish tests and nil on the girsync suites, and every remaining publisher is publish-subject, publish-nothing, or a setup publisher under that negligible ceiling — no seam justified. An environment-carried skip is correctly ruled out by girsync's injected-data contract; any future carrier is data/thread-local test-only.
 - Experiment conclusion proved at checkpoint 8: girsync's four test roots are merged into one grouped integration root. The lib-edit compile cycle is faster merged and link output per cycle is structurally far smaller, run phase and peak single-process memory are flat, and the accepted cost is slower case-file edits in formerly small groups (grouping blast radius). No nextest override named the old girsync binaries.
 - Experiment conclusion proved at checkpoint 9: gircap's capture and bundles roots are merged into one grouped integration root, while the pinned case-coverage and differ-smoke roots stay exactly separate with their overrides firing. Link output per lib-edit cycle is structurally about halved (one link instead of two), peak single-process memory and run phase are flat, the compile-wall advantage is positive on average but noisy per pair, and case-edit cost stayed within noise. The landing rests on the deterministic link-traffic saving plus the absence of any measured downside beyond noise.
+- Ratified parallelism decision (from checkpoint 10): `test-threads = 8` in the default nextest profile, globally, with no per-class split. The measured direction is above the core count in both workload classes (the suite is wait/latency-bound, so concurrency overlaps waits); lower settings were monotonically slower and the default was rejected by paired data on independent re-timing. A higher candidate on the same plateau was traded away for lower peak concurrency and its sole load-sensitive failure. The pin is an absolute count and does not track host size; re-measure if core count or wait profile changes materially (accepted follow-up above).
 - Deletion readiness: this directory and
   `docs/test-optimization-research.md` are deleted together at the end
   (see ORCHESTRATION.md, Finish).
