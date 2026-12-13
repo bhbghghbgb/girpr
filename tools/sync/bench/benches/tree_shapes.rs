@@ -25,12 +25,26 @@
 //!
 //! ## The fixture
 //!
-//! Each shape is built in its own scratch directory ([`TempDir`]), which is
-//! removed when the value goes out of scope, so nothing is left behind
-//! however the run ends. Fixture construction is the `iter_batched` setup:
-//! it runs outside the measured region, so only the walk or the hash is
-//! timed. `GIRSYNC_BENCH_SCALE` multiplies the fixture size; the default is
-//! `1`, and a value that is not a positive whole number is read as `1`.
+//! Each shape's tree is built once, in its own scratch directory
+//! ([`TempDir`]), and that same tree is walked or hashed for warm-up and
+//! for every sample of the shape's benchmark. Construction happens before
+//! the timed region — on criterion's first call for the shape — and the
+//! tree is removed when the shape's benchmark is done, so building and
+//! removing the fixture are never timed: only the walk or the hash is.
+//! The walk only enumerates the tree and reads entry metadata, and the
+//! hash only opens its sample file for reading, so neither changes the
+//! tree the next sample sees.
+//!
+//! Because every sample re-reads one tree left in place, this bench
+//! measures the warm, repeated-read path — samples primed by warm-up and
+//! by every preceding sample — not cold-cache or cold-disk reads (there
+//! is no cache-eviction step, and a tree built fresh per sample would
+//! mostly re-read pages and entries that creating it had just touched).
+//! What it compares is the shapes against each other on that warm path:
+//! per-entry walk cost against per-byte hash cost, which is the claim at
+//! the top of this file. `GIRSYNC_BENCH_SCALE` multiplies the fixture
+//! size; the default is `1`, and a value that is not a positive whole
+//! number is read as `1`.
 //!
 //! The walk is capped at [`WALK_DEPTH`] levels, and the deep shape's chain is
 //! deeper than that — 200 levels at scale 1 — so the deep shape's numbers are
@@ -39,9 +53,10 @@
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use anyhow::{Context, Result};
-use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
+use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use girpr_tempdir::TempDir;
 use girsync::hash::{AlgoSet, HashAlg, hash_file};
 use girsync::scan::walk_live;
@@ -173,10 +188,10 @@ struct ShapeSpec {
     sample_bytes: u64,
 }
 
-/// Build a fresh tree for one iteration of a benchmark.
+/// Build the tree for one shape.
 ///
-/// This is the `iter_batched` setup: it is deliberately outside the measured
-/// region, so writing the fixture is never mistaken for the walk or the hash.
+/// Called outside the measured region (see the module docs), so writing
+/// the fixture is never mistaken for the walk or the hash.
 fn build_fixture(spec: &ShapeSpec) -> Fixture {
     let dir = TempDir::new("girsync_bench", spec.name);
     let (root, sample, _, _) =
@@ -188,26 +203,18 @@ fn build_fixture(spec: &ShapeSpec) -> Fixture {
     }
 }
 
-/// The measured walk: one capped traversal of the freshly built tree.
-///
-/// The fixture is handed back rather than dropped here: criterion drops the
-/// routine's output *after* it stops the timer, so removing the tree stays
-/// outside the measured region just as building it does.
-fn walk(fixture: Fixture) -> Fixture {
+/// The measured walk: one capped traversal of the shape's tree.
+fn walk(fixture: &Fixture) {
     let live = walk_live(&fixture.root, WALK_DEPTH)
         .unwrap_or_else(|e| panic!("walk {}: {e:#}", fixture.root.display()));
     std::hint::black_box(live.len());
-    fixture
 }
 
-/// The measured hash: one representative file of the freshly built tree.
-///
-/// As in `walk`, the fixture is returned so its teardown is not timed.
-fn hash(fixture: Fixture) -> Fixture {
+/// The measured hash: one representative file of the shape's tree.
+fn hash(fixture: &Fixture) {
     let digest = hash_file(&fixture.sample, &AlgoSet::one(HashAlg::Md5))
         .unwrap_or_else(|e| panic!("hash {}: {e:#}", fixture.sample.display()));
     std::hint::black_box(digest);
-    fixture
 }
 
 /// Measure the capped walk over all three shapes.
@@ -219,8 +226,17 @@ fn walk_bench(c: &mut Criterion) {
             elements: spec.walked_files,
             bytes: spec.tree_bytes,
         });
+        // Built on criterion's first call for this shape and reused for
+        // warm-up and every sample. The cell keeps the fixture to one
+        // build per shape while deferring that build until criterion
+        // actually runs the benchmark: criterion calls this closure
+        // repeatedly (per warm-up round and per sample), and does not
+        // call it at all for a benchmark that is filtered out or merely
+        // listed, so those runs build nothing.
+        let fixture_cell = OnceLock::new();
         group.bench_function(BenchmarkId::new(spec.name, format!("scale={scale}")), |b| {
-            b.iter_batched(|| build_fixture(&spec), walk, BatchSize::LargeInput);
+            let fixture = fixture_cell.get_or_init(|| build_fixture(&spec));
+            b.iter(|| walk(fixture));
         });
     }
     group.finish();
@@ -232,8 +248,13 @@ fn hash_bench(c: &mut Criterion) {
     let mut group = c.benchmark_group("hash");
     for spec in shapes(scale) {
         group.throughput(Throughput::Bytes(spec.sample_bytes));
+        // As in `walk_bench`: one lazily built fixture per shape, reused
+        // for warm-up and every sample, built only if criterion runs
+        // this benchmark at all.
+        let fixture_cell = OnceLock::new();
         group.bench_function(BenchmarkId::new(spec.name, format!("scale={scale}")), |b| {
-            b.iter_batched(|| build_fixture(&spec), hash, BatchSize::LargeInput);
+            let fixture = fixture_cell.get_or_init(|| build_fixture(&spec));
+            b.iter(|| hash(fixture));
         });
     }
     group.finish();
