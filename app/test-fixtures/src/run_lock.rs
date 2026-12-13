@@ -170,6 +170,7 @@ const VALUE_FLAGS: &[&str] = &[
     "--plan-out",
     "--repair-mode",
     "--sophon-base",
+    "--staging-dir",
 ];
 
 /// The one `--game-path` value in a binary argument list, in either spelling.

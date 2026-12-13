@@ -9,7 +9,7 @@ use girpr_repair_plan::{
 };
 
 use crate::config::{RunCtx, RunExit, RunFailure};
-use crate::hyp::HypClient;
+use crate::hyp::{ChunkBuild, HypClient};
 use crate::phase::PhaseTimer;
 use crate::report::{self, Outcome, Summary};
 use crate::sophon::FetchedManifest;
@@ -19,6 +19,36 @@ use super::phases::manifest::ManifestBudget;
 use super::phases::{manifest, metadata};
 use super::scan::ScanReport;
 use super::{Meta, PlanOutcome, PlanPhase, persistent, purge, scan, scope, session};
+
+/// The build a run stages/fetches against: the predownload target when the
+/// run selected it, `main` otherwise. Not yet consumed — the stage-target
+/// consumption switches its callers in a later step; until then every other
+/// run resolves to `main` here exactly as it does everywhere else.
+#[allow(dead_code)] // consumed in step 4 (stage-target consumption)
+pub(crate) fn effective_build(meta: &Meta) -> &ChunkBuild {
+    meta.target_build.as_ref().unwrap_or(&meta.latest_build)
+}
+
+/// The local build under the effective package, when one was served there.
+///
+/// When a target was selected but its local leg settled to `None` (a
+/// mismatch or a failed lookup), this falls back to the main local build
+/// only in the sense the `None` fields compose: step 4's consumption must
+/// decide whether a selected-but-unserved local target widens the stage set
+/// instead — see the stage-target resolution in the metadata phase.
+#[allow(dead_code)] // consumed in step 4 (stage-target consumption)
+pub(crate) fn effective_local_build(meta: &Meta) -> Option<&ChunkBuild> {
+    meta.target_local_build
+        .as_ref()
+        .or(meta.local_build.as_ref())
+}
+
+/// The tag of the effective target package: the predownload package's tag
+/// when selected, the live `main` tag otherwise.
+#[allow(dead_code)] // consumed in step 4 (stage-target consumption)
+pub(crate) fn effective_tag(meta: &Meta) -> &str {
+    meta.target_tag.as_deref().unwrap_or(&meta.latest)
+}
 
 /// The plan half: decide everything, touch nothing.
 ///

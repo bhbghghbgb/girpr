@@ -75,7 +75,7 @@ pub use girpr_log;
 
 pub use biz::Biz;
 pub use cli::{Args, is_audio_none, normalize_audio_lang, parse_audio_selection};
-pub use config::{ApiBases, EndpointOverrides, RunCtx, RunExit, RunFailure};
+pub use config::{ApiBases, EndpointOverrides, RunCtx, RunExit, RunFailure, StageTarget};
 pub use girpr_audio_language::AudioCode;
 pub use girpr_log::Level;
 pub use girpr_report::{
@@ -177,6 +177,10 @@ pub mod test_support {
             plan_out_requested: false,
             purge_after: false,
             purge_before: false,
+            staging_dir: None,
+            stage_only: false,
+            stage_target: crate::config::StageTarget::Main,
+            update_trusted: false,
             output: crate::report::OutputFormat::Text,
             endpoints: crate::EndpointOverrides::default(),
             fast_resume: false,

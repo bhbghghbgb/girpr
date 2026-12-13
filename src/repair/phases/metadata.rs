@@ -23,7 +23,7 @@ use tokio::task::JoinError;
 
 #[cfg(test)]
 use crate::config::RunExit;
-use crate::config::{ApiBases, RunCtx, RunFailure};
+use crate::config::{ApiBases, RunCtx, RunFailure, StageTarget};
 use crate::hyp::{ChunkBuild, GameBranchPackage, GameConfig, HypClient, production_bases};
 use crate::util;
 
@@ -37,6 +37,24 @@ pub struct Meta {
     pub config: GameConfig,
     /// `getGameBranches` `main` package (branch/package_id/password/tag).
     pub branch: GameBranchPackage,
+    /// `getGameBranches` `pre_download` package, when the branch publishes
+    /// one. Retained for the `--predownload` stage target; resolving that
+    /// target is this phase's last step, and every non-predownload run
+    /// simply carries it unused.
+    #[allow(dead_code)] // consumed in step 4 (stage-target consumption)
+    pub pre_download: Option<GameBranchPackage>,
+    /// `getBuild(pre_download)` when this run selected the predownload
+    /// stage target (`--stage-only --predownload`); `None` on every other
+    /// run, where the main builds above are the target.
+    pub target_build: Option<ChunkBuild>,
+    /// `getBuild(pre_download, local)` under the predownload package when
+    /// the target was selected and a local version is known and still
+    /// served there; settled exactly like [`Meta::local_build`].
+    pub target_local_build: Option<ChunkBuild>,
+    /// The predownload package's tag when the target was selected; the
+    /// accessors in `crate::repair::plan` fall back to `latest`/`main`
+    /// for every field when it is `None`.
+    pub target_tag: Option<String>,
     pub latest: String,
     pub latest_build: ChunkBuild,
     /// `getBuild(local)` when the local version is known and still served;
@@ -337,6 +355,7 @@ pub async fn fetch(ctx: &RunCtx, game_dir: &Path) -> Result<Meta, RunFailure> {
         .await
         .context("getGameBranches")
         .map_err(RunFailure::metadata)?;
+    let pre_download = game_branch.pre_download;
     let branch = game_branch.main;
     let latest = branch.tag.clone();
     tracing::info!("latest version: {latest}");
@@ -407,10 +426,91 @@ pub async fn fetch(ctx: &RunCtx, game_dir: &Path) -> Result<Meta, RunFailure> {
         }
     }
 
+    // Stage-target resolution, after the branch wave and the main
+    // `fetch_builds` above (whose fetches are unchanged for every run: they
+    // feed `REPORT`, reuse and the wait-free paths). Selected only by a
+    // `--stage-only --predownload` run; every other run carries `None`s and
+    // resolves to `main` through the plan accessors. The local reads have
+    // all been awaited above, so an early return here detaches nothing.
+    let (target_build, target_local_build, target_tag) = if ctx.stage_only
+        && ctx.stage_target == StageTarget::Predownload
+    {
+        match &pre_download {
+            None => {
+                return Err(RunFailure::metadata(anyhow::anyhow!(
+                    "--predownload: the branch publishes no pre_download package \
+                         (pre_download is null); stage live with --stage-only"
+                )));
+            }
+            Some(pre_pkg) => {
+                let build = hyp
+                    .chunk_build(pre_pkg, None)
+                    .await
+                    .context("getBuild(predownload latest)")
+                    .map_err(RunFailure::metadata)?;
+                if let Some(declared) = build.tag_mismatch(&pre_pkg.tag) {
+                    return Err(RunFailure::metadata(anyhow::anyhow!(
+                        "getBuild(predownload) answered tag {declared:?}, but the branch requested {:?}",
+                        pre_pkg.tag
+                    )));
+                }
+                // The local leg is chosen under the target package,
+                // exactly as the main local leg is chosen under `main`:
+                // one serving package per target, no cross-package
+                // mixing. Like the main leg it is only a reuse
+                // optimization — a mismatch or a failure degrades to
+                // no local manifests, never to a failed run.
+                let target_local = match local_version.as_deref() {
+                    Some(lv) => match hyp.chunk_build(pre_pkg, Some(lv)).await {
+                        Ok(b) => {
+                            if let Some(declared) = b.tag_mismatch(lv) {
+                                tracing::warn!(
+                                    "predownload local build answered tag {declared:?}, not the local version {lv:?}; full-fetch fallback"
+                                );
+                                None
+                            } else {
+                                tracing::info!(
+                                    "predownload local build manifest loaded for dedup (tag={lv})"
+                                );
+                                Some(b)
+                            }
+                        }
+                        Err(e) => {
+                            tracing::warn!(
+                                "predownload local build unavailable ({e:#}); full-fetch fallback"
+                            );
+                            None
+                        }
+                    },
+                    None => None,
+                };
+                // Behind-live is allowed with a warning (the launcher
+                // gates its button on `local == main`; girpr stages any
+                // version, because the store is content-addressed and
+                // patch eligibility stays `diff_tags`-gated).
+                if local_version.as_deref() != Some(branch.tag.as_str()) {
+                    tracing::warn!(
+                        "--predownload: local version {} is behind live {}; staging {} directly (chunk staging is any-version; patch eligibility stays diff_tags-gated)",
+                        local_version.as_deref().unwrap_or("none"),
+                        branch.tag,
+                        pre_pkg.tag
+                    );
+                }
+                (Some(build), target_local, Some(pre_pkg.tag.clone()))
+            }
+        }
+    } else {
+        (None, None, None)
+    };
+
     Ok(Meta {
         hyp,
         config,
         branch,
+        pre_download,
+        target_build,
+        target_local_build,
+        target_tag,
         latest,
         latest_build,
         local_build,

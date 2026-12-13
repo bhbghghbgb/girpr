@@ -32,10 +32,14 @@ pub const STATE_VERSION: u32 = 2;
 /// mismatch is reported separately from [`STATE_VERSION`], because the two
 /// call for different handling.
 ///
-/// Stays at `1` in the v2 layout: no fingerprint field was added, removed or
-/// reinterpreted, only the *record* identity was split into whole-record and
-/// per-manifest scopes. Fingerprint semantics are unchanged.
-pub const CONFIG_REVISION: u32 = 1;
+/// `2` adds [`Fingerprint::update_trusted`]: a trust bit changes which bytes
+/// a run may skip unread, so a revision-`1` record describes different
+/// verified bytes than a revision-`2` run with the opposite bit.
+///
+/// (Revision `1` was carried unchanged into the v2 layout: only the *record*
+/// identity was split into whole-record and per-manifest scopes there, and
+/// fingerprint semantics were unchanged.)
+pub const CONFIG_REVISION: u32 = 2;
 
 /// One verified file: the whole stat guard, and nothing else.
 ///
@@ -178,6 +182,11 @@ pub struct Fingerprint {
     pub purge_after: bool,
     pub fail_fast: bool,
     pub plan_out_requested: bool,
+    /// `--update`: files whose whole-file `(md5, size)` is unchanged between
+    /// the old and live manifests are trusted unread and skipped. Fingerprinted
+    /// because the trust changes which bytes a run may skip — a corrupt-but-
+    /// version-correct unchanged file passes silently under it.
+    pub update_trusted: bool,
     /// Hidden test seam: a production run never sets it, so a fixture cannot
     /// silently reuse a production record.
     pub persistent_dispatch_override: bool,
@@ -215,6 +224,7 @@ impl Fingerprint {
             purge_after,
             fail_fast,
             plan_out_requested,
+            update_trusted,
             persistent_dispatch_override,
         );
         out
@@ -337,6 +347,7 @@ mod tests {
             purge_after: true,
             fail_fast: false,
             plan_out_requested: true,
+            update_trusted: false,
             persistent_dispatch_override: false,
         }
     }
@@ -384,6 +395,7 @@ mod tests {
         changed.audio[1] = "ja-jp".into();
         changed.max_files = Some(11);
         changed.dry_run = true;
+        changed.update_trusted = true;
         changed.persistent_dispatch_override = true;
         assert_eq!(
             changed.differences(&fingerprint()),
@@ -391,9 +403,18 @@ mod tests {
                 "audio",
                 "max_files",
                 "dry_run",
+                "update_trusted",
                 "persistent_dispatch_override"
             ]
         );
+    }
+
+    /// Revision `2` is the `update_trusted` revision: the trust bit changes
+    /// which bytes a run may skip unread, so an older record must not resume
+    /// under it.
+    #[test]
+    fn config_revision_is_two_for_the_update_trusted_fingerprint() {
+        assert_eq!(CONFIG_REVISION, 2);
     }
 
     #[test]

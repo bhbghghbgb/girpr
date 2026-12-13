@@ -58,6 +58,7 @@ pub fn fingerprint_of(ctx: &RunCtx) -> Fingerprint {
         purge_after: ctx.purge_after,
         fail_fast: ctx.fail_fast,
         plan_out_requested: ctx.plan_out_requested,
+        update_trusted: ctx.update_trusted,
         persistent_dispatch_override: ctx.persistent_dispatch_override.is_some(),
     }
 }
@@ -346,6 +347,7 @@ mod tests {
         assert_eq!(plain.repair_mode, "auto");
         assert!(!plain.persistent_dispatch_override);
         assert!(!plain.plan_out_requested);
+        assert!(!plain.update_trusted);
 
         ctx.biz = Biz::Hk4eCn;
         ctx.audio = HashSet::from([
@@ -378,6 +380,7 @@ mod tests {
         ctx.fail_fast = true;
         ctx.plan_out = Some(PathBuf::from("plan.json"));
         ctx.plan_out_requested = true;
+        ctx.update_trusted = true;
         ctx.persistent_dispatch_override = Some(DispatchOverride::new(|_, _| Err("seam".into())));
 
         let fp = fingerprint_of(&ctx);
@@ -397,6 +400,7 @@ mod tests {
         assert!(fp.with_persistent && fp.check_only && fp.purge_only && fp.dry_run);
         assert!(fp.print_plan && fp.scan && fp.purge_before && fp.purge_after && fp.fail_fast);
         assert!(fp.plan_out_requested);
+        assert!(fp.update_trusted);
         assert!(fp.persistent_dispatch_override);
     }
 
@@ -413,6 +417,13 @@ mod tests {
         ctx.endpoints.sophon_base_env_override = Some("http://elsewhere".into());
         ctx.output = crate::report::OutputFormat::Json;
         ctx.backoff = BackoffPolicy::real();
+        // Staging is environmental too: the store path, the stage-only mode
+        // bit and the stage target never enter the fingerprint (a stage-only
+        // run conflicts with both resume modes, so there is no record to
+        // restore a target into).
+        ctx.staging_dir = Some(PathBuf::from("elsewhere-store"));
+        ctx.stage_only = true;
+        ctx.stage_target = crate::config::StageTarget::Predownload;
         assert_eq!(fingerprint_of(&ctx), before);
     }
 

@@ -470,6 +470,36 @@ fn argument_errors_exit_one_not_two() {
             "--check-only",
             "--purge-only",
         ],
+        // The staging/update surface: `--predownload` needs `--stage-only`,
+        // `--stage-only` is a run mode of its own, and `--update` trusts
+        // what the other modes must read or must not repair.
+        vec!["--game-path", ".", "--biz", "hk4e_global", "--predownload"],
+        vec![
+            "--game-path",
+            ".",
+            "--biz",
+            "hk4e_global",
+            "--stage-only",
+            "--staging-dir",
+            "store",
+            "--check-only",
+        ],
+        vec![
+            "--game-path",
+            ".",
+            "--biz",
+            "hk4e_global",
+            "--update",
+            "--purge-only",
+        ],
+        vec![
+            "--game-path",
+            ".",
+            "--biz",
+            "hk4e_global",
+            "--staging-dir",
+            "   ",
+        ],
     ];
     for args in cases {
         let explanation =
@@ -587,6 +617,10 @@ fn every_documented_flag_is_registered_with_clap() {
         "--repair-mode",
         "--with-persistent",
         "--scan",
+        "--staging-dir",
+        "--stage-only",
+        "--predownload",
+        "--update",
     ] {
         let long = flag.strip_prefix("--").expect("a documented long flag");
         assert!(

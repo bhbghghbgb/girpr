@@ -882,6 +882,10 @@ mod tests {
                 tag: "7.2.0".into(),
                 diff_tags: vec!["7.1.0".into(), "7.0.0".into()],
             },
+            pre_download: None,
+            target_build: None,
+            target_local_build: None,
+            target_tag: None,
             latest: "7.2.0".into(),
             latest_build: ChunkBuild {
                 build_id: "b1".into(),

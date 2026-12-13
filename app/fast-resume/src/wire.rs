@@ -87,6 +87,7 @@ mod tests {
             purge_after: false,
             fail_fast: false,
             plan_out_requested: false,
+            update_trusted: false,
             persistent_dispatch_override: false,
         }
     }
@@ -219,6 +220,26 @@ mod tests {
         assert_eq!(
             encode_row(&manifest()).unwrap(),
             b"\x02\x00\x05en-us\x17build=7;md5=abc;size=42".to_vec()
+        );
+    }
+
+    /// The fingerprint's layout is pinned as literal bytes because `postcard`
+    /// writes fields positionally, with no names: appending `update_trusted`
+    /// inserts exactly one `0x00` byte (for `false`) after `plan_out_requested`
+    /// and before the trailing `persistent_dispatch_override` byte. The layout
+    /// is `[fmt][biz][audio][audio_explicit][include][exclude][max_files]
+    /// [max_delete_bytes][max_download_bytes][max_write_bytes]
+    /// [max_verified_download_bytes][max_verified_write_bytes][max_ram_bytes]
+    /// [repair_mode][repair_mode_explicit][with_persistent][check_only]
+    /// [purge_only][dry_run][print_plan][scan][purge_before][purge_after]
+    /// [fail_fast][plan_out_requested][update_trusted]
+    /// [persistent_dispatch_override]`, each string/vector length-prefixed as a
+    /// varint and each `Option` as a `0`/`1` tag before its varint value.
+    #[test]
+    fn fingerprint_wire_format_is_byte_identical_to_literal_bytes() {
+        assert_eq!(
+            encode_row(&fingerprint()).unwrap(),
+            b"\x02\x07hk4e_cn\x01\x05zh-cn\x00\x01\x08**/*.pkg\x00\x01\x07\x00\x01\x08\x00\x00\x01\x09\x00\x07inplace\x01\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00".to_vec()
         );
     }
 

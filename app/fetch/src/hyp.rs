@@ -139,8 +139,9 @@ pub struct GameConfig {
 pub struct GameBranch {
     #[serde(default)]
     pub main: GameBranchPackage,
-    // Deserialized for completeness; no phase reads the pre-download branch.
-    #[allow(dead_code)]
+    // Read by the repair facade's metadata phase to resolve the
+    // `--predownload` stage target (Phases 1-2); `None` publishes no
+    // pre-download package.
     #[serde(default)]
     pub pre_download: Option<GameBranchPackage>,
 }

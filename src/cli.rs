@@ -14,7 +14,7 @@ use clap::{Args as ClapArgs, Parser, ValueEnum};
 use girpr_audio_language::{AudioCode, CaseFold, normalize_audio_token};
 
 use crate::Biz;
-use crate::config::{EndpointOverrides, RunCtx, endpoint_pair};
+use crate::config::{EndpointOverrides, RunCtx, StageTarget, endpoint_pair};
 use crate::repair::file::CHUNK_FETCH_WINDOW;
 use crate::repair::scope::Limits;
 use crate::retry::BackoffPolicy;
@@ -157,6 +157,7 @@ pub struct Args {
             "purge_after",
             "fail_fast",
             "plan_out",
+            "update",
         ]
     )]
     pub resume: bool,
@@ -347,6 +348,16 @@ pub struct Args {
     #[arg(long, conflicts_with_all = ["check_only", "purge_only"])]
     pub print_plan: bool,
 
+    /// Update operation: trust a file whose whole-file `(md5, size)` is unchanged
+    /// between the old and live manifests and skip it **unread**. Changed files
+    /// are repaired exactly as in a normal repair. The risk is explicit: a
+    /// corrupt-but-version-correct unchanged file passes silently and
+    /// `config.ini` still bumps — `--check-only` is the detector for that.
+    /// Conflicts with `--check-only` and `--purge-only`; composes with
+    /// `--dry-run`, `--print-plan`, `--scan` and the staging flags.
+    #[arg(long, conflicts_with_all = ["check_only", "purge_only"])]
+    pub update: bool,
+
     /// Also write the per-file plan detail to this file as JSON
     /// `{repair:[{rel,size,chunks_total,est_download_bytes,mode,extra_bytes}],purge:[{rel,size}]}`.
     /// `mode` is `inplace` or `temp`; `extra_bytes` is the extra disk the file
@@ -357,6 +368,44 @@ pub struct Args {
     /// plan of a run that does the work.
     #[arg(long, value_name = "FILE")]
     pub plan_out: Option<PathBuf>,
+
+    /// Where the content-addressed chunk-staging blob store lives. It must be
+    /// outside `--game-path` (overlap in either direction is refused) and is
+    /// never inside the install. Only writable runs create it; read-only runs
+    /// create nothing. It is consumed during repair/update and populated by
+    /// `--stage-only` and by a repair run's pre-stage pass. The path is
+    /// environmental: it is never fingerprinted and never restored under
+    /// `--resume`.
+    #[arg(long, value_name = "DIR")]
+    pub staging_dir: Option<PathBuf>,
+
+    /// Stage missing chunks into `--staging-dir` without touching any game
+    /// file: downloads the distinct missing-blob set into the store only.
+    /// Requires `--staging-dir`. Conflicts with `--check-only`, `--purge-only`,
+    /// `--purge-before`, `--purge-after`, `--resume`, `--fast-resume` and
+    /// `--with-persistent`; composes with `--dry-run`, `--print-plan`,
+    /// `--scan`, `--include`/`--exclude`, ceilings and `--update`.
+    #[arg(
+        long,
+        conflicts_with_all = [
+            "check_only",
+            "purge_only",
+            "purge_before",
+            "purge_after",
+            "resume",
+            "fast_resume",
+            "with_persistent",
+        ]
+    )]
+    pub stage_only: bool,
+
+    /// With `--stage-only`, stage the branch's `pre_download` package instead
+    /// of live `main`: the target build is fetched from that package (any
+    /// version), so a behind-live local version stages `pre_download`
+    /// directly with a warning. Requires `--stage-only` (and, through it,
+    /// `--staging-dir`); refused on every other run rather than ignored.
+    #[arg(long, requires = "stage_only")]
+    pub predownload: bool,
 
     #[command(flatten)]
     pub globals: GlobalArgs,
@@ -441,6 +490,7 @@ struct OutputAffecting {
     plan_out_requested: bool,
     purge_after: bool,
     purge_before: bool,
+    update_trusted: bool,
 }
 
 impl Args {
@@ -471,6 +521,48 @@ impl Args {
         // opens a file under the game path (the `--resume` record included).
         if self.game_path.to_string_lossy().trim().is_empty() {
             bail!("--game-path must not be empty (pass '.' explicitly for the current directory)");
+        }
+        // The staging flags are checked here, before any record is opened,
+        // for the same reason as `--game-path`: a whitespace-only store path
+        // must never silently become a working-directory-relative store.
+        // Filesystem-shaped staging validation (overlap with `--game-path`,
+        // foreign-dir/marker refusal) is the plan phase's job, not this
+        // constructor's. The hand-built defences below mirror the clap
+        // conflicts/requires for an `Args` built without the parser.
+        if let Some(dir) = &self.staging_dir
+            && dir.to_string_lossy().trim().is_empty()
+        {
+            bail!("--staging-dir must not be empty");
+        }
+        if self.stage_only && self.staging_dir.is_none() {
+            bail!("--stage-only requires --staging-dir");
+        }
+        if self.predownload && !self.stage_only {
+            bail!("--predownload requires --stage-only");
+        }
+        if self.update && (self.check_only || self.purge_only) {
+            bail!("--update cannot be combined with --check-only or --purge-only");
+        }
+        if self.stage_only {
+            let conflicting: Vec<&str> = [
+                (self.check_only, "--check-only"),
+                (self.purge_only, "--purge-only"),
+                (self.purge_before, "--purge-before"),
+                (self.purge_after, "--purge-after"),
+                (self.resume, "--resume"),
+                (self.fast_resume, "--fast-resume"),
+                (self.with_persistent, "--with-persistent"),
+            ]
+            .iter()
+            .filter(|(set, _)| *set)
+            .map(|(_, name)| *name)
+            .collect();
+            if !conflicting.is_empty() {
+                bail!(
+                    "--stage-only cannot be combined with {}",
+                    conflicting.join(", ")
+                );
+            }
         }
         let requested_jobs = self.jobs;
         let jobs = requested_jobs.unwrap_or(DEFAULT_JOBS);
@@ -527,6 +619,7 @@ impl Args {
             plan_out_requested,
             purge_after,
             purge_before,
+            update_trusted,
         } = self.resolve_output_affecting()?;
         Ok(RunCtx {
             game_dir: self.game_path,
@@ -551,6 +644,18 @@ impl Args {
             plan_out_requested,
             purge_after,
             purge_before,
+            // Environmental staging inputs come from this run's own flags,
+            // never from a record (there is no staging path to restore, and
+            // a stage-only run cannot be resumed). The target is derived
+            // from `--predownload` here, the one place the flag is read.
+            staging_dir: self.staging_dir,
+            stage_only: self.stage_only,
+            stage_target: if self.predownload {
+                StageTarget::Predownload
+            } else {
+                StageTarget::Main
+            },
+            update_trusted,
             output: self.globals.output,
             // Endpoint overrides: explicit flag > supplied `GIRPR_*_BASE`
             // env value > production, resolved by `RunCtx::api_bases` from
@@ -720,6 +825,14 @@ impl Args {
         let dry_run = resumed!(dry_run);
         let purge_after = resumed!(purge_after);
         let purge_before = resumed!(purge_before);
+        // The `resumed!` rule, spelled out because the flag is named
+        // `--update` while the fingerprint field is `update_trusted`:
+        // restored from the record under `--resume`, taken from the flag
+        // otherwise. `--update` beside `--resume` itself is a clap conflict.
+        let update_trusted = match fp {
+            Some(fp) => fp.update_trusted,
+            None => self.update,
+        };
         Ok(OutputAffecting {
             biz,
             audio,
@@ -739,6 +852,7 @@ impl Args {
             plan_out_requested,
             purge_after,
             purge_before,
+            update_trusted,
         })
     }
 }
@@ -792,6 +906,12 @@ fn excessive_jobs_warning(requested: Option<usize>, available: usize) -> Option<
 /// `plan_out_requested` needs no rule of its own: the bit records only that
 /// `--plan-out` was present, which composes with every other recorded
 /// field, so both values are producible beside any of them.
+///
+/// - `update_trusted` beside `check_only` or `purge_only` is never written:
+///   `--update` conflicts with both run modes on the command line. Resuming
+///   the smuggled shape would both trust files unread and report them as
+///   checked (or clean them up purge-only), so it is refused naming the
+///   fields rather than precedence-resolving between the two meanings.
 fn validate_recorded_consistency(
     fp: &girpr_fast_resume::Fingerprint,
     repair_mode: RepairMode,
@@ -802,6 +922,20 @@ fn validate_recorded_consistency(
              recorded selection is explicit; false beside a non-empty list would \
              silently run as autodetect and ignore the recorded codes",
             fp.audio
+        );
+    }
+    if fp.update_trusted && fp.check_only {
+        bail!(
+            "--resume cannot use recorded update_trusted=true with check_only=true: \
+             --update conflicts with --check-only (update_trusted beside purge_only is \
+             refused the same way)"
+        );
+    }
+    if fp.update_trusted && fp.purge_only {
+        bail!(
+            "--resume cannot use recorded update_trusted=true with purge_only=true: \
+             --update conflicts with --purge-only (update_trusted beside check_only is \
+             refused the same way)"
         );
     }
     if !fp.repair_mode_explicit && repair_mode != RepairMode::Auto {
@@ -1216,6 +1350,7 @@ mod tests {
         &["--purge-after"],
         &["--fail-fast"],
         &["--plan-out", "plan.json"],
+        &["--update"],
     ];
 
     /// Operational inputs: none of these is a fingerprint field, so all of
@@ -1231,6 +1366,9 @@ mod tests {
         &["--log-file-level", "trace"],
         &["--log-file", "girpr.log"],
         &["--no-log-file"],
+        // The staging store path is environmental like `--plan-out`'s path:
+        // never fingerprinted, never restored, settable beside `--resume`.
+        &["--staging-dir", "somewhere-store"],
     ];
 
     fn try_resume(extra: &[&str]) -> clap::error::Result<Args> {
@@ -1265,6 +1403,7 @@ mod tests {
             purge_after: false,
             fail_fast: true,
             plan_out_requested: false,
+            update_trusted: false,
             persistent_dispatch_override: false,
         }
     }
@@ -1962,6 +2101,7 @@ mod tests {
 
         let cases: &[&[&str]] = &[
             &[],
+            &["--update"],
             &["--audio", "none"],
             &["--audio", "ja-jp", "--audio", "en-us"],
             &["--repair-mode", "auto"],
@@ -2183,5 +2323,199 @@ mod tests {
             .to_string();
         assert!(err.contains("GIRPR_HYP_BASE"), "{err}");
         assert!(err.contains("not valid UTF-8"), "{err}");
+    }
+
+    /// The staging surface resolves into the context: the store path is
+    /// carried as spelled, `stage_only` is its own bit, the target defaults
+    /// to `main` and `--predownload` selects `Predownload`, and `--update`
+    /// sets `update_trusted`. None of these is set by an unflagged run.
+    #[test]
+    fn staging_and_update_flags_resolve_into_the_ctx() {
+        let plain = parse(&[]).into_ctx(&|_| None).unwrap();
+        assert_eq!(plain.staging_dir, None);
+        assert!(!plain.stage_only);
+        assert_eq!(plain.stage_target, StageTarget::Main);
+        assert!(!plain.update_trusted);
+
+        let staged = parse(&["--staging-dir", "store", "--stage-only"])
+            .into_ctx(&|_| None)
+            .unwrap();
+        assert_eq!(staged.staging_dir, Some(PathBuf::from("store")));
+        assert!(staged.stage_only);
+        assert_eq!(staged.stage_target, StageTarget::Main);
+
+        let pre = parse(&[
+            "--staging-dir",
+            "store",
+            "--stage-only",
+            "--predownload",
+            "--update",
+        ])
+        .into_ctx(&|_| None)
+        .unwrap();
+        assert_eq!(pre.stage_target, StageTarget::Predownload);
+        assert!(pre.update_trusted);
+    }
+
+    /// The parse-level half of the staging/update conflicts: every refused
+    /// combination is a clap conflict (or a missing requirement), never a
+    /// silently precedence-resolved run.
+    #[test]
+    fn staging_and_update_conflicts_are_parse_errors() {
+        let cases: &[&[&str]] = &[
+            // `--predownload` selects a stage-only target; without
+            // `--stage-only` there is no target to select.
+            &["--predownload"],
+            &["--predownload", "--staging-dir", "store"],
+            // `--stage-only` is a run mode of its own.
+            &["--stage-only", "--staging-dir", "store", "--check-only"],
+            &["--check-only", "--stage-only", "--staging-dir", "store"],
+            &["--stage-only", "--staging-dir", "store", "--purge-only"],
+            &["--stage-only", "--staging-dir", "store", "--purge-before"],
+            &["--stage-only", "--staging-dir", "store", "--purge-after"],
+            &[
+                "--stage-only",
+                "--staging-dir",
+                "store",
+                "--with-persistent",
+            ],
+            &["--stage-only", "--staging-dir", "store", "--fast-resume"],
+            // `--update` trusts what `--check-only` must read and
+            // `--purge-only` must not repair.
+            &["--update", "--check-only"],
+            &["--update", "--purge-only"],
+            &["--purge-only", "--update"],
+        ];
+        for combo in cases {
+            let mut argv = vec!["girpr", "--game-path", ".", "--biz", "hk4e_global"];
+            argv.extend_from_slice(combo);
+            let err = Args::try_parse_from(argv)
+                .expect_err(&format!("{combo:?} must be refused at parse time"));
+            assert!(
+                matches!(
+                    err.kind(),
+                    ErrorKind::ArgumentConflict | ErrorKind::MissingRequiredArgument
+                ),
+                "{combo:?}: {err}"
+            );
+        }
+        // `--stage-only` with `--resume`, both orders: resume is refused
+        // through the stage-only conflict list.
+        for combo in [
+            &["--resume", "--stage-only", "--staging-dir", "store"][..],
+            &["--stage-only", "--staging-dir", "store", "--resume"][..],
+        ] {
+            let mut argv = vec!["girpr", "--game-path", "."];
+            argv.extend_from_slice(combo);
+            let err = Args::try_parse_from(argv)
+                .expect_err(&format!("{combo:?} must conflict with --resume"));
+            assert_eq!(err.kind(), ErrorKind::ArgumentConflict, "{combo:?}: {err}");
+        }
+    }
+
+    /// The config-level half: spelled requirements and hand-built `Args`
+    /// (which never crossed clap) are refused in `into_ctx` naming the flag.
+    #[test]
+    fn staging_and_update_requirements_are_usage_errors_in_into_ctx() {
+        // `--stage-only` without a store is the mode's whole point missing.
+        let err = parse(&["--stage-only"])
+            .into_ctx(&|_| None)
+            .expect_err("stage-only without a staging dir is refused")
+            .to_string();
+        assert!(err.contains("--stage-only requires --staging-dir"), "{err}");
+
+        // A whitespace-only store path is refused like `--game-path`'s.
+        for value in ["", "   ", "\t "] {
+            match Args::try_parse_from([
+                "girpr",
+                "--game-path",
+                ".",
+                "--biz",
+                "hk4e_global",
+                "--staging-dir",
+                value,
+            ]) {
+                Err(_) => {} // clap refuses the truly empty value itself
+                Ok(args) => {
+                    let err = args
+                        .into_ctx(&|_| None)
+                        .expect_err("--staging-dir whitespace is refused")
+                        .to_string();
+                    assert!(err.contains("--staging-dir"), "{value:?}: {err}");
+                }
+            }
+            let mut args = parse(&[]);
+            args.staging_dir = Some(PathBuf::from(value));
+            let err = args
+                .into_ctx(&|_| None)
+                .expect_err("a hand-built empty staging dir is refused")
+                .to_string();
+            assert!(err.contains("--staging-dir"), "{value:?}: {err}");
+        }
+
+        // Hand-built `--predownload` without `--stage-only`.
+        let mut args = parse(&[]);
+        args.predownload = true;
+        let err = args
+            .into_ctx(&|_| None)
+            .expect_err("predownload without stage-only is refused")
+            .to_string();
+        assert!(err.contains("--predownload requires --stage-only"), "{err}");
+
+        // Hand-built `--update` beside a conflicting run mode.
+        for mode in ["check_only", "purge_only"] {
+            let mut args = parse(&["--update"]);
+            match mode {
+                "check_only" => args.check_only = true,
+                _ => args.purge_only = true,
+            }
+            let err = args
+                .into_ctx(&|_| None)
+                .expect_err(&format!("--update with {mode} is refused"))
+                .to_string();
+            assert!(err.contains("--update"), "{mode}: {err}");
+            assert!(
+                err.contains("--check-only") || err.contains("--purge-only"),
+                "{mode}: {err}"
+            );
+        }
+
+        // Hand-built `--stage-only` beside a conflicting flag names it.
+        let mut args = parse(&["--stage-only", "--staging-dir", "store"]);
+        args.with_persistent = true;
+        let err = args
+            .into_ctx(&|_| None)
+            .expect_err("stage-only with persistent is refused")
+            .to_string();
+        assert!(err.contains("--stage-only"), "{err}");
+        assert!(err.contains("--with-persistent"), "{err}");
+    }
+
+    /// A hand-built recorded fingerprint carrying `update_trusted` beside a
+    /// conflicting run mode can never come from a checked command line, so
+    /// resuming it is a usage error naming the fields — the recorded half
+    /// of the `--update` conflicts, checked where the other recorded
+    /// consistencies are. The refused record stays on disk.
+    #[test]
+    fn a_recorded_update_trusted_beside_a_run_mode_is_a_usage_error() {
+        for mode in ["check_only", "purge_only"] {
+            let mut fp = recorded_fingerprint();
+            fp.update_trusted = true;
+            match mode {
+                "check_only" => fp.check_only = true,
+                _ => fp.purge_only = true,
+            }
+            let err = resume_from(&fp)
+                .expect_err(&format!("recorded update_trusted with {mode} is refused"))
+                .to_string();
+            assert!(err.contains("update_trusted"), "{mode}: {err}");
+            assert!(err.contains(mode), "{mode}: {err}");
+        }
+
+        // `update_trusted` alone resumes, and the bit is restored.
+        let mut fp = recorded_fingerprint();
+        fp.update_trusted = true;
+        let ctx = resume_from(&fp).expect("a recorded update resumes");
+        assert!(ctx.update_trusted);
     }
 }

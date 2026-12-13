@@ -424,6 +424,7 @@ mod tests {
                 purge_after: false,
                 fail_fast: false,
                 plan_out_requested: false,
+                update_trusted: false,
                 persistent_dispatch_override: false,
             })
             .unwrap();

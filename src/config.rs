@@ -168,6 +168,20 @@ pub struct EndpointOverrides {
     pub sophon_base_env_override: Option<String>,
 }
 
+/// Which package a `--stage-only` run stages chunks from.
+///
+/// `Main` (the default) stages the live `main` package. `Predownload` stages
+/// the branch's `pre_download` package instead; it is stage-only-scoped
+/// (selected by `--predownload`, which requires `--stage-only`) and is never
+/// fingerprinted or restored under `--resume`, because every run that can
+/// select it conflicts with both resume modes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StageTarget {
+    #[default]
+    Main,
+    Predownload,
+}
+
 /// Everything one `girpr` run needs, already validated.
 #[derive(Debug)]
 pub struct RunCtx {
@@ -249,6 +263,25 @@ pub struct RunCtx {
     pub plan_out_requested: bool,
     pub purge_after: bool,
     pub purge_before: bool,
+    /// `--staging-dir`: where the content-addressed chunk-staging blob store
+    /// lives, spelled as the user gave it (filesystem overlap/foreign checks
+    /// happen in the plan phase). Environmental: the path is never
+    /// fingerprinted and never restored under `--resume` — a resumed run's
+    /// own flag supplies it. `None` = no staging store is configured.
+    pub staging_dir: Option<PathBuf>,
+    /// `--stage-only`: stage missing chunks into the store and touch no game
+    /// file. Conflicts with the run modes and resume modes that would make
+    /// staging meaningless; those conflicts are refused at parse/config time.
+    pub stage_only: bool,
+    /// Which package a stage-only run targets; derived from `--predownload`
+    /// in `Args::into_ctx`. Not fingerprinted (see [`StageTarget`]).
+    pub stage_target: StageTarget,
+    /// `--update`: trust files whose whole-file `(md5, size)` is unchanged
+    /// between the old and live manifests and skip them unread. Output-
+    /// affecting and fingerprinted (restored under `--resume`): the trust
+    /// changes which bytes a run may skip, including a corrupt-but-
+    /// version-correct unchanged file, which then passes silently.
+    pub update_trusted: bool,
     /// How the data plane is rendered: `key=value` lines (the default) or NDJSON.
     /// One [`crate::Record`] per line either way.
     pub output: OutputFormat,

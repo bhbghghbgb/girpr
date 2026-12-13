@@ -95,8 +95,20 @@ Options:
       --print-plan
           Print the whole plan (`PLAN files=… est_download_bytes=… purge_files=…`) to stdout and exit 0 without repairing, purging or bumping anything — unless a ceiling trips first: ceilings are checked before the plan is published, and a tripped one refuses (exit 5) instead. NOT an offline mode: the plan *is* the manifest, so this still fetches the API and the manifests, exactly as any other run does. One run mode only: cannot be combined with `--check-only` or `--purge-only` (`--dry-run` still composes)
 
+      --update
+          Update operation: trust a file whose whole-file `(md5, size)` is unchanged between the old and live manifests and skip it **unread**. Changed files are repaired exactly as in a normal repair. The risk is explicit: a corrupt-but-version-correct unchanged file passes silently and `config.ini` still bumps — `--check-only` is the detector for that. Conflicts with `--check-only` and `--purge-only`; composes with `--dry-run`, `--print-plan`, `--scan` and the staging flags
+
       --plan-out <FILE>
           Also write the per-file plan detail to this file as JSON `{repair:[{rel,size,chunks_total,est_download_bytes,mode,extra_bytes}],purge:[{rel,size}]}`. `mode` is `inplace` or `temp`; `extra_bytes` is the extra disk the file needs beyond the install. `persistent` is present only under `--with-persistent`, as `{files,bytes,scan_excludes_persistent,scope,assets,markers,mirrors}`. Implies nothing: use it with `--print-plan`, or on its own to dump the plan of a run that does the work
+
+      --staging-dir <DIR>
+          Where the content-addressed chunk-staging blob store lives. It must be outside `--game-path` (overlap in either direction is refused) and is never inside the install. Only writable runs create it; read-only runs create nothing. It is consumed during repair/update and populated by `--stage-only` and by a repair run's pre-stage pass. The path is environmental: it is never fingerprinted and never restored under `--resume`
+
+      --stage-only
+          Stage missing chunks into `--staging-dir` without touching any game file: downloads the distinct missing-blob set into the store only. Requires `--staging-dir`. Conflicts with `--check-only`, `--purge-only`, `--purge-before`, `--purge-after`, `--resume`, `--fast-resume` and `--with-persistent`; composes with `--dry-run`, `--print-plan`, `--scan`, `--include`/`--exclude`, ceilings and `--update`
+
+      --predownload
+          With `--stage-only`, stage the branch's `pre_download` package instead of live `main`: the target build is fetched from that package (any version), so a behind-live local version stages `pre_download` directly with a warning. Requires `--stage-only` (and, through it, `--staging-dir`); refused on every other run rather than ignored
 
       --output <OUTPUT>
           How stdout is written: one human `key=value` line per record, or one JSON object per line (NDJSON) carrying the same records in the same order. Only stdout is affected — diagnostics stay on stderr as `tracing` events either way. `--log-file`, if given, carries each rendered line as the message of a `tracing` record under the text formatter's timestamp/level/target prefix, so its lines are not byte-identical to the stdout lines
