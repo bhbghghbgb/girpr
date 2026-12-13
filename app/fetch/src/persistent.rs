@@ -1499,7 +1499,7 @@ mod tests {
     /// ends each attempt at the named header deadline: transport-class, so
     /// the whole attempt budget is spent and the bound is the reported
     /// cause. Headers arriving inside the bound succeed unchanged.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_headerless_manifest_response_times_out_and_is_retried() {
         let (uri, hits) = stalled_headers_origin().await;
         let d = descriptor(format!("{uri}/res.ndjson"), RES);
