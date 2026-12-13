@@ -91,10 +91,10 @@ impl ClaimedTemp {
     ///
     /// A rename refused with access-denied is re-attempted after the
     /// bounded pauses in [`PUBLISH_RENAME_RETRY_DELAYS_MS`], against the
-    /// same claimed temp: a third party holding the source or the target
-    /// open without delete-sharing (a scanner settling on a freshly
-    /// written file, say) refuses the rename transiently, and the retry
-    /// publishes the exact temp the caller already wrote and synced. The
+    /// same claimed temp: a third party holding the target open without
+    /// delete-sharing (a scanner settling on the file being replaced,
+    /// say) refuses the rename transiently with access-denied, and the
+    /// retry publishes the exact temp the caller already wrote and synced. The
     /// attempt count is bounded, so a refusal that never clears — a
     /// directory at the target, a permission the caller does not have —
     /// still fails with the rename's own error and removes the temp, and
