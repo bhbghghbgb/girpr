@@ -26,5 +26,7 @@ mod repair_purge;
 mod repair_scan;
 #[path = "repair_scope.rs"]
 mod repair_scope;
+#[path = "repair/repair_staging.rs"]
+mod repair_staging;
 #[path = "repair_writer.rs"]
 mod repair_writer;

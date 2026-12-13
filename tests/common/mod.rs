@@ -18,10 +18,10 @@
 pub use girpr_test_fixtures::{
     BranchFailure, ChunkSpec, ExtraManifestSpec, FileSpec, FixtureChunk, FixtureFile,
     FixtureLatestManifest, FixtureManifest, FixtureSpec, GameFixture, LATEST_TAG, LOCAL_TAG, Lies,
-    MockOpts, MockServer, PLAN_SCAN_BYTES_KEY, UNSERVED_TAG, absent_game_dir, build_fixture,
-    build_fixture_spec, build_fixture_with_lies, build_moved_fixture, field, field_token, lay_out,
-    logs_of, read_game_file, read_json, str_field, temp_dir, write_game_file, write_json,
-    zstd_bytes,
+    MockOpts, MockServer, PLAN_SCAN_BYTES_KEY, PRE_DOWNLOAD_TAG, UNSERVED_TAG, absent_game_dir,
+    build_fixture, build_fixture_spec, build_fixture_with_lies, build_moved_fixture, field,
+    field_token, lay_out, logs_of, read_game_file, read_json, str_field, temp_dir, write_game_file,
+    write_json, zstd_bytes,
 };
 
 // Console captures are compared as plain text. The escape grammar belongs to

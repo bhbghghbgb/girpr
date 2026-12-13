@@ -23,10 +23,10 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime};
 
 use common::{
-    BranchFailure, ChunkSpec, ExtraManifestSpec, FileSpec, FixtureSpec, LATEST_TAG, Lies, MockOpts,
-    MockServer, PLAN_SCAN_BYTES_KEY, build_fixture, build_fixture_spec, build_fixture_with_lies,
-    field, logs_of, read_game_file, run, run_binary, set_mtime, stamp_ago, temp_dir,
-    write_game_file,
+    BranchFailure, ChunkSpec, ExtraManifestSpec, FileSpec, FixtureSpec, LATEST_TAG, LOCAL_TAG,
+    Lies, MockOpts, MockServer, PLAN_SCAN_BYTES_KEY, build_fixture, build_fixture_spec,
+    build_fixture_with_lies, field, logs_of, read_game_file, run, run_binary, set_mtime, stamp_ago,
+    temp_dir, write_game_file,
 };
 use girpr::test_support::{
     DispatchInfo, ManifestKind, persistent_dispatch, persistent_override, summary_record,
@@ -1481,4 +1481,246 @@ async fn resume_rejects_output_flags_and_the_fast_resume_mode_at_the_process_lev
     let (code, _, err) = run_binary(&both, &[]).await;
     assert_eq!(code, 1, "the two opt-ins are exclusive: {err}");
     assert!(err.contains("cannot be used with"), "{err}");
+}
+
+// ---------------------------------------------------------------------------
+// `--update` trust × fast-resume (plan cases 16-18)
+// ---------------------------------------------------------------------------
+
+/// The two-version update fixture, mirrored from the repair staging module
+/// (this root is a separate test binary): unchanged across versions, and
+/// changed in its second chunk.
+fn upd_spec() -> FixtureSpec {
+    FixtureSpec::new(vec![
+        FileSpec::new(
+            "game/unchanged.dat",
+            vec![
+                ChunkSpec::new("upd_u0", vec![b'U'; 64], 0),
+                ChunkSpec::new("upd_u1", vec![b'u'; 64], 64),
+            ],
+        ),
+        FileSpec::new(
+            "game/changed.dat",
+            vec![
+                ChunkSpec::new("upd_c0", vec![b'C'; 64], 0),
+                ChunkSpec::new("upd_c1", vec![b'N'; 64], 64),
+            ],
+        ),
+    ])
+    .with_old(vec![
+        FileSpec::new(
+            "game/unchanged.dat",
+            vec![
+                ChunkSpec::new("old_u0", vec![b'U'; 64], 0),
+                ChunkSpec::new("old_u1", vec![b'u'; 64], 64),
+            ],
+        ),
+        FileSpec::new(
+            "game/changed.dat",
+            vec![
+                ChunkSpec::new("old_c0", vec![b'C'; 64], 0),
+                ChunkSpec::new("old_c1", vec![b'O'; 64], 64),
+            ],
+        ),
+    ])
+}
+
+/// Lay out the update tree: old local version, a corrupt unchanged file,
+/// and a changed file still holding its old second chunk.
+fn upd_write_tree(dir: &Path) {
+    std::fs::create_dir_all(dir).expect("the game dir");
+    std::fs::write(
+        dir.join("config.ini"),
+        format!("[General]\ngame_version={LOCAL_TAG}\n"),
+    )
+    .expect("config.ini writes");
+    write_game_file(dir, "game/unchanged.dat", &[0xFFu8; 128]);
+    let mut changed_old = vec![b'C'; 64];
+    changed_old.extend(vec![b'O'; 64]);
+    write_game_file(dir, "game/changed.dat", &changed_old);
+}
+
+/// Case 16: `--fast-resume --update` round-trips. Dropping `--update`
+/// under `--fast-resume` is a usage error naming `update_trusted` with
+/// the record kept byte-for-byte; a bare `--resume` (no `--update` flag)
+/// restores the recorded trust and completes over the trusted file.
+#[tokio::test]
+async fn update_trusted_round_trips_and_resume_restores_it() {
+    let mock = MockServer::start(build_fixture_spec(&upd_spec()), MockOpts::default()).await;
+    let dir = temp_dir("fr_update_round_trip");
+    upd_write_tree(&dir);
+
+    // Durable witness seed (production commit policy), as in
+    // `a_config_mismatch_exits_one_and_keeps_the_record_bytes`.
+    let mut seed = common::ctx_for(dir.to_path_buf(), &mock, 1);
+    seed.fast_resume = true;
+    seed.update_trusted = true;
+    let (summary, code) = run(seed).await.expect("the recording update run");
+    assert_eq!(code, RunExit::Success);
+    assert_eq!(summary.flags.trusted, Some(1));
+    assert!(state(&dir).is_file(), "the recording run writes the record");
+    assert_eq!(
+        row_rels(&dir),
+        vec!["game/changed.dat".to_string()],
+        "only the gate-passed changed file earns a row; the trusted file \
+         was never a unit"
+    );
+    let before = std::fs::read(state(&dir)).expect("record bytes");
+
+    // Dropping --update under --fast-resume: fingerprint mismatch naming
+    // the field, record kept.
+    let mut dropped = relaxed_ctx(dir.to_path_buf(), &mock, 1);
+    dropped.fast_resume = true;
+    let err = run(dropped)
+        .await
+        .expect_err("dropping --update mismatches the recorded fingerprint");
+    assert_eq!(err.exit_code, RunExit::Usage);
+    let text = format!("{err:#}");
+    assert!(
+        text.contains("update_trusted"),
+        "the field is named: {text}"
+    );
+    assert_eq!(
+        std::fs::read(state(&dir)).unwrap(),
+        before,
+        "the record is kept byte for byte"
+    );
+
+    // Bare --resume restores update_trusted from the record: the run
+    // completes with the trusted skip and no --update flag anywhere.
+    age_session(&dir);
+    let game = dir.to_string_lossy().into_owned();
+    let args = vec![
+        "--game-path",
+        &game,
+        "--resume",
+        "--jobs",
+        "1",
+        "--hyp-base",
+        &mock.hyp_base,
+        "--sophon-base",
+        &mock.sophon_base,
+    ];
+    let (code, out, err) = run_binary(&args, &[]).await;
+    assert_eq!(code, 0, "the resumed update run succeeds: {err}");
+    let line = summary_line(&out);
+    assert_eq!(field(line, "trusted"), 1, "trust was restored: {line}");
+    assert_eq!(field(line, "trusted_bytes"), 128, "{line}");
+    assert_eq!(
+        read_game_file(&dir, "game/unchanged.dat").unwrap(),
+        vec![0xFFu8; 128],
+        "the resumed trusted skip left the corrupt file unread"
+    );
+    mock.stop();
+}
+
+/// Case 17: a revision-1 record (the pre-`update_trusted` config
+/// revision, seeded by editing the stored revision the way the
+/// bumped-revision case edits it upward) discards + runs fresh under
+/// `--fast-resume` and is a usage refusal under `--resume`, record kept.
+#[tokio::test]
+async fn a_revision_one_record_discards_under_fast_resume_and_refuses_under_resume() {
+    let fx = build_fixture();
+    let mock = MockServer::start(fx.clone(), MockOpts::default()).await;
+
+    // --fast-resume: warn, discard, write a fresh current-revision record.
+    let dir = temp_dir("fr_revision_one_fast");
+    for f in &fx.files {
+        write_old(&dir, &f.rel, &f.data);
+    }
+    let mut seed = relaxed_ctx(dir.to_path_buf(), &mock, 1);
+    seed.fast_resume = true;
+    let (_, code) = run(seed).await.expect("seed");
+    assert_eq!(code, RunExit::Success);
+    edit_meta(&dir, |m| m.config_revision = 1);
+
+    let mut again = relaxed_ctx(dir.to_path_buf(), &mock, 1);
+    again.fast_resume = true;
+    let (result, logs) = logs_of(run(again)).await;
+    let (summary, code) = result.expect("a revision-1 record restarts fresh");
+    assert_eq!(code, RunExit::Success);
+    assert!(
+        logs.contains("incompatible config revision"),
+        "the discard warns: {logs}"
+    );
+    assert_eq!(summary.flags.resume_state, Some("written"));
+    assert_eq!(summary.flags.resume_skipped.unwrap_or(0), 0);
+    let db = StateDb::open_existing(&dir).expect("the fresh record is valid");
+    assert_eq!(db.read_meta().unwrap().config_revision, CONFIG_REVISION);
+    drop(db);
+
+    // --resume: exit 1, record bytes kept for inspection.
+    let dir = temp_dir("fr_revision_one_resume");
+    for f in &fx.files {
+        write_old(&dir, &f.rel, &f.data);
+    }
+    let mut seed = relaxed_ctx(dir.to_path_buf(), &mock, 1);
+    seed.fast_resume = true;
+    let (_, code) = run(seed).await.expect("seed");
+    assert_eq!(code, RunExit::Success);
+    edit_meta(&dir, |m| m.config_revision = 1);
+    let before = std::fs::read(state(&dir)).expect("record bytes");
+
+    let game = dir.to_string_lossy().into_owned();
+    let args = vec![
+        "--game-path",
+        &game,
+        "--resume",
+        "--jobs",
+        "1",
+        "--hyp-base",
+        &mock.hyp_base,
+        "--sophon-base",
+        &mock.sophon_base,
+    ];
+    let (code, _, err) = run_binary(&args, &[]).await;
+    assert_eq!(code, 1, "--resume refuses a revision-1 record: {err}");
+    assert!(
+        err.contains("config revision 1"),
+        "the refusal names the revision: {err}"
+    );
+    assert_eq!(
+        std::fs::read(state(&dir)).unwrap(),
+        before,
+        "the refused record is kept byte for byte"
+    );
+    mock.stop();
+}
+
+/// Case 18: a trusted file earns no recorder row, so nothing about the
+/// `--update --fast-resume` run vouches for it later — a plain
+/// `--check-only` still reports the corrupt trusted file damaged.
+#[tokio::test]
+async fn a_trusted_file_earns_no_row_and_check_only_still_catches_it() {
+    let mock = MockServer::start(build_fixture_spec(&upd_spec()), MockOpts::default()).await;
+    let dir = temp_dir("fr_update_no_row");
+    upd_write_tree(&dir);
+
+    let mut seed = relaxed_ctx(dir.to_path_buf(), &mock, 1);
+    seed.fast_resume = true;
+    seed.update_trusted = true;
+    let (summary, code) = run(seed).await.expect("the update recording run");
+    assert_eq!(code, RunExit::Success);
+    assert_eq!(summary.flags.trusted, Some(1));
+    assert_eq!(
+        row_rels(&dir),
+        vec!["game/changed.dat".to_string()],
+        "the trusted corrupt file earned no recorder row"
+    );
+
+    let mut check = common::ctx_for(dir.to_path_buf(), &mock, 1);
+    check.check_only = true;
+    let (summary, code) = run(check).await.expect("the plain check-only run");
+    assert_eq!(code, RunExit::CheckFailed);
+    assert_eq!(
+        summary.files_failed.load(Ordering::Relaxed),
+        1,
+        "the corrupt trusted file is still damage to a trusting-nothing check"
+    );
+    assert_eq!(
+        read_game_file(&dir, "game/unchanged.dat").unwrap(),
+        vec![0xFFu8; 128],
+        "the check read it and left it exactly as corrupt as it found it"
+    );
+    mock.stop();
 }

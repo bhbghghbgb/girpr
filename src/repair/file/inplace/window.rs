@@ -188,6 +188,8 @@ pub(super) async fn window_download_chunks(
             Ok((chunk_stats, chunk_writes)) => {
                 stats.download_bytes += chunk_stats.download_bytes;
                 stats.chunks_downloaded += chunk_stats.chunks_downloaded;
+                stats.chunks_staged += chunk_stats.chunks_staged;
+                stats.staged_bytes += chunk_stats.staged_bytes;
                 writes.settled += chunk_writes.settled;
             }
             Err(e) if first_error.is_none() => first_error = Some(e),

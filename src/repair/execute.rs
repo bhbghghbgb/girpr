@@ -178,7 +178,7 @@ pub(super) async fn execute_phase(
         if ctx.with_persistent {
             summary.flags.persistent = Some(persistent::PersistentStatus::Listed.as_str());
         }
-        return run_check_only(
+        let (mut summary, code) = run_check_only(
             ctx,
             jobs::UnitInputs {
                 http: http.clone(),
@@ -194,12 +194,16 @@ pub(super) async fn execute_phase(
             },
             summary,
         )
-        .await;
+        .await?;
+        // Inert under staging, but the keys still report (D8): a
+        // check-only run consumes nothing, so both keys read zero.
+        apply_staging_flags(ctx, &mut summary);
+        return Ok((summary, code));
     }
 
     // 5.6 purge-only: every phase but the unit window.
     if ctx.purge_only {
-        return run_purge_only(
+        let (mut summary, code) = run_purge_only(
             ctx,
             &game_dir,
             purge_keys,
@@ -208,7 +212,11 @@ pub(super) async fn execute_phase(
             persistent.as_deref(),
             summary,
         )
-        .await;
+        .await?;
+        // Inert under staging, but the keys still report (D8), as in
+        // the check-only branch above.
+        apply_staging_flags(ctx, &mut summary);
+        return Ok((summary, code));
     }
 
     // Pre-stage pass: populate the store with the filtered plan's distinct

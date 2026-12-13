@@ -138,6 +138,9 @@ pub struct GameFixture {
     /// Additional manifests in the **latest** build, after the primary `game`
     /// one. Their metadata is part of `getBuild`'s answer, in this order.
     pub extra_latest_manifests: Vec<FixtureLatestManifest>,
+    /// The `pre_download` package's build, when the fixture scripts one.
+    /// `None` = the branch publishes `pre_download: null` (the default).
+    pub pre_download: Option<FixturePreDownload>,
     /// The old file's bytes — the thing the repair has to move — for the
     /// fixtures that have one.
     pub old_data: Option<(String, Vec<u8>)>,
@@ -148,6 +151,23 @@ pub struct GameFixture {
     /// longer on disk than its manifest describes (the dead tail the trim
     /// releases) and one that is shorter (the growth the repair writes).
     pub disk: BTreeMap<String, Vec<u8>>,
+}
+
+/// The `pre_download` package's latest build: a distinct package, tag,
+/// manifest and chunk URL prefix from `main`, plus (optionally) the local
+/// build served only under that package for a requested local tag.
+#[derive(Clone)]
+pub struct FixturePreDownload {
+    /// The tag the branch advertises for the package and `getBuild` answers.
+    pub tag: String,
+    pub manifest_id: String,
+    pub manifest_zstd: Vec<u8>,
+    pub manifest_checksum: String,
+    /// The files this build describes, as the mock's own view of them.
+    pub files: Vec<FixtureFile>,
+    /// The local build served only under the predownload package. `None` =
+    /// `getBuild(pre_download, tag=local)` answers `-202`.
+    pub local_manifest: Option<FixtureManifest>,
 }
 
 /// A second manifest: the old file's chunk layout.
@@ -197,6 +217,11 @@ pub const LOCAL_TAG: &str = "9.9.8-test";
 /// it has one; the standard fixture has none, so this tag makes
 /// `getBuild(local)` answer `-202` and the run fall back to a full fetch.
 pub const UNSERVED_TAG: &str = "1.0.0-long-gone";
+
+/// The tag of the predownload build a fixture gets when it scripts one
+/// without naming a tag of its own: past [`LATEST_TAG`], as a real
+/// `pre_download` package advertises the next release.
+pub const PRE_DOWNLOAD_TAG: &str = "9.9.10-test-pre";
 
 mod digest;
 
@@ -400,6 +425,18 @@ pub struct FixtureSpec {
     pub disk: BTreeMap<String, Vec<u8>>,
     /// The ways the manifest lies.
     pub lies: Lies,
+    /// The files the **pre_download** package's latest manifest describes.
+    /// `None` (the default) publishes no pre-download package, so a
+    /// `--predownload` run sees `pre_download: null`.
+    pub pre_download: Option<Vec<FileSpec>>,
+    /// The tag the pre-download package advertises. `None` serves
+    /// [`PRE_DOWNLOAD_TAG`].
+    pub pre_download_tag: Option<String>,
+    /// The files the local build served **only** under the predownload
+    /// package (`getBuild(pre_download, tag=local)`) describes. `None` =
+    /// that lookup answers `-202`, so staging under the target widens to
+    /// every blob its manifests name.
+    pub pre_download_local: Option<Vec<FileSpec>>,
 }
 
 impl FixtureSpec {
@@ -434,6 +471,27 @@ impl FixtureSpec {
     /// The same fixture, with the manifest lying in the given ways.
     pub fn with_lies(mut self, lies: Lies) -> Self {
         self.lies = lies;
+        self
+    }
+
+    /// The same fixture, with a `pre_download` package whose latest build
+    /// describes the given files (under a chunk prefix distinct from
+    /// `main`'s).
+    pub fn with_pre_download(mut self, files: Vec<FileSpec>) -> Self {
+        self.pre_download = Some(files);
+        self
+    }
+
+    /// The same fixture, with the predownload package advertising `tag`.
+    pub fn with_pre_download_tag(mut self, tag: &str) -> Self {
+        self.pre_download_tag = Some(tag.to_string());
+        self
+    }
+
+    /// The same fixture, with a local build served only under the
+    /// predownload package.
+    pub fn with_pre_download_local(mut self, files: Vec<FileSpec>) -> Self {
+        self.pre_download_local = Some(files);
         self
     }
 }
@@ -561,6 +619,43 @@ fn build_new_side(
     (files, pb_files)
 }
 
+/// Build one local (old-side) manifest under `id`: the file list it
+/// describes, with whole-file digests over the laid-out bytes. Shared by the
+/// `main`-package local build and the predownload-only local build so the
+/// two cannot drift apart in what a local manifest claims.
+fn build_local_manifest(files: &[FileSpec], id: &str) -> FixtureManifest {
+    let mut pb_files: Vec<SophonChunkFile> = Vec::new();
+    for f in files {
+        let data = lay_out(&f.chunks);
+        let mut pb_chunks: Vec<SophonChunk> = Vec::new();
+        for c in &f.chunks {
+            let compressed = zstd_bytes(&c.payload);
+            pb_chunks.push(SophonChunk {
+                id: c.id.clone(),
+                uncompressed_md5: md5hex(&c.payload),
+                offset: c.offset,
+                compressed_size: compressed.len() as i64,
+                uncompressed_size: c.payload.len() as i64,
+                unknown_field6: 0,
+                compressed_md5: md5hex(&compressed),
+            });
+        }
+        pb_files.push(SophonChunkFile {
+            file: f.rel.clone(),
+            chunks: pb_chunks,
+            is_folder: false,
+            size: data.len() as i64,
+            md5: md5hex(&data),
+        });
+    }
+    let (zstd, checksum) = encode_manifest(&pb_files);
+    FixtureManifest {
+        id: id.to_string(),
+        zstd,
+        checksum,
+    }
+}
+
 /// Build the mock's fixture from a description.
 ///
 /// The two sides are two lists of files and the bytes on disk are a third, so
@@ -617,36 +712,36 @@ pub fn build_fixture_spec(spec: &FixtureSpec) -> GameFixture {
     // The local build's manifest: the old side's chunk layout, and nothing
     // else. Its chunks are never fetched — the local manifest only ever feeds
     // the reuse map.
-    let local_manifest = spec.old.as_ref().map(|old| {
-        let mut old_pb: Vec<SophonChunkFile> = Vec::new();
-        for f in old {
-            let data = lay_out(&f.chunks);
-            let mut pb_chunks: Vec<SophonChunk> = Vec::new();
-            for c in &f.chunks {
-                let compressed = zstd_bytes(&c.payload);
-                pb_chunks.push(SophonChunk {
-                    id: c.id.clone(),
-                    uncompressed_md5: md5hex(&c.payload),
-                    offset: c.offset,
-                    compressed_size: compressed.len() as i64,
-                    uncompressed_size: c.payload.len() as i64,
-                    unknown_field6: 0,
-                    compressed_md5: md5hex(&compressed),
-                });
-            }
-            old_pb.push(SophonChunkFile {
-                file: f.rel.clone(),
-                chunks: pb_chunks,
-                is_folder: false,
-                size: data.len() as i64,
-                md5: md5hex(&data),
-            });
-        }
-        let (zstd, checksum) = encode_manifest(&old_pb);
-        FixtureManifest {
-            id: "manifest_test_local_001".to_string(),
-            zstd,
-            checksum,
+    let local_manifest = spec
+        .old
+        .as_ref()
+        .map(|old| build_local_manifest(old, "manifest_test_local_001"));
+
+    // The pre-download package's build, when scripted: built exactly like
+    // the latest side (same lies-free honesty) into the shared chunk store.
+    // Its chunk ids are the caller's to keep distinct from `main`'s; a
+    // colliding id overwrites, as in the extra-manifest case.
+    let pre_download = spec.pre_download.as_ref().map(|pre_files| {
+        let (files, pb_files) = build_new_side(
+            pre_files,
+            &Lies::default(),
+            &mut chunk_store,
+            &mut corrupt_chunk_store,
+        );
+        let (manifest_zstd, manifest_checksum) = encode_manifest(&pb_files);
+        FixturePreDownload {
+            tag: spec
+                .pre_download_tag
+                .clone()
+                .unwrap_or_else(|| PRE_DOWNLOAD_TAG.to_string()),
+            manifest_id: "manifest_test_pre_001".to_string(),
+            manifest_zstd,
+            manifest_checksum,
+            files,
+            local_manifest: spec
+                .pre_download_local
+                .as_ref()
+                .map(|old| build_local_manifest(old, "manifest_test_pre_local_001")),
         }
     });
 
@@ -668,6 +763,7 @@ pub fn build_fixture_spec(spec: &FixtureSpec) -> GameFixture {
         corrupt_chunk_store,
         local_manifest,
         extra_latest_manifests,
+        pre_download,
         old_data,
         disk: spec.disk.clone(),
     }
@@ -879,6 +975,11 @@ pub struct MockOpts {
     /// sweep. Empty (the default) serves a patch build with no manifests, so
     /// existing fixtures are unaffected and no extra blob is requested.
     pub patch_deletes: Vec<String>,
+    /// Patch deletes keyed by tag: one `delete_tags` entry per pair, in the
+    /// order given (a repeated tag keeps both entries, so first-match
+    /// selection is testable). When non-empty it replaces [`Self::patch_deletes`]
+    /// (which otherwise rides under the latest tag, as before).
+    pub patch_deletes_by_tag: Vec<(String, Vec<String>)>,
     pub scan_dir: String,
     pub res_dir: String,
     pub cache_dir: String,
@@ -939,6 +1040,12 @@ pub struct MockOpts {
     /// chunk that passed its gate before it fails, and the next attempt has to
     /// find that chunk still correct.
     pub corrupt_chunks: Vec<String>,
+    /// Serve each named chunk id as `500` on its first N requests, counted
+    /// per id, then serve it normally. A one-shot origin failure per chunk:
+    /// with N at the fetch crate's attempt cap (5), a prestage fetch exhausts
+    /// its attempts while the unit window's fresh fetch succeeds, which is
+    /// exactly the shape the prestage-fallback cases script.
+    pub fail_first_chunks_by_id: Vec<(String, u32)>,
     /// Advertise a manifest checksum the blob does not have. The blob itself
     /// is served unchanged, so the only thing that can catch it is the
     /// checksum gate — the MD5 of the **decompressed** bytes.
@@ -984,12 +1091,16 @@ impl MockServer {
         let sophon_base = format!("http://127.0.0.1:{port}/downloader/sophon_chunk/api");
         let manifest_prefix = format!("http://127.0.0.1:{port}/manifests/test_build");
         let chunk_prefix = format!("http://127.0.0.1:{port}/chunks/test_build");
+        let pre_manifest_prefix = format!("http://127.0.0.1:{port}/manifests/pre_build");
+        let pre_chunk_prefix = format!("http://127.0.0.1:{port}/chunks/pre_build");
 
         let responses = Arc::new(build_responses(
             &fixture,
             &opts,
             &manifest_prefix,
             &chunk_prefix,
+            &pre_manifest_prefix,
+            &pre_chunk_prefix,
         ));
         let fixture = Arc::new(fixture);
         let chunk_requests: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
@@ -1068,6 +1179,15 @@ struct Responses {
     build_local: Option<serde_json::Value>,
     /// The local manifest's body, by id.
     local_manifest: Option<(String, Vec<u8>)>,
+    /// The `getBuild` answer for the predownload package's latest build.
+    /// `None` when no pre-download package is scripted.
+    build_pre_latest: Option<Vec<u8>>,
+    /// The `getBuild` answer for a local tag **under the predownload
+    /// package**, template-tagged like [`Self::build_local`]. `None` = that
+    /// lookup answers `-202`.
+    build_pre_local: Option<serde_json::Value>,
+    /// The predownload package's tag, when scripted.
+    pre_download_tag: Option<String>,
     /// Extra latest-build manifest bodies, by id. A manifest advertised by
     /// `getBuild` but absent here is a `404`.
     extra_manifests: Vec<(String, Vec<u8>)>,
@@ -1097,6 +1217,10 @@ struct Responses {
     /// attempt has already written a chunk that passed its gate before it
     /// fails.
     corrupt_chunks: Vec<String>,
+    /// Per-id `500`-first-N scripting: how many responses each named chunk
+    /// id has already spent failing, so the Nth+1th request serves normally.
+    fail_first_chunks_by_id: Vec<(String, u32)>,
+    fail_first_served: Mutex<HashMap<String, u32>>,
     /// Chunk responses to serve cut short, counted over the requests like
     /// `corrupt_first_chunks`: the first N responses promise a full body and
     /// deliver `truncate_bytes` of it.
@@ -1140,6 +1264,8 @@ fn build_responses(
     opts: &MockOpts,
     manifest_prefix: &str,
     chunk_prefix: &str,
+    pre_manifest_prefix: &str,
+    pre_chunk_prefix: &str,
 ) -> Responses {
     // The variant stays constructible directly, so check the knob here as well
     // as in `BranchFailure::terminal`: a debug build must not silently serve a
@@ -1188,7 +1314,16 @@ fn build_responses(
                     "tag": fx.latest_tag,
                     "diff_tags": []
                 },
-                "pre_download": null
+                "pre_download": match &fx.pre_download {
+                    Some(pre) => serde_json::json!({
+                        "package_id": "pkg_test_pre",
+                        "branch": "predownload",
+                        "password": "",
+                        "tag": pre.tag,
+                        "diff_tags": []
+                    }),
+                    None => serde_json::Value::Null,
+                }
             }]
         }
     });
@@ -1210,25 +1345,34 @@ fn build_responses(
     // The patch build: empty by default so an existing fixture makes no extra
     // blob request. When a test scripts deletes, one synthetic game manifest
     // carries all of them in a single tag, under its own distinct manifest id.
-    let patch_manifest = if opts.patch_deletes.is_empty() {
+    let patch_delete_tags: Vec<(String, Vec<String>)> = if !opts.patch_deletes_by_tag.is_empty() {
+        opts.patch_deletes_by_tag.clone()
+    } else if !opts.patch_deletes.is_empty() {
+        vec![(fx.latest_tag.clone(), opts.patch_deletes.clone())]
+    } else {
+        Vec::new()
+    };
+    let patch_manifest = if patch_delete_tags.is_empty() {
         None
     } else {
         let manifest = SophonPatchManifest {
             patches: Vec::new(),
-            delete_tags: vec![SophonPatchDeleteTag {
-                tag: fx.latest_tag.clone(),
-                delete_collection: Some(SophonPatchDeleteFileCollection {
-                    delete_files: opts
-                        .patch_deletes
-                        .iter()
-                        .map(|file| SophonPatchDeleteFile {
-                            file: file.clone(),
-                            size: 0,
-                            md5: String::new(),
-                        })
-                        .collect(),
-                }),
-            }],
+            delete_tags: patch_delete_tags
+                .into_iter()
+                .map(|(tag, files)| SophonPatchDeleteTag {
+                    tag,
+                    delete_collection: Some(SophonPatchDeleteFileCollection {
+                        delete_files: files
+                            .into_iter()
+                            .map(|file| SophonPatchDeleteFile {
+                                file,
+                                size: 0,
+                                md5: String::new(),
+                            })
+                            .collect(),
+                    }),
+                })
+                .collect(),
             compress_mode: 0,
         };
         let mut raw = Vec::new();
@@ -1340,16 +1484,82 @@ fn build_responses(
             }
         })
     });
+    // The predownload package's builds, when scripted: its own latest build
+    // under its own prefixes, and a local build served only under that
+    // package (the template-tag trick, as for `main`'s local build).
+    let (build_pre_latest, build_pre_local, pre_download_tag) = match &fx.pre_download {
+        Some(pre) => {
+            let raw_len = manifest_uncompressed_len(&pre.manifest_zstd);
+            let latest = serde_json::json!({
+                "retcode": 0,
+                "message": "OK",
+                "data": {
+                    "build_id": "build_test_pre_001",
+                    "tag": pre.tag,
+                    "manifests": [{
+                        "category_id": "10016",
+                        "category_name": "game-test",
+                        "matching_field": "game",
+                        "manifest": {
+                            "id": pre.manifest_id,
+                            "checksum": pre.manifest_checksum,
+                            "compressed_size": pre.manifest_zstd.len() as i64,
+                            "uncompressed_size": raw_len as i64
+                        },
+                        "chunk_download": {"url_prefix": pre_chunk_prefix, "url_suffix": ""},
+                        "manifest_download": {"url_prefix": pre_manifest_prefix, "url_suffix": ""}
+                    }]
+                }
+            });
+            let local = pre.local_manifest.as_ref().map(|m| {
+                serde_json::json!({
+                    "retcode": 0,
+                    "message": "OK",
+                    "data": {
+                        "build_id": "build_test_pre_old",
+                        "tag": LOCAL_TAG,
+                        "manifests": [{
+                            "category_id": "10016",
+                            "category_name": "game-test",
+                            "matching_field": "game",
+                            "manifest": {
+                                "id": m.id,
+                                "checksum": m.checksum,
+                                "compressed_size": m.zstd.len() as i64,
+                                "uncompressed_size": 0
+                            },
+                            "chunk_download": {"url_prefix": pre_chunk_prefix, "url_suffix": ""},
+                            "manifest_download": {"url_prefix": pre_manifest_prefix, "url_suffix": ""}
+                        }]
+                    }
+                })
+            });
+            (
+                Some(serde_json::to_vec(&latest).unwrap()),
+                local,
+                Some(pre.tag.clone()),
+            )
+        }
+        None => (None, None, None),
+    };
     let local_manifest = fx
         .local_manifest
         .as_ref()
         .map(|m| (m.id.clone(), m.zstd.clone()));
-    let extra_manifests = fx
+    let mut extra_manifests: Vec<(String, Vec<u8>)> = fx
         .extra_latest_manifests
         .iter()
         .filter(|m| m.served)
         .map(|m| (m.id.clone(), m.zstd.clone()))
         .collect();
+    // The predownload manifests ride the same by-id serving table: their ids
+    // are distinct from every `main` manifest id, so no new route is needed.
+    if let Some(pre) = &fx.pre_download {
+        extra_manifests.push((pre.manifest_id.clone(), pre.manifest_zstd.clone()));
+        if let Some(local) = &pre.local_manifest {
+            extra_manifests.push((local.id.clone(), local.zstd.clone()));
+        }
+    }
     Responses {
         configs: serde_json::to_vec(&configs).unwrap(),
         branches: serde_json::to_vec(&branches).unwrap(),
@@ -1360,6 +1570,9 @@ fn build_responses(
         build_not_found: br#"{"retcode":-202,"message":"not found","data":null}"#.to_vec(),
         build_local,
         local_manifest,
+        build_pre_latest,
+        build_pre_local,
+        pre_download_tag,
         extra_manifests,
         latest_tag: fx.latest_tag.clone(),
         fail_chunks: opts.fail_chunks,
@@ -1371,6 +1584,8 @@ fn build_responses(
         not_found_manifests: opts.not_found_manifests,
         corrupt_first_chunks: opts.corrupt_first_chunks,
         corrupt_chunks: opts.corrupt_chunks.clone(),
+        fail_first_chunks_by_id: opts.fail_first_chunks_by_id.clone(),
+        fail_first_served: Mutex::new(HashMap::new()),
         truncate_first_chunks: opts.truncate_first_chunks,
         truncate_bytes: opts.truncate_bytes,
         on_first_chunk: opts.on_first_chunk.clone(),
@@ -1380,9 +1595,13 @@ fn build_responses(
     }
 }
 
-fn query_tag(target: &str) -> Option<String> {
+fn query_param(target: &str, name: &str) -> Option<String> {
     let query = target.split_once('?')?.1;
-    girpr_request_url::literal_query_value(query, "tag").map(str::to_owned)
+    girpr_request_url::literal_query_value(query, name).map(str::to_owned)
+}
+
+fn query_tag(target: &str) -> Option<String> {
+    query_param(target, "tag")
 }
 
 async fn serve_one(
@@ -1468,6 +1687,30 @@ async fn serve_one(
         // A POST with all arguments in the query string. The mock reads only
         // the request target, so the verb needs no special handling here.
         ("200 OK", "application/json", r.patch_build.clone())
+    } else if target.contains("getBuild")
+        && query_param(&target, "branch").as_deref() == Some("predownload")
+    {
+        // The predownload package selects its own builds: latest when the
+        // request carries no tag (or the package's own tag), otherwise the
+        // local build served under this package alone — never `main`'s.
+        match query_tag(&target) {
+            Some(t) if Some(&t) != r.pre_download_tag.as_ref() => match &r.build_pre_local {
+                Some(b) => {
+                    let mut body = b.clone();
+                    body["data"]["tag"] = serde_json::Value::String(t);
+                    (
+                        "200 OK",
+                        "application/json",
+                        serde_json::to_vec(&body).expect("serialize predownload local build"),
+                    )
+                }
+                None => ("200 OK", "application/json", r.build_not_found.clone()),
+            },
+            _ => match &r.build_pre_latest {
+                Some(body) => ("200 OK", "application/json", body.clone()),
+                None => ("200 OK", "application/json", r.build_not_found.clone()),
+            },
+        }
     } else if target.contains("getBuild") {
         match query_tag(&target) {
             Some(t) if t != r.latest_tag => match &r.build_local {
@@ -1548,29 +1791,57 @@ async fn serve_one(
         } else {
             match fx.chunk_store.get(id) {
                 Some(bytes) => {
-                    first_chunk_body = true;
                     log.lock().unwrap().push(id.to_string());
-                    let n = r.served.fetch_add(1, Ordering::Relaxed);
-                    // The named ids are corrupt on their **first** request
-                    // only: the second one gets the good bytes, which is what
-                    // a flaky origin looks like.
-                    let first_time = {
-                        let mut served = r.corrupt_served.lock().unwrap();
-                        r.corrupt_chunks.iter().any(|c| c == id) && served.insert(id.to_string())
-                    };
-                    if n < r.corrupt_first_chunks as u64 || first_time {
-                        // Well-formed, same uncompressed length, wrong MD5.
-                        let bad = fx
-                            .corrupt_chunk_store
-                            .get(id)
-                            .cloned()
-                            .unwrap_or_else(|| bytes.clone());
-                        ("200 OK", "application/octet-stream", bad)
+                    // Per-id fail-first-N: a `500` on each of this id's first
+                    // N requests, counted per id, then the good bytes. A
+                    // failed response is not a chunk body, so it neither
+                    // fires the first-chunk hook nor spends the corrupt and
+                    // truncate counters below.
+                    let fail_first = r
+                        .fail_first_chunks_by_id
+                        .iter()
+                        .find(|(chunk_id, _)| chunk_id == id)
+                        .map(|(_, limit)| *limit)
+                        .is_some_and(|limit| {
+                            let mut counts = r.fail_first_served.lock().unwrap();
+                            let spent = counts.entry(id.to_string()).or_insert(0);
+                            let fail = *spent < limit;
+                            if fail {
+                                *spent += 1;
+                            }
+                            fail
+                        });
+                    if fail_first {
+                        (
+                            "500 Internal Server Error",
+                            "text/plain",
+                            b"chunk origin unavailable".to_vec(),
+                        )
                     } else {
-                        if n < r.truncate_first_chunks as u64 {
-                            cut = Some(r.truncate_bytes.min(bytes.len()));
+                        first_chunk_body = true;
+                        let n = r.served.fetch_add(1, Ordering::Relaxed);
+                        // The named ids are corrupt on their **first** request
+                        // only: the second one gets the good bytes, which is what
+                        // a flaky origin looks like.
+                        let first_time = {
+                            let mut served = r.corrupt_served.lock().unwrap();
+                            r.corrupt_chunks.iter().any(|c| c == id)
+                                && served.insert(id.to_string())
+                        };
+                        if n < r.corrupt_first_chunks as u64 || first_time {
+                            // Well-formed, same uncompressed length, wrong MD5.
+                            let bad = fx
+                                .corrupt_chunk_store
+                                .get(id)
+                                .cloned()
+                                .unwrap_or_else(|| bytes.clone());
+                            ("200 OK", "application/octet-stream", bad)
+                        } else {
+                            if n < r.truncate_first_chunks as u64 {
+                                cut = Some(r.truncate_bytes.min(bytes.len()));
+                            }
+                            ("200 OK", "application/octet-stream", bytes.clone())
                         }
-                        ("200 OK", "application/octet-stream", bytes.clone())
                     }
                 }
                 None => {

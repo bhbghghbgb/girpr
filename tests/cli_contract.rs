@@ -500,6 +500,36 @@ fn argument_errors_exit_one_not_two() {
             "--staging-dir",
             "   ",
         ],
+        // The remaining staging/update pins: `--update` beside
+        // `--check-only`, `--stage-only` beside `--resume`, and the
+        // predownload selector's transitive staging requirements.
+        vec![
+            "--game-path",
+            ".",
+            "--biz",
+            "hk4e_global",
+            "--update",
+            "--check-only",
+        ],
+        vec![
+            "--game-path",
+            ".",
+            "--biz",
+            "hk4e_global",
+            "--stage-only",
+            "--staging-dir",
+            "store",
+            "--resume",
+        ],
+        vec![
+            "--game-path",
+            ".",
+            "--biz",
+            "hk4e_global",
+            "--predownload",
+            "--stage-only",
+        ],
+        vec!["--game-path", ".", "--biz", "hk4e_global", "--stage-only"],
     ];
     for args in cases {
         let explanation =
