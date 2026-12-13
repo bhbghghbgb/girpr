@@ -2498,7 +2498,7 @@ mod tests {
     /// transport-class, so the whole attempt budget is spent, nothing is
     /// written to the sink and nothing is charged as consumed. Headers
     /// arriving inside the bound succeed unchanged.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_headerless_chunk_response_times_out_and_is_retried() {
         let (uri, hits) = stalled_headers_origin().await;
         let client = reqwest::Client::new();
