@@ -226,6 +226,7 @@ no order.
 | — | [Development](girpr/development.md) | Entry-point map and testing mechanics, moved out of the girpr manual. |
 | — | [Machine contracts](girpr/machine-contracts.md) | The full machine contracts in one owner: exit and `SUMMARY` semantics and their rationale. |
 | — | [Fast resume](girpr/fast-resume.md) | The fast-resume record format. |
+| — | [Update / predownload implementation record](girpr/TEMP-update-predownload-findings.md) | Phases 1–2 implementation history: what shipped, deviations and their resolutions, carried-over pre-implementation measurements, and the Phase 3 seed. Contracts are owned by [Machine contracts](girpr/machine-contracts.md); this record is history and rationale. |
 
 ### gircap developer documents
 
