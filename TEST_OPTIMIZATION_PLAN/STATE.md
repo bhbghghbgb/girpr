@@ -39,7 +39,7 @@ the end.
 | 7 | [T07](tasks/T07-tempdir-root-and-drop.md) | done |  |
 | 8 | [T08](tasks/T08-fixture-writer-parents.md) | skipped | measured: correct prototype's suite delta inside noise; expected saving milliseconds per full gate |
 | 9 | [T09](tasks/T09-girsync-test-roots-merge.md) | done | experiment: timing decides |
-| 10 | [T10](tasks/T10-gircap-test-roots-merge.md) | pending review | experiment: timing decides |
+| 10 | [T10](tasks/T10-gircap-test-roots-merge.md) | done | experiment: timing decides |
 | 11 | [T11](tasks/T11-nextest-parallelism.md) | todo | experiment: do not pin blind |
 | 12 | [T12](tasks/T12-paused-clock-deadlines.md) | todo | experiment: proof run per case |
 | 13 | [T13](tasks/T13-fast-resume-test-seam.md) | todo | experiment/design choice |
@@ -59,7 +59,7 @@ the end.
 | 6 — target-copy cleanup wiring | T06 | done |
 | 7 — tempdir syscalls | T07, T08 | done |
 | 8 — girsync roots merge experiment (alone) | T09 | done |
-| 9 — gircap roots merge experiment (alone) | T10 | todo |
+| 9 — gircap roots merge experiment (alone) | T10 | done |
 | 10 — nextest parallelism decision (alone) | T11 | todo |
 | 11 — paused-clock deadlines | T12 | todo |
 | 12 — fast-resume seam design (alone) | T13 | todo |
@@ -138,6 +138,7 @@ and at any time run-away is suspected.
 - Premise correction proved at checkpoint 3: most counted girsync file-backend call sites were already effectively memory-backed through harness overrides; only a small number of runs truly flipped backend. Remaining file-backend sites are file-subject (backup/bound, byte-identity, existence, record inputs, durable-commit hooks) or effective-memory spellings. T04's conditional question therefore rests on the genuinely remaining file-backed exposure, as its task file scopes it.
 - T04 skip confirmed at checkpoint 4: the publish-flush ceiling measured small on the cache publish tests and nil on the girsync suites, and every remaining publisher is publish-subject, publish-nothing, or a setup publisher under that negligible ceiling — no seam justified. An environment-carried skip is correctly ruled out by girsync's injected-data contract; any future carrier is data/thread-local test-only.
 - Experiment conclusion proved at checkpoint 8: girsync's four test roots are merged into one grouped integration root. The lib-edit compile cycle is faster merged and link output per cycle is structurally far smaller, run phase and peak single-process memory are flat, and the accepted cost is slower case-file edits in formerly small groups (grouping blast radius). No nextest override named the old girsync binaries.
+- Experiment conclusion proved at checkpoint 9: gircap's capture and bundles roots are merged into one grouped integration root, while the pinned case-coverage and differ-smoke roots stay exactly separate with their overrides firing. Link output per lib-edit cycle is structurally about halved (one link instead of two), peak single-process memory and run phase are flat, the compile-wall advantage is positive on average but noisy per pair, and case-edit cost stayed within noise. The landing rests on the deterministic link-traffic saving plus the absence of any measured downside beyond noise.
 - Deletion readiness: this directory and
   `docs/test-optimization-research.md` are deleted together at the end
   (see ORCHESTRATION.md, Finish).
