@@ -38,7 +38,7 @@ the end.
 | 6 | [T06](tasks/T06-target-copy-cleanup-wiring.md) | done |  |
 | 7 | [T07](tasks/T07-tempdir-root-and-drop.md) | done |  |
 | 8 | [T08](tasks/T08-fixture-writer-parents.md) | skipped | measured: correct prototype's suite delta inside noise; expected saving milliseconds per full gate |
-| 9 | [T09](tasks/T09-girsync-test-roots-merge.md) | todo | experiment: timing decides |
+| 9 | [T09](tasks/T09-girsync-test-roots-merge.md) | pending review | experiment: timing decides |
 | 10 | [T10](tasks/T10-gircap-test-roots-merge.md) | todo | experiment: timing decides |
 | 11 | [T11](tasks/T11-nextest-parallelism.md) | todo | experiment: do not pin blind |
 | 12 | [T12](tasks/T12-paused-clock-deadlines.md) | todo | experiment: proof run per case |
@@ -120,6 +120,9 @@ and at any time run-away is suspected.
 - [follow-up] Drop the non-owned-tree drop probe in arms where a removal reports success or both report not-found (from: T07; disposition: rejected — those drops are rare by design and the probe is their only leak signal)
 
 - [follow-up] Revisit a builder-scoped parent cache only if a future fixture builder writes hundreds of files into one directory per test (from: T08; disposition: deferred — trigger absent today; revisit only if such a builder pattern lands)
+
+- [follow-up] Reuse the identical lib-touch timing method (samples per side plus peak-memory sampling) for the later capture root-count task (from: T09; disposition: unevaluated)
+- [follow-up] Use firmer per-process peak accounting if a future root merge is larger than this one (from: T09; disposition: unevaluated)
 
 ## Persistent notes
 
