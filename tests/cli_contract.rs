@@ -6,7 +6,8 @@
 //! produces, and that clap's own `2` never leaks into the "2 = metadata/network"
 //! slot (`docs/girpr/repair-chunk-spec.md`, Inputs / outputs).
 //!
-//! The rendered `--help` is a trycmd snapshot under `tests/cmd`; flag presence
+//! The rendered `--help` is pinned in process against the expected long-help
+//! text under `tests/fixtures` and by a snapshot under `tests/cmd`; flag presence
 //! and descriptions are checked through clap's own introspection, never by
 //! parsing its layout by hand. Bad arguments are classified in process through
 //! [`usage_rejection`]. A small set of real binary cases remains to pin the
@@ -147,6 +148,113 @@ fn help_exits_zero() {
     run(&["--help"])
         .code(0)
         .stdout(predicate::str::contains("Usage"));
+}
+
+/// The expected rendered `--help` (long help) text.
+///
+/// The `[EXE]` placeholder stands for the platform executable suffix: the
+/// comparison redacts that suffix in the render on platforms that have one
+/// and drops the placeholder on platforms that do not.
+const EXPECTED_LONG_HELP: &str = include_str!("fixtures/help_long.txt");
+
+/// Normalize line endings for the help comparison: CRLF and a lone CR both
+/// become LF, so neither side's line-ending convention can move the pin.
+fn normalize_help_lines(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// Fold a rendered help text the way the snapshot comparison folds the real
+/// binary's output: path separators become `/`, and the executable suffix
+/// becomes the `[EXE]` placeholder the expected text spells.
+fn normalize_rendered_help(text: &str) -> String {
+    let text = normalize_help_lines(text).replace('\\', "/");
+    if std::env::consts::EXE_SUFFIX.is_empty() {
+        text
+    } else {
+        text.replace(std::env::consts::EXE_SUFFIX, "[EXE]")
+    }
+}
+
+/// Fold the expected help text: line endings as above, and the `[EXE]`
+/// placeholder dropped where the platform has no executable suffix to
+/// redact in the render.
+fn normalize_expected_help(text: &str) -> String {
+    let text = normalize_help_lines(text);
+    if std::env::consts::EXE_SUFFIX.is_empty() {
+        text.replace("[EXE]", "")
+    } else {
+        text
+    }
+}
+
+/// The long help (`--help`) clap renders for this command, in process.
+///
+/// `--help` is the long form, so this is `render_long_help`, not the short
+/// `render_help` (`-h`) text. The displayed program name is taken from the
+/// rendered command's name unless a bin name is set, while a real parse
+/// takes it from argv[0]'s file name — suffix included — so the binary's
+/// file name is passed explicitly, the same name [`usage_rejection`] hands
+/// clap as argv[0]. Without it the Usage line would lose its `.exe` on
+/// Windows and stop pinning what a user sees.
+fn rendered_long_help() -> String {
+    Args::command()
+        .bin_name(bin_name())
+        .render_long_help()
+        .to_string()
+}
+
+/// Check a rendered long help against an expectation under the folds above,
+/// naming the first differing line when they disagree.
+fn check_help_render(expected: &str, actual: &str) -> Result<(), String> {
+    let expected = normalize_expected_help(expected);
+    let actual = normalize_rendered_help(actual);
+    if expected == actual {
+        return Ok(());
+    }
+    let expected_lines: Vec<&str> = expected.lines().collect();
+    let actual_lines: Vec<&str> = actual.lines().collect();
+    for (index, (expected_line, actual_line)) in
+        expected_lines.iter().zip(actual_lines.iter()).enumerate()
+    {
+        if expected_line != actual_line {
+            return Err(format!(
+                "help line {} differs:\nexpected: {expected_line:?}\nactual:   {actual_line:?}",
+                index + 1
+            ));
+        }
+    }
+    Err(format!(
+        "help differs in length: expected {} lines, rendered {} lines",
+        expected_lines.len(),
+        actual_lines.len()
+    ))
+}
+
+#[test]
+fn help_output_matches_the_expected_render() {
+    let actual = rendered_long_help();
+    check_help_render(EXPECTED_LONG_HELP, &actual).unwrap_or_else(|message| {
+        panic!(
+            "{message}\n\
+             after an intentional help change, replace `tests/fixtures/help_long.txt` \
+             with the new render, keeping `[EXE]` for the executable suffix"
+        )
+    });
+}
+
+/// The help comparison must bite: a perturbed expectation is rejected, so a
+/// green run above means the render really matched.
+#[test]
+fn the_help_comparison_rejects_a_perturbed_expectation() {
+    let actual = rendered_long_help();
+    check_help_render(EXPECTED_LONG_HELP, &actual)
+        .expect("the unperturbed expectation matches the render");
+    let perturbed =
+        EXPECTED_LONG_HELP.replace("GI low-disk repair patcher", "GI low-disk repair patcher!");
+    assert!(
+        check_help_render(&perturbed, &actual).is_err(),
+        "a one-character perturbation of the expectation must be rejected"
+    );
 }
 
 /// The argument carrying `flag` (given without its leading `--`).
