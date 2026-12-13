@@ -1492,7 +1492,8 @@ mod tests {
     /// An origin that accepts the connection but never sends response headers
     /// ends each attempt at the named header deadline: transport-class, so
     /// the whole attempt budget is spent and the bound is the reported
-    /// cause. Headers arriving inside the bound succeed unchanged.
+    /// cause. Nothing ever arrives in this half, so it runs on a paused
+    /// clock: the bound is the only timer in play.
     #[tokio::test(start_paused = true)]
     async fn a_headerless_manifest_response_times_out_and_is_retried() {
         let (uri, hits) = stalled_headers_origin().await;
@@ -1527,7 +1528,15 @@ mod tests {
             5,
             "one fresh connection per attempt"
         );
+    }
 
+    /// Headers arriving inside the bound succeed unchanged: the reply is
+    /// held at its gate until the request is observed there, then let
+    /// through well inside the two-second bound, and the answer verifies
+    /// and parses on the first attempt. This half stays on a real clock:
+    /// the bound has to race a real arrival and release.
+    #[tokio::test]
+    async fn headers_inside_the_bound_still_verify_and_parse_on_the_first_attempt() {
         // Headers that arrive inside the bound are unchanged: the reply is
         // held at its gate until the request is observed there, then let
         // through, and the answer verifies and parses on the first attempt.
