@@ -233,10 +233,12 @@ pub fn open_folder_cache(
     backup_first: bool,
 ) -> Result<CacheDb> {
     let db_path = root.join(CACHE_PREFIX);
-    // Test-only: semantic suites that assert sync results (not the cache file)
-    // run against an in-memory redb cache, skipping the 1 MB create + fsync
-    // per command. Cache-focused tests (migration_lock, and anything asserting
-    // girpr-cache* on disk) keep TestCacheBackend::File and the real file.
+    // Test-only: the backend is chosen per case. Cases asserting a verdict,
+    // the synced tree, or recorded rows rather than the cache file run
+    // against an in-memory redb cache, skipping the 1 MB create + fsync
+    // per command. Cases whose subject is the cache file, its path or
+    // bytes, its existence, a backup, a record input, or a
+    // durable-commit hook keep TestCacheBackend::File and the real file.
     //
     // The backend was decided once, at command start, and travels on
     // `common`: the CLI path resolves the real file, and a caller that
