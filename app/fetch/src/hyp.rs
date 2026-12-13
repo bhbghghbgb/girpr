@@ -1100,7 +1100,7 @@ mod tests {
     /// arrive inside it — here, held at a gate the test opens once the
     /// request is observed there, against a two-second bound — still
     /// succeed on the first attempt.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn both_json_paths_time_out_waiting_for_response_headers() {
         let deadline = Duration::from_millis(20);
 
