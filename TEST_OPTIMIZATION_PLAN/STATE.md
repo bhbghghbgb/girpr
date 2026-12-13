@@ -73,7 +73,7 @@ the end.
 - [x] After T05 (fixture durability sweep landed)
 - [x] After T08 (tempdir helpers landed)
 - [x] After T13 (experiments landed)
-- [ ] Final sweep before deletion (mandatory)
+- [x] Final sweep before deletion (mandatory)
 
 ## Flaky tests
 
@@ -89,6 +89,7 @@ past it.
 - `prefetch::tests::drop_detaches_a_hung_helper_after_the_bound` (girpr-dispatch): failed once at the extreme candidate setting (helper had not recorded its stamp call before the real short drop-join bound expired under load); clean at the landed pin and below across the re-measure exposures. Load-sensitive real-short-deadline shape, same family as the deferred dispatch slow-fetcher item. Independently reproduced once at the extreme setting on review with the identical symptom and clean at the landed pin throughout both measurement sessions. Entry closed as candidate-setting-only; reopen only if a higher pin is ever proposed or it recurs at the landed pin.
 - `process::phase_completion_timings_follow_the_flags` (girpr contracts): spawned-binary log missing its completion line in one whole-gate run at a lower candidate setting; clean at the landed pin across the re-measure. Transient host-stall pattern; clean at the incumbent and higher candidate across both measurement sessions. Entry closed as transient host-stall at a barred lower setting; reopen on recurrence at the landed pin.
 - `blobs::tests::a_shorter_later_prefix_keeps_the_newest_candidate` (gircap): mock accept timed out in one whole-gate run at a lower candidate setting during a documented host-wide slowdown window; clean at the landed pin across both measurement sessions. Entry closed as transient host-stall at a barred lower setting; reopen on recurrence at the landed pin.
+- `process::a_fatal_run_flushes_its_last_line_to_the_log_file` (girpr contracts): in one parallel whole-gate run at the landed pin the spawned binary exited with the expected fatal code but the log tail was an early debug line with no fatal line; the case passes isolated. Resembles the closed transient missing-completion-line entry but is a different test. Investigation pending.
 - `hyp::both_json_paths_time_out_waiting_for_response_headers` gated half: under a whole-test paused clock the virtual header bound fired before the real gated arrival completed, spending a retry (observed twice in the conversion proof repetitions). Whole-test conversion reverted in-task; the case was split into a paused stall half and a real-clock gated half, and passed review with both halves green across proof repetitions. Entry closed as fixed by construction.
 
 ## Follow-ups
