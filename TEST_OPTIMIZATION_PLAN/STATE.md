@@ -65,7 +65,7 @@ the end.
 | 12 — fast-resume seam design (alone) | T13 | done |
 | 13 — bench fixture reuse | T14 | done |
 | 14 — trycmd removal | T15 | done |
-| 15 — mock unification disposition + final review | T16 | todo |
+| 15 — mock unification disposition + final review | T16 | done |
 
 ## Warnings sweeps
 
@@ -111,7 +111,7 @@ and at any time run-away is suspected.
 - [follow-up] Correct girsync suite headers that overstate real-cache usage after the memory conversions (from: T03; disposition: accepted — bundle with the test-support doc correction)
 - [follow-up] Pin the memory backend in the stat-trust logged update case (from: T03; disposition: deferred — single-case saving against a deliberate suite-wide pin; revisit only if profiled hot)
 - [follow-up] Respell an output-suite compare call to its memory variant (from: T03; disposition: rejected — extracted options already feed a memory-backed resolution; respelling changes nothing)
-- [follow-up] CLI-runner girsync suites remain file-pinned as a scope boundary; any per-case memory conversion there needs cold-start handling (from: CP3; disposition: unevaluated)
+- [follow-up] CLI-runner girsync suites remain file-pinned as a scope boundary; any per-case memory conversion there needs cold-start handling (from: CP3; disposition: deferred — memory helpers already exist; remaining sites are few shared-helper lines needing per-case cold-start audit against a small saving)
 
 - [follow-up] Revisit a data-carried flush skip scoped to setup publishes only if the cache publish tests ever profile hot (from: T04; disposition: deferred — ceiling small on cache publish tests and nil on girsync suites; an in-crate test-only carrier precedent exists if ever triggered)
 - [follow-up] Check folder-side memory for the hash-mode end-to-end compares if that suite ever profiles hot; the record side must stay a real file (from: T04; disposition: deferred — single-case saving, no evidence the suite profiles hot)
@@ -127,7 +127,7 @@ and at any time run-away is suspected.
 
 - [follow-up] Revisit a builder-scoped parent cache only if a future fixture builder writes hundreds of files into one directory per test (from: T08; disposition: deferred — trigger absent today; revisit only if such a builder pattern lands)
 
-- [follow-up] Reuse the identical lib-touch timing method (samples per side plus peak-memory sampling) for the later capture root-count task (from: T09; disposition: accepted — method separated the sides despite HDD variance; retain alternated ordering)
+- [follow-up] Reuse the identical lib-touch timing method (samples per side plus peak-memory sampling) for the later capture root-count task (from: T09; disposition: accepted — discharged: the later capture experiment used the paired alternated method with peak sampling)
 - [follow-up] Use firmer per-process peak accounting if a future root merge is larger than this one (from: T09; disposition: deferred — warranted only if a future merge is materially larger or peaks approach host limits)
 
 - [follow-up] Re-measure the parallelism pin if host core count or the suite wait profile changes materially (from: T11; disposition: accepted — concrete trigger, not least the paused-clock work changing the wait profile)
@@ -143,14 +143,14 @@ and at any time run-away is suspected.
 - [follow-up] Revisit a spawned-binary-only relaxation only with profile evidence (from: T13; disposition: deferred — evidence-gated; no profile shows spawned cases dominate)
 - [follow-up] Consider whether other integration roots that set fast-resume state should share the relaxed-context opt-in (from: T13; disposition: deferred — no other integration root stores fast-resume state in-process today)
 
-- [follow-up] Re-save criterion baselines from before the bench fixture change if they are still used; they are not comparable to post-change numbers (from: CP13; disposition: unevaluated)
-- [follow-up] A cold-read bench variant only if cold-cache cost becomes an actual question (from: CP13; disposition: unevaluated)
+- [follow-up] Re-save criterion baselines from before the bench fixture change if they are still used; they are not comparable to post-change numbers (from: CP13; disposition: rejected — no baselines are tracked in the repository; nothing in-tree to re-save)
+- [follow-up] A cold-read bench variant only if cold-cache cost becomes an actual question (from: CP13; disposition: deferred — trigger absent; the bench now states plainly it measures the warm path)
 
-- [follow-up] Pin no-color rendering in the test-only long-help render helper so the pin stays deterministic under a tty or forced-color environment (from: CP14; disposition: unevaluated)
-- [follow-up] Tidy the help-render length-mismatch diagnostic wording for trailing-newline-only differences (from: CP14; disposition: unevaluated)
+- [follow-up] Pin no-color rendering in the test-only long-help render helper so the pin stays deterministic under a tty or forced-color environment (from: CP14; disposition: rejected — premise false for this helper: the locked renderer's plain display is color-unaware and forced-color probes pass)
+- [follow-up] Tidy the help-render length-mismatch diagnostic wording for trailing-newline-only differences (from: CP14; disposition: deferred — cosmetic only; revisit opportunistically when the helper is next touched)
 
-- [follow-up] Revisit mock-stack unification only when something forces the area (dependency update of the mock leaf or an edit to it for other reasons) (from: T16; disposition: unevaluated)
-- [follow-up] Remaining duplicate dependency versions are separate triage territory, untouched by mock-stack removal (from: T16; disposition: unevaluated)
+- [follow-up] Revisit mock-stack unification only when something forces the area (dependency update of the mock leaf or an edit to it for other reasons) (from: T16; disposition: deferred — this is the standing trigger itself; nothing to implement absent it)
+- [follow-up] Remaining duplicate dependency versions are separate triage territory, untouched by mock-stack removal (from: T16; disposition: deferred — duplicates are transitive/upstream-pinned; revisit on dependency updates)
 
 ## Persistent notes
 
