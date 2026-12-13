@@ -91,10 +91,13 @@ pub fn opts() -> CommonOpts {
     }
 }
 
-/// `opts()` with an in-memory test cache, for semantic suites that assert sync
-/// results rather than the cache file itself. Skips the per-command 1 MB create
-/// and fsync on the HDD. Cache-focused suites (compare_self, update, sync/cache,
-/// compare) keep `opts()` and its `File` backend.
+/// `opts()` with an in-memory test cache, for a case that asserts a verdict
+/// (or the synced tree or reported rows) rather than the cache file itself,
+/// so it pays no cache-file create + fsync per command. Suites mix the
+/// backends per case: the file backend is kept only where the cache file,
+/// its path or bytes, its existence, a backup, a record input, or a
+/// durable-commit hook is the subject; every other case uses a memory
+/// helper such as this one.
 pub fn opts_mem() -> CommonOpts {
     CommonOpts {
         test_cache: TestCacheBackend::Memory,
@@ -300,9 +303,12 @@ pub fn summary_of(recs: &[serde_json::Value]) -> serde_json::Value {
 // `--hash-all-of none` scan leaves behind, but the binary will not create it on
 // request — so the cases build it directly, through the public cache API.
 
-/// A cache row edited in place, or a path to one.
 /// Every row a side's cache currently holds, for asserting what a run left
 /// behind or dropped.
+///
+/// Reads through [`cache_at`], so the rows come from the shared in-memory
+/// cache when the run used a memory helper (or was observed by
+/// [`with_observed_rows`]) and from the real cache file otherwise.
 pub fn recs_of(dir: &Path) -> HashMap<String, FileRec> {
     load_all_records(&cache_at(dir)).unwrap()
 }
@@ -345,11 +351,14 @@ pub fn with_observed_rows<T>(f: impl FnOnce() -> T) -> T {
 
 /// The cache a run in this process left at `dir`.
 ///
-/// A suite that ran with [`opts_mem`] has its rows in the shared in-memory cache
-/// for `<dir>/girpr-cache`; every other suite has the real file. A file-backed
-/// case wrapped in [`with_observed_rows`] also has a mirror there. Preferring the
-/// memory entry when one exists keeps the assertions identical while letting a
-/// cache-content case leave the HDD.
+/// Whichever backend the run used decides where its rows are: a memory-backed
+/// run (see [`opts_mem`]) left them in the shared in-memory cache for
+/// `<dir>/girpr-cache`, a file-backed run left the real file there, and a
+/// file-backed case wrapped in [`with_observed_rows`] also has a mirror in
+/// memory. Preferring the memory entry when one exists keeps the assertions
+/// identical without a second open of the cache file, while the file backend
+/// stays reserved for the case whose subject is the cache file, its path or
+/// bytes, its existence, a backup, a record input, or a durable-commit hook.
 fn cache_at(dir: &Path) -> CacheDb {
     let p = dir.join(CACHE_PREFIX);
     CacheDb::memory_cache_at(&p).unwrap_or_else(|| open_db(&p, true, rw()).unwrap())

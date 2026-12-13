@@ -1,4 +1,8 @@
-//! End-to-end runs of `cmd_sync` (real FS + real cache).
+//! End-to-end runs of `cmd_sync` on the real filesystem. The cache backend
+//! is chosen per case: the memory helpers serve a case that asserts a
+//! verdict or the synced tree, and the file backend is kept only where
+//! the cache file, its path or bytes, its existence, a backup, a record
+//! input, or a durable-commit hook is the subject.
 
 use std::num::NonZeroUsize;
 
