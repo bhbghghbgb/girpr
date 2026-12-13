@@ -6,11 +6,11 @@ use tracing::error;
 /// entry owns that contract; see also `commands::run` and `report_diff`.
 ///
 /// `ExitCode` rather than `process::exit`, because the latter **skips
-/// destructors** and the log writer is a `tracing_appender` non-blocking queue
-/// whose `WorkerGuard` flushes on drop. An explicit exit therefore loses the tail
-/// of the log file, and the lines most likely to be in that tail are the `fatal`
-/// event written a statement earlier, which is the one line the file exists to
-/// keep.
+/// destructors** and the log writer is a non-blocking queue whose
+/// `WorkerGuard` drains (joins its writer thread) on drop. An explicit exit
+/// therefore loses the tail of the log file, and the lines most likely to be in
+/// that tail are the `fatal` event written a statement earlier, which is the
+/// one line the file exists to keep.
 fn main() -> std::process::ExitCode {
     // girsync keeps clap's own usage status (`2`): the CLI contract pins it,
     // so the shared shim is parameterised with that number rather than with a

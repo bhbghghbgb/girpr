@@ -22,8 +22,9 @@
 
 use std::io::Write;
 use std::path::Path;
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::thread::JoinHandle;
 
-use tracing_appender::non_blocking::{NonBlocking, NonBlockingBuilder, WorkerGuard};
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::{EnvFilter, Layer as _, fmt};
 
@@ -52,25 +53,169 @@ pub fn open_log_file(path: &Path) -> std::io::Result<std::fs::File> {
         .open(path)
 }
 
+/// One message from a [`NonBlocking`] writer to its worker thread.
+#[derive(Debug)]
+enum WorkerMsg {
+    Line(Vec<u8>),
+    Shutdown,
+}
+
+/// How many lines may queue ahead of the writer thread before writers block.
+///
+/// Recommended to be a power of 2 (the bounded channel takes messages, and a
+/// formatted record may arrive as several writes, so this counts queued
+/// writes, not rendered lines).
+const QUEUED_LINE_LIMIT: usize = 128_000;
+
+/// A lossless off-thread writer for a log file.
+///
+/// `write` enqueues one message for the worker thread: while the worker is
+/// alive a full queue blocks the caller rather than dropping the record.
+/// Once the worker has stopped — the [`WorkerGuard`] was dropped, or the
+/// writer thread panicked — the receiver is gone and there is nowhere to
+/// queue, so writes are discarded and reported as written: teardown events
+/// emitted after the exit flush must not surface as write failures.
+#[derive(Clone, Debug)]
+pub struct NonBlocking {
+    channel: SyncSender<WorkerMsg>,
+}
+
+/// Keeps a [`NonBlocking`] writer's worker thread alive and drains it.
+///
+/// Dropping the guard queues shutdown behind every line already queued and
+/// then joins the worker thread, so the drop returns only once the whole
+/// tail has reached the writer, however long the drain takes. A writer
+/// whose `write` never returns blocks the drop for just as long: that is
+/// the price of the file keeping its whole tail on a normal exit, and a
+/// wedged writer wedges any design that promises it.
+#[must_use]
+#[derive(Debug)]
+pub struct WorkerGuard {
+    handle: Option<JoinHandle<()>>,
+    sender: SyncSender<WorkerMsg>,
+}
+
+impl Drop for WorkerGuard {
+    fn drop(&mut self) {
+        // If the worker thread is gone (it panicked, or the channel
+        // disconnected), the send fails at once and the join below returns
+        // the thread's failure, which there is nothing left to drain.
+        let _ = self.sender.send(WorkerMsg::Shutdown);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+/// Wrap `writer` in a [`NonBlocking`] sink and its [`WorkerGuard`].
+///
+/// The worker writes each queued message in FIFO order and flushes the
+/// writer after each drained batch and once more on shutdown; a failed
+/// write loses that message but never stops the drain of the ones behind
+/// it. Panics if the worker thread cannot be spawned: without the thread
+/// there is no sink to queue into, and thread exhaustion while installing
+/// logging is not a degradation a run can carry on through.
+#[allow(clippy::expect_used)] // no thread, no sink: see above
+pub fn non_blocking<W>(writer: W) -> (NonBlocking, WorkerGuard)
+where
+    W: Write + Send + 'static,
+{
+    let (sender, receiver) = sync_channel(QUEUED_LINE_LIMIT);
+    let handle = std::thread::Builder::new()
+        .name("girpr-log-file-writer".to_string())
+        .spawn(move || writer_thread(writer, receiver))
+        .expect("spawn the log file writer thread");
+    (
+        NonBlocking {
+            channel: sender.clone(),
+        },
+        WorkerGuard {
+            handle: Some(handle),
+            sender,
+        },
+    )
+}
+
+/// The worker thread behind [`non_blocking`]: FIFO writes, a flush per
+/// drained batch, and an exit flush once shutdown is reached or every
+/// sender has gone.
+fn writer_thread<W>(mut writer: W, receiver: Receiver<WorkerMsg>)
+where
+    W: Write + Send + 'static,
+{
+    while let Ok(WorkerMsg::Line(line)) = receiver.recv() {
+        let _ = writer.write_all(&line);
+        let mut shutdown = false;
+        loop {
+            match receiver.try_recv() {
+                Ok(WorkerMsg::Line(line)) => {
+                    let _ = writer.write_all(&line);
+                }
+                Ok(WorkerMsg::Shutdown) => {
+                    shutdown = true;
+                    break;
+                }
+                // Empty: flush this batch and block on the next record.
+                // Disconnected: the flush below runs, then the `recv` in
+                // the loop head reports the disconnect and ends the thread.
+                Err(_) => break,
+            }
+        }
+        let _ = writer.flush();
+        if shutdown {
+            break;
+        }
+    }
+    let _ = writer.flush();
+}
+
+impl Write for NonBlocking {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        // Blocks while the queue is full (lossless); a disconnected
+        // receiver means the worker is gone and the bytes are discarded,
+        // as documented on the type.
+        let _ = self.channel.send(WorkerMsg::Line(buf.to_vec()));
+        Ok(buf.len())
+    }
+
+    fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
+        self.write(buf).map(|_| ())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> fmt::MakeWriter<'a> for NonBlocking {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
 /// The three parts of a file sink that every project builds the same way.
 ///
 /// `file` is the plain `File` each program opened, handed to the non-blocking
-/// appender (a test may pass a shared buffer instead). The
-/// appender is **lossless**: its bounded channel exerts backpressure on the
+/// writer (a test may pass a shared buffer instead). The
+/// writer is **lossless**: its bounded channel exerts backpressure on the
 /// logger when full instead of silently dropping lines, so the file stays the
 /// complete record of the run. The trade-off is deliberate — a very verbose
 /// run can block a logging caller until the worker drains — and is the reason
 /// per-chunk lines are off by default in a release build; an operator who opts
 /// into `--log-file-level debug`/`trace` is choosing that backpressure.
-/// The returned guard is *not* installed or stored here: how long it lives is
-/// each project's policy. The filter is the file's level spec with itself as
-/// the fallback, so a bad spec is reported once and the file still receives
-/// records.
+/// Dropping the returned guard drains the queue by joining the worker (see
+/// [`WorkerGuard`]), so the tail reaches the file before the drop returns,
+/// however long the drain takes. The guard is *not* installed or stored here:
+/// how long it lives is each project's policy. The filter is the file's level
+/// spec with itself as the fallback, so a bad spec is reported once and the
+/// file still receives records.
 pub fn file_sink<W>(file: W, plan: &LogPlan) -> (NonBlocking, WorkerGuard, EnvFilter)
 where
     W: std::io::Write + Send + 'static,
 {
-    let (writer, guard) = NonBlockingBuilder::default().lossy(false).finish(file);
+    let (writer, guard) = non_blocking(file);
     let filter = crate::filter(&plan.file_filter(), &plan.file_filter());
     (writer, guard, filter)
 }
@@ -593,6 +738,94 @@ mod tests {
 
         let written = String::from_utf8(bytes.snapshot()).expect("the lines are utf-8");
         assert_eq!(written.lines().count(), 32, "no line is dropped: {written}");
+    }
+
+    /// Dropping the guard waits for the worker to drain, however long the
+    /// writer takes: the drop cannot return while the writer is blocked,
+    /// and once the writer proceeds the whole queued tail has landed.
+    /// The gate makes "however long" deterministic — no sleeps in the
+    /// drain, and the not-returned check cannot pass early under load,
+    /// because the worker is parked in its first write until released.
+    #[test]
+    fn dropping_the_guard_waits_for_a_blocked_writer_to_drain() {
+        use std::sync::{Arc, Condvar, Mutex, mpsc};
+        use std::time::Duration;
+
+        /// A writer whose every write parks until the gate opens.
+        struct GatedWriter {
+            bytes: Arc<Mutex<Vec<u8>>>,
+            gate: Arc<(Mutex<bool>, Condvar)>,
+        }
+
+        impl std::io::Write for GatedWriter {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                let (lock, ready) = &*self.gate;
+                let mut open = lock.lock().expect("the gate lock is not poisoned");
+                while !*open {
+                    open = ready.wait(open).expect("the gate lock is not poisoned");
+                }
+                drop(open);
+                self.bytes
+                    .lock()
+                    .expect("the byte lock is not poisoned")
+                    .extend_from_slice(buf);
+                Ok(buf.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let plan = crate::LogPlan::resolve(
+            "girpr",
+            crate::LogOptions::default(),
+            crate::EnvOptions::default(),
+        );
+        let (mut writer, guard, _filter) = file_sink(
+            GatedWriter {
+                bytes: Arc::clone(&bytes),
+                gate: Arc::clone(&gate),
+            },
+            &plan,
+        );
+        let mut expected = String::new();
+        for i in 0..16 {
+            writeln!(writer, "gated line {i}").expect("queue the line");
+            expected.push_str(&format!("gated line {i}\n"));
+        }
+
+        let (done_tx, done_rx) = mpsc::channel();
+        let dropper = std::thread::spawn(move || {
+            drop(guard);
+            let _ = done_tx.send(());
+        });
+        assert!(
+            matches!(
+                done_rx.recv_timeout(Duration::from_millis(250)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ),
+            "the guard drop returned while the writer was still blocked"
+        );
+
+        {
+            let (lock, ready) = &*gate;
+            *lock.lock().expect("the gate lock is not poisoned") = true;
+            ready.notify_all();
+        }
+        done_rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the guard drop completes once the writer drains");
+        dropper.join().expect("the dropper thread finishes");
+
+        let landed = bytes.lock().expect("the byte lock is not poisoned");
+        assert_eq!(
+            String::from_utf8(landed.clone()).expect("the lines are utf-8"),
+            expected,
+            "the whole queued tail landed before the drop returned"
+        );
     }
 
     #[test]

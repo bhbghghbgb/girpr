@@ -36,11 +36,10 @@
 
 use std::path::Path;
 use tracing::info;
-use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::fmt;
 
 use girpr_log::install::{
-    ConsoleSpec, FileFormat, InstallSpec, SpanFields, emit_env_warnings, open_log_file,
+    ConsoleSpec, FileFormat, InstallSpec, SpanFields, WorkerGuard, emit_env_warnings, open_log_file,
 };
 
 pub use girpr_log::Level;
@@ -61,7 +60,7 @@ const REDB_QUIET_DIRECTIVE: &str = "redb=warn";
 /// is the one part of the file a reader most wants.
 pub struct LogGuard {
     plan: girpr_log::LogPlan,
-    _file: Option<tracing_appender::non_blocking::WorkerGuard>,
+    _file: Option<WorkerGuard>,
 }
 
 impl LogGuard {

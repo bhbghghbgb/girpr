@@ -109,7 +109,6 @@ tokio = { version = "1.54.1", default-features = false }
 # macro is used only by the girsync crates, which opt into `attributes`
 # themselves, so product builds do not compile `tracing-attributes`.
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
-tracing-appender = "0.2.5"
 tracing-subscriber = "0.3.23"
 url = "2.5.9"
 walkdir = "2.5.1"
@@ -164,7 +163,6 @@ girpr-repair-plan = { path = "app/repair-plan" }
 girpr-model = { path = "crates/model", features = ["clap"] }
 girpr-digest = { path = "crates/digest" }
 tracing = { workspace = true }
-tracing-appender = { workspace = true }
 anyhow = { workspace = true }
 girpr-async-join = { path = "crates/async-join" }
 walkdir = { workspace = true }

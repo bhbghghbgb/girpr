@@ -115,9 +115,10 @@ failures are typed (`Failure`, `UsageError`, `ApiError`, derived with
 `serde_json::from_slice`, and nothing reads a streaming body. A dependency that
 is declared and never used is a dependency a reader has to check the crate for.
 
-`tracing-appender` is here only for its non-blocking writer guard, which is what
-flushes the tail of a log-file run. No rolling: a capture writes one log, it
-is not a daemon.
+The log file sink is the workspace log crate's non-blocking writer
+(`girpr_log::install::file_sink`): its guard joins the writer thread on drop,
+which is what flushes the tail of a log-file run. No rolling: a capture writes
+one log, it is not a daemon.
 
 The log *policy* — where the file goes, which level each sink gets, which env
 var answers for which flag — is the workspace's and lives in `crates/log/`

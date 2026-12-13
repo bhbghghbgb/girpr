@@ -96,7 +96,6 @@ girpr-fs-identity = { path = "../../crates/fs-identity" }
 # workspace tracing dep is std-only.
 tracing = { workspace = true, features = ["attributes"] }
 tracing-subscriber = { workspace = true, features = ["env-filter", "fmt", "json"] }
-tracing-appender = { workspace = true }
 
 # Integration tests in tests/ only see the lib's public API plus dev-deps,
 # so the crate the tests poke at directly is repeated here.

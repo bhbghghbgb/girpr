@@ -46,9 +46,8 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::Mutex;
 
-use girpr_log::install::{FileFormat, InstallSpec, SpanFields};
+use girpr_log::install::{FileFormat, InstallSpec, SpanFields, WorkerGuard};
 use girpr_log::{Level, LogOptions, LogPlan};
-use tracing_appender::non_blocking::WorkerGuard;
 
 /// This project's name: the default log file's stem, and the prefix of the
 /// environment variables that answer for the flags.
@@ -165,12 +164,19 @@ fn init_tracing_with(
 /// Register the guard the accepted subscriber's appender writes through.
 ///
 /// Setting the slot replaces any previous registration: a replaced guard is
-/// dropped, draining that appender's queue. Only the first subscriber install
-/// can succeed, so a second accepted guard cannot exist in practice; replacing
-/// is what keeps a stale guard from pinning a worker for the rest of the
-/// process's life.
+/// dropped, draining that appender's queue. The replaced guard is dropped
+/// outside the lock, so the drain cannot hold the slot against a concurrent
+/// [`flush_log`]. Only the first subscriber install can succeed, so a second
+/// accepted guard cannot exist in practice; replacing is what keeps a stale
+/// guard from pinning a worker for the rest of the process's life.
 fn install_guard(guard: Option<WorkerGuard>) {
-    *WORKER_GUARD.lock().unwrap_or_else(|e| e.into_inner()) = guard;
+    let replaced = {
+        let mut slot = WORKER_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        let replaced = slot.take();
+        *slot = guard;
+        replaced
+    };
+    drop(replaced);
 }
 
 /// Flush the log file on the way out.
@@ -178,10 +184,11 @@ fn install_guard(guard: Option<WorkerGuard>) {
 /// The file is the record of the run, so the caller drains it explicitly on
 /// every path after [`init_tracing`] rather than trusting a `Drop` that an
 /// abrupt exit would skip. Taking the guard out of the slot drops it, which
-/// drains the worker's queue and flushes the file; a second call finds nothing
-/// and is a no-op. Dropping the guard outside the lock keeps the drain (which
-/// waits for the worker) from holding the slot. It is safe when no file was
-/// opened and when logging was never installed.
+/// queues shutdown behind the tail and joins the worker, so the drain
+/// completes (however long it takes) before this returns; a second call finds
+/// nothing and is a no-op. Dropping the guard outside the lock keeps the drain
+/// from holding the slot. It is safe when no file was opened and when logging
+/// was never installed.
 pub fn flush_log() {
     let guard = WORKER_GUARD
         .lock()
@@ -279,7 +286,7 @@ mod tests {
     fn dropping_the_guard_flushes_the_queued_tail() {
         let bytes = Arc::new(Mutex::new(Vec::new()));
         let flushes = Arc::new(AtomicUsize::new(0));
-        let (mut writer, guard) = tracing_appender::non_blocking(RecordingWriter {
+        let (mut writer, guard) = girpr_log::install::non_blocking(RecordingWriter {
             bytes: Arc::clone(&bytes),
             flushes: Arc::clone(&flushes),
         });
@@ -309,7 +316,7 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         let bytes = Arc::new(Mutex::new(Vec::new()));
         let flushes = Arc::new(AtomicUsize::new(0));
-        let (mut writer, worker_guard) = tracing_appender::non_blocking(RecordingWriter {
+        let (mut writer, worker_guard) = girpr_log::install::non_blocking(RecordingWriter {
             bytes: Arc::clone(&bytes),
             flushes: Arc::clone(&flushes),
         });
@@ -349,11 +356,11 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         let first_bytes = Arc::new(Mutex::new(Vec::new()));
         let second_bytes = Arc::new(Mutex::new(Vec::new()));
-        let (mut first_writer, first_guard) = tracing_appender::non_blocking(RecordingWriter {
+        let (mut first_writer, first_guard) = girpr_log::install::non_blocking(RecordingWriter {
             bytes: Arc::clone(&first_bytes),
             flushes: Arc::new(AtomicUsize::new(0)),
         });
-        let (mut second_writer, second_guard) = tracing_appender::non_blocking(RecordingWriter {
+        let (mut second_writer, second_guard) = girpr_log::install::non_blocking(RecordingWriter {
             bytes: Arc::clone(&second_bytes),
             flushes: Arc::new(AtomicUsize::new(0)),
         });

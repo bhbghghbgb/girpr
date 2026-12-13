@@ -29,9 +29,8 @@
 
 use std::path::Path;
 
-use girpr_log::install::{FileFormat, InstallSpec, SpanFields};
+use girpr_log::install::{FileFormat, InstallSpec, SpanFields, WorkerGuard};
 use girpr_log::{LogOptions, LogPlan};
-use tracing_appender::non_blocking::WorkerGuard;
 
 /// The verbosity names, re-exported so that `crate::logging::Level` is the one
 /// type the CLI and the log layer share.
