@@ -2047,7 +2047,10 @@ mod tests {
     /// the injected idle deadline — and the attempt is *retried*, one fresh
     /// request per attempt, because a stall is transport-class. The outer
     /// guard only proves the wait ended bounded; the injected deadline is
-    /// the mechanism.
+    /// the mechanism. The header wait runs under that same idle bound, so
+    /// the bound stays well above a loopback round-trip under suite load:
+    /// the stall this case measures is the silence after the first bytes,
+    /// and a round-trip that merely arrives late is not it.
     #[tokio::test]
     async fn a_stalled_hotfix_body_times_out_and_is_retried() {
         let (uri, hits) = stalled_hotfix_origin().await;
@@ -2056,7 +2059,7 @@ mod tests {
         let parent = path.parent().unwrap().to_path_buf();
         std::fs::create_dir_all(&parent).unwrap();
         let row = fixture_row();
-        let deadlines = BodyDeadlines::new(Duration::from_millis(20), Duration::from_secs(60));
+        let deadlines = BodyDeadlines::new(Duration::from_millis(500), Duration::from_secs(60));
         let mut consumed = 0u64;
         let err = tokio::time::timeout(
             Duration::from_secs(5),
