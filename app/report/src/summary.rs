@@ -275,7 +275,15 @@ impl Summary {
     /// compressed bytes. Saturating, like [`Self::add_deleted_bytes`], so a
     /// tally can never wrap back to a small figure.
     pub fn add_staged_hit(&self, compressed: u64) {
-        add_saturating(&self.staged_hits, 1);
+        self.add_staged_hits(1, compressed);
+    }
+
+    /// Count `count` chunks supplied from the staging store and add their
+    /// compressed bytes, saturating like [`Self::add_staged_hit`]. The fold
+    /// sites settle a whole file's staged chunks at once (a file may have
+    /// supplied several), which is the same tally with the count batched.
+    pub fn add_staged_hits(&self, count: u64, compressed: u64) {
+        add_saturating(&self.staged_hits, count);
         add_saturating(&self.staged_bytes, compressed);
     }
 

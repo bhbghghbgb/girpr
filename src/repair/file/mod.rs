@@ -330,6 +330,12 @@ pub struct ChunkStats {
     pub chunks_total: u64,
     pub chunks_reused: u64,
     pub chunks_downloaded: u64,
+    /// Chunks supplied from the staging store (gate-passed) instead of the
+    /// network. They charge no download meter; the fold settles them into
+    /// the run's staged atomics.
+    pub chunks_staged: u64,
+    /// Compressed bytes read from the store for `chunks_staged`.
+    pub staged_bytes: u64,
     pub chunks_resumed: u64,
     /// Chunks that were already correct where they belong and were not
     /// written at all. The in-place path's own "kept" count.
@@ -369,6 +375,9 @@ pub(crate) struct RepairInputs {
     pub(super) root: Option<util::PathRoot>,
     pub(super) plan: Arc<RepairPlan>,
     pub(super) local_map: Arc<LocalChunkMap>,
+    /// The staging store the download seam consults, threaded like the
+    /// production `UnitInputs` beside `local_map`.
+    pub(super) staging: Option<Arc<girpr_staging::StagingStore>>,
     pub(super) scan: Option<Arc<ScanReport>>,
     pub(super) summary: Summary,
     /// Fast-resume recorder. `None` on an unflagged run, so noting an outcome
@@ -399,6 +408,7 @@ pub async fn repair_all(inputs: RepairInputs) -> Summary {
         root,
         plan,
         local_map,
+        staging,
         scan,
         summary,
         recorder,
@@ -421,6 +431,7 @@ pub async fn repair_all(inputs: RepairInputs) -> Summary {
         decoders: Arc::new(girpr_fetch::sophon::DecodePool::new()),
         plan: Arc::clone(&plan),
         local_map,
+        staging,
         scan,
         summary: summary.clone(),
         recorder,
@@ -552,6 +563,11 @@ async fn file_task(ctx: Arc<FileCtx>, idx: usize, total_files: usize) {
                 // not a byte the repair did not have to touch.
                 let kept = nonneg(ctx.plan.files()[idx].size).saturating_sub(stats.settled_writes);
                 ctx.summary.add_kept_bytes(kept);
+                // Staged hits settle into the run's staged atomics exactly
+                // like the download figure above, but with no ceiling: a
+                // staged byte never entered the download meter.
+                ctx.summary
+                    .add_staged_hits(stats.chunks_staged, stats.staged_bytes);
             }
             Ok(Repaired::DryRun) | Ok(Repaired::Stopped) => {}
             Err(e) => {
@@ -726,6 +742,12 @@ pub(super) struct FileCtx {
     pub(super) decoders: Arc<girpr_fetch::sophon::DecodePool>,
     pub(super) plan: Arc<RepairPlan>,
     pub(super) local_map: Arc<LocalChunkMap>,
+    /// The chunk-staging store, when `--staging-dir` was configured. The
+    /// download seam consults it before the network (see `temp::sink`);
+    /// `None` on an unconfigured run keeps the seam untouched. Read-only
+    /// runs may carry the plan-phase store: no writer reaches the seam
+    /// there, so threading it changes nothing.
+    pub(super) staging: Option<Arc<girpr_staging::StagingStore>>,
     /// The plan-phase scan, when `--scan` ran. Shared by every file task.
     pub(super) scan: Option<Arc<ScanReport>>,
     pub(super) summary: Arc<Summary>,
@@ -1398,6 +1420,7 @@ mod tests {
             root: None,
             plan,
             local_map: Arc::new(LocalChunkMap::new()),
+            staging: None,
             scan: None,
             summary: Summary::new(),
             recorder: None,

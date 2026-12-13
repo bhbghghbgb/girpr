@@ -14,7 +14,9 @@ use crate::phase::PhaseTimer;
 use crate::report::{Outcome, StoppedBy, Summary};
 use crate::util;
 
-use super::{Meta, PlanPhase, audio, jobs, persistent, persistent_exec, phases, purge, session};
+use super::{
+    Meta, PlanPhase, audio, jobs, persistent, persistent_exec, phases, purge, session, staging_exec,
+};
 
 /// The execute half: everything here may touch the disk.
 ///
@@ -45,15 +47,13 @@ pub(super) async fn execute_phase(
         recorder,
         observations,
         manifest_observations,
-        // Carried from the plan half for the execute-half staging pass.
-        // Named (and discarded) here rather than silently skipped: until
-        // that pass lands, `--stage-only` is inert in execute — a staged
-        // run reaching this half repairs normally, which is the interim
-        // this step documents rather than hides.
-        staging: _,
+        staging,
+        // The plan half's enumeration fed its estimates and `PLAN` keys;
+        // the execute half re-checks presence under the lock per unit
+        // (authoritative), so this snapshot is discarded here by name.
         staged_set: _,
-        staging_root: _,
-        stage_work: _,
+        staging_root,
+        stage_work,
     } = phase;
     let readonly = ctx.readonly();
 
@@ -62,6 +62,16 @@ pub(super) async fn execute_phase(
     // 5. prepare `game_dir`, then take the single-writer lock.
     let (game_dir, root, game_dir_canonical) = prepare_install(ctx, game_dir, readonly)?;
     let _lock = acquire_lock(ctx, &game_dir, game_dir_canonical, readonly)?;
+
+    // Staging prepare, immediately after the game lock (game always before
+    // store — one global lock order, so no two runs can deadlock), before
+    // any install write. Writable runs rebuild the store at its canonical
+    // root under the store lock; read-only modes skip it entirely and
+    // thread the plan phase's read-only store instead. The guard is held
+    // for the whole run scope below.
+    let (prepared_staging, _staging_lock) =
+        prepare_staging(ctx, &game_dir, staging_root.as_deref())?;
+    let effective_staging = prepared_staging.clone().or_else(|| staging.clone());
 
     // The store inputs are fixed once the install root is resolved: every
     // terminal return below hands this same bag to `finish_with_store`, so
@@ -76,6 +86,44 @@ pub(super) async fn execute_phase(
         manifest_observations: &manifest_observations,
         game_dir: &game_dir,
     };
+
+    // Stage-only: stage the missing blobs and touch no install file, so
+    // this branch precedes the audio write, the stale sweep and every
+    // purge. It returns through `finish_with_store` like every other
+    // terminal return; `session::store` is a no-op here (stage-only
+    // conflicts with both resume modes, and a plain session's
+    // `should_store` is false besides), so no resume key is recorded.
+    if ctx.stage_only {
+        let Some(store) = effective_staging.clone() else {
+            return Err(RunFailure::usage(anyhow::anyhow!(
+                "--stage-only requires --staging-dir"
+            )));
+        };
+        let (mut summary, tallies) = staging_exec::run_staging(
+            ctx,
+            staging_exec::StageMode::StageOnly,
+            store,
+            stage_work.work,
+            http.clone(),
+            summary,
+        )
+        .await;
+        apply_staging_flags(ctx, &mut summary);
+        if tallies.stopped_download {
+            note_stopped(&mut summary, StopFlag::Download);
+        }
+        // A failed blob outranks a ceiling as the exit, mirroring the
+        // normal window's precedence (`failed_file_outranks_limit`); the
+        // ceiling is still recorded in `SUMMARY stopped=` above.
+        let code = if tallies.failed > 0 {
+            RunExit::Write
+        } else if tallies.stopped_download {
+            RunExit::Limit
+        } else {
+            RunExit::Success
+        };
+        return finish_with_store(store_inputs, summary, code);
+    }
 
     // 5.1 the explicit `--audio` selection.
     write_explicit_audio(ctx, &game_dir, &meta, readonly)?;
@@ -135,6 +183,7 @@ pub(super) async fn execute_phase(
                 root: root.clone(),
                 filtered_plan: Arc::clone(&filtered_plan),
                 local_map: Arc::clone(&local_map),
+                staging: effective_staging.clone(),
                 scan,
                 exe_file_name: meta.config.exe_file_name.clone(),
                 persistent: persistent.clone(),
@@ -159,6 +208,29 @@ pub(super) async fn execute_phase(
         .await;
     }
 
+    // Pre-stage pass: populate the store with the filtered plan's distinct
+    // missing blobs before the unit window consumes from it. Best-effort —
+    // a fetch failure warns and counts in diagnostics, the window's network
+    // fallback is the backstop, and no tick moves. Skipped entirely on a
+    // read-only, check-only or purge-only run (the last two already
+    // returned above; the guard states the whole rule in one place).
+    if !readonly
+        && !ctx.check_only
+        && !ctx.purge_only
+        && let Some(store) = effective_staging.clone()
+    {
+        let (next_summary, _tallies) = staging_exec::run_staging(
+            ctx,
+            staging_exec::StageMode::Prestage,
+            store,
+            stage_work.work,
+            http.clone(),
+            summary,
+        )
+        .await;
+        summary = next_summary;
+    }
+
     // 6. one fused, bounded window over persistent assets and base files. The
     // flat order is the sequential order (every hotfix, then every base
     // file); with `--jobs > 1` the two kinds overlap. The executor installs the
@@ -179,6 +251,7 @@ pub(super) async fn execute_phase(
             root,
             filtered_plan,
             local_map,
+            staging: effective_staging,
             scan,
             exe_file_name: meta.config.exe_file_name.clone(),
             persistent: persistent.clone(),
@@ -348,6 +421,84 @@ fn acquire_lock(
     .map_err(|e| RunFailure::write(e.context("single-writer lock")))?;
     tracing::info!(path = %lock.path().display(), "single-writer lock taken");
     Ok(Some(lock))
+}
+
+/// Prepare the staging store for a writable run: create its root, re-check
+/// overlap against the execute-phase canonical game dir, take the store
+/// lock, ensure the marker and sweep leftover temps — in that order, under
+/// the lock, immediately after the game lock.
+///
+/// Read-only runs (`--dry-run`, `--check-only`, `--purge-only`) and
+/// unconfigured runs return `(None, None)` and create nothing: no
+/// directory, no lock file, no marker, no sweep. The caller threads the
+/// plan phase's read-only store in that case. The guard returned lives in
+/// `execute_phase` scope for the whole run, so a concurrent `--stage-only`
+/// cannot publish under a consuming repair.
+fn prepare_staging(
+    ctx: &RunCtx,
+    game_dir: &Path,
+    staging_root: Option<&Path>,
+) -> Result<(Option<Arc<girpr_staging::StagingStore>>, Option<lock::Lock>), RunFailure> {
+    let Some(user) = ctx.staging_dir.as_ref() else {
+        return Ok((None, None));
+    };
+    if ctx.readonly() || ctx.check_only || ctx.purge_only {
+        return Ok((None, None));
+    }
+    // The plan phase threads the resolved root beside the configured flag;
+    // a hand-built context without one has nothing to prepare against.
+    let Some(root) = staging_root else {
+        return Ok((None, None));
+    };
+    // A failed mkdir is a write-path failure naming the path, the
+    // `prepare_install` precedent.
+    std::fs::create_dir_all(root)
+        .with_context(|| format!("create staging dir {}", root.display()))
+        .map_err(RunFailure::write)?;
+    // The directory exists now, so the whole path canonicalizes: re-run
+    // the overlap check against the execute-phase canonical game dir as
+    // defence in depth (the plan-phase check is the user-facing one, and
+    // a symlink inside the not-yet-created remainder is only resolved
+    // here).
+    let canonical = root
+        .canonicalize()
+        .with_context(|| format!("canonicalize staging dir {}", root.display()))
+        .map_err(RunFailure::write)?;
+    if girpr_staging::paths_overlap(game_dir, &canonical) {
+        return Err(RunFailure::usage(anyhow::anyhow!(
+            "--staging-dir {} overlaps --game-path {}; the store must live outside the install",
+            user.display(),
+            ctx.game_dir.display()
+        )));
+    }
+    // The store lock, game-lock-first order already established by the
+    // caller. A held lock is a write-class refusal naming the lock file,
+    // the `acquire_lock` mapping.
+    let guard = lock::Lock::acquire_canonical(&canonical)
+        .map_err(|e| RunFailure::write(e.context("staging lock")))?;
+    tracing::info!(path = %guard.path().display(), "staging lock taken");
+    let store = Arc::new(girpr_staging::StagingStore::open(canonical));
+    // Under the lock: a foreign directory or an unsupported marker is a
+    // usage refusal (the operator pointed the flag at the wrong place);
+    // an I/O failure underneath the classification is a write refusal.
+    match store.ensure_marker() {
+        Ok(()) => {}
+        Err(err @ girpr_staging::StagingError::ForeignDir { .. })
+        | Err(err @ girpr_staging::StagingError::MarkerMismatch { .. }) => {
+            return Err(RunFailure::usage(anyhow::anyhow!(
+                "--staging-dir {}: {err}",
+                user.display()
+            )));
+        }
+        Err(err @ girpr_staging::StagingError::Io(_)) => {
+            return Err(RunFailure::write(anyhow::anyhow!(
+                "--staging-dir {}: {err}",
+                user.display()
+            )));
+        }
+    }
+    store.sweep_temps();
+    Ok((Some(store), Some(guard)))
 }
 
 /// Step 5.1: write the explicit `--audio` selection now rather than in
@@ -651,7 +802,24 @@ fn failed_file_outranks_limit(files_failed: u64, limit: Option<RunExit>) -> Opti
 /// `girpr_report::summary::conditional_extras`. Returns
 /// [`RunExit::Limit`] when a runtime ceiling bound, after recording it in
 /// `stopped=`; the caller must return that code without running the post-phase.
+/// Fill the staging `SUMMARY` keys from the run's staged atomics, iff
+/// `--staging-dir` was configured. A stage-only run emits `staged_bytes`
+/// only (its executor tallies bytes without consumption hits); every other
+/// run emits both counters. Called from [`apply_run_flags`] and from the
+/// stage-only branch, which returns before `apply_run_flags` would run.
+fn apply_staging_flags(ctx: &RunCtx, summary: &mut Summary) {
+    if ctx.staging_dir.is_some() {
+        if ctx.stage_only {
+            summary.flags.staged_bytes = Some(summary.staged_bytes.load(Ordering::Relaxed));
+        } else {
+            summary.flags.staged_hits = Some(summary.staged_hits.load(Ordering::Relaxed));
+            summary.flags.staged_bytes = Some(summary.staged_bytes.load(Ordering::Relaxed));
+        }
+    }
+}
+
 fn apply_run_flags(ctx: &RunCtx, summary: &mut Summary) -> Option<RunExit> {
+    apply_staging_flags(ctx, summary);
     // The byte figures, when their ceilings were asked for. The **settled**
     // one is what the repair achieved; the **spent** one is what it cost.
     // They are the same number in a clean run and differ exactly when the

@@ -61,7 +61,6 @@ pub(crate) fn effective_tag(meta: &Meta) -> &str {
 /// `compressed_size` drive the fetch; its uncompressed digest/size are
 /// the store identity and the gate), cloned out of the plan.
 #[derive(Clone, Debug)]
-#[allow(dead_code)] // fields are read by the execute-half staging pass (step 4b)
 pub(crate) struct StageRep {
     pub chunk: SophonChunk,
     pub url_prefix: Arc<str>,

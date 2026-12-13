@@ -2,6 +2,7 @@ use std::io::{BufWriter, Seek, SeekFrom, Write};
 
 use anyhow::{Context, Result};
 use girpr_chunk_cost::nonneg;
+use girpr_chunk_identity::ChunkIdentity;
 
 use super::super::{
     COPY_BUF, ChunkStats, FileCtx, FileWrites, note_write, reserve_write,
@@ -9,7 +10,7 @@ use super::super::{
 };
 
 use crate::repair::scope::ledger::StoppedBy;
-use crate::sophon::{self, SophonChunk};
+use crate::sophon::{self, ChunkSink as _, SophonChunk};
 
 /// The sink of a streamed chunk: the decoded bytes go straight into the
 /// target file, at the chunk's offset.
@@ -144,6 +145,96 @@ pub(in super::super) async fn write_downloaded_chunk<W: Write + Seek>(
         stats,
         writes,
     } = chunk;
+    let expected = nonneg(c.uncompressed_size);
+    // The seek happens before any reservation: it is the only failure that
+    // can precede both the staged attempt and the fetch, and positioning the
+    // sink first lets one sink instance serve a staged hit, a staged
+    // fallthrough and the network path alike. A failed seek therefore
+    // refunds nothing — no reservation exists yet (the `settle_seek_failure`
+    // shape with `reserved = 0`).
+    let mut sink = match ChunkFileSink::new(ctx, &mut *out, nonneg(c.offset)) {
+        Ok(sink) => sink,
+        Err(e) => return Err(settle_seek_failure(ctx, 0, &c.id, e)),
+    };
+    // The staging seam, before the download reservation: a blob the store
+    // holds under this chunk's identity is decoded straight into the
+    // positioned sink. A hit spends no download budget — no reservation, no
+    // `download_bytes`, no `chunks_downloaded` — while its write meters are
+    // charged exactly like a downloaded chunk's. Any staged failure (open,
+    // decode, gate) warns, counts a corrupt fallback, unlinks the blob and
+    // falls through to the untouched network path below with the same sink:
+    // `restart` flushes the partial staged bytes to their sequential
+    // position and seeks back to the offset (it does not truncate), and the
+    // network attempt overwrites from the offset at the expected length the
+    // staged decode was capped at, so no staged byte can outlive the network
+    // length. A chunk with no parseable identity never consults the store,
+    // so its blob — if any — is neither read nor unlinked here.
+    if let Some(store) = ctx.staging.as_ref()
+        && c.uncompressed_size >= 0
+        && let Some(key) = ChunkIdentity::of(c).parse()
+        && store.present(key)
+    {
+        let path = store.blob_path(key);
+        let staged = sophon::decode_staged_chunk(
+            &path,
+            &ctx.decoders,
+            expected,
+            sophon::MAX_CHUNK_COMPRESSED,
+            &mut sink,
+        );
+        let gated = staged.and_then(|digest| {
+            if digest.bytes == expected && digest.md5.matches_hex(&c.uncompressed_md5) {
+                Ok(digest)
+            } else {
+                Err(anyhow::anyhow!(
+                    "staged chunk {} size/md5 gate failed: expect {} bytes and md5 {}, \
+                     got {} bytes and md5 {}",
+                    c.id,
+                    expected,
+                    c.uncompressed_md5,
+                    digest.bytes,
+                    digest.md5
+                ))
+            }
+        });
+        match gated {
+            Ok(digest) => {
+                // The success post-steps mirror the network path's: flush
+                // the buffered tail, then count the write only now that the
+                // gate has passed.
+                if let Err(e) = sink.flush() {
+                    return Err(e).with_context(|| format!("chunk {}", c.id));
+                }
+                note_write(ctx, writes, sink.written())?;
+                stats.chunks_staged += 1;
+                stats.staged_bytes += digest.compressed_bytes;
+                tracing::trace!(
+                    chunk = %c.id,
+                    compressed_bytes = digest.compressed_bytes,
+                    decompressed_bytes = digest.bytes,
+                    "chunk staged"
+                );
+                return Ok(());
+            }
+            Err(e) => {
+                tracing::warn!(
+                    chunk = %c.id,
+                    blob = %path.display(),
+                    error = %format!("{e:#}"),
+                    "staged blob failed gate -> network"
+                );
+                crate::repair::diagnostics::record_staged_corrupt_fallback();
+                store.unlink_corrupt(key);
+                if let Err(e) = sink.restart() {
+                    tracing::warn!(
+                        chunk = %c.id,
+                        error = %e,
+                        "rewinding the sink after a staged failure failed; the network attempt will surface it"
+                    );
+                }
+            }
+        }
+    }
     // Reserve before fetching, not after: the pre-flight estimate is a *lower
     // bound* (a reuse slice whose MD5 fails falls back to a download), so this
     // compare-and-swap is what actually bounds the run. Reserving the manifest's
@@ -160,15 +251,6 @@ pub(in super::super) async fn write_downloaded_chunk<W: Write + Seek>(
         );
         anyhow::bail!("download-bytes ceiling reached before chunk {}", c.id);
     }
-    let expected = nonneg(c.uncompressed_size);
-    // The seek is the only thing that can fail before the fetch starts. It
-    // happens after the reservation, so a failure refunds it: no byte crossed
-    // the wire, and a leaked reservation would count against the ceiling for
-    // the rest of the run.
-    let mut sink = match ChunkFileSink::new(ctx, &mut *out, nonneg(c.offset)) {
-        Ok(sink) => sink,
-        Err(e) => return Err(settle_seek_failure(ctx, reserved, &c.id, e)),
-    };
     // What the fetch really spent, across every attempt: the checks below run
     // after the stream ends, so on failure the bytes of the attempt that died
     // mid-body would otherwise be lost. A chunk can therefore spend up to
@@ -246,10 +328,13 @@ pub(in super::super) async fn write_downloaded_chunk<W: Write + Seek>(
 /// Settle a chunk whose sink could not be positioned, then report the seek
 /// failure.
 ///
-/// The reservation is taken before the seek, so a failed seek must give it
-/// back whole: no byte crossed the wire, and a reservation left behind would
-/// count against the ceiling for the rest of the run. Keeping the refund and
-/// the error together is what makes that invariant hold on this path.
+/// Production positions the sink before any reservation exists, so it calls
+/// this with `reserved = 0`: the settle refunds nothing and the error is the
+/// whole result. The shape is kept because the refund-whole discipline is
+/// what a seek failure needs on any path where a reservation precedes it —
+/// no byte crossed the wire, and a reservation left behind would count
+/// against the ceiling for the rest of the run. Keeping the refund and the
+/// error together is what makes that invariant hold on this path.
 fn settle_seek_failure(
     ctx: &FileCtx,
     reserved: u64,
@@ -351,11 +436,12 @@ mod tests {
         );
     }
     /// The whole download path over a sink that refuses to be positioned: the
-    /// reservation is taken, the seek fails, and no byte is fetched, written,
-    /// or left reserved. The sink reads the ledger at seek time, so the test
-    /// asserts the reservation was live *before* the seek and gone after it —
-    /// a final figure of zero alone would also fit a path that never reserved.
-    /// The seek failure is named with its chunk.
+    /// seek runs before any reservation, fails, and no byte is fetched,
+    /// written, or left reserved. The sink reads the ledger at seek time, so
+    /// the test asserts no reservation was live *while* the seek ran — the
+    /// pinned order is construct-then-reserve, so the figure is zero at the
+    /// seek and stays zero after it. The seek failure is named with its
+    /// chunk.
     #[tokio::test]
     async fn a_download_into_an_unseekable_sink_refunds_and_writes_nothing() {
         let mut summary = Summary::new();
@@ -382,8 +468,8 @@ mod tests {
         assert_eq!(out.seeks, 1, "the writer asks to position the sink once");
         assert_eq!(
             out.live_at_seek,
-            vec![c.compressed_size as u64],
-            "the chunk's reservation is live before the seek is attempted"
+            vec![0],
+            "no reservation is live while the sink is positioned: the seek precedes the reservation"
         );
         assert!(
             out.bytes.is_empty(),
@@ -537,6 +623,347 @@ mod tests {
             sink.written(),
             2,
             "the failed attempt's count survives until a restart actually repositions"
+        );
+    }
+
+    // --- the staging seam -------------------------------------------------
+
+    use std::io::Read as _;
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
+    use girpr_chunk_identity::IdentityKey;
+    use girpr_digest::Md5;
+    use girpr_staging::{STAGE_TEMP_PREFIX, STAGE_TEMP_SUFFIX, StagingStore};
+    use girpr_util_path::atomic::ClaimedTemp;
+
+    use crate::sophon::SophonChunk;
+
+    /// Compress `plain` into the one-frame shape the chunk endpoint serves.
+    fn frame(plain: &[u8]) -> Vec<u8> {
+        zstd::encode_all(plain, 0).expect("compress the fixture")
+    }
+
+    /// The identity + chunk a manifest would carry for `plain` served as a
+    /// `compressed_len`-byte frame at `offset`.
+    fn chunk_for(
+        id: &str,
+        plain: &[u8],
+        compressed_len: usize,
+        offset: i64,
+    ) -> (IdentityKey, SophonChunk) {
+        let hex = crate::util::md5::md5_digest(plain).to_hex();
+        let key = IdentityKey::new(
+            Md5::try_parse_hex(&hex).expect("a test digest"),
+            plain.len() as i64,
+        );
+        (
+            key,
+            SophonChunk {
+                id: id.into(),
+                uncompressed_md5: hex,
+                offset,
+                compressed_size: compressed_len as i64,
+                uncompressed_size: plain.len() as i64,
+                unknown_field6: 0,
+                compressed_md5: String::new(),
+            },
+        )
+    }
+
+    /// Publish `bytes` as `key`'s blob exactly as the stage executor does.
+    fn publish_blob(store: &StagingStore, key: IdentityKey, bytes: &[u8]) {
+        let shard = store.shard_dir(&key.digest);
+        std::fs::create_dir_all(&shard).expect("create the shard");
+        let mut tmp =
+            ClaimedTemp::claim(&shard, STAGE_TEMP_PREFIX, STAGE_TEMP_SUFFIX).expect("claim");
+        tmp.as_file_mut().write_all(bytes).expect("write the temp");
+        tmp.as_file().sync_all().expect("sync the temp");
+        store.publish(tmp, key).expect("publish");
+    }
+
+    /// A test context carrying `store` at the staging seam.
+    fn staging_ctx(store: StagingStore) -> FileCtx {
+        let mut ctx = test_ctx();
+        ctx.staging = Some(Arc::new(store));
+        ctx
+    }
+
+    /// A canned origin answering every request with `body` verbatim;
+    /// returns its chunk prefix and hit counter.
+    fn serve(body: Vec<u8>) -> (String, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind the origin");
+        let port = listener.local_addr().expect("the origin port").port();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&hits);
+        std::thread::spawn(move || {
+            loop {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request);
+                counter.fetch_add(1, AtomicOrdering::SeqCst);
+                let mut response = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    body.len()
+                )
+                .into_bytes();
+                response.extend_from_slice(&body);
+                let _ = stream.write_all(&response);
+            }
+        });
+        (format!("http://127.0.0.1:{port}/build"), hits)
+    }
+
+    /// Open `path` read+write, the handle shape the sink writes through.
+    fn open_rw(path: &std::path::Path) -> std::fs::File {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .expect("open the out file")
+    }
+
+    /// A staged hit decodes at the chunk offset, charges the write meter
+    /// and no download meter, and never dials the chunk host (its base
+    /// names an unresolvable host, so any network attempt would fail).
+    #[tokio::test]
+    async fn a_staged_hit_writes_at_offset_without_a_download() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "staged_hit");
+        let store = StagingStore::open(dir.join("store"));
+        let plain = b"staged content here!";
+        let served = frame(plain);
+        let (key, c) = chunk_for("c_staged", plain, served.len(), 4);
+        publish_blob(&store, key, &served);
+        let ctx = staging_ctx(store);
+
+        let path = dir.join("out.bin");
+        std::fs::write(&path, vec![b'.'; 64]).unwrap();
+        let mut out = open_rw(&path);
+        let mut stats = ChunkStats::default();
+        let mut writes = FileWrites::default();
+        let base = crate::sophon::stream::url_base("http://chunk.test/build").expect("base");
+        write_downloaded_chunk(DownloadedChunk {
+            ctx: &ctx,
+            base: &base,
+            c: &c,
+            out: &mut out,
+            stats: &mut stats,
+            writes: &mut writes,
+        })
+        .await
+        .expect("the staged blob supplies the chunk");
+
+        drop(out);
+        let mut want = vec![b'.'; 64];
+        want[4..4 + plain.len()].copy_from_slice(plain);
+        assert_eq!(std::fs::read(&path).unwrap(), want);
+        assert_eq!(stats.chunks_staged, 1);
+        assert_eq!(stats.staged_bytes, served.len() as u64);
+        assert_eq!(stats.chunks_downloaded, 0);
+        assert_eq!(stats.download_bytes, 0);
+        assert_eq!(writes.settled, plain.len() as u64);
+        assert_eq!(
+            ctx.summary.write.live(),
+            plain.len() as u64,
+            "the write meter is charged for staged bytes"
+        );
+        assert_eq!(ctx.summary.download.live(), 0, "no download was spent");
+        assert!(ctx.staging.as_ref().expect("store").present(key));
+    }
+
+    /// A blob whose content fails the gate is unlinked, counted, and the
+    /// network supplies the chunk instead.
+    #[tokio::test]
+    async fn a_wrong_content_blob_is_unlinked_and_the_network_supplies_the_chunk() {
+        let _ = crate::repair::diagnostics::take();
+        let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "staged_wrong");
+        let store = StagingStore::open(dir.join("store"));
+        let wanted = b"the content the manifest describes";
+        let other = b"a completely different payload!!!!";
+        assert_eq!(wanted.len(), other.len());
+        let good = frame(wanted);
+        let (key, c) = chunk_for("c_wrong", wanted, good.len(), 0);
+        publish_blob(&store, key, &frame(other));
+        let ctx = staging_ctx(store);
+
+        let (prefix, hits) = serve(good.clone());
+        let base = crate::sophon::stream::url_base(&prefix).expect("base");
+        let path = dir.join("out.bin");
+        std::fs::write(&path, b"").unwrap();
+        let mut out = open_rw(&path);
+        let mut stats = ChunkStats::default();
+        let mut writes = FileWrites::default();
+        write_downloaded_chunk(DownloadedChunk {
+            ctx: &ctx,
+            base: &base,
+            c: &c,
+            out: &mut out,
+            stats: &mut stats,
+            writes: &mut writes,
+        })
+        .await
+        .expect("the network supplies the chunk after the gate failure");
+
+        drop(out);
+        assert_eq!(std::fs::read(&path).unwrap(), wanted);
+        assert_eq!(stats.chunks_staged, 0);
+        assert_eq!(stats.chunks_downloaded, 1);
+        assert_eq!(stats.download_bytes, good.len() as u64);
+        assert_eq!(hits.load(AtomicOrdering::SeqCst), 1, "one network fetch");
+        let store = ctx.staging.as_ref().expect("store");
+        assert!(!store.present(key), "the corrupt blob is unlinked");
+        assert!(!store.blob_path(key).exists());
+        assert_eq!(
+            crate::repair::diagnostics::take().staged_corrupt_fallbacks,
+            1,
+            "the corrupt fallback is counted"
+        );
+    }
+
+    /// A truncated blob cannot finish its frame: same unlink-and-fallback
+    /// discipline as wrong content.
+    #[tokio::test]
+    async fn a_truncated_blob_is_unlinked_and_the_network_supplies_the_chunk() {
+        let _ = crate::repair::diagnostics::take();
+        let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "staged_truncated");
+        let store = StagingStore::open(dir.join("store"));
+        let wanted = b"truncation wants its whole frame present";
+        let good = frame(wanted);
+        let (key, c) = chunk_for("c_trunc", wanted, good.len(), 0);
+        publish_blob(&store, key, &good[..good.len() / 2]);
+        let ctx = staging_ctx(store);
+
+        let (prefix, _hits) = serve(good.clone());
+        let base = crate::sophon::stream::url_base(&prefix).expect("base");
+        let path = dir.join("out.bin");
+        std::fs::write(&path, b"").unwrap();
+        let mut out = open_rw(&path);
+        let mut stats = ChunkStats::default();
+        let mut writes = FileWrites::default();
+        write_downloaded_chunk(DownloadedChunk {
+            ctx: &ctx,
+            base: &base,
+            c: &c,
+            out: &mut out,
+            stats: &mut stats,
+            writes: &mut writes,
+        })
+        .await
+        .expect("the network supplies the chunk after the truncated blob");
+
+        drop(out);
+        assert_eq!(std::fs::read(&path).unwrap(), wanted);
+        assert_eq!(stats.chunks_staged, 0);
+        assert_eq!(stats.chunks_downloaded, 1);
+        let store = ctx.staging.as_ref().expect("store");
+        assert!(!store.present(key), "the truncated blob is unlinked");
+        assert_eq!(
+            crate::repair::diagnostics::take().staged_corrupt_fallbacks,
+            1
+        );
+    }
+
+    /// A chunk whose digest does not parse has no identity: the store is
+    /// never consulted, so the blob (published under the content's real
+    /// key) is neither read nor unlinked — the network alone is asked, and
+    /// its own md5 gate is what refuses the answer.
+    #[tokio::test]
+    async fn a_non_digest_chunk_never_consults_the_store() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "staged_nodigest");
+        let store = StagingStore::open(dir.join("store"));
+        let plain = b"content behind a non-digest chunk";
+        let good = frame(plain);
+        let (key, mut c) = chunk_for("c_nodigest", plain, good.len(), 0);
+        publish_blob(&store, key, &good);
+        c.uncompressed_md5 = "not-a-digest".into();
+        let ctx = staging_ctx(store);
+
+        let (prefix, hits) = serve(good.clone());
+        let base = crate::sophon::stream::url_base(&prefix).expect("base");
+        let path = dir.join("out.bin");
+        std::fs::write(&path, b"").unwrap();
+        let mut out = open_rw(&path);
+        let mut stats = ChunkStats::default();
+        let mut writes = FileWrites::default();
+        let err = write_downloaded_chunk(DownloadedChunk {
+            ctx: &ctx,
+            base: &base,
+            c: &c,
+            out: &mut out,
+            stats: &mut stats,
+            writes: &mut writes,
+        })
+        .await
+        .expect_err("the network gate refuses a non-digest expectation");
+
+        assert!(
+            format!("{err:#}").contains("md5 mismatch"),
+            "the refusal is the network path's own gate: {err:#}"
+        );
+        assert_eq!(
+            hits.load(AtomicOrdering::SeqCst),
+            1,
+            "the network was asked once"
+        );
+        assert_eq!(stats.chunks_staged, 0);
+        assert!(
+            ctx.staging.as_ref().expect("store").present(key),
+            "the blob is untouched: never read, never unlinked"
+        );
+    }
+
+    /// A seek-refusing sink fails before the staged attempt and before any
+    /// reservation, even with a good blob staged: the failure is the seek's,
+    /// the download meter is untouched, and the blob stays.
+    #[tokio::test]
+    async fn a_seek_refusing_sink_with_a_staged_blob_fails_without_a_reservation() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "staged_seek");
+        let store = StagingStore::open(dir.join("store"));
+        let plain = b"staged behind an unseekable sink";
+        let good = frame(plain);
+        let (key, c) = chunk_for("c_seek", plain, good.len(), 8);
+        publish_blob(&store, key, &good);
+        let mut ctx = staging_ctx(store);
+
+        let mut summary = Summary::new();
+        summary.set_download_limit(Some(10_000));
+        ctx.summary = Arc::new(summary);
+        let mut out = RefusingSeek::watching(Arc::clone(&ctx.summary));
+        let mut stats = ChunkStats::default();
+        let mut writes = FileWrites::default();
+        let base = crate::sophon::stream::url_base("http://chunk.test/build").expect("base");
+        let err = write_downloaded_chunk(DownloadedChunk {
+            ctx: &ctx,
+            base: &base,
+            c: &c,
+            out: &mut out,
+            stats: &mut stats,
+            writes: &mut writes,
+        })
+        .await
+        .expect_err("the sink refuses to be positioned");
+
+        assert_eq!(out.seeks, 1, "the writer asks to position the sink once");
+        assert_eq!(
+            out.live_at_seek,
+            vec![0],
+            "no reservation was live at the seek"
+        );
+        assert!(out.bytes.is_empty());
+        assert_eq!(ctx.summary.download.live(), 0);
+        assert_eq!(stats.chunks_staged, 0);
+        assert_eq!(stats.download_bytes, 0);
+        assert_eq!(writes.settled, 0);
+        let chain = format!("{err:#}");
+        assert!(
+            chain.contains("seek to chunk c_seek offset") && chain.contains("seek refused"),
+            "the seek failure is still named with its chunk: {chain}"
+        );
+        assert!(
+            ctx.staging.as_ref().expect("store").present(key),
+            "the staged attempt never ran, so the blob stays"
         );
     }
 }

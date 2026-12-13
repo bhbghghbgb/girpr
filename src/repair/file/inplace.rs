@@ -1673,6 +1673,7 @@ mod tests {
             decoders: Arc::new(girpr_fetch::sophon::DecodePool::new()),
             plan: Arc::new(plan),
             local_map: Arc::new(LocalChunkMap::new()),
+            staging: None,
             scan,
             summary: Arc::new(Summary::new()),
             recorder: None,

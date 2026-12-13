@@ -68,6 +68,18 @@ pub struct RepairDiagnostics {
     /// current dispatch; counted (and logged, and asserted against in debug
     /// builds) so a future dispatch change cannot fold silently again.
     pub unhandled_fold_outcomes: u64,
+    /// Pre-stage population failures: a blob the best-effort pre-stage pass
+    /// could not fetch. The unit window's network fallback is the backstop,
+    /// so these never change the exit; they are counted so a flaky origin
+    /// during population is visible to a test rather than only in the log.
+    /// A download-ceiling stop is not one: the ceiling bound the pass, it
+    /// did not fail a blob.
+    pub staging_populate_failures: u64,
+    /// Staged blobs the consume seam gated out (decode or digest failure)
+    /// and unlinked before falling back to the network. The file still
+    /// verifies over the wire; the count says the store handed the seam a
+    /// blob it had to throw away.
+    pub staged_corrupt_fallbacks: u64,
 }
 
 /// Records by originating thread. Keyed by thread rather than held in TLS
@@ -196,6 +208,18 @@ pub(crate) fn record_reuse_io_fallback() {
 /// Record a unit outcome the repair fold had no arm for.
 pub(crate) fn record_unhandled_fold_outcome() {
     with_record(|d| d.unhandled_fold_outcomes += 1);
+}
+
+/// Record one pre-stage population failure (best-effort: the unit window
+/// falls back to the network for the same blob).
+pub(crate) fn record_staging_populate_failure() {
+    with_record(|d| d.staging_populate_failures += 1);
+}
+
+/// Record one staged blob the consume seam gated out and unlinked before
+/// falling back to the network.
+pub(crate) fn record_staged_corrupt_fallback() {
+    with_record(|d| d.staged_corrupt_fallbacks += 1);
 }
 
 #[cfg(test)]

@@ -115,6 +115,7 @@ mod tests {
             decoders: Arc::new(girpr_fetch::sophon::DecodePool::new()),
             plan: Arc::new(RepairPlan::from_files("", Vec::new())),
             local_map: Arc::new(LocalChunkMap::new()),
+            staging: None,
             scan: None,
             summary: Arc::new(Summary::new()),
             recorder: None,

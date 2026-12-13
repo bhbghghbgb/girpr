@@ -124,6 +124,10 @@ pub(super) struct UnitInputs {
     pub(super) root: Option<util::PathRoot>,
     pub(super) filtered_plan: Arc<RepairPlan>,
     pub(super) local_map: Arc<LocalChunkMap>,
+    /// The staging store the download seam consults, beside `local_map`:
+    /// the prepared canonical store on a writable run, the plan-phase
+    /// (read-only) store otherwise. `None` when unconfigured.
+    pub(super) staging: Option<Arc<girpr_staging::StagingStore>>,
     pub(super) scan: Option<Arc<ScanReport>>,
     pub(super) exe_file_name: String,
     pub(super) persistent: Option<Arc<PersistentState>>,
@@ -591,6 +595,7 @@ fn build_unit_ctx(
         decoders: Arc::new(girpr_fetch::sophon::DecodePool::new()),
         plan: Arc::clone(&inputs.filtered_plan),
         local_map: inputs.local_map,
+        staging: inputs.staging,
         scan: inputs.scan,
         summary: Arc::clone(&summary),
         recorder: inputs.recorder,
@@ -859,6 +864,10 @@ fn fold(
             let kept =
                 nonneg(ctx.file.plan.files()[*idx].size).saturating_sub(stats.settled_writes);
             summary.add_kept_bytes(kept);
+            // Staged hits settle into the run's staged atomics exactly like
+            // the download figure above, but with no ceiling: a staged byte
+            // never entered the download meter.
+            summary.add_staged_hits(stats.chunks_staged, stats.staged_bytes);
         }
         (Unit::GameFile(_), UnitOutcome::DryRun | UnitOutcome::Stopped) => {}
         (Unit::GameFile(_), UnitOutcome::Failed(e)) => {
@@ -965,6 +974,7 @@ mod tests {
             root: None,
             filtered_plan: plan,
             local_map: Arc::new(LocalChunkMap::new()),
+            staging: None,
             scan,
             exe_file_name: "GenshinImpact.exe".into(),
             persistent,
@@ -988,6 +998,7 @@ mod tests {
                 decoders: Arc::new(girpr_fetch::sophon::DecodePool::new()),
                 plan: Arc::new(RepairPlan::from_files("", Vec::new())),
                 local_map: Arc::new(LocalChunkMap::new()),
+                staging: None,
                 scan: None,
                 summary: Arc::clone(&summary),
                 recorder: None,
