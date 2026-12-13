@@ -1091,45 +1091,39 @@ mod tests {
         (uri, hits)
     }
 
-    /// A loopback origin that keeps its body arriving: one byte every
-    /// `gap`, up to `whole` bytes, then quiet. A resetting idle timer never
-    /// fires inside `gap`; only the total bound ends such a stream. A task
-    /// exits as soon as the client closes (the next write fails), with
-    /// `whole` as a backstop so no task outlives the test.
-    async fn dribbling_hotfix_origin(gap: Duration, whole: usize) -> (String, Arc<AtomicUsize>) {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let uri = format!("http://{}", listener.local_addr().unwrap());
-        let hits = Arc::new(AtomicUsize::new(0));
-        let accepted = Arc::clone(&hits);
-        tokio::spawn(async move {
-            loop {
-                let Ok((mut socket, _)) = listener.accept().await else {
-                    break;
-                };
-                let hits = Arc::clone(&accepted);
-                tokio::spawn(async move {
-                    hits.fetch_add(1, Ordering::SeqCst);
-                    let mut request = [0u8; 1024];
-                    let _ = socket.read(&mut request).await;
-                    let _ = socket
-                        .write_all(
-                            b"HTTP/1.1 200 OK\r\nContent-Length: 64\r\nConnection: close\r\n\r\n",
-                        )
-                        .await;
-                    let _ = socket.flush().await;
-                    for _ in 0..whole {
-                        tokio::time::sleep(gap).await;
-                        if socket.write_all(b"x").await.is_err() {
-                            break;
-                        }
-                        let _ = socket.flush().await;
-                    }
-                    let mut probe = [0u8; 1];
-                    let _ = socket.read(&mut probe).await;
-                });
+    /// A body that keeps arriving in memory: the first piece at once, each
+    /// later piece one byte after `gap`, up to `whole` bytes. A resetting
+    /// idle timer never fires inside `gap`; only the total bound ends such
+    /// a stream. The caller runs on a paused clock, so the gaps and the
+    /// deadlines they race against elapse in virtual time on the same
+    /// clock, with no socket scheduling between them.
+    fn dribbling_hotfix_pieces(
+        gap: Duration,
+        whole: usize,
+    ) -> impl Stream<Item = Result<Vec<u8>, std::io::Error>> + Unpin {
+        use std::collections::VecDeque;
+        use std::future::Future;
+        use std::pin::Pin;
+        use std::task::{Context, Poll};
+        let mut queue: VecDeque<_> = (0..whole)
+            .map(|_| Ok::<Vec<u8>, std::io::Error>(vec![b'x']))
+            .collect();
+        let mut pending: Option<Pin<Box<tokio::time::Sleep>>> = None;
+        futures_util::stream::poll_fn(move |cx: &mut Context<'_>| {
+            if let Some(sleep) = &mut pending {
+                match Future::poll(sleep.as_mut(), cx) {
+                    Poll::Pending => return Poll::Pending,
+                    Poll::Ready(()) => pending = None,
+                }
             }
-        });
-        (uri, hits)
+            let Some(piece) = queue.pop_front() else {
+                return Poll::Ready(None);
+            };
+            if !queue.is_empty() {
+                pending = Some(Box::pin(tokio::time::sleep(gap)));
+            }
+            Poll::Ready(Some(piece))
+        })
     }
 
     /// A loopback origin that drops the connection mid-body: headers and
@@ -2147,47 +2141,61 @@ mod tests {
 
     /// The total bound's half of the same contract: bytes arriving well
     /// inside the idle window still cannot hold the attempt open past the
-    /// total deadline, and the expiry is retried like the idle one.
-    #[tokio::test]
-    async fn a_trickling_hotfix_body_hits_the_total_deadline_and_is_retried() {
-        let (uri, hits) = dribbling_hotfix_origin(Duration::from_millis(5), 64).await;
+    /// total deadline. The stream is fed in memory on a paused clock
+    /// rather than over a socket, so the race between the 5 ms gaps and
+    /// the 45 ms total bound runs on one clock: over a socket the first
+    /// trickled byte is a second, real-time race against that bound,
+    /// which suite load can win before anything crosses. Two fresh
+    /// streams stand for the two attempts the socket shape spent; the
+    /// expiry is the transport-class timeout arm the stalled-body case
+    /// proves the download loop retries, so each attempt here asserts
+    /// that arm and the bytes it received instead.
+    #[tokio::test(start_paused = true)]
+    async fn a_trickling_hotfix_body_hits_the_total_deadline() {
         let dir = TempDir::new("girpr_test_fetch", "hotfix_trickle");
-        let path = target(&dir);
-        let parent = path.parent().unwrap().to_path_buf();
+        let parent = target(&dir).parent().unwrap().to_path_buf();
         std::fs::create_dir_all(&parent).unwrap();
         let row = fixture_row();
         let deadlines = BodyDeadlines::new(Duration::from_millis(100), Duration::from_millis(45));
         let mut consumed = 0u64;
-        let err = tokio::time::timeout(
-            Duration::from_secs(5),
-            fetch_to_temp(
-                &client(),
-                &BackoffPolicy::none(),
-                &uri,
-                &row,
-                &parent,
-                2,
-                deadlines,
-                &mut consumed,
-            ),
-        )
-        .await
-        .expect("the injected total deadline ends every attempt")
-        .map(|_| ())
-        .expect_err("a trickling body cannot be gated");
-        let chain = format!("{err:#}");
-        assert!(
-            chain.contains("total deadline"),
-            "the total bound is the reported cause: {chain}"
-        );
-        assert!(
-            chain.contains("after 2 attempts"),
-            "a timeout is retried, not fatal: {chain}"
-        );
-        assert_eq!(hits.load(Ordering::SeqCst), 2, "one request per attempt");
+        for attempt in 1..=2u32 {
+            let mut file = File::create(parent.join(format!("trickle-{attempt}.bin"))).unwrap();
+            let mut received = 0u64;
+            let failure = tokio::time::timeout(
+                Duration::from_secs(5),
+                stream_hotfix(
+                    dribbling_hotfix_pieces(Duration::from_millis(5), 64),
+                    row.file_size,
+                    &mut file,
+                    digest_algos_for(&row),
+                    deadlines,
+                    &mut received,
+                ),
+            )
+            .await
+            .expect("the injected total deadline ends every attempt")
+            .expect_err("a trickling body cannot be gated");
+            match &failure {
+                HotfixStreamError::Timeout(e) => {
+                    let chain = format!("{e:#}");
+                    assert!(
+                        chain.contains("total deadline"),
+                        "the total bound is the reported cause: {chain}"
+                    );
+                }
+                other => {
+                    panic!("a trickle timeout is transport-class, so it is retried: {other:?}")
+                }
+            }
+            assert!(
+                received > 0 && received < row.file_size,
+                "attempt {attempt}: the trickled bytes arrived before the total bound ended it"
+            );
+            consumed = consumed.saturating_add(received);
+        }
         assert!(
             consumed > 0,
-            "the trickled bytes crossed the wire before the total bound ended each attempt"
+            "the trickled bytes crossed before the total bound ended each attempt"
         );
     }
 
