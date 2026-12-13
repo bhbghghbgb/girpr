@@ -147,10 +147,10 @@ this plan does not restate it.
 
 `tools/capture/Cargo.toml` sets `autotests = false` and declares its
 integration roots explicitly; that manifest is the owner of the root list.
-The `capture` and `bundles` roots pull their case files in as modules under
-one crate-root `common` shim, so the library tree links once per group; the
-`case_coverage` root declares the same shim, and `differ_smoke` imports
-`gircap-test-support` directly. The python-gated roots (`case_coverage`,
+The `integration` root pulls its capture and bundle case files in as
+modules under one crate-root `common` shim, so the library tree links once
+for the suite; the `case_coverage` root declares the same shim, and
+`differ_smoke` imports `gircap-test-support` directly. The python-gated roots (`case_coverage`,
 `differ_smoke`) probe for an interpreter through the test-support `python`
 helper (`tools/capture/test-support/src/python.rs`) and skip with a note
 when none runs cleanly.
@@ -159,8 +159,7 @@ when none runs cleanly.
 |---|---|---|
 | unit, inline | URL building, protobuf decode, range algebra, class predicates, greedy admission, budget trim, the gzip rule, hash helpers, `config.ini` + audio-scan writers, one-pass digests vs whole-buffer digests | never |
 | `tests/common` shim | a local HTTP/1.1 server on `127.0.0.1:0` (the `gircap-test-support` mock, reached through the shim) serving synthetic `hk4e_global`-shaped manifests and chunk blobs | never |
-| `capture` root (`tests/capture.rs`) | its modules: `capture_layout` (the emitted tree matches the schema doc's paths and key names; `MANIFEST.json` complete; per-document field pins for the volatile documents), `cli_contract` (argv -> exit code at process level, including `--help` and a missing subcommand), and the recorded-JSON fixture/golden pair (the `api/` JSON byte-for-byte, volatile fields scrubbed) | never |
-| `bundles` root (`tests/bundles.rs`) | its modules: `bundle_consistency` (matrix, patchmaps and bundle discovery describe the same bundle), `bundle_diff` (captures of one fixture agree once never-deterministic fields are normalised), `matrix` (each class admits the expected path; `covered_by` / `over_budget` / `unavailable` reachable), `measured_fixture` (measured costs and cheapest-candidate-per-class against a synthetic corpus), `offline_bundle` (a bundle built by the crate's own writers, read back through its readers), `published_checksums_symlink` (a file link sorting before its target must not drop the real path from `checksums.json`), and `schema` (`schema_version` present everywhere, the gzip decision recorded, `checksums.json` covering the tree, patchmap arithmetic) | never |
+| `integration` root (`tests/integration.rs`) | its modules: capture: `capture_layout` (the emitted tree matches the schema doc's paths and key names; `MANIFEST.json` complete; per-document field pins for the volatile documents), `cli_contract` (argv -> exit code at process level, including `--help` and a missing subcommand), and the recorded-JSON fixture/golden pair (the `api/` JSON byte-for-byte, volatile fields scrubbed); bundles: `bundle_consistency` (matrix, patchmaps and bundle discovery describe the same bundle), `bundle_diff` (captures of one fixture agree once never-deterministic fields are normalised), `matrix` (each class admits the expected path; `covered_by` / `over_budget` / `unavailable` reachable), `measured_fixture` (measured costs and cheapest-candidate-per-class against a synthetic corpus), `offline_bundle` (a bundle built by the crate's own writers, read back through its readers), `published_checksums_symlink` (a file link sorting before its target must not drop the real path from `checksums.json`), and `schema` (`schema_version` present everywhere, the gzip decision recorded, `checksums.json` covering the tree, patchmap arithmetic) | never |
 | `case_coverage` root (`tests/case_coverage.rs`) | gates `tools/case_coverage.py` against the bundle it measures | never |
 | `differ_smoke` root (`tests/differ_smoke.rs`) | the cross-commit bundle differ's core contract on synthetic bundles (scrubbing volatile fields; a real content change caught and named) | never |
 | `manual-tests/tests/bundle_shapes` | expensive whole-capture shapes (metadata-only, lying manifest, mis-served chunk); ignored and kept in a standalone package outside the workspace, run with `--run-ignored only` from that package | never |
@@ -209,11 +208,11 @@ are in the README's Tests section; this section owns the contract behind them.
 
 ### The gate that compares captures, and what it cannot see
 
-The `bundle_diff` module of the `bundles` root captures the same fixture and
-compares the trees byte-for-byte after normalising the never-deterministic
-fields. It is the gate for a change that must not move a bundle byte; the
-per-document pins in the `capture_layout` module of the `capture` root are
-the written expectations that catch uniform drift.
+The `bundle_diff` module of the `integration` root captures the same fixture
+and compares the trees byte-for-byte after normalising the
+never-deterministic fields. It is the gate for a change that must not move
+a bundle byte; the per-document pins in the `capture_layout` module of the
+`integration` root are the written expectations that catch uniform drift.
 
 Which gate sees what, and each one's blind spot, is owned by
 [§3 of the design notes](design-notes.md#3-the-gates-and-what-each-one-cannot-see).
