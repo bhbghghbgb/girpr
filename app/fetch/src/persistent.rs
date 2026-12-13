@@ -2101,7 +2101,7 @@ mod tests {
     /// this URL's budget is spent. Nothing crossed the wire, so the shared
     /// consumed count stays at zero. The outer guard only proves the wait
     /// ended bounded; the injected idle deadline is the mechanism.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_headerless_hotfix_response_times_out_and_is_retried() {
         let (uri, hits) = stalled_headers_origin().await;
         let dir = TempDir::new("girpr_test_fetch", "hotfix_header_stall");
