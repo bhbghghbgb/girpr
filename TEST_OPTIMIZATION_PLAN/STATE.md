@@ -150,7 +150,7 @@ and at any time run-away is suspected.
 - [follow-up] Revisit mock-stack unification only when something forces the area (dependency update of the mock leaf or an edit to it for other reasons) (from: T16; disposition: deferred — this is the standing trigger itself; nothing to implement absent it)
 - [follow-up] Remaining duplicate dependency versions are separate triage territory, untouched by mock-stack removal (from: T16; disposition: deferred — duplicates are transitive/upstream-pinned; revisit on dependency updates)
 
-- [follow-up] Correct a production comment that shorthand-names a mixed-backend suite among file-keeping tests (from: Batch 1 review; disposition: accepted — one-line retained-comment correction queued as the last owed batch)
+- [follow-up] Correct a production comment that shorthand-names a mixed-backend suite among file-keeping tests (from: Batch 1 review; disposition: accepted — retained-comment correction implemented, pending review)
 
 ## Persistent notes
 
