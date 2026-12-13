@@ -290,36 +290,51 @@ impl Deref for TempDir {
     }
 }
 
+/// Say that a scratch tree outlived its guard, in the test log.
+///
+/// Still best-effort — a `Drop` must not fail the test that is already
+/// unwinding — but a leak is not silent: what was left and where.
+fn warn_leaked_tree(path: &Path) {
+    eprintln!(
+        "WARN TempDir could not remove {} when its guard dropped; \
+         the tree is left behind for manual removal",
+        path.display()
+    );
+}
+
 impl Drop for TempDir {
     fn drop(&mut self) {
-        // Trees from `new` are removed by tempfile's guard, dropped
-        // explicitly below. `at`/`absent` paths are not tempfile-owned, so
-        // remove them here — best effort, because on Windows
-        // a file the test left open refuses the delete, and a leftover in the
-        // temp dir is a far smaller problem than a test that cannot report its
-        // own failure over it. Both shapes are tried: the path is a tree in
-        // most cases and a file in the one the code under test picked.
-        if self.created.is_none() {
-            let _ = std::fs::remove_dir_all(&self.path);
-            let _ = std::fs::remove_file(&self.path);
-        } else {
-            // Drop the tempfile guard explicitly here, rather than letting
-            // the field drop after this method returns, so a tree it could
-            // not remove (a file the test left open on Windows, say) can be
-            // reported below instead of leaking silently.
-            let created = self.created.take();
-            drop(created);
+        // Trees from `new` are tempfile-owned. `close` runs the same removal
+        // tempfile's own `Drop` would, but reports whether it worked, taken
+        // explicitly here rather than letting the field drop after this
+        // method returns. An `Ok` proves the tree is gone, so no existence
+        // probe follows it; a `NotFound` error means the tree was already
+        // removed (by the test itself) and nothing leaked either. Any other
+        // error means the removal failed — a file the test left open on
+        // Windows, say — and the tree is reported instead of leaking
+        // silently.
+        if let Some(created) = self.created.take() {
+            match created.close() {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => warn_leaked_tree(&self.path),
+            }
+            return;
         }
-        // Still best-effort — a Drop must not fail the test that is already
-        // unwinding — but a leak is not silent any more: say what was left
-        // and where, in the test log. A never-created `absent` path does not
-        // exist here, so it stays quiet.
+        // `at`/`absent` paths are not tempfile-owned, so remove them here —
+        // best effort, because on Windows a file the test left open refuses
+        // the delete, and a leftover in the temp dir is a far smaller problem
+        // than a test that cannot report its own failure over it. Both shapes
+        // are tried: the path is a tree in most cases and a file in the one
+        // the code under test picked. Their paired results do not by
+        // themselves prove the path is gone (either shape may be the one the
+        // code under test created, or neither), so the existence probe stays
+        // for these paths: a leak is reported, and a never-created `absent`
+        // path does not exist here, so it stays quiet.
+        let _ = std::fs::remove_dir_all(&self.path);
+        let _ = std::fs::remove_file(&self.path);
         if std::fs::symlink_metadata(&self.path).is_ok() {
-            eprintln!(
-                "WARN TempDir could not remove {} when its guard dropped; \
-                 the tree is left behind for manual removal",
-                self.path.display()
-            );
+            warn_leaked_tree(&self.path);
         }
     }
 }
@@ -523,5 +538,41 @@ mod tests {
             dir.path.clone()
         };
         assert!(!path.exists(), "the tree must be gone");
+    }
+
+    /// A tree the test removed itself before the guard drops is already
+    /// gone: dropping the guard neither panics nor recreates anything.
+    #[test]
+    fn a_tree_removed_by_the_test_itself_drops_cleanly() {
+        let dir = TempDir::new("girpr_tempdir_test", "removed_by_test");
+        let path = dir.path.clone();
+        std::fs::remove_dir_all(&path).expect("remove the tree by hand");
+        drop(dir);
+        assert!(!path.exists(), "and it stays gone");
+    }
+
+    /// A tree whose removal fails at drop — a file still open on Windows,
+    /// opened here with no sharing at all so the delete refuses it — is
+    /// left behind and reported in the test log, not silently dropped and
+    /// not a `Drop` panic. The tree's survival is the assertable half of
+    /// that report; it is cleaned up by hand once the handle closes.
+    #[cfg(windows)]
+    #[test]
+    fn a_tree_that_cannot_be_removed_is_left_behind() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let dir = TempDir::new("girpr_tempdir_test", "leaked_open");
+        let file = dir.join("held.txt");
+        std::fs::write(&file, b"x").expect("write the held file");
+        let open = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&file)
+            .expect("open the held file exclusively");
+        let path = dir.to_path_buf();
+        drop(dir);
+        assert!(path.exists(), "the unremovable tree is left behind");
+        drop(open);
+        let _ = std::fs::remove_dir_all(&path);
+        assert!(!path.exists(), "and removable once the handle closes");
     }
 }
