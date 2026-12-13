@@ -69,9 +69,10 @@ mechanics, stated in [development](docs/girpr/development.md).
 ## Flags
 
 `girpr --help` owns every flag's spelling, default and description; the help
-text is generated and pinned by `tests/cmd/help.trycmd`, and this manual does
-not restate its values. The table below is an index of what each flag is for;
-run `--help` for the exact contract of any one flag.
+text is generated and pinned by `help_output_matches_the_expected_render` in
+`tests/cli_contract.rs` (against `tests/fixtures/help_long.txt`), and this
+manual does not restate its values. The table below is an index of what each
+flag is for; run `--help` for the exact contract of any one flag.
 
 | Flag | Meaning |
 |---|---|

@@ -7,9 +7,9 @@
 //! slot (`docs/girpr/repair-chunk-spec.md`, Inputs / outputs).
 //!
 //! The rendered `--help` is pinned in process against the expected long-help
-//! text under `tests/fixtures` and by a snapshot under `tests/cmd`; flag presence
-//! and descriptions are checked through clap's own introspection, never by
-//! parsing its layout by hand. Bad arguments are classified in process through
+//! text under `tests/fixtures`; flag presence and descriptions are checked
+//! through clap's own introspection, never by parsing its layout by hand.
+//! Bad arguments are classified in process through
 //! [`usage_rejection`]. A small set of real binary cases remains to pin the
 //! process-level contract: a bad flag exits 1, `--help` exits 0, and post-parse
 //! usage errors carry their exact stderr text.
@@ -132,16 +132,6 @@ fn usage_rejection_with_env(
     }
 }
 
-/// The whole rendered `--help` is a trycmd snapshot under `tests/cmd`. It pins
-/// every flag's presence and description without reconstructing clap's layout:
-/// a rendering change fails here and the snapshot is regenerated deliberately.
-#[test]
-fn help_output_matches_the_snapshot() {
-    trycmd::TestCases::new()
-        .case("tests/cmd/*.trycmd")
-        .default_bin_path(env!("CARGO_BIN_EXE_girpr"));
-}
-
 #[test]
 fn help_exits_zero() {
     // `Args` declares no `version`, so only `--help` gets the conventional 0.
@@ -163,9 +153,9 @@ fn normalize_help_lines(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
-/// Fold a rendered help text the way the snapshot comparison folds the real
-/// binary's output: path separators become `/`, and the executable suffix
-/// becomes the `[EXE]` placeholder the expected text spells.
+/// Fold a rendered help text for the comparison: path separators become
+/// `/`, and the executable suffix becomes the `[EXE]` placeholder the
+/// expected text spells.
 fn normalize_rendered_help(text: &str) -> String {
     let text = normalize_help_lines(text).replace('\\', "/");
     if std::env::consts::EXE_SUFFIX.is_empty() {

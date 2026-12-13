@@ -111,7 +111,6 @@ tokio = { version = "1.54.1", default-features = false }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 tracing-appender = "0.2.5"
 tracing-subscriber = "0.3.23"
-trycmd = "1.2.1"
 url = "2.5.9"
 walkdir = "2.5.1"
 winapi-util = "0.1.11"
@@ -194,8 +193,6 @@ tempfile = { workspace = true }
 [dev-dependencies]
 assert_cmd = { workspace = true }
 predicates = { workspace = true }
-# trycmd snapshots the whole rendered `--help` (newlines/exe suffix normalized).
-trycmd = { workspace = true }
 girpr-test-fixtures = { path = "app/test-fixtures" }
 girpr-test-support = { path = "app/test-support" }
 # `test-support-async`: root tests capture logs across an `.await` (implies sync).

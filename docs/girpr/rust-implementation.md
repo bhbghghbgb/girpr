@@ -34,7 +34,8 @@ script and no system protobuf is needed. No SQLite, no GUI.
 ## 2. CLI
 
 Flag spellings, defaults and value rules are owned by `--help` (`src/cli.rs`,
-pinned in `tests/cmd/help.trycmd`); the operator manual
+pinned by `help_output_matches_the_expected_render` in `tests/cli_contract.rs`);
+the operator manual
 ([`README.md`](../../README.md)) indexes the flags by purpose, and
 [machine contracts](machine-contracts.md) owns the exit-code and
 `SUMMARY` semantics. This document does not restate them. The path scope, the
