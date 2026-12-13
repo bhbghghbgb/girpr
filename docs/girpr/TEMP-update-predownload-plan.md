@@ -12,8 +12,11 @@
 > `docs/README.md`, *Citing code*.
 
 **Scope of this plan.** Phase 1 = girpr-native chunk staging
-(`--staging-dir` + `--stage-only` + consumption). Phase 2 = `--update`
-trust-skip. Phase 3 (patch/LDIFF executor) is **not** implemented here;
+(`--staging-dir` + `--stage-only` + consumption), with an explicit
+stage target: `main` by default, the `pre_download` package under
+`--predownload` in stage-only runs (D1). Phase 2 = the `--update`
+*operation* (§8.0), not merely a repair optimization. Phase 3
+(patch/LDIFF executor) is **not** implemented here;
 nothing in this plan relaxes the `DOWNLOAD_MODE_LDIFF` refusal in
 `metadata::fetch` (`src/repair/phases/metadata.rs`) or writes the
 launcher's `predownload=` key. The last section records the Phase-3
@@ -54,14 +57,14 @@ revival path against the seams Phases 1–2 leave behind.
 
 | # | Question (findings §9) | Decision | Consequence pinned below |
 |---|---|---|---|
-| D1 | Phase 1 target package | **Main-only v1** | Stage/consume target `meta.branch` (main) only. `GameBranch.pre_download` (`app/fetch/src/hyp.rs`) stays deserialized-and-unused. No `pre_download` plumbing, no refusal when it is null. |
+| D1 | Phase 1 target package | **Explicit stage target; default `main`, `--predownload` selects `pre_download`** (amended 2026-12-14) | Predownload is the same Sophon API under the `branch=predownload` package: chunk builds are any-version, patch builds exist only when `local ∈ diff_tags` — chosen exactly as for `main` (§2.6, §12.1d). `--stage-only` therefore carries a target (`StageTarget`, §3.2): default `main`; `--predownload` (requires `--staging-dir` + `--stage-only`, §3.1) targets the `pre_download` package. The selector is **stage-only-scoped**: repair/pre-stage consumption always targets `main`, and `--predownload` anywhere else is usage (exit 1), never silently ignored. One target per run — the “stage to live or to next?” ambiguity when `local < main < pre_download` is resolved by the explicit flag, never auto-chosen. `pre_download == null` + `--predownload` ⇒ **exit 2** (server state, §2.6). Behind-live (`local ≠ main.tag`, or no local version) is **allowed with a warning** — girpr's any-version ethos; chunk staging works either way and patch eligibility stays `diff_tags`-gated in Phase 3. (Launcher *UI* offers predownload only at live; that gating is not copied. §2.6 pins the warning.) |
 | D2 | Staging run shape | **`--stage-only` flag + consumption now** | `--stage-only` is a one-mode-only run mode (like `--check-only`): downloads the missing-blob set into the store, touches no game file. `--staging-dir` without `--stage-only` on a normal repair/update run both *populates* (pre-stage pass, §5.4) and *consumes* (§6). |
 | D3 | `--update` × fast-resume | **Fingerprint it** | `Fingerprint.update_trusted: bool` + `CONFIG_REVISION 1 → 2` (`app/fast-resume/src/schema.rs`). `--resume` restores `--update`; trusted files are never recorder rows (§8.4). |
 | D4 | `--update` composition | **Modifier, narrow conflicts** | Conflicts only with `--check-only` and `--purge-only` (usage 1). Composes with `--dry-run`, `--print-plan`, `--scan`, purge flags, `--staging-dir`, `--stage-only`, `--with-persistent` (persistent tier untouched, D6). |
 | D5 | `--staging-dir` validation | **Usage 1 / write 3 split** | Empty/whitespace, overlap with `--game-path` (either direction), foreign non-empty dir without marker, marker format mismatch → exit 1 naming `--staging-dir`. Held staging lock and store I/O failures → exit 3. Store created only by writable runs; read-only runs create nothing (§3.3, §4). |
 | D6 | Persistent tier + update deletes | **Tier untouched; tag-keyed deletes with degradation** | Staging never stages/consumes persistent full-file downloads; `--update` never trust-skips persistent assets. Update deletes key by local tag; patch-fetch failure narrows deletes only; local-build failure degrades the whole run to repair (§8.5–8.6). |
 | D7 | Report keys | **Approved spellings** | PLAN (staging only): `staged_chunks=`, `staged_bytes=`. SUMMARY (staging): `staged_hits=`, `staged_bytes=`; stage-only emits `staged_bytes=` only. SUMMARY (`--update` only): `trusted=`, `trusted_bytes=`. Definitions §9. |
-| D8 | Stage-only companions | **Print-plan allowed; rest conflict** | `--stage-only` composes with `--dry-run` (list-only), `--print-plan` (prints stage plan, exit 0, creates nothing), `--scan`, `--include`/`--exclude`, ceilings, `--jobs`/`--chunk-window` (chunk-window inert), output/log flags. Conflicts (usage 1): `--check-only`, `--purge-only`, `--purge-before`, `--purge-after`, `--resume`, `--fast-resume`, `--with-persistent` (stage-only fetches no dispatcher state; a repair run's persistent tier is D6-untouched). `--staging-dir` *without* `--stage-only` composes with `--resume`/`--fast-resume` (path environmental, findings §3) and is simply inert under `--purge-only`/`--check-only` (no consumption there; keys report 0, §9). |
+| D8 | Stage-only companions | **Print-plan allowed; rest conflict** | `--stage-only` composes with `--dry-run` (list-only), `--print-plan` (prints stage plan, exit 0, creates nothing), `--scan`, `--include`/`--exclude`, ceilings, `--jobs`/`--chunk-window` (chunk-window inert), output/log flags. Conflicts (usage 1): `--check-only`, `--purge-only`, `--purge-before`, `--purge-after`, `--resume`, `--fast-resume`, `--with-persistent` (stage-only fetches no dispatcher state; a repair run's persistent tier is D6-untouched). `--staging-dir` *without* `--stage-only` composes with `--resume`/`--fast-resume` (path environmental, findings §3) and is simply inert under `--purge-only`/`--check-only` (no consumption there; keys report 0, §9). `--predownload` composes only inside `--stage-only` (D1); it conflicts with every non-stage-only run by requiring `stage_only`. |
 
 > D2 note: the first answer picked “`--staging-dir` alone stages only”;
 > the follow-up clarified it to `--stage-only` + consume-now. This table
@@ -213,6 +216,83 @@ parse, or the suffix isn't `.zst`. Temp-pattern names
 here (swept only under lock). No sidecar index, no `.verified` files —
 the atomic rename *is* the marker (findings §3).
 
+### 2.6 Stage target resolution (metadata phase)
+
+Predownload is not a second API: `getBuild`/`getPatchBuild` against the
+`pre_download` `GameBranchPackage` (`branch=predownload`, its own
+`package_id`/`password`) offer the same two build kinds as `main` —
+chunk builds for any version, patch builds only when the local tag is
+in that package's `diff_tags`. Phase 1 stages **chunks only** (the
+patch build is Phase 3, §12.1d), but the *target selection* mirrors
+main exactly, so Phase 3 inherits it:
+
+- `GameBranch.pre_download` (`app/fetch/src/hyp.rs`, today
+  deserialized-and-`#[allow(dead_code)]`) is retained:
+  `metadata::fetch` (`src/repair/phases/metadata.rs`) currently keeps
+  only `game_branch.main` in `Meta.branch`. Add
+  `pub pre_download: Option<GameBranchPackage>` to `Meta` (remove the
+  field's dead-code allow once read) and
+  `pub target_build: Option<ChunkBuild>` /
+  `pub target_local_build: Option<ChunkBuild>` /
+  `pub target_tag: Option<String>` — `Some` only when the run selected
+  the predownload target (§3.2); `None` ⇒ today's main values, so every
+  existing path is byte-identical. Accessors in `plan.rs`:
+  `effective_build(meta) = target_build.unwrap_or(latest_build)`,
+  `effective_local_build(meta) = target_local_build.unwrap_or(local_build)`,
+  `effective_tag(meta) = target_tag.unwrap_or(latest)`.
+- Resolution (in `metadata::fetch`, after the branch wave and the
+  existing main `fetch_builds` — main latest/local fetches are
+  **unchanged for every run**, they feed `REPORT`, reuse and the
+  wait-free paths):
+  1. Selected iff `ctx.stage_only && ctx.stage_target == Predownload`
+     (the flag shape itself is validated earlier, §3.1).
+  2. `pre_download.is_none()` ⇒ `RunFailure::metadata` (**exit 2**,
+     pinned: the request was well-formed; the *server* publishes no
+     such package — the same class as a `-202` build answer, not a
+     usage error). Message: “`--predownload: the branch publishes no
+     pre_download package (pre_download is null); stage live with
+     --stage-only`”.
+  3. `target_build = hyp.chunk_build(pre_pkg, None)`; tag mismatch vs
+     `pre_pkg.tag` ⇒ exit 2 (the existing `tag_mismatch` discipline).
+  4. `target_local_build`: `hyp.chunk_build(pre_pkg, Some(local_version))`
+     when a local version is known, settled like the main local leg
+     (tag mismatch or error ⇒ `None` + warn; the reuse map then derives
+     from no local manifests and the stage set widens — correct, just
+     more staging). Chosen under the *target* package exactly as
+     Starward's predownload/update preparation chooses its local build
+     under the selected package — not under `main`: one serving
+     package per target, no cross-package mixing.
+  5. Behind-live warning (explicit decision, D1): when
+     `local_version.as_deref() != Some(main.tag.as_str())` — including
+     `None` (fresh) — warn once: “`--predownload: local version <…> is
+     behind live <main.tag>; staging <pre.tag> directly (chunk staging
+     is any-version; patch eligibility stays diff_tags-gated)`”.
+     The launcher UI gates its predownload button on `local == main`;
+     girpr deliberately does not (any-version repair ethos, no
+     `config.ini` claim is made by staging, the store is
+     content-addressed so blobs staged for `next` remain usable for
+     `main`'s update when their identities match).
+- Plan-phase consumption of the target: `fetch_latest` builds against
+  `effective_build`; `local_reuse_map` + old-file identities (§8.2)
+  build against `effective_local_build`; `build_plan`'s tag is
+  `effective_tag`; `fetch_and_report`'s `REPORT` provenance
+  (`branch`, `package_id`, `build_id`, `diff_tags`, latest version)
+  names the *effective* package/build when predownload is selected
+  (flagged run — no byte-identity promise is engaged), main's values
+  otherwise. `fetch_plan_network`'s stale inputs (deprecated list,
+  patch deletes) are **skipped entirely for stage-only runs**
+  (extend the existing `!print_plan && !check_only` gates in
+  `load_deprecated` and the patch-fetch leg with `&& !ctx.stage_only`):
+  stage-only sweeps nothing, and Phase 1 never reads a patch build —
+  for either target. Observations stay `None`; stage-only conflicts
+  with both resume modes so no record can be written from them.
+- `TargetIdentity`/`Fingerprint` are unchanged by the target:
+  `StageTarget` is not fingerprinted because the only runs that select
+  it (`--stage-only`) conflict with `--resume`/`--fast-resume` (D8) —
+  there is no record to restore it into, and a resumed run can never
+  silently become a predownload run. Repair/update/pre-stage runs
+  always resolve `effective_*` to main (target fields are `None`).
+
 ## 3. Phase 1 — CLI and config surface
 
 ### 3.1 Flags (`src/cli.rs`, `Args`)
@@ -231,6 +311,15 @@ the atomic rename *is* the marker (findings §3).
   stage set is computed from the trusted-filtered plan).
   `--stage-only` without `--staging-dir` ⇒ usage error in `into_ctx`
   (exit 1): “`--stage-only requires --staging-dir`”.
+- `--predownload` (`bool`): select the `pre_download` package as the
+  stage target (D1, §2.6). Stage-only-scoped selector:
+  `#[arg(long, requires = "stage_only")]` plus the same defence in
+  `into_ctx` for hand-built `Args` (“`--predownload requires
+  --stage-only`”, exit 1) — `--stage-only`'s own `--staging-dir`
+  requirement then applies transitively. No effect anywhere else
+  exists to ignore: every non-stage-only spelling is refused at parse
+  or config time, never silently treated as `main`. Default (absent)
+  is `StageTarget::Main`.
 - `--resume`'s `conflicts_with_all` does **not** gain `staging_dir`
   (environmental, D8); it gains nothing for `stage_only` either because
   `stage_only` conflicts with `resume` directly. `resolve_output_affecting`
@@ -248,6 +337,11 @@ New fields (all hand-built-ctx sites must be updated — `ctx_default` in
   `Fingerprint`; not restored under `--resume` (the resumed run's own
   flag supplies it, findings §3).
 - `pub stage_only: bool`.
+- `pub stage_target: StageTarget` — new `pub enum StageTarget { Main,
+  Predownload }` in `src/config.rs`. `into_ctx` derives it from
+  `--predownload` (default `Main`); `OutputAffecting` does **not**
+  carry it (it is not restored under `--resume` — the combination is
+  refused by D8's conflicts, §2.6). Never fingerprinted (§2.6).
 - (Phase 2 adds `pub update_trusted: bool`, §8.1 — same edits.)
 
 `RunCtx::readonly()` is unchanged (`dry_run || check_only`); stage-only
@@ -321,7 +415,11 @@ manifest fetches exactly as the disk-planning task overlaps the scan):
 ### 4.2 Stage target set (distinct missing blobs)
 
 New pure helper in the facade (`src/repair/plan.rs` or the staging
-executor module §5.1): from the **filtered** plan (post-scope,
+executor module §5.1): from the **filtered plan of the effective
+target** (§2.6 — `main` for every run except `--predownload
+--stage-only`, whose manifests come from the `pre_download` package;
+representative `url_prefix`es are therefore always the target build's)
+(post-scope,
 post-blacklist — `build_plan` already applied both; post fast-resume
 filter and post `--update` trust filter, §8.3), in plan order, collect
 chunks where `!local_map[rel].contains(c) && !staged_set.contains(id(c))`,
@@ -575,7 +673,10 @@ budget); `compressed_bytes` = bytes read from the file (reported in
 - No `getPatchBuild` body fetching, no patch-manifest decode beyond
   today's delete-list path, no `DOWNLOAD_MODE_LDIFF` relaxation
   (`metadata::fetch` in `src/repair/phases/metadata.rs` keeps refusing
-  non-chunk modes for every run in Phases 1–2).
+  non-chunk modes for every run in Phases 1–2) — for *either* target:
+  `--predownload` staging fetches the predownload package's **chunk**
+  build only; patch-vs-chunk selection inside a package
+  (`local ∈ target.diff_tags`) is Phase 3 (§12.1d).
 - No `ManifestUrl.compression`/`encryption` modelling (still dropped in
   `app/fetch/src/hyp.rs`); Phase 3 owns that (§12.1d).
 - No rename-by-MD5 copy, no cross-file chunk reuse index (measured ≈ 0,
@@ -592,6 +693,42 @@ budget); `compressed_bytes` = bytes read from the file (reported in
 
 No new executor (findings §4): update = repair planning + one filter.
 Changed files go through the existing inplace/temp writers verbatim.
+
+### 8.0 Operation semantics — `--update` is an operation, not an optimization
+
+`--update` is girpr's **Update operation** (the same operation word the
+launchers use), and it changes the run's *output guarantee* — that is
+the feature, stated plainly so no later refactor “optimizes” it away
+or extends its trust by accident:
+
+| | repair (default) | `--update` |
+|---|---|---|
+| unchanged file (old `(md5,size)` == new `(md5,size)`, both server manifests) | read + whole-file MD5; skip only on match | **trusted unread**; skipped without opening the target |
+| changed file | normal writers, per-chunk gates + whole-file MD5 | identical — the normal writers verbatim |
+| corrupt-but-version-correct unchanged file | repaired (or `exit 4` under `--check-only`) | **passes silently; `config.ini` bumps** |
+| detector for the trusted risk | — | `--check-only` (reads everything, trusts nothing) |
+
+Internally the operation is exactly three planner decisions plus the
+fingerprint, and nothing else:
+
+1. **Plan filter** (§8.3): trusted files leave the filtered plan
+   *before* scan, writers, estimates and the stage set — so
+   `--scan`, `--staging-dir` pre-stage and the unit window all see
+   only changed files, with no per-writer trust plumbing.
+2. **Narrowed deletes** (§8.5): the sweep follows the known from-tag
+   (+ old-only paths) instead of repair's union-all-tags policy.
+3. **Fingerprint bit** (§8.1): the trust is recorded configuration,
+   restored by `--resume`, and never recorder-evidence (§8.4).
+4. **Degradation** (§8.6): no old manifest available ⇒ the operation
+   is unavailable and the run *is* plain repair (same plan, same
+   writers, same sweep) — never a refusal.
+
+Everything not listed — persistent tier, purge keep rules, ceilings,
+locking, post-phase — behaves exactly as in repair. The help text,
+README section and `machine-contracts.md` *Update operation* section
+(§11) must state the table's third row verbatim in substance: an
+operator who passes `--update` is buying the skipped reads with that
+risk, explicitly.
 
 ### 8.1 CLI / config
 
@@ -893,7 +1030,28 @@ Fast-resume (`tests/fast_resume.rs` additions):
 Contracts (`tests/contracts.rs` / `tests/cli_contract.rs`):
 19. Help fixture regen; `--stage-only`+`--check-only`,
     `--update`+`--purge-only`, `--stage-only`+`--resume` clap conflicts
-    ⇒ exit 1; `--staging-dir "  "` ⇒ 1.
+    ⇒ exit 1; `--staging-dir "  "` ⇒ 1; `--predownload` without
+    `--stage-only` ⇒ 1, `--predownload --stage-only` without
+    `--staging-dir` ⇒ 1.
+
+Predownload target (D1, §2.6 — mock branch with distinct `main` and
+`pre_download` packages/builds/chunk-url-prefixes):
+20. `--predownload` with `pre_download=null` in the mock branch ⇒
+    exit **2**, error names the null package, zero chunk hits, zero
+    store creation. (The mock's `getBuild` journal shows no
+    predownload-package fetch was attempted past `getGameBranches`.)
+21. Behind-live allowed: local tag `< main.tag < pre_download.tag` ⇒
+    `--predownload --stage-only` succeeds, staging exactly the
+    predownload build's missing blobs (chunk hits only under the
+    predownload `url_prefix`; main build's unique blobs untouched),
+    warning log line present naming all three tags. At-live
+    (`local == main.tag`) ⇒ no such warning. Local reuse follows the
+    target package: local manifests served only under
+    `getBuild(pre_download_pkg, tag=local)` still shrink the stage set.
+22. Default target unchanged: `--stage-only` without `--predownload`
+    on the same two-package mock stages the `main` build only, and a
+    repair run's pre-stage pass never follows a predownload target
+    (selector refused outside stage-only, case 19).
 
 Existing suites must pass unmodified except: help fixture, snapshot/
 golden lines that legitimately gain keys *when flagged* (none unflagged),
@@ -902,16 +1060,21 @@ golden lines that legitimately gain keys *when flagged* (none unflagged),
 ## 11. Documentation tasks (same commits as code)
 
 - `README.md`: flags table rows for `--staging-dir`, `--stage-only`,
-  `--update` (index only — `--help` owns spellings); new short sections
-  or subsections: “Staging” (layout, stage-only vs consume, outside-game
-  rule, no `predownload=`) and the `--update` trust bargain (reference
-  machine-contracts). Remove/adjust the v1-gap sentence “no predownload”
+  `--predownload`, `--update` (index only — `--help` owns spellings);
+  new short sections or subsections: “Staging” (layout, stage-only vs
+  consume, stage target `main` vs `--predownload` incl. the behind-live
+  warning, outside-game rule, no `predownload=`) and “Update” framed
+  as the operation of §8.0 (reference machine-contracts; state the
+  corrupt-trusted-file/config-bump risk in the manual itself, not only
+  by pointer). Remove/adjust the v1-gap sentence “no predownload”
   in *Write modes* (chunk-repair only…) to name the new surface.
 - `docs/girpr/machine-contracts.md`: new sections — *Staging store*
   (layout, validation/exit matrix D5, lock order, read-only purity,
-  ceiling semantics §4.3, key definitions §9) and *Update trust-skip*
-  (identity rule §8.3, degradation §8.6, tag-keyed deletes §8.5,
-  risk statement). Conditional-keys paragraph gains the four keys.
+  ceiling semantics §4.3, key definitions §9, stage-target resolution
+  §2.6 incl. exit-2 null package and behind-live warning) and *Update
+  operation* (the §8.0 guarantee table, identity rule §8.3,
+  degradation §8.6, tag-keyed deletes §8.5). Conditional-keys
+  paragraph gains the four keys.
 - `docs/girpr/fast-resume.md`: fingerprint field list + `update_trusted`,
   `CONFIG_REVISION = 2` rationale, recorder exclusion (§8.4), lifecycle
   row for revision mismatch already generic — verify wording.
@@ -935,8 +1098,8 @@ commit where cheap):
 
 1. `staging: add content-addressed blob store leaf` (§2 crate only).
 2. `fetch: compressed tap + staged decode helper` (§5.4, §6.1).
-3. `cli: --staging-dir/--stage-only/--update surface + fingerprint` (§3, §8.1; behaviour inert, help fixture landed).
-4. `staging: stage executor, pre-stage pass, consume seam, estimates, keys` (§4–§6, §9) — the bulk.
+3. `cli: --staging-dir/--stage-only/--predownload/--update surface + fingerprint` (§3, §8.1; behaviour inert, help fixture landed) plus stage-target resolution plumbing (§2.6 — `Meta` fields + effective accessors, still inert until commit 4 consumes them).
+4. `staging: stage executor, pre-stage pass, consume seam, estimates, keys` (§4–§6, §9, §2.6 consumption) — the bulk.
 5. `update: trust filter, old identities, tag-keyed deletes` (§8.2–8.6).
 6. `docs+tests: contracts, manual, integration coverage` (§10–§11 leftovers).
 7. Final ( §12): findings rewrite + this plan's deletion.
@@ -957,13 +1120,17 @@ implementation. One final commit (docs-only), in this order:
       implemented (pointer-first: `machine-contracts.md` owns the
       contract; this record states history and rationale, not a second
       contract copy — `docs/README.md` one-owner rule).
-   b. **Deviations from the findings' recommendations** — main-only
-      (D1, `pre_download` still null at implementation time — re-probe
-      and record the date/result), `--stage-only` + pre-stage population
-      instead of tap-population during repair downloads (§5.3–5.4),
-      fingerprinted `--update` (§8.1), key spellings (§9). Anything the
-      implementation changed for a reason discovered in code goes here
-      with the reason.
+   b. **Deviations from the findings' recommendations** — explicit
+      stage target instead of main-only-or-both undecided (D1:
+      `--predownload` selects the `pre_download` package in stage-only
+      runs, behind-live allowed with warning; `pre_download` was still
+      null at plan time — re-probe at implementation and record the
+      date/result; live-shape validation of the predownload plumbing
+      stays an open item until the branch appears, e), `--stage-only`
+      + pre-stage population instead of tap-population during repair
+      downloads (§5.3–5.4), fingerprinted `--update` as an operation
+      (§8.0–8.1), key spellings (§9). Anything the implementation
+      changed for a reason discovered in code goes here with the reason.
    c. **Measured results carried over** — findings §1 table verbatim
       (one pair, 7.1.0→7.2.0; patch wire 37% of chunk wire), marked as
       pre-implementation measurement.
@@ -976,6 +1143,15 @@ implementation. One final commit (docs-only), in this order:
         (patch only when it beats chunk-diff for that file **and** the
         source verifies **and** temp space fits the plan estimate;
         chunk fallback on any patch failure, Collapse-style downgrade).
+      - *Target choice (already shipped)*: `StageTarget` (§2.6) selects
+        the package — `main` for update/repair, either package for a
+        stage-only run. Phase 3 inherits it unchanged: within the
+        selected package, patch build iff `local ∈ target.diff_tags`,
+        else chunk latest + local-under-target (the same choice as
+        `main` today, per findings Q2/Q3). `--update` + patch mode
+        would target `main` (the predownload selector stays
+        stage-only-scoped; a future `--update --predownload` spelling
+        is a new decision, not an extension).
       - *Manifest plumbing to add then*: `ManifestUrl` in
         `app/fetch/src/hyp.rs` must learn `compression`/`encryption`
         (dropped today) and the SF20-vs-HDIFF13 gate; a
@@ -996,9 +1172,12 @@ implementation. One final commit (docs-only), in this order:
         for the from-tag + inferred renames minus targets, sequential
         last) — findings Q5; zero renames measured on 7.1→7.2, so
         rename machinery stays out until a second pair shows chains.
-      - *Captures still needed*: `pre_download` probe (findings §7
-        method, ~15 min metadata-only) when the branch appears;
-        gircap patch-body capture extension only if Phase 3 proceeds.
+      - *Captures still needed*: live `pre_download` validation
+        (findings §7 method, ~15 min metadata-only) when the branch
+        appears — Phase 1 ships the plumbing against mock packages
+        only, so the first real branch is a validation event, not an
+        implementation event; gircap patch-body capture extension only
+        if Phase 3 proceeds.
    e. **Open items** — carry forward findings §9 items not closed by
       implementation (pre_download capture; second version pair;
       `compression=1`/SF20 sighting procedure).
