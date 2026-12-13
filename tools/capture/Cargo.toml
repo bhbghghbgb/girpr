@@ -2,9 +2,10 @@
 name = "gircap"
 version.workspace = true
 edition.workspace = true
-# Integration tests are declared explicitly below. One root per group shares
-# a single `common` module and one link of the lib tree; auto-discovery
-# would bring back a separate binary for every file under `tests/`.
+# Integration tests are declared explicitly below. The main integration
+# root shares a single `common` module and one link of the lib tree;
+# auto-discovery would bring back a separate binary for every file under
+# `tests/`.
 autotests = false
 description = "Dev-only live-artifact capture tool: builds self-contained fixture bundles (real game_dir, real API bodies, real chunk blobs) plus offline ground truth, for testing the repair binary"
 
@@ -30,20 +31,18 @@ path = "src/lib.rs"
 name = "gircap"
 path = "src/main.rs"
 
-# The integration roots replace the auto-discovered suites. Each
-# grouped root pulls its case files in as modules under one crate-root
-# `common` shim, so the lib tree links once per group instead of once per
-# file. The `case_coverage` and `differ_smoke` roots stay separate because
-# nextest `success-output` overrides name those binaries for their
-# python-gate skips; grouping them would move their cases out from under
-# those pinned filters.
+# The integration roots replace the auto-discovered suites. The main
+# `integration` root pulls the capture and bundle case files in as
+# modules under one crate-root `common` shim, so the lib tree links
+# once for the suite instead of once per group or per file; it carries
+# the plain offline suite, while the two roots below stay separate and
+# named for the job each one gates. The `case_coverage` and
+# `differ_smoke` roots stay separate because nextest `success-output`
+# overrides name those binaries for their python-gate skips; grouping
+# them would move their cases out from under those pinned filters.
 [[test]]
-name = "capture"
-path = "tests/capture.rs"
-
-[[test]]
-name = "bundles"
-path = "tests/bundles.rs"
+name = "integration"
+path = "tests/integration.rs"
 
 [[test]]
 name = "case_coverage"
