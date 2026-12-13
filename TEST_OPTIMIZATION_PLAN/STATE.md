@@ -43,7 +43,7 @@ the end.
 | 11 | [T11](tasks/T11-nextest-parallelism.md) | done | experiment: do not pin blind |
 | 12 | [T12](tasks/T12-paused-clock-deadlines.md) | done | experiment: proof run per case |
 | 13 | [T13](tasks/T13-fast-resume-test-seam.md) | done | experiment/design choice |
-| 14 | [T14](tasks/T14-bench-fixture-reuse.md) | pending review | low priority; hand-run only |
+| 14 | [T14](tasks/T14-bench-fixture-reuse.md) | done | low priority; hand-run only |
 | 15 | [T15](tasks/T15-trycmd-removal.md) | todo | low priority |
 | 16 | [T16](tasks/T16-mock-stack-unification.md) | todo | conditional; likely skip/defer unless forced |
 
@@ -63,7 +63,7 @@ the end.
 | 10 — nextest parallelism decision (alone) | T11 | done |
 | 11 — paused-clock deadlines | T12 | done |
 | 12 — fast-resume seam design (alone) | T13 | done |
-| 13 — bench fixture reuse | T14 | todo |
+| 13 — bench fixture reuse | T14 | done |
 | 14 — trycmd removal | T15 | todo |
 | 15 — mock unification disposition + final review | T16 | todo |
 
@@ -143,6 +143,9 @@ and at any time run-away is suspected.
 - [follow-up] Revisit a spawned-binary-only relaxation only with profile evidence (from: T13; disposition: deferred — evidence-gated; no profile shows spawned cases dominate)
 - [follow-up] Consider whether other integration roots that set fast-resume state should share the relaxed-context opt-in (from: T13; disposition: deferred — no other integration root stores fast-resume state in-process today)
 
+- [follow-up] Re-save criterion baselines from before the bench fixture change if they are still used; they are not comparable to post-change numbers (from: CP13; disposition: unevaluated)
+- [follow-up] A cold-read bench variant only if cold-cache cost becomes an actual question (from: CP13; disposition: unevaluated)
+
 ## Persistent notes
 
 - Blocked questions: none yet. A blocked question is written here in
@@ -161,6 +164,7 @@ and at any time run-away is suspected.
 - Ratified parallelism decision (from checkpoint 10): `test-threads = 8` in the default nextest profile, globally, with no per-class split. The measured direction is above the core count in both workload classes (the suite is wait/latency-bound, so concurrency overlaps waits); lower settings were monotonically slower and the default was rejected by paired data on independent re-timing. A higher candidate on the same plateau was traded away for lower peak concurrency and its sole load-sensitive failure. The pin is an absolute count and does not track host size; re-measure if core count or wait profile changes materially (accepted follow-up above).
 - Experiment conclusion proved at checkpoint 11: pure-stall fetch deadline cases run on paused clocks, cases mixing a stall half with a real gated-arrival half are split (stall paused, gated real-clock), and the trickling case runs as an in-memory paused dribbled stream; one real-socket dribble case stays real-time as witness. Suite wall showed no credible improvement (converted cases are short and parallel-hidden); the landing rests on per-case wall removal and removal of the load-sensitive real-short-deadline races. Paused clocks over real sockets remain unsafe where a virtual bound races a real arrival.
 - Ratified fast-resume seam design (from checkpoint 12): a data-carried relaxation flag on the run context (default and CLI off), resolved leaf-side in one place so only a test-support-carrying build can resolve non-durable commits and every shipped/other build resolves durable regardless of the request. Both production commit paths in the store flow through it; leaf durability pins are unmodified and each path keeps named production-durability witnesses (in-process and spawned — spawned cases inherit nothing). The environment-hook carrier was rejected on the code's own evidence (global export defeats per-case witnesses, cached read defeats opt-out, threaded siblings race, spawned inheritance would relax witnesses). Measurement conclusion in words: the integration root's run time drops by a clear margin in both parallel and serial modes, reproduced on independent re-timing.
+- Bench measurement conclusion proved at checkpoint 13: the girsync criterion bench now builds each fixture shape once per benchmark and reuses it across warm-up and samples (lazy initialization verified against the pinned criterion source and by list/filtered runs building nothing). The bench header states plainly that it measures the warm repeated-read path, not cold reads; the prior per-sample rebuild was never a cold measurement (just-written pages are cache-resident) and its creation churn dominated the bounded hand-run. Relative shape ordering is preserved across the change.
 - Deletion readiness: this directory and
   `docs/test-optimization-research.md` are deleted together at the end
   (see ORCHESTRATION.md, Finish).
