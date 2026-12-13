@@ -270,6 +270,20 @@ pub struct RunCtx {
     /// Mutually exclusive with `--fast-resume` and with every output-affecting
     /// flag; environmental flags remain settable.
     pub resume: bool,
+    /// Test-only seam, hidden from the CLI: when `true`, the fast-resume
+    /// record's commits are not durable — a crash could lose rows a test
+    /// run has just written, which is acceptable there because the
+    /// record is rebuilt on every run and no crash is exercised through
+    /// this path. The value travels as data on the context, so two runs
+    /// in one process cannot see each other's setting and a run under
+    /// threaded `cargo test` needs no process-global state. Production
+    /// never sets it: the CLI leaves it `false`, unset means durable,
+    /// and a shipped build resolves even a requested relaxation to
+    /// durable (see `StateDb::open_create_with_relaxation` and
+    /// `StateDb::begin_write_pinned_with_relaxation` in
+    /// `app/fast-resume/src/db.rs`).
+    #[doc(hidden)]
+    pub fast_resume_durability_relaxed: bool,
     /// Retry wait policy: production uses exponential backoff with jitter;
     /// tests use [`BackoffPolicy::none`] so retries are instant.
     pub backoff: BackoffPolicy,

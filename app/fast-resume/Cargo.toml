@@ -22,7 +22,9 @@ all = "warn"
 # are not durable). Off in shipped builds; each consumer enables it through
 # a dev-dependency for its own tests, exactly as the batched-write leaf's
 # own test-support feature is enabled here. Production handles always
-# resolve the durable policy regardless.
+# resolve the durable policy regardless — including a handle opened with
+# a relaxation request, which resolves durable whenever this feature is
+# off.
 test-support = ["girpr-redb-batch/test-support"]
 
 [dependencies]

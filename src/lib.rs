@@ -181,6 +181,7 @@ pub mod test_support {
             endpoints: crate::EndpointOverrides::default(),
             fast_resume: false,
             resume: false,
+            fast_resume_durability_relaxed: false,
             backoff: BackoffPolicy::none(),
         }
     }

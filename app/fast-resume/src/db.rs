@@ -328,6 +328,22 @@ fn tables_exist(db: &Database) -> crate::Result<bool> {
     Ok(true)
 }
 
+/// Resolve the durability a relaxed request commits with. Only a build
+/// carrying the test-support feature (this crate's own tests included)
+/// may lower a commit to [`Durability::None`]; every other build —
+/// production included — resolves [`Durability::Immediate`] whatever was
+/// requested, so a shipped handle cannot commit undurably through this
+/// seam even if a caller asks it to.
+fn durability_for(relaxed: bool) -> Durability {
+    #[cfg(any(test, feature = "test-support"))]
+    if relaxed {
+        return Durability::None;
+    }
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = relaxed;
+    Durability::Immediate
+}
+
 impl StateDb {
     /// Open an existing record read-only and validate it, returning the
     /// decoded contents the validation read alongside the handle.
@@ -375,8 +391,24 @@ impl StateDb {
 
     /// Open a record for writing, creating all three tables if needed.
     /// Existing rows are preserved, so this is also how a writer reopens a
-    /// record it is about to update.
+    /// record it is about to update. The table-creation transaction, when
+    /// one is needed, commits durably.
     pub fn open_create(game_dir: &Path) -> crate::Result<Self> {
+        Self::open_create_with_durability(game_dir, Durability::Immediate)
+    }
+
+    /// Open a record for writing like [`open_create`](Self::open_create),
+    /// resolving the table-creation commit's durability from `relaxed`
+    /// through [`durability_for`]: a test-support build asked to relax
+    /// creates the tables without syncing, which is what a suite
+    /// arranging a record it is about to fill wants. The production
+    /// caller passes `false`, and every shipped build resolves durable
+    /// regardless (see [`durability_for`]).
+    pub fn open_create_with_relaxation(game_dir: &Path, relaxed: bool) -> crate::Result<Self> {
+        Self::open_create_with_durability(game_dir, durability_for(relaxed))
+    }
+
+    fn open_create_with_durability(game_dir: &Path, durability: Durability) -> crate::Result<Self> {
         let path = state_path(game_dir);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -402,7 +434,7 @@ impl StateDb {
             let mut txn = db
                 .begin_write()
                 .map_err(|e| StateError::Corrupt(format!("begin state create: {e}")))?;
-            txn.set_durability(Durability::Immediate)
+            txn.set_durability(durability)
                 .map_err(|e| StateError::Corrupt(format!("set state durability: {e}")))?;
             {
                 let _ = txn
@@ -511,6 +543,31 @@ impl StateDb {
     pub fn begin_write_pinned(&mut self) -> crate::Result<StateWrite<'_>> {
         let mut write = StateWrite::new(self.handle.writable()?)?;
         write.pin();
+        Ok(write)
+    }
+
+    /// Start a pinned write handle like
+    /// [`begin_write_pinned`](Self::begin_write_pinned), resolving its
+    /// commit durability from `relaxed` through [`durability_for`]: a
+    /// test-support build asked to relax holds the whole batch for its
+    /// one commit without syncing, which is what a suite driving whole
+    /// runs against a record it rebuilds every time wants. Pinning is
+    /// unchanged — the batch still lands together or not at all. The
+    /// production caller passes `false`, and every shipped build
+    /// resolves durable regardless (see [`durability_for`]).
+    pub fn begin_write_pinned_with_relaxation(
+        &mut self,
+        relaxed: bool,
+    ) -> crate::Result<StateWrite<'_>> {
+        let mut write = StateWrite::new(self.handle.writable()?)?;
+        write.pin();
+        #[cfg(any(test, feature = "test-support"))]
+        match durability_for(relaxed) {
+            Durability::Immediate => {}
+            durability => write.set_durability(durability)?,
+        }
+        #[cfg(not(any(test, feature = "test-support")))]
+        let _ = relaxed;
         Ok(write)
     }
 
@@ -668,6 +725,47 @@ mod tests {
             "a fresh handle resolves the production policy again"
         );
         w.commit().unwrap();
+    }
+
+    /// A relaxed pinned handle starts non-durable where the seam exists
+    /// (this crate's tests carry it), an unrelaxed one starts durable,
+    /// and the production pinned handle is durable either way: the
+    /// request alone never weakens a handle that did not ask.
+    #[test]
+    fn a_relaxed_pinned_write_starts_non_durable_and_an_unrelaxed_one_durable() {
+        let fixture = Fixture::new("relaxed_pinned");
+        let mut db = fixture.db();
+        let relaxed = db.begin_write_pinned_with_relaxation(true).unwrap();
+        assert!(
+            matches!(relaxed.durability(), Durability::None),
+            "a relaxed pinned handle commits without syncing"
+        );
+        drop(relaxed);
+        let durable = db.begin_write_pinned_with_relaxation(false).unwrap();
+        assert!(
+            matches!(durable.durability(), Durability::Immediate),
+            "an unrelaxed pinned handle commits durably"
+        );
+        drop(durable);
+        let production = db.begin_write_pinned().unwrap();
+        assert!(
+            matches!(production.durability(), Durability::Immediate),
+            "the production pinned handle is durable"
+        );
+    }
+
+    /// A relaxed open creates the tables exactly like a durable one —
+    /// the rows land and validate; only the creation commit's sync is
+    /// relaxed, never the record's shape.
+    #[test]
+    fn a_relaxed_open_create_still_creates_a_valid_record() {
+        let fixture = Fixture::new("relaxed_open");
+        drop(StateDb::open_create_with_relaxation(&fixture.0, true).unwrap());
+        let mut db = StateDb::open_create(&fixture.0).unwrap();
+        seed(&mut db);
+        drop(db);
+        let (_db, validated) = StateDb::open_existing_validated(&fixture.0).unwrap();
+        assert_eq!(validated.meta.session_end_ns, 123);
     }
 
     #[test]

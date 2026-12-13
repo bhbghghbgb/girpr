@@ -576,7 +576,9 @@ pub fn store(
     let fail = |e: girpr_fast_resume::StateError| {
         RunFailure::write(anyhow!("write fast-resume record at {path}: {e}"))
     };
-    let mut db = StateDb::open_create(&ctx.game_dir).map_err(fail)?;
+    let mut db =
+        StateDb::open_create_with_relaxation(&ctx.game_dir, ctx.fast_resume_durability_relaxed)
+            .map_err(fail)?;
 
     // Snapshot the successful (rel, subsystem, gate snapshot) triples before
     // starting the batch. The recorder is no longer written after the unit
@@ -752,7 +754,7 @@ pub fn store(
         // Pinned: no batch threshold may commit the new digests ahead of
         // the removals they invalidate. Everything below lands at the one
         // commit or not at all.
-        let mut w = db.begin_write_pinned()?;
+        let mut w = db.begin_write_pinned_with_relaxation(ctx.fast_resume_durability_relaxed)?;
         w.put_meta_schema(STATE_VERSION)?;
         w.put_meta_config_revision(CONFIG_REVISION)?;
         w.put_meta_fingerprint(&fingerprint_of(ctx))?;

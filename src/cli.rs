@@ -565,6 +565,9 @@ impl Args {
             backoff: BackoffPolicy::real(),
             fast_resume: self.fast_resume,
             resume: self.resume,
+            // The test-only durability relaxation is never a CLI input:
+            // a shipped run always commits durably.
+            fast_resume_durability_relaxed: false,
         })
     }
 
