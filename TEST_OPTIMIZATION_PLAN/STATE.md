@@ -45,7 +45,7 @@ the end.
 | 13 | [T13](tasks/T13-fast-resume-test-seam.md) | done | experiment/design choice |
 | 14 | [T14](tasks/T14-bench-fixture-reuse.md) | done | low priority; hand-run only |
 | 15 | [T15](tasks/T15-trycmd-removal.md) | done | low priority |
-| 16 | [T16](tasks/T16-mock-stack-unification.md) | todo | conditional; likely skip/defer unless forced |
+| 16 | [T16](tasks/T16-mock-stack-unification.md) | skipped | header condition unmet: no forcing change in the mock area, and measured exclusive-subtree cost is a few percent cold-only with zero steady-state cost |
 
 ## Review checkpoints
 
@@ -148,6 +148,9 @@ and at any time run-away is suspected.
 
 - [follow-up] Pin no-color rendering in the test-only long-help render helper so the pin stays deterministic under a tty or forced-color environment (from: CP14; disposition: unevaluated)
 - [follow-up] Tidy the help-render length-mismatch diagnostic wording for trailing-newline-only differences (from: CP14; disposition: unevaluated)
+
+- [follow-up] Revisit mock-stack unification only when something forces the area (dependency update of the mock leaf or an edit to it for other reasons) (from: T16; disposition: unevaluated)
+- [follow-up] Remaining duplicate dependency versions are separate triage territory, untouched by mock-stack removal (from: T16; disposition: unevaluated)
 
 ## Persistent notes
 
