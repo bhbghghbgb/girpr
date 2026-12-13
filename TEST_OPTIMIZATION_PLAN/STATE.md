@@ -42,7 +42,7 @@ the end.
 | 10 | [T10](tasks/T10-gircap-test-roots-merge.md) | done | experiment: timing decides |
 | 11 | [T11](tasks/T11-nextest-parallelism.md) | done | experiment: do not pin blind |
 | 12 | [T12](tasks/T12-paused-clock-deadlines.md) | done | experiment: proof run per case |
-| 13 | [T13](tasks/T13-fast-resume-test-seam.md) | pending review | experiment/design choice |
+| 13 | [T13](tasks/T13-fast-resume-test-seam.md) | done | experiment/design choice |
 | 14 | [T14](tasks/T14-bench-fixture-reuse.md) | todo | low priority; hand-run only |
 | 15 | [T15](tasks/T15-trycmd-removal.md) | todo | low priority |
 | 16 | [T16](tasks/T16-mock-stack-unification.md) | todo | conditional; likely skip/defer unless forced |
@@ -62,7 +62,7 @@ the end.
 | 9 — gircap roots merge experiment (alone) | T10 | done |
 | 10 — nextest parallelism decision (alone) | T11 | done |
 | 11 — paused-clock deadlines | T12 | done |
-| 12 — fast-resume seam design (alone) | T13 | todo |
+| 12 — fast-resume seam design (alone) | T13 | done |
 | 13 — bench fixture reuse | T14 | todo |
 | 14 — trycmd removal | T15 | todo |
 | 15 — mock unification disposition + final review | T16 | todo |
@@ -117,7 +117,7 @@ and at any time run-away is suspected.
 - [follow-up] Check folder-side memory for the hash-mode end-to-end compares if that suite ever profiles hot; the record side must stay a real file (from: T04; disposition: deferred — single-case saving, no evidence the suite profiles hot)
 - [follow-up] Consistency look at the sync pre-step backup publish ignoring the memory-backend choice (behavior, not flush timing) (from: T04; disposition: rejected — latent only; memory is test-only in-process and no caller mixes modes)
 
-- [follow-up] A fixture seam for the fast-resume open-create table-creation commit (production path here; belongs with the later seam design if anywhere) (from: T05; disposition: deferred — production-path commit; belongs with the later seam-design task)
+- [follow-up] A fixture seam for the fast-resume open-create table-creation commit (production path here; belongs with the later seam design if anywhere) (from: T05; disposition: accepted — absorbed by the fast-resume seam design ratified at checkpoint 12; no design work remains)
 - [follow-up] An analogous fixture handle for girsync-cache test fixture commits when that territory is scheduled (from: T05; disposition: deferred — no girsync-cache task scheduled; revisit when that territory opens)
 
 - [follow-up] Evaluate pruning now-empty fingerprint directories the cleanup script leaves behind, as a separate change to its deletion contract (from: T06; disposition: deferred — empty dirs are metadata-scale; needs measured directory-growth evidence first)
@@ -140,8 +140,8 @@ and at any time run-away is suspected.
 - [follow-up] Convert the dispatch slow-fetcher real-sleep case only when that file is next touched (from: T12; disposition: deferred — trigger absent; revisit opportunistically when that file is next edited)
 - [follow-up] Alternative witness arrangement if the kept real-time dribble case is ever preferred converted (from: T12; disposition: rejected — the kept witness is mandated and no replacement preserves its subject)
 
-- [follow-up] Revisit a spawned-binary-only relaxation only with profile evidence (from: T13; disposition: unevaluated)
-- [follow-up] Consider whether other integration roots that set fast-resume state should share the relaxed-context opt-in (from: T13; disposition: unevaluated)
+- [follow-up] Revisit a spawned-binary-only relaxation only with profile evidence (from: T13; disposition: deferred — evidence-gated; no profile shows spawned cases dominate)
+- [follow-up] Consider whether other integration roots that set fast-resume state should share the relaxed-context opt-in (from: T13; disposition: deferred — no other integration root stores fast-resume state in-process today)
 
 ## Persistent notes
 
@@ -160,6 +160,7 @@ and at any time run-away is suspected.
 - Experiment conclusion proved at checkpoint 9: gircap's capture and bundles roots are merged into one grouped integration root, while the pinned case-coverage and differ-smoke roots stay exactly separate with their overrides firing. Link output per lib-edit cycle is structurally about halved (one link instead of two), peak single-process memory and run phase are flat, the compile-wall advantage is positive on average but noisy per pair, and case-edit cost stayed within noise. The landing rests on the deterministic link-traffic saving plus the absence of any measured downside beyond noise.
 - Ratified parallelism decision (from checkpoint 10): `test-threads = 8` in the default nextest profile, globally, with no per-class split. The measured direction is above the core count in both workload classes (the suite is wait/latency-bound, so concurrency overlaps waits); lower settings were monotonically slower and the default was rejected by paired data on independent re-timing. A higher candidate on the same plateau was traded away for lower peak concurrency and its sole load-sensitive failure. The pin is an absolute count and does not track host size; re-measure if core count or wait profile changes materially (accepted follow-up above).
 - Experiment conclusion proved at checkpoint 11: pure-stall fetch deadline cases run on paused clocks, cases mixing a stall half with a real gated-arrival half are split (stall paused, gated real-clock), and the trickling case runs as an in-memory paused dribbled stream; one real-socket dribble case stays real-time as witness. Suite wall showed no credible improvement (converted cases are short and parallel-hidden); the landing rests on per-case wall removal and removal of the load-sensitive real-short-deadline races. Paused clocks over real sockets remain unsafe where a virtual bound races a real arrival.
+- Ratified fast-resume seam design (from checkpoint 12): a data-carried relaxation flag on the run context (default and CLI off), resolved leaf-side in one place so only a test-support-carrying build can resolve non-durable commits and every shipped/other build resolves durable regardless of the request. Both production commit paths in the store flow through it; leaf durability pins are unmodified and each path keeps named production-durability witnesses (in-process and spawned — spawned cases inherit nothing). The environment-hook carrier was rejected on the code's own evidence (global export defeats per-case witnesses, cached read defeats opt-out, threaded siblings race, spawned inheritance would relax witnesses). Measurement conclusion in words: the integration root's run time drops by a clear margin in both parallel and serial modes, reproduced on independent re-timing.
 - Deletion readiness: this directory and
   `docs/test-optimization-research.md` are deleted together at the end
   (see ORCHESTRATION.md, Finish).
