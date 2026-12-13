@@ -35,7 +35,7 @@ the end.
 | 3 | [T03](tasks/T03-girsync-mem-backend-audit.md) | done |  |
 | 4 | [T04](tasks/T04-girsync-publish-flush.md) | skipped | post-T03 remaining publishes are publish-subject or publish nothing; measured no-flush ceiling within noise, so no seam justified |
 | 5 | [T05](tasks/T05-fixture-redb-durability.md) | done |  |
-| 6 | [T06](tasks/T06-target-copy-cleanup-wiring.md) | pending review |  |
+| 6 | [T06](tasks/T06-target-copy-cleanup-wiring.md) | done |  |
 | 7 | [T07](tasks/T07-tempdir-root-and-drop.md) | todo |  |
 | 8 | [T08](tasks/T08-fixture-writer-parents.md) | todo | measure first; may skip |
 | 9 | [T09](tasks/T09-girsync-test-roots-merge.md) | todo | experiment: timing decides |
@@ -56,7 +56,7 @@ the end.
 | 3 — girsync mem-backend audit (alone) | T03 | done |
 | 4 — girsync publish flush | T04 | done |
 | 5 — fixture redb durability (alone) | T05 | done |
-| 6 — target-copy cleanup wiring | T06 | todo |
+| 6 — target-copy cleanup wiring | T06 | done |
 | 7 — tempdir syscalls | T07, T08 | todo |
 | 8 — girsync roots merge experiment (alone) | T09 | todo |
 | 9 — gircap roots merge experiment (alone) | T10 | todo |
@@ -114,8 +114,8 @@ and at any time run-away is suspected.
 - [follow-up] A fixture seam for the fast-resume open-create table-creation commit (production path here; belongs with the later seam design if anywhere) (from: T05; disposition: deferred — production-path commit; belongs with the later seam-design task)
 - [follow-up] An analogous fixture handle for girsync-cache test fixture commits when that territory is scheduled (from: T05; disposition: deferred — no girsync-cache task scheduled; revisit when that territory opens)
 
-- [follow-up] Evaluate pruning now-empty fingerprint directories the cleanup script leaves behind, as a separate change to its deletion contract (from: T06; disposition: unevaluated)
-- [follow-up] Revisit cleanup cadence frequency if its per-gate walk cost is judged too high (from: T06; disposition: unevaluated)
+- [follow-up] Evaluate pruning now-empty fingerprint directories the cleanup script leaves behind, as a separate change to its deletion contract (from: T06; disposition: deferred — empty dirs are metadata-scale; needs measured directory-growth evidence first)
+- [follow-up] Revisit cleanup cadence frequency if its per-gate walk cost is judged too high (from: T06; disposition: deferred — walk cost share of full-gate time unmeasured; revisit only if shown material)
 
 ## Persistent notes
 
