@@ -233,7 +233,8 @@ fn reuse_map_from_cleaned(cleaned: &[(String, &SophonChunkFile)]) -> HashMap<Str
 /// Fold already-decoded manifest file lists into the path-keyed
 /// whole-file identities of the build they describe.
 ///
-/// The trust rule's old half (`--update` §8.2): the same cleaned walk
+/// The trust rule's old half (the `--update` operation in machine
+/// contracts): the same cleaned walk
 /// the reuse map folds, with the file-level facts the chunk fold cannot
 /// use — folders skipped, an unparseable whole-file MD5 warned and
 /// skipped, a negative declared size warned and skipped, and the first

@@ -77,7 +77,13 @@ all, is discarded with a warning and replaced by a fresh run under
 `--fast-resume` (a discard that cannot remove the record fails the run in
 the write class instead of starting fresh over it); under `--resume` an
 unusable record is a usage error and is kept for inspection. An ordinary
-program update alone does not invalidate a record.
+program update alone does not invalidate a record. `CONFIG_REVISION` is
+currently `2`: revision `1` → `2` added `update_trusted`, because a trust
+bit changes which bytes a run may skip unread, so a revision-`1` record
+describes different verified bytes than a revision-`2` run with the
+opposite bit. A revision-`1` record therefore takes the mismatch path
+above: discarded with a warning and a fresh run under `--fast-resume`,
+exit `1` (kept) under `--resume`.
 Writes go through one `StateWrite` handle: mutations are batched on a count,
 a byte total or a time interval (`COMMIT_BATCH`, `COMMIT_BYTES`,
 `COMMIT_INTERVAL`) and committed durably, and read-your-own-writes applies
@@ -100,7 +106,9 @@ codes); `audio_explicit`; `include` / `exclude` (compiled canonical globs);
 `max_verified_download_bytes`, `max_verified_write_bytes`, `max_ram_bytes`;
 `repair_mode` and `repair_mode_explicit`; `with_persistent`; `check_only`,
 `purge_only`, `dry_run`, `print_plan`; `scan`; `purge_before`, `purge_after`;
-`fail_fast`; `plan_out_requested` (the artifact's presence, not its path); and
+`fail_fast`; `plan_out_requested` (the artifact's presence, not its path);
+`update_trusted` (the `--update` operation's trust bit — see machine
+contracts, "Update operation"); and
 `persistent_dispatch_override`, a hidden test seam that production never sets
 so a test cannot silently reuse a production record. Not recorded and not
 compared: `game_dir`, `jobs`, `chunk_window`, `backoff`, the four
@@ -120,6 +128,10 @@ empty list with the bit clear, `--audio none` records an empty list with
 it set, and only the default `auto` is recorded with its bit clear.
 `plan_out_requested` needs no such rule: the bit records only that
 `--plan-out` was present, which composes with every other recorded field.
+`update_trusted` beside a recorded `check_only` or `purge_only` is the one
+trust pairing of that kind: a checked command line never writes it
+(`--update` conflicts with both), so resuming such a record is a usage
+error (exit `1`) naming `update_trusted` and the run mode, record kept.
 
 **Target identity and a live roll.** Only the first gate discards the whole
 record; the second is scoped to one manifest.
@@ -198,7 +210,11 @@ verdicts (read-only runs never write a record), hotfix files whose
 persistent verification did not pass, and gates whose file could not be
 snapshotted are not recorded. Persistent assets whose own
 `hotfix_is_intact` / `verify_manifest_bytes` check passed are recorded like
-base files, since `with_persistent` is part of the fingerprint. The set
+base files, since `with_persistent` is part of the fingerprint. Files
+skipped unread by `--update`'s trust rule are **not** recorded either:
+they never become units, so the recorder never sees them — a corrupt
+trusted file earns no row, and a later `--check-only` still catches it.
+The set
 deduplicates: one path earns one row no matter how many attempts proved it.
 
 **The stat guard.** A row is trusted on a later run only while the followed

@@ -195,7 +195,7 @@ pub(super) async fn execute_phase(
             summary,
         )
         .await?;
-        // Inert under staging, but the keys still report (D8): a
+        // Inert under staging, but the keys still report: a
         // check-only run consumes nothing, so both keys read zero.
         apply_staging_flags(ctx, &mut summary);
         return Ok((summary, code));
@@ -213,7 +213,7 @@ pub(super) async fn execute_phase(
             summary,
         )
         .await?;
-        // Inert under staging, but the keys still report (D8), as in
+        // Inert under staging, but the keys still report, as in
         // the check-only branch above.
         apply_staging_flags(ctx, &mut summary);
         return Ok((summary, code));
@@ -821,6 +821,9 @@ fn failed_file_outranks_limit(files_failed: u64, limit: Option<RunExit>) -> Opti
 fn apply_staging_flags(ctx: &RunCtx, summary: &mut Summary) {
     if ctx.staging_dir.is_some() {
         if ctx.stage_only {
+            // Explicitly clear any plan-half seed: a stage-only run emits
+            // `staged_bytes` only, even over the seeded `staged_hits`.
+            summary.flags.staged_hits = None;
             summary.flags.staged_bytes = Some(summary.staged_bytes.load(Ordering::Relaxed));
         } else {
             summary.flags.staged_hits = Some(summary.staged_hits.load(Ordering::Relaxed));

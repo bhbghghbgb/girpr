@@ -112,6 +112,9 @@ rg -n 'fn check_preflight|struct Limits|struct Preflight|enum LimitHit' src/repa
 # 9  execute half
 rg -n 'fn prepare_install|fn acquire_lock|fn write_explicit_audio|async fn run_stale_sweep|async fn run_purge_before|async fn run_check_only|async fn run_purge_only|fn install_run_limits|async fn run_post|fn apply_run_flags|fn failed_file_outranks_limit|fn finish\b' src/repair/execute.rs
 rg -n 'async fn run_units|enum Unit|enum Purpose|async fn dispatch_unit|fn dispatch_check_unit|fn fold\b' src/repair/jobs.rs
+rg -n 'fn prepare_staging|async fn run_staging|enum StageMode|fn stage_one' src/repair/execute.rs src/repair/staging_exec.rs
+rg -n 'fn validate_staging|fn stage_work|fn trusted_rels|tag_keyed_deletes' src/repair/plan.rs
+rg -n 'pub fn decode_staged_chunk|pub tap' app/fetch/src/sophon/stream.rs
 
 # 10  cleanup
 rg -n 'pub fn plan_purge|pub fn apply_purge' src/repair/purge.rs
@@ -277,14 +280,17 @@ flowchart TD
     L -->|yes| X5["exit 5 — nothing written<br/>SUMMARY limited=1"]
     D --> PP{"--print-plan?"}
     PP -->|yes| X0["emit PLAN + --plan-out JSON<br/>exit 0 — install untouched"]
-    PP -->|no| E1["5. create_dir_all (unless read-only) + single-writer lock<br/>(unless read-only or --check-only) + explicit audio scan file"]
-    E1 --> E2["stale-file sweep → relocate_stranded_av<br/>→ --purge-before cleanup when flagged, frees room for the repair<br/>sweep + purge-before skipped by --check-only;<br/>relocate only under --with-persistent, not when read-only or --purge-only"]
+    PP -->|no| E1["5. create_dir_all (unless read-only) + single-writer lock<br/>(unless read-only or --check-only) + explicit audio scan file<br/>+ staging prepare after the game lock when writable (diagram 9)"]
+    E1 --> STG{"--stage-only?"}
+    STG -->|yes| STAGEOUT["stage pass only: distinct missing blobs into the store<br/>no install write and no config.ini bump — exit 0, 3 on a failed blob, 5 on a ceiling"]
+    STG -->|no| E2["stale-file sweep → relocate_stranded_av<br/>→ --purge-before cleanup when flagged, frees room for the repair<br/>sweep + purge-before skipped by --check-only;<br/>relocate only under --with-persistent, not when read-only or --purge-only"]
     E2 -->|"sweep total over --max-delete-bytes"| XS["exit 5 before any repair — the sweep deletes nothing<br/>SUMMARY stopped=--max-delete-bytes"]
     E2 --> E3{"--check-only?"}
     E3 -->|yes| X4["unit executor (Purpose::Check): base files plus per-item<br/>persistent checks in one window, warnings in plan order<br/>exit 0 clean or 4 damaged — no writes, no lock"]
     E3 -->|no| E4{"--purge-only?"}
     E4 -->|yes| X6["no unit window: stale sweep + purge-before<br/>then post-phase — exit 0, or 5 if its delete ceiling trips<br/>config.ini not bumped"]
-    E4 -->|no| U["6. one bounded unit executor — persistent assets + base files<br/>(Purpose Repair/Check), at most jobs units in flight,<br/>one progress ticker, run limits installed once"]
+    E4 -->|no| PRE["pre-stage pass — only with --staging-dir on a writable run:<br/>best-effort populate the store from the missing-blob set<br/>(failures warn; the unit window falls back to network)"]
+    PRE --> U["6. one bounded unit executor — persistent assets + base files<br/>(Purpose Repair/Check), at most jobs units in flight,<br/>one progress ticker, run limits installed once"]
     U --> F{"any failed file?"}
     F -->|yes| X3["exit 3 — SUMMARY failed greater than 0<br/>post-phase skipped so config.ini cannot advance"]
     F -->|no, but a runtime ceiling hard stop bound the window| X5R["exit 5 — SUMMARY stopped=<flag> (diagram 11)<br/>post-phase skipped so config.ini cannot advance"]
@@ -295,12 +301,13 @@ flowchart TD
         A;B;C;D;L;PP
     end
     subgraph HALF2["EXECUTE HALF — every write and delete"]
-        E1;E2;E3;E4;U;E7
+        E1;STG;STAGEOUT;E2;E3;E4;PRE;U;E7
     end
 
     class A,B,D plan
     class B2,C net
-    class E1,E2,U,E7 exec
+    class E1,E2,PRE,U,E7 exec
+    class STG,STAGEOUT data
     class X5,X0,X4,X6,X3,X0B,XS,X5R exit
 ```
 
@@ -365,7 +372,8 @@ flowchart TD
     classDef data fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef exit fill:#ffebee,stroke:#c62828,color:#b71c1c
 
-    P0["P0 — canonicalize game_dir once, build PathRoot<br/>NO create_dir_all (src/repair/plan.rs)"] --> P1["P1 fetch_and_report (src/repair/plan.rs)<br/>PhaseTimer metadata"]
+    P0["P0 — canonicalize game_dir once, build PathRoot<br/>NO create_dir_all (src/repair/plan.rs)"] --> VAL["staging validation before any network (validate_staging):<br/>overlap / foreign / marker refusals; enumeration spawned<br/>on the blocking pool, overlapping metadata + manifests"]
+    VAL --> P1["P1 fetch_and_report (src/repair/plan.rs)<br/>PhaseTimer metadata"]
     P1 --> P1A["metadata::fetch — see diagram 6"]
     P1A --> P1B{"Err?"}
     P1B -->|usage or metadata error| X1["RunFailure → FATAL exit 1 or 2"]
@@ -375,7 +383,8 @@ flowchart TD
     P2 --> FAN["tokio::try_join! of the manifest futures<br/>see diagram 7"]
     FAN --> FANERR{"fatal future failed?"}
     FANERR -->|yes| X2["RunFailure::metadata → exit 2"]
-    FANERR -->|no| STALE["build_stale_list: deprecated union patch-deletes<br/>minus live manifest paths"]
+    FANERR -->|no| ENUM["await the staged-set enumeration<br/>(empty when no store is configured)"]
+    ENUM --> STALE["build_stale_list: deprecated union patch-deletes<br/>(tag-keyed under --update when trust is available, plus<br/>old-only paths) minus live manifest paths"]
     STALE --> P3["P3 build_and_assert_plan (src/repair/plan.rs)<br/>PhaseTimer plan — see diagram 8"]
     P3 --> LIM{"within_limits → check_preflight hits?"}
     LIM -->|hit| X5["PlanOutcome::Finished(Limit)<br/>exit 5, NOTHING written"]
@@ -384,9 +393,9 @@ flowchart TD
     PO -->|yes| X0["PlanOutcome::Finished(Success)<br/>exit 0, install untouched"]
     PO -->|no| READY["PlanOutcome::Ready(Box&lt;PlanPhase&gt;)<br/>mod.rs → execute_phase"]
 
-    class P0,P1,P1D,P3,P4 plan
+    class P0,VAL,P1,P1D,P3,P4 plan
     class P1A,P1C,P2,FAN net
-    class STALE,READY data
+    class ENUM,STALE,READY data
     class X1,X2,X5,X0 exit
 ```
 
@@ -452,8 +461,8 @@ flowchart TD
     START["fetch_plan_network — PhaseTimer manifest"] --> J["tokio::try_join! — one ManifestBudget, two reserved pools<br/>fatal future failure cancels the rest"]
     J --> A["1. manifest::fetch_latest<br/>sophon::select_manifests → fetch + zstd + MD5 + protobuf<br/>required pool: split owned by ManifestBudget (app/fetch/src/budget.rs)<br/>FuturesOrdered in ManifestFetches restores order"]
     J --> B["2. manifest::local_reuse_map<br/>local build's manifests, best effort<br/>→ sophon::build_local_chunk_map(path → FileReuse)"]
-    J --> C["3. load_deprecated → HypClient::deprecated_files<br/>best effort, per-launcher channel/sub_channel"]
-    J --> D["4. sophon::fetch_patch_deletes<br/>best effort, POST patch_build → best-effort pool overlap<br/>union ALL delete tags, manifest_download only"]
+    J --> C["3. load_deprecated → HypClient::deprecated_files<br/>best effort, per-launcher channel/sub_channel<br/>(skipped by print-plan/check/stage-only)"]
+    J --> D["4. sophon::fetch_patch_deletes<br/>best effort, POST patch_build → best-effort pool overlap<br/>union ALL delete tags (first local-tag entry only under --update<br/>when trust is available); skipped by print-plan/check/stage-only"]
     J --> E["5. persistent::fetch_manifests<br/>only under --with-persistent<br/>required-pool descriptor overlap, first failure in input order<br/>parse_manifest — fatal on failure"]
 
     A --> ERR{"first failure in selection order?"}
@@ -493,17 +502,18 @@ flowchart TD
     BP --> SCOPE1["check_scope_selection for unpurged runs<br/>unless persistent_selected (src/repair/plan.rs)<br/>an --include matching nothing → usage exit 1"]
     SCOPE1 --> WALK["one spawn_blocking:<br/>PurgeKeys::new(plan, keep_set, blacklist)<br/>keys.extend_expected(persistent expected)<br/>purge::plan_purge — see diagram 10"]
     WALK --> SCOPE2["post-walk check_scope_selection for purge-enabled runs"]
-    SCOPE2 --> DISK["if --print-plan or --plan-out:<br/>spawn DiskPlan::new (one symlink_metadata per file)<br/>estimate owned by DiskPlan — disk model in repair-chunk-spec.md"]
+    SCOPE2 --> TRUST["fast-resume survivors, then --update trust filter<br/>(trusted_rels: identical old/new whole-file identities leave<br/>unread; degraded --update trusts nothing)"]
+    TRUST --> DISK["if --print-plan or --plan-out:<br/>spawn DiskPlan::new (one symlink_metadata per file)<br/>estimate owned by DiskPlan — disk model in repair-chunk-spec.md"]
     DISK --> SCAN{"--scan?"}
     SCAN -->|yes| SC["scan::scan_plan — one read per planned file<br/>girpr_async_join::join_iter (src/repair/scan.rs), whole-file MD5 + dest_ok<br/>+ source_ok, damaged_chunks, plan fingerprint<br/>see diagram 15 step 1"]
-    SCAN -->|no| EST["estimate_download: conservative all-chunks upper bound"]
+    SCAN -->|no| EST["estimate_download: conservative all-chunks upper bound<br/>(staged-excluded when a store is configured; the stage<br/>figure of the distinct missing blobs prices a stage-only run)"]
     SC --> EST["DownloadEstimate { by_file, bytes }<br/>+ PlanSummaryValues"]
     EST --> LIM["within_limits → Limits::check_preflight<br/>see diagram 11"]
     LIM --> HIT{"LimitHit?"}
     HIT -->|Exceeded or IncompletePurge| X5["exit 5 — nothing written"]
     HIT -->|none| AWAIT["await disk_handle, return PlanWork"]
 
-    class IN,BP,PS,WALK plan
+    class IN,BP,PS,WALK,TRUST plan
     class DISK,SC,EST,AWAIT data
     class SCOPE1,SCOPE2,X5 exit
 ```
@@ -525,7 +535,10 @@ flowchart TD
 
     START["execute_phase(ctx, PlanPhase, Summary)"] --> PREP["5. prepare_install (src/repair/execute.rs)<br/>create_dir_all unless readonly, re-canonicalize, rebuild PathRoot<br/>failure → RunFailure::write, FATAL exit 3, NO SUMMARY"]
     PREP --> LOCK["acquire_lock (src/repair/execute.rs)<br/>girpr_lock::takes_lock = !readonly and !check_only and !print_plan<br/>OS advisory lock on {game_dir}/girpr.lock<br/>held by another run → FATAL exit 3"]
-    LOCK --> AUDIO["5.1 write_explicit_audio — explicit --audio only, non-readonly"]
+    LOCK --> SPREP["prepare_staging — game lock always first, then the store lock<br/>writable runs only: create root, ensure marker, sweep temps<br/>read-only runs create nothing and keep the plan-phase store"]
+    SPREP --> STAGE{"--stage-only?"}
+    STAGE -->|yes| STAGEOUT["run_staging (StageOnly) → finish_with_store<br/>distinct missing blobs only; exit 3 failed outranks exit 5 ceiling;<br/>no install write, no post-phase, nothing recorded"]
+    STAGE -->|no| AUDIO["5.1 write_explicit_audio — explicit --audio only, non-readonly"]
     AUDIO --> STALE["5.15 run_stale_sweep → post::stale_sweep::delete_stale<br/>best effort, skipped by --check-only; over --max-delete-bytes on its own total it deletes nothing and the run refuses exit 5 before any repair"]
     STALE --> REL["5.2a persistent_exec::relocate_stranded_av<br/>stranded .pck/.usm/.cuepoint back to StreamingAssets<br/>BEFORE purge-before"]
     REL --> PURGE["5.2 run_purge_before → purge::apply_purge<br/>PhaseTimer purge-before, skipped by --check-only"]
@@ -533,7 +546,8 @@ flowchart TD
     CHK -->|yes| CHKOUT["5.5 run_check_only → one unit executor (Purpose::Check)<br/>base GameFile checks plus per-item persistent checks in one window, warnings folded in plan order<br/>0 clean / 4 damaged — writes nothing, no lock"]
     CHK -->|no| PO{"--purge-only?"}
     PO -->|yes| POOUT["5.6 run_purge_only → post::run then finish<br/>no unit window, no config.ini bump — exit 0, or 5 if its delete ceiling trips"]
-    PO -->|no| LIM1["6. install_run_limits once, before the window"]
+    PO -->|no| PRE["pre-stage pass (run_staging Prestage) — only a writable run<br/>with --staging-dir, after purge-before, before the window:<br/>best-effort populate; no ticks; live download meter only"]
+    PRE --> LIM1["6. install_run_limits once, before the window"]
     LIM1 --> UNITS["run_units — ONE bounded jobs window over persistent-asset<br/>and base-file units, one ProgressGuard ticker owned by the executor<br/>persistent_repaired/failed folded from persistent outcomes only"]
     UNITS --> FLAGS["apply_run_flags — record SUMMARY stopped=flag<br/>failed_file_outranks_limit: failed greater than 0 → exit 3;<br/>no failure but stopped → exit 5, post-phase skipped"]
     FLAGS --> FAILED{"failed file?"}
@@ -542,10 +556,10 @@ flowchart TD
     FAILED -->|no| POST["7. run_post → post::run → finish<br/>PostOutcome Ok → 0, DeleteCeiling → 5"]
     POST --> END["_lock dropped here; execute_phase returns (Summary, RunExit)"]
 
-    class PREP,LOCK,AUDIO,STALE,REL,PURGE,LIM1,UNITS,POST exec
+    class PREP,LOCK,SPREP,AUDIO,STALE,REL,PURGE,PRE,LIM1,UNITS,POST exec
     class CHKOUT,POOUT plan
     class X3,X5,CHKOUT exit
-    class FLAGS,END data
+    class STAGE,STAGEOUT,FLAGS,END data
 ```
 
 Executor ticker and persistent folding: `src/repair/jobs.rs`, [machine contracts](machine-contracts.md) (Unit execution).
@@ -893,7 +907,7 @@ flowchart TD
     CASE -->|yes| RESUMED["ChunkOutcome::Resumed — keep the completed prefix"]
     CASE -->|no| REUSE{"local same-file reuse slice intact?<br/>capture_slice → md5_digest matches uncompressed_md5"}
     REUSE -->|yes| REUSED["ChunkOutcome::Reused — copy_reuse_pieces<br/>charging reserve_write per piece"]
-    REUSE -->|no| DOWN["ChunkOutcome::Download — write_downloaded_chunk (temp/sink.rs)<br/>→ sophon::stream_chunk_to, see diagram 18"]
+    REUSE -->|no| DOWN["ChunkOutcome::Download — write_downloaded_chunk (temp/sink.rs):<br/>gated staged blob when the store holds it (corrupt ⇒ unlink + network),<br/>else sophon::stream_chunk_to, see diagram 18"]
     DOWN --> FAIL{"chunk failed its digest?"}
     FAIL -->|yes| ROLL["rollback_failed_chunk: set_len(chunk.offset)<br/>reset tmp_len — keep the resume point honest"]
     FAIL -->|no| NEXTCH["advance tmp_len by written bytes"]
@@ -1187,10 +1201,12 @@ Contract: [fast resume](fast-resume.md) ("Fast resume — session record"). Flow
 ## One-line summary of the whole atlas
 
 ```
-main shim → run() → [PLAN: metadata → REPORT → manifest fan-out → build_plan
-→ scan → ceilings → PLAN] → [EXECUTE: mkdir → lock → audio → stale sweep → relocate AV
+main shim → run() → [PLAN: staging validation/enumeration → metadata → REPORT → manifest fan-out → build_plan
+→ trust filter → scan → ceilings → PLAN] → [EXECUTE: mkdir → game lock → store lock (game first)
+→ stage-only branch (store only, done) → audio → stale sweep → relocate AV
 → purge-before → purge-only early return; check-only returns from the one unit executor
-in verify-only mode, else repair: persistent-asset + base-file units in one bounded
+in verify-only mode, else repair: pre-stage populate when staging is configured, then
+persistent-asset + base-file units in one bounded
 --jobs window, one ticker and one ceiling install
 → post: audio → purge-after → mirrors → markers → config.ini LAST] → SUMMARY → flush → exit code
 ```

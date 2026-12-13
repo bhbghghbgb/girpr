@@ -8,8 +8,12 @@ This file owns the algorithm; the launcher evidence is in
 reference-project claims are owned by [`docs/README.md`](../README.md) ("Citing code"), and the
 Rust mapping is in [`docs/girpr/rust-implementation.md`](rust-implementation.md).
 
-Non-goals (v1): hdiff/patch-diff updates, 7z package installs, predownload, speed limit, SDK/WPF
-downloads, quota dialogs, hardlinks, UI/progress bars.
+Non-goals (v1): hdiff/patch-diff updates, 7z package installs, patch-mode predownload, speed
+limit, SDK/WPF downloads, quota dialogs, hardlinks, UI/progress bars.
+(Chunk *staging* to the `pre_download` package — `--staging-dir`/`--stage-only`/`--predownload`
+— and the `--update` trust filter are caller-level source/plan choices around this algorithm,
+owned by [machine contracts](machine-contracts.md); the per-file algorithm below is unchanged
+except for the staged source tier in Step 6.)
 
 ## 0. Constants (GI)
 
@@ -250,7 +254,9 @@ Per file `F`:
    direction instead, which produces the same file with less reuse.
 3. **Patch** — the wrong chunks are written, ascending in the RAM-staged tier and in the
    salvage direction in the ordered tier: from the staged bytes when there are
-   any, from a download otherwise. A download is `GET {chunk_prefix}/{C.id}` → response bytes
+   any, from the staging store when a gated blob supplies the chunk (see the
+   precedence note in [machine contracts](machine-contracts.md#staging-store)),
+   from a download otherwise. A download is `GET {chunk_prefix}/{C.id}` → response bytes
    are **zstd-compressed** chunk payload → the body is **streamed**: it is decoded as it
    arrives and the decoded bytes are written at `C.offset` as they are produced, digested on
    the way past, so the chunk is never resident as a whole. `uncompressed_size` is enforced
@@ -339,10 +345,11 @@ What replaces the gate is checkable in the code rather than hopeful:
 - the in-place path writes only to the chunks the scan found wrong, and to the ones the
   whole-file MD5 still finds wrong after a re-do — so the bytes it lands replace bytes that
   were already bad;
-- a downloaded chunk's bytes come from the network, not from the file, so it consumes no
-  source region: the salvage rule is not *weakened*, it just loses a candidate when a download
-  fails its digest — the region it overwrote may have been another chunk's source, and the
-  next scan re-checks every source, so the cost is a download, never a wrong byte;
+- a downloaded (or staging-store-supplied) chunk's bytes come from outside the file, so it
+  consumes no source region: the salvage rule is not *weakened*, it just loses a candidate when a
+  download fails its digest — the region it overwrote may have been another chunk's source, and the
+  next scan re-checks every source, so the cost is a download, never a wrong byte (a staged source
+  is size+MD5-gated before it is written, like a staged RAM source);
 - the in-place path has **no rollback**, and does not need one: it has no resume artefact, and
   the next attempt's scan finds the chunk wrong and rewrites it. The temp mode is the other
   way round — it resumes by length, so a chunk that failed its digest is rolled back to its
@@ -496,8 +503,10 @@ attempt landed is not "kept" on the next attempt. The full contract is owned by
 
 - hdiff/patch-diff updates (faster downloads, needs intact source + `ldiff/` space) — repair uses
   chunk verification only.
-- 7z/legacy package path, predownload, SDK/WPF/plugin zips, quota dialogs, hardlinks, speed limiter —
-  launcher conveniences; the game launches without them.
+- 7z/legacy package path, patch-mode predownload, SDK/WPF/plugin zips, quota dialogs, hardlinks,
+  speed limiter — launcher conveniences; the game launches without them. (Chunk staging to the
+  `pre_download` package as a stage target is shipped; see the note at the top and
+  [machine contracts](machine-contracts.md#staging-store).)
 - Dispatcher persistent files and `ctable.dat` are maintained by the `--with-persistent` opt-in tier
   ([repair findings and verdict](repair-findings-and-verdict.md) §6; implementation design in
   [`docs/girpr/rust-implementation.md`](rust-implementation.md#7-persistent-directory-update---with-persistent) §7).

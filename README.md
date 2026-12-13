@@ -96,6 +96,10 @@ flag is for; run `--help` for the exact contract of any one flag.
 | `--max-ram-bytes <N>` | Cap the RAM the in-place repair may stage inside one file; a file that cannot get its reservation is written in the other direction instead |
 | `--scan` | Read the whole install once, in the plan phase, so the plan's download/damage figures are exact. Costs a full read of every planned file |
 | `--with-persistent` | Opt in to the dispatcher + `Persistent/` tier. See [Persistent tier](#persistent-tier) |
+| `--staging-dir <DIR>` | Content-addressed chunk blob store, outside `--game-path` (overlap refused). Consumed during repair/update, populated by `--stage-only` and a pre-stage pass. Never fingerprinted. See [Staging](#staging) |
+| `--stage-only` | Stage the distinct missing blobs into `--staging-dir`; touch no game file. Requires `--staging-dir`; one run mode only. See [Staging](#staging) |
+| `--predownload` | With `--stage-only`, stage the branch's `pre_download` package instead of live `main`. Refused on every other run. See [Staging](#staging) |
+| `--update` | Update operation: trust files whose whole-file identity is unchanged between the old and live manifests and skip them unread. Conflicts with `--check-only`/`--purge-only`. See [Update](#update) |
 | `--check-only` | Verify size+MD5 and write nothing; exit `4` if damaged. One run mode only (see below) |
 | `--purge-only` | Files-cleanup + post-phase, **no repair**, and `config.ini` is not bumped. The inverse of `--check-only`; one run mode only |
 | `--fail-fast` | Cap each file at a single attempt and abort the run on the first failed file |
@@ -108,7 +112,13 @@ flag is for; run `--help` for the exact contract of any one flag.
 
 `--check-only`, `--purge-only` and `--print-plan` are one run mode only:
 combining any two is a usage error (exit `1`); `--dry-run` still composes
-with each. `--print-plan --dry-run` is just `--print-plan`.
+with each. `--print-plan --dry-run` is just `--print-plan`. `--stage-only`
+is likewise a run mode only: it cannot combine with `--check-only`,
+`--purge-only`, `--purge-before`/`--purge-after`, `--resume`,
+`--fast-resume` or `--with-persistent`, and it requires `--staging-dir`;
+`--predownload` in turn requires `--stage-only`. `--update` is not a run
+mode: it conflicts only with `--check-only` and `--purge-only` and composes
+with `--print-plan`, `--dry-run`, `--scan`, the purge flags and staging.
 
 `--hyp-base` / `--sophon-base` redirect the **metadata calls only**. Manifest
 and chunk URLs come from the `url_prefix` inside the response *bodies*, not from
@@ -206,7 +216,8 @@ contract for what they do:
    copied from a verified local slice (hash-gated, network fallback).
 5. **Resume by verification**: an interrupted run leaves a file that fails the same check, and
    the next run finds the chunks that are already right and rewrites only the rest. No
-   `_tmp` artefact, no blob store, no zip staging.
+   `_tmp` artefact and no zip staging; a staging blob store exists only when
+   `--staging-dir` is passed (see [Staging](#staging)).
 6. Post-phase: deprecated files, audio cache→res move, optional purge, `config.ini` bump.
 
 **The write modes — and how each spends disk:**
@@ -235,8 +246,11 @@ v1 gap: expected set = latest Sophon manifest paths plus the dispatcher
 persistent paths (live under `--with-persistent`, mirrored rows on a plain
 purge run — see [Persistent tier](#persistent-tier)), with no SDK/WPF/plugin zips
 (the game launches without them); the full keep rules are in
-[machine contracts](docs/girpr/machine-contracts.md#purge). Chunk-repair only: no hdiff,
-no 7z legacy path, no predownload, no speed limiter. Reruns are idempotent
+[machine contracts](docs/girpr/machine-contracts.md#purge). Chunk-repair only: no hdiff
+(patch-diff) update, no 7z legacy path and no speed limiter; `--predownload`
+only selects the `pre_download` package as a chunk *stage* target (see
+[Staging](#staging)) — girpr never writes or clears the launcher's
+`predownload=` config key (an existing one is preserved untouched). Reruns are idempotent
 (intact skipped, partial files finished by verification, final MD5 re-verified).
 
 ## Persistent tier
@@ -272,6 +286,82 @@ to `StreamingAssets/` before `--purge-before`. Full semantics are in
 [machine contracts](docs/girpr/machine-contracts.md); the two delivery paths
 and their design are in the developer documents indexed by
 [`docs/README.md`](docs/README.md).
+
+## Staging
+
+`--staging-dir <DIR>` names a content-addressed store of compressed chunk
+blobs, kept **outside** `--game-path` (either-direction overlap is refused).
+Only writable runs create it — read-only runs (`--dry-run`, `--check-only`,
+`--print-plan`, `--purge-only`) create no directory, lock file or marker and
+simply enumerate what is there. The layout is a `girpr-staging.json` marker
+(`{"format":1}`), a `girpr.lock`, and
+`blobs/<md5[0..2]>/<uncompressed_md5>_<uncompressed_size>.zst` holding the
+compressed bytes exactly as served. A blob's key is its decoded identity, so
+a blob staged for one target is just bytes another target may gate against
+its own manifest; no chunk id, build or version is recorded. The full
+contract (validation/exit matrix, lock order, ceilings) is
+[Staging store](docs/girpr/machine-contracts.md#staging-store) in machine
+contracts.
+
+- **`--stage-only`** downloads the distinct missing-blob set — chunks neither
+  locally reusable nor already in the store at plan time — and touches no
+  game file: no writes, no purge, no `config.ini` bump, ever. Units tick like
+  files; a failed blob is exit `3` (outranking a ceiling stop, exit `5`).
+  `--stage-only --dry-run` logs the blobs it would stage and creates nothing.
+- **Consumption.** A repair/`--update` run with `--staging-dir` first runs a
+  best-effort pre-stage pass over the same missing set (failures warn and
+  never change the exit), then consumes blobs where a download would have
+  been needed: already-correct → local reuse → **staged blob** → network.
+  Staged bytes are gated by decoded size + MD5 exactly like downloaded ones;
+  a corrupt blob is unlinked with a warning and that chunk falls back to the
+  network (the fallback does not repopulate the store). A consumed blob
+  stays in the store for the next run. `--check-only`/`--purge-only` runs are
+  inert under staging (the `SUMMARY` staged keys still report `0`).
+- **Stage target.** The default target is `main`. `--predownload` (valid only
+  with `--stage-only`) stages the branch's `pre_download` package instead;
+  when the branch publishes no such package the run exits `2`. A behind-live
+  local version is allowed with a warning naming all three tags — chunk
+  staging is any-version, and patch eligibility stays `diff_tags`-gated.
+  Repair/pre-stage consumption always targets `main`.
+- **Figures.** `PLAN` carries `staged_chunks=`/`staged_bytes=` (distinct plan
+  blobs already in the store at plan time); `SUMMARY` carries `staged_hits=`
+  (chunks supplied from the store this run) and `staged_bytes=` (compressed
+  bytes read from the store for those hits). A stage-only run emits
+  `staged_bytes=` only: actual bytes for fetches, the representative's
+  declared compressed size for a blob found already present. The download
+  estimate excludes staged bytes, and stage fetches charge the live
+  `--max-download-bytes` meter. There is no eviction policy: stale blobs are
+  reclaimed by deleting the store (temp sweep and corrupt-unlink aside).
+
+## Update
+
+`--update` is girpr's **Update operation**, not merely a repair
+optimization: it trusts files whose whole-file `(md5, size)` is identical in
+the old (local) and live manifests and skips them **unread** — the target is
+not opened, stat'd or presence-checked. Changed files are repaired exactly
+as in a normal repair, through the normal writers. The guarantee changes,
+stated plainly:
+
+| | repair (default) | `--update` |
+|---|---|---|
+| unchanged file (old `(md5,size)` == new `(md5,size)`, both server manifests) | read + whole-file MD5; skip only on match | **trusted unread**; skipped without opening the target |
+| changed file | normal writers, per-chunk gates + whole-file MD5 | identical — the normal writers verbatim |
+| corrupt-but-version-correct unchanged file | repaired (or `exit 4` under `--check-only`) | **passes silently; `config.ini` bumps** |
+| detector for the trusted risk | — | `--check-only` (reads everything, trusts nothing) |
+
+That third row is the risk you are buying with `--update`, explicitly: a
+corrupt (or missing) unchanged file passes silently and `config.ini` still
+bumps. Internally the operation is a plan filter (trusted files leave the
+plan before scan, estimates, staging and the writers), tag-keyed deletes
+(first delete entry for the local tag, plus old-only paths — see machine
+contracts), degradation to plain repair when no old manifest is served
+(`trusted=0`, warned, never a refusal), and the fingerprinted bit
+(`update_trusted`, `CONFIG_REVISION = 2`; `--resume` restores it, and trusted
+files never earn a fast-resume row). The persistent tier is untouched.
+`SUMMARY` carries `trusted=` and `trusted_bytes=` only under `--update`.
+Full semantics: [Update operation](docs/girpr/machine-contracts.md#update-operation)
+in machine contracts; the record side is in
+[fast resume](docs/girpr/fast-resume.md).
 
 ## Fast resume
 

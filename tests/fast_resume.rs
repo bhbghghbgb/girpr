@@ -1484,7 +1484,7 @@ async fn resume_rejects_output_flags_and_the_fast_resume_mode_at_the_process_lev
 }
 
 // ---------------------------------------------------------------------------
-// `--update` trust × fast-resume (plan cases 16-18)
+// `--update` trust × fast-resume
 // ---------------------------------------------------------------------------
 
 /// The two-version update fixture, mirrored from the repair staging module

@@ -1,6 +1,8 @@
-//! Staging, `--update` and predownload-target integration cases (plan
-//! section 10.2, cases 1-15 and 20-22; 16-18 live in `tests/fast_resume.rs`
-//! and 19 in `tests/cli_contract.rs`).
+//! Staging, `--update` and predownload-target integration cases (the
+//! contracts in `docs/girpr/machine-contracts.md`, "Staging store" and
+//! "Update operation"; the case numbers are local to this file and its
+//! siblings — the fast-resume cases live in `tests/fast_resume.rs` and the
+//! CLI-surface cases in `tests/cli_contract.rs`).
 //!
 //! Every expected byte figure is derived here from the fixture spec's own
 //! payloads (the mock serves `zstd(payload)` verbatim, so a chunk's
@@ -301,6 +303,35 @@ async fn stage_only_dry_run_and_print_plan_create_no_store() {
     assert!(!store.exists(), "a dry run creates no store directory");
     assert!(mock.chunk_hits().is_empty(), "a dry run fetches nothing");
     assert_eq!(summary.flags.staged_bytes, Some(0));
+
+    // Print-plan is a plan-half early return: the staged SUMMARY keys are
+    // seeded there (like the trusted pair), so they report 0 — both keys
+    // for a consuming run, `staged_bytes` only for a stage-only run.
+    let mut ctx = staging_ctx(&game, &mock, &store, 1);
+    ctx.print_plan = true;
+    let (summary, code) = run(ctx).await.expect("the print-plan run");
+    assert_eq!(code, RunExit::Success);
+    assert_eq!(summary.flags.staged_hits, Some(0));
+    assert_eq!(summary.flags.staged_bytes, Some(0));
+    assert!(
+        !store.exists(),
+        "a print-plan run creates no store directory"
+    );
+
+    let mut ctx = staging_ctx(&game, &mock, &store, 1);
+    ctx.stage_only = true;
+    ctx.print_plan = true;
+    let (summary, code) = run(ctx).await.expect("the stage-only print-plan run");
+    assert_eq!(code, RunExit::Success);
+    assert_eq!(
+        summary.flags.staged_hits, None,
+        "a stage-only print-plan reports staged_bytes only"
+    );
+    assert_eq!(summary.flags.staged_bytes, Some(0));
+    assert!(
+        !store.exists(),
+        "a print-plan run creates no store directory"
+    );
 
     // Print-plan is binary-rendered (the PLAN line has no library seam).
     let game_arg = game.to_string_lossy().into_owned();
@@ -631,6 +662,12 @@ async fn stage_only_beyond_the_download_ceiling_refuses_at_preflight_without_fet
     let (summary, code) = run(ctx).await.expect("the ceiling refusal is an outcome");
     assert_eq!(code, RunExit::Limit, "pre-flight ceiling exit 5");
     assert!(summary.flags.limited);
+    assert_eq!(
+        summary.flags.staged_bytes,
+        Some(0),
+        "a plan-half ceiling refusal still reports the seeded staged key"
+    );
+    assert_eq!(summary.flags.staged_hits, None);
     assert!(
         mock.chunk_hits().is_empty(),
         "pre-flight spends no chunk fetch"

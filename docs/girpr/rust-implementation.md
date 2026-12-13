@@ -82,6 +82,14 @@ themselves. The cited reference-project claims live in that document, and the
 citation form for them is owned by [`docs/README.md`](../README.md) ("Citing
 code").
 
+When `--staging-dir` is configured the source precedence gains one gated
+tier — staged blob between local reuse and network, consulted only where a
+download would be — and `--update` removes trusted files at plan time; the
+per-file chunk algorithm itself is unchanged. Both are caller-level choices
+around the spec's writers, owned by [machine contracts](machine-contracts.md)
+("Staging store", "Update operation") and drawn in
+[`repair-flow.md`](repair-flow.md).
+
 Concurrency: the bounded unit window, the in-file tiers, the streamed decode and
 the retry backoff are specified in [`docs/girpr/repair-chunk-spec.md`](repair-chunk-spec.md#step-6--repair-files-bounded-parallelism-resume-safe-idempotent) §Step 6
 (with Steps 3–4 for the manifest and plan-time gates) and drawn in
@@ -153,12 +161,15 @@ shipped. The following are deliberately not shipped, each with its reason:
 
 ### Deliberately not shipped
 
-- **hdiff fast-update, the 7z legacy path, predownload, and a speed limiter.** The binary
+- **hdiff fast-update, the 7z legacy path, and a speed limiter.** The binary
   is chunk-repair only: a server whose `default_download_mode` is not
   `DOWNLOAD_MODE_CHUNK` is refused before `getBuild` (the server-mode gate in
-  [machine contracts](machine-contracts.md)), and neither `--help` nor the CLI
-  surface carries a predownload or rate-limiting flag. No phase reads the pre-download
-  branch of the metadata response.
+  [machine contracts](machine-contracts.md)), and the CLI surface carries no
+  rate-limiting flag. `--predownload` exists but only as a stage-target
+  selector — with `--stage-only` it stages the `pre_download` package's
+  *chunk* build; no patch build is fetched for it, the launcher's
+  `predownload=` key is never written or cleared, and outside `--stage-only`
+  the spelling is refused rather than read.
 - **SDK/WPF/plugin zip entries in the purge expected set.** The expected set is the latest
   Sophon manifest paths plus the dispatcher persistent paths (live under
   `--with-persistent`, mirrored rows on a plain purge run); it takes no plugin/SDK/WPF
@@ -196,8 +207,10 @@ shipped. The following are deliberately not shipped, each with its reason:
 - **Hard-link dedup of byte-identical manifest paths.** Permanent space rather than
   transient, NTFS-only (exFAT, where GI installs often live, has no hard links), and it
   interacts with the in-place write: rewriting one link rewrites both.
-- **A compressed chunk cache on disk.** Strictly more disk, retained on purpose — the
-  opposite of what this tool is for.
+- **A compressed chunk cache retained inside the install.** Strictly more disk, retained on
+  purpose — the opposite of what this tool is for. The one exception is the
+  opt-in `--staging-dir` store *outside* the install, user-placed and
+  user-evicted; its contract is [Staging store](machine-contracts.md#staging-store).
 
 ---
 

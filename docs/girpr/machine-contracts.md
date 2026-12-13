@@ -38,7 +38,10 @@ here rather than restate the semantics.
   An **always-on stale-file sweep** runs in the prerequisite phase: it
   deletes the union of the `getGameDeprecatedFileConfigs` names and every
   delete tag in the selected `getPatchBuild` patch manifests, minus any path
-  still present in the live chunk manifests. The patch-build fetch is
+  still present in the live chunk manifests (under `--update` the patch
+  input narrows to the first local-tag entry and the old-only paths join —
+  see [Update operation](#update-operation); the sweep never runs under
+  `--stage-only`). The patch-build fetch is
   best-effort — a failed fetch only warns — and the sweep is skipped by
   `--check-only` and `--print-plan`, listed under `--dry-run`, and also run
   under `--purge-only`. A name the files-cleanup's keep rules protect
@@ -69,6 +72,15 @@ here rather than restate the semantics.
   `--scan` was. `purge_errors=` (walk/stat failures that make the delete total
   a lower bound) and `purge_hidden=` (paths the scope hid from the purge) are
   purge-walk facts that appear only when non-zero, independent of any ceiling.
+  The staging pair (`staged_hits=`, `staged_bytes=`) appears only when
+  `--staging-dir` was configured, and the trust pair (`trusted=`,
+  `trusted_bytes=`) only under `--update` — definitions in
+  [Staging store](#staging-store) and [Update operation](#update-operation)
+  below, mirroring the doc comments on `SummaryFlags` in
+  `app/report/src/summary.rs`. The staged keys are seeded at `0` in the plan
+  half (stage-only: `staged_bytes` only), so a `--print-plan` or ceiling
+  refusal reports them exactly as it reports the trusted pair; the execute
+  half overwrites them from the run's atomics.
   `kept_bytes` is the disk claim in one number: the bytes that
   were already correct and did not have to be written — the complement of the
   **settled** writes, which are the file's, accumulated across its attempts
@@ -321,11 +333,225 @@ The two delivery paths and their design are stated in
 [repair findings](repair-findings-and-verdict.md) and
 [Rust implementation](rust-implementation.md).
 
+## Staging store
+
+**`--staging-dir` — opt-in contract.** The store is the content-addressed
+blob store of the `girpr_staging` leaf (`app/staging/src/lib.rs`): a marker
+`girpr-staging.json` (`{"format":1}`), the store lock body `girpr.lock`
+(`girpr_lock::LOCK_FILE`), and
+`blobs/<md5[0..2]>/<uncompressed_md5>_<uncompressed_size>.zst`. Blob bytes
+are the compressed bytes exactly as served (one zstd frame). The key is the
+chunk's decoded identity `IdentityKey (uncompressed_md5, uncompressed_size)`
+— no chunk id, compressed digest, `url_prefix`, target version or biz is
+recorded, so a blob staged for one target is gate-checked against any later
+target's manifest. The filename is the index: there is no sidecar. A key
+with a negative size names no blob (no filename can spell it):
+`present` reads it absent, `publish` refuses it, and enumeration skips every
+spelling a negative (or over-`i64`) size would need. Finals are
+absent-or-complete by construction (a gated temp renamed into place), so
+readers need no lock.
+
+- **Validation / exit matrix.** Empty or whitespace `--staging-dir` is exit
+  `1` naming `--staging-dir` (checked in `Args::into_ctx`, `src/cli.rs`).
+  Overlap with `--game-path` in either direction (equality included) is exit
+  `1`. A foreign non-empty directory without a marker is exit `1`; a marker
+  that names another format or does not parse is exit `1` (marker bytes are
+  never clobbered). A held store lock is exit `3` naming the lock file, and
+  store I/O failures (creating/canonicalising the root, reading it or its
+  marker underneath the classification) are exit `3`. Plan-phase validation
+  (`validate_staging` in `src/repair/plan.rs`, before any network spend)
+  resolves each path by canonicalising the nearest existing ancestor and
+  appending the lexical remainder; the execute half re-checks overlap after
+  `create_dir_all` made the full path canonicalisable, because a symlink
+  inside the not-yet-created remainder is only resolved then. The marker
+  write races a writer outside the lock by no-clobber publish: losing the
+  race re-reads and validates the winner (`ensure_marker` in the leaf)
+  instead of failing when the winner is a current-format marker.
+- **Lock order and read-only purity.** The game lock is always taken before
+  the store lock (one global order), and the store guard is held for the
+  whole run, so a concurrent `--stage-only` cannot publish under a consuming
+  repair. Writable runs only: create the root, canonicalise, take the lock,
+  ensure the marker, sweep temps (only `girpr-stage-*.part` inside valid
+  shard dirs, under the lock). Read-only runs (`--dry-run`, `--check-only`,
+  `--print-plan`, `--purge-only`) execute none of that — no directory, no
+  lock file, no marker, no sweep — and thread the plan phase's read-only
+  store instead. Enumeration is best-effort in every mode (a missing
+  `blobs/` is the empty set; an I/O failure warns and yields the partial
+  set, mirroring the local-reuse map), and the per-key `present` re-check
+  under the lock is authoritative over the plan-time enumeration.
+- **Stage target.** The default target is `main`. `--predownload` is
+  stage-only-scoped (it requires `--stage-only`, and through it
+  `--staging-dir`; every other spelling is exit `1`, never silently `main`):
+  the run stages the `pre_download` package's chunk build instead. When the
+  branch publishes `pre_download = null` the run is exit `2` (server state),
+  naming the null package. When the local version differs from `main.tag`
+  — including no local version — the run warns once that it is behind live
+  and stages the predownload tag directly (chunk staging is any-version;
+  patch eligibility stays `diff_tags`-gated). The target's local build is
+  chosen under the target package exactly as main's is under `main`; a
+  selected-but-unserved local leg resolves to no local manifests (the set
+  widens) and never borrows main's build
+  (`effective_local_build` in `src/repair/plan.rs` is selection-aware, not a
+  cross-package fallback). `REPORT` provenance (`branch`, `package_id`,
+  `build_id`, `diff_tags`, latest version) names the *effective*
+  package/build when a target was selected, main's otherwise. Repair and
+  pre-stage runs always resolve to `main`. The deprecated-list and
+  patch-delete legs are skipped entirely for stage-only runs (they sweep
+  nothing, for either target). The stage target is recorded in logs/report
+  only: the launcher's `predownload=` key is never written or cleared —
+  `write_config_ini` preserves an existing key untouched (pinned by
+  `config_bump_preserves_sections_and_merges_duplicates` in
+  `crates/util-ini/src/ini.rs`).
+- **Stage-only** (`--stage-only`, requires `--staging-dir`). The work list
+  is walked in the plan half (`stage_work` in `src/repair/plan.rs`) from the
+  *filtered* plan of the effective target — post scope/blacklist,
+  post fast-resume survivors, post `--update` trust filter — collecting, in
+  plan order and deduplicated by identity (first occurrence is the
+  representative), the chunks the local map cannot reuse **and** the
+  plan-time staged set does not hold. Already-present blobs are therefore
+  not units: a second stage-only run over a populated store stages nothing
+  and reports `staged_bytes=0`. Membership, not scan-exactness, is the v1
+  rule (a chunk a later `--scan` proves locally salvable may still be
+  staged). Units tick like files — present ⇒ `Skipped`, fetched ⇒
+  `Repaired`, failed ⇒ `Failed` (with `--fail-fast` aborting new units) —
+  under the one ticker, with `total` seeded from the work list. Exits: any
+  failed blob is exit `3` and outranks a ceiling stop (exit `5`,
+  `stopped=--max-download-bytes` still recorded); otherwise `0`. No
+  post-phase and no `config.ini` bump, ever, and `session::store` records
+  nothing (stage-only conflicts with both resume modes, and a plain
+  session's store is a no-op besides). A dry run logs `would stage
+  <md5>_<size>` per unit, fetches nothing, moves no tick and creates no
+  store.
+- **Pre-stage pass.** A repair/`--update` run with `--staging-dir` (not
+  read-only, not check-/purge-only) populates the store from the same work
+  list after `--purge-before` and before the unit window, then consumes
+  from it. The pass is best-effort: a failure warns ("prestage failed; the
+  unit window falls back to the network") and increments the internal
+  diagnostics counter `staging_populate_failures` — there is no `SUMMARY`
+  key for it — and never changes the exit; the unit window's network
+  fallback is the backstop. No ticks move. Its fetches reserve and settle on
+  the **live** download meter (so `--max-download-bytes` bounds them and can
+  stop the remaining population) but never settle into `download_bytes`,
+  which remains the repaired-files figure. A blob fetched by the unit
+  window's own network path is not published to the store.
+- **Consume seam.** Inside `write_downloaded_chunk`
+  (`src/repair/file/temp/sink.rs`), before the download reservation and
+  after the sink seek, a present blob under the chunk's parsed identity is
+  decoded (`decode_staged_chunk` in `app/fetch/src/sophon/stream.rs`) into
+  the positioned sink. Precedence is: already-correct (scan/skip) → local
+  reuse slice → **staged blob** → network — staging is consulted only where
+  network is consulted today, in every writer. Gates are the decoded size
+  and the uncompressed MD5, at stage time and again at consume time;
+  compressed MD5 is checked nowhere, and compressed-size equality with the
+  planned chunk is not required (the identity is content-keyed). A hit
+  charges the write meters exactly like a downloaded chunk and spends no
+  download budget; the blob is **kept** after a hit. Any staged failure
+  (open, decode, gate) warns ("staged blob failed gate -> network"), counts
+  the internal `staged_corrupt_fallbacks` diagnostics counter, unlinks the
+  blob best-effort, and falls through to the untouched network path with
+  the same sink — it never fails the file and counts in neither staged
+  figure. The persistent tier is never staged or consumed: staging covers
+  base-plan chunks only.
+- **Ceilings.** The estimate predicate becomes "not locally reusable **and**
+  not staged" (a chunk whose digest does not parse is never staged), and
+  the `--scan` figures intersect the staged set the same way on every path
+  (temp, inplace, discard, unreached). The stage set's saturating Σ over
+  representatives' `compressed_size` is the stage-only pre-flight figure
+  for `--max-download-bytes` (the repair estimate would price blobs the
+  store already holds); at runtime stage and pre-stage fetches reserve on
+  the live meter, so a ceiling trips mid-stage exactly like mid-repair.
+  No other ceiling binds staging: `--max-write-bytes` counts install
+  writes, and store writes are not install writes; `--max-files` still
+  bounds the filtered plan.
+- **Report keys.** `PLAN` (staging only, after the persistent group):
+  `staged_chunks=` is the count of distinct plan blobs already in the store
+  at plan time, and `staged_bytes=` their saturating Σ of first-occurrence
+  `compressed_size` (the `--plan-out` document carries the same pair as its
+  `staging` section). `SUMMARY staged_hits=` is the chunks supplied from
+  the store during this run's unit window, gate-passed only;
+  `staged_bytes=` is the Σ of actual compressed bytes read from the store
+  for those hits. A stage-only `SUMMARY` carries `staged_bytes=` only: Σ
+  over units ending present — for a fetched blob the actual bytes written,
+  for one found already present the representative's declared
+  `compressed_size` (unreachable in practice under the lock and the
+  plan-time exclusion, stated so the definition is total). The staged keys
+  are seeded at `0` in the plan half, so `--print-plan` and ceiling
+  refusals report them; `--check-only`/`--purge-only` runs under staging
+  likewise report `0` without consuming. There is no `predownload=` key,
+  figure or claim anywhere in the report surface.
+
+## Update operation
+
+**`--update` — opt-in contract.** `--update` is the Update operation, and
+it changes the run's output guarantee. It conflicts only with
+`--check-only` and `--purge-only` (exit `1`); it composes with `--dry-run`,
+`--print-plan`, `--scan`, the purge flags, staging (`--staging-dir`,
+`--stage-only`) and `--with-persistent`. The persistent tier is untouched:
+trust never skips a persistent asset.
+
+| | repair (default) | `--update` |
+|---|---|---|
+| unchanged file (old `(md5,size)` == new `(md5,size)`, both server manifests) | read + whole-file MD5; skip only on match | **trusted unread**; skipped without opening the target |
+| changed file | normal writers, per-chunk gates + whole-file MD5 | identical — the normal writers verbatim |
+| corrupt-but-version-correct unchanged file | repaired (or `exit 4` under `--check-only`) | **passes silently; `config.ini` bumps** |
+| detector for the trusted risk | — | `--check-only` (reads everything, trusts nothing) |
+
+Internally the operation is three planner decisions plus the fingerprint,
+and nothing else:
+
+- **Identity rule / plan filter** (`trusted_rels` in `src/repair/plan.rs`):
+  a planned file is trusted iff the old-file map (the local build's
+  whole-file identities, folded beside the reuse map; on a current install,
+  folded from the fetched latest manifests) carries the same cleaned rel
+  with `old.md5 == parse(planned.md5)` (case-insensitive; an unparseable
+  planned spelling never matches) and `old.size == planned.size` exactly.
+  Presence of the target is **not** checked — trust means trust; a missing
+  or corrupt trusted file is the documented risk above. The filter runs
+  after the fast-resume survivors and before the disk pass, scan, stage
+  walk, estimates and the unit window, so `--scan`, pre-stage and staging
+  never read a trusted file, and `--repair-mode discard` never deletes one.
+  The full plan still answers `plan_files=`, purge keep-sets and
+  publishing. Trusted files are pre-ticked `Skipped` (a file both
+  resume-surviving and trusted counts once, as resume-skipped) and reported
+  in their own keys.
+- **Narrowed deletes.** Tag-keyed patch deletes apply iff trust is actually
+  available: `--update` passed, a local version is known to key on, **and**
+  an effective local build was served. Then the sweep's patch input is only
+  the *first* `delete_tags` entry whose tag equals the local version, per
+  manifest; a failed tag-keyed fetch narrows the patch deletes to nothing
+  (deprecated list and old-only paths still apply, no identity is carried).
+  Otherwise — including a `-202`/failed local build, where the run *is*
+  plain repair — today's union-all-tags repair sweep applies unchanged.
+  Under `--update` the stale list also gains the old-only paths (in the old
+  manifest, absent from the live manifests) as a third input; the existing
+  live-manifest subtraction makes that exact. Path scope still applies at
+  the sweep sink.
+- **Degradation, never refusal.** With no old manifest available in effect
+  (fresh install, local build `-202`/failed, or zero usable old files) the
+  trusted set is empty by construction and the run is plain repair — same
+  plan, writers and sweep. It warns once ("--update: no old manifest
+  available; degrading to repair planning"), still emits `trusted=0` /
+  `trusted_bytes=0`, and `local_manifest=unavailable` already covers the
+  `-202` case on the data plane. No new exit class.
+- **Fingerprint bit.** `update_trusted` is fingerprinted
+  (`CONFIG_REVISION = 2` — see [fast resume](fast-resume.md)): `--resume`
+  restores it, a differing bit is a named `differences` mismatch, and
+  trusted files never become recorder rows (recorder exclusion in
+  [fast resume](fast-resume.md)), so a later `--check-only` still catches a
+  corrupt trusted file.
+
+`SUMMARY trusted=` is the files skipped unread by this rule;
+`trusted_bytes=` is the Σ of their planned sizes (saturating). Both appear
+only under `--update` — including on `--print-plan` and degraded runs, at
+their computed (`0`) values.
+
 ## Deliberate simplifications
 
 **Deliberate simplifications (do NOT "fix" without reading the linked code).**
 S1 no manifest cache in `game_dir` (`sophon/`, `src/repair/phases/manifest.rs`) · S2 same-file-only chunk reuse
-(`src/repair/file/mod.rs`, `sophon::build_local_chunk_map`). The purge keep
+(`src/repair/file/mod.rs`, `sophon::build_local_chunk_map`) · S3 no staging-store eviction policy —
+temp sweep under the lock and corrupt-unlink only; stale blobs are reclaimed by deleting the
+store manually (`app/staging/`; see [Staging store](#staging-store)). The purge keep
 rules are stated once by `classify_purge_path_visible` in `src/repair/purge.rs`
 (rule-2 entries: `purge::keep_set` there, the fast-resume record pair among
 them — see [fast resume](fast-resume.md); the cleaned blacklist is a separate

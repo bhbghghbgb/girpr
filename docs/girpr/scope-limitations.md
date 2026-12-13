@@ -279,10 +279,14 @@ est_download_bytes(rel) = Σ c.compressed_size
                            for c in plan[rel].chunks
                            where (c.uncompressed_md5, c.uncompressed_size)
                                  ∉ local_map[rel]
+                                 and (no staging store configured, or the
+                                      parsed identity ∉ the staged set)
 ```
 
-That is character-for-character the capture's `patch_fetch` definition and
-therefore its `totals.download_bytes`. Because capture invariant **A6** asserts
+With no store configured that is character-for-character the capture's
+`patch_fetch` definition and therefore its `totals.download_bytes`; with
+`--staging-dir` the figure is deliberately lower, because a staged blob is
+not a download (a chunk whose digest does not parse is never staged). Because capture invariant **A6** asserts
 `len(raw blob) == compressed_size` while the streaming writer (`src/repair/file/temp/sink.rs`)
 counts `stats.download_bytes += digest.compressed_bytes`, the estimate and the
 runner's counter are the same quantity by construction. This is the figure
@@ -301,6 +305,13 @@ tier's (larger) figure, which is also the staged tier's over-approximation,
 because the RAM budget that chooses between the tiers is a runtime decision.
 The scan cannot predict an in-place open that fails and falls back to temp; that
 file fetches its correct chunks too, and only the runtime hard stop bounds it.
+With a staging store configured the scan-exact figures additionally
+intersect the staged set on every path — temp (not source-ok and not
+staged), inplace (not live in the salvage order and not staged), discard
+(not staged) and unreached files (all chunks, intersected with not-staged)
+— so a chunk the store supplies never counts as a download. Stage-set
+*membership* stays the unscanned predicate of the paragraph above, not
+scan-exactness.
 
 **Both mechanisms are needed, and the second is the one that actually enforces.**
 
@@ -330,6 +341,20 @@ download_bytes` counts the bytes of the files that were actually **promoted**,
 so a failed-and-retried attempt does not inflate the reported total; the bytes
 that attempt did fetch are still counted against the ceiling, because they
 crossed the wire.
+
+**Staging spends through the same meter.** A stage-only run's pre-flight
+figure is not the repair estimate: it is the stage figure — the saturating
+Σ of `compressed_size` over the distinct missing blobs (first occurrence
+per identity, neither locally reusable nor already staged) — because that
+Σ is exactly what the run crosses the wire for. Every other run keeps the
+figure above (already staged-excluded). At runtime, stage fetches and the
+repair run's best-effort pre-stage pass reserve/settle on the **live**
+download meter, so the ceiling trips mid-stage exactly like mid-repair;
+pre-stage bytes charge the live meter but never the settled
+`download_bytes`, and a staged hit at consume time charges no download
+meter at all. Store writes are not install writes, so
+`--max-write-bytes` never bounds them. The full staging contract is
+[machine contracts](machine-contracts.md#staging-store).
 
 ### B3 · `--max-write-bytes <N>` — runtime hard stop
 

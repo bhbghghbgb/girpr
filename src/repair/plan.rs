@@ -659,12 +659,12 @@ async fn fetch_plan_network(
         effective_tag(meta),
         effective_local.is_some(),
     );
-    // Deletes degradation (lead decision, plan §8.5 vs §8.6): tag-keyed
+    // Deletes degradation (machine contracts, "Update operation"): tag-keyed
     // deletes iff trust is actually available — `--update` passed, a
     // local version is known to key on, and an effective local build
     // exists (an old manifest was served). A `-202`/failed local build
     // has a version but no old manifest: the run then *is* plain repair
-    // (§8.0), union-all deletes and empty old identities included.
+    // (the update operation, degraded), union-all deletes included.
     // Without a version there is no tag to key on at all.
     let tag_keyed_deletes =
         ctx.update_trusted && meta.local_version.is_some() && effective_local.is_some();
@@ -1130,6 +1130,20 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
     } else {
         filtered_plan
     };
+
+    // Seed the staged `SUMMARY` keys here, beside the trusted pair above, so
+    // the plan-half early returns (print-plan, ceiling refusal) report them
+    // at zero exactly as the trusted keys do; the execute half's
+    // `apply_staging_flags` overwrites them from the atomics. A stage-only
+    // run gets `staged_bytes` only, never `staged_hits`.
+    if ctx.staging_dir.is_some() {
+        if ctx.stage_only {
+            summary.flags.staged_bytes = Some(0);
+        } else {
+            summary.flags.staged_hits = Some(0);
+            summary.flags.staged_bytes = Some(0);
+        }
+    }
 
     // The disk figures stat every planned file, and under `--scan` the scan
     // stats the same files as it reads them. Start the disk pass as a blocking
