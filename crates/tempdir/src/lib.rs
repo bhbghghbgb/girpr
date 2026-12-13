@@ -77,6 +77,7 @@ pub mod test_support;
 
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use tempfile::Builder;
 
@@ -89,11 +90,43 @@ pub const ROOT: &str = "girpr-test";
 
 /// The path of the shared root: `<temp>/girpr-test`.
 ///
-/// The root itself is **not** created here. [`TempDir::new`] creates it on the
-/// way down, and [`TempDir::absent`]'s name probe creates it too, so the name
-/// it hands out is known free under the root (see `uncreated_path`).
+/// The root itself is **not** created here. `ensure_root` creates it on the
+/// way down — for [`TempDir::new`] and for [`TempDir::absent`]'s name probe
+/// alike — so the name the probe hands out is known free under the root (see
+/// `uncreated_path`).
 pub fn root() -> PathBuf {
     std::env::temp_dir().join(ROOT)
+}
+
+/// The root the first `ensure_root` call in this process created.
+static ROOT_CREATED: OnceLock<PathBuf> = OnceLock::new();
+
+/// Make sure the shared root exists, creating it once per process.
+///
+/// Nothing in this workspace deletes the root (see the module docs), so
+/// re-creating it for every scratch tree would re-walk the root's path
+/// components and gain nothing: the first call in a process creates it and
+/// later calls reuse that creation. Concurrent callers are safe by
+/// construction — `OnceLock` runs the creation once and every caller then
+/// sees the created path, which is what plain threaded `cargo test` needs.
+///
+/// A root deleted mid-process by an actor outside this API is outside the
+/// contract: later calls trust the first creation, and a root that is
+/// nevertheless missing surfaces as a failure to create the tree (or probe)
+/// under it rather than being quietly recreated. If `temp_dir()` itself
+/// moves mid-process, the new location is created on demand and not cached,
+/// so trees still land under the current [`root()`].
+#[allow(clippy::expect_used)] // a scratch root that cannot be made is a test-setup failure
+fn ensure_root() -> PathBuf {
+    let root = root();
+    let created = ROOT_CREATED.get_or_init(|| {
+        std::fs::create_dir_all(&root).expect("create the temp root");
+        root.clone()
+    });
+    if created != &root {
+        std::fs::create_dir_all(&root).expect("create the temp root");
+    }
+    root
 }
 
 /// A unique path that does not exist, for [`TempDir::absent`].
@@ -108,12 +141,12 @@ pub fn root() -> PathBuf {
 /// still free when handed out.
 #[allow(clippy::expect_used)] // a name that cannot be generated is a test-setup failure
 fn uncreated_path(prefix: &str, tag: &str) -> PathBuf {
-    std::fs::create_dir_all(root()).expect("create the temp root");
+    let root = ensure_root();
     let name_prefix = format!("{prefix}-{tag}-");
     loop {
         let probe = Builder::new()
             .prefix(&name_prefix)
-            .tempfile_in(root())
+            .tempfile_in(&root)
             .expect("generate a unique temp name");
         let name = probe
             .path()
@@ -121,7 +154,7 @@ fn uncreated_path(prefix: &str, tag: &str) -> PathBuf {
             .expect("the probe has a last component")
             .to_os_string();
         drop(probe);
-        let candidate = root().join(name);
+        let candidate = root.join(name);
         // Only `NotFound` proves the name is free: any other metadata error
         // leaves it unknown, so probe again rather than hand out a name that
         // may already be taken.
@@ -159,15 +192,16 @@ impl TempDir {
     /// path to remove. (A "remove first" on a path another run may already own
     /// is the exact failure this crate's name exists to prevent.)
     ///
-    /// The shared root is created along with it, so a caller never has to make
-    /// `<temp>/girpr-test` itself.
+    /// The shared root is created along with it (once per process, see
+    /// `ensure_root`), so a caller never has to make `<temp>/girpr-test`
+    /// itself.
     #[allow(clippy::expect_used)] // a scratch dir that cannot be made is a test-setup failure
     pub fn new(prefix: &str, tag: &str) -> Self {
-        std::fs::create_dir_all(root()).expect("create the temp root");
+        let root = ensure_root();
         let name_prefix = format!("{prefix}-{tag}-");
         let created = Builder::new()
             .prefix(&name_prefix)
-            .tempdir_in(root())
+            .tempdir_in(&root)
             .expect("create the temp dir");
         let path = created.path().to_path_buf();
         Self {
@@ -313,6 +347,42 @@ mod tests {
         assert_ne!(a.path, b.path);
         assert!(a.path.is_dir());
         assert!(b.path.is_dir());
+    }
+
+    /// Root creation happens once per process, so creators racing on
+    /// separate threads (plain threaded `cargo test`) must all succeed
+    /// against that one creation, under the one root, and never share a
+    /// tree. Each thread asserts its own tree while it is alive; the paths
+    /// are compared for distinctness after the guards have dropped.
+    #[test]
+    fn concurrent_creators_all_land_under_the_one_root() {
+        let paths: Vec<PathBuf> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..8)
+                .map(|i| {
+                    scope.spawn(move || {
+                        let dir = TempDir::new("girpr_tempdir_test", &format!("concurrent_{i}"));
+                        let file = dir.join("marker");
+                        std::fs::write(&file, b"x").expect("write into the scratch tree");
+                        assert!(dir.is_dir(), "the scratch tree is created");
+                        assert_eq!(
+                            dir.parent(),
+                            Some(root().as_path()),
+                            "and it lives under the one shared root"
+                        );
+                        dir.to_path_buf()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().expect("the creator thread succeeded"))
+                .collect()
+        });
+        let mut distinct = paths.clone();
+        distinct.sort();
+        distinct.dedup();
+        assert_eq!(distinct.len(), paths.len(), "no two creators shared a tree");
+        assert!(root().is_dir(), "the one root is there after the race");
     }
 
     /// The readable part of the name still says which suite and which test
