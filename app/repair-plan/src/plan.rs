@@ -18,6 +18,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 
 use girpr_chunk_cost::{nonneg, projected_download_bytes};
+use girpr_chunk_identity::{ChunkIdentity, IdentityKey};
 use girpr_chunk_layout::{LayoutProblem, RangeProblem, TileCursor, check_range_within, tile};
 use girpr_fetch::sophon::{FetchedManifest, FileReuse, SophonChunk};
 use girpr_util_path as util;
@@ -327,8 +328,12 @@ impl RepairPlan {
     /// at 0 bytes can still download its whole body. It is what
     /// `--max-download-bytes` refuses on, and the runtime hard stop is what
     /// actually enforces.
-    pub fn est_download_bytes(&self, local_map: &LocalChunkMap) -> u64 {
-        self.est_download_bytes_by_file(local_map)
+    pub fn est_download_bytes(
+        &self,
+        local_map: &LocalChunkMap,
+        staged: Option<&HashSet<IdentityKey>>,
+    ) -> u64 {
+        self.est_download_bytes_by_file(local_map, staged)
             .iter()
             .fold(0u64, |total, n| total.saturating_add(*n))
     }
@@ -338,16 +343,25 @@ impl RepairPlan {
     /// One derivation, two consumers: the total on the `PLAN` line and the
     /// per-file halves in the `--plan-out` document. Re-deriving the split
     /// elsewhere is what let the two disagree under `--scan`.
-    pub fn est_download_bytes_by_file(&self, local_map: &LocalChunkMap) -> Vec<u64> {
+    ///
+    /// `staged` is the store's plan-time enumeration when a staging store
+    /// is configured, `None` when it is not — the `None` predicate is
+    /// byte-identical to the unstaged estimate.
+    pub fn est_download_bytes_by_file(
+        &self,
+        local_map: &LocalChunkMap,
+        staged: Option<&HashSet<IdentityKey>>,
+    ) -> Vec<u64> {
         self.files
             .iter()
-            .map(|f| est_file_download_bytes(f, local_map.get(&f.rel)))
+            .map(|f| est_file_download_bytes(f, local_map.get(&f.rel), staged))
             .collect()
     }
 }
 
 /// Per-file download estimate: `Σ c.compressed_size for c in plan[rel].chunks
-/// where (c.uncompressed_md5, c.uncompressed_size) ∉ local_map[rel]`.
+/// where (c.uncompressed_md5, c.uncompressed_size) ∉ local_map[rel]` and,
+/// when a staged set is configured, not already in the store either.
 ///
 /// This is gircap's `patch_fetch` figure: the `PLAN` line, the
 /// `SUMMARY plan_download_bytes` key and the capture's `totals.download_bytes`
@@ -356,12 +370,24 @@ impl RepairPlan {
 /// caller keeps its own reuse-map membership decision, which is exactly the
 /// flag the leaf is handed. With no local map (a fresh install) every chunk is
 /// marked as a download, which is the honest worst case.
-pub fn est_file_download_bytes(file: &PlannedFile, reuse: Option<&FileReuse>) -> u64 {
-    projected_download_bytes(
-        file.chunks
-            .iter()
-            .map(|c| (c.compressed_size, reuse.is_none_or(|r| !r.contains(c)))),
-    )
+///
+/// A chunk whose digest does not parse is never staged: it has no identity
+/// a store could key on, so it always counts as a download. `None` for
+/// `staged` (no store configured) keeps the unstaged predicate exactly.
+pub fn est_file_download_bytes(
+    file: &PlannedFile,
+    reuse: Option<&FileReuse>,
+    staged: Option<&HashSet<IdentityKey>>,
+) -> u64 {
+    projected_download_bytes(file.chunks.iter().map(|c| {
+        let downloads = reuse.is_none_or(|r| !r.contains(c))
+            && staged.is_none_or(|set| {
+                ChunkIdentity::of(c)
+                    .parse()
+                    .is_none_or(|key| !set.contains(&key))
+            });
+        (c.compressed_size, downloads)
+    }))
 }
 
 /// Reject a chunk range a corrupt manifest can carry before it reaches a seek.
@@ -1062,7 +1088,68 @@ mod tests {
             url_prefix: Arc::from(""),
             chunks: vec![huge.clone(), huge.clone(), huge],
         };
-        assert_eq!(est_file_download_bytes(&file, None), u64::MAX);
+        assert_eq!(est_file_download_bytes(&file, None, None), u64::MAX);
+    }
+
+    /// The staged predicate excludes store-held chunks on top of the local
+    /// reuse exclusion, and only those: a locally reusable chunk stays
+    /// excluded either way, an unparseable digest is never staged, and
+    /// `None` keeps the unstaged figure exactly.
+    #[test]
+    fn the_staged_predicate_excludes_only_parsed_store_keys() {
+        use girpr_fetch::sophon::FileReuse;
+        // The `sophon::ReuseEntry` re-export is `test-support`-gated; the
+        // `map` module itself is public, so the type is reachable there.
+        use girpr_fetch::sophon::map::ReuseEntry;
+
+        const A: &str = "d41d8cd98f00b204e9800998ecf8427e";
+        const B: &str = "0cc175b9c0f1b6a831c399e269772661";
+        fn digest_chunk(id: &str, md5: &str, compressed: i64) -> SophonChunk {
+            SophonChunk {
+                id: id.into(),
+                uncompressed_md5: md5.into(),
+                offset: 0,
+                compressed_size: compressed,
+                uncompressed_size: 20,
+                unknown_field6: 0,
+                compressed_md5: String::new(),
+            }
+        }
+        let a = digest_chunk("a", A, 10);
+        let b = digest_chunk("b", B, 20);
+        // Not a digest at all: no identity a store could key on.
+        let c = digest_chunk("c", "md5-c", 30);
+        let file = file_with(64, vec![a.clone(), b.clone(), c.clone()]);
+        let key_b = ChunkIdentity::of(&b).parse().expect("a digest");
+        let key_a = ChunkIdentity::of(&a).parse().expect("a digest");
+        let staged: HashSet<IdentityKey> = [key_b, key_a].into_iter().collect();
+        let reuse = FileReuse::new(vec![ReuseEntry {
+            md5: key_a.digest,
+            size: 20,
+            offset: 0,
+        }]);
+
+        // Unstaged (no store): `a` is locally reusable, `b` and the
+        // undigestible `c` download.
+        assert_eq!(est_file_download_bytes(&file, Some(&reuse), None), 50);
+        assert_eq!(est_file_download_bytes(&file, None, None), 60);
+        // Staged: `b` is in the store too, so only `c` downloads — the
+        // unparseable chunk can never be staged, whatever the set holds.
+        assert_eq!(
+            est_file_download_bytes(&file, Some(&reuse), Some(&staged)),
+            30
+        );
+        assert_eq!(est_file_download_bytes(&file, None, Some(&staged)), 30);
+        // The plan-level folds carry the same predicate.
+        let plan = RepairPlan::from_files("5.0", vec![file]);
+        let mut local_map = LocalChunkMap::new();
+        local_map.insert("f.dat".to_string(), reuse);
+        assert_eq!(plan.est_download_bytes(&local_map, Some(&staged)), 30);
+        assert_eq!(
+            plan.est_download_bytes_by_file(&local_map, Some(&staged)),
+            vec![30]
+        );
+        assert_eq!(plan.est_download_bytes(&local_map, None), 50);
     }
 
     /// A leading `.` component is accepted but must not survive into the

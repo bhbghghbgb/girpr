@@ -61,6 +61,14 @@ pub struct Summary {
     pub files_skipped: AtomicU64,
     pub files_repaired: AtomicU64,
     pub files_failed: AtomicU64,
+    /// Chunks supplied from the staging store during this run (gate-passed
+    /// staged hits). Incremented by [`Self::add_staged_hit`]; stage-only
+    /// runs tally bytes here without hits (see [`Self::add_staged_bytes`]).
+    pub staged_hits: AtomicU64,
+    /// Compressed bytes supplied from (or staged into) the store this run.
+    /// For consumption hits this is the actual bytes read from the store;
+    /// for stage-only it is the executor's tally. See `SummaryFlags`.
+    pub staged_bytes: AtomicU64,
     /// The network meter: the bytes that crossed the wire (**live**) and the
     /// bytes of the files that were actually repaired (**settled**).
     ///
@@ -209,6 +217,8 @@ impl Summary {
             files_skipped: AtomicU64::new(self.files_skipped.load(Ordering::Relaxed)),
             files_repaired: AtomicU64::new(self.files_repaired.load(Ordering::Relaxed)),
             files_failed: AtomicU64::new(self.files_failed.load(Ordering::Relaxed)),
+            staged_hits: AtomicU64::new(self.staged_hits.load(Ordering::Relaxed)),
+            staged_bytes: AtomicU64::new(self.staged_bytes.load(Ordering::Relaxed)),
             download: self.download.snapshot(),
             deleted_extra_bytes: AtomicU64::new(self.deleted_extra_bytes.load(Ordering::Relaxed)),
             flags: self.flags,
@@ -259,6 +269,21 @@ impl Summary {
     /// Saturating, like [`Self::add_deleted_bytes`].
     pub fn add_kept_bytes(&self, bytes: u64) {
         add_saturating(&self.kept_bytes, bytes);
+    }
+
+    /// Count one chunk supplied from the staging store and add its
+    /// compressed bytes. Saturating, like [`Self::add_deleted_bytes`], so a
+    /// tally can never wrap back to a small figure.
+    pub fn add_staged_hit(&self, compressed: u64) {
+        add_saturating(&self.staged_hits, 1);
+        add_saturating(&self.staged_bytes, compressed);
+    }
+
+    /// Add staged bytes without counting a hit: the stage-only executor's
+    /// tally (present and fetched blobs both contribute bytes, neither is a
+    /// consumption hit).
+    pub fn add_staged_bytes(&self, compressed: u64) {
+        add_saturating(&self.staged_bytes, compressed);
     }
 
     /// Publish the check's damaged-chunk tally, then mark it measured.
@@ -403,6 +428,19 @@ pub struct SummaryFlags {
     /// Files whose recorded verification still held, so no bytes were read
     /// for them again. Absent on an unflagged run.
     pub resume_skipped: Option<u64>,
+    /// Chunks supplied from the staging store this run (gate-passed).
+    /// Absent unless `--staging-dir` was configured (and, for stage-only
+    /// runs, the hits half stays absent — only bytes are tallied).
+    pub staged_hits: Option<u64>,
+    /// Compressed bytes supplied from / staged into the store this run.
+    /// Absent unless `--staging-dir` was configured.
+    pub staged_bytes: Option<u64>,
+    /// Files skipped unread by `--update`'s trust rule. Absent unless
+    /// `--update` was passed.
+    pub trusted: Option<u64>,
+    /// Planned sizes of the trusted-skipped files, summed saturatingly.
+    /// Absent unless `--update` was passed.
+    pub trusted_bytes: Option<u64>,
 }
 
 /// One conditional `SUMMARY` entry.
@@ -544,6 +582,22 @@ pub(crate) fn conditional_extras(sum: &Summary) -> Vec<Extra> {
     }
     if let Some(n) = f.resume_skipped {
         out.num("resume_skipped", n);
+    }
+    // The staging/update keys are appended after the resume group, in this
+    // order: staged hits/bytes first (the store's own account), then the
+    // `--update` trust pair. Each is `Some`-only, so an unflagged run's
+    // tail ends exactly where it always did.
+    if let Some(n) = f.staged_hits {
+        out.num("staged_hits", n);
+    }
+    if let Some(n) = f.staged_bytes {
+        out.num("staged_bytes", n);
+    }
+    if let Some(n) = f.trusted {
+        out.num("trusted", n);
+    }
+    if let Some(n) = f.trusted_bytes {
+        out.num("trusted_bytes", n);
     }
     out.0
 }

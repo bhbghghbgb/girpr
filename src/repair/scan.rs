@@ -28,6 +28,7 @@
 //! stat cannot vouch for the verdict — so a verdict describes the bytes the
 //! check judged, not only the bytes this scan read.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -35,6 +36,7 @@ use std::time::SystemTime;
 use futures_util::StreamExt;
 
 use girpr_chunk_cost::projected_download_bytes;
+use girpr_chunk_identity::{ChunkIdentity, IdentityKey};
 use girpr_chunk_verify::{Verdict, scan_ranges, source_ok_by_chunk};
 use girpr_repair_policy::{Mode, RepairMode, resolve_mode};
 
@@ -170,6 +172,15 @@ impl ScanReport {
     ///
     /// `root` is the run's cached install root. `None` means the base itself
     /// could not be resolved, and each file falls back to [`util::contained_join`].
+    ///
+    /// `staged` is the staging store's plan-time enumeration when a store
+    /// is configured, `None` when it is not. With a set configured, a chunk
+    /// that would download but whose blob the store already holds does
+    /// not count — under every write path (temp: no intact source;
+    /// in place: no live salvage source; discard and unreached files:
+    /// every chunk, intersected with not-staged). With `None` every
+    /// figure is exactly today's. A chunk whose digest does not parse
+    /// is never staged.
     pub fn est_download_bytes_by_file(
         &self,
         plan: &RepairPlan,
@@ -177,6 +188,7 @@ impl ScanReport {
         root: Option<&util::PathRoot>,
         requested: RepairMode,
         local_map: &LocalChunkMap,
+        staged: Option<&HashSet<IdentityKey>>,
     ) -> Vec<u64> {
         plan.iter()
             .map(|(id, f)| {
@@ -187,7 +199,7 @@ impl ScanReport {
                     Ok(path) => resolve_mode(requested, &path),
                     // Defence in depth, matching the scan itself: a path that
                     // escapes is not readable, so nothing is reusable.
-                    Err(_) => return all_chunks_download_bytes(&f.chunks),
+                    Err(_) => return all_chunks_download_bytes(&f.chunks, staged),
                 };
                 let verdict = self.get(plan, id);
                 // Only the in-place figure consults a chunk's reuse source:
@@ -205,24 +217,42 @@ impl ScanReport {
                 } else {
                     &[]
                 };
-                est_file_download_bytes(&f.chunks, verdict, sources, requested, resolved)
+                est_file_download_bytes_staged(
+                    &f.chunks, verdict, sources, requested, resolved, staged,
+                )
             })
             .collect()
     }
 }
 
-/// `Σ compressed_size` over every chunk: the temp-after-discard and
-/// unreachable-file figure. Every chunk is marked as a download; the shared
-/// fold clamps and saturates the server-controlled sizes.
-fn all_chunks_download_bytes(chunks: &[SophonChunk]) -> u64 {
-    projected_download_bytes(chunks.iter().map(|c| (c.compressed_size, true)))
+/// Whether the store already holds `c`'s blob. No set configured (`None`)
+/// or an unparseable digest both read as not staged — the former is
+/// today's unstaged predicate, the latter has no identity to key on.
+fn chunk_is_staged(c: &SophonChunk, staged: Option<&HashSet<IdentityKey>>) -> bool {
+    staged.is_some_and(|set| {
+        ChunkIdentity::of(c)
+            .parse()
+            .is_some_and(|key| set.contains(&key))
+    })
 }
 
-/// One file's download figure, for the write path it will really take.
-///
-/// See [`ScanReport::est_download_bytes_by_file`] for the rules. `sources[i]`
-/// is where chunk `i`'s bytes live, from `reuse::sources_for`; it is only
-/// consulted when the scan found those bytes intact.
+/// `Σ compressed_size` over every chunk: the temp-after-discard and
+/// unreachable-file figure. Every chunk is marked as a download unless a
+/// staged set is configured and holds its blob (`None` keeps today's
+/// all-downloads figure exactly); the shared fold clamps and saturates
+/// the server-controlled sizes.
+fn all_chunks_download_bytes(chunks: &[SophonChunk], staged: Option<&HashSet<IdentityKey>>) -> u64 {
+    projected_download_bytes(
+        chunks
+            .iter()
+            .map(|c| (c.compressed_size, !chunk_is_staged(c, staged))),
+    )
+}
+
+/// The unstaged figure: [`est_file_download_bytes_staged`] with no store
+/// configured. The scan tests drive this spelling; production goes
+/// through the staged form so the set is threaded explicitly.
+#[cfg(test)]
 fn est_file_download_bytes(
     chunks: &[SophonChunk],
     verdict: Option<&Verdict>,
@@ -230,15 +260,33 @@ fn est_file_download_bytes(
     requested: RepairMode,
     resolved: Mode,
 ) -> u64 {
+    est_file_download_bytes_staged(chunks, verdict, sources, requested, resolved, None)
+}
+
+/// One file's download figure, for the write path it will really take.
+///
+/// See [`ScanReport::est_download_bytes_by_file`] for the rules. `sources[i]`
+/// is where chunk `i`'s bytes live, from `reuse::sources_for`; it is only
+/// consulted when the scan found those bytes intact. A chunk a configured
+/// staged set holds never counts as a download on any path; with `None`
+/// the figure is the unstaged one exactly.
+fn est_file_download_bytes_staged(
+    chunks: &[SophonChunk],
+    verdict: Option<&Verdict>,
+    sources: &[Option<u64>],
+    requested: RepairMode,
+    resolved: Mode,
+    staged: Option<&HashSet<IdentityKey>>,
+) -> u64 {
     // `discard` deletes the target before writing, so no source survives and
-    // every chunk is fetched.
+    // every chunk is fetched (or supplied from the store, when configured).
     if requested == RepairMode::Discard {
-        return all_chunks_download_bytes(chunks);
+        return all_chunks_download_bytes(chunks, staged);
     }
     // A file the scan did not reach: the whole thing is unknown, so the whole
-    // thing is estimated.
+    // thing is estimated (again intersected with the staged set).
     let Some(v) = verdict else {
-        return all_chunks_download_bytes(chunks);
+        return all_chunks_download_bytes(chunks, staged);
     };
     match resolved {
         // The temp path writes every chunk; only the reuse sources save a
@@ -247,7 +295,7 @@ fn est_file_download_bytes(
             chunks
                 .iter()
                 .zip(v.source_ok.iter())
-                .map(|(c, ok)| (c.compressed_size, !*ok)),
+                .map(|(c, ok)| (c.compressed_size, !*ok && !chunk_is_staged(c, staged))),
         ),
         Mode::Inplace => {
             // One pass builds the writer's two inputs: the damaged chunks, in
@@ -270,11 +318,12 @@ fn est_file_download_bytes(
                 });
             }
             let order = reuse::salvage_order_refs(&bad, &srcs, u64::MAX);
-            projected_download_bytes(
-                bad.iter()
-                    .enumerate()
-                    .map(|(k, c)| (c.compressed_size, !order.live[k])),
-            )
+            projected_download_bytes(bad.iter().enumerate().map(|(k, c)| {
+                (
+                    c.compressed_size,
+                    !order.live[k] && !chunk_is_staged(c, staged),
+                )
+            }))
         }
     }
 }
@@ -612,19 +661,92 @@ mod tests {
         // Temp rewrites the correct chunk and has no intact source answers
         // beyond `source_ok`: only c1 downloads.
         assert_eq!(
-            report.est_download_bytes_by_file(&plan, &dir, None, RepairMode::Temp, &local_map),
+            report.est_download_bytes_by_file(
+                &plan,
+                &dir,
+                None,
+                RepairMode::Temp,
+                &local_map,
+                None
+            ),
             vec![20]
         );
         // In place keeps the correct chunk; c1 has no source to salvage.
         assert_eq!(
-            report.est_download_bytes_by_file(&plan, &dir, None, RepairMode::Auto, &local_map),
+            report.est_download_bytes_by_file(
+                &plan,
+                &dir,
+                None,
+                RepairMode::Auto,
+                &local_map,
+                None
+            ),
             vec![20]
         );
         // Discard deletes first: everything downloads.
         assert_eq!(
-            report.est_download_bytes_by_file(&plan, &dir, None, RepairMode::Discard, &local_map),
+            report.est_download_bytes_by_file(
+                &plan,
+                &dir,
+                None,
+                RepairMode::Discard,
+                &local_map,
+                None
+            ),
             vec![30]
         );
+    }
+
+    /// The staged table: with a store configured, a held blob never counts
+    /// as a download on any write path — temp (no intact source), in place
+    /// (no live salvage), discard and unreached (all chunks) alike — while
+    /// `None` keeps the unstaged figures exactly. Digests are real hex:
+    /// an unparseable chunk could never be staged.
+    #[test]
+    fn the_scan_estimate_excludes_staged_chunks_on_every_path() {
+        const A: &str = "d41d8cd98f00b204e9800998ecf8427e";
+        const B: &str = "0cc175b9c0f1b6a831c399e269772661";
+        let dir = girpr_tempdir::TempDir::new("girpr_test_scan", "est_staged");
+        let chunks = vec![chunk_at("c0", A, 0, 10), chunk_at("c1", B, 10, 20)];
+        let plan = RepairPlan::from_files(
+            "1.0",
+            vec![PlannedFile {
+                rel: "a.dat".into(),
+                size: 30,
+                md5: "m".into(),
+                url_prefix: Arc::from(""),
+                chunks: chunks.clone(),
+            }],
+        );
+        let staged: HashSet<IdentityKey> =
+            [ChunkIdentity::of(&chunks[1]).parse().expect("a digest")]
+                .into_iter()
+                .collect();
+        let local_map = LocalChunkMap::new();
+        let verdict = Verdict {
+            file_md5: Md5::EMPTY,
+            dest_ok: vec![true, false],
+            source_ok: vec![true, false],
+            file_len: 30,
+            modified: None,
+        };
+        let report = ScanReport::for_test(&plan, vec![Some(verdict.clone())]);
+        let est = |report: &ScanReport, mode: RepairMode, staged: Option<&HashSet<IdentityKey>>| {
+            report.est_download_bytes_by_file(&plan, &dir, None, mode, &local_map, staged)
+        };
+        // Unstaged: today's figures.
+        assert_eq!(est(&report, RepairMode::Temp, None), vec![20]);
+        assert_eq!(est(&report, RepairMode::Auto, None), vec![20]);
+        assert_eq!(est(&report, RepairMode::Discard, None), vec![30]);
+        // Staged (`c1` held): temp and in place drop to zero; discard still
+        // fetches `c0`, whose blob the store does not hold.
+        assert_eq!(est(&report, RepairMode::Temp, Some(&staged)), vec![0]);
+        assert_eq!(est(&report, RepairMode::Auto, Some(&staged)), vec![0]);
+        assert_eq!(est(&report, RepairMode::Discard, Some(&staged)), vec![10]);
+        // Unreached file: all chunks, intersected with the staged set.
+        let unreached = ScanReport::for_test(&plan, vec![None]);
+        assert_eq!(est(&unreached, RepairMode::Auto, None), vec![30]);
+        assert_eq!(est(&unreached, RepairMode::Auto, Some(&staged)), vec![10]);
     }
 
     /// N-17: the scan's `source_ok` alone is not the writer's decision. Two

@@ -43,7 +43,18 @@ pub type LocalChunkMap = HashMap<String, FileReuse>;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DownloadEstimate {
     pub by_file: Vec<u64>,
+    /// The repair estimate: `Σ by_file`, excluding locally reusable and
+    /// staged chunks. This is the `PLAN` total and the `--plan-out` sum.
     pub bytes: u64,
+    /// The stage figure: `Σ compressed_size` over the distinct blobs a
+    /// stage run would fetch (neither locally reusable nor already
+    /// staged), deduplicated by identity. Zero on an unconfigured run.
+    /// A stage-only run's `--max-download-bytes` pre-flight is checked
+    /// against this figure instead of [`Self::bytes`], because staging
+    /// those distinct blobs is the whole of its network spend; the
+    /// caller selects, and `SUMMARY plan_download_bytes` follows the
+    /// same selection so the report quotes the checked number.
+    pub stage_bytes: u64,
 }
 
 /// The plan-phase values the estimate derives for `SUMMARY`.
@@ -55,7 +66,9 @@ pub struct DownloadEstimate {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlanSummaryValues {
     /// `Some(bytes)` when `limits.download_bytes` asked for the figure, so the
-    /// caller can log and report it without re-deriving the condition.
+    /// caller can log and report it without re-deriving the condition. The
+    /// figure is the one the pre-flight ceiling checks: the repair
+    /// estimate, or the stage figure on a stage-only run.
     pub reported_bytes: Option<u64>,
     /// The scan's damaged-chunk count, when a scan ran.
     pub damaged_chunks: Option<u64>,

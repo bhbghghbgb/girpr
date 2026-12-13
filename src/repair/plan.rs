@@ -1,6 +1,10 @@
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
+
+use girpr_chunk_cost::nonneg;
+use girpr_chunk_identity::{ChunkIdentity, IdentityKey};
+use girpr_staging::StagingError;
 
 use girpr_persistent_plan::ManifestInput;
 use girpr_repair_plan::{
@@ -12,42 +16,123 @@ use crate::config::{RunCtx, RunExit, RunFailure};
 use crate::hyp::{ChunkBuild, HypClient};
 use crate::phase::PhaseTimer;
 use crate::report::{self, Outcome, Summary};
-use crate::sophon::FetchedManifest;
+use crate::sophon::{FetchedManifest, SophonChunk};
 use crate::util;
 
 use super::phases::manifest::ManifestBudget;
 use super::phases::{manifest, metadata};
 use super::scan::ScanReport;
-use super::{Meta, PlanOutcome, PlanPhase, persistent, purge, scan, scope, session};
+use super::{
+    Meta, PlanOutcome, PlanPhase, persistent, purge, scan, scope, session, spawn_blocking_traced,
+};
 
 /// The build a run stages/fetches against: the predownload target when the
-/// run selected it, `main` otherwise. Not yet consumed — the stage-target
-/// consumption switches its callers in a later step; until then every other
-/// run resolves to `main` here exactly as it does everywhere else.
-#[allow(dead_code)] // consumed in step 4 (stage-target consumption)
+/// run selected it, `main` otherwise.
 pub(crate) fn effective_build(meta: &Meta) -> &ChunkBuild {
     meta.target_build.as_ref().unwrap_or(&meta.latest_build)
 }
 
 /// The local build under the effective package, when one was served there.
 ///
-/// When a target was selected but its local leg settled to `None` (a
-/// mismatch or a failed lookup), this falls back to the main local build
-/// only in the sense the `None` fields compose: step 4's consumption must
-/// decide whether a selected-but-unserved local target widens the stage set
-/// instead — see the stage-target resolution in the metadata phase.
-#[allow(dead_code)] // consumed in step 4 (stage-target consumption)
+/// Selection-aware, **not** a cross-package fallback: when a target was
+/// selected (`target_tag` is `Some`) this returns `target_local_build`
+/// exactly — `None` when the local leg under the predownload package
+/// settled unserved (a mismatch or a failed lookup), which widens the
+/// stage/reuse set to "nothing reusable locally" instead of borrowing
+/// `main`'s local manifests under the wrong package. No cross-package
+/// mixing: one serving package per target. Only an unselected run reads
+/// the main local build.
 pub(crate) fn effective_local_build(meta: &Meta) -> Option<&ChunkBuild> {
-    meta.target_local_build
-        .as_ref()
-        .or(meta.local_build.as_ref())
+    if meta.target_tag.is_some() {
+        meta.target_local_build.as_ref()
+    } else {
+        meta.local_build.as_ref()
+    }
 }
 
 /// The tag of the effective target package: the predownload package's tag
 /// when selected, the live `main` tag otherwise.
-#[allow(dead_code)] // consumed in step 4 (stage-target consumption)
 pub(crate) fn effective_tag(meta: &Meta) -> &str {
     meta.target_tag.as_deref().unwrap_or(&meta.latest)
+}
+
+/// One blob a stage pass would fetch: the first planned chunk naming its
+/// identity (the representative — its `id`, `url_prefix` and
+/// `compressed_size` drive the fetch; its uncompressed digest/size are
+/// the store identity and the gate), cloned out of the plan.
+#[derive(Clone, Debug)]
+#[allow(dead_code)] // fields are read by the execute-half staging pass (step 4b)
+pub(crate) struct StageRep {
+    pub chunk: SophonChunk,
+    pub url_prefix: Arc<str>,
+}
+
+/// The stage work list and its figures, walked from a filtered plan.
+///
+/// `work` is in plan order, first occurrence per identity. `stage_bytes`
+/// is the saturating Σ of `nonneg(compressed_size)` over the work
+/// representatives — a stage-only run's pre-flight figure.
+/// `staged_chunks`/`staged_bytes_plan` count the distinct identities the
+/// store already holds *for this plan* (any chunk, locally reusable or
+/// not, first occurrence per identity) — the `PLAN` staged keys.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct StageWorkTotals {
+    pub work: Vec<(IdentityKey, StageRep)>,
+    pub stage_bytes: u64,
+    pub staged_chunks: u64,
+    pub staged_bytes_plan: u64,
+}
+
+/// Collect the distinct missing blobs of `plan` against the local reuse
+/// map and the staged set, in plan order.
+///
+/// A chunk is missing when the local map holds no slice for it — the
+/// estimate's exact rule, including a file with no local-map entry at
+/// all (fresh file: nothing is reusable) — and the staged set does not
+/// hold its identity. First occurrence per identity wins as the
+/// representative, for the work list and for the already-staged tally
+/// alike. A chunk whose digest does not parse has no identity: it is
+/// skipped in both lists (it can neither be staged nor be staged-from,
+/// and the estimate counts it as a download). Membership, not
+/// scan-exactness, is the rule — the same predicate as the unscanned
+/// estimate, so a chunk a later scan proves locally salvable may still
+/// be staged. Pure: no I/O, no fetch.
+pub(crate) fn stage_work(
+    plan: &RepairPlan,
+    local_map: &LocalChunkMap,
+    staged: &HashSet<IdentityKey>,
+) -> StageWorkTotals {
+    let mut totals = StageWorkTotals::default();
+    let mut seen: HashSet<IdentityKey> = HashSet::new();
+    for file in plan.files() {
+        let reuse = local_map.get(&file.rel);
+        for c in &file.chunks {
+            let Some(key) = ChunkIdentity::of(c).parse() else {
+                continue;
+            };
+            if !seen.insert(key) {
+                continue;
+            }
+            if staged.contains(&key) {
+                totals.staged_chunks += 1;
+                totals.staged_bytes_plan = totals
+                    .staged_bytes_plan
+                    .saturating_add(nonneg(c.compressed_size));
+                continue;
+            }
+            if reuse.is_none_or(|r| !r.contains(c)) {
+                totals.stage_bytes = totals.stage_bytes.saturating_add(nonneg(c.compressed_size));
+                totals.work.push((
+                    key,
+                    StageRep {
+                        chunk: c.clone(),
+                        url_prefix: Arc::clone(&file.url_prefix),
+                    },
+                ));
+            }
+        }
+    }
+    totals
 }
 
 /// The plan half: decide everything, touch nothing.
@@ -94,6 +179,22 @@ pub(super) async fn plan_phase(
     // `--purge-before` and `--purge-after` delete the same things; only the
     // timing differs.
 
+    // Staging validation precedes every network spend: a refused store
+    // path is a usage/write refusal about local paths, decided before
+    // metadata is fetched. The enumeration (local I/O only, creates
+    // nothing) starts here too and overlaps both the metadata fetch and
+    // the manifest fan-out below; it is awaited once the manifests land.
+    // Dropping the handle on an early metadata failure detaches the
+    // read, which is harmless — it only ever reads the store tree.
+    let staging_root = validate_staging(ctx, &game_dir)?;
+    let staging: Option<Arc<girpr_staging::StagingStore>> = staging_root
+        .as_ref()
+        .map(|root| Arc::new(girpr_staging::StagingStore::open(root.clone())));
+    let staged_enum = staging.as_ref().map(|store| {
+        let store = Arc::clone(store);
+        spawn_blocking_traced(move || store.enumerate())
+    });
+
     // 1 + 2 + 2.5. local state, server metadata, and the begin report.
     let meta = fetch_and_report(ctx, &game_dir).await?;
 
@@ -106,6 +207,12 @@ pub(super) async fn plan_phase(
     let http = meta.hyp.http();
     let (per_manifest, local_map, stale, persistent_fetched, observations) =
         fetch_plan_network(ctx, &meta, &http, summary).await?;
+    // The enumeration started before the metadata fetch, so this await
+    // is normally already-settled. Empty when no store is configured.
+    let staged_set: Arc<HashSet<IdentityKey>> = match staged_enum {
+        Some(handle) => Arc::new(handle.await.map_err(staging_enumerate_join_failure)?),
+        None => Arc::new(HashSet::new()),
+    };
 
     // Fold the already-fetched values into per-manifest identities and the
     // verified-rel owner map. This is pure: no new request, no full response
@@ -184,6 +291,9 @@ pub(super) async fn plan_phase(
         stale,
         persistent_fetched,
         manifest_observations: &mut manifest_observations,
+        staging: staging.clone(),
+        staged_set: Arc::clone(&staged_set),
+        staging_root: staging_root.clone(),
     })
     .await?
     else {
@@ -237,6 +347,10 @@ pub(super) async fn plan_phase(
         estimate: _,
         disk: _,
         persistent,
+        staging,
+        staged_set,
+        staging_root,
+        stage_work,
     } = work;
     Ok(PlanOutcome::Ready(Box::new(PlanPhase {
         game_dir,
@@ -252,6 +366,10 @@ pub(super) async fn plan_phase(
         recorder,
         observations,
         manifest_observations,
+        staging,
+        staged_set,
+        staging_root,
+        stage_work,
     })))
 }
 
@@ -279,6 +397,133 @@ struct PlanWork {
     disk: Option<scope::report::DiskPlan>,
     /// The persistent tier's decided work, when `--with-persistent` was passed.
     persistent: Option<Arc<persistent::PersistentState>>,
+    /// The staging store at its resolved root, when `--staging-dir` was
+    /// configured; `None` (with an empty `staged_set` and empty
+    /// `stage_work`) on an unconfigured run.
+    staging: Option<Arc<girpr_staging::StagingStore>>,
+    /// The store's plan-time enumeration (empty when unconfigured).
+    staged_set: Arc<HashSet<IdentityKey>>,
+    /// The resolved staging root the store was opened at (`None` when
+    /// unconfigured) — carried so publishing/execute never re-derive it
+    /// from the user's spelling.
+    staging_root: Option<PathBuf>,
+    /// The stage work list and figures walked from the filtered plan;
+    /// empty/default when unconfigured. Feeds the staged `PLAN` keys here
+    /// and is carried to the execute half for the staging pass.
+    stage_work: StageWorkTotals,
+}
+
+/// Resolve a staging path for the overlap/marker checks: canonicalize it
+/// when it exists; otherwise canonicalize the nearest existing ancestor
+/// and append the lexical remainder.
+///
+/// Remainder components are applied literally: `Normal` pushes, `CurDir`
+/// is skipped, `ParentDir` pops the resolved path when it can and is kept
+/// literal when it cannot (at a root). `RootDir`/`Prefix` components
+/// cannot occur in a remainder — the ancestor's canonical form already
+/// carries the root/prefix — and are skipped if one somehow appears.
+/// Residual: a symlink *inside* the remainder is not followed here (its
+/// target may not exist yet); the execute-half re-check, after the store
+/// directory is created and the whole path canonicalizes, closes that.
+fn resolve_staging_path(path: &Path) -> PathBuf {
+    if let Ok(canonical) = path.canonicalize() {
+        return canonical;
+    }
+    for ancestor in path.ancestors() {
+        if ancestor.as_os_str().is_empty() {
+            continue;
+        }
+        let Ok(canonical) = ancestor.canonicalize() else {
+            continue;
+        };
+        let Ok(remainder) = path.strip_prefix(ancestor) else {
+            continue;
+        };
+        return append_lexical_remainder(canonical, remainder);
+    }
+    // No existing ancestor at all (a relative spelling whose ancestors
+    // are all missing): anchor at the canonical current directory and
+    // apply the whole spelling lexically.
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let base = cwd.canonicalize().unwrap_or(cwd);
+    append_lexical_remainder(base, path)
+}
+
+/// Append `remainder`'s components to `resolved` under the rules
+/// [`resolve_staging_path`] documents.
+fn append_lexical_remainder(mut resolved: PathBuf, remainder: &Path) -> PathBuf {
+    for component in remainder.components() {
+        match component {
+            Component::Normal(name) => resolved.push(name),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !resolved.pop() {
+                    // Pop-or-keep: at a root there is nothing to pop, so
+                    // the literal `..` stays (the execute re-check is
+                    // what finally resolves it).
+                    resolved.push(component.as_os_str());
+                }
+            }
+            // Handled via the ancestor: its canonical form already
+            // carries the root/prefix, and a remainder never spells one.
+            Component::RootDir | Component::Prefix(_) => {}
+        }
+    }
+    resolved
+}
+
+/// Plan-phase staging validation, before any network spend (step 3 of
+/// the plan-half contract): resolve the store path, refuse an overlap
+/// with the install in either direction, and classify the directory
+/// read-only. A nonexistent path passes (creation is deferred to a
+/// writable execute run); an owned or empty/lock-only directory passes.
+///
+/// Returns the resolved root to carry into the store/`PlanPhase`, or
+/// `None` when no `--staging-dir` was configured.
+fn validate_staging(ctx: &RunCtx, game_dir: &Path) -> Result<Option<PathBuf>, RunFailure> {
+    let Some(user) = ctx.staging_dir.as_ref() else {
+        return Ok(None);
+    };
+    let resolved = resolve_staging_path(user);
+    // The install root resolves the same way for this comparison only;
+    // the `game_dir` the run plans against keeps today's
+    // canonicalize-or-raw form.
+    let resolved_game = resolve_staging_path(game_dir);
+    if girpr_staging::paths_overlap(&resolved_game, &resolved) {
+        return Err(RunFailure::usage(anyhow::anyhow!(
+            "--staging-dir {} overlaps --game-path {}; the store must live outside the install",
+            user.display(),
+            ctx.game_dir.display()
+        )));
+    }
+    match girpr_staging::check_foreign_or_marker(&resolved) {
+        Ok(_) => Ok(Some(resolved)),
+        Err(err @ StagingError::ForeignDir { .. }) => Err(RunFailure::usage(anyhow::anyhow!(
+            "--staging-dir {}: {err}",
+            user.display()
+        ))),
+        Err(err @ StagingError::MarkerMismatch { .. }) => Err(RunFailure::usage(anyhow::anyhow!(
+            "--staging-dir {}: {err}",
+            user.display()
+        ))),
+        Err(err @ StagingError::Io(_)) => Err(RunFailure::write(anyhow::anyhow!(
+            "--staging-dir {}: {err}",
+            user.display()
+        ))),
+    }
+}
+
+/// The staging enumeration task's join failure, with its recovered
+/// payload under this site's label — the disk-planning shape. Enumeration
+/// itself never fails the run (the leaf's walk is best-effort); only a
+/// lost task lands here.
+fn staging_enumerate_join_failure(error: tokio::task::JoinError) -> RunFailure {
+    let wording =
+        girpr_async_join::Wording::new("staging enumeration", girpr_async_join::DEFAULT_FALLBACK);
+    RunFailure::write(anyhow::anyhow!(
+        "staging enumeration failed before any write: {}",
+        girpr_async_join::join_failure(error, &wording)
+    ))
 }
 
 /// Steps 1 + 2 of the plan half: local state and server metadata, then the
@@ -298,17 +543,26 @@ async fn fetch_and_report(ctx: &RunCtx, game_dir: &Path) -> Result<Meta, RunFail
         meta.dispatch = Some(persistent::query(ctx, &meta.latest, &http).await?);
     }
     timer.finish();
+    // REPORT provenance names the effective package/build: the
+    // predownload package when this run selected it (its branch,
+    // package_id and diff_tags, the target build's id, the target tag),
+    // `main`'s values otherwise — byte-identical on an unselected run.
+    let effective_pkg = if meta.target_tag.is_some() {
+        meta.pre_download.as_ref().unwrap_or(&meta.branch)
+    } else {
+        &meta.branch
+    };
     report::emit(
         &report::report_record(&report::ReportProvenance {
             local_version: &meta.local_version,
-            latest_version: &meta.latest,
+            latest_version: effective_tag(&meta),
             biz: ctx.biz.as_str(),
             exe_file_name: meta.config.exe_file_name.as_str(),
             default_download_mode: meta.config.default_download_mode.as_str(),
-            branch: meta.branch.branch.as_str(),
-            package_id: meta.branch.package_id.as_str(),
-            build_id: meta.latest_build.build_id.as_str(),
-            diff_tags: meta.branch.diff_tags.as_slice(),
+            branch: effective_pkg.branch.as_str(),
+            package_id: effective_pkg.package_id.as_str(),
+            build_id: effective_build(&meta).build_id.as_str(),
+            diff_tags: effective_pkg.diff_tags.as_slice(),
             audio_langs: &meta.audio,
         }),
         ctx.output,
@@ -378,18 +632,24 @@ async fn fetch_plan_network(
     let persistent_budget = budget.clone();
     let patch_budget = budget.clone();
 
-    // An installed version that already equals `latest` describes the same
-    // build the plan was fetched from. Its local manifest fan-out would
-    // re-download and re-decode those exact bytes, so skip it and rebuild the
-    // reuse map from the latest file lists below. The `getBuild(local)` lookup
-    // still runs above, so its tag check, failure text and the published
-    // `local_manifest` flag are unchanged. A missing or mismatched local build
-    // keeps the documented full-fetch fallback honest instead of silently
-    // reusing chunks from the latest manifests.
+    // An installed version that already equals the effective target tag
+    // describes the same build the plan was fetched from. Its local
+    // manifest fan-out would re-download and re-decode those exact bytes,
+    // so skip it and rebuild the reuse map from the fetched (effective)
+    // file lists below. The `getBuild(local)` lookup still runs above,
+    // so its tag check, failure text and the published `local_manifest`
+    // flag are unchanged. A missing or mismatched local build *under the
+    // effective package* keeps the documented full-fetch fallback honest
+    // instead of silently reusing chunks from the fetched manifests —
+    // and for a selected predownload target whose local leg settled to
+    // `None`, [`effective_local_build`] is `None` (never main's build),
+    // so the shortcut cannot fire and `local_reuse_map` widens to the
+    // empty map, exactly right under the target package.
+    let effective_local = effective_local_build(meta);
     let current_install = reuse_from_latest(
         meta.local_version.as_deref(),
-        &meta.latest,
-        meta.local_build.is_some(),
+        effective_tag(meta),
+        effective_local.is_some(),
     );
     let (
         per_manifest,
@@ -402,7 +662,7 @@ async fn fetch_plan_network(
             manifest::ManifestFetch {
                 http,
                 backoff,
-                build: &meta.latest_build,
+                build: effective_build(meta),
                 audio_langs: &meta.audio,
                 ignore: &meta.ignore,
                 jobs: ctx.jobs,
@@ -418,7 +678,7 @@ async fn fetch_plan_network(
                 manifest::local_reuse_map(
                     http,
                     backoff,
-                    meta.local_build.as_ref(),
+                    effective_local,
                     &meta.audio,
                     &meta.ignore,
                     ctx.jobs,
@@ -429,11 +689,13 @@ async fn fetch_plan_network(
         },
         async { Ok::<_, RunFailure>(load_deprecated(ctx, meta).await) },
         async {
-            // Same gate as the legacy list: neither read-only mode reaches the
-            // sweep, so neither needs a patch-build round-trip. A skipped or
-            // failed fetch contributes no paths and — importantly — no identity:
-            // absence is never positive evidence for a target roll.
-            if ctx.print_plan || ctx.check_only {
+            // Same gate as the legacy list: neither read-only mode reaches
+            // the sweep, so neither needs a patch-build round-trip; a
+            // stage-only run sweeps nothing either, for either target.
+            // A skipped or failed fetch contributes no paths and —
+            // importantly — no identity: absence is never positive
+            // evidence for a target roll.
+            if ctx.print_plan || ctx.check_only || ctx.stage_only {
                 tracing::debug!("read-only mode: not fetching the patch-build delete list");
                 return Ok::<_, RunFailure>((Vec::new(), None));
             }
@@ -499,7 +761,10 @@ async fn fetch_plan_network(
     // known and the lookup was therefore actually attempted, so a fresh install
     // and an unflagged run's line are unaffected.
     if meta.local_version.is_some() {
-        summary.flags.local_manifest = Some(if meta.local_build.is_some() {
+        // Effective, like the reuse map above: a selected predownload
+        // target whose local leg went unserved reports `unavailable`
+        // (and widens) even when main's local build loaded fine.
+        summary.flags.local_manifest = Some(if effective_local.is_some() {
             "ok"
         } else {
             "unavailable"
@@ -549,6 +814,12 @@ struct PlanInputs<'a> {
     /// The manifest observations to complete with the persistent plan's asset
     /// owners once that plan exists below.
     manifest_observations: &'a mut session::ManifestObservations,
+    /// The staging store at its resolved root, when configured.
+    staging: Option<Arc<girpr_staging::StagingStore>>,
+    /// The store's plan-time enumeration (empty when unconfigured).
+    staged_set: Arc<HashSet<IdentityKey>>,
+    /// The resolved staging root (`None` when unconfigured).
+    staging_root: Option<PathBuf>,
 }
 
 /// The disk-planning task's join failure, with its recovered payload under
@@ -590,6 +861,9 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
         stale,
         persistent_fetched,
         manifest_observations,
+        staging,
+        staged_set,
+        staging_root,
     } = inputs;
 
     // Build the persistent plan from already-verified bytes. Its input map is
@@ -761,6 +1035,21 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
 
     let scan = scan_if_requested(ctx, game_dir, root, &filtered_plan, local_map).await;
 
+    // The stage walk over the filtered plan (the effective target's),
+    // only when a store is configured: the distinct missing blobs and
+    // the already-staged tally. The scan itself needs no staged input —
+    // it reads the install; the staged set threads into the estimate
+    // computed from the scan (or the unscanned fallback) just below.
+    // `staged_opt` distinguishes "configured, enumerated empty" (`Some`)
+    // from "not configured" (`None`, today's unstaged predicate exactly).
+    let staged_opt: Option<&HashSet<IdentityKey>> =
+        staging.is_some().then_some(staged_set.as_ref());
+    let stage_totals = if staging.is_some() {
+        stage_work(&filtered_plan, local_map, &staged_set)
+    } else {
+        StageWorkTotals::default()
+    };
+
     // The estimate is a pure computation; the summary values it derives are
     // written once, here, in the same order and under the same conditions as
     // before. `plan_file_count` keeps the unfiltered base plan while the byte
@@ -775,6 +1064,8 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
         game_dir,
         root,
         local_map,
+        staged_opt,
+        stage_totals.stage_bytes,
     );
     if let Some(bytes) = plan_summary.reported_bytes {
         tracing::info!("estimated download: {bytes} bytes");
@@ -813,11 +1104,21 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
             .as_deref()
             .map_or((0, 0), |p| (p.plan.assets.len() as u64, p.plan.total_bytes))
     };
+    // The pre-flight figure: a stage-only run's network spend is the
+    // stage figure (distinct missing blobs), not the repair estimate;
+    // every other run keeps today's figure (already staged-excluded).
+    // `plan_summary.reported_bytes` above selected the same figure, so
+    // `SUMMARY plan_download_bytes` quotes the number checked here.
+    let preflight_bytes = if ctx.stage_only && staging.is_some() {
+        estimate.stage_bytes
+    } else {
+        estimate.bytes
+    };
     if !within_limits(
         ctx,
         &filtered_plan,
         purge_plan.as_ref(),
-        estimate.bytes,
+        preflight_bytes,
         persistent_files,
         persistent_bytes,
     ) {
@@ -847,6 +1148,10 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
         estimate,
         disk,
         persistent,
+        staging,
+        staged_set,
+        staging_root,
+        stage_work: stage_totals,
     }))
 }
 
@@ -885,7 +1190,7 @@ async fn plan_work_and_purge(
     let scope = &ctx.path_scope;
     let timer = PhaseTimer::start("plan");
     let plan = Arc::new(
-        girpr_repair_plan::build_plan(per_manifest, &meta.blacklist, &meta.latest, scope)
+        girpr_repair_plan::build_plan(per_manifest, &meta.blacklist, effective_tag(meta), scope)
             .map_err(RunFailure::metadata)?,
     );
 
@@ -1015,13 +1320,17 @@ async fn plan_work_and_purge(
 /// `--dry-run` needs it because the sweep now runs in a dry run and lists the
 /// deletes it would make. `--check-only` and `--print-plan` still skip it:
 /// neither reaches the sweep, so the request would only add a network
-/// round-trip and throw the answer away. The patch-build fetch in step 3 uses
-/// exactly the same gate.
+/// round-trip and throw the answer away. A `--stage-only` run also skips
+/// it (and the patch-build fetch in step 3, the same gate): staging
+/// sweeps nothing, for either target. Observations stay `None` there —
+/// stage-only conflicts with both resume modes, so no record can be
+/// written from them.
 ///
-/// Those two modes are the whole exclusion. `readonly()` is
-/// `dry_run || check_only`, so once `check_only` is excluded the remaining
-/// `dry_run || !readonly` reduces to `dry_run || !dry_run` — always true — and
-/// the gate is just `!print_plan && !check_only`.
+/// Apart from stage-only, those two modes are the whole exclusion.
+/// `readonly()` is `dry_run || check_only`, so once `check_only` is
+/// excluded the remaining `dry_run || !readonly` reduces to
+/// `dry_run || !dry_run` — always true — and the gate is
+/// `!print_plan && !check_only && !stage_only`.
 ///
 /// Overlapping the fetch means a run refused by the step 4.2 scope guard may
 /// have made this one advisory request before the refusal. The request is
@@ -1031,7 +1340,7 @@ async fn plan_work_and_purge(
 /// `None` means it was skipped (read-only mode) or failed. Only `Some` becomes
 /// an identity observation; the delete behavior is unchanged either way.
 async fn load_deprecated(ctx: &RunCtx, meta: &Meta) -> Option<Vec<String>> {
-    let wants_deprecated = !ctx.print_plan && !ctx.check_only;
+    let wants_deprecated = !ctx.print_plan && !ctx.check_only && !ctx.stage_only;
     if wants_deprecated {
         fetch_deprecated(&meta.hyp).await
     } else {
@@ -1125,6 +1434,14 @@ async fn scan_if_requested(
 /// `--scan` it is the exact figure for each file's write path, with the mode
 /// resolved by the repair-policy leaf. The split is computed once and both
 /// consumers fold it: the `PLAN` total and the `--plan-out` document.
+/// A configured staged set threads through both derivations (scan-exact
+/// and fallback), and the returned estimate also carries the stage
+/// figure (`stage_bytes`, walked by [`stage_work`] in the caller) beside
+/// the repair estimate.
+// The inputs are already split by phase (plan, scan, local/staged inputs,
+// summary context): grouping them in a struct would add an indirection
+// used once, and the call site reads as the estimate's own checklist.
+#[allow(clippy::too_many_arguments)]
 fn estimate_download(
     ctx: &RunCtx,
     scan: Option<&ScanReport>,
@@ -1133,18 +1450,37 @@ fn estimate_download(
     game_dir: &Path,
     root: Option<&util::PathRoot>,
     local_map: &Arc<LocalChunkMap>,
+    staged: Option<&HashSet<IdentityKey>>,
+    stage_bytes: u64,
 ) -> (DownloadEstimate, PlanSummaryValues) {
     let by_file = match scan {
-        Some(s) => s.est_download_bytes_by_file(plan, game_dir, root, ctx.repair_mode, local_map),
-        None => plan.est_download_bytes_by_file(local_map),
+        Some(s) => {
+            s.est_download_bytes_by_file(plan, game_dir, root, ctx.repair_mode, local_map, staged)
+        }
+        None => plan.est_download_bytes_by_file(local_map, staged),
     };
     let bytes = by_file
         .iter()
         .fold(0u64, |total, n| total.saturating_add(*n));
+    // Both figures ride out on the estimate; the reported/pre-flight
+    // figure is the stage figure on a configured stage-only run (its
+    // whole network spend) and the repair estimate otherwise — the
+    // same selection `build_and_assert_plan` makes for the ceiling, so
+    // `SUMMARY plan_download_bytes` quotes the checked number. The
+    // `PLAN` total and `--plan-out` per-file sum keep `bytes`.
+    let reported = if ctx.stage_only && staged.is_some() {
+        stage_bytes
+    } else {
+        bytes
+    };
     (
-        DownloadEstimate { by_file, bytes },
+        DownloadEstimate {
+            by_file,
+            bytes,
+            stage_bytes,
+        },
         PlanSummaryValues {
-            reported_bytes: ctx.limits.download_bytes.map(|_| bytes),
+            reported_bytes: ctx.limits.download_bytes.map(|_| reported),
             damaged_chunks: scan.map(|s| s.damaged_chunks),
             // The full work list, not the filtered one: verified files were
             // counted as skipped above but still belong to the base figure.
@@ -1219,8 +1555,19 @@ async fn publish_plan(ctx: &RunCtx, work: &PlanWork) -> Result<(), RunFailure> {
                 markers: p.plan.marker_paths().map(str::to_owned).collect(),
                 mirrors: p.plan.mirrors.iter().map(|(rel, _)| rel.clone()).collect(),
             });
+    // The staged group exists iff a store was configured (`staging`
+    // present); its figures were walked from the filtered plan in
+    // `build_and_assert_plan`, so a `--print-plan` run that never reaches
+    // execute still carries the keys.
+    let staged_totals = work
+        .staging
+        .as_ref()
+        .map(|_| scope::report::StagedPlanTotals {
+            chunks: work.stage_work.staged_chunks,
+            bytes: work.stage_work.staged_bytes_plan,
+        });
     if ctx.print_plan {
-        let totals = scope::report::PlanTotals::new(
+        let mut totals = scope::report::PlanTotals::new(
             plan,
             purge_plan,
             est_download_bytes,
@@ -1229,6 +1576,7 @@ async fn publish_plan(ctx: &RunCtx, work: &PlanWork) -> Result<(), RunFailure> {
             scan.map(|s| s.bytes),
             persistent_totals.clone(),
         );
+        totals.staged = staged_totals.clone();
         // One `PLAN` record, rendered once, so the JSON plane carries one
         // object per event rather than a second line repeating the numbers.
         report::emit(&scope::report::plan_record(&totals), ctx.output);
@@ -1254,6 +1602,13 @@ async fn publish_plan(ctx: &RunCtx, work: &PlanWork) -> Result<(), RunFailure> {
                 assets: p.assets,
                 markers: p.markers,
                 mirrors: p.mirrors,
+            }),
+            None => doc,
+        };
+        let doc = match staged_totals {
+            Some(s) => doc.with_staging(scope::report::StagingDocument {
+                chunks: s.chunks,
+                bytes: s.bytes,
             }),
             None => doc,
         };
@@ -1319,10 +1674,13 @@ fn normalize_deprecated(list: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_stale_list, fetch_deprecated, hash_deprecated_list, normalize_deprecated,
-        reuse_from_latest,
+        build_stale_list, effective_build, effective_local_build, effective_tag, fetch_deprecated,
+        hash_deprecated_list, normalize_deprecated, resolve_staging_path, reuse_from_latest,
+        stage_work,
     };
     use crate::Biz;
+    use std::collections::HashSet;
+
     use crate::hyp::HypClient;
     use crate::retry::BackoffPolicy;
     use crate::sophon::{FetchedManifest, SophonChunkFile};
@@ -1337,6 +1695,193 @@ mod tests {
         assert!(!reuse_from_latest(Some("5.0.0"), "5.0.0", false));
         assert!(!reuse_from_latest(Some("4.9.0"), "5.0.0", true));
         assert!(!reuse_from_latest(None, "5.0.0", true));
+    }
+
+    /// The effective-* accessors are selection-aware: unselected runs read
+    /// main everywhere; a selected predownload target reads its own build
+    /// and tag, and its local build *exactly* — `None` when the target's
+    /// local leg went unserved, never main's local build borrowed across
+    /// packages (which would widen nothing and mix packages).
+    #[test]
+    fn effective_accessors_are_selection_aware() {
+        use crate::hyp::{ChunkBuild, GameBranchPackage, GameConfig, GameIdRef, HypClient};
+        use crate::repair::Meta;
+
+        fn build(id: &str, tag: &str) -> ChunkBuild {
+            ChunkBuild {
+                build_id: id.into(),
+                tag: tag.into(),
+                manifests: Vec::new(),
+            }
+        }
+        fn pkg(branch: &str, tag: &str) -> GameBranchPackage {
+            GameBranchPackage {
+                package_id: format!("pkg-{branch}"),
+                branch: branch.into(),
+                password: "pw".into(),
+                tag: tag.into(),
+                diff_tags: Vec::new(),
+            }
+        }
+        let mut meta = Meta {
+            hyp: HypClient::new_with_bases(
+                Biz::Hk4eGlobal,
+                "http://127.0.0.1:1".into(),
+                "http://127.0.0.1:1".into(),
+                BackoffPolicy::none(),
+            )
+            .expect("a loopback client is built without I/O"),
+            config: GameConfig {
+                exe_file_name: "game.exe".into(),
+                audio_pkg_scan_dir: "scan".into(),
+                audio_pkg_res_dir: "res".into(),
+                audio_pkg_cache_dir: "cache".into(),
+                default_download_mode: "chunk".into(),
+                res_category_dir: "categories".into(),
+                blacklist_dir: "blacklist".into(),
+                enable_resource_blacklist: true,
+                game: Some(GameIdRef {
+                    id: "id".into(),
+                    biz: "hk4e_global".into(),
+                }),
+            },
+            branch: pkg("main", "7.2.0"),
+            pre_download: Some(pkg("predownload", "7.3.0")),
+            target_build: None,
+            target_local_build: None,
+            target_tag: None,
+            latest: "7.2.0".into(),
+            latest_build: build("main-latest", "7.2.0"),
+            local_build: Some(build("main-local", "7.1.0")),
+            local_version: Some("7.1.0".into()),
+            ignore: HashSet::new(),
+            blacklist: HashSet::new(),
+            audio: HashSet::new(),
+            dispatch: None,
+        };
+
+        // Unselected: main everywhere.
+        assert_eq!(effective_build(&meta).build_id, "main-latest");
+        assert_eq!(effective_tag(&meta), "7.2.0");
+        assert_eq!(
+            effective_local_build(&meta).map(|b| b.build_id.as_str()),
+            Some("main-local")
+        );
+
+        // Selected, target local leg unserved: build/tag switch, and the
+        // local build is exactly `None` — main's local build must not leak.
+        meta.target_build = Some(build("target", "7.3.0"));
+        meta.target_tag = Some("7.3.0".into());
+        assert_eq!(effective_build(&meta).build_id, "target");
+        assert_eq!(effective_tag(&meta), "7.3.0");
+        assert_eq!(
+            effective_local_build(&meta).map(|b| b.build_id.as_str()),
+            None
+        );
+
+        // Selected and served under the target package: that build.
+        meta.target_local_build = Some(build("target-local", "7.1.0"));
+        assert_eq!(
+            effective_local_build(&meta).map(|b| b.build_id.as_str()),
+            Some("target-local")
+        );
+    }
+
+    /// The stage walk: missing = not locally reusable and not staged,
+    /// first occurrence per identity wins (representative and bytes),
+    /// already-staged identities count any chunk (locally reusable
+    /// included), and an unparseable digest is skipped in both lists.
+    #[test]
+    fn stage_work_collects_first_occurrences_and_staged_matches() {
+        use girpr_chunk_identity::{ChunkIdentity as CI, IdentityKey};
+        use girpr_repair_plan::{LocalChunkMap, PlannedFile, RepairPlan};
+        use std::sync::Arc;
+
+        const A: &str = "d41d8cd98f00b204e9800998ecf8427e";
+        const B: &str = "0cc175b9c0f1b6a831c399e269772661";
+        const C: &str = "900150983cd24fb0d6963f7d28e17f72";
+        fn digest_chunk(id: &str, md5: &str, compressed: i64) -> crate::sophon::SophonChunk {
+            crate::sophon::SophonChunk {
+                id: id.into(),
+                uncompressed_md5: md5.into(),
+                offset: 0,
+                compressed_size: compressed,
+                uncompressed_size: 20,
+                unknown_field6: 0,
+                compressed_md5: String::new(),
+            }
+        }
+        let a = digest_chunk("a", A, 10);
+        let b = digest_chunk("b", B, 20);
+        let c = digest_chunk("c1", C, 30);
+        let c_dup = digest_chunk("c2", C, 999);
+        let bad = digest_chunk("bad", "md5-bad", 40);
+        let key = |chunk: &crate::sophon::SophonChunk| CI::of(chunk).parse().expect("a digest");
+        let plan = RepairPlan::from_files(
+            "7.2.0",
+            vec![
+                PlannedFile {
+                    rel: "a.dat".into(),
+                    size: 60,
+                    md5: "m".into(),
+                    url_prefix: Arc::from("http://x"),
+                    chunks: vec![a.clone(), b.clone(), c.clone()],
+                },
+                PlannedFile {
+                    rel: "b.dat".into(),
+                    size: 60,
+                    md5: "m".into(),
+                    url_prefix: Arc::from("http://y"),
+                    chunks: vec![c_dup, bad],
+                },
+            ],
+        );
+        let mut local_map = LocalChunkMap::new();
+        local_map.insert(
+            "a.dat".to_string(),
+            crate::sophon::FileReuse::new(vec![crate::sophon::map::ReuseEntry {
+                md5: key(&a).digest,
+                size: 20,
+                offset: 0,
+            }]),
+        );
+        let staged: HashSet<IdentityKey> = [key(&a), key(&b)].into_iter().collect();
+
+        let totals = stage_work(&plan, &local_map, &staged);
+
+        // Only `c` is missing; the second file's later copy (different
+        // declared compressed size) does not replace the representative.
+        assert_eq!(totals.work.len(), 1);
+        assert_eq!(totals.work[0].0, key(&c));
+        assert_eq!(totals.work[0].1.chunk.id, "c1");
+        assert_eq!(totals.work[0].1.url_prefix.as_ref(), "http://x");
+        assert_eq!(totals.stage_bytes, 30);
+        // `a` counts as already-staged even though it is also locally
+        // reusable; `bad` (unparseable) is in neither list.
+        assert_eq!(totals.staged_chunks, 2);
+        assert_eq!(totals.staged_bytes_plan, 10 + 20);
+    }
+
+    /// Staging resolution anchors at the nearest existing ancestor and
+    /// applies the remainder lexically (`..` pops, `.` is skipped), so a
+    /// not-yet-created store path still has a resolved spelling.
+    #[test]
+    fn staging_resolution_anchors_at_the_nearest_existing_ancestor() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_staging_resolve", "nested");
+        let canonical = dir.canonicalize().expect("the temp dir canonicalizes");
+
+        assert_eq!(
+            resolve_staging_path(&dir.join("nope").join("store")),
+            canonical.join("nope").join("store")
+        );
+        assert_eq!(
+            resolve_staging_path(&dir.join("nope").join("..").join("store2")),
+            canonical.join("store2")
+        );
+        assert_eq!(
+            resolve_staging_path(&dir.join(".").join("store3")),
+            canonical.join("store3")
+        );
     }
 
     /// The deprecated list is normalised in place and keeps its order, while a

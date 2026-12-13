@@ -914,6 +914,7 @@ dependencies = [
  "girpr-audio",
  "girpr-audio-language",
  "girpr-chunk-cost",
+ "girpr-chunk-identity",
  "girpr-chunk-layout",
  "girpr-chunk-verify",
  "girpr-cli",
@@ -1222,6 +1223,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "girpr-chunk-cost",
+ "girpr-chunk-identity",
  "girpr-chunk-layout",
  "girpr-fetch",
  "girpr-filter",

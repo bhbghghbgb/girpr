@@ -18,6 +18,10 @@ girpr-chunk-cost = { path = "../../crates/chunk-cost" }
 # The half-open range and tiling leaf: the plan keeps its gap records and its
 # plan-time error wording, and the leaf owns the cursor arithmetic.
 girpr-chunk-layout = { path = "../../crates/chunk-layout" }
+# The owned identity key a staged set is keyed by, and the borrowed view a
+# chunk's digest parses through when the estimate asks whether a blob is
+# already in the store.
+girpr-chunk-identity = { path = "../../crates/chunk-identity" }
 girpr-fetch = { path = "../fetch" }
 girpr-filter = { path = "../../crates/filter" }
 girpr-util-path = { path = "../../crates/util-path" }

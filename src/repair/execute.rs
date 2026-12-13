@@ -45,6 +45,15 @@ pub(super) async fn execute_phase(
         recorder,
         observations,
         manifest_observations,
+        // Carried from the plan half for the execute-half staging pass.
+        // Named (and discarded) here rather than silently skipped: until
+        // that pass lands, `--stage-only` is inert in execute — a staged
+        // run reaching this half repairs normally, which is the interim
+        // this step documents rather than hides.
+        staging: _,
+        staged_set: _,
+        staging_root: _,
+        stage_work: _,
     } = phase;
     let readonly = ctx.readonly();
 

@@ -266,6 +266,21 @@ pub struct PlanTotals {
     /// Flag-only persistent totals. `None` on an unflagged run, so the `PLAN`
     /// line and `--plan-out` keep their bytes exactly.
     pub persistent: Option<PersistentPlanTotals>,
+    /// Flag-only staged totals: distinct blobs the staging store already
+    /// holds for this (filtered) plan. `None` unless `--staging-dir` was
+    /// configured, so an unflagged `PLAN` line is unchanged.
+    pub staged: Option<StagedPlanTotals>,
+}
+
+/// The flag-only staged part of a plan: what the store already holds.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StagedPlanTotals {
+    /// Distinct plan chunk identities present in the store at plan time
+    /// (first occurrence per identity, locally reusable chunks included).
+    pub chunks: u64,
+    /// Saturating Σ of the first occurrence's `compressed_size` per such
+    /// identity.
+    pub bytes: u64,
 }
 
 /// The flag-only persistent part of a plan.
@@ -318,6 +333,9 @@ impl PlanTotals {
             est_extra_bytes: disk.est_extra_bytes,
             scan_bytes,
             persistent,
+            // Set by the publisher when a staging store was configured;
+            // this constructor has no staging input of its own.
+            staged: None,
         }
     }
 }
@@ -347,13 +365,21 @@ pub fn plan_record(t: &PlanTotals) -> Record {
         .put("purge_bytes", t.purge_bytes)
         .put("max_chunk_bytes", t.max_chunk_bytes)
         .put("scoped", u64::from(t.scoped));
-    if let Some(p) = &t.persistent {
+    let rec = if let Some(p) = &t.persistent {
         rec.put("persistent_files", p.files)
             .put("persistent_bytes", p.bytes)
             .put(
                 "scan_excludes_persistent",
                 u64::from(p.scan_excludes_persistent),
             )
+    } else {
+        rec
+    };
+    // The staged group follows the persistent group, when a store was
+    // configured: what the store already holds for this target.
+    if let Some(s) = &t.staged {
+        rec.put("staged_chunks", s.chunks)
+            .put("staged_bytes", s.bytes)
     } else {
         rec
     }
@@ -376,6 +402,19 @@ pub struct PlanDocument<'a> {
     /// shape and bytes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub persistent: Option<PersistentDocument>,
+    /// The staged section, present only when `--staging-dir` was
+    /// configured. Skipped by the serializer when absent, so an
+    /// unflagged document has the old shape and bytes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub staging: Option<StagingDocument>,
+}
+
+/// The `--plan-out` staging section: the distinct blobs the store already
+/// holds for this plan, at plan time.
+#[derive(Debug, Serialize, Default, PartialEq, Eq)]
+pub struct StagingDocument {
+    pub chunks: u64,
+    pub bytes: u64,
 }
 
 /// The `--plan-out` persistent section. It is a listing: no marker,
@@ -449,6 +488,7 @@ impl<'a> PlanDocument<'a> {
         // any profile.
         Self {
             persistent: None,
+            staging: None,
             repair: plan
                 .iter()
                 .map(|(id, f)| {
@@ -488,6 +528,12 @@ impl<'a> PlanDocument<'a> {
     /// The flagged form: the same document with a persistent section.
     pub fn with_persistent(mut self, section: PersistentDocument) -> Self {
         self.persistent = Some(section);
+        self
+    }
+
+    /// The flagged form: the same document with a staging section.
+    pub fn with_staging(mut self, section: StagingDocument) -> Self {
+        self.staging = Some(section);
         self
     }
 
@@ -776,6 +822,68 @@ mod tests {
         assert_eq!(v["persistent"]["files"], 4);
         assert_eq!(v["persistent"]["assets"][0], "a.blk");
         assert_eq!(v["persistent"]["scope"], "published");
+    }
+
+    /// The staged keys are flag-only like the persistent group: absent on
+    /// an unflagged plan (both planes, document included), and appended
+    /// after that group when a store was configured.
+    #[test]
+    fn staged_totals_are_flag_only_on_the_plan_line_and_document() {
+        let plain = PlanTotals::new(&plan(), None, 60, false, &zero_disk(), None, None);
+        let line = plan_record(&plain).text();
+        assert!(!line.contains("staged"), "{line}");
+
+        let mut flagged = PlanTotals::new(
+            &plan(),
+            None,
+            60,
+            false,
+            &zero_disk(),
+            None,
+            Some(PersistentPlanTotals {
+                files: 4,
+                bytes: 128,
+                scan_excludes_persistent: true,
+                status: "published",
+                assets: vec!["a.blk".into()],
+                markers: vec!["m".into()],
+                mirrors: vec!["r".into()],
+            }),
+        );
+        flagged.staged = Some(StagedPlanTotals {
+            chunks: 7,
+            bytes: 512,
+        });
+        let rec = plan_record(&flagged);
+        assert!(
+            rec.text().ends_with(
+                "persistent_files=4 persistent_bytes=128 scan_excludes_persistent=1 \
+                 staged_chunks=7 staged_bytes=512"
+            ),
+            "{}",
+            rec.text()
+        );
+        let v: serde_json::Value = serde_json::from_str(&rec.json()).unwrap();
+        assert_eq!(v["staged_chunks"], 7);
+        assert_eq!(v["staged_bytes"], 512);
+
+        // The document: no `staging` key unflagged (byte-identical), the
+        // section present when configured.
+        let plan = plan();
+        let disk = plain_disk(&plan);
+        let unflagged =
+            serde_json::to_string(&PlanDocument::new(&plan, None, &[30, 30, 0], &disk)).unwrap();
+        assert!(!unflagged.contains("\"staging\""), "{unflagged}");
+        let doc =
+            PlanDocument::new(&plan, None, &[30, 30, 0], &disk).with_staging(StagingDocument {
+                chunks: 7,
+                bytes: 512,
+            });
+        let json = serde_json::to_string(&doc).unwrap();
+        assert!(json.contains("\"staging\""), "{json}");
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["staging"]["chunks"], 7);
+        assert_eq!(v["staging"]["bytes"], 512);
     }
 
     #[test]

@@ -154,6 +154,7 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 girpr-proto = { path = "crates/proto" }
 girpr-chunk-cost = { path = "crates/chunk-cost" }
+girpr-chunk-identity = { path = "crates/chunk-identity" }
 girpr-chunk-layout = { path = "crates/chunk-layout" }
 girpr-chunk-verify = { path = "app/chunk-verify" }
 # `clap` because `--repair-mode` names this enum.

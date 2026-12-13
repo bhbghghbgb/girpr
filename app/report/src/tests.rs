@@ -368,6 +368,10 @@ fn every_conditional_key_has_a_known_name_and_typed_rendering() {
         persistent_base_hash: None,
         resume_state: Some("reused"),
         resume_skipped: Some(12),
+        staged_hits: None,
+        staged_bytes: None,
+        trusted: None,
+        trusted_bytes: None,
     };
     let rec = summary_record(&s, 5);
     assert_eq!(
@@ -508,6 +512,66 @@ fn resume_keys_are_flag_only_and_follow_the_persistent_group() {
             "resume_skipped"
         ]
     );
+}
+
+/// The staged/trusted keys are flag-only too: absent on an unflagged run,
+/// and when present they follow the resume group in the pinned order
+/// `staged_hits`, `staged_bytes`, `trusted`, `trusted_bytes`. The atomics
+/// behind the first two are copied by `snapshot`.
+#[test]
+fn staged_and_trusted_keys_are_flag_only_after_resume_and_snapshot() {
+    let clean = Summary::default();
+    let rec = summary_record(&clean, 0);
+    for key in ["staged_hits", "staged_bytes", "trusted", "trusted_bytes"] {
+        assert!(!rec.text().contains(key), "{key} leaked: {}", rec.text());
+    }
+    let v: serde_json::Value = serde_json::from_str(&rec.json()).unwrap();
+    for key in ["staged_hits", "staged_bytes", "trusted", "trusted_bytes"] {
+        assert!(v.get(key).is_none(), "{key} leaked into an unflagged line");
+    }
+
+    let mut s = Summary {
+        total: 2,
+        ..Summary::default()
+    };
+    s.flags.resume_state = Some("reused");
+    s.flags.resume_skipped = Some(3);
+    s.flags.staged_hits = Some(2);
+    s.flags.staged_bytes = Some(150);
+    s.flags.trusted = Some(4);
+    s.flags.trusted_bytes = Some(4096);
+    let text = summary_record(&s, 0).text();
+    assert!(
+        text.ends_with(
+            "resume_state=reused resume_skipped=3 staged_hits=2 staged_bytes=150 \
+             trusted=4 trusted_bytes=4096"
+        ),
+        "{text}"
+    );
+    let keys: Vec<&str> = conditional_extras(&s).iter().map(Extra::key).collect();
+    assert_eq!(
+        &keys[keys.len() - 4..],
+        &["staged_hits", "staged_bytes", "trusted", "trusted_bytes"]
+    );
+    let v: serde_json::Value = serde_json::from_str(&summary_record(&s, 0).json()).unwrap();
+    assert_eq!(v["staged_hits"], 2);
+    assert_eq!(v["staged_bytes"], 150);
+    assert_eq!(v["trusted"], 4);
+    assert_eq!(v["trusted_bytes"], 4096);
+
+    // The hit counter adds both halves; the bytes-only tally adds just its
+    // own. A snapshot copies both, and later stores to the source do not
+    // reach it.
+    let t = Summary::default();
+    t.add_staged_hit(100);
+    t.add_staged_hit(50);
+    t.add_staged_bytes(25);
+    let snap = t.snapshot();
+    assert_eq!(snap.staged_hits.load(Ordering::Relaxed), 2);
+    assert_eq!(snap.staged_bytes.load(Ordering::Relaxed), 175);
+    t.add_staged_hit(1000);
+    assert_eq!(snap.staged_hits.load(Ordering::Relaxed), 2);
+    assert_eq!(snap.staged_bytes.load(Ordering::Relaxed), 175);
 }
 
 /// `local_manifest` is about the run, not a verdict on it, so it must not

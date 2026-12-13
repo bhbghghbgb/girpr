@@ -74,8 +74,11 @@ pub use phases::metadata::Meta;
 // execute-half helpers through this module, as they did when they lived here.
 use execute::{install_run_limits, note_failed, spawn_blocking_traced};
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
+
+use girpr_chunk_identity::IdentityKey;
 
 // The plan values and their pure decisions live in an acyclic leaf. This module
 // keeps only the I/O, fetch, walk and publish policies that consume them.
@@ -179,6 +182,30 @@ struct PlanPhase {
     /// same already-fetched values. The store records them and the recorder
     /// uses the owners map to tag each row; no new network request is made.
     manifest_observations: session::ManifestObservations,
+    /// The staging store at its plan-phase resolved root, when
+    /// `--staging-dir` was configured. Carried for the execute-half staging
+    /// pass (a later step): this commit's execute half still does not
+    /// branch on `--stage-only`, so the field is not read there yet.
+    #[allow(dead_code)] // consumed by the execute-half staging pass (step 4b)
+    staging: Option<Arc<girpr_staging::StagingStore>>,
+    /// The store's plan-time enumeration: every blob identity the tree
+    /// spelled when the plan was built. Empty when no store is configured.
+    /// Carried for the execute half (step 4b), unread this commit.
+    #[allow(dead_code)] // consumed by the execute-half staging pass (step 4b)
+    staged_set: Arc<HashSet<IdentityKey>>,
+    /// The staging root as the plan phase resolved it (canonical, or
+    /// nearest existing ancestor plus lexical remainder) — the spelling
+    /// the store was opened at, carried so the execute half re-checks
+    /// overlap against this resolution instead of re-deriving it from the
+    /// user's spelling in `ctx`. `None` when unconfigured.
+    #[allow(dead_code)] // consumed by the execute-half staging pass (step 4b)
+    staging_root: Option<PathBuf>,
+    /// The stage work list and its totals, walked from the filtered plan
+    /// at plan time (distinct missing blobs, first representative wins).
+    /// Empty when no store is configured. Carried for the execute half
+    /// (step 4b), unread this commit.
+    #[allow(dead_code)] // consumed by the execute-half staging pass (step 4b)
+    stage_work: plan::StageWorkTotals,
 }
 
 /// How [`plan::plan_phase`] ends.

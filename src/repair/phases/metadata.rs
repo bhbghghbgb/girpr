@@ -39,9 +39,9 @@ pub struct Meta {
     pub branch: GameBranchPackage,
     /// `getGameBranches` `pre_download` package, when the branch publishes
     /// one. Retained for the `--predownload` stage target; resolving that
-    /// target is this phase's last step, and every non-predownload run
-    /// simply carries it unused.
-    #[allow(dead_code)] // consumed in step 4 (stage-target consumption)
+    /// target is this phase's last step, and the plan phase's `REPORT`
+    /// provenance names it when the target was selected. Every
+    /// non-predownload run simply carries it unread.
     pub pre_download: Option<GameBranchPackage>,
     /// `getBuild(pre_download)` when this run selected the predownload
     /// stage target (`--stage-only --predownload`); `None` on every other
