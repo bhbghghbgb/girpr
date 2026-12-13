@@ -98,6 +98,18 @@ failure-output = "final"
 # killed at ten minutes is a hang, not a slow suite mistaken for one.
 slow-timeout = { period = "60s", terminate-after = 10 }
 
+# How many test processes run at once. Most of a test's wall time is
+# waiting — on process start, on loopback replies, on file I/O and on
+# timers — rather than using a core, so capping concurrency at the core
+# count leaves processors idle while waiting tests hold the slots.
+# Running more tests at once than there are cores overlaps those waits
+# and shortens the gate; the count stays clear of the level where the
+# processors themselves become the bottleneck and the latency-sensitive
+# cases are starved by their neighbours. A fixed count also keeps the
+# gate's concurrency the same on every run instead of drifting with the
+# host that happens to run it.
+test-threads = 8
+
 # The two non-UTF8 audio-cache cases: host-dependent skip on stderr, then pass.
 [[profile.default.overrides]]
 filter = """
