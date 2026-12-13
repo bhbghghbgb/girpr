@@ -8,7 +8,9 @@
 //! fingerprint/target comparisons and the stat-guard helpers. This root pins
 //! the *process-level* behaviour: what a run writes, what a later run skips,
 //! which warning a discard emits, and that the record stays inside the
-//! single-writer lock for its whole lifetime.
+//! single-writer lock for its whole lifetime. Most in-process runs here
+//! commit without syncing (see `relaxed_ctx`); the spawned-binary cases
+//! and the marked durable witnesses commit at production durability.
 
 // Tests assert with `unwrap`/`expect`; the lint is for code a user runs.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -26,10 +28,10 @@ use common::{
     field, logs_of, read_game_file, run, run_binary, set_mtime, stamp_ago, temp_dir,
     write_game_file,
 };
-use girpr::RunExit;
 use girpr::test_support::{
     DispatchInfo, ManifestKind, persistent_dispatch, persistent_override, summary_record,
 };
+use girpr::{RunCtx, RunExit};
 use girpr_fast_resume::{
     CONFIG_REVISION, MetaRows, STATE_VERSION, StateDb, VerifiedRow, lock_sidecar_path, state_path,
 };
@@ -82,6 +84,20 @@ fn edit_meta(dir: &Path, edit: impl FnOnce(&mut MetaRows)) {
 /// session that really ran for two seconds after its last file gate.
 fn age_session(dir: &Path) {
     edit_meta(dir, |m| m.session_end_ns += 120_000_000_000);
+}
+
+/// A run context whose fast-resume commits are not durable. The record
+/// is rebuilt on every run and no case here exercises a crash, so the
+/// sync each commit would otherwise pay buys nothing; the rows, the
+/// batching and the pinned store are exactly as production writes them.
+/// Spawned-binary cases inherit none of this — the binary always
+/// commits durably — and the cases that must keep proving the durable
+/// path in-process build their contexts with `common::ctx_for` instead
+/// and say so where they do.
+fn relaxed_ctx(game_dir: PathBuf, mock: &MockServer, jobs: usize) -> RunCtx {
+    let mut ctx = common::ctx_for(game_dir, mock, jobs);
+    ctx.fast_resume_durability_relaxed = true;
+    ctx
 }
 
 fn recorded_rows(dir: &Path) -> Vec<(String, VerifiedRow)> {
@@ -229,7 +245,7 @@ async fn a_reused_session_scans_fewer_bytes_than_a_fresh_one() {
     let fresh_scan = field(plan_line(&out), PLAN_SCAN_BYTES_KEY);
     assert!(fresh_scan > 0);
 
-    let mut seed = common::ctx_for(reuse.to_path_buf(), &mock, 1);
+    let mut seed = relaxed_ctx(reuse.to_path_buf(), &mock, 1);
     seed.fast_resume = true;
     seed.scan = true;
     let (_, code) = run(seed).await.expect("seed");
@@ -273,14 +289,14 @@ async fn an_unflagged_run_discards_the_record_and_keeps_the_summary_line() {
         .unwrap();
     }
 
-    let mut seed = common::ctx_for(with_record.to_path_buf(), &mock, 1);
+    let mut seed = relaxed_ctx(with_record.to_path_buf(), &mock, 1);
     seed.fast_resume = true;
     let (_, code) = run(seed).await.expect("the seed run records");
     assert_eq!(code, RunExit::Success);
     assert!(state(&with_record).is_file());
     assert!(sidecar(&with_record).is_file());
 
-    let (result, logs) = logs_of(run(common::ctx_for(with_record.to_path_buf(), &mock, 1))).await;
+    let (result, logs) = logs_of(run(relaxed_ctx(with_record.to_path_buf(), &mock, 1))).await;
     let (s1, c1) = result.expect("an unflagged run still succeeds");
     assert_eq!(c1, RunExit::Success);
     assert!(
@@ -292,7 +308,7 @@ async fn an_unflagged_run_discards_the_record_and_keeps_the_summary_line() {
     assert!(s1.flags.resume_state.is_none());
     assert!(s1.flags.resume_skipped.is_none());
 
-    let (s2, c2) = run(common::ctx_for(without_record.to_path_buf(), &mock, 1))
+    let (s2, c2) = run(relaxed_ctx(without_record.to_path_buf(), &mock, 1))
         .await
         .expect("the same run without a prior record");
     assert_eq!(c2, RunExit::Success);
@@ -318,7 +334,7 @@ async fn a_plain_run_keeps_the_record_on_a_fatal_error_and_deletes_it_on_success
     for f in &fx.files {
         write_old(&dir, &f.rel, &f.data);
     }
-    let mut seed = common::ctx_for(dir.to_path_buf(), &seed_mock, 1);
+    let mut seed = relaxed_ctx(dir.to_path_buf(), &seed_mock, 1);
     seed.fast_resume = true;
     let (_, code) = run(seed).await.expect("the seed run records");
     assert_eq!(code, RunExit::Success);
@@ -335,7 +351,7 @@ async fn a_plain_run_keeps_the_record_on_a_fatal_error_and_deletes_it_on_success
         },
     )
     .await;
-    let err = run(common::ctx_for(dir.to_path_buf(), &failing, 1))
+    let err = run(relaxed_ctx(dir.to_path_buf(), &failing, 1))
         .await
         .expect_err("a failed metadata phase is fatal");
     assert_eq!(err.exit_code, RunExit::Metadata);
@@ -348,7 +364,7 @@ async fn a_plain_run_keeps_the_record_on_a_fatal_error_and_deletes_it_on_success
 
     // A successful plain run performs the pending discard and warns.
     let ok_mock = MockServer::start(fx.clone(), MockOpts::default()).await;
-    let (result, logs) = logs_of(run(common::ctx_for(dir.to_path_buf(), &ok_mock, 1))).await;
+    let (result, logs) = logs_of(run(relaxed_ctx(dir.to_path_buf(), &ok_mock, 1))).await;
     let (_, code) = result.expect("a plain run still succeeds");
     assert_eq!(code, RunExit::Success);
     assert!(logs.contains("discarded the fast-resume record"), "{logs}");
@@ -370,13 +386,16 @@ async fn a_config_mismatch_exits_one_and_keeps_the_record_bytes() {
         write_old(&dir, &f.rel, &f.data);
     }
 
+    // Durable witness: this seed keeps the context default (no
+    // relaxation), so the fresh file's table creation and the pinned
+    // store both commit at production durability, as a shipped run's do.
     let mut seed = common::ctx_for(dir.to_path_buf(), &mock, 1);
     seed.fast_resume = true;
     let (_, code) = run(seed).await.expect("the seed run records");
     assert_eq!(code, RunExit::Success);
     let before = std::fs::read(state(&dir)).expect("record bytes");
 
-    let mut mismatched = common::ctx_for(dir.to_path_buf(), &mock, 1);
+    let mut mismatched = relaxed_ctx(dir.to_path_buf(), &mock, 1);
     mismatched.fast_resume = true;
     mismatched.limits.files = Some(1);
     mismatched.scan = true;
@@ -413,7 +432,7 @@ async fn bumped_state_or_config_revision_discards_with_a_warning() {
         for f in &fx.files {
             write_old(&dir, &f.rel, &f.data);
         }
-        let mut seed = common::ctx_for(dir.to_path_buf(), &mock, 1);
+        let mut seed = relaxed_ctx(dir.to_path_buf(), &mock, 1);
         seed.fast_resume = true;
         let (_, code) = run(seed).await.expect("seed");
         assert_eq!(code, RunExit::Success);
@@ -426,7 +445,7 @@ async fn bumped_state_or_config_revision_discards_with_a_warning() {
             }
         });
 
-        let mut resumed = common::ctx_for(dir.to_path_buf(), &mock, 1);
+        let mut resumed = relaxed_ctx(dir.to_path_buf(), &mock, 1);
         resumed.fast_resume = true;
         let (result, logs) = logs_of(run(resumed)).await;
         let (summary, code) = result.expect("the bump runs fresh");
@@ -465,7 +484,7 @@ async fn a_garbage_record_discards_under_fast_resume_and_errors_under_resume() {
     for f in &fx.files {
         write_old(&fast_dir, &f.rel, &f.data);
     }
-    let mut seed = common::ctx_for(fast_dir.to_path_buf(), &mock, 1);
+    let mut seed = relaxed_ctx(fast_dir.to_path_buf(), &mock, 1);
     seed.fast_resume = true;
     let (_, code) = run(seed).await.expect("seed");
     assert_eq!(code, RunExit::Success);
@@ -499,7 +518,7 @@ async fn a_garbage_record_discards_under_fast_resume_and_errors_under_resume() {
     for f in &fx.files {
         write_old(&resume_dir, &f.rel, &f.data);
     }
-    let mut seed = common::ctx_for(resume_dir.to_path_buf(), &mock, 1);
+    let mut seed = relaxed_ctx(resume_dir.to_path_buf(), &mock, 1);
     seed.fast_resume = true;
     let (_, code) = run(seed).await.expect("seed");
     assert_eq!(code, RunExit::Success);
@@ -537,7 +556,7 @@ async fn a_check_only_probe_creates_no_sidecar() {
     for f in &fx.files {
         write_old(&dir, &f.rel, &f.data);
     }
-    let mut seed = common::ctx_for(dir.to_path_buf(), &mock, 1);
+    let mut seed = relaxed_ctx(dir.to_path_buf(), &mock, 1);
     seed.fast_resume = true;
     let (_, code) = run(seed).await.expect("seed");
     assert_eq!(code, RunExit::Success);
@@ -593,7 +612,7 @@ async fn a_rolled_live_target_discards_and_repatches_under_both_opt_ins() {
             let dir = temp_dir(tag);
 
             let mock1 = MockServer::start(base.clone(), MockOpts::default()).await;
-            let mut seed = common::ctx_for(dir.to_path_buf(), &mock1, 1);
+            let mut seed = relaxed_ctx(dir.to_path_buf(), &mock1, 1);
             seed.fast_resume = true;
             let (_, code) = run(seed).await.expect("the seed run patches and records");
             assert_eq!(code, RunExit::Success);
@@ -623,7 +642,7 @@ async fn a_rolled_live_target_discards_and_repatches_under_both_opt_ins() {
             };
             let mock2 = MockServer::start(changed_fx, opts).await;
 
-            let mut ctx = common::ctx_for(dir.to_path_buf(), &mock2, 1);
+            let mut ctx = relaxed_ctx(dir.to_path_buf(), &mock2, 1);
             match mode {
                 OptIn::Fast => ctx.fast_resume = true,
                 OptIn::Resume => ctx.resume = true,
@@ -701,7 +720,7 @@ async fn a_rolled_live_target_discards_and_repatches_under_both_opt_ins() {
                         "{tag}: the new target is recorded"
                     );
                     age_session(&dir);
-                    let mut again = common::ctx_for(dir.to_path_buf(), &mock2, 1);
+                    let mut again = relaxed_ctx(dir.to_path_buf(), &mock2, 1);
                     again.fast_resume = true;
                     let (summary, code) = run(again).await.expect("the fresh record is reusable");
                     assert_eq!(code, RunExit::Success, "{tag}");
@@ -808,6 +827,10 @@ async fn a_chunk_manifest_identity_change_drops_only_its_own_rows() {
     write_old(&dir, "game/vo_en.pkg", &vo);
 
     let mock1 = MockServer::start(base.clone(), MockOpts::default()).await;
+    // Durable witness: both runs in this case keep the context default
+    // (no relaxation), so the seed's fresh-file creation and pinned
+    // store, and the resumed run's pinned update of the existing
+    // record, commit at production durability.
     let mut seed = common::ctx_for(dir.to_path_buf(), &mock1, 1);
     seed.fast_resume = true;
     let (_, code) = run(seed).await.expect("the seed run records three rows");
@@ -840,6 +863,7 @@ async fn a_chunk_manifest_identity_change_drops_only_its_own_rows() {
     let mut rolled = base.clone();
     rolled.manifest_id = "manifest_test_game_rolled".to_string();
     let mock2 = MockServer::start(rolled, MockOpts::default()).await;
+    // Still the durable witness above: no relaxation on this run either.
     let mut second = common::ctx_for(dir.to_path_buf(), &mock2, 1);
     second.resume = true;
     let (result, logs) = logs_of(run(second)).await;
@@ -992,7 +1016,7 @@ async fn a_failed_file_leaves_a_partial_record_that_resume_finishes() {
         write_old(&dir, &f.rel, &f.data);
     }
 
-    let mut first = common::ctx_for(dir.to_path_buf(), &mock1, 1);
+    let mut first = relaxed_ctx(dir.to_path_buf(), &mock1, 1);
     first.fast_resume = true;
     let (_, code) = run(first).await.expect("a failed file is an exit code");
     assert_eq!(code, RunExit::Write, "one file failed its final gate");
@@ -1008,7 +1032,7 @@ async fn a_failed_file_leaves_a_partial_record_that_resume_finishes() {
     // scoped rule and foo is re-verified rather than skipped by the stat guard.
     let clean = build_fixture();
     let mock2 = MockServer::start(clean.clone(), MockOpts::default()).await;
-    let mut second = common::ctx_for(dir.to_path_buf(), &mock2, 1);
+    let mut second = relaxed_ctx(dir.to_path_buf(), &mock2, 1);
     second.resume = true;
     let (summary, code) = run(second).await.expect("the partial run resumes");
     assert_eq!(code, RunExit::Success);
@@ -1039,7 +1063,7 @@ async fn a_runtime_ceiling_leaves_a_partial_record_that_resume_finishes() {
     // ceiling lets foo be repaired and recorded, then stops bar before its
     // first write. Neither write is pre-flight checked, so this is a runtime
     // exit 5 rather than a plan refusal.
-    let mut first = common::ctx_for(dir.to_path_buf(), &mock, 1);
+    let mut first = relaxed_ctx(dir.to_path_buf(), &mock, 1);
     first.fast_resume = true;
     first.limits.write_bytes = Some(128);
     let (summary, code) = run(first).await.expect("a ceiling is an exit code");
@@ -1069,7 +1093,7 @@ async fn a_runtime_ceiling_leaves_a_partial_record_that_resume_finishes() {
 
     // --resume takes the ceiling from the record: the same limit now fits the
     // one remaining file because the recorded one is skipped without a write.
-    let mut second = common::ctx_for(dir.to_path_buf(), &mock, 1);
+    let mut second = relaxed_ctx(dir.to_path_buf(), &mock, 1);
     second.resume = true;
     second.limits.write_bytes = Some(128);
     let (summary, code) = run(second).await.expect("the partial run resumes");
@@ -1135,7 +1159,7 @@ async fn with_persistent_record_round_trips_and_skips_the_hotfix() {
     write_old(&dir, HOTFIX_REL, HOTFIX_A);
 
     let info = single_asset_dispatch(&manifests, hotfix.base());
-    let mut first = common::ctx_for(dir.to_path_buf(), &mock, 1);
+    let mut first = relaxed_ctx(dir.to_path_buf(), &mock, 1);
     first.with_persistent = true;
     first.persistent_dispatch_override = Some(persistent_override(info.clone()));
     first.fast_resume = true;
@@ -1150,7 +1174,7 @@ async fn with_persistent_record_round_trips_and_skips_the_hotfix() {
 
     age_session(&dir);
 
-    let mut second = common::ctx_for(dir.to_path_buf(), &mock, 1);
+    let mut second = relaxed_ctx(dir.to_path_buf(), &mock, 1);
     second.with_persistent = true;
     second.persistent_dispatch_override = Some(persistent_override(info));
     second.resume = true;
@@ -1185,7 +1209,7 @@ async fn a_persistent_identity_change_drops_only_persistent_rows() {
     write_old(&dir, HOTFIX_REL, HOTFIX_A);
 
     let info = single_asset_dispatch(&manifests, hotfix.base());
-    let mut seed = common::ctx_for(dir.to_path_buf(), &mock, 1);
+    let mut seed = relaxed_ctx(dir.to_path_buf(), &mock, 1);
     seed.with_persistent = true;
     seed.persistent_dispatch_override = Some(persistent_override(info.clone()));
     seed.fast_resume = true;
@@ -1207,7 +1231,7 @@ async fn a_persistent_identity_change_drops_only_persistent_rows() {
 
     let mut rolled_info = info.clone();
     rolled_info.res_revision += 1; // identity only: same served NDJSON and MD5
-    let mut second = common::ctx_for(dir.to_path_buf(), &mock, 1);
+    let mut second = relaxed_ctx(dir.to_path_buf(), &mock, 1);
     second.with_persistent = true;
     second.persistent_dispatch_override = Some(persistent_override(rolled_info));
     second.resume = true;
@@ -1255,7 +1279,7 @@ async fn purge_flags_keep_the_database_and_its_lock_sidecar() {
         for f in &fx.files {
             write_old(&dir, &f.rel, &f.data);
         }
-        let mut seed = common::ctx_for(dir.to_path_buf(), &mock, 1);
+        let mut seed = relaxed_ctx(dir.to_path_buf(), &mock, 1);
         seed.fast_resume = true;
         seed.purge_before = before;
         seed.purge_after = after;
@@ -1263,7 +1287,7 @@ async fn purge_flags_keep_the_database_and_its_lock_sidecar() {
         assert_eq!(code, RunExit::Success);
 
         write_game_file(&dir, "stray/orphan.dat", &[0x5Au8; 64]);
-        let mut purge = common::ctx_for(dir.to_path_buf(), &mock, 1);
+        let mut purge = relaxed_ctx(dir.to_path_buf(), &mock, 1);
         purge.fast_resume = true;
         purge.purge_before = before;
         purge.purge_after = after;
@@ -1291,14 +1315,14 @@ async fn purge_flags_keep_the_database_and_its_lock_sidecar() {
     for f in &fx.files {
         write_old(&dir, &f.rel, &f.data);
     }
-    let mut seed = common::ctx_for(dir.to_path_buf(), &mock, 1);
+    let mut seed = relaxed_ctx(dir.to_path_buf(), &mock, 1);
     seed.fast_resume = true;
     let (_, code) = run(seed).await.expect("seed");
     assert_eq!(code, RunExit::Success);
     edit_meta(&dir, |m| m.fingerprint.purge_only = true);
     write_game_file(&dir, "stray/orphan.dat", &[0x5Bu8; 64]);
 
-    let mut purge = common::ctx_for(dir.to_path_buf(), &mock, 1);
+    let mut purge = relaxed_ctx(dir.to_path_buf(), &mock, 1);
     purge.fast_resume = true;
     purge.purge_only = true;
     let (summary, code) = run(purge).await.expect("the purge-only run");
@@ -1326,7 +1350,7 @@ async fn a_run_while_the_install_lock_is_held_refuses_without_consuming_the_reco
         write_old(&dir, &f.rel, &f.data);
     }
 
-    let mut seed = common::ctx_for(dir.to_path_buf(), &mock, 1);
+    let mut seed = relaxed_ctx(dir.to_path_buf(), &mock, 1);
     seed.fast_resume = true;
     let (_, code) = run(seed).await.expect("seed");
     assert_eq!(code, RunExit::Success);
@@ -1336,7 +1360,7 @@ async fn a_run_while_the_install_lock_is_held_refuses_without_consuming_the_reco
     // different lock, so prepare() can still read the record — the refusal has
     // to come from execute_phase, with the store never reached.
     let held = Lock::acquire(&dir).expect("the test holds the install lock");
-    let mut second = common::ctx_for(dir.to_path_buf(), &mock, 1);
+    let mut second = relaxed_ctx(dir.to_path_buf(), &mock, 1);
     second.fast_resume = true;
     let err = run(second).await.expect_err("a second run is refused");
     assert_eq!(
@@ -1369,7 +1393,7 @@ async fn the_stat_guard_drops_rows_for_changed_size_changed_mtime_and_missing_fi
         for f in &fx.files {
             write_old(&dir, &f.rel, &f.data);
         }
-        let mut seed = common::ctx_for(dir.to_path_buf(), &mock, 1);
+        let mut seed = relaxed_ctx(dir.to_path_buf(), &mock, 1);
         seed.fast_resume = true;
         let (_, code) = run(seed).await.expect("seed");
         assert_eq!(code, RunExit::Success);
@@ -1398,7 +1422,7 @@ async fn the_stat_guard_drops_rows_for_changed_size_changed_mtime_and_missing_fi
             other => panic!("unknown case {other}"),
         }
 
-        let mut second = common::ctx_for(dir.to_path_buf(), &mock, 1);
+        let mut second = relaxed_ctx(dir.to_path_buf(), &mock, 1);
         second.fast_resume = true;
         let (summary, code) = run(second)
             .await
