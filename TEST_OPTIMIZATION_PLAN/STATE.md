@@ -40,7 +40,7 @@ the end.
 | 8 | [T08](tasks/T08-fixture-writer-parents.md) | skipped | measured: correct prototype's suite delta inside noise; expected saving milliseconds per full gate |
 | 9 | [T09](tasks/T09-girsync-test-roots-merge.md) | done | experiment: timing decides |
 | 10 | [T10](tasks/T10-gircap-test-roots-merge.md) | done | experiment: timing decides |
-| 11 | [T11](tasks/T11-nextest-parallelism.md) | todo | experiment: do not pin blind |
+| 11 | [T11](tasks/T11-nextest-parallelism.md) | pending review | experiment: do not pin blind |
 | 12 | [T12](tasks/T12-paused-clock-deadlines.md) | todo | experiment: proof run per case |
 | 13 | [T13](tasks/T13-fast-resume-test-seam.md) | todo | experiment/design choice |
 | 14 | [T14](tasks/T14-bench-fixture-reuse.md) | todo | low priority; hand-run only |
@@ -77,10 +77,13 @@ the end.
 
 ## Flaky tests
 
-None recorded. Entries: test name, symptom, reproduction evidence,
-investigation outcome. Pre-existing flakiness is fixed independently
-(see ORCHESTRATION.md) — record it here when found, do not silently
-retry past it.
+Entries: test name, symptom, reproduction evidence, investigation
+outcome. Pre-existing flakiness is fixed independently (see
+ORCHESTRATION.md) — record it here when found, do not silently retry
+past it.
+
+- `repair_machinery::a_file_that_grows_writes_only_the_growth` and `repair_machinery::a_refused_reservation_is_not_the_same_thing_as_staging_nothing`: config.ini publish fails with access-denied at the atomic-writer rename; each passes isolated, no recurrence in later measurement runs at any setting. Investigation pending.
+- `persistent::tests::a_stalled_hotfix_body_times_out_and_is_retried` (girpr-fetch): consumed fewer stalls than expected under the highest candidate concurrency; the case uses a real short idle deadline, a load-sensitive signature. No failure at the landed pin during measurement. Investigation pending.
 
 ## Follow-ups
 
@@ -123,6 +126,9 @@ and at any time run-away is suspected.
 
 - [follow-up] Reuse the identical lib-touch timing method (samples per side plus peak-memory sampling) for the later capture root-count task (from: T09; disposition: accepted — method separated the sides despite HDD variance; retain alternated ordering)
 - [follow-up] Use firmer per-process peak accounting if a future root merge is larger than this one (from: T09; disposition: deferred — warranted only if a future merge is materially larger or peaks approach host limits)
+
+- [follow-up] Re-measure the parallelism pin if host core count or the suite wait profile changes materially (from: T11; disposition: unevaluated)
+- [follow-up] Peak-memory accounting at the pin only if resource symptoms appear (from: T11; disposition: unevaluated)
 
 ## Persistent notes
 
