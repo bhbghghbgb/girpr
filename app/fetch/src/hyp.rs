@@ -1056,7 +1056,7 @@ mod tests {
     /// transport-class, so it is retried with the zero-wait test policy and
     /// finally reported with the deadline in the error, not as a parse failure
     /// or a silent success.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn both_json_paths_time_out_a_stalled_body() {
         let deadline = Duration::from_millis(20);
         let (uri, hits) = stalled_body_origin().await;
