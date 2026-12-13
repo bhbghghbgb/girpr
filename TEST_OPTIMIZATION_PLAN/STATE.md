@@ -39,7 +39,7 @@ the end.
 | 7 | [T07](tasks/T07-tempdir-root-and-drop.md) | done |  |
 | 8 | [T08](tasks/T08-fixture-writer-parents.md) | skipped | measured: correct prototype's suite delta inside noise; expected saving milliseconds per full gate |
 | 9 | [T09](tasks/T09-girsync-test-roots-merge.md) | done | experiment: timing decides |
-| 10 | [T10](tasks/T10-gircap-test-roots-merge.md) | todo | experiment: timing decides |
+| 10 | [T10](tasks/T10-gircap-test-roots-merge.md) | pending review | experiment: timing decides |
 | 11 | [T11](tasks/T11-nextest-parallelism.md) | todo | experiment: do not pin blind |
 | 12 | [T12](tasks/T12-paused-clock-deadlines.md) | todo | experiment: proof run per case |
 | 13 | [T13](tasks/T13-fast-resume-test-seam.md) | todo | experiment/design choice |
