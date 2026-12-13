@@ -44,7 +44,7 @@ the end.
 | 12 | [T12](tasks/T12-paused-clock-deadlines.md) | done | experiment: proof run per case |
 | 13 | [T13](tasks/T13-fast-resume-test-seam.md) | done | experiment/design choice |
 | 14 | [T14](tasks/T14-bench-fixture-reuse.md) | done | low priority; hand-run only |
-| 15 | [T15](tasks/T15-trycmd-removal.md) | pending review | low priority |
+| 15 | [T15](tasks/T15-trycmd-removal.md) | done | low priority |
 | 16 | [T16](tasks/T16-mock-stack-unification.md) | todo | conditional; likely skip/defer unless forced |
 
 ## Review checkpoints
@@ -64,7 +64,7 @@ the end.
 | 11 — paused-clock deadlines | T12 | done |
 | 12 — fast-resume seam design (alone) | T13 | done |
 | 13 — bench fixture reuse | T14 | done |
-| 14 — trycmd removal | T15 | todo |
+| 14 — trycmd removal | T15 | done |
 | 15 — mock unification disposition + final review | T16 | todo |
 
 ## Warnings sweeps
@@ -145,6 +145,9 @@ and at any time run-away is suspected.
 
 - [follow-up] Re-save criterion baselines from before the bench fixture change if they are still used; they are not comparable to post-change numbers (from: CP13; disposition: unevaluated)
 - [follow-up] A cold-read bench variant only if cold-cache cost becomes an actual question (from: CP13; disposition: unevaluated)
+
+- [follow-up] Pin no-color rendering in the test-only long-help render helper so the pin stays deterministic under a tty or forced-color environment (from: CP14; disposition: unevaluated)
+- [follow-up] Tidy the help-render length-mismatch diagnostic wording for trailing-newline-only differences (from: CP14; disposition: unevaluated)
 
 ## Persistent notes
 
