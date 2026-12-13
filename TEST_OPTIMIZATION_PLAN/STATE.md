@@ -43,7 +43,7 @@ the end.
 | 11 | [T11](tasks/T11-nextest-parallelism.md) | done | experiment: do not pin blind |
 | 12 | [T12](tasks/T12-paused-clock-deadlines.md) | done | experiment: proof run per case |
 | 13 | [T13](tasks/T13-fast-resume-test-seam.md) | done | experiment/design choice |
-| 14 | [T14](tasks/T14-bench-fixture-reuse.md) | todo | low priority; hand-run only |
+| 14 | [T14](tasks/T14-bench-fixture-reuse.md) | pending review | low priority; hand-run only |
 | 15 | [T15](tasks/T15-trycmd-removal.md) | todo | low priority |
 | 16 | [T16](tasks/T16-mock-stack-unification.md) | todo | conditional; likely skip/defer unless forced |
 
