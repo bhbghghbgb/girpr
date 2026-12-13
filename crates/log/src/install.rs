@@ -743,9 +743,11 @@ mod tests {
     /// Dropping the guard waits for the worker to drain, however long the
     /// writer takes: the drop cannot return while the writer is blocked,
     /// and once the writer proceeds the whole queued tail has landed.
-    /// The gate makes "however long" deterministic — no sleeps in the
-    /// drain, and the not-returned check cannot pass early under load,
-    /// because the worker is parked in its first write until released.
+    /// The gate parks the worker in its first write until released, so the
+    /// drop structurally cannot return early, however loaded the host is —
+    /// the timed check below cannot false-fail. Its window is the
+    /// detection bound: held shut well past a second, it fails for a guard
+    /// that abandons the drain after a bounded wait instead of joining.
     #[test]
     fn dropping_the_guard_waits_for_a_blocked_writer_to_drain() {
         use std::sync::{Arc, Condvar, Mutex, mpsc};
@@ -804,7 +806,7 @@ mod tests {
         });
         assert!(
             matches!(
-                done_rx.recv_timeout(Duration::from_millis(250)),
+                done_rx.recv_timeout(Duration::from_secs(2)),
                 Err(mpsc::RecvTimeoutError::Timeout)
             ),
             "the guard drop returned while the writer was still blocked"
