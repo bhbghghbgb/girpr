@@ -37,7 +37,7 @@ the end.
 | 5 | [T05](tasks/T05-fixture-redb-durability.md) | done |  |
 | 6 | [T06](tasks/T06-target-copy-cleanup-wiring.md) | done |  |
 | 7 | [T07](tasks/T07-tempdir-root-and-drop.md) | pending review |  |
-| 8 | [T08](tasks/T08-fixture-writer-parents.md) | todo | measure first; may skip |
+| 8 | [T08](tasks/T08-fixture-writer-parents.md) | skipped | measured: correct prototype's suite delta inside noise; expected saving milliseconds per full gate |
 | 9 | [T09](tasks/T09-girsync-test-roots-merge.md) | todo | experiment: timing decides |
 | 10 | [T10](tasks/T10-gircap-test-roots-merge.md) | todo | experiment: timing decides |
 | 11 | [T11](tasks/T11-nextest-parallelism.md) | todo | experiment: do not pin blind |
@@ -118,6 +118,8 @@ and at any time run-away is suspected.
 - [follow-up] Revisit cleanup cadence frequency if its per-gate walk cost is judged too high (from: T06; disposition: deferred — walk cost share of full-gate time unmeasured; revisit only if shown material)
 
 - [follow-up] Drop the non-owned-tree drop probe in arms where a removal reports success or both report not-found (from: T07; disposition: unevaluated)
+
+- [follow-up] Revisit a builder-scoped parent cache only if a future fixture builder writes hundreds of files into one directory per test (from: T08; disposition: unevaluated)
 
 ## Persistent notes
 
