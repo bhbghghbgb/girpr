@@ -6,7 +6,9 @@ use tracing::{debug, info, trace, warn};
 
 use girsync_leaves::heartbeat::Heartbeat;
 
-use crate::util::{check_mixed_case_keys, elapsed_s, is_cache_rel, mtime_ns_of, slash_rel};
+use crate::util::{
+    check_mixed_case_keys, elapsed_s, is_cache_rel, mtime_ns_of_modified, slash_rel,
+};
 
 /// The production heartbeat period: how many entries the walk pushes between
 /// two `scan progress: walk` events.
@@ -218,7 +220,7 @@ pub fn walk_live_with(
                         rel,
                         is_dir: false,
                         size: meta.len(),
-                        mtime_ns: mtime_ns_of(&meta),
+                        mtime_ns: mtime_ns_of_modified(meta.modified()),
                         is_link,
                     });
                 } else {
@@ -276,6 +278,7 @@ pub fn check_mixed_case(live: &[LiveEnt], label: &str, case_sensitive: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::mtime_ns_of;
 
     /// The production heartbeat period is the default: the walk uses 2,000
     /// entries unless a caller injects a period on its scan mode, so a small

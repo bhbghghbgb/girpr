@@ -399,11 +399,12 @@ impl StateDb {
 
     /// Open a record for writing like [`open_create`](Self::open_create),
     /// resolving the table-creation commit's durability from `relaxed`
-    /// through [`durability_for`]: a test-support build asked to relax
-    /// creates the tables without syncing, which is what a suite
-    /// arranging a record it is about to fill wants. The production
-    /// caller passes `false`, and every shipped build resolves durable
-    /// regardless (see [`durability_for`]).
+    /// through the private `durability_for` rule: a test-support build
+    /// asked to relax creates the tables without syncing, which is what
+    /// a suite arranging a record it is about to fill wants. The
+    /// production caller passes `false`, and every shipped build
+    /// resolves durable regardless (see the private `durability_for`
+    /// rule).
     pub fn open_create_with_relaxation(game_dir: &Path, relaxed: bool) -> crate::Result<Self> {
         Self::open_create_with_durability(game_dir, durability_for(relaxed))
     }
@@ -548,13 +549,14 @@ impl StateDb {
 
     /// Start a pinned write handle like
     /// [`begin_write_pinned`](Self::begin_write_pinned), resolving its
-    /// commit durability from `relaxed` through [`durability_for`]: a
-    /// test-support build asked to relax holds the whole batch for its
-    /// one commit without syncing, which is what a suite driving whole
-    /// runs against a record it rebuilds every time wants. Pinning is
-    /// unchanged — the batch still lands together or not at all. The
-    /// production caller passes `false`, and every shipped build
-    /// resolves durable regardless (see [`durability_for`]).
+    /// commit durability from `relaxed` through the private
+    /// `durability_for` rule: a test-support build asked to relax holds
+    /// the whole batch for its one commit without syncing, which is
+    /// what a suite driving whole runs against a record it rebuilds
+    /// every time wants. Pinning is unchanged — the batch still lands
+    /// together or not at all. The production caller passes `false`,
+    /// and every shipped build resolves durable regardless (see the
+    /// private `durability_for` rule).
     pub fn begin_write_pinned_with_relaxation(
         &mut self,
         relaxed: bool,

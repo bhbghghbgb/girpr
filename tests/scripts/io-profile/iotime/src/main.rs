@@ -3,7 +3,7 @@
 //! process the test spawned).
 //!
 //! Input: a TSV file, one task per line:
-//!   exe<TAB>test_name<TAB>cwd
+//!   `exe<TAB>test_name<TAB>cwd`
 //!
 //! Output: CSV beside the input, `<input>.csv`.
 
@@ -16,11 +16,11 @@ use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JOBOBJECT_BASIC_AND_IO_ACCOUNTING_INFORMATION,
-    JOBOBJECT_BASIC_LIMIT_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JobObjectBasicAndIoAccountingInformation,
+    AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAndIoAccountingInformation,
     JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
-    TerminateJobObject,
+    TerminateJobObject, JOBOBJECT_BASIC_AND_IO_ACCOUNTING_INFORMATION,
+    JOBOBJECT_BASIC_LIMIT_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 
 struct Task {
@@ -162,7 +162,8 @@ fn run_task(task: &Task) -> Sample {
         wall_ms,
         exit_ms,
         tail_ms: wall_ms - exit_ms,
-        cpu_total_ms: (info.BasicInfo.TotalUserTime + info.BasicInfo.TotalKernelTime) as f64 / 10_000.0,
+        cpu_total_ms: (info.BasicInfo.TotalUserTime + info.BasicInfo.TotalKernelTime) as f64
+            / 10_000.0,
         cpu_period_ms: (info.BasicInfo.ThisPeriodTotalUserTime
             + info.BasicInfo.ThisPeriodTotalKernelTime) as f64
             / 10_000.0,
@@ -188,7 +189,9 @@ fn run_task(task: &Task) -> Sample {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let list_path = args.next().expect("usage: iotime <tasks.tsv> [concurrency]");
+    let list_path = args
+        .next()
+        .expect("usage: iotime <tasks.tsv> [concurrency]");
     let concurrency: usize = args.next().and_then(|s| s.parse().ok()).unwrap_or(1);
 
     let file = File::open(&list_path).expect("open task list");
@@ -207,7 +210,9 @@ fn main() {
         .collect();
 
     let total = tasks.len();
-    let queue = Arc::new(Mutex::new(tasks.into_iter().enumerate().collect::<Vec<_>>()));
+    let queue = Arc::new(Mutex::new(
+        tasks.into_iter().enumerate().collect::<Vec<_>>(),
+    ));
     let done = Arc::new(Mutex::new(0usize));
     let out = Arc::new(Mutex::new({
         let mut f = File::create(format!("{list_path}.csv")).expect("create csv");

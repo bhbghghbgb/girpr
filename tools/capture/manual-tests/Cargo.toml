@@ -12,7 +12,7 @@ path = "tests/bundle_shapes.rs"
 gircap = { path = ".." }
 gircap-test-support = { path = "../test-support" }
 girpr-tempdir = { path = "../../../crates/tempdir" }
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 
 # Standalone: a separate workspace root, so the repository's
 # `--all-features` gate cannot compile or link the hand-run test target.

@@ -476,7 +476,16 @@ pub(crate) fn check_mixed_case_keys<'a>(
 /// pre-epoch stamp is `0` (never a negative i64), and a count past `i64::MAX`
 /// clamps to `i64::MAX`.
 pub fn mtime_ns_of(meta: &std::fs::Metadata) -> i64 {
-    let Ok(t) = meta.modified() else {
+    mtime_ns_of_modified(meta.modified())
+}
+
+/// The same fold for a caller that holds a modification time rather
+/// than a `std::fs::Metadata` — walkdir 3's entry metadata is its own
+/// mirror type with no conversion to the std one, so the scan reads
+/// the cached stamp off the entry through here instead of re-statting
+/// the path just to hand `mtime_ns_of` a std value.
+pub(crate) fn mtime_ns_of_modified(modified: std::io::Result<std::time::SystemTime>) -> i64 {
+    let Ok(t) = modified else {
         return 0;
     };
     girpr_fs_identity::file_time_ns_total(filetime::FileTime::from_system_time(t))

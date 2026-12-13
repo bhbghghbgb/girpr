@@ -90,7 +90,8 @@ impl ClaimedTemp {
     /// Publish over `dst`, replacing anything already there.
     ///
     /// A rename refused with access-denied is re-attempted after the
-    /// bounded pauses in [`PUBLISH_RENAME_RETRY_DELAYS_MS`], against the
+    /// bounded pauses in the private `PUBLISH_RENAME_RETRY_DELAYS_MS`
+    /// table, against the
     /// same claimed temp: a third party holding the target open without
     /// delete-sharing (a scanner settling on the file being replaced,
     /// say) refuses the rename transiently with access-denied, and the
