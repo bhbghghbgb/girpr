@@ -3,7 +3,8 @@ use futures_util::stream::Stream;
 use girpr_chunk_verify::digest_matches;
 use girpr_digest::{Algorithms, Md5, Sink};
 use prost::Message;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -229,8 +230,8 @@ const MAX_MANIFEST_COMPRESSED: u64 = 64 << 20;
 /// 1,626,019 bytes. Sixty-four MiB sits well over an order of magnitude above
 /// the measured compressed maximum, mirrors the manifest hard caps, and keeps
 /// one chunk's on-disk footprint to a single bounded write region.
-const MAX_CHUNK_COMPRESSED: u64 = 64 << 20;
-const MAX_CHUNK_UNCOMPRESSED: u64 = 64 << 20;
+pub const MAX_CHUNK_COMPRESSED: u64 = 64 << 20;
+pub const MAX_CHUNK_UNCOMPRESSED: u64 = 64 << 20;
 
 /// Refuse a chunk whose declared sizes claim more than the product ceilings.
 ///
@@ -599,6 +600,59 @@ impl<W: Write> Write for HashingWriter<W> {
     }
 }
 
+/// Restarting a hashing writer starts its digest and byte count over with its
+/// inner writer, while its limit stays.
+///
+/// The digest reset is [`Sink::reset`] on the shared sink (same algorithms,
+/// zeroed count); the out-of-band limit signal, when this writer carries one,
+/// is cleared too, so a writer reused across attempts cannot misclassify the
+/// next attempt's decode failure as over-cap from the last attempt's refusal.
+/// The inner writer is restarted first: if that fails, the digest is left as
+/// it was and the caller sees the inner failure.
+///
+/// The bound is the point: `W` must itself be a [`ChunkSink`], so a plain
+/// `io::Sink` inner does **not** satisfy it — [`DiscardSink`] is the
+/// restartable sinkhole for a caller that only wants the digest. No existing
+/// path passes a `HashingWriter` as a chunk sink (the streaming decode wraps
+/// the caller's sink in one internally), so this impl is inert until a caller
+/// asks for it.
+impl<W: ChunkSink> ChunkSink for HashingWriter<W> {
+    fn restart(&mut self) -> io::Result<()> {
+        self.inner.restart()?;
+        self.digest.reset();
+        if let Some(signal) = &self.exceeded_limit {
+            signal.store(false, Ordering::Relaxed);
+        }
+        Ok(())
+    }
+}
+
+/// A restartable sinkhole: accepts every byte and keeps none of them.
+///
+/// [`io::Sink`] is a `Write` but not a [`ChunkSink`] (the digest leaf
+/// implements restart only for `Vec<u8>` and `&mut T`), so a
+/// `HashingWriter<io::Sink>` cannot be handed to the streaming decode as its
+/// sink. This is that sinkhole with a restart: a no-op, because nothing was
+/// retained to throw away — the byte count and digest live in the wrapping
+/// `HashingWriter`, whose restart resets them.
+pub struct DiscardSink;
+
+impl Write for DiscardSink {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl ChunkSink for DiscardSink {
+    fn restart(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Where a streamed blob's decoded bytes land.
 ///
 /// **A retry has to start the blob over.** A streamed body is written as it
@@ -708,10 +762,10 @@ impl DecodePool {
 ///
 /// The URL prefix and chunk id name the object; `expected` and
 /// `max_compressed` are the manifest's two sizes and the reservation made for
-/// the body. `consumed` and `sink` are the fetch's mutable state, carried
-/// across attempts so a retry starts the sink over without forgetting the
-/// bytes the failed attempt spent.
-pub struct ChunkFetch<'a, S: ChunkSink> {
+/// the body. `consumed`, `sink` and `tap` are the fetch's mutable state,
+/// carried across attempts so a retry starts the sink (and tap) over without
+/// forgetting the bytes the failed attempt spent.
+pub struct ChunkFetch<'a, 't, S: ChunkSink> {
     /// The HTTP client.
     pub client: &'a reqwest::Client,
     /// The retry wait policy.
@@ -731,6 +785,26 @@ pub struct ChunkFetch<'a, S: ChunkSink> {
     pub consumed: &'a mut u64,
     /// Where the decoded bytes land.
     pub sink: &'a mut S,
+    /// Where each compressed piece is tapped, verbatim, before it is decoded.
+    ///
+    /// `None` is the path every pre-existing caller takes, byte-identical.
+    /// `Some` is the staging pass's slot: the compressed bytes land in a
+    /// truncatable writer (a temp file in the facade) while the decoded bytes
+    /// go to `sink`, so one network pass both verifies the chunk and captures
+    /// the blob worth keeping. The tap is restarted alongside the sink at the
+    /// start of every attempt, its bytes never count toward `consumed` (the
+    /// wire count is charged once, from the pieces as they arrive), and a tap
+    /// write failure is `StreamError::Content` — fatal for a chunk fetch,
+    /// which makes no retry of a disk that just refused a write. The tap
+    /// exists only on this chunk path; the manifest path streams through the
+    /// same body loop with no tap, so its `Content`-is-retryable rule never
+    /// sees a tap error.
+    ///
+    /// The tap carries its own lifetime `'t`, separate from `'a`: the retry
+    /// loop reborrows `consumed` and `sink` for one attempt at a time (short
+    /// regions) while the tap reference is moved through every attempt, and
+    /// one shared lifetime would force those regions together.
+    pub tap: Option<&'t mut (dyn ChunkSink + Send)>,
 }
 
 /// Stream one chunk's compressed body, decode it, and write the decoded bytes
@@ -779,7 +853,7 @@ pub struct ChunkFetch<'a, S: ChunkSink> {
 /// Only decoded bytes cross into the sink; no `reqwest` future is ever moved
 /// into a blocking closure. A caller that cannot provide a blocking context
 /// must bridge the sink side itself rather than poll this future on a worker.
-pub async fn stream_chunk_to<S: ChunkSink>(fetch: ChunkFetch<'_, S>) -> Result<ChunkDigest> {
+pub async fn stream_chunk_to<S: ChunkSink>(fetch: ChunkFetch<'_, '_, S>) -> Result<ChunkDigest> {
     // The wait for response headers carries the same idle bound as the
     // streamed body pieces, scaled from this chunk's own wire cap exactly
     // as `stream_body_with_context` scales its deadlines.
@@ -791,7 +865,7 @@ pub async fn stream_chunk_to<S: ChunkSink>(fetch: ChunkFetch<'_, S>) -> Result<C
 /// that stall headers at a loopback origin instead of spending the
 /// production bound.
 async fn stream_chunk_to_with_header_deadline<S: ChunkSink>(
-    fetch: ChunkFetch<'_, S>,
+    fetch: ChunkFetch<'_, '_, S>,
     header_deadline: Duration,
 ) -> Result<ChunkDigest> {
     let ChunkFetch {
@@ -804,6 +878,7 @@ async fn stream_chunk_to_with_header_deadline<S: ChunkSink>(
         max_compressed,
         consumed,
         sink,
+        tap,
     } = fetch;
     // The declared sizes are the manifest's word, and no word of theirs may
     // authorise a download past the product ceilings. Refuse here, before
@@ -818,9 +893,13 @@ async fn stream_chunk_to_with_header_deadline<S: ChunkSink>(
     retry_state(
         ATTEMPTS,
         backoff,
-        (consumed, sink),
-        |(consumed, sink), attempt| async move {
+        (consumed, sink, tap),
+        |(consumed, sink, mut tap), attempt| async move {
             let result = {
+                // The tap reference is *moved* into the attempt's fetch and
+                // moved back out afterwards: reborrowing through the `Option`
+                // (`as_deref_mut`) would tie its lifetime to this local, and
+                // the retry state below could not take it back.
                 let mut fetch = ChunkFetch {
                     client,
                     backoff,
@@ -831,8 +910,12 @@ async fn stream_chunk_to_with_header_deadline<S: ChunkSink>(
                     max_compressed,
                     consumed: &mut *consumed,
                     sink: &mut *sink,
+                    tap: tap.take(),
                 };
-                try_stream_chunk(&mut fetch, url, attempt, header_deadline).await
+                let result =
+                    try_stream_chunk(&mut fetch, url, attempt, header_deadline).await;
+                tap = fetch.tap.take();
+                result
             };
                 match result {
                     Retry::Done(d) => RetryState::Done(d),
@@ -842,11 +925,11 @@ async fn stream_chunk_to_with_header_deadline<S: ChunkSink>(
                     }
                     Retry::Retry(e) => {
                         tracing::debug!(chunk = %id, attempt, "chunk fetch failed: {e:#}");
-                        retry_state_with((consumed, sink), e, None)
+                        retry_state_with((consumed, sink, tap), e, None)
                     }
                     Retry::RetryAfter(delay, e) => {
                         tracing::debug!(chunk = %id, attempt, "chunk fetch failed: {e:#}");
-                        retry_state_with((consumed, sink), e, Some(delay))
+                        retry_state_with((consumed, sink, tap), e, Some(delay))
                     }
                 }
             },
@@ -864,8 +947,8 @@ async fn stream_chunk_to_with_header_deadline<S: ChunkSink>(
 /// Whatever the attempt delivered is added to `consumed` before it returns,
 /// on every path: this is the only place that sees the compressed byte count
 /// of an attempt that did not finish.
-async fn try_stream_chunk<S: ChunkSink>(
-    fetch: &mut ChunkFetch<'_, S>,
+async fn try_stream_chunk<'f, 'a, 't, S: ChunkSink>(
+    fetch: &'f mut ChunkFetch<'a, 't, S>,
     url: &str,
     attempt: u32,
     header_deadline: Duration,
@@ -914,6 +997,16 @@ async fn try_stream_chunk<S: ChunkSink>(
     if let Err(e) = fetch.sink.restart() {
         return Retry::Fatal(anyhow::anyhow!("reset the chunk sink: {e}"));
     }
+    // The tap starts over with the sink: a failed attempt's compressed bytes
+    // must not survive into the next attempt's capture. A tap that cannot be
+    // truncated is fatal like the sink restart above — retrying against a
+    // disk that just refused the reset would only spend the attempt budget
+    // learning it again.
+    if let Some(tap) = fetch.tap.as_deref_mut()
+        && let Err(e) = tap.restart()
+    {
+        return Retry::Fatal(anyhow::anyhow!("reset the chunk tap: {e}"));
+    }
     // The context is checked out for this attempt only. `with_context` resets
     // its session before use (dictionary and parameters are kept), so a retry
     // or the next chunk starts a fresh frame without a fresh allocation.
@@ -921,15 +1014,24 @@ async fn try_stream_chunk<S: ChunkSink>(
         Ok(context) => context,
         Err(e) => return Retry::Fatal(anyhow::anyhow!("zstd decoder: {e}")),
     };
-    let streamed = stream_body_with_context(
+    // Take the tap out, reborrow it for the stream, and put it back into
+    // the fetch afterwards: the retry closure takes the fetch's tap slot
+    // back after the attempt to carry it into the next one, and a slot
+    // left empty here would restore `None` — silently untapping every
+    // retry. The reborrow (not the taken reference) is what the stream
+    // sees, so the taken reference is still here to restore.
+    let mut tap = fetch.tap.take();
+    let streamed = stream_body_with_context_tapped(
         resp.bytes_stream(),
         Some(fetch.expected),
         Some(fetch.max_compressed),
         &mut *fetch.sink,
+        tap.as_deref_mut(),
         &mut context,
         BodyDeadlines::production(fetch.max_compressed),
     )
     .await;
+    fetch.tap = tap;
     fetch.decoders.release(context);
     let digest = match streamed {
         Ok(v) => {
@@ -1028,12 +1130,60 @@ where
 /// every piece (see [`next_piece`]): expiry is a transport failure carrying
 /// the compressed count accumulated before it, so the bytes that did arrive
 /// are still charged.
+///
+/// This is the no-tap form: the manifest path and the direct tests stream
+/// through it unchanged. The chunk path's tap enters through
+/// [`stream_body_with_context_tapped`].
 async fn stream_body_with_context<S, B, E>(
-    mut body: S,
+    body: S,
     expected: Option<u64>,
     max_compressed: Option<u64>,
     sink: &mut impl ChunkSink,
     context: &mut zstd::zstd_safe::DCtx<'static>,
+    deadlines: BodyDeadlines,
+) -> Result<ChunkDigest, StreamFailure>
+where
+    S: Stream<Item = Result<B, E>> + Unpin,
+    B: AsRef<[u8]>,
+    E: std::fmt::Display,
+{
+    stream_body_with_context_tapped(
+        body,
+        expected,
+        max_compressed,
+        sink,
+        None,
+        context,
+        deadlines,
+    )
+    .await
+}
+
+/// [`stream_body_with_context`] with a compressed tap: each piece is written
+/// to `tap` verbatim **before** it is decoded, so the caller captures exactly
+/// the compressed bytes that were served alongside the decode.
+///
+/// `tap` is `None` on every path but the chunk fetch's staging slot, and the
+/// piece that crosses `max_compressed` is refused before either the tap or
+/// the decoder sees it, exactly as it was refused before the decoder before
+/// the tap existed — a fatal over-cap piece is in no capture anyone keeps.
+/// A tap write failure is [`StreamError::Content`]: fatal for the chunk
+/// caller (see the classification on [`StreamError`]), and unreachable from
+/// the manifest caller, which passes no tap.
+///
+/// The decode loop below is mirrored, piece for piece, by the synchronous
+/// [`decode_staged_chunk`] for blobs already on disk: keep the two in sync —
+/// the limit signal, the ceiling refusals and the `finish` completeness check
+/// are one discipline with two drivers (network pieces with deadlines here,
+/// file reads without them there).
+#[allow(clippy::too_many_arguments)] // one seam's inputs plus the tap slot
+async fn stream_body_with_context_tapped<'s, 'c, 'r, 'o, S, B, E>(
+    mut body: S,
+    expected: Option<u64>,
+    max_compressed: Option<u64>,
+    sink: &'s mut impl ChunkSink,
+    mut tap: Option<&'r mut (dyn ChunkSink + Send + 'o)>,
+    context: &'c mut zstd::zstd_safe::DCtx<'static>,
     deadlines: BodyDeadlines,
 ) -> Result<ChunkDigest, StreamFailure>
 where
@@ -1090,6 +1240,18 @@ where
                 compressed_bytes: compressed,
             });
         }
+        // The tap takes the piece before the decoder does: what is captured
+        // is what was served, including pieces of a body that turns out not
+        // to decode. The wire count above already charged the piece, and the
+        // tap adds nothing to it.
+        if let Some(tap) = tap.as_deref_mut()
+            && let Err(e) = tap.write_all(bytes.as_ref())
+        {
+            return Err(StreamFailure {
+                error: StreamError::Content(anyhow::anyhow!("write compressed tap: {e}")),
+                compressed_bytes: compressed,
+            });
+        }
         if let Err(e) = dec.write_all(bytes.as_ref()) {
             let error = anyhow::anyhow!("zstd chunk: {e}");
             return Err(StreamFailure {
@@ -1123,6 +1285,108 @@ where
         bytes: hashing.written(),
         md5: hashing.md5(),
     })
+}
+
+/// Decode one staged (already downloaded) compressed chunk file into `sink`,
+/// digested on the way past — the consumption-side twin of the network path.
+///
+/// Synchronous, with no retries and no deadlines: callers are already on
+/// blocking threads when they hold a staged blob. The file is refused
+/// **before a byte is read** when its length exceeds `max_compressed_cap`
+/// (callers pass [`MAX_CHUNK_COMPRESSED`]; the parameter exists so the cap is
+/// the caller's named policy and a test can refuse a small file): a larger
+/// file is corrupt by definition at this seam, and the length check costs a
+/// `stat`, not a read. The loop then re-checks the running compressed count
+/// against the same cap as it reads, so a file that grows between the stat
+/// and the reads is still refused at the piece that crosses.
+///
+/// `expected` is the decoded-size limit, enforced as the bytes arrive through
+/// the same limit signal the network path uses: a frame that decodes past it
+/// is an error, told apart from a corrupt frame only by that signal. Nothing
+/// else is gated here — **not the decoded size's equality with `expected` and
+/// not the MD5**: a frame of the wrong bytes under the limit returns `Ok`
+/// with that content's digest, and the caller gates `digest.bytes` and
+/// `digest.md5` against the manifest (the consume seam counts a mismatch as
+/// a corrupt blob and falls back to the network). This helper takes no
+/// expected digest at all, so it cannot gate on one by accident.
+///
+/// `compressed_bytes` in the result is the bytes read from the file — the
+/// quantity the caller reports as staged bytes. A truncated frame is an
+/// error via `Decoder::finish`, the same `UnexpectedEof` discipline as
+/// [`stream_body_with_context_tapped`], whose loop this mirrors piece for
+/// piece (see the cross-reference there): deadlines apply only there, file
+/// reads only here, the decoder/digest discipline is one and the same. The
+/// pooled context is handed back on every path, success or failure.
+pub fn decode_staged_chunk<S: ChunkSink>(
+    path: &Path,
+    decoders: &DecodePool,
+    expected: u64,
+    max_compressed_cap: u64,
+    sink: &mut S,
+) -> Result<ChunkDigest> {
+    let mut file = std::fs::File::open(path)
+        .with_context(|| format!("open staged chunk {}", path.display()))?;
+    let len = file
+        .metadata()
+        .with_context(|| format!("stat staged chunk {}", path.display()))?
+        .len();
+    anyhow::ensure!(
+        len <= max_compressed_cap,
+        "staged chunk {} is {len} bytes, exceeding the {max_compressed_cap} byte compressed cap",
+        path.display()
+    );
+    let mut context = decoders
+        .acquire()
+        .map_err(|e| anyhow::anyhow!("zstd decoder: {e}"))?;
+    // The hashing writer signals a decoded-limit refusal out of band, exactly
+    // as in `stream_body_with_context_tapped`: the message below carries the
+    // refusal's own wording either way, so no separate class is needed here.
+    let exceeded_limit = Arc::new(AtomicBool::new(false));
+    let hashing = HashingWriter::new_with_limit_signal(
+        &mut *sink,
+        Some(expected),
+        Arc::clone(&exceeded_limit),
+    );
+    let outcome: Result<ChunkDigest> = 'decode: {
+        let mut dec = zstd::stream::write::Decoder::with_context(hashing, &mut context);
+        let mut compressed = 0u64;
+        let mut buf = vec![0u8; 64 << 10];
+        loop {
+            match file.read(&mut buf) {
+                Err(e) => {
+                    break 'decode Err(anyhow::anyhow!(
+                        "read staged chunk {}: {e}",
+                        path.display()
+                    ));
+                }
+                Ok(0) => {
+                    // The frame has to be *complete*, as on the network path:
+                    // `finish` surfaces a truncation as UnexpectedEof.
+                    break 'decode match dec.finish() {
+                        Ok(hashing) => Ok(ChunkDigest {
+                            compressed_bytes: compressed,
+                            bytes: hashing.written(),
+                            md5: hashing.md5(),
+                        }),
+                        Err(e) => Err(anyhow::anyhow!("zstd chunk: {e}")),
+                    };
+                }
+                Ok(n) => {
+                    compressed = compressed.saturating_add(n as u64);
+                    if compressed > max_compressed_cap {
+                        break 'decode Err(anyhow::anyhow!(
+                            "compressed body exceeded the {max_compressed_cap} bytes reserved for it"
+                        ));
+                    }
+                    if let Err(e) = dec.write_all(&buf[..n]) {
+                        break 'decode Err(anyhow::anyhow!("zstd chunk: {e}"));
+                    }
+                }
+            }
+        }
+    };
+    decoders.release(context);
+    outcome
 }
 
 /// Attempts per blob fetch. The waits between them come from `BackoffPolicy`:
@@ -2403,6 +2667,7 @@ mod tests {
             max_compressed,
             consumed: &mut consumed,
             sink: &mut sink,
+            tap: None,
         })
         .await;
         (result, sink, consumed)
@@ -2530,6 +2795,7 @@ mod tests {
                     max_compressed: 4096,
                     consumed: &mut consumed,
                     sink: &mut sink,
+                    tap: None,
                 },
                 Duration::from_millis(20),
             ),
@@ -2593,6 +2859,7 @@ mod tests {
                     max_compressed,
                     consumed: &mut consumed,
                     sink: &mut sink,
+                    tap: None,
                 },
                 Duration::from_secs(2),
             )
@@ -2707,5 +2974,423 @@ mod tests {
             "the wire bytes are charged"
         );
         assert_eq!(server.hits(), 1);
+    }
+
+    /// A tap that refuses every write, the disk-full shape a staging temp
+    /// file presents when the store's volume is out of room.
+    struct FailingTap;
+
+    impl Write for FailingTap {
+        fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("tap write failed"))
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl ChunkSink for FailingTap {
+        fn restart(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Drive `stream_chunk_to` against `server` with a tap slot supplied by
+    /// the caller, returning the outcome and the wire count. The tap arrives
+    /// as a `dyn` so each test picks its concrete writer the way the facade
+    /// picks its temp-file wrapper.
+    async fn chunk_from_server_tapped<'a>(
+        uri: &str,
+        expected: u64,
+        max_compressed: u64,
+        sink: &'a mut Vec<u8>,
+        tap: Option<&'a mut (dyn ChunkSink + Send)>,
+    ) -> (Result<ChunkDigest>, u64) {
+        let client = reqwest::Client::new();
+        let backoff = BackoffPolicy::none();
+        let pool = DecodePool::new();
+        let base = url_base(uri).expect("the origin resolves");
+        let mut consumed = 0u64;
+        let result = stream_chunk_to(ChunkFetch {
+            client: &client,
+            backoff: &backoff,
+            base: &base,
+            id: "chunk1",
+            decoders: &pool,
+            expected,
+            max_compressed,
+            consumed: &mut consumed,
+            sink,
+            tap,
+        })
+        .await;
+        (result, consumed)
+    }
+
+    /// The tap receives exactly the compressed bytes the origin served, on a
+    /// first-attempt success, and charges nothing extra to `consumed`: the
+    /// tap is a copy of the wire, not a second wire.
+    #[tokio::test]
+    async fn the_tap_receives_exactly_the_served_compressed_bytes() {
+        let payload: Vec<u8> = (0..8 * 1024).map(|i| (i % 251) as u8).collect();
+        let compressed = frame(&payload);
+        let server = serve_frame(compressed.clone());
+        let mut sink: Vec<u8> = Vec::new();
+        let mut tap: Vec<u8> = Vec::new();
+        let (result, consumed) = chunk_from_server_tapped(
+            &server.uri(),
+            payload.len() as u64,
+            compressed.len() as u64,
+            &mut sink,
+            Some(&mut tap),
+        )
+        .await;
+        let digest = result.expect("a normal chunk downloads");
+        assert_eq!(tap, compressed, "the tap holds the served frame verbatim");
+        assert_eq!(sink, payload, "the sink got the decoded bytes");
+        assert_eq!(digest.bytes, payload.len() as u64);
+        assert_eq!(digest.compressed_bytes, compressed.len() as u64);
+        assert_eq!(
+            consumed,
+            compressed.len() as u64,
+            "the tap does not double-count the wire"
+        );
+        assert_eq!(server.hits(), 1);
+    }
+
+    /// A loopback origin that drops the connection mid-body on its first
+    /// hit — headers promise the whole frame, half of it arrives, the socket
+    /// goes away — and answers whole on every later hit. Modelled on the
+    /// dropped-connection origins in `test_http` and the persistent tests:
+    /// each connection gets its own task so the retried attempt opens a
+    /// fresh socket while the dropped one settles.
+    async fn dropping_once_origin(
+        compressed: Vec<u8>,
+    ) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        use std::sync::atomic::AtomicUsize;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let uri = format!("http://{}", listener.local_addr().expect("addr"));
+        let hits = Arc::new(AtomicUsize::new(0));
+        let accepted = Arc::clone(&hits);
+        let compressed = Arc::new(compressed);
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                // Count at accept and keep the ordinal for this connection:
+                // the first hit is the one that drops.
+                let hit = accepted.fetch_add(1, Ordering::SeqCst);
+                let compressed = Arc::clone(&compressed);
+                tokio::spawn(async move {
+                    let mut request = [0u8; 1024];
+                    let _ = socket.read(&mut request).await;
+                    let mut response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        compressed.len()
+                    )
+                    .into_bytes();
+                    if hit == 0 {
+                        response.extend_from_slice(&compressed[..compressed.len() / 2]);
+                    } else {
+                        response.extend_from_slice(&compressed);
+                    }
+                    let _ = socket.write_all(&response).await;
+                    let _ = socket.flush().await;
+                    // The socket drops here: on the first hit that is
+                    // mid-body (the headers promised the whole frame).
+                });
+            }
+        });
+        (uri, hits)
+    }
+
+    /// On a retry the tap restarts with the sink: the partial capture of the
+    /// dropped attempt is truncated away, so after the good attempt the tap
+    /// holds only that attempt's frame — while `consumed` keeps both
+    /// attempts' wire bytes, because both crossed the wire.
+    #[tokio::test]
+    async fn the_tap_restarts_on_a_retry_after_a_mid_body_drop() {
+        let payload = incompressible_payload(8 * 1024);
+        let compressed = frame(&payload);
+        let half = compressed.len() / 2;
+        let (uri, hits) = dropping_once_origin(compressed.clone()).await;
+        let mut sink: Vec<u8> = Vec::new();
+        let mut tap: Vec<u8> = Vec::new();
+        let (result, consumed) = chunk_from_server_tapped(
+            &uri,
+            payload.len() as u64,
+            compressed.len() as u64,
+            &mut sink,
+            Some(&mut tap),
+        )
+        .await;
+        result.expect("the second attempt delivers the whole frame");
+        assert_eq!(
+            tap, compressed,
+            "only the good attempt's frame survives in the tap"
+        );
+        assert_eq!(sink, payload, "the sink got the decoded bytes");
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            2,
+            "one dropped attempt and one good attempt"
+        );
+        assert_eq!(
+            consumed,
+            half as u64 + compressed.len() as u64,
+            "both attempts' wire bytes are charged"
+        );
+    }
+
+    /// A tap write failure is fatal-class for a chunk fetch: the fetch
+    /// returns on the first request, with the tap named in the error and no
+    /// retry-exhaustion tail — a disk that refuses a write is not an origin
+    /// to re-ask. The piece that failed crossed the wire, so it is charged.
+    #[tokio::test]
+    async fn a_tap_io_failure_is_fatal_on_the_first_attempt() {
+        let payload: Vec<u8> = (0..8 * 1024).map(|i| (i % 251) as u8).collect();
+        let compressed = frame(&payload);
+        let server = serve_frame(compressed.clone());
+        let mut sink: Vec<u8> = Vec::new();
+        let (result, consumed) = chunk_from_server_tapped(
+            &server.uri(),
+            payload.len() as u64,
+            compressed.len() as u64,
+            &mut sink,
+            Some(&mut FailingTap),
+        )
+        .await;
+        let err = result.expect_err("a refusing tap cannot capture the chunk");
+        assert_eq!(server.hits(), 1, "a tap failure spends no retry budget");
+        let chain = format!("{err:#}");
+        assert!(chain.contains("write compressed tap"), "{chain}");
+        assert!(chain.contains("tap write failed"), "{chain}");
+        assert!(
+            !chain.contains("after 5 attempts"),
+            "a fatal answer must not be dressed up as exhaustion: {chain}"
+        );
+        assert!(consumed > 0, "the refused piece crossed the wire");
+        assert!(
+            consumed <= compressed.len() as u64,
+            "no more than the one body was spent: {consumed}"
+        );
+    }
+
+    /// Restarting a `HashingWriter` over a restartable inner throws the
+    /// failed attempt away on both sides: the inner writer is restarted
+    /// (its bytes gone), the digest and count start over, and the limit
+    /// stays — a write past it is still refused after the restart, before
+    /// any byte is forwarded or hashed. The same restart over the
+    /// sinkhole discards the count the same way.
+    #[test]
+    fn hashing_writer_restart_resets_digest_and_count_but_keeps_the_limit() {
+        let mut writer = HashingWriter::new(Vec::new(), Some(10));
+        writer.write_all(b"abc").expect("the first bytes land");
+        assert_eq!(writer.written(), 3);
+        assert_eq!(
+            writer.md5().to_hex(),
+            girpr_util_hash::md5::md5_digest(b"abc").to_hex()
+        );
+
+        writer.restart().expect("restart");
+        assert_eq!(writer.written(), 0, "the count starts over");
+        assert_eq!(
+            writer.md5().to_hex(),
+            Md5::EMPTY.to_hex(),
+            "the digest starts over"
+        );
+        assert!(writer.inner.is_empty(), "the inner writer restarted too");
+
+        assert!(
+            writer.write_all(&[0u8; 11]).is_err(),
+            "the limit survives the restart"
+        );
+        assert_eq!(writer.written(), 0, "a refused write hashes nothing");
+        assert!(writer.inner.is_empty(), "a refused write forwards nothing");
+
+        writer
+            .write_all(b"xy")
+            .expect("bytes land after the restart");
+        assert_eq!(writer.inner, b"xy", "only the new attempt's bytes remain");
+        assert_eq!(
+            writer.md5().to_hex(),
+            girpr_util_hash::md5::md5_digest(b"xy").to_hex(),
+            "and only they are digested"
+        );
+
+        // The sinkhole form a staging pass hashes decoded bytes into: the
+        // restart discards the count exactly as the `Vec` form does.
+        let mut discarding = HashingWriter::new(DiscardSink, Some(4));
+        discarding.write_all(b"1234").expect("the sinkhole accepts");
+        discarding.restart().expect("restart the sinkhole writer");
+        assert_eq!(discarding.written(), 0);
+        assert_eq!(discarding.md5().to_hex(), Md5::EMPTY.to_hex());
+    }
+
+    /// Write `bytes` as the staged blob `name` in a fresh scratch tree and
+    /// hand back the tree with its path. The tree guard rides along so the
+    /// file outlives the helper.
+    fn staged_blob(tag: &str, bytes: &[u8]) -> (girpr_tempdir::TempDir, std::path::PathBuf) {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_fetch", tag);
+        let path = dir.join("chunk.zst");
+        std::fs::write(&path, bytes).expect("write the staged blob");
+        (dir, path)
+    }
+
+    /// A valid frame round-trips through `decode_staged_chunk`: the sink
+    /// gets the payload and the digest is exact — decoded size, MD5 of the
+    /// decoded bytes, and the compressed count read from the file.
+    #[test]
+    fn decode_staged_chunk_round_trips_a_valid_frame() {
+        let payload: Vec<u8> = (0..8 * 1024).map(|i| (i % 251) as u8).collect();
+        let compressed = frame(&payload);
+        let (_dir, path) = staged_blob("staged_decode_valid", &compressed);
+        let pool = DecodePool::new();
+        let mut sink: Vec<u8> = Vec::new();
+        let digest = decode_staged_chunk(
+            &path,
+            &pool,
+            payload.len() as u64,
+            MAX_CHUNK_COMPRESSED,
+            &mut sink,
+        )
+        .expect("a valid staged frame decodes");
+        assert_eq!(sink, payload, "the sink got the decoded bytes");
+        assert_eq!(digest.bytes, payload.len() as u64);
+        assert_eq!(
+            digest.compressed_bytes,
+            compressed.len() as u64,
+            "the compressed count is what was read from the file"
+        );
+        assert_eq!(
+            digest.md5.to_hex(),
+            girpr_util_hash::md5::md5_digest(&sink).to_hex(),
+            "the digest is of the decoded bytes"
+        );
+        assert_eq!(pool.pooled(), 1, "the decode context went back to the pool");
+    }
+
+    /// A truncated staged frame is an error, not a short success — the
+    /// `finish` completeness check, the same discipline as the network
+    /// path — and the pooled context is still handed back.
+    #[test]
+    fn decode_staged_chunk_refuses_a_truncated_frame() {
+        let payload: Vec<u8> = (0..8 * 1024).map(|i| (i % 251) as u8).collect();
+        let compressed = frame(&payload);
+        let truncated = &compressed[..compressed.len() / 2];
+        let (_dir, path) = staged_blob("staged_decode_truncated", truncated);
+        let pool = DecodePool::new();
+        let mut sink: Vec<u8> = Vec::new();
+        let err = decode_staged_chunk(
+            &path,
+            &pool,
+            payload.len() as u64,
+            MAX_CHUNK_COMPRESSED,
+            &mut sink,
+        )
+        .expect_err("a truncated frame is not a chunk");
+        let chain = format!("{err:#}");
+        assert!(chain.contains("zstd chunk"), "{chain}");
+        assert_eq!(
+            pool.pooled(),
+            1,
+            "the context is handed back on the failure path too"
+        );
+    }
+
+    /// A frame that decodes past `expected` is refused by the limit signal,
+    /// as the bytes arrive — the over-delivered shape is an error here, not
+    /// a digest the caller compares.
+    #[test]
+    fn decode_staged_chunk_refuses_bytes_past_the_expected_limit() {
+        let payload: Vec<u8> = (0..8 * 1024).map(|i| (i % 251) as u8).collect();
+        let compressed = frame(&payload);
+        let (_dir, path) = staged_blob("staged_decode_over_limit", &compressed);
+        let pool = DecodePool::new();
+        let mut sink: Vec<u8> = Vec::new();
+        let err = decode_staged_chunk(&path, &pool, 1024, MAX_CHUNK_COMPRESSED, &mut sink)
+            .expect_err("more bytes than expected is a refusal");
+        assert!(
+            format!("{err:#}").contains("more than the 1024 bytes this blob may hold"),
+            "{err:#}"
+        );
+    }
+
+    /// Wrong content under the limit is **not** gated by the helper: it
+    /// returns `Ok` with the digest of the bytes actually staged, whose MD5
+    /// is not the intended chunk's. Gating that digest is the caller's job
+    /// (the consume seam falls back to the network on a mismatch) — pinned
+    /// here so nobody “helpfully” moves the gate into the helper and changes
+    /// the corrupt-blob fallback into an error the seam must special-case.
+    #[test]
+    fn decode_staged_chunk_reports_wrong_content_without_gating_it() {
+        let intended: Vec<u8> = (0..4 * 1024).map(|i| (i % 251) as u8).collect();
+        let mut staged = intended.clone();
+        staged[100] ^= 0xFF;
+        let compressed = frame(&staged);
+        let (_dir, path) = staged_blob("staged_decode_wrong_content", &compressed);
+        let pool = DecodePool::new();
+        let mut sink: Vec<u8> = Vec::new();
+        let digest = decode_staged_chunk(
+            &path,
+            &pool,
+            intended.len() as u64,
+            MAX_CHUNK_COMPRESSED,
+            &mut sink,
+        )
+        .expect("wrong content under the limit still decodes");
+        assert_eq!(sink, staged, "the staged bytes are what landed");
+        assert_eq!(digest.bytes, intended.len() as u64, "the length is right");
+        assert_eq!(
+            digest.md5.to_hex(),
+            girpr_util_hash::md5::md5_digest(&staged).to_hex(),
+            "the digest is of the staged content"
+        );
+        assert!(
+            !digest
+                .md5
+                .matches_hex(&girpr_util_hash::md5::md5_digest(&intended).to_hex()),
+            "the caller gate, not this helper, sees the mismatch"
+        );
+    }
+
+    /// A file past the compressed cap is refused before a byte is read: the
+    /// sink stays empty and no decode context is ever checked out. A cap
+    /// exactly at the file's length admits it (the refusal is strictly
+    /// past), the same boundary the network ceilings use.
+    #[test]
+    fn decode_staged_chunk_refuses_an_oversized_file_before_reading() {
+        let payload: Vec<u8> = (0..8 * 1024).map(|i| (i % 251) as u8).collect();
+        let compressed = frame(&payload);
+        let (_dir, path) = staged_blob("staged_decode_oversized", &compressed);
+        let pool = DecodePool::new();
+        let mut sink: Vec<u8> = Vec::new();
+        let err = decode_staged_chunk(&path, &pool, payload.len() as u64, 10, &mut sink)
+            .expect_err("a file past the cap is refused");
+        assert!(
+            format!("{err:#}").contains("exceeding the 10 byte compressed cap"),
+            "{err:#}"
+        );
+        assert!(sink.is_empty(), "nothing was read or decoded");
+        assert_eq!(
+            pool.pooled(),
+            0,
+            "no decode context was checked out for a refused file"
+        );
+
+        let digest = decode_staged_chunk(
+            &path,
+            &pool,
+            payload.len() as u64,
+            compressed.len() as u64,
+            &mut sink,
+        )
+        .expect("a file exactly at the cap is admitted");
+        assert_eq!(digest.compressed_bytes, compressed.len() as u64);
+        assert_eq!(sink, payload);
     }
 }

@@ -31,4 +31,8 @@ pub use self::patch::{fetch_patch_deletes, fetch_patch_deletes_with_identity};
 pub use self::proto::{
     FetchedManifest, SophonChunk, SophonChunkFile, SophonChunkManifest, WantedManifest,
 };
-pub use self::stream::{ChunkFetch, ChunkSink, DecodePool, fetch_manifest, stream_chunk_to};
+pub use self::stream::{
+    ChunkDigest, ChunkFetch, ChunkSink, DecodePool, DiscardSink, HashingWriter,
+    MAX_CHUNK_COMPRESSED, MAX_CHUNK_UNCOMPRESSED, decode_staged_chunk, fetch_manifest,
+    stream_chunk_to,
+};

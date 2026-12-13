@@ -190,6 +190,7 @@ pub(in super::super) async fn write_downloaded_chunk<W: Write + Seek>(
         max_compressed: reserved,
         consumed: &mut consumed,
         sink: &mut sink,
+        tap: None,
     })
     .await
     {
