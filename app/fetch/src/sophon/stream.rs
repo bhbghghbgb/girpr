@@ -2411,8 +2411,8 @@ mod tests {
     /// An origin that accepts the connection but never sends response headers
     /// ends each manifest attempt at the named header deadline:
     /// transport-class, so the whole attempt budget is spent and the bound
-    /// is the reported cause. Headers arriving inside the bound succeed
-    /// unchanged, checksum and parse included.
+    /// is the reported cause. Nothing ever arrives in this half, so it
+    /// runs on a paused clock: the bound is the only timer in play.
     #[tokio::test(start_paused = true)]
     async fn a_headerless_manifest_response_times_out_and_is_retried() {
         let (uri, hits) = stalled_headers_origin().await;
@@ -2451,7 +2451,16 @@ mod tests {
             5,
             "one fresh connection per attempt"
         );
+    }
 
+    /// Headers arriving inside the bound succeed unchanged, checksum and
+    /// parse included: the reply is held at its gate until the request is
+    /// observed there, then let through well inside the two-second bound.
+    /// This half stays on a real clock: the bound has to race a real
+    /// arrival and release.
+    #[tokio::test]
+    async fn headers_inside_the_bound_still_decode_a_manifest_on_the_first_attempt() {
+        let client = reqwest::Client::new();
         // Headers that arrive inside the bound are unchanged: the reply is
         // held at its gate until the request is observed there, then let
         // through, and the answer verifies and parses on the first attempt.
