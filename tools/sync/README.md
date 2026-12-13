@@ -1537,8 +1537,11 @@ shapes — **many tiny files**, **few large files**, **deep nesting**: `walk` (o
 `walk_live` at the `WALK_DEPTH` constant) with throughput in walked files and
 tree bytes, and `hash` (one representative file per shape) with throughput in
 bytes per second. Criterion owns warm-up, statistics and baseline
-comparison; fixture construction is `iter_batched` setup, outside the
-measured region, so only the walk or the hash is timed. The deep shape's
+comparison; each shape's tree is built once, before the timed region, and
+that same tree serves warm-up and every sample of its benchmark, so only
+the walk or the hash is timed. Re-reading one tree measures the warm
+repeated-read path, not cold-cache reads; the bench file's header states
+what is measured and what is excluded. The deep shape's
 chain is deeper than `WALK_DEPTH`, so its walked-file throughput counts only
 the levels the capped walk reaches.
 

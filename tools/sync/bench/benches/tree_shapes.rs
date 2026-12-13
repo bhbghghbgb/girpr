@@ -25,12 +25,13 @@
 //!
 //! ## The fixture
 //!
-//! Each shape's tree is built once, in its own scratch directory
-//! ([`TempDir`]), and that same tree is walked or hashed for warm-up and
-//! for every sample of the shape's benchmark. Construction happens before
-//! the timed region — on criterion's first call for the shape — and the
-//! tree is removed when the shape's benchmark is done, so building and
-//! removing the fixture are never timed: only the walk or the hash is.
+//! Each shape's tree is built once per benchmark — the walk and the hash
+//! each build their own — in its own scratch directory ([`TempDir`]), and
+//! that same tree is walked or hashed for warm-up and for every sample of
+//! that benchmark. Construction happens before the timed region — on
+//! criterion's first call for that benchmark — and the tree is removed
+//! when that benchmark is done, so building and removing the fixture are
+//! never timed: only the walk or the hash is.
 //! The walk only enumerates the tree and reads entry metadata, and the
 //! hash only opens its sample file for reading, so neither changes the
 //! tree the next sample sees.
