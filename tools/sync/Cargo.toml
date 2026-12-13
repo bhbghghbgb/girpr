@@ -2,8 +2,8 @@
 name = "girsync"
 version.workspace = true
 edition.workspace = true
-# Integration tests are declared explicitly below. One root per group shares
-# a single `common` module and one link of the lib tree; auto-discovery
+# Integration tests are declared explicitly below. The single root shares
+# one `common` module and one link of the lib tree; auto-discovery
 # would bring back a separate binary for every file under `tests/`.
 autotests = false
 description = "Dev-only one-way folder mirror (src old-version -> dst working dir) with redb hash cache"
@@ -23,24 +23,12 @@ path = "src/lib.rs"
 name = "girsync"
 path = "src/main.rs"
 
-# The integration roots replace the auto-discovered suites. Each root
-# pulls its case files in as modules under one crate-root `common` shim, so
-# the lib tree links once per group instead of once per file.
+# The integration root replaces the auto-discovered suites. It pulls every
+# case file in as a module under one crate-root `common` shim, so the lib
+# tree links once for the suite instead of once per group or per file.
 [[test]]
-name = "planner"
-path = "tests/planner.rs"
-
-[[test]]
-name = "commands"
-path = "tests/commands.rs"
-
-[[test]]
-name = "apply"
-path = "tests/apply.rs"
-
-[[test]]
-name = "reporting"
-path = "tests/reporting.rs"
+name = "integration"
+path = "tests/integration.rs"
 
 [dependencies]
 clap = { workspace = true, features = ["derive"] }

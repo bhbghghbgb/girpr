@@ -1,9 +1,9 @@
 //! Thin shim over `girsync-test-support`.
 //!
 //! The fixtures and the in-process CLI runner live in the support library.
-//! Each integration root declares this module once at its crate root and its
-//! case files reach it as `crate::common`, so the shim compiles once per
-//! grouped binary rather than once per case file.
+//! The integration root declares this module once at its crate root and its
+//! case files reach it as `crate::common`, so the shim compiles once for
+//! the suite rather than once per case file.
 
 pub use girsync_test_support::*;
 // `#[macro_export]` macros live at the defining crate's root, so re-export them
