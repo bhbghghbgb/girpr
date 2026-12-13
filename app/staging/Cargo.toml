@@ -1,0 +1,35 @@
+[package]
+name = "girpr-staging"
+version.workspace = true
+edition.workspace = true
+description = "The chunk-staging store leaf: a content-addressed zstd blob store under a marker-versioned root"
+
+[lib]
+name = "girpr_staging"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+# Kept per the leaf's wiring plan: the facade maps this crate's errors with
+# anyhow context at its own boundary, and later staging seams may surface
+# anyhow errors of their own. The leaf's public errors stay hand-rolled.
+anyhow = { workspace = true }
+# The blob key type: a parsed MD5 digest plus the decoded length.
+girpr-chunk-identity = { path = "../../crates/chunk-identity" }
+# The MD5 newtype behind the key and the filename spelling.
+girpr-digest = { path = "../../crates/digest" }
+# The store lock file name (`girpr.lock`); the lock itself is taken by the
+# facade, which owns the lock order, not by this leaf.
+girpr-lock = { path = "../../app/lock" }
+# `ClaimedTemp` — the atomic publish primitive `publish` and the marker write
+# ride on.
+girpr-util-path = { path = "../../crates/util-path" }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+# The scratch directories the store tests arrange their trees in.
+girpr-tempdir = { path = "../../crates/tempdir" }

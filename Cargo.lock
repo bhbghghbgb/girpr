@@ -934,6 +934,7 @@ dependencies = [
  "girpr-repair-policy",
  "girpr-report",
  "girpr-report-core",
+ "girpr-staging",
  "girpr-tempdir",
  "girpr-test-fixtures",
  "girpr-test-http",
@@ -1271,6 +1272,21 @@ name = "girpr-retry"
 version = "0.1.0"
 dependencies = [
  "tokio",
+]
+
+[[package]]
+name = "girpr-staging"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "girpr-chunk-identity",
+ "girpr-digest",
+ "girpr-lock",
+ "girpr-tempdir",
+ "girpr-util-path",
+ "serde",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]
