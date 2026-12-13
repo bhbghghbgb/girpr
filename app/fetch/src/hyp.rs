@@ -1096,11 +1096,9 @@ mod tests {
     /// ends each attempt at the same injected bound the body read uses, in
     /// both JSON paths: the failure is transport-class, so it is retried
     /// through the whole five-attempt loop and reported with the bound, not
-    /// held open indefinitely. The other side of the bound: headers that
-    /// arrive inside it — here, held at a gate the test opens once the
-    /// request is observed there, against a two-second bound — still
-    /// succeed on the first attempt.
-    #[tokio::test]
+    /// held open indefinitely. Nothing ever arrives in this half, so it
+    /// runs on a paused clock: the bound is the only timer in play.
+    #[tokio::test(start_paused = true)]
     async fn both_json_paths_time_out_waiting_for_response_headers() {
         let deadline = Duration::from_millis(20);
 
@@ -1157,7 +1155,15 @@ mod tests {
             5,
             "one fresh connection per attempt"
         );
+    }
 
+    /// The other side of the header bound: headers that arrive inside it —
+    /// here, held at a gate the test opens once the request is observed
+    /// there, against a two-second bound — still succeed on the first
+    /// attempt in both JSON paths. This half stays on a real clock: the
+    /// bound has to race a real arrival and release.
+    #[tokio::test]
+    async fn headers_inside_the_bound_still_succeed_on_both_json_paths() {
         // Headers that arrive inside the bound are unchanged: each reply is
         // held at its gate until the request is observed there, then let
         // through well inside the two-second bound, so both paths succeed
