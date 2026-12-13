@@ -34,6 +34,12 @@ const DEFAULT_TEMP_PREFIX: &str = ".tmp";
 /// larger buffer is allocation spent once, not extra writes.
 const PUBLISH_BUFFER: usize = 512 * 1024;
 
+/// Pauses between re-attempts of a publish rename refused with
+/// access-denied, in milliseconds. The waits double from the first entry,
+/// so a refusal that clears at once costs one short pause while a refusal
+/// that never clears exhausts the list and is then reported as before.
+const PUBLISH_RENAME_RETRY_DELAYS_MS: &[u64] = &[10, 20, 40, 80, 160, 320];
+
 /// A unique temporary sibling claimed beside a target and held across a write.
 ///
 /// This is the claim/cleanup half of a crash-safe publish. `tempfile` owns the
@@ -82,8 +88,35 @@ impl ClaimedTemp {
     }
 
     /// Publish over `dst`, replacing anything already there.
+    ///
+    /// A rename refused with access-denied is re-attempted after the
+    /// bounded pauses in [`PUBLISH_RENAME_RETRY_DELAYS_MS`], against the
+    /// same claimed temp: a third party holding the source or the target
+    /// open without delete-sharing (a scanner settling on a freshly
+    /// written file, say) refuses the rename transiently, and the retry
+    /// publishes the exact temp the caller already wrote and synced. The
+    /// attempt count is bounded, so a refusal that never clears — a
+    /// directory at the target, a permission the caller does not have —
+    /// still fails with the rename's own error and removes the temp, and
+    /// every other rename failure is reported at once. Nothing is
+    /// rewritten and no ordering moves: any sync-before-publish stays the
+    /// caller's, ahead of the first attempt.
     pub fn persist(self, dst: &Path) -> io::Result<()> {
-        self.0.persist(dst).map(|_| ()).map_err(|e| e.error)
+        let mut file = self.0;
+        let mut delays = PUBLISH_RENAME_RETRY_DELAYS_MS.iter();
+        loop {
+            match file.persist(dst) {
+                Ok(_) => return Ok(()),
+                Err(e) if e.error.kind() == io::ErrorKind::PermissionDenied => {
+                    let Some(delay) = delays.next() else {
+                        return Err(e.error);
+                    };
+                    file = e.file;
+                    std::thread::sleep(std::time::Duration::from_millis(*delay));
+                }
+                Err(e) => return Err(e.error),
+            }
+        }
     }
 
     /// Publish to `dst` only if nothing is there yet.
@@ -628,6 +661,36 @@ mod tests {
             entries(&d),
             ["plan.json"],
             "a failed publish must not leave the temp behind"
+        );
+    }
+
+    /// A rename refused with access-denied is re-attempted against the
+    /// same temp, so a target that refuses the publish only briefly —
+    /// here a directory standing where the file should land, cleared
+    /// while the publish is retrying — still receives the whole artifact
+    /// and no temp is left behind. Windows refuses a file-over-directory
+    /// rename with access-denied; on other hosts the refusal is a
+    /// different, non-retried error, so this case is Windows-only.
+    #[cfg(windows)]
+    #[test]
+    fn a_publish_denied_briefly_succeeds_once_the_refusal_clears() {
+        let d = dir("publish_retry");
+        let path = d.join("config.ini");
+        std::fs::create_dir(&path).unwrap();
+        let clearing = path.clone();
+        let clearer = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(75));
+            let _ = std::fs::remove_dir(&clearing);
+        });
+
+        write_atomic(&path, b"[General]\n", false).unwrap();
+
+        clearer.join().unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"[General]\n");
+        assert_eq!(
+            entries(&d),
+            ["config.ini"],
+            "the retried publish left no temp behind"
         );
     }
 
