@@ -106,7 +106,7 @@ and at any time run-away is suspected.
 - [follow-up] Drop vestigial private-target ignore lines once outside-tree launches are treated as unsupported (from: T02; disposition: rejected — zero-cost guard against staging a recreated private tree)
 - [follow-up] Note criterion output now living under the shared target directory in the bench docs if tidy-up expectations matter (from: T02; disposition: rejected — premise stale for documented launches, nothing to correct)
 
-- [follow-up] Correct test-support documentation (`opts_mem`/`cache_at` docs) and girsync suite headers (`cmd_sync`, `cmd_update`/`cmd_compare`, `cmd_compare_self` module headers) that state a blanket file/real-cache suite mapping (from: T03; disposition: accepted — documentation batch implemented, pending review; merges the two bundled doc corrections)
+- [follow-up] Correct test-support documentation (`opts_mem`/`cache_at` docs) and girsync suite headers (`cmd_sync`, `cmd_update`/`cmd_compare`, `cmd_compare_self` module headers) that state a blanket file/real-cache suite mapping (from: T03; disposition: discharged — documentation batch landed and passed review (with a one-line doc-link correction); merges the two bundled doc corrections)
 - [follow-up] Convert remaining file-pinned CLI-runner cases, including the stat-trust logged update case, per-case to the memory backend (from: T03/CP3; disposition: deferred — merges the stat-trust and CLI-runner lines; memory helpers exist but conversion needs a cold-start audit showing a material saving and a profiled-hot case; neither recorded)
 - [follow-up] Respell an output-suite compare call to its memory variant (from: T03; disposition: rejected — extracted options already feed a memory-backed resolution; respelling changes nothing)
 - [follow-up] Revisit a data-carried flush skip scoped to setup publishes only if the cache publish tests ever profile hot (from: T04; disposition: deferred — ceiling small on cache publish tests and nil on girsync suites; an in-crate test-only carrier precedent exists if ever triggered)
@@ -146,6 +146,8 @@ and at any time run-away is suspected.
 
 - [follow-up] Revisit mock-stack unification only when something forces the area (dependency update of the mock leaf or an edit to it for other reasons) (from: T16; disposition: deferred — this is the standing trigger itself; nothing to implement absent it)
 - [follow-up] Remaining duplicate dependency versions are separate triage territory, untouched by mock-stack removal (from: T16; disposition: deferred — duplicates are transitive/upstream-pinned; revisit on dependency updates)
+
+- [follow-up] Correct a production comment that shorthand-names a mixed-backend suite among file-keeping tests (from: Batch 1 review; disposition: unevaluated)
 
 ## Persistent notes
 
