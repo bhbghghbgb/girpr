@@ -41,7 +41,7 @@ the end.
 | 9 | [T09](tasks/T09-girsync-test-roots-merge.md) | done | experiment: timing decides |
 | 10 | [T10](tasks/T10-gircap-test-roots-merge.md) | done | experiment: timing decides |
 | 11 | [T11](tasks/T11-nextest-parallelism.md) | done | experiment: do not pin blind |
-| 12 | [T12](tasks/T12-paused-clock-deadlines.md) | pending review | experiment: proof run per case |
+| 12 | [T12](tasks/T12-paused-clock-deadlines.md) | done | experiment: proof run per case |
 | 13 | [T13](tasks/T13-fast-resume-test-seam.md) | todo | experiment/design choice |
 | 14 | [T14](tasks/T14-bench-fixture-reuse.md) | todo | low priority; hand-run only |
 | 15 | [T15](tasks/T15-trycmd-removal.md) | todo | low priority |
@@ -61,7 +61,7 @@ the end.
 | 8 — girsync roots merge experiment (alone) | T09 | done |
 | 9 — gircap roots merge experiment (alone) | T10 | done |
 | 10 — nextest parallelism decision (alone) | T11 | done |
-| 11 — paused-clock deadlines | T12 | todo |
+| 11 — paused-clock deadlines | T12 | done |
 | 12 — fast-resume seam design (alone) | T13 | todo |
 | 13 — bench fixture reuse | T14 | todo |
 | 14 — trycmd removal | T15 | todo |
@@ -84,9 +84,9 @@ past it.
 
 - `repair_machinery::a_file_that_grows_writes_only_the_growth` and `repair_machinery::a_refused_reservation_is_not_the_same_thing_as_staging_nothing`: config.ini publish fails with access-denied at the atomic-writer rename; each passes isolated, no recurrence in later measurement runs at any setting and none in the checkpoint-10 review runs. Investigation concluded a transient third-party lock refusing the rename; a bounded denied-rename retry in the shared atomic publish primitive (same synced temp, ordering unchanged) has landed and passed review (with a comment correction narrowing the claim to the target refusal the denied-only predicate covers). Entry closed as fixed.
 - `persistent::tests::a_stalled_hotfix_body_times_out_and_is_retried` (girpr-fetch): consumed fewer stalls than expected under the highest candidate concurrency; the case uses a real short idle deadline, a load-sensitive signature. No failure at the landed pin during measurement or in the checkpoint-10 review runs. Investigation found the paused-clock pattern does not transfer to this real-socket case (proved under load); a test-only widened real-clock bound with unchanged assertions has landed and passed review. Entry closed as fixed. This pre-empts the paused-clock task's conversion of this one case.
-- `persistent::tests::a_trickling_hotfix_body_hits_the_total_deadline_and_is_retried` (girpr-fetch): under synthetic overload the total deadline expires before any trickled byte crosses, failing the consumed-bytes assertion while the deadline error is present; passes at the landed pin, isolated, and single-process. Same real-short-deadline class as the entry above; paused-clock conversion over a real socket is proved unsafe for that sibling, so an in-memory dribbled-stream shape is the candidate direction. Routed to the paused-clock task: converted there to an in-memory paused dribbled stream (socket fixture removed, deadline/gap values unchanged, retry coverage argued via the stalled-hotfix case through the same timeout arm) — pending review.
+- `persistent::tests::a_trickling_hotfix_body_hits_the_total_deadline_and_is_retried` (girpr-fetch): under synthetic overload the total deadline expires before any trickled byte crosses, failing the consumed-bytes assertion while the deadline error is present; passes at the landed pin, isolated, and single-process. Same real-short-deadline class as the entry above; paused-clock conversion over a real socket is proved unsafe for that sibling, so an in-memory dribbled-stream shape is the candidate direction. Routed to the paused-clock task: converted there to an in-memory paused dribbled stream (socket fixture removed, deadline/gap values unchanged, retry coverage argued via the stalled-hotfix case through the same timeout arm) and passed review with no recurrence in proof repetitions. Entry closed as fixed by that batch.
 
-- `hyp::both_json_paths_time_out_waiting_for_response_headers` gated half: under a whole-test paused clock the virtual header bound fired before the real gated arrival completed, spending a retry (observed twice in the conversion proof repetitions). Whole-test conversion reverted in-task; the case was split into a paused stall half and a real-clock gated half. Pending review.
+- `hyp::both_json_paths_time_out_waiting_for_response_headers` gated half: under a whole-test paused clock the virtual header bound fired before the real gated arrival completed, spending a retry (observed twice in the conversion proof repetitions). Whole-test conversion reverted in-task; the case was split into a paused stall half and a real-clock gated half, and passed review with both halves green across proof repetitions. Entry closed as fixed by construction.
 
 ## Follow-ups
 
@@ -136,9 +136,9 @@ and at any time run-away is suspected.
 - [follow-up] Consider the transient-denied publish retry for the remaining direct persist sites only if evidence appears there (from: flaky investigation; disposition: deferred — evidence-gated; no recorded denial at those sites)
 - [follow-up] Revisit publish-retry pause lengths only if publish-failure cases ever profile hot (from: flaky investigation; disposition: deferred — only observed cost is the exhaustion delay on the single publish-failure pin)
 
-- [follow-up] Re-proof the remaining pure-stall paused cases under synthetic overload beyond the landed pin (from: T12; disposition: unevaluated)
-- [follow-up] Convert the dispatch slow-fetcher real-sleep case only when that file is next touched (from: T12; disposition: unevaluated)
-- [follow-up] Alternative witness arrangement if the kept real-time dribble case is ever preferred converted (from: T12; disposition: unevaluated)
+- [follow-up] Re-proof the remaining pure-stall paused cases under synthetic overload beyond the landed pin (from: T12; disposition: deferred — no concrete trigger; the pin re-measure follow-up covers re-validation if trigger conditions arise)
+- [follow-up] Convert the dispatch slow-fetcher real-sleep case only when that file is next touched (from: T12; disposition: deferred — trigger absent; revisit opportunistically when that file is next edited)
+- [follow-up] Alternative witness arrangement if the kept real-time dribble case is ever preferred converted (from: T12; disposition: rejected — the kept witness is mandated and no replacement preserves its subject)
 
 ## Persistent notes
 
@@ -156,6 +156,7 @@ and at any time run-away is suspected.
 - Experiment conclusion proved at checkpoint 8: girsync's four test roots are merged into one grouped integration root. The lib-edit compile cycle is faster merged and link output per cycle is structurally far smaller, run phase and peak single-process memory are flat, and the accepted cost is slower case-file edits in formerly small groups (grouping blast radius). No nextest override named the old girsync binaries.
 - Experiment conclusion proved at checkpoint 9: gircap's capture and bundles roots are merged into one grouped integration root, while the pinned case-coverage and differ-smoke roots stay exactly separate with their overrides firing. Link output per lib-edit cycle is structurally about halved (one link instead of two), peak single-process memory and run phase are flat, the compile-wall advantage is positive on average but noisy per pair, and case-edit cost stayed within noise. The landing rests on the deterministic link-traffic saving plus the absence of any measured downside beyond noise.
 - Ratified parallelism decision (from checkpoint 10): `test-threads = 8` in the default nextest profile, globally, with no per-class split. The measured direction is above the core count in both workload classes (the suite is wait/latency-bound, so concurrency overlaps waits); lower settings were monotonically slower and the default was rejected by paired data on independent re-timing. A higher candidate on the same plateau was traded away for lower peak concurrency and its sole load-sensitive failure. The pin is an absolute count and does not track host size; re-measure if core count or wait profile changes materially (accepted follow-up above).
+- Experiment conclusion proved at checkpoint 11: pure-stall fetch deadline cases run on paused clocks, cases mixing a stall half with a real gated-arrival half are split (stall paused, gated real-clock), and the trickling case runs as an in-memory paused dribbled stream; one real-socket dribble case stays real-time as witness. Suite wall showed no credible improvement (converted cases are short and parallel-hidden); the landing rests on per-case wall removal and removal of the load-sensitive real-short-deadline races. Paused clocks over real sockets remain unsafe where a virtual bound races a real arrival.
 - Deletion readiness: this directory and
   `docs/test-optimization-research.md` are deleted together at the end
   (see ORCHESTRATION.md, Finish).
