@@ -306,7 +306,7 @@ pub fn summary_of(recs: &[serde_json::Value]) -> serde_json::Value {
 /// Every row a side's cache currently holds, for asserting what a run left
 /// behind or dropped.
 ///
-/// Reads through [`cache_at`], so the rows come from the shared in-memory
+/// Reads through `cache_at`, so the rows come from the shared in-memory
 /// cache when the run used a memory helper (or was observed by
 /// [`with_observed_rows`]) and from the real cache file otherwise.
 pub fn recs_of(dir: &Path) -> HashMap<String, FileRec> {
