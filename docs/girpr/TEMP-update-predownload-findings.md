@@ -226,8 +226,18 @@ patch is ~3% *worse* (literal uncompressed copies vs compressed chunks).
 ## Phase 3 revival sketch
 
 How the patch/LDIFF executor would land after Phases 1–2, against the
-seams now shipped. Nothing here is built; `DOWNLOAD_MODE_LDIFF` stays
-refused until an explicit patch mode exists.
+seams now shipped. Nothing here is built. Correction (2026-12-14,
+[`TEMP-hdiffpatch-port-findings.md`](TEMP-hdiffpatch-port-findings.md)):
+the patch executor is an optimisation *inside* `DOWNLOAD_MODE_CHUNK`
+updates — the local tag being in `diff_tags` is its gate, exactly as the
+target-choice bullet below already assumed — not a
+`DOWNLOAD_MODE_LDIFF` mode. The `DOWNLOAD_MODE_LDIFF` refusal is
+unchanged and needs no relaxation for Phase 3; the legacy LDIFF package
+path (whole-archive delivery) remains out of scope. The applier itself
+is decided: a manual HDIFF13 port built as a separate standalone
+library crate (see the applier bullet below and the linked findings
+record, which carries the live cross-game evidence and the missing-
+features register).
 
 - **Executor home and method selection.** A patch path beside the sink
   seam — a new patch executor module consuming `SophonPatchManifest`
@@ -246,17 +256,26 @@ refused until an explicit patch mode exists.
   `--update --predownload` spelling is a new decision, not an extension.
 - **Manifest plumbing to add then.** `ManifestUrl` in
   `app/fetch/src/hyp.rs` must learn `compression`/`encryption` (still
-  dropped today, deliberately, in Phases 1–2) plus the SF20-vs-HDIFF13
-  gate; a `fetch_patch_manifests` sibling of the patch-deletes fetch
-  returning decoded patch manifests (entry caps already exist); and the
-  `DOWNLOAD_MODE_LDIFF` refusal relaxes **only** for an explicit patch
-  mode. Current live evidence: raw-section HDIFF13 with
-  `compression=0` everywhere, literal CopyOver slices — a pure-Rust
-  HDIFF13 applier needs no decompressor for today's slices.
-- **Applier.** Pure-Rust HDIFF13 first (no decompressor required for
-  raw sections; zstd sections are future-proofing; upstream test
-  vectors required), vendored C only if a capture shows SF20 or
-  non-zstd compressed sections.
+  dropped today, deliberately, in Phases 1–2) plus the
+  `patch_mode`/SF20-vs-HDIFF13 gate; a `fetch_patch_manifests` sibling
+  of the patch-deletes fetch returning decoded patch manifests (entry
+  caps already exist). The `DOWNLOAD_MODE_LDIFF` refusal does **not**
+  relax: Phase 3 runs inside chunk mode (first paragraph of this
+  sketch). Live evidence scoped per game (2026-12-14 probe in
+  [`TEMP-hdiffpatch-port-findings.md`](TEMP-hdiffpatch-port-findings.md)):
+  GI serves raw-section HDIFF13 with `compression=0` and literal
+  CopyOver slices, so a GI-first applier needs no decompressor; HSR
+  and ZZZ already serve `patch_mode=2` with per-section zstd — a
+  documented extension, not a hypothetical.
+- **Applier.** Decided: a manual pure-Rust HDIFF13 port, created and
+  treated as a **separate standalone library crate** — its own
+  workspace crate depending on no `girpr` internals, girpr consuming
+  it as a path dependency — scoped first to what GI serves (raw
+  sections, literal CopyOver). Not a vendored-C FFI and not the
+  `hdiffpatch-rs` crate as a dependency; rationale, live evidence,
+  and the missing-features register are in
+  [`TEMP-hdiffpatch-port-findings.md`](TEMP-hdiffpatch-port-findings.md).
+  Upstream test vectors are required either way.
 - **Staging interaction.** Bundles stage whole first (whole-bundle
   waste measured 1.000; `Range` per slice is a space optimisation, not
   a network one). Whether the staging store gains a second blob kind
@@ -273,7 +292,9 @@ refused until an explicit patch mode exists.
   capture section): metadata-only, so chunk-manifest bodies for
   7.2.0 → 7.3.0 — and with them a second pair's chunk-diff figure —
   remain uncaptured. A `gircap` patch-body capture extension is
-  needed only if Phase 3 proceeds.
+  needed only if Phase 3 proceeds; the standalone applier library's
+  own tests instead use upstream-`hdiffz`-generated vectors (see
+  [`TEMP-hdiffpatch-port-findings.md`](TEMP-hdiffpatch-port-findings.md)).
 
 ## Open items
 
@@ -291,10 +312,14 @@ Carried forward, not closed by Phases 1–2:
    adds the patch side of 7.2.0 → 7.3.0 (slice totals and zero
    renames there too) but no chunk-diff figure, since chunk-manifest
    bodies were not fetched.
-3. **`compression=1` / SF20 sighting procedure.** No live build has
-   shown compressed HDIFF13 sections or SF20; if a future manifest
-   advertises either, capture it (metadata + Range samples only) before
-   designing around it.
+3. **`compression=1` / SF20 sighting procedure.** No GI build has
+   shown compressed HDIFF13 sections or SF20 — but other games of the
+   same company already serve them in zstd form (`patch_mode=2` on
+   HSR/ZZZ, `compression=1`), measured 2026-12-14 in
+   [`TEMP-hdiffpatch-port-findings.md`](TEMP-hdiffpatch-port-findings.md).
+   For GI, if a future manifest advertises either, capture it
+   (metadata + Range samples only) before designing around it; SF20
+   remains unsighted anywhere.
 4. **Store eviction / TTL policy (S3).** Deliberate simplification S3
    in `docs/girpr/machine-contracts.md`, *Deliberate simplifications*:
    temp sweep and corrupt-unlink only; stale blobs are reclaimed by
