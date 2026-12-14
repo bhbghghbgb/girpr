@@ -526,10 +526,8 @@ no-op except for `game_version`:
 ```ini
 [General]
 channel=1
-cps=hyp_hoyoverse
 game_biz=hk4e_global
 game_version=<OLD tag>
-sdk_version=
 sub_channel=0
 ```
 

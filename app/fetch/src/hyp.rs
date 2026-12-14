@@ -416,7 +416,7 @@ impl HypClient {
         max_idle_per_host: usize,
     ) -> Result<Self> {
         let (_, launcher_id, game_id) = biz.endpoints();
-        let (channel, sub_channel, _) = biz.channel_tuple();
+        let (channel, sub_channel) = biz.channel_tuple();
         let client = reqwest::Client::builder()
             .user_agent(USER_AGENT)
             .pool_max_idle_per_host(max_idle_per_host)
@@ -459,7 +459,12 @@ impl HypClient {
     /// Starward parity: `HoYoPlayClient.BuildHypUrl` builds those URLs and
     /// `GetGameDeprecatedFileConfigAsync` appends the pair, both in
     /// `reference-projects/Starward-next/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs`
-    /// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`.
+    /// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`. The pair values are the
+    /// `LauncherConfigModel` defaults in the same checkout
+    /// (`src/Starward/Features/GameSelector/LauncherConfigModel.cs` lines
+    /// 223-227 @ the same hash: miHoYo `1/1`, HoYoverse `1/0`, BiliGI
+    /// `14/0`), so girpr's global `1/0` matches the new pin; there is no
+    /// third `cps` element to send or discard.
     fn hyp_url(&self, api: &str, with_channel: bool) -> String {
         let mut u = format!(
             "{}/{}?launcher_id={}&language=en-us&game_ids[]={}",

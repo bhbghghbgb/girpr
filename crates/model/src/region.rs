@@ -125,17 +125,20 @@ impl Region {
         self.channel_tuple().1
     }
 
-    /// `cps`, written to `config.ini`.
-    pub const fn cps(self) -> &'static str {
-        self.channel_tuple().2
-    }
-
-    /// `(channel, sub_channel, cps)` written to `config.ini`.
-    pub const fn channel_tuple(self) -> (&'static str, &'static str, &'static str) {
+    /// `(channel, sub_channel)` pair, written to `config.ini` and sent to
+    /// the deprecated-files call.
+    ///
+    /// The values are the `LauncherConfigModel` defaults at Starward-next
+    /// (`reference-projects/Starward-next/src/Starward/Features/GameSelector/LauncherConfigModel.cs`
+    /// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`: miHoYo `1/1`, HoYoverse
+    /// `1/0`, BiliGI `14/0`); `GameInstallRunner.PrepareContextAsync` takes
+    /// exactly this pair from the launcher config. There is no `cps` here:
+    /// upstream never forces one (see `girpr-util-ini`'s `write_config_ini`).
+    pub const fn channel_tuple(self) -> (&'static str, &'static str) {
         match self {
-            Region::Hk4eCn => ("1", "1", "hyp_mihoyo"),
-            Region::Hk4eGlobal => ("1", "0", "hyp_hoyoverse"),
-            Region::Hk4eBilibili => ("14", "0", "hyp_mihoyo"),
+            Region::Hk4eCn => ("1", "1"),
+            Region::Hk4eGlobal => ("1", "0"),
+            Region::Hk4eBilibili => ("14", "0"),
         }
     }
 }
@@ -165,7 +168,7 @@ mod tests {
 
     #[test]
     fn every_region_has_one_id_and_one_set_of_ids() {
-        for (region, id, launcher, game, channel, sub, cps, host) in [
+        for (region, id, launcher, game, channel, sub, host) in [
             (
                 Region::Hk4eCn,
                 "hk4e_cn",
@@ -173,7 +176,6 @@ mod tests {
                 "1Z8W5NHUQb",
                 "1",
                 "1",
-                "hyp_mihoyo",
                 Host::Mhy,
             ),
             (
@@ -183,7 +185,6 @@ mod tests {
                 "gopR6Cufr3",
                 "1",
                 "0",
-                "hyp_hoyoverse",
                 Host::Hyv,
             ),
             (
@@ -193,17 +194,15 @@ mod tests {
                 "T2S0Gz4Dr2",
                 "14",
                 "0",
-                "hyp_mihoyo",
                 Host::Mhy,
             ),
         ] {
             assert_eq!(region.as_str(), id);
             assert_eq!(region.launcher_id(), launcher);
             assert_eq!(region.game_id(), game);
-            assert_eq!(region.channel_tuple(), (channel, sub, cps));
+            assert_eq!(region.channel_tuple(), (channel, sub));
             assert_eq!(region.channel(), channel);
             assert_eq!(region.sub_channel(), sub);
-            assert_eq!(region.cps(), cps);
             assert_eq!(region.host(), host);
             assert_eq!(region.to_string(), id);
         }

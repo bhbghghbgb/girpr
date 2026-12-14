@@ -920,7 +920,10 @@ fn the_inventory_documents_describe_the_same_bundle() {
     assert_eq!(m["biz"]["sub_channel"], "0");
     assert_eq!(m["biz"]["game_id"], "gopR6Cufr3");
     assert_eq!(m["biz"]["launcher_id"], "VYTpXlbWo8");
-    assert_eq!(m["biz"]["cps"], "hyp_hoyoverse");
+    assert!(
+        m["biz"].get("cps").is_none(),
+        "the biz block carries no cps"
+    );
     assert_eq!(m["field"], "game");
     assert_eq!(m["audio"], serde_json::json!(["en-us"]));
     assert_eq!(m["gzip_threshold"], 1_048_576);

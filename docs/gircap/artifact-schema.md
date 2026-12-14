@@ -155,7 +155,7 @@ is the completion proof.
     "complete": true            // false only if interrupted; selfcheck then explains why
   },
   "biz":      { "id": "hk4e_global", "launcher_id": "VYTpXlbWo8", "game_id": "gopR6Cufr3",
-                "channel": "1", "sub_channel": "0", "cps": "hyp_hoyoverse",
+                "channel": "1", "sub_channel": "0",
                 "hyp_base": "…", "sophon_base": "…" },
   "versions": {
     "new": { "tag": "<new tag>", "build_id": "<new build id>", "source": "main.tag" },

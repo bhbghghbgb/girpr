@@ -406,16 +406,30 @@ fn inspect_game_dir_error(game_dir: &Path, inspection: std::io::Error) -> anyhow
 /// single blank separator is re-emitted after each section, because neither
 /// launcher's INI layer round-trips them.
 ///
-/// Forced in `[General]`: `game_version=<latest>`, `channel` / `sub_channel` /
-/// `cps` per biz (cn `1/1/hyp_mihoyo`, global `1/0/hyp_hoyoverse`, bili
-/// `14/0/hyp_mihoyo`) and `game_biz` — a deliberate Starward carryover
+/// Forced in `[General]`: `game_version=<latest>`, `channel` / `sub_channel`
+/// per biz (cn `1/1`, global `1/0`, bili `14/0`) and `game_biz` — the
+/// `game_biz` force is a deliberate Starward carryover
 /// (`SetGameConfigIniAsync` writes it, Collapse never does; game/launcher
 /// interop expects it, so it stays forced).
-/// `sdk_version`: Collapse parity — preserved when present, created empty when
-/// missing (Collapse only ever holds the empty `DefaultIniVersion` default;
-/// the real SDK version lives in `plugin_sdk_version`, which girpr never
-/// touches). `uapc`, `wpf_version`, `predownload`, `plugin_*_version` are pure
-/// passthrough: preserved when present, never created.
+/// Passthrough, never created: `cps`, `sdk_version`, `uapc`, `wpf_version`,
+/// `predownload`, `plugin_*_version`. An existing `cps=` line (any biz or
+/// spelling the section collection preserves) or `sdk_version=` line —
+/// including an existing empty `sdk_version=` — survives a bump as parsed;
+/// a missing one stays missing. That is not byte-verbatim beyond
+/// `collect_sections`: the library trims and unquotes values on load. The
+/// real SDK version lives in `plugin_sdk_version`, which girpr never touches.
+/// Starward-next parity at
+/// `reference-projects/Starward-next` @
+/// `ae5fcf9759289d86950ec486cf0daeb9a73616cc`:
+/// `GameInstallRunner.PrepareContextAsync` (lines 170-173 of
+/// `src/Starward.GameInstall/GameInstallRunner.cs`) reads the existing
+/// config and overwrites only `Channel` / `SubChannel` / `GameBiz`, and
+/// `GameConfigService.SetGameConfigIniAsync` (lines 75-94 of
+/// `src/Starward.GameInstall/GameConfigService.cs`) writes the passthrough
+/// settings and then each modelled key only when not empty
+/// (`AppendIfNotEmpty`), so upstream likewise never invents a missing
+/// `cps` / `sdk_version`. The existing-empty exception is the passthrough
+/// above (upstream drops a canonical empty `sdk_version=`).
 ///
 /// Save shape matches Collapse `IniFile.SaveInner`: sections in first-seen
 /// order (`[General]` appended last when missing), keys within a section
@@ -426,16 +440,17 @@ fn inspect_game_dir_error(game_dir: &Path, inspection: std::io::Error) -> anyhow
 ///
 /// See Collapse
 /// `reference-projects/Collapse/CollapseLauncher/Classes/GameManagement/Versioning/GameVersionBase.IniConfig.cs`
-/// (`UpdateGameVersion`, `UpdateGameChannels`, `DefaultIniVersion`) and
+/// (`UpdateGameVersion`, `UpdateGameChannels`) and
 /// `reference-projects/Collapse/Hi3Helper.Core/Data/IniFile.cs` (`LoadInner`,
 /// `SaveInner`, `TryAddOrOverrideSectionValue`); Starward `game_biz` force in
-/// `GameInstallService.SetGameConfigIniAsync`
-/// (`rg -n 'SetGameConfigIniAsync' reference-projects/Starward/src/Starward.RPC/GameInstall/GameInstallService.cs`).
+/// `GameConfigService.SetGameConfigIniAsync`
+/// (`reference-projects/Starward-next/src/Starward.GameInstall/GameConfigService.cs`
+/// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`).
 pub fn write_config_ini(
     game_dir: &Path,
     latest: &str,
     biz: &str,
-    channel: (&str, &str, &str),
+    channel: (&str, &str),
 ) -> Result<()> {
     let path = game_dir.join("config.ini");
     // One read: `exists()` then a read would stat twice and leave a TOCTOU
@@ -514,10 +529,6 @@ impl SectionOut {
         } else {
             self.keys.push((key.to_string(), value.to_string()));
         }
-    }
-
-    fn has_key(&self, key: &str) -> bool {
-        self.keys.iter().any(|(k, _)| k.eq_ignore_ascii_case(key))
     }
 }
 
@@ -667,25 +678,27 @@ fn collect_sections(ini: &Ini) -> Vec<SectionOut> {
 
 /// Force the version and channel keys in `[General]`.
 ///
-/// Forced: `game_version=<latest>`, `channel` / `sub_channel` / `cps` per biz
-/// and `game_biz` — a deliberate Starward carryover (`SetGameConfigIniAsync`
-/// writes it, Collapse never does; game/launcher interop expects it, so it
-/// stays forced). `sdk_version`: Collapse parity — preserved when present,
-/// created empty when missing (Collapse only ever holds the empty
-/// `DefaultIniVersion` default; the real SDK version lives in
-/// `plugin_sdk_version`, which girpr never touches).
-fn merge_ini(sections: &mut Vec<SectionOut>, latest: &str, biz: &str, channel: (&str, &str, &str)) {
+/// Forced: `game_version=<latest>`, `channel` / `sub_channel` (the pair) and
+/// `game_biz` — the `game_biz` force is a deliberate Starward carryover
+/// (`SetGameConfigIniAsync` writes it, Collapse never does; game/launcher
+/// interop expects it, so it stays forced).
+/// Passthrough, never created: `cps`, `sdk_version`, `uapc`, `wpf_version`,
+/// `predownload`, `plugin_*_version`. An existing `cps=` or `sdk_version=`
+/// line — including an existing empty `sdk_version=` — survives as parsed by
+/// the section collection (not byte-verbatim beyond that collection, which
+/// trims and unquotes values on load); a missing one stays missing. See
+/// `write_config_ini` for the Starward-next parity passage:
+/// `GameInstallRunner.PrepareContextAsync` overwrites only
+/// channel/sub_channel/game_biz on the read-back config, and
+/// `GameConfigService.SetGameConfigIniAsync` appends modelled keys only when
+/// not empty, in `reference-projects/Starward-next` @
+/// `ae5fcf9759289d86950ec486cf0daeb9a73616cc`.
+fn merge_ini(sections: &mut Vec<SectionOut>, latest: &str, biz: &str, channel: (&str, &str)) {
     let g = ensure_general(sections);
     sections[g].insert("game_version", latest);
     sections[g].insert("channel", channel.0);
     sections[g].insert("sub_channel", channel.1);
-    sections[g].insert("cps", channel.2);
     sections[g].insert("game_biz", biz);
-    if !sections[g].has_key("sdk_version") {
-        sections[g]
-            .keys
-            .push(("sdk_version".to_string(), String::new()));
-    }
 }
 
 /// Render the loaded and merged sections in Collapse `SaveInner`'s save shape:
@@ -766,7 +779,7 @@ mod tests {
             "9.9.0",
             "exactly at the cap is read whole"
         );
-        write_config_ini(&dir, "9.10.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        write_config_ini(&dir, "9.10.0", "hk4e_global", ("1", "0")).unwrap();
         let rewritten = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         assert!(
             rewritten.contains("game_version=9.10.0"),
@@ -785,7 +798,7 @@ mod tests {
             "{text}"
         );
 
-        let err = write_config_ini(&dir, "9.11.0", "hk4e_global", ("1", "0", "hyp_hoyoverse"))
+        let err = write_config_ini(&dir, "9.11.0", "hk4e_global", ("1", "0"))
             .expect_err("the writer refuses the oversized config too");
         let text = format!("{err:#}");
         assert!(
@@ -1037,7 +1050,7 @@ mod tests {
              [Launcher] ; launcher section\nlog_level=3\n",
         )
         .unwrap();
-        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0")).unwrap();
         let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         assert!(
             !text.contains('\u{feff}'),
@@ -1064,7 +1077,7 @@ mod tests {
             "\u{feff}fps=60\ngame_version=1.0.0\n",
         )
         .unwrap();
-        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0")).unwrap();
         let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         assert!(!text.contains('\u{feff}'), "{text:?}");
         assert!(text.contains("fps=60"), "{text}");
@@ -1084,7 +1097,7 @@ mod tests {
              [Launcher] ; launcher section\nlog_level=3\n",
         )
         .unwrap();
-        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0")).unwrap();
         let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         assert!(
             !text.contains('\u{feff}'),
@@ -1410,20 +1423,26 @@ mod tests {
             "[General]\ngame_version=4.0.0\nfps=120\nsdk_version=9.9.9\nchannel=5\n",
         )
         .unwrap();
-        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0")).unwrap();
         let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         assert!(text.starts_with("[General]\n"), "{text}");
         let lines: Vec<&str> = text.lines().collect();
         assert!(lines.contains(&"game_version=5.1.0"));
         assert!(!lines.contains(&"game_version=4.0.0"));
         assert!(lines.contains(&"fps=120"));
-        // Collapse parity: existing sdk_version is preserved, never clobbered.
+        // Passthrough: an existing sdk_version is preserved, never clobbered.
         assert!(lines.contains(&"sdk_version=9.9.9"));
         // game_biz stays forced (deliberate Starward carryover).
         assert!(lines.contains(&"game_biz=hk4e_global"));
         assert!(lines.contains(&"channel=1"));
         assert!(lines.contains(&"sub_channel=0"));
-        assert!(lines.contains(&"cps=hyp_hoyoverse"));
+        // `cps` is passthrough-never-created: a missing line stays missing.
+        assert!(
+            !lines
+                .iter()
+                .any(|l| l.to_ascii_lowercase().starts_with("cps=")),
+            "no cps line is invented: {text}"
+        );
         assert_eq!(read_game_version(&dir).unwrap().unwrap(), "5.1.0");
         // Keys within the section are sorted (Collapse SaveInner parity).
         let sorted = lines
@@ -1436,7 +1455,7 @@ mod tests {
         assert_eq!(sorted, expected, "{text}");
         // Rerun is byte-identical (no duplicate keys, stable order).
         let snapshot = text.clone();
-        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0")).unwrap();
         let text2 = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         assert_eq!(text2, snapshot, "rerun must be byte-identical");
         for key in [
@@ -1444,7 +1463,6 @@ mod tests {
             "fps",
             "sdk_version",
             "sub_channel",
-            "cps",
             "game_biz",
             "channel",
         ] {
@@ -1485,7 +1503,7 @@ mod tests {
              cps=old\n",
         )
         .unwrap();
-        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0")).unwrap();
         let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         // Sections survive: [General] + [Launcher], nothing flattened.
         assert!(
@@ -1507,8 +1525,10 @@ mod tests {
         assert!(!lower.contains("game_version=4.0.0"), "{text}");
         assert!(lower.contains("\nchannel=1\n"), "{text}");
         assert!(!lower.contains("\nchannel=5\n"), "{text}");
-        assert!(lower.contains("\ncps=hyp_hoyoverse\n"), "{text}");
-        assert!(!lower.contains("\ncps=old\n"), "{text}");
+        // `cps` is passthrough: an existing value survives a bump untouched,
+        // whatever biz the bump is for.
+        assert!(lower.contains("\ncps=old\n"), "{text}");
+        assert!(!lower.contains("\ncps=hyp_hoyoverse\n"), "{text}");
         assert!(lower.contains("\nsub_channel=0\n"), "{text}");
         assert!(lower.contains("\ngame_biz=hk4e_global\n"), "{text}");
         // Passthrough keys untouched (incl. distinct-case FPS).
@@ -1517,12 +1537,13 @@ mod tests {
         assert!(lower.contains("\nwpf_version=1.2\n"), "{text}");
         assert!(lower.contains("\npredownload=a,b,c\n"), "{text}");
         assert!(lower.contains("\nplugin_sdk_version=9.0\n"), "{text}");
-        // sdk_version created empty when missing.
-        assert!(lower.contains("\nsdk_version=\n"), "{text}");
+        // `sdk_version` is passthrough-never-created: missing stays missing
+        // (`plugin_sdk_version` above is a different key and survives).
+        assert!(!lower.contains("\nsdk_version="), "{text}");
         assert_eq!(read_game_version(&dir).unwrap().unwrap(), "5.1.0");
         // Rerun byte-identical.
         let snapshot = text.clone();
-        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0")).unwrap();
         assert_eq!(
             std::fs::read_to_string(dir.join("config.ini")).unwrap(),
             snapshot
@@ -1530,24 +1551,41 @@ mod tests {
     }
 
     /// Missing file is created; header-less keys land in `[General]`;
-    /// missing `sdk_version` defaults to empty (Collapse `DefaultIniVersion`).
+    /// neither `cps` nor `sdk_version` is created when missing.
     #[test]
     fn config_bump_creates_missing_and_handles_headerless() {
         let dir = girpr_tempdir::TempDir::new("girpr_test_cfg", "headerless");
-        write_config_ini(&dir, "5.1.0", "hk4e_cn", ("1", "1", "hyp_mihoyo")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_cn", ("1", "1")).unwrap();
         let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         assert!(text.starts_with("[General]\n"), "{text}");
         assert!(text.contains("game_version=5.1.0"), "{text}");
-        assert!(text.contains("cps=hyp_mihoyo"), "{text}");
+        assert!(!text.contains("cps="), "{text}");
         assert!(text.contains("game_biz=hk4e_cn"), "{text}");
-        assert!(text.contains("sdk_version=\n"), "{text}");
+        assert!(!text.contains("sdk_version="), "{text}");
 
         std::fs::write(dir.join("config.ini"), "fps=60\ngame_version=1.0.0\n").unwrap();
-        write_config_ini(&dir, "5.1.0", "hk4e_cn", ("1", "1", "hyp_mihoyo")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_cn", ("1", "1")).unwrap();
         let text2 = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         assert!(text2.contains("fps=60"), "{text2}");
         assert!(text2.contains("game_version=5.1.0"), "{text2}");
         assert_eq!(text2.matches("[General]").count(), 1, "{text2}");
+    }
+
+    /// Passthrough keys that are already there survive a bump as parsed,
+    /// including a custom `cps=` value and an existing empty `sdk_version=`.
+    #[test]
+    fn config_bump_preserves_an_existing_cps_and_an_empty_sdk_version() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_cfg", "cps_sdk_passthrough");
+        std::fs::write(
+            dir.join("config.ini"),
+            "[General]\ngame_version=4.0.0\ncps=custom-cps\nsdk_version=\n",
+        )
+        .unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0")).unwrap();
+        let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
+        assert!(text.contains("cps=custom-cps\n"), "{text}");
+        assert!(text.contains("sdk_version=\n"), "{text}");
+        assert!(text.contains("game_version=5.1.0"), "{text}");
     }
 
     /// `rust-ini`'s default escape mode would eat backslashes in a Windows
@@ -1565,7 +1603,7 @@ mod tests {
              remark=café\n",
         )
         .unwrap();
-        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0")).unwrap();
         let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         assert!(
             text.contains("game_install_path=C:\\games\\Genshin"),
@@ -1583,7 +1621,7 @@ mod tests {
     fn config_bump_requires_an_existing_game_dir() {
         let root = girpr_tempdir::TempDir::new("girpr_test_cfg", "missing_game_dir");
         let missing = root.join("not-installed");
-        let err = write_config_ini(&missing, "5.1.0", "hk4e_cn", ("1", "1", "hyp_mihoyo"))
+        let err = write_config_ini(&missing, "5.1.0", "hk4e_cn", ("1", "1"))
             .expect_err("a missing game dir must be reported, not created");
         assert!(
             format!("{err:#}").contains("does not exist"),
@@ -1634,7 +1672,7 @@ mod tests {
         let path = root.join("not-a-dir");
         std::fs::write(&path, b"not a game dir").unwrap();
 
-        let err = write_config_ini(&path, "5.1.0", "hk4e_cn", ("1", "1", "hyp_mihoyo"))
+        let err = write_config_ini(&path, "5.1.0", "hk4e_cn", ("1", "1"))
             .expect_err("a non-directory game path must be reported, not written through");
         let msg = format!("{err:#}");
         assert!(
@@ -1672,7 +1710,7 @@ mod tests {
             return;
         }
 
-        let err = write_config_ini(&link, "5.1.0", "hk4e_cn", ("1", "1", "hyp_mihoyo"))
+        let err = write_config_ini(&link, "5.1.0", "hk4e_cn", ("1", "1"))
             .expect_err("a dangling symlink must be reported, not written through");
         let msg = format!("{err:#}");
         assert!(
@@ -1713,7 +1751,7 @@ mod tests {
             return;
         }
 
-        let err = write_config_ini(&link, "5.1.0", "hk4e_cn", ("1", "1", "hyp_mihoyo"))
+        let err = write_config_ini(&link, "5.1.0", "hk4e_cn", ("1", "1"))
             .expect_err("a dangling junction must be reported, not written through");
         let msg = format!("{err:#}");
         assert!(
@@ -1815,7 +1853,7 @@ mod tests {
             return;
         }
 
-        let err = write_config_ini(&game, "5.1.0", "hk4e_cn", ("1", "1", "hyp_mihoyo"))
+        let err = write_config_ini(&game, "5.1.0", "hk4e_cn", ("1", "1"))
             .expect_err("an unreachable game dir must not be treated as a fresh install");
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
 
@@ -1836,7 +1874,7 @@ mod tests {
         let dir = girpr_tempdir::TempDir::new("girpr_test_cfg", "no_temp_sibling");
         let path = dir.join("config.ini");
 
-        write_config_ini(&dir, "5.1.0", "hk4e_cn", ("1", "1", "hyp_mihoyo")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_cn", ("1", "1")).unwrap();
         assert!(path.is_file(), "the accepted write publishes config.ini");
         assert_eq!(
             entries(&dir),
@@ -1915,7 +1953,7 @@ mod tests {
     /// and key rules: header-less keys go to `[General]`, duplicate sections
     /// merge case-insensitively into the first spelling, comments and blank
     /// lines drop, forced keys are created with their canonical spelling,
-    /// `sdk_version` is created empty, and keys sort per section.
+    /// `cps` / `sdk_version` are not created, and keys sort per section.
     #[test]
     fn parse_merge_and_render_pin_the_section_rules() {
         let mut sections = collect_sections(
@@ -1932,22 +1970,15 @@ mod tests {
             )
             .unwrap(),
         );
-        merge_ini(
-            &mut sections,
-            "5.1.0",
-            "hk4e_global",
-            ("1", "0", "hyp_hoyoverse"),
-        );
+        merge_ini(&mut sections, "5.1.0", "hk4e_global", ("1", "0"));
         let text = render_ini(&mut sections);
         assert_eq!(
             text,
             "[General]\n\
              channel=1\n\
-             cps=hyp_hoyoverse\n\
              fps=120\n\
              game_biz=hk4e_global\n\
              game_version=5.1.0\n\
-             sdk_version=\n\
              sub_channel=0\n\
              \n\
              [Launcher]\n\
@@ -1973,7 +2004,7 @@ mod tests {
             "[Launcher]\nFps=100\n[launcher]\nfps=130\n",
         )
         .unwrap();
-        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0")).unwrap();
         let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         assert_eq!(
             text.to_ascii_lowercase().matches("fps=").count(),
@@ -2000,7 +2031,7 @@ mod tests {
              semi={\"x\":1;\"y\":2}\n",
         )
         .unwrap();
-        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0")).unwrap();
         let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         for line in [
             "a=value ; comment",
@@ -2031,7 +2062,7 @@ mod tests {
              single=''\n",
         )
         .unwrap();
-        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0")).unwrap();
         let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         assert!(text.contains("path=C:\\games\\Genshin\n"), "{text}");
         assert!(text.contains("remark=hello world\n"), "{text}");
@@ -2052,7 +2083,7 @@ mod tests {
             "[ General ]\na=1\n[General ]\nb=2\n[General]\nc=3\n",
         )
         .unwrap();
-        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0")).unwrap();
         let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         assert_eq!(text.matches("[General]").count(), 1, "{text}");
         for line in ["a=1", "b=2", "c=3"] {
@@ -2067,7 +2098,7 @@ mod tests {
     fn config_bump_drops_an_empty_bracket_header_but_keeps_a_blank_named_one() {
         let dir = girpr_tempdir::TempDir::new("girpr_test_cfg", "empty_section_header");
         std::fs::write(dir.join("config.ini"), "[]\nx=1\n[General]\ny=2\n").unwrap();
-        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0")).unwrap();
         let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         assert_eq!(text.matches("[General]").count(), 1, "{text}");
         assert!(
@@ -2076,7 +2107,7 @@ mod tests {
         );
 
         std::fs::write(dir.join("config.ini"), "[ ]\na=1\n[General]\nb=2\n").unwrap();
-        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0")).unwrap();
         let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         assert!(text.contains("[]\na=1\n"), "{text}");
     }
@@ -2090,7 +2121,7 @@ mod tests {
             "[General]\n  indented_key  =  value  \n\t tabbed_key\t=\tv\t\n",
         )
         .unwrap();
-        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0")).unwrap();
         let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         assert!(text.contains("indented_key=value\n"), "{text}");
         assert!(text.contains("tabbed_key=v\n"), "{text}");
@@ -2107,7 +2138,7 @@ mod tests {
             "[General]\nkey:value\na:b=c\nurl=http://x?a=b\n",
         )
         .unwrap();
-        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0")).unwrap();
         let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         assert!(text.contains("a=b=c\n"), "{text}");
         assert!(text.contains("url=http://x?a=b\n"), "{text}");
@@ -2128,7 +2159,7 @@ mod tests {
             "[General]\npath=C:\\games\\\nkey=v\nother=1\n",
         )
         .unwrap();
-        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0")).unwrap();
         let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         assert!(text.contains("path=C:\\games\\\n"), "{text}");
         assert!(text.contains("\nkey=v\n"), "{text}");
@@ -2138,7 +2169,7 @@ mod tests {
         // backslashes stay paired, the unpaired final one is kept verbatim,
         // and the next key is intact.
         std::fs::write(dir.join("config.ini"), "[General]\na=one\\\\\\\nb=two\n").unwrap();
-        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0")).unwrap();
         let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         assert!(text.contains("a=one\\\\\\\n"), "{text}");
         assert!(text.contains("b=two\n"), "{text}");
@@ -2150,7 +2181,7 @@ mod tests {
             "[General]\npath=C:\\games\\\n; a note\n\nkey=v\n",
         )
         .unwrap();
-        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0")).unwrap();
         let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         assert!(text.contains("path=C:\\games\\\n"), "{text}");
         assert!(text.contains("\nkey=v\n"), "{text}");
@@ -2162,20 +2193,20 @@ mod tests {
             "[General]\r\npath=C:\\games\\\r\nkey=v\r\n",
         )
         .unwrap();
-        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0")).unwrap();
         let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         assert!(text.contains("path=C:\\games\\\n"), "{text}");
         assert!(text.contains("\nkey=v\n"), "{text}");
         assert!(!text.contains('\r'), "{text}");
 
         std::fs::write(dir.join("config.ini"), "[General]\na=one\\\\\nb=two\n").unwrap();
-        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0")).unwrap();
         let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         assert!(text.contains("a=one\\\\\n"), "{text}");
         assert!(text.contains("b=two\n"), "{text}");
 
         std::fs::write(dir.join("config.ini"), "[General]\na=one\\").unwrap();
-        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0")).unwrap();
         let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         assert!(text.contains("a=one\n"), "{text}");
         assert!(!text.contains("a=one\\"), "{text}");
@@ -2191,7 +2222,7 @@ mod tests {
             "[General]\npath=C:\\games\\\n[Launcher]\nlog_level=3\n",
         )
         .unwrap();
-        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0")).unwrap();
         let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         assert!(text.contains("path=C:\\games\\\n"), "{text}");
         assert_eq!(text.matches("[Launcher]").count(), 1, "{text}");
@@ -2212,7 +2243,7 @@ mod tests {
             "[General]\rgame_version=1.0.0\rfps=120\r",
         )
         .unwrap();
-        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0")).unwrap();
         let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         assert!(text.contains("fps=120\n"), "{text}");
         assert!(text.contains("game_version=5.1.0\n"), "{text}");
@@ -2223,7 +2254,7 @@ mod tests {
             "[General]\r\ngame_version=1.0.0\r\nfps=60\r\n",
         )
         .unwrap();
-        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0")).unwrap();
         let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         assert!(text.contains("fps=60\n"), "{text}");
         assert!(!text.contains('\r'), "{text}");
@@ -2243,7 +2274,7 @@ mod tests {
              \u{131}=keep-dotless\ni=second\n",
         )
         .unwrap();
-        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse")).unwrap();
+        write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0")).unwrap();
         let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         assert_eq!(text.matches("[CAFÉ]").count(), 1, "{text}");
         let section = text.find("[CAFÉ]").unwrap();
@@ -2268,7 +2299,7 @@ mod tests {
         let dir = girpr_tempdir::TempDir::new("girpr_test_cfg", "ini_loader_errors");
         let input = "; comment\n\n# hash\n[General]\n[a]=1\n";
         std::fs::write(dir.join("config.ini"), input).unwrap();
-        let err = write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse"))
+        let err = write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0"))
             .expect_err("a bracketed key line is refused");
         assert!(
             format!("{err:#}").contains("parse config.ini: 2:5 missing key"),
@@ -2280,7 +2311,7 @@ mod tests {
         );
 
         std::fs::write(dir.join("config.ini"), "[General]\na=\"\n").unwrap();
-        let err = write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0", "hyp_hoyoverse"))
+        let err = write_config_ini(&dir, "5.1.0", "hk4e_global", ("1", "0"))
             .expect_err("a lone opening quote at end of file is refused");
         let quote = '"';
         assert!(

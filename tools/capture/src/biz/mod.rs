@@ -87,8 +87,6 @@ pub struct Biz {
     pub channel: &'static str,
     /// `sub_channel`.
     pub sub_channel: &'static str,
-    /// `cps`, written to `config.ini`.
-    pub cps: &'static str,
     /// Which API family serves this region.
     pub host: Host,
 }
@@ -106,7 +104,6 @@ impl Biz {
             game_id: region.game_id(),
             channel: region.channel(),
             sub_channel: region.sub_channel(),
-            cps: region.cps(),
             host: region.host(),
         }
     }
@@ -126,9 +123,9 @@ impl Biz {
         self.host.sophon_base()
     }
 
-    /// The `(channel, sub_channel, cps)` tuple `config.ini` records.
-    pub const fn channel_tuple(&self) -> (&'static str, &'static str, &'static str) {
-        (self.channel, self.sub_channel, self.cps)
+    /// The `(channel, sub_channel)` pair `config.ini` records.
+    pub const fn channel_tuple(&self) -> (&'static str, &'static str) {
+        (self.channel, self.sub_channel)
     }
 
     /// The production bases for this region.
@@ -378,7 +375,7 @@ mod tests {
         let b = Biz::resolve(BizId::Hk4eGlobal);
         assert_eq!(b.launcher_id, "VYTpXlbWo8");
         assert_eq!(b.game_id, "gopR6Cufr3");
-        assert_eq!(b.channel_tuple(), ("1", "0", "hyp_hoyoverse"));
+        assert_eq!(b.channel_tuple(), ("1", "0"));
         assert_eq!(b.hyp_base(), GLOBAL);
         assert_eq!(
             b.sophon_base(),
@@ -388,17 +385,11 @@ mod tests {
 
     #[test]
     fn the_channel_tuple_differs_per_region() {
-        assert_eq!(
-            Biz::resolve(BizId::Hk4eCn).channel_tuple(),
-            ("1", "1", "hyp_mihoyo")
-        );
-        assert_eq!(
-            Biz::resolve(BizId::Hk4eGlobal).channel_tuple(),
-            ("1", "0", "hyp_hoyoverse")
-        );
+        assert_eq!(Biz::resolve(BizId::Hk4eCn).channel_tuple(), ("1", "1"));
+        assert_eq!(Biz::resolve(BizId::Hk4eGlobal).channel_tuple(), ("1", "0"));
         assert_eq!(
             Biz::resolve(BizId::Hk4eBilibili).channel_tuple(),
-            ("14", "0", "hyp_mihoyo")
+            ("14", "0")
         );
     }
 

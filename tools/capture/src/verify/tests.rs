@@ -448,7 +448,7 @@ fn write_minimal_bundle(root: &Path, capture_id: &str) {
             },
             "biz": {
                 "id": "biz", "launcher_id": "", "game_id": "", "channel": "",
-                "sub_channel": "", "cps": "", "hyp_base": "", "sophon_base": "",
+                "sub_channel": "", "hyp_base": "", "sophon_base": "",
             },
             "versions": {
                 "new": { "tag": "2.0.0", "build_id": "new-build", "source": "test" },

@@ -143,7 +143,6 @@ pub fn build_manifest(i: &ManifestInput<'_>, files: &[FileEntry]) -> Result<Mani
             game_id: i.biz.game_id.to_string(),
             channel: i.biz.channel.to_string(),
             sub_channel: i.biz.sub_channel.to_string(),
-            cps: i.biz.cps.to_string(),
             hyp_base: i.endpoints.hyp.to_string(),
             sophon_base: i.endpoints.sophon.to_string(),
         },
@@ -1044,8 +1043,6 @@ pub struct Biz_ {
     pub channel: String,
     /// Sub-channel.
     pub sub_channel: String,
-    /// CPS name.
-    pub cps: String,
     /// The HYP base used.
     pub hyp_base: String,
     /// The Sophon base used.

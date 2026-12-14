@@ -417,7 +417,6 @@ fn manifest() -> Manifest {
             game_id: "gopR6Cufr3".into(),
             channel: "1".into(),
             sub_channel: "0".into(),
-            cps: "none".into(),
             hyp_base: "http://127.0.0.1:1/hyp".into(),
             sophon_base: "http://127.0.0.1:1/sophon".into(),
         },

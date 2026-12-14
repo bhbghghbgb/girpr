@@ -65,7 +65,6 @@ pub fn minimal_bundle(name: &str) -> (TempDir, PathBuf) {
             game_id: String::new(),
             channel: String::new(),
             sub_channel: String::new(),
-            cps: String::new(),
             hyp_base: String::new(),
             sophon_base: String::new(),
         },

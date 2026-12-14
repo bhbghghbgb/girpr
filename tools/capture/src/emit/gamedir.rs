@@ -40,14 +40,13 @@ pub fn config_ini(biz: &Biz, game_version: &str) -> String {
     let mut out = String::with_capacity(160);
     out.push_str(GENERAL_SECTION);
     out.push('\n');
+    // Exactly the keys the tool's writer forces, in its sorted order: it
+    // creates neither `cps` (passthrough only) nor `sdk_version`
+    // (passthrough only), so this fixture carries neither line.
     for (k, v) in [
         ("channel", biz.channel),
-        ("cps", biz.cps),
         ("game_biz", biz.as_str()),
         ("game_version", game_version),
-        // Present and empty, as the tool's writer leaves it. An omitted key is
-        // a different file to most INI readers than a key with no value.
-        ("sdk_version", ""),
         ("sub_channel", biz.sub_channel),
     ] {
         out.push_str(k);
@@ -248,8 +247,7 @@ mod tests {
     fn config_ini_carries_the_general_block_with_the_old_version() {
         let ini = config_ini(&global(), "7.0.0");
         assert_eq!(
-            ini,
-            "[General]\nchannel=1\ncps=hyp_hoyoverse\ngame_biz=hk4e_global\ngame_version=7.0.0\nsdk_version=\nsub_channel=0\n",
+            ini, "[General]\nchannel=1\ngame_biz=hk4e_global\ngame_version=7.0.0\nsub_channel=0\n",
             "the key order is the writer's, because a surgical rewrite has to leave it alone"
         );
         assert!(
