@@ -93,10 +93,11 @@ use super::session::Recorder;
 use super::session::{RecorderOutcome, gate_snapshot_for, note_outcome};
 use crate::repair::scan::ScanReport;
 use girpr_chunk_verify::Verdict;
-use girpr_repair_plan::{FileId, LocalChunkMap, PlannedFile, RepairPlan};
+use girpr_repair_plan::{FileId, LocalChunkMap, PatchCandidate, PlannedFile, RepairPlan};
 
 mod inplace;
 mod mode;
+mod patch;
 mod temp;
 
 use self::inplace::FinalDigestMismatch;
@@ -433,6 +434,9 @@ pub async fn repair_all(inputs: RepairInputs) -> Summary {
         plan: Arc::clone(&plan),
         local_map,
         staging,
+        patch_candidates: Arc::new(std::collections::HashMap::new()),
+        patch_slices: Arc::new(std::collections::HashMap::new()),
+        disk: None,
         scan,
         summary: summary.clone(),
         recorder,
@@ -723,6 +727,18 @@ where
     }
 }
 
+/// Where one candidate's slice bytes live: an already-fetched local
+/// file (a bundle temp in the wired run) and the slice's
+/// `[offset, offset + length)` window inside it. The executor opens
+/// the file read-only; fetching and addressing bundles is the
+/// caller's plumbing, this is only the local shape.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct PatchSliceSource {
+    pub(super) file: PathBuf,
+    pub(super) offset: u64,
+    pub(super) length: u64,
+}
+
 /// Read-only inputs shared by every file task.
 ///
 /// Clone is cheap: the large inputs are already `Arc`s. It exists so one file
@@ -749,6 +765,21 @@ pub(super) struct FileCtx {
     /// runs may carry the plan-phase store: no writer reaches the seam
     /// there, so threading it changes nothing.
     pub(super) staging: Option<Arc<girpr_staging::StagingStore>>,
+    /// Patch candidates by planned rel, selected in the plan phase.
+    /// Empty when no patch build is eligible for this run, which is
+    /// the ordinary state until the fetch wiring supplies them: the
+    /// dispatch then never fires and every file takes the chunk
+    /// writers unchanged.
+    pub(super) patch_candidates: Arc<std::collections::HashMap<String, PatchCandidate>>,
+    /// Fetched slice sources by planned rel (bundle temp file +
+    /// offset + length), beside the candidates they belong to. Empty
+    /// beside an empty candidate map; a candidate without a source
+    /// falls back in the executor.
+    pub(super) patch_slices: Arc<std::collections::HashMap<String, PatchSliceSource>>,
+    /// The disk plan's figures for this run, when the plan phase
+    /// computed them. The patch executor's temp-space gate reads the
+    /// per-file figure from here; `None` skips patching (conservative).
+    pub(super) disk: Option<Arc<crate::repair::scope::report::DiskPlan>>,
     /// The plan-phase scan, when `--scan` ran. Shared by every file task.
     pub(super) scan: Option<Arc<ScanReport>>,
     pub(super) summary: Arc<Summary>,
@@ -833,6 +864,42 @@ pub(super) async fn repair_one_file(ctx: &FileCtx, idx: usize) -> Result<Repaire
     let mut tmp = final_path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp_path = PathBuf::from(tmp);
+
+    // Patch first, before mode resolution: a candidate file is
+    // produced whole from its diff slice through the temp sibling
+    // (the in-place writer could never run it, and patching in place
+    // is nobody's need), and any refusal falls through to the chunk
+    // writers below exactly as an unpatched run. `--repair-mode
+    // discard` is excluded — it deletes the target first, destroying
+    // the patch source; `temp` and `auto` are both eligible. A dry
+    // run never patches (the writers report it), check-only never
+    // dispatches this function at all, and a file already correct is
+    // left for the writers' skip gate rather than rewritten.
+    if !ctx.dry_run
+        && ctx.repair_mode != RepairMode::Discard
+        && ctx.patch_candidates.contains_key(&file.rel)
+        && !patch::target_already_correct(ctx, FileId::new(idx), file, &final_path)
+    {
+        let mut writes = FileWrites::default();
+        match patch::attempt_patch(
+            ctx,
+            FileId::new(idx),
+            file,
+            &final_path,
+            &tmp_path,
+            &mut writes,
+        ) {
+            patch::PatchOutcome::Applied(stats) => {
+                return Ok(Repaired::Repaired(stats));
+            }
+            patch::PatchOutcome::CeilingStop => {
+                return Ok(Repaired::Stopped);
+            }
+            patch::PatchOutcome::Fallback(reason) => {
+                tracing::debug!(file = %file.rel, reason = %reason, "patch executor declined; chunk writers take the file");
+            }
+        }
+    }
 
     // The mode for this file. `--repair-mode temp` never uses the in-place
     // path; the rest decide from what the target is.

@@ -153,6 +153,7 @@ reqwest = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 girpr-proto = { path = "crates/proto" }
+girpr-hdiffpatch = { path = "crates/hdiffpatch" }
 girpr-chunk-cost = { path = "crates/chunk-cost" }
 girpr-chunk-identity = { path = "crates/chunk-identity" }
 girpr-chunk-layout = { path = "crates/chunk-layout" }

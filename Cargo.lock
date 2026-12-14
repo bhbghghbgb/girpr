@@ -925,6 +925,7 @@ dependencies = [
  "girpr-filter",
  "girpr-fs-identity",
  "girpr-fs-names",
+ "girpr-hdiffpatch",
  "girpr-lock",
  "girpr-log",
  "girpr-loopback-mock",

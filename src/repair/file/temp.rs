@@ -487,7 +487,7 @@ fn delete_refused_tmp(tmp_path: &std::path::Path) {
 /// tmp is deleted so the next attempt starts from a clean state and a bad file
 /// can never be promoted partially. The temp-then-promote shape is stated at
 /// the `.tmp` construction in `repair_one_file`.
-fn promote_tmp(
+pub(super) fn promote_tmp(
     file: &PlannedFile,
     tmp_path: &std::path::Path,
     final_path: &std::path::Path,
@@ -580,6 +580,9 @@ mod tests {
             plan: Arc::new(RepairPlan::from_files("", Vec::new())),
             local_map: Arc::new(LocalChunkMap::new()),
             staging: None,
+            patch_candidates: Arc::new(std::collections::HashMap::new()),
+            patch_slices: Arc::new(std::collections::HashMap::new()),
+            disk: None,
             scan: None,
             summary: Arc::new(Summary::new()),
             recorder: None,

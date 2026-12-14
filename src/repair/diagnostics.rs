@@ -87,6 +87,15 @@ pub struct RepairDiagnostics {
     /// verifies over the wire; the count says the store handed the seam a
     /// blob it had to throw away.
     pub staged_corrupt_fallbacks: u64,
+    /// Files the patch executor produced from a diff slice and promoted
+    /// through the whole-file gate. Internal-only, staging precedent: no
+    /// `SUMMARY` key in v1.
+    pub patch_applied: u64,
+    /// Patch attempts a gate refused (mode, estimate, source or slice
+    /// digest, disk figures, applier refusal) that fell back to the
+    /// chunk writers. A write-ceiling stop is not one — it is not a
+    /// fallback — and neither is a file with no candidate at all.
+    pub patch_fallbacks: u64,
 }
 
 /// Records by originating thread. Keyed by thread rather than held in TLS
@@ -234,6 +243,16 @@ pub(crate) fn record_staging_populate_failure() {
 /// falling back to the network.
 pub(crate) fn record_staged_corrupt_fallback() {
     with_record(|d| d.staged_corrupt_fallbacks += 1);
+}
+
+/// Record one file the patch executor produced and promoted.
+pub(crate) fn record_patch_applied() {
+    with_record(|d| d.patch_applied += 1);
+}
+
+/// Record one patch attempt a gate refused into chunk fallback.
+pub(crate) fn record_patch_fallback() {
+    with_record(|d| d.patch_fallbacks += 1);
 }
 
 #[cfg(test)]
