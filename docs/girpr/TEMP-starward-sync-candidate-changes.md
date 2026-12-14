@@ -13,42 +13,126 @@
 > submodule (no sync performed while preparing this list).
 >
 > Collapse and CollapseLauncher-ReleaseRepo are out of scope (settled).
+>
+> Decisions were taken on 2026-12-14 (see "Decisions taken" below). This
+> document is a decision record, **not a detailed implementation plan**: a
+> separate plan document will be created after the follow-up research in
+> the research note below confirms the remaining points.
 
 Format per item below: (a) what/where (girpr files/symbols + new-Starward
 counterpart at ae5fcf97), (b) parity/adopt option, (c) deviate/keep option,
 (d) concrete effect and risk, (e) recommendation, (f) DECIDED or OPEN.
 
-## Pending decisions (blockers first)
+## Decisions taken (2026-12-14, originally ordered blockers first)
 
-| # | Item | Decision needed | Blocks | Recommendation | Status |
-|---|---|---|---|---|---|
-| 1 | 16 (sub) | When branch `categories` is absent/empty: fall back to the old heuristic, or select nothing/fail? | Item 16 implementation; items 4, 8, 9, 32 | Fall back to current heuristic as a documented robustness deviation | OPEN |
-| 2 | 24 | Keep girpr repair-time same-file slice salvage (old-Starward behavior), or drop it to match new `ChunkRepairStep` (latest-only, prior-`.tmp` salvage only)? | Items 5, 8, 14 wording; whether repair keeps its local-build fetch | Keep salvage (deliberate deviation from new Starward) | OPEN |
-| 3 | 21 | Re-vendor `Sophon.proto` with upstream renames, or keep the vendored names (`chuncks`/`is_folder`/`unknown_field6`) wire-compatibly? | Items 12, 32 (capture fixtures / frozen serde keys) | Keep vendored copy; update header comment only | OPEN |
-| 4 | 25 | Adopt new update-time cross-file chunk reuse (`ChunkUpdateStep._oldChunkDict`), or keep girpr same-file only (S2)? | Items 5, 8 final wording if adopted; otherwise nothing | Do not adopt (measured gain ≤0.5pp) | OPEN |
-| 5 | 22 | Rename girpr temp suffix `_tmp` → `.tmp` to match new Starward, or keep `_tmp`? | Help fixtures, many repair tests, docs temp-mode wording (items 14, 32) | Keep `_tmp` (new Starward's sweep already covers both patterns) | OPEN |
-| 6 | 17 | Stop creating empty `sdk_version=` when missing (new Starward omits); also drop an existing empty line? | `crates/util-ini` tests (item 32) | Adopt omit-when-missing; preserve existing line verbatim if present | OPEN |
-| 7 | 23 | MD5-validate resumed temp prefix (new Starward), or keep resume-by-length with final whole-file MD5 gate? | `reuse_slice.rs` comment/tests (item 14) | Keep resume-by-length | OPEN |
-| 8 | 27 | Adopt HDD-aware default parallelism (`IsDeviceSeekPenalty`: HDD download=2, patch=1), or keep explicit `--jobs`/`--chunk-window`? | CLI help text, help fixtures, default-jobs tests (item 32) | Keep explicit flags; help already advises HDD sizing | OPEN |
-| 9 | 18 | Gain a launcher-config input for channel/sub_channel (new Starward shape), or keep biz-keyed hardcoding? | Item 13 comment wording only | Keep hardcoding (values identical: 1/1, 1/0, 14/0) | OPEN |
-| 10 | 26 | Align retries to new Polly 2× whole-file, or keep girpr per-chunk 5-attempt retry? | Sink retry tests (item 32) | Keep per-chunk retry | OPEN |
-| 11 | 20 | Widen `config.ini` version read to new-Starward dict semantics (leading-whitespace keys, empty last value shadows), or keep girpr strict line-start/last-non-empty? | `crates/util-ini` read tests (item 32) | Keep strict | OPEN |
-| 12 | 19 | Confirm: keep section-preserving `config.ini` rewrite (Collapse parity) instead of new Starward's single-`[General]` flatten; `game_biz` stays forced either way | Item 13 comment wording only | Keep (already-deviated, no new break) | OPEN (confirm) |
-| 13 | 30 | Confirm: no code change for deprecated-files channel pair (girpr global 1/0 already matches new Starward) | Item 10 comment only | Keep / no-op | OPEN (confirm) |
-| 14 | 31 | Confirm: keep girpr explicit `-202` → `SophonNotFound` mapping instead of new Starward's catch-any-api-exception → `[]` | `hyp.rs` -202 tests (unchanged under keep) | Keep explicit `-202` | OPEN (confirm) |
-| 15 | 28 | Confirm out of scope for this sync: hardlink dedup (`HardLinkService`/SQLite DB), `PreMergeStep`, `ChunkPredownloadStep` | Items 6, 7 documented Starward surface | Confirm out of scope (separate feature decision) | OPEN (scope) |
-| 16 | 29 | Confirm deferred: local-res cache move (`GameResCutDir`) + hk4e `CutsceneBlockList.jsonl` blacklist source | Items 6, 14 documented Starward surface | Defer as separate small feature | OPEN (scope) |
-| 17 | 33 | Optional forwarding note in living `docs/archive/README.md` index pointing §3.4 readers to the findings-docs persistent-marker correction | Nothing | Add only if touching the index anyway | OPEN (optional) |
+These override the "(e) recommendation" lines in §C below where they differ
+(items 21, 22, 23). Two earlier decisions stand unchanged: item 15
+(`cps` passthrough — stop forcing it, preserve existing value, never invent
+one) and item 16 core (adopt the new manifest-selection rule; `--audio`
+CLI/config kept as is, no new scenario option, internal scenario = FULL).
 
-Decided already (not pending):
-
-| Item | Decision | Status |
-|---|---|---|
-| 15 | Follow new Starward on `cps`: stop forcing it in girpr's `config.ini` write; preserve existing value, never invent one | DECIDED |
-| 16 (core) | Adopt the new manifest-selection rule (`GetMatchedCategoryIds`-style Type/scenario/audio matching) replacing the len-5-or-10 audio heuristic; `--audio` CLI/config kept as is, no new scenario option (scenario internal FULL constant — see item 16 consequences; fallback sub-decision is pending row 1 above) | DECIDED |
+| # | Item | Decision taken | Status / notes |
+|---|---|---|---|
+| 1 | 16 (sub) | **Fallback**: when branch `categories` is absent/empty, fall back to the current heuristic instead of selecting nothing | DECIDED; exact trigger boundary → new pending N3 |
+| 2 | 24 | **Keep salvage**: girpr repair keeps same-file slice reuse (deliberate deviation from new Starward; parity with old Starward) | DECIDED |
+| 3 | 21 | **Re-vendor** `Sophon.proto`; naming scheme — upstream Starward renames vs Collapse's naming — to be chosen by whichever is better for girpr's context | DECIDED (re-vendor) / OPEN (naming scheme → N1, research R1) |
+| 4 | 25 | **Do not adopt** update-time cross-file reuse; document the same-file-only simplification (S2) if not already documented | DECIDED; doc check → N6 / R7 |
+| 5 | 22 | **Rename** girpr temp suffix (`_tmp` → `.tmp`) | DECIDED; purge-namespace check → N4 / R6 |
+| 6 | 17 | **Adopt omit-when-missing** for `sdk_version`; check whether Collapse / new Starward drops an existing empty line before finalizing that sub-case | DECIDED (omit-when-missing) / OPEN (existing-empty → N2, research R2) |
+| 7 | 23 | **MD5-validate** the resumed temp prefix (adopt new-Starward semantics over resume-by-length) | DECIDED; validation scope detail → N5 / R8 |
+| 8 | 27 | **Keep explicit flags**: no HDD-aware default parallelism; `--jobs`/`--chunk-window` stay user-sized | DECIDED |
+| 9 | 18 | **Keep hardcoding** channel/sub_channel per biz | DECIDED |
+| 10 | 26 | **Keep per-chunk retry** (girpr 5-attempt sink retry, not Polly 2× whole-file) | DECIDED |
+| 11 | 20 | **Keep strict** version read (line-start exact key, last non-empty wins) | DECIDED |
+| 12 | 19 | **Keep** section-preserving `config.ini` rewrite (confirm; `game_biz` stays forced) | DECIDED (confirm) |
+| 13 | 30 | **Keep** deprecated-files channel pair as-is (confirm no-op; girpr already matches new Starward) | DECIDED (confirm) |
+| 14 | 31 | **Keep explicit `-202`** → `SophonNotFound` mapping | DECIDED (confirm) |
+| 15 | 28 | **Confirm out of scope**: hardlink dedup, `PreMergeStep`, `ChunkPredownloadStep` — needs further research on what these functions do before any future adoption decision | DECIDED (scope); research R3 |
+| 16 | 29 | **Out of scope**: local-res cache move + `CutsceneBlockList.jsonl` source — needs further research on what this is before any future adoption decision | DECIDED (scope); research R4 |
+| 17 | 33 | **Add** the optional forwarding note in living `docs/archive/README.md` pointing §3.4 readers to the persistent-marker correction | DECIDED (add during implementation) |
 
 Mechanical work (items 1–14, 32, 34, 35) is not re-decided; it follows the
 decisions above in the same change set as the pin bump.
+
+## New pending decisions (to take during follow-up research, before the detailed plan)
+
+| # | Item | Decision needed | Research |
+|---|---|---|---|
+| N1 | 21 | Naming scheme for the re-vendored proto: upstream Starward renames (`chunk_files`, `type`, `unknown: uint64`, `patch_files`, `patch_mode`, `SophonDiff*`) vs Collapse's naming (`Assets`/`AssetName`/`AssetChunks`/`AssetType`/...), judged for girpr's context — including whether frozen capture keys (`chuncks`, `is_folder`, `unknown_field6`, paths.tsv header) are preserved via serde renames or deliberately changed | R1 |
+| N2 | 17 | Existing empty `sdk_version=` line: drop it on rewrite (new-Starward behavior) or preserve it verbatim (Collapse/girpr passthrough)? Omit-when-missing is already decided | R2 |
+| N3 | 16 (sub) | Fallback trigger boundary: categories field absent vs empty list vs present-but-no-match (zero resource manifests selected)? Applies to chunk and patch families alike? Diagnostic/logging when fallback fires? | R5 |
+| N4 | 22 | Suffix-rename mechanics: confirm `.tmp` interacts safely with `purge.rs` rules that treat `*.tmp` / `*versions_remote*` names specially (not kept), and that staged-store blob naming is unaffected | R6 |
+| N5 | 23 | Resume-validation scope: temp mode only (in-place has no temp to resume)? Validate per chunk slice on resume entry? On mismatch: re-download that chunk vs discard the whole temp? | R8 |
+| N6 | 25, 33 | Documentation checks: confirm S2 same-file simplification is stated in findings §2/§4 and `rust-implementation.md` reuse-map label after the rewrite (machine-contracts S2 already states it); place the archive forwarding note (decision 17 above) | R7 |
+
+## Research note — revisit after implementation (reminder)
+
+> **Reminder note.** The points below need follow-up research before the
+> separate detailed plan document is written; the plan will confirm each
+> point again. This TEMP document itself is not that plan. Revisit this
+> note after the Starward-sync implementation lands so these questions are
+> not lost.
+
+- **R1 (item 21, N1) — proto naming scheme.** Compare upstream Starward
+  renames at ae5fcf97 (`src/Starward.GameInstall/Sophon.proto`: `chunk_files=1`,
+  `type int32=3` with 0x40=folder, `uint64 unknown=6`, `patch_files=1`,
+  `patch_mode=3`, `SophonDiffInfo`/`SophonDiffFile`, namespace
+  `Starward.GameInstall.Sophon`) against Collapse's naming
+  (`reference-projects/Collapse/Hi3Helper.Sophon/Protos/SophonManifestProto.proto`:
+  `Assets=1`, `AssetName=1`, `AssetChunks=2`, `AssetType=3`, `AssetSize=4`,
+  `AssetHashMd5=5`; chunks `ChunkName=1`, `ChunkDecompressedHashMd5=2`,
+  `ChunkOnFileOffset=3`, `ChunkSize=4`, `ChunkSizeDecompressed=5` — same tag
+  numbers for the chunk fields, but Collapse drops tags 6 (`unknown`) and 7
+  (`compressed_md5`)). Check `SophonPatchProto.proto` delete structure too:
+  Collapse nests `UnusedAssets=2 → AssetInfos=2 → Assets=1`, which does not
+  match Starward's `delete_tags=2 → delete_collection=2 → delete_files=1`
+  nesting. Whichever scheme wins, settle the capture impact:
+  `crates/proto/tests/generated_surface.rs` frozen serde keys, `tools/capture`
+  dump/paths.tsv/`unknown_field6` fixtures, and `generated.rs` output
+  filename (namespace-dependent).
+- **R2 (item 17, N2) — empty `sdk_version=` handling.** Preliminary finding
+  (confirm during plan research): new Starward **drops** an existing empty
+  line (`SetGameConfigIniAsync:91` `AppendIfNotEmpty`, and `sdk_version` is a
+  PropertyKey excluded from the Settings dump at `:79-85`), while Collapse
+  **preserves/writes** empty values (`Hi3Helper.Core/Data/IniFile.cs`
+  `SaveInner:160` writes every key including empty; `LoadInner:352-355`
+  keeps empty values; `DefaultIniVersion` carries an empty `sdk_version`,
+  `GameVersionBase.IniConfig.cs:61`). Decide girpr's existing-empty case.
+- **R3 (item 28) — what the out-of-scope functions actually do.** Research
+  `HardLinkService` + `GameFileDatabase` (DB location/format, insert/delete
+  call sites, whole-file dedup only?), `PreMergeStep` (what is merged, when
+  originals are deleted), and `ChunkPredownloadStep` (how predownload differs
+  from girpr's staging design). Questions: real disk saving on GI installs,
+  hazard under girpr's in-place repair (shared links), purge keep-list needs.
+  Output: a future adopt/defer decision, not part of this sync.
+- **R4 (item 29) — what the local-res move actually is.** Research the
+  `StepBase.MoveCachedResourceAsync` local-res branch (`GameResCutDir` jsonl →
+  `LocalResCacheDir→LocalResDir`, target-absent only) and
+  `GetIgnoreFileNamesAsync`'s hardcoded hk4e `CutsceneBlockList.jsonl`:
+  which `GameConfig` fields drive them (`game_res_cut_dir`, `local_res_dir`,
+  `local_res_cache_dir` — girpr's DTO has none of these), whether live GI
+  config actually populates them, and the plumbing cost in girpr's metadata
+  phase. Output: a future adopt/defer decision, not part of this sync.
+- **R5 (item 16, N3) — fallback boundary.** Pin down exactly when the
+  heuristic fallback (decision 1) fires: `categories` absent, empty list, or
+  present-but-selects-nothing; chunk and patch families; null `Scenarios`
+  entries; and what diagnostic (if any) records a fallback.
+- **R6 (item 22, N4) — `.tmp` namespace interaction.** Girpr purge rules
+  explicitly do **not** keep `*versions_remote*` / `*.tmp` names
+  (`src/repair/purge.rs:524,589-594,618-624`) — confirm renamed repair temps
+  purge/resume correctly under those rules, staged-store (`app/staging/`)
+  blob naming is a separate namespace, and help-text fixtures
+  (`tests/fixtures/help_long.txt`) get the new suffix.
+- **R7 (items 25, 33; N6) — simplification documentation.** Verify after the
+  doc rewrite that S2 (same-file-only reuse) is stated in findings §2/§4 and
+  the `rust-implementation.md` reuse-map row, not only in
+  `machine-contracts.md` (S2, L551) and `reuse_slice.rs`; add the archive
+  forwarding note (decision 17) at the same time.
+- **R8 (item 23, N5) — resume-validation scope.** Confirm validation applies
+  to temp mode resume (in-place mode has no temp file), where it hooks in
+  (`try_reuse_slice` resume branch), what a mismatch does (re-download the
+  chunk vs discard the temp), and whether a diagnostic counter should record
+  MD5-validation fallbacks like the existing reuse I/O fallbacks.
 
 ## Corrections to earlier analysis (verified against code)
 
@@ -149,9 +233,10 @@ remain on the Starward side (`Package*Step`s, `DownloadMode` gating in
 `GameInstallRunner`); `-202` is never retcode-checked (any
 `miHoYoApiException` → `[]`, `GameResourceService.cs:145,170`). Girpr has no
 legacy path (unchanged). (b) Rewrite to the category rule as implemented
-upstream. (c) If girpr deviates (pending row 1 fallback), the doc must say
-so for girpr's own rule. (d) Wording depends on pending decision 1. (e)
-Rewrite after item 16 settles. (f) OPEN, blocked by pending row 1.
+upstream. (c) Girpr deviates only by the decided categories fallback
+(decision 1 above); the doc must say so for girpr's own rule. (d) Wording
+depends on the N3 trigger boundary. (e) Rewrite with item 16. (f) OPEN,
+blocked only by N3.
 
 **5. Findings §2 comparison table** (L109-113). (a) Repair entry: old
 "latest + optional local-version build for dedup" is false at the new pin —
@@ -279,7 +364,7 @@ if item 21 re-vendors). Paths move `Starward.RPC/GameInstall` →
 `Starward.GameInstall`; upstream renames described honestly while local
 names stay frozen (if item 21 = keep). (b) Update wording. (c) n/a. (d) Must
 not claim local `chuncks`/`is_folder` are current upstream spellings.
-(e) Update with item 21. (f) OPEN, tied to pending row 3.
+(e) Update with item 21. (f) OPEN, tied to N1 (naming scheme).
 
 **13. `crates/util-ini/src/ini.rs` comments.** (a) `read_game_version:108-110`
 (→ `GameConfigService.GetGameConfigIniAsync`); `write_config_ini:431-433` +
@@ -362,8 +447,9 @@ no distinct scenarios today (`EnableScenarioPackage` absent/false →
 if GI ever enables scenario packages, girpr selects the FULL set and never
 BASE-only categories. (e) Adopt (b), including keeping girpr's
 `ManifestIdentity` dedup in `select_by` (harmless addition upstream lacks).
-(f) **DECIDED** core (user decision 2); OPEN sub-decision = pending row 1
-(absent/empty categories fallback; recommend heuristic fallback).
+(f) **DECIDED** core (user decision 2) and fallback adopted (decision 1
+above: fall back to the current heuristic when `categories` is
+absent/empty); exact trigger boundary OPEN → N3/R5.
 
 **17. `sdk_version` empty-write.** (a) Girpr `merge_ini:684-688` creates
 `sdk_version=` (empty) when missing (Collapse parity per `ini.rs:414-416`);
@@ -378,7 +464,7 @@ Nuance: new Starward also drops an *existing* empty `sdk_version=` line
 dump); girpr passthrough keeps that line. (b) Adopt omit-when-missing (and
 optionally drop-existing-empty for exact parity). (c) Keep create-empty.
 (d) One-line cosmetic diff in config.ini; both forms launcher-tolerated.
-(e) Recommend adopt omit-when-missing only. (f) OPEN (pending row 6).
+(e) Decision taken: adopt omit-when-missing. Existing-empty sub-case OPEN → N2/R2 (preliminary: new Starward drops an existing empty line, Collapse preserves it — confirm in plan research). (f) DECIDED (omit-when-missing) / OPEN (existing-empty handling).
 
 **18. channel/sub_channel source.** (a) Girpr hardcodes per biz
 (`region.rs:136-138`: cn 1/1, global 1/0, bili 14/0). New Starward:
@@ -389,7 +475,7 @@ LauncherConfig"). (b) True parity = girpr gains a launcher-config input
 (CLI/config surface). (c) Keep biz-keyed hardcode; comment states values
 equal new Starward's launcher defaults. (d) Zero value change under (c);
 (b) adds surface for a concept girpr's biz-keyed design doesn't have.
-(e) Recommend (c). (f) OPEN (pending row 9; low stakes).
+(e) Decision taken: keep (c) hardcoding. (f) DECIDED.
 
 **19. config.ini flatten vs preserve; game_biz confirm.** (a) Girpr
 preserves sections (Collapse parity via `SaveInner`; deliberate deviation
@@ -401,8 +487,8 @@ verbatim). `game_biz` forced in both (new: Runner `:173` from GameId; girpr:
 `ini.rs:683`, deliberate Starward carryover — that part stays true).
 (b) Flatten = wholesale rewrite losing section structure. (c) Keep preserve
 + forced keys per items 15/17/18. (d) Flatten has no identified benefit;
-already-deviated, no new break. (e) Recommend keep (c); comment-only. (f)
-OPEN (pending row 12, confirm-only).
+already-deviated, no new break. (e) Decision taken: keep (c); comment-only. (f)
+DECIDED (confirm).
 
 **20. Version-read strictness.** (a) Girpr `read_game_version` +
 `game_version_line` (`ini.rs:100-147`): key anchored at line start exactly
@@ -415,7 +501,7 @@ null). Old was regex-anywhere, last match. (b) Widen to new semantics.
 (c) Keep strict. (d) Realistic files identical; widening only matters for
 hand-mangled config.ini; girpr strictness prevents an empty trailing value
 shadowing a real one before a version bump (documented `ini.rs:104-107`).
-(e) Recommend keep (c). (f) OPEN (pending row 11, minor).
+(e) Decision taken: keep (c) strict read. (f) DECIDED.
 
 **21. Proto re-vendor vs keep.** (a) Girpr vendored
 `crates/proto/proto/Sophon.proto` (`chuncks=1` L15, `bool is_folder=3` L22,
@@ -443,8 +529,7 @@ under keep: prost decodes varint≠0 as `true`, and the server sends 64 for
 folders (new code checks `Type is 0x40`, `ChunkStepBase:39`). (d) Re-vendor
 cost is large, wire benefit zero. Keep-risk negligible: combined-flag type
 values still decode `true`; `unknown` is opaque passthrough in girpr (a
-uint64 > i64::MAX would wrap, never interpreted). (e) Recommend keep (c).
-(f) OPEN (pending row 3).
+uint64 > i64::MAX would wrap, never interpreted). (e) Decision taken (overrides the earlier keep recommendation above): re-vendor. Naming scheme — upstream renames vs Collapse's naming — OPEN → N1/R1, to be settled by research for girpr's context. (f) DECIDED (re-vendor) / OPEN (naming scheme).
 
 **22. Temp suffix `_tmp` vs `.tmp`.** (a) Girpr temp mode writes
 `{path}_tmp` (`file/mod.rs:833` `tmp.push("_tmp")`, contract comment
@@ -463,7 +548,7 @@ for cosmetic interop. (c) Keep `_tmp`, comment updated to say the suffix is
 girpr's. (d) Rename churns the suffix literal + dozens of tests + help text
 + docs (root README/repair-chunk-spec own-mode mentions are girpr's own temp
 mode and stay either way) for interop already handled by both sweeps.
-(e) Recommend keep (c). (f) OPEN (pending row 5).
+(e) Decision taken (overrides the earlier keep recommendation above): rename the suffix to `.tmp`. Purge-namespace interaction check OPEN → N4/R6. (f) DECIDED (rename) / OPEN (mechanics check).
 
 **23. Resume semantics: length vs per-chunk MD5.** (a) Girpr temp mode
 resumes by tracked length (`reuse_slice.rs:91-102`: `tmp_len >= end` →
@@ -475,8 +560,7 @@ MD5-validates each resumed `.tmp` slice before reuse
 MD5-validate-the-prefix. (c) Keep length-resume. (d) Adopt costs a
 re-read+hash of the completed prefix on every resumed run — the exact fixed
 cost this low-disk tool avoids elsewhere; benefit is fail-fast vs
-write-then-final-MD5-fail (already fail-closed). (e) Recommend keep (c).
-(f) OPEN (pending row 7).
+write-then-final-MD5-fail (already fail-closed). (e) Decision taken (overrides the earlier keep recommendation above): adopt MD5-validation of the resumed prefix. Validation scope/detail OPEN → N5/R8. (f) DECIDED (adopt) / OPEN (scope detail).
 
 **24. Repair-time same-file salvage: keep or drop.** (a) Girpr salvages
 same-file slices in repair (temp and in-place) via
@@ -498,8 +582,8 @@ deliberate deviation (parity with old Starward). (d) Dropping is a
 measurable network regression for corrupt-file repair (same-file coverage
 is where essentially all reuse wins live — see frozen archive record);
 keeping costs the local-build fetch repair already pays. Largest
-parity-vs-deviate fork in this sync. (e) Recommend keep (c). (f) OPEN
-(pending row 2).
+parity-vs-deviate fork in this sync. (e) Decision taken: keep (c) salvage
+(deliberate deviation from new Starward). (f) DECIDED.
 
 **25. Update-time cross-file reuse adoption.** (a) Girpr `--update` uses
 old-file identities only for its trust skip rule
@@ -517,8 +601,9 @@ retry, 2). (b) Adopt: global chunk-id index in girpr planning. (c) Keep
 same-file only (S2). (d) Measured cross-file-only gain ≤0.5pp of bytes,
 0.0–0.1pp for ordinary one/two-version updates
 (`docs/archive/chunk-reuse-cross-file/README.md`); donor/donee ordering
-against in-place repair is the real cost. (e) Recommend not adopt (c).
-(f) OPEN (pending row 4).
+against in-place repair is the real cost. (e) Decision taken: do not adopt
+(c); document the S2 simplification if not already stated
+stated (check → N6/R7). (f) DECIDED.
 
 **26. Retry granularity/counts.** (a) Girpr: per-chunk download retry in
 the sink (`MAX_ATTEMPTS=5`, `file/mod.rs:107`; `write_downloaded_chunk`
@@ -530,8 +615,8 @@ slices; final MD5 failure deletes tmp + throws `FileMD5FailedException`.
 Old Starward was 5 retries (`GameInstallService.cs:53-55` @df8ae07b).
 (b) Align to 2-retry whole-file (restructures sink retry scope). (c) Keep
 per-chunk 5. (d) Girpr chunk-level retry resumes mid-file cheaper; no
-evidence 2-retry-whole-file is better. (e) Recommend keep (c). (f) OPEN
-(pending row 10, minor).
+evidence 2-retry-whole-file is better. (e) Decision taken: keep (c) per-chunk
+retry. (f) DECIDED.
 
 **27. HDD parallelism.** (a) New: `Helper.IsDeviceSeekPenalty:84-121`
 (`StorageDeviceSeekPenaltyProperty` via `IOCTL_STORAGE_QUERY_PROPERTY`,
@@ -550,7 +635,7 @@ help fixtures, and tests such as
 `omitted_audio_is_not_explicit_and_defaults_jobs_to_4`. (c) Keep explicit
 flags (girpr philosophy: defaults owned by `--help`). (d) Benefit: sane
 HDD default without flags. Cost: platform code + dynamic default.
-(e) Recommend deviate/keep (c). (f) OPEN (pending row 8).
+(e) Decision taken: keep (c) explicit flags; no HDD-aware default. (f) DECIDED.
 
 **28. Hardlink dedup + predownload-merge surface — scope decision.** (a) New
 `HardLinkService`/`GameFileDatabase` (SQLite): `TryHardLinkAsync` in
@@ -561,8 +646,8 @@ these (its predownload staging is its own design). (b) Adopt dedup/merge.
 (c) Defer/out of sync scope. (d) New DB surface near the install (girpr
 purge would classify its files as orphans unless keep-listed); hardlink
 semantics interact dangerously with girpr in-place repair (mutating one
-link mutates all). (e) Recommend confirm out of scope for this sync;
-separate feature decision. (f) OPEN (pending row 15, scope).
+link mutates all). (e) Decision taken: confirm out of scope for this sync;
+separate feature decision after research R3. (f) DECIDED (scope).
 
 **29. Local-res cache move + cutscene blacklist source.** (a) New
 `StepBase.MoveCachedResourceAsync:129-157` second branch: reads
@@ -576,8 +661,8 @@ cache→res only; `GameConfig` DTO (`hyp.rs`) has no
 `blacklist_dir` only (`metadata.rs:549-582`), no `CutsceneBlockList.jsonl`.
 (b) Adopt move + extra blacklist source (DTO + metadata plumbing).
 (c) Keep audio-only. (d) Benefit: launcher-parity cutscene HD-cache restore;
-cost: small feature orthogonal to the pin bump. (e) Recommend defer.
-(f) OPEN (pending row 16, scope).
+cost: small feature orthogonal to the pin bump. (e) Decision taken: out of
+scope for this sync; revisit only after research R4. (f) DECIDED (scope).
 
 **30. Deprecated-files channel pair — confirm no-op.** (a) Girpr
 `hyp_url(with_channel=true)` sends the Biz tuple (global 1/0) and is used
@@ -589,7 +674,7 @@ non-bilibili (`HoYoPlayClient.cs:304-314` @df8ae07b), from which girpr
 diverged. Deletion itself: `DeprecatedFileStep:43-58` deletes each
 `DeprecatedFiles[].Name` under install path, `SkipStep` if config null.
 (b) Nothing to adopt. (c) Keep code; update comment (item 10). (d) Zero
-behavioral effect. (e) Keep/no-op. (f) OPEN (pending row 13, confirm).
+behavioral effect. (e) Decision taken: keep/no-op (confirm). (f) DECIDED (confirm).
 
 **31. `-202` handling — confirm keep.** (a) Girpr `hyp.rs:677` maps
 retcode -202 → terminal `SophonNotFound` (explicit, tested at
@@ -601,7 +686,7 @@ manifest overloads catch **any** `miHoYoApiException` → `[]`
 to catch-all. (c) Keep explicit -202. (d) Catch-all would swallow
 auth/server errors into an empty manifest selection; girpr's precision is
 strictly better and already matches the effect for the -202 case.
-(e) Recommend keep (c). (f) OPEN (pending row 14, confirm).
+(e) Decision taken: keep (c) explicit `-202` mapping (confirm). (f) DECIDED (confirm).
 
 ## D. Tests/fixtures (consequences of C-items; no independent decision)
 
@@ -619,12 +704,13 @@ tests (`config_bump_forces_target_keys...` L1406,
 17. `crates/model` `region.rs:203` channel-tuple test if the tuple shape
 changes in item 15. `hyp.rs` branch-JSON fixtures gain a `categories` field
 under item 16 (url-builder tests unchanged). `tests/repair/*` literal-`_tmp`
-tests and `tests/fixtures/help_long.txt` only if items 22/27 change;
-`repair_writer`/`repair_limits` resume tests only if item 23 changes.
-`crates/proto/tests/generated_surface.rs` + `tools/capture` fixtures only
-if item 21 re-vendors (recommended against). Session-identity tests
+tests and `tests/fixtures/help_long.txt` change with the item 22 suffix
+rename (item 27 keeps explicit flags, so no jobs-default churn);
+`repair_writer`/`repair_limits` resume tests change with item 23.
+`crates/proto/tests/generated_surface.rs` + `tools/capture` fixtures change
+with the item 21 re-vendor (naming scheme pending N1). Session-identity tests
 unaffected. (b) Update exactly per chosen C-items. (c) n/a. (d) Test scope
-is a sensitive function of pending rows 1, 3, 5, 8. (e) Follow C-decisions.
+is a sensitive function of new pending decisions N1, N3, N4, N5. (e) Follow C-decisions.
 (f) OPEN (dependent).
 
 ## E. Archive / records
@@ -643,14 +729,15 @@ all frozen bodies untouched. (c) Optional forwarding note in the *living*
 `docs/archive/README.md` index pointing §3.4 readers at the findings §6
 persistent-marker correction (item 7) — the index already carries adjacent
 forwarding notes. (d) Editing frozen bodies would destroy their evidence
-value; the optional note is the only candidate. (e) Leave bodies; optional
-index note only. (f) OPEN (pending row 17, optional).
+value; the optional note is the only candidate. (e) Decision taken: leave
+bodies untouched and add the forwarding note during implementation
+(decision 17 above). (f) DECIDED.
 
 **34. `docs/girpr/TEMP-update-predownload-findings.md`.** (a) Zero `Starward`
 mentions, zero `cross-file` mentions; "reuse" appears only for girpr's own
 `local_maps_from_files` helper (`:128-131`). Its trust/delete mechanics
 (`:68-87`) describe girpr behavior and stay accurate under every outcome
-above except an item-25 adoption (recommended against). (b) No change.
+above except an item-25 adoption (decision: not adopted). (b) No change.
 (c) n/a. (d) None. (e) Leave untouched. (f) OPEN (confirm/no-op).
 
 ## F. Verification once implemented
