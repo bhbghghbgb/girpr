@@ -1231,6 +1231,7 @@ dependencies = [
  "girpr-chunk-layout",
  "girpr-fetch",
  "girpr-filter",
+ "girpr-proto",
  "girpr-util-path",
  "tracing",
 ]

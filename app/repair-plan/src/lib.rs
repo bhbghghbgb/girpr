@@ -14,10 +14,12 @@ use std::collections::HashMap;
 
 use girpr_fetch::sophon::FileReuse;
 
+pub mod patch_plan;
 pub mod path_scope;
 pub mod plan;
 pub mod purge_values;
 
+pub use patch_plan::{PatchCandidate, select_patch_candidates};
 pub use path_scope::{PathScope, compile_patterns};
 pub use plan::{
     FileId, Layout, PlannedFile, RepairPlan, build_plan, est_file_download_bytes,

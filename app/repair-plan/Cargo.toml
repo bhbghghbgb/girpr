@@ -23,5 +23,8 @@ girpr-chunk-layout = { path = "../../crates/chunk-layout" }
 # already in the store.
 girpr-chunk-identity = { path = "../../crates/chunk-identity" }
 girpr-fetch = { path = "../fetch" }
+# The patch-manifest wire types selection reads; candidates copy plain
+# values out of them so no proto type reaches the facade's file context.
+girpr-proto = { path = "../../crates/proto" }
 girpr-filter = { path = "../../crates/filter" }
 girpr-util-path = { path = "../../crates/util-path" }
