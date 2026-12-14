@@ -193,7 +193,18 @@ what shipped, and why.
   `probe_branches.py` and the metadata-only `capture_pre_download.py`)
   states the null result and how to capture when the branch appears.
   The predownload plumbing therefore remains validated against mock
-  packages only; see Open items.
+  packages only; see Open items. **Addendum (2026-12-14T03:08:33+00:00):**
+  the branch appeared later the same day on both regions
+  (`pre_download` tag 7.3.0, `diff_tags=[7.2.0, 7.1.0]`,
+  `branch=predownload`) and was captured metadata-only into the same
+  archive tree (patch + chunk build JSON, patch manifests, slice
+  statistics): every field still reports `compression=0` /
+  `encryption=0` with raw-section HDIFF13 Patch slices and literal
+  CopyOver, and `getBuild(pre_download, tag=7.2.0)` serves the
+  identical build/manifests as main's latest — so the shipped
+  target selection and target-local resolution match the live shapes
+  at the at-live position. The behind-live warning path remains
+  mock-validated only; see the archive record's capture section.
 
 ## Measured results carried over (pre-implementation)
 
@@ -257,24 +268,29 @@ refused until an explicit patch mode exists.
   minus every target path, sequential and last. Zero renames were
   measured on 7.1.0 → 7.2.0, so rename machinery stays out until a
   second pair shows chains.
-- **Captures still needed.** A live `pre_download` validation event:
-  still null at the 2026-12-13 probe above, so the first real branch
-  is a validation event for shipped plumbing, not an implementation
-  event (capture method and bounds are archived in
-  `docs/archive/update-predownload-live/README.md`). A `gircap`
-  patch-body capture extension is needed only if Phase 3 proceeds.
+- **Captures still needed.** The live `pre_download` validation event
+  happened on 2026-12-14 (see the addendum above and the archive
+  capture section): metadata-only, so chunk-manifest bodies for
+  7.2.0 → 7.3.0 — and with them a second pair's chunk-diff figure —
+  remain uncaptured. A `gircap` patch-body capture extension is
+  needed only if Phase 3 proceeds.
 
 ## Open items
 
 Carried forward, not closed by Phases 1–2:
 
-1. **Live `pre_download` capture.** Still null in both regions at the
-   2026-12-13 probe; capture with the archived metadata-only script
-   when the branch appears, then record the validation result and the
-   `compression` flags observed.
+1. **Live `pre_download` capture.** Done 2026-12-14 (addendum above):
+   both regions published tag 7.3.0 with `diff_tags=[7.2.0, 7.1.0]`;
+   `compression=0`/`encryption=0` everywhere, HDIFF13 raw-section
+   Patch slices, literal CopyOver, zero renames, and target-local
+   chunk builds answering under the `pre_download` package. Archived
+   in `docs/archive/update-predownload-live/` (capture section).
 2. **Second version pair.** All patch-vs-chunk figures rest on the
    single 7.1.0 → 7.2.0 pair; rename chains and second-entry
-   `diff_tags` behaviour remain unmeasured.
+   `diff_tags` behaviour remain unmeasured. The 2026-12-14 capture
+   adds the patch side of 7.2.0 → 7.3.0 (slice totals and zero
+   renames there too) but no chunk-diff figure, since chunk-manifest
+   bodies were not fetched.
 3. **`compression=1` / SF20 sighting procedure.** No live build has
    shown compressed HDIFF13 sections or SF20; if a future manifest
    advertises either, capture it (metadata + Range samples only) before
