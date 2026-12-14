@@ -11,7 +11,8 @@
 //! - [`patch`] — `fetch_patch_deletes`, `fetch_patch_deletes_with_identity`
 //!   and `fetch_patch_deletes_for_tag_with_identity`: the patch-build
 //!   delete-list union (all tags, or one from-tag), with or without the
-//!   build identity.
+//!   build identity; and `fetch_patch_manifests`, the decoded manifests
+//!   with their `diff_download` descriptors that the deletes derive from.
 //! - [`map`] — `build_local_chunk_map` / `reuse_map_from_files` and
 //!   `file_identities_from_files`: the local chunk-reuse map and the
 //!   old build's whole-file identities.
@@ -36,8 +37,8 @@ pub use self::map::{
     local_maps_from_files, reuse_map_from_files,
 };
 pub use self::patch::{
-    fetch_patch_deletes, fetch_patch_deletes_for_tag_with_identity,
-    fetch_patch_deletes_with_identity,
+    FetchedPatchManifest, fetch_patch_deletes, fetch_patch_deletes_for_tag_with_identity,
+    fetch_patch_deletes_with_identity, fetch_patch_manifests,
 };
 pub use self::proto::{
     FetchedManifest, SophonChunk, SophonChunkFile, SophonChunkManifest, WantedManifest,

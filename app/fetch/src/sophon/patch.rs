@@ -37,7 +37,7 @@ use prost::Message;
 
 use crate::budget::{Budgeted, ManifestBudget, ManifestPriority};
 use crate::hyp::{
-    GameBranchCategory, GameBranchPackage, HypClient, PatchBuild, PatchBuildIdentity,
+    GameBranchCategory, GameBranchPackage, HypClient, ManifestUrl, PatchBuild, PatchBuildIdentity,
 };
 use crate::retry::BackoffPolicy;
 use crate::sophon::filter::select_patch_manifests;
@@ -68,19 +68,9 @@ pub async fn fetch_patch_deletes(
     ignore: &HashSet<String>,
     budget: &ManifestBudget,
 ) -> Result<Vec<String>> {
-    let build = hyp.get_patch_build(pkg).await?;
-    deletes_from_build(
-        hyp.http(),
-        build,
-        &pkg.categories,
-        &pkg.tag,
-        backoff,
-        audio_langs,
-        ignore,
-        budget,
-        all_delete_tags,
-    )
-    .await
+    let (entries, _identity) =
+        manifests_from_build_call(hyp, backoff, pkg, audio_langs, ignore, budget).await?;
+    Ok(deletes_from_manifests(&entries, all_delete_tags))
 }
 
 /// The same fetch, but also returns the identity carried by the *same*
@@ -98,9 +88,66 @@ pub async fn fetch_patch_deletes_with_identity(
     ignore: &HashSet<String>,
     budget: &ManifestBudget,
 ) -> Result<(Vec<String>, PatchBuildIdentity)> {
+    let (entries, identity) =
+        manifests_from_build_call(hyp, backoff, pkg, audio_langs, ignore, budget).await?;
+    Ok((deletes_from_manifests(&entries, all_delete_tags), identity))
+}
+
+/// The decoded patch manifests themselves, in selection order, with the
+/// identity carried by the same `getPatchBuild` response.
+///
+/// This is the fetch the plan phase derives patch candidates from: one
+/// `getPatchBuild` request and one blob per selected manifest, exactly
+/// the round-trips the deletes fetch already makes — never a second one.
+/// Each entry carries its manifest's `diff_download` descriptor (the
+/// bundle address and its compression/encryption declarations) beside
+/// the decoded manifest, so the caller can address patch bundles and
+/// fill per-candidate gates without re-reading the build. The descriptor
+/// names where bundle objects live; it is **not** a manifest-blob source
+/// and is never fetched here — manifests still come from
+/// `manifest_download` only.
+pub async fn fetch_patch_manifests(
+    hyp: &HypClient,
+    backoff: &BackoffPolicy,
+    pkg: &GameBranchPackage,
+    audio_langs: &HashSet<AudioCode>,
+    ignore: &HashSet<String>,
+    budget: &ManifestBudget,
+) -> Result<(Vec<FetchedPatchManifest>, PatchBuildIdentity)> {
+    manifests_from_build_call(hyp, backoff, pkg, audio_langs, ignore, budget).await
+}
+
+/// One decoded patch manifest with the descriptor that addresses its
+/// diff bundles.
+#[derive(Debug, Clone)]
+pub struct FetchedPatchManifest {
+    /// The manifest blob's id, carried for diagnostics (the delete-sink
+    /// warning names the manifest a path came from).
+    pub manifest_id: String,
+    /// The manifest's `diff_download` descriptor: bundle objects are
+    /// addressed as `url_prefix` + a diff file's id under it, and the
+    /// descriptor's compression/encryption declarations gate the patch
+    /// build at the plan boundary.
+    pub diff_download: ManifestUrl,
+    /// The decoded patch manifest.
+    pub manifest: SophonPatchManifest,
+}
+
+/// One `getPatchBuild` request, decoded: the selected manifests in
+/// selection order plus the response's identity. Every public fetch in
+/// this module is this call plus a derivation, so no caller ever pays a
+/// second round-trip for the same build.
+async fn manifests_from_build_call(
+    hyp: &HypClient,
+    backoff: &BackoffPolicy,
+    pkg: &GameBranchPackage,
+    audio_langs: &HashSet<AudioCode>,
+    ignore: &HashSet<String>,
+    budget: &ManifestBudget,
+) -> Result<(Vec<FetchedPatchManifest>, PatchBuildIdentity)> {
     let build = hyp.get_patch_build(pkg).await?;
     let identity = PatchBuildIdentity::from(&build);
-    let deletes = deletes_from_build(
+    let entries = manifests_from_build(
         hyp.http(),
         build,
         &pkg.categories,
@@ -109,10 +156,9 @@ pub async fn fetch_patch_deletes_with_identity(
         audio_langs,
         ignore,
         budget,
-        all_delete_tags,
     )
     .await?;
-    Ok((deletes, identity))
+    Ok((entries, identity))
 }
 
 /// The tag-keyed variant `--update` uses: only the **first** `delete_tags`
@@ -130,20 +176,9 @@ pub async fn fetch_patch_deletes_for_tag_with_identity(
     ignore: &HashSet<String>,
     budget: &ManifestBudget,
 ) -> Result<(Vec<String>, PatchBuildIdentity)> {
-    let build = hyp.get_patch_build(pkg).await?;
-    let identity = PatchBuildIdentity::from(&build);
-    let deletes = deletes_from_build(
-        hyp.http(),
-        build,
-        &pkg.categories,
-        &pkg.tag,
-        backoff,
-        audio_langs,
-        ignore,
-        budget,
-        |tags| first_delete_tag(tags, tag),
-    )
-    .await?;
+    let (entries, identity) =
+        manifests_from_build_call(hyp, backoff, pkg, audio_langs, ignore, budget).await?;
+    let deletes = deletes_from_manifests(&entries, |tags| first_delete_tag(tags, tag));
     Ok((deletes, identity))
 }
 
@@ -165,12 +200,53 @@ fn first_delete_tag<'a>(
         .collect()
 }
 
-/// The delete-list half of the fetch, working on an already-fetched build.
+/// The delete-list half of the fetch, over already-decoded manifests.
 /// `select` decides which of a manifest's delete-tag entries contribute:
 /// repair's union-all selector, or `--update`'s first-entry-for-a-tag one.
-/// Fetch, budget, clean-rel, dedup and order are shared by both.
+/// Clean-rel, dedup and first-seen order are shared by both.
+fn deletes_from_manifests(
+    entries: &[FetchedPatchManifest],
+    select: impl Fn(&[SophonPatchDeleteTag]) -> Vec<&SophonPatchDeleteTag>,
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for entry in entries {
+        for tag in select(&entry.manifest.delete_tags) {
+            let Some(collection) = &tag.delete_collection else {
+                continue;
+            };
+            for file in &collection.delete_files {
+                let path = match girpr_util_path::clean_rel(&file.file) {
+                    Ok(path) => path,
+                    Err(e) => {
+                        // A delete sink must never follow an escape. Keep the
+                        // rest of the list rather than failing the whole sweep.
+                        tracing::warn!(
+                            manifest = %entry.manifest_id,
+                            tag = %tag.tag,
+                            path = %file.file,
+                            error = %e,
+                            "skip a patch delete path that is not a plain relative path"
+                        );
+                        continue;
+                    }
+                };
+                if seen.insert(path.clone()) {
+                    out.push(path);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The fetch half, working on an already-fetched build: select the
+/// manifests and decode each selected blob, in selection order, carrying
+/// its `diff_download` descriptor beside the decoded body. Selection,
+/// budget charging and failure short-circuit are exactly the deletes
+/// fetch's — the delete lists are a pure derivation over the result.
 #[allow(clippy::too_many_arguments)] // the fetch inputs plus categories and the branch tag
-async fn deletes_from_build(
+async fn manifests_from_build(
     client: reqwest::Client,
     build: PatchBuild,
     categories: &[GameBranchCategory],
@@ -179,8 +255,7 @@ async fn deletes_from_build(
     audio_langs: &HashSet<AudioCode>,
     ignore: &HashSet<String>,
     budget: &ManifestBudget,
-    select: impl Fn(&[SophonPatchDeleteTag]) -> Vec<&SophonPatchDeleteTag>,
-) -> Result<Vec<String>> {
+) -> Result<Vec<FetchedPatchManifest>> {
     // A present-but-faulty category payload is an error here; the
     // plan-phase caller keeps its best-effort swallow (warn + no deletes),
     // so this never becomes a hard run failure from the patch side.
@@ -229,45 +304,24 @@ async fn deletes_from_build(
         })
         .collect::<FuturesOrdered<_>>();
 
-    let mut out: Vec<String> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut out: Vec<FetchedPatchManifest> = Vec::new();
     let mut next = 0;
-    // `FuturesOrdered` restores selection order even though the GETs overlap:
-    // the union, its first-seen dedup and every warning are emitted in exactly
+    // `FuturesOrdered` restores selection order even though the GETs overlap,
+    // so the entries (and the delete derivations over them) follow exactly
     // the order the sequential loop emitted them. A taken result keeps the
-    // permit it carried until this loop drops it at the end of the
-    // iteration, so a sibling buffered behind a slow earlier manifest holds
-    // its budget slot until this loop reaches it. Returning on the first
-    // failure cancels the fetches that have not settled yet.
+    // permit it carried until this loop consumes it here, so a sibling
+    // buffered behind a slow earlier manifest holds its budget slot until
+    // this loop reaches it. Returning on the first failure cancels the
+    // fetches that have not settled yet.
     while let Some(parsed) = results.next().await {
         let meta = selected[next];
         next += 1;
         let parsed = parsed?;
-        for tag in select(&parsed.delete_tags) {
-            let Some(collection) = &tag.delete_collection else {
-                continue;
-            };
-            for file in &collection.delete_files {
-                let path = match girpr_util_path::clean_rel(&file.file) {
-                    Ok(path) => path,
-                    Err(e) => {
-                        // A delete sink must never follow an escape. Keep the
-                        // rest of the list rather than failing the whole sweep.
-                        tracing::warn!(
-                            manifest = %meta.manifest.id,
-                            tag = %tag.tag,
-                            path = %file.file,
-                            error = %e,
-                            "skip a patch delete path that is not a plain relative path"
-                        );
-                        continue;
-                    }
-                };
-                if seen.insert(path.clone()) {
-                    out.push(path);
-                }
-            }
-        }
+        out.push(FetchedPatchManifest {
+            manifest_id: meta.manifest.id.clone(),
+            diff_download: meta.diff_download.clone(),
+            manifest: parsed.into_inner(),
+        });
     }
     Ok(out)
 }
@@ -1121,6 +1175,124 @@ mod tests {
             build.requests().len(),
             1,
             "one getPatchBuild request, not two"
+        );
+    }
+
+    /// The manifests fetch makes the same one `getPatchBuild` request the
+    /// deletes fetch makes, returns the decoded manifests in selection
+    /// order with each manifest's `diff_download` descriptor carried
+    /// beside it (compression/encryption normalised), and never fetches
+    /// the descriptor itself: the diff trap server sees no request.
+    #[tokio::test]
+    async fn manifests_variant_carries_descriptors_and_patch_files_in_one_request() {
+        use girpr_proto::{SophonDiffFile, SophonDiffInfo, SophonPatchFile};
+
+        let manifest = SophonPatchManifest {
+            patch_files: vec![SophonPatchFile {
+                file: "game/new.dat".into(),
+                size: 999,
+                md5: "new-md5".into(),
+                diffs: vec![SophonDiffInfo {
+                    tag: "7.1.0".into(),
+                    diff_file: Some(SophonDiffFile {
+                        id: "bundle_a".into(),
+                        tag: "7.5999.0".into(),
+                        build_id: "b".into(),
+                        diff_file_size: 4096,
+                        diff_file_md5: "bundle-md5".into(),
+                        diff_offset: 128,
+                        diff_length: 512,
+                        original_file_name: "game/old.dat".into(),
+                        original_file_size: 640,
+                        original_file_md5: "old-md5".into(),
+                    }),
+                }],
+            }],
+            delete_tags: vec![tag("7.1.0", &["old.dat"])],
+            patch_mode: 2,
+        };
+        let mut raw = Vec::new();
+        manifest.encode(&mut raw).expect("encode patch manifest");
+        let game = zstd::encode_all(raw.as_slice(), 1).expect("zstd");
+        let game_md5 = girpr_util_hash::md5::md5_digest(&raw).to_hex();
+        let game_len = raw.len();
+        let (audio, audio_md5, audio_len) = blob(vec![tag("7.1.0", &["en-us/old.dat"])]);
+
+        let blobs = ScriptedServer::start_routed(vec![
+            ("/manifests/m_game", Reply::new(200, game)),
+            ("/manifests/m_en", Reply::new(200, audio)),
+        ]);
+        let diffs = server(vec![Reply::new(500, "diff bundle trap")]);
+        let prefix = format!("{}/manifests", blobs.uri());
+        let game_desc = serde_json::json!({
+            "category_id": "game",
+            "category_name": "game",
+            "matching_field": "game",
+            "manifest": {
+                "id": "m_game",
+                "checksum": game_md5,
+                "compressed_size": "123",
+                "uncompressed_size": game_len.to_string(),
+            },
+            "diff_download": {
+                "url_prefix": format!("{}/diffs", diffs.uri()),
+                "url_suffix": "",
+                "compression": 1,
+                "encryption": "none",
+            },
+            "manifest_download": { "url_prefix": prefix, "url_suffix": "" },
+        });
+        let build = build_server(serde_json::json!([
+            game_desc,
+            descriptor(
+                "en-us",
+                "m_en",
+                &audio_md5,
+                audio_len,
+                &prefix,
+                &format!("{}/diffs", diffs.uri()),
+            ),
+        ]));
+
+        let (entries, identity) = fetch_patch_manifests(
+            &client_for(&build.uri()),
+            &BackoffPolicy::none(),
+            &pkg(),
+            &[AudioCode::EN_US].into_iter().collect(),
+            &HashSet::new(),
+            &ManifestBudget::new(),
+        )
+        .await
+        .expect("the build and both manifests are served");
+
+        assert_eq!(entries.len(), 2, "both selected manifests, in order");
+        assert_eq!(entries[0].manifest_id, "m_game");
+        assert_eq!(entries[0].diff_download.compression, "1");
+        assert_eq!(entries[0].diff_download.encryption, "none");
+        assert!(entries[0].diff_download.url_prefix.ends_with("/diffs"));
+        assert_eq!(entries[0].manifest.patch_mode, 2);
+        let file = &entries[0].manifest.patch_files[0];
+        assert_eq!(file.file, "game/new.dat");
+        let diff = file.diffs[0].diff_file.as_ref().expect("a diff file");
+        assert_eq!(diff.id, "bundle_a");
+        assert_eq!(diff.diff_offset, 128);
+        assert_eq!(diff.diff_length, 512);
+        assert_eq!(entries[1].manifest_id, "m_en");
+        assert_eq!(entries[1].diff_download.compression, "");
+        assert_eq!(
+            identity,
+            PatchBuildIdentity {
+                build_id: "b".into(),
+                patch_id: "p".into(),
+                tag: "7.2.0".into(),
+            }
+        );
+        assert_eq!(build.requests().len(), 1, "one getPatchBuild request");
+        assert_eq!(blobs.requests().len(), 2, "only the manifest blobs");
+        assert_eq!(
+            diffs.requests().len(),
+            0,
+            "diff_download is carried, never fetched as a manifest blob"
         );
     }
 
