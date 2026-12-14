@@ -1,15 +1,17 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use girpr_chunk_cost::nonneg;
 use girpr_chunk_identity::{ChunkIdentity, IdentityKey};
+use girpr_fetch::sophon::FetchedPatchManifest;
+use girpr_repair_policy::RepairMode;
 use girpr_staging::StagingError;
 
 use girpr_persistent_plan::ManifestInput;
 use girpr_repair_plan::{
-    DownloadEstimate, LocalChunkMap, PlanSummaryValues, PurgeKeys, PurgePlan, RepairPlan,
-    check_scope_selection,
+    DownloadEstimate, LocalChunkMap, PatchCandidate, PlanSummaryValues, PurgeKeys, PurgePlan,
+    RepairPlan, check_scope_selection, select_patch_candidates,
 };
 
 use crate::config::{RunCtx, RunExit, RunFailure};
@@ -76,6 +78,20 @@ pub(crate) fn effective_tag(meta: &Meta) -> &str {
 pub(crate) struct StageRep {
     pub chunk: SophonChunk,
     pub url_prefix: Arc<str>,
+}
+
+/// One patch bundle the execute half must fetch: the object named
+/// `diff_id` under one manifest's `diff_download` prefix, carrying the
+/// slices of every rel in `rels` (in filtered-plan order). `declared_size`
+/// is the first rel's declared diff-file size -- the whole object's size,
+/// which is also the download-meter reservation for the fetch. Bundles
+/// are fetched once per object, never per slice.
+#[derive(Clone, Debug)]
+pub(crate) struct PatchBundlePlan {
+    pub url_prefix: String,
+    pub diff_id: String,
+    pub declared_size: i64,
+    pub rels: Vec<String>,
 }
 
 /// The stage work list and its figures, walked from a filtered plan.
@@ -216,8 +232,15 @@ pub(super) async fn plan_phase(
     // observed identity values (deprecated-list hash, patch-build identity)
     // come back with them; they are the last best-effort answers this run gets.
     let http = meta.hyp.http();
-    let (per_manifest, local_map, old_files, stale, persistent_fetched, observations) =
-        fetch_plan_network(ctx, &meta, &http, summary).await?;
+    let (
+        per_manifest,
+        local_map,
+        old_files,
+        stale,
+        persistent_fetched,
+        observations,
+        patch_entries,
+    ) = fetch_plan_network(ctx, &meta, &http, summary).await?;
     // The enumeration started before the metadata fetch, so this await
     // is normally already-settled. Empty when no store is configured.
     let staged_set: Arc<HashSet<IdentityKey>> = match staged_enum {
@@ -306,6 +329,7 @@ pub(super) async fn plan_phase(
         staging: staging.clone(),
         staged_set: Arc::clone(&staged_set),
         staging_root: staging_root.clone(),
+        patch_entries,
     })
     .await?
     else {
@@ -358,6 +382,9 @@ pub(super) async fn plan_phase(
         scan,
         estimate: _,
         disk: _,
+        patch_candidates,
+        patch_bundles,
+        patch_disk,
         persistent,
         old_files,
         staging,
@@ -384,6 +411,9 @@ pub(super) async fn plan_phase(
         staged_set,
         staging_root,
         stage_work,
+        patch_candidates,
+        patch_bundles,
+        patch_disk,
     })))
 }
 
@@ -408,7 +438,22 @@ struct PlanWork {
     /// The disk figures, computed by a blocking task started alongside the scan
     /// so its per-file stat pass overlaps the scan's reads instead of following
     /// them. `None` when neither `--print-plan` nor `--plan-out` needs them.
+    /// Built against the **unfiltered** plan: publishing reads it in plan
+    /// order, and that surface is unchanged by patching.
     disk: Option<scope::report::DiskPlan>,
+    /// Patch candidates by cleaned planned rel, selected in the plan half
+    /// against the filtered plan (so `--update`-trusted files, which the
+    /// trust filter already removed from the units, are never candidates).
+    /// Empty when no patch build is eligible for this run.
+    patch_candidates: Arc<HashMap<String, PatchCandidate>>,
+    /// The bundles those candidates slice into, in first-reference order.
+    /// The execute half fetches each once, after the filtered plan is final.
+    patch_bundles: Vec<PatchBundlePlan>,
+    /// The disk figures against the **filtered** plan, computed only when
+    /// candidates exist: the patch executor's temp-space gate indexes them
+    /// by filtered-plan file id. Reuses the publishing figures when the
+    /// filtered plan is the unfiltered one.
+    patch_disk: Option<Arc<scope::report::DiskPlan>>,
     /// The persistent tier's decided work, when `--with-persistent` was passed.
     persistent: Option<Arc<persistent::PersistentState>>,
     /// The old build's whole-file identities (empty when degraded), folded
@@ -634,6 +679,7 @@ async fn fetch_plan_network(
         Arc<[String]>,
         Vec<ManifestInput>,
         session::TargetObservations,
+        Vec<FetchedPatchManifest>,
     ),
     RunFailure,
 > {
@@ -683,7 +729,7 @@ async fn fetch_plan_network(
         per_manifest,
         fetched_local,
         deprecated,
-        (patch_deletes, patch_identity),
+        (patch_entries, patch_deletes, patch_identity),
         persistent_fetched,
     ) = tokio::try_join!(
         manifest::fetch_latest(
@@ -727,43 +773,34 @@ async fn fetch_plan_network(
             // evidence for a target roll.
             if ctx.print_plan || ctx.check_only || ctx.stage_only {
                 tracing::debug!("read-only mode: not fetching the patch-build delete list");
-                return Ok::<_, RunFailure>((Vec::new(), None));
+                return Ok::<_, RunFailure>((Vec::new(), Vec::new(), None));
             }
-            // Tag-keyed iff trust is available (see `tag_keyed_deletes`
-            // above); either variant fails the same way — warn, no paths,
-            // no identity — so a failed tag-keyed fetch narrows the patch
-            // deletes to nothing while the deprecated list and the
-            // old-only stale input still apply.
-            let fetched_deletes = match deletes_tag {
-                Some(tag) => {
-                    girpr_fetch::sophon::fetch_patch_deletes_for_tag_with_identity(
-                        &meta.hyp,
-                        backoff,
-                        &meta.branch,
-                        tag,
-                        &meta.audio,
-                        &meta.ignore,
-                        &patch_budget,
-                    )
-                    .await
+            // One manifests fetch derives both inputs: the deletes (the
+            // selector follows `deletes_tag` exactly as the deletes fetch
+            // did -- tag-keyed iff trust is available, see above) and the
+            // decoded manifests the plan derives patch candidates from.
+            // A failure fails the same way either derivation would have:
+            // warn, no paths, no identity, no candidates -- so a failed
+            // tag-keyed fetch narrows the patch deletes to nothing while
+            // the deprecated list and the old-only stale input still apply.
+            let fetched = girpr_fetch::sophon::fetch_patch_manifests(
+                &meta.hyp,
+                backoff,
+                &meta.branch,
+                &meta.audio,
+                &meta.ignore,
+                &patch_budget,
+            )
+            .await;
+            Ok::<_, RunFailure>(match fetched {
+                Ok((entries, identity)) => {
+                    let deletes =
+                        girpr_fetch::sophon::patch_deletes_from_manifests(&entries, deletes_tag);
+                    (entries, deletes, Some(identity))
                 }
-                None => {
-                    girpr_fetch::sophon::fetch_patch_deletes_with_identity(
-                        &meta.hyp,
-                        backoff,
-                        &meta.branch,
-                        &meta.audio,
-                        &meta.ignore,
-                        &patch_budget,
-                    )
-                    .await
-                }
-            };
-            Ok::<_, RunFailure>(match fetched_deletes {
-                Ok((list, identity)) => (list, Some(identity)),
                 Err(e) => {
                     tracing::warn!("patch-build delete list unavailable: {e:#}");
-                    (Vec::new(), None)
+                    (Vec::new(), Vec::new(), None)
                 }
             })
         },
@@ -841,6 +878,7 @@ async fn fetch_plan_network(
         stale,
         persistent_fetched,
         observations,
+        patch_entries,
     ))
 }
 
@@ -888,6 +926,10 @@ struct PlanInputs<'a> {
     staged_set: Arc<HashSet<IdentityKey>>,
     /// The resolved staging root (`None` when unconfigured).
     staging_root: Option<PathBuf>,
+    /// The decoded patch manifests (with their `diff_download`
+    /// descriptors) from the one patch-build fetch in step 3. Empty when
+    /// that fetch was skipped (read-only/stage modes) or failed.
+    patch_entries: Vec<FetchedPatchManifest>,
 }
 
 /// The disk-planning task's join failure, with its recovered payload under
@@ -927,6 +969,160 @@ pub(crate) fn trusted_rels(plan: &RepairPlan, old: &OldFileMap) -> Vec<String> {
         .collect()
 }
 
+/// Derive the run's patch candidates and bundle plans from the fetched
+/// patch manifests, against the filtered plan.
+///
+/// Eligibility: a local version is known and is one of the effective
+/// package's `diff_tags` (the same gate the reference launchers apply),
+/// in a mode that dispatches repair units at all -- read-only,
+/// `--print-plan`, `--purge-only` and `--stage-only` runs derive nothing
+/// (and fetched no manifests to derive from in the first place), and
+/// `--repair-mode discard` never patches because it deletes the source
+/// first. Trusted files need no gate here: the trust filter already
+/// removed them from `filtered_plan`, and only candidates naming a
+/// filtered-plan rel survive below.
+///
+/// Build-level descriptor gates, from each manifest's `diff_download`:
+/// any declared encryption other than `""`/`"0"`/`"none"` makes the
+/// whole patch build ineligible (warned once; chunk writing proceeds);
+/// a declared compression other than `""`/`"0"` does not gate the build
+/// -- slices are then expected compressed, the raw applier refuses them
+/// per file, and each such file falls back to chunk writing (warned
+/// once here). Per candidate: `patch_mode` outside `{0, 2}` is excluded
+/// (mode 1 included -- the executor's table agrees), and both the target
+/// spelling and a rename source spelling must `clean_rel`-validate or
+/// the candidate is dropped with a warning, never handed on. The first
+/// candidate selected for a path wins across manifests, exactly as
+/// [`select_patch_candidates`] decides within one manifest; an excluded
+/// first candidate still decides, so a later manifest's entry for the
+/// same path is not consulted.
+fn derive_patch_candidates(
+    ctx: &RunCtx,
+    meta: &Meta,
+    entries: &[FetchedPatchManifest],
+    filtered_plan: &RepairPlan,
+) -> (HashMap<String, PatchCandidate>, Vec<PatchBundlePlan>) {
+    let empty = || (HashMap::new(), Vec::new());
+    if entries.is_empty()
+        || ctx.print_plan
+        || ctx.check_only
+        || ctx.stage_only
+        || ctx.purge_only
+        || ctx.readonly()
+        || ctx.repair_mode == RepairMode::Discard
+    {
+        return empty();
+    }
+    let Some(local_tag) = meta.local_version.as_deref() else {
+        return empty();
+    };
+    if !effective_package(meta)
+        .diff_tags
+        .iter()
+        .any(|tag| tag == local_tag)
+    {
+        return empty();
+    }
+    let encryption_declared =
+        |value: &str| !value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("none");
+    if entries
+        .iter()
+        .any(|entry| encryption_declared(&entry.diff_download.encryption))
+    {
+        tracing::warn!(
+            "patch build declares encryption; patch candidates disabled, chunk writing proceeds"
+        );
+        return empty();
+    }
+    if entries.iter().any(|entry| {
+        !entry.diff_download.compression.is_empty() && entry.diff_download.compression != "0"
+    }) {
+        tracing::warn!(
+            "patch build declares compression; patch slices are expected compressed \
+             and will fall back to chunk writing per file"
+        );
+    }
+
+    let planned: HashSet<&str> = filtered_plan
+        .files()
+        .iter()
+        .map(|f| f.rel.as_str())
+        .collect();
+    let mut candidates: HashMap<String, PatchCandidate> = HashMap::new();
+    let mut prefixes: HashMap<String, String> = HashMap::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for entry in entries {
+        let selected = select_patch_candidates(std::slice::from_ref(&entry.manifest), local_tag);
+        for (raw_path, mut candidate) in selected {
+            let cleaned = match util::clean_rel(&raw_path) {
+                Ok(cleaned) => cleaned,
+                Err(e) => {
+                    tracing::warn!(
+                        path = %raw_path,
+                        error = %e,
+                        "dropping a patch candidate whose path is not a plain relative path"
+                    );
+                    continue;
+                }
+            };
+            if !seen.insert(cleaned.clone()) {
+                continue;
+            }
+            if !planned.contains(cleaned.as_str()) {
+                continue;
+            }
+            if candidate.patch_mode != 0 && candidate.patch_mode != 2 {
+                continue;
+            }
+            if !candidate.original_file_name.is_empty() {
+                match util::clean_rel(&candidate.original_file_name) {
+                    Ok(clean_original) => candidate.original_file_name = clean_original,
+                    Err(e) => {
+                        tracing::warn!(
+                            file = %cleaned,
+                            original = %candidate.original_file_name,
+                            error = %e,
+                            "dropping a patch candidate whose original_file_name is not a plain relative path"
+                        );
+                        continue;
+                    }
+                }
+            }
+            candidate.encryption = (!entry.diff_download.encryption.is_empty())
+                .then(|| entry.diff_download.encryption.clone());
+            candidate.compression = (!entry.diff_download.compression.is_empty())
+                .then(|| entry.diff_download.compression.clone());
+            prefixes.insert(cleaned.clone(), entry.diff_download.url_prefix.clone());
+            candidates.insert(cleaned, candidate);
+        }
+    }
+
+    // Group by bundle object in filtered-plan order: one fetch per
+    // (prefix, diff id), however many planned files slice into it.
+    let mut bundles: Vec<PatchBundlePlan> = Vec::new();
+    for file in filtered_plan.files() {
+        let Some(candidate) = candidates.get(&file.rel) else {
+            continue;
+        };
+        let Some(prefix) = prefixes.get(&file.rel) else {
+            continue;
+        };
+        match bundles
+            .iter_mut()
+            .find(|bundle| bundle.url_prefix == *prefix && bundle.diff_id == candidate.diff_id)
+        {
+            Some(bundle) => bundle.rels.push(file.rel.clone()),
+            None => bundles.push(PatchBundlePlan {
+                url_prefix: prefix.clone(),
+                diff_id: candidate.diff_id.clone(),
+                declared_size: candidate.diff_file_size,
+                rels: vec![file.rel.clone()],
+            }),
+        }
+    }
+    (candidates, bundles)
+}
+
 /// Step 4: the work list, the purge candidates, the scan, the download
 /// estimate, and the scope-of-work ceilings. The stale sweep target is decided
 /// in step 3 and only carried through here.
@@ -954,6 +1150,7 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
         staging,
         staged_set,
         staging_root,
+        patch_entries,
     } = inputs;
 
     // Build the persistent plan from already-verified bytes. Its input map is
@@ -1155,6 +1352,17 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
         }
     }
 
+    // Patch candidates, derived against the filtered plan: after the
+    // resume survivors and the trust filter above, so a trusted or
+    // resume-skipped file is never a candidate (it is not a unit), and
+    // before the disk pass below, whose filtered figures the executor's
+    // temp-space gate reads. Derivation spends no network: the manifests
+    // rode the step-3 fetch the deletes already needed, and the bundles
+    // are fetched in the execute half for the candidates that survive.
+    let (patch_candidates_map, patch_bundles) =
+        derive_patch_candidates(ctx, meta, &patch_entries, &filtered_plan);
+    let patch_candidates = Arc::new(patch_candidates_map);
+
     // The disk figures stat every planned file, and under `--scan` the scan
     // stats the same files as it reads them. Start the disk pass as a blocking
     // task before the scan so the two O(n) passes overlap on the blocking pool
@@ -1183,6 +1391,31 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
             )
         })
     });
+    // The executor's disk figures, against the filtered plan, only when
+    // candidates exist. Started here so its stat pass overlaps the scan
+    // exactly like the publishing one above. When the publishing pass is
+    // already computing against the same (unfiltered) plan object, its
+    // figures are reused instead of statting twice (see the await below).
+    let patch_disk_handle = if patch_candidates.is_empty()
+        || ((ctx.print_plan || ctx.plan_out.is_some()) && Arc::ptr_eq(&filtered_plan, &plan))
+    {
+        None
+    } else {
+        let disk_game_dir = game_dir.to_path_buf();
+        let disk_root = root.cloned();
+        let disk_plan = Arc::clone(&filtered_plan);
+        let repair_mode = ctx.repair_mode;
+        let jobs = ctx.jobs;
+        Some(tokio::task::spawn_blocking(move || {
+            scope::report::DiskPlan::new(
+                &disk_game_dir,
+                disk_root.as_ref(),
+                &disk_plan,
+                repair_mode,
+                jobs,
+            )
+        }))
+    };
 
     let scan = scan_if_requested(ctx, game_dir, root, &filtered_plan, local_map).await;
 
@@ -1278,6 +1511,9 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
         if let Some(handle) = &disk_handle {
             handle.abort();
         }
+        if let Some(handle) = &patch_disk_handle {
+            handle.abort();
+        }
         return Ok(None);
     }
 
@@ -1287,6 +1523,36 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
     let disk = match disk_handle {
         Some(handle) => Some(handle.await.map_err(disk_planning_join_failure)?),
         None => None,
+    };
+    // The filtered figures: the dedicated pass when one ran, else the
+    // publishing pass's figures reused (the spawn above declined to run
+    // only when the two plans are the same object), else -- defensively,
+    // when neither ran -- a filtered pass computed now.
+    let patch_disk = if patch_candidates.is_empty() {
+        None
+    } else if let Some(handle) = patch_disk_handle {
+        Some(Arc::new(handle.await.map_err(disk_planning_join_failure)?))
+    } else if let Some(disk) = &disk {
+        Some(Arc::new(disk.clone()))
+    } else {
+        let filtered = Arc::clone(&filtered_plan);
+        let disk_game_dir = game_dir.to_path_buf();
+        let disk_root = root.cloned();
+        let repair_mode = ctx.repair_mode;
+        let jobs = ctx.jobs;
+        Some(Arc::new(
+            tokio::task::spawn_blocking(move || {
+                scope::report::DiskPlan::new(
+                    &disk_game_dir,
+                    disk_root.as_ref(),
+                    &filtered,
+                    repair_mode,
+                    jobs,
+                )
+            })
+            .await
+            .map_err(disk_planning_join_failure)?,
+        ))
     };
 
     Ok(Some(PlanWork {
@@ -1298,6 +1564,9 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
         scan,
         estimate,
         disk,
+        patch_candidates,
+        patch_bundles,
+        patch_disk,
         persistent,
         old_files: Arc::clone(old_files),
         staging,

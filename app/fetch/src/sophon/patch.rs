@@ -240,6 +240,23 @@ fn deletes_from_manifests(
     out
 }
 
+/// The delete list over already-fetched manifests, for callers that
+/// fetched the manifests themselves ([`fetch_patch_manifests`]) and so
+/// already hold the entries: `only_tag` selects `--update`'s
+/// first-entry-for-a-tag rule, `None` repair's union-all — the same
+/// derivations the `fetch_patch_deletes*` wrappers apply, over the same
+/// manifests, so a caller deriving both deletes and patch candidates
+/// from one fetch gets byte-identical deletes to the deletes fetch.
+pub fn patch_deletes_from_manifests(
+    entries: &[FetchedPatchManifest],
+    only_tag: Option<&str>,
+) -> Vec<String> {
+    match only_tag {
+        Some(tag) => deletes_from_manifests(entries, |tags| first_delete_tag(tags, tag)),
+        None => deletes_from_manifests(entries, all_delete_tags),
+    }
+}
+
 /// The fetch half, working on an already-fetched build: select the
 /// manifests and decode each selected blob, in selection order, carrying
 /// its `diff_download` descriptor beside the decoded body. Selection,

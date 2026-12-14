@@ -132,6 +132,15 @@ pub(super) struct UnitInputs {
     pub(super) exe_file_name: String,
     pub(super) persistent: Option<Arc<PersistentState>>,
     pub(super) recorder: Option<Recorder>,
+    /// Patch candidates by planned rel and their fetched slice sources,
+    /// beside the filtered-plan disk figures the patch temp-space gate
+    /// reads. Empty/`None` when no patch build was eligible (or in the
+    /// check-only window, which never patches): the dispatch then never
+    /// fires and every file takes the chunk writers unchanged.
+    pub(super) patch_candidates:
+        Arc<std::collections::HashMap<String, girpr_repair_plan::PatchCandidate>>,
+    pub(super) patch_slices: Arc<std::collections::HashMap<String, super::file::PatchSliceSource>>,
+    pub(super) patch_disk: Option<Arc<super::scope::report::DiskPlan>>,
 }
 
 /// Persistent outcomes, folded from the units themselves rather than from a
@@ -596,9 +605,9 @@ fn build_unit_ctx(
         plan: Arc::clone(&inputs.filtered_plan),
         local_map: inputs.local_map,
         staging: inputs.staging,
-        patch_candidates: Arc::new(std::collections::HashMap::new()),
-        patch_slices: Arc::new(std::collections::HashMap::new()),
-        disk: None,
+        patch_candidates: inputs.patch_candidates,
+        patch_slices: inputs.patch_slices,
+        disk: inputs.patch_disk,
         scan: inputs.scan,
         summary: Arc::clone(&summary),
         recorder: inputs.recorder,
@@ -982,6 +991,9 @@ mod tests {
             exe_file_name: "GenshinImpact.exe".into(),
             persistent,
             recorder: None,
+            patch_candidates: Arc::new(std::collections::HashMap::new()),
+            patch_slices: Arc::new(std::collections::HashMap::new()),
+            patch_disk: None,
         }
     }
 

@@ -3,7 +3,7 @@ use futures_util::stream::Stream;
 use girpr_chunk_verify::digest_matches;
 use girpr_digest::{Algorithms, Md5, Sink};
 use prost::Message;
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -1053,6 +1053,178 @@ async fn try_stream_chunk<'f, 'a, 't, S: ChunkSink>(
         }
     };
     Retry::Done(digest)
+}
+
+/// One raw (unframed) body to stream into a seekable sink: a patch
+/// bundle object, served verbatim -- unlike a chunk body there is no
+/// zstd frame to decode, so the bytes as served are the bytes kept.
+/// `max_bytes` is the caller's declared size for the object: the
+/// reservation it already charged its download meter against, reused
+/// here as the hard ceiling a longer body is refused at. `consumed`
+/// accumulates the wire bytes of every attempt, exactly as
+/// [`ChunkFetch::consumed`] does for chunk bodies, so the caller
+/// settles its reservation against what really crossed the wire on
+/// every outcome.
+pub struct RawFileFetch<'a, W: Write + Seek + Send> {
+    pub client: &'a reqwest::Client,
+    pub backoff: &'a BackoffPolicy,
+    pub base: &'a reqwest::Url,
+    pub id: &'a str,
+    pub max_bytes: u64,
+    pub consumed: &'a mut u64,
+    pub sink: &'a mut W,
+}
+
+/// Stream one raw body from `base` + `id` into the sink, verbatim.
+///
+/// The bounded-body discipline is the chunk path's: the header wait and
+/// every body piece run under production [`BodyDeadlines`] scaled from
+/// `max_bytes`, a body crossing the cap is refused at the piece that
+/// crossed it (the piece counts in `consumed` first, as on the chunk
+/// path), and transport failures retry under the shared attempt budget
+/// with the sink rewound per attempt. The returned count is the final
+/// attempt's written bytes; the sink holds exactly that many bytes
+/// from its start (a previous attempt's tail is the caller's to
+/// truncate, for a file sink). No digest is taken: the caller's gate
+/// (the diff-file MD5) is judged over the fetched object by whoever
+/// consumes it, and a refused or short body surfaces here as an error
+/// or a short count, never as silent success padding.
+pub async fn stream_raw_file<W: Write + Seek + Send>(fetch: RawFileFetch<'_, W>) -> Result<u64> {
+    let RawFileFetch {
+        client,
+        backoff,
+        base,
+        id,
+        max_bytes,
+        consumed,
+        sink,
+    } = fetch;
+    let header_deadline = BodyDeadlines::production(max_bytes).idle();
+    let joined = join_blob(base, id)?;
+    let url = joined.as_str();
+    retry_state(
+        ATTEMPTS,
+        backoff,
+        (consumed, sink),
+        |(consumed, sink), attempt| async move {
+            let result = try_stream_raw_file(
+                client,
+                url,
+                id,
+                attempt,
+                header_deadline,
+                max_bytes,
+                &mut *consumed,
+                &mut *sink,
+            )
+            .await;
+            match result {
+                Retry::Done(n) => RetryState::Done(n),
+                Retry::Fatal(e) => {
+                    tracing::debug!(raw = %id, attempt, "raw fetch failed, not retryable: {e:#}");
+                    RetryState::Fatal(e)
+                }
+                Retry::Retry(e) => {
+                    tracing::debug!(raw = %id, attempt, "raw fetch failed: {e:#}");
+                    retry_state_with((consumed, sink), e, None)
+                }
+                Retry::RetryAfter(delay, e) => {
+                    tracing::debug!(raw = %id, attempt, "raw fetch failed: {e:#}");
+                    retry_state_with((consumed, sink), e, Some(delay))
+                }
+            }
+        },
+    )
+    .await
+}
+
+/// One attempt at [`stream_raw_file`]. Whatever the attempt delivered
+/// is added to `consumed` before it returns, on every path -- the only
+/// place that sees the delivered count of an attempt that did not
+/// finish, exactly as in [`try_stream_chunk`].
+#[allow(clippy::too_many_arguments)] // one attempt's inputs: client, url, meter, sink
+async fn try_stream_raw_file<W: Write + Seek + Send>(
+    client: &reqwest::Client,
+    url: &str,
+    id: &str,
+    attempt: u32,
+    header_deadline: Duration,
+    max_bytes: u64,
+    consumed: &mut u64,
+    sink: &mut W,
+) -> Retry<u64> {
+    let resp = match await_response_headers(header_deadline, client.get(url).send()).await {
+        Ok(r) => r,
+        Err(HeaderWaitError::TimedOut(d)) => {
+            return Retry::Retry(anyhow::anyhow!(
+                "GET raw {id} timed out after {d:?} waiting for response headers url={url}"
+            ));
+        }
+        Err(HeaderWaitError::Send(e)) => {
+            let (err, retryable) = send_failure(e, format!("GET raw {id}"));
+            return if retryable {
+                Retry::Retry(err)
+            } else {
+                Retry::Fatal(err)
+            };
+        }
+    };
+    let status = resp.status();
+    let delay = retry_after(&resp);
+    if let Some(e) = status_failure(&resp, format!("raw status {status} url={url}")) {
+        return verdict(e, retryable(status.as_u16()), delay);
+    }
+    tracing::trace!(raw = %id, attempt, "raw body downloading");
+    // A retry starts over: earlier pieces may have landed from a body
+    // that died mid-stream.
+    if let Err(e) = sink.seek(io::SeekFrom::Start(0)) {
+        return Retry::Fatal(anyhow::anyhow!("reset the raw sink: {e}"));
+    }
+    let deadlines = BodyDeadlines::production(max_bytes);
+    let started = tokio::time::Instant::now();
+    let mut body = resp.bytes_stream();
+    let mut written = 0u64;
+    loop {
+        let piece = match next_piece(&mut body, deadlines, started).await {
+            Ok(Some(piece)) => piece,
+            Ok(None) => break,
+            Err(wait) => {
+                let message = match wait {
+                    BodyWaitError::Idle(idle) => {
+                        anyhow::anyhow!("read body stalled: no bytes for {idle:?}")
+                    }
+                    BodyWaitError::Total(total) => {
+                        anyhow::anyhow!("read body exceeded its {total:?} total deadline")
+                    }
+                };
+                *consumed = consumed.saturating_add(written);
+                return Retry::Retry(message);
+            }
+        };
+        let bytes = match piece {
+            Ok(b) => b,
+            Err(e) => {
+                *consumed = consumed.saturating_add(written);
+                return Retry::Retry(anyhow::anyhow!("read body: {e}"));
+            }
+        };
+        written = written.saturating_add(bytes.len() as u64);
+        // The cap refuses at the piece that crossed it, after the piece
+        // is counted: the wire bytes are spent whatever happens next,
+        // and the crossing piece never reaches the sink.
+        if written > max_bytes {
+            *consumed = consumed.saturating_add(written);
+            return Retry::Fatal(anyhow::anyhow!(
+                "raw body exceeded the {max_bytes} bytes reserved for it"
+            ));
+        }
+        if let Err(e) = sink.write_all(&bytes) {
+            *consumed = consumed.saturating_add(written);
+            return Retry::Fatal(anyhow::anyhow!("write raw body: {e}"));
+        }
+    }
+    *consumed = consumed.saturating_add(written);
+    Retry::Done(written)
 }
 
 /// Why a streamed body failed, and how much of it had already arrived.
@@ -2675,6 +2847,73 @@ mod tests {
         })
         .await;
         (result, sink, consumed)
+    }
+
+    /// A raw body streams verbatim into the sink: no frame is decoded, the
+    /// returned count is the file's bytes, and `consumed` charges exactly
+    /// what crossed the wire.
+    #[tokio::test]
+    async fn a_raw_body_streams_verbatim_and_counts_what_crossed() {
+        let body = b"raw-bundle-bytes, not a zstd frame at all".to_vec();
+        let server = serve_frame(body.clone());
+        let client = reqwest::Client::new();
+        let backoff = BackoffPolicy::none();
+        let base = url_base(&server.uri()).expect("the canned origin resolves");
+        let mut sink = std::io::Cursor::new(Vec::new());
+        let mut consumed = 0u64;
+        let written = stream_raw_file(RawFileFetch {
+            client: &client,
+            backoff: &backoff,
+            base: &base,
+            id: "bundle1",
+            max_bytes: body.len() as u64,
+            consumed: &mut consumed,
+            sink: &mut sink,
+        })
+        .await
+        .expect("the raw body streams");
+        assert_eq!(written, body.len() as u64);
+        assert_eq!(consumed, body.len() as u64);
+        assert_eq!(sink.into_inner(), body, "the sink holds the served bytes");
+        assert_eq!(server.requests().len(), 1, "one attempt sufficed");
+    }
+
+    /// A raw body past the caller's declared cap is refused at the piece
+    /// that crossed it: fatal on the first attempt, the crossing piece
+    /// counted in `consumed`, nothing of it written.
+    #[tokio::test]
+    async fn a_raw_body_past_the_declared_cap_is_refused_and_counted() {
+        let body = vec![b'x'; 64];
+        let server = serve_frame(body.clone());
+        let client = reqwest::Client::new();
+        let backoff = BackoffPolicy::none();
+        let base = url_base(&server.uri()).expect("the canned origin resolves");
+        let mut sink = std::io::Cursor::new(Vec::new());
+        let mut consumed = 0u64;
+        let err = stream_raw_file(RawFileFetch {
+            client: &client,
+            backoff: &backoff,
+            base: &base,
+            id: "bundle1",
+            max_bytes: 10,
+            consumed: &mut consumed,
+            sink: &mut sink,
+        })
+        .await
+        .expect_err("a body past the cap must be refused");
+        let chain = format!("{err:#}");
+        assert!(chain.contains("exceeded the 10 bytes"), "{chain}");
+        assert!(!chain.contains("after 5 attempts"), "{chain}");
+        assert_eq!(consumed, body.len() as u64, "the crossing piece is counted");
+        assert!(
+            sink.into_inner().is_empty(),
+            "the crossing piece was not written"
+        );
+        assert_eq!(
+            server.requests().len(),
+            1,
+            "an over-cap body is not retried"
+        );
     }
 
     /// An origin that accepts the connection but never sends response headers

@@ -38,13 +38,13 @@ pub use self::map::{
 };
 pub use self::patch::{
     FetchedPatchManifest, fetch_patch_deletes, fetch_patch_deletes_for_tag_with_identity,
-    fetch_patch_deletes_with_identity, fetch_patch_manifests,
+    fetch_patch_deletes_with_identity, fetch_patch_manifests, patch_deletes_from_manifests,
 };
 pub use self::proto::{
     FetchedManifest, SophonChunk, SophonChunkFile, SophonChunkManifest, WantedManifest,
 };
 pub use self::stream::{
     ChunkDigest, ChunkFetch, ChunkSink, DecodePool, DiscardSink, HashingWriter,
-    MAX_CHUNK_COMPRESSED, MAX_CHUNK_UNCOMPRESSED, decode_staged_chunk, fetch_manifest,
-    stream_chunk_to,
+    MAX_CHUNK_COMPRESSED, MAX_CHUNK_UNCOMPRESSED, RawFileFetch, decode_staged_chunk,
+    fetch_manifest, stream_chunk_to, stream_raw_file,
 };

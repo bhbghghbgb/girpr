@@ -1,6 +1,9 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+
+use girpr_chunk_cost::nonneg;
 
 use anyhow::Context;
 
@@ -57,6 +60,9 @@ pub(super) async fn execute_phase(
         staged_set: _,
         staging_root,
         stage_work,
+        patch_candidates,
+        patch_bundles,
+        patch_disk,
     } = phase;
     let readonly = ctx.readonly();
 
@@ -191,6 +197,11 @@ pub(super) async fn execute_phase(
                 exe_file_name: meta.config.exe_file_name.clone(),
                 persistent: persistent.clone(),
                 recorder: store_inputs.recorder.clone(),
+                // Check-only never patches: no candidates, no slices, no
+                // disk figures ride into its window.
+                patch_candidates: Arc::new(HashMap::new()),
+                patch_slices: Arc::new(HashMap::new()),
+                patch_disk: None,
             },
             summary,
         )
@@ -242,6 +253,28 @@ pub(super) async fn execute_phase(
         summary = next_summary;
     }
 
+    // Patch bundles: fetch each needed bundle object once, before the
+    // unit window, streamed to run-scoped temps the guard below keeps
+    // alive until this phase returns -- the executor opens them per
+    // attempt and they must outlive the window, never longer. Read-only
+    // modes never reach here with candidates (the plan derived none),
+    // and the fetch itself re-guards on the same conditions. A bundle
+    // failure leaves its files without slices: they fall back to chunk
+    // writing in the window. A download-ceiling refusal stops the run
+    // (`StoppedBy::Download`) instead -- falling back would spend more
+    // wire against a tripped meter. Limits install here, as the
+    // pre-stage pass installs its own; the window reinstalls the same
+    // values before its first unit.
+    let mut patch_slices_map: HashMap<String, super::file::PatchSliceSource> = HashMap::new();
+    let mut _patch_temps: Option<tempfile::TempDir> = None;
+    if !patch_bundles.is_empty() {
+        install_run_limits(ctx, &mut summary);
+        let fetched =
+            fetch_patch_bundles(ctx, &http, &patch_bundles, &patch_candidates, &summary).await;
+        patch_slices_map = fetched.slices;
+        _patch_temps = fetched.temps;
+    }
+
     // 6. one fused, bounded window over persistent assets and base files. The
     // flat order is the sequential order (every hotfix, then every base
     // file); with `--jobs > 1` the two kinds overlap. The executor installs the
@@ -267,6 +300,9 @@ pub(super) async fn execute_phase(
             exe_file_name: meta.config.exe_file_name.clone(),
             persistent: persistent.clone(),
             recorder: store_inputs.recorder.clone(),
+            patch_candidates: Arc::clone(&patch_candidates),
+            patch_slices: Arc::new(patch_slices_map),
+            patch_disk,
         },
         units,
         jobs::Purpose::Repair,
@@ -302,6 +338,159 @@ pub(super) async fn execute_phase(
     }
 
     finish_with_store(store_inputs, summary, RunExit::Success)
+}
+
+/// What one bundle-fetch pass produced: the slice source per fetched rel,
+/// and the temp directory holding the bundle files. The directory guard
+/// must live until the unit window is done with the slices (the executor
+/// opens them per attempt); dropping it deletes every bundle temp,
+/// including on the early-return and error paths out of the window.
+struct PatchBundleFetch {
+    slices: HashMap<String, super::file::PatchSliceSource>,
+    temps: Option<tempfile::TempDir>,
+}
+
+/// Fetch each planned patch bundle once, streamed to a run-scoped temp
+/// file, and cut a [`super::file::PatchSliceSource`] per rel whose slice
+/// lies inside the fetched object.
+///
+/// Reserve/settle mirrors the chunk-body discipline
+/// (`write_downloaded_chunk`): the declared diff-file size is reserved on
+/// the live download meter **before** the fetch, and the reservation
+/// settles against the wire bytes on every outcome -- a failure before
+/// any body refunds it whole, a partial or over-cap body keeps what
+/// crossed. A refused reservation trips `StoppedBy::Download` and stops
+/// the pass (the window then answers Stopped for every unit): chunk
+/// fallback against a tripped ceiling would only spend more. Any other
+/// failure -- IO, network, a status, an over-cap or short body -- warns
+/// once per bundle and leaves its files sliceless, so they fall back to
+/// chunk writing; it never fails the run.
+///
+/// Slice bounds are checked against the fetched file's actual length
+/// with checked arithmetic: a negative offset/length, an overflowing
+/// end, or an end past the bytes that arrived drops that rel's slice
+/// (warned once per bundle) -- server-derived numbers never index a
+/// file unchecked. No slice is produced for a bundle that did not
+/// arrive whole at its declared size capped stream: the executor's
+/// diff-file digest gate is the integrity check over what did arrive.
+async fn fetch_patch_bundles(
+    ctx: &RunCtx,
+    http: &reqwest::Client,
+    plans: &[super::plan::PatchBundlePlan],
+    candidates: &HashMap<String, girpr_repair_plan::PatchCandidate>,
+    summary: &Summary,
+) -> PatchBundleFetch {
+    let empty = || PatchBundleFetch {
+        slices: HashMap::new(),
+        temps: None,
+    };
+    if plans.is_empty()
+        || ctx.readonly()
+        || ctx.check_only
+        || ctx.purge_only
+        || ctx.stage_only
+        || ctx.repair_mode == girpr_repair_policy::RepairMode::Discard
+    {
+        return empty();
+    }
+    let temps = match tempfile::Builder::new().prefix("girpr-patch-").tempdir() {
+        Ok(temps) => temps,
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                "patch bundle temp directory unavailable; patch files fall back to chunk writing"
+            );
+            return empty();
+        }
+    };
+    let mut slices: HashMap<String, super::file::PatchSliceSource> = HashMap::new();
+    for (index, bundle) in plans.iter().enumerate() {
+        if summary.stopped_by() != StoppedBy::None {
+            break;
+        }
+        let reserved = nonneg(bundle.declared_size);
+        if !summary.reserve_download_bytes(reserved) {
+            summary.stop(StoppedBy::Download);
+            tracing::warn!(
+                limit = ?summary.max_download_bytes(),
+                have = summary.download.live(),
+                "download-bytes ceiling reached -> stopping the run"
+            );
+            break;
+        }
+        let path = temps.path().join(format!("bundle-{index}.bin"));
+        let fetched = async {
+            let base = girpr_fetch::sophon::stream::url_base(&bundle.url_prefix)?;
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .open(&path)?;
+            let mut consumed = 0u64;
+            let written = girpr_fetch::sophon::stream_raw_file(girpr_fetch::sophon::RawFileFetch {
+                client: http,
+                backoff: &ctx.backoff,
+                base: &base,
+                id: &bundle.diff_id,
+                max_bytes: reserved,
+                consumed: &mut consumed,
+                sink: &mut file,
+            })
+            .await;
+            super::file::settle_download_reservation(summary, reserved, consumed, "a patch bundle");
+            let written = written?;
+            file.set_len(written)?;
+            Ok::<u64, anyhow::Error>(written)
+        }
+        .await;
+        match fetched {
+            Err(e) => {
+                tracing::warn!(
+                    bundle = %bundle.diff_id,
+                    files = bundle.rels.len(),
+                    error = %format!("{e:#}"),
+                    "patch bundle unavailable; its files fall back to chunk writing"
+                );
+            }
+            Ok(actual_len) => {
+                let mut dropped = 0usize;
+                for rel in &bundle.rels {
+                    let Some(candidate) = candidates.get(rel) else {
+                        continue;
+                    };
+                    let slice = (candidate.diff_offset >= 0 && candidate.diff_length >= 0)
+                        .then(|| {
+                            let offset = u64::try_from(candidate.diff_offset).ok()?;
+                            let length = u64::try_from(candidate.diff_length).ok()?;
+                            let end = offset.checked_add(length)?;
+                            (end <= actual_len).then_some(super::file::PatchSliceSource {
+                                file: path.clone(),
+                                offset,
+                                length,
+                            })
+                        })
+                        .flatten();
+                    match slice {
+                        Some(slice) => {
+                            slices.insert(rel.clone(), slice);
+                        }
+                        None => dropped += 1,
+                    }
+                }
+                if dropped > 0 {
+                    tracing::warn!(
+                        bundle = %bundle.diff_id,
+                        dropped,
+                        "patch slices outside the fetched bundle; those files fall back to chunk writing"
+                    );
+                }
+            }
+        }
+    }
+    PatchBundleFetch {
+        slices,
+        temps: Some(temps),
+    }
 }
 
 /// What a terminal return hands the store commit: the context, the session

@@ -215,6 +215,19 @@ struct PlanPhase {
     /// Empty when no store is configured. Consumed by the execute half's
     /// stage-only branch and pre-stage pass.
     stage_work: plan::StageWorkTotals,
+    /// Patch candidates by planned rel, derived against the filtered
+    /// plan. Empty when no patch build is eligible for this run; the
+    /// execute half fetches the bundles below and threads both into the
+    /// unit window through `UnitInputs`.
+    patch_candidates: Arc<std::collections::HashMap<String, girpr_repair_plan::PatchCandidate>>,
+    /// The bundles the candidates slice into, in first-reference order.
+    /// Fetched once each by the execute half before the unit window; the
+    /// fetch-phase temps live and die with that window.
+    patch_bundles: Vec<plan::PatchBundlePlan>,
+    /// The disk figures against the filtered plan, when candidates
+    /// exist: the patch executor's temp-space gate reads them by
+    /// filtered-plan file id. `None` beside an empty candidate map.
+    patch_disk: Option<Arc<scope::report::DiskPlan>>,
 }
 
 /// How [`plan::plan_phase`] ends.

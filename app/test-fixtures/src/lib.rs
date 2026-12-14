@@ -9,7 +9,10 @@
 //!   unknown tags (exercises the local-build fallback in `repair::run`)
 //! - `POST <sophon>/getPatchBuild` -> patch build: an empty manifest list by
 //!   default, or one synthetic game patch manifest carrying the delete paths
-//!   a test scripted in [`MockOpts::patch_deletes`]
+//!   a test scripted in [`MockOpts::patch_deletes`] and/or the patch files a
+//!   test scripted in [`MockOpts::patch_build`]
+//! - `GET <diff_prefix>/<bundle_id>` -> a scripted patch bundle object,
+//!   verbatim (the bytes a [`MockPatchDiff`] named)
 //! - `GET <hyp>/getGameDeprecatedFileConfigs` -> deprecated list
 //! - `GET <manifest_prefix>/<manifest_id>` -> zstd(protobuf manifest)
 //! - `GET <chunk_prefix>/<chunk_id>` -> zstd(chunk payload)
@@ -43,8 +46,8 @@ use girpr_fetch::hyp::terminal_retcode;
 use girpr_fetch::sophon::{SophonChunk, SophonChunkFile, SophonChunkManifest};
 use girpr_model::region::Region as Biz;
 use girpr_proto::{
-    SophonPatchDeleteFile, SophonPatchDeleteFileCollection, SophonPatchDeleteTag,
-    SophonPatchManifest,
+    SophonDiffFile, SophonDiffInfo, SophonPatchDeleteFile, SophonPatchDeleteFileCollection,
+    SophonPatchDeleteTag, SophonPatchFile, SophonPatchManifest,
 };
 use prost::Message as _;
 
@@ -201,6 +204,100 @@ pub const LATEST_TAG: &str = "9.9.9-test";
 /// scripts `MockOpts::patch_deletes`. Distinct from every chunk-manifest id so
 /// a fixture cannot serve one blob where the other was expected.
 pub const PATCH_MANIFEST_ID: &str = "manifest_test_patch_001";
+
+/// One scripted per-tag diff in a [`MockPatchBuild`]: the slice `[offset,
+/// offset+length)` cut from the bundle object named `bundle_id` (served
+/// verbatim at the mock's diff route), for the planned file `file` when the
+/// local version is `tag`. The mock derives the diff file's declared size
+/// and MD5 from `bundle` itself -- the whole bundle object, as the live
+/// API declares them -- so a test scripts bytes and positions, never a
+/// digest it could get wrong.
+#[derive(Clone)]
+pub struct MockPatchDiff {
+    pub file: String,
+    pub tag: String,
+    pub bundle_id: String,
+    /// The whole bundle object the mock serves under `bundle_id`.
+    pub bundle: Vec<u8>,
+    pub offset: i64,
+    pub length: i64,
+    /// The rename source: empty (the default) means the diff applies
+    /// against the planned path itself (or an empty old, per its declared
+    /// size); non-empty is the old file's rel, with its declared identity.
+    pub original_file_name: String,
+    pub original_file_size: i64,
+    pub original_file_md5: String,
+}
+
+impl MockPatchDiff {
+    /// A diff with no rename source declared.
+    pub fn new(
+        file: &str,
+        tag: &str,
+        bundle_id: &str,
+        bundle: Vec<u8>,
+        offset: i64,
+        length: i64,
+    ) -> Self {
+        Self {
+            file: file.into(),
+            tag: tag.into(),
+            bundle_id: bundle_id.into(),
+            bundle,
+            offset,
+            length,
+            original_file_name: String::new(),
+            original_file_size: 0,
+            original_file_md5: String::new(),
+        }
+    }
+
+    /// Declare the rename source this diff applies from.
+    pub fn with_original(mut self, name: &str, size: i64, md5: &str) -> Self {
+        self.original_file_name = name.into();
+        self.original_file_size = size;
+        self.original_file_md5 = md5.into();
+        self
+    }
+}
+
+/// The scripted patch build: one synthetic patch manifest with the given
+/// mode and diffs, under a `diff_download` descriptor whose
+/// compression/encryption declarations are the scripted JSON values
+/// verbatim (a `null` serves `0`, the live numeric spelling) -- so a test
+/// can send the string spellings too. `None` in [`MockOpts::patch_build`]
+/// (the default) scripts nothing: the patch build stays empty and no
+/// existing fixture changes.
+#[derive(Clone, Default)]
+pub struct MockPatchBuild {
+    pub patch_mode: i32,
+    pub diffs: Vec<MockPatchDiff>,
+    pub compression: serde_json::Value,
+    pub encryption: serde_json::Value,
+}
+
+impl MockPatchBuild {
+    pub fn new(patch_mode: i32, diffs: Vec<MockPatchDiff>) -> Self {
+        Self {
+            patch_mode,
+            diffs,
+            compression: serde_json::Value::Null,
+            encryption: serde_json::Value::Null,
+        }
+    }
+
+    /// Declare the descriptor's compression spelling verbatim.
+    pub fn with_compression(mut self, value: serde_json::Value) -> Self {
+        self.compression = value;
+        self
+    }
+
+    /// Declare the descriptor's encryption spelling verbatim.
+    pub fn with_encryption(mut self, value: serde_json::Value) -> Self {
+        self.encryption = value;
+        self
+    }
+}
 
 /// The local version a test writes into `config.ini` when its fixture has an
 /// old side.
@@ -980,6 +1077,14 @@ pub struct MockOpts {
     /// selection is testable). When non-empty it replaces [`Self::patch_deletes`]
     /// (which otherwise rides under the latest tag, as before).
     pub patch_deletes_by_tag: Vec<(String, Vec<String>)>,
+    /// The `diff_tags` the branch's main package advertises. Empty (the
+    /// default) serves `[]` exactly as before; a patch test names the local
+    /// tag here so the run is patch-eligible.
+    pub diff_tags: Vec<String>,
+    /// The scripted patch build (diffs per tag, bundle objects, descriptor
+    /// declarations). `None` (the default) serves no patch files and no
+    /// bundle route answers, so existing fixtures are byte-identical.
+    pub patch_build: Option<MockPatchBuild>,
     pub scan_dir: String,
     pub res_dir: String,
     pub cache_dir: String,
@@ -1071,6 +1176,9 @@ pub struct MockServer {
     pub sophon_base: String,
     /// chunk ids fetched since start (proves reuse / no-download cases)
     pub chunk_requests: Arc<Mutex<Vec<String>>>,
+    /// patch bundle ids fetched since start (proves a patch applied from
+    /// its bundle, a read-only run fetching none, and the like)
+    pub bundle_requests: Arc<Mutex<Vec<String>>>,
     /// every request target seen, in order (proves query params, e.g. the
     /// per-launcher `channel`/`sub_channel` on `getGameDeprecatedFileConfigs`)
     pub targets: Arc<Mutex<Vec<String>>>,
@@ -1091,6 +1199,7 @@ impl MockServer {
         let sophon_base = format!("http://127.0.0.1:{port}/downloader/sophon_chunk/api");
         let manifest_prefix = format!("http://127.0.0.1:{port}/manifests/test_build");
         let chunk_prefix = format!("http://127.0.0.1:{port}/chunks/test_build");
+        let diff_prefix = format!("http://127.0.0.1:{port}/diffs/test_build");
         let pre_manifest_prefix = format!("http://127.0.0.1:{port}/manifests/pre_build");
         let pre_chunk_prefix = format!("http://127.0.0.1:{port}/chunks/pre_build");
 
@@ -1099,14 +1208,17 @@ impl MockServer {
             &opts,
             &manifest_prefix,
             &chunk_prefix,
+            &diff_prefix,
             &pre_manifest_prefix,
             &pre_chunk_prefix,
         ));
         let fixture = Arc::new(fixture);
         let chunk_requests: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let bundle_requests: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let targets: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
 
         let log = chunk_requests.clone();
+        let bundle_log = bundle_requests.clone();
         let seen = targets.clone();
         let handle = tokio::spawn(async move {
             loop {
@@ -1117,9 +1229,10 @@ impl MockServer {
                 let responses = responses.clone();
                 let fixture = fixture.clone();
                 let log = log.clone();
+                let bundle_log = bundle_log.clone();
                 let seen = seen.clone();
                 tokio::spawn(async move {
-                    serve_one(socket, &responses, &fixture, &log, &seen).await;
+                    serve_one(socket, &responses, &fixture, &log, &bundle_log, &seen).await;
                 });
             }
         });
@@ -1128,6 +1241,7 @@ impl MockServer {
             hyp_base,
             sophon_base,
             chunk_requests,
+            bundle_requests,
             targets,
             handle,
         }
@@ -1135,6 +1249,11 @@ impl MockServer {
 
     pub fn chunk_hits(&self) -> Vec<String> {
         self.chunk_requests.lock().unwrap().clone()
+    }
+
+    /// Patch bundle ids fetched since start, in request order.
+    pub fn bundle_hits(&self) -> Vec<String> {
+        self.bundle_requests.lock().unwrap().clone()
     }
 
     /// Every request target the server has seen, in order.
@@ -1170,6 +1289,9 @@ struct Responses {
     /// The synthetic patch manifest's body, by id. `None` for the empty build,
     /// so no patch blob is served to fixtures that did not ask for one.
     patch_manifest: Option<(String, Vec<u8>)>,
+    /// Scripted patch bundle objects by id, served verbatim at the diff
+    /// route. Empty unless a fixture scripted a patch build.
+    patch_bundles: Vec<(String, Vec<u8>)>,
     build_latest: Vec<u8>,
     build_not_found: Vec<u8>,
     /// The `getBuild` answer for a **local** tag, when the server serves one.
@@ -1264,6 +1386,7 @@ fn build_responses(
     opts: &MockOpts,
     manifest_prefix: &str,
     chunk_prefix: &str,
+    diff_prefix: &str,
     pre_manifest_prefix: &str,
     pre_chunk_prefix: &str,
 ) -> Responses {
@@ -1312,7 +1435,7 @@ fn build_responses(
                     "branch": "main",
                     "password": "",
                     "tag": fx.latest_tag,
-                    "diff_tags": []
+                    "diff_tags": opts.diff_tags.clone()
                 },
                 "pre_download": match &fx.pre_download {
                     Some(pre) => serde_json::json!({
@@ -1352,11 +1475,59 @@ fn build_responses(
     } else {
         Vec::new()
     };
-    let patch_manifest = if patch_delete_tags.is_empty() {
+    // The scripted patch build, when a fixture asked for one: its diffs
+    // group by target file (first-seen order), each diff file's declared
+    // size/MD5 derived from the bundle bytes the mock serves for it.
+    let scripted_patch = opts
+        .patch_build
+        .as_ref()
+        .filter(|build| !build.diffs.is_empty());
+    let patch_bundles: Vec<(String, Vec<u8>)> = match scripted_patch {
+        Some(build) => {
+            let mut bundles: Vec<(String, Vec<u8>)> = Vec::new();
+            for diff in &build.diffs {
+                if !bundles.iter().any(|(id, _)| id == &diff.bundle_id) {
+                    bundles.push((diff.bundle_id.clone(), diff.bundle.clone()));
+                }
+            }
+            bundles
+        }
+        None => Vec::new(),
+    };
+    let patch_manifest = if patch_delete_tags.is_empty() && scripted_patch.is_none() {
         None
     } else {
+        let mut patch_files: Vec<SophonPatchFile> = Vec::new();
+        if let Some(build) = scripted_patch {
+            for diff in &build.diffs {
+                let info = SophonDiffInfo {
+                    tag: diff.tag.clone(),
+                    diff_file: Some(SophonDiffFile {
+                        id: diff.bundle_id.clone(),
+                        tag: diff.tag.clone(),
+                        build_id: "patch_build_test_001".into(),
+                        diff_file_size: diff.bundle.len() as i64,
+                        diff_file_md5: md5hex(&diff.bundle),
+                        diff_offset: diff.offset,
+                        diff_length: diff.length,
+                        original_file_name: diff.original_file_name.clone(),
+                        original_file_size: diff.original_file_size,
+                        original_file_md5: diff.original_file_md5.clone(),
+                    }),
+                };
+                match patch_files.iter_mut().find(|f| f.file == diff.file) {
+                    Some(existing) => existing.diffs.push(info),
+                    None => patch_files.push(SophonPatchFile {
+                        file: diff.file.clone(),
+                        size: 0,
+                        md5: String::new(),
+                        diffs: vec![info],
+                    }),
+                }
+            }
+        }
         let manifest = SophonPatchManifest {
-            patch_files: Vec::new(),
+            patch_files,
             delete_tags: patch_delete_tags
                 .into_iter()
                 .map(|(tag, files)| SophonPatchDeleteTag {
@@ -1373,7 +1544,7 @@ fn build_responses(
                     }),
                 })
                 .collect(),
-            patch_mode: 0,
+            patch_mode: scripted_patch.map_or(0, |build| build.patch_mode),
         };
         let mut raw = Vec::new();
         manifest.encode(&mut raw).expect("encode patch manifest");
@@ -1398,8 +1569,27 @@ fn build_responses(
                     "compressed_size": body.len(),
                     "uncompressed_size": raw_len,
                 },
-                // `diff_download` is never a blob source for the delete list.
-                "diff_download": {"url_prefix": "", "url_suffix": ""},
+                // `diff_download` is never a manifest-blob source; when a
+                // patch build is scripted it addresses the bundle route
+                // (and carries the scripted declarations), otherwise it
+                // stays the empty descriptor deletes-only fixtures serve.
+                "diff_download": match scripted_patch {
+                    Some(build) => serde_json::json!({
+                        "url_prefix": diff_prefix,
+                        "url_suffix": "",
+                        "compression": if build.compression.is_null() {
+                            serde_json::json!(0)
+                        } else {
+                            build.compression.clone()
+                        },
+                        "encryption": if build.encryption.is_null() {
+                            serde_json::json!(0)
+                        } else {
+                            build.encryption.clone()
+                        },
+                    }),
+                    None => serde_json::json!({"url_prefix": "", "url_suffix": ""}),
+                },
                 "manifest_download": {"url_prefix": manifest_prefix, "url_suffix": ""},
             })]
         })
@@ -1566,6 +1756,7 @@ fn build_responses(
         deprecated: serde_json::to_vec(&deprecated).unwrap(),
         patch_build: serde_json::to_vec(&patch_build).unwrap(),
         patch_manifest: patch_manifest.map(|(id, body, _, _)| (id, body)),
+        patch_bundles,
         build_latest: serde_json::to_vec(&build_latest).unwrap(),
         build_not_found: br#"{"retcode":-202,"message":"not found","data":null}"#.to_vec(),
         build_local,
@@ -1604,11 +1795,13 @@ fn query_tag(target: &str) -> Option<String> {
     query_param(target, "tag")
 }
 
+#[allow(clippy::too_many_arguments)] // one request's logs ride along with its reader
 async fn serve_one(
     socket: tokio::net::TcpStream,
     r: &Responses,
     fx: &GameFixture,
     log: &Arc<Mutex<Vec<String>>>,
+    bundle_log: &Arc<Mutex<Vec<String>>>,
     seen: &Arc<Mutex<Vec<String>>>,
 ) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1759,6 +1952,26 @@ async fn serve_one(
             ("200 OK", "application/octet-stream", body.clone())
         } else {
             ("404 Not Found", "text/plain", b"no such manifest".to_vec())
+        }
+    } else if target.contains("/diffs/") {
+        // A scripted patch bundle object, verbatim: the request is logged
+        // by id whether or not a bundle answers, so a test can tell
+        // "asked for a bundle that is not scripted" from "never asked".
+        let id = target
+            .split('?')
+            .next()
+            .unwrap_or("")
+            .rsplit('/')
+            .next()
+            .unwrap_or("");
+        bundle_log.lock().unwrap().push(id.to_string());
+        match r
+            .patch_bundles
+            .iter()
+            .find(|(bundle_id, _)| bundle_id == id)
+        {
+            Some((_, body)) => ("200 OK", "application/octet-stream", body.clone()),
+            None => ("404 Not Found", "text/plain", b"no such bundle".to_vec()),
         }
     } else if target.contains("/chunks/") {
         let id = target
