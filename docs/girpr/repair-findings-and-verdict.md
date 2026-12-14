@@ -15,7 +15,7 @@ contract; this series points there rather than repeating them.
 The checkouts under `reference-projects/` are read-only references for this design; no product code
 imports them. Each one covers a different part of the GI update/repair mechanism:
 
-- `reference-projects/Starward-next` — reference for HYP metadata discovery, Sophon chunk manifests and
+- `reference-projects/Starward` — reference for HYP metadata discovery, Sophon chunk manifests and
   the version-agnostic repair core this tool ports (§1, §4).
 - `reference-projects/Collapse` — reference for the extra-file purge and the dispatcher/persistent
   manifest handling (§1, §3; §6 compares both launchers' persistent writers).
@@ -37,7 +37,7 @@ should be read as an upstream-head claim.
 
 ## 1. How each launcher discovers the file list
 
-### Starward (`reference-projects/Starward-next`)
+### Starward (`reference-projects/Starward`)
 
 - Local version: `src/Starward.GameInstall/GameConfigService.cs:GetGameConfigIniAsync`
   reads `config.ini` through a line-start-anchored `key=value` regex (line 70) into a

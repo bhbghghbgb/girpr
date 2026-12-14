@@ -182,7 +182,7 @@ pub struct ReportProvenance<'a> {
 ///
 /// Provenance: Starward `GameConfigService.SetGameConfigIniAsync`
 /// (lines 75-98 of
-/// `reference-projects/Starward-next/src/Starward.GameInstall/GameConfigService.cs`
+/// `reference-projects/Starward/src/Starward.GameInstall/GameConfigService.cs`
 /// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`),
 /// the same field set the launcher shows the user before installing.
 /// `docs/girpr/repair-findings-and-verdict.md` §3 owns that `config.ini`

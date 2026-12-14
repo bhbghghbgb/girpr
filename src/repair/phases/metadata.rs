@@ -343,7 +343,7 @@ pub async fn fetch(ctx: &RunCtx, game_dir: &Path) -> Result<Meta, RunFailure> {
     // above, before the check, so there is nothing left here to drain — the
     // only pending work this path discards is the branch future itself.
     // See `DownloadMode` in
-    // `reference-projects/Starward-next/src/Starward.Core/HoYoPlay/GameConfig.cs`
+    // `reference-projects/Starward/src/Starward.Core/HoYoPlay/GameConfig.cs`
     // @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc` (lines 213-220; the path and
     // values are unchanged from the previous pin).
     if config.default_download_mode != crate::hyp::DOWNLOAD_MODE_CHUNK {

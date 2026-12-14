@@ -543,7 +543,7 @@ impl BuildManifest {
 ///
 /// The suffix is empty in every response measured so far. Starward's fetch
 /// path (`HoYoPlayService.DownloadManifestWithCacheAsync` in
-/// `reference-projects/Starward-next/src/Starward.GameInstall/HoYoPlayService.cs`
+/// `reference-projects/Starward/src/Starward.GameInstall/HoYoPlayService.cs`
 /// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`, line 509) builds the URL via
 /// `GameSophonManifestUrl.BuildUrl` (`GameSophonChunkBuild.cs` lines 157-167
 /// in the same checkout): `{url_prefix}/{id}` when the suffix is empty,

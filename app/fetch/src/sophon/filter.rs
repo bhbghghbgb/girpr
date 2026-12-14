@@ -4,7 +4,7 @@
 //! the FULL scenario, is not dropped by the `matching_field` ignore gate,
 //! and is either RESOURCE or selected AUDIO; build entries whose
 //! `category_id` matched are selected in build order. Starward parity at
-//! `reference-projects/Starward-next`
+//! `reference-projects/Starward`
 //! @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`:
 //! `GameConfigService.GetMatchedCategoryIds` and
 //! `GameConfigService.MatcheAudioLanguage` in

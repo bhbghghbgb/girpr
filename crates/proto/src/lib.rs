@@ -27,7 +27,7 @@
 //!
 //! Rust field names and `serde` key names are now upstream's, verbatim:
 //! the vendored `.proto` is Starward's file at
-//! `reference-projects/Starward-next/src/Starward.GameInstall/Sophon.proto`
+//! `reference-projects/Starward/src/Starward.GameInstall/Sophon.proto`
 //! (commit `ae5fcf9759289d86950ec486cf0daeb9a73616cc`) — `chunk_files`,
 //! `int32 type` (tag 3; prost emits it as `r#type`), `uint64 unknown`
 //! (tag 6), `patch_files`, `patch_mode`, and the `SophonDiffInfo` /

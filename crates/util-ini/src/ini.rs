@@ -104,7 +104,7 @@ pub fn game_version_from_text(
 /// match). A read error other than `NotFound` is `Err`: an unreadable
 /// `config.ini` must not silently look like a fresh install and overwrite the
 /// version on the next bump.
-/// Starward parity at `reference-projects/Starward-next`
+/// Starward parity at `reference-projects/Starward`
 /// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`:
 /// `GameConfigService.GetGameConfigIniAsync` (lines 29-71 of
 /// `src/Starward.GameInstall/GameConfigService.cs`) matches line-start
@@ -424,8 +424,8 @@ fn inspect_game_dir_error(game_dir: &Path, inspection: std::io::Error) -> anyhow
 /// a missing one stays missing. That is not byte-verbatim beyond
 /// `collect_sections`: the library trims and unquotes values on load. The
 /// real SDK version lives in `plugin_sdk_version`, which girpr never touches.
-/// Starward-next parity at
-/// `reference-projects/Starward-next` @
+/// Starward parity at
+/// `reference-projects/Starward` @
 /// `ae5fcf9759289d86950ec486cf0daeb9a73616cc`:
 /// `GameInstallRunner.PrepareContextAsync` (lines 170-173 of
 /// `src/Starward.GameInstall/GameInstallRunner.cs`) reads the existing
@@ -450,7 +450,7 @@ fn inspect_game_dir_error(game_dir: &Path, inspection: std::io::Error) -> anyhow
 /// `reference-projects/Collapse/Hi3Helper.Core/Data/IniFile.cs` (`LoadInner`,
 /// `SaveInner`, `TryAddOrOverrideSectionValue`); Starward `game_biz` force in
 /// `GameConfigService.SetGameConfigIniAsync`
-/// (`reference-projects/Starward-next/src/Starward.GameInstall/GameConfigService.cs`
+/// (`reference-projects/Starward/src/Starward.GameInstall/GameConfigService.cs`
 /// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`).
 pub fn write_config_ini(
     game_dir: &Path,
@@ -693,11 +693,11 @@ fn collect_sections(ini: &Ini) -> Vec<SectionOut> {
 /// line — including an existing empty `sdk_version=` — survives as parsed by
 /// the section collection (not byte-verbatim beyond that collection, which
 /// trims and unquotes values on load); a missing one stays missing. See
-/// `write_config_ini` for the Starward-next parity passage:
+/// `write_config_ini` for the Starward parity passage:
 /// `GameInstallRunner.PrepareContextAsync` overwrites only
 /// channel/sub_channel/game_biz on the read-back config, and
 /// `GameConfigService.SetGameConfigIniAsync` appends modelled keys only when
-/// not empty, in `reference-projects/Starward-next` @
+/// not empty, in `reference-projects/Starward` @
 /// `ae5fcf9759289d86950ec486cf0daeb9a73616cc`.
 fn merge_ini(sections: &mut Vec<SectionOut>, latest: &str, biz: &str, channel: (&str, &str)) {
     let g = ensure_general(sections);

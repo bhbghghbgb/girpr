@@ -128,8 +128,8 @@ impl Region {
     /// `(channel, sub_channel)` pair, written to `config.ini` and sent to
     /// the deprecated-files call.
     ///
-    /// The values are the `LauncherConfigModel` defaults at Starward-next
-    /// (`reference-projects/Starward-next/src/Starward/Features/GameSelector/LauncherConfigModel.cs`
+    /// The values are the `LauncherConfigModel` defaults at Starward
+    /// (`reference-projects/Starward/src/Starward/Features/GameSelector/LauncherConfigModel.cs`
     /// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`: miHoYo `1/1`, HoYoverse
     /// `1/0`, BiliGI `14/0`); `GameInstallRunner.PrepareContextAsync` takes
     /// exactly this pair from the launcher config. There is no `cps` here:

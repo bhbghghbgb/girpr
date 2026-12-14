@@ -1,7 +1,7 @@
 //! The post-phase: Starward-handling audio move + `config.ini` bump, then the
 //! optional files-cleanup (docs/girpr/repair-chunk-spec.md step 7).
 //!
-//! Upstream counterparts at `reference-projects/Starward-next`
+//! Upstream counterparts at `reference-projects/Starward`
 //! @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc` are named steps, not this
 //! phase's order: `StepBase.MoveCachedResourceAsync` for the audio move
 //! (`src/Starward.GameInstall/Step/StepBase.cs` lines 110-127, called by

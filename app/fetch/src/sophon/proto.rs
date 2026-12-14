@@ -1,6 +1,6 @@
 //! Sophon chunk manifest protobuf (Starward `Sophon.proto` parity).
 //! The vendored schema is upstream's verbatim at
-//! `reference-projects/Starward-next/src/Starward.GameInstall/Sophon.proto`
+//! `reference-projects/Starward/src/Starward.GameInstall/Sophon.proto`
 //! (commit `ae5fcf9759289d86950ec486cf0daeb9a73616cc`):
 //! `message SophonChunkManifest { repeated SophonChunkFile chunk_files = 1; }`,
 //! with `int32 type = 3` (`0` file, `0x40` folder) on each file and the opaque

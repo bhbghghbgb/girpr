@@ -1,5 +1,5 @@
 // Vendored verbatim from Starward at
-// `reference-projects/Starward-next/src/Starward.GameInstall/Sophon.proto`
+// `reference-projects/Starward/src/Starward.GameInstall/Sophon.proto`
 // (commit `ae5fcf9759289d86950ec486cf0daeb9a73616cc`). The wire layout is
 // unchanged from the previous vendoring; Rust field names and serde keys now
 // follow upstream spellings (`chunk_files`, `type`, `unknown`, `patch_files`,

@@ -67,7 +67,7 @@ pub const DEFAULT_MAX_IDLE_PER_HOST: usize = 16;
 /// Endpoint shapes follow `HoYoPlayClient` (hyp vs sophon bases, `launcher_id` +
 /// `language` query): `BuildHypUrl` / `BuildSophonUrl` and the
 /// `GetGameSophon*BuildAsync` builders in
-/// `reference-projects/Starward-next/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs`
+/// `reference-projects/Starward/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs`
 /// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`.
 /// Request URLs are logged verbatim at debug.
 pub struct HypClient {
@@ -179,7 +179,7 @@ pub struct GameBranchPackage {
 ///
 /// Shape and wire const spellings: `GameBranchPackageCategory` and
 /// `CategoryType` / `CategoryScenario` in
-/// `reference-projects/Starward-next/src/Starward.Core/HoYoPlay/GameBranch.cs`
+/// `reference-projects/Starward/src/Starward.Core/HoYoPlay/GameBranch.cs`
 /// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct GameBranchCategory {
@@ -458,7 +458,7 @@ impl HypClient {
     /// passes it; `getGameConfigs` and `getGameBranches` do not.
     /// Starward parity: `HoYoPlayClient.BuildHypUrl` builds those URLs and
     /// `GetGameDeprecatedFileConfigAsync` appends the pair, both in
-    /// `reference-projects/Starward-next/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs`
+    /// `reference-projects/Starward/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs`
     /// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`. The pair values are the
     /// `LauncherConfigModel` defaults in the same checkout
     /// (`src/Starward/Features/GameSelector/LauncherConfigModel.cs` lines
@@ -779,7 +779,7 @@ impl HypClient {
     }
 
     // Sophon getBuild: data IS the object (Starward's no-node `CommonGetAsync`
-    // in `reference-projects/Starward-next/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs`
+    // in `reference-projects/Starward/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs`
     // @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`, lines 27-41: returns `data`
     // directly and throws on any non-zero retcode). Girpr alone maps its
     // explicit retcode -202 here to `SophonNotFound` (caller: no local build);
@@ -895,7 +895,7 @@ fn patch_build_url(base: &str, pkg: &GameBranchPackage) -> String {
 /// `DOWNLOAD_MODE_CHUNK`; the other two (`DOWNLOAD_MODE_FILE`,
 /// `DOWNLOAD_MODE_LDIFF`) need the 7z/hdiff paths that v1 does not implement.
 /// See `DownloadMode` in
-/// `reference-projects/Starward-next/src/Starward.Core/HoYoPlay/GameConfig.cs`
+/// `reference-projects/Starward/src/Starward.Core/HoYoPlay/GameConfig.cs`
 /// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc` (lines 213-220).
 pub use girpr_model::region::DOWNLOAD_MODE_CHUNK;
 

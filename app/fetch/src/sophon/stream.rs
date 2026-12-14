@@ -25,7 +25,7 @@ use girpr_proto::{
 /// Download + zstd-decompress + MD5-verify + protobuf-parse one manifest.
 /// NOTE(starward-parity): the checksum is the MD5 of the *decompressed* bytes,
 /// verified case-insensitively before parsing. Starward parity at
-/// `reference-projects/Starward-next`
+/// `reference-projects/Starward`
 /// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`:
 /// `HoYoPlayService.DownloadManifestWithCacheAsync` (lines 500-541 of
 /// `src/Starward.GameInstall/HoYoPlayService.cs`) checks the post-download

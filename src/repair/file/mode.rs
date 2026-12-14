@@ -22,7 +22,7 @@ use super::FileCtx;
 /// to it. The usual reason a game file cannot be opened for writing is the
 /// read-only attribute, and that is cleared first — Starward does the same in
 /// `PrepareStep.ExecuteInternalAsync` (lines 40-44 of
-/// `reference-projects/Starward-next/src/Starward.GameInstall/Step/PrepareStep.cs`
+/// `reference-projects/Starward/src/Starward.GameInstall/Step/PrepareStep.cs`
 /// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`): a tree-wide
 /// `File.SetAttributes(file, FileAttributes.Normal)` sweep.
 pub(super) fn open_inplace(ctx: &FileCtx, path: &std::path::Path) -> Result<Option<File>> {

@@ -816,16 +816,16 @@ pub(super) async fn repair_one_file(ctx: &FileCtx, idx: usize) -> Result<Repaire
         std::fs::create_dir_all(parent)?;
     }
     tracing::debug!(expect_size = file.size, expect_md5 = %file.md5, chunks = file.chunks.len(), "check start");
-    // NOTE(starward-parity): temp-then-atomic-promote. Starward-next writes
+    // NOTE(starward-parity): temp-then-atomic-promote. Starward writes
     // `fullPath + ".tmp"` (OpenOrCreate), verifies MD5, then `Move(tmp, final,
     // true)` and `Delete(tmp)` on mismatch — same contract here, including the
     // suffix, so foreign leftovers are swept on the next run.
     // This is the `--repair-mode temp` path, and the way a file is written
     // when its target cannot be opened for writing; the in-place path is the
     // default and never creates a `.tmp`.
-    // Starward-next parity: `ChunkStepBase.DownloadSophonChunkFileAsync`
+    // Starward parity: `ChunkStepBase.DownloadSophonChunkFileAsync`
     // (line 65: `string path_tmp = fullPath + ".tmp";`) in
-    // `reference-projects/Starward-next/src/Starward.GameInstall/Step/ChunkStepBase.cs`
+    // `reference-projects/Starward/src/Starward.GameInstall/Step/ChunkStepBase.cs`
     // @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`.
     // Append the suffix to the path's `OsString` rather than its `display()`:
     // `display()` is lossy, so a non-UTF-8 install path would name a different

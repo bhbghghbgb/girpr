@@ -120,7 +120,7 @@ pub(in super::super) struct DownloadedChunk<'a, W: Write + Seek> {
 ///
 /// NOTE(starward-parity): Starward writes the decompressed chunk straight into
 /// the file and gates on the whole-file MD5; this is the same shape.
-/// Starward parity at `reference-projects/Starward-next`
+/// Starward parity at `reference-projects/Starward`
 /// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`: the stream-into-file branch of
 /// `ChunkStepBase.DownloadSophonChunkFileAsync` (lines 70-88 of
 /// `src/Starward.GameInstall/Step/ChunkStepBase.cs`): seek to the chunk

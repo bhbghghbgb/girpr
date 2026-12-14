@@ -18,7 +18,7 @@
 //! wraps the call as best-effort, so failures are returned as `Err` rather than
 //! swallowed or turned into an empty success.
 //!
-//! Starward parity at `reference-projects/Starward-next`
+//! Starward parity at `reference-projects/Starward`
 //! @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`: the
 //! `DeleteTags.FirstOrDefault(x => x.Tag == version)` branch of
 //! `GameResourceService.GetSophonPatchItemsAsync` (lines 245-272 of

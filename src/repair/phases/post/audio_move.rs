@@ -178,7 +178,7 @@ fn existing_target(src: &Path, target: &Path) -> ExistingTarget {
 
 /// Move `audio_pkg_cache_dir/**/*` into `audio_pkg_res_dir`, Starward parity
 /// (`StepBase.MoveCachedResourceAsync` in
-/// `reference-projects/Starward-next/src/Starward.GameInstall/Step/StepBase.cs`
+/// `reference-projects/Starward/src/Starward.GameInstall/Step/StepBase.cs`
 /// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`, audio branch lines 110-127;
 /// called by `ChunkRepairStep.cs` line 43 and `ChunkUpdateStep.cs` line 87).
 /// `docs/girpr/repair-findings-and-verdict.md` §3 owns that audio-move claim.

@@ -83,8 +83,8 @@ fn capture_slice<R: Read + Seek>(
 ///
 /// V1-SIMPLIFICATION (S2, see `docs/girpr/machine-contracts.md`,
 /// deliberate simplifications): same-file-only salvage, kept by design.
-/// Starward-next repair (`ChunkStepBase.DownloadSophonChunkFileAsync` in
-/// `reference-projects/Starward-next/src/Starward.GameInstall/Step/ChunkStepBase.cs`
+/// Starward repair (`ChunkStepBase.DownloadSophonChunkFileAsync` in
+/// `reference-projects/Starward/src/Starward.GameInstall/Step/ChunkStepBase.cs`
 /// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`) has no salvage; its update
 /// path reuses cross-file. Girpr adopts neither — the same-file slice is
 /// girpr's own deviation, documented as S2 there.
@@ -105,9 +105,9 @@ pub(super) fn try_reuse_slice<W: Read + Write + Seek>(
     // download still rolls back to the chunk offset. The cursor movement
     // is harmless: both successor paths reseek (`ChunkFileSink::new` for a
     // download, the seek before `copy_reuse_pieces` for a salvage copy).
-    // Shape follows Starward-next `ChunkStepBase.cs`
+    // Shape follows Starward `ChunkStepBase.cs`
     // `DownloadSophonChunkFileAsync` (lines 65, 72-73 of
-    // `reference-projects/Starward-next/src/Starward.GameInstall/Step/ChunkStepBase.cs`
+    // `reference-projects/Starward/src/Starward.GameInstall/Step/ChunkStepBase.cs`
     // @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`): seek to the chunk
     // offset in the `.tmp` file and `CheckStreamMD5Async` the slice,
     // downloading only on failure.

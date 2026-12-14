@@ -13,6 +13,3 @@
 [submodule "reference-projects/CollapseLauncher-ReleaseRepo"]
 	path = reference-projects/CollapseLauncher-ReleaseRepo
 	url = https://github.com/CollapseLauncher/CollapseLauncher-ReleaseRepo
-[submodule "reference-projects/Starward-next"]
-	path = reference-projects/Starward-next
-	url = https://github.com/Scighost/Starward
