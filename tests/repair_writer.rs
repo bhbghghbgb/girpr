@@ -80,8 +80,8 @@ async fn partial_tmp_prefix_is_resumed() {
     assert_eq!(code, RunExit::Success);
     let (_, repaired, failed, _, _) = load_counters(&summary);
     assert_eq!((repaired, failed), (1, 0));
-    // The prefix was kept, not rewritten: the temp path resumes by length, so
-    // the first chunk's 64 bytes count as bytes the repair did not have to
+    // The prefix was kept, not rewritten: the temp path resumes only
+    // MD5-validated prefix slices, so the first chunk's 64 bytes count as bytes the repair did not have to
     // touch — the same definition `kept_bytes` uses for the in-place path.
     assert_eq!(
         summary.kept_bytes.load(Ordering::Relaxed),

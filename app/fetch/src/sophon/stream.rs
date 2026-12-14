@@ -24,10 +24,13 @@ use girpr_proto::{
 
 /// Download + zstd-decompress + MD5-verify + protobuf-parse one manifest.
 /// NOTE(starward-parity): the checksum is the MD5 of the *decompressed* bytes,
-/// verified case-insensitively before parsing, like `EnsureSophonManifestFileAsync`.
-/// Starward parity (pinned checkout): `GamePackageService.EnsureSophonManifestFileAsync`
-/// (`rg -n 'EnsureSophonManifestFileAsync' reference-projects/Starward/src/Starward.RPC/GameInstall/GamePackageService.cs`).
-/// `docs/girpr/repair-findings-and-verdict.md` owns the pinned-checkout/head-tree caveat.
+/// verified case-insensitively before parsing. Starward parity at
+/// `reference-projects/Starward-next`
+/// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`:
+/// `HoYoPlayService.DownloadManifestWithCacheAsync` (lines 500-541 of
+/// `src/Starward.GameInstall/HoYoPlayService.cs`) checks the post-download
+/// decompressed MD5 case-insensitively (lines 531-537) before parsing.
+/// `docs/girpr/repair-findings-and-verdict.md` §1 owns that manifest-fetch claim.
 ///
 /// The blob is **streamed**: the compressed body never sits in memory whole,
 /// and the decoded bytes land in a buffer that starts modest and grows
@@ -35,9 +38,10 @@ use girpr_proto::{
 ///
 /// Manifests are still never cached inside `game_dir` (V1-SIMPLIFICATION S1,
 /// see `docs/girpr/machine-contracts.md`, deliberate simplifications).
-/// Starward caches the *compressed* manifest under the app
-/// cache; `girpr` does not — lower disk use, and the manifest is fetched once
-/// per run.
+/// Starward caches the *decompressed* manifest (a raw copy only when
+/// `Compression is 0`, lines 522-525) under `CacheFolder/game/{manifestId}`
+/// (`GetManifestCachePath`, lines 545-548); `girpr` does not cache at all —
+/// lower disk use, and the manifest is fetched once per run.
 pub async fn fetch_manifest(
     client: &reqwest::Client,
     backoff: &BackoffPolicy,

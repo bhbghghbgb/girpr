@@ -97,17 +97,23 @@ pub fn game_version_from_text(
 }
 
 /// Parse `config.ini` last `game_version=` match.
-/// NOTE(starward-parity): last-match-wins mirrors `GetLocalGameVersionAsync`
-/// (`matches[^1]` over `game_version=(.+)`); missing file means fresh install.
-/// Do not "fix" to first-match.
+/// NOTE(starward-parity): last-match-wins mirrors upstream's dict parse;
+/// missing file means fresh install. Do not "fix" to first-match.
 ///
 /// `Ok(None)` is the documented fresh-install/absent case (and a file with no
 /// match). A read error other than `NotFound` is `Err`: an unreadable
 /// `config.ini` must not silently look like a fresh install and overwrite the
 /// version on the next bump.
-/// Starward parity (pinned checkout): `GamePackageService.GetLocalGameVersionAsync`
-/// (`rg -n 'GetLocalGameVersionAsync' reference-projects/Starward/src/Starward.RPC/GameInstall/GamePackageService.cs`).
-/// `docs/girpr/repair-findings-and-verdict.md` owns the pinned-checkout/head-tree caveat.
+/// Starward parity at `reference-projects/Starward-next`
+/// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`:
+/// `GameConfigService.GetGameConfigIniAsync` (lines 29-71 of
+/// `src/Starward.GameInstall/GameConfigService.cs`) matches line-start
+/// `key=value` pairs (regex, line 70), trims key and value, and overwrites
+/// in a case-insensitive dict (lines 37-45) — last wins, including an empty
+/// value. Girpr's stricter read below (exact line-start key, last
+/// *non-empty* wins) is a deliberate deviation, kept so an empty trailing
+/// value cannot shadow a real one.
+/// `docs/girpr/repair-findings-and-verdict.md` §1 owns that version-read claim.
 pub fn read_game_version(game_dir: &Path) -> anyhow::Result<Option<String>> {
     let p = game_dir.join("config.ini");
     let text = match read_bounded_text(&p) {

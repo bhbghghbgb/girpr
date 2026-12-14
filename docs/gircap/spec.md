@@ -276,7 +276,7 @@ deferred. Per file, it decides the following set of things.
 | D5 | **the trim** — eager (the dead tail is released before the first write) or deferred (the tail waits for the end) | the old size vs the new size, and **where the sources are** | `girpr`'s `tests/repair_machinery.rs` |
 | D6 | **the growth** — the file on disk is shorter than the target, so the in-place path has to extend it | the two sizes | `girpr`'s `tests/repair_machinery.rs` |
 | D7 | **the mode** — in place / temp / discard, and the fallback when the target cannot be opened for writing | a flag, and the filesystem | `girpr`'s `tests/repair_machinery.rs` |
-| D8 | **the resume** — in place re-verifies and continues; temp resumes by length | an interrupted run | `girpr`'s `tests/repair_machinery.rs` |
+| D8 | **the resume** — in place re-verifies and continues; temp resumes an MD5-validated prefix | an interrupted run | `girpr`'s `tests/repair_machinery.rs` |
 | D9 | **the zero-fill** of a hole in the chunk coverage | a manifest that does not tile its file | `girpr`'s `tests/repair_machinery.rs` |
 
 **None of those decisions is shared with any other repair tool.** They are the

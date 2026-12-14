@@ -180,10 +180,13 @@ pub struct ReportProvenance<'a> {
 /// the rest come from the HYP/Sophon APIs, not from config. `audio_langs`
 /// is the effective set.
 ///
-/// Provenance: Starward `GameInstallService.SetGameConfigIniAsync`
-/// (`rg -n 'SetGameConfigIniAsync' reference-projects/Starward/src/Starward.RPC/GameInstall/GameInstallService.cs`),
-/// the same field set the launcher shows the user before installing. `docs/girpr/repair-findings-and-verdict.md`
-/// owns the pinned-checkout/head-tree caveat.
+/// Provenance: Starward `GameConfigService.SetGameConfigIniAsync`
+/// (lines 75-98 of
+/// `reference-projects/Starward-next/src/Starward.GameInstall/GameConfigService.cs`
+/// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`),
+/// the same field set the launcher shows the user before installing.
+/// `docs/girpr/repair-findings-and-verdict.md` §3 owns that `config.ini`
+/// provenance claim.
 pub fn report_record(provenance: &ReportProvenance<'_>) -> Record {
     // A code's ordering is its spelling's, so the sorted join spells the
     // same `audio_langs` value a sorted set of strings did.

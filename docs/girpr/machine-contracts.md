@@ -146,7 +146,7 @@ Diagnostics stay on stderr as structured `tracing` logs; stdout is the record st
   passes (`> N`, not `>= N`). One exception to "nothing is written": a
   **runtime** hard stop, which fires mid-flight by definition. It leaves the work
   it had already done in place — under `--repair-mode temp` that is a `*.tmp`
-  file, and resume-by-length makes the next run resume rather than restart; in
+  file, and MD5-validated resume makes the next run resume (per chunk) rather than restart; in
   place, the chunks that were already correct stay correct and the next run
   re-verifies and continues — and `SUMMARY stopped=` says which ceiling bound and
   that it happened at all: the value is the **flag** that bound (for example

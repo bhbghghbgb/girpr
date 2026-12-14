@@ -4,10 +4,13 @@ Brings a possibly-corrupt, possibly-any-older-version GI install to the
 current live version with minimal extra disk. **Unattended by design:**
 args in, exit code + `REPORT`/`SUMMARY` stdout lines out, no UI.
 
-Core = **Starward's repair-in-chunk-mode** (version-agnostic, per-file repair that
-writes only the bytes that are wrong, verified local-chunk reuse, a whole-file MD5
-gate) **+ Collapse's extra-file purge** as a pre/post phase. The evidence and verdict
-behind that pairing live in [repair findings](docs/girpr/repair-findings-and-verdict.md).
+Core = a **Starward-style repair-in-chunk-mode core** (version-agnostic
+latest-build repair, per-file verification, a whole-file MD5 gate) **+ Collapse's
+extra-file purge** as a pre/post phase. Girpr's default in-place write and its
+same-file chunk reuse are girpr's own choices, not current Starward parity: new
+Starward repair assembles a `.tmp` and moves it over the target, salvaging nothing
+from the installed file. The evidence and verdict behind that pairing live in
+[repair findings](docs/girpr/repair-findings-and-verdict.md).
 
 ## Quickstart
 
@@ -239,8 +242,9 @@ The whole-file MD5 is the gate in every mode, `config.ini` advances only when ev
 file verified, and `--scan` reports the exact figures before any of it starts. The two modes
 also resume differently, and each in the way that suits it: the in-place path finds the
 chunks that are already right and rewrites only the rest, so it has no artefact to resume
-from and cannot inherit a corrupt prefix; the temp mode keeps the completed `*.tmp` prefix
-and continues it.
+from and cannot inherit a corrupt prefix; the temp mode keeps only MD5-validated slices
+of the completed `*.tmp` prefix (a corrupt slice falls through to salvage/download) and
+continues from there.
 
 v1 gap: expected set = latest Sophon manifest paths plus the dispatcher
 persistent paths (live under `--with-persistent`, mirrored rows on a plain

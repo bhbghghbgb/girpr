@@ -52,7 +52,8 @@
 //! `chunk_window` download chunks (default `CHUNK_FETCH_WINDOW`), each written
 //! at its own offset through its own checked-out handle from a pool so
 //! concurrent writes never reach the same range or share a cursor. The temp
-//! path keeps its own sequential, resume-by-length write order.
+//! path keeps its own sequential write order, validating each resumed
+//! prefix slice by its chunk MD5 before keeping it.
 //!
 //! The whole-plan driver in this module (`repair_all`, `file_task` and
 //! `join_file_tasks`) is a test seam for the file-task counter and panic

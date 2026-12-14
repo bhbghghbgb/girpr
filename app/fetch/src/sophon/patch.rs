@@ -18,11 +18,13 @@
 //! wraps the call as best-effort, so failures are returned as `Err` rather than
 //! swallowed or turned into an empty success.
 //!
-//! Starward parity (pinned checkout): the `DeleteTags.FirstOrDefault(x => x.Tag == localVersion)`
-//! branch of `GamePackageService.PrepareGameInstallContextFilesAsync`
-//! (`rg -n 'DeleteTags.FirstOrDefault|PrepareGameInstallContextFilesAsync'
-//! reference-projects/Starward/src/Starward.RPC/GameInstall/GamePackageService.cs`).
-//! `docs/girpr/repair-findings-and-verdict.md` owns the pinned-checkout/head-tree caveat.
+//! Starward parity at `reference-projects/Starward-next`
+//! @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`: the
+//! `DeleteTags.FirstOrDefault(x => x.Tag == version)` branch of
+//! `GameResourceService.GetSophonPatchItemsAsync` (lines 245-272 of
+//! `src/Starward.GameInstall/GameResourceService.cs`; the delete-tag pick is
+//! line 264, the per-file diff pick line 258).
+//! `docs/girpr/repair-findings-and-verdict.md` §1 owns that filtering claim.
 
 use std::collections::HashSet;
 

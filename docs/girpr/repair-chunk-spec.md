@@ -328,10 +328,13 @@ reason is logged.
 **How the two modes resume.** In place there is no artefact to resume from and none is
 needed: the scan of step 1 finds the chunks that are already correct where they belong, so
 the next run rewrites only the rest — and a corrupt prefix is not something it can inherit.
-The temp mode resumes by **length**: the completed prefix of `{path}.tmp` is kept and the
-next run continues it. A chunk that fails its digest is **rolled back**: the `.tmp` is
-truncated to that chunk's offset, so the resume point stays honest — the bytes before it
-were each digest-checked when they were written, and everything from it on is gone. The
+The temp mode resumes by **per-chunk MD5 validation**: a chunk whose end lies inside the
+at-open `.tmp` prefix is a resume candidate only after its slice is re-read and its MD5
+matches; a mismatch, short slice or read failure falls through to same-file salvage then
+download for that chunk only (the `.tmp` is not truncated for a validation failure). A
+chunk that fails its digest on download is **rolled back**: the `.tmp` is truncated to
+that chunk's offset, so the resume point stays honest — the bytes before it were each
+digest-checked when they were written, and everything from it on is gone. The
 whole-file MD5 is the gate in both, and the version in `config.ini` is advanced only by a
 run in which every planned file verified.
 
@@ -352,8 +355,8 @@ What replaces the gate is checkable in the code rather than hopeful:
   is size+MD5-gated before it is written, like a staged RAM source);
 - the in-place path has **no rollback**, and does not need one: it has no resume artefact, and
   the next attempt's scan finds the chunk wrong and rewrites it. The temp mode is the other
-  way round — it resumes by length, so a chunk that failed its digest is rolled back to its
-  offset;
+  way round — it resumes an MD5-validated prefix, so a chunk that failed its digest is
+  rolled back to its offset;
 - the temp path is safe by construction: the `.tmp` is promoted only after the whole-file
   MD5 passes, and the rollback above keeps its *resume* honest;
 - a staged source's MD5 is still checked before it is staged, so that path keeps the
@@ -372,8 +375,9 @@ the base hash marker is re-read from the post-unit bytes, never from the pre-rep
 file. The whole publication is withheld on a failed unit, a delete ceiling, path
 scope, dry run and `--purge-only`.
 
-**Starward-handling remainder** (`GameInstallService.cs:ClearDeprecatedFiles` + audio/config;
-evidence in [repair findings §3](repair-findings-and-verdict.md#3-disk-space-behavior-the-deciding-factor)):
+**Starward-handling remainder** (`DeprecatedFileStep` + `ConfigIniStep.CleanTempFiles` +
+`StepBase.MoveCachedResourceAsync` + `GameConfigService`; evidence in
+[repair findings §3](repair-findings-and-verdict.md#3-disk-space-behavior-the-deciding-factor)):
 1. The stale-file sweep runs in the prerequisite phase, before any repair or
    purge: it deletes the union of `getGameDeprecatedFileConfigs` names and the
    delete tags in the selected `getPatchBuild` patch manifests, minus every path
@@ -394,14 +398,18 @@ evidence in [repair findings §3](repair-findings-and-verdict.md#3-disk-space-be
     [repair findings §3](repair-findings-and-verdict.md#3-disk-space-behavior-the-deciding-factor)):
     every `[section]` survives in first-seen order (duplicates merged, names
     case-insensitive); only keys inside `[General]` (case-insensitive) are
-    touched. Force `game_version=<latest>`, `game_biz`,
-    `channel/sub_channel/cps` per biz (cn `1/1/hyp_mihoyo`, global
-    `1/0/hyp_hoyoverse`, bili `14/0/hyp_mihoyo`; `game_biz` is a deliberate
-    Starward carryover — Collapse never writes it, but game/launcher interop
-    expects it). `sdk_version` is preserved when present, created empty when
-    missing (Collapse only holds the empty default; the real SDK lives in
-    `plugin_sdk_version`, never touched). `uapc`/`wpf_version`/`predownload`/
-    `plugin_*` are pure passthrough, never created. Comments and blank lines
+    touched. Force `game_version=<latest>`, `game_biz`, and
+    `channel`/`sub_channel` per biz (cn `1/1`, global `1/0`, bili `14/0` — the
+    values upstream forces from its launcher-config defaults, findings §3;
+    girpr hardcodes the same per-biz values, a deliberate keep). `game_biz` is a
+    deliberate Starward carryover — Collapse never writes it, but
+    game/launcher interop expects it. `cps` is passthrough-only: an existing
+    `cps=` line survives untouched and a missing one is never created (upstream
+    likewise never forces one, findings §3). `sdk_version` is preserved when
+    present — including an existing empty line — and omitted when missing;
+    never created (the real SDK version lives in `plugin_sdk_version`, never
+    touched). `uapc`/`wpf_version`/`predownload`/`plugin_*` are pure
+    passthrough, never created. Comments and blank lines
     are dropped, keys within a section are sorted alphabetically, blank line
     after each section. Create `[General]` if missing.
 
@@ -444,7 +452,7 @@ reported at Step 2.5; conditional keys such as `limited` and `stopped` appear on
 their flag is active). The exit-code class follows §1; [machine contracts](machine-contracts.md) owns
 the numeric assignment. Rerun is safe
 (skips intact files, and re-verifies the rest: the in-place path finds the chunks that
-are already right where they belong, the temp path resumes the `*.tmp` prefix).
+are already right where they belong, the temp path resumes the MD5-validated `*.tmp` prefix).
 
 ## 3. Disk-usage argument (why minimal)
 
@@ -492,7 +500,7 @@ attempt landed is not "kept" on the next attempt. The full contract is owned by
 | Reused slice mismatch | treat as cache miss → download that chunk |
 | Unknown local version | `local=null` → all chunks download-on-demand; still correct |
 | Missing server diff support (-202) | abort (GI is chunk-only; no legacy path in v1) |
-| Interrupted run | the in-place path re-verifies and continues (the chunks that are already right stay right); the temp path resumes by length; a leftover `*.tmp` is purged only via `--purge-before`/`--purge-after` |
+| Interrupted run | the in-place path re-verifies and continues (the chunks that are already right stay right); the temp path resumes the MD5-validated `*.tmp` prefix (a corrupt prefix slice falls through to salvage/download); a leftover `*.tmp` is purged only via `--purge-before`/`--purge-after` |
 | A manifest whose chunks do not tile the file | checked and logged at plan time; the hole is zero-filled |
 | Power loss mid-repair | the whole-file MD5 fails on the next run, which re-verifies and continues |
 | The volume fills while a file grows | the file fails, is counted, retried and reported; `--repair-mode temp` is the mode for a volume with no room for the growth |

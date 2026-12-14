@@ -326,7 +326,7 @@ scan-exactness.
   estimate alone would therefore not bound anything. A
   live reservation on `Summary` trips at the real ceiling; in-flight and
   remaining files are dropped, their `*.tmp` left in place — the temp path
-  resumes by length, so an aborted run is a smaller run rather than a corrupt
+  resumes an MD5-validated prefix, so an aborted run is a smaller run rather than a corrupt
   one — and the run exits `5`.
 
 The reservation is a compare-and-swap taken **before** each fetch, not a
@@ -860,9 +860,11 @@ named below exists in `--help`.
   *without* paying for the hash. Deliberately not a production flag: it
   forfeits the skip, which is the main reason the tool is low-disk.
 - **`--manifest-field <NAME>` (repeatable).** `sophon::select_manifests`
-  returns the `game` field plus one per selected audio language, each carrying
-  many further file entries; languages are chosen with `--audio`. Capping to
-  `game` would cut fetch and parse cost when the audio manifests cannot hold
+  returns the category-matched manifests — the game/resource manifests plus one
+  per selected audio language, each carrying many further file entries (heuristic
+  fallback only when the branch package carries no categories; a present-but-faulty
+  category set is a hard error instead); languages are chosen with `--audio`.
+  Capping to the game manifests would cut fetch and parse cost when the audio manifests cannot hold
   the file under test. Low value — `--audio none` plus `--audio en-us` already
   spans it — and it would add another way to say "which manifests", so it
   stays cut unless the surface needs it.

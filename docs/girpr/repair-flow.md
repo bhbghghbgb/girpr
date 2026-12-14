@@ -65,7 +65,7 @@ Colour legend used in flowcharts:
 | 14 | L2 | Stdout record stream and the log channel | sequenceDiagram |
 | 15 | L3 | Per-file repair: complete decision flow | flowchart |
 | 16 | L3 | In-place path internals and the two tiers | flowchart |
-| 17 | L3 | Temp path internals and resume-by-length | flowchart |
+| 17 | L3 | Temp path internals and MD5-validated resume | flowchart |
 | 18 | L3 | Streamed chunk fetch, decode and digest gate | sequenceDiagram |
 | 19 | L3 | `--check-only` verification detail | flowchart |
 | 20 | L4 | Write-mode resolution | flowchart |
@@ -887,7 +887,7 @@ Resume: `src/repair/file/inplace.rs` (`open_and_scan`, `verify_and_retry`).
 
 ---
 
-## 17. L3 — Temp path internals and resume-by-length
+## 17. L3 — Temp path internals and MD5-validated resume
 
 `src/repair/file/temp.rs` (`attempt_temp`); downloaded-chunk sink in
 `src/repair/file/temp/sink.rs` (`write_downloaded_chunk`, re-exported by `temp.rs`).
@@ -903,8 +903,11 @@ flowchart TD
     SKIP -->|yes| DONE["Skipped"]
     SKIP -->|no| OPEN["open {path}.tmp with create(true), truncate(FALSE)<br/>have = current length; clamp to file.size if longer"]
     OPEN --> LOOP{"for each chunk in offset order"}
-    LOOP --> CASE{"tmp_len >= chunk end?"}
-    CASE -->|yes| RESUMED["ChunkOutcome::Resumed — keep the completed prefix"]
+    LOOP --> CASE{"chunk end <= resume_prefix_len<br/>(at-open .tmp length snapshot)?"}
+    CASE -->|yes| VALID{"re-read .tmp slice at chunk offset<br/>MD5 matches uncompressed_md5?"}
+    VALID -->|yes| RESUMED["ChunkOutcome::Resumed — keep the validated prefix slice"]
+    VALID -->|no| FALL["record_resume_md5_fallback — fall through to<br/>salvage/download for this chunk only (no truncate)"]
+    FALL --> REUSE
     CASE -->|no| REUSE{"local same-file reuse slice intact?<br/>capture_slice → md5_digest matches uncompressed_md5"}
     REUSE -->|yes| REUSED["ChunkOutcome::Reused — copy_reuse_pieces<br/>charging reserve_write per piece"]
     REUSE -->|no| DOWN["ChunkOutcome::Download — write_downloaded_chunk (temp/sink.rs):<br/>gated staged blob when the store holds it (corrupt ⇒ unlink + network),<br/>else sophon::stream_chunk_to, see diagram 18"]
@@ -1087,8 +1090,8 @@ stateDiagram-v2
     GateI --> ConfigBump: final whole-file MD5 passes
 
     Interrupted --> KeepPrefixT: mode temp — open {path}.tmp without truncation
-    KeepPrefixT --> ResumeT: tmp_len >= chunk end means already done
-    ResumeT --> DigestFailT: a chunk fails its decoded MD5
+    KeepPrefixT --> ResumeT: chunk end inside the at-open prefix and slice MD5 matches means already done; mismatch falls through to salvage/download
+    ResumeT --> DigestFailT: a downloaded chunk fails its decoded MD5
     DigestFailT --> RollbackT: set_len(chunk.offset), reset tmp_len
     RollbackT --> ResumeT
     ResumeT --> PromoteT: len == size and md5(tmp) == planned md5
@@ -1102,8 +1105,8 @@ stateDiagram-v2
         cannot be inherited; next scan finds it
     end note
     note right of RollbackT
-        temp: every retained byte was digest-checked
-        when written; the resume point stays honest
+        temp: resumed slices are re-validated by MD5
+        before keeping; a failed download rolls back
     end note
 ```
 

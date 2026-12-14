@@ -117,6 +117,12 @@ editing the records:
   as it then stood; its living successor is
   `docs/girpr/repair-findings-and-verdict.md` §6 ("Persistent-directory
   update"), which owns the shipped conclusion.
+- **Persistent markers (the minimal tree's §3.4).** Readers following that
+  record's persistent-marker conclusion — that Starward writes no `Persistent/`
+  markers — should read the living §6 above instead: at the current pin
+  Starward's Genshin hot-update step writes the marker block under
+  `<game>_Data/Persistent` and its service checks it, so the archived
+  conclusion is reversed there. The archived body is unchanged.
 - **`docs/03` §7, §7.3 and §7.5** refer to the Rust implementation plan as
   it then stood, now at `docs/girpr/rust-implementation.md` §7
   ("Persistent-directory update"). Two of those mentions in particular:

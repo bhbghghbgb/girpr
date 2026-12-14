@@ -177,10 +177,11 @@ fn existing_target(src: &Path, target: &Path) -> ExistingTarget {
 }
 
 /// Move `audio_pkg_cache_dir/**/*` into `audio_pkg_res_dir`, Starward parity
-/// (`GameInstallService.ExecuteUpdateTaskAsnyc` / `ExecuteRepairTaskAsync`;
-/// `rg -n 'ExecuteUpdateTaskAsnyc|ExecuteRepairTaskAsync'
-/// reference-projects/Starward/src/Starward.RPC/GameInstall/GameInstallService.cs`).
-/// `docs/girpr/repair-findings-and-verdict.md` owns the pinned-checkout/head-tree caveat.
+/// (`StepBase.MoveCachedResourceAsync` in
+/// `reference-projects/Starward-next/src/Starward.GameInstall/Step/StepBase.cs`
+/// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`, audio branch lines 110-127;
+/// called by `ChunkRepairStep.cs` line 43 and `ChunkUpdateStep.cs` line 87).
+/// `docs/girpr/repair-findings-and-verdict.md` §3 owns that audio-move claim.
 ///
 /// Both dirs must be configured and distinct. Leftover empty cache dirs are
 /// cleaned by the files-cleanup's emptied-dir sweep, whenever a purge is

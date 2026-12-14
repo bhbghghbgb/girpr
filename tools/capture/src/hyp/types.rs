@@ -541,14 +541,19 @@ impl BuildManifest {
 
 /// `{url_prefix}/{id}{url_suffix}`.
 ///
-/// The suffix is empty in every response measured so far. Both reference
-/// Sophon clients' fetch paths build `{url_prefix}/{id}` and ignore it —
-/// Starward's `EnsureSophonManifestFileAsync` and Collapse's
-/// `ManifestFileUrl` — so appending a non-empty suffix here is a conservative
-/// reading, not a measured join order, and it is where this tool deliberately
-/// differs from them. It is modelled anyway, because ignoring a field the API
-/// sends would be wrong the day it is used, and the difference cannot be
-/// observed while the field stays empty.
+/// The suffix is empty in every response measured so far. Starward's fetch
+/// path (`HoYoPlayService.DownloadManifestWithCacheAsync` in
+/// `reference-projects/Starward-next/src/Starward.GameInstall/HoYoPlayService.cs`
+/// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`, line 509) builds the URL via
+/// `GameSophonManifestUrl.BuildUrl` (`GameSophonChunkBuild.cs` lines 157-167
+/// in the same checkout): `{url_prefix}/{id}` when the suffix is empty,
+/// `{url_prefix}/{id}?{url_suffix}` otherwise. Collapse's `ManifestFileUrl`
+/// builds `{url_prefix}/{id}` and ignores the suffix. Appending a non-empty
+/// suffix here directly (with no `?`) is a conservative reading, not a
+/// measured join order, and it is where this tool deliberately differs from
+/// them. It is modelled anyway, because ignoring a field the API sends would
+/// be wrong the day it is used, and the difference cannot be observed while
+/// the field stays empty.
 pub(crate) fn join(d: &Download, id: &str) -> String {
     format!("{}/{id}{}", d.url_prefix, d.url_suffix)
 }

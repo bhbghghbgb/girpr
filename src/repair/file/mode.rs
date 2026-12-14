@@ -21,9 +21,10 @@ use super::FileCtx;
 /// path does not need write access to the target, so the caller falls back
 /// to it. The usual reason a game file cannot be opened for writing is the
 /// read-only attribute, and that is cleared first — Starward does the same in
-/// `PrepareGameInstallTaskAsync`
-/// (`rg -n 'FileAttributes.Normal' reference-projects/Starward/src/Starward.RPC/GameInstall/GameInstallService.cs`).
-/// `docs/girpr/repair-findings-and-verdict.md` owns the pinned-checkout/head-tree caveat.
+/// `PrepareStep.ExecuteInternalAsync` (lines 40-44 of
+/// `reference-projects/Starward-next/src/Starward.GameInstall/Step/PrepareStep.cs`
+/// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`): a tree-wide
+/// `File.SetAttributes(file, FileAttributes.Normal)` sweep.
 pub(super) fn open_inplace(ctx: &FileCtx, path: &std::path::Path) -> Result<Option<File>> {
     if ctx.dry_run {
         // A dry run changes nothing: no file is created and no attribute is

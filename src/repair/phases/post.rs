@@ -1,6 +1,17 @@
 //! The post-phase: Starward-handling audio move + `config.ini` bump, then the
 //! optional files-cleanup (docs/girpr/repair-chunk-spec.md step 7).
 //!
+//! Upstream counterparts at `reference-projects/Starward-next`
+//! @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc` are named steps, not this
+//! phase's order: `StepBase.MoveCachedResourceAsync` for the audio move
+//! (`src/Starward.GameInstall/Step/StepBase.cs` lines 110-127, called by
+//! `ChunkRepairStep` and `ChunkUpdateStep`), then `DeprecatedFileStep` and
+//! finally `ConfigIniStep` in `GameInstallRunner.PrepareContextStepsAsync`
+//! (lines 351-358 of `src/Starward.GameInstall/GameInstallRunner.cs`); the
+//! forced channel/sub_channel/game_biz values come from
+//! `GameInstallRunner.PrepareContextAsync` (lines 170-173 there). Girpr's own
+//! order below is girpr's, not that step sequence.
+//!
 //! Order matters and is load-bearing:
 //! 1. audio cache → res move (Starward parity; prevents stranded duplicates),
 //! 2. `--purge-after` files-cleanup,

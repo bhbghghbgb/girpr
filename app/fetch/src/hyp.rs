@@ -778,8 +778,12 @@ impl HypClient {
         .await
     }
 
-    // Sophon getBuild: data IS the object (Starward CommonGetAsync without node).
-    // Returns retcode -202 when tag unknown -> caller maps to None.
+    // Sophon getBuild: data IS the object (Starward's no-node `CommonGetAsync`
+    // in `reference-projects/Starward-next/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs`
+    // @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`, lines 27-41: returns `data`
+    // directly and throws on any non-zero retcode). Girpr alone maps its
+    // explicit retcode -202 here to `SophonNotFound` (caller: no local build);
+    // upstream never retcode-checks -202 (findings §1).
     async fn get_direct<T: DeserializeOwned>(&self, url: &str) -> Result<T> {
         self.json_wrapper::<T>(reqwest::Method::GET, url).await
     }
@@ -890,7 +894,9 @@ fn patch_build_url(base: &str, pkg: &GameBranchPackage) -> String {
 /// The only `default_download_mode` this tool can patch. GI reports
 /// `DOWNLOAD_MODE_CHUNK`; the other two (`DOWNLOAD_MODE_FILE`,
 /// `DOWNLOAD_MODE_LDIFF`) need the 7z/hdiff paths that v1 does not implement.
-/// See `Starward.Core/HoYoPlay/GameConfig.cs:DownloadMode`.
+/// See `DownloadMode` in
+/// `reference-projects/Starward-next/src/Starward.Core/HoYoPlay/GameConfig.cs`
+/// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc` (lines 213-220).
 pub use girpr_model::region::DOWNLOAD_MODE_CHUNK;
 
 /// Production API bases for a host key (`mihoyo` vs overseas).
