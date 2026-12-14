@@ -47,6 +47,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::hyp::ChunkBuild;
 use crate::hyp::ChunkManifestMeta;
+use crate::hyp::GameBranchCategory;
 use crate::retry::BackoffPolicy;
 use crate::sophon::{self, FetchedManifest, OldFileMap, SophonChunkFile, WantedManifest};
 
@@ -121,15 +122,18 @@ struct ManifestFetches<'a> {
 }
 
 /// The shared inputs of one manifest fan-out: the HTTP client and retry
-/// policy to fetch with, the build whose manifests are selected, the two
-/// selection sets (audio languages to keep, paths to ignore), the file-job
-/// count the per-fan-out buffer derives from, and the run-wide budget
-/// bounding every fan-out together. Named rather than positional so the two
+/// policy to fetch with, the build whose manifests are selected, the
+/// serving branch package's categories (the selection rule's primary
+/// input; empty drives the fallback heuristic), the two selection sets
+/// (audio languages to keep, paths to ignore), the file-job count the
+/// per-fan-out buffer derives from, and the run-wide budget bounding
+/// every fan-out together. Named rather than positional so the two
 /// same-typed selection sets cannot be swapped at a call site.
 pub struct ManifestFetch<'a> {
     pub http: &'a Client,
     pub backoff: &'a BackoffPolicy,
     pub build: &'a ChunkBuild,
+    pub categories: &'a [GameBranchCategory],
     pub audio_langs: &'a std::collections::HashSet<girpr_audio_language::AudioCode>,
     pub ignore: &'a std::collections::HashSet<String>,
     pub jobs: usize,
@@ -145,14 +149,27 @@ impl<'a> ManifestFetches<'a> {
             http,
             backoff,
             build,
+            categories,
             audio_langs,
             ignore,
             jobs,
             budget,
         }: ManifestFetch<'a>,
         kind: BuildKind,
-    ) -> Self {
-        let manifests = sophon::select_manifests(build, audio_langs, ignore);
+    ) -> anyhow::Result<Self> {
+        // Selection runs before any fetch future is spawned, so a
+        // present-but-faulty category payload (or an empty chunk build)
+        // refuses here, before any manifest request goes out. The build
+        // tag names the serving build in the error chain.
+        let manifests = sophon::select_manifests(build, categories, audio_langs, ignore)
+            .with_context(|| {
+                format!(
+                    "manifest selection for build tag {:?} ({} categories, {} manifests)",
+                    build.tag,
+                    categories.len(),
+                    build.manifests.len()
+                )
+            })?;
         let priority = kind.priority();
         let limit = manifest_concurrency(jobs, budget.capacity(priority));
         tracing::info!("{} concurrency={limit}", kind.log_prefix());
@@ -188,11 +205,11 @@ impl<'a> ManifestFetches<'a> {
                 }) as ManifestFuture<'a>
             })
             .collect::<FuturesOrdered<_>>();
-        Self {
+        Ok(Self {
             manifests,
             results,
             next: 0,
-        }
+        })
     }
 
     /// Build the reader around a futures stream the test controls, so the
@@ -420,7 +437,11 @@ pub async fn fetch_latest(
     blacklist: &HashSet<String>,
     scope: &PathScope,
 ) -> Result<Vec<FetchedManifest>, RunFailure> {
-    let mut fetches = ManifestFetches::start(fetch, BuildKind::Latest);
+    // Selection failures (present-but-faulty categories, empty chunk
+    // build) are metadata failures on the existing exit-2 path, raised
+    // before any fetch is spawned.
+    let mut fetches =
+        ManifestFetches::start(fetch, BuildKind::Latest).map_err(RunFailure::metadata)?;
     let mut per_manifest: Vec<FetchedManifest> = Vec::new();
     // Content validation spans the fan-out (its dedup and chunk-identity
     // rules are join-wide), and the loop visits selections left to right, so
@@ -457,7 +478,10 @@ pub async fn fetch_latest(
 /// Build the chunk-reuse map and the old whole-file identities from the
 /// local build — one fetched set, folded into both maps over the shared
 /// cleaned walk ([`sophon::local_maps_from_files`]). Fully best-effort: a
-/// manifest that will not fetch is skipped, and a missing local build simply
+/// manifest that will not fetch is skipped, a selection failure (faulty
+/// categories, or an empty local build) warns and yields two empty maps
+/// rather than failing the run — the hard fail is reserved for the
+/// target/latest build in [`fetch_latest`] — and a missing local build simply
 /// yields two empty maps (every chunk then downloads, and `--update` trust
 /// has no old manifest to key on).
 ///
@@ -466,10 +490,12 @@ pub async fn fetch_latest(
 /// describe the same path, the earlier one wins the first-occurrence rules in
 /// [`sophon::build_local_chunk_map`]. Unlike [`fetch_latest`], a failure does
 /// not settle the fan-out: every reachable manifest still contributes.
+#[allow(clippy::too_many_arguments)] // the fan-out inputs plus the serving package's categories
 pub async fn local_reuse_map(
     http: &Client,
     backoff: &BackoffPolicy,
     local_build: Option<&ChunkBuild>,
+    categories: &[GameBranchCategory],
     audio_langs: &std::collections::HashSet<girpr_audio_language::AudioCode>,
     ignore: &std::collections::HashSet<String>,
     jobs: usize,
@@ -478,18 +504,27 @@ pub async fn local_reuse_map(
     let Some(local_build) = local_build else {
         return (LocalChunkMap::new(), OldFileMap::new());
     };
-    let mut fetches = ManifestFetches::start(
+    let mut fetches = match ManifestFetches::start(
         ManifestFetch {
             http,
             backoff,
             build: local_build,
+            categories,
             audio_langs,
             ignore,
             jobs,
             budget,
         },
         BuildKind::Local,
-    );
+    ) {
+        Ok(fetches) => fetches,
+        Err(e) => {
+            // Best-effort contract: a local selection failure widens to
+            // "nothing reusable", never a metadata failure.
+            tracing::warn!("local manifest selection failed: {e:#}");
+            return (LocalChunkMap::new(), OldFileMap::new());
+        }
+    };
 
     let mut wanted: Vec<WantedManifest> = Vec::new();
     while let Some((m, result)) = fetches.next_ordered().await {
@@ -772,6 +807,7 @@ mod tests {
                     http: &client,
                     backoff: &BackoffPolicy::none(),
                     build: &build,
+                    categories: &[],
                     audio_langs: &HashSet::new(),
                     ignore: &HashSet::new(),
                     jobs: 4,
@@ -822,6 +858,7 @@ mod tests {
                 http: &client,
                 backoff: &BackoffPolicy::none(),
                 build: &build,
+                categories: &[],
                 audio_langs: &HashSet::new(),
                 ignore: &HashSet::new(),
                 jobs: 4,
@@ -885,6 +922,7 @@ mod tests {
                     http: &client,
                     backoff: &backoff,
                     build: &build,
+                    categories: &[],
                     audio_langs: &audio_langs,
                     ignore: &ignore,
                     jobs,
@@ -959,6 +997,7 @@ mod tests {
                 http: &client,
                 backoff: &backoff,
                 build: &latest,
+                categories: &[],
                 audio_langs: &audio_langs,
                 ignore: &ignore,
                 jobs: usize::MAX,
@@ -971,6 +1010,7 @@ mod tests {
             &client,
             &backoff,
             Some(&local),
+            &[],
             &audio_langs,
             &ignore,
             usize::MAX,
@@ -1086,6 +1126,7 @@ mod tests {
                 http: &client,
                 backoff: &backoff,
                 build: &build,
+                categories: &[],
                 audio_langs: &empty_audio,
                 ignore: &empty,
                 jobs: usize::MAX,
@@ -1220,6 +1261,7 @@ mod tests {
                 http: &client,
                 backoff: &backoff,
                 build: &build,
+                categories: &[],
                 audio_langs: &audio_langs,
                 ignore: &ignore,
                 jobs: 1,
@@ -1276,6 +1318,7 @@ mod tests {
             &client,
             &BackoffPolicy::none(),
             Some(&build),
+            &[],
             &HashSet::new(),
             &HashSet::new(),
             4,
@@ -1682,6 +1725,7 @@ mod tests {
                 http: &client,
                 backoff: &BackoffPolicy::none(),
                 build: &build,
+                categories: &[],
                 audio_langs: &HashSet::new(),
                 ignore: &HashSet::new(),
                 jobs: 4,

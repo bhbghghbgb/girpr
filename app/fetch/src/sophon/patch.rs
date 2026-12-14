@@ -34,7 +34,9 @@ use girpr_proto::{SophonPatchDeleteTag, SophonPatchManifest};
 use prost::Message;
 
 use crate::budget::{Budgeted, ManifestBudget, ManifestPriority};
-use crate::hyp::{GameBranchPackage, HypClient, PatchBuild, PatchBuildIdentity};
+use crate::hyp::{
+    GameBranchCategory, GameBranchPackage, HypClient, PatchBuild, PatchBuildIdentity,
+};
 use crate::retry::BackoffPolicy;
 use crate::sophon::filter::select_patch_manifests;
 use crate::sophon::stream::{
@@ -44,8 +46,9 @@ use crate::sophon::stream::{
 /// The union of every path under `delete_tags -> delete_collection ->
 /// delete_files` in the patch build's selected manifests.
 ///
-/// Selection is the same rule repair uses for chunk manifests: game + selected
-/// audio, minus the `res_category_dir` ignores. Selected audio is fetched even
+/// Selection is the same rule repair uses for chunk manifests: the
+/// package's categories (heuristic fallback when it carries none), minus
+/// the `res_category_dir` ignores. Selected audio is fetched even
 /// though today's live audio manifests carry no delete tags — the union must
 /// keep working when they start carrying some.
 ///
@@ -67,6 +70,8 @@ pub async fn fetch_patch_deletes(
     deletes_from_build(
         hyp.http(),
         build,
+        &pkg.categories,
+        &pkg.tag,
         backoff,
         audio_langs,
         ignore,
@@ -96,6 +101,8 @@ pub async fn fetch_patch_deletes_with_identity(
     let deletes = deletes_from_build(
         hyp.http(),
         build,
+        &pkg.categories,
+        &pkg.tag,
         backoff,
         audio_langs,
         ignore,
@@ -126,6 +133,8 @@ pub async fn fetch_patch_deletes_for_tag_with_identity(
     let deletes = deletes_from_build(
         hyp.http(),
         build,
+        &pkg.categories,
+        &pkg.tag,
         backoff,
         audio_langs,
         ignore,
@@ -158,16 +167,23 @@ fn first_delete_tag<'a>(
 /// `select` decides which of a manifest's delete-tag entries contribute:
 /// repair's union-all selector, or `--update`'s first-entry-for-a-tag one.
 /// Fetch, budget, clean-rel, dedup and order are shared by both.
+#[allow(clippy::too_many_arguments)] // the fetch inputs plus categories and the branch tag
 async fn deletes_from_build(
     client: reqwest::Client,
     build: PatchBuild,
+    categories: &[GameBranchCategory],
+    pkg_tag: &str,
     backoff: &BackoffPolicy,
     audio_langs: &HashSet<AudioCode>,
     ignore: &HashSet<String>,
     budget: &ManifestBudget,
     select: impl Fn(&[SophonPatchDeleteTag]) -> Vec<&SophonPatchDeleteTag>,
 ) -> Result<Vec<String>> {
-    let selected = select_patch_manifests(&build, audio_langs, ignore);
+    // A present-but-faulty category payload is an error here; the
+    // plan-phase caller keeps its best-effort swallow (warn + no deletes),
+    // so this never becomes a hard run failure from the patch side.
+    let selected = select_patch_manifests(&build, categories, audio_langs, ignore)
+        .with_context(|| format!("patch manifest selection for branch tag {pkg_tag:?}"))?;
     // Each blob charges a best-effort slot in the run-wide budget. The pool is
     // reserved away from the required branches, so a large patch build can
     // never hold up the latest or persistent manifests.
@@ -371,6 +387,8 @@ mod tests {
             password: "pw".into(),
             tag: "7.2.0".into(),
             diff_tags: vec!["7.1.0".into(), "7.0.0".into()],
+            // Empty: these fixtures exercise the fallback selection rule.
+            categories: vec![],
         }
     }
 

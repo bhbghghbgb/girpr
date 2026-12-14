@@ -13,7 +13,7 @@ use girpr_repair_plan::{
 };
 
 use crate::config::{RunCtx, RunExit, RunFailure};
-use crate::hyp::{ChunkBuild, HypClient};
+use crate::hyp::{ChunkBuild, GameBranchPackage, HypClient};
 use crate::phase::PhaseTimer;
 use crate::report::{self, Outcome, Summary};
 use crate::sophon::{FetchedManifest, OldFileMap, SophonChunk};
@@ -30,6 +30,18 @@ use super::{
 /// run selected it, `main` otherwise.
 pub(crate) fn effective_build(meta: &Meta) -> &ChunkBuild {
     meta.target_build.as_ref().unwrap_or(&meta.latest_build)
+}
+
+/// The branch package serving the effective build: the predownload
+/// package when the run selected it, `main` otherwise. Its `categories`
+/// are the ones that select the effective build's manifests — one
+/// serving package per target, never mixed across packages.
+pub(crate) fn effective_package(meta: &Meta) -> &GameBranchPackage {
+    if meta.target_tag.is_some() {
+        meta.pre_download.as_ref().unwrap_or(&meta.branch)
+    } else {
+        &meta.branch
+    }
 }
 
 /// The local build under the effective package, when one was served there.
@@ -554,11 +566,7 @@ async fn fetch_and_report(ctx: &RunCtx, game_dir: &Path) -> Result<Meta, RunFail
     // predownload package when this run selected it (its branch,
     // package_id and diff_tags, the target build's id, the target tag),
     // `main`'s values otherwise — byte-identical on an unselected run.
-    let effective_pkg = if meta.target_tag.is_some() {
-        meta.pre_download.as_ref().unwrap_or(&meta.branch)
-    } else {
-        &meta.branch
-    };
+    let effective_pkg = effective_package(&meta);
     report::emit(
         &report::report_record(&report::ReportProvenance {
             local_version: &meta.local_version,
@@ -683,6 +691,7 @@ async fn fetch_plan_network(
                 http,
                 backoff,
                 build: effective_build(meta),
+                categories: &effective_package(meta).categories,
                 audio_langs: &meta.audio,
                 ignore: &meta.ignore,
                 jobs: ctx.jobs,
@@ -699,6 +708,7 @@ async fn fetch_plan_network(
                     http,
                     backoff,
                     effective_local,
+                    &effective_package(meta).categories,
                     &meta.audio,
                     &meta.ignore,
                     ctx.jobs,
@@ -1833,9 +1843,9 @@ fn normalize_deprecated(list: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_stale_list, effective_build, effective_local_build, effective_tag, fetch_deprecated,
-        hash_deprecated_list, normalize_deprecated, resolve_staging_path, reuse_from_latest,
-        stage_work, trusted_rels,
+        build_stale_list, effective_build, effective_local_build, effective_package, effective_tag,
+        fetch_deprecated, hash_deprecated_list, normalize_deprecated, resolve_staging_path,
+        reuse_from_latest, stage_work, trusted_rels,
     };
     use crate::Biz;
     use std::collections::HashSet;
@@ -1880,6 +1890,7 @@ mod tests {
                 password: "pw".into(),
                 tag: tag.into(),
                 diff_tags: Vec::new(),
+                categories: Vec::new(),
             }
         }
         let mut meta = Meta {
@@ -1921,6 +1932,7 @@ mod tests {
 
         // Unselected: main everywhere.
         assert_eq!(effective_build(&meta).build_id, "main-latest");
+        assert_eq!(effective_package(&meta).branch, "main");
         assert_eq!(effective_tag(&meta), "7.2.0");
         assert_eq!(
             effective_local_build(&meta).map(|b| b.build_id.as_str()),
@@ -1932,6 +1944,7 @@ mod tests {
         meta.target_build = Some(build("target", "7.3.0"));
         meta.target_tag = Some("7.3.0".into());
         assert_eq!(effective_build(&meta).build_id, "target");
+        assert_eq!(effective_package(&meta).branch, "predownload");
         assert_eq!(effective_tag(&meta), "7.3.0");
         assert_eq!(
             effective_local_build(&meta).map(|b| b.build_id.as_str()),

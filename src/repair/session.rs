@@ -881,6 +881,7 @@ mod tests {
                 password: "pw".into(),
                 tag: "7.2.0".into(),
                 diff_tags: vec!["7.1.0".into(), "7.0.0".into()],
+                categories: Vec::new(),
             },
             pre_download: None,
             target_build: None,

@@ -166,7 +166,24 @@ pub fn manifest_observations_of(
 ) -> ManifestObservations {
     let mut out = ManifestObservations::default();
 
-    let selected = crate::sophon::select_manifests(&meta.latest_build, &meta.audio, &meta.ignore);
+    // The categories are the main package's: this selection reads
+    // `latest_build` (the pre-existing divergence from `effective_build`
+    // a selected predownload target has), so it takes that same
+    // package's categories and does not widen the divergence. A
+    // selection error here is unreachable after the plan phase selected
+    // successfully; warn and produce no chunk owners for this call.
+    let selected = match crate::sophon::select_manifests(
+        &meta.latest_build,
+        &meta.branch.categories,
+        &meta.audio,
+        &meta.ignore,
+    ) {
+        Ok(selected) => selected,
+        Err(e) => {
+            tracing::warn!("chunk manifest selection failed; skipping chunk owners: {e:#}");
+            Vec::new()
+        }
+    };
     // Both lists come from the same selection rule and are in selection order;
     // a silent truncation here would tag trailing rows with the wrong subsystem.
     let aligned = selected.len() == per_manifest.len();

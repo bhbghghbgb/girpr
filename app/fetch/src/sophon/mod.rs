@@ -3,8 +3,9 @@
 //! chunk-reuse map.
 //!
 //! - [`proto`] — the `SophonChunkManifest` protobuf messages.
-//! - [`filter`] — `select_manifests` / `select_patch_manifests`: res_category
-//!   ignores + audio selection, one shared predicate.
+//! - [`filter`] — `select_manifests` / `select_patch_manifests`: category
+//!   selection (with the pre-category heuristic as fallback when a branch
+//!   package carries no categories), one shared predicate.
 //! - [`stream`] — fetching and streaming blobs: `fetch_manifest`,
 //!   `stream_chunk_to`, the digesting sink, and the retry policy.
 //! - [`patch`] — `fetch_patch_deletes`, `fetch_patch_deletes_with_identity`

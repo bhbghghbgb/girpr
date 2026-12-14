@@ -65,9 +65,10 @@ pub const DEFAULT_MAX_IDLE_PER_HOST: usize = 16;
 /// Minimal HYP client (Starward parity): getGameConfigs / getGameBranches /
 /// getBuild (latest + local) / getPatchBuild / getGameDeprecatedFileConfigs.
 /// Endpoint shapes follow `HoYoPlayClient` (hyp vs sophon bases, `launcher_id` +
-/// `language` query): `BuildUrl` and the `GetGameSophon*BuildAsync` builders in
-/// `reference-projects/Starward/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs`
-/// (pinned checkout at the .gitmodules gitlink).
+/// `language` query): `BuildHypUrl` / `BuildSophonUrl` and the
+/// `GetGameSophon*BuildAsync` builders in
+/// `reference-projects/Starward-next/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs`
+/// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`.
 /// Request URLs are logged verbatim at debug.
 pub struct HypClient {
     client: reqwest::Client,
@@ -158,7 +159,48 @@ pub struct GameBranchPackage {
     pub tag: String,
     #[serde(default)]
     pub diff_tags: Vec<String>,
+    /// The package's manifest categories, when the branch payload carries
+    /// them. An absent or empty list collapses to empty here (the manifest
+    /// selection fallback trigger, see `sophon::filter`); an explicit JSON
+    /// `null` stays a loud parse error, because the field is a plain
+    /// `Vec`, not an `Option`.
+    #[serde(default)]
+    pub categories: Vec<GameBranchCategory>,
 }
+
+/// One manifest category of a [`GameBranchPackage`]: which manifest id it
+/// selects (`category_id`), the res-category field it answers to
+/// (`matching_field`), its kind (`type`), and the scenarios it belongs to.
+///
+/// `scenarios` is an `Option` *inside* the category: upstream carries a
+/// list, and girpr deliberately tolerates a JSON `null` or an absent list
+/// inside one category (both read as the FULL scenario in the selection),
+/// without making a top-level `categories: null` forgiving.
+///
+/// Shape and wire const spellings: `GameBranchPackageCategory` and
+/// `CategoryType` / `CategoryScenario` in
+/// `reference-projects/Starward-next/src/Starward.Core/HoYoPlay/GameBranch.cs`
+/// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct GameBranchCategory {
+    #[serde(default)]
+    pub category_id: String,
+    #[serde(default)]
+    pub matching_field: String,
+    #[serde(rename = "type", default)]
+    pub category_type: String,
+    #[serde(default)]
+    pub scenarios: Option<Vec<String>>,
+}
+
+/// Wire spelling of a resource category's `type`.
+pub const CATEGORY_TYPE_RESOURCE: &str = "CATEGORY_TYPE_RESOURCE";
+/// Wire spelling of an audio category's `type`.
+pub const CATEGORY_TYPE_AUDIO: &str = "CATEGORY_TYPE_AUDIO";
+/// Wire spelling of the full-install scenario.
+pub const CATEGORY_SCENARIO_FULL: &str = "CATEGORY_SCENARIO_FULL";
+/// Wire spelling of the base-install scenario.
+pub const CATEGORY_SCENARIO_BASE: &str = "CATEGORY_SCENARIO_BASE";
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ChunkBuild {
@@ -414,9 +456,10 @@ impl HypClient {
     /// `channel`/`sub_channel` (`Biz::channel_tuple`: CN `1/1`, global `1/0`,
     /// bilibili `14/0`), not a fixed pair. Only `getGameDeprecatedFileConfigs`
     /// passes it; `getGameConfigs` and `getGameBranches` do not.
-    /// Starward parity (pinned checkout): `HoYoPlayClient.BuildUrl` builds those
-    /// URLs and `GetGameDeprecatedFileConfigAsync` appends the pair, both in
-    /// `reference-projects/Starward/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs`.
+    /// Starward parity: `HoYoPlayClient.BuildHypUrl` builds those URLs and
+    /// `GetGameDeprecatedFileConfigAsync` appends the pair, both in
+    /// `reference-projects/Starward-next/src/Starward.Core/HoYoPlay/HoYoPlayClient.cs`
+    /// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`.
     fn hyp_url(&self, api: &str, with_channel: bool) -> String {
         let mut u = format!(
             "{}/{}?launcher_id={}&language=en-us&game_ids[]={}",
@@ -1855,6 +1898,7 @@ mod tests {
             password: "p@ss/word".into(),
             tag: "5.1.0".into(),
             diff_tags: vec![],
+            categories: vec![],
         };
         let base = "http://sophon.test/api";
         assert_eq!(
@@ -1877,6 +1921,7 @@ mod tests {
             password: "p@ss/word".into(),
             tag: "5.1.0".into(),
             diff_tags: vec![],
+            categories: vec![],
         };
         let url = patch_build_url("http://sophon.test/api", &pkg);
         assert_eq!(
@@ -1913,6 +1958,76 @@ mod tests {
         assert_eq!(meta.manifest_download.url_prefix, "https://manifest/");
     }
 
+    /// `categories` absent and `categories: []` both collapse to the empty
+    /// list — the manifest-selection fallback trigger — while the field
+    /// stays forgiving for every other absent key on the package.
+    fn branch_categories_absent_and_empty_collapse_to_empty() {
+        let absent: GameBranchPackage =
+            serde_json::from_str(r#"{"package_id":"p","branch":"main"}"#).unwrap();
+        assert!(absent.categories.is_empty());
+        let empty: GameBranchPackage =
+            serde_json::from_str(r#"{"package_id":"p","categories":[]}"#).unwrap();
+        assert!(empty.categories.is_empty());
+    }
+
+    /// An explicit `categories: null` is a loud parse error, not the
+    /// fallback: the field is a plain `Vec`, so a server payload change
+    /// that nulls the list cannot silently plan zero manifests.
+    fn branch_categories_null_is_a_parse_error() {
+        assert!(
+            serde_json::from_str::<GameBranchPackage>(r#"{"categories":null}"#).is_err(),
+            "top-level categories null must stay a parse error"
+        );
+    }
+
+    /// Inside one category, `scenarios: null` and an absent list are
+    /// tolerated as `None`, and `[]` stays an explicit empty list; the
+    /// selection reads all three as FULL. The tolerance is girpr-side,
+    /// inside the category only.
+    fn branch_category_scenarios_null_is_tolerated_inside_a_category() {
+        let null_scenarios: GameBranchPackage = serde_json::from_str(
+            r#"{"categories":[{"category_id":"1","matching_field":"game","type":"CATEGORY_TYPE_RESOURCE","scenarios":null}]}"#,
+        )
+        .unwrap();
+        assert_eq!(null_scenarios.categories[0].scenarios, None);
+        let absent: GameBranchPackage = serde_json::from_str(
+            r#"{"categories":[{"category_id":"1","matching_field":"game","type":"CATEGORY_TYPE_RESOURCE"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(absent.categories[0].scenarios, None);
+        let empty: GameBranchPackage = serde_json::from_str(
+            r#"{"categories":[{"category_id":"1","matching_field":"game","type":"CATEGORY_TYPE_RESOURCE","scenarios":[]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(empty.categories[0].scenarios, Some(Vec::new()));
+    }
+
+    /// A live-shaped branch payload parses with the full const-name wire
+    /// strings, and the DTO constants spell exactly those strings.
+    fn branch_categories_carry_the_live_wire_const_spellings() {
+        assert_eq!(CATEGORY_TYPE_RESOURCE, "CATEGORY_TYPE_RESOURCE");
+        assert_eq!(CATEGORY_TYPE_AUDIO, "CATEGORY_TYPE_AUDIO");
+        assert_eq!(CATEGORY_SCENARIO_FULL, "CATEGORY_SCENARIO_FULL");
+        assert_eq!(CATEGORY_SCENARIO_BASE, "CATEGORY_SCENARIO_BASE");
+        let pkg: GameBranchPackage = serde_json::from_str(
+            r#"{"package_id":"p","branch":"main","tag":"7.2.0","categories":[
+                {"category_id":"10016","matching_field":"game","type":"CATEGORY_TYPE_RESOURCE","scenarios":["CATEGORY_SCENARIO_FULL"]},
+                {"category_id":"10018","matching_field":"en-us","type":"CATEGORY_TYPE_AUDIO","scenarios":["CATEGORY_SCENARIO_FULL","CATEGORY_SCENARIO_BASE"]}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!(pkg.categories.len(), 2);
+        assert_eq!(pkg.categories[0].category_id, "10016");
+        assert_eq!(pkg.categories[0].matching_field, "game");
+        assert_eq!(pkg.categories[0].category_type, "CATEGORY_TYPE_RESOURCE");
+        assert_eq!(
+            pkg.categories[0].scenarios,
+            Some(vec!["CATEGORY_SCENARIO_FULL".to_string()])
+        );
+        assert_eq!(pkg.categories[1].category_id, "10018");
+        assert_eq!(pkg.categories[1].category_type, "CATEGORY_TYPE_AUDIO");
+    }
+
     /// `get_patch_build` goes through the shared wrapper rules but with the
     /// POST verb; the whole request is the query string, with no body or tag.
     #[tokio::test]
@@ -1936,6 +2051,7 @@ mod tests {
             password: "p@ss/word".into(),
             tag: "5.1.0".into(),
             diff_tags: vec![],
+            categories: vec![],
         };
 
         let build = client.get_patch_build(&pkg).await.unwrap();
@@ -2150,6 +2266,22 @@ mod tests {
         check_case(
             "patch_build_deserialises_string_sizes_and_ignores_unused_keys",
             patch_build_deserialises_string_sizes_and_ignores_unused_keys,
+        );
+        check_case(
+            "branch_categories_absent_and_empty_collapse_to_empty",
+            branch_categories_absent_and_empty_collapse_to_empty,
+        );
+        check_case(
+            "branch_categories_null_is_a_parse_error",
+            branch_categories_null_is_a_parse_error,
+        );
+        check_case(
+            "branch_category_scenarios_null_is_tolerated_inside_a_category",
+            branch_category_scenarios_null_is_tolerated_inside_a_category,
+        );
+        check_case(
+            "branch_categories_carry_the_live_wire_const_spellings",
+            branch_categories_carry_the_live_wire_const_spellings,
         );
         check_case(
             "identity_mismatch_checks_only_a_present_different_value",
