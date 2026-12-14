@@ -300,3 +300,161 @@ anyway, and what research (if any) remains.
   relative symlink targets are unopenable on Windows, and
   Developer Mode exposed the latent fixture bug. One line of
   history for completeness; unrelated to the sync.
+
+## Update pass (2026-12-15) — GameInstall features from the rewrite onward
+
+Scope note: the request was "what GameInstall functions Starward
+added after its rewrite", clarified to mean "during and after" the
+rewrite, so this pass counts the rewrite commit itself
+(`747ed10b`, 0.19.0, 2026-11-24) as the starting point. The whole
+`Starward.GameInstall` project is created there. The upstream pin
+`ae5fcf97` is still `origin/main`, and the latest release is 0.19.4
+(2026-12-05): there is nothing newer upstream to inspect. All of
+these features are very new; none carries an adopt/defer decision
+here, and every one should be revisited at a later date.
+
+Provenance check against the previous pin (`df8ae07b`): the
+cutscene, hot-update and local-res pieces are absent there, so
+they are genuinely new at the rewrite; the remaining install
+logic was reimplemented in the new project.
+
+### Release timeline (GameInstall only)
+
+- 0.19.0 (`747ed10b`): rewrite. Hardlink setting removed and
+  hard links forced on; SQLite dedup database; cutscene
+  management and hot-update takeover; local-res cache move.
+- 0.19.1 (`8282cdf9`): cache-key fix only (branch added to the
+  FusionCache keys).
+- 0.19.2 (`acb272df`): nothing.
+- 0.19.3 (`e4b0769a`): `GameFileDatabase.BackupDatabase` (sole
+  caller: the portable→installed migration in Advanced
+  Settings), HPatch 0.1.1 `TryPatchAsync` rename, one
+  download-resume fix. Announced only as "fixed several issues
+  during game updates".
+- 0.19.4 (`eb044b1b`): PreMerge (step, window, service,
+  operation 9, merge-mode enum), shipped with no announcement
+  anywhere; HDD parallelism caps.
+
+### Automatic pipeline, manual feature, or setting
+
+- Hardlink dedup + `GameFile.db` — automatic and forced: no
+  working toggle. `AppConfig.EnableHardLink` (default true) has
+  zero call sites and no UI, and the 0.19.0 release note says
+  the hardlink setting was removed and hard links are forced on.
+- HDD seek-penalty parallelism (0.19.4) — automatic, no setting:
+  the device probe picks download parallelism 2 and patch
+  parallelism 1 on HDD, CPU count otherwise.
+- Local-res cache move — automatic in Update and Repair (not
+  Install/Predownload) when the server game config carries the
+  three dir fields and the jsonl exists.
+- `CutsceneBlockList.jsonl` read (ignore source) — automatic
+  once the file exists: hk4e only, unconditional on any toggle,
+  on top of the configured blacklist.
+- Cutscene management (window + `CutsceneManageStep`) — manual:
+  per-game `EnableCutsceneManage`, default false.
+- HotUpdate takeover (`GenshinHotUpdateStep`) — setting-gated
+  detection, manual start: same toggle; the launcher page offers
+  the "Hot update" state.
+- PreMerge — manual: Toolbox window with its own RPC client and
+  a per-run radio (full version / new files only, not
+  persisted). Never part of Update.
+- Predownload (`ChunkPredownloadStep` / `PackagePredownloadStep`)
+  — manual button running its own operation; it downloads
+  caches and stamps `predownload=`, and merges nothing.
+- Predownload merge into a tree — automatic at Update, manual at
+  PreMerge.
+- WPF/SDK/plugin/deprecated/config.ini steps — automatic,
+  self-skipping when the server resource is absent or current;
+  the final step also sweeps `*.tmp`/`*_tmp` tree-wide.
+- Uninstall — manual, a direct RPC rather than a step.
+- Speed limiter — setting (`SpeedLimitKBPerSecond`, 0 =
+  unlimited).
+
+### Cutscene management (the storage-saving candidate)
+
+Highlighted because it matches girpr's goal of saving storage,
+and girpr might adopt it some day. The 0.19.0 announcement
+markets it as freeing up to 40+ GB by removing the files.
+
+- Entry: launcher settings, Resource Management toggle
+  (`EnableCutsceneManage`, per game, default false) reveals a
+  Manage Resource button → WebView window backed by a local
+  bridge API (`CutsceneResourceWindow`).
+- Apply: operation `UpdateCutscene` → `CutsceneManageStep`
+  rewrites `<install>/CutsceneBlockList.jsonl` from the request,
+  deletes each blocked file, and downloads missing
+  `VideoAssets/StandaloneWindows64` chunk files from Main.
+- Downstream: the blocklist file is then read by
+  `GetIgnoreFileNamesAsync`, so later chunk-mode
+  Install/Update/Repair/Predownload skip blocked files. The
+  configured-blacklist half is already in girpr.
+- The same toggle also enables the hk4e hot-update takeover; its
+  persistent-file step partly overlaps girpr's
+  `--with-persistent` tier, which deliberately never writes
+  `DownloadPref`.
+
+For girpr the relevant hazard is the read side, not the UI: a
+user who deleted cutscenes through Starward leaves a blocklist
+file behind, and girpr's generic manifest repair will resurrect
+the deleted videos because it never reads that file. Reading the
+hk4e blocklist is small and needs no new `GameConfig` fields
+(the file is a fixed install-relative name). The management
+window and the write side are a separate, larger decision.
+
+### R3 answers
+
+- Hardlink database: in Starward's user-data folder, not near
+  the install: `<userData>/GameFile.db`, SQLite in WAL mode, one
+  `GameFile` table (Path primary key, GameId, NTFS volume/file
+  id, Size, MD5, LastWriteTime) with size/MD5 indexes.
+  Whole-file only (≥1 KiB, NTFS/ReFS, same volume root, the
+  candidate re-hashed before linking). Rows are inserted on
+  verify/link success, and deleted on cleanup, superseded
+  originals, and uninstall. The game-selector page scans
+  installs to refresh rows and shows cross-game shared size from
+  the NTFS file ids. Package-mode extracted files are never
+  inserted, and the deprecated-file step deletes files without
+  purging rows.
+- PreMerge: builds a complete next-version tree in
+  `<install>/staging/` (clone installed files by hardlink where
+  possible, else copy; apply predownload patches; verify;
+  download missing; delete outdated files and patch originals
+  only in the clone; write staging `config.ini` at the target
+  version, dropping `predownload=`). Nothing applies `staging/`
+  to the live tree; the user does that manually. New-files-only
+  mode skips the clone entirely. The earlier note "deletes the
+  originals after merging" is true only inside staging.
+- `ChunkPredownloadStep` merges nothing into the live tree: it
+  downloads missing compressed chunks or diffs into `chunk/` and
+  `ldiff/` under the install and stamps `predownload=`. Girpr's
+  staging store is the inverse design (outside the install,
+  content-addressed, overlap with the game dir refused).
+
+### R4 answers
+
+- The local-res fields are server-driven
+  (`Starward.Core/HoYoPlay/GameConfig.cs`), and the move runs in
+  Update and Repair only; PreMerge has a staging-targeted copy
+  of it. The `GameResCutDir` ignore-list variant beside the
+  blocklist read is commented out upstream.
+- Whether live GI config populates the fields is still a live
+  probe, not answerable from the tree.
+
+### Not mentioned in the sections above
+
+- HDD seek-penalty parallelism is automatic and announced only
+  generically; girpr sizes `--jobs` × `--chunk-window` manually
+  with HDD advice in help text.
+- Uninstall is absent from girpr with no recorded decision
+  anywhere (not in this file's siblings, not in the
+  deliberately-not-shipped lists); the closest mechanisms are
+  `--purge-only` / `--purge-*`.
+- The 0.19.3 `BackupDatabase` exists to back up `GameFile.db`
+  during the portable→installed migration; it is not an install
+  feature.
+
+Sources: local diffs
+`747ed10b..8282cdf9..acb272df..e4b0769a..eb044b1b..ae5fcf97` in
+`reference-projects/Starward`, the GitHub release bodies for
+0.19.0–0.19.4, and the Starward docs page for cutscene
+management.
