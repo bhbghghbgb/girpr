@@ -383,6 +383,18 @@ pub struct ManifestUrl {
     #[allow(dead_code)]
     #[serde(default)]
     pub url_suffix: String,
+    /// The download's compression declaration, normalised to a string:
+    /// the API spells it as a number (`0`/`1`) in some builds and as a
+    /// word (`"zstd"`) in others, and the number-or-string decoder the
+    /// size fields use reads both. Empty means absent. Only the patch
+    /// executor's gates read this (`diff_download`); chunk and manifest
+    /// downloads ignore it exactly as they ignored the key before.
+    #[serde(default, deserialize_with = "deserialize_number_from_string")]
+    pub compression: String,
+    /// The download's encryption declaration, same tolerant spelling and
+    /// normalisation as [`Self::compression`]; empty means absent.
+    #[serde(default, deserialize_with = "deserialize_number_from_string")]
+    pub encryption: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1014,6 +1026,37 @@ mod tests {
             (manifest.compressed_size, manifest.uncompressed_size),
             (12, 34)
         );
+    }
+
+    /// The download descriptors read string and number spellings into one
+    /// string form, and an absent key stays empty (absent): the patch
+    /// executor's gates compare against `""`/`"0"`/`"none"`, so every
+    /// spelling of "nothing declared" must land on one of those.
+    fn manifest_url_descriptors_tolerate_string_number_and_absent_spellings() {
+        let words: ManifestUrl =
+            serde_json::from_str(r#"{"url_prefix":"p","compression":"zstd","encryption":"none"}"#)
+                .unwrap();
+        assert_eq!(words.compression, "zstd");
+        assert_eq!(words.encryption, "none");
+        assert_eq!(words.url_prefix, "p");
+
+        let numbers: ManifestUrl =
+            serde_json::from_str(r#"{"compression":1,"encryption":0}"#).unwrap();
+        assert_eq!(numbers.compression, "1");
+        assert_eq!(numbers.encryption, "0");
+
+        let numeric_strings: ManifestUrl =
+            serde_json::from_str(r#"{"compression":"1","encryption":"0"}"#).unwrap();
+        assert_eq!(numeric_strings.compression, "1");
+        assert_eq!(numeric_strings.encryption, "0");
+
+        // Absent keys, and keys this client has never heard of, are the
+        // ordinary case: empty descriptors, no error.
+        let absent: ManifestUrl =
+            serde_json::from_str(r#"{"url_prefix":"p","future_key":true}"#).unwrap();
+        assert_eq!(absent.compression, "");
+        assert_eq!(absent.encryption, "");
+        assert_eq!(absent.url_prefix, "p");
     }
 
     /// A negative size is accepted rather than rejected: it is a hint, and the
@@ -2284,6 +2327,10 @@ mod tests {
         check_case(
             "manifest_file_sizes_tolerate_padded_string_spellings",
             manifest_file_sizes_tolerate_padded_string_spellings,
+        );
+        check_case(
+            "manifest_url_descriptors_tolerate_string_number_and_absent_spellings",
+            manifest_url_descriptors_tolerate_string_number_and_absent_spellings,
         );
         check_case(
             "hyp_url_carries_the_per_launcher_channel",
