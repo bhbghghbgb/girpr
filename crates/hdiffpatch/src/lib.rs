@@ -12,7 +12,7 @@
 //! The crate knows nothing about where a slice came from: no manifests, no
 //! bundles, no files, no checksums. The caller hands over three streams —
 //! a seekable old-data reader, a seekable diff-slice reader, and a writer
-//! for the new data — and `apply` either produces exactly the declared
+//! for the new data — and [`apply`] either produces exactly the declared
 //! new size from exactly the declared sections, or refuses with an
 //! [`Error`]. Selection, source/target digest gates, and publishing stay
 //! with the caller.
@@ -60,12 +60,11 @@
 //! size near `u64::MAX` is refused by exhaustion of the actual streams,
 //! promptly and without allocation proportional to the declaration.
 
+mod apply;
 mod error;
-// The varint readers are consumed by `apply`, which lands with the rest of
-// the streaming applier; until then they are exercised by their unit tests.
-#[allow(dead_code)]
 mod varint;
 
+pub use apply::apply;
 pub use error::Error;
 
 /// The wire magic every HDIFF13 slice starts with: the format name as a
@@ -73,12 +72,12 @@ pub use error::Error;
 /// compress-type cstring.
 ///
 /// Slices of other formats (`HDIFFSF20`, literal CopyOver bytes, …) do not
-/// start with it; `apply` refuses those as [`Error::BadMagic`].
+/// start with it; [`apply`] refuses those as [`Error::BadMagic`].
 const MAGIC: &[u8] = b"HDIFF13&";
 
 /// Whether `bytes` starts with the `HDIFF13&` magic — the one check a
 /// caller needs to tell an HDIFF13 slice from a literal slice before
-/// handing the slice to `apply`. Short or empty input is `false`.
+/// handing the slice to [`apply`]. Short or empty input is `false`.
 pub fn is_hdiff13_slice_prefix(bytes: &[u8]) -> bool {
     bytes.starts_with(MAGIC)
 }

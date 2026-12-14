@@ -1,6 +1,6 @@
 //! The refusal vocabulary for a malformed or unsupported diff slice.
 //!
-//! Every way `apply` can refuse a slice is one variant here;
+//! Every way [`apply`](crate::apply) can refuse a slice is one variant here;
 //! there is no other failure channel (no panic, no partial success). The
 //! variants are deliberately split where a caller would want to log
 //! differently: an unsupported compression *type* names the header string,
