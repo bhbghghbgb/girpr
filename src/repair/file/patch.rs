@@ -1461,4 +1461,214 @@ mod tests {
         assert_eq!(diag.patch_applied, 0, "discard never patches");
         assert_eq!(diag.patch_fallbacks, 0, "discard never even attempts");
     }
+
+    /// One chunk-served planned file over a canned origin, for the
+    /// through-the-dispatch cases below: `new_data` is the planned
+    /// content, served as one framed chunk.
+    fn chunk_case(new_data: &[u8]) -> (PlannedFile, Arc<std::sync::atomic::AtomicUsize>) {
+        let framed = frame(new_data);
+        let (prefix, hits) = serve_body(framed.clone());
+        (
+            PlannedFile {
+                rel: "f.dat".into(),
+                size: new_data.len() as i64,
+                md5: md5_hex(new_data),
+                url_prefix: Arc::from(prefix.as_str()),
+                chunks: vec![SophonChunk {
+                    id: "c0".into(),
+                    uncompressed_md5: md5_hex(new_data),
+                    offset: 0,
+                    compressed_size: framed.len() as i64,
+                    uncompressed_size: new_data.len() as i64,
+                    unknown: 0,
+                    compressed_md5: String::new(),
+                }],
+            },
+            hits,
+        )
+    }
+
+    /// An empty candidate map is the pre-patch world: the dispatch
+    /// never fires, no patch counter moves, and the chunk writer
+    /// produces the planned bytes exactly as before this feature.
+    #[tokio::test]
+    async fn patch_empty_candidate_map_keeps_chunk_behaviour() {
+        let _ = diagnostics::take();
+        let dir = girpr_tempdir::TempDir::new("girpr_test_patch", "empty_map");
+        let new_data = b"chunk-written bytes for the empty-map case!";
+        let (file, hits) = chunk_case(new_data);
+        let slice_path = dir.join("bundle.bin");
+        std::fs::write(&slice_path, new_data).unwrap();
+        let mut ctx = patch_ctx(
+            &dir,
+            file.clone(),
+            candidate(0, new_data.len() as u64),
+            PatchSliceSource {
+                file: slice_path,
+                offset: 0,
+                length: new_data.len() as u64,
+            },
+            Arc::new(Summary::new()),
+        );
+        // The pre-wiring state production runs in today.
+        ctx.patch_candidates = Arc::new(HashMap::new());
+        ctx.patch_slices = Arc::new(HashMap::new());
+        ctx.repair_mode = RepairMode::Auto;
+        with_disk(&mut ctx);
+        let final_path = dir.join("f.dat");
+        std::fs::write(&final_path, vec![b'x'; new_data.len()]).unwrap();
+
+        let outcome = super::super::repair_one_file(&ctx, 0)
+            .await
+            .expect("the chunk writer repairs the file");
+
+        assert!(matches!(outcome, super::super::Repaired::Repaired(_)));
+        assert_eq!(std::fs::read(&final_path).unwrap(), new_data);
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "the chunk was downloaded");
+        assert!(!dir.join("f.dat.tmp").exists());
+        let diag = diagnostics::take();
+        assert_eq!(diag.patch_applied, 0);
+        assert_eq!(
+            diag.patch_fallbacks, 0,
+            "no candidate, no attempt, no fallback"
+        );
+    }
+
+    /// A failing patch attempt (here: the slice's declared MD5 does
+    /// not match the slice bytes) lands in the chunk writers with the
+    /// correct final bytes, one fallback counted, no temp left.
+    #[tokio::test]
+    async fn patch_failure_lands_in_chunk_writing() {
+        let _ = diagnostics::take();
+        let dir = girpr_tempdir::TempDir::new("girpr_test_patch", "fallback_chunk");
+        let new_data = b"chunk-written bytes for the fallback case!!";
+        let (file, hits) = chunk_case(new_data);
+        let slice_path = dir.join("bundle.bin");
+        std::fs::write(&slice_path, new_data).unwrap();
+        let mut cand = candidate(0, new_data.len() as u64);
+        cand.diff_file_md5 = md5_hex(b"a different slice entirely");
+        let mut ctx = patch_ctx(
+            &dir,
+            file.clone(),
+            cand,
+            PatchSliceSource {
+                file: slice_path,
+                offset: 0,
+                length: new_data.len() as u64,
+            },
+            Arc::new(Summary::new()),
+        );
+        ctx.repair_mode = RepairMode::Auto;
+        with_disk(&mut ctx);
+        let final_path = dir.join("f.dat");
+        std::fs::write(&final_path, vec![b'x'; new_data.len()]).unwrap();
+
+        let outcome = super::super::repair_one_file(&ctx, 0)
+            .await
+            .expect("the fallback chunk writer repairs the file");
+
+        assert!(matches!(outcome, super::super::Repaired::Repaired(_)));
+        assert_eq!(
+            std::fs::read(&final_path).unwrap(),
+            new_data,
+            "the chunk writer's bytes land, not the refused slice's"
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "the chunk was downloaded");
+        assert!(!dir.join("f.dat.tmp").exists(), "no patch temp survives");
+        let diag = diagnostics::take();
+        assert_eq!(diag.patch_applied, 0);
+        assert_eq!(
+            diag.patch_fallbacks, 1,
+            "the refused attempt is counted once"
+        );
+    }
+
+    /// A file already correct is skipped before the patcher is
+    /// consulted: even a candidate whose slice would fail its MD5
+    /// gate counts no fallback, because no attempt is made.
+    #[tokio::test]
+    async fn patch_skips_an_already_correct_target_without_attempting() {
+        let _ = diagnostics::take();
+        let dir = girpr_tempdir::TempDir::new("girpr_test_patch", "skip_first");
+        let new_data = b"already correct bytes, do not touch!!";
+        let (file, hits) = chunk_case(new_data);
+        let slice_path = dir.join("bundle.bin");
+        std::fs::write(&slice_path, new_data).unwrap();
+        let mut cand = candidate(0, new_data.len() as u64);
+        cand.diff_file_md5 = md5_hex(b"a different slice entirely");
+        let mut ctx = patch_ctx(
+            &dir,
+            file.clone(),
+            cand,
+            PatchSliceSource {
+                file: slice_path,
+                offset: 0,
+                length: new_data.len() as u64,
+            },
+            Arc::new(Summary::new()),
+        );
+        ctx.repair_mode = RepairMode::Auto;
+        with_disk(&mut ctx);
+        let final_path = dir.join("f.dat");
+        std::fs::write(&final_path, new_data).unwrap();
+
+        let outcome = super::super::repair_one_file(&ctx, 0)
+            .await
+            .expect("an already-correct file is a cheap skip");
+
+        assert!(
+            matches!(outcome, super::super::Repaired::Skipped),
+            "the writers' skip gate, not the patcher, answers"
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 0, "nothing was downloaded");
+        assert_eq!(std::fs::read(&final_path).unwrap(), new_data);
+        let diag = diagnostics::take();
+        assert_eq!(diag.patch_applied, 0);
+        assert_eq!(diag.patch_fallbacks, 0, "no attempt was made");
+    }
+
+    /// A dry run never patches: the candidate is present and would
+    /// apply, but the read-only mode answers DryRun with the target
+    /// untouched and no counter moved.
+    #[tokio::test]
+    async fn patch_dry_run_never_patches() {
+        let _ = diagnostics::take();
+        let dir = girpr_tempdir::TempDir::new("girpr_test_patch", "dry_run");
+        let new_data = b"dry run bytes that must not land!!!!";
+        let (file, hits) = chunk_case(new_data);
+        let slice_path = dir.join("bundle.bin");
+        std::fs::write(&slice_path, new_data).unwrap();
+        let mut ctx = patch_ctx(
+            &dir,
+            file.clone(),
+            candidate(0, new_data.len() as u64),
+            PatchSliceSource {
+                file: slice_path,
+                offset: 0,
+                length: new_data.len() as u64,
+            },
+            Arc::new(Summary::new()),
+        );
+        ctx.repair_mode = RepairMode::Auto;
+        ctx.dry_run = true;
+        with_disk(&mut ctx);
+        let final_path = dir.join("f.dat");
+        let before = vec![b'x'; new_data.len()];
+        std::fs::write(&final_path, &before).unwrap();
+
+        let outcome = super::super::repair_one_file(&ctx, 0)
+            .await
+            .expect("a dry run answers without writing");
+
+        assert!(
+            matches!(outcome, super::super::Repaired::DryRun),
+            "the dry-run gate answers"
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+        assert_eq!(std::fs::read(&final_path).unwrap(), before);
+        assert!(!dir.join("f.dat.tmp").exists());
+        let diag = diagnostics::take();
+        assert_eq!(diag.patch_applied, 0);
+        assert_eq!(diag.patch_fallbacks, 0);
+    }
 }
