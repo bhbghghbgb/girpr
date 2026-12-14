@@ -42,7 +42,7 @@ Options:
           Only act on paths matching this glob (repeatable). Matched against the `/`-separated path relative to `--game-path`, case-insensitively. NOTE: `*` also crosses `/`, so `*.blk` matches at any depth. Paths that do not match are treated as nonexistent: not repaired, not deleted, and `config.ini` is not bumped. With no `--include`, every path is admitted. A leading `./` or `/` and doubled separators are read as the canonical relative path; an empty glob or one ending in `/` is a usage error — write `dir` or `dir/**`. A `..` component (including inside a `{...}` alternate) is a usage error too, as is a `{...}` alternate with an empty or `.` component
 
       --exclude <GLOB>
-          Treat paths matching this glob as nonexistent (repeatable). Beats `--include`. e.g. `--exclude "*_tmp"` protects in-flight temp files. The same spelling rules as `--include`: redundant separators are read as the canonical relative path, an empty glob or one ending in `/` is a usage error rather than an exclude that silently hides nothing, and a `..` component is a usage error too (including inside a `{...}` alternate)
+          Treat paths matching this glob as nonexistent (repeatable). Beats `--include`. e.g. `--exclude "*.tmp"` protects in-flight temp files. The same spelling rules as `--include`: redundant separators are read as the canonical relative path, an empty glob or one ending in `/` is a usage error rather than an exclude that silently hides nothing, and a `..` component is a usage error too (including inside a `{...}` alternate)
 
       --max-files <N>
           Refuse the run (exit 5) if the plan touches more than N files. `0` is a valid ceiling, not a usage error. Checked *after* `--include`, so it means "the files the scope selected". Under `--with-persistent`, persistent files join this count, so a base plan that fits on its own can still refuse
@@ -54,7 +54,7 @@ Options:
           Refuse the run (exit 5) if the plan's estimated chunk downloads exceed N bytes, and hard-stop mid-flight if reuse falls back to more than the estimate predicted. The estimate counts only what the local chunk map cannot supply, so a ceiling set to the estimate still stops a run whose reuse path breaks. Under `--with-persistent`, each persistent file's full size joins that figure, so a base plan that fits on its own can still refuse. Does not bound metadata or manifest traffic
 
       --max-write-bytes <N>
-          Hard-stop mid-flight (exit `5`, `SUMMARY stopped=--max-write-bytes`) once this many bytes have been written into the install — the target itself on the in-place path, `{path}_tmp` on the temp path. Unlike `download_bytes`, this is the disk cost: every reuse-copy and every chunk write is counted, so a zero-reuse run is bounded too. Cannot be a pre-flight refusal — reuse success is decided per chunk at runtime
+          Hard-stop mid-flight (exit `5`, `SUMMARY stopped=--max-write-bytes`) once this many bytes have been written into the install — the target itself on the in-place path, `{path}.tmp` on the temp path. Unlike `download_bytes`, this is the disk cost: every reuse-copy and every chunk write is counted, so a zero-reuse run is bounded too. Cannot be a pre-flight refusal — reuse success is decided per chunk at runtime
 
       --max-verified-download-bytes <N>
           Hard-stop mid-flight (exit `5`, `SUMMARY stopped=--max-verified-download-bytes`) once this many **verified** download bytes have been made — the bytes of the files that were actually repaired, not the traffic the run caused. A budget on the *repair* rather than on the network: a retry that fetched the same chunk twice, and a chunk that failed its digest, cost nothing here. Cannot be a pre-flight refusal — the split between the two figures is only known at runtime
@@ -66,12 +66,12 @@ Options:
           Cap the RAM the in-place repair may use to stage the bytes it has to move inside a file. A file that cannot get its reservation is written in the other direction instead of failing — the same file, with less reuse. `0` forces that path
 
       --repair-mode <REPAIR_MODE>
-          How each file is repaired. `auto` (the default) repairs in place when the target can be opened for writing, and writes it the `temp` way when it cannot; `inplace` forces the in-place path; `temp` assembles the repair in `{path}_tmp` and renames it over the target — **the target file is never modified** and the swap is atomic, at the cost of the whole file existing twice; `discard` deletes the target and writes it from scratch
+          How each file is repaired. `auto` (the default) repairs in place when the target can be opened for writing, and writes it the `temp` way when it cannot; `inplace` forces the in-place path; `temp` assembles the repair in `{path}.tmp` and renames it over the target — **the target file is never modified** and the swap is atomic, at the cost of the whole file existing twice; `discard` deletes the target and writes it from scratch
 
           Possible values:
           - auto:    Repair in place when the target can be opened for writing, and write the file the `temp` way when it cannot. The default
-          - inplace: Repair in place: write only the bytes that are wrong, at the offsets they belong at. No `_tmp` file, and the peak extra disk is the file's *growth* rather than its size
-          - temp:    Assemble the repair in `{path}_tmp` and rename it over the target. The target file is never modified and the swap is atomic, and the peak extra disk is the whole file
+          - inplace: Repair in place: write only the bytes that are wrong, at the offsets they belong at. No `.tmp` file, and the peak extra disk is the file's *growth* rather than its size
+          - temp:    Assemble the repair in `{path}.tmp` and rename it over the target. The target file is never modified and the swap is atomic, and the peak extra disk is the whole file
           - discard: Delete the target and write the file from scratch. The peak extra disk is the file's *growth* (0 when the target is already full size), never a second copy, and a full download for every file it touches
 
       --scan

@@ -120,14 +120,14 @@ pub struct Summary {
     pub ram_bytes: AtomicU64,
     /// Files repaired **in place**: the target was written where it lies.
     pub files_inplace: AtomicU64,
-    /// Files repaired through `{path}_tmp`.
+    /// Files repaired through `{path}.tmp`.
     pub files_temp: AtomicU64,
     /// Bytes the file's size says the repair did **not** have to write: the
-    /// ranges that were already correct in place, and a `{path}_tmp` prefix a
+    /// ranges that were already correct in place, and a `{path}.tmp` prefix a
     /// resumed run kept instead of rewriting. The disk claim of the run, in one
     /// number.
     ///
-    /// A kept `_tmp` prefix is **not verified yet** — it is unverified bytes the
+    /// A kept `.tmp` prefix is **not verified yet** — it is unverified bytes the
     /// repair chose not to rewrite, and only the final whole-file MD5 gate
     /// proves them. A file whose prefix fails that gate is deleted and rebuilt,
     /// so those bytes were counted here but did not survive. In-place kept
@@ -259,7 +259,7 @@ impl Summary {
         add_saturating(&self.files_inplace, 1);
     }
 
-    /// Count one file repaired through `{path}_tmp`. Saturating, like
+    /// Count one file repaired through `{path}.tmp`. Saturating, like
     /// [`Self::add_inplace_file`].
     pub fn add_temp_file(&self) {
         add_saturating(&self.files_temp, 1);
@@ -387,10 +387,10 @@ pub struct SummaryFlags {
     pub repair_mode: Option<&'static str>,
     /// Files repaired in place.
     pub files_inplace: Option<u64>,
-    /// Files repaired through `{path}_tmp`.
+    /// Files repaired through `{path}.tmp`.
     pub files_temp: Option<u64>,
     /// Bytes the repair did not rewrite: in-place ranges that were already
-    /// correct, plus a resumed, not-yet-verified `{path}_tmp` prefix.
+    /// correct, plus a resumed, not-yet-verified `{path}.tmp` prefix.
     ///
     /// The complement of the **settled** writes: see
     /// [`Summary::kept_bytes`].

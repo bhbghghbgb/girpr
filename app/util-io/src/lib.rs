@@ -1,7 +1,7 @@
 //! Bounded byte I/O mechanics shared by the two repair writers.
 //!
 //! The in-place writer copies bytes inside one file and zero-fills its holes;
-//! the temp writer copies a verified slice into the `_tmp`. Both assemble their
+//! the temp writer copies a verified slice into the `.tmp`. Both assemble their
 //! output in pieces of at most [`PIECE`] bytes, and both charge the write
 //! ceiling at the same points. This crate owns those piece loops; the callers
 //! keep the policy — the ceiling checks, the settled-byte accounting, and the

@@ -157,7 +157,7 @@ impl Limits {
     /// Used twice, and the distinction matters. The pre-flight
     /// [`Self::check_preflight`] call sees the up-front plan, which is the union
     /// of both passes for everything that exists when the run starts. This one
-    /// is for the post-repair re-plan, whose candidates include `*_tmp` files
+    /// is for the post-repair re-plan, whose candidates include `*.tmp` files
     /// the repair created and which therefore did not exist at assert time —
     /// they are only countable once the repair is done. Deletion is the one
     /// irreversible act in the tool, so both passes are checked rather than
@@ -396,7 +396,7 @@ mod tests {
     fn check_delete_is_the_same_predicate_the_preflight_uses() {
         // The post-repair pass re-checks the ceiling against its own re-plan.
         // That re-plan can only shrink (a successful repair promotes every
-        // `_tmp` it creates), so there is no integration case that can drive
+        // `.tmp` it creates), so there is no integration case that can drive
         // this branch - the predicate itself is pinned here instead, and
         // `post::run` carries the reasoning in a comment.
         let l = Limits {

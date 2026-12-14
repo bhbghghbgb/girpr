@@ -1095,7 +1095,7 @@ async fn changed_files_repair_inplace_and_temp_and_trusted_survives_discard() {
             assert_eq!(summary.flags.files_inplace, Some(1), "{tag}");
             assert_eq!(summary.flags.files_temp, Some(0), "{tag}");
             assert!(
-                !game.join("game/changed.dat_tmp").exists(),
+                !game.join("game/changed.dat.tmp").exists(),
                 "{tag}: no temp artefact"
             );
         } else {

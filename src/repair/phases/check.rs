@@ -4,7 +4,7 @@
 //! `report_check_failure` and the per-item persistent leaves in plan order.
 //!
 //! This path answers "is my install intact?" without touching it: no
-//! `config.ini` bump, no purge, no `*_tmp` sweep, no audio scan write.
+//! `config.ini` bump, no purge, no `*.tmp` sweep, no audio scan write.
 //!
 //! **With `--scan`, a scan verdict is reused only while a fresh stat proves
 //! it still describes the file.** The plan-phase scan already read every file

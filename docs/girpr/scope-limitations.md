@@ -261,7 +261,7 @@ this feature is misused:
 ### B1 · `--max-files <N>` — pre-flight refusal
 
 Refuse when `plan.files.len() > N`: before any file task spawns, before any
-directory is created, before any `_tmp` is opened. Checked on the **filtered**
+directory is created, before any `.tmp` is opened. Checked on the **filtered**
 plan, so `--max-files` always means "the files the scope selected". `N == len`
 does not refuse; the boundary is the point. `0` is a valid ceiling.
 
@@ -316,7 +316,7 @@ scan-exactness.
 **Both mechanisms are needed, and the second is the one that actually enforces.**
 
 - **Refusal (deterministic, pre-flight).** `Σ est_download_bytes over the
-  filtered plan > N` → exit `5`, nothing written, no `_tmp` created. Its value is
+  filtered plan > N` → exit `5`, nothing written, no `.tmp` created. Its value is
   that it fails *before* the expensive part.
 - **Hard stop (the enforcement).** The estimate is **not a promise**:
   `try_reuse_slice` falls back to a download whenever the local slice fails its
@@ -325,7 +325,7 @@ scan-exactness.
   changes after the scan, downloads more than predicted. Refusing on the
   estimate alone would therefore not bound anything. A
   live reservation on `Summary` trips at the real ceiling; in-flight and
-  remaining files are dropped, their `*_tmp` left in place — the temp path
+  remaining files are dropped, their `*.tmp` left in place — the temp path
   resumes by length, so an aborted run is a smaller run rather than a corrupt
   one — and the run exits `5`.
 
@@ -362,7 +362,7 @@ The only ceiling that *cannot* be a refusal, and the reason it exists:
 **`download_bytes` does not count most of the disk the run touches.** Every
 reuse-copy (`copy_reuse_pieces`, called by `try_reuse_slice`) and every
 downloaded-chunk write lands in the install — the target itself on the
-in-place path, `{path}_tmp` on the temp path — and none of it appears in
+in-place path, `{path}.tmp` on the temp path — and none of it appears in
 `SUMMARY.download_bytes`. A zero-reuse run writes its entire payload to disk
 while reporting a network cost only.
 
@@ -388,7 +388,7 @@ lower bound; with a delete ceiling set that also refuses (naming
 post-repair purge pass re-checks against its own re-planned candidates (and
 applies the same incomplete-plan rule) before deleting, so the bound does not
 rest on the pipeline's current promise that a successful repair promotes every
-`*_tmp` it creates.
+`*.tmp` it creates.
 
 **Interaction with `--purge-before`.** `--purge-before` exists to free room for
 the repair, so refusing it because the ceiling is low would defeat its purpose.
@@ -619,9 +619,9 @@ correct answer rather than a limitation of the design.
 
 **A refusal has no partial state, except for work already done.** For B1, B2's
 pre-flight half and B4's up-front check: nothing has been written when the run
-exits `5` — no directory created, no `_tmp` opened, no file deleted, no
+exits `5` — no directory created, no `.tmp` opened, no file deleted, no
 `config.ini` touched. The cases differ. A runtime hard stop (B2, B3, B5) fires
-mid-flight and leaves `*_tmp` behind; the post-repair `--max-delete-bytes`
+mid-flight and leaves `*.tmp` behind; the post-repair `--max-delete-bytes`
 re-check refuses only that cleanup pass, after the repair and any earlier pass
 have already run. That is safe, but it is state, and `SUMMARY stopped=` must say
 so rather than leaving it to be discovered.

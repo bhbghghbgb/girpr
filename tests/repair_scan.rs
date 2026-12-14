@@ -108,7 +108,7 @@ async fn check_only_dirty_reports_damage_and_writes_nothing() {
         b"definitely not the game data"
     );
     assert!(!dir.join("config.ini").exists());
-    assert!(!dir.join("game").join("foo.dat_tmp").exists());
+    assert!(!dir.join("game").join("foo.dat.tmp").exists());
 
     mock.stop();
 }
@@ -661,7 +661,7 @@ async fn a_legitimate_empty_file_passes_every_mode_untouched() {
         Some(Vec::new()),
         "the repair must leave the empty file empty"
     );
-    assert!(!game.join("game").join("empty.dat_tmp").exists());
+    assert!(!game.join("game").join("empty.dat.tmp").exists());
 
     mock.stop();
 }
@@ -779,7 +779,7 @@ async fn an_empty_file_with_a_non_empty_digest_is_refused_by_the_md5_gate() {
         "no wrong bytes may be published in its place"
     );
     assert!(
-        !game.join("game").join("empty.dat_tmp").exists(),
+        !game.join("game").join("empty.dat.tmp").exists(),
         "a failed empty-file repair must leave no artefact"
     );
 

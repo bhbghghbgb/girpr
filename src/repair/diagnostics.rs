@@ -63,6 +63,13 @@ pub struct RepairDiagnostics {
     /// expected MD5 mismatch is deliberately not counted: it is the ordinary
     /// "candidate did not verify" outcome, not a failure worth surfacing.
     pub reuse_io_fallbacks: u64,
+    /// A chunk inside the temp file's at-open resume prefix failed its
+    /// per-chunk MD5 re-validation, so the temp path fell through to the
+    /// same-file salvage / download for that chunk. Distinct from
+    /// `reuse_io_fallbacks`: a salvage MD5 mismatch counts in neither
+    /// counter, and a resume-prefix mismatch counts only here. Temp mode
+    /// only; the in-place path has no resume prefix to validate.
+    pub resume_md5_fallbacks: u64,
     /// A unit outcome reached the repair fold in a combination the dispatch
     /// never produces, so no counter moved for it. Unreachable with the
     /// current dispatch; counted (and logged, and asserted against in debug
@@ -203,6 +210,13 @@ pub(crate) fn record_trim_deferred() {
 /// Record an unexpected reuse-path I/O failure that fell back to a download.
 pub(crate) fn record_reuse_io_fallback() {
     with_record(|d| d.reuse_io_fallbacks += 1);
+}
+
+/// Record one resume-prefix chunk whose MD5 re-validation failed and fell
+/// through to salvage / download. Mirrors [`record_reuse_io_fallback`] but
+/// stays distinct: a salvage slice MD5 mismatch is counted in neither.
+pub(crate) fn record_resume_md5_fallback() {
+    with_record(|d| d.resume_md5_fallbacks += 1);
 }
 
 /// Record a unit outcome the repair fold had no arm for.

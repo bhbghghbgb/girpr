@@ -6,7 +6,7 @@
 //!
 //! Core = chunk-mode repair (version-agnostic, verified local-chunk
 //! reuse): by default only the wrong bytes are written in place, and the
-//! opt-in `temp` mode instead assembles each file in `{path}_tmp` and
+//! opt-in `temp` mode instead assembles each file in `{path}.tmp` and
 //! renames it over the target. Plus the extra-file purge as a pre/post
 //! phase. Background:
 //! `docs/girpr/repair-findings-and-verdict.md`, spec:

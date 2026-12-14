@@ -483,7 +483,7 @@ pub fn build_plan(
                 continue;
             }
             // The server chose this path, and every sink below (scan read,
-            // repair write, `_tmp` promote) joins it under `game_dir`. Refuse
+            // repair write, `.tmp` promote) joins it under `game_dir`. Refuse
             // an escape here, before any of them exists: a bad manifest is
             // metadata, exit `2`, not a file to repair.
             let rel =

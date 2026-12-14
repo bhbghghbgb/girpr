@@ -216,7 +216,7 @@ contract for what they do:
    copied from a verified local slice (hash-gated, network fallback).
 5. **Resume by verification**: an interrupted run leaves a file that fails the same check, and
    the next run finds the chunks that are already right and rewrites only the rest. No
-   `_tmp` artefact and no zip staging; a staging blob store exists only when
+   `.tmp` artefact and no zip staging; a staging blob store exists only when
    `--staging-dir` is passed (see [Staging](#staging)).
 6. Post-phase: deprecated files, audio cache→res move, optional purge, `config.ini` bump.
 
@@ -225,7 +225,7 @@ contract for what they do:
 | mode | how the file is written | peak extra disk | the property it gives you |
 |---|---|---|---|
 | `inplace` | the wrong bytes are written into the file, at the offsets they belong at | the file's **growth** (0 for a same-size repair) | the least disk and the least writing, and a rerun that re-verifies and continues |
-| `temp` (`--repair-mode temp`) | the repair is assembled in `{path}_tmp` and swapped over the target with an atomic rename | the whole file | **the target file is never modified** — a repair that fails leaves it exactly as it was, and the swap is atomic |
+| `temp` (`--repair-mode temp`) | the repair is assembled in `{path}.tmp` and swapped over the target with an atomic rename | the whole file | **the target file is never modified** — a repair that fails leaves it exactly as it was, and the swap is atomic |
 | `discard` (`--repair-mode discard`) | the target is deleted and written from scratch | the file's **growth** (0 when the target is already full size), never a second copy | a file with nothing reusable in it, written without asking the network twice |
 
 These rows are the operator summary. The default (`auto`) resolves per file to
@@ -239,7 +239,7 @@ The whole-file MD5 is the gate in every mode, `config.ini` advances only when ev
 file verified, and `--scan` reports the exact figures before any of it starts. The two modes
 also resume differently, and each in the way that suits it: the in-place path finds the
 chunks that are already right and rewrites only the rest, so it has no artefact to resume
-from and cannot inherit a corrupt prefix; the temp mode keeps the completed `*_tmp` prefix
+from and cannot inherit a corrupt prefix; the temp mode keeps the completed `*.tmp` prefix
 and continues it.
 
 v1 gap: expected set = latest Sophon manifest paths plus the dispatcher

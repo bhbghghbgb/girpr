@@ -63,15 +63,15 @@ async fn verified_local_slice_is_reused_without_redownload() {
 
 #[tokio::test]
 async fn partial_tmp_prefix_is_resumed() {
-    // Resume-by-length: the **temp** path's resume mechanism, so
+    // Validated resume: the **temp** path's resume mechanism, so
     // it is asked for explicitly: `--repair-mode temp` is the mode that
-    // writes `{path}_tmp` at all. foo missing but foo_tmp holds the first
+    // writes `{path}.tmp` at all. foo missing but foo.tmp holds the first
     // chunk; only the second chunk is downloaded, then tmp is promoted.
     let fx = build_fixture();
     let mock = MockServer::start(fx.clone(), MockOpts::default()).await;
     let dir = temp_dir("resume");
     write_game_file(&dir, &fx.files[1].rel, &fx.files[1].data);
-    write_game_file(&dir, "game/foo.dat_tmp", &fx.files[0].data[..64]);
+    write_game_file(&dir, "game/foo.dat.tmp", &fx.files[0].data[..64]);
 
     let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
     ctx.repair_mode = RepairMode::Temp;
@@ -86,14 +86,14 @@ async fn partial_tmp_prefix_is_resumed() {
     assert_eq!(
         summary.kept_bytes.load(Ordering::Relaxed),
         64,
-        "the resumed `_tmp` prefix is kept, not rewritten"
+        "the resumed `.tmp` prefix is kept, not rewritten"
     );
     assert_eq!(
         read_game_file(&dir, &fx.files[0].rel).unwrap(),
         fx.files[0].data
     );
     assert!(
-        !dir.join("game").join("foo.dat_tmp").exists(),
+        !dir.join("game").join("foo.dat.tmp").exists(),
         "tmp promoted"
     );
     assert_eq!(hit_set(&mock), BTreeSet::from(["chunk_foo1".to_string()]));
@@ -103,17 +103,17 @@ async fn partial_tmp_prefix_is_resumed() {
 
 #[tokio::test]
 async fn a_full_length_corrupt_tmp_is_deleted_and_rebuilt() {
-    // Resume-by-length keeps a prefix it has not verified, so a `_tmp` that is
-    // already the right length can be entirely wrong. The whole-file MD5 gate
-    // is what refuses it: the promote deletes the `_tmp`, the file attempt is
-    // retried, and the second attempt downloads the file from scratch instead
-    // of promoting the corrupt bytes.
+    // Per-chunk resume validation re-reads each prefix slice's MD5 before
+    // keeping it, so a `.tmp` that is already the right length but entirely
+    // wrong fails validation chunk by chunk and falls through to salvage /
+    // download in the same attempt — no whole-file-gate refusal and retry
+    // is needed to rebuild it.
     let fx = build_fixture();
     let mock = MockServer::start(fx.clone(), MockOpts::default()).await;
     let dir = temp_dir("corrupt_tmp_full");
     write_game_file(&dir, &fx.files[1].rel, &fx.files[1].data);
     let bad = vec![0xEEu8; fx.files[0].data.len()];
-    write_game_file(&dir, "game/foo.dat_tmp", &bad);
+    write_game_file(&dir, "game/foo.dat.tmp", &bad);
 
     let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
     ctx.repair_mode = RepairMode::Temp;
@@ -123,7 +123,7 @@ async fn a_full_length_corrupt_tmp_is_deleted_and_rebuilt() {
     assert_eq!(
         summary.files_failed.load(Ordering::Relaxed),
         0,
-        "the corrupt attempt was retried, not counted as a failure"
+        "the corrupt prefix fell through to download, not counted as a failure"
     );
     assert_eq!(
         read_game_file(&dir, &fx.files[0].rel).unwrap(),
@@ -131,13 +131,51 @@ async fn a_full_length_corrupt_tmp_is_deleted_and_rebuilt() {
         "the rebuilt file is the manifest's"
     );
     assert!(
-        !dir.join("game").join("foo.dat_tmp").exists(),
-        "the `_tmp` was deleted by the failed gate and rebuilt"
+        !dir.join("game").join("foo.dat.tmp").exists(),
+        "the `.tmp` was consumed by promotion after the rebuild"
     );
     assert_eq!(
         hit_set(&mock),
         BTreeSet::from(["chunk_foo0".to_string(), "chunk_foo1".to_string()]),
-        "the full-length corrupt `_tmp` was not reused"
+        "the full-length corrupt `.tmp` was not reused"
+    );
+
+    mock.stop();
+}
+
+#[tokio::test]
+async fn a_corrupt_tmp_prefix_chunk_is_redownloaded_and_the_good_one_kept() {
+    // Per-chunk resume validation: the `.tmp` holds a corrupt first chunk
+    // and a correct second chunk. Only the corrupt chunk is re-fetched;
+    // the good prefix chunk validates and is kept without a download.
+    let fx = build_fixture();
+    let mock = MockServer::start(fx.clone(), MockOpts::default()).await;
+    let dir = temp_dir("corrupt_prefix_partial");
+    write_game_file(&dir, &fx.files[1].rel, &fx.files[1].data);
+    let mut seeded = vec![0xEEu8; 64];
+    seeded.extend_from_slice(&fx.files[0].data[64..]);
+    write_game_file(&dir, "game/foo.dat.tmp", &seeded);
+
+    let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
+    ctx.repair_mode = RepairMode::Temp;
+    ctx.repair_mode_explicit = true;
+    let (summary, code) = run(ctx).await.expect("prefix validation run");
+    assert_eq!(code, RunExit::Success);
+    let (_, repaired, failed, _, _) = load_counters(&summary);
+    assert_eq!((repaired, failed), (1, 0));
+    assert_eq!(
+        read_game_file(&dir, &fx.files[0].rel).unwrap(),
+        fx.files[0].data,
+        "the rebuilt file is the manifest's"
+    );
+    assert!(
+        !dir.join("game").join("foo.dat.tmp").exists(),
+        "tmp promoted"
+    );
+    assert_eq!(
+        hit_set(&mock),
+        BTreeSet::from(["chunk_foo0".to_string()]),
+        "only the corrupt prefix chunk is re-fetched; the good one validates"
     );
 
     mock.stop();
@@ -180,9 +218,9 @@ async fn the_in_place_repair_writes_only_the_wrong_chunk_and_no_tmp() {
         64,
         "only the corrupt chunk was written"
     );
-    // And no `_tmp` anywhere: the in-place path never creates one.
+    // And no `.tmp` anywhere: the in-place path never creates one.
     assert!(
-        !dir.join("game").join("foo.dat_tmp").exists(),
+        !dir.join("game").join("foo.dat.tmp").exists(),
         "the in-place path must not create a temp file"
     );
     assert_eq!(
@@ -219,7 +257,7 @@ async fn a_file_that_grows_writes_only_the_growth() {
         64,
         "only the missing chunk was written"
     );
-    assert!(!dir.join("game").join("foo.dat_tmp").exists());
+    assert!(!dir.join("game").join("foo.dat.tmp").exists());
 
     mock.stop();
 }
@@ -263,7 +301,7 @@ async fn the_discard_mode_deletes_the_target_and_writes_it_from_scratch() {
         BTreeSet::from(["chunk_foo0".to_string(), "chunk_foo1".to_string()]),
         "after the delete there is nothing left to reuse, so both chunks are fetched"
     );
-    assert!(!dir.join("game").join("foo.dat_tmp").exists());
+    assert!(!dir.join("game").join("foo.dat.tmp").exists());
 
     mock.stop();
 }
@@ -299,7 +337,7 @@ async fn a_read_only_target_is_made_writable_and_repaired_in_place() {
         fx.files[0].data
     );
     assert!(
-        !dir.join("game").join("foo.dat_tmp").exists(),
+        !dir.join("game").join("foo.dat.tmp").exists(),
         "the in-place path repaired it without a temp file"
     );
 
@@ -346,7 +384,7 @@ async fn the_ram_tier_keeps_every_source_when_the_content_moved() {
         summary.ram_peak_bytes() > 0,
         "the staged payload is counted"
     );
-    assert!(!dir.join("game").join("moved.dat_tmp").exists());
+    assert!(!dir.join("game").join("moved.dat.tmp").exists());
 
     mock.stop();
 }
@@ -424,7 +462,7 @@ async fn the_ordered_tier_keeps_one_direction_and_produces_the_same_file() {
     // The same file the RAM tier produces.
     let want = build_moved_fixture().files[0].data.clone();
     assert_eq!(read_game_file(&dir, &old_rel).unwrap(), want);
-    assert!(!dir.join("game").join("moved.dat_tmp").exists());
+    assert!(!dir.join("game").join("moved.dat.tmp").exists());
 
     mock.stop();
 }
@@ -434,7 +472,7 @@ async fn an_interrupted_in_place_run_resumes_by_verification() {
     // The state an interrupted in-place run leaves behind: some chunks
     // correct where they belong, some not. There is no artefact to resume
     // from — the next run finds the correct chunks in its scan and rewrites
-    // the rest, and a `_tmp` is nowhere in sight.
+    // the rest, and a `.tmp` is nowhere in sight.
     let fx = build_fixture();
     let mock = MockServer::start(fx.clone(), MockOpts::default()).await;
     let dir = temp_dir("inplace_resume");
@@ -460,9 +498,9 @@ async fn an_interrupted_in_place_run_resumes_by_verification() {
         64,
         "the chunk that was already right was not rewritten"
     );
-    assert!(!dir.join("game").join("foo.dat_tmp").exists());
+    assert!(!dir.join("game").join("foo.dat.tmp").exists());
     assert!(
-        !dir.join("game").join("foo.dat_tmp").exists(),
+        !dir.join("game").join("foo.dat.tmp").exists(),
         "no artefact: resume is by verification"
     );
 
@@ -1078,16 +1116,15 @@ async fn a_reuse_run_and_a_no_reuse_run_are_distinguishable_on_the_data_plane() 
 
 #[tokio::test]
 async fn a_corrupt_chunk_is_not_resumed_as_already_complete() {
-    // The temp mode resumes by **length**: a chunk whose end is inside the
-    // `_tmp` is taken as done, with no hash check of its own. A streamed
-    // chunk's bytes are written before its digest is known, so a chunk that
-    // fails its digest leaves a `_tmp` that has grown past it — and the next
-    // attempt would keep the corrupt bytes and call the file complete.
-    //
-    // The rollback truncates the `_tmp` back to the chunk's offset, so the
-    // next attempt downloads *that* chunk again and keeps the good prefix
-    // before it. The mock serves one corrupt-but-well-formed chunk, so the
-    // first attempt really does write bad bytes and then fail its digest.
+    // A streamed chunk's bytes are written before its digest is known, so a
+    // chunk that fails its digest leaves a `.tmp` that has grown past it.
+    // The rollback truncates the `.tmp` back to the chunk's offset (and
+    // moves the tracked resume point with it), so the next attempt
+    // downloads *that* chunk again and keeps the good prefix before it;
+    // per-chunk resume validation is the backstop that would also refuse
+    // the corrupt slice. The mock serves one corrupt-but-well-formed
+    // chunk, so the first attempt really does write bad bytes and then
+    // fail its digest.
     let fx = build_fixture();
     let mock = MockServer::start(
         fx.clone(),
@@ -1119,7 +1156,7 @@ async fn a_corrupt_chunk_is_not_resumed_as_already_complete() {
     );
     // The corrupt chunk was asked for twice — once for the attempt that
     // failed its digest, once for the attempt that repaired it — and the good
-    // chunk only once. Without the rollback the whole `_tmp` would be thrown
+    // chunk only once. Without the rollback the whole `.tmp` would be thrown
     // away when the final MD5 failed, and the good chunk would be downloaded
     // twice as well.
     // This case counts fetches, not just distinct chunks: the corrupt chunk is

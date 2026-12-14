@@ -246,7 +246,7 @@ mod run_lock_tests {
                 "--include",
                 "*.blk",
                 "--exclude",
-                "*_tmp",
+                "*.tmp",
                 "--game-path",
                 "/games/a",
                 "--biz",

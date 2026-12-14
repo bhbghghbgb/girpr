@@ -35,7 +35,7 @@ pub(super) use verify::FinalDigestMismatch;
 /// Repair one file **in place**.
 ///
 /// The file is written where it lies: only the bytes that are wrong are
-/// written, at the offsets they belong at, and no `_tmp` file is created.
+/// written, at the offsets they belong at, and no `.tmp` file is created.
 /// The peak extra disk is the file's *growth* rather than its size, which is
 /// the whole point of the path.
 ///
@@ -57,7 +57,7 @@ pub(super) use verify::FinalDigestMismatch;
 ///    name what to redo.
 ///
 /// A target that cannot be opened for writing answers [`Inplace::Unavailable`]
-/// and the caller writes that file the other way — through a `_tmp`, which
+/// and the caller writes that file the other way — through a `.tmp`, which
 /// does not need write access to the target.
 pub(super) async fn attempt_inplace(
     ctx: &FileCtx,

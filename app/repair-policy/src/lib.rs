@@ -29,10 +29,10 @@ pub enum RepairMode {
     #[default]
     Auto,
     /// Repair in place: write only the bytes that are wrong, at the offsets
-    /// they belong at. No `_tmp` file, and the peak extra disk is the file's
+    /// they belong at. No `.tmp` file, and the peak extra disk is the file's
     /// *growth* rather than its size.
     Inplace,
-    /// Assemble the repair in `{path}_tmp` and rename it over the target. The
+    /// Assemble the repair in `{path}.tmp` and rename it over the target. The
     /// target file is never modified and the swap is atomic, and the peak
     /// extra disk is the whole file.
     Temp,
@@ -66,7 +66,7 @@ pub enum Mode {
     /// Repaired in place: the target was written where it lies.
     #[default]
     Inplace,
-    /// Written through `{path}_tmp` and renamed over the target.
+    /// Written through `{path}.tmp` and renamed over the target.
     Temp,
 }
 

@@ -313,13 +313,13 @@ pub(super) async fn plan_phase(
         // "the run was misconfigured", and routing it through the normal return
         // gives every exit path one uniform SUMMARY tail.
         // Nothing has been written at this point — no directory created, no
-        // `_tmp` opened, no file deleted, no `config.ini` touched.
+        // `.tmp` opened, no file deleted, no `config.ini` touched.
         return Ok(PlanOutcome::Finished(RunExit::Limit));
     };
 
     // 4.7 `--print-plan` / `--plan-out`: report the whole plan and stop.
     // Read-only by construction — this returns before `create_dir_all`, so no
-    // `game_dir`, no `_tmp`, no delete, no `config.ini` write. It does **not**
+    // `game_dir`, no `.tmp`, no delete, no `config.ini` write. It does **not**
     // imply `--check-only`: it answers "what would you do", not "what is wrong".
     //
     // The ceilings above still apply, and still trip here: narrowing what is
@@ -1383,7 +1383,7 @@ async fn plan_work_and_purge(
     // front. `post::run` re-checks the ceiling against its own post-repair
     // re-plan, whose candidates could in principle differ — so the bound does
     // not rest on the pipeline's current promise that a successful repair
-    // promotes every `*_tmp` it creates.
+    // promotes every `*.tmp` it creates.
     // The keep inputs are derived only from the immutable plan and the run's
     // configuration, so fold them once and let both purge passes (and the
     // `--print-plan` numbers) share them. The walked candidates stay

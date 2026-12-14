@@ -119,10 +119,10 @@ async fn print_plan_reports_the_plan_and_writes_nothing() {
     let dir = temp_dir("print_plan");
     let fx2 = build_fixture();
     // foo missing (would be repaired), bar corrupt, plus an orphan that a purge
-    // would delete and a `*_tmp` that would be swept.
+    // would delete and a `*.tmp` that would be swept.
     write_game_file(&dir, &fx2.files[1].rel, b"not the game data");
     write_game_file(&dir, "stray/orphan.dat", &[0x5Au8; 4096]);
-    write_game_file(&dir, "game/bar.dat_tmp", &[0x6Bu8; 16]);
+    write_game_file(&dir, "game/bar.dat.tmp", &[0x6Bu8; 16]);
 
     let mut ctx = ctx_for(dir.to_path_buf(), &mock, 2);
     ctx.print_plan = true;
@@ -140,7 +140,7 @@ async fn print_plan_reports_the_plan_and_writes_nothing() {
         read_game_file(&dir, "stray/orphan.dat").is_some(),
         "orphan kept"
     );
-    assert!(dir.join("game").join("bar.dat_tmp").exists(), "_tmp kept");
+    assert!(dir.join("game").join("bar.dat.tmp").exists(), ".tmp kept");
     assert_eq!(
         read_game_file(&dir, &fx2.files[1].rel).unwrap(),
         b"not the game data",

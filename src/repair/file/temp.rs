@@ -1,4 +1,4 @@
-//! The temp-path repair: `{path}_tmp` is written and renamed over the target.
+//! The temp-path repair: `{path}.tmp` is written and renamed over the target.
 //!
 //! Same-file reuse lives in `reuse_slice`; the streamed chunk download
 //! both paths share lives in `sink` and is re-exported here for the
@@ -79,7 +79,7 @@ fn open_final_for_check(path: &std::path::Path) -> FinalCheck {
 
 /// The temp path: the original size + MD5 check, then the attempt.
 ///
-/// The repair is assembled in `{path}_tmp` and swapped over the target with
+/// The repair is assembled in `{path}.tmp` and swapped over the target with
 /// an atomic rename, so **the target file is never modified** and a repair
 /// that fails leaves it exactly as it was. That is the property this mode
 /// exists for; what it costs is the disk — the whole file has to exist
@@ -252,6 +252,10 @@ async fn repair_attempt_inner(
         f.set_len(declared_size)?;
         tmp_len = declared_size;
     }
+    // Immutable snapshot of the at-open (post-clamp) length: only this
+    // prefix existed before this run, so only it is a resume candidate.
+    // It never grows; `tmp_len` keeps its rollback meaning and may move.
+    let resume_prefix_len = tmp_len;
     tracing::debug!(
         tmp_bytes = tmp_len,
         expect_size = file.size,
@@ -278,12 +282,12 @@ async fn repair_attempt_inner(
             src: final_path,
             c,
             end,
+            resume_prefix_len,
             reuse_entries,
             out: &mut f,
             scratch: &mut scratch,
             slice_buf: &mut slice_buf,
             src_handle: &mut src_handle,
-            tmp_len: &mut tmp_len,
             writes: &mut *writes,
         })?;
         match outcome {
@@ -303,14 +307,14 @@ async fn repair_attempt_inner(
                 })
                 .await
                 {
-                    // The chunk's bytes may have landed in the `_tmp` before
-                    // its digest was known, and the temp mode resumes by
-                    // **length**: a `_tmp` that grew past this chunk would be
-                    // taken as "already complete" by the next run, and the
-                    // corrupt bytes would be kept. Truncating back to the
-                    // chunk's offset makes the resume honest — the chunks
-                    // before it were each digest-checked when they were
-                    // written, and everything from it on is gone.
+                    // The chunk's bytes may have landed in the `.tmp` before
+                    // its digest was known. The next run re-validates each
+                    // resumed chunk's MD5, so corrupt bytes would be caught
+                    // there — but truncating back to the chunk's offset
+                    // keeps this run's tracked resume point honest and
+                    // spares the next attempt a known-corrupt re-check:
+                    // the chunks before it were each digest-checked when
+                    // they were written, and everything from it on is gone.
                     if let Err(rollback) = rollback_failed_chunk(&mut f, tmp_path, c, &mut tmp_len)
                     {
                         return Err(chunk_failure_after_rollback(tmp_path, rollback, e));
@@ -322,18 +326,18 @@ async fn repair_attempt_inner(
         }
     }
     // A hole in the chunk coverage is a region no chunk claims, so nothing
-    // else would ever write it: on a fresh `_tmp` the hole reads back as
-    // sparse zeros only by accident of the filesystem, and a resumed `_tmp`
+    // else would ever write it: on a fresh `.tmp` the hole reads back as
+    // sparse zeros only by accident of the filesystem, and a resumed `.tmp`
     // can hold stale bytes there from an earlier layout. Zero-fill every hole
     // the layout names — a leading or interior gap and the uncovered tail —
     // after the chunks, the same order the in-place writer uses. The reuse
-    // sources live in the target, not the `_tmp`, so the fill cannot destroy
+    // sources live in the target, not the `.tmp`, so the fill cannot destroy
     // a source a later chunk still needs.
     for (offset, len) in file.layout().gaps {
         zero_fill(ctx, writes, &mut f, offset, len)?;
     }
     // The file must end at its manifest size: an uncovered tail (or a file
-    // with no chunks at all) would otherwise leave the `_tmp` short of the
+    // with no chunks at all) would otherwise leave the `.tmp` short of the
     // promotion gate's length check, and a chunk claiming bytes past the end
     // is cut back to it.
     f.set_len(nonneg(file.size))?;
@@ -376,32 +380,36 @@ fn chunk_end(c: &SophonChunk) -> Result<u64> {
         })
 }
 
-/// Truncate the `_tmp` back to `offset`, so a chunk that failed cannot be
+/// Truncate the `.tmp` back to `offset`, so a chunk that failed cannot be
 /// resumed as "already complete".
 ///
 /// **Why the temp mode needs this and the in-place path does not.** The temp
-/// mode resumes by **length**: a chunk whose end is inside the `_tmp` is
-/// taken as done, with no hash check. A streamed chunk's bytes are written
-/// before its digest is known, so a chunk that fails its digest leaves a
-/// `_tmp` that has grown past it — and the next attempt would keep the
-/// corrupt bytes and call the file complete. The rollback makes the resume
-/// point honest.
+/// mode resumes from the at-open prefix length, re-validating each chunk's
+/// MD5 before keeping it (see `try_reuse_slice`). A streamed chunk's bytes
+/// are written before its digest is known, so a chunk that fails its digest
+/// leaves a `.tmp` that has grown past it. The rollback is still required:
+/// within this run the tracked `tmp_len` must not claim those bytes, and
+/// the next attempt must not have to re-validate (and fall through) a chunk
+/// this attempt already knows is corrupt. Caveat: validation bounds the
+/// harm of a missed rollback to a wasted re-check, so the rollback is now
+/// an honesty/efficiency guarantee rather than the only guard — but it
+/// stays, because `tmp_len` is also the in-run resume point.
 ///
-/// **What the truncation guarantees.** The `_tmp` is cut back to the failed
+/// **What the truncation guarantees.** The `.tmp` is cut back to the failed
 /// chunk's offset, so the chunk itself cannot be taken as "already complete"
 /// and the bytes after it are gone. The bytes *before* it are either
 /// digest-checked (the chunks this attempt wrote) or the prefix a previous
-/// run left — the temp mode resumes by length, with no hash check of its own,
-/// which is the whole reason the rollback has to exist. Either way the
+/// run left, which the next attempt re-validates per chunk. Either way the
 /// whole-file MD5 gates the promotion.
 ///
-/// The truncation never extends: a `_tmp` shorter than the offset is left
+/// The truncation never extends: a `.tmp` shorter than the offset is left
 /// alone.
 fn rollback_tmp(f: &mut File, tmp_path: &std::path::Path, offset: u64) -> Result<()> {
     // The handle is already open, so a stat failure here is a real I/O error,
-    // not "empty". Treating it as 0 would skip the truncate and let the next
-    // attempt resume the failed chunk's partial bytes by length — a corrupt
-    // `_tmp` that only the final MD5 gate catches, with nothing logged.
+    // not "empty". Treating it as 0 would skip the truncate and leave the
+    // failed chunk's partial bytes as resume candidates for the next
+    // attempt — corrupt bytes only the per-chunk validation (or, failing
+    // that, the final MD5 gate) would catch, with nothing logged.
     let len = f
         .metadata()
         .with_context(|| format!("stat tmp {} before rollback", tmp_path.display()))?
@@ -418,13 +426,13 @@ fn rollback_tmp(f: &mut File, tmp_path: &std::path::Path, offset: u64) -> Result
     Ok(())
 }
 
-/// Roll a failed chunk out of the `_tmp` and move the tracked resume point
+/// Roll a failed chunk out of the `.tmp` and move the tracked resume point
 /// back with it.
 ///
 /// The truncation and the counter update belong together: the next chunk's
 /// resume check reads `tmp_len`, so the tracked point must never claim bytes
 /// the rollback removed. The order matters — a failed rollback leaves both the
-/// `_tmp` and the counter as they were, and the caller reports the combined
+/// `.tmp` and the counter as they were, and the caller reports the combined
 /// failure.
 fn rollback_failed_chunk(
     f: &mut File,
@@ -446,7 +454,7 @@ fn rollback_failed_chunk(
 /// Compose the two failures of one chunk attempt: the chunk error stays the
 /// reported cause, and a rollback failure is attached as context.
 ///
-/// The rollback is the urgent condition — a `_tmp` left past the failed chunk
+/// The rollback is the urgent condition — a `.tmp` left past the failed chunk
 /// would be trusted by the next length-based resume — but replacing the chunk
 /// error with it hides which chunk failed and why. Keep both.
 fn chunk_failure_after_rollback(
@@ -460,8 +468,8 @@ fn chunk_failure_after_rollback(
     ))
 }
 
-/// Delete a `_tmp` the final gate has refused, so the next attempt cannot
-/// resume by length into the same refused bytes and fail the same way again.
+/// Delete a `.tmp` the final gate has refused, so the next attempt cannot
+/// resume into the same refused bytes and fail the same way again.
 ///
 /// A failed delete only costs work — the next attempt's final gate refuses
 /// the bytes again — so it is warned about, not fatal.
@@ -478,7 +486,7 @@ fn delete_refused_tmp(tmp_path: &std::path::Path) {
 /// Final gate: length + whole-file MD5, then the atomic promote. On mismatch the
 /// tmp is deleted so the next attempt starts from a clean state and a bad file
 /// can never be promoted partially. The temp-then-promote shape is stated at
-/// the `_tmp` construction in `repair_one_file`.
+/// the `.tmp` construction in `repair_one_file`.
 fn promote_tmp(
     file: &PlannedFile,
     tmp_path: &std::path::Path,
@@ -509,8 +517,8 @@ fn promote_tmp(
     let observed = match verdict {
         WholeFileVerdict::Match { observed } => observed,
         WholeFileVerdict::LengthMismatch { .. } => {
-            // The length is a verdict about these exact bytes: a `_tmp` left
-            // at the wrong length would be resumed by length into the same
+            // The length is a verdict about these exact bytes: a `.tmp` left
+            // at the wrong length would be resumed into the same
             // short (or long) file on every retry. Delete it, as on a digest
             // mismatch, so the next attempt starts clean.
             drop(handle);
@@ -518,7 +526,7 @@ fn promote_tmp(
             anyhow::bail!("tmp length {} != expected {}", len, file.size);
         }
         // No verdict was reached on the bytes — the digest could not be read
-        // at all — so the `_tmp` keeps its resumable prefix for the retry.
+        // at all — so the `.tmp` keeps its resumable prefix for the retry.
         WholeFileVerdict::DigestUnavailable(e) => return Err(e),
         WholeFileVerdict::DigestMismatch { actual, .. } => {
             drop(handle);
@@ -594,15 +602,15 @@ mod tests {
         }
     }
 
-    /// A stat failure on the `_tmp` must name the stat and the path:
-    /// `foo.dat_tmp` under a **regular file** is `ENOTDIR` on every platform,
+    /// A stat failure on the `.tmp` must name the stat and the path:
+    /// `foo.dat.tmp` under a **regular file** is `ENOTDIR` on every platform,
     /// and that `io::Error` must surface instead of a zero length.
     #[test]
     fn a_tmp_that_cannot_be_statted_is_reported_as_a_stat_failure() {
         let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "promote_stat");
         let blocker = dir.join("game");
         std::fs::write(&blocker, b"not a directory").unwrap();
-        let tmp = blocker.join("foo.dat_tmp");
+        let tmp = blocker.join("foo.dat.tmp");
         let final_path = dir.join("foo.dat");
         let file = PlannedFile {
             rel: "game/foo.dat".into(),
@@ -645,15 +653,15 @@ mod tests {
         (file, want)
     }
 
-    /// An interrupted attempt left a `_tmp` holding the chunk bytes, stale
-    /// bytes in the hole, and no tail. Resuming by length keeps the chunks,
+    /// An interrupted attempt left a `.tmp` holding the chunk bytes, stale
+    /// bytes in the hole, and no tail. Resuming (after validation) keeps the chunks,
     /// but the hole must be rewritten with zeros and the tail must be there
     /// for the file to reach its declared length and promote.
     #[tokio::test]
     async fn a_resumed_tmp_with_stale_gap_bytes_and_no_tail_is_completed_and_promoted() {
         let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "holed_resumed");
         let final_path = dir.join("foo.dat");
-        let tmp_path = dir.join("foo.dat_tmp");
+        let tmp_path = dir.join("foo.dat.tmp");
         std::fs::write(&final_path, b"old!").unwrap();
         std::fs::write(&tmp_path, b"AAAAXXXXBBBB").unwrap();
 
@@ -678,7 +686,10 @@ mod tests {
         .await
         .expect("the resumed tmp is completed to the declared length and promoted");
 
-        assert_eq!(stats.chunks_resumed, 2, "both chunks resume by length");
+        assert_eq!(
+            stats.chunks_resumed, 2,
+            "both chunks resume after validation"
+        );
         assert_eq!(
             std::fs::read(&final_path).unwrap(),
             want,
@@ -692,14 +703,14 @@ mod tests {
         assert_eq!(repaired.chunks_resumed, 2);
     }
 
-    /// The same layout with a fresh `_tmp`: the chunks are copied from verified
+    /// The same layout with a fresh `.tmp`: the chunks are copied from verified
     /// slices of the target, then the hole and the tail are filled. The fill
-    /// lands in the `_tmp`, so it cannot destroy a reuse source in the target.
+    /// lands in the `.tmp`, so it cannot destroy a reuse source in the target.
     #[tokio::test]
     async fn a_fresh_tmp_copies_chunks_then_fills_the_hole_and_tail() {
         let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "holed_fresh");
         let final_path = dir.join("foo.dat");
-        let tmp_path = dir.join("foo.dat_tmp");
+        let tmp_path = dir.join("foo.dat.tmp");
         std::fs::write(&final_path, b"AAAAXXXXBBBBYYYY").unwrap();
 
         let (file, want) = holed_file();
@@ -755,7 +766,7 @@ mod tests {
     async fn a_positive_size_file_with_no_chunks_promotes_as_zero_bytes() {
         let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "chunkless");
         let final_path = dir.join("foo.dat");
-        let tmp_path = dir.join("foo.dat_tmp");
+        let tmp_path = dir.join("foo.dat.tmp");
 
         let want = vec![0u8; 8];
         let file = PlannedFile {
@@ -787,14 +798,14 @@ mod tests {
         assert_eq!(writes.settled, 8, "the uncovered bytes are written zeros");
     }
 
-    /// A length mismatch at promotion is a verdict about this `_tmp`: leaving
-    /// it in place would let the next attempt resume by length into the same
+    /// A length mismatch at promotion is a verdict about this `.tmp`: leaving
+    /// it in place would let the next attempt resume into the same
     /// short file and fail the same way forever. The tmp is deleted, as on a
     /// digest mismatch, and the target is never touched.
     #[test]
     fn a_length_mismatch_at_promotion_deletes_the_tmp() {
         let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "promote_length");
-        let tmp_path = dir.join("foo.dat_tmp");
+        let tmp_path = dir.join("foo.dat.tmp");
         let final_path = dir.join("foo.dat");
         std::fs::write(&tmp_path, b"AAAA").unwrap();
         let file = PlannedFile {
@@ -835,7 +846,7 @@ mod tests {
     #[test]
     fn a_failed_rollback_keeps_the_chunk_error_as_the_cause() {
         let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "rollback_failure");
-        let tmp = dir.join("foo.dat_tmp");
+        let tmp = dir.join("foo.dat.tmp");
         std::fs::write(&tmp, b"0123456789").unwrap();
         let mut read_only = File::open(&tmp).unwrap();
         let rollback =
@@ -863,7 +874,7 @@ mod tests {
     async fn a_negative_declared_size_skips_an_empty_fresh_check() {
         let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "negative_size_fresh");
         let path = dir.join("f.dat");
-        let tmp = dir.join("f.dat_tmp");
+        let tmp = dir.join("f.dat.tmp");
         std::fs::write(&path, b"").unwrap();
         let file = PlannedFile {
             rel: "f.dat".into(),
@@ -901,7 +912,7 @@ mod tests {
     async fn a_negative_declared_size_promotes_an_empty_temp_file() {
         let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "negative_size");
         let path = dir.join("f.dat");
-        let tmp = dir.join("f.dat_tmp");
+        let tmp = dir.join("f.dat.tmp");
         let file = PlannedFile {
             rel: "f.dat".into(),
             size: -1,
@@ -1012,7 +1023,7 @@ mod tests {
 
         let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "verdict_skip");
         let path = dir.join("f.dat");
-        let tmp = dir.join("f.dat_tmp");
+        let tmp = dir.join("f.dat.tmp");
         let data = b"abcdef";
         std::fs::write(&path, data).unwrap();
         let Some(stamp) = stamp_ago(std::time::Duration::from_secs(24 * 60 * 60)) else {
@@ -1075,7 +1086,7 @@ mod tests {
 
         let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "wrong_length_skip");
         let path = dir.join("f.dat");
-        let tmp = dir.join("f.dat_tmp");
+        let tmp = dir.join("f.dat.tmp");
         std::fs::write(&path, b"").unwrap();
         let Some(stamp) = stamp_ago(std::time::Duration::from_secs(24 * 60 * 60)) else {
             return;
@@ -1159,7 +1170,7 @@ mod tests {
 
         let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "verdict_stale");
         let path = dir.join("f.dat");
-        let tmp = dir.join("f.dat_tmp");
+        let tmp = dir.join("f.dat.tmp");
         let data = b"abcdef";
         std::fs::write(&path, data).unwrap();
         let Some(stamp) = stamp_ago(std::time::Duration::from_secs(24 * 60 * 60)) else {
@@ -1225,7 +1236,7 @@ mod tests {
     async fn a_same_length_wrong_digest_target_is_not_skipped() {
         let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "same_length_race");
         let path = dir.join("f.dat");
-        let tmp = dir.join("f.dat_tmp");
+        let tmp = dir.join("f.dat.tmp");
         let good = b"abcdef";
         std::fs::write(&path, b"ABCDEF").unwrap(); // same length, wrong bytes
 
@@ -1271,7 +1282,7 @@ mod tests {
 
         let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "verdict_non_regular");
         let path = dir.join("f.dat");
-        let tmp = dir.join("f.dat_tmp");
+        let tmp = dir.join("f.dat.tmp");
         std::fs::create_dir_all(&path).unwrap();
         let Some(stamp) = stamp_ago(std::time::Duration::from_secs(24 * 60 * 60)) else {
             return;

@@ -524,7 +524,7 @@ pub fn classify_purge_path(
 ///    `*versions_remote*` and `*.tmp` names are explicitly NOT kept by
 ///    rules 4–5: they are stale game-generated download state (`docs/girpr/repair-findings-and-verdict.md`, Persistent-directory update).
 ///
-///    Everything else purges — including temps (`*_tmp`, `*.hdiff`, `chunk/`,
+///    Everything else purges — including temps (`*.tmp`, `*.hdiff`, `chunk/`,
 ///    `ldiff/`, `staging/`, `*.diff`, `*deletefiles*`), `ScreenShot/`, logs,
 ///    exe and server bookkeeping files.
 pub fn classify_purge_path_visible(
@@ -840,7 +840,7 @@ mod tests {
         for rel in [
             "game.dat",      // rule 1 would keep it anyway
             "login.dat",     // rule "everything else purges"
-            "a.dat_tmp",     // temps purge like any orphan
+            "a.dat.tmp",     // temps purge like any orphan
             "audio_lang_14", // rule 3 would keep it anyway
             "ScreenShot/s.png",
             "YuanShen.exe",
@@ -1099,7 +1099,7 @@ mod tests {
             ("audio_lang_14", &open, PurgeVerdict::Keep),
             ("Audio_English_pkg_version", &open, PurgeVerdict::Keep),
             ("stray.dat", &open, PurgeVerdict::Purge),
-            ("a.dat_tmp", &open, PurgeVerdict::Purge),
+            ("a.dat.tmp", &open, PurgeVerdict::Purge),
             ("x.hdiff", &open, PurgeVerdict::Purge),
             ("hidden/orphan.dat", &scoped, PurgeVerdict::Keep),
             // Everything-else purges (ex-early manifest/config test).

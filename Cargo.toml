@@ -187,7 +187,7 @@ girpr-util-ini = { path = "crates/util-ini" }
 # `async-await-macro`/`futures-macro` stay uncompiled; `std` carries the combinators.
 futures-util = { workspace = true, default-features = false, features = ["std"] }
 # Atomic publish for clean artifacts: temp sibling + `persist()` rename
-# (MoveFileEx on Windows); resume `_tmp` files deliberately avoid it.
+# (MoveFileEx on Windows); resume `.tmp` files deliberately avoid it.
 tempfile = { workspace = true }
 
 [dev-dependencies]

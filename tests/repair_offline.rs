@@ -81,11 +81,11 @@ async fn repairs_missing_and_corrupt_files_end_to_end() {
     assert_eq!((skipped, repaired, failed), (1, 1, 0));
     assert!(dl > 0, "must have downloaded the bad chunk");
 
-    // Bytes on disk now match the manifest; no `_tmp` leftovers.
+    // Bytes on disk now match the manifest; no `.tmp` leftovers.
     assert_eq!(read_game_file(&dir, &foo.rel).unwrap(), foo.data);
     assert_eq!(read_game_file(&dir, &bar.rel).unwrap(), bar.data);
     assert!(
-        !dir.join("game").join("foo.dat_tmp").exists(),
+        !dir.join("game").join("foo.dat.tmp").exists(),
         "tmp must be promoted"
     );
     // Version bumped to the mock latest tag.
@@ -246,7 +246,7 @@ async fn a_manifest_offset_overflow_refuses_the_plan_instead_of_panicking() {
 #[tokio::test]
 async fn the_run_counts_the_paths_it_used() {
     // The disk claim of the run, in two numbers: how many files were written
-    // where they lie, and how many went through a `_tmp`.
+    // where they lie, and how many went through a `.tmp`.
     let fx = build_fixture();
     let mock = MockServer::start(fx.clone(), MockOpts::default()).await;
     let dir = temp_dir("mode_counts");

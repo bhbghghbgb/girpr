@@ -211,7 +211,7 @@ pub struct Args {
     pub include: Vec<String>,
 
     /// Treat paths matching this glob as nonexistent (repeatable). Beats
-    /// `--include`. e.g. `--exclude "*_tmp"` protects in-flight temp files.
+    /// `--include`. e.g. `--exclude "*.tmp"` protects in-flight temp files.
     /// The same spelling rules as `--include`: redundant separators are read
     /// as the canonical relative path, an empty glob or one ending in
     /// `/` is a usage error rather than an exclude that silently hides
@@ -246,7 +246,7 @@ pub struct Args {
 
     /// Hard-stop mid-flight (exit `5`, `SUMMARY stopped=--max-write-bytes`)
     /// once this many bytes have been written into the install — the target
-    /// itself on the in-place path, `{path}_tmp` on the temp path. Unlike
+    /// itself on the in-place path, `{path}.tmp` on the temp path. Unlike
     /// `download_bytes`, this is the disk cost: every reuse-copy and every
     /// chunk write is counted, so a zero-reuse run is bounded too. Cannot be a
     /// pre-flight refusal — reuse success is decided per chunk at runtime.
@@ -285,7 +285,7 @@ pub struct Args {
     /// How each file is repaired.
     /// `auto` (the default) repairs in place when the target can be opened
     /// for writing, and writes it the `temp` way when it cannot; `inplace`
-    /// forces the in-place path; `temp` assembles the repair in `{path}_tmp`
+    /// forces the in-place path; `temp` assembles the repair in `{path}.tmp`
     /// and renames it over the target — **the target file is never modified**
     /// and the swap is atomic, at the cost of the whole file existing twice;
     /// `discard` deletes the target and writes it from scratch.
@@ -1331,7 +1331,7 @@ mod tests {
         &["--biz", "hk4e_cn"],
         &["--audio", "en-us"],
         &["--include", "*.blk"],
-        &["--exclude", "*_tmp"],
+        &["--exclude", "*.tmp"],
         &["--max-files", "1"],
         &["--max-delete-bytes", "1"],
         &["--max-download-bytes", "1"],

@@ -140,12 +140,12 @@ Diagnostics stay on stderr as structured `tracing` logs; stdout is the record st
 
 - resource ceilings are **enforcement bounds, not selectors**: a run that would
   exceed one refuses (exit `5`) *before doing any work* — nothing is written,
-  no directory created, no `_tmp` opened, no file deleted. They never trim the
+  no directory created, no `.tmp` opened, no file deleted. They never trim the
   work list; under `--include` they are a *check on* the selection, which is why
   the two flags are not redundant. `--max-files N` with exactly N planned files
   passes (`> N`, not `>= N`). One exception to "nothing is written": a
   **runtime** hard stop, which fires mid-flight by definition. It leaves the work
-  it had already done in place — under `--repair-mode temp` that is a `*_tmp`
+  it had already done in place — under `--repair-mode temp` that is a `*.tmp`
   file, and resume-by-length makes the next run resume rather than restart; in
   place, the chunks that were already correct stay correct and the next run
   re-verifies and continues — and `SUMMARY stopped=` says which ceiling bound and

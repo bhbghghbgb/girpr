@@ -205,8 +205,9 @@ fn redo_mismatch_is_terminal(
 ///
 /// A **transient** download or write error is still an ordinary `Err` and is
 /// retried; this marker is only for the verify gate's deterministic verdict.
-/// The temp path's digest gate keeps its retries: it resumes by length, so a
-/// corrupt `_tmp` prefix is a cause a retry can remove.
+/// The temp path's digest gate keeps its retries: a corrupt `.tmp` prefix
+/// is re-validated per chunk on the next attempt and is a cause a retry
+/// can remove.
 #[derive(Debug)]
 pub(in super::super) struct FinalDigestMismatch(String);
 

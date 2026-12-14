@@ -5,9 +5,9 @@
 //! 1. `size + whole-file MD5` match → [`Repaired::Skipped`], 0 bytes touched.
 //! 2. Otherwise the file is repaired **in place**: the target is opened
 //!    `read+write` and only the bytes that are wrong are written, at the
-//!    offsets they belong at. No `_tmp` file, and the peak extra disk is the
+//!    offsets they belong at. No `.tmp` file, and the peak extra disk is the
 //!    file's *growth* rather than its size.
-//! 3. `--repair-mode temp` writes the file the other way: `{path}_tmp` is
+//! 3. `--repair-mode temp` writes the file the other way: `{path}.tmp` is
 //!    written (kept, not truncated) and renamed over the target, so the
 //!    target file is never modified and the swap is atomic. That is the
 //!    property to pick the mode for, and it is also the fallback for a
@@ -36,10 +36,10 @@
 //!   re-checks every source, so the cost is a download, never a wrong byte;
 //! - the in-place path has **no rollback**, and does not need one: it has no
 //!   resume artefact, and the next attempt's scan finds the chunk wrong and
-//!   rewrites it. The temp mode is the other way round — it resumes by
-//!   length, so a chunk that failed its digest is rolled back to its offset
-//!   (see `rollback_tmp`);
-//! - the temp path is safe by construction: the `_tmp` is promoted only after
+//!   rewrites it. The temp mode is the other way round — it resumes a
+//!   per-chunk-MD5-validated prefix, so a chunk that failed its digest is
+//!   rolled back to its offset (see `rollback_tmp`);
+//! - the temp path is safe by construction: the `.tmp` is promoted only after
 //!   the whole-file MD5 passes, and the rollback keeps its *resume* honest;
 //! - a staged source's MD5 is still checked before it is staged, so that path
 //!   keeps the stronger property it always had.
@@ -316,7 +316,7 @@ pub enum Repaired {
     DryRun,
     /// A runtime hard stop fired. The file was **not** failed and
     /// **not** repaired, and the work already done for it is kept: under
-    /// `--repair-mode temp` the `*_tmp` is left in place and the next run
+    /// `--repair-mode temp` the `*.tmp` is left in place and the next run
     /// resumes from it, and in place the chunks that were already correct
     /// stay correct. Either way an aborted run is a smaller run rather than
     /// a broken one. Not counted in any counter.
@@ -553,7 +553,7 @@ async fn file_task(ctx: Arc<FileCtx>, idx: usize, total_files: usize) {
                 // The bytes that did not have to be written: the file's
                 // size minus what was written. The in-place path
                 // leaves the correct chunks alone; the temp path
-                // rewrites every chunk it does not resume, and a `_tmp`
+                // rewrites every chunk it does not resume, and a `.tmp`
                 // prefix left by an earlier run is kept and counts
                 // here.
                 //
@@ -774,7 +774,7 @@ const TEST_PANIC_REL: &str = "__girpr_test_panic__";
 pub(super) async fn repair_one_file(ctx: &FileCtx, idx: usize) -> Result<Repaired> {
     // A runtime hard stop already fired: drop out without touching the file.
     // The work already done for it is kept — under `--repair-mode temp` the
-    // `*_tmp` stays and the next run resumes from it, in place the chunks
+    // `*.tmp` stays and the next run resumes from it, in place the chunks
     // that are already right stay right — so an aborted run is a smaller
     // run, not a broken one.
     if ctx.summary.stopped_by() != StoppedBy::None || ctx.summary.aborted() {
@@ -815,22 +815,22 @@ pub(super) async fn repair_one_file(ctx: &FileCtx, idx: usize) -> Result<Repaire
         std::fs::create_dir_all(parent)?;
     }
     tracing::debug!(expect_size = file.size, expect_md5 = %file.md5, chunks = file.chunks.len(), "check start");
-    // NOTE(starward-parity): temp-then-atomic-promote. Starward writes
-    // `FullPath + "_tmp"` (OpenOrCreate), verifies MD5, then `Move(tmp, final,
+    // NOTE(starward-parity): temp-then-atomic-promote. Starward-next writes
+    // `fullPath + ".tmp"` (OpenOrCreate), verifies MD5, then `Move(tmp, final,
     // true)` and `Delete(tmp)` on mismatch — same contract here, including the
     // suffix, so foreign leftovers are swept on the next run.
     // This is the `--repair-mode temp` path, and the way a file is written
     // when its target cannot be opened for writing; the in-place path is the
-    // default and never creates a `_tmp`.
-    // Starward parity (pinned checkout): `GameInstallHelper.DownloadChunksToFileAsync`
-    // in `reference-projects/Starward/src/Starward.RPC/GameInstall/GameInstallHelper.cs`
-    // (`rg -n 'DownloadChunksToFileAsync' reference-projects/Starward/src/Starward.RPC/GameInstall`).
-    // `docs/girpr/repair-findings-and-verdict.md` owns the pinned-checkout/head-tree caveat.
+    // default and never creates a `.tmp`.
+    // Starward-next parity: `ChunkStepBase.DownloadSophonChunkFileAsync`
+    // (line 65: `string path_tmp = fullPath + ".tmp";`) in
+    // `reference-projects/Starward-next/src/Starward.GameInstall/Step/ChunkStepBase.cs`
+    // @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`.
     // Append the suffix to the path's `OsString` rather than its `display()`:
     // `display()` is lossy, so a non-UTF-8 install path would name a different
     // temp file than the one intended.
     let mut tmp = final_path.as_os_str().to_owned();
-    tmp.push("_tmp");
+    tmp.push(".tmp");
     let tmp_path = PathBuf::from(tmp);
 
     // The mode for this file. `--repair-mode temp` never uses the in-place

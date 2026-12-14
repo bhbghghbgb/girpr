@@ -20,7 +20,7 @@
 //! mtime (older than the scan tick) before either the in-place or the temp skip
 //! gate may reuse it, and falls back to a fresh read when the file changed since
 //! it was scanned. The temp path still does its own whole-file MD5 over the
-//! finished `{path}_tmp` before promotion — that gate is about the assembled
+//! finished `{path}.tmp` before promotion — that gate is about the assembled
 //! bytes, not the target verdict.
 //!
 //! The check-only leaf (`--check-only --scan`) applies the same guard before

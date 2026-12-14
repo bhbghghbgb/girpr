@@ -16,7 +16,7 @@ use crate::sophon::{self, ChunkSink as _, SophonChunk};
 /// target file, at the chunk's offset.
 ///
 /// Both repair modes download through this sink: the temp path writes the
-/// `_tmp`, and the in-place path writes the target itself.
+/// `.tmp`, and the in-place path writes the target itself.
 ///
 /// **The write ceiling is charged per piece**, the way each mode's reuse copy
 /// charges it: the temp path copies from a verified local slice in

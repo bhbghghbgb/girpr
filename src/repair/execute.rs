@@ -876,7 +876,7 @@ fn apply_run_flags(ctx: &RunCtx, summary: &mut Summary) -> Option<RunExit> {
     }
     // A runtime hard stop is the one place the run writes *some* of what it was
     // asked to do and then stops. It leaves the work it had done in place —
-    // the temp path's `_tmp` is resumed by length, the in-place path's
+    // the temp path's `.tmp` is resumed after per-chunk MD5 validation, the in-place path's
     // correct chunks stay correct — but it is state, so `SUMMARY` says so
     // rather than leaving it to be discovered.
     //
@@ -887,7 +887,7 @@ fn apply_run_flags(ctx: &RunCtx, summary: &mut Summary) -> Option<RunExit> {
     let stop_flag = StopFlag::from_stopped_by(stopped)?;
     tracing::error!(
         "stopped: {} is a hard stop, at {} bytes (the {} figure); \
-         *_tmp files left in place are resumed by the next run",
+         .tmp files left in place are resumed by the next run",
         stop_flag.flag(),
         stopped.count(summary),
         stopped.figure()

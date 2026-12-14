@@ -15,20 +15,28 @@ use crate::util;
 /// One chunk's reuse attempt and the per-file state it shares.
 ///
 /// The chunk, its manifest pair, and its validated end are per chunk; `out`,
-/// `scratch`, `src_handle`, `tmp_len`, and `writes` live across the file's
+/// `scratch`, `src_handle`, and `writes` live across the file's
 /// chunks. Naming them keeps the copy path's inputs readable at the call site.
-pub(super) struct ReuseCall<'a, W: Write + Seek> {
+/// `out` is read as well as written: the resume branch re-reads the chunk's
+/// slice from the temp file to re-validate it before keeping it. The
+/// production handle is opened read+write already.
+pub(super) struct ReuseCall<'a, W: Read + Write + Seek> {
     pub(super) ctx: &'a FileCtx,
     pub(super) src: &'a std::path::Path,
     pub(super) c: &'a SophonChunk,
     pub(super) end: u64,
+    /// The temp file's length at open, after the oversize clamp — an
+    /// immutable snapshot that never grows during the run. Only bytes at or
+    /// below it were present before this run started, so only they are
+    /// resume candidates; the caller's mutable `tmp_len` keeps its rollback
+    /// meaning and may move, but is not passed in — nothing here reads it.
+    pub(super) resume_prefix_len: u64,
     pub(super) reuse_entries: Option<&'a FileReuse>,
     pub(super) out: &'a mut W,
     pub(super) scratch: &'a mut Vec<u8>,
     /// The whole-slice staging buffer, reused across chunks.
     pub(super) slice_buf: &'a mut Vec<u8>,
     pub(super) src_handle: &'a mut Option<File>,
-    pub(super) tmp_len: &'a mut u64,
     pub(super) writes: &'a mut FileWrites,
 }
 
@@ -74,31 +82,56 @@ fn capture_slice<R: Read + Seek>(
 /// verify, so the caller falls back to downloading.
 ///
 /// V1-SIMPLIFICATION (S2, see `docs/girpr/machine-contracts.md`,
-/// deliberate simplifications): same-file-only reuse. Starward also matches
-/// chunks only within the same path: the local version's manifest entry for
-/// that file is joined by uncompressed MD5 into `OriginalFileFullPath/Offset`.
-/// We reuse slices from the same path, which covers ~all GI wins at a
-/// fraction of the bookkeeping.
-/// Starward parity (pinned checkout): `GameInstallFile.FromSophonChunkFile` in
-/// `reference-projects/Starward/src/Starward.RPC/GameInstall/GameInstallFile.cs`,
-/// and the reuse block of `GameInstallHelper.DownloadChunksToFileAsync` in the
-/// sibling `GameInstallHelper.cs` (`rg -n 'DownloadChunksToFileAsync' reference-projects/Starward/src/Starward.RPC/GameInstall`).
-/// `docs/girpr/repair-findings-and-verdict.md` owns the pinned-checkout/head-tree caveat.
-pub(super) fn try_reuse_slice<W: Write + Seek>(
+/// deliberate simplifications): same-file-only salvage, kept by design.
+/// Starward-next repair (`ChunkStepBase.DownloadSophonChunkFileAsync` in
+/// `reference-projects/Starward-next/src/Starward.GameInstall/Step/ChunkStepBase.cs`
+/// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`) has no salvage; its update
+/// path reuses cross-file. Girpr adopts neither — the same-file slice is
+/// girpr's own deviation, documented as S2 there.
+pub(super) fn try_reuse_slice<W: Read + Write + Seek>(
     call: &mut ReuseCall<'_, W>,
 ) -> Result<ChunkOutcome> {
     let c = call.c;
-    // Resume-by-length: the temp mode's resume property (see `README.md`, Write modes and disk use). A
-    // completed prefix is kept without per-chunk re-verification; the final
-    // whole-file MD5 gates promotion, so a corrupt prefix only wastes work
-    // before failing shut. Mirrors Starward's
-    // `if (fs.Length < chunk.Offset + chunk.UncompressedSize)` skip.
-    // Starward parity (pinned checkout): the resume-by-length branch of
-    // `GameInstallHelper.DownloadChunksToFileAsync` in
-    // `reference-projects/Starward/src/Starward.RPC/GameInstall/GameInstallHelper.cs`.
-    if *call.tmp_len >= call.end {
-        tracing::trace!(chunk = %c.id, offset = c.offset, size = c.uncompressed_size, "chunk already complete -> keep");
-        return Ok(ChunkOutcome::Resumed);
+    // Resume validation (temp mode only): a chunk whose end lies inside the
+    // at-open snapshot (`resume_prefix_len`) was present before this run, so
+    // it is a resume candidate — but only after its slice re-validates.
+    // Re-reading the slice from the temp handle and comparing its MD5
+    // (hex, via `matches_hex`, the same comparison the salvage gate below
+    // uses) replaces the old trust-by-length: match keeps the chunk as
+    // `Resumed`; mismatch / short / read-failure counts one
+    // `resume_md5_fallbacks` and falls through to salvage → download for
+    // this chunk only. Validation never truncates, deletes, or assigns
+    // `tmp_len`; the download path seeks and overwrites, and a failed
+    // download still rolls back to the chunk offset. The cursor movement
+    // is harmless: both successor paths reseek (`ChunkFileSink::new` for a
+    // download, the seek before `copy_reuse_pieces` for a salvage copy).
+    // Shape follows Starward-next `ChunkStepBase.cs`
+    // `DownloadSophonChunkFileAsync` (lines 65, 72-73 of
+    // `reference-projects/Starward-next/src/Starward.GameInstall/Step/ChunkStepBase.cs`
+    // @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`): seek to the chunk
+    // offset in the `.tmp` file and `CheckStreamMD5Async` the slice,
+    // downloading only on failure.
+    if call.end <= call.resume_prefix_len {
+        let valid = match (
+            u64::try_from(c.offset).ok(),
+            u64::try_from(c.uncompressed_size).ok(),
+        ) {
+            (Some(offset), Some(len)) => {
+                match capture_slice(&mut *call.out, offset, len, &mut *call.slice_buf) {
+                    SliceCapture::Complete => {
+                        util::md5::md5_digest(call.slice_buf).matches_hex(&c.uncompressed_md5)
+                    }
+                    SliceCapture::Short { .. } | SliceCapture::Failed(_) => false,
+                }
+            }
+            _ => false,
+        };
+        if valid {
+            tracing::trace!(chunk = %c.id, offset = c.offset, size = c.uncompressed_size, "chunk already complete -> keep");
+            return Ok(ChunkOutcome::Resumed);
+        }
+        diagnostics::record_resume_md5_fallback();
+        tracing::debug!(chunk = %c.id, offset = c.offset, size = c.uncompressed_size, "resumed chunk md5 mismatch -> salvage/download");
     }
 
     let candidate = call.reuse_entries.and_then(|reuse| reuse.get(c));
@@ -280,7 +313,7 @@ fn copy_reuse_pieces<R: Read, W: Write>(
 ) -> Result<ReuseCopy> {
     let buf = scratch_buf(scratch, COPY_BUF);
     let mut rw = SliceSink { src, out };
-    // The write ceiling counts *this* copy: it goes into `*_tmp` and appears in
+    // The write ceiling counts *this* copy: it goes into `*.tmp` and appears in
     // neither `download_bytes` nor the plan's estimate.
     match copy_bounded(
         &mut rw,
@@ -339,6 +372,7 @@ mod tests {
         slice_buf: Vec<u8>,
         src_handle: Option<File>,
         tmp_len: u64,
+        resume_prefix_len: u64,
         writes: FileWrites,
     }
 
@@ -350,6 +384,7 @@ mod tests {
                 slice_buf: Vec::new(),
                 src_handle: None,
                 tmp_len: 0,
+                resume_prefix_len: 0,
                 writes: FileWrites::default(),
             }
         }
@@ -357,7 +392,7 @@ mod tests {
         /// A call for `c` against `src` and `out`. The chunk's end is derived
         /// from its offset and size, and there is no reuse entry until a test
         /// adds one with [`ReuseCall::with_reuse`].
-        fn call<'b, W: Write + Seek>(
+        fn call<'b, W: Read + Write + Seek>(
             &'b mut self,
             src: &'b std::path::Path,
             c: &'b SophonChunk,
@@ -368,18 +403,18 @@ mod tests {
                 src,
                 c,
                 end: chunk_end(c).expect("test chunk has a valid offset and size"),
+                resume_prefix_len: self.resume_prefix_len,
                 reuse_entries: None,
                 out,
                 scratch: &mut self.scratch,
                 slice_buf: &mut self.slice_buf,
                 src_handle: &mut self.src_handle,
-                tmp_len: &mut self.tmp_len,
                 writes: &mut self.writes,
             }
         }
     }
 
-    impl<'a, W: Write + Seek> ReuseCall<'a, W> {
+    impl<'a, W: Read + Write + Seek> ReuseCall<'a, W> {
         /// Point the lookup at `entries`.
         fn with_reuse(mut self, entries: &'a FileReuse) -> Self {
             self.reuse_entries = Some(entries);
@@ -424,6 +459,12 @@ mod tests {
         fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
             self.seeks.push(pos);
             self.file.seek(pos)
+        }
+    }
+
+    impl Read for SeekRecording<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.file.read(buf)
         }
     }
     /// A reader that hands back exactly what the caller asked for, up to what
@@ -1107,13 +1148,14 @@ mod tests {
             "nothing may land in the sink when the slice does not verify"
         );
     }
-    /// Resume-by-length reads the tracked counter, so a chunk the failed
-    /// download rolled back out of the `_tmp` must be downloaded again rather
-    /// than kept as complete.
+    /// The resume gate reads the at-open snapshot, so a chunk the failed
+    /// download rolled back out of the `.tmp` must be downloaded again rather
+    /// than kept as complete: after the truncation its slice no longer
+    /// validates (the bytes are gone), so validation falls through.
     #[test]
     fn a_rollback_moves_the_resume_point_back_to_the_failed_chunk() {
         let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "rollback_resume");
-        let tmp = dir.join("foo.dat_tmp");
+        let tmp = dir.join("foo.dat.tmp");
         std::fs::write(&tmp, b"01234567").unwrap();
         let mut out = std::fs::OpenOptions::new()
             .read(true)
@@ -1121,11 +1163,12 @@ mod tests {
             .open(&tmp)
             .unwrap();
         let ctx = test_ctx();
-        let md5 = "d41d8cd98f00b204e9800998ecf8427e";
-        let c = chunk_at("c1", md5, 4, 4);
+        let md5 = util::md5::md5_digest(b"4567").to_hex();
+        let c = chunk_at("c1", &md5, 4, 4);
         let missing = dir.join("never-written.bin");
         let mut state = ReuseState::new(&ctx);
         state.tmp_len = 8;
+        state.resume_prefix_len = 8;
 
         let outcome = try_reuse_slice(&mut state.call(&missing, &c, &mut out)).unwrap();
         assert!(
@@ -1143,5 +1186,107 @@ mod tests {
             "the rolled-back chunk must not be resumed"
         );
         assert_eq!(std::fs::metadata(&tmp).unwrap().len(), 4);
+    }
+    /// A good resume prefix re-validates: the chunk is kept as `Resumed`
+    /// with no fallback counted and nothing written.
+    #[test]
+    fn a_good_resume_prefix_is_resumed_without_a_fallback() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "resume_good");
+        let _ = diagnostics::take();
+        let tmp = dir.join("foo.dat.tmp");
+        std::fs::write(&tmp, b"01234567").unwrap();
+        let mut file = temp_out(&tmp);
+        // `temp_out` truncated the file; rewrite through the handle.
+        file.seek(SeekFrom::Start(0)).unwrap();
+        file.write_all(b"01234567").unwrap();
+        file.flush().unwrap();
+        let mut out = SeekRecording::new(&mut file);
+        let ctx = test_ctx();
+        let md5 = util::md5::md5_digest(b"4567").to_hex();
+        let c = chunk_at("c1", &md5, 4, 4);
+        let mut state = ReuseState::new(&ctx);
+        state.tmp_len = 8;
+        state.resume_prefix_len = 8;
+
+        let outcome =
+            try_reuse_slice(&mut state.call(&dir.join("never-written.bin"), &c, &mut out)).unwrap();
+        assert!(matches!(outcome, ChunkOutcome::Resumed));
+        assert_eq!(out.bytes, 0, "a resumed chunk writes nothing");
+        let diag = diagnostics::take();
+        assert_eq!(diag.resume_md5_fallbacks, 0);
+        assert_eq!(diag.reuse_io_fallbacks, 0);
+    }
+    /// A corrupt resume prefix falls through to a verified salvage slice:
+    /// `Reused`, one resume fallback counted, and the salvage MD5 mismatch
+    /// contract is untouched (`reuse_io_fallbacks` stays zero — a salvage
+    /// mismatch counts in neither counter).
+    #[test]
+    fn a_corrupt_resume_prefix_falls_through_to_salvage() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "resume_corrupt_salvage");
+        let _ = diagnostics::take();
+        let src = dir.join("source.bin");
+        std::fs::write(&src, b"01234567").unwrap();
+        let tmp = dir.join("foo.dat.tmp");
+        std::fs::write(&tmp, b"0123XXXX").unwrap();
+        let mut file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&tmp)
+            .unwrap();
+        let mut out = SeekRecording::new(&mut file);
+        let ctx = test_ctx();
+        let md5 = util::md5::md5_digest(b"4567").to_hex();
+        let reuse = reuse_at(&md5, 4, 4);
+        let c = chunk_at("c1", &md5, 4, 4);
+        let mut state = ReuseState::new(&ctx);
+        state.tmp_len = 8;
+        state.resume_prefix_len = 8;
+
+        let outcome =
+            try_reuse_slice(&mut state.call(&src, &c, &mut out).with_reuse(&reuse)).unwrap();
+        assert!(matches!(outcome, ChunkOutcome::Reused));
+        let diag = diagnostics::take();
+        assert_eq!(diag.resume_md5_fallbacks, 1);
+        assert_eq!(diag.reuse_io_fallbacks, 0);
+        out.flush().unwrap();
+        drop(out);
+        assert_eq!(std::fs::read(&tmp).unwrap(), b"01234567");
+    }
+    /// A corrupt resume prefix with no salvage candidate downloads: one
+    /// resume fallback counted, nothing written by this path, and the
+    /// temp file itself is never truncated by validation.
+    #[test]
+    fn a_corrupt_resume_prefix_without_a_candidate_downloads() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_temp", "resume_corrupt_download");
+        let _ = diagnostics::take();
+        let tmp = dir.join("foo.dat.tmp");
+        std::fs::write(&tmp, b"0123XXXX").unwrap();
+        let mut file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&tmp)
+            .unwrap();
+        let mut out = SeekRecording::new(&mut file);
+        let ctx = test_ctx();
+        let md5 = util::md5::md5_digest(b"4567").to_hex();
+        let c = chunk_at("c1", &md5, 4, 4);
+        let mut state = ReuseState::new(&ctx);
+        state.tmp_len = 8;
+        state.resume_prefix_len = 8;
+
+        let outcome =
+            try_reuse_slice(&mut state.call(&dir.join("never-written.bin"), &c, &mut out)).unwrap();
+        assert!(matches!(outcome, ChunkOutcome::Download));
+        assert_eq!(out.bytes, 0, "validation itself writes nothing");
+        assert_eq!(state.tmp_len, 8, "validation never assigns tmp_len");
+        let diag = diagnostics::take();
+        assert_eq!(diag.resume_md5_fallbacks, 1);
+        assert_eq!(diag.reuse_io_fallbacks, 0);
+        drop(out);
+        assert_eq!(
+            std::fs::read(&tmp).unwrap(),
+            b"0123XXXX",
+            "validation never truncates or deletes the temp file"
+        );
     }
 }

@@ -622,7 +622,7 @@ stateDiagram-v2
     note right of Refused
         exit 5, SUMMARY limited=1
         nothing written: no dir created,
-        no _tmp opened, no file deleted
+        no .tmp opened, no file deleted
     end note
     Refused --> [*]
 
@@ -711,7 +711,7 @@ flowchart TD
     START["post::run — PhaseTimer post<br/>skipped by --check-only and --print-plan"] --> AUDIO["1. move_audio_cache: cache/**/* → res/RELATIVE_PATH<br/>rename, then NamedTempFile copy fallback,<br/>remove source only after success — best effort"]
     AUDIO --> PURGE{"--purge-after or --purge-only?"}
     PURGE -->|no| PUB
-    PURGE -->|yes| PLAN["2. purge_after_pass: re-plan with PurgeKeys<br/>walk sees repair-created *_tmp files"]
+    PURGE -->|yes| PLAN["2. purge_after_pass: re-plan with PurgeKeys<br/>walk sees repair-created *.tmp files"]
     PLAN --> DELCEIL{"Limits::check_delete?"}
     DELCEIL -->|tripped| X5["PostOutcome::DeleteCeiling<br/>exit 5, SUMMARY stopped=--max-delete-bytes<br/>that pass deleted nothing"]
     DELCEIL -->|ok| DRY{"dry run?"}
@@ -808,7 +808,7 @@ flowchart TD
 
     START["repair_one_file(idx)"] --> STOP{"stopped_by set?"}
     STOP -->|yes| RSTOP["Repaired::Stopped"]
-    STOP -->|no| PATH["resolve_rel<br/>create_dir_all(parent), build {path}_tmp as OsString"]
+    STOP -->|no| PATH["resolve_rel<br/>create_dir_all(parent), build {path}.tmp as OsString"]
     PATH --> MODE["resolve_mode(requested, path) → Mode Inplace or Temp<br/>see diagram 20"]
     MODE --> TRIES{"retry_state — MAX_ATTEMPTS (src/repair/file/mod.rs)<br/>or 1 under --fail-fast"}
     TRIES --> ATTEMPT{"state.inplace?"}
@@ -846,7 +846,7 @@ Invariant: `src/repair/file/mod.rs`, `docs/girpr/repair-chunk-spec.md`.
 
 ## 16. L3 — In-place path internals and the two tiers
 
-`src/repair/file/inplace.rs`. No `_tmp` is created.
+`src/repair/file/inplace.rs`. No `.tmp` is created.
 
 ```mermaid
 flowchart TD
@@ -901,7 +901,7 @@ flowchart TD
 
     START["attempt_temp"] --> SKIP{"reusable_verdict from plan scan (length, mtime,<br/>age guard) or fresh md5_file_digest matches?"}
     SKIP -->|yes| DONE["Skipped"]
-    SKIP -->|no| OPEN["open {path}_tmp with create(true), truncate(FALSE)<br/>have = current length; clamp to file.size if longer"]
+    SKIP -->|no| OPEN["open {path}.tmp with create(true), truncate(FALSE)<br/>have = current length; clamp to file.size if longer"]
     OPEN --> LOOP{"for each chunk in offset order"}
     LOOP --> CASE{"tmp_len >= chunk end?"}
     CASE -->|yes| RESUMED["ChunkOutcome::Resumed — keep the completed prefix"]
@@ -916,7 +916,7 @@ flowchart TD
     NEXTCH --> LOOP
     ROLL --> ABORT["abandon this attempt, retry whole file"]
     LOOP -->|all chunks done| FILL["zero_fill the layout gaps (hole + uncovered tail),<br/>then set_len(file.size)"]
-    FILL --> PROMOTE["promote_tmp: stat len == file.size,<br/>md5_file_digest must match;<br/>length or digest mismatch deletes _tmp"]
+    FILL --> PROMOTE["promote_tmp: stat len == file.size,<br/>md5_file_digest must match;<br/>length or digest mismatch deletes .tmp"]
     PROMOTE --> RENAME["std::fs::rename(tmp → final) — ATOMIC overwrite"]
     RENAME --> OK["Repaired — whole-file MD5 gate passed"]
 
@@ -1036,9 +1036,9 @@ flowchart TD
     classDef data fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
 
     START["--repair-mode = auto | inplace | temp | discard<br/>default auto"] --> Q{"requested == Temp?"}
-    Q -->|yes| T["Mode::Temp — assemble in {path}_tmp,<br/>atomic rename, target never modified"]
+    Q -->|yes| T["Mode::Temp — assemble in {path}.tmp,<br/>atomic rename, target never modified"]
     Q -->|no| META{"symlink_metadata(path)"}
-    META -->|Ok and is_file| I["Mode::Inplace — write only wrong bytes,<br/>no _tmp; peak extra disk per repair-chunk-spec.md"]
+    META -->|Ok and is_file| I["Mode::Inplace — write only wrong bytes,<br/>no .tmp; peak extra disk per repair-chunk-spec.md"]
     META -->|"Err (missing)"| I
     META -->|Ok but dir or symlink| T
     I --> UNAVAIL["writer tries open_inplace — may flip<br/>Inplace::Unavailable → Mode::Temp (src/repair/file/mod.rs)"]
@@ -1086,7 +1086,7 @@ stateDiagram-v2
     RewriteI --> GateI: rewrite only the wrong chunks
     GateI --> ConfigBump: final whole-file MD5 passes
 
-    Interrupted --> KeepPrefixT: mode temp — open {path}_tmp without truncation
+    Interrupted --> KeepPrefixT: mode temp — open {path}.tmp without truncation
     KeepPrefixT --> ResumeT: tmp_len >= chunk end means already done
     ResumeT --> DigestFailT: a chunk fails its decoded MD5
     DigestFailT --> RollbackT: set_len(chunk.offset), reset tmp_len

@@ -196,8 +196,8 @@ The write modes, chosen per file by `--repair-mode`; §3 owns the per-mode
 disk model and comparison, and flag values are owned by `--help`:
 
 - **in place**: the target is opened `read+write` and only the bytes that are
-  wrong are written, at the offsets they belong at. No `_tmp` file is created.
-- **temp**: the repair is assembled in `{path}_tmp` and renamed over the target, so the
+  wrong are written, at the offsets they belong at. No `.tmp` file is created.
+- **temp**: the repair is assembled in `{path}.tmp` and renamed over the target, so the
   **target file is never modified** and the swap is atomic — a repair that fails leaves the
   target exactly as it was. It is the mode to pick when the target must not be touched, and
   the way a file is written when its target cannot be opened for writing.
@@ -272,7 +272,7 @@ Per file `F`:
    `Ok(summary, 3)` (skips the post-phase so `config.ini` is not bumped while damaged) — not
    `Err(RunFailure::write)`.
 6. A target that cannot be opened for writing is written the temp way, loudly: write
-   `{path}_tmp` (kept, not truncated), work only on chunks with
+   `{path}.tmp` (kept, not truncated), work only on chunks with
    `offset+uncompressed_size > have` (the already-complete prefix is kept; the final
    whole-file MD5 gates the rename), then `if len(tmp)==F.size and md5(tmp)==F.md5` → atomic
    `rename(tmp → final)` (overwrite), else delete `tmp`, log error, count the file as failed
@@ -328,8 +328,8 @@ reason is logged.
 **How the two modes resume.** In place there is no artefact to resume from and none is
 needed: the scan of step 1 finds the chunks that are already correct where they belong, so
 the next run rewrites only the rest — and a corrupt prefix is not something it can inherit.
-The temp mode resumes by **length**: the completed prefix of `{path}_tmp` is kept and the
-next run continues it. A chunk that fails its digest is **rolled back**: the `_tmp` is
+The temp mode resumes by **length**: the completed prefix of `{path}.tmp` is kept and the
+next run continues it. A chunk that fails its digest is **rolled back**: the `.tmp` is
 truncated to that chunk's offset, so the resume point stays honest — the bytes before it
 were each digest-checked when they were written, and everything from it on is gone. The
 whole-file MD5 is the gate in both, and the version in `config.ini` is advanced only by a
@@ -354,7 +354,7 @@ What replaces the gate is checkable in the code rather than hopeful:
   the next attempt's scan finds the chunk wrong and rewrites it. The temp mode is the other
   way round — it resumes by length, so a chunk that failed its digest is rolled back to its
   offset;
-- the temp path is safe by construction: the `_tmp` is promoted only after the whole-file
+- the temp path is safe by construction: the `.tmp` is promoted only after the whole-file
   MD5 passes, and the rollback above keeps its *resume* honest;
 - a staged source's MD5 is still checked before it is staged, so that path keeps the
   stronger property it always had.
@@ -444,7 +444,7 @@ reported at Step 2.5; conditional keys such as `limited` and `stopped` appear on
 their flag is active). The exit-code class follows §1; [machine contracts](machine-contracts.md) owns
 the numeric assignment. Rerun is safe
 (skips intact files, and re-verifies the rest: the in-place path finds the chunks that
-are already right where they belong, the temp path resumes the `*_tmp` prefix).
+are already right where they belong, the temp path resumes the `*.tmp` prefix).
 
 ## 3. Disk-usage argument (why minimal)
 
@@ -463,7 +463,7 @@ for writing (`resolve_mode_from_target` in `app/repair-policy/`).
 | mode | bytes written per repaired file | peak extra free space | if the run is interrupted |
 |---|---|---|---|
 | `inplace` | only the chunks that are wrong *or moved* | `max(0, S − min(O, S))` | a mixed file, re-verified next run |
-| `temp` | `S` — the whole file | `S`, so `jobs × S_max` across a run | the old file untouched + a partial `*_tmp` |
+| `temp` | `S` — the whole file | `S`, so `jobs × S_max` across a run | the old file untouched + a partial `*.tmp` |
 | `discard` | `S` | `max(0, S − min(O, S))` | a partial file |
 
 The rows are ways to spend disk, not rungs of a safety ladder: `inplace` spends the
@@ -488,11 +488,11 @@ attempt landed is not "kept" on the next attempt. The full contract is owned by
 |---|---|
 | Manifest MD5 mismatch | retry the whole fetch, then abort exit 2 (never patch from bad metadata) |
 | Chunk download corrupt (chunk MD5 fail) | the attempt fails and the file is retried: the in-place path re-scans, finds the chunk wrong and rewrites it; the temp path rolls the chunk back to its offset and re-downloads it, keeping the good prefix. The file is then gated by the whole-file MD5, and a file that still fails is counted and the run exits 3 |
-| Whole-file MD5 mismatch | the temp path deletes `_tmp` and retries the file; the in-place path redoes only the chunks the verdicts name; then fail file exit 3 |
+| Whole-file MD5 mismatch | the temp path deletes `.tmp` and retries the file; the in-place path redoes only the chunks the verdicts name; then fail file exit 3 |
 | Reused slice mismatch | treat as cache miss → download that chunk |
 | Unknown local version | `local=null` → all chunks download-on-demand; still correct |
 | Missing server diff support (-202) | abort (GI is chunk-only; no legacy path in v1) |
-| Interrupted run | the in-place path re-verifies and continues (the chunks that are already right stay right); the temp path resumes by length; a leftover `*_tmp` is purged only via `--purge-before`/`--purge-after` |
+| Interrupted run | the in-place path re-verifies and continues (the chunks that are already right stay right); the temp path resumes by length; a leftover `*.tmp` is purged only via `--purge-before`/`--purge-after` |
 | A manifest whose chunks do not tile the file | checked and logged at plan time; the hole is zero-filled |
 | Power loss mid-repair | the whole-file MD5 fails on the next run, which re-verifies and continues |
 | The volume fills while a file grows | the file fails, is counted, retried and reported; `--repair-mode temp` is the mode for a volume with no room for the growth |

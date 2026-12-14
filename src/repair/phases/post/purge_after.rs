@@ -66,7 +66,7 @@ pub(super) async fn purge_after_pass(
     refresh_purge_facts(summary, &purge_plan);
     // The post-repair re-plan is the only purge pass whose candidates were not
     // computed at assert time, so `--max-delete-bytes` is checked against it
-    // again here. A successful repair promotes every `*_tmp` it creates (a
+    // again here. A successful repair promotes every `*.tmp` it creates (a
     // run that leaves one behind has already failed (`3`) or stopped (`5`),
     // both of which skip this phase), so the re-plan is usually smaller —
     // but bytes can also appear during the run, so growth past the up-front

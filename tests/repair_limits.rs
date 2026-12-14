@@ -340,7 +340,7 @@ async fn max_download_bytes_refuses_on_the_estimate_and_passes_at_the_boundary()
         "SUMMARY reports the estimate it refused on"
     );
     assert!(mock.chunk_hits().is_empty(), "nothing may be fetched");
-    assert!(!dir.join("game").join("foo.dat_tmp").exists(), "no _tmp");
+    assert!(!dir.join("game").join("foo.dat.tmp").exists(), "no .tmp");
 
     // Exactly the estimate → the boundary passes and the whole thing runs.
     let mut ctx = ctx_for(dir.to_path_buf(), &mock, 2);
@@ -488,7 +488,7 @@ async fn a_broken_reuse_path_still_trips_the_runtime_stop() {
         summary.download.settled() <= limit,
         "the ceiling must not be overshot"
     );
-    // The stopped file keeps its `_tmp`, and the next run resumes it.
+    // The stopped file keeps its `.tmp`, and the next run resumes it.
     assert_ne!(
         read_game_file(&dir, &fx2.files[0].rel).unwrap(),
         fx2.files[0].data,

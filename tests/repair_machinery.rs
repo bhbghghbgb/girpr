@@ -1402,7 +1402,7 @@ async fn the_three_modes_produce_the_same_bytes_and_leave_no_temp_file() {
             .expect("game/")
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| n.ends_with("_tmp"))
+            .filter(|n| n.ends_with(".tmp"))
             .collect();
         assert!(leftovers.is_empty(), "{mode}: {leftovers:?}");
     }
@@ -1514,10 +1514,10 @@ async fn a_hole_in_the_coverage_is_zero_filled_and_the_file_verifies() {
     );
 }
 
-/// The same hole through the temp writer: the `_tmp` is assembled from the
+/// The same hole through the temp writer: the `.tmp` is assembled from the
 /// downloaded chunks, its hole is zero-filled before promotion, and the
 /// renamed result is the same bytes the in-place writer above produces. No
-/// `_tmp` is left behind.
+/// `.tmp` is left behind.
 #[tokio::test]
 async fn a_hole_in_the_coverage_is_zero_filled_by_the_temp_writer() {
     let size = 64usize;
@@ -1545,7 +1545,7 @@ async fn a_hole_in_the_coverage_is_zero_filled_by_the_temp_writer() {
         "the hole is zero-filled in the temp, so the file's MD5 matches"
     );
     assert!(
-        !rig.game().join("game/hole.dat_tmp").exists(),
+        !rig.game().join("game/hole.dat.tmp").exists(),
         "promotion consumes the temp"
     );
 }
