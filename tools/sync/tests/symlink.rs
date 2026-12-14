@@ -1119,10 +1119,13 @@ fn sync_spares_a_kept_link_through_a_dst_directory_link() {
     wfile(&dst, "real/x.bin", b"same");
     crate::common::sync_mtime(&src.join("a.bin"), &dst.join("real/x.bin"));
     skip_if_no_link!("directory", dir_link(&dst.join("real"), &dst.join("link")));
-    skip_if_no_link!(
-        "file",
-        file_link(Path::new("link/x.bin"), &dst.join("a.bin"))
-    );
+    // The relative target is built component by component, not spelled
+    // "link/x.bin": Windows stores symlink text verbatim and its resolution
+    // does not accept `/` in a relative substitute name, so the walk would
+    // fail on a link the OS itself cannot open. `join` gives the host
+    // separator on every platform.
+    let via_dir_link = Path::new("link").join("x.bin");
+    skip_if_no_link!("file", file_link(&via_dir_link, &dst.join("a.bin")));
 
     for run in 1..=2 {
         let (status, recs) = sync_bin(&src, &dst, &[]);
@@ -1166,7 +1169,10 @@ fn sync_spares_an_intermediate_file_links_ancestor_directory() {
         "file",
         file_link(&outside.join("real.bin"), &dst.join("extra/b"))
     );
-    skip_if_no_link!("file", file_link(Path::new("extra/b"), &dst.join("a.bin")));
+    // As above: a host-separator relative target, because Windows stores
+    // symlink text verbatim and cannot resolve `/` in one.
+    let via_extra = Path::new("extra").join("b");
+    skip_if_no_link!("file", file_link(&via_extra, &dst.join("a.bin")));
 
     for run in 1..=2 {
         let (status, recs) = sync_bin(&src, &dst, &[]);
