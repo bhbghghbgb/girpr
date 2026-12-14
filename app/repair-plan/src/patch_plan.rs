@@ -32,7 +32,8 @@ pub struct PatchCandidate {
     pub diff_id: String,
     /// Declared size of the diff file itself.
     pub diff_file_size: i64,
-    /// Expected MD5 of the slice bytes, when the manifest carries one.
+    /// Expected MD5 of the whole diff file (the bundle object this
+    /// slice is cut from), when the manifest carries one.
     pub diff_file_md5: String,
     /// Offset of the slice inside its bundle object.
     pub diff_offset: i64,
@@ -118,7 +119,7 @@ mod tests {
             tag: "unused".into(),
             build_id: "build".into(),
             diff_file_size: 111,
-            diff_file_md5: "slice-md5".into(),
+            diff_file_md5: "bundle-md5".into(),
             diff_offset: 4096,
             diff_length: 222,
             original_file_name: "old.dat".into(),
@@ -174,7 +175,7 @@ mod tests {
         assert_eq!(candidate.patch_mode, 2);
         assert_eq!(candidate.diff_id, "from-4.6");
         assert_eq!(candidate.diff_file_size, 111);
-        assert_eq!(candidate.diff_file_md5, "slice-md5");
+        assert_eq!(candidate.diff_file_md5, "bundle-md5");
         assert_eq!(candidate.diff_offset, 4096);
         assert_eq!(candidate.diff_length, 222);
         assert_eq!(candidate.original_file_name, "old.dat");

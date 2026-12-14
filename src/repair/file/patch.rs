@@ -11,7 +11,7 @@
 //! ([`PatchOutcome::CeilingStop`]), because chunk fallback would only
 //! spend more against the same tripped meter.
 //!
-//! Integrity is two streamed MD5 gates (source before apply, slice
+//! Integrity is two streamed MD5 gates (source before apply, diff file
 //! before use) plus the temp writer's whole-file gate at promote,
 //! behind which a wrong byte can never publish. The slice source is
 //! injected as file + offset + length (a fetched bundle temp in the
@@ -218,7 +218,8 @@ impl Seek for SliceClip {
 /// encryption); an injected slice source whose length is the
 /// candidate's saturated `diff_length` and beats the file's
 /// chunk-download estimate; disk-plan figures covering this file;
-/// source verification (below); the slice's own MD5 when declared;
+/// source verification (below); the diff file's MD5 over the whole
+/// slice source when declared;
 /// and mode/magic agreement. Only then is the temp sibling created,
 /// written through a [`CeilingWriter`], gated whole-file at promote
 /// (the temp writer's gate), and renamed over the target.
@@ -389,28 +390,30 @@ pub(super) fn attempt_patch(
         }
     }
     if !candidate.diff_file_md5.is_empty() {
-        let mut scratch: Vec<u8> = Vec::new();
+        // `diff_file_md5` is the digest of the whole diff file (the bundle
+        // object the slice is cut from), not of the slice window: the
+        // size/md5 pair names the downloadable file, and the offset/length
+        // pair then slices into it. The gate therefore digests the slice
+        // source whole — in the wired run that source is the fetched
+        // bundle temp, so one digest covers every slice cut from it.
         let mut handle = slice_file;
-        let digest = util::md5::md5_reader_slice_digest(
-            &mut handle,
-            slice.offset,
-            slice.length,
-            &mut scratch,
-        );
+        let digest = util::md5::with_hash_scratch(|buf| {
+            util::md5::md5_reader_digest_with_buf(&mut handle, buf)
+        });
         match digest {
             Ok(digest) if digest_matches(&candidate.diff_file_md5, &digest.to_hex()) => {}
             Ok(digest) => {
                 return fallback(
                     file,
                     format!(
-                        "patch slice md5 mismatch: expect {} got {}",
+                        "patch diff-file md5 mismatch: expect {} got {}",
                         candidate.diff_file_md5,
                         digest.to_hex()
                     ),
                 );
             }
             Err(e) => {
-                return fallback(file, format!("cannot digest the patch slice: {e:#}"));
+                return fallback(file, format!("cannot digest the patch diff file: {e:#}"));
             }
         }
         // Reopen for the clip reader below: the digest walk left this
@@ -952,7 +955,9 @@ mod tests {
         cand.original_file_name = "old.dat".into();
         cand.original_file_size = 3;
         cand.original_file_md5 = md5_hex(&old_bytes);
-        cand.diff_file_md5 = md5_hex(COVER_SLICE);
+        // The declared digest covers the whole diff file (this bundle
+        // fixture, junk and tail included), not the slice window.
+        cand.diff_file_md5 = md5_hex(&bundle);
         let mut ctx = patch_ctx(
             &dir,
             file.clone(),
