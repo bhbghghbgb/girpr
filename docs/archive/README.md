@@ -1,6 +1,6 @@
 # Frozen research archive — index
 
-This directory holds four finished research trees, preserved whole under
+This directory holds five finished research trees, preserved whole under
 their own folders. Each record inside a tree carries a frozen-record banner.
 Everything here is dated evidence in the voice recorded at the time: no
 archived file is a living contract, and no living document cites this
@@ -14,6 +14,7 @@ how that conclusion was reached.
 | `persistent-sophon-research/` | [README](persistent-sophon-research/README.md), [CHANNELS](persistent-sophon-research/CHANNELS.md) | Live dispatcher/Sophon probes of 2026-11-23/24 (channel gate rechecked 2026-12-02): the cross-match that found no Sophon manifest containing genuine hotfix bytes, the CDN probes, and the three-biz manifest comparison. |
 | `sophon-minimal-research/` | [README](sophon-minimal-research/README.md), [PROCESS](sophon-minimal-research/PROCESS.md) | Sophon-only install snapshot of 2026-11-24: the set equivalence between the Sophon-tracked base files and the torrent copy minus the UGC editor, and the named-file MD5 check. |
 | `update-predownload-live/` | [README](update-predownload-live/README.md) | Dated record of the live `getGameBranches` re-probe for the update/predownload work (2026-12-13: `pre_download = null` on both regions), plus the capture section appended 2026-12-14 when the branch appeared (`pre_download` tag 7.3.0, `diff_tags` `[7.2.0, 7.1.0]`, both regions): metadata-only patch/chunk build JSON, patch manifests and slice statistics under `out/`, from the three probe scripts kept with the record. |
+| `chunk-reuse-cross-file/` | [README](chunk-reuse-cross-file/README.md), `measure_reuse.py`, `probe_availability.py` | Live HYP probes of 2026-12-14 on whether cross-file chunk reuse is worth implementing: 5.7.0+ manifests still served (4.0.0 and older return -202), and the measured marginal gain over same-file reuse is 0.0–0.5 pp of bytes (0.0–0.1 pp for one/two-version updates). Verdict: not worth it, though implementable if network savings are worth it. |
 
 ## Frozen vs. kept beside the record
 
@@ -64,6 +65,11 @@ before the move holds at the new home:
   `capture_pre_download.py` when the branch appears and holds nothing at
   freeze time, because the 2026-12-13 probe found `pre_download` null in
   both regions.
+- **Chunk-reuse tree:** the `README.md`, the two scripts and the captured
+  `out/availability.txt` / `out/reuse.txt` are committed. The downloaded
+  manifests are cached outside the tree (`$GIRPR_REUSE_CACHE`, default a
+  temp directory) and are not part of the record; the scripts re-fetch and
+  re-verify them.
 
 ## Removed at freeze time (pure duplicates)
 

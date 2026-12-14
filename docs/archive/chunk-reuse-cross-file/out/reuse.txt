@@ -1,0 +1,90 @@
+
+=== 5.7.0 -> 6.0.0 ===
+  files: old=2178 new=2298 unchanged(skipped)=1075 (53.5GB) changed/new=1223
+  UPDATE model (changed files only), match by chunk id:
+  all        chunks=  33087 write=  38.21GB net=  36.32GB | hit= 50.3% (same  50.3%, cross-only  0.0%) net-saved= 51.6% miss= 49.7% | cross-only among non-same= 0.0%
+  UPDATE model, match by uncompressed md5:
+  all        chunks=  33087 write=  38.21GB net=  36.32GB | hit= 50.3% (same  50.3%, cross-only  0.0%) net-saved= 51.6% miss= 49.7% | cross-only among non-same= 0.0%
+  REPAIR model (all new files), match by chunk id:
+  all        chunks=  79210 write=  91.71GB net=  89.39GB | hit= 79.3% (same  79.3%, cross-only  0.0%) net-saved= 80.3% miss= 20.7% | cross-only among non-same= 0.0%
+
+=== 6.0.0 -> 6.1.0 ===
+  files: old=2298 new=2418 unchanged(skipped)=1053 (54.6GB) changed/new=1365
+  UPDATE model (changed files only), match by chunk id:
+  all        chunks=  39562 write=  45.77GB net=  43.36GB | hit= 56.4% (same  56.4%, cross-only  0.0%) net-saved= 57.5% miss= 43.6% | cross-only among non-same= 0.0%
+  UPDATE model, match by uncompressed md5:
+  all        chunks=  39562 write=  45.77GB net=  43.36GB | hit= 56.4% (same  56.4%, cross-only  0.0%) net-saved= 57.5% miss= 43.6% | cross-only among non-same= 0.0%
+  REPAIR model (all new files), match by chunk id:
+  all        chunks=  86567 write= 100.38GB net=  97.50GB | hit= 80.1% (same  80.1%, cross-only  0.0%) net-saved= 81.1% miss= 19.9% | cross-only among non-same= 0.0%
+
+=== 6.1.0 -> 6.2.0 ===
+  files: old=2418 new=2458 unchanged(skipped)=1303 (69.6GB) changed/new=1155
+  UPDATE model (changed files only), match by chunk id:
+  all        chunks=  28467 write=  32.94GB net=  30.71GB | hit= 68.4% (same  68.4%, cross-only  0.0%) net-saved= 69.2% miss= 31.6% | cross-only among non-same= 0.0%
+  UPDATE model, match by uncompressed md5:
+  all        chunks=  28467 write=  32.94GB net=  30.71GB | hit= 68.4% (same  68.4%, cross-only  0.0%) net-saved= 69.2% miss= 31.6% | cross-only among non-same= 0.0%
+  REPAIR model (all new files), match by chunk id:
+  all        chunks=  88336 write= 102.50GB net=  99.58GB | hit= 89.8% (same  89.8%, cross-only  0.0%) net-saved= 90.5% miss= 10.2% | cross-only among non-same= 0.0%
+
+=== 6.5.0 -> 6.6.0 ===
+  files: old=2468 new=2508 unchanged(skipped)=1199 (75.9GB) changed/new=1309
+  UPDATE model (changed files only), match by chunk id:
+  all        chunks=  34309 write=  39.63GB net=  37.15GB | hit= 65.1% (same  65.1%, cross-only  0.0%) net-saved= 65.8% miss= 34.9% | cross-only among non-same= 0.1%
+  UPDATE model, match by uncompressed md5:
+  all        chunks=  34309 write=  39.63GB net=  37.15GB | hit= 65.1% (same  65.1%, cross-only  0.0%) net-saved= 65.8% miss= 34.9% | cross-only among non-same= 0.1%
+  REPAIR model (all new files), match by chunk id:
+  all        chunks=  99486 write= 115.52GB net= 112.29GB | hit= 88.0% (same  88.0%, cross-only  0.0%) net-saved= 88.7% miss= 12.0% | cross-only among non-same= 0.1%
+
+=== 6.6.0 -> 6.7.0 ===
+  files: old=2508 new=2579 unchanged(skipped)=1335 (77.0GB) changed/new=1244
+  UPDATE model (changed files only), match by chunk id:
+  all        chunks=  36745 write=  42.50GB net=  39.89GB | hit= 62.0% (same  61.9%, cross-only  0.1%) net-saved= 63.1% miss= 38.0% | cross-only among non-same= 0.1%
+  UPDATE model, match by uncompressed md5:
+  all        chunks=  36745 write=  42.50GB net=  39.89GB | hit= 62.0% (same  61.9%, cross-only  0.1%) net-saved= 63.1% miss= 38.0% | cross-only among non-same= 0.1%
+  REPAIR model (all new files), match by chunk id:
+  all        chunks= 102928 write= 119.52GB net= 116.20GB | hit= 86.5% (same  86.5%, cross-only  0.0%) net-saved= 87.3% miss= 13.5% | cross-only among non-same= 0.1%
+
+=== 6.0.0 -> 6.2.0 ===
+  files: old=2298 new=2458 unchanged(skipped)=969 (50.7GB) changed/new=1489
+  UPDATE model (changed files only), match by chunk id:
+  all        chunks=  44720 write=  51.83GB net=  49.35GB | hit= 53.9% (same  53.9%, cross-only  0.0%) net-saved= 55.1% miss= 46.1% | cross-only among non-same= 0.0%
+  UPDATE model, match by uncompressed md5:
+  all        chunks=  44720 write=  51.83GB net=  49.35GB | hit= 53.9% (same  53.9%, cross-only  0.0%) net-saved= 55.1% miss= 46.1% | cross-only among non-same= 0.0%
+  REPAIR model (all new files), match by chunk id:
+  all        chunks=  88336 write= 102.50GB net=  99.58GB | hit= 76.7% (same  76.7%, cross-only  0.0%) net-saved= 77.7% miss= 23.3% | cross-only among non-same= 0.0%
+
+=== 6.5.0 -> 6.7.0 ===
+  files: old=2468 new=2579 unchanged(skipped)=1084 (66.1GB) changed/new=1495
+  UPDATE model (changed files only), match by chunk id:
+  all        chunks=  46121 write=  53.37GB net=  50.66GB | hit= 57.1% (same  57.1%, cross-only  0.1%) net-saved= 58.2% miss= 42.9% | cross-only among non-same= 0.2%
+  UPDATE model, match by uncompressed md5:
+  all        chunks=  46121 write=  53.37GB net=  50.66GB | hit= 57.1% (same  57.1%, cross-only  0.1%) net-saved= 58.2% miss= 42.9% | cross-only among non-same= 0.2%
+  REPAIR model (all new files), match by chunk id:
+  all        chunks= 102928 write= 119.52GB net= 116.20GB | hit= 80.9% (same  80.8%, cross-only  0.0%) net-saved= 81.8% miss= 19.1% | cross-only among non-same= 0.2%
+
+=== 6.7.0 -> 7.2.0 ===
+  files: old=2579 new=2795 unchanged(skipped)=1285 (73.6GB) changed/new=1510
+  UPDATE model (changed files only), match by chunk id:
+  all        chunks=  53592 write=  62.24GB net=  58.83GB | hit= 45.5% (same  45.5%, cross-only  0.0%) net-saved= 46.9% miss= 54.5% | cross-only among non-same= 0.0%
+  UPDATE model, match by uncompressed md5:
+  all        chunks=  53592 write=  62.24GB net=  58.83GB | hit= 45.5% (same  45.5%, cross-only  0.0%) net-saved= 46.9% miss= 54.5% | cross-only among non-same= 0.0%
+  REPAIR model (all new files), match by chunk id:
+  all        chunks= 116920 write= 135.83GB net= 131.90GB | hit= 75.0% (same  75.0%, cross-only  0.0%) net-saved= 76.3% miss= 25.0% | cross-only among non-same= 0.0%
+
+=== 6.0.0 -> 7.2.0 ===
+  files: old=2298 new=2795 unchanged(skipped)=631 (36.3GB) changed/new=2164
+  UPDATE model (changed files only), match by chunk id:
+  all        chunks=  85648 write=  99.52GB net=  95.89GB | hit= 26.9% (same  26.4%, cross-only  0.5%) net-saved= 27.5% miss= 73.1% | cross-only among non-same= 0.6%
+  UPDATE model, match by uncompressed md5:
+  all        chunks=  85648 write=  99.52GB net=  95.89GB | hit= 26.9% (same  26.4%, cross-only  0.5%) net-saved= 27.5% miss= 73.1% | cross-only among non-same= 0.6%
+  REPAIR model (all new files), match by chunk id:
+  all        chunks= 116920 write= 135.83GB net= 131.90GB | hit= 46.4% (same  46.1%, cross-only  0.3%) net-saved= 47.3% miss= 53.6% | cross-only among non-same= 0.6%
+
+=== 5.7.0 -> 7.2.0 ===
+  files: old=2178 new=2795 unchanged(skipped)=603 (32.9GB) changed/new=2192
+  UPDATE model (changed files only), match by chunk id:
+  all        chunks=  88539 write= 102.88GB net=  99.22GB | hit= 23.2% (same  22.8%, cross-only  0.4%) net-saved= 23.8% miss= 76.8% | cross-only among non-same= 0.6%
+  UPDATE model, match by uncompressed md5:
+  all        chunks=  88539 write= 102.88GB net=  99.22GB | hit= 23.2% (same  22.8%, cross-only  0.4%) net-saved= 23.8% miss= 76.8% | cross-only among non-same= 0.6%
+  REPAIR model (all new files), match by chunk id:
+  all        chunks= 116920 write= 135.83GB net= 131.90GB | hit= 41.8% (same  41.5%, cross-only  0.3%) net-saved= 42.7% miss= 58.2% | cross-only among non-same= 0.6%
