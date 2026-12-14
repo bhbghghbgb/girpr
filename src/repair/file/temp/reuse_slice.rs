@@ -74,9 +74,10 @@ fn capture_slice<R: Read + Seek>(
 /// verify, so the caller falls back to downloading.
 ///
 /// V1-SIMPLIFICATION (S2, see `docs/girpr/machine-contracts.md`,
-/// deliberate simplifications): same-file-only reuse. Starward maps each
-/// chunk to any local file via `OriginalFileFullPath/Offset` (cross-file dedup);
-/// we only reuse slices from the same path, which covers ~all GI wins at a
+/// deliberate simplifications): same-file-only reuse. Starward also matches
+/// chunks only within the same path: the local version's manifest entry for
+/// that file is joined by uncompressed MD5 into `OriginalFileFullPath/Offset`.
+/// We reuse slices from the same path, which covers ~all GI wins at a
 /// fraction of the bookkeeping.
 /// Starward parity (pinned checkout): `GameInstallFile.FromSophonChunkFile` in
 /// `reference-projects/Starward/src/Starward.RPC/GameInstall/GameInstallFile.cs`,
