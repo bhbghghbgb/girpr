@@ -1,0 +1,15 @@
+[package]
+name = "girpr-hdiffpatch"
+version.workspace = true
+edition.workspace = true
+description = "Streaming HDIFF13 patch applier (raw sections only): a pure-Rust port of the HDIFF13 single-file format from sisong/HDiffPatch (MIT)"
+license = "MIT"
+
+[lib]
+name = "girpr_hdiffpatch"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
