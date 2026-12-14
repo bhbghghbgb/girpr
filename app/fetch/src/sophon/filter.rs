@@ -15,14 +15,20 @@
 //!
 //! Girpr deviations around that rule, all deliberate:
 //!
-//! - no categories (absent or `[]` on the branch package) falls back to
-//!   the pre-category heuristic below, verbatim, with one `warn!` per
-//!   selection call;
+//! - no categories (absent, `null`, or `[]` on the branch package — all
+//!   three collapse to empty in the DTO) falls back to the pre-category
+//!   heuristic below, verbatim, with one `warn!` per selection call.
+//!   Upstream parses `null` fine (a non-nullable `List` under STJ
+//!   defaults) and then throws a `NullReferenceException` in
+//!   `GetMatchedCategoryIds` (`foreach package.Categories`,
+//!   `item.Scenarios.Contains`, no null guards) — a crash unlikely to
+//!   be intended, deviated from deliberately. This top-level `null`
+//!   tolerance supersedes the earlier parse-error decision (2026-12-15);
 //! - categories present but selecting nothing, or no RESOURCE manifest,
 //!   is a hard error instead of a silent zero plan;
 //! - a category whose `scenarios` is null or empty reads as FULL (a
-//!   girpr-side tolerance inside the category; upstream's null handling
-//!   is on the scenario parameter, not the entry list);
+//!   girpr-side tolerance inside the category, unchanged; upstream's
+//!   null handling is on the scenario parameter, not the entry list);
 //! - a chunk build with no manifests at all is an error, while a patch
 //!   build with none is an empty success;
 //! - selected entries are deduplicated by [`ManifestIdentity`], first
@@ -74,11 +80,12 @@ fn keep_manifest(field: &str, category_id: &str, ignore: &HashSet<String>) -> bo
 /// same field, say — is a distinct manifest and stays selected.
 type ManifestIdentity<'a> = (&'a str, &'a str, &'a str, &'a str, &'a str, &'a str);
 
-/// The fallback selection (categories absent or empty): today's heuristic
-/// verbatim over either manifest family — keep pass, then the audio
-/// re-add pass that bypasses the ignore set. One seen-set is shared by
-/// both passes, so a manifest is pushed once, at its first occurrence,
-/// and the result order is keep-pass order followed by audio-only picks.
+/// The fallback selection (categories absent, null-collapsed, or empty):
+/// today's heuristic verbatim over either manifest family — keep pass,
+/// then the audio re-add pass that bypasses the ignore set. One seen-set
+/// is shared by both passes, so a manifest is pushed once, at its first
+/// occurrence, and the result order is keep-pass order followed by
+/// audio-only picks.
 fn select_by_fallback<'a, T>(
     manifests: &'a [T],
     key: impl Fn(&'a T) -> (&'a str, &'a str, ManifestIdentity<'a>),
@@ -404,20 +411,27 @@ mod tests {
         assert_eq!(chunk_fields(&sel), vec!["game", "en-us"]);
     }
 
-    /// Absent categories collapse (in the DTO) to the same empty list as
-    /// an explicit `[]`, and both drive the identical fallback.
+    /// Absent categories, an explicit `[]`, and a `null` list all collapse
+    /// (in the DTO) to the same empty list, and all drive the identical
+    /// fallback.
     #[test]
-    fn absent_and_empty_categories_both_use_the_fallback_heuristic() {
+    fn absent_empty_and_null_categories_all_use_the_fallback_heuristic() {
         let build = chunk_build(vec![meta("game"), meta("en-us"), meta("ja-jp")]);
         let audio: HashSet<AudioCode> = [AudioCode::EN_US].into_iter().collect();
         let ignore = HashSet::new();
         let absent_pkg = GameBranchPackage::default();
         assert!(absent_pkg.categories.is_empty());
+        let null_pkg: GameBranchPackage =
+            serde_json::from_str(r#"{"categories":null}"#).expect("null categories parse");
+        assert!(null_pkg.categories.is_empty());
         let from_absent =
             select_manifests(&build, &absent_pkg.categories, &audio, &ignore).expect("fallback");
         let from_empty = select_manifests(&build, &[], &audio, &ignore).expect("fallback");
+        let from_null =
+            select_manifests(&build, &null_pkg.categories, &audio, &ignore).expect("fallback");
         assert_eq!(chunk_fields(&from_absent), vec!["game", "en-us"]);
         assert_eq!(chunk_fields(&from_empty), vec!["game", "en-us"]);
+        assert_eq!(chunk_fields(&from_null), vec!["game", "en-us"]);
     }
 
     /// The fallback is today's heuristic verbatim, including the audio

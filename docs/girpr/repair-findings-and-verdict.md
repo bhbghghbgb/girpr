@@ -124,11 +124,22 @@ should be read as an upstream-head claim.
   `MatchingField` values) and is passed by the install-path overloads the steps
   use; the no-install-path overloads pass no excludes. Same rule for patch
   manifests (`GetSophonPatchItemsAsync`, lines 245-272). Girpr deviations,
-  deliberate: no categories (absent/empty) falls back to its former heuristic with
-  one warning; categories present but selecting nothing, or no RESOURCE manifest,
+  deliberate: no categories (null/absent/`[]` all collapse to empty in the DTO)
+  falls back to its former heuristic with one warning per selection call;
+  categories present but selecting nothing, or no RESOURCE manifest,
   is a hard error rather than a silent zero plan; and a null/empty *entry*
   scenario list reads as FULL (upstream's null handling is on the scenario
-  parameter, not the entry list)
+  parameter, not the entry list). The top-level `categories: null` collapse to
+  empty (hence the fallback) is a deviation from upstream, which parses `null`
+  fine — `Categories` is a non-nullable `List<GameBranchPackageCategory>`
+  ([Starward@ae5fcf9…:70](https://github.com/Scighost/Starward/blob/ae5fcf9759289d86950ec486cf0daeb9a73616cc/src/Starward.Core/HoYoPlay/GameBranch.cs#L70)) —
+  then throws a `NullReferenceException` in `GetMatchedCategoryIds`, whose
+  `foreach package.Categories` ([Starward@ae5fcf9…:343](https://github.com/Scighost/Starward/blob/ae5fcf9759289d86950ec486cf0daeb9a73616cc/src/Starward.GameInstall/GameConfigService.cs#L343))
+  and `item.Scenarios.Contains(…)` ([Starward@ae5fcf9…:345](https://github.com/Scighost/Starward/blob/ae5fcf9759289d86950ec486cf0daeb9a73616cc/src/Starward.GameInstall/GameConfigService.cs#L345))
+  have no null guards; that crash is unlikely to be intended behaviour. This
+  supersedes the earlier decision (2026-12-15) that an explicit top-level
+  `null` stays a loud parse error; the inner `scenarios` null→FULL tolerance
+  is unchanged
   ([Starward@ae5fcf9…:336](https://github.com/Scighost/Starward/blob/ae5fcf9759289d86950ec486cf0daeb9a73616cc/src/Starward.GameInstall/GameConfigService.cs#L336), [Starward@ae5fcf9…:305](https://github.com/Scighost/Starward/blob/ae5fcf9759289d86950ec486cf0daeb9a73616cc/src/Starward.GameInstall/GameConfigService.cs#L305), [Starward@ae5fcf9…:366](https://github.com/Scighost/Starward/blob/ae5fcf9759289d86950ec486cf0daeb9a73616cc/src/Starward.GameInstall/GameConfigService.cs#L366)).
 - Legacy fallback: the FILE/LDIFF package steps remain on the Starward side — the
   runner picks the `Package*Step`s when the download mode is not chunk mode

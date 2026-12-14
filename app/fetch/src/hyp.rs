@@ -147,6 +147,17 @@ pub struct GameBranch {
     pub pre_download: Option<GameBranchPackage>,
 }
 
+/// Deserialize a list field that reads a JSON `null` exactly like an
+/// absent list: `null` maps to the empty `Vec` (see the `categories`
+/// field of [`GameBranchPackage`] for why only that field forgives it).
+fn deserialize_null_as_empty<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Option::<Vec<T>>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct GameBranchPackage {
     #[serde(default)]
@@ -160,11 +171,21 @@ pub struct GameBranchPackage {
     #[serde(default)]
     pub diff_tags: Vec<String>,
     /// The package's manifest categories, when the branch payload carries
-    /// them. An absent or empty list collapses to empty here (the manifest
-    /// selection fallback trigger, see `sophon::filter`); an explicit JSON
-    /// `null` stays a loud parse error, because the field is a plain
-    /// `Vec`, not an `Option`.
-    #[serde(default)]
+    /// them. A JSON `null`, an absent field, and `[]` all collapse to the
+    /// empty list here (the manifest selection fallback trigger, see
+    /// `sophon::filter`): `null` is forgiven for this field only. That
+    /// supersedes the earlier parse-error decision (2026-12-15).
+    /// Upstream parses `null` fine (a non-nullable `List` under STJ
+    /// defaults) and then throws a `NullReferenceException` in
+    /// `GetMatchedCategoryIds` (`foreach package.Categories`,
+    /// `item.Scenarios.Contains`, no null guards) — a crash unlikely to
+    /// be intended, deviated from deliberately. Starward
+    /// `GameBranch.GameBranchPackage.Categories` in
+    /// `reference-projects/Starward/src/Starward.Core/HoYoPlay/GameBranch.cs`
+    /// and `GameConfigService.GetMatchedCategoryIds` in
+    /// `reference-projects/Starward/src/Starward.GameInstall/GameConfigService.cs`
+    /// @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`.
+    #[serde(default, deserialize_with = "deserialize_null_as_empty")]
     pub categories: Vec<GameBranchCategory>,
 }
 
@@ -174,8 +195,9 @@ pub struct GameBranchPackage {
 ///
 /// `scenarios` is an `Option` *inside* the category: upstream carries a
 /// list, and girpr deliberately tolerates a JSON `null` or an absent list
-/// inside one category (both read as the FULL scenario in the selection),
-/// without making a top-level `categories: null` forgiving.
+/// inside one category (both read as the FULL scenario in the selection).
+/// That inner tolerance is unchanged; the top-level `categories: null`
+/// collapse lives on [`GameBranchPackage::categories`].
 ///
 /// Shape and wire const spellings: `GameBranchPackageCategory` and
 /// `CategoryType` / `CategoryScenario` in
@@ -1969,32 +1991,33 @@ mod tests {
         assert_eq!(meta.manifest_download.url_prefix, "https://manifest/");
     }
 
-    /// `categories` absent and `categories: []` both collapse to the empty
+    /// `categories` absent, `[]`, and `null` all collapse to the empty
     /// list — the manifest-selection fallback trigger — while the field
-    /// stays forgiving for every other absent key on the package.
-    fn branch_categories_absent_and_empty_collapse_to_empty() {
+    /// stays forgiving for every other absent key on the package. The
+    /// `null` collapse supersedes the earlier parse-error decision
+    /// (2026-12-15); `null` is forgiven nowhere else, so an inner
+    /// `category_id: null` still fails to parse.
+    fn branch_categories_absent_empty_and_null_collapse_to_empty() {
         let absent: GameBranchPackage =
             serde_json::from_str(r#"{"package_id":"p","branch":"main"}"#).unwrap();
-        assert!(absent.categories.is_empty());
+        assert!(absent.categories.is_empty(), "absent categories");
         let empty: GameBranchPackage =
             serde_json::from_str(r#"{"package_id":"p","categories":[]}"#).unwrap();
-        assert!(empty.categories.is_empty());
-    }
-
-    /// An explicit `categories: null` is a loud parse error, not the
-    /// fallback: the field is a plain `Vec`, so a server payload change
-    /// that nulls the list cannot silently plan zero manifests.
-    fn branch_categories_null_is_a_parse_error() {
+        assert!(empty.categories.is_empty(), "empty categories");
+        let null: GameBranchPackage =
+            serde_json::from_str(r#"{"package_id":"p","categories":null}"#).unwrap();
+        assert!(null.categories.is_empty(), "null categories");
         assert!(
-            serde_json::from_str::<GameBranchPackage>(r#"{"categories":null}"#).is_err(),
-            "top-level categories null must stay a parse error"
+            serde_json::from_str::<GameBranchPackage>(r#"{"categories":[{"category_id":null}]}"#)
+                .is_err(),
+            "only the top-level categories null is forgiven"
         );
     }
 
     /// Inside one category, `scenarios: null` and an absent list are
     /// tolerated as `None`, and `[]` stays an explicit empty list; the
-    /// selection reads all three as FULL. The tolerance is girpr-side,
-    /// inside the category only.
+    /// selection reads all three as FULL. The tolerance is girpr-side
+    /// and unchanged by the top-level `categories: null` collapse.
     fn branch_category_scenarios_null_is_tolerated_inside_a_category() {
         let null_scenarios: GameBranchPackage = serde_json::from_str(
             r#"{"categories":[{"category_id":"1","matching_field":"game","type":"CATEGORY_TYPE_RESOURCE","scenarios":null}]}"#,
@@ -2279,12 +2302,8 @@ mod tests {
             patch_build_deserialises_string_sizes_and_ignores_unused_keys,
         );
         check_case(
-            "branch_categories_absent_and_empty_collapse_to_empty",
-            branch_categories_absent_and_empty_collapse_to_empty,
-        );
-        check_case(
-            "branch_categories_null_is_a_parse_error",
-            branch_categories_null_is_a_parse_error,
+            "branch_categories_absent_empty_and_null_collapse_to_empty",
+            branch_categories_absent_empty_and_null_collapse_to_empty,
         );
         check_case(
             "branch_category_scenarios_null_is_tolerated_inside_a_category",

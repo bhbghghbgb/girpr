@@ -158,6 +158,20 @@ anyway, and what research (if any) remains.
   entry list. If they do, girpr and upstream diverge by design
   here and the tolerance should be recorded as a deliberate
   deviation in the owning doc, not discovered later.
+- **Superseding deviation (2026-12-15, user decision):** the
+  top-level `categories: null` parse-error clause above is retired.
+  A top-level `categories: null` now parses as the empty list —
+  exactly like absent/`[]` — and so drives the existing fallback
+  heuristic with its once-per-call `warn!`. Rationale: Starward
+  parses `categories: null` fine (a non-nullable `List` gets `null`
+  under STJ defaults) and then throws a `NullReferenceException` in
+  `GetMatchedCategoryIds` (`foreach package.Categories`,
+  `item.Scenarios.Contains` — no null guards); that crash is
+  unlikely to be intended behaviour and is probably fixed upstream,
+  whereas girpr deviates deliberately: `null` == absent/`[]` ==
+  fallback (Collapse likewise accepts `null` as "no information").
+  The inner `scenarios: null`→FULL tolerance is unchanged; `null`
+  is forgiven at the top level only.
 
 ### PD4 capture schema v4 residuals
 

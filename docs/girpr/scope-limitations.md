@@ -862,8 +862,9 @@ named below exists in `--help`.
 - **`--manifest-field <NAME>` (repeatable).** `sophon::select_manifests`
   returns the category-matched manifests — the game/resource manifests plus one
   per selected audio language, each carrying many further file entries (heuristic
-  fallback only when the branch package carries no categories; a present-but-faulty
-  category set is a hard error instead); languages are chosen with `--audio`.
+  fallback only when the branch package carries no categories (absent, `null`,
+  or `[]` — all collapse to empty); a present-but-faulty category set is a
+  hard error instead); languages are chosen with `--audio`.
   Capping to the game manifests would cut fetch and parse cost when the audio manifests cannot hold
   the file under test. Low value — `--audio none` plus `--audio en-us` already
   spans it — and it would add another way to say "which manifests", so it
