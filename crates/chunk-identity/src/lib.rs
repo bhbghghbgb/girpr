@@ -116,7 +116,7 @@ mod tests {
             offset: 0,
             compressed_size: size + 1,
             uncompressed_size: size,
-            unknown_field6: 0,
+            unknown: 0,
             compressed_md5: "compressed".into(),
         }
     }

@@ -783,7 +783,7 @@ mod tests {
         uncompressed_size: i64,
         md5_compressed: String,
         md5_uncompressed: String,
-        unknown_field6: i64,
+        unknown: i64,
     }
 
     fn decode_fixture() -> Decode {
@@ -797,7 +797,7 @@ mod tests {
                         uncompressed_size: (i as i64) * 7919 + c as i64,
                         md5_compressed: format!("{:032x}", (i as u64) * 31 + c),
                         md5_uncompressed: format!("{:032x}", (i as u64) * 17 + c),
-                        unknown_field6: c as i64,
+                        unknown: c as i64,
                     })
                     .collect(),
                 is_folder: i % 17 == 0,

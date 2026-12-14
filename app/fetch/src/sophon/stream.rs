@@ -60,8 +60,8 @@ pub async fn fetch_manifest(
             let m = SophonChunkManifest::decode(raw).context("protobuf decode manifest")?;
             ensure_chunk_manifest_decoded_counts(&m)?;
             let (files, chunks): (usize, usize) = (
-                m.chuncks.len(),
-                m.chuncks.iter().map(|f| f.chunks.len()).sum(),
+                m.chunk_files.len(),
+                m.chunk_files.iter().map(|f| f.chunks.len()).sum(),
             );
             tracing::debug!(
                 manifest = %id,
@@ -71,7 +71,7 @@ pub async fn fetch_manifest(
                 attempt,
                 "manifest parsed"
             );
-            Ok(m.chuncks)
+            Ok(m.chunk_files)
         },
     )
     .await
@@ -340,9 +340,9 @@ pub(crate) fn ensure_patch_manifest_decoded_counts(
     manifest: &girpr_proto::SophonPatchManifest,
 ) -> Result<()> {
     let mut entries = manifest
-        .patches
+        .patch_files
         .iter()
-        .map(|f| f.patches.len().saturating_add(1))
+        .map(|f| f.diffs.len().saturating_add(1))
         .fold(0usize, usize::saturating_add);
     for tag in &manifest.delete_tags {
         entries = entries.saturating_add(1);
@@ -2025,7 +2025,7 @@ mod tests {
     #[tokio::test]
     async fn the_streamed_manifest_parses_like_the_buffered_one() {
         let manifest = SophonChunkManifest {
-            chuncks: vec![SophonChunkFile {
+            chunk_files: vec![SophonChunkFile {
                 file: "a/b.dat".into(),
                 chunks: vec![SophonChunk {
                     id: "abc".into(),
@@ -2033,10 +2033,10 @@ mod tests {
                     offset: 0,
                     compressed_size: 10,
                     uncompressed_size: 20,
-                    unknown_field6: 0,
+                    unknown: 0,
                     compressed_md5: "x".into(),
                 }],
-                is_folder: false,
+                r#type: 0,
                 size: 20,
                 md5: "d41d8cd98f00b204e9800998ecf8427e".into(),
             }],

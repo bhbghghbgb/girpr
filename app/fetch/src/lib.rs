@@ -11,8 +11,8 @@
 //! depends only on leaf crates, so the facade, the repair-plan leaf and
 //! the test fixtures consume it directly.
 //!
-//! The wire types stay in `girpr-proto` and the field spellings (`chuncks`,
-//! opaque tag 6) are unchanged. Nothing about the report plane lives here;
+//! The wire types stay in `girpr-proto` and its field spellings follow
+//! upstream (`chunk_files`, opaque tag 6 `unknown`). Nothing about the report plane lives here;
 //! the begin report borrows scalar provenance values from its caller.
 
 pub mod bounded;

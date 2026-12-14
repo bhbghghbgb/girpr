@@ -132,11 +132,11 @@ For each wanted manifest in latest build (filter: drop `matching_field ∈ ignor
    The reported size is a **hint, not a promise**: it is a raw number out of the API's JSON
    and nothing has checked it, so it only ever sizes the buffer (clamped). A blob bigger than
    the hint grows the buffer; a wrong number cannot ask for an impossible allocation.
-4. Protobuf-decode `SophonChunkManifest{chuncks: [{file, chunks:[{id,uncompressed_md5,offset,
-   compressed_size,uncompressed_size,unknown_field6:int64=6,compressed_md5=7}], is_folder, size, md5}]}`
-   (`chuncks` is upstream's misspelling and the local field name; keep opaque field 6;
-   `compressed_md5` is tag 7).
-   Drop `is_folder` entries from the work list (create dirs on demand instead).
+4. Protobuf-decode `SophonChunkManifest{chunk_files: [{file, chunks:[{id,uncompressed_md5,offset,
+   compressed_size,uncompressed_size,unknown:uint64=6,compressed_md5=7}], type, size, md5}]}`
+   (upstream field spellings, kept verbatim locally; keep opaque field 6 `unknown`;
+   `compressed_md5` is tag 7; `type` is `0` for a file, `0x40` for a folder).
+   Drop folder (`type == 0x40`) entries from the work list (create dirs on demand instead).
 5. Same for the local build if present (used only for chunk reuse, §Step 4). Cache manifests outside
    `game_dir` (e.g. system temp keyed by manifest id) or keep in memory; never store in `game_dir`.
 

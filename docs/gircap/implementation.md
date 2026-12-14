@@ -256,7 +256,7 @@ nobody mistakes them for tidying.
 | | why |
 |---|---|
 | Renaming, renumbering or removing **A1–A23** | the vocabulary is spec'd at [the spec's invariants section](spec.md#6-invariants-asserted-in-verifyselfcheckjson). The ids are a published contract: `girpr`'s `artifact_repair_bridge` and any recorded bundle refer to them. |
-| Changing `SCHEMA_VERSION` or any document's required fields | [`artifact-schema.md`](artifact-schema.md); a reader must reject an unknown value rather than guess. |
+| Changing `SCHEMA_VERSION` or any document's required fields | [`artifact-schema.md`](artifact-schema.md); a reader must reject an unknown value rather than guess. The current version is 4 (upstream manifest field spellings; a version 3 bundle is refused — recapture). |
 | Any dependency on `girpr`, or a `Command` against its binary | the independence invariant, spec §2. A grep over `tools/capture/src/` must keep returning doc comments only. |
 | Turning on `clippy::pedantic` crate-wide | Enabling pedantic in one commit rewrites the whole crate. If wanted, adopt lint groups one at a time. |
 | Release-profile tuning (LTO, `codegen-units`, `panic=abort`) | untested for a tool whose output *is* a fixture, and the perf headroom is in the algorithms, not in codegen. |

@@ -396,7 +396,7 @@ mod tests {
             offset,
             compressed_size: raw.len() as i64,
             uncompressed_size: len as i64,
-            unknown_field6: 0,
+            unknown: 0,
             compressed_md5: hash::md5_hex(&raw),
         }
     }
@@ -415,7 +415,7 @@ mod tests {
         SophonChunkFile {
             file: path.into(),
             chunks,
-            is_folder: false,
+            r#type: 0,
             size: bytes.len() as i64,
             md5: hash::md5_hex(&bytes),
         }

@@ -5,7 +5,7 @@
 //! cannot rebuild it, and a fetch edit cannot rebuild the facade on its way
 //! through here. (A root-package test would link the facade implicitly even
 //! when it names only fetch types.) It also exercises the two spellings the
-//! fetch crate owns — `chuncks` on the wire and the opaque tag 6 — through the
+//! fetch crate owns — `chunk_files` on the wire and the opaque tag 6 — through the
 //! fetch-side decode boundary.
 
 use girpr_fetch::sophon::stream::join_url;
@@ -22,7 +22,7 @@ fn the_fetch_crate_is_consumable_without_the_repair_facade() {
     );
 
     let manifest = SophonChunkManifest {
-        chuncks: vec![SophonChunkFile {
+        chunk_files: vec![SophonChunkFile {
             file: "a/b.dat".into(),
             chunks: vec![SophonChunk {
                 id: "chunk".into(),
@@ -30,15 +30,15 @@ fn the_fetch_crate_is_consumable_without_the_repair_facade() {
                 offset: 0,
                 compressed_size: 0,
                 uncompressed_size: 0,
-                unknown_field6: 150,
+                unknown: 150,
                 compressed_md5: String::new(),
             }],
-            is_folder: false,
+            r#type: 0,
             size: 0,
             md5: String::new(),
         }],
     };
     let bytes = manifest.encode_to_vec();
     let back = SophonChunkManifest::decode(bytes.as_slice()).expect("decode");
-    assert_eq!(back.chuncks[0].chunks[0].unknown_field6, 150);
+    assert_eq!(back.chunk_files[0].chunks[0].unknown, 150);
 }

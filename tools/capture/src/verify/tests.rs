@@ -1036,7 +1036,7 @@ fn a_self_consistent_plan_fails_when_the_index_names_another_patch() {
             offset: 0,
             compressed_size: 7,
             uncompressed_size: 1,
-            unknown_field6: 0,
+            unknown: 0,
             compressed_md5: "33".repeat(16),
         }),
         referenced_by: vec![Reference {
@@ -1100,7 +1100,7 @@ fn plan_index_fixture() -> (crate::assemble::PatchMap, ChunkIndex) {
             offset,
             compressed_size: raw.len() as i64,
             uncompressed_size: len as i64,
-            unknown_field6: 0,
+            unknown: 0,
             compressed_md5: hash::md5_hex(&raw),
         };
         (c, raw)
@@ -1397,7 +1397,7 @@ fn a_blob_indexed_but_not_stored_is_red_rather_than_skipped() {
         offset: 0,
         compressed_size: 10,
         uncompressed_size: 100,
-        unknown_field6: 0,
+        unknown: 0,
         compressed_md5: "1".repeat(32),
     });
     assert!(props.stored_path.is_none());
@@ -1435,7 +1435,7 @@ fn a_blob_whose_bytes_were_altered_turns_its_row_red() {
         offset: 0,
         compressed_size: raw.len() as i64,
         uncompressed_size: 64,
-        unknown_field6: 0,
+        unknown: 0,
         compressed_md5: hash::md5_hex(&raw),
     };
     let mut props = crate::blobs::props::BlobProps::measure(&raw, &chunk).unwrap();

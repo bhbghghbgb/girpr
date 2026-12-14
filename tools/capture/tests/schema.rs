@@ -372,7 +372,7 @@ fn the_chunk_index_key_set_is_the_documented_one(b: &Path) {
             "sha256_compressed",
             "stored_path",
             "uncompressed_size",
-            "unknown_field6",
+            "unknown",
             "verified",
         ],
         "a blob entry's keys"

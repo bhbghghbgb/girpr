@@ -1,9 +1,10 @@
 //! The manifest protobuf.
 //!
-//! **M3.** The spelling of the repeated field is upstream's and is kept so the
-//! wire type round-trips: renaming it would make this a lossy transform rather
-//! than a decode. Field 6 is named for what is observable about it — it is an
-//! `int64` on the wire — and preserved rather than guessed at.
+//! **M3.** The field spellings are upstream's (`chunk_files`, `type`,
+//! `unknown`) and are kept so the wire type round-trips: renaming one would
+//! make this a lossy transform rather than a decode, and would silently
+//! rename the dump's keys. Field 6 (`unknown`, a `uint64`) is preserved
+//! verbatim rather than guessed at.
 //!
 //! `Serialize` sits alongside `prost::Message` so the full decode can be dumped
 //! without a second struct to keep in step. The field names *are* the dump's key
@@ -57,7 +58,7 @@ pub trait SophonChunkFileExt {
 
 impl SophonChunkFileExt for SophonChunkFile {
     fn is_folder_entry(&self) -> bool {
-        self.is_folder
+        self.is_folder()
     }
 
     fn chunk_bytes(&self) -> i64 {
@@ -183,7 +184,7 @@ pub trait SophonChunkManifestExt {
 
 impl SophonChunkManifestExt for SophonChunkManifest {
     fn normalise(&mut self) {
-        for e in &mut self.chuncks {
+        for e in &mut self.chunk_files {
             e.normalise();
         }
     }
@@ -196,7 +197,7 @@ mod tests {
 
     fn sample() -> SophonChunkManifest {
         SophonChunkManifest {
-            chuncks: vec![SophonChunkFile {
+            chunk_files: vec![SophonChunkFile {
                 file: "GenshinImpact_Data/Plugins/HoYoChannel.dll".into(),
                 chunks: vec![
                     SophonChunk {
@@ -205,7 +206,7 @@ mod tests {
                         offset: 0,
                         compressed_size: 259_795,
                         uncompressed_size: 690_719,
-                        unknown_field6: 8_640_275_792_690_937_856,
+                        unknown: 8_640_275_792_690_937_856,
                         compressed_md5: "06ba73bb".into(),
                     },
                     SophonChunk {
@@ -214,11 +215,11 @@ mod tests {
                         offset: 690_719,
                         compressed_size: 638_614,
                         uncompressed_size: 1_626_019,
-                        unknown_field6: 5_814_299_429_820_432_384,
+                        unknown: 5_814_299_429_820_432_384,
                         compressed_md5: "79f1d319".into(),
                     },
                 ],
-                is_folder: false,
+                r#type: 0,
                 size: 2_340_264,
                 md5: "d992a789".into(),
             }],
@@ -231,16 +232,16 @@ mod tests {
     #[test]
     fn normalising_lowercases_digests_and_leaves_lower_case_untouched() {
         let mut m = sample();
-        m.chuncks[0].md5 = "D992A789".into();
-        m.chuncks[0].chunks[0].uncompressed_md5 = "DE1CFE6927DACBC58D2D55A0B45EA0F3".into();
-        m.chuncks[0].chunks[0].compressed_md5 = "06BA73BB".into();
+        m.chunk_files[0].md5 = "D992A789".into();
+        m.chunk_files[0].chunks[0].uncompressed_md5 = "DE1CFE6927DACBC58D2D55A0B45EA0F3".into();
+        m.chunk_files[0].chunks[0].compressed_md5 = "06BA73BB".into();
         m.normalise();
-        assert_eq!(m.chuncks[0].md5, "d992a789");
+        assert_eq!(m.chunk_files[0].md5, "d992a789");
         assert_eq!(
-            m.chuncks[0].chunks[0].uncompressed_md5,
+            m.chunk_files[0].chunks[0].uncompressed_md5,
             "de1cfe6927dacbc58d2d55a0b45ea0f3"
         );
-        assert_eq!(m.chuncks[0].chunks[0].compressed_md5, "06ba73bb");
+        assert_eq!(m.chunk_files[0].chunks[0].compressed_md5, "06ba73bb");
 
         // The live manifests spell their digests in lower case already; a
         // normalise of one must leave it byte-for-byte equal.
@@ -264,65 +265,67 @@ mod tests {
     #[test]
     fn a_file_entry_with_no_chunks_decodes_to_a_zero_length_entry() {
         let want = SophonChunkManifest {
-            chuncks: vec![SophonChunkFile {
+            chunk_files: vec![SophonChunkFile {
                 file: "GenshinImpact_Data/monoBleedingEdge/Runtime/DefaultResources/empty".into(),
                 chunks: vec![],
-                is_folder: false,
+                r#type: 0,
                 size: 0,
                 md5: "d41d8cd98f00b204e9800998ecf8427e".into(),
             }],
         };
         let got = SophonChunkManifest::decode(want.encode_to_vec().as_slice()).expect("decodes");
-        assert_eq!(got.chuncks.len(), 1);
-        assert!(got.chuncks[0].chunks.is_empty());
-        assert_eq!(got.chuncks[0].size, 0);
-        assert_eq!(got.chuncks[0].chunk_bytes(), 0);
+        assert_eq!(got.chunk_files.len(), 1);
+        assert!(got.chunk_files[0].chunks.is_empty());
+        assert_eq!(got.chunk_files[0].size, 0);
+        assert_eq!(got.chunk_files[0].chunk_bytes(), 0);
         assert_eq!(
-            got.chuncks[0].covered_end(),
+            got.chunk_files[0].covered_end(),
             0,
             "an empty file covers nothing"
         );
-        assert_eq!(got.chuncks[0].md5, "d41d8cd98f00b204e9800998ecf8427e");
+        assert_eq!(got.chunk_files[0].md5, "d41d8cd98f00b204e9800998ecf8427e");
     }
 
-    /// The Manifest structure section of `docs/gircap/spec.md` records zero `is_folder` entries in the live manifests, and says
+    /// The Manifest structure section of `docs/gircap/spec.md` records zero folder (`type: 0x40`) entries in the live manifests, and says
     /// a violation must be *recorded* rather than fatal. So the entry has to
     /// decode and be identifiable, not be rejected.
     #[test]
     fn a_folder_entry_decodes_and_is_distinguishable() {
         let want = SophonChunkManifest {
-            chuncks: vec![
+            chunk_files: vec![
                 SophonChunkFile {
                     file: "GenshinImpact_Data/StreamingAssets".into(),
                     chunks: vec![],
-                    is_folder: true,
+                    r#type: 0x40,
                     size: 0,
                     md5: String::new(),
                 },
                 SophonChunkFile {
                     file: "GenshinImpact_Data/file.bin".into(),
                     chunks: vec![],
-                    is_folder: false,
+                    r#type: 0,
                     size: 1,
                     md5: "x".into(),
                 },
             ],
         };
         let got = SophonChunkManifest::decode(want.encode_to_vec().as_slice()).expect("decodes");
-        assert_eq!(got.chuncks.len(), 2);
-        assert!(got.chuncks[0].is_folder_entry());
-        assert!(!got.chuncks[1].is_folder_entry());
+        assert_eq!(got.chunk_files.len(), 2);
+        assert!(got.chunk_files[0].is_folder_entry());
+        assert!(!got.chunk_files[1].is_folder_entry());
     }
 
     #[test]
     fn an_empty_manifest_decodes_to_no_entries() {
         let got = SophonChunkManifest::decode(
-            SophonChunkManifest { chuncks: vec![] }
-                .encode_to_vec()
-                .as_slice(),
+            SophonChunkManifest {
+                chunk_files: vec![],
+            }
+            .encode_to_vec()
+            .as_slice(),
         )
         .expect("decodes");
-        assert!(got.chuncks.is_empty());
+        assert!(got.chunk_files.is_empty());
     }
 
     /// A truncated frame is a corrupt blob, and saying so is better than a
@@ -341,7 +344,7 @@ mod tests {
             offset: 0,
             compressed_size: 1,
             uncompressed_size: 100,
-            unknown_field6: 0,
+            unknown: 0,
             compressed_md5: "x".into(),
         };
         let mut b = a.clone();
@@ -355,13 +358,10 @@ mod tests {
     #[test]
     fn the_serialized_keys_are_the_documented_ones() {
         let v: serde_json::Value = serde_json::to_value(sample()).unwrap();
-        let f = &v["chuncks"][0];
+        let f = &v["chunk_files"][0];
         let mut file_keys: Vec<&String> = f.as_object().unwrap().keys().collect();
         file_keys.sort();
-        assert_eq!(
-            file_keys,
-            vec!["chunks", "file", "is_folder", "md5", "size"]
-        );
+        assert_eq!(file_keys, vec!["chunks", "file", "md5", "size", "type"]);
         let mut chunk_keys: Vec<&String> = f["chunks"][0].as_object().unwrap().keys().collect();
         chunk_keys.sort();
         assert_eq!(
@@ -373,14 +373,11 @@ mod tests {
                 "offset",
                 "uncompressed_md5",
                 "uncompressed_size",
-                "unknown_field6",
+                "unknown",
             ]
         );
         // Field 6 is preserved verbatim, not dropped for being unknown.
-        assert_eq!(
-            f["chunks"][0]["unknown_field6"],
-            8_640_275_792_690_937_856i64
-        );
+        assert_eq!(f["chunks"][0]["unknown"], 8_640_275_792_690_937_856i64);
     }
 
     /// **K1.** The decode boundary refuses a negative cost or offset with the
@@ -388,8 +385,8 @@ mod tests {
     #[test]
     fn a_negative_manifest_number_is_refused_with_its_chunk_and_value() {
         let mut m = sample();
-        m.chuncks[0].chunks[0].compressed_size = -1;
-        let entry = &m.chuncks[0];
+        m.chunk_files[0].chunks[0].compressed_size = -1;
+        let entry = &m.chunk_files[0];
         let e = entry.validate_arithmetic().unwrap_err().to_string();
         assert!(
             e.contains("chunk 0") && e.contains(&entry.chunks[0].id),
@@ -397,9 +394,12 @@ mod tests {
         );
         assert!(e.contains("compressed_size -1"), "{e}");
 
-        m.chuncks[0].chunks[0].compressed_size = 1;
-        m.chuncks[0].chunks[1].offset = -7;
-        let e = m.chuncks[0].validate_arithmetic().unwrap_err().to_string();
+        m.chunk_files[0].chunks[0].compressed_size = 1;
+        m.chunk_files[0].chunks[1].offset = -7;
+        let e = m.chunk_files[0]
+            .validate_arithmetic()
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("offset -7") && e.contains("chunk 1"), "{e}");
     }
 
@@ -408,14 +408,17 @@ mod tests {
     #[test]
     fn an_unaddable_manifest_offset_is_refused_and_totals_saturate() {
         let mut m = sample();
-        m.chuncks[0].chunks[0].offset = i64::MAX;
-        let e = m.chuncks[0].validate_arithmetic().unwrap_err().to_string();
+        m.chunk_files[0].chunks[0].offset = i64::MAX;
+        let e = m.chunk_files[0]
+            .validate_arithmetic()
+            .unwrap_err()
+            .to_string();
         assert!(
             e.contains(&i64::MAX.to_string()) && e.contains("overflows i64"),
             "{e}"
         );
 
-        let mut huge = m.chuncks[0].clone();
+        let mut huge = m.chunk_files[0].clone();
         huge.chunks[0].uncompressed_size = i64::MAX;
         huge.chunks[1].uncompressed_size = i64::MAX;
         assert_eq!(huge.chunk_bytes(), i64::MAX, "Σ saturates");

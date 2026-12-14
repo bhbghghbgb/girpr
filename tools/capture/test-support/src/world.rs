@@ -372,7 +372,7 @@ impl File {
                     offset: cursor,
                     compressed_size: c.compressed_size,
                     uncompressed_size: size,
-                    unknown_field6: 0,
+                    unknown: 0,
                     compressed_md5: c.compressed_md5.clone(),
                 };
                 // A hostile declaration can make the next start unrepresentable.
@@ -670,12 +670,12 @@ impl World {
             .field(field)
             .ok_or_else(|| format!("{} publishes no manifest for {field}", build.tag))?;
         let pb = gircap::manifest::proto::SophonChunkManifest {
-            chuncks: files
+            chunk_files: files
                 .iter()
                 .map(|f| gircap::manifest::proto::SophonChunkFile {
                     file: f.path.clone(),
                     chunks: f.with_offsets(),
-                    is_folder: false,
+                    r#type: 0,
                     size: f.size(),
                     md5: f.md5(),
                 })

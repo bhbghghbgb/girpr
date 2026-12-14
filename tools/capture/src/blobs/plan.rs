@@ -174,7 +174,7 @@ mod tests {
         SophonChunkFile {
             file: path.into(),
             chunks,
-            is_folder: false,
+            r#type: 0,
             size,
             md5: md5.into(),
         }

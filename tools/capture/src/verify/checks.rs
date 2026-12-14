@@ -875,7 +875,7 @@ mod tests {
             offset: 0,
             compressed_size: raw.len() as i64,
             uncompressed_size: body.len() as i64,
-            unknown_field6: 0,
+            unknown: 0,
             compressed_md5: hash::md5_hex(raw),
         }
     }

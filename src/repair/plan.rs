@@ -1966,7 +1966,7 @@ mod tests {
                 offset: 0,
                 compressed_size: compressed,
                 uncompressed_size: 20,
-                unknown_field6: 0,
+                unknown: 0,
                 compressed_md5: String::new(),
             }
         }

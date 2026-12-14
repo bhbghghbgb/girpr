@@ -45,7 +45,7 @@ fn chunk(seed: u8, len: usize, prefix: u64) -> (SophonChunk, Vec<u8>, Vec<u8>) {
         offset: 0,
         compressed_size: raw.len() as i64,
         uncompressed_size: len as i64,
-        unknown_field6: 0,
+        unknown: 0,
         compressed_md5: hash::md5_hex(&raw),
     };
     (c, body, raw)

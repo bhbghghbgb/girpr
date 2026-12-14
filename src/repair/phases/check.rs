@@ -875,7 +875,7 @@ mod tests {
                     offset: 0,
                     compressed_size: 0,
                     uncompressed_size: 0,
-                    unknown_field6: 0,
+                    unknown: 0,
                     compressed_md5: String::new(),
                 })
                 .collect(),

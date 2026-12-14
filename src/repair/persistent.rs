@@ -402,7 +402,7 @@ pub fn base_md5_entries(per_manifest: &[crate::sophon::FetchedManifest]) -> Vec<
     let mut entries = Vec::new();
     for fetched in per_manifest {
         for f in &fetched.files {
-            if f.is_folder || f.file.is_empty() {
+            if f.is_folder() || f.file.is_empty() {
                 continue;
             }
             if let Ok(rel) = util::clean_rel(&f.file) {
@@ -935,7 +935,7 @@ mod tests {
             SophonChunkFile {
                 file: file.into(),
                 chunks: vec![],
-                is_folder,
+                r#type: if is_folder { 0x40 } else { 0 },
                 size: 1,
                 md5: md5.into(),
             }

@@ -479,7 +479,7 @@ pub fn build_plan(
         let url_prefix: Arc<str> = Arc::from(url_prefix);
         for f in list {
             // Folders are dropped: directories are created on demand instead.
-            if f.is_folder || f.file.is_empty() {
+            if f.is_folder() || f.file.is_empty() {
                 continue;
             }
             // The server chose this path, and every sink below (scan read,
@@ -573,7 +573,7 @@ mod tests {
             offset,
             compressed_size: size,
             uncompressed_size: size,
-            unknown_field6: 0,
+            unknown: 0,
             compressed_md5: String::new(),
         }
     }
@@ -595,7 +595,7 @@ mod tests {
         SophonChunkFile {
             file: rel.into(),
             chunks,
-            is_folder: false,
+            r#type: 0,
             size,
             md5: "m".into(),
         }
@@ -770,7 +770,7 @@ mod tests {
                 chunk("c0", 0, 64),
                 chunk("c1", 64, 64),
             ],
-            is_folder: false,
+            r#type: 0,
             size: 192,
             md5: "m1".into(),
         };
@@ -788,7 +788,7 @@ mod tests {
         let f = SophonChunkFile {
             file: "a.dat".into(),
             chunks: vec![chunk("c0", 0, 64), chunk("empty", 64, 0)],
-            is_folder: false,
+            r#type: 0,
             size: 64,
             md5: "m1".into(),
         };
@@ -809,7 +809,7 @@ mod tests {
         let f = SophonChunkFile {
             file: "a.dat".into(),
             chunks: vec![chunk("c0", 0, 64), chunk("c1", 128, 64)],
-            is_folder: false,
+            r#type: 0,
             size: 192,
             md5: "m1".into(),
         };
@@ -830,21 +830,21 @@ mod tests {
             SophonChunkFile {
                 file: "b.dat".into(),
                 chunks: vec![],
-                is_folder: false,
+                r#type: 0,
                 size: 2,
                 md5: "m2".into(),
             },
             SophonChunkFile {
                 file: "a.dat".into(),
                 chunks: vec![],
-                is_folder: false,
+                r#type: 0,
                 size: 1,
                 md5: "m1".into(),
             },
             SophonChunkFile {
                 file: "drop.dat".into(),
                 chunks: vec![],
-                is_folder: false,
+                r#type: 0,
                 size: 1,
                 md5: "m".into(),
             },
@@ -855,7 +855,7 @@ mod tests {
             SophonChunkFile {
                 file: "Case.Dat".into(),
                 chunks: vec![],
-                is_folder: false,
+                r#type: 0,
                 size: 1,
                 md5: "m".into(),
             },
@@ -942,14 +942,14 @@ mod tests {
         let dup = SophonChunkFile {
             file: "a\\b.dat".into(),
             chunks: vec![],
-            is_folder: false,
+            r#type: 0,
             size: 1,
             md5: "m1".into(),
         };
         let folder = SophonChunkFile {
             file: "dir/".into(),
             chunks: vec![],
-            is_folder: true,
+            r#type: 0x40,
             size: 0,
             md5: String::new(),
         };
@@ -1036,7 +1036,7 @@ mod tests {
             let f = SophonChunkFile {
                 file: bad.into(),
                 chunks: vec![],
-                is_folder: false,
+                r#type: 0,
                 size: 1,
                 md5: "m".into(),
             };
@@ -1061,7 +1061,7 @@ mod tests {
             files.push(SophonChunkFile {
                 file: file.into(),
                 chunks: vec![],
-                is_folder: false,
+                r#type: 0,
                 size: 1,
                 md5: md5.into(),
             });
@@ -1111,7 +1111,7 @@ mod tests {
                 offset: 0,
                 compressed_size: compressed,
                 uncompressed_size: 20,
-                unknown_field6: 0,
+                unknown: 0,
                 compressed_md5: String::new(),
             }
         }
@@ -1161,7 +1161,7 @@ mod tests {
         let f = SophonChunkFile {
             file: "./game/foo.dat".into(),
             chunks: vec![],
-            is_folder: false,
+            r#type: 0,
             size: 1,
             md5: "m".into(),
         };
@@ -1188,14 +1188,14 @@ mod tests {
             SophonChunkFile {
                 file: "game/foo.dat".into(),
                 chunks: vec![],
-                is_folder: false,
+                r#type: 0,
                 size: 1,
                 md5: "m1".into(),
             },
             SophonChunkFile {
                 file: "game/bar.dat".into(),
                 chunks: vec![],
-                is_folder: false,
+                r#type: 0,
                 size: 1,
                 md5: "m2".into(),
             },

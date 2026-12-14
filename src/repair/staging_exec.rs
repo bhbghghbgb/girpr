@@ -509,7 +509,7 @@ mod tests {
                     offset: 0,
                     compressed_size: compressed_len as i64,
                     uncompressed_size: plain.len() as i64,
-                    unknown_field6: 0,
+                    unknown: 0,
                     compressed_md5: String::new(),
                 },
                 url_prefix: Arc::from(prefix),

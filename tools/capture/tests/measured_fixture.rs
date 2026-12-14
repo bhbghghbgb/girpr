@@ -35,7 +35,7 @@ fn chunk(md5: &str, offset: i64, usize_: i64, csize: i64) -> SophonChunk {
         uncompressed_size: usize_,
         // Field 6 is preserved verbatim through a diff it never reads; a value
         // here that a buggy diff could accidentally reinterpret is deliberate.
-        unknown_field6: 8_640_275_792_690_937_856,
+        unknown: 8_640_275_792_690_937_856,
         compressed_md5: md5.to_string(),
     }
 }
@@ -45,7 +45,7 @@ fn file(path: &str, md5: &str, chunks: Vec<SophonChunk>) -> SophonChunkFile {
     SophonChunkFile {
         file: path.into(),
         chunks,
-        is_folder: false,
+        r#type: 0,
         size,
         md5: md5.into(),
     }
@@ -1053,7 +1053,7 @@ mod m6_chunk_store {
             offset,
             compressed_size: compressed,
             uncompressed_size: uncompressed,
-            unknown_field6: 0,
+            unknown: 0,
             compressed_md5: String::new(),
         }
     }
@@ -1063,7 +1063,7 @@ mod m6_chunk_store {
         SophonChunkFile {
             file: path.into(),
             chunks,
-            is_folder: false,
+            r#type: 0,
             size,
             md5: "ff".repeat(16),
         }
@@ -1339,7 +1339,7 @@ mod m7_assembly {
             offset,
             compressed_size: compressed,
             uncompressed_size: len as i64,
-            unknown_field6: 0,
+            unknown: 0,
             compressed_md5: hash::md5_hex(&body),
         }
     }
@@ -1366,7 +1366,7 @@ mod m7_assembly {
         SophonChunkFile {
             file: path.into(),
             chunks,
-            is_folder: false,
+            r#type: 0,
             size,
             md5: hash::md5_hex(&bytes),
         }

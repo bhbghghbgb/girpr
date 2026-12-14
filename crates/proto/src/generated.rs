@@ -21,7 +21,7 @@
 // with `prost-build = "=0.14.6"` (matching the workspace `prost` version in
 // the root `Cargo.toml`) and `protoc-bin-vendored = "=3.3.0"` as its
 // build-dependencies. Build the scratch crate, replace the types below with
-// the `starward.rpc.game_install.rs` it writes under
+// the `starward.game_install.rs` it writes under
 // `target/debug/build/<scratch>-*/out/`, keep this header, run
 // `cargo fmt -p girpr-proto`, and update the expected schema table in
 // `crates/proto/tests/generated_surface.rs` for any schema change — that
@@ -30,17 +30,19 @@
 #[derive(serde::Serialize, Clone, PartialEq, ::prost::Message)]
 pub struct SophonChunkManifest {
     #[prost(message, repeated, tag = "1")]
-    pub chuncks: ::prost::alloc::vec::Vec<SophonChunkFile>,
+    pub chunk_files: ::prost::alloc::vec::Vec<SophonChunkFile>,
 }
 /// Chunk 模式游戏文件
 #[derive(serde::Serialize, Clone, PartialEq, ::prost::Message)]
 pub struct SophonChunkFile {
+    /// 文件路径
     #[prost(string, tag = "1")]
     pub file: ::prost::alloc::string::String,
     #[prost(message, repeated, tag = "2")]
     pub chunks: ::prost::alloc::vec::Vec<SophonChunk>,
-    #[prost(bool, tag = "3")]
-    pub is_folder: bool,
+    /// 0 文件；0x40 文件夹
+    #[prost(int32, tag = "3")]
+    pub r#type: i32,
     #[prost(int64, tag = "4")]
     pub size: i64,
     #[prost(string, tag = "5")]
@@ -59,11 +61,8 @@ pub struct SophonChunk {
     pub compressed_size: i64,
     #[prost(int64, tag = "5")]
     pub uncompressed_size: i64,
-    /// FROZEN PIN: upstream calls this `unknown`; the full-decode dump's serde
-    /// key and the Rust field consumers use is `unknown_field6`. Tag and type
-    /// are unchanged, so the wire bytes are unchanged — only the name differs.
-    #[prost(int64, tag = "6")]
-    pub unknown_field6: i64,
+    #[prost(uint64, tag = "6")]
+    pub unknown: u64,
     #[prost(string, tag = "7")]
     pub compressed_md5: ::prost::alloc::string::String,
 }
@@ -72,13 +71,13 @@ pub struct SophonChunk {
 pub struct SophonPatchManifest {
     /// 新版本所有文件
     #[prost(message, repeated, tag = "1")]
-    pub patches: ::prost::alloc::vec::Vec<SophonPatchFile>,
+    pub patch_files: ::prost::alloc::vec::Vec<SophonPatchFile>,
     /// 需要删除的文件
     #[prost(message, repeated, tag = "2")]
     pub delete_tags: ::prost::alloc::vec::Vec<SophonPatchDeleteTag>,
-    /// 压缩模式
+    /// 0/1 直接复制patch文件，2 HDIFF13&zstd
     #[prost(int32, tag = "3")]
-    pub compress_mode: i32,
+    pub patch_mode: i32,
 }
 /// Patch 更新模式，新版本游戏文件
 #[derive(serde::Serialize, Clone, PartialEq, ::prost::Message)]
@@ -91,19 +90,19 @@ pub struct SophonPatchFile {
     pub md5: ::prost::alloc::string::String,
     /// 不同版本的补丁文件，如果为空则表示不需要更新
     #[prost(message, repeated, tag = "4")]
-    pub patches: ::prost::alloc::vec::Vec<SophonPatchInfo>,
+    pub diffs: ::prost::alloc::vec::Vec<SophonDiffInfo>,
 }
 #[derive(serde::Serialize, Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct SophonPatchInfo {
+pub struct SophonDiffInfo {
     /// 更新前游戏版本
     #[prost(string, tag = "1")]
     pub tag: ::prost::alloc::string::String,
     #[prost(message, optional, tag = "2")]
-    pub patch: ::core::option::Option<SophonPatch>,
+    pub diff_file: ::core::option::Option<SophonDiffFile>,
 }
 /// Patch 更新模式，游戏文件补丁，注意：每个补丁都很小，一个文件中可能有多个补丁
 #[derive(serde::Serialize, Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct SophonPatch {
+pub struct SophonDiffFile {
     #[prost(string, tag = "1")]
     pub id: ::prost::alloc::string::String,
     #[prost(string, tag = "2")]
@@ -112,15 +111,15 @@ pub struct SophonPatch {
     pub build_id: ::prost::alloc::string::String,
     /// 文件大小
     #[prost(int64, tag = "4")]
-    pub patch_file_size: i64,
+    pub diff_file_size: i64,
     #[prost(string, tag = "5")]
-    pub patch_file_md5: ::prost::alloc::string::String,
+    pub diff_file_md5: ::prost::alloc::string::String,
     /// 当前游戏文件补丁的偏移量
     #[prost(int64, tag = "6")]
-    pub patch_offset: i64,
+    pub diff_offset: i64,
     /// 当前游戏文件补丁的长度
     #[prost(int64, tag = "7")]
-    pub patch_length: i64,
+    pub diff_length: i64,
     /// 如果有这个值，表示需要使用 hdiffpatch 更新，没有表示这是新文件，对应的补丁就是原文件，直接复制即可
     #[prost(string, tag = "8")]
     pub original_file_name: ::prost::alloc::string::String,

@@ -515,24 +515,28 @@ pub async fn capture(
         // enters the crate — makes every later comparison agree with the tool
         // by construction. See `proto::SophonChunk::normalise`.
         m.normalise();
-        // **The one boundary every manifest path crosses.** `chuncks[].file`
+        // **The one boundary every manifest path crosses.** `chunk_files[].file`
         // becomes `<artifact>/game/<file>` and `expected/<file>`, and
         // `chunks[].id` becomes both a CDN URL segment and
         // `chunks/blobs/<id>.zst`. A decode that admitted `..\..\x` would let a
         // hostile or compromised CDN write outside `--out`; no later check
         // exists on either sink, so refuse the document here, before the tree is
         // created or a chunk is fetched.
-        validate_entry_paths(&format!("{tag}/{matching_field}"), &m.chuncks, rejections)?;
+        validate_entry_paths(
+            &format!("{tag}/{matching_field}"),
+            &m.chunk_files,
+            rejections,
+        )?;
         // The same boundary, for the numbers: `offset`, `compressed_size` and
         // `uncompressed_size` are raw `int64`s on the wire. A negative cost or
         // an offset that cannot be added is refused here, before a selection or
         // an assembly can carry it into the artifact.
-        for entry in &m.chuncks {
+        for entry in &m.chunk_files {
             entry
                 .validate_arithmetic()
                 .map_err(|why| ApiError::shape(&url, format!("{}: {why}", entry.file)))?;
         }
-        m.chuncks
+        m.chunk_files
     };
     let decoded = decode_counts(&entries);
     // One pass over the archive for both digests it records.
@@ -720,7 +724,7 @@ pub fn decode_counts(entries: &[SophonChunkFile]) -> Decoded {
             s.duplicate_paths += 1;
         }
 
-        if e.is_folder {
+        if e.is_folder() {
             folders += 1;
         } else {
             files += 1;
@@ -774,7 +778,7 @@ pub fn decode_counts(entries: &[SophonChunkFile]) -> Decoded {
         // one counter. It is in fact redundant: with no gap, the cursor equals
         // `Σ uncompressed_size`, so the extra clause could only ever fire when
         // the length already did.
-        if e.is_folder {
+        if e.is_folder() {
             continue;
         }
         if !ascending {

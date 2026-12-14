@@ -65,12 +65,13 @@ should be read as an upstream-head claim.
 - Manifest fetch (`GamePackageService.cs:EnsureSophonManifestFileAsync`): cache under app cache
   `game/{manifest.id}`, zstd-decompress (`ZstdSharp`), verify decompressed **MD5 == checksum**,
   else re-download `GET {UrlPrefix}/{id}` ([Starward@df8ae07…:822](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/GamePackageService.cs#L822)). Parse protobuf per `src/Starward.RPC/GameInstall/Sophon.proto`:
-  `SophonChunkManifest{chuncks: SophonChunkFile{file,chunks,is_folder,size,md5}}`
-  (the repeated field is upstream's `chuncks`, kept verbatim in the local wire type),
-  `SophonChunk{id,uncompressed_md5,offset,compressed_size,uncompressed_size,unknown_field6:int64=6,compressed_md5=7}`
-  (the pinned upstream proto calls tag 6 `unknown`; the local wire type freezes that name as
-  `unknown_field6` — see the pinned `Sophon.proto` and `crates/proto/src/lib.rs`. Keep tag 7 for
-  `compressed_md5` or protobuf misparses) ([Starward@df8ae07…:9](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/Sophon.proto#L9), [Starward@df8ae07…:28](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/Sophon.proto#L28)).
+  `SophonChunkManifest{chunk_files: SophonChunkFile{file,chunks,type,size,md5}}`
+  (upstream spellings, kept verbatim in the local wire type; `type` is `0` for a
+  file and `0x40` for a folder),
+  `SophonChunk{id,uncompressed_md5,offset,compressed_size,uncompressed_size,unknown:uint64=6,compressed_md5=7}`
+  (tag 6 is upstream's opaque `unknown` — see the vendored `Sophon.proto` and
+  `crates/proto/src/lib.rs`. Keep tag 7 for `compressed_md5` or protobuf
+  misparses) ([Starward@df8ae07…:9](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/Sophon.proto#L9), [Starward@df8ae07…:28](https://github.com/Scighost/Starward/blob/df8ae07b5ad4c9c6cb70d288488ce8073ce01478/src/Starward.RPC/GameInstall/Sophon.proto#L28)).
   Chunk bytes URL = `ChunkDownload.UrlPrefix/{chunk.id}`.
 - Manifest filtering: skip `matching_field` listed in `res_category_dir` file
   (`{"category":"...","is_delete":true}` lines), skip all `*-??` audio fields then re-add only selected

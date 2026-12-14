@@ -591,14 +591,14 @@ fn build_new_side(
                     compressed.len() as i64
                 },
                 uncompressed_size: c.data.len() as i64,
-                unknown_field6: 0,
+                unknown: 0,
                 compressed_md5: md5hex(&compressed),
             });
         }
         pb_files.push(SophonChunkFile {
             file: f.rel.clone(),
             chunks: pb_chunks,
-            is_folder: false,
+            r#type: 0,
             size: if lies.huge_file_size.contains(&f.rel) {
                 // The bytes on disk are the fixture's real layout; only the
                 // manifest's claim about the file's length is hostile.
@@ -636,14 +636,14 @@ fn build_local_manifest(files: &[FileSpec], id: &str) -> FixtureManifest {
                 offset: c.offset,
                 compressed_size: compressed.len() as i64,
                 uncompressed_size: c.payload.len() as i64,
-                unknown_field6: 0,
+                unknown: 0,
                 compressed_md5: md5hex(&compressed),
             });
         }
         pb_files.push(SophonChunkFile {
             file: f.rel.clone(),
             chunks: pb_chunks,
-            is_folder: false,
+            r#type: 0,
             size: data.len() as i64,
             md5: md5hex(&data),
         });
@@ -858,7 +858,7 @@ pub fn build_moved_fixture() -> GameFixture {
 /// protobuf, with the checksum being the MD5 of the *decompressed* bytes.
 fn encode_manifest(files: &[SophonChunkFile]) -> (Vec<u8>, String) {
     let manifest = SophonChunkManifest {
-        chuncks: files.to_vec(),
+        chunk_files: files.to_vec(),
     };
     let mut raw = Vec::new();
     manifest.encode(&mut raw).expect("prost encode fixture");
@@ -1356,7 +1356,7 @@ fn build_responses(
         None
     } else {
         let manifest = SophonPatchManifest {
-            patches: Vec::new(),
+            patch_files: Vec::new(),
             delete_tags: patch_delete_tags
                 .into_iter()
                 .map(|(tag, files)| SophonPatchDeleteTag {
@@ -1373,7 +1373,7 @@ fn build_responses(
                     }),
                 })
                 .collect(),
-            compress_mode: 0,
+            patch_mode: 0,
         };
         let mut raw = Vec::new();
         manifest.encode(&mut raw).expect("encode patch manifest");

@@ -482,7 +482,7 @@ flowchart TD
 ```
 
 Manifest decode gate: `app/fetch/src/sophon/stream.rs` (`try_stream_chunk`,
-`HashingWriter`); wire spelling `chuncks`: `crates/proto/src/lib.rs`.
+`HashingWriter`); wire spelling `chunk_files`: `crates/proto/src/lib.rs`.
 
 ---
 

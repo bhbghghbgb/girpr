@@ -189,7 +189,7 @@ pub fn manifest_observations_of(
             for file in &fetched.files {
                 // The same skip as `build_plan`: folders and empty names name no
                 // file, so they cannot own a verified row.
-                if file.is_folder || file.file.is_empty() {
+                if file.is_folder() || file.file.is_empty() {
                     continue;
                 }
                 // The same normalization `build_plan` applies before a rel enters
@@ -271,7 +271,7 @@ mod tests {
         SophonChunkFile {
             file: rel.to_owned(),
             chunks: Vec::new(),
-            is_folder: false,
+            r#type: 0,
             size: 1,
             md5: "m".into(),
         }
@@ -341,7 +341,7 @@ mod tests {
         assert_eq!(obs.owners["only.pkg"], "chunk:game");
 
         let mut folder = chunk_file("folder/");
-        folder.is_folder = true;
+        folder.r#type = 0x40;
         let per = vec![FetchedManifest {
             url_prefix: "p0".to_owned(),
             files: vec![folder, chunk_file("")],

@@ -674,7 +674,7 @@ mod tests {
             files: vec![SophonChunkFile {
                 file: "game/foo.dat".into(),
                 chunks: vec![chunk_at("stale", &md5, bad_offset, chunk_len)],
-                is_folder: false,
+                r#type: 0,
                 size: declared_size,
                 md5: "m1".into(),
             }],

@@ -25,7 +25,7 @@ fn an_index_stored_path_that_escapes_the_bundle_is_refused() {
                 md5_decompressed: String::new(),
                 sha256_compressed: String::new(),
                 uncompressed_size: 0,
-                unknown_field6: 0,
+                unknown: 0,
                 verified: None,
                 decode_error: None,
                 fetch_error: None,
@@ -192,7 +192,7 @@ fn chunk(seed: u8, offset: i64, len: usize) -> SophonChunk {
         offset,
         compressed_size: raw.len() as i64,
         uncompressed_size: len as i64,
-        unknown_field6: 0,
+        unknown: 0,
         compressed_md5: hash::md5_hex(&raw),
     }
 }
@@ -215,7 +215,7 @@ fn file(path: &str, chunks: Vec<SophonChunk>) -> SophonChunkFile {
     SophonChunkFile {
         file: path.into(),
         chunks,
-        is_folder: false,
+        r#type: 0,
         size: bytes.len() as i64,
         md5: hash::md5_hex(&bytes),
     }

@@ -218,10 +218,10 @@ struct SidecarRow<'a> {
     size: i64,
     md5: &'a str,
     nchunks: usize,
-    is_folder: bool,
+    r#type: i32,
 }
 
-/// The `paths.tsv` sidecar: `path \t size \t md5 \t nchunks \t is_folder`.
+/// The `paths.tsv` sidecar: `path \t size \t md5 \t nchunks \t type`.
 ///
 /// Header line, `\n` endings, one row per *entry*. Sorted by path so `diff`
 /// between two tags' sidecars reads as a diff rather than as a reordering —
@@ -229,7 +229,7 @@ struct SidecarRow<'a> {
 /// comparing two versions is comparing *paths*. Duplicate paths produce one row
 /// per entry, in entry order within the shared path: the sidecar is a per-entry
 /// document, not a path index, so each row carries that entry's own size, md5,
-/// chunk count and folder flag.
+/// chunk count and raw `type` value (`0` file, `0x40` folder).
 ///
 /// `csv` writes the rows with a tab delimiter and quotes a path containing a
 /// tab so it stays one field instead of becoming extra columns.
@@ -237,7 +237,7 @@ pub fn write_paths_tsv<W: std::io::Write>(
     sink: W,
     entries: &[SophonChunkFile],
 ) -> std::io::Result<()> {
-    const HEADER: [&str; 5] = ["path", "size", "md5", "nchunks", "is_folder"];
+    const HEADER: [&str; 5] = ["path", "size", "md5", "nchunks", "type"];
     // One reference per entry, paired with its original index. Sorting by
     // (path, index) keeps the path-sorted order for clean diffs while giving
     // equal paths a stable, defined entry-order tie-break. Rendering straight
@@ -264,7 +264,7 @@ pub fn write_paths_tsv<W: std::io::Write>(
             size: e.size,
             md5: e.md5.as_str(),
             nchunks: e.chunks.len(),
-            is_folder: e.is_folder,
+            r#type: e.r#type,
         })
         .map_err(|e| std::io::Error::other(format!("serialise manifest sidecar row: {e}")))?;
     }
@@ -338,11 +338,11 @@ mod tests {
                     offset: i as i64 * 10,
                     compressed_size: 5,
                     uncompressed_size: 10,
-                    unknown_field6: 1,
+                    unknown: 1,
                     compressed_md5: "k".into(),
                 })
                 .collect(),
-            is_folder: folder,
+            r#type: if folder { 0x40 } else { 0 },
             size,
             md5: format!("md5-{path}"),
         }
@@ -596,7 +596,7 @@ mod tests {
         assert!(!tsv.path.ends_with(".gz"));
         let text = std::fs::read_to_string(root.join(&tsv.path)).unwrap();
         assert!(
-            text.starts_with("path\tsize\tmd5\tnchunks\tis_folder\n"),
+            text.starts_with("path\tsize\tmd5\tnchunks\ttype\n"),
             "{text}"
         );
         assert!(!text.contains('\r'), "LF endings only");
@@ -625,9 +625,9 @@ mod tests {
         assert_eq!(
             lines,
             vec![
-                "GenshinImpact_Data/a.txt\t10\tmd5-GenshinImpact_Data/a.txt\t1\tfalse",
-                "GenshinImpact_Data/b.txt\t20\tmd5-GenshinImpact_Data/b.txt\t2\tfalse",
-                "GenshinImpact_Data/dir\t0\tmd5-GenshinImpact_Data/dir\t0\ttrue",
+                "GenshinImpact_Data/a.txt\t10\tmd5-GenshinImpact_Data/a.txt\t1\t0",
+                "GenshinImpact_Data/b.txt\t20\tmd5-GenshinImpact_Data/b.txt\t2\t0",
+                "GenshinImpact_Data/dir\t0\tmd5-GenshinImpact_Data/dir\t0\t64",
             ]
         );
         // The decode order was b, a, dir; the sidecar is not.
@@ -636,7 +636,7 @@ mod tests {
 
     #[test]
     fn a_manifest_with_no_entries_still_produces_a_header() {
-        assert_eq!(paths_tsv(&[]), "path\tsize\tmd5\tnchunks\tis_folder\n");
+        assert_eq!(paths_tsv(&[]), "path\tsize\tmd5\tnchunks\ttype\n");
     }
 
     /// Two entries share one `file` path. The sidecar is a per-entry document,
@@ -654,8 +654,8 @@ mod tests {
         assert_eq!(
             lines,
             vec![
-                "GenshinImpact_Data/x.txt\t10\tmd5-first\t1\tfalse",
-                "GenshinImpact_Data/x.txt\t99\tmd5-second\t3\ttrue",
+                "GenshinImpact_Data/x.txt\t10\tmd5-first\t1\t0",
+                "GenshinImpact_Data/x.txt\t99\tmd5-second\t3\t64",
             ]
         );
     }
@@ -679,10 +679,10 @@ mod tests {
         assert_eq!(
             lines,
             vec![
-                "a.txt\t5\tmd5-a.txt\t1\tfalse",
-                "b.txt\t10\tmd5-first\t1\tfalse",
-                "b.txt\t99\tmd5-second\t3\ttrue",
-                "c.txt\t7\tmd5-c.txt\t2\tfalse",
+                "a.txt\t5\tmd5-a.txt\t1\t0",
+                "b.txt\t10\tmd5-first\t1\t0",
+                "b.txt\t99\tmd5-second\t3\t64",
+                "c.txt\t7\tmd5-c.txt\t2\t0",
             ]
         );
     }
@@ -713,17 +713,11 @@ mod tests {
         assert_eq!(f[0], r[0], "distinct paths sort by path either way");
         assert_eq!(
             &f[1..],
-            &[
-                "dup.txt\t10\tmd5-a\t1\tfalse",
-                "dup.txt\t99\tmd5-b\t3\ttrue",
-            ]
+            &["dup.txt\t10\tmd5-a\t1\t0", "dup.txt\t99\tmd5-b\t3\t64",]
         );
         assert_eq!(
             &r[1..],
-            &[
-                "dup.txt\t99\tmd5-b\t3\ttrue",
-                "dup.txt\t10\tmd5-a\t1\tfalse",
-            ]
+            &["dup.txt\t99\tmd5-b\t3\t64", "dup.txt\t10\tmd5-a\t1\t0",]
         );
     }
 
@@ -813,7 +807,7 @@ mod tests {
         assert_eq!(v["matching_field"], "game");
         let e = &v["entries"][0];
         assert!(
-            e["chunks"][0].get("unknown_field6").is_some(),
+            e["chunks"][0].get("unknown").is_some(),
             "field 6 is preserved"
         );
         assert_eq!(v["entries"].as_array().unwrap().len(), 3);

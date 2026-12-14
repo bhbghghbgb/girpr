@@ -278,9 +278,9 @@ mod tests {
     /// **decompressed** bytes) and the decompressed length for the size hint.
     fn blob(tags: Vec<girpr_proto::SophonPatchDeleteTag>) -> (Vec<u8>, String, usize) {
         let manifest = SophonPatchManifest {
-            patches: Vec::new(),
+            patch_files: Vec::new(),
             delete_tags: tags,
-            compress_mode: 0,
+            patch_mode: 0,
         };
         let mut raw = Vec::new();
         manifest.encode(&mut raw).expect("encode patch manifest");

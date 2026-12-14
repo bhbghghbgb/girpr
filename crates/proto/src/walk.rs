@@ -2,7 +2,7 @@
 //! on the encoded bytes, before any struct is allocated for them.
 //!
 //! The walk is deliberately narrow. It descends only into the two repeated
-//! message fields of a chunk manifest — `chuncks` (field 1) and `chunks`
+//! message fields of a chunk manifest — `chunk_files` (field 1) and `chunks`
 //! (field 2 of a file entry) — and stops counting at the first malformed
 //! field, deferring the refusal to the protobuf decoder that runs next and
 //! owns the one error wording for undecodable bytes. What it returns on an
@@ -224,7 +224,7 @@ fn read_wire_field<'a>(bytes: &'a [u8], pos: &mut usize) -> Option<WireField<'a>
 /// Count a chunk manifest's file and chunk entries on the wire, before any
 /// struct is allocated for them.
 ///
-/// Only the two repeated message fields are descended into — `chuncks`
+/// Only the two repeated message fields are descended into — `chunk_files`
 /// (field 1 of the manifest) and `chunks` (field 2 of a file entry); every
 /// other field is skipped by length, so a string payload is never mistaken
 /// for structure. Counting stops at the first malformed field for the
@@ -276,14 +276,14 @@ pub fn ensure_chunk_manifest_entry_counts(raw: &[u8]) -> Result<(), EntryCountEr
 pub fn ensure_chunk_manifest_decoded_counts(
     manifest: &SophonChunkManifest,
 ) -> Result<(), EntryCountError> {
-    if manifest.chuncks.len() > MAX_MANIFEST_FILES {
+    if manifest.chunk_files.len() > MAX_MANIFEST_FILES {
         return Err(EntryCountError::FilesExceeded {
-            count: manifest.chuncks.len(),
+            count: manifest.chunk_files.len(),
             max: MAX_MANIFEST_FILES,
         });
     }
     let chunks = manifest
-        .chuncks
+        .chunk_files
         .iter()
         .map(|f| f.chunks.len())
         .fold(0usize, usize::saturating_add);
@@ -402,7 +402,7 @@ mod tests {
         // malformed bytes stop the walk without an error of its own: the
         // decoder that runs next is the one that reports them.
         let manifest = SophonChunkManifest {
-            chuncks: vec![SophonChunkFile {
+            chunk_files: vec![SophonChunkFile {
                 file: "a/b.dat".into(),
                 chunks: vec![SophonChunk {
                     id: "abc".into(),
@@ -410,10 +410,10 @@ mod tests {
                     offset: 0,
                     compressed_size: 10,
                     uncompressed_size: 20,
-                    unknown_field6: 0,
+                    unknown: 0,
                     compressed_md5: "x".into(),
                 }],
-                is_folder: false,
+                r#type: 0,
                 size: 20,
                 md5: "d41d8cd98f00b204e9800998ecf8427e".into(),
             }],
@@ -460,7 +460,7 @@ mod tests {
         assert!(err.contains("chunk entry count 4"), "{err}");
         let decoded =
             SophonChunkManifest::decode(&raw[..]).expect("the decoder resumes after the group");
-        assert_eq!(decoded.chuncks[0].chunks.len(), 4);
+        assert_eq!(decoded.chunk_files[0].chunks.len(), 4);
 
         // A group between file entries: the second file is counted too.
         let mut raw = Vec::new();
@@ -518,23 +518,23 @@ mod tests {
             offset: 0,
             compressed_size: 0,
             uncompressed_size: 0,
-            unknown_field6: 0,
+            unknown: 0,
             compressed_md5: String::new(),
         };
         let empty_file = SophonChunkFile {
             file: String::new(),
             chunks: Vec::new(),
-            is_folder: false,
+            r#type: 0,
             size: 0,
             md5: String::new(),
         };
 
         let at_cap = SophonChunkManifest {
-            chuncks: vec![empty_file.clone(); MAX_MANIFEST_FILES],
+            chunk_files: vec![empty_file.clone(); MAX_MANIFEST_FILES],
         };
         assert!(ensure_chunk_manifest_decoded_counts(&at_cap).is_ok());
         let over = SophonChunkManifest {
-            chuncks: vec![empty_file.clone(); MAX_MANIFEST_FILES + 1],
+            chunk_files: vec![empty_file.clone(); MAX_MANIFEST_FILES + 1],
         };
         let err = ensure_chunk_manifest_decoded_counts(&over)
             .expect_err("one past the production file cap is refused")
@@ -545,13 +545,13 @@ mod tests {
         let mut at_cap_file = empty_file.clone();
         at_cap_file.chunks = vec![empty_chunk.clone(); MAX_MANIFEST_CHUNKS];
         let at_cap = SophonChunkManifest {
-            chuncks: vec![at_cap_file],
+            chunk_files: vec![at_cap_file],
         };
         assert!(ensure_chunk_manifest_decoded_counts(&at_cap).is_ok());
         let mut over_file = empty_file;
         over_file.chunks = vec![empty_chunk; MAX_MANIFEST_CHUNKS + 1];
         let over = SophonChunkManifest {
-            chuncks: vec![over_file],
+            chunk_files: vec![over_file],
         };
         let err = ensure_chunk_manifest_decoded_counts(&over)
             .expect_err("one past the production chunk cap is refused")
@@ -704,7 +704,7 @@ mod tests {
         );
         let decoded =
             SophonChunkManifest::decode(&raw[..]).expect("the decoder skips the group too");
-        assert_eq!(decoded.chuncks[0].chunks.len(), 2);
+        assert_eq!(decoded.chunk_files[0].chunks.len(), 2);
     }
 
     /// A group closes by depth, not by matching its end tag to its start
@@ -860,6 +860,6 @@ mod tests {
         assert!(ensure_chunk_manifest_entry_counts_with_caps(&raw, 2, 8).is_ok());
         let decoded =
             SophonChunkManifest::decode(&raw[..]).expect("the padded length decodes normally");
-        assert_eq!(decoded.chuncks.len(), 2);
+        assert_eq!(decoded.chunk_files.len(), 2);
     }
 }

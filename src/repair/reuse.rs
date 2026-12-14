@@ -288,7 +288,7 @@ mod tests {
             offset,
             compressed_size: size,
             uncompressed_size: size,
-            unknown_field6: 0,
+            unknown: 0,
             compressed_md5: String::new(),
         }
     }
@@ -609,7 +609,7 @@ mod tests {
             files: vec![SophonChunkFile {
                 file: "game/foo.dat".into(),
                 chunks: vec![chunk_at("stale", md5, bad_offset, 8)],
-                is_folder: false,
+                r#type: 0,
                 size: declared_size,
                 md5: "m1".into(),
             }],

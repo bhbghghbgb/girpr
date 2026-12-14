@@ -1362,7 +1362,7 @@ mod tests {
             offset,
             compressed_size: size,
             uncompressed_size: size,
-            unknown_field6: 0,
+            unknown: 0,
             compressed_md5: String::new(),
         };
         let chunks = vec![chunk(0, 10), chunk(10, 10)];

@@ -328,14 +328,14 @@ pub fn diff_field(
                 };
                 // A folder has no patch cost: keep its row and state so the diff
                 // stays truthful, but never give it a score selection could use.
-                let score = (!e.is_folder).then(|| score(e, old_entry, file_index));
+                let score = (!e.is_folder()).then(|| score(e, old_entry, file_index));
                 rows.push(PathRow {
                     path: e.file.clone(),
                     state,
                     size: e.size,
                     download_bytes: None,
                     score: score.clone(),
-                    is_folder: e.is_folder,
+                    is_folder: e.is_folder(),
                 });
                 if let Some(score) = score {
                     scores.push(score);
@@ -349,7 +349,7 @@ pub fn diff_field(
                     size: e.size,
                     download_bytes: Some(download_bytes(&e.chunks)),
                     score: None,
-                    is_folder: e.is_folder,
+                    is_folder: e.is_folder(),
                 });
             }
         }
@@ -365,7 +365,7 @@ pub fn diff_field(
                 size: e.size,
                 download_bytes: None,
                 score: None,
-                is_folder: e.is_folder,
+                is_folder: e.is_folder(),
             });
         }
     }
@@ -681,7 +681,7 @@ struct DiffRow<'a> {
 /// This one is `diff/paths.tsv` — `field path state old_size … total_cost`,
 /// one row per common and one-sided path across every scored field.
 /// [`crate::manifest::dump::paths_tsv`] is the per-manifest sidecar,
-/// `path size md5 nchunks is_folder`, one row per manifest entry. Same format,
+/// `path size md5 nchunks type`, one row per manifest entry. Same format,
 /// different documents; a reader greps them for different things and merging
 /// them would lose a column.
 ///
@@ -858,7 +858,7 @@ mod tests {
             offset,
             compressed_size: csize,
             uncompressed_size: usize_,
-            unknown_field6: 1,
+            unknown: 1,
             compressed_md5: format!("c{id}"),
         }
     }
@@ -868,7 +868,7 @@ mod tests {
         SophonChunkFile {
             file: path.into(),
             chunks,
-            is_folder: false,
+            r#type: 0,
             size,
             md5: md5.into(),
         }
@@ -1044,7 +1044,7 @@ mod tests {
         let folder = SophonChunkFile {
             file: "f/newdir".into(),
             chunks: vec![],
-            is_folder: true,
+            r#type: 0x40,
             size: 0,
             md5: "md5-dir".into(),
         };
@@ -1108,7 +1108,7 @@ mod tests {
         let folder = |path: &str, md5: &str| SophonChunkFile {
             file: path.into(),
             chunks: vec![],
-            is_folder: true,
+            r#type: 0x40,
             size: 0,
             md5: md5.into(),
         };
@@ -1172,7 +1172,7 @@ mod tests {
         let folder = |path: &str, md5: &str| SophonChunkFile {
             file: path.into(),
             chunks: vec![],
-            is_folder: true,
+            r#type: 0x40,
             size: 0,
             md5: md5.into(),
         };

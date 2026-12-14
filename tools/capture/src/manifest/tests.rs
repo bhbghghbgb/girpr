@@ -8,7 +8,7 @@ fn chunk(offset: i64, usize_: i64) -> SophonChunk {
         offset,
         compressed_size: 100,
         uncompressed_size: usize_,
-        unknown_field6: 7,
+        unknown: 7,
         compressed_md5: "c".into(),
     }
 }
@@ -17,7 +17,7 @@ fn file(path: &str, chunks: Vec<SophonChunk>, size: i64) -> SophonChunkFile {
     SophonChunkFile {
         file: path.into(),
         chunks,
-        is_folder: false,
+        r#type: 0,
         size,
         md5: "m".into(),
     }
@@ -330,7 +330,7 @@ fn a_folder_entry_is_not_counted_as_a_byte_level_violation() {
     let folder = SophonChunkFile {
         file: "GenshinImpact_Data/StreamingAssets".into(),
         chunks: vec![],
-        is_folder: true,
+        r#type: 0x40,
         size: 0,
         md5: String::new(),
     };
@@ -366,7 +366,7 @@ fn an_empty_chunk_list_is_a_size_mismatch_only_when_size_is_declared() {
     let folder = SophonChunkFile {
         file: "dir".into(),
         chunks: vec![],
-        is_folder: true,
+        r#type: 0x40,
         size: 12,
         md5: String::new(),
     };
@@ -651,7 +651,7 @@ fn a_count_bomb_is_refused_before_decode() {
 fn a_normal_manifest_decodes_through_the_bounded_path() {
     use prost::Message as _;
     let want = SophonChunkManifest {
-        chuncks: vec![file("a/b.dat", vec![chunk(0, 20)], 20)],
+        chunk_files: vec![file("a/b.dat", vec![chunk(0, 20)], 20)],
     };
     let got = decode_chunk_manifest(&want.encode_to_vec()).expect("decodes");
     assert_eq!(got, want);

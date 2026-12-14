@@ -1,99 +1,99 @@
-// Vendored verbatim from the pinned Starward `Sophon.proto` at
-// `reference-projects/Starward/src/Starward.RPC/GameInstall/Sophon.proto`
-// (checkout pinned by .gitmodules; upstream head renamed that tree to
-// `src/Starward.GameInstall`). Everything here is verbatim except a single
-// deliberate rename, marked below, that preserves the frozen artifact key
-// `unknown_field6`. The wire layout is unchanged.
+// Vendored verbatim from Starward at
+// `reference-projects/Starward-next/src/Starward.GameInstall/Sophon.proto`
+// (commit `ae5fcf9759289d86950ec486cf0daeb9a73616cc`). The wire layout is
+// unchanged from the previous vendoring; Rust field names and serde keys now
+// follow upstream spellings (`chunk_files`, `type`, `unknown`, `patch_files`,
+// `patch_mode`, `SophonDiffInfo`/`SophonDiffFile`), recorded under the capture
+// artifact schema bump (SCHEMA_VERSION 3 -> 4). Tag 7 (`compressed_md5`) stays.
 syntax = "proto3";
 
-option csharp_namespace = "Starward.RPC.GameInstall";
+option csharp_namespace = "Starward.GameInstall.Sophon";
 
-package Starward.RPC.GameInstall;
+package Starward.GameInstall;
 
 // Chunk 模式游戏文件清单
 message SophonChunkManifest {
-    repeated SophonChunkFile chuncks = 1;
+  repeated SophonChunkFile chunk_files = 1;
 }
 
 // Chunk 模式游戏文件
 message SophonChunkFile {
-    string file = 1;
-    repeated SophonChunk chunks = 2;
-    bool is_folder = 3;
-    int64 size = 4;
-    string md5 = 5;
+  // 文件路径
+  string               file      = 1;
+  repeated SophonChunk chunks    = 2;
+  // 0 文件；0x40 文件夹
+  int32                type      = 3;
+  int64                size      = 4;
+  string               md5       = 5;
 }
 
 // Chunk 模式游戏文件块
 message SophonChunk {
-    string id = 1;
-    string uncompressed_md5 = 2;
-    int64 offset = 3;
-    int64 compressed_size = 4;
-    int64 uncompressed_size = 5;
-    // FROZEN PIN: upstream calls this `unknown`; the full-decode dump's serde
-    // key and the Rust field consumers use is `unknown_field6`. Tag and type
-    // are unchanged, so the wire bytes are unchanged — only the name differs.
-    int64 unknown_field6 = 6;
-    string compressed_md5 = 7;
+  string id                = 1;
+  string uncompressed_md5  = 2;
+  int64  offset            = 3;
+  int64  compressed_size   = 4;
+  int64  uncompressed_size = 5;
+  uint64 unknown           = 6;
+  string compressed_md5    = 7;
 }
 
 // Patch 更新模式游戏文件清单
 message SophonPatchManifest {
     // 新版本所有文件
-    repeated SophonPatchFile patches = 1;
+  repeated SophonPatchFile patch_files = 1;
     // 需要删除的文件
-    repeated SophonPatchDeleteTag delete_tags = 2;
-    // 压缩模式
-    int32 compress_mode = 3;
+  repeated SophonPatchDeleteTag delete_tags = 2;
+    // 0/1 直接复制patch文件，2 HDIFF13&zstd
+  int32 patch_mode = 3;
 }
 
 // Patch 更新模式，新版本游戏文件
 message SophonPatchFile {
-    string file = 1;
-    int64 size = 2;
-    string md5 = 3;
+  string file = 1;
+  int64  size = 2;
+  string md5  = 3;
     // 不同版本的补丁文件，如果为空则表示不需要更新
-    repeated SophonPatchInfo patches = 4;
+  repeated SophonDiffInfo diffs = 4;
 }
 
-message SophonPatchInfo {
+message SophonDiffInfo {
     // 更新前游戏版本
-    string tag = 1;
-    SophonPatch patch = 2;
+  string      tag   = 1;
+  SophonDiffFile diff_file = 2;
 }
 
 // Patch 更新模式，游戏文件补丁，注意：每个补丁都很小，一个文件中可能有多个补丁
-message SophonPatch {
-    string id = 1;
-    string tag = 2;
-    string build_id = 3;
+message SophonDiffFile {
+  string id       = 1;
+  string tag      = 2;
+  string build_id = 3;
     // 文件大小
-    int64 patch_file_size = 4;
-    string patch_file_md5 = 5;
+  int64  diff_file_size = 4;
+  string diff_file_md5  = 5;
     // 当前游戏文件补丁的偏移量
-    int64 patch_offset = 6;
+  int64 diff_offset = 6;
     // 当前游戏文件补丁的长度
-    int64 patch_length = 7;
+  int64 diff_length = 7;
     // 如果有这个值，表示需要使用 hdiffpatch 更新，没有表示这是新文件，对应的补丁就是原文件，直接复制即可
-    string original_file_name = 8;
-    int64 original_file_size = 9;
-    string original_file_md5 = 10;
+  string original_file_name = 8;
+  int64  original_file_size = 9;
+  string original_file_md5  = 10;
 }
 
 message SophonPatchDeleteTag {
     // 更新前游戏版本
-    string tag = 1;
-    SophonPatchDeleteFileCollection delete_collection = 2;
+  string                          tag               = 1;
+  SophonPatchDeleteFileCollection delete_collection = 2;
 }
 
 message SophonPatchDeleteFileCollection {
-    repeated SophonPatchDeleteFile delete_files = 1;
+  repeated SophonPatchDeleteFile delete_files = 1;
 }
 
 // Patch 更新模式，需要删除文件
 message SophonPatchDeleteFile {
-    string file = 1;
-    int64 size = 2;
-    string md5 = 3;
+  string file = 1;
+  int64  size = 2;
+  string md5  = 3;
 }

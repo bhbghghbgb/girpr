@@ -280,7 +280,7 @@ impl<'a> LatestManifestContent<'a> {
     /// Validate one fetched latest manifest's file list.
     fn validate(&mut self, files: &[SophonChunkFile]) -> anyhow::Result<()> {
         for f in files {
-            if f.is_folder || f.file.is_empty() {
+            if f.is_folder() || f.file.is_empty() {
                 continue;
             }
             // The plan build refuses an escaping path with its own wording;
@@ -1311,7 +1311,7 @@ mod tests {
             offset,
             compressed_size,
             uncompressed_size,
-            unknown_field6: 0,
+            unknown: 0,
             compressed_md5: String::new(),
         }
     }
@@ -1320,7 +1320,7 @@ mod tests {
         SophonChunkFile {
             file: rel.into(),
             chunks,
-            is_folder: false,
+            r#type: 0,
             size,
             md5: "m".into(),
         }
@@ -1622,7 +1622,7 @@ mod tests {
             .expect("the duplicate occurrence is excluded");
 
         let mut folder = bad();
-        folder.is_folder = true;
+        folder.r#type = 0x40;
         let mut validator = LatestManifestContent::new(&empty_blacklist, &open_scope);
         validator
             .validate(&[folder])

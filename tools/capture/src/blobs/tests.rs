@@ -80,7 +80,7 @@ fn chunk(payload: &[u8], offset: i64, prefix: u64) -> SophonChunk {
         offset,
         compressed_size: raw.len() as i64,
         uncompressed_size: payload.len() as i64,
-        unknown_field6: 7,
+        unknown: 7,
         compressed_md5: hash::md5_hex(&raw),
     }
 }
@@ -90,7 +90,7 @@ fn entry(path: &str, chunks: Vec<SophonChunk>) -> SophonChunkFile {
     SophonChunkFile {
         file: path.into(),
         chunks,
-        is_folder: false,
+        r#type: 0,
         size,
         md5: "ff".repeat(16),
     }
@@ -314,7 +314,7 @@ fn a_blob_is_found_whether_or_not_the_index_is_sorted() {
             md5_decompressed: String::new(),
             sha256_compressed: String::new(),
             uncompressed_size: 0,
-            unknown_field6: 0,
+            unknown: 0,
             verified: None,
             decode_error: None,
             fetch_error: None,

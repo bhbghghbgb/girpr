@@ -223,7 +223,7 @@ pub struct BlobProps {
     /// `uncompressed_size`, not a measurement.
     pub uncompressed_size: u64,
     /// The manifest's opaque field 6, carried through a diff that never reads it.
-    pub unknown_field6: i64,
+    pub unknown: u64,
     /// The four A6 checks, or `null` when the blob was not measured.
     pub verified: Option<Verified>,
     /// Why this blob has no usable bytes, when it has none.
@@ -439,7 +439,7 @@ impl BlobProps {
             md5_decompressed: String::new(),
             sha256_compressed: compressed.map(|c| c.sha256.clone()).unwrap_or_default(),
             uncompressed_size: nonneg(chunk.uncompressed_size),
-            unknown_field6: chunk.unknown_field6,
+            unknown: chunk.unknown,
             verified: None,
             decode_error: None,
             fetch_error: None,
@@ -749,7 +749,7 @@ mod tests {
             offset: 0,
             compressed_size: raw.len() as i64,
             uncompressed_size: payload.len() as i64,
-            unknown_field6: -4_117_343_013_703_778_304,
+            unknown: (-4_117_343_013_703_778_304i64) as u64,
             compressed_md5: hash::md5_hex(&raw),
         };
         (c, raw)
@@ -771,10 +771,7 @@ mod tests {
         assert_eq!(p.uncompressed_size, 4096);
         assert_eq!(p.container, "zstd");
         assert_eq!(p.md5_decompressed, c.uncompressed_md5);
-        assert_eq!(
-            p.unknown_field6, c.unknown_field6,
-            "carried through verbatim"
-        );
+        assert_eq!(p.unknown, c.unknown, "carried through verbatim");
         assert_eq!(p.chunk_id, c.id);
     }
 
@@ -975,7 +972,7 @@ mod tests {
                 "sha256_compressed",
                 "stored_path",
                 "uncompressed_size",
-                "unknown_field6",
+                "unknown",
                 "verified",
             ],
             "`docs/gircap/artifact-schema.md`, `chunks/index.json` and `chunks/blobs/`: the four checks, the decode reason, \

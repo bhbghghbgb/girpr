@@ -25,23 +25,84 @@
 //!
 //! ## Field names are byte-critical
 //!
-//! `chuncks` is upstream's misspelling (Starward parity), kept verbatim so
-//! diffs against the reference stay obvious. Tag 6 is an opaque upstream
-//! `int64` preserved for decode compatibility. Both Rust field names and the
-//! `serde` key names are observable: renaming `chuncks` or `unknown_field6`
-//! silently changes the bytes of a full-decode dump without changing any type
-//! on the wire. Neither may be "fixed". The vendored `.proto` pins field 6 as
-//! `unknown_field6` (upstream calls it `unknown`) precisely for this reason;
-//! its tag and type are unchanged.
-//!
-//! Starward parity (pinned checkout): `reference-projects/Starward/src/Starward.RPC/GameInstall/Sophon.proto`
-//! (marked with `rg -n 'message SophonChunkManifest' reference-projects/Starward/src/Starward.RPC/GameInstall`).
-//! The checkout is pinned at the .gitmodules gitlink; `docs/girpr/repair-findings-and-verdict.md` owns the
-//! pinned-checkout/head-tree caveat.
+//! Rust field names and `serde` key names are now upstream's, verbatim:
+//! the vendored `.proto` is Starward's file at
+//! `reference-projects/Starward-next/src/Starward.GameInstall/Sophon.proto`
+//! (commit `ae5fcf9759289d86950ec486cf0daeb9a73616cc`) — `chunk_files`,
+//! `int32 type` (tag 3; prost emits it as `r#type`), `uint64 unknown`
+//! (tag 6), `patch_files`, `patch_mode`, and the `SophonDiffInfo` /
+//! `SophonDiffFile` patch types. Both spellings are observable in the
+//! full-decode dumps gircap writes, which is why the capture artifact
+//! schema bumped (SCHEMA_VERSION 3 → 4) in the same change: the version
+//! gate, not a rename, is what keeps an old bundle from being misread.
+//! Tag 7 (`SophonChunk.compressed_md5`) stays — do not drop it; a decoder
+//! that stops at tag 6 would misparse the stream past it.
 
 mod generated;
 
 pub use generated::*;
+
+/// What a [`SophonChunkFile`]'s raw `int32 type` field (tag 3) means.
+///
+/// Upstream defines only two values (`0` = file, `0x40` = folder; see the
+/// vendored `.proto`). [`SophonFileType::Unknown`] preserves any other
+/// value the server may send so a future type degrades to "not a folder"
+/// here instead of failing to decode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum SophonFileType {
+    /// Raw value `0` — an ordinary file (also the proto3 default when the
+    /// field is absent on the wire).
+    #[default]
+    File,
+    /// Raw value `0x40` — a folder entry.
+    Folder,
+    /// Any other raw value, preserved verbatim.
+    Unknown(i32),
+}
+
+impl SophonFileType {
+    pub const FILE_RAW: i32 = 0;
+    pub const FOLDER_RAW: i32 = 0x40;
+
+    pub fn from_raw(raw: i32) -> Self {
+        match raw {
+            Self::FILE_RAW => Self::File,
+            Self::FOLDER_RAW => Self::Folder,
+            other => Self::Unknown(other),
+        }
+    }
+
+    pub fn raw(self) -> i32 {
+        match self {
+            Self::File => Self::FILE_RAW,
+            Self::Folder => Self::FOLDER_RAW,
+            Self::Unknown(raw) => raw,
+        }
+    }
+
+    /// True only for [`SophonFileType::Folder`].
+    pub fn is_folder(self) -> bool {
+        matches!(self, Self::Folder)
+    }
+}
+
+impl From<i32> for SophonFileType {
+    fn from(raw: i32) -> Self {
+        Self::from_raw(raw)
+    }
+}
+
+impl SophonChunkFile {
+    /// The [`SophonFileType`] this entry declares.
+    pub fn file_type(&self) -> SophonFileType {
+        SophonFileType::from_raw(self.r#type)
+    }
+
+    /// True iff this entry is a folder (`type == 0x40`).
+    pub fn is_folder(&self) -> bool {
+        self.file_type().is_folder()
+    }
+}
 
 mod walk;
 
@@ -53,3 +114,53 @@ pub use walk::{
 // The wire-surface regressions live in `tests/generated_surface.rs`, not in
 // this lib target: editing test code must not invalidate the generated types
 // for every dependent crate.
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn raw_zero_and_absent_mean_file() {
+        assert_eq!(SophonFileType::from_raw(0), SophonFileType::File);
+        assert_eq!(SophonFileType::default(), SophonFileType::File);
+        let file = SophonChunkFile {
+            r#type: 0,
+            ..Default::default()
+        };
+        assert_eq!(file.file_type(), SophonFileType::File);
+        assert!(!file.is_folder());
+    }
+
+    #[test]
+    fn raw_0x40_means_folder() {
+        assert_eq!(SophonFileType::from_raw(0x40), SophonFileType::Folder);
+        let folder = SophonChunkFile {
+            r#type: 0x40,
+            ..Default::default()
+        };
+        assert_eq!(folder.file_type(), SophonFileType::Folder);
+        assert!(folder.is_folder());
+    }
+
+    #[test]
+    fn other_raw_values_are_preserved_as_unknown() {
+        for raw in [1, 65, -1, i32::MIN, i32::MAX] {
+            let kind = SophonFileType::from_raw(raw);
+            assert_eq!(kind, SophonFileType::Unknown(raw));
+            assert_eq!(kind.raw(), raw);
+            assert!(!kind.is_folder());
+        }
+        assert_eq!(SophonFileType::from(65), SophonFileType::Unknown(65));
+    }
+
+    #[test]
+    fn raw_round_trips() {
+        for kind in [
+            SophonFileType::File,
+            SophonFileType::Folder,
+            SophonFileType::Unknown(-7),
+        ] {
+            assert_eq!(SophonFileType::from_raw(kind.raw()), kind);
+        }
+    }
+}

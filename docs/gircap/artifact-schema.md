@@ -66,7 +66,7 @@ artifacts/<biz>/<old_tag>__<new_tag>/<capture_id>/
 │   ├── <field>.manifest.zst                  # raw blob, byte-exact
 │   ├── <field>.manifest.meta.json
 │   ├── <field>.manifest.json.gz              # full decode (or .json if small)
-│   └── <field>.paths.tsv                     # always plain; path \t size \t md5 \t nchunks \t is_folder
+│   └── <field>.paths.tsv                     # always plain; path \t size \t md5 \t nchunks \t type
 ├── diff/
 │   ├── paths.diff.json
 │   ├── matrix.json                            # one row per matrix class
@@ -222,7 +222,14 @@ say why a fetch failed, whether a body was partial, or why a measurement did not
 return. Version 3 makes those fields
 required and adds the documents that keep the rest of what a run sees: retained
 error bodies, the manifest paths and chunk ids a shape rule refused, the
-logical→on-disk mapping for device names, and the exact argv bytes. A reader
+logical→on-disk mapping for device names, and the exact argv bytes. Version 4
+adopts upstream's field spellings for the manifest decode: entries carry
+`type` (`0` = file, `0x40` = folder) instead of `is_folder`, chunks carry
+`unknown` (the opaque `uint64` tag 6) instead of `unknown_field6`, the
+manifest `paths.tsv` sidecar's last column is the raw `type` value, and
+`chunks/index.json` blob rows carry `unknown`. There are no alias readers:
+a version 3 bundle is refused like any other unknown version — recapture it.
+A reader
 that understood the current shape would ignore all of that and report a bundle
 as consistent when it is not. The refusal names the command that produces a
 current bundle.
@@ -677,12 +684,12 @@ The whole protobuf, verbatim, so no consumer has to re-download to inspect it.
   "schema_version": <SCHEMA_VERSION>, "tag": "<tag>", "build_id": "<build id>",
   "matching_field": "game", "entries": [
     { "file": "GenshinImpact_Data/Plugins/HoYoChannel.dll",
-      "is_folder": false, "size": <bytes>, "md5": "<md5>",
+      "type": 0, "size": <bytes>, "md5": "<md5>",
       "chunks": [
         { "id": "<chunk id>",
           "uncompressed_md5": "<md5>", "offset": 0,
           "compressed_size": <bytes>, "uncompressed_size": <bytes>,
-          "unknown_field6": <opaque>,                      // preserved verbatim
+          "unknown": <opaque>,                           // preserved verbatim
           "compressed_md5": "<md5>" } ]
     }
   ]
@@ -695,7 +702,7 @@ thing the tool holds. The compressed bytes are identical either way, which is
 why `verify/checksums.json` records the *decompressed* digest and a `.gz`
 document's identity does not depend on how it was produced.
 
-`unknown_field6` is the wire's tag 6. Its meaning is unknown; it is preserved
+`unknown` is the wire's `uint64` tag 6. Its meaning is unknown; it is preserved
 because the upstream schema carries it and dropping it would make this dump a
 lossy transform. It is preserved across builds for the same
 logical chunk even when content differs, which is exactly why it must not be
@@ -706,11 +713,13 @@ guessed at.
 Always plain text, tab-separated, header line, `\n` endings:
 
 ```
-path	size	md5	nchunks	is_folder
-GenshinImpact.exe	<size>	<md5>	<count>	false
+path	size	md5	nchunks	type
+GenshinImpact.exe	<size>	<md5>	<count>	0
 ```
 
-This is the sidecar that makes the gzipped JSON greppable without decompression.
+The last column is the entry's raw `type` value: `0` for a file, `64`
+(`0x40`) for a folder. This is the sidecar that makes the gzipped JSON
+greppable without decompression.
 
 ---
 
@@ -841,7 +850,7 @@ when several files or different builds reference it.
       "md5_decompressed": "<md5>",
       "sha256_compressed": "<sha256>",
       "uncompressed_size": <bytes>,
-      "unknown_field6": <opaque>,
+      "unknown": <opaque>,
       "verified": { "raw_size_matches": true, "md5_compressed_matches": true,
                     "md5_decompressed_matches": true, "decoded_size_matches": true },
       "decode_error": null,

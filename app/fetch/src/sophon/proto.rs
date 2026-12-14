@@ -1,15 +1,14 @@
 //! Sophon chunk manifest protobuf (Starward `Sophon.proto` parity).
-//! NOTE(starward-parity): the repeated field is misspelled `chuncks` upstream;
-//! kept verbatim so diffs against the reference stay obvious. Do not "fix" the
-//! spelling.
-//! Starward parity (pinned checkout): `reference-projects/Starward/src/Starward.RPC/GameInstall/Sophon.proto`
-//! (`rg -n 'message SophonChunkManifest' reference-projects/Starward/src/Starward.RPC/GameInstall`).
-//! `docs/girpr/repair-findings-and-verdict.md` owns the pinned-checkout/head-tree caveat.
-//! message SophonChunkManifest { repeated SophonChunkFile chuncks = 1; }
+//! The vendored schema is upstream's verbatim at
+//! `reference-projects/Starward-next/src/Starward.GameInstall/Sophon.proto`
+//! (commit `ae5fcf9759289d86950ec486cf0daeb9a73616cc`):
+//! `message SophonChunkManifest { repeated SophonChunkFile chunk_files = 1; }`,
+//! with `int32 type = 3` (`0` file, `0x40` folder) on each file and the opaque
+//! `uint64 unknown = 6` on each chunk.
 //!
 //! The three wire types now live in `girpr-proto` so this binary and `gircap`
 //! decode one byte layout. The leaf owns the protobuf tags and field names
-//! (`chuncks`, the opaque tag 6) and the pre-decode entry-count walk; this
+//! (`chunk_files`, the opaque tag 6) and the pre-decode entry-count walk; this
 //! module keeps the repair binary's own wrapper. Nothing about how a manifest
 //! is fetched or used moved out.
 

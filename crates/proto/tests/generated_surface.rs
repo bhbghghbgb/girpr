@@ -1,8 +1,8 @@
 //! Regression tests for the generated Sophon wire surface.
 //!
-//! These pin the wire tags, the misspelled `chuncks` name and the frozen serde
-//! key set, and that the committed types match the vendored schema field for
-//! field. The generated types themselves come from `girpr-proto`.
+//! These pin the wire tags, the upstream field names and the serde key set,
+//! and that the committed types match the vendored schema field for field.
+//! The generated types themselves come from `girpr-proto`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -13,20 +13,20 @@ use std::collections::BTreeSet;
 /// Tag 6 encodes as `0x30` (field 6, wire type 0). Pin it so a re-tag would
 /// change the wire bytes and the passthrough would silently stop matching.
 #[test]
-fn tag_six_is_the_opaque_int64_passthrough() {
+fn tag_six_is_the_opaque_uint64_passthrough() {
     let chunk = SophonChunk {
         id: String::new(),
         uncompressed_md5: String::new(),
         offset: 0,
         compressed_size: 0,
         uncompressed_size: 0,
-        unknown_field6: 150,
+        unknown: 150,
         compressed_md5: String::new(),
     };
     let bytes = chunk.encode_to_vec();
     assert_eq!(bytes, vec![0x30, 0x96, 0x01]);
     let back = SophonChunk::decode(bytes.as_slice()).unwrap();
-    assert_eq!(back.unknown_field6, 150);
+    assert_eq!(back.unknown, 150);
 }
 
 /// The delete half is what a version-upgrade stale-file sweep reads. Pin
@@ -35,7 +35,7 @@ fn tag_six_is_the_opaque_int64_passthrough() {
 #[test]
 fn patch_manifest_delete_tag_round_trips() {
     let manifest = SophonPatchManifest {
-        patches: vec![],
+        patch_files: vec![],
         delete_tags: vec![SophonPatchDeleteTag {
             tag: "5.0.0".into(),
             delete_collection: Some(SophonPatchDeleteFileCollection {
@@ -46,7 +46,7 @@ fn patch_manifest_delete_tag_round_trips() {
                 }],
             }),
         }],
-        compress_mode: 0,
+        patch_mode: 0,
     };
     let bytes = manifest.encode_to_vec();
     let mut expected = vec![
@@ -76,13 +76,14 @@ fn patch_manifest_delete_tag_round_trips() {
     );
 }
 
-/// The two names frozen by the full-decode artifacts must survive codegen:
-/// `chuncks` (upstream's misspelling) and `unknown_field6` (opaque tag 6).
-/// The serde keys and the wire tag of `chuncks` are pinned together.
+/// The full-decode dump keys are upstream's names: `chunk_files` and
+/// `unknown` (opaque tag 6), with the folder/file discriminator under the
+/// serde key `type`. The serde keys and the wire tag of `chunk_files` are
+/// pinned together.
 #[test]
-fn dump_keys_chuncks_and_unknown_field6_are_frozen() {
+fn dump_keys_chunk_files_and_unknown_match_upstream() {
     let manifest = SophonChunkManifest {
-        chuncks: vec![SophonChunkFile {
+        chunk_files: vec![SophonChunkFile {
             file: "a.dat".into(),
             chunks: vec![SophonChunk {
                 id: String::new(),
@@ -90,33 +91,36 @@ fn dump_keys_chuncks_and_unknown_field6_are_frozen() {
                 offset: 0,
                 compressed_size: 0,
                 uncompressed_size: 0,
-                unknown_field6: 150,
+                unknown: 150,
                 compressed_md5: String::new(),
             }],
-            is_folder: false,
+            r#type: 0,
             size: 0,
             md5: String::new(),
         }],
     };
 
     let bytes = manifest.encode_to_vec();
-    assert_eq!(bytes[0], 0x0a, "chuncks stays field 1, wire type 2");
+    assert_eq!(bytes[0], 0x0a, "chunk_files stays field 1, wire type 2");
 
     let json = serde_json::to_value(&manifest).expect("serialize dump");
-    let chuncks = json.get("chuncks").expect("misspelled dump key");
-    assert!(json.get("chunks").is_none());
-    let chunk = &chuncks[0]["chunks"][0];
-    assert_eq!(chunk["unknown_field6"], serde_json::json!(150));
+    let chunk_files = json.get("chunk_files").expect("upstream dump key");
+    assert!(json.get("chuncks").is_none());
+    let entry = &chunk_files[0];
+    assert_eq!(entry["type"], serde_json::json!(0));
+    assert!(entry.get("is_folder").is_none());
+    let chunk = &entry["chunks"][0];
+    assert_eq!(chunk["unknown"], serde_json::json!(150));
     assert!(
-        chunk.get("unknown").is_none(),
-        "upstream name must not leak"
+        chunk.get("unknown_field6").is_none(),
+        "the pre-bump key must not leak into schema v4 dumps"
     );
 }
 
-/// Every generated message contributes keys to the frozen full-decode
-/// dump. Compare *names only*, as an order-independent set: values, key
-/// order and JSON spacing are not contracts. The listing is deliberate —
-/// a message added to the vendored schema needs a row here.
+/// Every generated message contributes keys to the full-decode dump.
+/// Compare *names only*, as an order-independent set: values, key order
+/// and JSON spacing are not contracts. The listing is deliberate — a
+/// message added to the vendored schema needs a row here.
 #[test]
 fn every_generated_message_has_a_frozen_serde_key_set() {
     fn key_set<T: serde::Serialize>(message: &T) -> BTreeSet<String> {
@@ -134,10 +138,10 @@ fn every_generated_message_has_a_frozen_serde_key_set() {
         assert_eq!(key_set(message), expected);
     }
 
-    assert_keys(&SophonChunkManifest::default(), &["chuncks"]);
+    assert_keys(&SophonChunkManifest::default(), &["chunk_files"]);
     assert_keys(
         &SophonChunkFile::default(),
-        &["file", "chunks", "is_folder", "size", "md5"],
+        &["file", "chunks", "type", "size", "md5"],
     );
     assert_keys(
         &SophonChunk::default(),
@@ -147,29 +151,29 @@ fn every_generated_message_has_a_frozen_serde_key_set() {
             "offset",
             "compressed_size",
             "uncompressed_size",
-            "unknown_field6",
+            "unknown",
             "compressed_md5",
         ],
     );
     assert_keys(
         &SophonPatchManifest::default(),
-        &["patches", "delete_tags", "compress_mode"],
+        &["patch_files", "delete_tags", "patch_mode"],
     );
     assert_keys(
         &SophonPatchFile::default(),
-        &["file", "size", "md5", "patches"],
+        &["file", "size", "md5", "diffs"],
     );
-    assert_keys(&SophonPatchInfo::default(), &["tag", "patch"]);
+    assert_keys(&SophonDiffInfo::default(), &["tag", "diff_file"]);
     assert_keys(
-        &SophonPatch::default(),
+        &SophonDiffFile::default(),
         &[
             "id",
             "tag",
             "build_id",
-            "patch_file_size",
-            "patch_file_md5",
-            "patch_offset",
-            "patch_length",
+            "diff_file_size",
+            "diff_file_md5",
+            "diff_offset",
+            "diff_length",
             "original_file_name",
             "original_file_size",
             "original_file_md5",
@@ -212,14 +216,14 @@ type ExpectedMessage = (&'static str, &'static [ExpectedField]);
 const EXPECTED_SCHEMA: &[ExpectedMessage] = &[
     (
         "SophonChunkManifest",
-        &[("SophonChunkFile", "chuncks", 1, true)],
+        &[("SophonChunkFile", "chunk_files", 1, true)],
     ),
     (
         "SophonChunkFile",
         &[
             ("string", "file", 1, false),
             ("SophonChunk", "chunks", 2, true),
-            ("bool", "is_folder", 3, false),
+            ("int32", "type", 3, false),
             ("int64", "size", 4, false),
             ("string", "md5", 5, false),
         ],
@@ -232,16 +236,16 @@ const EXPECTED_SCHEMA: &[ExpectedMessage] = &[
             ("int64", "offset", 3, false),
             ("int64", "compressed_size", 4, false),
             ("int64", "uncompressed_size", 5, false),
-            ("int64", "unknown_field6", 6, false),
+            ("uint64", "unknown", 6, false),
             ("string", "compressed_md5", 7, false),
         ],
     ),
     (
         "SophonPatchManifest",
         &[
-            ("SophonPatchFile", "patches", 1, true),
+            ("SophonPatchFile", "patch_files", 1, true),
             ("SophonPatchDeleteTag", "delete_tags", 2, true),
-            ("int32", "compress_mode", 3, false),
+            ("int32", "patch_mode", 3, false),
         ],
     ),
     (
@@ -250,26 +254,26 @@ const EXPECTED_SCHEMA: &[ExpectedMessage] = &[
             ("string", "file", 1, false),
             ("int64", "size", 2, false),
             ("string", "md5", 3, false),
-            ("SophonPatchInfo", "patches", 4, true),
+            ("SophonDiffInfo", "diffs", 4, true),
         ],
     ),
     (
-        "SophonPatchInfo",
+        "SophonDiffInfo",
         &[
             ("string", "tag", 1, false),
-            ("SophonPatch", "patch", 2, false),
+            ("SophonDiffFile", "diff_file", 2, false),
         ],
     ),
     (
-        "SophonPatch",
+        "SophonDiffFile",
         &[
             ("string", "id", 1, false),
             ("string", "tag", 2, false),
             ("string", "build_id", 3, false),
-            ("int64", "patch_file_size", 4, false),
-            ("string", "patch_file_md5", 5, false),
-            ("int64", "patch_offset", 6, false),
-            ("int64", "patch_length", 7, false),
+            ("int64", "diff_file_size", 4, false),
+            ("string", "diff_file_md5", 5, false),
+            ("int64", "diff_offset", 6, false),
+            ("int64", "diff_length", 7, false),
             ("string", "original_file_name", 8, false),
             ("int64", "original_file_size", 9, false),
             ("string", "original_file_md5", 10, false),
@@ -391,7 +395,7 @@ fn parse_vendored_schema(text: &str) -> Vec<ParsedMessage> {
 /// nested messages, repeated or not) is length-delimited.
 fn expected_wire_type(ty: &str) -> u64 {
     match ty {
-        "bool" | "int32" | "int64" => 0,
+        "bool" | "int32" | "int64" | "uint64" => 0,
         _ => 2,
     }
 }
@@ -466,31 +470,31 @@ fn committed_types_match_the_vendored_schema() {
         offset: 3_000_000_000,
         compressed_size: 3_000_000_000,
         uncompressed_size: 3_000_000_000,
-        unknown_field6: 3_000_000_000,
+        unknown: 3_000_000_000,
         compressed_md5: "x".into(),
     };
     let chunk_file = || SophonChunkFile {
         file: "x".into(),
         chunks: vec![chunk()],
-        is_folder: true,
+        r#type: 0x40,
         size: 3_000_000_000,
         md5: "x".into(),
     };
-    let patch = || SophonPatch {
+    let patch = || SophonDiffFile {
         id: "x".into(),
         tag: "x".into(),
         build_id: "x".into(),
-        patch_file_size: 3_000_000_000,
-        patch_file_md5: "x".into(),
-        patch_offset: 3_000_000_000,
-        patch_length: 3_000_000_000,
+        diff_file_size: 3_000_000_000,
+        diff_file_md5: "x".into(),
+        diff_offset: 3_000_000_000,
+        diff_length: 3_000_000_000,
         original_file_name: "x".into(),
         original_file_size: 3_000_000_000,
         original_file_md5: "x".into(),
     };
-    let patch_info = || SophonPatchInfo {
+    let patch_info = || SophonDiffInfo {
         tag: "x".into(),
-        patch: Some(patch()),
+        diff_file: Some(patch()),
     };
     let delete_file = || SophonPatchDeleteFile {
         file: "x".into(),
@@ -501,7 +505,7 @@ fn committed_types_match_the_vendored_schema() {
         populated_surface(
             "SophonChunkManifest",
             &SophonChunkManifest {
-                chuncks: vec![chunk_file()],
+                chunk_files: vec![chunk_file()],
             },
         ),
         populated_surface("SophonChunkFile", &chunk_file()),
@@ -509,11 +513,11 @@ fn committed_types_match_the_vendored_schema() {
         populated_surface(
             "SophonPatchManifest",
             &SophonPatchManifest {
-                patches: vec![SophonPatchFile {
+                patch_files: vec![SophonPatchFile {
                     file: "x".into(),
                     size: 3_000_000_000,
                     md5: "x".into(),
-                    patches: vec![patch_info()],
+                    diffs: vec![patch_info()],
                 }],
                 delete_tags: vec![SophonPatchDeleteTag {
                     tag: "x".into(),
@@ -521,7 +525,7 @@ fn committed_types_match_the_vendored_schema() {
                         delete_files: vec![delete_file()],
                     }),
                 }],
-                compress_mode: 3,
+                patch_mode: 3,
             },
         ),
         populated_surface(
@@ -530,11 +534,11 @@ fn committed_types_match_the_vendored_schema() {
                 file: "x".into(),
                 size: 3_000_000_000,
                 md5: "x".into(),
-                patches: vec![patch_info()],
+                diffs: vec![patch_info()],
             },
         ),
-        populated_surface("SophonPatchInfo", &patch_info()),
-        populated_surface("SophonPatch", &patch()),
+        populated_surface("SophonDiffInfo", &patch_info()),
+        populated_surface("SophonDiffFile", &patch()),
         populated_surface(
             "SophonPatchDeleteTag",
             &SophonPatchDeleteTag {

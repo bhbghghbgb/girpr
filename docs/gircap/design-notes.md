@@ -66,11 +66,11 @@ resource to be loaded.
 | **`assemble/ranges.rs`** | already a **single forward pass**; there is no sort-then-merge to improve. |
 | **`assemble/assembly.rs` byte movement** | **no per-byte loops anywhere.** `copy_from_slice` per chunk and a zeroed `vec![0u8; size]` are already optimal. The waste is the *number of buffers*, not the copying. |
 | **`assemble_side`'s three-way `buffer` / `Layout::of` / `zip`** | correct. |
-| **`prost` decode** | sound. The wrapper is decoded and its `chuncks` immediately moved out, so the outer struct is not retained. |
+| **`prost` decode** | sound. The wrapper is decoded and its `chunk_files` immediately moved out, so the outer struct is not retained. |
 | **Chunk-store keying** | `BTreeMap<String, Want>` keyed by `chunk.id` gives id-uniqueness *and* the deterministic order the schema requires (`into_values()`), and shared chunks correctly merge into one `Want` with multiple sources. |
 | **the "re-derive, don't trust" philosophy** | correct, and the reason `verify` is trustworthy. It is *not* an argument against re-deriving: it is an argument against trusting, and the two are only the same thing when the thing being re-derived is not the thing that was read. |
 | **`scan-and-verify` independence (A16)** | keep pass 2 independent of pass 1. That is what makes A16 an assertion rather than a tautology — a single pass, or two passes that share a buffer, would compare a value with itself. |
-| **the `unknown_field6` passthrough** | the upstream schema carries it and its meaning is unknown; dropping it would make the full decode a lossy transform. |
+| **the `unknown` passthrough** | the upstream schema carries tag 6 (`unknown`, a `uint64`) and its meaning is unknown; dropping it would make the full decode a lossy transform. |
 
 ### `Endpoints::owned` leaks on purpose
 

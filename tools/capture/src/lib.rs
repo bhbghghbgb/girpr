@@ -94,4 +94,4 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// the bundle's byte layout. That document owns the version history — what each
 /// version dropped or added and why an older bundle is refused — and the
 /// field-by-field layout this value stamps.
-pub const SCHEMA_VERSION: u32 = 3;
+pub const SCHEMA_VERSION: u32 = 4;
