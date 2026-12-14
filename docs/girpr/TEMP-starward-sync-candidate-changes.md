@@ -18,6 +18,11 @@
 > document is a decision record, **not a detailed implementation plan**: a
 > separate plan document will be created after the follow-up research in
 > the research note below confirms the remaining points.
+>
+> **Second round (same day):** the follow-up research (N1–N6/R1, R2,
+> R5–R8) is done and N1–N6 are now DECIDED (see "Second-round decisions"
+> below and the live-API probe record). Only R3/R4 (post-implementation
+> future-adoption questions) remain open, deliberately out of this sync.
 
 Format per item below: (a) what/where (girpr files/symbols + new-Starward
 counterpart at ae5fcf97), (b) parity/adopt option, (c) deviate/keep option,
@@ -33,13 +38,13 @@ CLI/config kept as is, no new scenario option, internal scenario = FULL).
 
 | # | Item | Decision taken | Status / notes |
 |---|---|---|---|
-| 1 | 16 (sub) | **Fallback**: when branch `categories` is absent/empty, fall back to the current heuristic instead of selecting nothing | DECIDED; exact trigger boundary → new pending N3 |
+| 1 | 16 (sub) | **Fallback only when not provided**: `categories` absent/empty → current heuristic (`warn!`); present but selects nothing/no resource manifest → **hard fail** (no fallback, no zero plan) | DECIDED (N3; live probe: `categories` present and well-formed in all 11 biz combos probed 2026-12-14) |
 | 2 | 24 | **Keep salvage**: girpr repair keeps same-file slice reuse (deliberate deviation from new Starward; parity with old Starward) | DECIDED |
-| 3 | 21 | **Re-vendor** `Sophon.proto`; naming scheme — upstream Starward renames vs Collapse's naming — to be chosen by whichever is better for girpr's context | DECIDED (re-vendor) / OPEN (naming scheme → N1, research R1) |
-| 4 | 25 | **Do not adopt** update-time cross-file reuse; document the same-file-only simplification (S2) if not already documented | DECIDED; doc check → N6 / R7 |
-| 5 | 22 | **Rename** girpr temp suffix (`_tmp` → `.tmp`) | DECIDED; purge-namespace check → N4 / R6 |
-| 6 | 17 | **Adopt omit-when-missing** for `sdk_version`; check whether Collapse / new Starward drops an existing empty line before finalizing that sub-case | DECIDED (omit-when-missing) / OPEN (existing-empty → N2, research R2) |
-| 7 | 23 | **MD5-validate** the resumed temp prefix (adopt new-Starward semantics over resume-by-length) | DECIDED; validation scope detail → N5 / R8 |
+| 3 | 21 | **Re-vendor** `Sophon.proto` with **upstream Starward names**; `type` handled via a girpr-side enum, folder iff `== 0x40` | DECIDED (N1; live tally: only absent-0 and explicit 64 in 77,596 entries) |
+| 4 | 25 | **Do not adopt** update-time cross-file reuse; document the same-file-only simplification (S2) + historical provenance (`747ed10b`) | DECIDED (N6: exact insert sentences + archive placement settled) |
+| 5 | 22 | **Rename** girpr temp suffix (`_tmp` → `.tmp`), migrate immediately | DECIDED (N4: purge-safe as-is; no dual-suffix resume/keep) |
+| 6 | 17 | **Omit-when-missing + passthrough-existing** for `sdk_version` (incl. existing empty line) | DECIDED (N2 fate-table research favors passthrough) |
+| 7 | 23 | **MD5-validate** the resumed temp prefix (adopt new-Starward semantics over resume-by-length) | DECIDED (N5: temp-mode only, at-open prefix, per-chunk fallthrough, new counter) |
 | 8 | 27 | **Keep explicit flags**: no HDD-aware default parallelism; `--jobs`/`--chunk-window` stay user-sized | DECIDED |
 | 9 | 18 | **Keep hardcoding** channel/sub_channel per biz | DECIDED |
 | 10 | 26 | **Keep per-chunk retry** (girpr 5-attempt sink retry, not Polly 2× whole-file) | DECIDED |
@@ -54,24 +59,63 @@ CLI/config kept as is, no new scenario option, internal scenario = FULL).
 Mechanical work (items 1–14, 32, 34, 35) is not re-decided; it follows the
 decisions above in the same change set as the pin bump.
 
-## New pending decisions (to take during follow-up research, before the detailed plan)
+## Second-round decisions N1–N6 (taken 2026-12-14, after follow-up research)
 
-| # | Item | Decision needed | Research |
+| # | Item | Decision taken | Evidence |
 |---|---|---|---|
-| N1 | 21 | Naming scheme for the re-vendored proto: upstream Starward renames (`chunk_files`, `type`, `unknown: uint64`, `patch_files`, `patch_mode`, `SophonDiff*`) vs Collapse's naming (`Assets`/`AssetName`/`AssetChunks`/`AssetType`/...), judged for girpr's context — including whether frozen capture keys (`chuncks`, `is_folder`, `unknown_field6`, paths.tsv header) are preserved via serde renames or deliberately changed | R1 |
-| N2 | 17 | Existing empty `sdk_version=` line: drop it on rewrite (new-Starward behavior) or preserve it verbatim (Collapse/girpr passthrough)? Omit-when-missing is already decided | R2 |
-| N3 | 16 (sub) | Fallback trigger boundary: categories field absent vs empty list vs present-but-no-match (zero resource manifests selected)? Applies to chunk and patch families alike? Diagnostic/logging when fallback fires? | R5 |
-| N4 | 22 | Suffix-rename mechanics: confirm `.tmp` interacts safely with `purge.rs` rules that treat `*.tmp` / `*versions_remote*` names specially (not kept), and that staged-store blob naming is unaffected | R6 |
-| N5 | 23 | Resume-validation scope: temp mode only (in-place has no temp to resume)? Validate per chunk slice on resume entry? On mismatch: re-download that chunk vs discard the whole temp? | R8 |
-| N6 | 25, 33 | Documentation checks: confirm S2 same-file simplification is stated in findings §2/§4 and `rust-implementation.md` reuse-map label after the rewrite (machine-contracts S2 already states it); place the archive forwarding note (decision 17 above) | R7 |
+| N1 | 21 | **Upstream Starward names**, proto vendored verbatim (`int32 type` stays `int32` in the .proto). Folder handling via a **girpr-side enum** wrapping the raw field — `File = 0`, `Folder = 0x40`, `Unknown(i32)` preserving any future value — folder iff `== Folder` (pin `==0x40`, not `!=0`). Exact enum placement/API is plan detail. Frozen capture keys preserved byte-stable at the capture boundary (`paths.tsv` via `SidecarRow` conversion; `BlobProps.unknown_field6: i64` via cast; serde renames only where type-identical) — no `SCHEMA_VERSION` bump | R1 three-way table (Collapse drops tags 6/7 + patch-mode and renames everything); live tally 2026-12-14: 77,596 file entries, only absent-0 and explicit 64 (77 entries, GI 5.0.0 only), no other values |
+| N2 | 17 | **Passthrough existing, never create**: missing `sdk_version` → no line (already decided); existing line (incl. empty/whitespace-normalized empty) → preserved as parsed (not byte-verbatim: rust-ini trims/unquotes, same caveat as both references). All other keys untouched | R2 fate tables: Starward drops canonical empty (`AppendIfNotEmpty` + PropertyKeys exclusion) but *keeps* wrong-case empty (comparer bug) and writes non-property empties; Collapse never reads/writes the key and round-trips empty forever. No in-repo reader distinguishes missing vs empty; girpr doesn't read the key |
+| N3 | 16 (sub) | **Option B + fail**: fallback to the current heuristic **only** when `categories` is absent/empty (serde-collapsed; explicit `null` stays a loud parse error), uniformly chunk+patch via the shared `select_*` layer, with `tracing::warn!` (no SUMMARY flag/counter this change). **Faulty = fail**: categories present and non-empty while the build has manifests, but the category rule (FULL, ignore-first) selects **zero manifests or zero RESOURCE manifests** → hard error before any fetch/plan (no fallback, no silent zero plan, no `config.ini` bump on an empty plan). Anything else follows Starward semantics (BASE-only entries ignored, unmatched manifest ids ignored). Empty *build* (`manifests == []`) is a separate residual hazard for the plan, not this predicate | R5 + live probe: `categories` present in all 11 probed main packages (GI/HSR 5, NAP 350, BH3 2), exact category↔manifest bijection, no empty ids/fields, types only RESOURCE/AUDIO, every entry FULL (NAP: 76 also BASE). Category rule ≡ heuristic for GI/HSR/BH3; NAP diverges under audio=none (114 vs 346) |
+| N4 | 22 | **Migrate immediately, no dual suffix**: rename the single construction site to `.tmp` in the same change set; old `_tmp` leftovers are *not* salvaged/renamed and get no purge keep — they are ordinary orphans (purged if purge enabled; swept by Starward). No purge-rule change | R6 (verified): `.tmp` in `purge.rs:594,624` only strips rules 4–5 keep-protection; verdict `Purge` under both suffixes; purge is phase-boundary-only under lock; staging store (`.zst` blobs / `.part` temps) disjoint |
+| N5 | 23 | **Per-chunk fallthrough + counter** (as recommended): temp mode only; validate exactly the slices the `Resumed` branch would trust (`end <=` at-open clamped `tmp_len` snapshot); on MD5 mismatch/read-failure do not truncate/discard the temp — fall through to salvage→download for that chunk only (Starward `ChunkStepBase.cs:73-87` semantics); new diagnostics counter `resume_md5_fallbacks` (not `reuse_io_fallbacks`, whose contract excludes MD5 mismatches); in-place mode unchanged | R8: cost ≤ one prefix re-read (≤ file size), zero extra disk; salvage candidates already per-slice MD5-checked, so a resumed mismatch can be supplied by a verified same-file slice before network |
+| N6 | 25, 33 | Insert the drafted S2 sentences in findings §2 (after the comparison table) and §4 (Reasons 2–3), relabel `rust-implementation.md:68` provenance to S2; `machine-contracts.md:551-552` needs nothing. **Historical provenance note included**: at `df8ae07b` reuse was same-file only; the Step-tree rewrite `747ed10b` ("0.19.0", 2026-11-24) introduced update-only cross-file reuse and dropped repair salvage. Archive forwarding bullet goes in `docs/archive/README.md` "Forwarding notes for historical mentions" immediately after the `docs/01 §6` bullet (`:116-119`) | R7 current-state quotes; N6 history research: 9 commits in range, `747ed10b` sole rewrite (418 files), full-history pickaxe confirms cross-file born there |
+
+## Live API probe — 2026-12-14 (N1 `type` values + N3 `categories`)
+
+Read-only probes against the production Hyp/Sophon APIs (scripts run
+outside the repo; nothing vendored). `launcher_id`/`game_id` per biz from
+Starward `LauncherId.cs`/`GameId.cs` @ae5fcf97.
+
+**Categories (all 11 combos: hk4e/hkrpg/nap/bh3 × cn/global, + bilibili
+where applicable; main package):** `categories` present in every one;
+counts == manifest counts (5/5 GI+HSR, 350/350 NAP, 2/2 BH3) with an
+exact category_id bijection (no manifest id outside `categories`, no
+category id outside the build); `type` ∈ {`CATEGORY_TYPE_RESOURCE`,
+`CATEGORY_TYPE_AUDIO`} only; every entry's `scenarios` contains
+`CATEGORY_SCENARIO_FULL` (NAP: 76 entries also `CATEGORY_SCENARIO_BASE`,
+none BASE-only); no empty `category_id`/`matching_field`, no duplicates;
+categories↔manifest `matching_field` agree 100%. Wire strings are the
+full const names (`GameBranch.cs` @ae5fcf97: `CATEGORY_TYPE_RESOURCE`,
+`CATEGORY_SCENARIO_FULL`, …) — girpr's DTO consts must spell these
+exactly. `pre_download` packages (GI) also carry `categories`. Simulated
+FULL selection (ignore-free): GI/HSR/BH3 category rule ≡ current
+heuristic for audio=none and audio=all; NAP under audio=none selects
+114 (category) vs 346 (heuristic — numeric story fields pass the
+len-5/10 heuristic), identical 350 under audio=all. Girpr is GI-only,
+where the rules coincide today; the category rule is still adopted
+(items 16) with the N3 fallback/fail boundary above.
+
+**Proto `type` (field 3) tally:** downloaded sample manifests (deduped
+by manifest id; MD5-verified decompressed bytes) and wire-tallied field
+3: latest builds — GI cn/global main+audio, HSR cn/global main+audio,
+NAP cn/global main (+audio/small picks), BH3 cn/global both manifests;
+historical tags via `getBuild?tag=` — GI 7.1.0/6.0.0/5.0.0, HSR 4.0.0,
+NAP 2.0.0 (GI 4.0.0, HSR 3.0.0/2.0.0, NAP 1.0.0 → retcode -202, not
+served). **77,596 file entries total: every entry is either field-3
+absent (proto3 default 0) or explicit `64` — the only `64`s are 77
+entries in the GI 5.0.0 main manifest. No other value, and no explicit
+`0`, was observed in any game.** Latest builds carry no folder entries
+at all in the sampled manifests; `0x40` is a historical-build shape the
+enum must keep handling (`== Folder`), which the `Unknown(i32)` variant
+covers without a predicate rewrite if the server ever adds a value.
 
 ## Research note — revisit after implementation (reminder)
 
-> **Reminder note.** The points below need follow-up research before the
-> separate detailed plan document is written; the plan will confirm each
-> point again. This TEMP document itself is not that plan. Revisit this
-> note after the Starward-sync implementation lands so these questions are
-> not lost.
+> **Reminder note.** R1, R2, R5, R6, R7, R8 were researched before the
+> detailed plan (outcomes appended to each point, decisions in the
+> N1–N6 table above, live-probe record above). R3 and R4 remain
+> post-implementation questions so they are not lost; this TEMP document
+> itself is not the plan.
 
 - **R1 (item 21, N1) — proto naming scheme.** Compare upstream Starward
   renames at ae5fcf97 (`src/Starward.GameInstall/Sophon.proto`: `chunk_files=1`,
@@ -90,6 +134,10 @@ decisions above in the same change set as the pin bump.
   `crates/proto/tests/generated_surface.rs` frozen serde keys, `tools/capture`
   dump/paths.tsv/`unknown_field6` fixtures, and `generated.rs` output
   filename (namespace-dependent).
+  **Outcome (N1, DECIDED):** upstream names (see N1 row); Collapse drops
+  tags 6/7 + patch-mode and splits files — dominated. Folder via
+  girpr-side enum `File=0/Folder=0x40/Unknown(i32)`, `== Folder`; live
+  tally in the probe record above.
 - **R2 (item 17, N2) — empty `sdk_version=` handling.** Preliminary finding
   (confirm during plan research): new Starward **drops** an existing empty
   line (`SetGameConfigIniAsync:91` `AppendIfNotEmpty`, and `sdk_version` is a
@@ -98,6 +146,13 @@ decisions above in the same change set as the pin bump.
   `SaveInner:160` writes every key including empty; `LoadInner:352-355`
   keeps empty values; `DefaultIniVersion` carries an empty `sdk_version`,
   `GameVersionBase.IniConfig.cs:61`). Decide girpr's existing-empty case.
+  **Outcome (N2, DECIDED — passthrough):** full fate tables researched
+  (Starward also overwrites channel/sub/game_biz/game_version/sdk-if-
+  downloaded/wpf/plugin versions, deletes only `predownload` in update
+  flows, keeps wrong-case empty via its comparer bug; Collapse forces
+  its own key set and never touches `sdk_version`). No reader
+  distinguishes missing vs empty; passthrough-existing + omit-when-
+  missing settled (see N2 row).
 - **R3 (item 28) — what the out-of-scope functions actually do.** Research
   `HardLinkService` + `GameFileDatabase` (DB location/format, insert/delete
   call sites, whole-file dedup only?), `PreMergeStep` (what is merged, when
@@ -117,22 +172,40 @@ decisions above in the same change set as the pin bump.
   heuristic fallback (decision 1) fires: `categories` absent, empty list, or
   present-but-selects-nothing; chunk and patch families; null `Scenarios`
   entries; and what diagnostic (if any) records a fallback.
+  **Outcome (N3, DECIDED — option B + fail):** fallback only on
+  absent/empty (+`warn!`); present-but-selects-nothing/no-resource →
+  hard fail; both families via the shared `select_*` layer. Live probe:
+  `categories` always present and exact (probe record above). Note the
+  pre-existing empty-*build* residual (zero manifests → same silent
+  `config.ini` bump hazard) is outside this predicate — plan item.
 - **R6 (item 22, N4) — `.tmp` namespace interaction.** Girpr purge rules
   explicitly do **not** keep `*versions_remote*` / `*.tmp` names
   (`src/repair/purge.rs:524,589-594,618-624`) — confirm renamed repair temps
   purge/resume correctly under those rules, staged-store (`app/staging/`)
   blob naming is a separate namespace, and help-text fixtures
   (`tests/fixtures/help_long.txt`) get the new suffix.
+  **Outcome (N4, DECIDED):** safe as-is, migrate immediately, no dual
+  suffix (see N4 row; same-commit list includes `repair_machinery.rs:1405`
+  leftover detector and the `*.tmp` help glob).
 - **R7 (items 25, 33; N6) — simplification documentation.** Verify after the
   doc rewrite that S2 (same-file-only reuse) is stated in findings §2/§4 and
   the `rust-implementation.md` reuse-map row, not only in
   `machine-contracts.md` (S2, L551) and `reuse_slice.rs`; add the archive
   forwarding note (decision 17) at the same time.
+  **Outcome (N6, DECIDED):** findings §2/§4 + rust-implementation reuse row
+  currently imply (false) Starward parity — insert sentences drafted in
+  the research, incl. the historical note: same-file at `df8ae07b`, changed
+  to update-only cross-file by the Step-tree rewrite `747ed10b` ("0.19.0",
+  2026-11-24; sole rewrite in the 9-commit range, full-history pickaxe).
+  Archive bullet after `docs/archive/README.md:116-119`.
 - **R8 (item 23, N5) — resume-validation scope.** Confirm validation applies
   to temp mode resume (in-place mode has no temp file), where it hooks in
   (`try_reuse_slice` resume branch), what a mismatch does (re-download the
   chunk vs discard the temp), and whether a diagnostic counter should record
   MD5-validation fallbacks like the existing reuse I/O fallbacks.
+  **Outcome (N5, DECIDED):** temp-only, `Resumed` branch, at-open prefix
+  snapshot; mismatch → salvage→download that chunk only (no truncate/
+  discard); new `resume_md5_fallbacks` counter (see N5 row).
 
 ## Corrections to earlier analysis (verified against code)
 
@@ -235,8 +308,8 @@ remain on the Starward side (`Package*Step`s, `DownloadMode` gating in
 legacy path (unchanged). (b) Rewrite to the category rule as implemented
 upstream. (c) Girpr deviates only by the decided categories fallback
 (decision 1 above); the doc must say so for girpr's own rule. (d) Wording
-depends on the N3 trigger boundary. (e) Rewrite with item 16. (f) OPEN,
-blocked only by N3.
+per the settled N3 boundary (fallback only when not provided; present-
+but-faulty fails). (e) Rewrite with item 16. (f) OPEN (mechanical).
 
 **5. Findings §2 comparison table** (L109-113). (a) Repair entry: old
 "latest + optional local-version build for dedup" is false at the new pin —
@@ -364,7 +437,8 @@ if item 21 re-vendors). Paths move `Starward.RPC/GameInstall` →
 `Starward.GameInstall`; upstream renames described honestly while local
 names stay frozen (if item 21 = keep). (b) Update wording. (c) n/a. (d) Must
 not claim local `chuncks`/`is_folder` are current upstream spellings.
-(e) Update with item 21. (f) OPEN, tied to N1 (naming scheme).
+(e) Update with item 21 — upstream names decided (N1), so local frozen
+spellings go away except capture-boundary keys. (f) OPEN (dependent).
 
 **13. `crates/util-ini/src/ini.rs` comments.** (a) `read_game_version:108-110`
 (→ `GameConfigService.GetGameConfigIniAsync`); `write_config_ini:431-433` +
@@ -447,9 +521,11 @@ no distinct scenarios today (`EnableScenarioPackage` absent/false →
 if GI ever enables scenario packages, girpr selects the FULL set and never
 BASE-only categories. (e) Adopt (b), including keeping girpr's
 `ManifestIdentity` dedup in `select_by` (harmless addition upstream lacks).
-(f) **DECIDED** core (user decision 2) and fallback adopted (decision 1
-above: fall back to the current heuristic when `categories` is
-absent/empty); exact trigger boundary OPEN → N3/R5.
+(f) **DECIDED** core (user decision 2). Trigger boundary settled (N3):
+fallback to the current heuristic **only** when `categories` is
+absent/empty (with `warn!`); present-but-selects-nothing/no-resource
+→ hard fail (see N3 row + live probe record). JSON wire values are the
+full const names (`CATEGORY_SCENARIO_FULL` etc., `GameBranch.cs` @ae5).
 
 **17. `sdk_version` empty-write.** (a) Girpr `merge_ini:684-688` creates
 `sdk_version=` (empty) when missing (Collapse parity per `ini.rs:414-416`);
@@ -464,7 +540,7 @@ Nuance: new Starward also drops an *existing* empty `sdk_version=` line
 dump); girpr passthrough keeps that line. (b) Adopt omit-when-missing (and
 optionally drop-existing-empty for exact parity). (c) Keep create-empty.
 (d) One-line cosmetic diff in config.ini; both forms launcher-tolerated.
-(e) Decision taken: adopt omit-when-missing. Existing-empty sub-case OPEN → N2/R2 (preliminary: new Starward drops an existing empty line, Collapse preserves it — confirm in plan research). (f) DECIDED (omit-when-missing) / OPEN (existing-empty handling).
+(e) Decision taken: adopt omit-when-missing **and passthrough an existing line verbatim-as-parsed, including empty** (N2; full Starward/Collapse fate tables researched — Starward drops only the canonical-spelling empty and keeps wrong-case empty, Collapse never reads/writes `sdk_version`). (f) **DECIDED** both sub-cases.
 
 **18. channel/sub_channel source.** (a) Girpr hardcodes per biz
 (`region.rs:136-138`: cn 1/1, global 1/0, bili 14/0). New Starward:
@@ -529,7 +605,7 @@ under keep: prost decodes varint≠0 as `true`, and the server sends 64 for
 folders (new code checks `Type is 0x40`, `ChunkStepBase:39`). (d) Re-vendor
 cost is large, wire benefit zero. Keep-risk negligible: combined-flag type
 values still decode `true`; `unknown` is opaque passthrough in girpr (a
-uint64 > i64::MAX would wrap, never interpreted). (e) Decision taken (overrides the earlier keep recommendation above): re-vendor. Naming scheme — upstream renames vs Collapse's naming — OPEN → N1/R1, to be settled by research for girpr's context. (f) DECIDED (re-vendor) / OPEN (naming scheme).
+uint64 > i64::MAX would wrap, never interpreted). (e) Decision taken (overrides the earlier keep recommendation above): re-vendor with **upstream Starward names**; folder handling via a girpr-side enum (`File=0/Folder=0x40/Unknown(i32)`) over the verbatim `int32` field, folder iff `== Folder`. (f) **DECIDED** (N1; live tally: 77,596 entries, only absent-0 + explicit 64 — see probe record).
 
 **22. Temp suffix `_tmp` vs `.tmp`.** (a) Girpr temp mode writes
 `{path}_tmp` (`file/mod.rs:833` `tmp.push("_tmp")`, contract comment
@@ -548,7 +624,7 @@ for cosmetic interop. (c) Keep `_tmp`, comment updated to say the suffix is
 girpr's. (d) Rename churns the suffix literal + dozens of tests + help text
 + docs (root README/repair-chunk-spec own-mode mentions are girpr's own temp
 mode and stay either way) for interop already handled by both sweeps.
-(e) Decision taken (overrides the earlier keep recommendation above): rename the suffix to `.tmp`. Purge-namespace interaction check OPEN → N4/R6. (f) DECIDED (rename) / OPEN (mechanics check).
+(e) Decision taken (overrides the earlier keep recommendation above): rename the suffix to `.tmp`, migrate immediately with no dual-suffix resume/purge-keep. Purge-namespace check done (N4): safe as-is, no purge-rule change. (f) **DECIDED**.
 
 **23. Resume semantics: length vs per-chunk MD5.** (a) Girpr temp mode
 resumes by tracked length (`reuse_slice.rs:91-102`: `tmp_len >= end` →
@@ -560,7 +636,7 @@ MD5-validates each resumed `.tmp` slice before reuse
 MD5-validate-the-prefix. (c) Keep length-resume. (d) Adopt costs a
 re-read+hash of the completed prefix on every resumed run — the exact fixed
 cost this low-disk tool avoids elsewhere; benefit is fail-fast vs
-write-then-final-MD5-fail (already fail-closed). (e) Decision taken (overrides the earlier keep recommendation above): adopt MD5-validation of the resumed prefix. Validation scope/detail OPEN → N5/R8. (f) DECIDED (adopt) / OPEN (scope detail).
+write-then-final-MD5-fail (already fail-closed). (e) Decision taken (overrides the earlier keep recommendation above): adopt MD5-validation of the resumed prefix. Scope settled (N5): temp-mode only, at-open prefix snapshot, per-chunk salvage→download fallthrough, new `resume_md5_fallbacks` counter. (f) **DECIDED**.
 
 **24. Repair-time same-file salvage: keep or drop.** (a) Girpr salvages
 same-file slices in repair (temp and in-place) via
@@ -602,8 +678,10 @@ same-file only (S2). (d) Measured cross-file-only gain ≤0.5pp of bytes,
 0.0–0.1pp for ordinary one/two-version updates
 (`docs/archive/chunk-reuse-cross-file/README.md`); donor/donee ordering
 against in-place repair is the real cost. (e) Decision taken: do not adopt
-(c); document the S2 simplification if not already stated
-stated (check → N6/R7). (f) DECIDED.
+(c); document the S2 simplification with the historical provenance note
+(same-file-only at `df8ae07b`; update-only cross-file introduced by the
+Step-tree rewrite `747ed10b`, "0.19.0", 2026-11-24) in findings §2/§4 and
+the `rust-implementation.md` reuse row (N6). (f) DECIDED.
 
 **26. Retry granularity/counts.** (a) Girpr: per-chunk download retry in
 the sink (`MAX_ATTEMPTS=5`, `file/mod.rs:107`; `write_downloaded_chunk`
@@ -708,10 +786,16 @@ tests and `tests/fixtures/help_long.txt` change with the item 22 suffix
 rename (item 27 keeps explicit flags, so no jobs-default churn);
 `repair_writer`/`repair_limits` resume tests change with item 23.
 `crates/proto/tests/generated_surface.rs` + `tools/capture` fixtures change
-with the item 21 re-vendor (naming scheme pending N1). Session-identity tests
-unaffected. (b) Update exactly per chosen C-items. (c) n/a. (d) Test scope
-is a sensitive function of new pending decisions N1, N3, N4, N5. (e) Follow C-decisions.
-(f) OPEN (dependent).
+with the item 21 re-vendor (upstream names + file-type enum per N1: pin
+`Folder==0x40`, `Unknown(i32)` round-trip, 0/absent). Session-identity tests
+unaffected. New tests implied by N2–N5: existing-empty `sdk_version`
+passthrough (and missing stays missing); categories absent/empty →
+heuristic fallback, present-but-faulty → hard fail (filter + branch
+fixture with full const-name strings); `repair_machinery` `_tmp` detector →
+`.tmp`; resume MD5-mismatch → salvage/download fallthrough +
+`resume_md5_fallbacks` counter. (b) Update exactly per chosen C-items. (c) n/a.
+(d) Test scope was a sensitive function of N1/N3/N4/N5 — all now settled.
+(e) Follow C-decisions. (f) OPEN (dependent).
 
 ## E. Archive / records
 
@@ -731,7 +815,9 @@ persistent-marker correction (item 7) — the index already carries adjacent
 forwarding notes. (d) Editing frozen bodies would destroy their evidence
 value; the optional note is the only candidate. (e) Decision taken: leave
 bodies untouched and add the forwarding note during implementation
-(decision 17 above). (f) DECIDED.
+(decision 17 above), placed in "Forwarding notes for historical mentions"
+immediately after the `docs/01 §6` bullet (`docs/archive/README.md:116-119`)
+(N6). (f) DECIDED.
 
 **34. `docs/girpr/TEMP-update-predownload-findings.md`.** (a) Zero `Starward`
 mentions, zero `cross-file` mentions; "reuse" appears only for girpr's own
