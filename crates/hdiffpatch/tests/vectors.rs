@@ -15,9 +15,9 @@
 //! (windows64 binary from the pinned upstream release, default
 //! uncompressed create, each round-tripped through `hpatchz` before being
 //! committed as bytes) pin the format against an independent
-//! implementation. Hostile/malformed refusals live beside these in the
-//! same suite's second half; see `malformed` cases in this file's
-//! companion commit.
+//! implementation. The second half of the file is the hostile suite:
+//! hand-assembled malformed slices that must all refuse with the named
+//! error and never panic.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -504,4 +504,515 @@ fn oracle_vector_byte_ramp_two_covers() {
         0x23, 0x08, 0xff, 0x00, 0xfe,
     ];
     assert_applies(&old, diff, &new);
+}
+
+// ---------------------------------------------------------------------------
+// Hostile / malformed suite. Every slice here must refuse with the named
+// error; a panic in any of them fails the test, which is the point. The
+// raw_slice builder places declared pairs and body bytes independently,
+// so size lies the encoder would never emit are expressible.
+// ---------------------------------------------------------------------------
+
+/// Assemble a slice with explicit declared section pairs and explicit
+/// body bytes, however incoherent the combination.
+fn raw_slice(
+    compress_type: &[u8],
+    new_size: u64,
+    old_size: u64,
+    cover_count: u64,
+    pairs: [(u64, u64); 4],
+    body: &[u8],
+) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_slice(b"HDIFF13&");
+    out.extend_from_slice(compress_type);
+    out.push(0);
+    pack_plain(&mut out, new_size);
+    pack_plain(&mut out, old_size);
+    pack_plain(&mut out, cover_count);
+    for (uncompressed, compressed) in pairs {
+        pack_plain(&mut out, uncompressed);
+        pack_plain(&mut out, compressed);
+    }
+    out.extend_from_slice(body);
+    out
+}
+
+/// The refusal `apply_slice` produced for a hostile slice.
+fn refused(old: &[u8], diff: &[u8]) -> Error {
+    apply_slice(old, diff).expect_err("hostile slice must be refused, never applied")
+}
+
+/// Truncation at every prefix length of a real slice: mid-magic,
+/// mid-varint, mid-section — each proper prefix refuses, only the whole
+/// slice applies.
+#[test]
+fn every_proper_prefix_is_refused() {
+    let old: Vec<u8> = b"The quick brown fox jumps over the lazy dog. ".repeat(4);
+    let diff: &[u8] = &[
+        0x48, 0x44, 0x49, 0x46, 0x46, 0x31, 0x33, 0x26, 0x00, 0x81, 0x07, 0x81, 0x34, 0x02, 0x08,
+        0x00, 0x02, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x40, 0x5a, 0x00, 0x32, 0xc1, 0x07, 0x05, 0x46,
+        0x21, 0x06, 0x48, 0x45, 0x4c, 0x4c, 0x4f, 0x2a, 0x2a, 0x2a, 0x54, 0x41, 0x49, 0x4c, 0x2a,
+        0x2a, 0x2a,
+    ];
+    for prefix_len in 0..diff.len() {
+        assert!(
+            apply_slice(&old, &diff[..prefix_len]).is_err(),
+            "prefix of length {prefix_len} must be refused"
+        );
+    }
+    assert!(apply_slice(&old, diff).is_ok(), "the whole slice applies");
+}
+
+/// Other formats' magics and altered spellings are BadMagic, including a
+/// slice that diverges inside the magic before running out of bytes.
+#[test]
+fn bad_magic_variants_are_refused() {
+    for diff in [
+        &b"HDIFFSF20&rest"[..],
+        &b"HDIFF13Xrest"[..],
+        &b"HDIFF19&rest"[..],
+        &b"XD"[..],
+    ] {
+        let err = refused(b"", diff);
+        assert!(
+            matches!(err, Error::BadMagic),
+            "{diff:?} must be BadMagic, got {err:?}"
+        );
+    }
+}
+
+/// The compress-type cstring: unterminated at end of input, a 65th name
+/// byte, and the exact 64-byte boundary (which is a legal name — and then
+/// the raw-only gate refuses it as unsupported, proving it parsed).
+#[test]
+fn compress_type_bounds_are_enforced() {
+    // Magic, then end of input before any NUL.
+    let unterminated: &[u8] = b"HDIFF13&abc";
+    assert!(matches!(refused(b"", unterminated), Error::BadCompressType));
+
+    // 65 name bytes then a NUL: refused at the 65th name byte.
+    let mut sixty_five: Vec<u8> = b"HDIFF13&".to_vec();
+    sixty_five.extend_from_slice(&[b'a'; 65]);
+    sixty_five.push(0);
+    let err = refused(b"", &sixty_five);
+    assert!(matches!(err, Error::BadCompressType), "got {err:?}");
+
+    // Exactly 64 name bytes parse (with a complete header after them),
+    // then refuse as unsupported compression at the raw-only gate.
+    let mut sixty_four: Vec<u8> = b"HDIFF13&".to_vec();
+    sixty_four.extend_from_slice(&[b'a'; 64]);
+    sixty_four.push(0);
+    for _ in 0..11 {
+        pack_plain(&mut sixty_four, 0);
+    }
+    let err = refused(b"", &sixty_four);
+    match &err {
+        Error::UnsupportedCompression { compress_type } => {
+            assert_eq!(compress_type.len(), 64);
+        }
+        other => panic!("64-byte name must reach the gate, got {other:?}"),
+    }
+}
+
+/// Varints that overflow (eleventh byte, in header and in covers) and
+/// varints cut off mid-sequence at end of input.
+#[test]
+fn varint_overflow_and_mid_varint_eof_are_refused() {
+    // newSize as ten continuation bytes plus a terminator: the eleventh
+    // byte is refused as overflow without being consumed as value.
+    let mut header_overflow: Vec<u8> = b"HDIFF13&\0".to_vec();
+    header_overflow.extend_from_slice(&[0x80; 10]);
+    header_overflow.push(0x00);
+    let err = refused(b"", &header_overflow);
+    assert!(matches!(err, Error::VarintOverflow), "got {err:?}");
+
+    // newSize with its continuation bit set and then nothing.
+    let mut header_eof: Vec<u8> = b"HDIFF13&\0".to_vec();
+    header_eof.push(0x81);
+    let err = refused(b"", &header_eof);
+    assert!(matches!(err, Error::Truncated), "got {err:?}");
+
+    // A cover delta encoded in eleven bytes inside the covers section.
+    // TagBit 1 continuation is bit 6 of the first byte (0x40, sign bit
+    // clear); later bytes continue on bit 7 (0x80) whatever the tag.
+    let mut covers: Vec<u8> = vec![0x40];
+    covers.extend_from_slice(&[0xc0; 9]);
+    covers.push(0x00);
+    let diff = raw_slice(
+        b"",
+        3,
+        3,
+        1,
+        [(covers.len() as u64, 0), (1, 0), (0, 0), (0, 0)],
+        &[covers.as_slice(), &[0x02]].concat(),
+    );
+    let err = refused(&[1, 2, 3], &diff);
+    assert!(matches!(err, Error::VarintOverflow), "got {err:?}");
+}
+
+/// The raw-only gate: a named compress type, each compressed section
+/// position, and the precedence when both are present.
+#[test]
+fn unsupported_compression_and_sections_are_distinct() {
+    let named = raw_slice(b"zstd", 0, 0, 0, [(0, 0); 4], b"");
+    let err = refused(b"", &named);
+    match &err {
+        Error::UnsupportedCompression { compress_type } => {
+            assert_eq!(compress_type, "zstd");
+        }
+        other => panic!("named type must be UnsupportedCompression, got {other:?}"),
+    }
+
+    for index in 0..4 {
+        let mut pairs = [(0u64, 0u64); 4];
+        pairs[index].1 = 7;
+        let diff = raw_slice(b"", 0, 0, 0, pairs, b"");
+        let err = refused(b"", &diff);
+        assert!(
+            matches!(
+                err,
+                Error::UnsupportedCompressedSection { index: i } if i == index
+            ),
+            "section {index} must refuse by index, got {err:?}"
+        );
+    }
+
+    // Both present: the named type refuses first.
+    let both = raw_slice(b"zstd", 0, 0, 0, [(0, 7), (0, 0), (0, 0), (0, 0)], b"");
+    let err = refused(b"", &both);
+    assert!(
+        matches!(err, Error::UnsupportedCompression { .. }),
+        "got {err:?}"
+    );
+}
+
+/// Declared sizes near `u64::MAX` refuse promptly and without allocation:
+/// the fixed buffers are the design; these cases returning at all (and
+/// with the named refusal) is the assertion.
+#[test]
+fn huge_declared_sizes_are_refused_promptly() {
+    // newSize = u64::MAX, tail literals demanded but the section is empty.
+    let diff = raw_slice(
+        b"",
+        u64::MAX,
+        0,
+        0,
+        [(0, 0), (1, 0), (0, 0), (0, 0)],
+        &[0x00], // one fill-0 RLE byte
+    );
+    let err = refused(b"", &diff);
+    assert!(matches!(err, Error::Truncated), "got {err:?}");
+
+    // oldSize = u64::MAX against a 3-byte old stream.
+    let diff = raw_slice(b"", 0, u64::MAX, 0, [(0, 0); 4], b"");
+    let err = refused(b"abc", &diff);
+    match &err {
+        Error::OldSizeMismatch { declared, actual } => {
+            assert_eq!(*declared, u64::MAX);
+            assert_eq!(*actual, 3);
+        }
+        other => panic!("expected OldSizeMismatch, got {other:?}"),
+    }
+
+    // A section size that overflows the slice layout sum.
+    let diff = raw_slice(b"", 0, 0, 0, [(u64::MAX, 0), (0, 0), (0, 0), (0, 0)], b"");
+    let err = refused(b"", &diff);
+    assert!(matches!(err, Error::SectionSizeMismatch), "got {err:?}");
+}
+
+/// Section declarations inconsistent with the slice: a section claiming
+/// one byte more than the body carries, a covers section one byte short
+/// of its cover, and leftover bytes inside a section after its count of
+/// covers is read.
+#[test]
+fn section_size_inconsistencies_are_refused() {
+    // Literals declared one byte longer than the body holds: the tail
+    // copy lands one byte short at the exact-consumption check.
+    let diff = raw_slice(
+        b"",
+        2,
+        0,
+        0,
+        [(0, 0), (1, 0), (0, 0), (3, 0)],
+        &[0x01, b'h', b'i'],
+    );
+    let err = refused(b"", &diff);
+    assert!(matches!(err, Error::SectionSizeMismatch), "got {err:?}");
+
+    // Covers declared one byte short: the third varint of the only cover
+    // runs into the section end.
+    let diff = raw_slice(
+        b"",
+        3,
+        3,
+        1,
+        [(2, 0), (1, 0), (0, 0), (0, 0)],
+        &[0x00, 0x00, 0x03, 0x02],
+    );
+    let err = refused(&[1, 2, 3], &diff);
+    assert!(matches!(err, Error::Truncated), "got {err:?}");
+
+    // Covers declared one byte too long, junk byte inside the section:
+    // the cover reads fine, the leftover refuses at the end check.
+    let diff = raw_slice(
+        b"",
+        3,
+        3,
+        1,
+        [(4, 0), (1, 0), (0, 0), (0, 0)],
+        &[0x00, 0x00, 0x03, 0x00, 0x02],
+    );
+    let err = refused(&[1, 2, 3], &diff);
+    assert!(matches!(err, Error::SectionSizeMismatch), "got {err:?}");
+
+    // coverCount one larger than the covers bytes carry.
+    let diff = raw_slice(
+        b"",
+        3,
+        3,
+        2,
+        [(3, 0), (1, 0), (0, 0), (0, 0)],
+        &[0x00, 0x00, 0x03, 0x02],
+    );
+    let err = refused(&[1, 2, 3], &diff);
+    assert!(matches!(err, Error::Truncated), "got {err:?}");
+}
+
+/// Covers outside the old data: a first delta that underflows below zero,
+/// and a length that runs past the declared old size.
+#[test]
+fn covers_out_of_bounds_are_refused() {
+    // Delta -5 from base 0: oldPos would be -5.
+    let mut covers: Vec<u8> = Vec::new();
+    pack_signed(&mut covers, -5);
+    pack_plain(&mut covers, 0);
+    pack_plain(&mut covers, 5);
+    let diff = raw_slice(
+        b"",
+        5,
+        10,
+        1,
+        [(covers.len() as u64, 0), (1, 0), (0, 0), (0, 0)],
+        &[covers.as_slice(), &[0x04]].concat(),
+    );
+    let err = refused(&[0u8; 10], &diff);
+    assert!(matches!(err, Error::CoverOutOfBounds), "got {err:?}");
+
+    // Delta 0, length 11 against a 10-byte old.
+    let diff = raw_slice(
+        b"",
+        11,
+        10,
+        1,
+        [(3, 0), (1, 0), (0, 0), (0, 0)],
+        &[0x00, 0x00, 0x0b, 0x0a],
+    );
+    let err = refused(&[0u8; 10], &diff);
+    assert!(matches!(err, Error::CoverOutOfBounds), "got {err:?}");
+}
+
+/// The valid side of that boundary: a zero-length cover positioned
+/// exactly at `oldSize` applies and produces only its literals.
+#[test]
+fn zero_length_cover_at_old_end_applies() {
+    let mut covers: Vec<u8> = Vec::new();
+    pack_signed(&mut covers, 3);
+    pack_plain(&mut covers, 1); // one literal, "Z"
+    pack_plain(&mut covers, 0); // zero cover bytes at oldPos == oldSize
+    let diff = raw_slice(
+        b"",
+        1,
+        3,
+        1,
+        [(covers.len() as u64, 0), (1, 0), (0, 0), (1, 0)],
+        &[covers.as_slice(), &[0x00], b"Z"].concat(),
+    );
+    assert_applies(b"abc", &diff, b"Z");
+}
+
+/// Covers whose literal or covered output would exceed the declared new
+/// size refuse before emitting that cover.
+#[test]
+fn output_overruns_are_refused() {
+    // coverLength 5 against newSize 3.
+    let diff = raw_slice(
+        b"",
+        3,
+        10,
+        1,
+        [(3, 0), (1, 0), (0, 0), (0, 0)],
+        &[0x00, 0x00, 0x05, 0x02],
+    );
+    let err = refused(&[0u8; 10], &diff);
+    assert!(matches!(err, Error::OutputOverrun), "got {err:?}");
+
+    // copyLength 5 against newSize 3.
+    let diff = raw_slice(
+        b"",
+        3,
+        10,
+        1,
+        [(3, 0), (1, 0), (0, 0), (5, 0)],
+        &[0x00, 0x05, 0x00, 0x02, b'a', b'b', b'c', b'd', b'e'],
+    );
+    let err = refused(&[0u8; 10], &diff);
+    assert!(matches!(err, Error::OutputOverrun), "got {err:?}");
+}
+
+/// RLE failures: a run longer than the remaining output, a control
+/// section that ends before the output does, a fill-byte run whose code
+/// byte is missing, and a copy-code run longer than the code section.
+#[test]
+fn rle_malformations_are_refused() {
+    // Fill-0 run of 100 over a 10-byte output: 90 positions remain in
+    // flight at the exact end.
+    let mut ctrl: Vec<u8> = Vec::new();
+    pack(&mut ctrl, 99, 0, 2);
+    let body = [ctrl.as_slice(), &b"0123456789"[..]].concat();
+    let diff = raw_slice(
+        b"",
+        10,
+        0,
+        0,
+        [(0, 0), (ctrl.len() as u64, 0), (0, 0), (10, 0)],
+        &body,
+    );
+    let err = refused(b"", &diff);
+    assert!(matches!(err, Error::SectionSizeMismatch), "got {err:?}");
+
+    // Fill-0 run of 4 over a 10-byte output: the control section ends
+    // mid-output.
+    let diff = raw_slice(
+        b"",
+        10,
+        0,
+        0,
+        [(0, 0), (1, 0), (0, 0), (10, 0)],
+        &[
+            0x03, b'0', b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9',
+        ],
+    );
+    let err = refused(b"", &diff);
+    assert!(matches!(err, Error::Truncated), "got {err:?}");
+
+    // Fill-byte run of 3 with an empty code section.
+    let diff = raw_slice(
+        b"",
+        3,
+        3,
+        1,
+        [(3, 0), (1, 0), (0, 0), (0, 0)],
+        &[0x00, 0x00, 0x03, 0x82],
+    );
+    let err = refused(&[1, 2, 3], &diff);
+    assert!(matches!(err, Error::Truncated), "got {err:?}");
+
+    // Copy-code run of 5 with only 2 code bytes declared.
+    let diff = raw_slice(
+        b"",
+        5,
+        5,
+        1,
+        [(3, 0), (1, 0), (2, 0), (0, 0)],
+        &[0x00, 0x00, 0x05, 0xc4, 0x01, 0x02],
+    );
+    let err = refused(&[1, 2, 3, 4, 5], &diff);
+    assert!(matches!(err, Error::Truncated), "got {err:?}");
+}
+
+/// Bytes after the slice's exact end, inside the handed-over reader.
+#[test]
+fn trailing_bytes_are_refused() {
+    let mut diff = encode(0, 2, &[], &[RunSpec::FillZero(2)], b"hi");
+    diff.push(0x00);
+    let err = refused(b"", &diff);
+    assert!(matches!(err, Error::TrailingBytes), "got {err:?}");
+}
+
+/// Apply throughput over a synthetic literal+cover mix, in the
+/// `girpr-util-hash` measurement style: `#[ignore]`d, prints MiB/s, no
+/// assertion on the figure (only that the workload really applied).
+///
+/// This is a measurement, not a property, so it is `#[ignore]`d and is
+/// never part of the normal suite or CI. It builds a diff producing
+/// `GIRPR_HDIFF_BENCH_MIB` MiB (default 64) of new data from an old input
+/// of the same size (eight contiguous covers, one 4 KiB literal segment,
+/// one fill-0 RLE run), applies it `GIRPR_HDIFF_BENCH_RUNS` times
+/// (default 3) into a sink, and prints the throughput. Run it by hand:
+///
+/// ```text
+/// cargo nextest run --release -p girpr-hdiffpatch --test vectors --run-ignored only -E 'test(apply_throughput)' --no-capture
+/// ```
+#[test]
+#[ignore = "throughput measurement, run by hand"]
+fn apply_throughput() {
+    use std::io::Write as _;
+
+    let mib: usize = std::env::var("GIRPR_HDIFF_BENCH_MIB")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(64);
+    let runs: usize = std::env::var("GIRPR_HDIFF_BENCH_RUNS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(3);
+    assert!(
+        mib > 0 && runs > 0,
+        "the benchmark needs a non-zero size and run count"
+    );
+    assert!(mib >= 8, "the benchmark divides into eight covers");
+
+    let total = mib * 1024 * 1024;
+    let old: Vec<u8> = (0..total).map(|i| (i % 251) as u8).collect();
+    // Eight contiguous covers (delta 0 each: the base advances by each
+    // cover's length), the third carrying a 4 KiB literal segment taken
+    // out of its cover length so the total stays `total`.
+    let chunk = total / 8;
+    let literals = vec![b'L'; 4096];
+    let mut covers: Vec<CoverSpec> = Vec::new();
+    for i in 0..8 {
+        let (lits, len) = if i == 2 {
+            (literals.clone(), (chunk - literals.len()) as u64)
+        } else {
+            (Vec::new(), chunk as u64)
+        };
+        covers.push(CoverSpec {
+            delta: 0,
+            literals: lits,
+            cover_len: len,
+        });
+    }
+    let diff = encode(
+        total as u64,
+        total as u64,
+        &covers,
+        &[RunSpec::FillZero(total as u64)],
+        b"",
+    );
+
+    // One real run into a Vec, so the timed runs measure a proven slice.
+    let (new, produced) = apply_slice(&old, &diff).expect("benchmark slice applies");
+    assert_eq!(produced, total as u64);
+    assert_eq!(new.len(), total);
+    assert_eq!(&new[2 * chunk..2 * chunk + 4], b"LLLL");
+    drop(new);
+
+    let mut old_cursor = Cursor::new(old.as_slice());
+    let mut diff_cursor = Cursor::new(diff.as_slice());
+    let mut sink = std::io::sink();
+    let start = std::time::Instant::now();
+    for _ in 0..runs {
+        diff_cursor.set_position(0);
+        let produced =
+            apply(&mut old_cursor, &mut diff_cursor, &mut sink).expect("benchmark slice applies");
+        assert_eq!(produced, total as u64);
+    }
+    let elapsed = start.elapsed().as_secs_f64();
+    let bytes = total as f64 * runs as f64;
+    println!(
+        "apply: {mib} MiB x {runs} runs in {elapsed:.3} s = {:.1} MiB/s",
+        bytes / (1024.0 * 1024.0) / elapsed,
+    );
+    let _ = sink.flush();
 }
