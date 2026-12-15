@@ -572,11 +572,11 @@ once here: candidate derivation is `derive_patch_candidates` in
 `src/repair/plan.rs`, the bundle resolution is `fetch_patch_bundles`
 in `src/repair/execute.rs`, and the per-file gates are
 `attempt_patch` in `src/repair/file/patch.rs`. The applier itself is
-the standalone `crates/hdiffpatch` crate
-(`girpr_hdiffpatch::apply`): stream-in/stream-out with no girpr
-types, so its hostile-input surface is vector-tested without the
-repair pipeline and a future decompressor stays behind its private
-section-factory seam (crate `lib.rs` header).
+the internal `app/hdiffpatch` crate
+(`girpr_hdiffpatch::apply`): girpr-internal slice machinery with no
+girpr policy types, so its hostile-input surface is vector-tested
+without the repair pipeline; the executor owns eligibility, gates,
+ceilings and publish (crate `lib.rs` header).
 
 - **Eligibility (a conjunction).** Patching is eligible iff **all**
   hold: `--patch` is passed; `--repair-mode temp` was requested

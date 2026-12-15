@@ -237,10 +237,10 @@ owners, pointer-only here:
   `docs/girpr/machine-contracts.md` (eligibility, gates, CopyOver
   table, bundle lifecycle, ceilings, counters), with the deferred
   register under *Deliberate simplifications* there.
-- **Library:** `crates/hdiffpatch` (`girpr_hdiffpatch::apply`) — the
-  separate standalone manual HDIFF13 port; its `lib.rs` header carries
-  the stream contract, the raw-only scope, and the panic-free
-  guarantee. Operator summary: `README.md`, *Update*.
+- **Library:** `app/hdiffpatch` (`girpr_hdiffpatch::apply`) — girpr's
+  internal manual HDIFF13 port; its `lib.rs` header carries the
+  stream contract, the raw-only scope, and the panic-free guarantee.
+  Operator summary: `README.md`, *Update*.
 - **Staging** stays chunk-only in the shipped build, as the sketch's
   open question was settled there.
 

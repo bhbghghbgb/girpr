@@ -2,7 +2,7 @@
 name = "girpr-hdiffpatch"
 version.workspace = true
 edition.workspace = true
-description = "Streaming HDIFF13 patch applier (raw sections only): a pure-Rust port of the HDIFF13 single-file format from sisong/HDiffPatch (MIT)"
+description = "girpr-internal HDIFF13 slice machinery (raw sections only): a pure-Rust port of the HDIFF13 single-file format from sisong/HDiffPatch (MIT)"
 license = "MIT"
 
 [lib]

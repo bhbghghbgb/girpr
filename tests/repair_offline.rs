@@ -1391,7 +1391,7 @@ async fn an_unserved_extra_manifest_contributes_no_chunk_bytes() {
 // are hand-encoded by the test-local encoder below (mirroring the
 // hdiffpatch crate's vector encoder); the wire spelling itself is
 // pinned against real `hdiffz` output by that crate's oracle vectors
-// (`crates/hdiffpatch/tests/vectors.rs`), so a shared misunderstanding
+// (`app/hdiffpatch/tests/vectors.rs`), so a shared misunderstanding
 // between this encoder and the applier cannot pass both suites.
 // ---------------------------------------------------------------------------
 

@@ -1,4 +1,4 @@
-//! A streaming applier for a single HDIFF13 patch slice.
+//! girpr-internal HDIFF13 slice machinery.
 //!
 //! This crate applies one HDIFF13 single-file diff (the format produced by
 //! `hdiffz` from sisong/HDiffPatch and served, raw, in Sophon patch builds)
@@ -9,13 +9,14 @@
 //! cross-checked against upstream-generated vectors; the upstream code is
 //! MIT-licensed (© HouSisong) and this crate carries that attribution.
 //!
-//! The crate knows nothing about where a slice came from: no manifests, no
-//! bundles, no files, no checksums. The caller hands over three streams —
-//! a seekable old-data reader, a seekable diff-slice reader, and a writer
-//! for the new data — and [`apply`] either produces exactly the declared
-//! new size from exactly the declared sections, or refuses with an
-//! [`Error`]. Selection, source/target digest gates, and publishing stay
-//! with the caller.
+//! This is internal girpr machinery, not a published library: there is no
+//! stability promise, and `pub` here means workspace-internal by
+//! convention — the repair executor is the consumer, and these items may
+//! change with girpr's needs. The executor owns eligibility, source and
+//! target digest gates, write ceilings, and publishing; this crate owns
+//! the slice mechanics. Within that seam, [`apply`] either produces
+//! exactly the declared new size from exactly the declared sections, or
+//! refuses with an [`Error`].
 //!
 //! ## Stream contract
 //!
@@ -23,9 +24,9 @@
 //!   header's declared `oldSize` long; a mismatch is refused before any
 //!   output (the format carries no in-diff checksum, so this length check
 //!   plus the caller's digest gates are the integrity story).
-//! - `diff` is the bounded slice the caller already framed (a `Take` over
-//!   a bundle slice, a cursor over slice bytes): sections are opened as
-//!   bounded clip readers at their header-declared offsets and read
+//! - `diff` is the bounded slice the caller already framed (a bounded
+//!   reader over a bundle slice, a cursor over slice bytes): sections are
+//!   opened as bounded readers at their header-declared offsets and read
 //!   forward, and after the last section byte the slice must be exhausted
 //!   exactly. Bytes past the handed-over slice are the caller's framing,
 //!   never read here.
@@ -43,14 +44,12 @@
 //! its fallback writer. The mixed case (some sections raw, some
 //! compressed) is refused the same way, per slice.
 //!
-//! Section opening goes through one private factory keyed on `(compress
-//! type, section index, compressed size)`. In this build it returns the
-//! raw bounded reader unchanged, and its non-raw arm is an `Unsupported*`
-//! return kept unreachable by the header gate above — never a panic. A
-//! future decompressor becomes a cargo feature wrapping the same bounded
-//! reader behind that factory, with no public signature change.
+//! Section opening goes through one internal factory keyed on `(compress
+//! type, section, compressed size)`. In this build it returns the raw
+//! bounded reader unchanged, and its non-raw arm is an `Unsupported*`
+//! return kept unreachable by the header gate above — never a panic.
 //!
-//! ## Panic-free on hostile input
+//! ## Panic-free on hostile input (internal invariant)
 //!
 //! A diff slice is server-derived. This crate returns [`Error`] for every
 //! malformed shape and never panics, aborts, or pre-allocates from a
@@ -58,7 +57,9 @@
 //! arithmetic is checked (`u64`/`i128`), varints are capped at ten bytes,
 //! and covers and RLE runs are streamed, never materialised. A declared
 //! size near `u64::MAX` is refused by exhaustion of the actual streams,
-//! promptly and without allocation proportional to the declaration.
+//! promptly and without allocation proportional to the declaration. This
+//! guarantee is retained as an internal invariant of girpr's machinery,
+//! not as a library promise; `docs/girpr/panic-audit.md` points here.
 
 mod apply;
 mod error;
