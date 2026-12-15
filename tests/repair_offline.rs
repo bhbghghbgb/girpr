@@ -2468,3 +2468,61 @@ async fn patch_store_hit_second_run_downloads_nothing() {
     assert_eq!(diag.patch_fallbacks, 0);
     mock.stop();
 }
+
+/// A poisoned store-hit blob -- right length, wrong bytes, as local
+/// rot or a chunk frame at the bundle's key would plant -- is
+/// verified at fetch, unlinked, and re-downloaded in the same pass:
+/// the run still patches, the bundle crosses the wire once, and the
+/// store heals to the exact bundle bytes instead of short-circuiting
+/// every later run at the executor's digest gate.
+#[tokio::test]
+async fn patch_poisoned_store_blob_is_unlinked_and_redownloaded() {
+    let (fx, old, new, slice) = patch_case_fixture();
+    let mut diff = MockPatchDiff::new("game/new.dat", LOCAL_TAG, "bundle_a", slice.clone(), 0, 0);
+    diff.length = diff.bundle.len() as i64;
+    diff.original_file_size = old.len() as i64;
+    diff.original_file_md5 = md5hex(&old);
+    let mock = MockServer::start(fx, patch_opts(MockPatchBuild::new(2, vec![diff]))).await;
+
+    // Seed the store at the bundle identity with same-length garbage.
+    let store = temp_dir("patch_poisoned_store");
+    let bundle_md5 = md5hex(&slice);
+    let blob = store
+        .join("blobs")
+        .join(&bundle_md5[..2])
+        .join(format!("{bundle_md5}_{}.zst", slice.len()));
+    std::fs::create_dir_all(blob.parent().expect("the shard dir")).expect("the shard");
+    std::fs::write(&blob, vec![0xff_u8; slice.len()]).expect("the poisoned blob");
+    // The store marker a published-into store carries, so the seeded
+    // tree is a store and not a foreign directory.
+    std::fs::write(store.join("girpr-staging.json"), r#"{"format":1}"#).expect("the store marker");
+    assert_ne!(
+        md5hex(&vec![0xff_u8; slice.len()]),
+        bundle_md5,
+        "fixture drift: the poison must fail the identity digest"
+    );
+
+    let dir = temp_dir("patch_poisoned_run");
+    write_patch_config(&dir, LOCAL_TAG);
+    write_game_file(&dir, "game/new.dat", &old);
+    let _ = take_repair_diagnostics();
+    let (mut ctx, _unused_store) = patch_ctx_for(dir.to_path_buf(), &mock);
+    ctx.staging_dir = Some(store.to_path_buf());
+    let (_summary, code) = run(ctx).await.expect("the poisoned-blob run");
+    assert_eq!(code, RunExit::Success);
+    assert_eq!(read_game_file(&dir, "game/new.dat").unwrap(), new);
+    assert_eq!(
+        mock.bundle_hits(),
+        vec!["bundle_a".to_string()],
+        "the poisoned hit falls through to one bundle download"
+    );
+    let diag = take_repair_diagnostics();
+    assert_eq!(diag.patch_applied, 1, "the healed bundle patches");
+    assert_eq!(diag.patch_fallbacks, 0);
+    assert_eq!(
+        std::fs::read(&blob).expect("the healed blob reads back"),
+        slice,
+        "the store heals to the exact bundle bytes"
+    );
+    mock.stop();
+}

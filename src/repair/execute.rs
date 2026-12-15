@@ -430,8 +430,15 @@ struct PatchSourceCheck {
 /// between the pre-filter and the attempt is still refused there.
 ///
 /// A stageable bundle (`identity` decided at derivation) that is
-/// already in the store cuts its slices at the blob path -- no
-/// download, no reservation. A miss reserves the declared size on
+/// already in the store is verified before slicing -- exact
+/// metadata length, then one streamed MD5 against the identity --
+/// and cuts its slices at the blob path with no download and no
+/// reservation. A blob that fails verification (rot, a chunk frame
+/// at the bundle's key, a hand edit) is unlinked as corrupt and the
+/// bundle falls through to the miss path in the same pass, the
+/// chunk store's self-heal parity: without it a poisoned blob would
+/// short-circuit every later run at the executor's digest gate.
+/// A miss reserves the declared size on
 /// the live download meter, streams into a claimed shard temp,
 /// settles by consumed bytes on every outcome, gates the temp
 /// (exact size, then whole-bundle MD5) and only then publishes it
@@ -574,22 +581,76 @@ async fn fetch_patch_bundles(
             continue;
         }
 
-        // Store hit: slice the blob where it lies. Presence is
-        // authoritative under the held store lock -- the plan-time
-        // enumeration snapshot is not consulted for bundles. The
-        // executor's whole-bundle digest gate over this file
-        // remains the authority per file.
+        // Store hit: verify the blob, then slice it where it lies.
+        // Presence is authoritative under the held store lock -- the
+        // plan-time enumeration snapshot is not consulted for
+        // bundles. Verification is exact metadata length plus one
+        // streamed MD5 against the identity (always declared for a
+        // stageable bundle): the executor re-digests the whole
+        // bundle per candidate file anyway, so one pass here is not
+        // a new cost class, and it is what keeps a poisoned blob
+        // (same-length rot publishes through the rename atomically,
+        // so a torn publish cannot plant one -- rot, a chunk frame
+        // at this key, or a hand edit can) from short-circuiting
+        // every later run. A mismatch unlinks the blob as corrupt
+        // -- the chunk consume seam's self-heal -- and falls
+        // through to the miss path below in this same pass; an
+        // unverifiable blob (stat/open/digest I/O, a non-regular
+        // file) keeps the old warn-and-sliceless behaviour. The
+        // executor's whole-bundle digest gate remains the per-file
+        // authority over whatever is sliced here.
         if store.present(identity) {
             let blob_path = store.blob_path(identity);
-            match std::fs::metadata(&blob_path) {
-                Ok(meta) if meta.is_file() => {
-                    cut_patch_slices(bundle, candidates, &blob_path, meta.len(), &mut slices);
-                }
-                Ok(_) => {
+            enum Hit {
+                Verified(u64),
+                Corrupt,
+                Unusable,
+            }
+            let declared_len = u64::try_from(identity.size).unwrap_or(u64::MAX);
+            let hit = match std::fs::metadata(&blob_path) {
+                Ok(meta) if !meta.is_file() => {
                     tracing::warn!(
                         bundle = %bundle.diff_id,
                         "patch bundle in the staging store is not a regular file; its files fall back to chunk writing"
                     );
+                    Hit::Unusable
+                }
+                Ok(meta) if meta.len() != declared_len => {
+                    tracing::warn!(
+                        bundle = %bundle.diff_id,
+                        expect = declared_len,
+                        got = meta.len(),
+                        "patch bundle in the staging store has the wrong size; re-downloading it"
+                    );
+                    Hit::Corrupt
+                }
+                Ok(meta) => {
+                    let digest = (|| {
+                        let mut handle = std::fs::File::open(&blob_path)?;
+                        util::md5::with_hash_scratch(|buf| {
+                            util::md5::md5_reader_digest_with_buf(&mut handle, buf)
+                        })
+                    })();
+                    match digest {
+                        Ok(digest) if digest == identity.digest => Hit::Verified(meta.len()),
+                        Ok(digest) => {
+                            tracing::warn!(
+                                bundle = %bundle.diff_id,
+                                expect = %identity.digest.to_hex(),
+                                got = %digest.to_hex(),
+                                "patch bundle in the staging store fails its md5 gate; re-downloading it"
+                            );
+                            Hit::Corrupt
+                        }
+                        Err(e) => {
+                            tracing::warn!(
+                                bundle = %bundle.diff_id,
+                                error = %e,
+                                "cannot digest the patch bundle in the staging store; its files fall back to chunk writing"
+                            );
+                            Hit::Unusable
+                        }
+                    }
                 }
                 Err(e) => {
                     tracing::warn!(
@@ -597,9 +658,17 @@ async fn fetch_patch_bundles(
                         error = %e,
                         "cannot stat the patch bundle in the staging store; its files fall back to chunk writing"
                     );
+                    Hit::Unusable
                 }
+            };
+            match hit {
+                Hit::Verified(len) => {
+                    cut_patch_slices(bundle, candidates, &blob_path, len, &mut slices);
+                    continue;
+                }
+                Hit::Corrupt => store.unlink_corrupt(identity),
+                Hit::Unusable => continue,
             }
-            continue;
         }
 
         // Miss: reserve the declared size before any byte is spent.
