@@ -2306,6 +2306,86 @@ async fn patch_flag_on_temp_without_staging_dir_chunks_and_warns() {
     mock.stop();
 }
 
+/// The mode/staging warning means "patching was on offer and the
+/// conjunct refused it": it stays silent when derivation would
+/// return empty for an earlier reason -- a read-only run (no chunk
+/// writing to fall back to), a run offered no patch build at all,
+/// and a run whose local version is in no `diff_tags` list. Each
+/// scenario passes `--patch` with the wrong mode and asserts the
+/// absence of the conjunct warning (the companion pin,
+/// `patch_flag_on_wrong_mode_warns_once_and_chunks`, covers the
+/// on-offer cell).
+#[tokio::test]
+async fn patch_wrong_mode_warns_only_when_a_build_is_on_offer() {
+    let (fx, old, new, slice) = patch_case_fixture();
+    let mut diff = MockPatchDiff::new("game/new.dat", LOCAL_TAG, "bundle_a", slice, 0, 0);
+    diff.length = diff.bundle.len() as i64;
+    diff.original_file_size = old.len() as i64;
+    diff.original_file_md5 = md5hex(&old);
+    let mock = MockServer::start(fx, patch_opts(MockPatchBuild::new(2, vec![diff]))).await;
+
+    // Read-only (check-only) run: nothing falls back to chunk writing.
+    let dir = temp_dir("patch_wrong_mode_check_only_silent");
+    write_patch_config(&dir, LOCAL_TAG);
+    write_game_file(&dir, "game/new.dat", &old);
+    let _ = take_repair_diagnostics();
+    let (mut ctx, _store) = patch_ctx_for(dir.to_path_buf(), &mock);
+    ctx.repair_mode = RepairMode::Auto;
+    ctx.check_only = true;
+    let (result, logs) = logs_of(run(ctx)).await;
+    let (_summary, code) = result.expect("the check-only run");
+    assert_eq!(code, RunExit::CheckFailed);
+    assert!(
+        !logs.contains("patching requires"),
+        "a read-only run derives nothing silently:\n{logs}"
+    );
+    assert!(mock.bundle_hits().is_empty(), "no bundle is fetched");
+
+    // Local version in no diff_tags list: no build is on offer for
+    // this install, whatever the mode.
+    let dir = temp_dir("patch_wrong_mode_unknown_version_silent");
+    write_patch_config(&dir, "9.9.9-unknown");
+    write_game_file(&dir, "game/new.dat", &old);
+    let _ = take_repair_diagnostics();
+    let (mut ctx, _store) = patch_ctx_for(dir.to_path_buf(), &mock);
+    ctx.repair_mode = RepairMode::Auto;
+    let (result, logs) = logs_of(run(ctx)).await;
+    let (_summary, code) = result.expect("the unknown-version run");
+    assert_eq!(code, RunExit::Success);
+    assert_eq!(read_game_file(&dir, "game/new.dat").unwrap(), new);
+    assert!(
+        !logs.contains("patching requires"),
+        "an unknown-version run derives nothing silently:\n{logs}"
+    );
+    let diag = take_repair_diagnostics();
+    assert_eq!(diag.patch_applied, 0);
+    assert_eq!(diag.patch_fallbacks, 0);
+    mock.stop();
+
+    // No patch build on offer at all (the mock's default answer).
+    let (fx, old, new, _slice) = patch_case_fixture();
+    let mock = MockServer::start(fx, MockOpts::default()).await;
+    let dir = temp_dir("patch_wrong_mode_no_build_silent");
+    write_patch_config(&dir, LOCAL_TAG);
+    write_game_file(&dir, "game/new.dat", &old);
+    let _ = take_repair_diagnostics();
+    let (mut ctx, _store) = patch_ctx_for(dir.to_path_buf(), &mock);
+    ctx.repair_mode = RepairMode::Auto;
+    let (result, logs) = logs_of(run(ctx)).await;
+    let (_summary, code) = result.expect("the no-build run");
+    assert_eq!(code, RunExit::Success);
+    assert_eq!(read_game_file(&dir, "game/new.dat").unwrap(), new);
+    assert!(
+        !logs.contains("patching requires"),
+        "a run with no patch build on offer derives nothing silently:\n{logs}"
+    );
+    assert!(mock.bundle_hits().is_empty(), "no bundle is fetched");
+    let diag = take_repair_diagnostics();
+    assert_eq!(diag.patch_applied, 0);
+    assert_eq!(diag.patch_fallbacks, 0);
+    mock.stop();
+}
+
 /// An absent rename source is the validate-before-download case's
 /// other half (the corrupt-source pin is
 /// `patch_with_a_corrupt_source_falls_back_to_chunk_bytes`): the

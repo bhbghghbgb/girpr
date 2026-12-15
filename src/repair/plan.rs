@@ -980,17 +980,24 @@ pub(crate) fn trusted_rels(plan: &RepairPlan, old: &OldFileMap) -> Vec<String> {
 /// Derive the run's patch candidates and bundle plans from the fetched
 /// patch manifests, against the filtered plan.
 ///
-/// Eligibility is a conjunction, checked first below: `--patch` on, an
-/// explicit `--repair-mode temp` (`auto` -- even where it would resolve
-/// to temp per file -- `inplace` and `discard` never patch), and a
+/// Eligibility is a conjunction: `--patch` on, an explicit
+/// `--repair-mode temp` (`auto` -- even where it would resolve to
+/// temp per file -- `inplace` and `discard` never patch), and a
 /// staging store available (`staging_available`; present-but-invalid
 /// staging was already refused by staging validation, before any of
 /// this). Any failed conjunct derives nothing -- no candidates, no
 /// bundle plans, and therefore no second disk-plan pass and no store
 /// lookups or downloads downstream -- and the run takes the chunk path
-/// exactly as an unpatched run does; it is never a run error. Exactly
-/// one warning names the failed conjunct, and only when `--patch` was
-/// passed: a flag-off run is completely silent.
+/// exactly as an unpatched run does; it is never a run error. The
+/// flag-off return is first and silent. The mode/staging warning
+/// fires only after the pre-existing gates below (a fetched build, a
+/// unit-dispatching mode, a known local version in `diff_tags`) have
+/// passed, so it means "patching was on offer and the mode/staging
+/// conjunct refused it" -- exactly one per run, and only when
+/// `--patch` was passed; a read-only, stage-only, print-plan or
+/// purge-only run, a run with no patch build on offer, and an
+/// unknown-version run derive nothing silently, for those other
+/// reasons, exactly as they did before the flag existed.
 ///
 /// Beyond the conjunction: a local version is known and is one of the
 /// effective package's `diff_tags` (the same gate the reference
@@ -1036,21 +1043,14 @@ fn derive_patch_candidates(
     staging_available: bool,
 ) -> (HashMap<String, PatchCandidate>, Vec<PatchBundlePlan>) {
     let empty = || (HashMap::new(), Vec::new());
-    // The eligibility conjunction (see the doc above): flag, explicit
-    // temp mode, staging store. Checked before everything else so an
-    // ineligible run derives nothing at all; the single warning fires
-    // only for a `--patch` run the mode/staging conjuncts refuse.
+    // The eligibility conjunction (see the doc above): the flag
+    // refuses first and silently, then the pre-existing gates, and
+    // only then do the mode/staging conjuncts warn -- so the single
+    // warning names the real refusal (a run no build, version or
+    // unit mode reaches patching in is silent for those reasons,
+    // and its fallback is not chunk writing at all in read-only
+    // modes).
     if !ctx.patch_enabled {
-        return empty();
-    }
-    if ctx.repair_mode != RepairMode::Temp {
-        tracing::warn!(
-            "patching requires --repair-mode temp (explicit); this run falls back to chunk writing"
-        );
-        return empty();
-    }
-    if !staging_available {
-        tracing::warn!("patching requires --staging-dir; this run falls back to chunk writing");
         return empty();
     }
     if entries.is_empty()
@@ -1070,6 +1070,16 @@ fn derive_patch_candidates(
         .iter()
         .any(|tag| tag == local_tag)
     {
+        return empty();
+    }
+    if ctx.repair_mode != RepairMode::Temp {
+        tracing::warn!(
+            "patching requires --repair-mode temp (explicit); this run falls back to chunk writing"
+        );
+        return empty();
+    }
+    if !staging_available {
+        tracing::warn!("patching requires --staging-dir; this run falls back to chunk writing");
         return empty();
     }
     let encryption_declared =
