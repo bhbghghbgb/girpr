@@ -1565,6 +1565,25 @@ fn patch_case_fixture() -> (GameFixture, Vec<u8>, Vec<u8>, Vec<u8>) {
     (fx, old, new, slice)
 }
 
+/// A patch-eligible run context over [`ctx_for`]: `--patch` on, an
+/// explicit `--repair-mode temp`, and a per-test staging store (its
+/// guard rides along so the store tree outlives the run and is removed
+/// with the test). Every existing patch e2e case drives through here;
+/// the gating-matrix cases that must be ineligible vary one conjunct
+/// from this baseline instead.
+fn patch_ctx_for(
+    game_dir: std::path::PathBuf,
+    mock: &MockServer,
+) -> (girpr::RunCtx, girpr_tempdir::TempDir) {
+    let store = temp_dir("patch_store");
+    let mut ctx = ctx_for(game_dir, mock, 1);
+    ctx.patch_enabled = true;
+    ctx.repair_mode = RepairMode::Temp;
+    ctx.repair_mode_explicit = true;
+    ctx.staging_dir = Some(store.to_path_buf());
+    (ctx, store)
+}
+
 /// The mock opts scripting one patch build: `diff_tags` names the local
 /// tag (eligibility), one diff for the case's file under `bundle_id`.
 fn patch_opts(build: MockPatchBuild) -> MockOpts {
@@ -1592,9 +1611,8 @@ async fn patch_applies_end_to_end_and_never_touches_the_chunk_route() {
     write_game_file(&dir, "game/new.dat", &old);
     let _ = take_repair_diagnostics();
 
-    let (_summary, code) = run(ctx_for(dir.to_path_buf(), &mock, 1))
-        .await
-        .expect("the patch run");
+    let (ctx, _store) = patch_ctx_for(dir.to_path_buf(), &mock);
+    let (_summary, code) = run(ctx).await.expect("the patch run");
     assert_eq!(code, RunExit::Success);
     assert_eq!(
         read_game_file(&dir, "game/new.dat").unwrap(),
@@ -1606,10 +1624,12 @@ async fn patch_applies_end_to_end_and_never_touches_the_chunk_route() {
         md5hex(&read_game_file(&dir, "game/new.dat").unwrap()),
         "and they are the planned file's bytes"
     );
-    assert!(
-        mock.chunk_hits().is_empty(),
-        "the chunk route is untouched for the patched file: {:?}",
-        mock.chunk_hits()
+    assert_eq!(
+        mock.chunk_hits(),
+        vec!["chunk_new".to_string()],
+        "the one chunk hit is the pre-stage pass populating the store \
+         (staging is configured); the window consumed no chunk -- \
+         patch_applied below is the executor-route proof"
     );
     assert_eq!(mock.bundle_hits(), vec!["bundle_a".to_string()]);
     let diag = take_repair_diagnostics();
@@ -1633,9 +1653,8 @@ async fn patch_from_a_renamed_source_leaves_the_old_path_in_place() {
     write_game_file(&dir, "game/old.dat", &old);
     let _ = take_repair_diagnostics();
 
-    let (_summary, code) = run(ctx_for(dir.to_path_buf(), &mock, 1))
-        .await
-        .expect("the renamed patch run");
+    let (ctx, _store) = patch_ctx_for(dir.to_path_buf(), &mock);
+    let (_summary, code) = run(ctx).await.expect("the renamed patch run");
     assert_eq!(code, RunExit::Success);
     assert_eq!(read_game_file(&dir, "game/new.dat").unwrap(), new);
     assert_eq!(
@@ -1643,7 +1662,11 @@ async fn patch_from_a_renamed_source_leaves_the_old_path_in_place() {
         old,
         "the renamed-away source is not deleted by the executor"
     );
-    assert!(mock.chunk_hits().is_empty(), "patched, not chunked");
+    assert_eq!(
+        mock.chunk_hits(),
+        vec!["chunk_new".to_string()],
+        "patched, not chunked: the one hit is the pre-stage pass"
+    );
     let diag = take_repair_diagnostics();
     assert_eq!(diag.patch_applied, 1);
     assert_eq!(diag.patch_fallbacks, 0);
@@ -1666,9 +1689,8 @@ async fn patch_with_a_corrupt_source_falls_back_to_chunk_bytes() {
     write_game_file(&dir, "game/old.dat", &corrupt);
     let _ = take_repair_diagnostics();
 
-    let (_summary, code) = run(ctx_for(dir.to_path_buf(), &mock, 1))
-        .await
-        .expect("the fallback run");
+    let (ctx, _store) = patch_ctx_for(dir.to_path_buf(), &mock);
+    let (_summary, code) = run(ctx).await.expect("the fallback run");
     assert_eq!(code, RunExit::Success);
     assert_eq!(
         read_game_file(&dir, "game/new.dat").unwrap(),
@@ -1722,15 +1744,15 @@ async fn patch_mode0_literal_copyover_applies() {
     write_patch_config(&dir, LOCAL_TAG);
     let _ = take_repair_diagnostics();
 
-    let (_summary, code) = run(ctx_for(dir.to_path_buf(), &mock, 1))
-        .await
-        .expect("the mode-0 run");
+    let (ctx, _store) = patch_ctx_for(dir.to_path_buf(), &mock);
+    let (_summary, code) = run(ctx).await.expect("the mode-0 run");
     assert_eq!(code, RunExit::Success);
     assert_eq!(read_game_file(&dir, "game/new.dat").unwrap(), new);
-    assert!(
-        mock.chunk_hits().is_empty(),
-        "the literal slice replaces both chunks: {:?}",
-        mock.chunk_hits()
+    assert_eq!(
+        mock.chunk_hits(),
+        vec!["chunk_a".to_string(), "chunk_b".to_string()],
+        "both hits are the pre-stage pass populating the store; \
+         the literal slice, not the chunk route, produced the file"
     );
     assert_eq!(mock.bundle_hits(), vec!["bundle_literal".to_string()]);
     let diag = take_repair_diagnostics();
@@ -1756,9 +1778,8 @@ async fn patch_encryption_gated_build_runs_chunks_with_no_patch_counters() {
     write_game_file(&dir, "game/new.dat", &old);
     let _ = take_repair_diagnostics();
 
-    let (_summary, code) = run(ctx_for(dir.to_path_buf(), &mock, 1))
-        .await
-        .expect("the encrypted-build run");
+    let (ctx, _store) = patch_ctx_for(dir.to_path_buf(), &mock);
+    let (_summary, code) = run(ctx).await.expect("the encrypted-build run");
     assert_eq!(code, RunExit::Success);
     assert_eq!(read_game_file(&dir, "game/new.dat").unwrap(), new);
     assert_eq!(mock.chunk_hits(), vec!["chunk_new".to_string()]);
@@ -1904,7 +1925,7 @@ async fn patch_never_touches_an_update_trusted_file() {
     write_game_file(&dir, "game/changed.dat", &changed_old);
     let _ = take_repair_diagnostics();
 
-    let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
+    let (mut ctx, _store) = patch_ctx_for(dir.to_path_buf(), &mock);
     ctx.update_trusted = true;
     let (summary, code) = run(ctx).await.expect("the update run");
     assert_eq!(code, RunExit::Success);
@@ -1957,7 +1978,7 @@ async fn patch_read_only_runs_fetch_no_bundle_and_patch_nothing() {
     write_patch_config(&dir, LOCAL_TAG);
     write_game_file(&dir, "game/new.dat", &old);
     let _ = take_repair_diagnostics();
-    let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
+    let (mut ctx, _store) = patch_ctx_for(dir.to_path_buf(), &mock);
     ctx.check_only = true;
     let (_summary, code) = run(ctx).await.expect("the check-only run");
     assert_eq!(code, RunExit::CheckFailed);
@@ -1972,7 +1993,7 @@ async fn patch_read_only_runs_fetch_no_bundle_and_patch_nothing() {
     let dir = temp_dir("patch_dry_run");
     write_patch_config(&dir, LOCAL_TAG);
     write_game_file(&dir, "game/new.dat", &old);
-    let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
+    let (mut ctx, _store) = patch_ctx_for(dir.to_path_buf(), &mock);
     ctx.dry_run = true;
     let (_summary, code) = run(ctx).await.expect("the dry run");
     assert_eq!(code, RunExit::Success);
@@ -1991,7 +2012,7 @@ async fn patch_read_only_runs_fetch_no_bundle_and_patch_nothing() {
     write_patch_config(&dir, LOCAL_TAG);
     write_game_file(&dir, "game/new.dat", &old);
     let _ = take_repair_diagnostics();
-    let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
+    let (mut ctx, _store) = patch_ctx_for(dir.to_path_buf(), &mock);
     ctx.print_plan = true;
     let (_summary, code) = run(ctx).await.expect("the print-plan run");
     assert_eq!(code, RunExit::Success);
@@ -2008,7 +2029,7 @@ async fn patch_read_only_runs_fetch_no_bundle_and_patch_nothing() {
     write_patch_config(&dir, LOCAL_TAG);
     write_game_file(&dir, "game/new.dat", &old);
     let _ = take_repair_diagnostics();
-    let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
+    let (mut ctx, _store) = patch_ctx_for(dir.to_path_buf(), &mock);
     ctx.purge_only = true;
     let (_summary, code) = run(ctx).await.expect("the purge-only run");
     assert_eq!(code, RunExit::Success);
@@ -2044,6 +2065,11 @@ async fn patch_stage_only_run_fetches_no_bundle() {
     let mut ctx = ctx_for(game.clone(), &mock, 1);
     ctx.staging_dir = Some(store);
     ctx.stage_only = true;
+    // `--patch` + explicit temp are on, yet stage-only still derives
+    // and fetches nothing: the mode gates precede the conjunction.
+    ctx.patch_enabled = true;
+    ctx.repair_mode = RepairMode::Temp;
+    ctx.repair_mode_explicit = true;
     let (summary, code) = run(ctx).await.expect("the stage-only run");
     assert_eq!(code, RunExit::Success);
     assert_eq!(
@@ -2089,7 +2115,7 @@ async fn patch_bundle_download_ceiling_stops_the_run_before_any_fetch() {
     write_game_file(&dir, "game/new.dat", &old);
     let _ = take_repair_diagnostics();
 
-    let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
+    let (mut ctx, _store) = patch_ctx_for(dir.to_path_buf(), &mock);
     // Above the plan estimate (one ~512-byte chunk), below the declared
     // 64 KiB bundle the reserve is charged on.
     ctx.limits.download_bytes = Some(4096);
@@ -2109,10 +2135,11 @@ async fn patch_bundle_download_ceiling_stops_the_run_before_any_fetch() {
         "the reserve refuses before the fetch: {:?}",
         mock.bundle_hits()
     );
-    assert!(
-        mock.chunk_hits().is_empty(),
-        "no chunk fallback spends against the tripped meter: {:?}",
-        mock.chunk_hits()
+    assert_eq!(
+        mock.chunk_hits(),
+        vec!["chunk_new".to_string()],
+        "the one hit is the pre-stage pass (its reserve fits the ceiling); \
+         no chunk fallback spends against the tripped meter"
     );
     assert_eq!(
         read_game_file(&dir, "game/new.dat").unwrap(),

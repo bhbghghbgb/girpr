@@ -86,11 +86,19 @@ pub(crate) struct StageRep {
 /// is the first rel's declared diff-file size -- the whole object's size,
 /// which is also the download-meter reservation for the fetch. Bundles
 /// are fetched once per object, never per slice.
+///
+/// `identity` is the bundle's staging-store key, decided at derivation
+/// grouping time: every candidate referencing this bundle must agree on
+/// `(diff_file_size, diff_file_md5)`, and a disagreeing, unparseable or
+/// negative declaration leaves it `None` -- the bundle is then
+/// *unstageable* (no download, no slices, chunk fallback), because under
+/// store-only homes there is no safe single key for it.
 #[derive(Clone, Debug)]
 pub(crate) struct PatchBundlePlan {
     pub url_prefix: String,
     pub diff_id: String,
     pub declared_size: i64,
+    pub identity: Option<IdentityKey>,
     pub rels: Vec<String>,
 }
 
@@ -972,13 +980,24 @@ pub(crate) fn trusted_rels(plan: &RepairPlan, old: &OldFileMap) -> Vec<String> {
 /// Derive the run's patch candidates and bundle plans from the fetched
 /// patch manifests, against the filtered plan.
 ///
-/// Eligibility: a local version is known and is one of the effective
-/// package's `diff_tags` (the same gate the reference launchers apply),
-/// in a mode that dispatches repair units at all -- read-only,
-/// `--print-plan`, `--purge-only` and `--stage-only` runs derive nothing
-/// (and fetched no manifests to derive from in the first place), and
-/// `--repair-mode discard` never patches because it deletes the source
-/// first. Trusted files need no gate here: the trust filter already
+/// Eligibility is a conjunction, checked first below: `--patch` on, an
+/// explicit `--repair-mode temp` (`auto` -- even where it would resolve
+/// to temp per file -- `inplace` and `discard` never patch), and a
+/// staging store available (`staging_available`; present-but-invalid
+/// staging was already refused by staging validation, before any of
+/// this). Any failed conjunct derives nothing -- no candidates, no
+/// bundle plans, and therefore no second disk-plan pass and no store
+/// lookups or downloads downstream -- and the run takes the chunk path
+/// exactly as an unpatched run does; it is never a run error. Exactly
+/// one warning names the failed conjunct, and only when `--patch` was
+/// passed: a flag-off run is completely silent.
+///
+/// Beyond the conjunction: a local version is known and is one of the
+/// effective package's `diff_tags` (the same gate the reference
+/// launchers apply), in a mode that dispatches repair units at all --
+/// read-only, `--print-plan`, `--purge-only` and `--stage-only` runs
+/// derive nothing (and fetched no manifests to derive from in the first
+/// place). Trusted files need no gate here: the trust filter already
 /// removed them from `filtered_plan`, and only candidates naming a
 /// filtered-plan rel survive below.
 ///
@@ -996,20 +1015,50 @@ pub(crate) fn trusted_rels(plan: &RepairPlan, old: &OldFileMap) -> Vec<String> {
 /// [`select_patch_candidates`] decides within one manifest; an excluded
 /// first candidate still decides, so a later manifest's entry for the
 /// same path is not consulted.
+/// The staging-store identity one candidate declares for its bundle:
+/// `(diff_file_md5, diff_file_size)` parsed, or `None` when the
+/// declaration cannot name a blob -- an empty/unparseable MD5, or a
+/// negative size. Server-derived spellings never panic here: every
+/// refusal is `None`, which the grouping above treats as unstageable.
+fn bundle_identity(candidate: &PatchCandidate) -> Option<IdentityKey> {
+    if candidate.diff_file_size < 0 {
+        return None;
+    }
+    let digest = girpr_digest::Md5::try_parse_hex(&candidate.diff_file_md5)?;
+    Some(IdentityKey::new(digest, candidate.diff_file_size))
+}
+
 fn derive_patch_candidates(
     ctx: &RunCtx,
     meta: &Meta,
     entries: &[FetchedPatchManifest],
     filtered_plan: &RepairPlan,
+    staging_available: bool,
 ) -> (HashMap<String, PatchCandidate>, Vec<PatchBundlePlan>) {
     let empty = || (HashMap::new(), Vec::new());
+    // The eligibility conjunction (see the doc above): flag, explicit
+    // temp mode, staging store. Checked before everything else so an
+    // ineligible run derives nothing at all; the single warning fires
+    // only for a `--patch` run the mode/staging conjuncts refuse.
+    if !ctx.patch_enabled {
+        return empty();
+    }
+    if ctx.repair_mode != RepairMode::Temp {
+        tracing::warn!(
+            "patching requires --repair-mode temp (explicit); this run falls back to chunk writing"
+        );
+        return empty();
+    }
+    if !staging_available {
+        tracing::warn!("patching requires --staging-dir; this run falls back to chunk writing");
+        return empty();
+    }
     if entries.is_empty()
         || ctx.print_plan
         || ctx.check_only
         || ctx.stage_only
         || ctx.purge_only
         || ctx.readonly()
-        || ctx.repair_mode == RepairMode::Discard
     {
         return empty();
     }
@@ -1098,7 +1147,14 @@ fn derive_patch_candidates(
     }
 
     // Group by bundle object in filtered-plan order: one fetch per
-    // (prefix, diff id), however many planned files slice into it.
+    // (prefix, diff id), however many planned files slice into it. The
+    // store identity is decided here, where every candidate referencing
+    // the bundle is visible: all of them must agree on the declared
+    // `(diff_file_size, diff_file_md5)` pair (parsed, so hex case does
+    // not matter). A candidate with an unparseable/empty MD5 or a
+    // negative size has no identity, and a disagreement poisons the
+    // bundle the same way -- `None` marks it unstageable, warned once
+    // per bundle, and the execute half cuts it no slices.
     let mut bundles: Vec<PatchBundlePlan> = Vec::new();
     for file in filtered_plan.files() {
         let Some(candidate) = candidates.get(&file.rel) else {
@@ -1107,17 +1163,36 @@ fn derive_patch_candidates(
         let Some(prefix) = prefixes.get(&file.rel) else {
             continue;
         };
+        let identity = bundle_identity(candidate);
         match bundles
             .iter_mut()
             .find(|bundle| bundle.url_prefix == *prefix && bundle.diff_id == candidate.diff_id)
         {
-            Some(bundle) => bundle.rels.push(file.rel.clone()),
+            Some(bundle) => {
+                if bundle.identity != identity {
+                    bundle.identity = None;
+                }
+                bundle.rels.push(file.rel.clone());
+            }
             None => bundles.push(PatchBundlePlan {
                 url_prefix: prefix.clone(),
                 diff_id: candidate.diff_id.clone(),
                 declared_size: candidate.diff_file_size,
+                identity,
                 rels: vec![file.rel.clone()],
             }),
+        }
+    }
+    // One warning per unstageable bundle (bundles are unique by
+    // (prefix, diff id), so this loop warns at most once per bundle).
+    for bundle in &bundles {
+        if bundle.identity.is_none() {
+            tracing::warn!(
+                bundle = %bundle.diff_id,
+                files = bundle.rels.len(),
+                "patch bundle declares no agreed diff_file_size/diff_file_md5; \
+                 it is unstageable and its files fall back to chunk writing"
+            );
         }
     }
     (candidates, bundles)
@@ -1360,7 +1435,7 @@ async fn build_and_assert_plan(inputs: PlanInputs<'_>) -> Result<Option<PlanWork
     // rode the step-3 fetch the deletes already needed, and the bundles
     // are fetched in the execute half for the candidates that survive.
     let (patch_candidates_map, patch_bundles) =
-        derive_patch_candidates(ctx, meta, &patch_entries, &filtered_plan);
+        derive_patch_candidates(ctx, meta, &patch_entries, &filtered_plan, staging.is_some());
     let patch_candidates = Arc::new(patch_candidates_map);
 
     // The disk figures stat every planned file, and under `--scan` the scan

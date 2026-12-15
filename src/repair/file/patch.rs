@@ -4,7 +4,11 @@
 //! Dispatch lives in `repair_one_file` (before mode resolution, after
 //! the skip/dry-run gates the writers apply): a patch always lands
 //! through the temp sibling and renames over the target, so it cannot
-//! live inside either chunk writer. Every gate that fails downgrades
+//! live inside either chunk writer. Dispatch requires an explicit
+//! `--repair-mode temp` context (derivation produces candidates only
+//! for such runs; the dispatch gate is the defensive half of that
+//! rule), so `auto`/`inplace`/`discard` contexts never reach this
+//! module. Every gate that fails downgrades
 //! the file to the chunk writers exactly as an unpatched run — patch
 //! failure is never a file error. The one exception is the write
 //! ceiling: a tripped ceiling is a run stop
@@ -1564,7 +1568,7 @@ mod tests {
             },
             Arc::new(Summary::new()),
         );
-        ctx.repair_mode = RepairMode::Auto;
+        ctx.repair_mode = RepairMode::Temp;
         with_disk(&mut ctx);
         let final_path = dir.join("f.dat");
         std::fs::write(&final_path, vec![b'x'; new_data.len()]).unwrap();
@@ -1613,7 +1617,7 @@ mod tests {
             },
             Arc::new(Summary::new()),
         );
-        ctx.repair_mode = RepairMode::Auto;
+        ctx.repair_mode = RepairMode::Temp;
         with_disk(&mut ctx);
         let final_path = dir.join("f.dat");
         std::fs::write(&final_path, new_data).unwrap();
@@ -1655,7 +1659,7 @@ mod tests {
             },
             Arc::new(Summary::new()),
         );
-        ctx.repair_mode = RepairMode::Auto;
+        ctx.repair_mode = RepairMode::Temp;
         ctx.dry_run = true;
         with_disk(&mut ctx);
         let final_path = dir.join("f.dat");

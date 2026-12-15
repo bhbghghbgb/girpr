@@ -869,14 +869,19 @@ pub(super) async fn repair_one_file(ctx: &FileCtx, idx: usize) -> Result<Repaire
     // produced whole from its diff slice through the temp sibling
     // (the in-place writer could never run it, and patching in place
     // is nobody's need), and any refusal falls through to the chunk
-    // writers below exactly as an unpatched run. `--repair-mode
-    // discard` is excluded — it deletes the target first, destroying
-    // the patch source; `temp` and `auto` are both eligible. A dry
+    // writers below exactly as an unpatched run. Patching is
+    // temp-only by construction: derivation produces candidates only
+    // for an explicit `--repair-mode temp` run, and this dispatch
+    // re-checks that defensively — `auto` (even where it would resolve
+    // to temp for this file), `inplace` and `discard` (which deletes
+    // the target first, destroying the patch source) never patch, so
+    // a hand-built context with candidates but a non-temp mode takes
+    // the chunk writers here, before any temp sibling exists. A dry
     // run never patches (the writers report it), check-only never
     // dispatches this function at all, and a file already correct is
     // left for the writers' skip gate rather than rewritten.
     if !ctx.dry_run
-        && ctx.repair_mode != RepairMode::Discard
+        && ctx.repair_mode == RepairMode::Temp
         && ctx.patch_candidates.contains_key(&file.rel)
         && !patch::target_already_correct(ctx, FileId::new(idx), file, &final_path)
     {
