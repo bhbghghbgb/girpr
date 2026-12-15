@@ -60,10 +60,12 @@ pub struct SectionReader<'a, 'b, D: Read + Seek> {
 }
 
 impl<'a, 'b, D: Read + Seek> SectionReader<'a, 'b, D> {
+    /// Bytes served so far from this section.
     pub fn consumed(&self) -> u64 {
         self.pos
     }
 
+    /// The section's declared length: the most this reader will serve.
     pub fn declared_len(&self) -> u64 {
         self.len
     }
@@ -272,6 +274,7 @@ pub struct RleDecoder<'a, 'b, D: Read + Seek> {
 }
 
 impl<'a, 'b, D: Read + Seek> RleDecoder<'a, 'b, D> {
+    /// Start a decoder over the RLE control and code section readers.
     pub fn new(ctrl: SectionReader<'a, 'b, D>, code: SectionReader<'a, 'b, D>) -> Self {
         RleDecoder {
             ctrl,
