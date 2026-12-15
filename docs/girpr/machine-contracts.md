@@ -347,8 +347,9 @@ an exact `(md5, size)` collision between a bundle identity and a
 chunk identity costs lost reuse only, never a wrong byte — every
 consumer decides on bytes, not names (a chunk consume of a raw
 bundle fails its decode gate, unlinks the blob and falls back to
-the network; a bundle pointing at a chunk frame fails the
-executor's whole-bundle MD5 gate). The key is the decoded identity
+the network; a bundle pointing at a chunk frame fails the fetch
+half's hit verification, is unlinked as corrupt and re-downloaded
+in the same pass). The key is the decoded identity
 `IdentityKey (md5, size)` — for chunks the decoded content, for
 bundles the declared whole-object digest/size — and no chunk id,
 compressed digest, `url_prefix`, target version or biz is recorded,
@@ -596,9 +597,14 @@ section-factory seam (crate `lib.rs` header).
   second disk-plan pass, no store lookups or downloads — the run
   takes the chunk path exactly as an unpatched run and it is never
   a run error. Exactly one warning per run, only when `--patch` is
-  on but the mode/staging conjuncts fail, naming the failed conjunct
+  on, a patch build is on offer for this install (a fetched build,
+  a unit-dispatching mode, a known local version in `diff_tags`),
+  and the mode/staging conjuncts fail, naming the failed conjunct
   (`repair-mode` / `staging-dir`); a flag-off run is completely
-  silent. `--patch` is environmental like `--staging-dir`: never
+  silent, and a read-only/`--stage-only`/`--print-plan`/
+  `--purge-only` run, a run with no build on offer, and an
+  unknown-version run derive nothing silently for those earlier
+  reasons. `--patch` is environmental like `--staging-dir`: never
   fingerprinted (`CONFIG_REVISION` stays `2`) and never restored
   under `--resume` — a resumed run re-supplies the flag and the
   store, while temp-ness itself is restored from the fingerprinted
@@ -674,10 +680,20 @@ section-factory seam (crate `lib.rs` header).
      there.
   2. **Store hit** (`store.present(key)`, authoritative under the
      lock — the plan-time enumeration snapshot is not consulted
-     for bundles): slices are cut at `store.blob_path(key)` per
-     rel whose bounds fit the blob's actual metadata length (same
-     checked arithmetic as a fetched bundle). No download, no
-     ceiling reservation.
+     for bundles): the blob is verified before slicing — metadata
+     length exactly the declared size, then one streamed MD5
+     against the identity (always declared for a stageable bundle;
+     the executor re-digests the whole bundle per candidate file
+     anyway, so one pass here is not a new cost class). A mismatch
+     (rot, a chunk frame at this key, a hand edit — a torn publish
+     cannot plant one: publish is a rename of a gated temp) unlinks
+     the blob as corrupt (`unlink_corrupt`, the chunk consume
+     seam's self-heal) and falls through to the miss path in the
+     same pass; an unverifiable blob (stat/open/digest I/O, a
+     non-regular file) instead warns once and cuts no slices.
+     Verified slices are cut at `store.blob_path(key)` per rel
+     whose bounds fit the verified length (same checked arithmetic
+     as a fetched bundle). No download, no ceiling reservation.
   3. **Miss:** reserve `nonneg(declared_size)` on the live download
      meter — refusal trips `StoppedBy::Download` and stops the run
      (exit `5`, `SUMMARY stopped=--max-download-bytes`, existing
@@ -706,8 +722,10 @@ section-factory seam (crate `lib.rs` header).
   shared helpers the pre-filter ran; this revalidation is
   authoritative); the diff-file MD5 over the whole slice source file
   when declared — for store-sourced slices always declared, and the
-  authority over a store blob's bytes per file (a hand-corrupted blob
-  costs one refused attempt, never a wrong byte); and mode/magic
+  authority over a store blob's bytes per file, behind the fetch
+  half's hit verification above (a blob swapped between hit
+  verification and attempt is refused here, never a wrong byte);
+  and mode/magic
   agreement (below). A file already correct is left to the writers'
   skip gate without an attempt.
 - **CopyOver table.** Mode 0: the slice *is* the file, copied verbatim
@@ -788,6 +806,18 @@ serve `patch_mode=2` with per-section zstd; HI3 has no patch path;
   + target-already-new case can still download a bundle the
   executor then never applies (dispatch skips already-correct
   targets); revisit if wasted bundle bytes measure meaningful.
+- Validate-before-download reads each download-worthy mode-2
+  source twice on the happy path (the pre-filter's streamed MD5,
+  then the executor's authoritative revalidation), and a store-hit
+  bundle pays the pre-filter read too (`present()` is checked
+  after source pre-filtering, the plan's step order). The reads
+  run sequentially in one blocking-pool task before the unit
+  window — the first passing rel decides its bundle, but a bundle
+  no rel passes hashes every candidate source, serially, before
+  the window starts. Accepted cost for an opt-in optimization;
+  revisit on a measured window delay or candidate-count growth
+  (a shared verified-handle hand-off, or checking `present()`
+  first, are the obvious next steps).
 - In-memory bundle streaming is deferred: bundles observed live
   were 44–71 MB and are unbounded in principle, so until the
   staging-dir requirement can go away, bundles are file-backed in

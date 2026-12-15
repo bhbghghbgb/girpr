@@ -103,7 +103,7 @@ flag is for; run `--help` for the exact contract of any one flag.
 | `--stage-only` | Stage the distinct missing blobs into `--staging-dir`; touch no game file. Requires `--staging-dir`; one run mode only. See [Staging](#staging) |
 | `--predownload` | With `--stage-only`, stage the branch's `pre_download` package instead of live `main`. Refused on every other run. See [Staging](#staging) |
 | `--update` | Update operation: trust files whose whole-file identity is unchanged between the old and live manifests and skip them unread. Conflicts with `--check-only`/`--purge-only`. See [Update](#update) |
-| `--patch` | Opt in to patch-diff repair. Runs only with explicit `--repair-mode temp` **and** `--staging-dir` (bundles live in the store); missing either, the run silently repairs by chunks. Never fingerprinted — re-supplied under `--resume` like `--staging-dir`. See [Update](#update) |
+| `--patch` | Opt in to patch-diff repair. Runs only with explicit `--repair-mode temp` **and** `--staging-dir` (bundles live in the store); missing either, the run falls back to chunk repair (one warning names the missing conjunct when a patch build is on offer for your version). Never fingerprinted — re-supplied under `--resume` like `--staging-dir`. See [Update](#update) |
 | `--check-only` | Verify size+MD5 and write nothing; exit `4` if damaged. One run mode only (see below) |
 | `--purge-only` | Files-cleanup + post-phase, **no repair**, and `config.ini` is not bumped. The inverse of `--check-only`; one run mode only |
 | `--fail-fast` | Cap each file at a single attempt and abort the run on the first failed file |
@@ -328,7 +328,8 @@ contracts.
   `blobs/<md5[0..2]>/<md5>_<size>.zst` grammar, keyed by the bundle's
   declared whole-object MD5/size — and reuses them by identity on later
   eligible runs, with no re-download. A bundle is downloaded only after
-  the local source file has verified intact. `--stage-only` (and
+  the local source file has verified intact (a mode-0 literal needs
+  no source). `--stage-only` (and
   `--predownload`) and the pre-stage pass never populate bundles; they
   stay chunk-only. Published bundles persist until you delete the store.
 - **Stage target.** The default target is `main`. `--predownload` (valid only
@@ -385,10 +386,12 @@ diff is smaller than downloading its chunks is rebuilt from the
 diff instead — nothing in the records above changes. Bundles live
 in the staging store and are reused across runs by identity, and a
 bundle is downloaded only after the local source file has verified
-intact: a missing or corrupt source means zero bundle traffic.
-Without `--patch` — or without temp mode or a staging dir — no
-file patches at all (one warning names the missing conjunct when
-`--patch` was passed; an unflagged run says nothing). If a diff
+intact (a mode-0 literal needs no source): a missing or corrupt
+source means zero bundle traffic. Without `--patch` — or without
+temp mode or a staging dir — no file patches at all (one warning
+names the missing conjunct when `--patch` was passed and a patch
+build is on offer for your version; an unflagged run says
+nothing). If a diff
 does not apply (an unsupported slice, a digest refusal), that file
 simply downloads as chunks exactly as before; apart from log
 lines, failures fall back silently. See
