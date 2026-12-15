@@ -40,7 +40,7 @@ fn read_byte<R: Read>(reader: &mut R) -> Result<u8, Error> {
 
 /// Read one tagged varint, returning `(tag, value)` where `tag` is the top
 /// `tag_bits` bits of the first byte (`0` when `tag_bits` is 0).
-pub(crate) fn read_with_tag<R: Read>(reader: &mut R, tag_bits: u32) -> Result<(u64, u64), Error> {
+pub fn read_with_tag<R: Read>(reader: &mut R, tag_bits: u32) -> Result<(u64, u64), Error> {
     debug_assert!(tag_bits <= 7, "tag width is a format constant, 0..=7");
     let first = read_byte(reader)?;
     let value_bits = 7 - tag_bits;
@@ -69,7 +69,7 @@ pub(crate) fn read_with_tag<R: Read>(reader: &mut R, tag_bits: u32) -> Result<(u
 }
 
 /// Read a plain (tagBit 0) size or length.
-pub(crate) fn read_plain<R: Read>(reader: &mut R) -> Result<u64, Error> {
+pub fn read_plain<R: Read>(reader: &mut R) -> Result<u64, Error> {
     Ok(read_with_tag(reader, 0)?.1)
 }
 
@@ -77,7 +77,7 @@ pub(crate) fn read_plain<R: Read>(reader: &mut R) -> Result<u64, Error> {
 /// byte is the sign, the remaining bits are the magnitude. The result fits
 /// `i128` by construction (a `u64` magnitude), so callers apply it against
 /// a `u64` base with checked `i128` arithmetic.
-pub(crate) fn read_signed<R: Read>(reader: &mut R) -> Result<i128, Error> {
+pub fn read_signed<R: Read>(reader: &mut R) -> Result<i128, Error> {
     let (sign, magnitude) = read_with_tag(reader, 1)?;
     Ok(if sign == 0 {
         i128::from(magnitude)
@@ -89,7 +89,7 @@ pub(crate) fn read_signed<R: Read>(reader: &mut R) -> Result<i128, Error> {
 /// One RLE run header at tagBit 2: the top two bits are the run type and
 /// the value is the run length minus one (upstream adds the `+1` back).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RleRun {
+pub enum RleRun {
     /// Fill with `0x00`; no code-stream bytes.
     FillZero(u64),
     /// Fill with `0xff`; no code-stream bytes.
@@ -102,7 +102,7 @@ pub(crate) enum RleRun {
 
 /// Read one RLE run header. The type numbering is upstream's
 /// `TByteRleType`: 0 fill-0, 1 fill-255, 2 fill-byte, 3 copy-code.
-pub(crate) fn read_rle_run<R: Read>(reader: &mut R) -> Result<RleRun, Error> {
+pub fn read_rle_run<R: Read>(reader: &mut R) -> Result<RleRun, Error> {
     let (tag, value) = read_with_tag(reader, 2)?;
     let length = value.checked_add(1).ok_or(Error::VarintOverflow)?;
     Ok(match tag {

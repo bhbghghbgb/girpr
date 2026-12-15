@@ -12,11 +12,11 @@ use crate::varint::{self, RleRun};
 /// `(uncompressedSize, compressedSize)` pairs — and the section bodies that
 /// follow the header — are always in this order: covers, RLE control, RLE
 /// code, new-data literals.
-const SECTION_COVERS: usize = 0;
-const SECTION_RLE_CTRL: usize = 1;
-const SECTION_RLE_CODE: usize = 2;
-const SECTION_NEW_DATA: usize = 3;
-const SECTION_COUNT: usize = 4;
+pub const SECTION_COVERS: usize = 0;
+pub const SECTION_RLE_CTRL: usize = 1;
+pub const SECTION_RLE_CODE: usize = 2;
+pub const SECTION_NEW_DATA: usize = 3;
+pub const SECTION_COUNT: usize = 4;
 
 /// The compress-type name is read byte-wise with this hard bound: a name
 /// longer than 64 bytes, or input that ends before the NUL terminator, is
@@ -35,11 +35,11 @@ const RLE_SCRATCH_SIZE: usize = 8 * 1024;
 /// as the declared `(uncompressed, compressed)` pairs; the raw-only gate
 /// has already refused every shape where a compressed size is non-zero by
 /// the time these are used.
-struct Header {
-    new_size: u64,
-    old_size: u64,
-    cover_count: u64,
-    sections: [(u64, u64); SECTION_COUNT],
+pub struct Header {
+    pub new_size: u64,
+    pub old_size: u64,
+    pub cover_count: u64,
+    pub sections: [(u64, u64); SECTION_COUNT],
 }
 
 /// A bounded forward reader over one section of the diff slice: the slice
@@ -52,7 +52,7 @@ struct Header {
 /// byte, reads once, and releases the borrow before returning, so the
 /// borrows never overlap (section reads are never nested inside one
 /// another).
-struct SectionReader<'a, 'b, D: Read + Seek> {
+pub struct SectionReader<'a, 'b, D: Read + Seek> {
     src: &'a RefCell<&'b mut D>,
     base: u64,
     len: u64,
@@ -60,11 +60,11 @@ struct SectionReader<'a, 'b, D: Read + Seek> {
 }
 
 impl<'a, 'b, D: Read + Seek> SectionReader<'a, 'b, D> {
-    fn consumed(&self) -> u64 {
+    pub fn consumed(&self) -> u64 {
         self.pos
     }
 
-    fn declared_len(&self) -> u64 {
+    pub fn declared_len(&self) -> u64 {
         self.len
     }
 }
@@ -98,7 +98,7 @@ impl<D: Read + Seek> Read for SectionReader<'_, '_, D> {
 /// gate refuses every non-raw shape before opening anything, so those
 /// returns are unreachable on the apply path and exist to keep the seam
 /// total (no panic arm) if it is ever called differently.
-fn open_section<'a, 'b, D: Read + Seek>(
+pub fn open_section<'a, 'b, D: Read + Seek>(
     src: &'a RefCell<&'b mut D>,
     base: u64,
     size: u64,
@@ -195,7 +195,7 @@ fn read_compress_type<D: Read>(
 /// before a single output byte is produced. Returns the header, the
 /// compress-type name (lossy, already gated empty on the success path),
 /// the absolute section bases, and the slice end (all absolute in `diff`).
-fn read_header<D: Read + Seek>(
+pub fn read_header<D: Read + Seek>(
     diff: &mut D,
 ) -> Result<(Header, String, [u64; SECTION_COUNT], u64), Error> {
     read_magic(diff)?;
@@ -264,7 +264,7 @@ enum PendingRun {
 /// discarded — the run structure still has to be walked), cover positions
 /// with [`add`](RleDecoder::add) (deltas added into the old bytes in
 /// place, wrapping).
-struct RleDecoder<'a, 'b, D: Read + Seek> {
+pub struct RleDecoder<'a, 'b, D: Read + Seek> {
     ctrl: SectionReader<'a, 'b, D>,
     code: SectionReader<'a, 'b, D>,
     pending: PendingRun,
@@ -272,7 +272,7 @@ struct RleDecoder<'a, 'b, D: Read + Seek> {
 }
 
 impl<'a, 'b, D: Read + Seek> RleDecoder<'a, 'b, D> {
-    fn new(ctrl: SectionReader<'a, 'b, D>, code: SectionReader<'a, 'b, D>) -> Self {
+    pub fn new(ctrl: SectionReader<'a, 'b, D>, code: SectionReader<'a, 'b, D>) -> Self {
         RleDecoder {
             ctrl,
             code,
@@ -318,7 +318,7 @@ impl<'a, 'b, D: Read + Seek> RleDecoder<'a, 'b, D> {
     /// fill run never iterates per position — while copy-code bytes are
     /// still read (and discarded) in bounded pieces, so a code section
     /// that ends early refuses.
-    fn skip(&mut self, count: u64) -> Result<(), Error> {
+    pub fn skip(&mut self, count: u64) -> Result<(), Error> {
         let mut left = count;
         while left > 0 {
             match self.pending {
@@ -357,7 +357,7 @@ impl<'a, 'b, D: Read + Seek> RleDecoder<'a, 'b, D> {
 
     /// Add the next `buf.len()` delta bytes into `buf` in place (cover
     /// positions), wrapping per byte.
-    fn add(&mut self, buf: &mut [u8]) -> Result<(), Error> {
+    pub fn add(&mut self, buf: &mut [u8]) -> Result<(), Error> {
         let mut filled = 0usize;
         while filled < buf.len() {
             match self.pending {
@@ -412,7 +412,7 @@ impl<'a, 'b, D: Read + Seek> RleDecoder<'a, 'b, D> {
     /// both sections consumed to their declared sizes. Checked once the
     /// declared new size has been produced; a run that overclaims the
     /// remaining output leaves `remaining > 0` and fails here.
-    fn is_exhausted(&self) -> bool {
+    pub fn is_exhausted(&self) -> bool {
         matches!(self.pending, PendingRun::None)
             && self.ctrl.consumed() == self.ctrl.declared_len()
             && self.code.consumed() == self.code.declared_len()

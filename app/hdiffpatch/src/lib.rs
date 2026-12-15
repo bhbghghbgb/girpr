@@ -66,7 +66,12 @@ mod error;
 mod varint;
 
 pub use apply::apply;
+pub use apply::{
+    Header, RleDecoder, SECTION_COUNT, SECTION_COVERS, SECTION_NEW_DATA, SECTION_RLE_CODE,
+    SECTION_RLE_CTRL, SectionReader, open_section, read_header,
+};
 pub use error::Error;
+pub use varint::{RleRun, read_plain, read_rle_run, read_signed, read_with_tag};
 
 /// The wire magic every HDIFF13 slice starts with: the format name as a
 /// cstring terminated by `&`, immediately followed by the (here empty)
@@ -74,7 +79,7 @@ pub use error::Error;
 ///
 /// Slices of other formats (`HDIFFSF20`, literal CopyOver bytes, …) do not
 /// start with it; [`apply`] refuses those as [`Error::BadMagic`].
-const MAGIC: &[u8] = b"HDIFF13&";
+pub const MAGIC: &[u8] = b"HDIFF13&";
 
 /// Whether `bytes` starts with the `HDIFF13&` magic — the one check a
 /// caller needs to tell an HDIFF13 slice from a literal slice before
