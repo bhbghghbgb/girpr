@@ -367,3 +367,40 @@ sliver — the many sub-KiB journals that make capped C attractive.
 - Percentiles use `common.dist_stats`'s floor-index definition
   (§1); distances to textbook percentile definitions are < 1
   rank step at these sample sizes except the extreme tails.
+
+## Appendix: supplementary decision cuts (`extra_cuts.py`)
+
+`extra_cuts.py` (offline over `inplace-per-slice.json`; results in
+`extra-cuts.json`) computes the cuts behind TEMP decisions D1/D7/D8/
+D9/D11/D18 that §7 above summarizes but does not tabulate in full:
+
+- **Cap sensitivity curve** (files retained / slice bytes retained /
+  fallback planned bytes / cohort journal sum): cap 0 (safe only)
+  44.83% / 1.82% / 24.205 GB / 0 · 256 KiB 87.75% / 41.96% /
+  22.872 GB / 5.0 MiB · 1 MiB 89.75% / 45.30% / 22.642 GB /
+  19.1 MiB · 4 MiB 90.27% / 46.39% / 22.338 GB / 30.2 MiB ·
+  8 MiB 91.83% / 61.97% / 18.851 GB / 128.8 MiB · 16 MiB
+  93.31% / 77.74% / 14.371 GB / 346.8 MiB · 32 MiB 94.61% /
+  82.57% / 10.971 GB / 700.8 MiB · 64 MiB 97.74% / 92.65% /
+  4.467 GB / 2,367.0 MiB · 128 MiB 100% / 100% / 0 / 4,444.3 MiB
+  (max threatened is 114 MiB, so 128 MiB retains everything).
+  Even a 256 KiB journal keeps 87.75% of files — the cap knob's
+  value is almost entirely in the 8–64 MiB band.
+- **Concurrency peaks at the 64 MiB cap:** top-1/2/4/8 simultaneous
+  journal sums 63.8 / 127.4 / 248.9 / 470.7 MiB (upper bounds);
+  plan-order sliding-4 peak 138.5 MiB (dispatch-order proxy).
+  Top-4 uncapped would be 406.3 MiB. This is the `PLAN` peak
+  charge behind TEMP D8/D9 (`64 MiB × jobs` ≈ 256 MiB at jobs=4).
+- **Threatened interval counts:** p50 1, p90 68, p99 9,620,
+  max 167,112, sum 630,489 — journal copy must run sequentially
+  by old offset and cover-read lookups binary-search the merged
+  interval table; per-interval seeks would be pathological on
+  the >10k-interval tail.
+- **Section volumes (planner IO):** covers sections total
+  6.8 MiB over all 1,151 slices (D18: pre-scan cost is noise);
+  RLE ctrl+code+literals total ≈2.34 GiB (only the verify subset
+  pulls these).
+- **Above-64 MiB cohort:** 26 files, all `.pck`, 4.467 GB planned,
+  max single file 294.3 MiB planned. These are the §7 fallback
+  set and the later A1-temp refinement candidates.
+- Literals: 104 files, 7.439 GiB planned (D11 direct-write scope).

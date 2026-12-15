@@ -1,0 +1,136 @@
+{
+ "input": "E:\\hoccode\\hocrust\\girpr\\docs\\archive\\hdiffpatch-live\\in-place\\inplace-per-slice.json",
+ "hdiff13_count": 1151,
+ "literal_count": 104,
+ "literal_planned_bytes": 7987812205,
+ "cap_curve": [
+  {
+   "cap_bytes": 0,
+   "kept_files": 516,
+   "kept_file_fraction": 0.4483058210251955,
+   "slice_bytes_retained": 45926783,
+   "slice_bytes_retained_fraction": 0.018219405446859946,
+   "fallback_files": 635,
+   "fallback_planned_bytes": 24205316741,
+   "journal_cohort_bytes": 0
+  },
+  {
+   "cap_bytes": 262144,
+   "kept_files": 1010,
+   "kept_file_fraction": 0.8774978279756733,
+   "slice_bytes_retained": 1057812625,
+   "slice_bytes_retained_fraction": 0.4196400410122829,
+   "fallback_files": 141,
+   "fallback_planned_bytes": 22872240765,
+   "journal_cohort_bytes": 5205731
+  },
+  {
+   "cap_bytes": 1048576,
+   "kept_files": 1033,
+   "kept_file_fraction": 0.89748045178106,
+   "slice_bytes_retained": 1141826787,
+   "slice_bytes_retained_fraction": 0.45296891755815755,
+   "fallback_files": 118,
+   "fallback_planned_bytes": 22642455112,
+   "journal_cohort_bytes": 20029490
+  },
+  {
+   "cap_bytes": 4194304,
+   "kept_files": 1039,
+   "kept_file_fraction": 0.9026933101650738,
+   "slice_bytes_retained": 1169320964,
+   "slice_bytes_retained_fraction": 0.46387600761475334,
+   "fallback_files": 112,
+   "fallback_planned_bytes": 22337961517,
+   "journal_cohort_bytes": 31633610
+  },
+  {
+   "cap_bytes": 8388608,
+   "kept_files": 1057,
+   "kept_file_fraction": 0.9183318853171155,
+   "slice_bytes_retained": 1562175507,
+   "slice_bytes_retained_fraction": 0.6197235487011359,
+   "fallback_files": 94,
+   "fallback_planned_bytes": 18851340103,
+   "journal_cohort_bytes": 135083797
+  },
+  {
+   "cap_bytes": 16777216,
+   "kept_files": 1074,
+   "kept_file_fraction": 0.9331016507384883,
+   "slice_bytes_retained": 1959697927,
+   "slice_bytes_retained_fraction": 0.7774228620668673,
+   "fallback_files": 77,
+   "fallback_planned_bytes": 14371008370,
+   "journal_cohort_bytes": 363682833
+  },
+  {
+   "cap_bytes": 33554432,
+   "kept_files": 1089,
+   "kept_file_fraction": 0.946133796698523,
+   "slice_bytes_retained": 2081511778,
+   "slice_bytes_retained_fraction": 0.8257470815187803,
+   "fallback_files": 62,
+   "fallback_planned_bytes": 10970716443,
+   "journal_cohort_bytes": 734793673
+  },
+  {
+   "cap_bytes": 67108864,
+   "kept_files": 1125,
+   "kept_file_fraction": 0.9774109470026064,
+   "slice_bytes_retained": 2335394104,
+   "slice_bytes_retained_fraction": 0.9264635857247437,
+   "fallback_files": 26,
+   "fallback_planned_bytes": 4466506879,
+   "journal_cohort_bytes": 2481934710
+  },
+  {
+   "cap_bytes": 134217728,
+   "kept_files": 1151,
+   "kept_file_fraction": 1.0,
+   "slice_bytes_retained": 2520761895,
+   "slice_bytes_retained_fraction": 1.0,
+   "fallback_files": 0,
+   "fallback_planned_bytes": 0,
+   "journal_cohort_bytes": 4660228040
+  }
+ ],
+ "concurrency": {
+  "at_cap64": {
+   "top1_bytes": 66879887,
+   "top2_bytes": 133637183,
+   "top4_bytes": 261041777,
+   "top8_bytes": 493542610,
+   "plan_order_sliding4_peak_bytes": 145210220
+  },
+  "top4_uncapped_bytes": 426070148
+ },
+ "threatened_intervals": {
+  "count": 1151,
+  "min": 0,
+  "p50": 1,
+  "p90": 68,
+  "p99": 9620,
+  "max": 167112,
+  "sum": 630489
+ },
+ "section_volumes": {
+  "covers_bytes": 7158980,
+  "rle_ctrl_bytes": 28168801,
+  "rle_code_bytes": 36293084,
+  "literals_bytes": 2449108826
+ },
+ "above_cap64": {
+  "files": 26,
+  "planned_bytes": 4466506879,
+  "max_planned_bytes": 308615452,
+  "extensions": {
+   "pck": 26
+  }
+ },
+ "unsafe_threatened_le_1mib": {
+  "files": 517,
+  "slice_bytes": 1095900004,
+  "unsafe_slice_bytes_total": 2474835112
+ }
+}
