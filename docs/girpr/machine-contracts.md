@@ -575,8 +575,18 @@ in `src/repair/execute.rs`, and the per-file gates are
 the internal `app/hdiffpatch` crate
 (`girpr_hdiffpatch::apply`): girpr-internal slice machinery with no
 girpr policy types, so its hostile-input surface is vector-tested
-without the repair pipeline; the executor owns eligibility, gates,
-ceilings and publish (crate `lib.rs` header).
+without the repair pipeline. Ownership is split that way round: the
+executor owns eligibility, gates, ceilings and publish; the crate
+owns only the slice mechanics (crate `lib.rs` header). Its existing
+internals — header parse, shared-stream section readers and factory,
+RLE decoder, varint readers — are exposed `pub` as workspace-internal
+API with unchanged signatures and semantics and no stability promise;
+`apply`'s three-stream contract is otherwise exactly as before. No
+multi-section source, streaming stepper, or in-place planner ships:
+per-section fetching, in-memory bundles, and in-place patching are
+deferred future optimizations (see simplifications below), to be
+evaluated and possibly designed-for with a redesigned internal API
+at that time.
 
 - **Eligibility (a conjunction).** Patching is eligible iff **all**
   hold: `--patch` is passed; `--repair-mode temp` was requested
@@ -784,9 +794,10 @@ CopyOver) with `encryption=0` on every probed game; HSR and ZZZ already
 serve `patch_mode=2` with per-section zstd; HI3 has no patch path;
 `patch_mode=1` and SF20 are unobserved anywhere.
 
-- zstd-compressed sections — the crate's section-factory seam is the
-  designed feature gate; revisit when girpr gains a second game or GI
-  flips `compression` to `1`.
+- zstd-compressed sections — the crate is raw-only by design (its
+  internal section factory refuses every non-raw shape); revisit when
+  girpr gains a second game or GI flips `compression` to `1`, as a
+  future optimization needing its own evaluation.
 - Other compressTypes (zlib/lzma/bzip2/lz4…), SF20 (`HDIFFSF20`), W26
   window and HDIFF19 directory diffs, bsdiff4/VCDIFF — unsighted in this
   service (single-file Sophon slices only); revisit on a captured slice
@@ -823,10 +834,12 @@ serve `patch_mode=2` with per-section zstd; HI3 has no patch path;
   were 44–71 MB and are unbounded in principle, so until the
   staging-dir requirement can go away, bundles are file-backed in
   the store (payloads far larger than RAM are the reason the store,
-  not memory, is the home). Revisit on a bounded-memory streaming
-  applier input — the seam is `PatchSliceSource` plus the
-  file-backed `SliceClip`, so no `girpr-hdiffpatch` change is
-  needed either way.
+  not memory, is the home). Revisit only on a measured disk/wire
+  need, as a future optimization needing its own evaluation —
+  today the executor's seam is the file-backed `PatchSliceSource`
+  plus `SliceClip`, and the internal applier API may be redesigned
+  at that time. Nothing here ships per-section fetching, lazy
+  section opening/dropping, or an in-memory section source.
 - The whole-bundle MD5 is re-digested per candidate file sharing a
   bundle (local streaming cost, accepted for v1); revisit on a measured
   digest cost — a verify-once cache would need shared per-run state.
