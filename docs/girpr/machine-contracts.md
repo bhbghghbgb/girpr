@@ -555,7 +555,11 @@ the chunk writers exactly as an unpatched run. These are the shipped
 gates, stated once here: candidate derivation is `derive_patch_candidates`
 in `src/repair/plan.rs`, the bundle fetch is `fetch_patch_bundles` in
 `src/repair/execute.rs`, and the per-file gates are `attempt_patch` in
-`src/repair/file/patch.rs`.
+`src/repair/file/patch.rs`. The applier itself is the standalone
+`crates/hdiffpatch` crate (`girpr_hdiffpatch::apply`): stream-in/
+stream-out with no girpr types, so its hostile-input surface is
+vector-tested without the repair pipeline and a future decompressor
+stays behind its private section-factory seam (crate `lib.rs` header).
 
 - **Eligibility.** A patch build is considered iff a local version is
   known and belongs to `effective_package(meta).diff_tags` — the
@@ -591,10 +595,10 @@ in `src/repair/plan.rs`, the bundle fetch is `fetch_patch_bundles` in
   reads the same fields as whole-`PatchName`-file size/MD5 plus
   offset/length
   ([`SophonPatchAsset.Download.cs`](https://github.com/CollapseLauncher/Collapse/blob/15fdeb1c64f03d9b8994d8660cbf68fd627f15e4/Hi3Helper.Sophon/SophonPatchAsset.Download.cs#L114)
-  L114, @ `15fdeb1c64f03d9b8994d8660cbf68fd627f15e4`); a live `hk4e_global`
-  probe on 2026-12-15 found 145 of 150 diffs with
-  `diff_file_size > diff_length`, slices tiling each bundle exactly to
-  its declared size). Each *needed* bundle — referenced by a candidate
+  L114, @ `15fdeb1c64f03d9b8994d8660cbf68fd627f15e4`); a metadata-only
+  live `hk4e_global` probe on 2026-12-15 sampled 150 diff entries and
+  found 145 with `diff_file_size > diff_length`, the declared slices
+  tiling each sampled bundle exactly to its declared size). Each *needed* bundle — referenced by a candidate
   on a filtered-plan unit — is fetched once, streamed to a run-scoped
   temp file, reserve-before-fetch on the declared size against the live
   download meter: a ceiling refusal stops the run
@@ -607,8 +611,8 @@ in `src/repair/plan.rs`, the bundle fetch is `fetch_patch_bundles` in
 - **Per-file gates, in order** (any refusal is a chunk fallback with the
   temp sibling deleted and the target untouched): a fetched slice whose
   length equals the candidate's `diff_length`; the slice wire smaller
-  than the file's unstaged chunk-download estimate; the filtered-plan
-  disk figures covering the file (no figures, no patch); the source
+  than the file's unstaged chunk-download estimate; a filtered-plan
+  disk figure existing for the file (no figures, no patch); the source
   gate for mode 2 — `original_file_name` when declared, else the planned
   path itself when a nonzero original size is declared, else an empty
   old stream — verified regular, exact size, streamed MD5; the
@@ -618,8 +622,10 @@ in `src/repair/plan.rs`, the bundle fetch is `fetch_patch_bundles` in
 - **CopyOver table.** Mode 0: the slice *is* the file, copied verbatim
   (the promote gate still applies). Mode 2 with the `HDIFF13&` magic:
   the raw-section applier against the verified source (empty when none
-  is declared). Mode 2 without the magic, mode 1, any other mode, and
-  compressed sections (the applier is raw-only) all fall back.
+  is declared). Mode 2 without the magic and compressed sections (the
+  applier is raw-only) fall back. Mode 1 and any other mode never
+  reach this table — derivation excludes them (above), so they take
+  the chunk writers with no attempt and no fallback counter.
 - **Ceilings.** A tripped write ceiling mid-apply is a run stop, not a
   fallback (the temp is deleted; chunk writing would only spend more
   against the tripped meter), and the verified-write settle fires at
