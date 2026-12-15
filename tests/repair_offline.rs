@@ -1387,7 +1387,12 @@ async fn an_unserved_extra_manifest_contributes_no_chunk_bytes() {
 // Patch executor wiring: candidates derived in the plan, bundles fetched
 // in the execute half, slices applied by the executor (fallback to chunk
 // writing on every refusal). Each case scripts its patch build on the
-// mock and names the local tag in the branch's `diff_tags`.
+// mock and names the local tag in the branch's `diff_tags`. The slices
+// are hand-encoded by the test-local encoder below (mirroring the
+// hdiffpatch crate's vector encoder); the wire spelling itself is
+// pinned against real `hdiffz` output by that crate's oracle vectors
+// (`crates/hdiffpatch/tests/vectors.rs`), so a shared misunderstanding
+// between this encoder and the applier cannot pass both suites.
 // ---------------------------------------------------------------------------
 
 /// Pack one tagged varint the upstream way (mirrors the hdiffpatch crate's
@@ -1980,6 +1985,42 @@ async fn patch_read_only_runs_fetch_no_bundle_and_patch_nothing() {
     let diag = take_repair_diagnostics();
     assert_eq!(diag.patch_applied, 0);
     assert_eq!(diag.patch_fallbacks, 0);
+
+    // Then --print-plan on a fresh tree: no bundle crosses the wire.
+    let dir = temp_dir("patch_print_plan");
+    write_patch_config(&dir, LOCAL_TAG);
+    write_game_file(&dir, "game/new.dat", &old);
+    let _ = take_repair_diagnostics();
+    let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
+    ctx.print_plan = true;
+    let (_summary, code) = run(ctx).await.expect("the print-plan run");
+    assert_eq!(code, RunExit::Success);
+    assert_eq!(read_game_file(&dir, "game/new.dat").unwrap(), old);
+    assert!(
+        mock.bundle_hits().is_empty(),
+        "print-plan fetches no bundle: {:?}",
+        mock.bundle_hits()
+    );
+
+    // Then --purge-only on a fresh tree: the cleanup runs, the bundle
+    // does not, and the planned file is kept untouched.
+    let dir = temp_dir("patch_purge_only");
+    write_patch_config(&dir, LOCAL_TAG);
+    write_game_file(&dir, "game/new.dat", &old);
+    let _ = take_repair_diagnostics();
+    let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
+    ctx.purge_only = true;
+    let (_summary, code) = run(ctx).await.expect("the purge-only run");
+    assert_eq!(code, RunExit::Success);
+    assert_eq!(read_game_file(&dir, "game/new.dat").unwrap(), old);
+    assert!(
+        mock.bundle_hits().is_empty(),
+        "purge-only fetches no bundle: {:?}",
+        mock.bundle_hits()
+    );
+    let diag = take_repair_diagnostics();
+    assert_eq!(diag.patch_applied, 0);
+    assert_eq!(diag.patch_fallbacks, 0);
     mock.stop();
 }
 
@@ -2023,5 +2064,63 @@ async fn patch_stage_only_run_fetches_no_bundle() {
     let diag = take_repair_diagnostics();
     assert_eq!(diag.patch_applied, 0);
     assert_eq!(diag.patch_fallbacks, 0);
+    mock.stop();
+}
+
+/// The bundle-fetch download reserve: when the declared whole-bundle size
+/// does not fit the `--max-download-bytes` ceiling, the reserve refuses
+/// before any byte is fetched and the run stops (exit 5,
+/// `stopped=--max-download-bytes`) instead of falling back to chunk
+/// writing against a tripped meter. The bundle is padded past the
+/// slice so its declared size trips the reserve while the one-file
+/// chunk estimate still passes the plan-phase ceiling gate.
+#[tokio::test]
+async fn patch_bundle_download_ceiling_stops_the_run_before_any_fetch() {
+    let (fx, old, _new, slice) = patch_case_fixture();
+    let mut bundle = slice.clone();
+    bundle.resize(64 * 1024, 0);
+    let mut diff = MockPatchDiff::new("game/new.dat", LOCAL_TAG, "bundle_pad", bundle, 0, 0);
+    diff.length = slice.len() as i64;
+    diff.original_file_size = old.len() as i64;
+    diff.original_file_md5 = md5hex(&old);
+    let mock = MockServer::start(fx, patch_opts(MockPatchBuild::new(2, vec![diff]))).await;
+    let dir = temp_dir("patch_bundle_ceiling");
+    write_patch_config(&dir, LOCAL_TAG);
+    write_game_file(&dir, "game/new.dat", &old);
+    let _ = take_repair_diagnostics();
+
+    let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
+    // Above the plan estimate (one ~512-byte chunk), below the declared
+    // 64 KiB bundle the reserve is charged on.
+    ctx.limits.download_bytes = Some(4096);
+    let (summary, code) = run(ctx).await.expect("the ceiling run");
+    assert_eq!(code, RunExit::Limit, "a tripped download ceiling is exit 5");
+    assert_eq!(
+        summary.flags.stopped,
+        Some("--max-download-bytes"),
+        "the download ceiling is the stop that bound"
+    );
+    assert!(
+        summary.files_repaired.load(Ordering::Relaxed) == 0,
+        "nothing was repaired against the tripped ceiling"
+    );
+    assert!(
+        mock.bundle_hits().is_empty(),
+        "the reserve refuses before the fetch: {:?}",
+        mock.bundle_hits()
+    );
+    assert!(
+        mock.chunk_hits().is_empty(),
+        "no chunk fallback spends against the tripped meter: {:?}",
+        mock.chunk_hits()
+    );
+    assert_eq!(
+        read_game_file(&dir, "game/new.dat").unwrap(),
+        old,
+        "the stopped run leaves the file exactly as found"
+    );
+    let diag = take_repair_diagnostics();
+    assert_eq!(diag.patch_applied, 0);
+    assert_eq!(diag.patch_fallbacks, 0, "a ceiling stop is not a fallback");
     mock.stop();
 }
