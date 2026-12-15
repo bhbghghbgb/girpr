@@ -840,6 +840,17 @@ serve `patch_mode=2` with per-section zstd; HI3 has no patch path;
   plus `SliceClip`, and the internal applier API may be redesigned
   at that time. Nothing here ships per-section fetching, lazy
   section opening/dropping, or an in-memory section source.
+- No upstream sliding cache windows in the applier: upstream
+  `TStreamCacheClip` sections each carry a fixed sliding cache
+  window refilled in chunks, but the crate's `SectionReader`
+  seeks the shared diff stream on every read (per byte for
+  varints) with no input cache (`app/hdiffpatch/src/apply.rs`).
+  Semantically equivalent — the cost is only seek/read syscall
+  churn over a file-backed slice (free over an in-RAM cursor).
+  Revisit on a measured seek/read cost over file-backed slices,
+  as an optimization needing its own evaluation; upstream source
+  is vendored at `reference-projects/HDiffPatch`
+  (`libHDiffPatch/HPatch/patch.c`).
 - The whole-bundle MD5 is re-digested per candidate file sharing a
   bundle (local streaming cost, accepted for v1); revisit on a measured
   digest cost — a verify-once cache would need shared per-run state.

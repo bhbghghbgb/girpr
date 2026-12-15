@@ -13,3 +13,6 @@
 [submodule "reference-projects/CollapseLauncher-ReleaseRepo"]
 	path = reference-projects/CollapseLauncher-ReleaseRepo
 	url = https://github.com/CollapseLauncher/CollapseLauncher-ReleaseRepo
+[submodule "reference-projects/HDiffPatch"]
+	path = reference-projects/HDiffPatch
+	url = https://github.com/sisong/HDiffPatch
