@@ -545,6 +545,103 @@ and nothing else:
 only under `--update` — including on `--print-plan` and degraded runs, at
 their computed (`0`) values.
 
+## Patch executor
+
+**Always-on inside chunk updates; no flag, no fingerprint bit, no new
+`SUMMARY`/`PLAN`/plan-out key.** When the server offers patch diffs for
+the installed version, a planned file may be rewritten from a diff slice
+instead of downloading its chunks; every refusal downgrades that file to
+the chunk writers exactly as an unpatched run. These are the shipped
+gates, stated once here: candidate derivation is `derive_patch_candidates`
+in `src/repair/plan.rs`, the bundle fetch is `fetch_patch_bundles` in
+`src/repair/execute.rs`, and the per-file gates are `attempt_patch` in
+`src/repair/file/patch.rs`.
+
+- **Eligibility.** A patch build is considered iff a local version is
+  known and belongs to `effective_package(meta).diff_tags` — the
+  launchers' gate (Starward
+  [`ChunkUpdateStep.cs`](https://github.com/Scighost/Starward/blob/ae5fcf9759289d86950ec486cf0daeb9a73616cc/src/Starward.GameInstall/Step/ChunkUpdateStep.cs#L48)
+  in `reference-projects/Starward` @
+  `ae5fcf9759289d86950ec486cf0daeb9a73616cc`). The manifests ride the one
+  `getPatchBuild` fetch the deletes already needed (no new round-trip,
+  and none in the modes that never fetched one: `--print-plan`,
+  `--check-only`, `--stage-only` skip it as before). Derivation runs
+  against the **filtered** plan, after the fast-resume survivors and the
+  `--update` trust filter, so a trusted file — never a unit — is never a
+  candidate; a dry run derives nothing and fetches no bundle, and
+  `--repair-mode discard` never patches.
+- **Build and candidate gates.** A declared `diff_download.encryption`
+  other than `""`/`"0"`/`"none"` makes the whole patch build ineligible
+  (warned once). A declared compression other than `""`/`"0"` is warned
+  once and not gated: slices are then expected compressed and the raw
+  applier refuses them per file, which is the fallback. Per candidate,
+  the first diff entry carrying the local tag decides (first candidate
+  per path wins across manifests); `patch_mode` outside `{0, 2}` is
+  excluded, mode 1 included. Target and rename-source spellings are
+  `clean_rel`-validated at derivation — an escaping spelling drops the
+  candidate with a warning and is never handed to a filesystem open.
+- **Bundle addressing and fetch.** `diff_download.url_prefix` + a diff
+  file's `id` names one bundle object; `diff_offset`/`diff_length`
+  slice into it, and `diff_file_size`/`diff_file_md5` declare the whole
+  object (Starward's whole-object download in
+  [`ChunkStepBase.cs`](https://github.com/Scighost/Starward/blob/ae5fcf9759289d86950ec486cf0daeb9a73616cc/src/Starward.GameInstall/Step/ChunkStepBase.cs#L167)
+  and its slice-or-range read in
+  [`ChunkUpdateStep.cs`](https://github.com/Scighost/Starward/blob/ae5fcf9759289d86950ec486cf0daeb9a73616cc/src/Starward.GameInstall/Step/ChunkUpdateStep.cs#L168)
+  L168-L183, both @ `ae5fcf9759289d86950ec486cf0daeb9a73616cc`; Collapse
+  reads the same fields as whole-`PatchName`-file size/MD5 plus
+  offset/length
+  ([`SophonPatchAsset.Download.cs`](https://github.com/CollapseLauncher/Collapse/blob/15fdeb1c64f03d9b8994d8660cbf68fd627f15e4/Hi3Helper.Sophon/SophonPatchAsset.Download.cs#L114)
+  L114, @ `15fdeb1c64f03d9b8994d8660cbf68fd627f15e4`); a live `hk4e_global`
+  probe on 2026-12-15 found 145 of 150 diffs with
+  `diff_file_size > diff_length`, slices tiling each bundle exactly to
+  its declared size). Each *needed* bundle — referenced by a candidate
+  on a filtered-plan unit — is fetched once, streamed to a run-scoped
+  temp file, reserve-before-fetch on the declared size against the live
+  download meter: a ceiling refusal stops the run
+  (`StoppedBy::Download`, exit `5`, `SUMMARY stopped=--max-download-bytes`),
+  never a fallback; any IO/network/over-cap/short failure settles by
+  consumed, warns once per bundle, and leaves its files to chunk
+  writing. Bounds are checked against the fetched file's actual length
+  before any slice source is built. Temps are deleted when the unit
+  window ends, on every return path; never before.
+- **Per-file gates, in order** (any refusal is a chunk fallback with the
+  temp sibling deleted and the target untouched): a fetched slice whose
+  length equals the candidate's `diff_length`; the slice wire smaller
+  than the file's unstaged chunk-download estimate; the filtered-plan
+  disk figures covering the file (no figures, no patch); the source
+  gate for mode 2 — `original_file_name` when declared, else the planned
+  path itself when a nonzero original size is declared, else an empty
+  old stream — verified regular, exact size, streamed MD5; the
+  diff-file MD5 over the whole fetched bundle when declared; and
+  mode/magic agreement (below). A file already correct is left to the
+  writers' skip gate without an attempt.
+- **CopyOver table.** Mode 0: the slice *is* the file, copied verbatim
+  (the promote gate still applies). Mode 2 with the `HDIFF13&` magic:
+  the raw-section applier against the verified source (empty when none
+  is declared). Mode 2 without the magic, mode 1, any other mode, and
+  compressed sections (the applier is raw-only) all fall back.
+- **Ceilings.** A tripped write ceiling mid-apply is a run stop, not a
+  fallback (the temp is deleted; chunk writing would only spend more
+  against the tripped meter), and the verified-write settle fires at
+  promote exactly as for chunk writers. A tripped download ceiling at
+  bundle fetch stops the run likewise (above).
+- **Publish, renames, deletes.** Output lands through the temp sibling
+  beside the *target*, whole-file-gated at promote and renamed over it;
+  the source is read-only throughout. A renamed-away old path is
+  **not** deleted by the executor: patch publish happens inside the
+  unit window, and server deletes plus the stale sweep run after,
+  exactly as today — the sweep owns the old path if it names it. Delete
+  lists derive from the same single fetch, unchanged.
+- **Staging.** The store stays chunk-only: bundles and slices are never
+  staged, `--stage-only`/`--predownload` runs fetch no bundle and patch
+  nothing, and a consuming run patches from the network at consume time.
+- **Reporting.** No new keys anywhere: plan figures remain the chunk
+  estimates `--plan-out` has always published, and savings surface only
+  in the actual `download_bytes`. The observable surface is the internal
+  diagnostics counters `patch_applied` / `patch_fallbacks` and the
+  per-refusal warn line. With no patch build eligible, every
+  pre-existing `SUMMARY`/`PLAN`/plan-out surface is byte-identical.
+
 ## Deliberate simplifications
 
 **Deliberate simplifications (do NOT "fix" without reading the linked code).**

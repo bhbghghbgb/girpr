@@ -367,6 +367,15 @@ Full semantics: [Update operation](docs/girpr/machine-contracts.md#update-operat
 in machine contracts; the record side is in
 [fast resume](docs/girpr/fast-resume.md).
 
+Patch diffs ride along automatically inside these chunk updates: when
+the server offers diffs for your installed version, a changed file
+whose diff is smaller than downloading its chunks is rebuilt from the
+diff instead — no flag to set, and nothing in the records above changes.
+If a diff does not apply (a corrupt or renamed source, an unsupported
+slice), that file simply downloads as chunks exactly as before; apart
+from log lines, failures fall back silently. See
+[Patch executor](docs/girpr/machine-contracts.md#patch-executor).
+
 ## Fast resume
 
 Fast resume is an **opt-in** layer above the per-mode byte resume in
