@@ -81,3 +81,22 @@ run). Zero-length covers sections are handled without a Range request
 (their `bytes=start-(start-1)` range is malformed). Full 7.2.0→7.3.0
 results for the in-place experiment:
 `in-place/RESULTS.md`.
+
+Two further pairs were run the same day into **separate workdirs**
+(index-keyed caches must never be mixed across pairs):
+7.1.0→7.2.0 (`--package main --from-tag 7.1.0`, workdir
+`…\hdiffpatch-live\7.1-to-7.2\`, results
+`in-place/RESULTS-7.1-to-7.2.md`) and 7.1.0→7.3.0
+(`--package pre_download --from-tag 7.1.0`, workdir
+`…\hdiffpatch-live\7.1-to-7.3\`, results
+`in-place/RESULTS-7.1-to-7.3.md`). Per-pair outputs use suffixed
+filenames (`inplace-stats-<pair>.json`, `extra-cuts-<pair>.json`,
+`pair-cuts-<pair>.json`, `bundle-stats-<pair>.json`,
+`chunk-verify-<pair>.json`); `analyze_covers.py --out` derives its
+per-slice detail name from the stats name. For pairs whose old
+version is not installed, `in-place/chunk_verify.py` reconstructs
+small old files from the Sophon chunk system (MD5-gated) for
+verify-apply picks. Headline cross-pair finding: the C@64 MiB
+journal recommendation from 7.2→7.3 retains only 62–65% of slice
+bytes on 7.1-origin pairs (81-file `.pck` cohort above cap) —
+see the RESULTS §8 revisions.

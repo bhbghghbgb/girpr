@@ -1,0 +1,136 @@
+{
+ "input": "in-place/inplace-per-slice-7.1-to-7.3.json",
+ "hdiff13_count": 1237,
+ "literal_count": 160,
+ "literal_planned_bytes": 10848568410,
+ "cap_curve": [
+  {
+   "cap_bytes": 0,
+   "kept_files": 576,
+   "kept_file_fraction": 0.465642683912692,
+   "slice_bytes_retained": 29144653,
+   "slice_bytes_retained_fraction": 0.0062728042380235495,
+   "fallback_files": 661,
+   "fallback_planned_bytes": 28566068266,
+   "journal_cohort_bytes": 0
+  },
+  {
+   "cap_bytes": 262144,
+   "kept_files": 1078,
+   "kept_file_fraction": 0.8714632174616006,
+   "slice_bytes_retained": 1057735498,
+   "slice_bytes_retained_fraction": 0.22765643202416408,
+   "fallback_files": 159,
+   "fallback_planned_bytes": 27319982539,
+   "journal_cohort_bytes": 5255947
+  },
+  {
+   "cap_bytes": 1048576,
+   "kept_files": 1097,
+   "kept_file_fraction": 0.8868229587712207,
+   "slice_bytes_retained": 1777299224,
+   "slice_bytes_retained_fraction": 0.3825281469140554,
+   "fallback_files": 140,
+   "fallback_planned_bytes": 26482438035,
+   "journal_cohort_bytes": 18182552
+  },
+  {
+   "cap_bytes": 4194304,
+   "kept_files": 1111,
+   "kept_file_fraction": 0.8981406628940987,
+   "slice_bytes_retained": 1951773347,
+   "slice_bytes_retained_fraction": 0.4200802158366067,
+   "fallback_files": 126,
+   "fallback_planned_bytes": 26253117285,
+   "journal_cohort_bytes": 43219074
+  },
+  {
+   "cap_bytes": 8388608,
+   "kept_files": 1124,
+   "kept_file_fraction": 0.9086499595796281,
+   "slice_bytes_retained": 2203665142,
+   "slice_bytes_retained_fraction": 0.4742948918253502,
+   "fallback_files": 113,
+   "fallback_planned_bytes": 23480478318,
+   "journal_cohort_bytes": 124814673
+  },
+  {
+   "cap_bytes": 16777216,
+   "kept_files": 1132,
+   "kept_file_fraction": 0.9151172190784155,
+   "slice_bytes_retained": 2559403877,
+   "slice_bytes_retained_fraction": 0.5508605467513887,
+   "fallback_files": 105,
+   "fallback_planned_bytes": 21004150260,
+   "journal_cohort_bytes": 227836934
+  },
+  {
+   "cap_bytes": 33554432,
+   "kept_files": 1146,
+   "kept_file_fraction": 0.9264349232012935,
+   "slice_bytes_retained": 2772924423,
+   "slice_bytes_retained_fraction": 0.5968165780636814,
+   "fallback_files": 91,
+   "fallback_planned_bytes": 17194949934,
+   "journal_cohort_bytes": 542354805
+  },
+  {
+   "cap_bytes": 67108864,
+   "kept_files": 1156,
+   "kept_file_fraction": 0.9345189975747777,
+   "slice_bytes_retained": 3008295874,
+   "slice_bytes_retained_fraction": 0.6474755800886001,
+   "fallback_files": 81,
+   "fallback_planned_bytes": 14686236298,
+   "journal_cohort_bytes": 1022462256
+  },
+  {
+   "cap_bytes": 134217728,
+   "kept_files": 1176,
+   "kept_file_fraction": 0.9506871463217461,
+   "slice_bytes_retained": 3280263287,
+   "slice_bytes_retained_fraction": 0.7060111317340666,
+   "fallback_files": 61,
+   "fallback_planned_bytes": 11736805333,
+   "journal_cohort_bytes": 3194598246
+  }
+ ],
+ "concurrency": {
+  "at_cap64": {
+   "top1_bytes": 61424524,
+   "top2_bytes": 122286930,
+   "top4_bytes": 229232096,
+   "top8_bytes": 405014874,
+   "plan_order_sliding4_peak_bytes": 86284520
+  },
+  "top4_uncapped_bytes": 891986125
+ },
+ "threatened_intervals": {
+  "count": 1237,
+  "min": 0,
+  "p50": 1,
+  "p90": 83,
+  "p99": 8928,
+  "max": 156103,
+  "sum": 659122
+ },
+ "section_volumes": {
+  "covers_bytes": 8787996,
+  "rle_ctrl_bytes": 31512561,
+  "rle_code_bytes": 44217345,
+  "literals_bytes": 4561639397
+ },
+ "above_cap64": {
+  "files": 81,
+  "planned_bytes": 14686236298,
+  "max_planned_bytes": 308615452,
+  "extensions": {
+   "pck": 81
+  }
+ },
+ "unsafe_threatened_le_1mib": {
+  "files": 521,
+  "slice_bytes": 1748154571,
+  "unsafe_slice_bytes_total": 4617047368
+ }
+}

@@ -1,0 +1,690 @@
+{
+ "per_slice": "in-place/inplace-per-slice-7.1-to-7.2.json",
+ "cases": "E:\\Symlinks\\Temp\\opencode\\hdiffpatch-live\\7.1-to-7.2\\cases.json",
+ "case_count": 1177,
+ "kinds": {
+  "hdiff13": 1097,
+  "literal": 80
+ },
+ "verdicts": {
+  "unsafe": 636,
+  "safe": 461,
+  "None": 80
+ },
+ "hdiff13": {
+  "total": 1097,
+  "safe_files": 461,
+  "unsafe_files": 636,
+  "safe_file_fraction": 0.4202370100273473,
+  "planned_bytes": 38626234371,
+  "safe_planned_bytes": 13637841114,
+  "safe_planned_fraction": 0.35307198167469017,
+  "slice_bytes": 3800622462,
+  "safe_slice_bytes": 45793194,
+  "safe_slice_fraction": 0.012048866852168806,
+  "same_file_source_total": 1097,
+  "same_file_source_safe": 461,
+  "rename_source_cases": 0
+ },
+ "literals": {
+  "files": 80,
+  "planned_bytes": 4087031301,
+  "slice_bytes": 4087031301,
+  "slice_eq_planned_all": true,
+  "planned_fraction_of_all": 0.09568529206792044
+ },
+ "all_cases_planned_bytes": 42713265672,
+ "compress_types": {
+  "": 1097
+ },
+ "sections_compressed_any": 0,
+ "header_size_mismatches": {
+  "old_vs_manifest": 0,
+  "new_vs_planned": 0
+ },
+ "structural_totals": {
+  "zero_covers": 0,
+  "backward_deltas": 719989,
+  "copy_length_traps": 3148,
+  "covers_at_old_end": 0,
+  "literals_disagree": 0,
+  "tail_literals_bytes": 459601261,
+  "unsafe_covers": 1306162,
+  "cover_count_total": 1984857
+ },
+ "deficit_unsafe": {
+  "count": 636,
+  "min": 1,
+  "p50": 39852,
+  "p90": 137176555,
+  "p99": 265302888,
+  "max": 426523792,
+  "sum": 14125160944
+ },
+ "threatened_unsafe": {
+  "count": 636,
+  "min": 1,
+  "p50": 338,
+  "p90": 119911274,
+  "p99": 208053202,
+  "max": 233111494,
+  "sum": 11546438287
+ },
+ "threatened_fraction_unsafe": {
+  "count": 636,
+  "min": 1.1860777060232395e-08,
+  "p50": 0.00021996456547833127,
+  "p90": 0.7044220488859322,
+  "p99": 0.9035465784698876,
+  "max": 0.9475666309272601,
+  "sum": 80.81859209465247
+ },
+ "journal_all": {
+  "count": 1097,
+  "min": 0,
+  "p50": 26,
+  "p90": 5538793,
+  "p99": 163465283,
+  "max": 233111494,
+  "sum": 11546438287
+ },
+ "deficit_buckets": [
+  {
+   "bucket": "1B-1KiB",
+   "files": 96,
+   "fraction": 0.1509433962264151
+  },
+  {
+   "bucket": "1KiB-1MiB",
+   "files": 374,
+   "fraction": 0.5880503144654088
+  },
+  {
+   "bucket": "1-8MiB",
+   "files": 55,
+   "fraction": 0.08647798742138364
+  },
+  {
+   "bucket": "8-64MiB",
+   "files": 31,
+   "fraction": 0.04874213836477988
+  },
+  {
+   "bucket": "64-128MiB",
+   "files": 16,
+   "fraction": 0.025157232704402517
+  },
+  {
+   "bucket": "128-256MiB",
+   "files": 58,
+   "fraction": 0.09119496855345911
+  },
+  {
+   "bucket": ">=256MiB",
+   "files": 6,
+   "fraction": 0.009433962264150943
+  }
+ ],
+ "threatened_buckets": [
+  {
+   "bucket": "1B-1KiB",
+   "files": 396,
+   "fraction": 0.6226415094339622
+  },
+  {
+   "bucket": "1KiB-1MiB",
+   "files": 119,
+   "fraction": 0.1871069182389937
+  },
+  {
+   "bucket": "1-8MiB",
+   "files": 23,
+   "fraction": 0.036163522012578615
+  },
+  {
+   "bucket": "8-64MiB",
+   "files": 17,
+   "fraction": 0.026729559748427674
+  },
+  {
+   "bucket": "64-128MiB",
+   "files": 41,
+   "fraction": 0.06446540880503145
+  },
+  {
+   "bucket": "128-256MiB",
+   "files": 40,
+   "fraction": 0.06289308176100629
+  },
+  {
+   "bucket": ">=256MiB",
+   "files": 0,
+   "fraction": 0.0
+  }
+ ],
+ "first_unsafe": {
+  "count": 636,
+  "min": 0,
+  "p50": 1,
+  "p90": 4,
+  "p99": 17,
+  "max": 5835,
+  "sum": 12672
+ },
+ "first_unsafe_buckets": [
+  {
+   "bucket": "0",
+   "files": 222,
+   "fraction": 0.3490566037735849
+  },
+  {
+   "bucket": "1",
+   "files": 261,
+   "fraction": 0.41037735849056606
+  },
+  {
+   "bucket": "2-5",
+   "files": 119,
+   "fraction": 0.1871069182389937
+  },
+  {
+   "bucket": "6-10",
+   "files": 25,
+   "fraction": 0.03930817610062893
+  },
+  {
+   "bucket": "11-20",
+   "files": 3,
+   "fraction": 0.0047169811320754715
+  },
+  {
+   "bucket": "21-100",
+   "files": 4,
+   "fraction": 0.006289308176100629
+  },
+  {
+   "bucket": ">100",
+   "files": 2,
+   "fraction": 0.0031446540880503146
+  }
+ ],
+ "cover_count": {
+  "count": 1097,
+  "min": 0,
+  "p50": 6,
+  "p90": 300,
+  "p99": 25623,
+  "max": 1047926,
+  "sum": 1984857
+ },
+ "journal_fit": {
+  "eq0": {
+   "files": 461,
+   "file_fraction": 0.4202370100273473,
+   "planned_bytes": 13637841114,
+   "planned_fraction": 0.35307198167469017,
+   "slice_bytes": 45793194,
+   "slice_fraction": 0.012048866852168806,
+   "journal_cohort_bytes": 0
+  },
+  "le_1mib": {
+   "files": 976,
+   "file_fraction": 0.8896991795806746,
+   "planned_bytes": 15864947608,
+   "planned_fraction": 0.4107298541094952,
+   "slice_bytes": 1758679013,
+   "slice_fraction": 0.4627344679941009,
+   "journal_cohort_bytes": 21817207
+  },
+  "le_8mib": {
+   "files": 999,
+   "file_fraction": 0.910665451230629,
+   "planned_bytes": 19824421821,
+   "planned_fraction": 0.5132372374326989,
+   "slice_bytes": 2178340357,
+   "slice_fraction": 0.5731535764943337,
+   "journal_cohort_bytes": 134364108
+  },
+  "le_64mib": {
+   "files": 1016,
+   "file_fraction": 0.92616226071103,
+   "planned_bytes": 24137289321,
+   "planned_fraction": 0.6248936691359672,
+   "slice_bytes": 2359309344,
+   "slice_fraction": 0.6207691944120284,
+   "journal_cohort_bytes": 457506200
+  },
+  "le_128mib": {
+   "files": 1057,
+   "file_fraction": 0.9635369188696444,
+   "planned_bytes": 30485509722,
+   "planned_fraction": 0.7892436376062603,
+   "slice_bytes": 2792683519,
+   "slice_fraction": 0.7347963516298347,
+   "journal_cohort_bytes": 5156554570
+  },
+  "le_256mib": {
+   "files": 1097,
+   "file_fraction": 1.0,
+   "planned_bytes": 38626234371,
+   "planned_fraction": 1.0,
+   "slice_bytes": 3800622462,
+   "slice_fraction": 1.0,
+   "journal_cohort_bytes": 11546438287
+  },
+  "le_1pct": {
+   "files": 913,
+   "file_fraction": 0.8322698268003647,
+   "planned_bytes": 15590976582,
+   "planned_fraction": 0.40363697978556956,
+   "slice_bytes": 1583781803,
+   "slice_fraction": 0.41671642443710843,
+   "journal_cohort_bytes": 2630363
+  },
+  "le_5pct": {
+   "files": 971,
+   "file_fraction": 0.8851412944393802,
+   "planned_bytes": 21847552977,
+   "planned_fraction": 0.5656143637289898,
+   "slice_bytes": 2015185706,
+   "slice_fraction": 0.5302251739415206,
+   "journal_cohort_bytes": 174074010
+  }
+ },
+ "caps": {
+  "0": {
+   "files": 461,
+   "file_fraction": 0.4202370100273473,
+   "planned_bytes": 13637841114,
+   "planned_fraction": 0.35307198167469017,
+   "slice_bytes": 45793194,
+   "slice_fraction": 0.012048866852168806,
+   "journal_cohort_bytes": 0
+  },
+  "1MiB": {
+   "files": 976,
+   "file_fraction": 0.8896991795806746,
+   "planned_bytes": 15864947608,
+   "planned_fraction": 0.4107298541094952,
+   "slice_bytes": 1758679013,
+   "slice_fraction": 0.4627344679941009,
+   "journal_cohort_bytes": 21817207
+  },
+  "8MiB": {
+   "files": 999,
+   "file_fraction": 0.910665451230629,
+   "planned_bytes": 19824421821,
+   "planned_fraction": 0.5132372374326989,
+   "slice_bytes": 2178340357,
+   "slice_fraction": 0.5731535764943337,
+   "journal_cohort_bytes": 134364108
+  },
+  "64MiB": {
+   "files": 1016,
+   "file_fraction": 0.92616226071103,
+   "planned_bytes": 24137289321,
+   "planned_fraction": 0.6248936691359672,
+   "slice_bytes": 2359309344,
+   "slice_fraction": 0.6207691944120284,
+   "journal_cohort_bytes": 457506200
+  },
+  "128MiB": {
+   "files": 1057,
+   "file_fraction": 0.9635369188696444,
+   "planned_bytes": 30485509722,
+   "planned_fraction": 0.7892436376062603,
+   "slice_bytes": 2792683519,
+   "slice_fraction": 0.7347963516298347,
+   "journal_cohort_bytes": 5156554570
+  },
+  "256MiB": {
+   "files": 1097,
+   "file_fraction": 1.0,
+   "planned_bytes": 38626234371,
+   "planned_fraction": 1.0,
+   "slice_bytes": 3800622462,
+   "slice_fraction": 1.0,
+   "journal_cohort_bytes": 11546438287
+  },
+  "uncapped": {
+   "files": 1097,
+   "file_fraction": 1.0,
+   "planned_bytes": 38626234371,
+   "planned_fraction": 1.0,
+   "slice_bytes": 3800622462,
+   "slice_fraction": 1.0,
+   "journal_cohort_bytes": 11546438287
+  }
+ },
+ "above64": {
+  "files": 81,
+  "planned_bytes": 14488945050,
+  "slice_bytes": 1441313118,
+  "max_threatened_bytes": 233111494,
+  "max_planned_bytes": 451130280,
+  "extensions": {
+   "pck": 80,
+   "exe": 1
+  }
+ },
+ "above128": {
+  "files": 40,
+  "planned_bytes": 8140724649,
+  "slice_bytes": 1007938943,
+  "max_threatened_bytes": 233111494,
+  "max_planned_bytes": 451130280,
+  "extensions": {
+   "pck": 39,
+   "exe": 1
+  }
+ },
+ "by_planned_size": [
+  {
+   "bucket": "0-1MiB",
+   "files": 63,
+   "safe_files": 44,
+   "safe_file_fraction": 0.6984126984126984,
+   "planned_bytes": 10060710,
+   "safe_planned_fraction": 0.4583750053425653,
+   "slice_bytes": 756386,
+   "safe_slice_fraction": 0.42429526723128136
+  },
+  {
+   "bucket": "1-10MiB",
+   "files": 519,
+   "safe_files": 42,
+   "safe_file_fraction": 0.08092485549132948,
+   "planned_bytes": 953438488,
+   "safe_planned_fraction": 0.10201373473398108,
+   "slice_bytes": 854080619,
+   "safe_slice_fraction": 0.05310930840827334
+  },
+  {
+   "bucket": "10-50MiB",
+   "files": 402,
+   "safe_files": 375,
+   "safe_file_fraction": 0.9328358208955224,
+   "planned_bytes": 14208998613,
+   "safe_planned_fraction": 0.9526333335422925,
+   "slice_bytes": 336509197,
+   "safe_slice_fraction": 0.0003347070481405
+  },
+  {
+   "bucket": ">=50MiB",
+   "files": 113,
+   "safe_files": 0,
+   "safe_file_fraction": 0.0,
+   "planned_bytes": 23453736560,
+   "safe_planned_fraction": 0.0,
+   "slice_bytes": 2609276260,
+   "safe_slice_fraction": 0.0
+  }
+ ],
+ "by_slice_size": [
+  {
+   "bucket": "<1KiB",
+   "files": 383,
+   "safe_files": 377,
+   "safe_file_fraction": 0.9843342036553525,
+   "planned_bytes": 13113019025,
+   "safe_planned_fraction": 0.98370643384314,
+   "slice_bytes": 60044,
+   "safe_slice_fraction": 0.9728698954100327
+  },
+  {
+   "bucket": "1KiB-100KiB",
+   "files": 80,
+   "safe_files": 54,
+   "safe_file_fraction": 0.675,
+   "planned_bytes": 981415573,
+   "safe_planned_fraction": 0.7062467094151155,
+   "slice_bytes": 988136,
+   "safe_slice_fraction": 0.3934083972246735
+  },
+  {
+   "bucket": "100KiB-1MiB",
+   "files": 19,
+   "safe_files": 0,
+   "safe_file_fraction": 0.0,
+   "planned_bytes": 89760022,
+   "safe_planned_fraction": 0.0,
+   "slice_bytes": 13091782,
+   "safe_slice_fraction": 0.0
+  },
+  {
+   "bucket": "1-10MiB",
+   "files": 537,
+   "safe_files": 30,
+   "safe_file_fraction": 0.055865921787709494,
+   "planned_bytes": 10854916403,
+   "safe_planned_fraction": 0.004178605464659699,
+   "slice_bytes": 1108213726,
+   "safe_slice_fraction": 0.040918134233612624
+  },
+  {
+   "bucket": ">=10MiB",
+   "files": 78,
+   "safe_files": 0,
+   "safe_file_fraction": 0.0,
+   "planned_bytes": 13587123348,
+   "safe_planned_fraction": 0.0,
+   "slice_bytes": 2678268774,
+   "safe_slice_fraction": 0.0
+  }
+ ],
+ "by_extension": [
+  {
+   "bucket": "blk",
+   "files": 914,
+   "safe_files": 417,
+   "safe_file_fraction": 0.4562363238512035,
+   "planned_bytes": 15108451866,
+   "safe_planned_fraction": 0.8989409227668118,
+   "slice_bytes": 1302195168,
+   "safe_slice_fraction": 0.035118940788451763
+  },
+  {
+   "bucket": "pck",
+   "files": 105,
+   "safe_files": 0,
+   "safe_file_fraction": 0.0,
+   "planned_bytes": 21677785940,
+   "safe_planned_fraction": 0.0,
+   "slice_bytes": 1489121950,
+   "safe_slice_fraction": 0.0
+  },
+  {
+   "bucket": "dll",
+   "files": 37,
+   "safe_files": 22,
+   "safe_file_fraction": 0.5945945945945946,
+   "planned_bytes": 270654232,
+   "safe_planned_fraction": 0.16414809283307272,
+   "slice_bytes": 18146155,
+   "safe_slice_fraction": 0.0013729079245713486
+  },
+  {
+   "bucket": "(none)",
+   "files": 18,
+   "safe_files": 11,
+   "safe_file_fraction": 0.6111111111111112,
+   "planned_bytes": 80385577,
+   "safe_planned_fraction": 0.00162123610806451,
+   "slice_bytes": 2937985,
+   "safe_slice_fraction": 0.01115356273091932
+  },
+  {
+   "bucket": "assets",
+   "files": 8,
+   "safe_files": 6,
+   "safe_file_fraction": 0.75,
+   "planned_bytes": 120675656,
+   "safe_planned_fraction": 0.0012254998638664952,
+   "slice_bytes": 1723444,
+   "safe_slice_fraction": 0.0003574238559535442
+  },
+  {
+   "bucket": "exe",
+   "files": 5,
+   "safe_files": 2,
+   "safe_file_fraction": 0.4,
+   "planned_bytes": 465375208,
+   "safe_planned_fraction": 0.02471842891983193,
+   "slice_bytes": 183830001,
+   "safe_slice_fraction": 1.2179731207203769e-05
+  },
+  {
+   "bucket": "dat",
+   "files": 4,
+   "safe_files": 0,
+   "safe_file_fraction": 0.0,
+   "planned_bytes": 175520720,
+   "safe_planned_fraction": 0.0,
+   "slice_bytes": 159312180,
+   "safe_slice_fraction": 0.0
+  },
+  {
+   "bucket": "json",
+   "files": 2,
+   "safe_files": 2,
+   "safe_file_fraction": 1.0,
+   "planned_bytes": 443,
+   "safe_planned_fraction": 1.0,
+   "slice_bytes": 64,
+   "safe_slice_fraction": 1.0
+  },
+  {
+   "bucket": "usm",
+   "files": 2,
+   "safe_files": 0,
+   "safe_file_fraction": 0.0,
+   "planned_bytes": 700950240,
+   "safe_planned_fraction": 0.0,
+   "slice_bytes": 643281855,
+   "safe_slice_fraction": 0.0
+  },
+  {
+   "bucket": "manifest",
+   "files": 1,
+   "safe_files": 1,
+   "safe_file_fraction": 1.0,
+   "planned_bytes": 26077,
+   "safe_planned_fraction": 1.0,
+   "slice_bytes": 878,
+   "safe_slice_fraction": 1.0
+  },
+  {
+   "bucket": "resS",
+   "files": 1,
+   "safe_files": 0,
+   "safe_file_fraction": 0.0,
+   "planned_bytes": 26408412,
+   "safe_planned_fraction": 0.0,
+   "slice_bytes": 72782,
+   "safe_slice_fraction": 0.0
+  }
+ ],
+ "top_threatened": [
+  {
+   "index": 334,
+   "target_file": "GenshinImpact_Data/StreamingAssets/AudioAssets/BeyondUGC/BeydBanks2.pck",
+   "slice_bytes": 50023143,
+   "planned_bytes": 287693563,
+   "threatened_bytes": 233111494,
+   "threatened_fraction": 0.8102770585798612,
+   "max_deficit": 283833869,
+   "cover_count": 5129,
+   "first_unsafe": 1
+  },
+  {
+   "index": 259,
+   "target_file": "GenshinImpact_Data/StreamingAssets/AudioAssets/BeyondUGC/BeydBanks3.pck",
+   "slice_bytes": 55067621,
+   "planned_bytes": 277425063,
+   "threatened_bytes": 219831294,
+   "threatened_fraction": 0.7923988251919402,
+   "max_deficit": 274244203,
+   "cover_count": 4154,
+   "first_unsafe": 1
+  },
+  {
+   "index": 348,
+   "target_file": "GenshinImpact_Data/StreamingAssets/AudioAssets/BeyondUGC/BeydBanks6.pck",
+   "slice_bytes": 42185898,
+   "planned_bytes": 267483531,
+   "threatened_bytes": 219482819,
+   "threatened_fraction": 0.8205470377165015,
+   "max_deficit": 258147042,
+   "cover_count": 5507,
+   "first_unsafe": 1
+  },
+  {
+   "index": 516,
+   "target_file": "GenshinImpact_Data/StreamingAssets/AudioAssets/BeyondUGC/BeydBanks1.pck",
+   "slice_bytes": 45025311,
+   "planned_bytes": 270213793,
+   "threatened_bytes": 218413304,
+   "threatened_fraction": 0.808298131546527,
+   "max_deficit": 263742325,
+   "cover_count": 4708,
+   "first_unsafe": 1
+  },
+  {
+   "index": 513,
+   "target_file": "GenshinImpact_Data/StreamingAssets/AudioAssets/BeyondUGC/BeydBanks0.pck",
+   "slice_bytes": 50348646,
+   "planned_bytes": 270799890,
+   "threatened_bytes": 215122378,
+   "threatened_fraction": 0.7943961055523324,
+   "max_deficit": 265302888,
+   "cover_count": 5617,
+   "first_unsafe": 1
+  },
+  {
+   "index": 506,
+   "target_file": "GenshinImpact_Data/StreamingAssets/AudioAssets/BeyondUGC/BeydBanks4.pck",
+   "slice_bytes": 55623937,
+   "planned_bytes": 276924148,
+   "threatened_bytes": 213833245,
+   "threatened_fraction": 0.7721726203523428,
+   "max_deficit": 270656159,
+   "cover_count": 5899,
+   "first_unsafe": 1
+  },
+  {
+   "index": 375,
+   "target_file": "GenshinImpact_Data/StreamingAssets/AudioAssets/BeyondUGC/BeydBanks5.pck",
+   "slice_bytes": 47379323,
+   "planned_bytes": 265308337,
+   "threatened_bytes": 208053202,
+   "threatened_fraction": 0.784193984827548,
+   "max_deficit": 254579859,
+   "cover_count": 5055,
+   "first_unsafe": 1
+  },
+  {
+   "index": 713,
+   "target_file": "GenshinImpact_Data/StreamingAssets/AudioAssets/BeyondUGC/BeydBanks7.pck",
+   "slice_bytes": 42617048,
+   "planned_bytes": 253496277,
+   "threatened_bytes": 201901025,
+   "threatened_fraction": 0.7964654447370838,
+   "max_deficit": 236639321,
+   "cover_count": 4776,
+   "first_unsafe": 1
+  }
+ ],
+ "compare": {
+  "other_per_slice": "in-place/inplace-per-slice.json",
+  "overlap_files": 1007,
+  "only_in_this": 170,
+  "only_in_other": 248,
+  "transitions": {
+   "safe->literal": 47,
+   "safe->safe": 293,
+   "safe->unsafe": 46,
+   "unsafe->safe": 48,
+   "unsafe->unsafe": 573
+  }
+ }
+}

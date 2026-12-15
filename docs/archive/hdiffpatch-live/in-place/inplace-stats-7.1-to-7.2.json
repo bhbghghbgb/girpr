@@ -1,0 +1,104 @@
+{
+ "region": "hk4e_global",
+ "from_tag": "7.1.0",
+ "to_tag": "7.2.0",
+ "cases_path": "E:\\Symlinks\\Temp\\opencode\\hdiffpatch-live\\7.1-to-7.2\\cases.json",
+ "case_count": 1177,
+ "aggregates": {
+  "kinds": {
+   "literal": 80,
+   "hdiff13-safe": 461,
+   "hdiff13-unsafe": 636
+  },
+  "hdiff13": {
+   "total": 1097,
+   "safe": {
+    "files": 461,
+    "planned_bytes": 13637841114,
+    "slice_bytes": 45793194
+   },
+   "unsafe": {
+    "files": 636,
+    "planned_bytes": 24988393257,
+    "slice_bytes": 3754829268
+   },
+   "safe_file_fraction": 0.4202370100273473,
+   "safe_byte_fraction": 0.35307198167469017
+  },
+  "same_file_source": {
+   "total": 1097,
+   "safe": 461
+  },
+  "max_deficit": {
+   "count": 636,
+   "min": 1,
+   "p50": 39852,
+   "p90": 137176555,
+   "p99": 265302888,
+   "max": 426523792,
+   "sum": 14125160944
+  },
+  "threatened_bytes": {
+   "count": 636,
+   "min": 1,
+   "p50": 338,
+   "p90": 119911274,
+   "p99": 208053202,
+   "max": 233111494,
+   "sum": 11546438287
+  },
+  "threatened_fraction": {
+   "count": 636,
+   "min": 1.1860777060232395e-08,
+   "p50": 0.00021996456547833127,
+   "p90": 0.7044220488859322,
+   "p99": 0.9035465784698876,
+   "max": 0.9475666309272601,
+   "sum": 80.81859209465247
+  },
+  "cover_count": {
+   "count": 1097,
+   "min": 0,
+   "p50": 6,
+   "p90": 300,
+   "p99": 25623,
+   "max": 1047926,
+   "sum": 1984857
+  },
+  "first_unsafe_index": {
+   "count": 636,
+   "min": 0,
+   "p50": 1,
+   "p90": 4,
+   "p99": 17,
+   "max": 5835,
+   "sum": 12672
+  },
+  "zero_covers_total": 0,
+  "backward_deltas_total": 719989,
+  "copy_length_traps_total": 3148,
+  "covers_at_old_end_total": 0,
+  "literals_disagree": 0,
+  "tail_literals_total": 459601261,
+  "journal_bytes_all": {
+   "count": 1097,
+   "min": 0,
+   "p50": 26,
+   "p90": 5538793,
+   "p99": 163465283,
+   "max": 233111494,
+   "sum": 11546438287
+  },
+  "journal_fraction_all": {
+   "count": 1097,
+   "min": 0.0,
+   "p50": 1.8609426988376223e-05,
+   "p90": 0.17574271725909493,
+   "p99": 0.8940968029494495,
+   "max": 0.9475666309272601,
+   "sum": 80.81859209465247
+  },
+  "temp_bytes_saved_if_safe": 13637841114
+ },
+ "verify_apply": []
+}

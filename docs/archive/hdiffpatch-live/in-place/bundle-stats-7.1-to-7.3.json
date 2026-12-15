@@ -1,0 +1,105 @@
+{
+ "region": "hk4e_global",
+ "from_tag": "7.1.0",
+ "to_tag": "7.3.0",
+ "cases_path": "E:\\Symlinks\\Temp\\opencode\\hdiffpatch-live\\7.1-to-7.3\\cases.json",
+ "case_count": 1397,
+ "head_kinds": {
+  "hdiff13": 1237,
+  "literal": 160
+ },
+ "bundles": {
+  "count": 151,
+  "size_bytes": {
+   "count": 151,
+   "min": 86877,
+   "p50": 82655131,
+   "p90": 228192064,
+   "p99": 375741856,
+   "max": 375752320,
+   "sum": 15494760431
+  },
+  "files_per_bundle": {
+   "count": 151,
+   "min": 1,
+   "p50": 6,
+   "p90": 23,
+   "p99": 37,
+   "max": 60,
+   "sum": 1397
+  },
+  "slice_bytes": {
+   "count": 1397,
+   "min": 29,
+   "p50": 1504977,
+   "p90": 38865407,
+   "p99": 228385856,
+   "max": 375752320,
+   "sum": 15494760431
+  },
+  "tiling_ok": 151,
+  "tiling_bad": 0,
+  "whole_bundle_wire_bytes": 15494760431,
+  "slice_range_wire_bytes": 15494760431,
+  "wire_saved_by_slice_range": 0
+ },
+ "sections": {
+  "names": [
+   "covers",
+   "rle_ctrl",
+   "rle_code",
+   "new_data_literals"
+  ],
+  "kinds": {
+   "raw": 1237
+  },
+  "unsupported_compressed": 0,
+  "section_0": {
+   "count": 1237,
+   "min": 0,
+   "p50": 31,
+   "p90": 1973,
+   "p99": 58239,
+   "max": 4235489,
+   "sum": 8787996
+  },
+  "section_1": {
+   "count": 1237,
+   "min": 1,
+   "p50": 86,
+   "p90": 26086,
+   "p99": 266847,
+   "max": 9038130,
+   "sum": 31512561
+  },
+  "section_2": {
+   "count": 1237,
+   "min": 0,
+   "p50": 158,
+   "p90": 32990,
+   "p99": 605792,
+   "max": 13158736,
+   "sum": 44217345
+  },
+  "section_3": {
+   "count": 1237,
+   "min": 0,
+   "p50": 1317291,
+   "p90": 6335274,
+   "p99": 43236558,
+   "max": 319407579,
+   "sum": 4561639397
+  }
+ },
+ "selection": {
+  "max_cases": 0,
+  "max_bundles": 0,
+  "head_probe": true,
+  "download_slices": false,
+  "download_bundles": false,
+  "grab_old": false,
+  "workers": 16,
+  "retries": 3,
+  "refresh_heads": false
+ }
+}

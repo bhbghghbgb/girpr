@@ -346,7 +346,13 @@ def main():
     out = Path(args.out) if args.out else \
         Path(__file__).resolve().parent / "inplace-stats.json"
     out.write_text(json.dumps(report, indent=1))
-    detail_out = out.with_name("inplace-per-slice.json")
+    # Per-slice detail name derives from the stats name, so a per-pair
+    # run (--out inplace-stats-<pair>.json) writes
+    # inplace-per-slice-<pair>.json beside it and can never overwrite
+    # another pair's detail file (default: inplace-per-slice.json).
+    detail_stem = out.stem.replace("stats", "per-slice", 1) \
+        if "stats" in out.stem else "inplace-per-slice"
+    detail_out = out.with_name(detail_stem + (out.suffix or ".json"))
     detail_out.write_text(json.dumps(results, indent=1))
     h = agg["hdiff13"]
     print(f"kinds={dict(kinds)}")
