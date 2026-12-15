@@ -75,7 +75,7 @@ def main():
     if args.workers < 1 or args.retries < 0:
         ap.error("--workers must be >= 1 and --retries >= 0")
 
-    fields = (None,) if args.manifests == "all" else \
+    fields = None if args.manifests == "all" else \
         tuple(x.strip() for x in args.manifests.split(",") if x.strip())
     work = Path(args.workdir)
     work.mkdir(parents=True, exist_ok=True)

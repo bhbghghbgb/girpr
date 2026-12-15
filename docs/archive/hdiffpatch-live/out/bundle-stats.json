@@ -3,45 +3,45 @@
  "from_tag": "7.2.0",
  "to_tag": "7.3.0",
  "cases_path": "E:\\Symlinks\\Temp\\opencode\\hdiffpatch-live\\cases.json",
- "case_count": 40,
+ "case_count": 1255,
  "head_kinds": {
-  "literal": 8,
-  "hdiff13": 32
+  "literal": 104,
+  "hdiff13": 1151
  },
  "bundles": {
-  "count": 31,
+  "count": 96,
   "size_bytes": {
-   "count": 31,
-   "min": 52687949,
-   "p50": 67110077,
-   "p90": 150410688,
-   "p99": 272051072,
-   "max": 272051072,
-   "sum": 2904350469
+   "count": 96,
+   "min": 77350,
+   "p50": 81466296,
+   "p90": 252248160,
+   "p99": 375752320,
+   "max": 375752320,
+   "sum": 10508574100
   },
   "files_per_bundle": {
-   "count": 31,
+   "count": 96,
    "min": 1,
-   "p50": 1,
-   "p90": 2,
-   "p99": 2,
-   "max": 2,
-   "sum": 40
+   "p50": 12,
+   "p90": 28,
+   "p99": 58,
+   "max": 58,
+   "sum": 1255
   },
   "slice_bytes": {
-   "count": 40,
-   "min": 43,
-   "p50": 1623262,
-   "p90": 129234240,
-   "p99": 272051072,
-   "max": 272051072,
-   "sum": 997281509
+   "count": 1255,
+   "min": 29,
+   "p50": 1493071,
+   "p90": 14412421,
+   "p99": 228373952,
+   "max": 375752320,
+   "sum": 10508574100
   },
-  "tiling_ok": 4,
-  "tiling_bad": 27,
-  "whole_bundle_wire_bytes": 2904350469,
-  "slice_range_wire_bytes": 997281509,
-  "wire_saved_by_slice_range": 1907068960
+  "tiling_ok": 96,
+  "tiling_bad": 0,
+  "whole_bundle_wire_bytes": 10508574100,
+  "slice_range_wire_bytes": 10508574100,
+  "wire_saved_by_slice_range": 0
  },
  "sections": {
   "names": [
@@ -51,52 +51,55 @@
    "new_data_literals"
   ],
   "kinds": {
-   "raw": 32
+   "raw": 1151
   },
   "unsupported_compressed": 0,
   "section_0": {
-   "count": 32,
-   "min": 4,
-   "p50": 24,
-   "p90": 164,
-   "p99": 1856,
-   "max": 1856,
-   "sum": 3390
+   "count": 1151,
+   "min": 0,
+   "p50": 29,
+   "p90": 1334,
+   "p99": 46356,
+   "max": 4138042,
+   "sum": 7158980
   },
   "section_1": {
-   "count": 32,
-   "min": 4,
+   "count": 1151,
+   "min": 1,
    "p50": 93,
-   "p90": 1975,
-   "p99": 18580,
-   "max": 18580,
-   "sum": 35230
+   "p90": 10378,
+   "p99": 256435,
+   "max": 9145528,
+   "sum": 28168801
   },
   "section_2": {
-   "count": 32,
+   "count": 1151,
    "min": 0,
-   "p50": 318,
-   "p90": 6917,
-   "p99": 27030,
-   "max": 27030,
-   "sum": 64413
+   "p50": 272,
+   "p90": 18694,
+   "p99": 317612,
+   "max": 13269368,
+   "sum": 36293084
   },
   "section_3": {
-   "count": 32,
+   "count": 1151,
    "min": 0,
-   "p50": 1522493,
-   "p90": 2409886,
-   "p99": 24177829,
-   "max": 24177829,
-   "sum": 65519141
+   "p50": 1328896,
+   "p90": 3157808,
+   "p99": 20511335,
+   "max": 268128424,
+   "sum": 2449108826
   }
  },
  "selection": {
-  "max_cases": 40,
+  "max_cases": 0,
   "max_bundles": 0,
   "head_probe": true,
   "download_slices": false,
   "download_bundles": false,
-  "grab_old": true
+  "grab_old": false,
+  "workers": 16,
+  "retries": 3,
+  "refresh_heads": true
  }
 }
