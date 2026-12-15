@@ -286,8 +286,8 @@ pub(super) fn attempt_patch(
     }
     // The patch must beat the chunk-download estimate by the same
     // saturating fold the plan figures use; staged exclusion is not
-    // threaded here yet (Step 3 supplies the bundle fetch), so the
-    // estimate is the unstaged one.
+    // threaded here, so the estimate is the unstaged one — the shipped
+    // gate (see *Patch executor* in `docs/girpr/machine-contracts.md`).
     let estimate = est_file_download_bytes(file, ctx.local_map.get(&file.rel), None);
     if wire >= estimate {
         return fallback(
@@ -299,8 +299,9 @@ pub(super) fn attempt_patch(
     }
 
     // Temp space: the disk plan's per-file figure must cover this
-    // file. No figures for the run means no patch — conservative, and
-    // the state Step 3's wiring supplies figures for.
+    // file. No figures for the run means no patch — conservative; the
+    // wiring builds figures against the filtered plan whenever
+    // candidates exist.
     match &ctx.disk {
         Some(disk) if disk.for_id(file_id).is_some() => {}
         Some(_) => {

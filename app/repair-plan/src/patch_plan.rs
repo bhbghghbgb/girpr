@@ -19,10 +19,11 @@ use girpr_proto::{SophonDiffFile, SophonPatchManifest};
 /// manifest's `patch_mode`) without interpretation: the numeric fields
 /// keep their manifest spellings (`i64`, sign included) and saturation
 /// or refusal is the executor's gate, not this leaf's. `encryption` and
-/// `compression` are the manifest-level download facts the patch-build
-/// fetch will supply later (Step 3); proto patch manifests carry
-/// neither, so selection leaves them `None` (absent) and the executor's
-/// gates read absent as "nothing declared".
+/// `compression` are the manifest-level download facts the caller
+/// fills in from the patch-build fetch's descriptor after selection;
+/// proto patch manifests carry neither, so selection leaves them
+/// `None` (absent) and the executor's gates read absent as "nothing
+/// declared".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PatchCandidate {
     /// The manifest's patch mode: 0 = literal copy, 1 = grouped with 0
@@ -46,9 +47,10 @@ pub struct PatchCandidate {
     pub original_file_size: i64,
     /// Expected MD5 of the original (old) file.
     pub original_file_md5: String,
-    /// Download encryption declaration, when the fetch supplies one.
+    /// Download encryption declaration, filled in by the caller from
+    /// the patch-build fetch's descriptor after selection.
     pub encryption: Option<String>,
-    /// Download compression declaration, when the fetch supplies one.
+    /// Download compression declaration, filled in the same way.
     pub compression: Option<String>,
 }
 
