@@ -215,20 +215,65 @@ entirely dependent on unsafe fraction (§1).
 | Library change | Planner+stepper | +cache engine | +intervals, stepper | None |
 | Commits (est.) | 4–5 | 6–8 | 5–6 | 2–3 |
 
-**Recommendation: Path A, full-validation planner, A2 (chunk
-fallback) for unsafe in `auto`/`inplace`, explicit `temp` keeps
-today's atomic temp patch — preceded by the measurement spike (D5).**
-Only A2 keeps `PLAN` accounting honest with no `DiskPlan` surgery;
-structural defects are pre-refused so the mutated window contains no
-surprises; risk is confined to modes that already mutate-then-verify.
-If the spike shows low safe fraction, pivot to C reusing the same
-planner/stepper substrate (work not wasted).
+### Live findings (full run 2026-12-15 — supersedes the pre-spike recommendation below)
 
-**Runner-up: Path C** (journal with cap; RAM tier only if spike shows
-small journals). Dominates A2 if unsafe slices are common but
-threatened sets small; loses on complexity and journal-space `PLAN`
-honesty. D only if spike shows unsafe rare *and* zero-library-change
-is preferred over occasional doubled IO. B-as-window: do not build.
+Full data: `docs/archive/hdiffpatch-live/in-place/RESULTS.md` +
+`inplace-stats.json` / `inplace-per-slice.json` (hk4e_global
+7.2.0→7.3.0 predownload, `game` manifest; planner set n=1,151 HDIFF13
++ 104 literals; verify-apply 15/15 disjoint, 7/7 safe same-file,
+8/8 unsafe same-file-corrupt at chunk 4096 and 65536).
+
+- **Safe is 44.83% of HDIFF13 files and 39.50% of planned bytes, but
+  only 1.82% of slice bytes.** Safe slices are overwhelmingly tiny
+  patches on nearly-unchanged files (median safe slice 84 B);
+  unsafe slices carry 98.18% of patch bytes. A2 (chunk fallback for
+  unsafe) therefore loses almost the entire patch saving: 24.21 GB
+  planned (60.5%) goes to chunk repair.
+- **D (planner-free) is rejected by measurement:** unsafe is the
+  majority by every denominator — D would waste a full write+verify
+  of 24.21 GB and then pay chunk downloads.
+- **Threatened (journal) sizes are bimodal:** unsafe median 348 B,
+  81.42% of unsafe slices fit a 1 MiB journal; p90 32.7 MiB,
+  max 114 MiB. All 26 slices above a 64 MiB journal are `.pck`
+  audio banks. Cap sensitivity (files retained / slice bytes
+  retained): safe-only 44.83%/1.82% · 256 KiB journal
+  87.75%/41.96% · 1 MiB 89.75%/45.30% · 8 MiB 91.83%/61.97% ·
+  16 MiB 93.31%/77.74% · 32 MiB 94.61%/82.57% · **64 MiB
+  97.74%/92.65%** · 128 MiB 100%/100% (max threatened 114 MiB).
+- **Planner cost is negligible:** covers sections for all 1,151
+  slices total 6.8 MiB; first unsafe cover ≤1 in 68.8% of unsafe
+  slices. No structural invalids in the wild (0/1,151; literals
+  tiling agrees everywhere); zero-length covers and covers-at-old-end
+  never occur (0) — those pins are synthetic-only. Backward deltas
+  are ubiquitous (455,731). All 1,151 HDIFF13 cases are
+  same-file-source (zero rename-source cases in this pair).
+- **Journal concurrency (extra cuts over per-slice data):** at a
+  64 MiB cap, plan-order sliding-4 peak journal ≈138 MiB; top-4
+  simultaneous upper bound ≈249 MiB (≈ `64 MiB × jobs(4)` charged
+  in `PLAN`). Threatened interval counts: p50 1, p99 9,620,
+  max 167,112 in one slice — journal copy must be sequential by
+  old offset, reads binary-search the interval table.
+- Literals: 104 files, 7.44 GiB planned (16.6% of all planned) —
+  direct-write territory under D11.
+
+**Revised recommendation (evidence-based): Path C — planner-gated
+in-place apply with a journal for unsafe slices, chunk fallback
+above a 64 MiB absolute per-file journal cap** (A is the substrate;
+safe slices journal 0; journal copies charged to the write ceiling;
+peak `64 MiB × jobs` charged in `PLAN`). C@64 MiB retains 92.65% of
+patch bytes vs A2's 1.82%, and a 64 MiB journal never exceeds the
+temp peak the temp path already allocates per file. If the ×jobs
+peak binds, the sensitivity table above prices the fallback caps
+(16 MiB still retains 77.74% of slice bytes). Explicit `temp` mode
+keeps today's atomic temp patch (D2 unchanged). The 26 above-cap
+`.pck` files are the later A1 refinement if ever wanted.
+
+**Pre-spike recommendation (superseded):** Path A with A2 chunk
+fallback for unsafe — chosen for `PLAN` honesty and zero `DiskPlan`
+surgery *before* measurement. The spike's pivot condition fired
+(unsafe common, threatened mostly small with a heavy tail), hence
+capped C above. Runner-up on priors was C; D only if unsafe rare
+(measured: not rare); B-as-window: do not build.
 
 ## 6. Decisions table (user to answer; options/defaults current)
 
@@ -238,23 +283,23 @@ technical consequence of any path, listed for planning awareness.
 
 | # | Decision | Options | Current / recommended | Status |
 |---|---|---|---|---|
-| D1 | Unsafe-slice policy in `auto`/`inplace` | A1 temp sibling · A2 chunk fallback · C journal (cap) | A2 | OPEN |
+| D1 | Unsafe-slice policy in `auto`/`inplace` | A1 temp sibling · A2 chunk fallback · C journal (cap) | **C (journal, cap D9), chunk fallback above cap** — A2 retains only 1.82% of slice bytes; D rejected by measurement | OPEN — evidence in §5 live findings |
 | D2 | Explicit `--repair-mode temp` + planner-safe slice | Keep temp patch always (atomicity absolute) · In-place when planner-safe | Keep temp always | OPEN |
 | D3 | Atomicity tolerance in `auto`/`inplace` | Accept hybrid-on-failure + chunk/next-run repair (chunk-writer precedent) · Require untouched-on-failure (forces A1-for-unsafe everywhere, temp in temp mode) | Accept hybrid | OPEN |
 | D4 | Final verification | Re-read MD5 from disk (parity with `promote_tmp`) · Hash-on-write in `CeilingWriter` | Re-read | OPEN |
-| D5 | Measurement spike before path commitment | Approve spike (prototype planner over real bundles; safe %, deficit & journal-size distributions; pivot thresholds pre-agreed) · Proceed on priors | Approve spike | OPEN — **experiment built at `docs/archive/hdiffpatch-live/` (shared with bundle-streaming); smoke run 2026-12-15: first 40 cases 16 safe / 16 unsafe HDIFF13, planner verdicts confirmed by disjoint-vs-same-file MD5 on real slices — biased sample, full run pending** |
+| D5 | Measurement spike before path commitment | Approve spike (prototype planner over real bundles; safe %, deficit & journal-size distributions; pivot thresholds pre-agreed) · Proceed on priors | Approve spike | **DONE 2026-12-15** — full run at `docs/archive/hdiffpatch-live/in-place/RESULTS.md` (n=1,151; safe 44.83% files / 1.82% slice bytes; journal-fit curve in §5). One pair only (`game`, global); other pairs unmeasured |
 | D6 | Planner validation depth | Safety+bounds only (sketch) · Full structural pre-validation §2.1 (RLE/literals/exactness pre-refused) | Full | OPEN — **added in this revision** |
-| D7 | Disk gate for in-place patch | Existence-only figure check as today · Per-path space accounting (journal/temp size vs `DiskPlan` extra) | Existence-only under A2/D; per-path under A1/C | OPEN — **added in this revision** |
-| D8 | `PLAN`/`--plan-out` honesty | Publish mode-based figures unchanged (document patch peak not modelled) · Charge candidate files temp/journal in `DiskPlan` | Unchanged under A2/D; charge under A1/C | OPEN — **added in this revision** |
-| D9 | Journal/cache caps (if C/B) | Absolute bytes × `jobs` peak? Fraction of file size? Charge `--max-write-bytes`/`--max-ram-bytes`? | TBD from spike (D5) | OPEN — **added in this revision** |
+| D7 | Disk gate for in-place patch | Existence-only figure check as today · Per-path space accounting (journal/temp size vs `DiskPlan` extra) | Per-path under C: planner-known journal size vs cap+figure at attempt time | OPEN — **added in this revision** |
+| D8 | `PLAN`/`--plan-out` honesty | Publish mode-based figures unchanged (document patch peak not modelled) · Charge candidate files temp/journal in `DiskPlan` | Charge under C: candidate peak `min(cap, planned) × jobs` (top-4 measured bound ≈249 MiB at cap 64 MiB/jobs 4) | OPEN — **added in this revision** |
+| D9 | Journal/cache caps (if C/B) | Absolute bytes × `jobs` peak? Fraction of file size? Charge `--max-write-bytes`/`--max-ram-bytes`? | **64 MiB absolute per file** (fraction caps retain less: ≤5% ⇒ 68.98% slice bytes vs 92.65%); peak charge `64 MiB × jobs` (top-4 bound ≈249 MiB at jobs=4); journal copies charged to write ceiling. Sensitivity: 16 MiB ⇒ 77.74% slice bytes | OPEN — evidence in §5 |
 | D10 | Staging requirement | Keep `--staging-dir` conjunct for all modes · Relax for in-place (needs bundle streaming redesign — separate task) | Keep | OPEN — **added in this revision** |
-| D11 | Mode 0 (literal) + rename-source in `auto`/`inplace` | Write target directly (no planner) · Keep on temp/chunk paths v1 | Direct (mode 0); rename-source direct with identity check | OPEN |
+| D11 | Mode 0 (literal) + rename-source in `auto`/`inplace` | Write target directly (no planner) · Keep on temp/chunk paths v1 | Direct (mode 0); rename-source direct with identity check — literals are 104 files / 7.44 GiB planned in the measured pair; rename-source never occurs there (0 cases) | OPEN |
 | D12 | `discard` mode | Never patch (v1 exclusion) · Allow rename-source/mode-0 only | Never patch | OPEN |
 | D13 | Read-only attribute / symlink targets | Reuse `open_inplace` (clears RO attr; symlink/dir ⇒ temp route pre-check) · Patch-specific open policy | Reuse `open_inplace` + symlink pre-check | OPEN — **added in this revision** |
 | D14 | Hardlink/identity uncertainty | Unknown identity ⇒ treat as same-file (planner) · ⇒ temp fallback | Same-file (conservative) | OPEN — **added in this revision** |
 | D15 | SUMMARY accounting | In-place-patched counts `Mode::Inplace`; temp-branch `Mode::Temp`; no new keys (internal diagnostics only) · New keys | No new keys | OPEN — **added in this revision** |
 | D16 | Fast-resume fingerprint | No `CONFIG_REVISION` bump (patch flag already unfingerprinted; mode already fingerprinted) · Bump + migration | No bump | OPEN — **added in this revision** |
 | D17 | Orphan artefacts (C journals, hybrid files) | Overwrite-next-attempt, never trusted; no new sweep · Startup sweep of patch artefacts | Overwrite-next-attempt (matches `.tmp` philosophy) | OPEN — **added in this revision** |
-| D18 | Concurrency cost | Accept planner pre-scan + source MD5 reads per candidate under `jobs` (existing pre-filter already verifies sources pre-download) · Gate by cost | Accept | OPEN — **added in this revision** |
+| D18 | Concurrency cost | Accept planner pre-scan + source MD5 reads per candidate under `jobs` (existing pre-filter already verifies sources pre-download) · Gate by cost | Accept — measured covers-section volume for all 1,151 slices is 6.8 MiB total; pre-scan IO is noise next to source MD5 reads | OPEN — evidence in §5 |
 | D19 | Operator-visible wording | `--help`/README/contracts updated: temp conjunct removed, mode matrix + hybrid-failure semantics stated · Silent behaviour change | Update all three | SETTLED-IN-SUBSTRATE |
 | D20 | Ceiling-trip contract wording | `machine-contracts.md` restated per chosen path (hybrid target on patch ceiling stop in inplace branches) | Restate | SETTLED-IN-SUBSTRATE |
