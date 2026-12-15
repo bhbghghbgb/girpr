@@ -268,6 +268,41 @@ peak binds, the sensitivity table above prices the fallback caps
 keeps today's atomic temp patch (D2 unchanged). The 26 above-cap
 `.pck` files are the later A1 refinement if ever wanted.
 
+#### Multi-pair extension (7.1-origin pairs, full run 2026-12-15)
+
+`docs/archive/hdiffpatch-live/in-place/RESULTS-7.1-to-7.2.md` +
+`RESULTS-7.1-to-7.3.md` (+ `pair_cuts.py`, `chunk_verify.py` — 7.1.0
+olds reconstructed from Sophon chunks, MD5-gated; verify-apply now
+23/23 across all pairs). Three pairs, 3,829 cases:
+
+| pair | cases | safe % files | slice retained @0/1MiB/8MiB/64MiB | literals | invalids |
+|---|---|---|---|---|---|---|
+| 7.2→7.3 (pre) | 1,255 | 44.83% | 1.82% / 45.30% / 61.97% / 92.65% | 104 | 0 |
+| 7.1→7.2 (main) | 1,177 | 42.02% | 1.20% / 46.27% / 57.32% / 62.08% | 80 | 0 |
+| 7.1→7.3 (pre, 2-ver.) | 1,397 | 46.56% | 0.63% / 38.25% / 47.43% / 64.75% | 160 | 0 |
+
+- **Path C still wins everywhere; the ">90% at 64 MiB" headline was
+  7.2→7.3-specific.** Both 7.1-origin pairs share the same 81-file
+  `.pck` cohort (BeyondUGC `BeydBanks*.pck`, rebuilt in 7.2) above
+  a 64 MiB journal holding 37.92% / 35.25% of patch bytes
+  (threatened 200–233 MB each; from a 7.2.0 base the same banks
+  threaten ≤114 MB). Max threatened overall: 233.1 MB.
+- **Revised above-cap policy (supersedes A2-above-cap): C with
+  64 MiB journal + A1 temp-sibling patch above cap** — journal
+  peak stays bounded, patch retention ~100% of slice bytes on all
+  three pairs, `DiskPlan` charges both peaks (journal
+  `≤64 MiB × jobs` + above-cap temp peak ≤ max planned/file,
+  294–451 MB per pair). Alternative: 256 MiB journal cap (100%
+  everywhere measured) at 4× peak and ~25 GB cohort journal IO —
+  worse IO than temp-patching that cohort. A2 above cap forfeits
+  35–38% of patch bytes on 7.1-origin pairs: withdrawn.
+- Two-version jump does **not** convert HDIFF13→literal (literal
+  growth 104→160 = files first shipped in 7.2.0 + 9; zero
+  conversions). Zero structural invalids / fetch anomalies on
+  both new pairs; zero rename-source cases on all three pairs
+  (same-file subset = whole HDIFF13 set, 3,485 slices);
+  literals total 104/80/160 files (7.2→7.3: 7.44 GiB planned).
+
 **Pre-spike recommendation (superseded):** Path A with A2 chunk
 fallback for unsafe — chosen for `PLAN` honesty and zero `DiskPlan`
 surgery *before* measurement. The spike's pivot condition fired
@@ -283,15 +318,15 @@ technical consequence of any path, listed for planning awareness.
 
 | # | Decision | Options | Current / recommended | Status |
 |---|---|---|---|---|
-| D1 | Unsafe-slice policy in `auto`/`inplace` | A1 temp sibling · A2 chunk fallback · C journal (cap) | **C (journal, cap D9), chunk fallback above cap** — A2 retains only 1.82% of slice bytes; D rejected by measurement | OPEN — evidence in §5 live findings |
+| D1 | Unsafe-slice policy in `auto`/`inplace` | A1 temp sibling · A2 chunk fallback · C journal (cap) | **C (journal, cap D9) + A1 temp-sibling above cap** — A2 retains only 0.63–1.82% of slice bytes on all pairs; D rejected; C@64+A2-above-cap withdrawn (forfeits 35–38% on 7.1-origin pairs) | OPEN — evidence in §5 multi-pair findings |
 | D2 | Explicit `--repair-mode temp` + planner-safe slice | Keep temp patch always (atomicity absolute) · In-place when planner-safe | Keep temp always | OPEN |
 | D3 | Atomicity tolerance in `auto`/`inplace` | Accept hybrid-on-failure + chunk/next-run repair (chunk-writer precedent) · Require untouched-on-failure (forces A1-for-unsafe everywhere, temp in temp mode) | Accept hybrid | OPEN |
 | D4 | Final verification | Re-read MD5 from disk (parity with `promote_tmp`) · Hash-on-write in `CeilingWriter` | Re-read | OPEN |
-| D5 | Measurement spike before path commitment | Approve spike (prototype planner over real bundles; safe %, deficit & journal-size distributions; pivot thresholds pre-agreed) · Proceed on priors | Approve spike | **DONE 2026-12-15** — full run at `docs/archive/hdiffpatch-live/in-place/RESULTS.md` (n=1,151; safe 44.83% files / 1.82% slice bytes; journal-fit curve in §5). One pair only (`game`, global); other pairs unmeasured |
+| D5 | Measurement spike before path commitment | Approve spike (prototype planner over real bundles; safe %, deficit & journal-size distributions; pivot thresholds pre-agreed) · Proceed on priors | Approve spike | **DONE 2026-12-15, three pairs** — `RESULTS.md` (7.2→7.3) + `RESULTS-7.1-to-7.2.md` + `RESULTS-7.1-to-7.3.md` under `docs/archive/hdiffpatch-live/in-place/` (3,829 cases, 23/23 verify-apply). `game`, global only; other regions/manifests unmeasured |
 | D6 | Planner validation depth | Safety+bounds only (sketch) · Full structural pre-validation §2.1 (RLE/literals/exactness pre-refused) | Full | OPEN — **added in this revision** |
-| D7 | Disk gate for in-place patch | Existence-only figure check as today · Per-path space accounting (journal/temp size vs `DiskPlan` extra) | Per-path under C: planner-known journal size vs cap+figure at attempt time | OPEN — **added in this revision** |
-| D8 | `PLAN`/`--plan-out` honesty | Publish mode-based figures unchanged (document patch peak not modelled) · Charge candidate files temp/journal in `DiskPlan` | Charge under C: candidate peak `min(cap, planned) × jobs` (top-4 measured bound ≈249 MiB at cap 64 MiB/jobs 4) | OPEN — **added in this revision** |
-| D9 | Journal/cache caps (if C/B) | Absolute bytes × `jobs` peak? Fraction of file size? Charge `--max-write-bytes`/`--max-ram-bytes`? | **64 MiB absolute per file** (fraction caps retain less: ≤5% ⇒ 68.98% slice bytes vs 92.65%); peak charge `64 MiB × jobs` (top-4 bound ≈249 MiB at jobs=4); journal copies charged to write ceiling. Sensitivity: 16 MiB ⇒ 77.74% slice bytes | OPEN — evidence in §5 |
+| D7 | Disk gate for in-place patch | Existence-only figure check as today · Per-path space accounting (journal/temp size vs `DiskPlan` extra) | Per-path under C+A1: planner-known journal size vs cap at attempt; above-cap temp needs whole-file figure | OPEN — **added in this revision** |
+| D8 | `PLAN`/`--plan-out` honesty | Publish mode-based figures unchanged (document patch peak not modelled) · Charge candidate files temp/journal in `DiskPlan` | Charge under C+A1: journal peak `min(cap, planned) × jobs` plus above-cap temp peak (max planned/file 294–451 MB by pair) | OPEN — **added in this revision** |
+| D9 | Journal/cache caps (if C/B) | Absolute bytes × `jobs` peak? Fraction of file size? Charge `--max-write-bytes`/`--max-ram-bytes`? | **64 MiB absolute per file + A1 temp above cap** (fraction caps retain less on every pair); peak charge `64 MiB × jobs` (top-4 bounds 121–249 MiB across pairs at jobs=4); journal copies charged to write ceiling. Alternative 256 MiB cap = 100% measured (max threatened 233.1 MB) at 4× peak + ~25 GB cohort IO | OPEN — evidence in §5 multi-pair |
 | D10 | Staging requirement | Keep `--staging-dir` conjunct for all modes · Relax for in-place (needs bundle streaming redesign — separate task) | Keep | OPEN — **added in this revision** |
 | D11 | Mode 0 (literal) + rename-source in `auto`/`inplace` | Write target directly (no planner) · Keep on temp/chunk paths v1 | Direct (mode 0); rename-source direct with identity check — literals are 104 files / 7.44 GiB planned in the measured pair; rename-source never occurs there (0 cases) | OPEN |
 | D12 | `discard` mode | Never patch (v1 exclusion) · Allow rename-source/mode-0 only | Never patch | OPEN |
