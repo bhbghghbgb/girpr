@@ -48,6 +48,18 @@ a non-panicking clamp in the same region; "Disposition" says which.
 | `src/repair/plan.rs` `estimate_download` fold | per-file estimates | server-derived | **Saturating**. |
 | `src/repair/purge.rs` `finish_plan` (`total_bytes`) | on-disk sizes | local | **Saturating**; `apply_purge` counters are local file sizes, not server values. |
 | `app/report/src/ledger.rs` `Meter` counters | counters | local | **Saturating compare-and-swap**. |
+| `crates/hdiffpatch/src/**` (`apply`, `varint`, `error`, `lib`) | diff-slice bytes; declared new/old/section sizes, cover lengths, RLE run lengths | server | **Guarded by the crate guarantee** (pointer row, by decision at final review): the crate's `lib.rs` header owns this surface in full — fixed buffers allocated once, checked `u64`/`i128` arithmetic, varints capped at ten bytes, no allocation from a declared size, every malformed shape an `Error` — and the hostile suite in `crates/hdiffpatch/tests/vectors.rs` pins it. The girpr-binary sites that hand it streams are dispositioned in the rows below; this document does not restate the crate's own audit. |
+| `crates/hdiffpatch/src/apply.rs` `SectionReader::read` (`pos += n`) | declared section lengths | server | **Invariant**: `n` is at most `remaining = len - pos` (the `want` min), so `pos + n <= len <= u64::MAX`; the seek offset is `checked_add`. |
+| `crates/hdiffpatch/src/apply.rs` RLE `add`/`skip` buffer slices (`buf[filled..filled + take]`, `scratch[..step]`) | RLE run lengths | server | **Invariant**: `take`/`step` are min'd against the remaining buffer/scratch length before any index; `filled` advances only by a taken amount. |
+| `crates/hdiffpatch/src/apply.rs` `bases[index]` / `sections[index]` | section index | local | **Invariant**: indices are the `SECTION_*` constants or an `enumerate` over the same four-pair array. |
+| `src/repair/file/patch.rs` `SliceClip::read` (`buf[..want]`) | slice `offset`/`length` (manifest `diff_offset`/`diff_length`, cut in `execute.rs`) | server | **Guarded**: `remaining` is `saturating_sub`; `want = min(remaining, buf.len())` precedes the cast and the index, so neither can truncate or overrun the buffer. |
+| `src/repair/file/patch.rs` `SliceClip::seek` | applier seek targets derived from header-declared section bases | server | **Guarded**: targets resolve in `i128`, then `u64::try_from` plus `checked_add` against the slice start; an outside-window target is an `InvalidInput` io error the applier surfaces as `Error::Io` (fallback), never a wrap. |
+| `src/repair/file/patch.rs` `attempt_patch` slice window | `offset + length`; fetched bundle length | server | **Guarded**: `checked_add` on the end, and `metadata().len() >= end` is required before any clip exists; the fetch half bounds the same pair against the bytes that actually arrived (`fetch_patch_bundles`). |
+| `src/repair/file/patch.rs` mode-2 magic prefix (`prefix[..read]`) | slice bytes at `offset` | server | **Invariant**: `read` accumulates only counts returned by `read` into the remaining 8-byte buffer, so `read <= 8`; the applier re-checks the magic inside the slice window regardless. |
+| `src/repair/file/patch.rs` `copy_literal` scratch sizing (`COPY_BUF.min(length as usize)`) | slice length | server | **Guarded**: the `min` bounds the allocation by `COPY_BUF` even if the cast truncated on a narrower `usize` (the 64-bit-host assumption of §4 applies); a copy that lands short is refused by the `total != length` check. |
+| `src/repair/execute.rs` `fetch_patch_bundles` slice cut | `diff_offset`/`diff_length`; declared `diff_file_size` reserve/cap | server | **Guarded**: non-negative gate, then `u64::try_from` and `checked_add`, with `end <= actual_len` (the fetched file's real length) required before a slice source exists; the reserve/cap size is `nonneg(...)`-clamped. |
+| `app/fetch/src/sophon/stream.rs` `try_stream_raw_file` | body bytes against the declared-size cap | server | **Saturating**: `written`/`consumed` advance with `saturating_add`; the crossing piece is counted, then refused, and never reaches the sink. |
+| `src/repair/plan.rs` `derive_patch_candidates` | manifest paths, `patch_mode`, diff sizes/offsets | server | **Guarded**: target and rename-source spellings are `clean_rel`-validated before any candidate exists; `patch_mode` outside `{0, 2}` is excluded; the derivation does no arithmetic or casts on the size/offset fields — the fetch and executor rows above dispose of those. |
 
 ---
 
@@ -89,6 +101,13 @@ whole-plan driver used as a test seam, not the production bound.
 - Zero-length probes:
   `a_legitimate_empty_file_passes_every_mode_untouched` and
   `an_empty_file_with_a_non_empty_digest_is_refused_by_the_md5_gate`.
+- Patch surface: the `girpr-hdiffpatch` hostile suite in
+  `crates/hdiffpatch/tests/vectors.rs` (every proper prefix, bad magic,
+  compress-type bounds, varint overflow/mid-varint EOF, section-size
+  inconsistencies, covers out of bounds, output overruns, RLE
+  malformations, trailing bytes, huge declared sizes — all `Err`, none
+  panicking), `repair::file::patch::tests::patch_slice_clip_reads_and_seeks_relative_to_the_slice`,
+  and `repair::file::patch::tests::patch_write_ceiling_trip_stops_without_falling_back`.
 
 ---
 
