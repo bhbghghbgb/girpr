@@ -362,8 +362,10 @@ pub struct Args {
     /// patch bundles the manifests declare. Patching runs only when **all**
     /// of these hold — `--patch` is passed, `--repair-mode temp` is requested
     /// explicitly (`auto` and `inplace` never patch), and `--staging-dir`
-    /// names the store the patch bundles live in. When any conjunct fails the
-    /// run silently repairs by chunks instead; it is never a usage error.
+    /// names the store the patch bundles live in. When any conjunct fails,
+    /// patching is skipped and the run proceeds exactly as an unpatched
+    /// run (one warning names the missing conjunct when a patch build is
+    /// on offer for your version); it is never a usage error.
     /// Off by default: an unflagged run derives no patch candidates and
     /// fetches no bundles. Composes with every other flag, including
     /// `--resume` (the flag is supplied per resumed run, like `--staging-dir`).
