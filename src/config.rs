@@ -276,6 +276,15 @@ pub struct RunCtx {
     /// Which package a stage-only run targets; derived from `--predownload`
     /// in `Args::into_ctx`. Not fingerprinted (see [`StageTarget`]).
     pub stage_target: StageTarget,
+    /// `--patch`: opt in to patch-diff repair. Patching is eligible only
+    /// when this is set, `--repair-mode temp` was requested explicitly, and
+    /// a staging store is configured (`staging_dir`); in every other run
+    /// patch-derived work is skipped entirely and files take the chunk
+    /// path. Environmental like `staging_dir`: never fingerprinted and
+    /// never restored under `--resume` — a resumed run's own flag supplies
+    /// it. `None`-equivalent default (`false`) keeps an unflagged run
+    /// byte-identical.
+    pub patch_enabled: bool,
     /// `--update`: trust files whose whole-file `(md5, size)` is unchanged
     /// between the old and live manifests and skip them unread. Output-
     /// affecting and fingerprinted (restored under `--resume`): the trust

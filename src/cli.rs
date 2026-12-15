@@ -358,6 +358,18 @@ pub struct Args {
     #[arg(long, conflicts_with_all = ["check_only", "purge_only"])]
     pub update: bool,
 
+    /// Opt in to patch-diff repair: instead of downloading chunks, apply the
+    /// patch bundles the manifests declare. Patching runs only when **all**
+    /// of these hold — `--patch` is passed, `--repair-mode temp` is requested
+    /// explicitly (`auto` and `inplace` never patch), and `--staging-dir`
+    /// names the store the patch bundles live in. When any conjunct fails the
+    /// run silently repairs by chunks instead; it is never a usage error.
+    /// Off by default: an unflagged run derives no patch candidates and
+    /// fetches no bundles. Composes with every other flag, including
+    /// `--resume` (the flag is supplied per resumed run, like `--staging-dir`).
+    #[arg(long)]
+    pub patch: bool,
+
     /// Also write the per-file plan detail to this file as JSON
     /// `{repair:[{rel,size,chunks_total,est_download_bytes,mode,extra_bytes}],purge:[{rel,size}]}`.
     /// `mode` is `inplace` or `temp`; `extra_bytes` is the extra disk the file
@@ -649,6 +661,7 @@ impl Args {
             // a stage-only run cannot be resumed). The target is derived
             // from `--predownload` here, the one place the flag is read.
             staging_dir: self.staging_dir,
+            patch_enabled: self.patch,
             stage_only: self.stage_only,
             stage_target: if self.predownload {
                 StageTarget::Predownload

@@ -98,6 +98,9 @@ Options:
       --update
           Update operation: trust a file whose whole-file `(md5, size)` is unchanged between the old and live manifests and skip it **unread**. Changed files are repaired exactly as in a normal repair. The risk is explicit: a corrupt-but-version-correct unchanged file passes silently and `config.ini` still bumps — `--check-only` is the detector for that. Conflicts with `--check-only` and `--purge-only`; composes with `--dry-run`, `--print-plan`, `--scan` and the staging flags
 
+      --patch
+          Opt in to patch-diff repair: instead of downloading chunks, apply the patch bundles the manifests declare. Patching runs only when **all** of these hold — `--patch` is passed, `--repair-mode temp` is requested explicitly (`auto` and `inplace` never patch), and `--staging-dir` names the store the patch bundles live in. When any conjunct fails the run silently repairs by chunks instead; it is never a usage error. Off by default: an unflagged run derives no patch candidates and fetches no bundles. Composes with every other flag, including `--resume` (the flag is supplied per resumed run, like `--staging-dir`)
+
       --plan-out <FILE>
           Also write the per-file plan detail to this file as JSON `{repair:[{rel,size,chunks_total,est_download_bytes,mode,extra_bytes}],purge:[{rel,size}]}`. `mode` is `inplace` or `temp`; `extra_bytes` is the extra disk the file needs beyond the install. `persistent` is present only under `--with-persistent`, as `{files,bytes,scan_excludes_persistent,scope,assets,markers,mirrors}`. Implies nothing: use it with `--print-plan`, or on its own to dump the plan of a run that does the work
 

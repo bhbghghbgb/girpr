@@ -178,6 +178,7 @@ pub mod test_support {
             purge_after: false,
             purge_before: false,
             staging_dir: None,
+            patch_enabled: false,
             stage_only: false,
             stage_target: crate::config::StageTarget::Main,
             update_trusted: false,

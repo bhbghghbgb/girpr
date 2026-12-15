@@ -651,6 +651,7 @@ fn every_documented_flag_is_registered_with_clap() {
         "--stage-only",
         "--predownload",
         "--update",
+        "--patch",
     ] {
         let long = flag.strip_prefix("--").expect("a documented long flag");
         assert!(
