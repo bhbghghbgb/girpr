@@ -30,12 +30,13 @@
 
 use crate::common::{
     BranchFailure, ChunkSpec, ExtraManifestSpec, FileSpec, FixtureLatestManifest, FixtureSpec,
-    GameFixture, LATEST_TAG, Lies, MockOpts, MockServer, assert_done_within_total, build_fixture,
-    build_fixture_spec, ctx_for, field, load_counters, read_game_file, remove_run_lock, run,
-    run_binary, scope, temp_dir, write_game_file,
+    GameFixture, LATEST_TAG, LOCAL_TAG, Lies, MockOpts, MockPatchBuild, MockPatchDiff, MockServer,
+    assert_done_within_total, build_fixture, build_fixture_spec, ctx_for, field, load_counters,
+    md5hex, read_game_file, remove_run_lock, run, run_binary, scope, temp_dir, write_game_file,
+    zstd_bytes,
 };
 use girpr::RunExit;
-use girpr::test_support::{join_url, summary_record};
+use girpr::test_support::{join_url, summary_record, take_repair_diagnostics};
 use girpr_lock::Lock;
 use girpr_repair_policy::RepairMode;
 use std::sync::atomic::Ordering;
@@ -1379,5 +1380,648 @@ async fn an_unserved_extra_manifest_contributes_no_chunk_bytes() {
         "the advertised gone manifest is not served"
     );
 
+    mock.stop();
+}
+
+// ---------------------------------------------------------------------------
+// Patch executor wiring: candidates derived in the plan, bundles fetched
+// in the execute half, slices applied by the executor (fallback to chunk
+// writing on every refusal). Each case scripts its patch build on the
+// mock and names the local tag in the branch's `diff_tags`.
+// ---------------------------------------------------------------------------
+
+/// Pack one tagged varint the upstream way (mirrors the hdiffpatch crate's
+/// vector encoder): 7-bit groups big-endian, first byte carrying
+/// `7 - tag_bits` value bits plus a continuation bit, tag in the top bits.
+fn pack_varint(out: &mut Vec<u8>, mut value: u64, tag: u64, tag_bits: u32) {
+    let value_bits = 7 - tag_bits;
+    let first_max = (1u64 << value_bits) - 1;
+    let mut rest: Vec<u8> = Vec::new();
+    while value > first_max {
+        rest.push((value & 0x7f) as u8);
+        value >>= 7;
+    }
+    let mut first = value as u8;
+    if !rest.is_empty() {
+        first |= 1u8 << value_bits;
+    }
+    if tag_bits > 0 {
+        first |= (tag as u8) << (8 - tag_bits);
+    }
+    out.push(first);
+    let n = rest.len();
+    for (i, group) in rest.iter().rev().enumerate() {
+        let mut byte = *group;
+        if i + 1 < n {
+            byte |= 0x80;
+        }
+        out.push(byte);
+    }
+}
+
+fn pack_plain(out: &mut Vec<u8>, value: u64) {
+    pack_varint(out, value, 0, 0);
+}
+
+fn pack_signed(out: &mut Vec<u8>, delta: i128) {
+    let (sign, magnitude) = if delta < 0 {
+        (1u64, (-delta) as u64)
+    } else {
+        (0u64, delta as u64)
+    };
+    pack_varint(out, magnitude, sign, 1);
+}
+
+/// One cover in a scripted slice: signed old-position delta, literal
+/// prefix bytes, then `cover_len` bytes of old-plus-delta output.
+struct CoverSpec {
+    delta: i128,
+    literals: Vec<u8>,
+    cover_len: usize,
+}
+
+/// One RLE run in a scripted slice, tiling the output positions.
+enum RunSpec {
+    FillZero(usize),
+    FillByte { byte: u8, len: usize },
+}
+
+impl RunSpec {
+    fn len(&self) -> usize {
+        match self {
+            RunSpec::FillZero(len) | RunSpec::FillByte { len, .. } => *len,
+        }
+    }
+    fn tag(&self) -> u64 {
+        match self {
+            RunSpec::FillZero(_) => 0,
+            RunSpec::FillByte { .. } => 2,
+        }
+    }
+}
+
+/// Encode one raw HDIFF13 slice from a script. The script must be coherent:
+/// runs tile the output, covers plus tail produce it.
+fn encode_slice(old_size: usize, covers: &[CoverSpec], runs: &[RunSpec], tail: &[u8]) -> Vec<u8> {
+    let new_size: usize = covers
+        .iter()
+        .map(|c| c.literals.len() + c.cover_len)
+        .sum::<usize>()
+        + tail.len();
+    assert_eq!(runs.iter().map(RunSpec::len).sum::<usize>(), new_size);
+    let mut covers_bytes: Vec<u8> = Vec::new();
+    let mut data_bytes: Vec<u8> = Vec::new();
+    for cover in covers {
+        pack_signed(&mut covers_bytes, cover.delta);
+        pack_plain(&mut covers_bytes, cover.literals.len() as u64);
+        pack_plain(&mut covers_bytes, cover.cover_len as u64);
+        data_bytes.extend_from_slice(&cover.literals);
+    }
+    data_bytes.extend_from_slice(tail);
+    let mut ctrl_bytes: Vec<u8> = Vec::new();
+    let mut code_bytes: Vec<u8> = Vec::new();
+    for run in runs {
+        pack_varint(&mut ctrl_bytes, run.len() as u64 - 1, run.tag(), 2);
+        if let RunSpec::FillByte { byte, .. } = run {
+            code_bytes.push(*byte);
+        }
+    }
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_slice(b"HDIFF13&\0");
+    pack_plain(&mut out, new_size as u64);
+    pack_plain(&mut out, old_size as u64);
+    pack_plain(&mut out, covers.len() as u64);
+    for section_len in [
+        covers_bytes.len(),
+        ctrl_bytes.len(),
+        code_bytes.len(),
+        data_bytes.len(),
+    ] {
+        pack_plain(&mut out, section_len as u64);
+        pack_plain(&mut out, 0);
+    }
+    out.extend_from_slice(&covers_bytes);
+    out.extend_from_slice(&ctrl_bytes);
+    out.extend_from_slice(&code_bytes);
+    out.extend_from_slice(&data_bytes);
+    out
+}
+
+/// Deterministic incompressible bytes (xorshift64*), so a chunk carrying
+/// them costs roughly its own length on the wire and a short diff slice
+/// clearly beats the chunk estimate.
+fn random_bytes(seed: u64, len: usize) -> Vec<u8> {
+    let mut state = seed | 1;
+    (0..len)
+        .map(|_| {
+            state ^= state >> 12;
+            state ^= state << 25;
+            state ^= state >> 27;
+            (state.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 56) as u8
+        })
+        .collect()
+}
+
+/// Write a minimal `config.ini` naming `version` as the local version.
+fn write_patch_config(game: &std::path::Path, version: &str) {
+    std::fs::create_dir_all(game).expect("the game dir");
+    std::fs::write(
+        game.join("config.ini"),
+        format!("[General]\ngame_version={version}\n"),
+    )
+    .expect("config.ini writes");
+}
+
+/// The one-file patch fixture: `game/new.dat` is one 512-byte chunk of
+/// incompressible bytes; the diff slice adds `0x37` to every old byte, so
+/// the old file on disk (or at the rename source) patches into the new
+/// content. No local build is served, so no chunk is locally reusable and
+/// the estimate is the chunk's full wire cost.
+fn patch_case_fixture() -> (GameFixture, Vec<u8>, Vec<u8>, Vec<u8>) {
+    let old = random_bytes(0x0dd1_5eed, 512);
+    let new: Vec<u8> = old.iter().map(|b| b.wrapping_add(0x37)).collect();
+    let slice = encode_slice(
+        old.len(),
+        &[CoverSpec {
+            delta: 0,
+            literals: Vec::new(),
+            cover_len: old.len(),
+        }],
+        &[RunSpec::FillByte {
+            byte: 0x37,
+            len: old.len(),
+        }],
+        &[],
+    );
+    let fx = build_fixture_spec(&FixtureSpec::new(vec![FileSpec::new(
+        "game/new.dat",
+        vec![ChunkSpec::new("chunk_new", new.clone(), 0)],
+    )]));
+    (fx, old, new, slice)
+}
+
+/// The mock opts scripting one patch build: `diff_tags` names the local
+/// tag (eligibility), one diff for the case's file under `bundle_id`.
+fn patch_opts(build: MockPatchBuild) -> MockOpts {
+    MockOpts {
+        diff_tags: vec![LOCAL_TAG.to_string()],
+        patch_build: Some(build),
+        ..Default::default()
+    }
+}
+
+/// The applied-patch run: the local tag is in `diff_tags`, the candidate
+/// beats the chunk estimate, the source verifies -- the file is patched
+/// from its bundle and the chunk route is never touched for it.
+#[tokio::test]
+async fn patch_applies_end_to_end_and_never_touches_the_chunk_route() {
+    let (fx, old, new, slice) = patch_case_fixture();
+    let mut diff = MockPatchDiff::new("game/new.dat", LOCAL_TAG, "bundle_a", slice, 0, 0);
+    diff.length = diff.bundle.len() as i64;
+    diff.original_file_size = old.len() as i64;
+    diff.original_file_md5 = md5hex(&old);
+    let mock = MockServer::start(fx.clone(), patch_opts(MockPatchBuild::new(2, vec![diff]))).await;
+    let dir = temp_dir("patch_applied");
+    write_patch_config(&dir, LOCAL_TAG);
+    // The planned path itself holds the old bytes: the source gate reads it.
+    write_game_file(&dir, "game/new.dat", &old);
+    let _ = take_repair_diagnostics();
+
+    let (_summary, code) = run(ctx_for(dir.to_path_buf(), &mock, 1))
+        .await
+        .expect("the patch run");
+    assert_eq!(code, RunExit::Success);
+    assert_eq!(
+        read_game_file(&dir, "game/new.dat").unwrap(),
+        new,
+        "the patched bytes land"
+    );
+    assert_eq!(
+        fx.files[0].md5,
+        md5hex(&read_game_file(&dir, "game/new.dat").unwrap()),
+        "and they are the planned file's bytes"
+    );
+    assert!(
+        mock.chunk_hits().is_empty(),
+        "the chunk route is untouched for the patched file: {:?}",
+        mock.chunk_hits()
+    );
+    assert_eq!(mock.bundle_hits(), vec!["bundle_a".to_string()]);
+    let diag = take_repair_diagnostics();
+    assert_eq!(diag.patch_applied, 1);
+    assert_eq!(diag.patch_fallbacks, 0);
+    mock.stop();
+}
+
+/// The renamed-source run: the diff applies from `original_file_name`
+/// onto the planned path, and the executor does not delete the old path
+/// (delete ordering is unchanged; no sweep names it here).
+#[tokio::test]
+async fn patch_from_a_renamed_source_leaves_the_old_path_in_place() {
+    let (fx, old, new, slice) = patch_case_fixture();
+    let mut diff = MockPatchDiff::new("game/new.dat", LOCAL_TAG, "bundle_a", slice, 0, 0);
+    diff.length = diff.bundle.len() as i64;
+    let diff = diff.with_original("game/old.dat", old.len() as i64, &md5hex(&old));
+    let mock = MockServer::start(fx, patch_opts(MockPatchBuild::new(2, vec![diff]))).await;
+    let dir = temp_dir("patch_renamed");
+    write_patch_config(&dir, LOCAL_TAG);
+    write_game_file(&dir, "game/old.dat", &old);
+    let _ = take_repair_diagnostics();
+
+    let (_summary, code) = run(ctx_for(dir.to_path_buf(), &mock, 1))
+        .await
+        .expect("the renamed patch run");
+    assert_eq!(code, RunExit::Success);
+    assert_eq!(read_game_file(&dir, "game/new.dat").unwrap(), new);
+    assert_eq!(
+        read_game_file(&dir, "game/old.dat").unwrap(),
+        old,
+        "the renamed-away source is not deleted by the executor"
+    );
+    assert!(mock.chunk_hits().is_empty(), "patched, not chunked");
+    let diag = take_repair_diagnostics();
+    assert_eq!(diag.patch_applied, 1);
+    assert_eq!(diag.patch_fallbacks, 0);
+    mock.stop();
+}
+
+/// A corrupt source refuses at the source gate and the file falls back to
+/// chunk writing with the correct bytes.
+#[tokio::test]
+async fn patch_with_a_corrupt_source_falls_back_to_chunk_bytes() {
+    let (fx, old, new, slice) = patch_case_fixture();
+    let mut diff = MockPatchDiff::new("game/new.dat", LOCAL_TAG, "bundle_a", slice, 0, 0);
+    diff.length = diff.bundle.len() as i64;
+    let diff = diff.with_original("game/old.dat", old.len() as i64, &md5hex(&old));
+    let mock = MockServer::start(fx, patch_opts(MockPatchBuild::new(2, vec![diff]))).await;
+    let dir = temp_dir("patch_corrupt_source");
+    write_patch_config(&dir, LOCAL_TAG);
+    let mut corrupt = old.clone();
+    corrupt[0] ^= 0xFF;
+    write_game_file(&dir, "game/old.dat", &corrupt);
+    let _ = take_repair_diagnostics();
+
+    let (_summary, code) = run(ctx_for(dir.to_path_buf(), &mock, 1))
+        .await
+        .expect("the fallback run");
+    assert_eq!(code, RunExit::Success);
+    assert_eq!(
+        read_game_file(&dir, "game/new.dat").unwrap(),
+        new,
+        "the chunk writer's bytes land"
+    );
+    assert_eq!(
+        mock.chunk_hits(),
+        vec!["chunk_new".to_string()],
+        "the chunk route supplies the file"
+    );
+    assert_eq!(mock.bundle_hits(), vec!["bundle_a".to_string()]);
+    let diag = take_repair_diagnostics();
+    assert_eq!(diag.patch_applied, 0);
+    assert_eq!(diag.patch_fallbacks, 1);
+    mock.stop();
+}
+
+/// Mode 0: the slice is the file (a literal CopyOver) and publishes it
+/// without any chunk fetch.
+#[tokio::test]
+async fn patch_mode0_literal_copyover_applies() {
+    let first = random_bytes(0x5eed_0001, 512);
+    let second = random_bytes(0x5eed_0002, 512);
+    let mut new = first.clone();
+    new.extend_from_slice(&second);
+    // The literal slice must beat the chunk estimate to be attempted.
+    let estimate = zstd_bytes(&first).len() + zstd_bytes(&second).len();
+    assert!(
+        new.len() < estimate,
+        "fixture drift: literal {} must beat the chunk estimate {estimate}",
+        new.len()
+    );
+    let fx = build_fixture_spec(&FixtureSpec::new(vec![FileSpec::new(
+        "game/new.dat",
+        vec![
+            ChunkSpec::new("chunk_a", first, 0),
+            ChunkSpec::new("chunk_b", second, 512),
+        ],
+    )]));
+    let diff = MockPatchDiff::new(
+        "game/new.dat",
+        LOCAL_TAG,
+        "bundle_literal",
+        new.clone(),
+        0,
+        new.len() as i64,
+    );
+    let mock = MockServer::start(fx, patch_opts(MockPatchBuild::new(0, vec![diff]))).await;
+    let dir = temp_dir("patch_mode0");
+    write_patch_config(&dir, LOCAL_TAG);
+    let _ = take_repair_diagnostics();
+
+    let (_summary, code) = run(ctx_for(dir.to_path_buf(), &mock, 1))
+        .await
+        .expect("the mode-0 run");
+    assert_eq!(code, RunExit::Success);
+    assert_eq!(read_game_file(&dir, "game/new.dat").unwrap(), new);
+    assert!(
+        mock.chunk_hits().is_empty(),
+        "the literal slice replaces both chunks: {:?}",
+        mock.chunk_hits()
+    );
+    assert_eq!(mock.bundle_hits(), vec!["bundle_literal".to_string()]);
+    let diag = take_repair_diagnostics();
+    assert_eq!(diag.patch_applied, 1);
+    assert_eq!(diag.patch_fallbacks, 0);
+    mock.stop();
+}
+
+/// An encryption-declared build is ineligible at derivation: no bundle is
+/// fetched, no patch is attempted (no counters move), and the chunk
+/// writer repairs the file exactly as an unpatched run.
+#[tokio::test]
+async fn patch_encryption_gated_build_runs_chunks_with_no_patch_counters() {
+    let (fx, old, new, slice) = patch_case_fixture();
+    let mut diff = MockPatchDiff::new("game/new.dat", LOCAL_TAG, "bundle_a", slice, 0, 0);
+    diff.length = diff.bundle.len() as i64;
+    diff.original_file_size = old.len() as i64;
+    diff.original_file_md5 = md5hex(&old);
+    let build = MockPatchBuild::new(2, vec![diff]).with_encryption(serde_json::json!(1));
+    let mock = MockServer::start(fx, patch_opts(build)).await;
+    let dir = temp_dir("patch_encrypted");
+    write_patch_config(&dir, LOCAL_TAG);
+    write_game_file(&dir, "game/new.dat", &old);
+    let _ = take_repair_diagnostics();
+
+    let (_summary, code) = run(ctx_for(dir.to_path_buf(), &mock, 1))
+        .await
+        .expect("the encrypted-build run");
+    assert_eq!(code, RunExit::Success);
+    assert_eq!(read_game_file(&dir, "game/new.dat").unwrap(), new);
+    assert_eq!(mock.chunk_hits(), vec!["chunk_new".to_string()]);
+    assert!(
+        mock.bundle_hits().is_empty(),
+        "an ineligible build fetches no bundle: {:?}",
+        mock.bundle_hits()
+    );
+    let diag = take_repair_diagnostics();
+    assert_eq!(diag.patch_applied, 0);
+    assert_eq!(diag.patch_fallbacks, 0, "no candidate, no attempt");
+    mock.stop();
+}
+
+/// `--update` trust: a trusted file is filtered out of the units before
+/// candidates are derived, so it is never patched (its corrupt bytes
+/// stand, its bundle is never fetched), while a changed sibling in the
+/// same run patches normally.
+#[tokio::test]
+async fn patch_never_touches_an_update_trusted_file() {
+    let unchanged_new_a = random_bytes(0x7a57_0001, 512);
+    let unchanged_new_b = random_bytes(0x7a57_0002, 512);
+    let mut unchanged_new = unchanged_new_a.clone();
+    unchanged_new.extend_from_slice(&unchanged_new_b);
+    let changed_old_a = random_bytes(0x7a57_0003, 512);
+    let changed_old_b = random_bytes(0x7a57_0004, 512);
+    let changed_new_b: Vec<u8> = changed_old_b.iter().map(|b| b.wrapping_add(0x37)).collect();
+    let mut changed_new = changed_old_a.clone();
+    changed_new.extend_from_slice(&changed_new_b);
+
+    let fx = build_fixture_spec(
+        &FixtureSpec::new(vec![
+            FileSpec::new(
+                "game/unchanged.dat",
+                vec![
+                    ChunkSpec::new("upd_u0", unchanged_new_a.clone(), 0),
+                    ChunkSpec::new("upd_u1", unchanged_new_b.clone(), 512),
+                ],
+            ),
+            FileSpec::new(
+                "game/changed.dat",
+                vec![
+                    ChunkSpec::new("upd_c0", changed_old_a.clone(), 0),
+                    ChunkSpec::new("upd_c1", changed_new_b.clone(), 512),
+                ],
+            ),
+        ])
+        .with_old(vec![
+            FileSpec::new(
+                "game/unchanged.dat",
+                vec![
+                    ChunkSpec::new("old_u0", unchanged_new_a, 0),
+                    ChunkSpec::new("old_u1", unchanged_new_b, 512),
+                ],
+            ),
+            FileSpec::new(
+                "game/changed.dat",
+                vec![
+                    ChunkSpec::new("old_c0", changed_old_a.clone(), 0),
+                    ChunkSpec::new("old_c1", changed_old_b.clone(), 512),
+                ],
+            ),
+        ]),
+    );
+
+    // The trusted file's diff would repair it from its own (corrupt on
+    // disk) bytes via a copy cover; derivation must never reach it.
+    let trusted_slice = encode_slice(
+        unchanged_new.len(),
+        &[CoverSpec {
+            delta: 0,
+            literals: Vec::new(),
+            cover_len: unchanged_new.len(),
+        }],
+        &[RunSpec::FillZero(unchanged_new.len())],
+        &[],
+    );
+    let mut trusted_diff = MockPatchDiff::new(
+        "game/unchanged.dat",
+        LOCAL_TAG,
+        "bundle_trusted",
+        trusted_slice,
+        0,
+        0,
+    );
+    trusted_diff.length = trusted_diff.bundle.len() as i64;
+    trusted_diff.original_file_size = unchanged_new.len() as i64;
+    trusted_diff.original_file_md5 = md5hex(&unchanged_new);
+
+    // The changed file patches from its old bytes: copy the first chunk,
+    // delta-add the second.
+    let changed_slice = encode_slice(
+        changed_old_a.len() + changed_old_b.len(),
+        &[
+            CoverSpec {
+                delta: 0,
+                literals: Vec::new(),
+                cover_len: 512,
+            },
+            CoverSpec {
+                delta: 0,
+                literals: Vec::new(),
+                cover_len: 512,
+            },
+        ],
+        &[
+            RunSpec::FillZero(512),
+            RunSpec::FillByte {
+                byte: 0x37,
+                len: 512,
+            },
+        ],
+        &[],
+    );
+    let mut changed_diff = MockPatchDiff::new(
+        "game/changed.dat",
+        LOCAL_TAG,
+        "bundle_changed",
+        changed_slice,
+        0,
+        0,
+    );
+    changed_diff.length = changed_diff.bundle.len() as i64;
+    changed_diff.original_file_size = changed_new.len() as i64;
+    changed_diff.original_file_md5 = md5hex(&{
+        let mut old_both = changed_old_a.clone();
+        old_both.extend_from_slice(&changed_old_b);
+        old_both
+    });
+
+    let mock = MockServer::start(
+        fx,
+        patch_opts(MockPatchBuild::new(2, vec![trusted_diff, changed_diff])),
+    )
+    .await;
+    let dir = temp_dir("patch_update_trusted");
+    write_patch_config(&dir, LOCAL_TAG);
+    let mut corrupt_unchanged = unchanged_new.clone();
+    corrupt_unchanged[0] ^= 0xFF;
+    write_game_file(&dir, "game/unchanged.dat", &corrupt_unchanged);
+    let mut changed_old = changed_old_a.clone();
+    changed_old.extend_from_slice(&changed_old_b);
+    write_game_file(&dir, "game/changed.dat", &changed_old);
+    let _ = take_repair_diagnostics();
+
+    let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
+    ctx.update_trusted = true;
+    let (summary, code) = run(ctx).await.expect("the update run");
+    assert_eq!(code, RunExit::Success);
+    assert_eq!(
+        summary.flags.trusted,
+        Some(1),
+        "the unchanged file is trusted"
+    );
+    assert_eq!(
+        read_game_file(&dir, "game/unchanged.dat").unwrap(),
+        corrupt_unchanged,
+        "trusted means unread: the corrupt bytes stand, patch never touches them"
+    );
+    assert_eq!(
+        read_game_file(&dir, "game/changed.dat").unwrap(),
+        changed_new,
+        "the changed sibling patches normally"
+    );
+    assert_eq!(
+        mock.bundle_hits(),
+        vec!["bundle_changed".to_string()],
+        "the trusted file's bundle is never fetched"
+    );
+    assert!(
+        !mock.chunk_hits().iter().any(|id| id.starts_with("upd_u")),
+        "the trusted file's chunks are never fetched either: {:?}",
+        mock.chunk_hits()
+    );
+    let diag = take_repair_diagnostics();
+    assert_eq!(diag.patch_applied, 1, "only the changed sibling patches");
+    assert_eq!(diag.patch_fallbacks, 0);
+    mock.stop();
+}
+
+/// Read-only runs derive no candidates and fetch no bundle: `--check-only`
+/// reports the damage and `--dry-run` lists the work, with the install
+/// untouched and no patch counter moving, though a patch build is on
+/// offer for exactly this local tag.
+#[tokio::test]
+async fn patch_read_only_runs_fetch_no_bundle_and_patch_nothing() {
+    let (fx, old, _new, slice) = patch_case_fixture();
+    let mut diff = MockPatchDiff::new("game/new.dat", LOCAL_TAG, "bundle_a", slice, 0, 0);
+    diff.length = diff.bundle.len() as i64;
+    diff.original_file_size = old.len() as i64;
+    diff.original_file_md5 = md5hex(&old);
+    let mock = MockServer::start(fx, patch_opts(MockPatchBuild::new(2, vec![diff]))).await;
+
+    // --check-only first.
+    let dir = temp_dir("patch_check_only");
+    write_patch_config(&dir, LOCAL_TAG);
+    write_game_file(&dir, "game/new.dat", &old);
+    let _ = take_repair_diagnostics();
+    let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
+    ctx.check_only = true;
+    let (_summary, code) = run(ctx).await.expect("the check-only run");
+    assert_eq!(code, RunExit::CheckFailed);
+    assert_eq!(read_game_file(&dir, "game/new.dat").unwrap(), old);
+    assert!(
+        mock.bundle_hits().is_empty(),
+        "check-only fetches no bundle"
+    );
+    assert!(mock.chunk_hits().is_empty(), "check-only fetches no chunk");
+
+    // Then --dry-run on a fresh tree.
+    let dir = temp_dir("patch_dry_run");
+    write_patch_config(&dir, LOCAL_TAG);
+    write_game_file(&dir, "game/new.dat", &old);
+    let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
+    ctx.dry_run = true;
+    let (_summary, code) = run(ctx).await.expect("the dry run");
+    assert_eq!(code, RunExit::Success);
+    assert_eq!(read_game_file(&dir, "game/new.dat").unwrap(), old);
+    assert!(
+        mock.bundle_hits().is_empty(),
+        "a dry run fetches no bundle: {:?}",
+        mock.bundle_hits()
+    );
+    let diag = take_repair_diagnostics();
+    assert_eq!(diag.patch_applied, 0);
+    assert_eq!(diag.patch_fallbacks, 0);
+    mock.stop();
+}
+
+/// `--stage-only` stages chunks only: a patch build on offer changes
+/// nothing -- no bundle crosses the wire and the file is never patched.
+#[tokio::test]
+async fn patch_stage_only_run_fetches_no_bundle() {
+    let (fx, old, new, slice) = patch_case_fixture();
+    let mut diff = MockPatchDiff::new("game/new.dat", LOCAL_TAG, "bundle_a", slice, 0, 0);
+    diff.length = diff.bundle.len() as i64;
+    diff.original_file_size = old.len() as i64;
+    diff.original_file_md5 = md5hex(&old);
+    let mock = MockServer::start(fx, patch_opts(MockPatchBuild::new(2, vec![diff]))).await;
+    let dir = temp_dir("patch_stage_only");
+    let game = dir.join("install");
+    let store = dir.join("store");
+    write_patch_config(&game, LOCAL_TAG);
+    write_game_file(&game, "game/new.dat", &old);
+    let _ = take_repair_diagnostics();
+
+    let mut ctx = ctx_for(game.clone(), &mock, 1);
+    ctx.staging_dir = Some(store);
+    ctx.stage_only = true;
+    let (summary, code) = run(ctx).await.expect("the stage-only run");
+    assert_eq!(code, RunExit::Success);
+    assert_eq!(
+        summary.flags.staged_bytes,
+        Some(zstd_bytes(&new).len() as u64)
+    );
+    assert_eq!(mock.chunk_hits(), vec!["chunk_new".to_string()]);
+    assert!(
+        mock.bundle_hits().is_empty(),
+        "stage-only fetches no patch bundle: {:?}",
+        mock.bundle_hits()
+    );
+    assert_eq!(
+        read_game_file(&game, "game/new.dat").unwrap(),
+        old,
+        "stage-only patches nothing"
+    );
+    let diag = take_repair_diagnostics();
+    assert_eq!(diag.patch_applied, 0);
+    assert_eq!(diag.patch_fallbacks, 0);
     mock.stop();
 }
