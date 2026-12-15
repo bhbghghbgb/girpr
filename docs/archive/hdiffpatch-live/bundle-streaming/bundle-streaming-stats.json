@@ -2356,6 +2356,65 @@
        "steps_over_1024MiB": 1222,
        "steps_over_2048MiB": 1170
       }
+     },
+     "512MiB": {
+      "jobs_1": {
+       "peak_bytes": 6012506741,
+       "peak_bundles": 73,
+       "retained_bytes_dist": {
+        "count": 1255,
+        "min": 56244071,
+        "p50": 5295827133,
+        "p90": 5702276592,
+        "p99": 5725508681,
+        "max": 6012506741,
+        "sum": 6103730929061
+       },
+       "mean_retained_bytes": 4863530620.765737,
+       "steps_over_128MiB": 1252,
+       "steps_over_256MiB": 1249,
+       "steps_over_512MiB": 1241,
+       "steps_over_1024MiB": 1220,
+       "steps_over_2048MiB": 1168
+      },
+      "jobs_4": {
+       "peak_bytes": 6012506741,
+       "peak_bundles": 73,
+       "retained_bytes_dist": {
+        "count": 1255,
+        "min": 56244071,
+        "p50": 5315900516,
+        "p90": 5702276592,
+        "p99": 5827436434,
+        "max": 6012506741,
+        "sum": 6134663677162
+       },
+       "mean_retained_bytes": 4888178228.8143425,
+       "steps_over_128MiB": 1253,
+       "steps_over_256MiB": 1251,
+       "steps_over_512MiB": 1245,
+       "steps_over_1024MiB": 1223,
+       "steps_over_2048MiB": 1171
+      },
+      "jobs_8": {
+       "peak_bytes": 6012506741,
+       "peak_bundles": 73,
+       "retained_bytes_dist": {
+        "count": 1255,
+        "min": 56244071,
+        "p50": 5354372760,
+        "p90": 5702276592,
+        "p99": 5954524752,
+        "max": 6012506741,
+        "sum": 6174434363165
+       },
+       "mean_retained_bytes": 4919868018.458167,
+       "steps_over_128MiB": 1253,
+       "steps_over_256MiB": 1251,
+       "steps_over_512MiB": 1247,
+       "steps_over_1024MiB": 1227,
+       "steps_over_2048MiB": 1177
+      }
      }
     },
     "bundle_grouped_order": {
@@ -2474,6 +2533,65 @@
        "steps_over_256MiB": 65,
        "steps_over_512MiB": 20,
        "steps_over_1024MiB": 3,
+       "steps_over_2048MiB": 0
+      }
+     },
+     "512MiB": {
+      "jobs_1": {
+       "peak_bytes": 375752320,
+       "peak_bundles": 1,
+       "retained_bytes_dist": {
+        "count": 1255,
+        "min": 77350,
+        "p50": 60094659,
+        "p90": 104790013,
+        "p99": 271445805,
+        "max": 375752320,
+        "sum": 96799064812
+       },
+       "mean_retained_bytes": 77130728.93386455,
+       "steps_over_128MiB": 50,
+       "steps_over_256MiB": 17,
+       "steps_over_512MiB": 0,
+       "steps_over_1024MiB": 0,
+       "steps_over_2048MiB": 0
+      },
+      "jobs_4": {
+       "peak_bytes": 1026385856,
+       "peak_bundles": 4,
+       "retained_bytes_dist": {
+        "count": 1255,
+        "min": 52458176,
+        "p50": 64710958,
+        "p90": 173551041,
+        "p99": 523345084,
+        "max": 1026385856,
+        "sum": 128038402825
+       },
+       "mean_retained_bytes": 102022631.73306774,
+       "steps_over_128MiB": 205,
+       "steps_over_256MiB": 62,
+       "steps_over_512MiB": 10,
+       "steps_over_1024MiB": 0,
+       "steps_over_2048MiB": 0
+      },
+      "jobs_8": {
+       "peak_bytes": 1862048448,
+       "peak_bundles": 8,
+       "retained_bytes_dist": {
+        "count": 1255,
+        "min": 52458176,
+        "p50": 102214307,
+        "p90": 228500300,
+        "p99": 704516998,
+        "max": 1862048448,
+        "sum": 169690853509
+       },
+       "mean_retained_bytes": 135211835.46533865,
+       "steps_over_128MiB": 398,
+       "steps_over_256MiB": 108,
+       "steps_over_512MiB": 20,
+       "steps_over_1024MiB": 8,
        "steps_over_2048MiB": 0
       }
      }

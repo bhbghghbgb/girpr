@@ -1,0 +1,425 @@
+{
+ "scenario": "pristine 7.1.0 install updating to 7.2.0 (msj5r4DqSLOw), game manifest, gate_c=proxy",
+ "from_tag": "7.1.0",
+ "gate_c_method": "proxy",
+ "target": {
+  "build_id": "msj5r4DqSLOw",
+  "tag": "7.2.0",
+  "manifest_id": "manifest_92303edbe132c634_2b4ef596e7440779759717433d1c86d9",
+  "files": 2795
+ },
+ "local": {
+  "build_id": "sMXGW2ll3Fuu",
+  "tag": "7.1.0",
+  "manifest_id": "manifest_671e1a92a6cf53ff_8d4dfb34d2ee2cf64aae45a9b1ecf58d",
+  "files": 2744
+ },
+ "cases_total": 1177,
+ "planned": 1177,
+ "gate_a_pass": 1092,
+ "gate_a_by_kind": {
+  "hdiff13": 1086,
+  "literal": 6
+ },
+ "gate_c_pass": 1092,
+ "gate_c_fail": 0,
+ "gate_c_failures": [],
+ "planned_by_kind": {
+  "hdiff13": 1097,
+  "literal": 80
+ },
+ "planned_not_in_cases_note": "planned counts patch cases whose target is planned; chunk-manifest-wide planned totals are not enumerated",
+ "source_paths_checked": 1086,
+ "source_verdicts": {
+  "ok": 1086
+ },
+ "source_md5_verified": false,
+ "worthy": 1092,
+ "worthy_by_kind": {
+  "hdiff13": 1086,
+  "literal": 6
+ },
+ "max_worthy_slice_bytes": 321658917,
+ "literal_gate_a": {
+  "planned": 80,
+  "passing": 6,
+  "by_extension_planned": {
+   "blk": 73,
+   "usm": 6,
+   "pck": 1
+  },
+  "by_extension_passing": {
+   "blk": 6
+  },
+  "passing_files": [
+   {
+    "file": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/15586132.blk",
+    "slice_length": 52428076,
+    "planned_size": 52428076,
+    "est": 52428765
+   },
+   {
+    "file": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/09086431.blk",
+    "slice_length": 52322795,
+    "planned_size": 52322795,
+    "est": 52324556
+   },
+   {
+    "file": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/02092520.blk",
+    "slice_length": 47788957,
+    "planned_size": 47788957,
+    "est": 47789664
+   },
+   {
+    "file": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/06990400.blk",
+    "slice_length": 42193676,
+    "planned_size": 42193676,
+    "est": 42194622
+   },
+   {
+    "file": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/09483209.blk",
+    "slice_length": 19533987,
+    "planned_size": 19533987,
+    "est": 19534708
+   },
+   {
+    "file": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/02455671.blk",
+    "slice_length": 1751851,
+    "planned_size": 1751851,
+    "est": 1751919
+   }
+  ]
+ },
+ "est_over_slice_ratio_planned": {
+  "count": 1177,
+  "min": 0.397935,
+  "p50": 1.010986,
+  "p90": 53672.061224,
+  "p99": 112226.216912,
+  "max": 251406.659091,
+  "sum": 17950629.339971
+ },
+ "est_over_slice_by_kind": {
+  "hdiff13": {
+   "count": 1097,
+   "min": 0.397935,
+   "p50": 1.749923,
+   "p90": 57182.251908,
+   "p99": 112652.51497,
+   "max": 251406.659091,
+   "sum": 17950551.49979
+  },
+  "literal": {
+   "count": 80,
+   "min": 0.79277,
+   "p50": 0.991084,
+   "p90": 0.999975,
+   "p99": 1.000039,
+   "max": 1.000039,
+   "sum": 77.840181
+  }
+ },
+ "bundles_total": 95,
+ "bundles_worthy": 86,
+ "max_worthy_bundle_bytes": 356436693,
+ "wire_A_bytes": 6915601435,
+ "wire_B1_bytes": 3510941758,
+ "wire_delta_A_minus_B1": 3404659677,
+ "wire_delta_frac_of_A": 0.492316,
+ "requests_A": 86,
+ "requests_B1": 1092,
+ "worthy_share_of_worthy_bundles": {
+  "count": 86,
+  "min": 1e-06,
+  "p50": 1.0,
+  "p90": 1.0,
+  "p99": 1.0,
+  "max": 1.0,
+  "sum": 48.951691
+ },
+ "worthy_share_of_all_bundles": {
+  "count": 95,
+  "min": 0.0,
+  "p50": 0.500511,
+  "p90": 1.0,
+  "p99": 1.0,
+  "max": 1.0,
+  "sum": 48.951691
+ },
+ "strategy_sims": {
+  "worthy_wire_total": 3510941758,
+  "worthy_planned_bytes": 38050603600,
+  "caps": [
+   {
+    "cap_mib": 32,
+    "A": {
+     "bundles": 0,
+     "worthy_files": 0,
+     "wire_bytes": 0
+    },
+    "B1": {
+     "slices": 1078,
+     "wire_bytes": 2284655472,
+     "planned_bytes": 34985575254
+    }
+   },
+   {
+    "cap_mib": 64,
+    "A": {
+     "bundles": 49,
+     "worthy_files": 731,
+     "wire_bytes": 2741156850
+    },
+    "B1": {
+     "slices": 1090,
+     "wire_bytes": 2867659903,
+     "planned_bytes": 37349653360
+    }
+   },
+   {
+    "cap_mib": 128,
+    "A": {
+     "bundles": 82,
+     "worthy_files": 1077,
+     "wire_bytes": 5912640598
+    },
+    "B1": {
+     "slices": 1090,
+     "wire_bytes": 2867659903,
+     "planned_bytes": 37349653360
+    }
+   },
+   {
+    "cap_mib": 256,
+    "A": {
+     "bundles": 84,
+     "worthy_files": 1084,
+     "wire_bytes": 6237541804
+    },
+    "B1": {
+     "slices": 1090,
+     "wire_bytes": 2867659903,
+     "planned_bytes": 37349653360
+    }
+   },
+   {
+    "cap_mib": 512,
+    "A": {
+     "bundles": 86,
+     "worthy_files": 1092,
+     "wire_bytes": 6915601435
+    },
+    "B1": {
+     "slices": 1092,
+     "wire_bytes": 3510941758,
+     "planned_bytes": 38050603600
+    }
+   }
+  ],
+  "budgets": [
+   {
+    "budget_mib": 128,
+    "slice_cap_mib": null,
+    "A": {
+     "bundles": 2,
+     "worthy_files": 50,
+     "wire_bytes": 106567808
+    },
+    "B1": {
+     "slices": 153,
+     "wire_bytes": 134217719,
+     "planned_bytes": 4822259439
+    }
+   },
+   {
+    "budget_mib": 256,
+    "slice_cap_mib": null,
+    "A": {
+     "bundles": 4,
+     "worthy_files": 86,
+     "wire_bytes": 265047587
+    },
+    "B1": {
+     "slices": 233,
+     "wire_bytes": 268435455,
+     "planned_bytes": 6699810316
+    }
+   },
+   {
+    "budget_mib": 512,
+    "slice_cap_mib": null,
+    "A": {
+     "bundles": 7,
+     "worthy_files": 170,
+     "wire_bytes": 516429502
+    },
+    "B1": {
+     "slices": 533,
+     "wire_bytes": 536870888,
+     "planned_bytes": 15562221054
+    }
+   },
+   {
+    "budget_mib": 1024,
+    "slice_cap_mib": null,
+    "A": {
+     "bundles": 13,
+     "worthy_files": 278,
+     "wire_bytes": 1049109806
+    },
+    "B1": {
+     "slices": 610,
+     "wire_bytes": 1073741804,
+     "planned_bytes": 17924891257
+    }
+   },
+   {
+    "budget_mib": 2048,
+    "slice_cap_mib": null,
+    "A": {
+     "bundles": 27,
+     "worthy_files": 520,
+     "wire_bytes": 2125233916
+    },
+    "B1": {
+     "slices": 929,
+     "wire_bytes": 2147411740,
+     "planned_bytes": 30229575679
+    }
+   }
+  ],
+  "budgets_slice_cap_64": [
+   {
+    "budget_mib": 512,
+    "slice_cap_mib": 64,
+    "A": {
+     "bundles": 7,
+     "worthy_files": 170,
+     "wire_bytes": 516429502
+    },
+    "B1": {
+     "slices": 533,
+     "wire_bytes": 536870888,
+     "planned_bytes": 15562221054
+    }
+   },
+   {
+    "budget_mib": 1024,
+    "slice_cap_mib": 64,
+    "A": {
+     "bundles": 13,
+     "worthy_files": 278,
+     "wire_bytes": 1049109806
+    },
+    "B1": {
+     "slices": 610,
+     "wire_bytes": 1073741804,
+     "planned_bytes": 17924891257
+    }
+   },
+   {
+    "budget_mib": 2048,
+    "slice_cap_mib": 64,
+    "A": {
+     "bundles": 27,
+     "worthy_files": 520,
+     "wire_bytes": 2125233916
+    },
+    "B1": {
+     "slices": 929,
+     "wire_bytes": 2147411740,
+     "planned_bytes": 30229575679
+    }
+   }
+  ],
+  "budgets_slice_cap_256": [
+   {
+    "budget_mib": 512,
+    "slice_cap_mib": 256,
+    "A": {
+     "bundles": 7,
+     "worthy_files": 170,
+     "wire_bytes": 516429502
+    },
+    "B1": {
+     "slices": 533,
+     "wire_bytes": 536870888,
+     "planned_bytes": 15562221054
+    }
+   },
+   {
+    "budget_mib": 1024,
+    "slice_cap_mib": 256,
+    "A": {
+     "bundles": 13,
+     "worthy_files": 278,
+     "wire_bytes": 1049109806
+    },
+    "B1": {
+     "slices": 610,
+     "wire_bytes": 1073741804,
+     "planned_bytes": 17924891257
+    }
+   },
+   {
+    "budget_mib": 2048,
+    "slice_cap_mib": 256,
+    "A": {
+     "bundles": 27,
+     "worthy_files": 520,
+     "wire_bytes": 2125233916
+    },
+    "B1": {
+     "slices": 929,
+     "wire_bytes": 2147411740,
+     "planned_bytes": 30229575679
+    }
+   }
+  ],
+  "budgets_slice_cap_512": [
+   {
+    "budget_mib": 512,
+    "slice_cap_mib": 512,
+    "A": {
+     "bundles": 7,
+     "worthy_files": 170,
+     "wire_bytes": 516429502
+    },
+    "B1": {
+     "slices": 533,
+     "wire_bytes": 536870888,
+     "planned_bytes": 15562221054
+    }
+   },
+   {
+    "budget_mib": 1024,
+    "slice_cap_mib": 512,
+    "A": {
+     "bundles": 13,
+     "worthy_files": 278,
+     "wire_bytes": 1049109806
+    },
+    "B1": {
+     "slices": 610,
+     "wire_bytes": 1073741804,
+     "planned_bytes": 17924891257
+    }
+   },
+   {
+    "budget_mib": 2048,
+    "slice_cap_mib": 512,
+    "A": {
+     "bundles": 27,
+     "worthy_files": 520,
+     "wire_bytes": 2125233916
+    },
+    "B1": {
+     "slices": 929,
+     "wire_bytes": 2147411740,
+     "planned_bytes": 30229575679
+    }
+   }
+  ]
+ },
+ "wall_seconds": 1.1
+}

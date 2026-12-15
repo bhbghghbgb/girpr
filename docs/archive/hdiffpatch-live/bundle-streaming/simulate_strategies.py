@@ -47,7 +47,7 @@ Models (assumptions are stated, not hidden):
   is cases [i, i+jobs). A bundle is retained once its first case is in
   the window and until its last case index passes. Variants: manifest
   order and bundle-grouped order (cases sorted by bundle first
-  appearance), with no cap and with a 256 MiB per-bundle cap.
+  appearance), with no cap and with 256/512 MiB per-bundle caps.
 """
 import argparse
 import json
@@ -595,7 +595,8 @@ def main():
     for order_name, seq in (("manifest_order", manifest_seq),
                             ("bundle_grouped_order", grouped_seq)):
         lazy[order_name] = {}
-        for cap_label, cap in (("none", None), ("256MiB", 256 * MIB)):
+        for cap_label, cap in (("none", None), ("256MiB", 256 * MIB),
+                               ("512MiB", 512 * MIB)):
             lazy[order_name][cap_label] = {
                 f"jobs_{j}": lazy_sim(seq, cap, j) for j in (1, 4, 8)}
 

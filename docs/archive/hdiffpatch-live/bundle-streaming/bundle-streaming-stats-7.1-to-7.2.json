@@ -1,0 +1,2766 @@
+{
+ "meta": {
+  "population": "all from_tag==7.2.0 cases in the game manifest of the 7.3.0 predownload build; build_id/to_tag from cases.json",
+  "region": "hk4e_global",
+  "from_tag": "7.1.0",
+  "to_tag": "7.2.0",
+  "build_id": "msj5r4DqSLOw",
+  "patch_id": "ZUfqimmnrF7f",
+  "diff_tags": [
+   "7.1.0",
+   "7.0.0"
+  ],
+  "manifests": [
+   {
+    "matching_field": "game",
+    "manifest_id": "manifest_970ab33634a4ad35_4cd820f02ceb071ff8a666caaa7e2e45",
+    "files": 2795,
+    "files_with_patches": 1314,
+    "compress_mode": 0,
+    "diff_compression": 0,
+    "diff_encryption": 0
+   }
+  ],
+  "cases_path": "E:\\Symlinks\\Temp\\opencode\\hdiffpatch-live\\7.1-to-7.2\\cases.json",
+  "workdir": "E:\\Symlinks\\Temp\\opencode\\hdiffpatch-live\\7.1-to-7.2",
+  "case_count": 1177,
+  "bundle_count": 95,
+  "percentile_definition": "common.dist_stats floor index int(q*n) capped",
+  "head_http_recorded": {
+   "206": 1177
+  },
+  "fetch_stats_recorded": {
+   "heads_ok": 1177,
+   "heads_cached": 0,
+   "heads_http200": 0,
+   "heads_fail": 0,
+   "slices_ok": 0,
+   "slices_fail": 0,
+   "old_ok": 0,
+   "old_mismatch": 0,
+   "old_missing": 0,
+   "bundles_ok": 0,
+   "bundles_fail": 0
+  },
+  "selection_recorded": {
+   "max_cases": 0,
+   "max_bundles": 0,
+   "head_probe": true,
+   "download_slices": false,
+   "download_bundles": false,
+   "grab_old": false,
+   "workers": 16,
+   "retries": 3,
+   "refresh_heads": true
+  },
+  "fetched_at_recorded": "2026-12-15T14:53:17.683231+00:00"
+ },
+ "distributions": {
+  "bundle_size": {
+   "count": 95,
+   "min": 44489980,
+   "p50": 63902302,
+   "p90": 104849379,
+   "p99": 356436693,
+   "max": 356436693,
+   "sum": 7887653763
+  },
+  "files_per_bundle": {
+   "count": 95,
+   "min": 1,
+   "p50": 8,
+   "p90": 29,
+   "p99": 56,
+   "max": 56,
+   "sum": 1177
+  },
+  "slice_length_all": {
+   "count": 1177,
+   "min": 29,
+   "p50": 1497409,
+   "p90": 18566532,
+   "p99": 55623937,
+   "max": 321658917,
+   "sum": 7887653763
+  },
+  "slice_length_hdiff13": {
+   "count": 1097,
+   "min": 29,
+   "p50": 1446239,
+   "p90": 4132566,
+   "p99": 47379323,
+   "max": 321658917,
+   "sum": 3800622462
+  },
+  "slice_length_literal_mode0": {
+   "count": 80,
+   "min": 1343757,
+   "p50": 52193845,
+   "p90": 52428443,
+   "p99": 159348960,
+   "max": 159348960,
+   "sum": 4087031301
+  },
+  "planned_size_all": {
+   "count": 1177,
+   "min": 8,
+   "p50": 11896217,
+   "p90": 52896980,
+   "p99": 350470112,
+   "max": 451130280,
+   "sum": 42713265672
+  },
+  "planned_size_hdiff13": {
+   "count": 1097,
+   "min": 8,
+   "p50": 3199028,
+   "p90": 83644132,
+   "p99": 350480128,
+   "max": 451130280,
+   "sum": 38626234371
+  },
+  "planned_size_literal_mode0": {
+   "count": 80,
+   "min": 1343757,
+   "p50": 52193845,
+   "p90": 52428443,
+   "p99": 159348960,
+   "max": 159348960,
+   "sum": 4087031301
+  },
+  "header_len_hdiff13": {
+   "count": 1097,
+   "min": 20,
+   "p50": 27,
+   "p90": 35,
+   "p99": 37,
+   "max": 42,
+   "sum": 30925
+  },
+  "cover_count_hdiff13": {
+   "count": 1097,
+   "min": 0,
+   "p50": 6,
+   "p90": 300,
+   "p99": 25623,
+   "max": 1047926,
+   "sum": 1984857
+  },
+  "slice_le_256B_count": 311,
+  "slice_le_4096B_count": 434,
+  "section_0_covers_hdiff13": {
+   "count": 1097,
+   "min": 0,
+   "p50": 29,
+   "p90": 1976,
+   "p99": 119251,
+   "max": 6247405,
+   "sum": 10474876
+  },
+  "section_1_rle_ctrl_hdiff13": {
+   "count": 1097,
+   "min": 1,
+   "p50": 98,
+   "p90": 25029,
+   "p99": 411721,
+   "max": 41680129,
+   "sum": 67199876
+  },
+  "section_2_rle_code_hdiff13": {
+   "count": 1097,
+   "min": 0,
+   "p50": 240,
+   "p90": 32851,
+   "p99": 907212,
+   "max": 62649367,
+   "sum": 97986995
+  },
+  "section_3_new_data_literals_hdiff13": {
+   "count": 1097,
+   "min": 0,
+   "p50": 1333640,
+   "p90": 3919882,
+   "p99": 46495754,
+   "max": 319407579,
+   "sum": 3624929790
+  }
+ },
+ "kinds": {
+  "counts": {
+   "hdiff13": 1097,
+   "literal": 80
+  },
+  "hdiff13": {
+   "count": 1097,
+   "slice_bytes": 3800622462,
+   "slice_byte_share": 0.4818444845827597,
+   "planned_bytes": 38626234371
+  },
+  "literal_mode0": {
+   "count": 80,
+   "slice_bytes": 4087031301,
+   "slice_byte_share": 0.5181555154172403,
+   "planned_bytes": 4087031301,
+   "slice_eq_planned_count": 80
+  },
+  "raw_count": 1097,
+  "unsupported_count": 0,
+  "compress_type_values": {
+   "": 1097
+  },
+  "header_plus_sections_eq_slice_count": 1097,
+  "first_cover_categories": {
+   "cover_first": 772,
+   "copy_first": 322,
+   "no_covers": 3
+  },
+  "zero_length_section_counts": {
+   "covers": 3,
+   "rle_ctrl": 0,
+   "rle_code": 386,
+   "new_data_literals": 387
+  }
+ },
+ "tiling_and_identity": {
+  "bundles": 95,
+  "tiling_exact": 95,
+  "bundles_with_gaps": 0,
+  "bundles_with_overlaps": 0,
+  "bundles_with_trailing_mismatch": 0,
+  "identity_agree_size_and_md5": 95,
+  "identity_disagree": 0,
+  "poison_rate_DEC11": 0.0,
+  "bundles_with_multiple_urls": 0
+ },
+ "range_evidence": {
+  "source": "cases.json head_http/fetch_stats as recorded by the fetch run that wrote cases.json (see meta); cached heads are recorded as 206 by fetch_cases.py, so a refresh run is the empirical measurement",
+  "head_http_counts": {
+   "206": 1177
+  },
+  "fetch_stats": {
+   "heads_ok": 1177,
+   "heads_cached": 0,
+   "heads_http200": 0,
+   "heads_fail": 0,
+   "slices_ok": 0,
+   "slices_fail": 0,
+   "old_ok": 0,
+   "old_mismatch": 0,
+   "old_missing": 0,
+   "bundles_ok": 0,
+   "bundles_fail": 0
+  },
+  "selection": {
+   "max_cases": 0,
+   "max_bundles": 0,
+   "head_probe": true,
+   "download_slices": false,
+   "download_bundles": false,
+   "grab_old": false,
+   "workers": 16,
+   "retries": 3,
+   "refresh_heads": true
+  }
+ },
+ "strategies": {
+  "happy_path_assumption": "every case attempted; A fetches every bundle, B1/B2/C fetch every slice",
+  "A_whole_bundle": {
+   "requests": 95,
+   "wire_bytes": 7887653763,
+   "requests_per_bundle": 1
+  },
+  "B1_slice_range": {
+   "requests": 1177,
+   "wire_bytes": 7887653763,
+   "wire_delta_vs_A_bytes": 0,
+   "request_delta_vs_A": 1082
+  },
+  "B2_section_range": {
+   "applies_to": "hdiff13 only; mode-0 literals are whole-slice",
+   "hdiff13_count": 1097,
+   "literal_count": 80,
+   "probe_actual_header": {
+    "requests_hdiff13": 4709,
+    "wire_bytes_hdiff13": 3800622462,
+    "probe_bytes_total": 30925,
+    "note": "lower bound: header_len unknown before probing"
+   },
+   "probe_256_discard_tail": {
+    "requests_hdiff13": 4709,
+    "wire_bytes_hdiff13": 3800817146,
+    "probe_bytes_total": 225609,
+    "duplicate_probe_bytes_total": 194684,
+    "note": "probe bytes beyond header discarded; sections refetched"
+   },
+   "probe_256_cache_tail": {
+    "requests_hdiff13": 4068,
+    "wire_bytes_hdiff13": 3800622462,
+    "note": "probe tail reused as section prefix; slices <=256B need the probe only"
+   },
+   "section_requests_hdiff13": 3612,
+   "section_bytes_hdiff13": 3800591537,
+   "requests_per_hdiff13_file": {
+    "count": 1097,
+    "min": 3,
+    "p50": 5,
+    "p90": 5,
+    "p99": 5,
+    "max": 5,
+    "sum": 4709
+   },
+   "total_all_cases": {
+    "requests_probe256_discard": 4789,
+    "wire_probe256_discard": 7887848447,
+    "requests_actual_header": 4789,
+    "wire_actual_header": 7887653763,
+    "requests_probe256_cache": 4148,
+    "wire_probe256_cache": 7887653763
+   },
+   "first_cover_categories": {
+    "cover_first": 772,
+    "copy_first": 322,
+    "no_covers": 3
+   },
+   "first_cover_category_breakdown": {
+    "copy_first": {
+     "count": 322,
+     "bytes_before_first_actual_probe": {
+      "count": 322,
+      "min": 2833,
+      "p50": 2351038,
+      "p90": 19332776,
+      "p99": 55213572,
+      "max": 135242978,
+      "sum": 2403430528
+     },
+     "share_of_slice": {
+      "count": 322,
+      "min": 0.140135,
+      "p50": 0.999519,
+      "p90": 0.999874,
+      "p99": 0.99998,
+      "max": 0.99999,
+      "sum": 317.221844
+     },
+     "slice_bytes_sum": 2449852578,
+     "c_peak_sum": 2447220292
+    },
+    "cover_first": {
+     "count": 772,
+     "bytes_before_first_actual_probe": {
+      "count": 772,
+      "min": 25,
+      "p50": 351,
+      "p90": 1143,
+      "p99": 719998,
+      "max": 110576943,
+      "sum": 126638273
+     },
+     "share_of_slice": {
+      "count": 772,
+      "min": 0.000211,
+      "p50": 1.0,
+      "p90": 1.0,
+      "p99": 1.0,
+      "max": 1.0,
+      "sum": 417.838232
+     },
+     "slice_bytes_sum": 1350769797,
+     "c_peak_sum": 1227174668
+    },
+    "no_covers": {
+     "count": 3,
+     "bytes_before_first_actual_probe": {
+      "count": 3,
+      "min": 28,
+      "p50": 28,
+      "p90": 28,
+      "p99": 28,
+      "max": 28,
+      "sum": 84
+     },
+     "share_of_slice": {
+      "count": 3,
+      "min": 0.965517,
+      "p50": 0.965517,
+      "p90": 0.965517,
+      "p99": 0.965517,
+      "max": 0.965517,
+      "sum": 2.8965509999999997
+     },
+     "slice_bytes_sum": 87,
+     "c_peak_sum": 27
+    }
+   },
+   "bytes_before_first_output": {
+    "min_actual_header_probe": {
+     "bytes_before_first_output": {
+      "count": 1097,
+      "min": 25,
+      "p50": 580,
+      "p90": 3329284,
+      "p99": 42313534,
+      "max": 135242978,
+      "sum": 2530068885
+     },
+     "share_of_slice": {
+      "count": 1097,
+      "min": 0.000211,
+      "p50": 0.999516,
+      "p90": 1.0,
+      "p99": 1.0,
+      "max": 1.0,
+      "sum": 737.956627
+     }
+    },
+    "min_256_discard": {
+     "bytes_before_first_output": {
+      "count": 1097,
+      "min": 37,
+      "p50": 809,
+      "p90": 3329504,
+      "p99": 42313754,
+      "max": 135243197,
+      "sum": 2530263569
+     },
+     "share_of_slice": {
+      "count": 1097,
+      "min": 0.000346,
+      "p50": 0.999748,
+      "p90": 1.704545,
+      "p99": 1.872642,
+      "max": 1.894118,
+      "sum": 967.445813
+     }
+    },
+    "min_256_cache_tail": {
+     "bytes_before_first_output": {
+      "count": 1097,
+      "min": 29,
+      "p50": 580,
+      "p90": 3329284,
+      "p99": 42313534,
+      "max": 135242978,
+      "sum": 2530104979
+     },
+     "share_of_slice": {
+      "count": 1097,
+      "min": 0.000211,
+      "p50": 0.999705,
+      "p90": 1.0,
+      "p99": 1.0,
+      "max": 1.0,
+      "sum": 740.470974
+     }
+    },
+    "all_sections_open_256_discard": {
+     "bytes_before_first_output": {
+      "count": 1097,
+      "min": 38,
+      "p50": 1446468,
+      "p90": 4132785,
+      "p99": 47379543,
+      "max": 321659133,
+      "sum": 3800817146
+     },
+     "share_of_slice": {
+      "count": 1097,
+      "min": 1.000001,
+      "p50": 1.000158,
+      "p90": 1.711111,
+      "p99": 1.872642,
+      "max": 1.894118,
+      "sum": 1326.489189
+     }
+    },
+    "requests_before_first_min_demand": {
+     "count": 1097,
+     "min": 2,
+     "p50": 3,
+     "p90": 4,
+     "p99": 4,
+     "max": 4,
+     "sum": 3677
+    },
+    "model": "probe, then whole sections at first demand in apply order (covers first; literals before RLE iff first cover copy_len>0; tail literals if no covers); all-open variant fetches every nonzero section first"
+   }
+  },
+  "C_demux_spool": {
+   "applies_to": "hdiff13 only; mode-0 literals bypass sections",
+   "model": "producer delivers wire-order sections atomically; consumer first-demands sections in apply demand order, a demanded section leaves the spool at once; peak is recorded after each delivery before the drain. Byte-wise consumption would peak between this value and slice_length-header_len.",
+   "peak_spool_bytes": {
+    "count": 1097,
+    "min": 6,
+    "p50": 1337682,
+    "p90": 3967250,
+    "p99": 47347399,
+    "max": 319407579,
+    "sum": 3674394987
+   },
+   "peak_share_of_slice": {
+    "count": 1097,
+    "min": 0.166667,
+    "p50": 0.999247,
+    "p90": 0.999966,
+    "p99": 0.999993,
+    "max": 0.999996,
+    "sum": 919.751702
+   },
+   "peak_is_slice_minus_header_count": 3,
+   "wire_prefix_before_literals_bytes": {
+    "count": 1097,
+    "min": 1,
+    "p50": 416,
+    "p90": 71738,
+    "p99": 1413692,
+    "max": 110576901,
+    "sum": 175661747
+   },
+   "wire_prefix_model": "covers+rle_ctrl+rle_code bytes that must arrive before the first literal byte is available (wire order)"
+  }
+ },
+ "caps": {
+  "plan_order_note": "bundles in first-appearance (manifest) order; greedy_stop halts at the first cap-eligible bundle exceeding the remaining budget",
+  "A_prefetch_all": {
+   "cap_only_no_budget": {
+    "32MiB": {
+     "cap_bytes": 33554432,
+     "bundles": 0,
+     "bundle_fraction": 0.0,
+     "files": 0,
+     "file_fraction": 0.0,
+     "wire_bytes": 0,
+     "wire_fraction": 0.0,
+     "planned_bytes": 0,
+     "planned_fraction": 0.0,
+     "retained_bytes": 0
+    },
+    "64MiB": {
+     "cap_bytes": 67108864,
+     "bundles": 50,
+     "bundle_fraction": 0.5263157894736842,
+     "files": 749,
+     "file_fraction": 0.6363636363636364,
+     "wire_bytes": 2795515282,
+     "wire_fraction": 0.354416581406427,
+     "planned_bytes": 23137391599,
+     "planned_fraction": 0.5416910000905725,
+     "retained_bytes": 2795515282
+    },
+    "128MiB": {
+     "cap_bytes": 134217728,
+     "bundles": 89,
+     "bundle_fraction": 0.9368421052631579,
+     "files": 1157,
+     "file_fraction": 0.9830076465590484,
+     "wire_bytes": 6541518552,
+     "wire_fraction": 0.8293364222812932,
+     "planned_bytes": 39718217444,
+     "planned_fraction": 0.9298801395566587,
+     "retained_bytes": 6541518552
+    },
+    "256MiB": {
+     "cap_bytes": 268435456,
+     "bundles": 93,
+     "bundle_fraction": 0.9789473684210527,
+     "files": 1169,
+     "file_fraction": 0.9932030586236194,
+     "wire_bytes": 7209594132,
+     "wire_fraction": 0.9140353200871096,
+     "planned_bytes": 41597145034,
+     "planned_fraction": 0.97386946138535,
+     "retained_bytes": 7209594132
+    },
+    "512MiB": {
+     "cap_bytes": 536870912,
+     "bundles": 95,
+     "bundle_fraction": 1.0,
+     "files": 1177,
+     "file_fraction": 1.0,
+     "wire_bytes": 7887653763,
+     "wire_fraction": 1.0,
+     "planned_bytes": 42713265672,
+     "planned_fraction": 1.0,
+     "retained_bytes": 7887653763
+    },
+    "none": {
+     "cap_bytes": null,
+     "bundles": 95,
+     "bundle_fraction": 1.0,
+     "files": 1177,
+     "file_fraction": 1.0,
+     "wire_bytes": 7887653763,
+     "wire_fraction": 1.0,
+     "planned_bytes": 42713265672,
+     "planned_fraction": 1.0,
+     "retained_bytes": 7887653763
+    },
+    "quantile_p50": {
+     "cap_bytes": 63902302,
+     "bundles": 48,
+     "bundle_fraction": 0.5052631578947369,
+     "files": 743,
+     "file_fraction": 0.6312659303313509,
+     "wire_bytes": 2665606368,
+     "wire_fraction": 0.33794667566469855,
+     "planned_bytes": 21977037643,
+     "planned_fraction": 0.5145248741167243,
+     "retained_bytes": 2665606368
+    },
+    "quantile_p90": {
+     "cap_bytes": 104849379,
+     "bundles": 86,
+     "bundle_fraction": 0.9052631578947369,
+     "files": 1136,
+     "file_fraction": 0.9651656754460493,
+     "wire_bytes": 6221384261,
+     "wire_fraction": 0.7887496647207992,
+     "planned_bytes": 38736983511,
+     "planned_fraction": 0.9069075590816604,
+     "retained_bytes": 6221384261
+    },
+    "quantile_p99": {
+     "cap_bytes": 356436693,
+     "bundles": 95,
+     "bundle_fraction": 1.0,
+     "files": 1177,
+     "file_fraction": 1.0,
+     "wire_bytes": 7887653763,
+     "wire_fraction": 1.0,
+     "planned_bytes": 42713265672,
+     "planned_fraction": 1.0,
+     "retained_bytes": 7887653763
+    }
+   },
+   "matrix": {
+    "skip_oversize": {
+     "32MiB": {
+      "128MiB": {
+       "bundles": 0,
+       "bundle_fraction": 0.0,
+       "files": 0,
+       "file_fraction": 0.0,
+       "wire_bytes": 0,
+       "wire_fraction": 0.0,
+       "planned_bytes": 0,
+       "planned_fraction": 0.0,
+       "retained_bytes": 0
+      },
+      "256MiB": {
+       "bundles": 0,
+       "bundle_fraction": 0.0,
+       "files": 0,
+       "file_fraction": 0.0,
+       "wire_bytes": 0,
+       "wire_fraction": 0.0,
+       "planned_bytes": 0,
+       "planned_fraction": 0.0,
+       "retained_bytes": 0
+      },
+      "512MiB": {
+       "bundles": 0,
+       "bundle_fraction": 0.0,
+       "files": 0,
+       "file_fraction": 0.0,
+       "wire_bytes": 0,
+       "wire_fraction": 0.0,
+       "planned_bytes": 0,
+       "planned_fraction": 0.0,
+       "retained_bytes": 0
+      },
+      "1024MiB": {
+       "bundles": 0,
+       "bundle_fraction": 0.0,
+       "files": 0,
+       "file_fraction": 0.0,
+       "wire_bytes": 0,
+       "wire_fraction": 0.0,
+       "planned_bytes": 0,
+       "planned_fraction": 0.0,
+       "retained_bytes": 0
+      },
+      "2048MiB": {
+       "bundles": 0,
+       "bundle_fraction": 0.0,
+       "files": 0,
+       "file_fraction": 0.0,
+       "wire_bytes": 0,
+       "wire_fraction": 0.0,
+       "planned_bytes": 0,
+       "planned_fraction": 0.0,
+       "retained_bytes": 0
+      },
+      "none": {
+       "bundles": 0,
+       "bundle_fraction": 0.0,
+       "files": 0,
+       "file_fraction": 0.0,
+       "wire_bytes": 0,
+       "wire_fraction": 0.0,
+       "planned_bytes": 0,
+       "planned_fraction": 0.0,
+       "retained_bytes": 0
+      }
+     },
+     "64MiB": {
+      "128MiB": {
+       "bundles": 2,
+       "bundle_fraction": 0.021052631578947368,
+       "files": 50,
+       "file_fraction": 0.04248088360237893,
+       "wire_bytes": 106567808,
+       "wire_fraction": 0.013510710688125828,
+       "planned_bytes": 107468907,
+       "planned_fraction": 0.002516054563124859,
+       "retained_bytes": 106567808
+      },
+      "256MiB": {
+       "bundles": 5,
+       "bundle_fraction": 0.05263157894736842,
+       "files": 142,
+       "file_fraction": 0.12064570943075616,
+       "wire_bytes": 266592703,
+       "wire_fraction": 0.03379873293254239,
+       "planned_bytes": 269922669,
+       "planned_fraction": 0.006319410720612343,
+       "retained_bytes": 266592703
+      },
+      "512MiB": {
+       "bundles": 10,
+       "bundle_fraction": 0.10526315789473684,
+       "files": 274,
+       "file_fraction": 0.23279524214103653,
+       "wire_bytes": 530020185,
+       "wire_fraction": 0.06719617784014031,
+       "planned_bytes": 2116432018,
+       "planned_fraction": 0.049549758949650934,
+       "retained_bytes": 530020185
+      },
+      "1024MiB": {
+       "bundles": 19,
+       "bundle_fraction": 0.2,
+       "files": 437,
+       "file_fraction": 0.37128292268479185,
+       "wire_bytes": 1031258760,
+       "wire_fraction": 0.13074341128378456,
+       "planned_bytes": 5551060297,
+       "planned_fraction": 0.1299610369206424,
+       "retained_bytes": 1031258760
+      },
+      "2048MiB": {
+       "bundles": 39,
+       "bundle_fraction": 0.4105263157894737,
+       "files": 715,
+       "file_fraction": 0.6074766355140186,
+       "wire_bytes": 2138316491,
+       "wire_fraction": 0.2710966473998359,
+       "planned_bytes": 16554533007,
+       "planned_fraction": 0.3875735733747013,
+       "retained_bytes": 2138316491
+      },
+      "none": {
+       "bundles": 50,
+       "bundle_fraction": 0.5263157894736842,
+       "files": 749,
+       "file_fraction": 0.6363636363636364,
+       "wire_bytes": 2795515282,
+       "wire_fraction": 0.354416581406427,
+       "planned_bytes": 23137391599,
+       "planned_fraction": 0.5416910000905725,
+       "retained_bytes": 2795515282
+      }
+     },
+     "128MiB": {
+      "128MiB": {
+       "bundles": 2,
+       "bundle_fraction": 0.021052631578947368,
+       "files": 50,
+       "file_fraction": 0.04248088360237893,
+       "wire_bytes": 106567808,
+       "wire_fraction": 0.013510710688125828,
+       "planned_bytes": 107468907,
+       "planned_fraction": 0.002516054563124859,
+       "retained_bytes": 106567808
+      },
+      "256MiB": {
+       "bundles": 4,
+       "bundle_fraction": 0.042105263157894736,
+       "files": 88,
+       "file_fraction": 0.07476635514018691,
+       "wire_bytes": 265047587,
+       "wire_fraction": 0.03360284248825743,
+       "planned_bytes": 405288827,
+       "planned_fraction": 0.009488593780495708,
+       "retained_bytes": 265047587
+      },
+      "512MiB": {
+       "bundles": 7,
+       "bundle_fraction": 0.07368421052631578,
+       "files": 175,
+       "file_fraction": 0.14868309260832624,
+       "wire_bytes": 516429502,
+       "wire_fraction": 0.06547314543933284,
+       "planned_bytes": 2464782930,
+       "planned_fraction": 0.05770532623113735,
+       "retained_bytes": 516429502
+      },
+      "1024MiB": {
+       "bundles": 15,
+       "bundle_fraction": 0.15789473684210525,
+       "files": 315,
+       "file_fraction": 0.2676295666949873,
+       "wire_bytes": 1070790067,
+       "wire_fraction": 0.1357552067032839,
+       "planned_bytes": 4810398769,
+       "planned_fraction": 0.11262072083037612,
+       "retained_bytes": 1070790067
+      },
+      "2048MiB": {
+       "bundles": 29,
+       "bundle_fraction": 0.30526315789473685,
+       "files": 594,
+       "file_fraction": 0.5046728971962616,
+       "wire_bytes": 2146400378,
+       "wire_fraction": 0.27212152593062544,
+       "planned_bytes": 13662579296,
+       "planned_fraction": 0.31986735458057675,
+       "retained_bytes": 2146400378
+      },
+      "none": {
+       "bundles": 89,
+       "bundle_fraction": 0.9368421052631579,
+       "files": 1157,
+       "file_fraction": 0.9830076465590484,
+       "wire_bytes": 6541518552,
+       "wire_fraction": 0.8293364222812932,
+       "planned_bytes": 39718217444,
+       "planned_fraction": 0.9298801395566587,
+       "retained_bytes": 6541518552
+      }
+     },
+     "256MiB": {
+      "128MiB": {
+       "bundles": 2,
+       "bundle_fraction": 0.021052631578947368,
+       "files": 50,
+       "file_fraction": 0.04248088360237893,
+       "wire_bytes": 106567808,
+       "wire_fraction": 0.013510710688125828,
+       "planned_bytes": 107468907,
+       "planned_fraction": 0.002516054563124859,
+       "retained_bytes": 106567808
+      },
+      "256MiB": {
+       "bundles": 4,
+       "bundle_fraction": 0.042105263157894736,
+       "files": 88,
+       "file_fraction": 0.07476635514018691,
+       "wire_bytes": 265047587,
+       "wire_fraction": 0.03360284248825743,
+       "planned_bytes": 405288827,
+       "planned_fraction": 0.009488593780495708,
+       "retained_bytes": 265047587
+      },
+      "512MiB": {
+       "bundles": 7,
+       "bundle_fraction": 0.07368421052631578,
+       "files": 175,
+       "file_fraction": 0.14868309260832624,
+       "wire_bytes": 516429502,
+       "wire_fraction": 0.06547314543933284,
+       "planned_bytes": 2464782930,
+       "planned_fraction": 0.05770532623113735,
+       "retained_bytes": 516429502
+      },
+      "1024MiB": {
+       "bundles": 13,
+       "bundle_fraction": 0.1368421052631579,
+       "files": 261,
+       "file_fraction": 0.221750212404418,
+       "wire_bytes": 1050480461,
+       "wire_fraction": 0.1331803464710473,
+       "planned_bytes": 4765101374,
+       "planned_fraction": 0.1115602213745901,
+       "retained_bytes": 1050480461
+      },
+      "2048MiB": {
+       "bundles": 27,
+       "bundle_fraction": 0.28421052631578947,
+       "files": 527,
+       "file_fraction": 0.44774851316907394,
+       "wire_bytes": 2107269596,
+       "wire_fraction": 0.26716050923595797,
+       "planned_bytes": 9916847241,
+       "planned_fraction": 0.23217253668105342,
+       "retained_bytes": 2107269596
+      },
+      "none": {
+       "bundles": 93,
+       "bundle_fraction": 0.9789473684210527,
+       "files": 1169,
+       "file_fraction": 0.9932030586236194,
+       "wire_bytes": 7209594132,
+       "wire_fraction": 0.9140353200871096,
+       "planned_bytes": 41597145034,
+       "planned_fraction": 0.97386946138535,
+       "retained_bytes": 7209594132
+      }
+     },
+     "512MiB": {
+      "128MiB": {
+       "bundles": 2,
+       "bundle_fraction": 0.021052631578947368,
+       "files": 50,
+       "file_fraction": 0.04248088360237893,
+       "wire_bytes": 106567808,
+       "wire_fraction": 0.013510710688125828,
+       "planned_bytes": 107468907,
+       "planned_fraction": 0.002516054563124859,
+       "retained_bytes": 106567808
+      },
+      "256MiB": {
+       "bundles": 4,
+       "bundle_fraction": 0.042105263157894736,
+       "files": 88,
+       "file_fraction": 0.07476635514018691,
+       "wire_bytes": 265047587,
+       "wire_fraction": 0.03360284248825743,
+       "planned_bytes": 405288827,
+       "planned_fraction": 0.009488593780495708,
+       "retained_bytes": 265047587
+      },
+      "512MiB": {
+       "bundles": 7,
+       "bundle_fraction": 0.07368421052631578,
+       "files": 175,
+       "file_fraction": 0.14868309260832624,
+       "wire_bytes": 516429502,
+       "wire_fraction": 0.06547314543933284,
+       "planned_bytes": 2464782930,
+       "planned_fraction": 0.05770532623113735,
+       "retained_bytes": 516429502
+      },
+      "1024MiB": {
+       "bundles": 13,
+       "bundle_fraction": 0.1368421052631579,
+       "files": 261,
+       "file_fraction": 0.221750212404418,
+       "wire_bytes": 1050480461,
+       "wire_fraction": 0.1331803464710473,
+       "planned_bytes": 4765101374,
+       "planned_fraction": 0.1115602213745901,
+       "retained_bytes": 1050480461
+      },
+      "2048MiB": {
+       "bundles": 27,
+       "bundle_fraction": 0.28421052631578947,
+       "files": 527,
+       "file_fraction": 0.44774851316907394,
+       "wire_bytes": 2107269596,
+       "wire_fraction": 0.26716050923595797,
+       "planned_bytes": 9916847241,
+       "planned_fraction": 0.23217253668105342,
+       "retained_bytes": 2107269596
+      },
+      "none": {
+       "bundles": 95,
+       "bundle_fraction": 1.0,
+       "files": 1177,
+       "file_fraction": 1.0,
+       "wire_bytes": 7887653763,
+       "wire_fraction": 1.0,
+       "planned_bytes": 42713265672,
+       "planned_fraction": 1.0,
+       "retained_bytes": 7887653763
+      }
+     },
+     "none": {
+      "128MiB": {
+       "bundles": 2,
+       "bundle_fraction": 0.021052631578947368,
+       "files": 50,
+       "file_fraction": 0.04248088360237893,
+       "wire_bytes": 106567808,
+       "wire_fraction": 0.013510710688125828,
+       "planned_bytes": 107468907,
+       "planned_fraction": 0.002516054563124859,
+       "retained_bytes": 106567808
+      },
+      "256MiB": {
+       "bundles": 4,
+       "bundle_fraction": 0.042105263157894736,
+       "files": 88,
+       "file_fraction": 0.07476635514018691,
+       "wire_bytes": 265047587,
+       "wire_fraction": 0.03360284248825743,
+       "planned_bytes": 405288827,
+       "planned_fraction": 0.009488593780495708,
+       "retained_bytes": 265047587
+      },
+      "512MiB": {
+       "bundles": 7,
+       "bundle_fraction": 0.07368421052631578,
+       "files": 175,
+       "file_fraction": 0.14868309260832624,
+       "wire_bytes": 516429502,
+       "wire_fraction": 0.06547314543933284,
+       "planned_bytes": 2464782930,
+       "planned_fraction": 0.05770532623113735,
+       "retained_bytes": 516429502
+      },
+      "1024MiB": {
+       "bundles": 13,
+       "bundle_fraction": 0.1368421052631579,
+       "files": 261,
+       "file_fraction": 0.221750212404418,
+       "wire_bytes": 1050480461,
+       "wire_fraction": 0.1331803464710473,
+       "planned_bytes": 4765101374,
+       "planned_fraction": 0.1115602213745901,
+       "retained_bytes": 1050480461
+      },
+      "2048MiB": {
+       "bundles": 27,
+       "bundle_fraction": 0.28421052631578947,
+       "files": 527,
+       "file_fraction": 0.44774851316907394,
+       "wire_bytes": 2107269596,
+       "wire_fraction": 0.26716050923595797,
+       "planned_bytes": 9916847241,
+       "planned_fraction": 0.23217253668105342,
+       "retained_bytes": 2107269596
+      },
+      "none": {
+       "bundles": 95,
+       "bundle_fraction": 1.0,
+       "files": 1177,
+       "file_fraction": 1.0,
+       "wire_bytes": 7887653763,
+       "wire_fraction": 1.0,
+       "planned_bytes": 42713265672,
+       "planned_fraction": 1.0,
+       "retained_bytes": 7887653763
+      }
+     },
+     "quantile_p50": {
+      "128MiB": {
+       "bundles": 2,
+       "bundle_fraction": 0.021052631578947368,
+       "files": 50,
+       "file_fraction": 0.04248088360237893,
+       "wire_bytes": 106567808,
+       "wire_fraction": 0.013510710688125828,
+       "planned_bytes": 107468907,
+       "planned_fraction": 0.002516054563124859,
+       "retained_bytes": 106567808
+      },
+      "256MiB": {
+       "bundles": 5,
+       "bundle_fraction": 0.05263157894736842,
+       "files": 142,
+       "file_fraction": 0.12064570943075616,
+       "wire_bytes": 266592703,
+       "wire_fraction": 0.03379873293254239,
+       "planned_bytes": 269922669,
+       "planned_fraction": 0.006319410720612343,
+       "retained_bytes": 266592703
+      },
+      "512MiB": {
+       "bundles": 10,
+       "bundle_fraction": 0.10526315789473684,
+       "files": 274,
+       "file_fraction": 0.23279524214103653,
+       "wire_bytes": 530020185,
+       "wire_fraction": 0.06719617784014031,
+       "planned_bytes": 2116432018,
+       "planned_fraction": 0.049549758949650934,
+       "retained_bytes": 530020185
+      },
+      "1024MiB": {
+       "bundles": 19,
+       "bundle_fraction": 0.2,
+       "files": 437,
+       "file_fraction": 0.37128292268479185,
+       "wire_bytes": 1031258760,
+       "wire_fraction": 0.13074341128378456,
+       "planned_bytes": 5551060297,
+       "planned_fraction": 0.1299610369206424,
+       "retained_bytes": 1031258760
+      },
+      "2048MiB": {
+       "bundles": 39,
+       "bundle_fraction": 0.4105263157894737,
+       "files": 715,
+       "file_fraction": 0.6074766355140186,
+       "wire_bytes": 2138316491,
+       "wire_fraction": 0.2710966473998359,
+       "planned_bytes": 16554533007,
+       "planned_fraction": 0.3875735733747013,
+       "retained_bytes": 2138316491
+      },
+      "none": {
+       "bundles": 48,
+       "bundle_fraction": 0.5052631578947369,
+       "files": 743,
+       "file_fraction": 0.6312659303313509,
+       "wire_bytes": 2665606368,
+       "wire_fraction": 0.33794667566469855,
+       "planned_bytes": 21977037643,
+       "planned_fraction": 0.5145248741167243,
+       "retained_bytes": 2665606368
+      }
+     },
+     "quantile_p90": {
+      "128MiB": {
+       "bundles": 2,
+       "bundle_fraction": 0.021052631578947368,
+       "files": 50,
+       "file_fraction": 0.04248088360237893,
+       "wire_bytes": 106567808,
+       "wire_fraction": 0.013510710688125828,
+       "planned_bytes": 107468907,
+       "planned_fraction": 0.002516054563124859,
+       "retained_bytes": 106567808
+      },
+      "256MiB": {
+       "bundles": 4,
+       "bundle_fraction": 0.042105263157894736,
+       "files": 88,
+       "file_fraction": 0.07476635514018691,
+       "wire_bytes": 265047587,
+       "wire_fraction": 0.03360284248825743,
+       "planned_bytes": 405288827,
+       "planned_fraction": 0.009488593780495708,
+       "retained_bytes": 265047587
+      },
+      "512MiB": {
+       "bundles": 7,
+       "bundle_fraction": 0.07368421052631578,
+       "files": 175,
+       "file_fraction": 0.14868309260832624,
+       "wire_bytes": 516429502,
+       "wire_fraction": 0.06547314543933284,
+       "planned_bytes": 2464782930,
+       "planned_fraction": 0.05770532623113735,
+       "retained_bytes": 516429502
+      },
+      "1024MiB": {
+       "bundles": 15,
+       "bundle_fraction": 0.15789473684210525,
+       "files": 315,
+       "file_fraction": 0.2676295666949873,
+       "wire_bytes": 1070790067,
+       "wire_fraction": 0.1357552067032839,
+       "planned_bytes": 4810398769,
+       "planned_fraction": 0.11262072083037612,
+       "retained_bytes": 1070790067
+      },
+      "2048MiB": {
+       "bundles": 29,
+       "bundle_fraction": 0.30526315789473685,
+       "files": 594,
+       "file_fraction": 0.5046728971962616,
+       "wire_bytes": 2146400378,
+       "wire_fraction": 0.27212152593062544,
+       "planned_bytes": 13662579296,
+       "planned_fraction": 0.31986735458057675,
+       "retained_bytes": 2146400378
+      },
+      "none": {
+       "bundles": 86,
+       "bundle_fraction": 0.9052631578947369,
+       "files": 1136,
+       "file_fraction": 0.9651656754460493,
+       "wire_bytes": 6221384261,
+       "wire_fraction": 0.7887496647207992,
+       "planned_bytes": 38736983511,
+       "planned_fraction": 0.9069075590816604,
+       "retained_bytes": 6221384261
+      }
+     },
+     "quantile_p99": {
+      "128MiB": {
+       "bundles": 2,
+       "bundle_fraction": 0.021052631578947368,
+       "files": 50,
+       "file_fraction": 0.04248088360237893,
+       "wire_bytes": 106567808,
+       "wire_fraction": 0.013510710688125828,
+       "planned_bytes": 107468907,
+       "planned_fraction": 0.002516054563124859,
+       "retained_bytes": 106567808
+      },
+      "256MiB": {
+       "bundles": 4,
+       "bundle_fraction": 0.042105263157894736,
+       "files": 88,
+       "file_fraction": 0.07476635514018691,
+       "wire_bytes": 265047587,
+       "wire_fraction": 0.03360284248825743,
+       "planned_bytes": 405288827,
+       "planned_fraction": 0.009488593780495708,
+       "retained_bytes": 265047587
+      },
+      "512MiB": {
+       "bundles": 7,
+       "bundle_fraction": 0.07368421052631578,
+       "files": 175,
+       "file_fraction": 0.14868309260832624,
+       "wire_bytes": 516429502,
+       "wire_fraction": 0.06547314543933284,
+       "planned_bytes": 2464782930,
+       "planned_fraction": 0.05770532623113735,
+       "retained_bytes": 516429502
+      },
+      "1024MiB": {
+       "bundles": 13,
+       "bundle_fraction": 0.1368421052631579,
+       "files": 261,
+       "file_fraction": 0.221750212404418,
+       "wire_bytes": 1050480461,
+       "wire_fraction": 0.1331803464710473,
+       "planned_bytes": 4765101374,
+       "planned_fraction": 0.1115602213745901,
+       "retained_bytes": 1050480461
+      },
+      "2048MiB": {
+       "bundles": 27,
+       "bundle_fraction": 0.28421052631578947,
+       "files": 527,
+       "file_fraction": 0.44774851316907394,
+       "wire_bytes": 2107269596,
+       "wire_fraction": 0.26716050923595797,
+       "planned_bytes": 9916847241,
+       "planned_fraction": 0.23217253668105342,
+       "retained_bytes": 2107269596
+      },
+      "none": {
+       "bundles": 95,
+       "bundle_fraction": 1.0,
+       "files": 1177,
+       "file_fraction": 1.0,
+       "wire_bytes": 7887653763,
+       "wire_fraction": 1.0,
+       "planned_bytes": 42713265672,
+       "planned_fraction": 1.0,
+       "retained_bytes": 7887653763
+      }
+     }
+    },
+    "greedy_stop": {
+     "32MiB": {
+      "128MiB": {
+       "bundles": 0,
+       "bundle_fraction": 0.0,
+       "files": 0,
+       "file_fraction": 0.0,
+       "wire_bytes": 0,
+       "wire_fraction": 0.0,
+       "planned_bytes": 0,
+       "planned_fraction": 0.0,
+       "retained_bytes": 0
+      },
+      "256MiB": {
+       "bundles": 0,
+       "bundle_fraction": 0.0,
+       "files": 0,
+       "file_fraction": 0.0,
+       "wire_bytes": 0,
+       "wire_fraction": 0.0,
+       "planned_bytes": 0,
+       "planned_fraction": 0.0,
+       "retained_bytes": 0
+      },
+      "512MiB": {
+       "bundles": 0,
+       "bundle_fraction": 0.0,
+       "files": 0,
+       "file_fraction": 0.0,
+       "wire_bytes": 0,
+       "wire_fraction": 0.0,
+       "planned_bytes": 0,
+       "planned_fraction": 0.0,
+       "retained_bytes": 0
+      },
+      "1024MiB": {
+       "bundles": 0,
+       "bundle_fraction": 0.0,
+       "files": 0,
+       "file_fraction": 0.0,
+       "wire_bytes": 0,
+       "wire_fraction": 0.0,
+       "planned_bytes": 0,
+       "planned_fraction": 0.0,
+       "retained_bytes": 0
+      },
+      "2048MiB": {
+       "bundles": 0,
+       "bundle_fraction": 0.0,
+       "files": 0,
+       "file_fraction": 0.0,
+       "wire_bytes": 0,
+       "wire_fraction": 0.0,
+       "planned_bytes": 0,
+       "planned_fraction": 0.0,
+       "retained_bytes": 0
+      },
+      "none": {
+       "bundles": 0,
+       "bundle_fraction": 0.0,
+       "files": 0,
+       "file_fraction": 0.0,
+       "wire_bytes": 0,
+       "wire_fraction": 0.0,
+       "planned_bytes": 0,
+       "planned_fraction": 0.0,
+       "retained_bytes": 0
+      }
+     },
+     "64MiB": {
+      "128MiB": {
+       "bundles": 2,
+       "bundle_fraction": 0.021052631578947368,
+       "files": 50,
+       "file_fraction": 0.04248088360237893,
+       "wire_bytes": 106567808,
+       "wire_fraction": 0.013510710688125828,
+       "planned_bytes": 107468907,
+       "planned_fraction": 0.002516054563124859,
+       "retained_bytes": 106567808
+      },
+      "256MiB": {
+       "bundles": 5,
+       "bundle_fraction": 0.05263157894736842,
+       "files": 142,
+       "file_fraction": 0.12064570943075616,
+       "wire_bytes": 266592703,
+       "wire_fraction": 0.03379873293254239,
+       "planned_bytes": 269922669,
+       "planned_fraction": 0.006319410720612343,
+       "retained_bytes": 266592703
+      },
+      "512MiB": {
+       "bundles": 9,
+       "bundle_fraction": 0.09473684210526316,
+       "files": 249,
+       "file_fraction": 0.21155480033984708,
+       "wire_bytes": 485530205,
+       "wire_fraction": 0.061555719810821516,
+       "planned_bytes": 1902205614,
+       "planned_fraction": 0.04453430530475595,
+       "retained_bytes": 485530205
+      },
+      "1024MiB": {
+       "bundles": 19,
+       "bundle_fraction": 0.2,
+       "files": 437,
+       "file_fraction": 0.37128292268479185,
+       "wire_bytes": 1031258760,
+       "wire_fraction": 0.13074341128378456,
+       "planned_bytes": 5551060297,
+       "planned_fraction": 0.1299610369206424,
+       "retained_bytes": 1031258760
+      },
+      "2048MiB": {
+       "bundles": 39,
+       "bundle_fraction": 0.4105263157894737,
+       "files": 715,
+       "file_fraction": 0.6074766355140186,
+       "wire_bytes": 2138316491,
+       "wire_fraction": 0.2710966473998359,
+       "planned_bytes": 16554533007,
+       "planned_fraction": 0.3875735733747013,
+       "retained_bytes": 2138316491
+      },
+      "none": {
+       "bundles": 50,
+       "bundle_fraction": 0.5263157894736842,
+       "files": 749,
+       "file_fraction": 0.6363636363636364,
+       "wire_bytes": 2795515282,
+       "wire_fraction": 0.354416581406427,
+       "planned_bytes": 23137391599,
+       "planned_fraction": 0.5416910000905725,
+       "retained_bytes": 2795515282
+      }
+     },
+     "128MiB": {
+      "128MiB": {
+       "bundles": 1,
+       "bundle_fraction": 0.010526315789473684,
+       "files": 26,
+       "file_fraction": 0.022090059473237042,
+       "wire_bytes": 53658900,
+       "wire_fraction": 0.006802897491736669,
+       "planned_bytes": 54537887,
+       "planned_fraction": 0.0012768372106877195,
+       "retained_bytes": 53658900
+      },
+      "256MiB": {
+       "bundles": 3,
+       "bundle_fraction": 0.031578947368421054,
+       "files": 56,
+       "file_fraction": 0.0475785896346644,
+       "wire_bytes": 211417187,
+       "wire_fraction": 0.026803558238285213,
+       "planned_bytes": 350854532,
+       "planned_fraction": 0.00821418185849454,
+       "retained_bytes": 211417187
+      },
+      "512MiB": {
+       "bundles": 6,
+       "bundle_fraction": 0.06315789473684211,
+       "files": 141,
+       "file_fraction": 0.11979609175870858,
+       "wire_bytes": 463730612,
+       "wire_fraction": 0.058791958411676545,
+       "planned_bytes": 2411260488,
+       "planned_fraction": 0.056452262548041685,
+       "retained_bytes": 463730612
+      },
+      "1024MiB": {
+       "bundles": 14,
+       "bundle_fraction": 0.14736842105263157,
+       "files": 292,
+       "file_fraction": 0.24808836023789294,
+       "wire_bytes": 1017929219,
+       "wire_fraction": 0.1290534865735333,
+       "planned_bytes": 4756599443,
+       "planned_fraction": 0.11136117475836349,
+       "retained_bytes": 1017929219
+      },
+      "2048MiB": {
+       "bundles": 29,
+       "bundle_fraction": 0.30526315789473685,
+       "files": 594,
+       "file_fraction": 0.5046728971962616,
+       "wire_bytes": 2146400378,
+       "wire_fraction": 0.27212152593062544,
+       "planned_bytes": 13662579296,
+       "planned_fraction": 0.31986735458057675,
+       "retained_bytes": 2146400378
+      },
+      "none": {
+       "bundles": 89,
+       "bundle_fraction": 0.9368421052631579,
+       "files": 1157,
+       "file_fraction": 0.9830076465590484,
+       "wire_bytes": 6541518552,
+       "wire_fraction": 0.8293364222812932,
+       "planned_bytes": 39718217444,
+       "planned_fraction": 0.9298801395566587,
+       "retained_bytes": 6541518552
+      }
+     },
+     "256MiB": {
+      "128MiB": {
+       "bundles": 1,
+       "bundle_fraction": 0.010526315789473684,
+       "files": 26,
+       "file_fraction": 0.022090059473237042,
+       "wire_bytes": 53658900,
+       "wire_fraction": 0.006802897491736669,
+       "planned_bytes": 54537887,
+       "planned_fraction": 0.0012768372106877195,
+       "retained_bytes": 53658900
+      },
+      "256MiB": {
+       "bundles": 3,
+       "bundle_fraction": 0.031578947368421054,
+       "files": 56,
+       "file_fraction": 0.0475785896346644,
+       "wire_bytes": 211417187,
+       "wire_fraction": 0.026803558238285213,
+       "planned_bytes": 350854532,
+       "planned_fraction": 0.00821418185849454,
+       "retained_bytes": 211417187
+      },
+      "512MiB": {
+       "bundles": 6,
+       "bundle_fraction": 0.06315789473684211,
+       "files": 141,
+       "file_fraction": 0.11979609175870858,
+       "wire_bytes": 463730612,
+       "wire_fraction": 0.058791958411676545,
+       "planned_bytes": 2411260488,
+       "planned_fraction": 0.056452262548041685,
+       "retained_bytes": 463730612
+      },
+      "1024MiB": {
+       "bundles": 13,
+       "bundle_fraction": 0.1368421052631579,
+       "files": 261,
+       "file_fraction": 0.221750212404418,
+       "wire_bytes": 1050480461,
+       "wire_fraction": 0.1331803464710473,
+       "planned_bytes": 4765101374,
+       "planned_fraction": 0.1115602213745901,
+       "retained_bytes": 1050480461
+      },
+      "2048MiB": {
+       "bundles": 27,
+       "bundle_fraction": 0.28421052631578947,
+       "files": 527,
+       "file_fraction": 0.44774851316907394,
+       "wire_bytes": 2107269596,
+       "wire_fraction": 0.26716050923595797,
+       "planned_bytes": 9916847241,
+       "planned_fraction": 0.23217253668105342,
+       "retained_bytes": 2107269596
+      },
+      "none": {
+       "bundles": 93,
+       "bundle_fraction": 0.9789473684210527,
+       "files": 1169,
+       "file_fraction": 0.9932030586236194,
+       "wire_bytes": 7209594132,
+       "wire_fraction": 0.9140353200871096,
+       "planned_bytes": 41597145034,
+       "planned_fraction": 0.97386946138535,
+       "retained_bytes": 7209594132
+      }
+     },
+     "512MiB": {
+      "128MiB": {
+       "bundles": 1,
+       "bundle_fraction": 0.010526315789473684,
+       "files": 26,
+       "file_fraction": 0.022090059473237042,
+       "wire_bytes": 53658900,
+       "wire_fraction": 0.006802897491736669,
+       "planned_bytes": 54537887,
+       "planned_fraction": 0.0012768372106877195,
+       "retained_bytes": 53658900
+      },
+      "256MiB": {
+       "bundles": 3,
+       "bundle_fraction": 0.031578947368421054,
+       "files": 56,
+       "file_fraction": 0.0475785896346644,
+       "wire_bytes": 211417187,
+       "wire_fraction": 0.026803558238285213,
+       "planned_bytes": 350854532,
+       "planned_fraction": 0.00821418185849454,
+       "retained_bytes": 211417187
+      },
+      "512MiB": {
+       "bundles": 6,
+       "bundle_fraction": 0.06315789473684211,
+       "files": 141,
+       "file_fraction": 0.11979609175870858,
+       "wire_bytes": 463730612,
+       "wire_fraction": 0.058791958411676545,
+       "planned_bytes": 2411260488,
+       "planned_fraction": 0.056452262548041685,
+       "retained_bytes": 463730612
+      },
+      "1024MiB": {
+       "bundles": 13,
+       "bundle_fraction": 0.1368421052631579,
+       "files": 261,
+       "file_fraction": 0.221750212404418,
+       "wire_bytes": 1050480461,
+       "wire_fraction": 0.1331803464710473,
+       "planned_bytes": 4765101374,
+       "planned_fraction": 0.1115602213745901,
+       "retained_bytes": 1050480461
+      },
+      "2048MiB": {
+       "bundles": 27,
+       "bundle_fraction": 0.28421052631578947,
+       "files": 527,
+       "file_fraction": 0.44774851316907394,
+       "wire_bytes": 2107269596,
+       "wire_fraction": 0.26716050923595797,
+       "planned_bytes": 9916847241,
+       "planned_fraction": 0.23217253668105342,
+       "retained_bytes": 2107269596
+      },
+      "none": {
+       "bundles": 95,
+       "bundle_fraction": 1.0,
+       "files": 1177,
+       "file_fraction": 1.0,
+       "wire_bytes": 7887653763,
+       "wire_fraction": 1.0,
+       "planned_bytes": 42713265672,
+       "planned_fraction": 1.0,
+       "retained_bytes": 7887653763
+      }
+     },
+     "none": {
+      "128MiB": {
+       "bundles": 1,
+       "bundle_fraction": 0.010526315789473684,
+       "files": 26,
+       "file_fraction": 0.022090059473237042,
+       "wire_bytes": 53658900,
+       "wire_fraction": 0.006802897491736669,
+       "planned_bytes": 54537887,
+       "planned_fraction": 0.0012768372106877195,
+       "retained_bytes": 53658900
+      },
+      "256MiB": {
+       "bundles": 3,
+       "bundle_fraction": 0.031578947368421054,
+       "files": 56,
+       "file_fraction": 0.0475785896346644,
+       "wire_bytes": 211417187,
+       "wire_fraction": 0.026803558238285213,
+       "planned_bytes": 350854532,
+       "planned_fraction": 0.00821418185849454,
+       "retained_bytes": 211417187
+      },
+      "512MiB": {
+       "bundles": 6,
+       "bundle_fraction": 0.06315789473684211,
+       "files": 141,
+       "file_fraction": 0.11979609175870858,
+       "wire_bytes": 463730612,
+       "wire_fraction": 0.058791958411676545,
+       "planned_bytes": 2411260488,
+       "planned_fraction": 0.056452262548041685,
+       "retained_bytes": 463730612
+      },
+      "1024MiB": {
+       "bundles": 13,
+       "bundle_fraction": 0.1368421052631579,
+       "files": 261,
+       "file_fraction": 0.221750212404418,
+       "wire_bytes": 1050480461,
+       "wire_fraction": 0.1331803464710473,
+       "planned_bytes": 4765101374,
+       "planned_fraction": 0.1115602213745901,
+       "retained_bytes": 1050480461
+      },
+      "2048MiB": {
+       "bundles": 27,
+       "bundle_fraction": 0.28421052631578947,
+       "files": 527,
+       "file_fraction": 0.44774851316907394,
+       "wire_bytes": 2107269596,
+       "wire_fraction": 0.26716050923595797,
+       "planned_bytes": 9916847241,
+       "planned_fraction": 0.23217253668105342,
+       "retained_bytes": 2107269596
+      },
+      "none": {
+       "bundles": 95,
+       "bundle_fraction": 1.0,
+       "files": 1177,
+       "file_fraction": 1.0,
+       "wire_bytes": 7887653763,
+       "wire_fraction": 1.0,
+       "planned_bytes": 42713265672,
+       "planned_fraction": 1.0,
+       "retained_bytes": 7887653763
+      }
+     },
+     "quantile_p50": {
+      "128MiB": {
+       "bundles": 2,
+       "bundle_fraction": 0.021052631578947368,
+       "files": 50,
+       "file_fraction": 0.04248088360237893,
+       "wire_bytes": 106567808,
+       "wire_fraction": 0.013510710688125828,
+       "planned_bytes": 107468907,
+       "planned_fraction": 0.002516054563124859,
+       "retained_bytes": 106567808
+      },
+      "256MiB": {
+       "bundles": 5,
+       "bundle_fraction": 0.05263157894736842,
+       "files": 142,
+       "file_fraction": 0.12064570943075616,
+       "wire_bytes": 266592703,
+       "wire_fraction": 0.03379873293254239,
+       "planned_bytes": 269922669,
+       "planned_fraction": 0.006319410720612343,
+       "retained_bytes": 266592703
+      },
+      "512MiB": {
+       "bundles": 9,
+       "bundle_fraction": 0.09473684210526316,
+       "files": 249,
+       "file_fraction": 0.21155480033984708,
+       "wire_bytes": 485530205,
+       "wire_fraction": 0.061555719810821516,
+       "planned_bytes": 1902205614,
+       "planned_fraction": 0.04453430530475595,
+       "retained_bytes": 485530205
+      },
+      "1024MiB": {
+       "bundles": 19,
+       "bundle_fraction": 0.2,
+       "files": 437,
+       "file_fraction": 0.37128292268479185,
+       "wire_bytes": 1031258760,
+       "wire_fraction": 0.13074341128378456,
+       "planned_bytes": 5551060297,
+       "planned_fraction": 0.1299610369206424,
+       "retained_bytes": 1031258760
+      },
+      "2048MiB": {
+       "bundles": 39,
+       "bundle_fraction": 0.4105263157894737,
+       "files": 715,
+       "file_fraction": 0.6074766355140186,
+       "wire_bytes": 2138316491,
+       "wire_fraction": 0.2710966473998359,
+       "planned_bytes": 16554533007,
+       "planned_fraction": 0.3875735733747013,
+       "retained_bytes": 2138316491
+      },
+      "none": {
+       "bundles": 48,
+       "bundle_fraction": 0.5052631578947369,
+       "files": 743,
+       "file_fraction": 0.6312659303313509,
+       "wire_bytes": 2665606368,
+       "wire_fraction": 0.33794667566469855,
+       "planned_bytes": 21977037643,
+       "planned_fraction": 0.5145248741167243,
+       "retained_bytes": 2665606368
+      }
+     },
+     "quantile_p90": {
+      "128MiB": {
+       "bundles": 1,
+       "bundle_fraction": 0.010526315789473684,
+       "files": 26,
+       "file_fraction": 0.022090059473237042,
+       "wire_bytes": 53658900,
+       "wire_fraction": 0.006802897491736669,
+       "planned_bytes": 54537887,
+       "planned_fraction": 0.0012768372106877195,
+       "retained_bytes": 53658900
+      },
+      "256MiB": {
+       "bundles": 3,
+       "bundle_fraction": 0.031578947368421054,
+       "files": 56,
+       "file_fraction": 0.0475785896346644,
+       "wire_bytes": 211417187,
+       "wire_fraction": 0.026803558238285213,
+       "planned_bytes": 350854532,
+       "planned_fraction": 0.00821418185849454,
+       "retained_bytes": 211417187
+      },
+      "512MiB": {
+       "bundles": 6,
+       "bundle_fraction": 0.06315789473684211,
+       "files": 141,
+       "file_fraction": 0.11979609175870858,
+       "wire_bytes": 463730612,
+       "wire_fraction": 0.058791958411676545,
+       "planned_bytes": 2411260488,
+       "planned_fraction": 0.056452262548041685,
+       "retained_bytes": 463730612
+      },
+      "1024MiB": {
+       "bundles": 14,
+       "bundle_fraction": 0.14736842105263157,
+       "files": 292,
+       "file_fraction": 0.24808836023789294,
+       "wire_bytes": 1017929219,
+       "wire_fraction": 0.1290534865735333,
+       "planned_bytes": 4756599443,
+       "planned_fraction": 0.11136117475836349,
+       "retained_bytes": 1017929219
+      },
+      "2048MiB": {
+       "bundles": 29,
+       "bundle_fraction": 0.30526315789473685,
+       "files": 594,
+       "file_fraction": 0.5046728971962616,
+       "wire_bytes": 2146400378,
+       "wire_fraction": 0.27212152593062544,
+       "planned_bytes": 13662579296,
+       "planned_fraction": 0.31986735458057675,
+       "retained_bytes": 2146400378
+      },
+      "none": {
+       "bundles": 86,
+       "bundle_fraction": 0.9052631578947369,
+       "files": 1136,
+       "file_fraction": 0.9651656754460493,
+       "wire_bytes": 6221384261,
+       "wire_fraction": 0.7887496647207992,
+       "planned_bytes": 38736983511,
+       "planned_fraction": 0.9069075590816604,
+       "retained_bytes": 6221384261
+      }
+     },
+     "quantile_p99": {
+      "128MiB": {
+       "bundles": 1,
+       "bundle_fraction": 0.010526315789473684,
+       "files": 26,
+       "file_fraction": 0.022090059473237042,
+       "wire_bytes": 53658900,
+       "wire_fraction": 0.006802897491736669,
+       "planned_bytes": 54537887,
+       "planned_fraction": 0.0012768372106877195,
+       "retained_bytes": 53658900
+      },
+      "256MiB": {
+       "bundles": 3,
+       "bundle_fraction": 0.031578947368421054,
+       "files": 56,
+       "file_fraction": 0.0475785896346644,
+       "wire_bytes": 211417187,
+       "wire_fraction": 0.026803558238285213,
+       "planned_bytes": 350854532,
+       "planned_fraction": 0.00821418185849454,
+       "retained_bytes": 211417187
+      },
+      "512MiB": {
+       "bundles": 6,
+       "bundle_fraction": 0.06315789473684211,
+       "files": 141,
+       "file_fraction": 0.11979609175870858,
+       "wire_bytes": 463730612,
+       "wire_fraction": 0.058791958411676545,
+       "planned_bytes": 2411260488,
+       "planned_fraction": 0.056452262548041685,
+       "retained_bytes": 463730612
+      },
+      "1024MiB": {
+       "bundles": 13,
+       "bundle_fraction": 0.1368421052631579,
+       "files": 261,
+       "file_fraction": 0.221750212404418,
+       "wire_bytes": 1050480461,
+       "wire_fraction": 0.1331803464710473,
+       "planned_bytes": 4765101374,
+       "planned_fraction": 0.1115602213745901,
+       "retained_bytes": 1050480461
+      },
+      "2048MiB": {
+       "bundles": 27,
+       "bundle_fraction": 0.28421052631578947,
+       "files": 527,
+       "file_fraction": 0.44774851316907394,
+       "wire_bytes": 2107269596,
+       "wire_fraction": 0.26716050923595797,
+       "planned_bytes": 9916847241,
+       "planned_fraction": 0.23217253668105342,
+       "retained_bytes": 2107269596
+      },
+      "none": {
+       "bundles": 95,
+       "bundle_fraction": 1.0,
+       "files": 1177,
+       "file_fraction": 1.0,
+       "wire_bytes": 7887653763,
+       "wire_fraction": 1.0,
+       "planned_bytes": 42713265672,
+       "planned_fraction": 1.0,
+       "retained_bytes": 7887653763
+      }
+     }
+    }
+   }
+  },
+  "B1_slice_range": {
+   "slice_cap_only_no_budget": {
+    "32MiB": {
+     "cap_bytes": 33554432,
+     "slices": 1092,
+     "slice_fraction": 0.9277824978759558,
+     "planned_bytes": 35124856670,
+     "planned_fraction": 0.8223406971437808,
+     "wire_bytes": 2420453860,
+     "wire_fraction": 0.30686613950450603,
+     "bundles_with_covered_slice": 82,
+     "bundles_fully_covered": 39,
+     "retained_bytes": 2420453860
+    },
+    "64MiB": {
+     "cap_bytes": 67108864,
+     "slices": 1166,
+     "slice_fraction": 0.9906542056074766,
+     "planned_bytes": 40679686173,
+     "planned_fraction": 0.9523899784526876,
+     "wire_bytes": 6194209688,
+     "wire_fraction": 0.7853044611385283,
+     "bundles_with_covered_slice": 88,
+     "bundles_fully_covered": 84,
+     "retained_bytes": 6194209688
+    },
+    "128MiB": {
+     "cap_bytes": 134217728,
+     "slices": 1172,
+     "slice_fraction": 0.9957519116397621,
+     "planned_bytes": 41262701525,
+     "planned_fraction": 0.9660394932539449,
+     "wire_bytes": 6763980936,
+     "wire_fraction": 0.8575402951545605,
+     "bundles_with_covered_slice": 92,
+     "bundles_fully_covered": 90,
+     "retained_bytes": 6763980936
+    },
+    "256MiB": {
+     "cap_bytes": 268435456,
+     "slices": 1175,
+     "slice_fraction": 0.9983007646559049,
+     "planned_bytes": 42012315432,
+     "planned_fraction": 0.9835894018176302,
+     "wire_bytes": 7244371908,
+     "wire_fraction": 0.9184444608842296,
+     "bundles_with_covered_slice": 94,
+     "bundles_fully_covered": 93,
+     "retained_bytes": 7244371908
+    },
+    "512MiB": {
+     "cap_bytes": 536870912,
+     "slices": 1177,
+     "slice_fraction": 1.0,
+     "planned_bytes": 42713265672,
+     "planned_fraction": 1.0,
+     "wire_bytes": 7887653763,
+     "wire_fraction": 1.0,
+     "bundles_with_covered_slice": 95,
+     "bundles_fully_covered": 95,
+     "retained_bytes": 7887653763
+    },
+    "none": {
+     "cap_bytes": null,
+     "slices": 1177,
+     "slice_fraction": 1.0,
+     "planned_bytes": 42713265672,
+     "planned_fraction": 1.0,
+     "wire_bytes": 7887653763,
+     "wire_fraction": 1.0,
+     "bundles_with_covered_slice": 95,
+     "bundles_fully_covered": 95,
+     "retained_bytes": 7887653763
+    }
+   },
+   "budget_sims": {
+    "skip_oversize": {
+     "128MiB_no_slice_cap": {
+      "slices": 218,
+      "slice_fraction": 0.18521665250637212,
+      "planned_bytes": 6443980523,
+      "planned_fraction": 0.1508660230403373,
+      "wire_bytes": 134217727,
+      "wire_fraction": 0.017016178832493716,
+      "bundles_with_covered_slice": 53,
+      "bundles_fully_covered": 1,
+      "retained_bytes": 134217727
+     },
+     "128MiB_with_256MiB_slice_cap": {
+      "slices": 218,
+      "slice_fraction": 0.18521665250637212,
+      "planned_bytes": 6443980523,
+      "planned_fraction": 0.1508660230403373,
+      "wire_bytes": 134217727,
+      "wire_fraction": 0.017016178832493716,
+      "bundles_with_covered_slice": 53,
+      "bundles_fully_covered": 1,
+      "retained_bytes": 134217727
+     },
+     "256MiB_no_slice_cap": {
+      "slices": 174,
+      "slice_fraction": 0.14783347493627869,
+      "planned_bytes": 5298349496,
+      "planned_fraction": 0.12404458925446313,
+      "wire_bytes": 268435444,
+      "wire_fraction": 0.0340323563971833,
+      "bundles_with_covered_slice": 51,
+      "bundles_fully_covered": 1,
+      "retained_bytes": 268435444
+     },
+     "256MiB_with_256MiB_slice_cap": {
+      "slices": 174,
+      "slice_fraction": 0.14783347493627869,
+      "planned_bytes": 5298349496,
+      "planned_fraction": 0.12404458925446313,
+      "wire_bytes": 268435444,
+      "wire_fraction": 0.0340323563971833,
+      "bundles_with_covered_slice": 51,
+      "bundles_fully_covered": 1,
+      "retained_bytes": 268435444
+     },
+     "512MiB_no_slice_cap": {
+      "slices": 237,
+      "slice_fraction": 0.20135938827527614,
+      "planned_bytes": 7490915454,
+      "planned_fraction": 0.1753767907030005,
+      "wire_bytes": 536870905,
+      "wire_fraction": 0.06806471494963362,
+      "bundles_with_covered_slice": 64,
+      "bundles_fully_covered": 1,
+      "retained_bytes": 536870905
+     },
+     "512MiB_with_256MiB_slice_cap": {
+      "slices": 237,
+      "slice_fraction": 0.20135938827527614,
+      "planned_bytes": 7490915454,
+      "planned_fraction": 0.1753767907030005,
+      "wire_bytes": 536870905,
+      "wire_fraction": 0.06806471494963362,
+      "bundles_with_covered_slice": 64,
+      "bundles_fully_covered": 1,
+      "retained_bytes": 536870905
+     },
+     "1024MiB_no_slice_cap": {
+      "slices": 237,
+      "slice_fraction": 0.20135938827527614,
+      "planned_bytes": 6918674233,
+      "planned_fraction": 0.1619795191060614,
+      "wire_bytes": 1073741823,
+      "wire_fraction": 0.1361294315474126,
+      "bundles_with_covered_slice": 67,
+      "bundles_fully_covered": 2,
+      "retained_bytes": 1073741823
+     },
+     "1024MiB_with_256MiB_slice_cap": {
+      "slices": 237,
+      "slice_fraction": 0.20135938827527614,
+      "planned_bytes": 6918674233,
+      "planned_fraction": 0.1619795191060614,
+      "wire_bytes": 1073741823,
+      "wire_fraction": 0.1361294315474126,
+      "bundles_with_covered_slice": 67,
+      "bundles_fully_covered": 2,
+      "retained_bytes": 1073741823
+     },
+     "2048MiB_no_slice_cap": {
+      "slices": 554,
+      "slice_fraction": 0.47068819031435855,
+      "planned_bytes": 17008307142,
+      "planned_fraction": 0.39819730180803115,
+      "wire_bytes": 2147483646,
+      "wire_fraction": 0.2722588630948252,
+      "bundles_with_covered_slice": 77,
+      "bundles_fully_covered": 5,
+      "retained_bytes": 2147483646
+     },
+     "2048MiB_with_256MiB_slice_cap": {
+      "slices": 554,
+      "slice_fraction": 0.47068819031435855,
+      "planned_bytes": 17008307142,
+      "planned_fraction": 0.39819730180803115,
+      "wire_bytes": 2147483646,
+      "wire_fraction": 0.2722588630948252,
+      "bundles_with_covered_slice": 77,
+      "bundles_fully_covered": 5,
+      "retained_bytes": 2147483646
+     }
+    },
+    "greedy_stop": {
+     "128MiB_no_slice_cap": {
+      "slices": 17,
+      "slice_fraction": 0.014443500424808835,
+      "planned_bytes": 395940338,
+      "planned_fraction": 0.009269727607354368,
+      "wire_bytes": 116341030,
+      "wire_fraction": 0.01474976380755216,
+      "bundles_with_covered_slice": 14,
+      "bundles_fully_covered": 1,
+      "retained_bytes": 116341030
+     },
+     "128MiB_with_256MiB_slice_cap": {
+      "slices": 17,
+      "slice_fraction": 0.014443500424808835,
+      "planned_bytes": 395940338,
+      "planned_fraction": 0.009269727607354368,
+      "wire_bytes": 116341030,
+      "wire_fraction": 0.01474976380755216,
+      "bundles_with_covered_slice": 14,
+      "bundles_fully_covered": 1,
+      "retained_bytes": 116341030
+     },
+     "256MiB_no_slice_cap": {
+      "slices": 30,
+      "slice_fraction": 0.025488530161427356,
+      "planned_bytes": 780234327,
+      "planned_fraction": 0.018266791703343586,
+      "wire_bytes": 260738681,
+      "wire_fraction": 0.03305655760691381,
+      "bundles_with_covered_slice": 23,
+      "bundles_fully_covered": 1,
+      "retained_bytes": 260738681
+     },
+     "256MiB_with_256MiB_slice_cap": {
+      "slices": 30,
+      "slice_fraction": 0.025488530161427356,
+      "planned_bytes": 780234327,
+      "planned_fraction": 0.018266791703343586,
+      "wire_bytes": 260738681,
+      "wire_fraction": 0.03305655760691381,
+      "bundles_with_covered_slice": 23,
+      "bundles_fully_covered": 1,
+      "retained_bytes": 260738681
+     },
+     "512MiB_no_slice_cap": {
+      "slices": 85,
+      "slice_fraction": 0.07221750212404418,
+      "planned_bytes": 2729328455,
+      "planned_fraction": 0.06389884763105734,
+      "wire_bytes": 507933218,
+      "wire_fraction": 0.06439598304665088,
+      "bundles_with_covered_slice": 47,
+      "bundles_fully_covered": 1,
+      "retained_bytes": 507933218
+     },
+     "512MiB_with_256MiB_slice_cap": {
+      "slices": 85,
+      "slice_fraction": 0.07221750212404418,
+      "planned_bytes": 2729328455,
+      "planned_fraction": 0.06389884763105734,
+      "wire_bytes": 507933218,
+      "wire_fraction": 0.06439598304665088,
+      "bundles_with_covered_slice": 47,
+      "bundles_fully_covered": 1,
+      "retained_bytes": 507933218
+     },
+     "1024MiB_no_slice_cap": {
+      "slices": 187,
+      "slice_fraction": 0.1588785046728972,
+      "planned_bytes": 5179863488,
+      "planned_fraction": 0.12127060309030824,
+      "wire_bytes": 1061396028,
+      "wire_fraction": 0.13456422656111966,
+      "bundles_with_covered_slice": 64,
+      "bundles_fully_covered": 2,
+      "retained_bytes": 1061396028
+     },
+     "1024MiB_with_256MiB_slice_cap": {
+      "slices": 187,
+      "slice_fraction": 0.1588785046728972,
+      "planned_bytes": 5179863488,
+      "planned_fraction": 0.12127060309030824,
+      "wire_bytes": 1061396028,
+      "wire_fraction": 0.13456422656111966,
+      "bundles_with_covered_slice": 64,
+      "bundles_fully_covered": 2,
+      "retained_bytes": 1061396028
+     },
+     "2048MiB_no_slice_cap": {
+      "slices": 348,
+      "slice_fraction": 0.29566694987255737,
+      "planned_bytes": 11238036885,
+      "planned_fraction": 0.2631041365766354,
+      "wire_bytes": 2113759315,
+      "wire_fraction": 0.2679832784896545,
+      "bundles_with_covered_slice": 74,
+      "bundles_fully_covered": 4,
+      "retained_bytes": 2113759315
+     },
+     "2048MiB_with_256MiB_slice_cap": {
+      "slices": 348,
+      "slice_fraction": 0.29566694987255737,
+      "planned_bytes": 11238036885,
+      "planned_fraction": 0.2631041365766354,
+      "wire_bytes": 2113759315,
+      "wire_fraction": 0.2679832784896545,
+      "bundles_with_covered_slice": 74,
+      "bundles_fully_covered": 4,
+      "retained_bytes": 2113759315
+     }
+    }
+   }
+  },
+  "DEC08_salvage_for_over_cap_bundles": {
+   "A_cap_256MiB": {
+    "over_cap_bundles": 2,
+    "over_cap_wire_bytes": 678059631,
+    "slice_cap_32MiB": {
+     "slices": 6,
+     "planned_bytes": 415170398,
+     "wire_bytes": 34777776,
+     "bundles_with_any_salvageable_slice": 1
+    },
+    "slice_cap_64MiB": {
+     "slices": 6,
+     "planned_bytes": 415170398,
+     "wire_bytes": 34777776,
+     "bundles_with_any_salvageable_slice": 1
+    },
+    "slice_cap_128MiB": {
+     "slices": 6,
+     "planned_bytes": 415170398,
+     "wire_bytes": 34777776,
+     "bundles_with_any_salvageable_slice": 1
+    },
+    "slice_cap_256MiB": {
+     "slices": 6,
+     "planned_bytes": 415170398,
+     "wire_bytes": 34777776,
+     "bundles_with_any_salvageable_slice": 1
+    },
+    "slice_cap_512MiB": {
+     "slices": 8,
+     "planned_bytes": 1116120638,
+     "wire_bytes": 678059631,
+     "bundles_with_any_salvageable_slice": 2
+    }
+   },
+   "A_cap_128MiB": {
+    "over_cap_bundles": 6,
+    "over_cap_wire_bytes": 1346135211,
+    "slice_cap_32MiB": {
+     "slices": 13,
+     "planned_bytes": 1390880471,
+     "wire_bytes": 68858774,
+     "bundles_with_any_salvageable_slice": 3
+    },
+    "slice_cap_64MiB": {
+     "slices": 14,
+     "planned_bytes": 1443284769,
+     "wire_bytes": 121263072,
+     "bundles_with_any_salvageable_slice": 3
+    },
+    "slice_cap_128MiB": {
+     "slices": 15,
+     "planned_bytes": 1544484081,
+     "wire_bytes": 222462384,
+     "bundles_with_any_salvageable_slice": 3
+    },
+    "slice_cap_256MiB": {
+     "slices": 18,
+     "planned_bytes": 2294097988,
+     "wire_bytes": 702853356,
+     "bundles_with_any_salvageable_slice": 5
+    },
+    "slice_cap_512MiB": {
+     "slices": 20,
+     "planned_bytes": 2995048228,
+     "wire_bytes": 1346135211,
+     "bundles_with_any_salvageable_slice": 6
+    }
+   }
+  },
+  "lazy_retention_proxy": {
+   "model": "PROXY not measurement: sequential attempts in the stated order; at step i cases [i,i+jobs) are in flight; a bundle is retained from its first in-flight case until its last case passes; over-cap bundles (256MiB variant) are never retained. All bundles assumed fetched.",
+   "results": {
+    "manifest_order": {
+     "none": {
+      "jobs_1": {
+       "peak_bytes": 6581790251,
+       "peak_bundles": 83,
+       "retained_bytes_dist": {
+        "count": 1177,
+        "min": 53658900,
+        "p50": 5607767112,
+        "p90": 6260167313,
+        "p99": 6481642930,
+        "max": 6581790251,
+        "sum": 5962310280811
+       },
+       "mean_retained_bytes": 5065684180.807986,
+       "steps_over_128MiB": 1175,
+       "steps_over_256MiB": 1170,
+       "steps_over_512MiB": 1162,
+       "steps_over_1024MiB": 1140,
+       "steps_over_2048MiB": 1098
+      },
+      "jobs_4": {
+       "peak_bytes": 6581790251,
+       "peak_bundles": 83,
+       "retained_bytes_dist": {
+        "count": 1177,
+        "min": 60511684,
+        "p50": 5607767112,
+        "p90": 6299596062,
+        "p99": 6481642930,
+        "max": 6581790251,
+        "sum": 5985549657734
+       },
+       "mean_retained_bytes": 5085428766.129142,
+       "steps_over_128MiB": 1176,
+       "steps_over_256MiB": 1173,
+       "steps_over_512MiB": 1165,
+       "steps_over_1024MiB": 1144,
+       "steps_over_2048MiB": 1101
+      },
+      "jobs_8": {
+       "peak_bytes": 6581790251,
+       "peak_bundles": 83,
+       "retained_bytes_dist": {
+        "count": 1177,
+        "min": 60511684,
+        "p50": 5607767112,
+        "p90": 6299596062,
+        "p99": 6481642930,
+        "max": 6581790251,
+        "sum": 6015759489971
+       },
+       "mean_retained_bytes": 5111095573.46729,
+       "steps_over_128MiB": 1176,
+       "steps_over_256MiB": 1174,
+       "steps_over_512MiB": 1169,
+       "steps_over_1024MiB": 1148,
+       "steps_over_2048MiB": 1105
+      }
+     },
+     "256MiB": {
+      "jobs_1": {
+       "peak_bytes": 6125206237,
+       "peak_bundles": 82,
+       "retained_bytes_dist": {
+        "count": 1177,
+        "min": 53658900,
+        "p50": 5251330419,
+        "p90": 5903730620,
+        "p99": 6125206237,
+        "max": 6125206237,
+        "sum": 5638344140629
+       },
+       "mean_retained_bytes": 4790436822.964316,
+       "steps_over_128MiB": 1175,
+       "steps_over_256MiB": 1170,
+       "steps_over_512MiB": 1162,
+       "steps_over_1024MiB": 1140,
+       "steps_over_2048MiB": 1098
+      },
+      "jobs_4": {
+       "peak_bytes": 6125206237,
+       "peak_bundles": 82,
+       "retained_bytes_dist": {
+        "count": 1177,
+        "min": 60511684,
+        "p50": 5251330419,
+        "p90": 5903730620,
+        "p99": 6125206237,
+        "max": 6125206237,
+        "sum": 5659549338659
+       },
+       "mean_retained_bytes": 4808453133.949873,
+       "steps_over_128MiB": 1176,
+       "steps_over_256MiB": 1173,
+       "steps_over_512MiB": 1165,
+       "steps_over_1024MiB": 1144,
+       "steps_over_2048MiB": 1101
+      },
+      "jobs_8": {
+       "peak_bytes": 6125206237,
+       "peak_bundles": 82,
+       "retained_bytes_dist": {
+        "count": 1177,
+        "min": 60511684,
+        "p50": 5251330419,
+        "p90": 5943159369,
+        "p99": 6125206237,
+        "max": 6125206237,
+        "sum": 5687046932372
+       },
+       "mean_retained_bytes": 4831815575.507222,
+       "steps_over_128MiB": 1176,
+       "steps_over_256MiB": 1174,
+       "steps_over_512MiB": 1169,
+       "steps_over_1024MiB": 1148,
+       "steps_over_2048MiB": 1105
+      }
+     },
+     "512MiB": {
+      "jobs_1": {
+       "peak_bytes": 6581790251,
+       "peak_bundles": 83,
+       "retained_bytes_dist": {
+        "count": 1177,
+        "min": 53658900,
+        "p50": 5607767112,
+        "p90": 6260167313,
+        "p99": 6481642930,
+        "max": 6581790251,
+        "sum": 5962310280811
+       },
+       "mean_retained_bytes": 5065684180.807986,
+       "steps_over_128MiB": 1175,
+       "steps_over_256MiB": 1170,
+       "steps_over_512MiB": 1162,
+       "steps_over_1024MiB": 1140,
+       "steps_over_2048MiB": 1098
+      },
+      "jobs_4": {
+       "peak_bytes": 6581790251,
+       "peak_bundles": 83,
+       "retained_bytes_dist": {
+        "count": 1177,
+        "min": 60511684,
+        "p50": 5607767112,
+        "p90": 6299596062,
+        "p99": 6481642930,
+        "max": 6581790251,
+        "sum": 5985549657734
+       },
+       "mean_retained_bytes": 5085428766.129142,
+       "steps_over_128MiB": 1176,
+       "steps_over_256MiB": 1173,
+       "steps_over_512MiB": 1165,
+       "steps_over_1024MiB": 1144,
+       "steps_over_2048MiB": 1101
+      },
+      "jobs_8": {
+       "peak_bytes": 6581790251,
+       "peak_bundles": 83,
+       "retained_bytes_dist": {
+        "count": 1177,
+        "min": 60511684,
+        "p50": 5607767112,
+        "p90": 6299596062,
+        "p99": 6481642930,
+        "max": 6581790251,
+        "sum": 6015759489971
+       },
+       "mean_retained_bytes": 5111095573.46729,
+       "steps_over_128MiB": 1176,
+       "steps_over_256MiB": 1174,
+       "steps_over_512MiB": 1169,
+       "steps_over_1024MiB": 1148,
+       "steps_over_2048MiB": 1105
+      }
+     }
+    },
+    "bundle_grouped_order": {
+     "none": {
+      "jobs_1": {
+       "peak_bytes": 356436693,
+       "peak_bundles": 1,
+       "retained_bytes_dist": {
+        "count": 1177,
+        "min": 44489980,
+        "p50": 57821929,
+        "p90": 104097904,
+        "p99": 189621135,
+        "max": 356436693,
+        "sum": 85116475677
+       },
+       "mean_retained_bytes": 72316461.91758709,
+       "steps_over_128MiB": 20,
+       "steps_over_256MiB": 8,
+       "steps_over_512MiB": 0,
+       "steps_over_1024MiB": 0,
+       "steps_over_2048MiB": 0
+      },
+      "jobs_4": {
+       "peak_bytes": 687867642,
+       "peak_bundles": 4,
+       "retained_bytes_dist": {
+        "count": 1177,
+        "min": 44489980,
+        "p50": 60511684,
+        "p90": 157728304,
+        "p99": 356436693,
+        "max": 687867642,
+        "sum": 108618460266
+       },
+       "mean_retained_bytes": 92284163.35259134,
+       "steps_over_128MiB": 181,
+       "steps_over_256MiB": 27,
+       "steps_over_512MiB": 2,
+       "steps_over_1024MiB": 0,
+       "steps_over_2048MiB": 0
+      },
+      "jobs_8": {
+       "peak_bytes": 814564688,
+       "peak_bundles": 6,
+       "retained_bytes_dist": {
+        "count": 1177,
+        "min": 44489980,
+        "p50": 103850146,
+        "p90": 209657581,
+        "p99": 441576225,
+        "max": 814564688,
+        "sum": 139954439718
+       },
+       "mean_retained_bytes": 118907765.26593032,
+       "steps_over_128MiB": 385,
+       "steps_over_256MiB": 62,
+       "steps_over_512MiB": 7,
+       "steps_over_1024MiB": 0,
+       "steps_over_2048MiB": 0
+      }
+     },
+     "256MiB": {
+      "jobs_1": {
+       "peak_bytes": 189621135,
+       "peak_bundles": 1,
+       "retained_bytes_dist": {
+        "count": 1177,
+        "min": 0,
+        "p50": 57520468,
+        "p90": 104097904,
+        "p99": 135280071,
+        "max": 189621135,
+        "sum": 82299795888
+       },
+       "mean_retained_bytes": 69923360.99235344,
+       "steps_over_128MiB": 12,
+       "steps_over_256MiB": 0,
+       "steps_over_512MiB": 0,
+       "steps_over_1024MiB": 0,
+       "steps_over_2048MiB": 0
+      },
+      "jobs_4": {
+       "peak_bytes": 366244704,
+       "peak_bundles": 3,
+       "retained_bytes_dist": {
+        "count": 1177,
+        "min": 0,
+        "p50": 60511684,
+        "p90": 156687629,
+        "p99": 289006086,
+        "max": 366244704,
+        "sum": 103767601584
+       },
+       "mean_retained_bytes": 88162788.09175871,
+       "steps_over_128MiB": 170,
+       "steps_over_256MiB": 15,
+       "steps_over_512MiB": 0,
+       "steps_over_1024MiB": 0,
+       "steps_over_2048MiB": 0
+      },
+      "jobs_8": {
+       "peak_bytes": 514051849,
+       "peak_bundles": 5,
+       "retained_bytes_dist": {
+        "count": 1177,
+        "min": 44489980,
+        "p50": 103662725,
+        "p90": 206342503,
+        "p99": 378771778,
+        "max": 514051849,
+        "sum": 132391342512
+       },
+       "mean_retained_bytes": 112482024.22429906,
+       "steps_over_128MiB": 371,
+       "steps_over_256MiB": 46,
+       "steps_over_512MiB": 0,
+       "steps_over_1024MiB": 0,
+       "steps_over_2048MiB": 0
+      }
+     },
+     "512MiB": {
+      "jobs_1": {
+       "peak_bytes": 356436693,
+       "peak_bundles": 1,
+       "retained_bytes_dist": {
+        "count": 1177,
+        "min": 44489980,
+        "p50": 57821929,
+        "p90": 104097904,
+        "p99": 189621135,
+        "max": 356436693,
+        "sum": 85116475677
+       },
+       "mean_retained_bytes": 72316461.91758709,
+       "steps_over_128MiB": 20,
+       "steps_over_256MiB": 8,
+       "steps_over_512MiB": 0,
+       "steps_over_1024MiB": 0,
+       "steps_over_2048MiB": 0
+      },
+      "jobs_4": {
+       "peak_bytes": 687867642,
+       "peak_bundles": 4,
+       "retained_bytes_dist": {
+        "count": 1177,
+        "min": 44489980,
+        "p50": 60511684,
+        "p90": 157728304,
+        "p99": 356436693,
+        "max": 687867642,
+        "sum": 108618460266
+       },
+       "mean_retained_bytes": 92284163.35259134,
+       "steps_over_128MiB": 181,
+       "steps_over_256MiB": 27,
+       "steps_over_512MiB": 2,
+       "steps_over_1024MiB": 0,
+       "steps_over_2048MiB": 0
+      },
+      "jobs_8": {
+       "peak_bytes": 814564688,
+       "peak_bundles": 6,
+       "retained_bytes_dist": {
+        "count": 1177,
+        "min": 44489980,
+        "p50": 103850146,
+        "p90": 209657581,
+        "p99": 441576225,
+        "max": 814564688,
+        "sum": 139954439718
+       },
+       "mean_retained_bytes": 118907765.26593032,
+       "steps_over_128MiB": 385,
+       "steps_over_256MiB": 62,
+       "steps_over_512MiB": 7,
+       "steps_over_1024MiB": 0,
+       "steps_over_2048MiB": 0
+      }
+     }
+    }
+   }
+  },
+  "largest_bundles_bytes": [
+   356436693,
+   321622938,
+   189621135,
+   183825414,
+   159348960,
+   135280071,
+   107645600,
+   107632032,
+   104856659,
+   104849379
+  ],
+  "bundle_size_quantiles": {
+   "count": 95,
+   "min": 44489980,
+   "p50": 63902302,
+   "p90": 104849379,
+   "p99": 356436693,
+   "max": 356436693,
+   "sum": 7887653763
+  }
+ },
+ "sensitivity_other_manifestations": {
+  "status": "enumerated_manifests_only_no_head_probe",
+  "path": "E:\\Symlinks\\Temp\\opencode\\hdiffpatch-live\\7.1-to-7.2\\cases-allmanifests.json",
+  "to_tag": "7.2.0",
+  "build_id": "msj5r4DqSLOw",
+  "manifests_meta": [
+   {
+    "matching_field": "en-us",
+    "manifest_id": "manifest_b20addd0eecd234d_80a05927e5543fd4cc3c509cf6f84b02",
+    "files": 179,
+    "files_with_patches": 38,
+    "compress_mode": 0,
+    "diff_compression": 0,
+    "diff_encryption": 0
+   },
+   {
+    "matching_field": "ko-kr",
+    "manifest_id": "manifest_d884f85f67bf17f6_fc8c754542fd59bf9b655e8189656423",
+    "files": 179,
+    "files_with_patches": 38,
+    "compress_mode": 0,
+    "diff_compression": 0,
+    "diff_encryption": 0
+   },
+   {
+    "matching_field": "ja-jp",
+    "manifest_id": "manifest_cb93913f91bee372_0b5d5689cba93473b6d15200099f7de9",
+    "files": 179,
+    "files_with_patches": 48,
+    "compress_mode": 0,
+    "diff_compression": 0,
+    "diff_encryption": 0
+   },
+   {
+    "matching_field": "game",
+    "manifest_id": "manifest_970ab33634a4ad35_4cd820f02ceb071ff8a666caaa7e2e45",
+    "files": 2795,
+    "files_with_patches": 1314,
+    "compress_mode": 0,
+    "diff_compression": 0,
+    "diff_encryption": 0
+   },
+   {
+    "matching_field": "zh-cn",
+    "manifest_id": "manifest_5422a6cc8611a2b0_413246ffacaece860eff20cc4137fa47",
+    "files": 179,
+    "files_with_patches": 39,
+    "compress_mode": 0,
+    "diff_compression": 0,
+    "diff_encryption": 0
+   }
+  ],
+  "total_cases": 1332,
+  "total_bundles": 125,
+  "total_bundle_bytes": 9990271630,
+  "by_field": {
+   "en-us": {
+    "cases": 37,
+    "bundles": 8,
+    "bundle_bytes": 536833099,
+    "slice_bytes": 536833099,
+    "planned_bytes": 6710562747,
+    "bundle_size": {
+     "count": 8,
+     "min": 49054296,
+     "p50": 57977036,
+     "p90": 144756543,
+     "p99": 144756543,
+     "max": 144756543,
+     "sum": 536833099
+    }
+   },
+   "game": {
+    "cases": 1177,
+    "bundles": 95,
+    "bundle_bytes": 7887653763,
+    "slice_bytes": 7887653763,
+    "planned_bytes": 42713265672,
+    "bundle_size": {
+     "count": 95,
+     "min": 44489980,
+     "p50": 63902302,
+     "p90": 104849379,
+     "p99": 356436693,
+     "max": 356436693,
+     "sum": 7887653763
+    }
+   },
+   "ja-jp": {
+    "cases": 46,
+    "bundles": 9,
+    "bundle_bytes": 626297656,
+    "slice_bytes": 626297656,
+    "planned_bytes": 7493054888,
+    "bundle_size": {
+     "count": 9,
+     "min": 47280642,
+     "p50": 58567326,
+     "p90": 164470280,
+     "p99": 164470280,
+     "max": 164470280,
+     "sum": 626297656
+    }
+   },
+   "ko-kr": {
+    "cases": 37,
+    "bundles": 7,
+    "bundle_bytes": 498589108,
+    "slice_bytes": 498589108,
+    "planned_bytes": 5587645902,
+    "bundle_size": {
+     "count": 7,
+     "min": 21232320,
+     "p50": 60531260,
+     "p90": 174159439,
+     "p99": 174159439,
+     "max": 174159439,
+     "sum": 498589108
+    }
+   },
+   "zh-cn": {
+    "cases": 35,
+    "bundles": 6,
+    "bundle_bytes": 440898004,
+    "slice_bytes": 440898004,
+    "planned_bytes": 5097747527,
+    "bundle_size": {
+     "count": 6,
+     "min": 36151499,
+     "p50": 62726284,
+     "p90": 159297234,
+     "p99": 159297234,
+     "max": 159297234,
+     "sum": 440898004
+    }
+   }
+  },
+  "non_game_combined": {
+   "cases": 155,
+   "bundles": 30,
+   "bundle_bytes": 2102617867
+  }
+ }
+}

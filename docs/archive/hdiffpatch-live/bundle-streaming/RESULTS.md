@@ -498,3 +498,274 @@ would make bundles *more* slice-sparse, strengthening B1's wire
 case further; the pristine-update number is the conservative end.
 TEMP §5/§6 recommendations are updated accordingly; DEC-01 itself
 remains the user's call (simplicity/integrity/parity vs wire).
+
+## 11. Extension: 7.1.0-origin pairs (7.1→7.2 and 7.1→7.3)
+
+Same machinery, two more pairs (`hk4e_global`, `game` manifest):
+7.1.0→7.2.0 on the **main** package (live tag 7.2.0, patch build
+`msj5r4DqSLOw`, patch manifest
+`manifest_970ab33634a4ad35_4cd820f02ceb071ff8a666caaa7e2e45`,
+`diff_tags [7.1.0, 7.0.0]`) and 7.1.0→7.3.0 on the **pre_download**
+package (tag 7.3.0, patch build `BtRWXiaLg4hN` — the same patch
+build/manifest `manifest_28fc188e…` as §1–§10, `diff_tags
+[7.2.0, 7.1.0]`). The in-place session's cached per-pair workdirs
+(`7.1-to-7.2/`, `7.1-to-7.3/` in the shared workdir) were reused
+and verified, never mixed across pairs. Outputs:
+`bundle-streaming-stats-7.1-to-{7.2,7.3}.json`,
+`worthy-7.1-to-{7.2,7.3}.json`, `worthy-proxy-7.2-to-7.3.json`
+(validation), `spot-check-proxy.json`.
+
+```powershell
+cd docs/archive/hdiffpatch-live
+# fresh Range evidence per pair (backups of prior cases.json kept in workdir; populations verified identical after)
+python fetch_cases.py --package main        --from-tag 7.1.0 --head-probe --refresh-heads --workdir "...\7.1-to-7.2"   # 14.3 s
+python fetch_cases.py --package pre_download --from-tag 7.1.0 --head-probe --refresh-heads --workdir "...\7.1-to-7.3"   # 28.06 s
+python stats_bundles.py --workdir "...\7.1-to-7.2" --probe-heads --out "...\7.1-to-7.2\bundle-stats-check.json"          # 0.48 s
+python stats_bundles.py --workdir "...\7.1-to-7.3" --probe-heads --out "...\7.1-to-7.3\bundle-stats-check.json"          # 0.57 s
+python fetch_cases.py --package main         --from-tag 7.1.0 --manifests all --workdir "...\7.1-to-7.2" --out "...\7.1-to-7.2\cases-allmanifests.json"  # 1.84 s
+python fetch_cases.py --package pre_download --from-tag 7.1.0 --manifests all --workdir "...\7.1-to-7.3" --out "...\7.1-to-7.3\cases-allmanifests.json"  # 1.52 s
+python bundle-streaming/simulate_strategies.py --workdir "...\7.1-to-7.2" --out bundle-streaming/bundle-streaming-stats-7.1-to-7.2.json  # 1.04 s
+python bundle-streaming/simulate_strategies.py --workdir "...\7.1-to-7.3" --out bundle-streaming/bundle-streaming-stats-7.1-to-7.3.json  # 1.55 s
+python bundle-streaming/worthy_fraction.py --from-tag 7.1.0 --gate-c proxy \
+  --cases "...\7.1-to-7.2\cases.json" --target-manifest "...\chunk-manifests\local.json" \
+  --local-manifest "...\chunk-cache-7.1.0\chunk-manifest-7.1.0.json" \
+  --out bundle-streaming/worthy-7.1-to-7.2.json   # 1.5 s
+python bundle-streaming/worthy_fraction.py --from-tag 7.1.0 --gate-c proxy \
+  --cases "...\7.1-to-7.3\cases.json" --target-manifest "...\chunk-manifests\target.json" \
+  --local-manifest "...\chunk-cache-7.1.0\chunk-manifest-7.1.0.json" \
+  --out bundle-streaming/worthy-7.1-to-7.3.json   # 1.5 s
+python bundle-streaming/worthy_fraction.py --from-tag 7.2.0 --gate-c proxy \
+  --cases "...\cases.json" --target-manifest "...\chunk-manifests\target.json" \
+  --local-manifest "...\chunk-manifests\local.json" \
+  --byte-stats bundle-streaming/worthy-fraction-stats.json \
+  --out bundle-streaming/worthy-proxy-7.2-to-7.3.json   # validation (§11.1)
+python bundle-streaming/spot_check_proxy.py   # 18.4 s, 20 files reconstructed from 7.1 chunks (§11.1)
+```
+
+Script changes (bundle-streaming only; no shared-script changes in
+this extension): `worthy_fraction.py` generalized with `--from-tag`,
+`--target-manifest`/`--local-manifest`, `--gate-c {byte,proxy,size-only}`,
+`--byte-stats`, plus literal gate-(a) detail, est/slice by kind,
+max worthy slice/bundle, gate-(c) failure list and 64 MiB slice-cap
+budget rows; `simulate_strategies.py` gained a 512 MiB lazy-cap
+variant (256 MiB kept for comparability; the primary-pair JSON was
+regenerated — all §1–§10 values unchanged, the 512 variant equals
+the uncapped variant on every pair because every pair's max bundle
+is <512 MiB). New `spot_check_proxy.py`. Reruns: simulator outputs
+byte-identical; worthy outputs equal modulo the `wall_seconds`
+field. Population cross-checks against in-place
+`bundle-stats-7.1-to-*.json` and the fresh `stats_bundles`
+check files: exact matches (bundle/slice/files-per-bundle
+distributions, tiling).
+
+Chunk manifests used: target 7.2.0 = cached `chunk-manifests/local.json`,
+verified identical to main-latest `getBuild` today (build
+`msj5r4DqSLOw`, manifest `manifest_92303edbe132c634_…`, checksum ok);
+target 7.3.0 = cached `chunk-manifests/target.json` (build
+`BtRWXiaLg4hN`, checksum ok); local 7.1.0 =
+`chunk-cache-7.1.0/chunk-manifest-7.1.0.json` (build
+`sMXGW2ll3Fuu`, manifest `manifest_671e1a92a6cf53ff_…`,
+`getBuild(tag=7.1.0)` re-verified live; format = same
+rel → {size, md5, chunks[]} shape as `parse_chunk_manifest`).
+
+### 11.1 Gate-(c) proxy: definition and validation
+
+With no 7.1 install, gate (c) for 7.1 sources uses the
+**manifest-identity proxy**: the local (7.1.0) chunk-manifest entry
+at the resolved source rel must match the candidate's declared
+original `(md5, size)`, or no source is needed. Under the
+pristine-install scenario definition the chunk manifest *is* the
+install's inventory, so this is exact — and it was validated
+twice:
+
+- **7.2→7.3 against byte MD5s:** proxy recomputation agrees with
+  the §10 byte run on **all 1,151/1,151 gate-(a) cases and all
+  1,139/1,139 distinct source paths** (100%; every key field —
+  worthy, bundles, A/B1 wires, caps, budgets — identical;
+  `worthy-proxy-7.2-to-7.3.json` `proxy_vs_byte_agreement`).
+- **7.1 byte spot check:** 20 small old files (≤4 MiB, slices
+  ≥256 KiB, 10 per 7.1 pair) reconstructed from Sophon chunks
+  (zstd, offset order; per-chunk and whole-file MD5 verified)
+  match **both** the patch-declared originals and the 7.1
+  chunk-manifest entries, **20/20** (`spot-check-proxy.json`,
+  18.4 s; reconstructed bytes stay in the workdir).
+
+In the event, the proxy passes every gate-(a) case on both 7.1
+pairs (1,086 and 1,225 distinct paths, 0 failures) — as expected
+when patch manifest and chunk manifest describe the same pristine
+7.1.0 files; a proxy failure would be a manifest-inconsistency
+signal, and none occurred.
+
+### 11.2 Fresh Range evidence per pair
+
+7.1→7.2: **1,177/1,177 HTTP 206**, 0×200, 0 failures after retries
+(14.3 s). 7.1→7.3: **1,397/1,397 HTTP 206**, 0×200, 0 failures
+(28.06 s). Post-refresh populations are identical to the in-place
+cache (build ids, case/bundle lists byte-equal). Latch geography:
+7.1→7.2 diffs live under `…/ZUfqimmnrF7f/10016` (the 7.2.0 main
+patch build); both 7.3.0 pairs share `…/wnEd03ggr5W5/10016` — a
+per-`url_prefix` Range latch (DEC-17) would be per-patch-build
+here, effectively run-wide within a pair. Combined with §4, fresh
+206 probes now stand at 3,829/3,829 across the three pairs with
+zero 200s (per-attempt retry counts still uninstrumented).
+
+## 12. Pair results: 7.1→7.2 (main, stepwise)
+
+Population: **1,177 cases / 95 bundles / 7,887,653,763 B**;
+tiling **95/95**, identity **95/95** (poison 0). Bundle size p50
+**60.94 MiB**, p90 99.99, max **339.92 MiB**, min 42.43 MiB — no
+bundle ≤32 MiB exists in this pair (a 32 MiB A-cap covers 0
+bundles); the distribution is tight (p50→p90 <40 MiB) with the max
+as a lone outlier (p99 = max). Files/bundle p50 8, max 56. Slices:
+p50 1.43 MiB, max 306.76 MiB; literals 80 files = 51.82% of slice
+bytes (vs 76.01% on 7.2→7.3); HDIFF13 section shares again
+≈97% literals-section. Header_len 20–42 B (p50 27 B). B2 requests
+(population): 4,789 discard / 4,148 cache-tail; bytes-before-first
+(min-demand, actual probe) Σ = 66.6% of HDIFF slice bytes; C peak
+share p50 0.9992. A population budget @1024 MiB retains 13.3% of
+wire (13 bundles / 261 files, skip-oversize). Lazy manifest-order
+proxy peak **6,276.88 MiB** at every jobs value (grouped-order
+jobs=4 peak 656.00 MiB). Sensitivity (manifests only): non-game
+155 cases / 30 bundles / 2,102,617,867 B.
+
+Worthy (pristine 7.1.0 → 7.2.0, proxy gate c): all 1,177 planned;
+gate (a) **1,092** (HDIFF13 1,086/1,097; literals **6/80**, all six
+passing literals are `.blk` files of 1.67–50.0 MiB — the same
+incompressible-block pattern as §10); gate (c) proxy passes all
+1,092 (1,086 paths). **Worthy bundles 86/95.** A wire
+**6,915,601,435 B** (86 requests) vs B1 wire **3,510,941,758 B**
+(1,092 requests): **B1 saves 3,404,659,677 B = 49.2% of A wire.**
+Est/slice margin is thin (planned p50 **1.011**; HDIFF13-only
+p50 1.75, literals 0.991) — thinner than 7.2→7.3 (1.067 / 3.54),
+and the `GenshinImpact.exe` slice (175.31 MiB) misses gate (a) by
+2% (est/slice 0.988).
+
+Surprises specific to this pair:
+
+- **Worthy share of worthy bundles: p50 = 1.0.** The median worthy
+  bundle is *fully* worthy, unlike 7.2→7.3 (p50 0.507) — yet the
+  A−B1 delta is still 49.2%, concentrated in a few large
+  partly-worthy bundles carrying failing literals. Distribution
+  shape, not just the delta %, is pair-dependent.
+- **Max worthy slice = 306.76 MiB** (see §14/DEC-03): the only two
+  gate-(a)-passing slices >64 MiB are the AQ70171401 UR `.usm`
+  pair (306.76/306.72 MiB, est/slice 1.08). A 64 MiB B1 slice cap
+  covers 1,090/1,092 worthy slices but only **81.7% of worthy
+  wire**; 128 MiB changes nothing (both slices >128 MiB); 512 MiB
+  covers 100%.
+- Budgets @1024 MiB (skip): A 13 bundles / 278 files vs B1 610
+  slices (2.19× files) — B1's budget efficiency holds; with or
+  without a 64 MiB slice cap the B1 rows are identical here (the
+  two huge slices are never reached within budget in plan order).
+
+## 13. Pair results: 7.1→7.3 (pre_download, skip-version)
+
+Population: **1,397 cases / 151 bundles / 15,494,760,431 B** —
+the largest of the three pairs; tiling **151/151**, identity
+**151/151**. Bundle size p50 **78.83 MiB**, p90 217.62, max
+**358.35 MiB** (the same `.usm` bundle objects as 7.2→7.3 — same
+patch build), min 86,877 B. Files/bundle p50 6, max 60. Literals
+160 files = 70.01% of slice bytes. Header_len p50 27 B. B2
+requests 5,316 discard / 4,462 cache-tail; before-first Σ = 70.4%
+of HDIFF slice bytes; C peak share p50 0.9924. A population
+budget @1024 MiB retains only 6.8% of wire (13 bundles / 217
+files). Lazy manifest-order peak **8,577.04 MiB** (grouped jobs=4:
+811.59 MiB). Sensitivity: non-game manifestations are much larger
+for the skip pair — 163 cases / **59 bundles / 4,296,852,827 B**
+(vs 35 bundles / 2.21 GB for 7.2→7.3), each language 14–16 bundles
+(p50 53.42–70.06 MiB, max ≤165.7 MiB); a multi-language skip-version run's bundle
+population grows ~28% over game-only.
+
+Worthy (pristine 7.1.0 → 7.3.0, proxy gate c): all 1,397 planned;
+gate (a) **1,237** (HDIFF13 1,225/1,237; literals **12/160** — the
+*same twelve `.blk` files* as 7.2→7.3, identical slice/est values);
+gate (c) proxy passes all (1,225 paths). **Worthy bundles
+118/151.** A wire **9,780,736,817 B** vs B1 wire **4,496,098,201 B**:
+**B1 saves 5,284,638,616 B = 54.0% of A wire.** Est/slice planned
+p50 **1.278** (HDIFF13-only 4.12) — thicker margins than either
+stepwise pair, consistent with more chunks differing from a 7.1
+base. `GenshinImpact.exe` fails gate (a) decisively here
+(est/slice 0.520; the 275.22 MiB slice is mostly reusable-chunk
+delta). Worthy share of worthy bundles p50 0.599 (between the two
+stepwise pairs).
+
+Surprises specific to this pair:
+
+- **Direct jump beats stepwise on wire in both architectures**
+  (population declared bytes are not the metric; worthy wires
+  are): direct A 9,780,736,817 B vs stepwise 7.1→7.2 + 7.2→7.3
+  A 6,915,601,435 + 5,510,008,406 = 12,425,609,841 B (−21%);
+  direct B1 4,496,098,201 B vs stepwise 3,510,941,758 +
+  2,365,195,385 = 5,876,137,143 B (−23%). Cases/bundles tell the
+  same story (1,397 < 1,177+1,255; 151 < 95+96): skip-version
+  patches are not the sum of the steps.
+- **Max worthy slice again 306.76 MiB** — the *same two* UR `.usm`
+  slices (identical sizes/ests; their 7.1 originals are the base
+  in both 7.1 pairs). 64 MiB slice cap: 1,235/1,237 slices,
+  **85.7% of worthy wire**.
+- **B1 budget efficiency without a slice cap collapses here:**
+  @1024 MiB no-cap B1 retains 323 slices vs A's 282 files (1.15×,
+  vs 2.36× on 7.2→7.3) because a 306.76 MiB slice eats budget
+  early in plan order; **with the 64 MiB slice cap B1 retains 507
+  slices** (1.80× A) — the cap is a budget-efficiency device here,
+  not a coverage device (§14).
+
+## 14. Cross-pair comparison and updated DEC recommendations
+
+Population + worthy headlines (all pristine-update scenario):
+
+| | 7.2→7.3 | 7.1→7.2 | 7.1→7.3 |
+|---|---|---|---|
+| patch build / manifest | BtRWXiaLg4hN / 28fc188e… | msj5r4DqSLOw / 970ab336… | BtRWXiaLg4hN / 28fc188e… |
+| cases / bundles / bundle B | 1,255 / 96 / 10,508,574,100 | 1,177 / 95 / 7,887,653,763 | 1,397 / 151 / 15,494,760,431 |
+| tiling exact / identity agree | 96/96 · 96/96 | 95/95 · 95/95 | 151/151 · 151/151 |
+| fresh Range probes 206 (200/fail) | 1,255 (0/0) | 1,177 (0/0) | 1,397 (0/0) |
+| bundle p50 / p90 / max (MiB) | 77.69 / 240.56 / 358.35 | 60.94 / 99.99 / 339.92 | 78.83 / 217.62 / 358.35 |
+| max slice (MiB) | 358.35 | 306.76 | 358.35 |
+| literals (files / slice share) | 104 / 76.01% | 80 / 51.82% | 160 / 70.01% |
+| B2 requests (discard/cache) | 4,973 / 4,203 | 4,789 / 4,148 | 5,316 / 4,462 |
+| lazy manifest peak (MiB, any jobs) | 5,733.97 | 6,276.88 | 8,577.04 |
+| planned cases | 1,255 | 1,177 | 1,397 |
+| gate (a): HDIFF13 / literal | 1,139/1,151 · 12/104 | 1,086/1,097 · 6/80 | 1,225/1,237 · 12/160 |
+| gate (c) pass (paths) | 1,151 byte (1,139) | 1,092 proxy (1,086) | 1,237 proxy (1,225) |
+| worthy bundles | 70/96 | 86/95 | 118/151 |
+| A worthy wire (requests) | 5,510,008,406 (70) | 6,915,601,435 (86) | 9,780,736,817 (118) |
+| B1 worthy wire (requests) | 2,365,195,385 (1,151) | 3,510,941,758 (1,092) | 4,496,098,201 (1,237) |
+| **B1 saving vs A** | **57.1%** | **49.2%** | **54.0%** |
+| worthy share p50 | 0.507 | 1.000 | 0.599 |
+| max worthy slice / bundle (MiB) | 49.37 / 258.87 | 306.76 / 339.92 | 306.76 / 306.76 |
+| est/slice p50 planned (HDIFF/lit) | 1.067 (3.54/0.994) | 1.011 (1.75/0.991) | 1.278 (4.12/0.992) |
+| @1024 MiB skip: A files vs B1 slices | 265 vs 626 | 278 vs 610 | 282 vs 323 (507 @64 cap) |
+
+Updated recommendations across all three pairs:
+
+| DEC | Updated recommendation | Cross-pair evidence |
+|---|---|---|
+| **DEC-01** | **D+B1 leaning stands and strengthens** (user decision pending). B1 saves 49–57% of worthy A wire on every pair; no pair contradicts §10. | Worthy deltas 57.1% / 49.2% / 54.0%; §6.4's population Δ0 remains the all-worthy fiction on all pairs (tiling exact 342/342 bundles). Residual: damaged-subset runs only widen B1's advantage (§10). |
+| **DEC-03 (A)** | **512 MiB/bundle holds on all pairs.** | Max bundle 358.35 / 339.92 / 358.35 MiB; max *worthy* bundle 258.87 / 339.92 / 306.76 MiB — all <512 with headroom; 256 MiB excludes 6/2/7 population bundles (17.7% / 8.6% / 14.4% wire). |
+| **DEC-03 (B1)** | **64 MiB/slice does NOT hold as a coverage cap across pairs — re-decide.** For full observed coverage use **512 MiB/slice** (max worthy slice 306.76 MiB on 7.1 pairs, 49.37 MiB on 7.2→7.3). Keep 64 MiB only as a deliberate budget-efficiency/spike cap, accepting chunk fallback for exactly the two UR `.usm` slices per 7.1-origin update (613.5 MiB worthy wire; @1024 MiB the 64 cap retains 507 vs 323 B1 files on 7.1→7.3). TEMP's "64 MiB covers 100%" is a single-pair fact. | Worthy slices >64 MiB: 0 (7.2→7.3), 2 (7.1→7.2), 2 (7.1→7.3) — the same two files, est/slice 1.08. 128 MiB buys nothing over 64 on any pair. |
+| **DEC-04** | **1024 MiB global budget holds on all pairs** (tied to `--max-ram-bytes`). | Population A-wire @1024: 9.8% / 13.3% / 6.8%; worthy files @1024: A 265/278/282 vs B1 626/610/323 slices (507 capped). No pair suggests 512 suffices or 2048 is required as the default; curve in JSONs. |
+| **DEC-06** | **(a) prefetch-all stands on all pairs**; (b) lazy still needs guaranteed bundle-grouped ordering. | Manifest-order lazy peaks 5,733.97 / 6,276.88 / 8,577.04 MiB (jobs-invariant); grouped jobs=4 peaks 978.84 / 656.00 / 811.59 MiB. 512 MiB cap variant ≡ uncapped (all maxima <512). |
+| **DEC-07** | **Skip-oversize-continue stands.** | Skip ≥ greedy-stop in population matrices on all pairs (ties at 1024/2048 on 7.1→7.2); B1-slice greedy-stop remains fragile (population @1024 plannedFrac skip 0.095/0.162/0.109 vs greedy 0.061/0.121/0.038). |
+| **DEC-08** | **Chunk-fallback + warn stands, strengthened.** | Salvage of >256 MiB bundles at ≤256 MiB slice cap: 271,445,805 B from 1/6 bundles (7.2→7.3), 34,777,776 B from 1/2 (7.1→7.2), **0 B from 0/7 (7.1→7.3)**. At DEC-03=512 (A) no pair has over-cap bundles. |
+| **DEC-15** | **Resolved across pairs.** | 342 bundles measured: p50 60.94–78.83 MiB, max 358.35 MiB, files/bundle p50 6–12. |
+
+Context: DEC-11 poison rate **0/342 bundles** across pairs — keep
+parity. DEC-16/17: 3,829/3,829 fresh probes 206 across pairs,
+0×200; per-pair `url_prefix` = per-patch-build (7.2 main's
+`ZUfqimmnrF7f` vs 7.3 predownload's `wnEd03ggr5W5`, shared by both
+7.3 pairs). Literal gate-(a) passes are `.blk`-only on every pair
+(12/6/12 files, 1.2–50.0 MiB) — incompressible blocks whose slice
+just beats the chunk estimate; every other literal type fails
+gate (a) everywhere, which is the structural reason bundles are
+slice-sparse for B1 on all pairs.
+
+Limitations new to this extension: gate (c) for 7.1 pairs is the
+manifest-identity proxy (validated §11.1, but it cannot detect a
+divergence between the 7.1 chunk manifest and a hypothetical
+non-pristine 7.1 install — by scenario definition there is none);
+the byte spot check covers 20 small files, not the two 306.76 MiB
+UR slices (their olds are ~334 MiB each — reconstructing them was
+deliberately not attempted); worthy numbers remain the pristine
+full-update scenario per pair. §9's other limitations carry over
+unchanged.
