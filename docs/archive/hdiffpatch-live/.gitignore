@@ -1,0 +1,5 @@
+# Downloaded/copied data lives in the workdir outside the tree
+# (default E:\Symlinks\Temp\opencode\hdiffpatch-live), never here.
+work/
+__pycache__/
+*.pyc

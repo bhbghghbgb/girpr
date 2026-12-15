@@ -1,0 +1,153 @@
+{
+ "region": "hk4e_global",
+ "from_tag": "7.2.0",
+ "to_tag": "7.3.0",
+ "cases_path": "E:\\Symlinks\\Temp\\opencode\\hdiffpatch-live\\cases.json",
+ "case_count": 40,
+ "aggregates": {
+  "kinds": {
+   "literal": 8,
+   "hdiff13-unsafe": 16,
+   "hdiff13-safe": 16
+  },
+  "hdiff13": {
+   "total": 32,
+   "safe": {
+    "files": 16,
+    "planned_bytes": 384055455,
+    "slice_bytes": 4677317
+   },
+   "unsafe": {
+    "files": 16,
+    "planned_bytes": 1075685993,
+    "slice_bytes": 60945744
+   },
+   "safe_file_fraction": 0.5,
+   "safe_byte_fraction": 0.26309827368825933
+  },
+  "same_file_source": {
+   "total": 32,
+   "safe": 16
+  },
+  "max_deficit": {
+   "count": 16,
+   "min": 1,
+   "p50": 27697,
+   "p90": 111161924,
+   "p99": 187708279,
+   "max": 187708279,
+   "sum": 329707052
+  },
+  "threatened_bytes": {
+   "count": 16,
+   "min": 1,
+   "p50": 281,
+   "p90": 38752246,
+   "p99": 55798744,
+   "max": 55798744,
+   "sum": 116221627
+  },
+  "threatened_fraction": {
+   "count": 16,
+   "min": 6.15859869708686e-07,
+   "p50": 0.0001635201167568549,
+   "p90": 0.27610224203134914,
+   "p99": 0.27638581426005526,
+   "max": 0.27638581426005526,
+   "sum": 0.6185400447403882
+  },
+  "cover_count": {
+   "count": 32,
+   "min": 1,
+   "p50": 5,
+   "p90": 24,
+   "p99": 314,
+   "max": 314,
+   "sum": 576
+  },
+  "first_unsafe_index": {
+   "count": 16,
+   "min": 0,
+   "p50": 1,
+   "p90": 4,
+   "p99": 4,
+   "max": 4,
+   "sum": 23
+  },
+  "zero_covers_total": 0,
+  "backward_deltas_total": 275,
+  "copy_length_traps_total": 45,
+  "covers_at_old_end_total": 0,
+  "literals_disagree": 0,
+  "tail_literals_total": 16635618,
+  "journal_bytes_all": {
+   "count": 32,
+   "min": 0,
+   "p50": 1,
+   "p90": 6335309,
+   "p99": 55798744,
+   "max": 55798744,
+   "sum": 116221627
+  },
+  "journal_fraction_all": {
+   "count": 32,
+   "min": 0.0,
+   "p50": 6.15859869708686e-07,
+   "p90": 0.019981414752803853,
+   "p99": 0.27638581426005526,
+   "max": 0.27638581426005526,
+   "sum": 0.6185400447403882
+  },
+  "temp_bytes_saved_if_safe": 384055455
+ },
+ "verify_apply": [
+  {
+   "index": 8,
+   "target_file": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/08934053.blk",
+   "verdict": "safe",
+   "old_rel": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/08934053.blk",
+   "old_bytes": 48095472,
+   "slice_bytes": 43,
+   "disjoint_md5_ok": true,
+   "inplace_md5_ok_chunk4096": true,
+   "inplace_md5_ok_chunk65536": true,
+   "status": "checked"
+  },
+  {
+   "index": 22,
+   "target_file": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/15640072.blk",
+   "verdict": "safe",
+   "old_rel": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/15640072.blk",
+   "old_bytes": 50693418,
+   "slice_bytes": 43,
+   "disjoint_md5_ok": true,
+   "inplace_md5_ok_chunk4096": true,
+   "inplace_md5_ok_chunk65536": true,
+   "status": "checked"
+  },
+  {
+   "index": 31,
+   "target_file": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/01/33390481.blk",
+   "verdict": "unsafe",
+   "old_rel": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/01/33390481.blk",
+   "old_bytes": 1316950,
+   "slice_bytes": 1338956,
+   "disjoint_md5_ok": true,
+   "inplace_md5_ok_chunk4096": false,
+   "inplace_md5_ok_chunk65536": false,
+   "status": "checked"
+  },
+  {
+   "index": 25,
+   "target_file": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/02/28437009.blk",
+   "verdict": "unsafe",
+   "old_rel": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/02/28437009.blk",
+   "old_bytes": 1338165,
+   "slice_bytes": 1363922,
+   "disjoint_md5_ok": true,
+   "inplace_md5_ok_chunk4096": false,
+   "inplace_md5_ok_chunk65536": false,
+   "status": "checked"
+  }
+ ]
+}
