@@ -1673,8 +1673,9 @@ async fn patch_from_a_renamed_source_leaves_the_old_path_in_place() {
     mock.stop();
 }
 
-/// A corrupt source refuses at the source gate and the file falls back to
-/// chunk writing with the correct bytes.
+/// A corrupt source refuses before any download: the pre-filter's
+/// source verification fails, the bundle is never fetched, and the
+/// file falls back to chunk writing with the correct bytes.
 #[tokio::test]
 async fn patch_with_a_corrupt_source_falls_back_to_chunk_bytes() {
     let (fx, old, new, slice) = patch_case_fixture();
@@ -1702,10 +1703,18 @@ async fn patch_with_a_corrupt_source_falls_back_to_chunk_bytes() {
         vec!["chunk_new".to_string()],
         "the chunk route supplies the file"
     );
-    assert_eq!(mock.bundle_hits(), vec!["bundle_a".to_string()]);
+    assert!(
+        mock.bundle_hits().is_empty(),
+        "validate-before-download: the corrupt source refuses the bundle \
+         fetch itself: {:?}",
+        mock.bundle_hits()
+    );
     let diag = take_repair_diagnostics();
     assert_eq!(diag.patch_applied, 0);
-    assert_eq!(diag.patch_fallbacks, 1);
+    assert_eq!(
+        diag.patch_fallbacks, 1,
+        "no slice was cut, so the executor's no-slice arm is the fallback"
+    );
     mock.stop();
 }
 

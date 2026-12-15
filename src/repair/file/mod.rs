@@ -100,6 +100,12 @@ mod mode;
 mod patch;
 mod temp;
 
+/// The execute half's validate-before-download pre-filter verifies
+/// patch sources through the executor's own resolution + verification
+/// (see `patch::verify_patch_source`); the re-export keeps the `patch`
+/// module itself private to this module.
+pub(super) use self::patch::verify_patch_source;
+
 use self::inplace::FinalDigestMismatch;
 
 #[cfg(test)]

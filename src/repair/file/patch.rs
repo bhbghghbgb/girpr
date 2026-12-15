@@ -18,8 +18,8 @@
 //! Integrity is two streamed MD5 gates (source before apply, diff file
 //! before use) plus the temp writer's whole-file gate at promote,
 //! behind which a wrong byte can never publish. The slice source is
-//! injected as file + offset + length (a fetched bundle temp in the
-//! wired run, a fixture file in tests) and is read through
+//! injected as file + offset + length (the staging store's blob file
+//! in the wired run, a fixture file in tests) and is read through
 //! [`SliceClip`], a slice-relative seekable reader: the applier's
 //! `SeekFrom::Start(0)` origin is the slice start, whatever the
 //! slice's offset inside its file.
@@ -322,40 +322,19 @@ pub(super) fn attempt_patch(
     // Source gate (mode 2). The spelling is validated for any mode,
     // so an escaping `original_file_name` never reaches a filesystem
     // open; only mode 2 opens and verifies the source it will read.
+    // Resolution is the shared [`resolve_patch_source`] helper: the
+    // execute half's pre-download pre-filter resolves and verifies
+    // through the same code (verify-only, handle dropped), and this
+    // executor keeps the authoritative revalidation -- gate order and
+    // wording are unchanged by the factoring.
     let mut source_file: Option<File> = None;
-    if !candidate.original_file_name.is_empty() {
-        let cleaned = match util::clean_rel(&candidate.original_file_name) {
-            Ok(cleaned) => cleaned,
-            Err(e) => {
-                return fallback(
-                    file,
-                    format!(
-                        "original_file_name {:?} does not clean: {e:#}",
-                        candidate.original_file_name
-                    ),
-                );
-            }
-        };
-        if candidate.patch_mode == 2 {
-            let source_path = match util::resolve_rel(&ctx.game_dir, ctx.root.as_ref(), &cleaned) {
-                Ok(path) => path,
-                Err(e) => {
-                    return fallback(
-                        file,
-                        format!("patch source path for {cleaned:?} does not resolve: {e:#}"),
-                    );
-                }
-            };
-            match open_and_verify_source(&source_path, candidate, file) {
-                Ok(handle) => source_file = Some(handle),
-                Err(reason) => return fallback(file, reason),
-            }
-        }
-    } else if candidate.patch_mode == 2 && nonneg(candidate.original_file_size) > 0 {
-        match open_and_verify_source(final_path, candidate, file) {
+    match resolve_patch_source(&ctx.game_dir, ctx.root.as_ref(), final_path, candidate) {
+        Ok(Some(source_path)) => match open_and_verify_source(&source_path, candidate, file) {
             Ok(handle) => source_file = Some(handle),
             Err(reason) => return fallback(file, reason),
-        }
+        },
+        Ok(None) => {}
+        Err(reason) => return fallback(file, reason),
     }
 
     // Slice source: bounded by framing, MD5-gated when declared, and
@@ -399,8 +378,8 @@ pub(super) fn attempt_patch(
         // object the slice is cut from), not of the slice window: the
         // size/md5 pair names the downloadable file, and the offset/length
         // pair then slices into it. The gate therefore digests the slice
-        // source whole — in the wired run that source is the fetched
-        // bundle temp, so one digest covers every slice cut from it.
+        // source whole — in the wired run that source is the staging
+        // store's blob, so one digest covers every slice cut from it.
         let mut handle = slice_file;
         let digest = util::md5::with_hash_scratch(|buf| {
             util::md5::md5_reader_digest_with_buf(&mut handle, buf)
@@ -460,13 +439,77 @@ pub(super) fn attempt_patch(
     )
 }
 
+/// Resolve the patch source file a candidate reads its old bytes
+/// from, or `None` when the candidate needs no source read: a mode-0
+/// literal, or a mode-2 diff against an empty old (`original_file_name`
+/// empty and declared original size zero). A non-empty
+/// `original_file_name` is `clean_rel`-validated and resolved under
+/// the install root for every mode (so an escaping spelling is
+/// refused before any filesystem open); empty with a nonzero declared
+/// size reads the planned path itself. Shared by [`attempt_patch`]
+/// (which keeps and rewinds the verified handle) and the execute
+/// half's pre-download pre-filter (which only asks whether the source
+/// is intact). The error strings are the executor's fallback reasons,
+/// spelled here once so both consumers word a refusal identically.
+pub(in crate::repair) fn resolve_patch_source(
+    game_dir: &Path,
+    root: Option<&util::PathRoot>,
+    final_path: &Path,
+    candidate: &PatchCandidate,
+) -> Result<Option<std::path::PathBuf>, String> {
+    if !candidate.original_file_name.is_empty() {
+        let cleaned = util::clean_rel(&candidate.original_file_name).map_err(|e| {
+            format!(
+                "original_file_name {:?} does not clean: {e:#}",
+                candidate.original_file_name
+            )
+        })?;
+        if candidate.patch_mode == 2 {
+            let source_path = util::resolve_rel(game_dir, root, &cleaned).map_err(|e| {
+                format!("patch source path for {cleaned:?} does not resolve: {e:#}")
+            })?;
+            return Ok(Some(source_path));
+        }
+        return Ok(None);
+    }
+    if candidate.patch_mode == 2 && nonneg(candidate.original_file_size) > 0 {
+        return Ok(Some(final_path.to_path_buf()));
+    }
+    Ok(None)
+}
+
+/// Whether a candidate's patch source is intact, for the execute
+/// half's validate-before-download pre-filter: resolve the source
+/// through [`resolve_patch_source`] and verify it with
+/// [`open_and_verify_source`], dropping the handle. A candidate that
+/// needs no source read (mode 0, or mode-2 empty-old) passes with no
+/// I/O. This never substitutes for the executor's own gate --
+/// [`attempt_patch`] re-resolves and re-verifies authoritatively,
+/// so a source swapped between the pre-filter and the attempt is
+/// still refused there.
+pub(in crate::repair) fn verify_patch_source(
+    game_dir: &Path,
+    root: Option<&util::PathRoot>,
+    final_path: &Path,
+    candidate: &PatchCandidate,
+    file: &PlannedFile,
+) -> Result<(), String> {
+    match resolve_patch_source(game_dir, root, final_path, candidate)? {
+        Some(source_path) => {
+            open_and_verify_source(&source_path, candidate, file)?;
+            Ok(())
+        }
+        None => Ok(()),
+    }
+}
+
 /// Open a patch source and verify it against the candidate's declared
 /// original size and MD5: regular file, exact length, streamed digest.
 /// The returned handle is rewound to the start, ready for the applier
 /// (the digest walk itself seeks to the beginning, but the handle's
 /// position after it is the end — the rewind is spelled out so the
 /// next reader never inherits a position by accident).
-fn open_and_verify_source(
+pub(in crate::repair) fn open_and_verify_source(
     path: &Path,
     candidate: &PatchCandidate,
     file: &PlannedFile,

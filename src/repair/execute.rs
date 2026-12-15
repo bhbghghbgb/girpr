@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -10,7 +11,12 @@ use anyhow::Context;
 // The single-writer lock lives in its own leaf crate, so a repair-phase edit
 // leaves it cached and a lock-only test target can skip the product facade.
 use girpr_lock as lock;
-use girpr_repair_plan::{PurgeKeys, PurgePlan};
+use girpr_repair_plan::{
+    FileId, LocalChunkMap, PatchCandidate, PlannedFile, PurgeKeys, PurgePlan, RepairPlan,
+    est_file_download_bytes,
+};
+use girpr_staging::{STAGE_TEMP_PREFIX, STAGE_TEMP_SUFFIX, StagingStore};
+use girpr_util_path::atomic::ClaimedTemp;
 
 use crate::config::{RunCtx, RunExit, RunFailure};
 use crate::phase::PhaseTimer;
@@ -253,26 +259,38 @@ pub(super) async fn execute_phase(
         summary = next_summary;
     }
 
-    // Patch bundles: fetch each needed bundle object once, before the
-    // unit window, streamed to run-scoped temps the guard below keeps
-    // alive until this phase returns -- the executor opens them per
-    // attempt and they must outlive the window, never longer. Read-only
-    // modes never reach here with candidates (the plan derived none),
-    // and the fetch itself re-guards on the same conditions. A bundle
-    // failure leaves its files without slices: they fall back to chunk
+    // Patch bundles: resolve each needed bundle object once, before
+    // the unit window, against the staging store -- present blobs are
+    // sliced where they lie, missing ones are downloaded into the
+    // store (bounded by the download ceiling) and stay there after
+    // the run, so there is no run-scoped temp to keep alive. Only
+    // bundles whose source verifies download-worthy are touched at
+    // all (see `fetch_patch_bundles`). Read-only modes never reach
+    // here with candidates (the plan derived none), and the fetch
+    // itself re-guards on the same conditions. A bundle failure
+    // leaves its files without slices: they fall back to chunk
     // writing in the window. A download-ceiling refusal stops the run
     // (`StoppedBy::Download`) instead -- falling back would spend more
     // wire against a tripped meter. Limits install here, as the
     // pre-stage pass installs its own; the window reinstalls the same
     // values before its first unit.
     let mut patch_slices_map: HashMap<String, super::file::PatchSliceSource> = HashMap::new();
-    let mut _patch_temps: Option<tempfile::TempDir> = None;
     if !patch_bundles.is_empty() {
         install_run_limits(ctx, &mut summary);
-        let fetched =
-            fetch_patch_bundles(ctx, &http, &patch_bundles, &patch_candidates, &summary).await;
-        patch_slices_map = fetched.slices;
-        _patch_temps = fetched.temps;
+        patch_slices_map = fetch_patch_bundles(
+            ctx,
+            &http,
+            effective_staging.as_deref(),
+            &game_dir,
+            root.as_ref(),
+            &patch_bundles,
+            &patch_candidates,
+            &filtered_plan,
+            &local_map,
+            patch_disk.as_deref(),
+            &summary,
+        )
+        .await;
     }
 
     // 6. one fused, bounded window over persistent assets and base files. The
@@ -340,74 +358,251 @@ pub(super) async fn execute_phase(
     finish_with_store(store_inputs, summary, RunExit::Success)
 }
 
-/// What one bundle-fetch pass produced: the slice source per fetched rel,
-/// and the temp directory holding the bundle files. The directory guard
-/// must live until the unit window is done with the slices (the executor
-/// opens them per attempt); dropping it deletes every bundle temp,
-/// including on the early-return and error paths out of the window.
-struct PatchBundleFetch {
-    slices: HashMap<String, super::file::PatchSliceSource>,
-    temps: Option<tempfile::TempDir>,
+/// Cut one [`super::file::PatchSliceSource`] per rel of `bundle`
+/// whose `[offset, offset+length)` window fits inside `actual_len`
+/// bytes of `source_path`, dropping (and warning once about) the
+/// rest. The checked arithmetic is the fetch's panic firewall over
+/// server-derived offsets/lengths: a negative bound, an overflowing
+/// end, or an end past the bytes that arrived drops that rel's
+/// slice -- server numbers never index a file unchecked.
+fn cut_patch_slices(
+    bundle: &super::plan::PatchBundlePlan,
+    candidates: &HashMap<String, PatchCandidate>,
+    source_path: &Path,
+    actual_len: u64,
+    slices: &mut HashMap<String, super::file::PatchSliceSource>,
+) {
+    let mut dropped = 0usize;
+    for rel in &bundle.rels {
+        let Some(candidate) = candidates.get(rel) else {
+            continue;
+        };
+        let slice = (candidate.diff_offset >= 0 && candidate.diff_length >= 0)
+            .then(|| {
+                let offset = u64::try_from(candidate.diff_offset).ok()?;
+                let length = u64::try_from(candidate.diff_length).ok()?;
+                let end = offset.checked_add(length)?;
+                (end <= actual_len).then_some(super::file::PatchSliceSource {
+                    file: source_path.to_path_buf(),
+                    offset,
+                    length,
+                })
+            })
+            .flatten();
+        match slice {
+            Some(slice) => {
+                slices.insert(rel.clone(), slice);
+            }
+            None => dropped += 1,
+        }
+    }
+    if dropped > 0 {
+        tracing::warn!(
+            bundle = %bundle.diff_id,
+            dropped,
+            "patch slices outside the fetched bundle; those files fall back to chunk writing"
+        );
+    }
 }
 
-/// Fetch each planned patch bundle once, streamed to a run-scoped temp
-/// file, and cut a [`super::file::PatchSliceSource`] per rel whose slice
-/// lies inside the fetched object.
+/// One cheap-gate-passing candidate whose patch source the
+/// pre-filter must verify before its bundle may be touched: the
+/// cloned planned file and candidate, carried onto the blocking pool
+/// where the streamed source reads run.
+struct PatchSourceCheck {
+    bundle: usize,
+    candidate: PatchCandidate,
+    file: PlannedFile,
+}
+
+/// Resolve every planned patch bundle against the staging store,
+/// cutting a [`super::file::PatchSliceSource`] per rel whose slice
+/// lies inside its bundle object.
 ///
-/// Reserve/settle mirrors the chunk-body discipline
-/// (`write_downloaded_chunk`): the declared diff-file size is reserved on
-/// the live download meter **before** the fetch, and the reservation
-/// settles against the wire bytes on every outcome -- a failure before
-/// any body refunds it whole, a partial or over-cap body keeps what
-/// crossed. A refused reservation trips `StoppedBy::Download` and stops
-/// the pass (the window then answers Stopped for every unit): chunk
-/// fallback against a tripped ceiling would only spend more. Any other
-/// failure -- IO, network, a status, an over-cap or short body -- warns
-/// once per bundle and leaves its files sliceless, so they fall back to
-/// chunk writing; it never fails the run.
+/// Validate before download: a bundle is touched only when at least
+/// one referencing candidate passes the download-worthiness
+/// pre-filter -- (a) its slice beats the unstaged chunk-download
+/// estimate (the executor's exact spelling), (b) the disk plan has
+/// figures for its file, and (c) its mode-2 source is intact
+/// (resolution + size/streamed-MD5 verification through the
+/// executor's own helpers, on the blocking pool). The executor
+/// revalidates everything at attempt time, so a source swapped
+/// between the pre-filter and the attempt is still refused there.
 ///
-/// Slice bounds are checked against the fetched file's actual length
-/// with checked arithmetic: a negative offset/length, an overflowing
-/// end, or an end past the bytes that arrived drops that rel's slice
-/// (warned once per bundle) -- server-derived numbers never index a
-/// file unchecked. No slice is produced for a bundle that did not
-/// arrive whole at its declared size capped stream: the executor's
-/// diff-file digest gate is the integrity check over what did arrive.
+/// A stageable bundle (`identity` decided at derivation) that is
+/// already in the store cuts its slices at the blob path -- no
+/// download, no reservation. A miss reserves the declared size on
+/// the live download meter, streams into a claimed shard temp,
+/// settles by consumed bytes on every outcome, gates the temp
+/// (exact size, then whole-bundle MD5) and only then publishes it
+/// into the store, where it stays after the run. Reserve/settle
+/// mirrors the chunk-body discipline (`write_downloaded_chunk`): a
+/// refused reservation trips `StoppedBy::Download` and stops the
+/// pass (the window then answers Stopped for every unit): chunk
+/// fallback against a tripped ceiling would only spend more. Any
+/// other failure -- IO, network, a status, a size/MD5 gate -- warns
+/// once per bundle and leaves its files sliceless, so they fall
+/// back to chunk writing; it never fails the run.
+#[allow(clippy::too_many_arguments)]
 async fn fetch_patch_bundles(
     ctx: &RunCtx,
     http: &reqwest::Client,
+    store: Option<&StagingStore>,
+    game_dir: &Path,
+    root: Option<&util::PathRoot>,
     plans: &[super::plan::PatchBundlePlan],
-    candidates: &HashMap<String, girpr_repair_plan::PatchCandidate>,
+    candidates: &HashMap<String, PatchCandidate>,
+    filtered_plan: &RepairPlan,
+    local_map: &LocalChunkMap,
+    patch_disk: Option<&super::scope::report::DiskPlan>,
     summary: &Summary,
-) -> PatchBundleFetch {
-    let empty = || PatchBundleFetch {
-        slices: HashMap::new(),
-        temps: None,
-    };
+) -> HashMap<String, super::file::PatchSliceSource> {
+    let mut slices: HashMap<String, super::file::PatchSliceSource> = HashMap::new();
     if plans.is_empty()
         || ctx.readonly()
         || ctx.check_only
         || ctx.purge_only
         || ctx.stage_only
-        || ctx.repair_mode == girpr_repair_policy::RepairMode::Discard
+        || !ctx.patch_enabled
+        || ctx.repair_mode != girpr_repair_policy::RepairMode::Temp
     {
-        return empty();
+        return slices;
     }
-    let temps = match tempfile::Builder::new().prefix("girpr-patch-").tempdir() {
-        Ok(temps) => temps,
-        Err(e) => {
-            tracing::warn!(
-                error = %e,
-                "patch bundle temp directory unavailable; patch files fall back to chunk writing"
-            );
-            return empty();
-        }
+    // Defensive: eligibility already guarantees a store on the
+    // production path (derivation required one); a hand-built context
+    // without one simply patches nothing.
+    let Some(store) = store else {
+        return slices;
     };
-    let mut slices: HashMap<String, super::file::PatchSliceSource> = HashMap::new();
-    for (index, bundle) in plans.iter().enumerate() {
+
+    // The filtered plan indexed once for the cheap gates: rel ->
+    // (file id, planned file).
+    let mut by_rel: HashMap<&str, (FileId, &PlannedFile)> = HashMap::new();
+    for (index, file) in filtered_plan.files().iter().enumerate() {
+        by_rel.insert(file.rel.as_str(), (FileId::new(index), file));
+    }
+
+    // Pre-filter steps (a) and (b): pure arithmetic and map lookups,
+    // no I/O. A candidate failing either is not download-worthy and
+    // never reaches a source read.
+    let mut source_checks: Vec<PatchSourceCheck> = Vec::new();
+    for (bundle_index, bundle) in plans.iter().enumerate() {
+        if bundle.identity.is_none() {
+            continue;
+        }
+        for rel in &bundle.rels {
+            let Some(candidate) = candidates.get(rel) else {
+                continue;
+            };
+            let Some((file_id, file)) = by_rel.get(rel.as_str()) else {
+                continue;
+            };
+            let estimate = est_file_download_bytes(file, local_map.get(rel), None);
+            if nonneg(candidate.diff_length) >= estimate {
+                continue;
+            }
+            if patch_disk.and_then(|disk| disk.for_id(*file_id)).is_none() {
+                continue;
+            }
+            source_checks.push(PatchSourceCheck {
+                bundle: bundle_index,
+                candidate: candidate.clone(),
+                file: (*file).clone(),
+            });
+        }
+    }
+
+    // Pre-filter step (c): the streamed source reads run inside one
+    // blocking-pool task, sequentially in bundle order -- never on
+    // async runtime threads. The first passing rel decides its
+    // bundle; a bundle no rel passes is never downloaded from.
+    let mut worthy_bundles: HashSet<usize> = HashSet::new();
+    if !source_checks.is_empty() {
+        let check_game_dir = game_dir.to_path_buf();
+        let check_root = root.cloned();
+        let verified = spawn_blocking_traced(move || {
+            let mut passed: HashSet<usize> = HashSet::new();
+            for check in &source_checks {
+                if passed.contains(&check.bundle) {
+                    continue;
+                }
+                let Ok(final_path) =
+                    util::resolve_rel(&check_game_dir, check_root.as_ref(), &check.file.rel)
+                else {
+                    continue;
+                };
+                if super::file::verify_patch_source(
+                    &check_game_dir,
+                    check_root.as_ref(),
+                    &final_path,
+                    &check.candidate,
+                    &check.file,
+                )
+                .is_ok()
+                {
+                    passed.insert(check.bundle);
+                }
+            }
+            passed
+        })
+        .await;
+        match verified {
+            Ok(passed) => worthy_bundles = passed,
+            Err(e) => {
+                let wording = girpr_async_join::Wording::new(
+                    "patch source pre-filter",
+                    girpr_async_join::DEFAULT_FALLBACK,
+                );
+                tracing::warn!(
+                    error = %girpr_async_join::join_failure(e, &wording),
+                    "patch source pre-filter failed; patch files fall back to chunk writing"
+                );
+            }
+        }
+    }
+
+    for (bundle_index, bundle) in plans.iter().enumerate() {
         if summary.stopped_by() != StoppedBy::None {
             break;
         }
+        let Some(identity) = bundle.identity else {
+            // Unstageable (decided and warned at derivation): no
+            // download, no slices.
+            continue;
+        };
+        if !worthy_bundles.contains(&bundle_index) {
+            continue;
+        }
+
+        // Store hit: slice the blob where it lies. Presence is
+        // authoritative under the held store lock -- the plan-time
+        // enumeration snapshot is not consulted for bundles. The
+        // executor's whole-bundle digest gate over this file
+        // remains the authority per file.
+        if store.present(identity) {
+            let blob_path = store.blob_path(identity);
+            match std::fs::metadata(&blob_path) {
+                Ok(meta) if meta.is_file() => {
+                    cut_patch_slices(bundle, candidates, &blob_path, meta.len(), &mut slices);
+                }
+                Ok(_) => {
+                    tracing::warn!(
+                        bundle = %bundle.diff_id,
+                        "patch bundle in the staging store is not a regular file; its files fall back to chunk writing"
+                    );
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        bundle = %bundle.diff_id,
+                        error = %e,
+                        "cannot stat the patch bundle in the staging store; its files fall back to chunk writing"
+                    );
+                }
+            }
+            continue;
+        }
+
+        // Miss: reserve the declared size before any byte is spent.
         let reserved = nonneg(bundle.declared_size);
         if !summary.reserve_download_bytes(reserved) {
             summary.stop(StoppedBy::Download);
@@ -418,15 +613,14 @@ async fn fetch_patch_bundles(
             );
             break;
         }
-        let path = temps.path().join(format!("bundle-{index}.bin"));
-        let fetched = async {
+        let mut consumed = 0u64;
+        let downloaded = async {
+            let shard = store.shard_dir(&identity.digest);
+            std::fs::create_dir_all(&shard)
+                .with_context(|| format!("create staging shard {}", shard.display()))?;
+            let mut tmp = ClaimedTemp::claim(&shard, STAGE_TEMP_PREFIX, STAGE_TEMP_SUFFIX)
+                .with_context(|| format!("claim staging temp in {}", shard.display()))?;
             let base = girpr_fetch::sophon::stream::url_base(&bundle.url_prefix)?;
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .open(&path)?;
-            let mut consumed = 0u64;
             let written = girpr_fetch::sophon::stream_raw_file(girpr_fetch::sophon::RawFileFetch {
                 client: http,
                 backoff: &ctx.backoff,
@@ -434,16 +628,44 @@ async fn fetch_patch_bundles(
                 id: &bundle.diff_id,
                 max_bytes: reserved,
                 consumed: &mut consumed,
-                sink: &mut file,
+                sink: tmp.as_file_mut(),
             })
-            .await;
-            super::file::settle_download_reservation(summary, reserved, consumed, "a patch bundle");
-            let written = written?;
-            file.set_len(written)?;
+            .await?;
+            // Gates before publish, in order: the streamed bytes are
+            // exactly the declared size, flushed and synced, and
+            // their whole-bundle MD5 is the declared digest. Any
+            // failure drops the claimed temp (`ClaimedTemp` removes
+            // it) -- nothing is published.
+            anyhow::ensure!(
+                written == reserved,
+                "patch bundle size mismatch: expect {reserved} got {written}"
+            );
+            tmp.as_file_mut()
+                .flush()
+                .context("flush patch bundle temp")?;
+            tmp.as_file().sync_all().context("sync patch bundle temp")?;
+            let digest = util::md5::with_hash_scratch(|buf| {
+                util::md5::md5_reader_digest_with_buf(tmp.as_file_mut(), buf)
+            })
+            .context("digest patch bundle temp")?;
+            anyhow::ensure!(
+                digest == identity.digest,
+                "patch bundle md5 mismatch: expect {} got {}",
+                identity.digest.to_hex(),
+                digest.to_hex()
+            );
+            store
+                .publish(tmp, identity)
+                .context("publish patch bundle into the staging store")?;
             Ok::<u64, anyhow::Error>(written)
         }
         .await;
-        match fetched {
+        // Settle by consumed bytes on every outcome out of the
+        // reservation above: a failure before any body (bad prefix,
+        // uncreatable shard, unclaimable temp) refunds it whole, a
+        // drained or gated body keeps what crossed the wire.
+        super::file::settle_download_reservation(summary, reserved, consumed, "a patch bundle");
+        match downloaded {
             Err(e) => {
                 tracing::warn!(
                     bundle = %bundle.diff_id,
@@ -453,44 +675,12 @@ async fn fetch_patch_bundles(
                 );
             }
             Ok(actual_len) => {
-                let mut dropped = 0usize;
-                for rel in &bundle.rels {
-                    let Some(candidate) = candidates.get(rel) else {
-                        continue;
-                    };
-                    let slice = (candidate.diff_offset >= 0 && candidate.diff_length >= 0)
-                        .then(|| {
-                            let offset = u64::try_from(candidate.diff_offset).ok()?;
-                            let length = u64::try_from(candidate.diff_length).ok()?;
-                            let end = offset.checked_add(length)?;
-                            (end <= actual_len).then_some(super::file::PatchSliceSource {
-                                file: path.clone(),
-                                offset,
-                                length,
-                            })
-                        })
-                        .flatten();
-                    match slice {
-                        Some(slice) => {
-                            slices.insert(rel.clone(), slice);
-                        }
-                        None => dropped += 1,
-                    }
-                }
-                if dropped > 0 {
-                    tracing::warn!(
-                        bundle = %bundle.diff_id,
-                        dropped,
-                        "patch slices outside the fetched bundle; those files fall back to chunk writing"
-                    );
-                }
+                let blob_path = store.blob_path(identity);
+                cut_patch_slices(bundle, candidates, &blob_path, actual_len, &mut slices);
             }
         }
     }
-    PatchBundleFetch {
-        slices,
-        temps: Some(temps),
-    }
+    slices
 }
 
 /// What a terminal return hands the store commit: the context, the session
