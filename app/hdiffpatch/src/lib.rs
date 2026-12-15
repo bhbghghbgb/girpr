@@ -29,9 +29,10 @@
 //!   opened as bounded readers at their header-declared offsets and read
 //!   forward, and after the last section byte the slice must be exhausted
 //!   exactly. Bytes past the handed-over slice are the caller's framing,
-//!   never read here. Upstream's clips carry fixed sliding cache
-//!   windows; this port deliberately seeks per read instead (see
-//!   "Deliberate simplifications" in `docs/girpr/machine-contracts.md`).
+//!   never read here. Each section carries its own fixed sliding
+//!   cache window over the shared stream, refilled in chunks (the
+//!   upstream `TStreamCacheClip` arrangement), so the stream is
+//!   sought per window-full, not per read.
 //! - `new` receives the produced bytes in order; on any refusal partial
 //!   output may already have been written and the caller discards it (the
 //!   intended shape is a temp sibling, deleted on failure).

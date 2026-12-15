@@ -49,7 +49,7 @@ a non-panicking clamp in the same region; "Disposition" says which.
 | `src/repair/purge.rs` `finish_plan` (`total_bytes`) | on-disk sizes | local | **Saturating**; `apply_purge` counters are local file sizes, not server values. |
 | `app/report/src/ledger.rs` `Meter` counters | counters | local | **Saturating compare-and-swap**. |
 | `app/hdiffpatch/src/**` (`apply`, `varint`, `error`, `lib`) | diff-slice bytes; declared new/old/section sizes, cover lengths, RLE run lengths | server | **Guarded by the crate's internal panic-free invariant** (pointer row, by decision at final review): the crate's `lib.rs` header owns this surface in full — fixed buffers allocated once, checked `u64`/`i128` arithmetic, varints capped at ten bytes, no allocation from a declared size, every malformed shape an `Error` — including the internals now exposed `pub` workspace-internally (signatures and semantics unchanged), and the hostile suite in `app/hdiffpatch/tests/vectors.rs` pins it. The girpr-binary sites that hand it streams are dispositioned in the rows below; this document does not restate the crate's own audit. |
-| `app/hdiffpatch/src/apply.rs` `SectionReader::read` (`pos += n`) | declared section lengths | server | **Invariant**: `n` is at most `remaining = len - pos` (the `want` min), so `pos + n <= len <= u64::MAX`; the seek offset is `checked_add`. |
+| `app/hdiffpatch/src/apply.rs` `SectionReader::read`/`refill` (`pos`/`fetched`/`cache_begin`/`cache_end += n`) | declared section lengths | server | **Invariant**: served `n` is at most `remaining = len - pos` (the `want` min) and at most the cached count, and fetched `n` at most `len - fetched`, so `pos`/`fetched` stay `<= len <= u64::MAX`; cache indices stay within the fixed `SECTION_CACHE_SIZE` window by the same mins; seek offsets are `checked_add(base, fetched)`. |
 | `app/hdiffpatch/src/apply.rs` RLE `add`/`skip` buffer slices (`buf[filled..filled + take]`, `scratch[..step]`) | RLE run lengths | server | **Invariant**: `take`/`step` are min'd against the remaining buffer/scratch length before any index; `filled` advances only by a taken amount. |
 | `app/hdiffpatch/src/apply.rs` `bases[index]` / `sections[index]` | section index | local | **Invariant**: indices are the `SECTION_*` constants or an `enumerate` over the same four-pair array. |
 | `src/repair/file/patch.rs` `SliceClip::read` (`buf[..want]`) | slice `offset`/`length` (manifest `diff_offset`/`diff_length`, cut in `execute.rs`) | server | **Guarded**: `remaining` is `saturating_sub`; `want = min(remaining, buf.len())` precedes the cast and the index, so neither can truncate or overrun the buffer. |
@@ -106,7 +106,10 @@ whole-plan driver used as a test seam, not the production bound.
   compress-type bounds, varint overflow/mid-varint EOF, section-size
   inconsistencies, covers out of bounds, output overruns, RLE
   malformations, trailing bytes, huge declared sizes — all `Err`, none
-  panicking), `repair::file::patch::tests::patch_slice_clip_reads_and_seeks_relative_to_the_slice`,
+  panicking), the `SectionReader` sliding-window tests in
+  `app/hdiffpatch/src/apply.rs` and `apply_seeks_the_diff_stream_per_window_not_per_byte`
+  in `vectors.rs`,
+  `repair::file::patch::tests::patch_slice_clip_reads_and_seeks_relative_to_the_slice`,
   and `repair::file::patch::tests::patch_write_ceiling_trip_stops_without_falling_back`.
 
 ---

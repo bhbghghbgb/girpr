@@ -21,7 +21,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::io::Cursor;
+use std::cell::Cell;
+use std::io::{Cursor, Read, Seek, SeekFrom};
+use std::rc::Rc;
 
 use girpr_hdiffpatch::{Error, apply};
 
@@ -447,6 +449,76 @@ fn multi_byte_varints_and_multi_chunk_streams() {
     // Fill-255 deltas subtract one from every old byte (wrapping).
     let expected: Vec<u8> = pattern.iter().map(|b| b.wrapping_sub(1)).collect();
     assert_applies(&pattern, &cover_diff, &expected);
+}
+
+// ---------------------------------------------------------------------------
+// Sliding-window seek economy. Each section reader carries its own cache
+// window over the shared diff stream (upstream's `TStreamCacheClip`
+// arrangement), so the stream is sought once per window-full rather than
+// once per read — per byte for varints in the seek-per-read shape. The
+// counter below pins that end-to-end through the public `apply`.
+// ---------------------------------------------------------------------------
+
+/// A diff cursor counting `SeekFrom::Start` seeks, so a test can assert
+/// the applier's fetch pattern over the shared stream.
+struct CountingCursor {
+    inner: Cursor<Vec<u8>>,
+    seeks: Rc<Cell<usize>>,
+}
+
+impl Read for CountingCursor {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.inner.read(buf)
+    }
+}
+
+impl Seek for CountingCursor {
+    fn seek(&mut self, from: SeekFrom) -> std::io::Result<u64> {
+        if matches!(from, SeekFrom::Start(_)) {
+            self.seeks.set(self.seeks.get() + 1);
+        }
+        self.inner.seek(from)
+    }
+}
+
+/// 300 covers (1,200 covers-section bytes read as ~1,200 one-byte varint
+/// reads) over a 60,000-byte output: the whole apply must seek the diff
+/// stream only a handful of times (one refill per touched section plus
+/// the final exact-end seek), where seeking per read cost well over a
+/// thousand seeks.
+#[test]
+fn apply_seeks_the_diff_stream_per_window_not_per_byte() {
+    let old: Vec<u8> = (0..60_000u32).map(|i| (i % 251) as u8).collect();
+    let covers: Vec<CoverSpec> = (0..300)
+        .map(|_| CoverSpec {
+            delta: 0,
+            literals: Vec::new(),
+            cover_len: 200,
+        })
+        .collect();
+    let diff = encode(
+        old.len() as u64,
+        old.len() as u64,
+        &covers,
+        &[RunSpec::FillZero(old.len() as u64)],
+        b"",
+    );
+
+    let seeks = Rc::new(Cell::new(0));
+    let mut counting = CountingCursor {
+        inner: Cursor::new(diff),
+        seeks: Rc::clone(&seeks),
+    };
+    let mut new: Vec<u8> = Vec::new();
+    let produced = apply(&mut Cursor::new(&old), &mut counting, &mut new)
+        .expect("many-cover slice must apply");
+    assert_eq!(produced, old.len() as u64);
+    assert_eq!(new, old);
+    assert!(
+        seeks.get() <= 20,
+        "apply sought the diff stream {} times for 300 covers",
+        seeks.get()
+    );
 }
 
 // ---------------------------------------------------------------------------

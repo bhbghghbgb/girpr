@@ -31,6 +31,14 @@ const COPY_BUFFER_SIZE: usize = 64 * 1024;
 /// Scratch for discarding or adding copy-code RLE bytes in bounded pieces.
 const RLE_SCRATCH_SIZE: usize = 8 * 1024;
 
+/// Per-section sliding-cache window size, allocated once per section
+/// reader (never sized by a declared length). This is upstream's
+/// `hpatch_kStreamCacheSize` default: its four monotonic section cursors
+/// each carry a fixed window refilled in chunks, so the shared diff
+/// stream is sought once per window-full instead of once per read —
+/// per byte, for varints, in the seek-per-read shape this replaces.
+const SECTION_CACHE_SIZE: usize = 4096;
+
 /// The parsed header fields the apply loop runs on. Section sizes are kept
 /// as the declared `(uncompressed, compressed)` pairs; the raw-only gate
 /// has already refused every shape where a compressed size is non-zero by
@@ -47,16 +55,32 @@ pub struct Header {
 /// this reader serves at most the declared bytes from its base, tracking
 /// its own consumption so exact-consumption is checkable at the end.
 ///
+/// Each reader carries its own fixed sliding cache window over the shared
+/// diff stream — upstream's `TStreamCacheClip` arrangement for its four
+/// monotonic section cursors. The window is refilled in one chunk
+/// whenever the caller wants bytes past its end (any unconsumed remainder
+/// slides to the front first), and a read at least one window long with
+/// an empty window bypasses the window straight into the caller's
+/// buffer. The shared stream is therefore sought only on a refill or a
+/// bypass, not per read.
+///
 /// All section readers in one apply share the diff stream through a
-/// `RefCell`: each `read` seeks the shared stream to this section's next
-/// byte, reads once, and releases the borrow before returning, so the
-/// borrows never overlap (section reads are never nested inside one
-/// another).
+/// `RefCell`: the borrow is held only for a refill/bypass fetch and
+/// released before `read` returns, so the borrows never overlap (section
+/// reads are never nested inside one another). `pos` counts bytes
+/// served; `fetched` counts bytes pulled from the stream into the window
+/// or bypassed past it; the unconsumed window bytes are
+/// `cache[cache_begin..cache_end]` (`fetched - pos` of them). Both
+/// counters stay within `len`.
 pub struct SectionReader<'a, 'b, D: Read + Seek> {
     src: &'a RefCell<&'b mut D>,
     base: u64,
     len: u64,
     pos: u64,
+    fetched: u64,
+    cache: Box<[u8; SECTION_CACHE_SIZE]>,
+    cache_begin: usize,
+    cache_end: usize,
 }
 
 impl<'a, 'b, D: Read + Seek> SectionReader<'a, 'b, D> {
@@ -69,6 +93,78 @@ impl<'a, 'b, D: Read + Seek> SectionReader<'a, 'b, D> {
     pub fn declared_len(&self) -> u64 {
         self.len
     }
+
+    /// Refill the window from the shared stream: slide any unconsumed
+    /// remainder to the front, then fetch up to the freed space (capped
+    /// at the section's unfetched remainder, so a fetch never crosses
+    /// into the next section) starting at `base + fetched`. Bytes
+    /// fetched before an error stay fetched — the counters below commit
+    /// whatever landed, so a retry serves them instead of losing them.
+    fn refill(&mut self) -> io::Result<()> {
+        let cached = self.cache_end - self.cache_begin;
+        if self.cache_begin > 0 {
+            self.cache.copy_within(self.cache_begin..self.cache_end, 0);
+            self.cache_begin = 0;
+            self.cache_end = cached;
+        }
+        if self.fetched >= self.len {
+            return Ok(());
+        }
+        let space = self.cache.len() - self.cache_end;
+        if space == 0 {
+            return Ok(());
+        }
+        let fetch = usize::try_from(
+            (self.len - self.fetched).min(u64::try_from(space).unwrap_or(u64::MAX)),
+        )
+        .unwrap_or(usize::MAX)
+        .min(space);
+        let at = self.base.checked_add(self.fetched).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "section offset overflow")
+        })?;
+        let mut src = self.src.borrow_mut();
+        src.seek(SeekFrom::Start(at))?;
+        let mut filled = 0usize;
+        let mut outcome = Ok(());
+        loop {
+            match src.read(&mut self.cache[self.cache_end + filled..self.cache_end + fetch]) {
+                Ok(0) => break,
+                Ok(n) => {
+                    filled += n;
+                    if filled >= fetch {
+                        break;
+                    }
+                }
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) => {
+                    outcome = Err(err);
+                    break;
+                }
+            }
+        }
+        drop(src);
+        self.fetched += u64::try_from(filled).unwrap_or(u64::MAX);
+        self.cache_end += filled;
+        outcome
+    }
+
+    /// Serve one large read straight from the shared stream into the
+    /// caller's buffer, past the window. Precondition (the caller's
+    /// check): the window is empty, so `fetched == pos`, and `buf` is
+    /// already capped at the section remainder — the single underlying
+    /// read therefore cannot cross the section end, and both counters
+    /// advance by the same `n`.
+    fn read_bypass(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let at = self.base.checked_add(self.fetched).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "section offset overflow")
+        })?;
+        let mut src = self.src.borrow_mut();
+        src.seek(SeekFrom::Start(at))?;
+        let n = src.read(buf)?;
+        self.fetched += u64::try_from(n).unwrap_or(u64::MAX);
+        self.pos += u64::try_from(n).unwrap_or(u64::MAX);
+        Ok(n)
+    }
 }
 
 impl<D: Read + Seek> Read for SectionReader<'_, '_, D> {
@@ -80,12 +176,27 @@ impl<D: Read + Seek> Read for SectionReader<'_, '_, D> {
         let want = usize::try_from(remaining)
             .unwrap_or(usize::MAX)
             .min(buf.len());
-        let at = self.base.checked_add(self.pos).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, "section offset overflow")
-        })?;
-        let mut src = self.src.borrow_mut();
-        src.seek(SeekFrom::Start(at))?;
-        let n = src.read(&mut buf[..want])?;
+        let cached = self.cache_end - self.cache_begin;
+        if cached == 0 {
+            if want >= SECTION_CACHE_SIZE {
+                return self.read_bypass(&mut buf[..want]);
+            }
+            self.refill()?;
+        } else if want > cached && want <= SECTION_CACHE_SIZE && self.fetched < self.len {
+            // One top-up fetch (sliding the remainder forward) so this
+            // read can serve its whole want from the window; a larger
+            // want simply takes what is cached now and refills (or
+            // bypasses) on the caller's next read.
+            self.refill()?;
+        }
+        let cached = self.cache_end - self.cache_begin;
+        let n = want.min(cached);
+        buf[..n].copy_from_slice(&self.cache[self.cache_begin..self.cache_begin + n]);
+        self.cache_begin += n;
+        if self.cache_begin == self.cache_end {
+            self.cache_begin = 0;
+            self.cache_end = 0;
+        }
         self.pos += u64::try_from(n).unwrap_or(u64::MAX);
         Ok(n)
     }
@@ -121,6 +232,10 @@ pub fn open_section<'a, 'b, D: Read + Seek>(
         base,
         len: size,
         pos: 0,
+        fetched: 0,
+        cache: Box::new([0u8; SECTION_CACHE_SIZE]),
+        cache_begin: 0,
+        cache_end: 0,
     })
 }
 
@@ -633,4 +748,190 @@ pub fn apply<R: Read + Seek, D: Read + Seek, W: Write>(
     }
 
     Ok(header.new_size)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+    use std::cell::Cell;
+    use std::io::Cursor;
+    use std::rc::Rc;
+
+    /// A cursor that counts `SeekFrom::Start` seeks and reads, so a test
+    /// can pin the sliding windows' fetch economy (the whole point of the
+    /// windows is that the shared stream is sought per window-full, not
+    /// per read).
+    struct CountingCursor {
+        inner: Cursor<Vec<u8>>,
+        seeks: Rc<Cell<usize>>,
+        reads: Rc<Cell<usize>>,
+    }
+
+    impl CountingCursor {
+        fn new(data: Vec<u8>) -> (Self, Rc<Cell<usize>>, Rc<Cell<usize>>) {
+            let seeks = Rc::new(Cell::new(0));
+            let reads = Rc::new(Cell::new(0));
+            (
+                CountingCursor {
+                    inner: Cursor::new(data),
+                    seeks: Rc::clone(&seeks),
+                    reads: Rc::clone(&reads),
+                },
+                seeks,
+                reads,
+            )
+        }
+    }
+
+    impl Read for CountingCursor {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.reads.set(self.reads.get() + 1);
+            self.inner.read(buf)
+        }
+    }
+
+    impl Seek for CountingCursor {
+        fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
+            if matches!(from, SeekFrom::Start(_)) {
+                self.seeks.set(self.seeks.get() + 1);
+            }
+            self.inner.seek(from)
+        }
+    }
+
+    /// Two sections read strictly alternately, one byte at a time (the
+    /// varint shape): each must serve its own bytes across several window
+    /// refills, and the shared stream must be sought per window-full —
+    /// a handful of seeks for 18,000 one-byte reads, not one per read.
+    #[test]
+    fn interleaved_one_byte_reads_refill_per_window_not_per_byte() {
+        let payload_a: Vec<u8> = (0..9_000u32).map(|i| (i % 251) as u8).collect();
+        let payload_b: Vec<u8> = (0..9_000u32).map(|i| ((i * 7) % 251) as u8).collect();
+        let mut data = vec![0xEEu8; 3];
+        data.extend_from_slice(&payload_a);
+        data.extend_from_slice(&payload_b);
+
+        let (mut counting, seeks, reads) = CountingCursor::new(data);
+        let shared = RefCell::new(&mut counting);
+        let mut a = open_section(&shared, 3, payload_a.len() as u64, 0, "", 0).unwrap();
+        let mut b = open_section(
+            &shared,
+            3 + payload_a.len() as u64,
+            payload_b.len() as u64,
+            1,
+            "",
+            0,
+        )
+        .unwrap();
+
+        let mut got_a = Vec::new();
+        let mut got_b = Vec::new();
+        for _ in 0..payload_a.len() {
+            let mut byte = [0u8; 1];
+            a.read_exact(&mut byte).unwrap();
+            got_a.push(byte[0]);
+            b.read_exact(&mut byte).unwrap();
+            got_b.push(byte[0]);
+        }
+        assert_eq!(got_a, payload_a);
+        assert_eq!(got_b, payload_b);
+        assert_eq!(a.consumed(), payload_a.len() as u64);
+        assert_eq!(b.consumed(), payload_b.len() as u64);
+        // Three window-fulls per section at the current window size; the
+        // bound stays loose so a window resize cannot make it brittle.
+        let windows = payload_a.len() / SECTION_CACHE_SIZE + 2;
+        assert!(
+            seeks.get() <= 2 * windows,
+            "expected per-window seeks, got {} for {} one-byte reads",
+            seeks.get(),
+            2 * payload_a.len()
+        );
+        assert!(
+            reads.get() <= 2 * windows,
+            "expected per-window reads, got {}",
+            reads.get()
+        );
+    }
+
+    /// Mixed read sizes over one section — single bytes, sub-window,
+    /// exactly-window and multi-window reads — must reproduce the section
+    /// bytes exactly across every refill, slide and bypass boundary.
+    #[test]
+    fn mixed_read_sizes_match_the_section_bytes_across_refills() {
+        let payload: Vec<u8> = (0..20_000u32).map(|i| ((i * 31 + 7) % 256) as u8).collect();
+        let (mut counting, seeks, _reads) = CountingCursor::new(payload.clone());
+        let shared = RefCell::new(&mut counting);
+        let mut reader = open_section(&shared, 0, payload.len() as u64, 3, "", 0).unwrap();
+
+        let sizes = [1usize, 3, 4095, 4096, 17, 8192, 100, 2];
+        let mut got = Vec::new();
+        let mut step = 0usize;
+        while got.len() < payload.len() {
+            let size = sizes[step % sizes.len()].min(payload.len() - got.len());
+            step += 1;
+            let mut buf = vec![0u8; size];
+            reader.read_exact(&mut buf).unwrap();
+            got.extend_from_slice(&buf);
+        }
+        assert_eq!(got, payload);
+        assert_eq!(reader.consumed(), payload.len() as u64);
+        let mut extra = [0u8; 1];
+        assert_eq!(reader.read(&mut extra).unwrap(), 0);
+        assert!(
+            seeks.get() <= 32,
+            "mixed reads sought {} times for {} bytes",
+            seeks.get(),
+            payload.len()
+        );
+    }
+
+    /// A window-or-larger read with an empty window bypasses the cache:
+    /// one seek and one underlying read serve it whole, and the next
+    /// byte read refills normally.
+    #[test]
+    fn a_large_read_bypasses_the_window() {
+        let payload: Vec<u8> = (0..10_000u32).map(|i| (i % 253) as u8).collect();
+        let (mut counting, seeks, reads) = CountingCursor::new(payload.clone());
+        let shared = RefCell::new(&mut counting);
+        let mut reader = open_section(&shared, 0, payload.len() as u64, 3, "", 0).unwrap();
+
+        let mut buf = vec![0u8; payload.len()];
+        let n = reader.read(&mut buf).unwrap();
+        assert_eq!(n, payload.len());
+        assert_eq!(buf, payload);
+        assert_eq!(seeks.get(), 1);
+        assert_eq!(reads.get(), 1);
+        assert_eq!(reader.consumed(), payload.len() as u64);
+    }
+
+    /// A declared length shorter than the stream behind it caps the
+    /// reader (the next section's bytes never leak in), and a stream
+    /// shorter than the declared length serves what it holds, then EOF.
+    #[test]
+    fn the_declared_len_caps_reads_and_a_short_stream_reads_as_eof() {
+        let data: Vec<u8> = (0..10u32).map(|i| i as u8).collect();
+
+        let (mut counting, _seeks, _reads) = CountingCursor::new(data.clone());
+        let shared = RefCell::new(&mut counting);
+        let mut capped = open_section(&shared, 0, 5, 0, "", 0).unwrap();
+        let mut got = Vec::new();
+        let mut byte = [0u8; 1];
+        while capped.read(&mut byte).unwrap() == 1 {
+            got.push(byte[0]);
+        }
+        assert_eq!(got, data[..5]);
+        assert_eq!(capped.consumed(), 5);
+
+        let (mut counting, _seeks, _reads) = CountingCursor::new(data.clone());
+        let shared = RefCell::new(&mut counting);
+        let mut short = open_section(&shared, 0, 100, 0, "", 0).unwrap();
+        let mut got = Vec::new();
+        while short.read(&mut byte).unwrap() == 1 {
+            got.push(byte[0]);
+        }
+        assert_eq!(got, data);
+        assert_eq!(short.consumed(), data.len() as u64);
+    }
 }
