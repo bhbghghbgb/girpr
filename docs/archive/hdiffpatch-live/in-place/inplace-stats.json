@@ -3,147 +3,219 @@
  "from_tag": "7.2.0",
  "to_tag": "7.3.0",
  "cases_path": "E:\\Symlinks\\Temp\\opencode\\hdiffpatch-live\\cases.json",
- "case_count": 40,
+ "case_count": 1255,
  "aggregates": {
   "kinds": {
-   "literal": 8,
-   "hdiff13-unsafe": 16,
-   "hdiff13-safe": 16
+   "hdiff13-unsafe": 635,
+   "hdiff13-safe": 516,
+   "literal": 104
   },
   "hdiff13": {
-   "total": 32,
+   "total": 1151,
    "safe": {
-    "files": 16,
-    "planned_bytes": 384055455,
-    "slice_bytes": 4677317
+    "files": 516,
+    "planned_bytes": 15804608077,
+    "slice_bytes": 45926783
    },
    "unsafe": {
-    "files": 16,
-    "planned_bytes": 1075685993,
-    "slice_bytes": 60945744
+    "files": 635,
+    "planned_bytes": 24205316741,
+    "slice_bytes": 2474835112
    },
-   "safe_file_fraction": 0.5,
-   "safe_byte_fraction": 0.26309827368825933
+   "safe_file_fraction": 0.4483058210251955,
+   "safe_byte_fraction": 0.3950171900820391
   },
   "same_file_source": {
-   "total": 32,
-   "safe": 16
+   "total": 1151,
+   "safe": 516
   },
   "max_deficit": {
-   "count": 16,
+   "count": 635,
    "min": 1,
-   "p50": 27697,
-   "p90": 111161924,
-   "p99": 187708279,
-   "max": 187708279,
-   "sum": 329707052
+   "p50": 29125,
+   "p90": 80931345,
+   "p99": 194668587,
+   "max": 341584458,
+   "sum": 10641592959
   },
   "threatened_bytes": {
-   "count": 16,
+   "count": 635,
    "min": 1,
-   "p50": 281,
-   "p90": 38752246,
-   "p99": 55798744,
-   "max": 55798744,
-   "sum": 116221627
+   "p50": 348,
+   "p90": 32713550,
+   "p99": 88866488,
+   "max": 114154561,
+   "sum": 4660228040
   },
   "threatened_fraction": {
-   "count": 16,
-   "min": 6.15859869708686e-07,
-   "p50": 0.0001635201167568549,
-   "p90": 0.27610224203134914,
-   "p99": 0.27638581426005526,
-   "max": 0.27638581426005526,
-   "sum": 0.6185400447403882
+   "count": 635,
+   "min": 2.072629926952231e-07,
+   "p50": 0.00021588263218572687,
+   "p90": 0.2847176137588059,
+   "p99": 0.6314658502330773,
+   "max": 0.9072013403604561,
+   "sum": 41.13835209650982
   },
   "cover_count": {
-   "count": 32,
-   "min": 1,
-   "p50": 5,
-   "p90": 24,
-   "p99": 314,
-   "max": 314,
-   "sum": 576
+   "count": 1151,
+   "min": 0,
+   "p50": 6,
+   "p90": 222,
+   "p99": 10878,
+   "max": 698394,
+   "sum": 1439825
   },
   "first_unsafe_index": {
-   "count": 16,
+   "count": 635,
    "min": 0,
    "p50": 1,
-   "p90": 4,
-   "p99": 4,
-   "max": 4,
-   "sum": 23
+   "p90": 5,
+   "p99": 20,
+   "max": 1200,
+   "sum": 3938
   },
   "zero_covers_total": 0,
-  "backward_deltas_total": 275,
-  "copy_length_traps_total": 45,
+  "backward_deltas_total": 455731,
+  "copy_length_traps_total": 2728,
   "covers_at_old_end_total": 0,
   "literals_disagree": 0,
-  "tail_literals_total": 16635618,
+  "tail_literals_total": 459811474,
   "journal_bytes_all": {
-   "count": 32,
+   "count": 1151,
    "min": 0,
-   "p50": 1,
-   "p90": 6335309,
-   "p99": 55798744,
-   "max": 55798744,
-   "sum": 116221627
+   "p50": 8,
+   "p90": 1586608,
+   "p99": 80288903,
+   "max": 114154561,
+   "sum": 4660228040
   },
   "journal_fraction_all": {
-   "count": 32,
+   "count": 1151,
    "min": 0.0,
-   "p50": 6.15859869708686e-07,
-   "p90": 0.019981414752803853,
-   "p99": 0.27638581426005526,
-   "max": 0.27638581426005526,
-   "sum": 0.6185400447403882
+   "p50": 5.140548302305365e-06,
+   "p90": 0.05968712872706239,
+   "p99": 0.5799251481069467,
+   "max": 0.9072013403604561,
+   "sum": 41.13835209650982
   },
-  "temp_bytes_saved_if_safe": 384055455
+  "temp_bytes_saved_if_safe": 15804608077
  },
  "verify_apply": [
   {
-   "index": 8,
-   "target_file": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/08934053.blk",
+   "index": 644,
+   "target_file": "GenshinImpact_Data/StreamingAssets/AssetBundles/silence_revision",
    "verdict": "safe",
-   "old_rel": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/08934053.blk",
-   "old_bytes": 48095472,
-   "slice_bytes": 43,
+   "old_rel": "GenshinImpact_Data/StreamingAssets/AssetBundles/silence_revision",
+   "old_bytes": 8,
+   "slice_bytes": 29,
    "disjoint_md5_ok": true,
    "inplace_md5_ok_chunk4096": true,
    "inplace_md5_ok_chunk65536": true,
    "status": "checked"
   },
   {
-   "index": 22,
-   "target_file": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/15640072.blk",
+   "index": 728,
+   "target_file": "GenshinImpact_Data/StreamingAssets/AssetBundles/data_revision",
    "verdict": "safe",
-   "old_rel": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/15640072.blk",
-   "old_bytes": 50693418,
-   "slice_bytes": 43,
+   "old_rel": "GenshinImpact_Data/StreamingAssets/AssetBundles/data_revision",
+   "old_bytes": 8,
+   "slice_bytes": 29,
    "disjoint_md5_ok": true,
    "inplace_md5_ok_chunk4096": true,
    "inplace_md5_ok_chunk65536": true,
    "status": "checked"
   },
   {
-   "index": 31,
-   "target_file": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/01/33390481.blk",
+   "index": 836,
+   "target_file": "GenshinImpact_Data/StreamingAssets/AssetBundles/res_revision",
+   "verdict": "safe",
+   "old_rel": "GenshinImpact_Data/StreamingAssets/AssetBundles/res_revision",
+   "old_bytes": 8,
+   "slice_bytes": 29,
+   "disjoint_md5_ok": true,
+   "inplace_md5_ok_chunk4096": true,
+   "inplace_md5_ok_chunk65536": true,
+   "status": "checked"
+  },
+  {
+   "index": 172,
+   "target_file": "GenshinImpact_Data/StreamingAssets/APMConfig.json",
+   "verdict": "safe",
+   "old_rel": "GenshinImpact_Data/StreamingAssets/APMConfig.json",
+   "old_bytes": 105,
+   "slice_bytes": 32,
+   "disjoint_md5_ok": true,
+   "inplace_md5_ok_chunk4096": true,
+   "inplace_md5_ok_chunk65536": true,
+   "status": "checked"
+  },
+  {
+   "index": 562,
+   "target_file": "GenshinImpact_Data/StreamingAssets/asb_settings.json",
+   "verdict": "safe",
+   "old_rel": "GenshinImpact_Data/StreamingAssets/asb_settings.json",
+   "old_bytes": 338,
+   "slice_bytes": 32,
+   "disjoint_md5_ok": true,
+   "inplace_md5_ok_chunk4096": true,
+   "inplace_md5_ok_chunk65536": true,
+   "status": "checked"
+  },
+  {
+   "index": 969,
+   "target_file": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/02953530.blk",
    "verdict": "unsafe",
-   "old_rel": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/01/33390481.blk",
-   "old_bytes": 1316950,
-   "slice_bytes": 1338956,
+   "old_rel": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/02953530.blk",
+   "old_bytes": 39569471,
+   "slice_bytes": 92,
    "disjoint_md5_ok": true,
    "inplace_md5_ok_chunk4096": false,
    "inplace_md5_ok_chunk65536": false,
    "status": "checked"
   },
   {
-   "index": 25,
-   "target_file": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/02/28437009.blk",
+   "index": 827,
+   "target_file": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/02842276.blk",
    "verdict": "unsafe",
-   "old_rel": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/02/28437009.blk",
-   "old_bytes": 1338165,
-   "slice_bytes": 1363922,
+   "old_rel": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/02842276.blk",
+   "old_bytes": 47427000,
+   "slice_bytes": 95,
+   "disjoint_md5_ok": true,
+   "inplace_md5_ok_chunk4096": false,
+   "inplace_md5_ok_chunk65536": false,
+   "status": "checked"
+  },
+  {
+   "index": 1203,
+   "target_file": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/15324690.blk",
+   "verdict": "unsafe",
+   "old_rel": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/15324690.blk",
+   "old_bytes": 45430457,
+   "slice_bytes": 199,
+   "disjoint_md5_ok": true,
+   "inplace_md5_ok_chunk4096": false,
+   "inplace_md5_ok_chunk65536": false,
+   "status": "checked"
+  },
+  {
+   "index": 86,
+   "target_file": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/26986803.blk",
+   "verdict": "unsafe",
+   "old_rel": "GenshinImpact_Data/StreamingAssets/AssetBundles/blocks/00/26986803.blk",
+   "old_bytes": 760,
+   "slice_bytes": 890,
+   "disjoint_md5_ok": true,
+   "inplace_md5_ok_chunk4096": false,
+   "inplace_md5_ok_chunk65536": false,
+   "status": "checked"
+  },
+  {
+   "index": 1154,
+   "target_file": "GenshinImpact_Data/StreamingAssets/MiHoYoSDKRes/PC/mihoyo_sdk_res.manifest",
+   "verdict": "unsafe",
+   "old_rel": "GenshinImpact_Data/StreamingAssets/MiHoYoSDKRes/PC/mihoyo_sdk_res.manifest",
+   "old_bytes": 26077,
+   "slice_bytes": 1212,
    "disjoint_md5_ok": true,
    "inplace_md5_ok_chunk4096": false,
    "inplace_md5_ok_chunk65536": false,

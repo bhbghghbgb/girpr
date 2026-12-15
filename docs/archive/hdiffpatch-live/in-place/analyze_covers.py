@@ -26,8 +26,14 @@ actual same-file semantics on real data.
 Usage (from docs/archive/hdiffpatch-live/in-place/):
   python analyze_covers.py [--workdir ...] [--max-cases N] [--verify-apply 3]
 Covers fetches are cached under <workdir>/covers/ so reruns are offline.
+Head/covers Range fetches run in parallel across cases (--workers,
+default 16) with per-request retry/backoff (--retries, default 3);
+results are always written back in case-index order. A case whose
+fetch still fails after retries is recorded as head-failed/invalid in
+its own record — it never aborts the other cases.
 """
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import sys
@@ -103,12 +109,13 @@ def plan_slice(header, covers, tail):
         new_size=header["new_size"], old_size=header["old_size"])
 
 
-def get_head(work: Path, case, idx):
+def get_head(work: Path, case, idx, retries=3):
     hf = case.get("head_file")
     if hf and (work / hf).is_file():
         return (work / hf).read_bytes()
     n = min(HEAD_BYTES, case["slice_length"])
-    st, _h, data = http_range(case["bundle_url"], case["slice_offset"], n)
+    st, _h, data = http_range(case["bundle_url"], case["slice_offset"], n,
+                              retries=retries)
     if st != 206 or len(data) != n:
         raise RuntimeError(f"head HTTP {st} len {len(data)}")
     heads = work / "heads"
@@ -118,19 +125,75 @@ def get_head(work: Path, case, idx):
     return data
 
 
-def get_covers(work: Path, case, idx, header):
+def get_covers(work: Path, case, idx, header, retries=3):
     """Covers-section bytes, cached under <workdir>/covers/."""
     covers_len = header["sections"][0][0]
     cache = work / "covers" / f"{idx:05d}.covers"
+    if covers_len == 0:
+        # No covers bytes exist; a Range request for them would be
+        # bytes=start-(start-1), which servers answer with HTTP 200.
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        if not cache.is_file() or cache.stat().st_size != 0:
+            cache.write_bytes(b"")
+        return b""
     if cache.is_file() and cache.stat().st_size == covers_len:
         return cache.read_bytes()
     start = case["slice_offset"] + header["header_len"]
-    st, _h, data = http_range(case["bundle_url"], start, covers_len)
+    st, _h, data = http_range(case["bundle_url"], start, covers_len,
+                              retries=retries)
     if st != 206 or len(data) != covers_len:
         raise RuntimeError(f"covers HTTP {st} len {len(data)}")
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_bytes(data)
     return data
+
+
+def analyze_one(work: Path, c, i, retries=3):
+    """Planner analysis for one case. Returns (record, kind_key).
+
+    Thread-safe: reads/writes only its own case dict and its own
+    index-keyed cache files (heads/<i>.head, covers/<i>.covers).
+    """
+    rec = dict(index=i, target_file=c["target_file"],
+               bundle_id=c["bundle_id"], slice_length=c["slice_length"],
+               planned_size=c["planned_size"], planned_md5=c["planned_md5"],
+               original_file_name=c["original_file_name"],
+               original_file_size=c["original_file_size"],
+               same_file_source=bool(
+                   c["original_file_size"]
+                   and (not c["original_file_name"]
+                        or c["original_file_name"] == c["target_file"])))
+    try:
+        head = get_head(work, c, i, retries=retries)
+    except Exception as e:
+        rec.update(kind="head-failed", error=str(e))
+        return rec, "head-failed"
+    if head[:8] != MAGIC:
+        # Literal CopyOver (or non-HDIFF13): no old reads at all.
+        rec.update(kind="literal", safe=True, cover_count=0,
+                   threatened_bytes=0, max_deficit=0)
+        return rec, "literal"
+    try:
+        header = parse_header(head)
+    except Exception as e:
+        rec.update(kind="bad-header", error=str(e))
+        return rec, "bad-header"
+    rec.update(kind="hdiff13", compress_type=header["compress_type"],
+               sections=[list(s) for s in header["sections"]],
+               header_len=header["header_len"])
+    if header["compress_type"] or any(comp for _u, comp in header["sections"]):
+        rec.update(safe=None, verdict="unsupported-compression")
+        return rec, "hdiff13-unsupported"
+    try:
+        cov_bytes = get_covers(work, c, i, header, retries=retries)
+        covers, tail = parse_covers(cov_bytes, header)
+    except Exception as e:
+        rec.update(verdict=f"invalid:{e}")
+        return rec, "hdiff13-invalid"
+    plan = plan_slice(header, covers, tail)
+    rec.update(plan)
+    rec["verdict"] = "safe" if plan["safe"] else "unsafe"
+    return rec, f"hdiff13-{'safe' if plan['safe'] else 'unsafe'}"
 
 
 def main():
@@ -144,7 +207,13 @@ def main():
                     help="per verdict class: disjoint vs same-file apply checks")
     ap.add_argument("--verify-max-old-bytes", type=int, default=64 << 20)
     ap.add_argument("--verify-max-slice-bytes", type=int, default=64 << 20)
+    ap.add_argument("--workers", type=int, default=16,
+                    help="parallel head/covers fetch workers (default 16)")
+    ap.add_argument("--retries", type=int, default=3,
+                    help="retries per Range request after the first attempt")
     args = ap.parse_args()
+    if args.workers < 1 or args.retries < 0:
+        ap.error("--workers must be >= 1 and --retries >= 0")
     work = Path(args.workdir)
     cases_path = Path(args.cases) if args.cases else work / "cases.json"
     doc = json.loads(cases_path.read_text())
@@ -154,62 +223,23 @@ def main():
     print(f"{doc['region']} {doc['from_tag']}->{doc['to_tag']}: "
           f"analyzing {len(cases)} cases (workdir={work})")
 
-    results = []
+    # Parallel per-case analysis (network fetch bound); records are
+    # reassembled in case-index order regardless of completion order.
+    results = [None] * len(cases)
     kinds = Counter()
-    for i, c in enumerate(cases):
-        rec = dict(index=i, target_file=c["target_file"],
-                   bundle_id=c["bundle_id"], slice_length=c["slice_length"],
-                   planned_size=c["planned_size"], planned_md5=c["planned_md5"],
-                   original_file_name=c["original_file_name"],
-                   original_file_size=c["original_file_size"],
-                   same_file_source=bool(
-                       c["original_file_size"]
-                       and (not c["original_file_name"]
-                            or c["original_file_name"] == c["target_file"])))
-        try:
-            head = get_head(work, c, i)
-        except Exception as e:
-            rec.update(kind="head-failed", error=str(e))
-            kinds["head-failed"] += 1
-            results.append(rec)
-            continue
-        if head[:8] != MAGIC:
-            # Literal CopyOver (or non-HDIFF13): no old reads at all.
-            rec.update(kind="literal", safe=True, cover_count=0,
-                       threatened_bytes=0, max_deficit=0)
-            kinds["literal"] += 1
-            results.append(rec)
-            continue
-        try:
-            header = parse_header(head)
-        except Exception as e:
-            rec.update(kind="bad-header", error=str(e))
-            kinds["bad-header"] += 1
-            results.append(rec)
-            continue
-        rec.update(kind="hdiff13", compress_type=header["compress_type"],
-                   sections=[list(s) for s in header["sections"]],
-                   header_len=header["header_len"])
-        if header["compress_type"] or any(comp for _u, comp in header["sections"]):
-            rec.update(safe=None, verdict="unsupported-compression")
-            kinds["hdiff13-unsupported"] += 1
-            results.append(rec)
-            continue
-        try:
-            cov_bytes = get_covers(work, c, i, header)
-            covers, tail = parse_covers(cov_bytes, header)
-        except Exception as e:
-            rec.update(verdict=f"invalid:{e}")
-            kinds["hdiff13-invalid"] += 1
-            results.append(rec)
-            continue
-        plan = plan_slice(header, covers, tail)
-        rec.update(plan)
-        rec["verdict"] = "safe" if plan["safe"] else "unsafe"
-        kinds[f"hdiff13-{'safe' if plan['safe'] else 'unsafe'}"] += 1
-        results.append(rec)
-        if (i + 1) % 200 == 0:
-            print(f"  {i + 1}/{len(cases)} kinds={dict(kinds)}")
+    if cases:
+        done = 0
+        with concurrent.futures.ThreadPoolExecutor(
+                max_workers=args.workers) as ex:
+            futs = {ex.submit(analyze_one, work, c, i, args.retries): i
+                    for i, c in enumerate(cases)}
+            for fut in concurrent.futures.as_completed(futs):
+                rec, kind_key = fut.result()
+                results[rec["index"]] = rec
+                kinds[kind_key] += 1
+                done += 1
+                if done % 200 == 0:
+                    print(f"  {done}/{len(cases)} kinds={dict(kinds)}")
 
     # ---- aggregates over hdiff13 slices ----
     hd = [r for r in results if r.get("kind") == "hdiff13" and "safe" in r]
@@ -284,7 +314,8 @@ def main():
             dest = work / "slices" / f"{r['index']:05d}.slice"
             if not dest.is_file():
                 ok, detail = download_range_to_file(
-                    c["bundle_url"], c["slice_offset"], c["slice_length"], dest)
+                    c["bundle_url"], c["slice_offset"], c["slice_length"], dest,
+                    retries=args.retries)
                 if not ok:
                     entry["status"] = f"slice-download-failed:{detail}"
                     verify.append(entry)

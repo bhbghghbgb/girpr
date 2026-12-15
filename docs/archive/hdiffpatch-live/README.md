@@ -64,3 +64,18 @@ python in-place/analyze_covers.py --verify-apply 3
 
 Reruns are offline-fast: heads and covers sections are cached in the
 workdir and reused. Python ≥3.14 required (`compression.zstd`).
+
+Always run with defaults first: every script now fetches in parallel
+(`--workers`, default 16) with per-request retry/backoff in
+`common.py` (`--retries`, default 3 retries after the first attempt;
+transient resets/timeouts and HTTP 408/425/429/5xx are retried, other
+HTTP codes are recorded as data). A single case that still fails is
+recorded in its own record/stats and never aborts the run, so a rerun
+resumes from the caches. `fetch_cases.py` also reuses cached heads
+whose parsed header matches the case's manifest sizes
+(`--refresh-heads` forces a refetch of all heads;
+a full 1,255-head refresh took 13.4 s wall in the 2026-12-15 full
+run). Zero-length covers sections are handled without a Range request
+(their `bytes=start-(start-1)` range is malformed). Full 7.2.0→7.3.0
+results for the in-place experiment:
+`in-place/RESULTS.md`.

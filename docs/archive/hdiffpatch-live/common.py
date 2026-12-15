@@ -15,8 +15,11 @@ E:\\Symlinks\\Temp\\opencode\\hdiffpatch-live, override GIRPR_LIVE_WORKDIR);
 only small JSON/Markdown statistics belong in out/ beside the scripts.
 """
 import hashlib
+import http.client
 import json
 import os
+import random
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -42,65 +45,135 @@ DEFAULT_WORKDIR = Path(os.environ.get(
     "GIRPR_LIVE_WORKDIR", r"E:\Symlinks\Temp\opencode\hdiffpatch-live"))
 
 
-def http_get(url, *, method="GET", headers=None, timeout=120):
+# Transient failures (connection resets/aborts seen in the wild, timeouts,
+# HTTP 408/425/429/5xx) are retried with exponential backoff + jitter.
+# Range GETs are idempotent, so re-issuing the identical request is safe.
+# `retries` counts retries *after* the first attempt (default: 4 attempts).
+_TRANSIENT_HTTP = {408, 425, 429}
+_NETWORK_ERRORS = (urllib.error.URLError, OSError, http.client.HTTPException)
+
+
+def _is_transient_http(code):
+    return code in _TRANSIENT_HTTP or code >= 500
+
+
+def _backoff_sleep(attempt, backoff):
+    delay = min(backoff * (2 ** attempt), 8.0)
+    time.sleep(delay + random.uniform(0, 0.25 * delay))
+
+
+def http_get(url, *, method="GET", headers=None, timeout=120,
+             retries=3, backoff=0.5):
     h = {"User-Agent": UA, "Accept": "application/json, text/plain, */*"}
     if headers:
         h.update(headers)
-    req = urllib.request.Request(url, method=method, headers=h)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.status, dict(resp.headers), resp.read()
+    last_exc = None
+    for attempt in range(retries + 1):
+        try:
+            req = urllib.request.Request(url, method=method, headers=h)
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.status, dict(resp.headers), resp.read()
+        except urllib.error.HTTPError as e:
+            if _is_transient_http(e.code) and attempt < retries:
+                _backoff_sleep(attempt, backoff)
+                continue
+            raise
+        except _NETWORK_ERRORS as e:
+            last_exc = e
+            if attempt < retries:
+                _backoff_sleep(attempt, backoff)
+                continue
+            raise
+    raise last_exc  # pragma: no cover - loop always returns/raises
 
 
-def http_range(url, start, length, timeout=120):
+def http_range(url, start, length, timeout=120, retries=3, backoff=0.5):
     """Fetch exactly `length` bytes at `start` via one Range request.
 
     Returns (status, headers, data). A 200 reply (server ignored Range)
     is returned as-is with whatever prefix could be read — callers must
     check status == 206 before trusting `data` at offset `start`.
+    Transient network/HTTP failures and short bodies are retried
+    (identical idempotent Range GETs); after retries are exhausted a
+    network exception propagates (HTTP error codes are returned).
+    `length == 0` returns (206, {}, b"") without any request — a Range
+    of `bytes=start-(start-1)` is malformed.
     """
+    if length == 0:
+        return 206, {}, b""
     h = {"User-Agent": UA, "Accept": "*/*",
          "Range": f"bytes={start}-{start + length - 1}"}
-    req = urllib.request.Request(url, method="GET", headers=h)
-    try:
-        resp = urllib.request.urlopen(req, timeout=timeout)
-    except urllib.error.HTTPError as e:
-        return e.code, {}, b""
-    with resp:
-        data = resp.read(length)
-        hdrs = {k: resp.headers.get(k) for k in
-                ("Content-Range", "Content-Length", "Accept-Ranges")
-                if resp.headers.get(k)}
-        return resp.status, hdrs, data
+    for attempt in range(retries + 1):
+        try:
+            req = urllib.request.Request(url, method="GET", headers=h)
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = resp.read(length)
+                hdrs = {k: resp.headers.get(k) for k in
+                        ("Content-Range", "Content-Length", "Accept-Ranges")
+                        if resp.headers.get(k)}
+                if resp.status == 206 and len(data) < length \
+                        and attempt < retries:
+                    _backoff_sleep(attempt, backoff)
+                    continue
+                return resp.status, hdrs, data
+        except urllib.error.HTTPError as e:
+            if _is_transient_http(e.code) and attempt < retries:
+                _backoff_sleep(attempt, backoff)
+                continue
+            return e.code, {}, b""
+        except _NETWORK_ERRORS:
+            if attempt < retries:
+                _backoff_sleep(attempt, backoff)
+                continue
+            raise
 
 
-def download_range_to_file(url, start, length, dest: Path, timeout=600):
-    """Stream one Range window to `dest` (or copy a 200 body and flag it).
+def download_range_to_file(url, start, length, dest: Path, timeout=600,
+                           retries=3, backoff=0.5):
+    """Stream one Range window to `dest`.
 
     Returns (ok, detail). `ok` requires HTTP 206 and exactly `length`
     bytes; on 200 the body is discarded (not written at an offset).
+    Transient failures/short bodies are retried; on final failure any
+    partial `dest` is removed so a later cache check cannot mistake it
+    for a complete download.
     """
     h = {"User-Agent": UA, "Accept": "*/*",
          "Range": f"bytes={start}-{start + length - 1}"}
-    req = urllib.request.Request(url, method="GET", headers=h)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        resp = urllib.request.urlopen(req, timeout=timeout)
-    except urllib.error.HTTPError as e:
-        return False, f"HTTP {e.code}"
-    with resp:
-        if resp.status != 206:
-            return False, f"HTTP {resp.status} (Range ignored?)"
-        written = 0
-        with open(dest, "wb") as f:
-            while True:
-                chunk = resp.read(1 << 20)
-                if not chunk:
-                    break
-                f.write(chunk)
-                written += len(chunk)
-    if written != length:
-        return False, f"short body: {written} != {length}"
-    return True, "206 exact"
+    for attempt in range(retries + 1):
+        try:
+            req = urllib.request.Request(url, method="GET", headers=h)
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                if resp.status != 206:
+                    return False, f"HTTP {resp.status} (Range ignored?)"
+                written = 0
+                with open(dest, "wb") as f:
+                    while True:
+                        chunk = resp.read(1 << 20)
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        written += len(chunk)
+        except urllib.error.HTTPError as e:
+            if _is_transient_http(e.code) and attempt < retries:
+                _backoff_sleep(attempt, backoff)
+                continue
+            return False, f"HTTP {e.code}"
+        except _NETWORK_ERRORS as e:
+            if attempt < retries:
+                _backoff_sleep(attempt, backoff)
+                continue
+            dest.unlink(missing_ok=True)
+            return False, f"network error after {retries + 1} attempts: {e}"
+        if written != length:
+            if attempt < retries:
+                _backoff_sleep(attempt, backoff)
+                continue
+            dest.unlink(missing_ok=True)
+            return False, f"short body: {written} != {length}"
+        return True, "206 exact"
+    return False, "unreachable"  # pragma: no cover
 
 
 def md5_file(path: Path):

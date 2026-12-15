@@ -10,9 +10,13 @@ slice-Range per slice vs section-Range), including DEC-15's open question
 
 Usage: python stats_bundles.py [--workdir ...] [--cases ...] [--out ...]
 Heads are read from <workdir>/heads/ when --head-probe was used; pass
---probe-heads to Range-fetch heads for cases that lack them.
+--probe-heads to Range-fetch heads for cases that lack them. Probing
+runs in parallel (--workers, default 16) with per-request retry/
+backoff in common.py (--retries, default 3); a case whose probe still
+fails is counted as probe-failed-http<st> and never aborts the run.
 """
 import argparse
+import concurrent.futures
 import json
 import sys
 from collections import Counter, defaultdict
@@ -30,15 +34,27 @@ def load_cases(args):
     return json.loads(path.read_text()), path
 
 
-def slice_header(work: Path, case, idx, probe):
-    """(header|None, kind) for one case; kind in hdiff13/literal/other."""
+def slice_header(work: Path, case, idx, probe, prefetched=None, retries=3):
+    """(header|None, kind) for one case; kind in hdiff13/literal/other.
+
+    `prefetched` optionally maps idx -> (status, data) from a parallel
+    probe pass; when present for idx no request is made here.
+    """
     head_file = case.get("head_file")
     data = None
     if head_file and (work / head_file).is_file():
         data = (work / head_file).read_bytes()
     elif probe:
         n = min(HEAD_BYTES, case["slice_length"])
-        st, _h, data = http_range(case["bundle_url"], case["slice_offset"], n)
+        if prefetched is not None and idx in prefetched:
+            st, data = prefetched[idx]
+        else:
+            try:
+                st, _h, data = http_range(case["bundle_url"],
+                                          case["slice_offset"], n,
+                                          retries=retries)
+            except Exception:
+                return None, "probe-failed-http0"
         if st != 206 or len(data) != n:
             return None, f"probe-failed-http{st}"
     if data is None:
@@ -58,17 +74,55 @@ def main():
     ap.add_argument("--out", default="")
     ap.add_argument("--probe-heads", action="store_true",
                     help="Range-fetch heads for cases without a cached head")
+    ap.add_argument("--workers", type=int, default=16,
+                    help="parallel head-probe workers (default 16)")
+    ap.add_argument("--retries", type=int, default=3,
+                    help="retries per Range request after the first attempt")
     args = ap.parse_args()
+    if args.workers < 1 or args.retries < 0:
+        ap.error("--workers must be >= 1 and --retries >= 0")
     work = Path(args.workdir)
     doc, cases_path = load_cases(args)
     cases = doc["cases"]
+
+    # Parallel probe pass for cases lacking a cached head; the
+    # statistics loop below stays sequential and in case order.
+    prefetched = {}
+    if args.probe_heads:
+        missing = [i for i, c in enumerate(cases)
+                   if not (c.get("head_file")
+                           and (work / c["head_file"]).is_file())]
+        if missing:
+            def probe_one(i):
+                c = cases[i]
+                n = min(HEAD_BYTES, c["slice_length"])
+                try:
+                    st, _h, data = http_range(c["bundle_url"],
+                                              c["slice_offset"], n,
+                                              retries=args.retries)
+                    return i, st, data
+                except Exception:
+                    return i, 0, b""
+
+            done = 0
+            with concurrent.futures.ThreadPoolExecutor(
+                    max_workers=args.workers) as ex:
+                for fut in concurrent.futures.as_completed(
+                        [ex.submit(probe_one, i) for i in missing]):
+                    i, st, data = fut.result()
+                    prefetched[i] = (st, data)
+                    done += 1
+                    if done % 200 == 0:
+                        print(f"  probed {done}/{len(missing)}")
 
     kinds = Counter()
     section_sizes = [[] for _ in range(4)]
     section_kinds = Counter()
     unsupported = 0
     for i, c in enumerate(cases):
-        header, kind = slice_header(work, c, i, args.probe_heads)
+        header, kind = slice_header(work, c, i, args.probe_heads,
+                                    prefetched=prefetched,
+                                    retries=args.retries)
         kinds[kind] += 1
         c["_kind"] = kind
         if header:
