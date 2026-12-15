@@ -661,3 +661,49 @@ them — see [fast resume](fast-resume.md); the cleaned blacklist is a separate
 keep input (`purge::plan_purge`)). Version parse is last-match-wins
 (`util::read_game_version`; the Starward parse is evidenced in
 [repair findings §1](repair-findings-and-verdict.md#1-how-each-launcher-discovers-the-file-list)).
+
+**Patch executor simplifications** (see [Patch executor](#patch-executor);
+every item below falls back to chunk writing per file, never a run
+failure). Live-shape evidence behind the triggers (metadata-only probes,
+2026-12-14/15): GI serves raw-section HDIFF13 (`compression=0`, literal
+CopyOver) with `encryption=0` on every probed game; HSR and ZZZ already
+serve `patch_mode=2` with per-section zstd; HI3 has no patch path;
+`patch_mode=1` and SF20 are unobserved anywhere.
+
+- zstd-compressed sections — the crate's section-factory seam is the
+  designed feature gate; revisit when girpr gains a second game or GI
+  flips `compression` to `1`.
+- Other compressTypes (zlib/lzma/bzip2/lz4…), SF20 (`HDIFFSF20`), W26
+  window and HDIFF19 directory diffs, bsdiff4/VCDIFF — unsighted in this
+  service (single-file Sophon slices only); revisit on a captured slice
+  header or magic naming one, or a service shape change.
+- Diff creation — nobody: the crate is an applier only. In-diff
+  checksums — HDIFF13 has none; the source/target MD5 gates are the story.
+- Multi-threaded patching — revisit on measured need only. In-place
+  patching — nobody: the temp sibling + rename stands.
+- `patch_mode=1` semantics — unobserved; excluded at derivation
+  (chunk writing, no attempt); revisit on a live capture.
+- Encrypted diffs (`encryption=1`) — a declared encryption makes the
+  whole patch build ineligible (chunk writing); revisit on a live
+  capture plus a known scheme.
+- Whole-bundle temps only: bundles are never staged and slices are
+  never fetched per-slice by `Range`; revisit on a measured disk/wire
+  need. A bundle is fetched for every derived candidate, including one
+  that later proves already-correct or estimate-refused at attempt
+  time; revisit if wasted bundle bytes measure meaningful.
+- The whole-bundle MD5 is re-digested per candidate file sharing a
+  bundle (local streaming cost, accepted for v1); revisit on a measured
+  digest cost — a verify-once cache would need shared per-run state.
+- The estimate gate uses the unstaged chunk estimate (staged exclusion
+  is not threaded into the patch attempt); revisit if a staging run
+  measures the choice wrong.
+- Rename chains beyond the read-only `original_file_name` source plus
+  the post-window sweep (GI measured 0 renames on both measured pairs);
+  revisit on a second measured pair showing chains. Selection is
+  tag-membership only, with no single-`diff_tags` assumptions; revisit
+  second-from-tag behaviour on captured evidence.
+- Generalising girpr past GI (`Region` → game descriptor) — prerequisite
+  owned by a future second-game plan, not by the applier.
+- `SUMMARY`/`PLAN` patch keys — revisit when a consumer appears; today
+  the internal `patch_applied`/`patch_fallbacks` diagnostics counters
+  and the per-refusal warn line are the surface.

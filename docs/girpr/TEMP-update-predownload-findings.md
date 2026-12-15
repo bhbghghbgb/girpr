@@ -1,10 +1,11 @@
-# Update / predownload — Phases 1–2 implementation record; Phase 3 seed
+# Update / predownload — Phases 1–2 implementation record; Phase 3 shipped pointer
 
 **Status.** Phases 1 (chunk staging) and 2 (`--update` trust-skip) are
 implemented in commits `40318dc7..e500e0c5`, plus this final docs commit
-which rewrites this record and archives the live re-probe. Phase 3
-(patch/LDIFF executor) remains deferred by decision. The contracts for
-what shipped are owned by `docs/girpr/machine-contracts.md`; this file is
+which rewrites this record and archives the live re-probe. Phase 3 later
+shipped as the always-on patch executor inside chunk updates (the sketch
+below is its retired pointer). The contracts for what shipped are owned
+by `docs/girpr/machine-contracts.md`; this file is
 history and rationale only, per the one-owner rule in `docs/README.md` —
 it restates no contract in full and is not a second contract copy.
 
@@ -225,76 +226,29 @@ patch is ~3% *worse* (literal uncompressed copies vs compressed chunks).
 
 ## Phase 3 revival sketch
 
-How the patch/LDIFF executor would land after Phases 1–2, against the
-seams now shipped. Nothing here is built. Correction (2026-12-14,
-[`TEMP-hdiffpatch-port-findings.md`](TEMP-hdiffpatch-port-findings.md)):
-the patch executor is an optimisation *inside* `DOWNLOAD_MODE_CHUNK`
-updates — the local tag being in `diff_tags` is its gate, exactly as the
-target-choice bullet below already assumed — not a
-`DOWNLOAD_MODE_LDIFF` mode. The `DOWNLOAD_MODE_LDIFF` refusal is
-unchanged and needs no relaxation for Phase 3; the legacy LDIFF package
-path (whole-archive delivery) remains out of scope. The applier itself
-is decided: a manual HDIFF13 port built as a separate standalone
-library crate (see the applier bullet below and the linked findings
-record, which carries the live cross-game evidence and the missing-
-features register).
+**Shipped; this sketch is retired.** The executor shipped inside
+`DOWNLOAD_MODE_CHUNK` updates — an optimisation gated on the local tag
+being in `diff_tags`, not a `DOWNLOAD_MODE_LDIFF` mode; the
+`DOWNLOAD_MODE_LDIFF` refusal is unchanged, and the legacy LDIFF
+package path (whole-archive delivery) remains out of scope. Living
+owners, pointer-only here:
 
-- **Executor home and method selection.** A patch path beside the sink
-  seam — a new patch executor module consuming `SophonPatchManifest`
-  entries — with per-file method selection: patch a file only when the
-  patch beats chunk-diff for that file **and** the source verifies
-  **and** temp space fits the plan estimate; any patch failure falls
-  back to the chunk writers (Collapse-style downgrade). The consume
-  seam in `write_downloaded_chunk` (`src/repair/file/temp/sink.rs`) is
-  where that chunk fallback plugs in, not where patching happens.
-- **Target choice (already shipped).** `StageTarget` and the
-  `effective_*` accessors select the package — `main` for
-  update/repair, either package for a stage-only run. Phase 3 inherits
-  this unchanged: within the selected package, a patch build iff
-  `local ∈ target.diff_tags`, else chunk latest + local-under-target.
-  `--update` + patch mode would target `main`; a future
-  `--update --predownload` spelling is a new decision, not an extension.
-- **Manifest plumbing to add then.** `ManifestUrl` in
-  `app/fetch/src/hyp.rs` must learn `compression`/`encryption` (still
-  dropped today, deliberately, in Phases 1–2) plus the
-  `patch_mode`/SF20-vs-HDIFF13 gate; a `fetch_patch_manifests` sibling
-  of the patch-deletes fetch returning decoded patch manifests (entry
-  caps already exist). The `DOWNLOAD_MODE_LDIFF` refusal does **not**
-  relax: Phase 3 runs inside chunk mode (first paragraph of this
-  sketch). Live evidence scoped per game (2026-12-14 probe in
-  [`TEMP-hdiffpatch-port-findings.md`](TEMP-hdiffpatch-port-findings.md)):
-  GI serves raw-section HDIFF13 with `compression=0` and literal
-  CopyOver slices, so a GI-first applier needs no decompressor; HSR
-  and ZZZ already serve `patch_mode=2` with per-section zstd — a
-  documented extension, not a hypothetical.
-- **Applier.** Decided: a manual pure-Rust HDIFF13 port, created and
-  treated as a **separate standalone library crate** — its own
-  workspace crate depending on no `girpr` internals, girpr consuming
-  it as a path dependency — scoped first to what GI serves (raw
-  sections, literal CopyOver). Not a vendored-C FFI and not the
-  `hdiffpatch-rs` crate as a dependency; rationale, live evidence,
-  and the missing-features register are in
-  [`TEMP-hdiffpatch-port-findings.md`](TEMP-hdiffpatch-port-findings.md).
-  Upstream test vectors are required either way.
-- **Staging interaction.** Bundles stage whole first (whole-bundle
-  waste measured 1.000; `Range` per slice is a space optimisation, not
-  a network one). Whether the staging store gains a second blob kind
-  for bundles or stays chunk-only is undecided — decide when Phase 3
-  is designed.
-- **Ordering.** Stage → commit (publish) → delete: parallel stage with
-  read-only sources and temp siblings behind a source hash gate, then
-  publish, then server deletes for the from-tag plus inferred renames
-  minus every target path, sequential and last. Zero renames were
-  measured on 7.1.0 → 7.2.0, so rename machinery stays out until a
-  second pair shows chains.
-- **Captures still needed.** The live `pre_download` validation event
-  happened on 2026-12-14 (see the addendum above and the archive
-  capture section): metadata-only, so chunk-manifest bodies for
-  7.2.0 → 7.3.0 — and with them a second pair's chunk-diff figure —
-  remain uncaptured. A `gircap` patch-body capture extension is
-  needed only if Phase 3 proceeds; the standalone applier library's
-  own tests instead use upstream-`hdiffz`-generated vectors (see
-  [`TEMP-hdiffpatch-port-findings.md`](TEMP-hdiffpatch-port-findings.md)).
+- **Contract:** *Patch executor* in
+  `docs/girpr/machine-contracts.md` (eligibility, gates, CopyOver
+  table, bundle lifecycle, ceilings, counters), with the deferred
+  register under *Deliberate simplifications* there.
+- **Library:** `crates/hdiffpatch` (`girpr_hdiffpatch::apply`) — the
+  separate standalone manual HDIFF13 port; its `lib.rs` header carries
+  the stream contract, the raw-only scope, and the panic-free
+  guarantee. Operator summary: `README.md`, *Update*.
+- **Staging** stays chunk-only in the shipped build, as the sketch's
+  open question was settled there.
+
+The pre-implementation sketch itself (executor home beside the sink
+seam, `fetch_patch_manifests` plumbing, stage → commit → delete
+ordering) is superseded by the shipped contract above; git history is
+its archive. The measured patch-vs-chunk volumes under *Measured
+results carried over* above remain this record's instance.
 
 ## Open items
 
@@ -315,9 +269,10 @@ Carried forward, not closed by Phases 1–2:
 3. **`compression=1` / SF20 sighting procedure.** No GI build has
    shown compressed HDIFF13 sections or SF20 — but other games of the
    same company already serve them in zstd form (`patch_mode=2` on
-   HSR/ZZZ, `compression=1`), measured 2026-12-14 in
-   [`TEMP-hdiffpatch-port-findings.md`](TEMP-hdiffpatch-port-findings.md).
-   For GI, if a future manifest advertises either, capture it
+   HSR/ZZZ, `compression=1`), measured 2026-12-14 (metadata-only; the
+   trigger register now lives under *Deliberate simplifications* in
+   `docs/girpr/machine-contracts.md`). For GI, if a future manifest
+   advertises either, capture it
    (metadata + Range samples only) before designing around it; SF20
    remains unsighted anywhere.
 4. **Store eviction / TTL policy (S3).** Deliberate simplification S3

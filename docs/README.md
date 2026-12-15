@@ -226,8 +226,7 @@ no order.
 | — | [Development](girpr/development.md) | Entry-point map and testing mechanics, moved out of the girpr manual. |
 | — | [Machine contracts](girpr/machine-contracts.md) | The full machine contracts in one owner: exit and `SUMMARY` semantics and their rationale. |
 | — | [Fast resume](girpr/fast-resume.md) | The fast-resume record format. |
-| — | [Update / predownload implementation record](girpr/TEMP-update-predownload-findings.md) | Phases 1–2 implementation history: what shipped, deviations and their resolutions, carried-over pre-implementation measurements, and the Phase 3 seed. Contracts are owned by [Machine contracts](girpr/machine-contracts.md); this record is history and rationale. |
-| — | [HDIFF13 patch applier findings](girpr/TEMP-hdiffpatch-port-findings.md) | Phase 3 applier research: the standalone-library manual-port decision and its rationale, the HDIFF13 format a port implements, live cross-game evidence (2026-12-14), the GI-first scope, and the missing-features register. History and rationale, not a plan or a contract. |
+| — | [Update / predownload implementation record](girpr/TEMP-update-predownload-findings.md) | Phases 1–2 implementation history: what shipped, deviations and their resolutions, carried-over pre-implementation measurements, and the shipped-pointer for Phase 3. Contracts are owned by [Machine contracts](girpr/machine-contracts.md); this record is history and rationale. |
 
 ### gircap developer documents
 
