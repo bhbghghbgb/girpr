@@ -433,3 +433,68 @@ chunk-fallback + warn.**
   217.79 MiB) was sampled only by the in-place experiment's slice
   downloads, not re-probed here. Per-attempt retry rates are not
   instrumented (§4).
+
+## 10. Follow-up: worthy-fraction measurement (DEC-01 residual)
+
+`worthy_fraction.py` (this directory) + `worthy-fraction-stats.json`.
+Scenario: pristine 7.2.0 install updating to 7.3.0 (the install on
+this machine; all gate-(c) sources MD5-verified against it — 1,139
+distinct source paths, all `ok`, ~10 min at 8 workers). Gate (a)
+mirrors the executor exactly: target chunk manifest (predownload
+build `BtRWXiaLg4hN`, tag 7.3.0, game manifest checksum-verified)
+vs local chunk manifest (main build `msj5r4DqSLOw`, tag 7.2.0,
+checksum-verified), same-file reuse map, saturating estimate.
+Gate (b) assumed present (writable run). Chunk-manifest blobs are
+cached in the workdir (`chunk-manifests/`); `--offline
+--skip-source-md5` reruns the simulations in ~4 s from cache.
+
+| stage | count | note |
+|---|---|---|
+| patch cases (game, from 7.2.0) | 1,255 | all are planned (target differs from local) |
+| gate (a) pass | 1,151 | 1,139/1,151 HDIFF13; **12/104 literals** (est > slice only for incompressible data) |
+| gate (c) pass (of gate-(a)) | 1,151/1,151 | 0 literals need a source; all 1,139 HDIFF sources MD5-ok |
+| worthy bundles (≥1 worthy case) | **70/96** | |
+| **A wire (worthy bundles whole)** | **5,510,008,406 B** | 70 requests |
+| **B1 wire (worthy slices only)** | **2,365,195,385 B** | 1,151 requests (16.4×) |
+| **delta** | **A − B1 = 3,144,813,021 B (57.1% of A)** | §8's residual uncertainty, measured for this scenario |
+
+Worthy share of a worthy bundle's bytes: p50 **0.507**, p90 1.0 —
+the median worthy bundle is half unworthy slices (mostly the
+92 gate-(a)-failing literals, which are 76% of population wire).
+Estimate/slice margin is thin (p50 1.07), so the gate-(a) line —
+not just bundle choice — decides most of the delta; the executor
+applies the identical formula, so this is the executor's own
+worth-threshold, not a modeling choice.
+
+Cap/budget simulations **on the worthy set** (skip-oversize;
+JSON `strategy_sims`):
+
+- Per-bundle A cap: 128 MiB ⇒ 68 bundles / 1,122 files / 4,815.9 MiB
+  wire; 256 MiB ⇒ 69 / 1,140 / 4,995.9; 512 MiB ⇒ 70 / 1,151 /
+  5,254.8 (the full worthy-A wire). Per-slice B1 cap: **64 MiB
+  already covers 100% of worthy slice wire** (1,151 slices,
+  2,255.6 MiB); 32 MiB covers 1,140 slices / 1,754.5 MiB. Every
+  worthy slice in this pair is ≤64 MiB — DEC-03 under B1 is a
+  ~64–128 MiB slice cap, not the 512 MiB bundle cap A needs.
+- Global budget (skip-oversize): at 1024 MiB, A retains 13 bundles /
+  265 worthy files (991.4 MiB wire) vs B1 626 slices (1024 MiB,
+  19.37 GiB planned covered of 37.04 GiB worthy-planned); at
+  2048 MiB, A 28 bundles / 562 files vs B1 1,092 slices (94.9% of
+  worthy files). At equal budget B1 covers ~2.4× the worthy files.
+  A 256/512 MiB slice cap does not change B1 budget rows (no worthy
+  slice exceeds 64 MiB).
+
+Interpretation for DEC-01 (user decision pending): on the pristine
+-update scenario the §8 residual resolves **against** the
+population-level 0 B delta — the executor's own gates make the
+worthy set slice-sparse inside bundles, so B1's wire saving is
+57% here, and its budget efficiency is ~2.4× at 1024 MiB, bought
+with 16.4× requests (parallel prefetch at workers=16 measured
+1,255 head probes in 13.6 s; full-slice bytes dominate wall time
+either way) and with integrity resting on source+promote MD5
+instead of one whole-bundle MD5 (Range reliability measured
+100% 206 in §4). Damaged-repair runs (random subsets planned)
+would make bundles *more* slice-sparse, strengthening B1's wire
+case further; the pristine-update number is the conservative end.
+TEMP §5/§6 recommendations are updated accordingly; DEC-01 itself
+remains the user's call (simplicity/integrity/parity vs wire).
