@@ -757,7 +757,8 @@ section-factory seam (crate `lib.rs` header).
   in the actual `download_bytes`. The observable surface is the internal
   diagnostics counters `patch_applied` / `patch_fallbacks`, the
   per-refusal warn line, and the single derivation warn when
-  `--patch` is on but the mode/staging conjuncts fail. With
+  `--patch` is on, a build is on offer, and the mode/staging
+  conjuncts fail. With
   patching ineligible for any reason, every pre-existing
   `SUMMARY`/`PLAN`/plan-out surface is byte-identical.
 
