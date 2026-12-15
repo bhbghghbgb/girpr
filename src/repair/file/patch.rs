@@ -1515,6 +1515,56 @@ mod tests {
         assert_eq!(diag.patch_fallbacks, 0, "discard never even attempts");
     }
 
+    /// `--repair-mode auto` never patches either: patching is
+    /// temp-only by construction (derivation produces candidates only
+    /// for explicit temp runs, and the dispatch gate re-checks it), so
+    /// a candidate that would apply cleanly in temp mode is ignored
+    /// here and the chunk writer produces the file in place.
+    #[tokio::test]
+    async fn patch_auto_mode_never_patches() {
+        let _ = diagnostics::take();
+        let dir = girpr_tempdir::TempDir::new("girpr_test_patch", "auto");
+        let new_data = b"chunk-written bytes for the auto case!!!";
+        let (file, hits) = chunk_case(new_data);
+        let slice_path = dir.join("bundle.bin");
+        std::fs::write(&slice_path, new_data).unwrap();
+        let mut ctx = patch_ctx(
+            &dir,
+            file.clone(),
+            candidate(0, new_data.len() as u64),
+            PatchSliceSource {
+                file: slice_path,
+                offset: 0,
+                length: new_data.len() as u64,
+            },
+            Arc::new(Summary::new()),
+        );
+        ctx.repair_mode = RepairMode::Auto;
+        with_disk(&mut ctx);
+        let final_path = dir.join("f.dat");
+        std::fs::write(&final_path, vec![b'x'; new_data.len()]).unwrap();
+
+        let outcome = super::super::repair_one_file(&ctx, 0)
+            .await
+            .expect("the auto run repairs through the chunk writer");
+
+        match outcome {
+            super::super::Repaired::Repaired(stats) => {
+                assert_eq!(stats.mode, Mode::Inplace, "auto wrote the file in place");
+            }
+            _ => panic!("auto repairs the file in place"),
+        }
+        assert_eq!(
+            std::fs::read(&final_path).unwrap(),
+            new_data,
+            "the bytes came from the chunk writer"
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "the chunk was downloaded");
+        let diag = diagnostics::take();
+        assert_eq!(diag.patch_applied, 0, "auto never patches");
+        assert_eq!(diag.patch_fallbacks, 0, "auto never even attempts");
+    }
+
     /// One chunk-served planned file over a canned origin, for the
     /// through-the-dispatch cases below: `new_data` is the planned
     /// content, served as one framed chunk.

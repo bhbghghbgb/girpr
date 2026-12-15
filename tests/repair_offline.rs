@@ -32,8 +32,8 @@ use crate::common::{
     BranchFailure, ChunkSpec, ExtraManifestSpec, FileSpec, FixtureLatestManifest, FixtureSpec,
     GameFixture, LATEST_TAG, LOCAL_TAG, Lies, MockOpts, MockPatchBuild, MockPatchDiff, MockServer,
     assert_done_within_total, build_fixture, build_fixture_spec, ctx_for, field, load_counters,
-    md5hex, read_game_file, remove_run_lock, run, run_binary, scope, temp_dir, write_game_file,
-    zstd_bytes,
+    logs_of, md5hex, read_game_file, remove_run_lock, run, run_binary, scope, temp_dir,
+    write_game_file, zstd_bytes,
 };
 use girpr::RunExit;
 use girpr::test_support::{join_url, summary_record, take_repair_diagnostics};
@@ -2059,7 +2059,7 @@ async fn patch_read_only_runs_fetch_no_bundle_and_patch_nothing() {
 #[tokio::test]
 async fn patch_stage_only_run_fetches_no_bundle() {
     let (fx, old, new, slice) = patch_case_fixture();
-    let mut diff = MockPatchDiff::new("game/new.dat", LOCAL_TAG, "bundle_a", slice, 0, 0);
+    let mut diff = MockPatchDiff::new("game/new.dat", LOCAL_TAG, "bundle_a", slice.clone(), 0, 0);
     diff.length = diff.bundle.len() as i64;
     diff.original_file_size = old.len() as i64;
     diff.original_file_md5 = md5hex(&old);
@@ -2072,7 +2072,7 @@ async fn patch_stage_only_run_fetches_no_bundle() {
     let _ = take_repair_diagnostics();
 
     let mut ctx = ctx_for(game.clone(), &mock, 1);
-    ctx.staging_dir = Some(store);
+    ctx.staging_dir = Some(store.clone());
     ctx.stage_only = true;
     // `--patch` + explicit temp are on, yet stage-only still derives
     // and fetches nothing: the mode gates precede the conjunction.
@@ -2095,6 +2095,18 @@ async fn patch_stage_only_run_fetches_no_bundle() {
         read_game_file(&game, "game/new.dat").unwrap(),
         old,
         "stage-only patches nothing"
+    );
+    // Stage-only populates chunk blobs only: no bundle blob is
+    // published under the bundle's store identity, even with `--patch`
+    // and explicit temp on.
+    let bundle_md5 = md5hex(&slice);
+    let bundle_blob = store
+        .join("blobs")
+        .join(&bundle_md5[..2])
+        .join(format!("{bundle_md5}_{}.zst", slice.len()));
+    assert!(
+        !bundle_blob.exists(),
+        "stage-only publishes no patch bundle: {bundle_blob:?}"
     );
     let diag = take_repair_diagnostics();
     assert_eq!(diag.patch_applied, 0);
@@ -2158,5 +2170,301 @@ async fn patch_bundle_download_ceiling_stops_the_run_before_any_fetch() {
     let diag = take_repair_diagnostics();
     assert_eq!(diag.patch_applied, 0);
     assert_eq!(diag.patch_fallbacks, 0, "a ceiling stop is not a fallback");
+    mock.stop();
+}
+
+/// Flag off (the default): derivation is skipped entirely -- no
+/// candidate, no bundle fetch, no warning -- and the chunk route
+/// repairs the file exactly as an unpatched run does, though a patch
+/// build is on offer for this local tag and the source would verify.
+#[tokio::test]
+async fn patch_flag_off_never_patches_and_fetches_no_bundle() {
+    let (fx, old, new, slice) = patch_case_fixture();
+    let mut diff = MockPatchDiff::new("game/new.dat", LOCAL_TAG, "bundle_a", slice, 0, 0);
+    diff.length = diff.bundle.len() as i64;
+    diff.original_file_size = old.len() as i64;
+    diff.original_file_md5 = md5hex(&old);
+    let mock = MockServer::start(fx, patch_opts(MockPatchBuild::new(2, vec![diff]))).await;
+    let dir = temp_dir("patch_flag_off");
+    write_patch_config(&dir, LOCAL_TAG);
+    write_game_file(&dir, "game/new.dat", &old);
+    let _ = take_repair_diagnostics();
+
+    let ctx = ctx_for(dir.to_path_buf(), &mock, 1);
+    assert!(!ctx.patch_enabled, "the fixture is the unflagged default");
+    let (result, logs) = logs_of(run(ctx)).await;
+    let (_summary, code) = result.expect("the flag-off run");
+    assert_eq!(code, RunExit::Success);
+    assert_eq!(read_game_file(&dir, "game/new.dat").unwrap(), new);
+    assert!(
+        mock.bundle_hits().is_empty(),
+        "flag-off fetches no bundle: {:?}",
+        mock.bundle_hits()
+    );
+    assert_eq!(mock.chunk_hits(), vec!["chunk_new".to_string()]);
+    assert!(
+        !logs.contains("patching requires"),
+        "a flag-off run is completely silent about patching:\n{logs}"
+    );
+    let diag = take_repair_diagnostics();
+    assert_eq!(diag.patch_applied, 0);
+    assert_eq!(diag.patch_fallbacks, 0, "no candidate, no attempt");
+    mock.stop();
+}
+
+/// Flag on but the mode conjunct fails: `auto` and `inplace` never
+/// patch (explicit temp only). Each run warns exactly once naming the
+/// repair-mode conjunct, fetches no bundle, and repairs by chunks --
+/// in place, with no temp-sibling semantics.
+#[tokio::test]
+async fn patch_flag_on_wrong_mode_warns_once_and_chunks() {
+    let (fx, old, new, slice) = patch_case_fixture();
+    let mut diff = MockPatchDiff::new("game/new.dat", LOCAL_TAG, "bundle_a", slice, 0, 0);
+    diff.length = diff.bundle.len() as i64;
+    diff.original_file_size = old.len() as i64;
+    diff.original_file_md5 = md5hex(&old);
+    let mock = MockServer::start(fx, patch_opts(MockPatchBuild::new(2, vec![diff]))).await;
+
+    for (label, mode) in [("auto", RepairMode::Auto), ("inplace", RepairMode::Inplace)] {
+        let dir_name = format!("patch_wrong_mode_{label}");
+        let dir = temp_dir(&dir_name);
+        write_patch_config(&dir, LOCAL_TAG);
+        write_game_file(&dir, "game/new.dat", &old);
+        let _ = take_repair_diagnostics();
+        let (mut ctx, _store) = patch_ctx_for(dir.to_path_buf(), &mock);
+        ctx.repair_mode = mode;
+        let (result, logs) = logs_of(run(ctx)).await;
+        let (summary, code) = result.expect("the wrong-mode run");
+        assert_eq!(code, RunExit::Success, "{label}");
+        assert_eq!(
+            read_game_file(&dir, "game/new.dat").unwrap(),
+            new,
+            "{label}: the chunk route repairs the file"
+        );
+        assert!(
+            mock.bundle_hits().is_empty(),
+            "{label}: a wrong-mode run fetches no bundle: {:?}",
+            mock.bundle_hits()
+        );
+        assert_eq!(
+            logs.matches("patching requires --repair-mode temp").count(),
+            1,
+            "{label}: exactly one warn names the repair-mode conjunct:\n{logs}"
+        );
+        assert_eq!(
+            summary.flags.files_inplace,
+            Some(1),
+            "{label}: the file was written in place, never through a temp sibling"
+        );
+        assert!(
+            !dir.join("game/new.dat.tmp").exists(),
+            "{label}: no .tmp sibling was created"
+        );
+        let diag = take_repair_diagnostics();
+        assert_eq!(diag.patch_applied, 0, "{label}");
+        assert_eq!(diag.patch_fallbacks, 0, "{label}: no candidate, no attempt");
+    }
+    mock.stop();
+}
+
+/// Flag on, explicit temp, but no `--staging-dir`: the staging
+/// conjunct fails -- one warn naming it, no bundle fetch, and the
+/// chunk route repairs the file.
+#[tokio::test]
+async fn patch_flag_on_temp_without_staging_dir_chunks_and_warns() {
+    let (fx, old, new, slice) = patch_case_fixture();
+    let mut diff = MockPatchDiff::new("game/new.dat", LOCAL_TAG, "bundle_a", slice, 0, 0);
+    diff.length = diff.bundle.len() as i64;
+    diff.original_file_size = old.len() as i64;
+    diff.original_file_md5 = md5hex(&old);
+    let mock = MockServer::start(fx, patch_opts(MockPatchBuild::new(2, vec![diff]))).await;
+    let dir = temp_dir("patch_no_staging");
+    write_patch_config(&dir, LOCAL_TAG);
+    write_game_file(&dir, "game/new.dat", &old);
+    let _ = take_repair_diagnostics();
+
+    let (mut ctx, _store) = patch_ctx_for(dir.to_path_buf(), &mock);
+    ctx.staging_dir = None;
+    let (result, logs) = logs_of(run(ctx)).await;
+    let (_summary, code) = result.expect("the staging-less run");
+    assert_eq!(code, RunExit::Success);
+    assert_eq!(read_game_file(&dir, "game/new.dat").unwrap(), new);
+    assert!(
+        mock.bundle_hits().is_empty(),
+        "a staging-less run fetches no bundle: {:?}",
+        mock.bundle_hits()
+    );
+    assert_eq!(mock.chunk_hits(), vec!["chunk_new".to_string()]);
+    assert_eq!(
+        logs.matches("patching requires --staging-dir").count(),
+        1,
+        "exactly one warn names the staging-dir conjunct:\n{logs}"
+    );
+    let diag = take_repair_diagnostics();
+    assert_eq!(diag.patch_applied, 0);
+    assert_eq!(diag.patch_fallbacks, 0, "no candidate, no attempt");
+    mock.stop();
+}
+
+/// An absent rename source is the validate-before-download case's
+/// other half (the corrupt-source pin is
+/// `patch_with_a_corrupt_source_falls_back_to_chunk_bytes`): the
+/// pre-filter cannot open the source, so zero bundle bytes cross
+/// the wire and the chunk route supplies the file.
+#[tokio::test]
+async fn patch_absent_source_downloads_no_bundle_and_chunks() {
+    let (fx, old, new, slice) = patch_case_fixture();
+    let mut diff = MockPatchDiff::new("game/new.dat", LOCAL_TAG, "bundle_a", slice, 0, 0);
+    diff.length = diff.bundle.len() as i64;
+    let diff = diff.with_original("game/old.dat", old.len() as i64, &md5hex(&old));
+    let mock = MockServer::start(fx, patch_opts(MockPatchBuild::new(2, vec![diff]))).await;
+    let dir = temp_dir("patch_absent_source");
+    write_patch_config(&dir, LOCAL_TAG);
+    // Deliberately no `game/old.dat`: the declared source is absent.
+    let _ = take_repair_diagnostics();
+
+    let (ctx, _store) = patch_ctx_for(dir.to_path_buf(), &mock);
+    let (_summary, code) = run(ctx).await.expect("the absent-source run");
+    assert_eq!(code, RunExit::Success);
+    assert_eq!(read_game_file(&dir, "game/new.dat").unwrap(), new);
+    assert!(
+        mock.bundle_hits().is_empty(),
+        "an absent source downloads no bundle: {:?}",
+        mock.bundle_hits()
+    );
+    assert_eq!(mock.chunk_hits(), vec!["chunk_new".to_string()]);
+    let diag = take_repair_diagnostics();
+    assert_eq!(diag.patch_applied, 0);
+    assert_eq!(diag.patch_fallbacks, 1);
+    mock.stop();
+}
+
+/// Mode 0 needs no source read at all: with no old file anywhere on
+/// disk (the planned path itself is absent) the bundle is still
+/// download-worthy, downloads, and applies.
+#[tokio::test]
+async fn patch_mode0_absent_source_still_downloads_and_applies() {
+    let first = random_bytes(0x5eed_0001, 512);
+    let second = random_bytes(0x5eed_0002, 512);
+    let mut new = first.clone();
+    new.extend_from_slice(&second);
+    let estimate = zstd_bytes(&first).len() + zstd_bytes(&second).len();
+    assert!(
+        new.len() < estimate,
+        "fixture drift: literal {} must beat the chunk estimate {estimate}",
+        new.len()
+    );
+    let fx = build_fixture_spec(&FixtureSpec::new(vec![FileSpec::new(
+        "game/new.dat",
+        vec![
+            ChunkSpec::new("chunk_a", first, 0),
+            ChunkSpec::new("chunk_b", second, 512),
+        ],
+    )]));
+    let diff = MockPatchDiff::new(
+        "game/new.dat",
+        LOCAL_TAG,
+        "bundle_literal",
+        new.clone(),
+        0,
+        new.len() as i64,
+    );
+    let mock = MockServer::start(fx, patch_opts(MockPatchBuild::new(0, vec![diff]))).await;
+    let dir = temp_dir("patch_mode0_absent_source");
+    write_patch_config(&dir, LOCAL_TAG);
+    assert!(
+        !dir.join("game/new.dat").exists(),
+        "no source file exists anywhere for this run"
+    );
+    let _ = take_repair_diagnostics();
+
+    let (ctx, _store) = patch_ctx_for(dir.to_path_buf(), &mock);
+    let (_summary, code) = run(ctx).await.expect("the mode-0 absent-source run");
+    assert_eq!(code, RunExit::Success);
+    assert_eq!(read_game_file(&dir, "game/new.dat").unwrap(), new);
+    assert_eq!(
+        mock.bundle_hits(),
+        vec!["bundle_literal".to_string()],
+        "mode 0 downloads its bundle with no source to validate"
+    );
+    let diag = take_repair_diagnostics();
+    assert_eq!(diag.patch_applied, 1);
+    assert_eq!(diag.patch_fallbacks, 0);
+    mock.stop();
+}
+
+/// Store reuse: run 1 downloads the bundle once and publishes it
+/// into the staging store, where it persists after the run (no
+/// run-scoped temp is deleted at window end); run 2 over a fresh
+/// install tree with the same store patches from the stored blob
+/// with zero bundle downloads and zero chunk downloads.
+#[tokio::test]
+async fn patch_store_hit_second_run_downloads_nothing() {
+    let (fx, old, new, slice) = patch_case_fixture();
+    let mut diff = MockPatchDiff::new("game/new.dat", LOCAL_TAG, "bundle_a", slice.clone(), 0, 0);
+    diff.length = diff.bundle.len() as i64;
+    diff.original_file_size = old.len() as i64;
+    diff.original_file_md5 = md5hex(&old);
+    let mock = MockServer::start(fx, patch_opts(MockPatchBuild::new(2, vec![diff]))).await;
+
+    // Run 1: downloads once, publishes into the store.
+    let dir1 = temp_dir("patch_store_run1");
+    write_patch_config(&dir1, LOCAL_TAG);
+    write_game_file(&dir1, "game/new.dat", &old);
+    let _ = take_repair_diagnostics();
+    let (ctx1, store) = patch_ctx_for(dir1.to_path_buf(), &mock);
+    let (_summary, code) = run(ctx1).await.expect("the first store run");
+    assert_eq!(code, RunExit::Success);
+    assert_eq!(read_game_file(&dir1, "game/new.dat").unwrap(), new);
+    assert_eq!(mock.bundle_hits(), vec!["bundle_a".to_string()]);
+    let diag = take_repair_diagnostics();
+    assert_eq!(diag.patch_applied, 1);
+
+    // The published bundle persists after the run, under the store's
+    // blob grammar, holding the exact bundle bytes.
+    let bundle_md5 = md5hex(&slice);
+    let blob = store
+        .join("blobs")
+        .join(&bundle_md5[..2])
+        .join(format!("{bundle_md5}_{}.zst", slice.len()));
+    assert!(
+        blob.is_file(),
+        "the published bundle persists in the store after the run: {blob:?}"
+    );
+    assert_eq!(
+        std::fs::read(&blob).expect("the stored bundle reads back"),
+        slice,
+        "the stored bytes are the downloaded bundle, verbatim"
+    );
+    let bundle_before = mock.bundle_hits();
+    let chunk_before = mock.chunk_hits();
+
+    // Run 2: fresh install tree, same store, source restored.
+    let dir2 = temp_dir("patch_store_run2");
+    write_patch_config(&dir2, LOCAL_TAG);
+    write_game_file(&dir2, "game/new.dat", &old);
+    let _ = take_repair_diagnostics();
+    let (mut ctx2, _unused_store) = patch_ctx_for(dir2.to_path_buf(), &mock);
+    ctx2.staging_dir = Some(store.to_path_buf());
+    let (_summary, code) = run(ctx2).await.expect("the second store run");
+    assert_eq!(code, RunExit::Success);
+    assert_eq!(read_game_file(&dir2, "game/new.dat").unwrap(), new);
+    assert_eq!(
+        mock.bundle_hits(),
+        bundle_before,
+        "a store-hit run downloads no bundle"
+    );
+    assert_eq!(
+        mock.chunk_hits(),
+        chunk_before,
+        "a store-hit run downloads no chunk (run 1's pre-stage staged them)"
+    );
+    assert!(
+        !dir2.join("game/new.dat.tmp").exists(),
+        "the promoted patch temp is consumed"
+    );
+    let diag = take_repair_diagnostics();
+    assert_eq!(diag.patch_applied, 1, "run 2 patches from the stored blob");
+    assert_eq!(diag.patch_fallbacks, 0);
     mock.stop();
 }

@@ -424,6 +424,12 @@ mod tests {
         ctx.staging_dir = Some(PathBuf::from("elsewhere-store"));
         ctx.stage_only = true;
         ctx.stage_target = crate::config::StageTarget::Predownload;
+        // `--patch` is environmental too: it is supplied per resumed
+        // run like the staging path and never fingerprinted -- patching
+        // changes spend, never what a verified row means (every patched
+        // byte still passes the same whole-file gate a chunk writes
+        // through), so `CONFIG_REVISION` stays put.
+        ctx.patch_enabled = true;
         assert_eq!(fingerprint_of(&ctx), before);
     }
 
