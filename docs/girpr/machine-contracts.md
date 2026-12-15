@@ -339,11 +339,20 @@ The two delivery paths and their design are stated in
 blob store of the `girpr_staging` leaf (`app/staging/src/lib.rs`): a marker
 `girpr-staging.json` (`{"format":1}`), the store lock body `girpr.lock`
 (`girpr_lock::LOCK_FILE`), and
-`blobs/<md5[0..2]>/<uncompressed_md5>_<uncompressed_size>.zst`. Blob bytes
-are the compressed bytes exactly as served (one zstd frame). The key is the
-chunk's decoded identity `IdentityKey (uncompressed_md5, uncompressed_size)`
-— no chunk id, compressed digest, `url_prefix`, target version or biz is
-recorded, so a blob staged for one target is gate-checked against any later
+`blobs/<md5[0..2]>/<uncompressed_md5>_<uncompressed_size>.zst`. Chunk
+blob bytes are the compressed bytes exactly as served (one zstd frame).
+Patch bundle blobs share the same `<md5>_<size>.zst` grammar and hold
+the raw bundle bytes instead (see [Patch executor](#patch-executor)):
+an exact `(md5, size)` collision between a bundle identity and a
+chunk identity costs lost reuse only, never a wrong byte — every
+consumer decides on bytes, not names (a chunk consume of a raw
+bundle fails its decode gate, unlinks the blob and falls back to
+the network; a bundle pointing at a chunk frame fails the
+executor's whole-bundle MD5 gate). The key is the decoded identity
+`IdentityKey (md5, size)` — for chunks the decoded content, for
+bundles the declared whole-object digest/size — and no chunk id,
+compressed digest, `url_prefix`, target version or biz is recorded,
+so a blob staged for one target is gate-checked against any later
 target's manifest. The filename is the index: there is no sidecar. A key
 with a negative size names no blob (no filename can spell it):
 `present` reads it absent, `publish` refuses it, and enumeration skips every
@@ -433,7 +442,12 @@ readers need no lock.
   the **live** download meter (so `--max-download-bytes` bounds them and can
   stop the remaining population) but never settle into `download_bytes`,
   which remains the repaired-files figure. A blob fetched by the unit
-  window's own network path is not published to the store.
+  window's own network path is not published to the store. The
+  pre-stage pass populates **chunk blobs only**: it never derives,
+  fetches or publishes patch bundles — bundles publish only
+  opportunistically, when a consuming (main-package, temp-mode,
+  `--patch`) repair downloads them, and are reused thereafter
+  purely by identity.
 - **Consume seam.** Inside `write_downloaded_chunk`
   (`src/repair/file/temp/sink.rs`), before the download reservation and
   after the sink seek, a present blob under the chunk's parsed identity is
@@ -547,33 +561,58 @@ their computed (`0`) values.
 
 ## Patch executor
 
-**Always-on inside chunk updates; no flag, no fingerprint bit, no new
-`SUMMARY`/`PLAN`/plan-out key.** When the server offers patch diffs for
-the installed version, a planned file may be rewritten from a diff slice
-instead of downloading its chunks; every refusal downgrades that file to
-the chunk writers exactly as an unpatched run. These are the shipped
-gates, stated once here: candidate derivation is `derive_patch_candidates`
-in `src/repair/plan.rs`, the bundle fetch is `fetch_patch_bundles` in
-`src/repair/execute.rs`, and the per-file gates are `attempt_patch` in
-`src/repair/file/patch.rs`. The applier itself is the standalone
-`crates/hdiffpatch` crate (`girpr_hdiffpatch::apply`): stream-in/
-stream-out with no girpr types, so its hostile-input surface is
-vector-tested without the repair pipeline and a future decompressor
-stays behind its private section-factory seam (crate `lib.rs` header).
+**Opt-in (`--patch`), explicit temp mode only, staging-backed; no
+fingerprint bit, no new `SUMMARY`/`PLAN`/plan-out key.** When the
+server offers patch diffs for the installed version, a planned file
+may be rewritten from a diff slice instead of downloading its
+chunks; every refusal downgrades that file to the chunk writers
+exactly as an unpatched run. These are the shipped gates, stated
+once here: candidate derivation is `derive_patch_candidates` in
+`src/repair/plan.rs`, the bundle resolution is `fetch_patch_bundles`
+in `src/repair/execute.rs`, and the per-file gates are
+`attempt_patch` in `src/repair/file/patch.rs`. The applier itself is
+the standalone `crates/hdiffpatch` crate
+(`girpr_hdiffpatch::apply`): stream-in/stream-out with no girpr
+types, so its hostile-input surface is vector-tested without the
+repair pipeline and a future decompressor stays behind its private
+section-factory seam (crate `lib.rs` header).
 
-- **Eligibility.** A patch build is considered iff a local version is
-  known and belongs to `effective_package(meta).diff_tags` — the
-  launchers' gate (Starward
+- **Eligibility (a conjunction).** Patching is eligible iff **all**
+  hold: `--patch` is passed; `--repair-mode temp` was requested
+  explicitly (`auto` — including targets it would resolve to temp
+  per file — `inplace` and `discard` never patch; no per-file mode
+  probing at derivation); and a staging store is available
+  (`--staging-dir` configured — a present-but-invalid store keeps
+  refusing the whole run under the
+  [Staging store](#staging-store) validation, unchanged). Plus, as
+  before: a local version is known and belongs to
+  `effective_package(meta).diff_tags` — the launchers' gate (Starward
   [`ChunkUpdateStep.cs`](https://github.com/Scighost/Starward/blob/ae5fcf9759289d86950ec486cf0daeb9a73616cc/src/Starward.GameInstall/Step/ChunkUpdateStep.cs#L48)
   in `reference-projects/Starward` @
-  `ae5fcf9759289d86950ec486cf0daeb9a73616cc`). The manifests ride the one
-  `getPatchBuild` fetch the deletes already needed (no new round-trip,
-  and none in the modes that never fetched one: `--print-plan`,
-  `--check-only`, `--stage-only` skip it as before). Derivation runs
-  against the **filtered** plan, after the fast-resume survivors and the
-  `--update` trust filter, so a trusted file — never a unit — is never a
-  candidate; a dry run derives nothing and fetches no bundle, and
-  `--repair-mode discard` never patches.
+  `ae5fcf9759289d86950ec486cf0daeb9a73616cc`) — in a mode that
+  dispatches repair units at all (read-only, `--print-plan`,
+  `--purge-only` and `--stage-only` derive nothing). Any failed
+  conjunct derives nothing: no candidates, no bundle plans, no
+  second disk-plan pass, no store lookups or downloads — the run
+  takes the chunk path exactly as an unpatched run and it is never
+  a run error. Exactly one warning per run, only when `--patch` is
+  on but the mode/staging conjuncts fail, naming the failed conjunct
+  (`repair-mode` / `staging-dir`); a flag-off run is completely
+  silent. `--patch` is environmental like `--staging-dir`: never
+  fingerprinted (`CONFIG_REVISION` stays `2`) and never restored
+  under `--resume` — a resumed run re-supplies the flag and the
+  store, while temp-ness itself is restored from the fingerprinted
+  `repair_mode`. Patching never changes what a verified row means
+  (every published byte passes the same whole-file gate), so no
+  fingerprint bit is owed. The executor dispatch re-checks
+  `repair_mode == Temp` defensively, before any temp sibling
+  exists. The manifests still ride the one `getPatchBuild` fetch
+  the deletes already needed — that fetch is **not** gated on the
+  flag (it feeds patch deletes in every mode that fetched it, and
+  none in the modes that never did: `--print-plan`, `--check-only`,
+  `--stage-only`). Derivation runs against the **filtered** plan,
+  after the fast-resume survivors and the `--update` trust filter,
+  so a trusted file — never a unit — is never a candidate.
 - **Build and candidate gates.** A declared `diff_download.encryption`
   other than `""`/`"0"`/`"none"` makes the whole patch build ineligible
   (warned once). A declared compression other than `""`/`"0"` is warned
@@ -598,16 +637,64 @@ stays behind its private section-factory seam (crate `lib.rs` header).
   L114, @ `15fdeb1c64f03d9b8994d8660cbf68fd627f15e4`); a metadata-only
   live `hk4e_global` probe on 2026-12-15 sampled 150 diff entries and
   found 145 with `diff_file_size > diff_length`, the declared slices
-  tiling each sampled bundle exactly to its declared size). Each *needed* bundle — referenced by a candidate
-  on a filtered-plan unit — is fetched once, streamed to a run-scoped
-  temp file, reserve-before-fetch on the declared size against the live
-  download meter: a ceiling refusal stops the run
-  (`StoppedBy::Download`, exit `5`, `SUMMARY stopped=--max-download-bytes`),
-  never a fallback; any IO/network/over-cap/short failure settles by
-  consumed, warns once per bundle, and leaves its files to chunk
-  writing. Bounds are checked against the fetched file's actual length
-  before any slice source is built. Temps are deleted when the unit
-  window ends, on every return path; never before.
+  tiling each sampled bundle exactly to its declared size). The
+  bundle's staging identity is `IdentityKey(Md5::try_parse_hex(diff_file_md5), diff_file_size)`,
+  decided at derivation grouping time: every candidate referencing
+  one `(url_prefix, diff_id)` bundle must agree on
+  `(diff_file_size, diff_file_md5)` (parsed, so hex case does not
+  matter). Disagreement, an unparseable/empty MD5, or a negative
+  size makes the bundle **unstageable**: warned once per bundle at
+  derivation, never downloaded, no slices — its files fall back to
+  chunk writing. (Store eligibility therefore always implies a
+  declared, parseable bundle MD5.) The identity carries no
+  package/build/biz: a bundle downloaded by one eligible run is a
+  plain `present()` hit for any later eligible run declaring the
+  same identity. Each needed bundle is resolved once, in the
+  execute half after the pre-stage pass and before the unit window,
+  still under the held store lock:
+
+  1. **Pre-filter (validate before download).** The bundle is
+     touched only if at least one referencing candidate passes, in
+     cheap-to-expensive order: (a) its slice beats the unstaged
+     chunk-download estimate (`nonneg(diff_length) <
+     est_file_download_bytes(file, local_map.get(rel), None)` — the
+     executor's exact spelling); (b) the filtered-plan disk figures
+     (`patch_disk`) have a figure for its file (no figures, no
+     patch — as in the executor); (c) its mode-2 source is intact:
+     named sources `clean_rel`+`resolve_rel`-resolved, regular,
+     exact declared size, streamed MD5 equal — the executor's exact
+     logic through the shared `resolve_patch_source` /
+     `open_and_verify_source` helpers in `patch.rs`. Mode-0 literals
+     and mode-2 empty-old diffs pass with no source read. The
+     streamed reads run inside one `spawn_blocking_traced` task
+     (never on async runtime threads), sequential per bundle — the
+     first passing rel decides it. Executor gates stay
+     authoritative: `attempt_patch` re-resolves and re-verifies, so
+     a source swapped between pre-filter and attempt is refused
+     there.
+  2. **Store hit** (`store.present(key)`, authoritative under the
+     lock — the plan-time enumeration snapshot is not consulted
+     for bundles): slices are cut at `store.blob_path(key)` per
+     rel whose bounds fit the blob's actual metadata length (same
+     checked arithmetic as a fetched bundle). No download, no
+     ceiling reservation.
+  3. **Miss:** reserve `nonneg(declared_size)` on the live download
+     meter — refusal trips `StoppedBy::Download` and stops the run
+     (exit `5`, `SUMMARY stopped=--max-download-bytes`, existing
+     wording), never a fallback. Stream via `stream_raw_file` into
+     a `ClaimedTemp` claimed in the blob's shard directory (the
+     stage-temp shape, so orphans are swept by the next writable
+     prepare). Settle the reservation by consumed bytes on every
+     outcome. Gate before publish: written bytes exactly the
+     declared size, flushed + `sync_all`, whole-bundle streamed
+     MD5 equal to the declared digest. Then `store.publish(...)`.
+     Any failure warns once per bundle, drops the temp unpublished,
+     and leaves its files sliceless for chunk writing — it never
+     fails the run.
+
+  Published bundles **stay** in the store after the run (no
+  window-end deletion; no eviction beyond manual store deletion,
+  like chunk blobs). There is no run-scoped bundle temp anymore.
 - **Per-file gates, in order** (any refusal is a chunk fallback with the
   temp sibling deleted and the target untouched): a fetched slice whose
   length equals the candidate's `diff_length`; the slice wire smaller
@@ -615,10 +702,14 @@ stays behind its private section-factory seam (crate `lib.rs` header).
   disk figure existing for the file (no figures, no patch); the source
   gate for mode 2 — `original_file_name` when declared, else the planned
   path itself when a nonzero original size is declared, else an empty
-  old stream — verified regular, exact size, streamed MD5; the
-  diff-file MD5 over the whole fetched bundle when declared; and
-  mode/magic agreement (below). A file already correct is left to the
-  writers' skip gate without an attempt.
+  old stream — verified regular, exact size, streamed MD5 (the same
+  shared helpers the pre-filter ran; this revalidation is
+  authoritative); the diff-file MD5 over the whole slice source file
+  when declared — for store-sourced slices always declared, and the
+  authority over a store blob's bytes per file (a hand-corrupted blob
+  costs one refused attempt, never a wrong byte); and mode/magic
+  agreement (below). A file already correct is left to the writers'
+  skip gate without an attempt.
 - **CopyOver table.** Mode 0: the slice *is* the file, copied verbatim
   (the promote gate still applies). Mode 2 with the `HDIFF13&` magic:
   the raw-section applier against the verified source (empty when none
@@ -638,15 +729,19 @@ stays behind its private section-factory seam (crate `lib.rs` header).
   unit window, and server deletes plus the stale sweep run after,
   exactly as today — the sweep owns the old path if it names it. Delete
   lists derive from the same single fetch, unchanged.
-- **Staging.** The store stays chunk-only: bundles and slices are never
-  staged, `--stage-only`/`--predownload` runs fetch no bundle and patch
-  nothing, and a consuming run patches from the network at consume time.
+- **Staging.** Bundles share the store's blob namespace (below):
+  published only by a consuming, patch-eligible repair that
+  downloaded them, gated before publish. `--stage-only` /
+  `--predownload` runs and the pre-stage pass never derive,
+  fetch or publish bundles — stage-only stays chunk-only.
 - **Reporting.** No new keys anywhere: plan figures remain the chunk
   estimates `--plan-out` has always published, and savings surface only
   in the actual `download_bytes`. The observable surface is the internal
-  diagnostics counters `patch_applied` / `patch_fallbacks` and the
-  per-refusal warn line. With no patch build eligible, every
-  pre-existing `SUMMARY`/`PLAN`/plan-out surface is byte-identical.
+  diagnostics counters `patch_applied` / `patch_fallbacks`, the
+  per-refusal warn line, and the single derivation warn when
+  `--patch` is on but the mode/staging conjuncts fail. With
+  patching ineligible for any reason, every pre-existing
+  `SUMMARY`/`PLAN`/plan-out surface is byte-identical.
 
 ## Deliberate simplifications
 
@@ -686,11 +781,21 @@ serve `patch_mode=2` with per-section zstd; HI3 has no patch path;
 - Encrypted diffs (`encryption=1`) — a declared encryption makes the
   whole patch build ineligible (chunk writing); revisit on a live
   capture plus a known scheme.
-- Whole-bundle temps only: bundles are never staged and slices are
-  never fetched per-slice by `Range`; revisit on a measured disk/wire
-  need. A bundle is fetched for every derived candidate, including one
-  that later proves already-correct or estimate-refused at attempt
-  time; revisit if wasted bundle bytes measure meaningful.
+- Whole-bundle objects only: bundles live in the staging store and
+  slices are never fetched per-slice by `Range`; revisit on a
+  measured disk/wire need. The validate-before-download pre-filter
+  still does not probe the target file, so the rename-source-intact
+  + target-already-new case can still download a bundle the
+  executor then never applies (dispatch skips already-correct
+  targets); revisit if wasted bundle bytes measure meaningful.
+- In-memory bundle streaming is deferred: bundles observed live
+  were 44–71 MB and are unbounded in principle, so until the
+  staging-dir requirement can go away, bundles are file-backed in
+  the store (payloads far larger than RAM are the reason the store,
+  not memory, is the home). Revisit on a bounded-memory streaming
+  applier input — the seam is `PatchSliceSource` plus the
+  file-backed `SliceClip`, so no `girpr-hdiffpatch` change is
+  needed either way.
 - The whole-bundle MD5 is re-digested per candidate file sharing a
   bundle (local streaming cost, accepted for v1); revisit on a measured
   digest cost — a verify-once cache would need shared per-run state.
