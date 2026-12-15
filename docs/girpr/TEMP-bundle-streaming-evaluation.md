@@ -2,9 +2,11 @@
 
 Status: **evaluation only, no implementation designed yet.** Base:
 `07ac3e35` on `update-mode`. Live findings folded in 2026-12-15
-(full 7.2.0→7.3.0 pair, `de2008be`, plus the worthy-fraction
-follow-up in `docs/archive/hdiffpatch-live/bundle-streaming/RESULTS.md`
-§10). This file is the input to a subsequent planning session.
+(full 7.2.0→7.3.0 pair, `de2008be`; worthy-fraction follow-up
+RESULTS §10, `40c5d468`; extended to the 7.1-origin pairs,
+RESULTS §§11–14, `2867bac4` — all in
+`docs/archive/hdiffpatch-live/bundle-streaming/`). This file is
+the input to a subsequent planning session.
 Section 6 (§6) is the live decision table: the user fills in the
 **Choice** column (by reply), rejected defaults are recorded, and
 the planning session designs to the recorded choices. Recommendations
@@ -272,26 +274,68 @@ planned size fails the strict gate unless incompressible);
   per-bundle cap for the same coverage. At a 1024 MiB global
   budget (skip-oversize): A retains 265 worthy files vs B1 626
   slices (19.37 GiB planned covered); at 2048 MiB: A 562 files vs
-  B1 1,092 slices (94.9% of worthy files).
+  B1 1,092 slices (94.9% of worthy files). **Cross-pair correction
+  (next bullet): the 64 MiB B1 fact is single-pair only.**
+
+**Multi-pair extension (7.1→7.2 main + 7.1→7.3 pre_download,
+RESULTS §§11–14).** Gate (c) for 7.1 pairs uses the manifest-
+identity proxy (no 7.1 install exists): validated 100% agreement
+with the 7.2→7.3 byte-MD5 verdicts (1,151/1,151 cases) and 20/20
+chunk-reconstructed 7.1 old files MD5-matching both declared
+originals and the 7.1 chunk manifest.
+
+| | 7.2→7.3 | 7.1→7.2 | 7.1→7.3 |
+|---|---|---|---|
+| cases / bundles / declared B | 1,255 / 96 / 10,508,574,100 | 1,177 / 95 / 7,887,653,763 | 1,397 / 151 / 15,494,760,431 |
+| tiling · identity · fresh 206s | 96/96 · 96/96 · 1,255/1,255 | 95/95 · 95/95 · 1,177/1,177 | 151/151 · 151/151 · 1,397/1,397 |
+| worthy bundles | 70/96 | 86/95 | 118/151 |
+| A worthy wire (req) | 5,510,008,406 (70) | 6,915,601,435 (86) | 9,780,736,817 (118) |
+| B1 worthy wire (req) | 2,365,195,385 (1,151) | 3,510,941,758 (1,092) | 4,496,098,201 (1,237) |
+| **B1 saving** | **57.1%** | **49.2%** | **54.0%** |
+| max bundle / max worthy slice (MiB) | 358.35 / 49.37 | 339.92 / 306.76 | 358.35 / 306.76 |
+| @1024 MiB skip: A files vs B1 slices | 265 vs 626 | 278 vs 610 | 282 vs 323 (507 @64 MiB cap) |
+
+- **DEC-03 under A holds everywhere** (max bundle ≤358.35 MiB on
+  all pairs; 512 MiB covers 100%). **DEC-03 under B1 does not:**
+  both 7.1 pairs have exactly two worthy slices >64 MiB — the same
+  AQ70171401 UR `.usm` HDIFF slices (306.76/306.72 MiB, est/slice
+  1.08) — so a 64 MiB slice cap covers only 81.7%/85.7% of worthy
+  wire there (128 MiB buys nothing); full coverage needs 512 MiB.
+  Keeping 64 MiB is defensible only as a deliberate efficiency
+  cap: @1024 MiB on 7.1→7.3 it retains 507 vs 323 B1 files (the
+  huge slices otherwise eat budget early). **This is now an open
+  re-decision inside DEC-03, not a settled default.**
+- DEC-04 (1024 MiB) holds on all pairs; DEC-06(a)/DEC-07 stand
+  (manifest-order lazy peaks 5,733.97 / 6,276.88 / 8,577.04 MiB);
+  DEC-08 strengthened (7.1→7.3 salvage at ≤256 MiB slice cap =
+  0 B from 0/7 bundles); poison 0/342 bundles; Range 3,829/3,829
+  fresh 206s across two patch-build prefixes.
+- Surprises: direct 7.1→7.3 beats stepwise wire in both
+  architectures (A −21%, B1 −23% vs sum of steps); literal
+  gate-(a) passes are `.blk`-only on every pair (12/6/12);
+  `GenshinImpact.exe` fails gate (a) on all pairs (est/slice
+  0.988 on 7.1→7.2, 0.52 on the 7.3 pairs).
 
 ## 5. Recommendation (current default, DEC-01 pending)
 
-**Pre-evidence default was D + A. Live evidence (§4a) shifts the
-leaning to D + B1, pending your DEC-01:** on the worthy set B1
-saves 57.1% of A's wire (3.14 GB on this pair), needs only a
-64 MiB per-slice cap for full worthy coverage, and covers ~2.4×
-the worthy files at a 1024 MiB budget — at 16.4× requests
-(parallel prefetch measured feasible: 1,255 probes in 13.6 s),
-integrity resting on source+promote MD5 instead of one
-whole-bundle MD5, and a hard Range dependency measured at 100%
-206 on this CDN. **D + A remains a defensible choice** if
-integrity parity/exact ceiling semantics/simplicity outweigh
-wire: it needs no mock Range support and no library/server
-surface change. B2/C are now rejected on evidence (zero healthy-
-traffic wire saving; ~52×/~13× requests; spool peak ≈ slice).
-Caps follow the architecture: A ⇒ 512 MiB/bundle + 1024 MiB
-global; B1 ⇒ 64 MiB/slice (128 MiB headroom option) + 1024 MiB
-global, both tied to `--max-ram-bytes` if DEC-05(a) is confirmed.
+**Pre-evidence default was D + A. Live evidence (§4a, three pairs)
+shifts/strengthens the leaning to D + B1, pending your DEC-01:**
+on worthy sets B1 saves 49.2–57.1% of A's wire on every pair and
+covers ~2× the worthy files at a 1024 MiB budget — at ~16×
+requests (parallel prefetch measured feasible), integrity
+resting on source+promote MD5 instead of one whole-bundle MD5,
+and a hard Range dependency measured at 3,829/3,829 fresh 206s.
+**D + A remains a defensible choice** if integrity
+parity/exact ceiling semantics/simplicity outweigh wire: it
+needs no mock Range support and no library/server surface
+change. B2/C are rejected on evidence (zero healthy-traffic
+wire saving; ~52×/~13× requests; spool peak ≈ slice). Caps:
+A ⇒ 512 MiB/bundle + 1024 MiB global (holds on all pairs);
+B1 ⇒ slice cap is a **re-decision** (512 MiB for full observed
+coverage vs 64 MiB as a deliberate efficiency cap that
+chunk-falls-back the two 306.76 MiB UR slices per 7.1-origin
+update) + 1024 MiB global; both tied to `--max-ram-bytes` if
+DEC-05(a) is confirmed.
 
 ## 6. Decision table — CURRENT options/decisions
 
@@ -301,23 +345,23 @@ unanswered. Conditional = only binds under the stated architecture.
 
 | ID | Decision | Options | Recommendation / default | Choice |
 |---|---|---|---|---|
-| DEC-01 | Architecture | **D+A** store-pref + whole-bundle memory · **D+B1** store-pref + slice Range · **A/B1/B2/C** store-less only · B2 section Range · C spool | **D+B1 on live evidence** (worthy-set wire −57.1%, §4a); D+A runner-up on integrity/simplicity grounds. B2/C rejected on evidence | _pending_ |
+| DEC-01 | Architecture | **D+A** store-pref + whole-bundle memory · **D+B1** store-pref + slice Range · **A/B1/B2/C** store-less only · B2 section Range · C spool | **D+B1 on live evidence, strengthened** (worthy wire −49.2…−57.1% on all three pairs, §4a); D+A runner-up on integrity/simplicity grounds. B2/C rejected on evidence | _pending_ |
 | DEC-02 | Store preference when `--staging-dir` present | run-level store path for all bundles (today) · per-bundle hit-only (miss ⇒ memory, never publish) · memory always, store = chunks only | run-level store path | _pending_ |
-| DEC-03 | RSS caps: per-bundle cap value | number (MiB); or "none, budget only". **Architecture-dependent:** per-*bundle* under A (observed max 358.35 MiB), per-*slice* under B1 (max worthy slice ≤64 MiB here) | **A: 512 MiB/bundle** (256 excludes 6 bundles/17.7% wire) · **B1: 64 MiB/slice** (128 MiB headroom option; covers 100% worthy wire here) | _pending_ |
-| DEC-04 | RSS caps: global in-memory budget value | number (MiB) retained across the run; or "none, per-bundle only" | **1024 MiB** (either architecture; 512 retained only 5.10% population wire under A / 411 worthy slices under B1) | _pending_ |
+| DEC-03 | RSS caps: per-bundle cap value | number (MiB); or "none, budget only". **Architecture-dependent:** per-*bundle* under A (max observed 358.35 MiB), per-*slice* under B1 (max worthy slice 49.37 MiB on 7.2→7.3 but **306.76 MiB on both 7.1 pairs**) | **A: 512 MiB/bundle holds on all pairs.** **B1: RE-DECIDE — 512 MiB/slice for full coverage vs 64 MiB/slice as deliberate efficiency cap** (64 covers 100%/81.7%/85.7% worthy wire per pair; the excluded 306.76 MiB UR slices chunk-fallback at ~348 MB est each; @1024 MiB on 7.1→7.3, 64 retains 507 vs 323 files) | _pending_ |
+| DEC-04 | RSS caps: global in-memory budget value | number (MiB) retained across the run; or "none, per-bundle only" | **1024 MiB holds on all three pairs** (either architecture; worthy files @1024: A 265/278/282 vs B1 626/610/323-507) | _pending_ |
 | DEC-05 | Tie global budget to `--max-ram-bytes`? | (a) explicit `--max-ram-bytes` overrides global budget (extends flag meaning; `0` ⇒ no memory bundles) · (b) budget independent, flag stays in-place-only | (a) | _pending_ |
-| DEC-06 | Retention/eviction during run | (a) prefetch-all within budget, excess chunk-fallback · (b) lazy fetch on first attempt/bundle + evict after last rel · (c) per-slice fetch-drop (B1 only) | **(a)** either architecture (at B1 granularity: prefetch worthy slices within budget). (b) only with guaranteed bundle-grouped ordering — manifest-order proxy peaks 5.4–5.7 GiB at every jobs value | _pending_ |
+| DEC-06 | Retention/eviction during run | (a) prefetch-all within budget, excess chunk-fallback · (b) lazy fetch on first attempt/bundle + evict after last rel · (c) per-slice fetch-drop (B1 only) | **(a)** either architecture (at B1 granularity: prefetch worthy slices within budget). (b) only with guaranteed bundle-grouped ordering — manifest-order proxy peaks 5,733.97 / 6,276.88 / 8,577.04 MiB per pair at every jobs value | _pending_ |
 | DEC-07 | Budget exhaustion ordering | plan-order greedy: first bundles win · skip-oversize-and-continue (later smaller bundles still fit) · stop fetching at first exhaustion | skip-oversize, continue | _pending_ |
-| DEC-08 | Over-cap bundle (declared > DEC-03) | chunk-fallback + warn · slice-Range salvage if slice fits · ephemeral disk spool (DEC-09) | chunk-fallback + warn (stands; at DEC-03=512 MiB under A there are **no** over-cap bundles in this pair, and B1 salvage at equal caps recovered only 1/6 bundles) | _pending_ |
+| DEC-08 | Over-cap bundle (declared > DEC-03) | chunk-fallback + warn · slice-Range salvage if slice fits · ephemeral disk spool (DEC-09) | chunk-fallback + warn (strengthened: salvage at ≤256 MiB slice cap = 271 MB from 1/6 bundles on 7.2→7.3, 35 MB from 1/2 on 7.1→7.2, **0 B from 0/7 on 7.1→7.3**; at DEC-03=512 under A no pair has over-cap bundles) | _pending_ |
 | DEC-09 | Scope: strictly in-memory? | in-memory only (RSS traded, over-cap ⇒ chunks) · allow run-scoped temp-file spool (deleted at run end, outside staging semantics) for over-cap bundles | strictly in-memory | _pending_ |
 | DEC-10 | Accounting/reporting parity | keep: patch wire live-only, no new `SUMMARY`/`PLAN` keys, cap-refusal = fallback vs ceiling-refusal = stop exit 5 · change: settle patch wire / add keys (contract-visible) | keep parity | _pending_ |
-| DEC-11 | Bundle-identity poison parity | keep: disagreeing/unparseable `(diff_file_size, diff_file_md5)` ⇒ never patch · relax: MD5-less memory/Range path on promote-gate only | keep (measured poison rate **0/96** on this pair — parity costs nothing here) | _pending_ |
+| DEC-11 | Bundle-identity poison parity | keep: disagreeing/unparseable `(diff_file_size, diff_file_md5)` ⇒ never patch · relax: MD5-less memory/Range path on promote-gate only | keep (measured poison rate **0/342 bundles** across pairs — parity costs nothing here) | _pending_ |
 | DEC-12 | Pre-window fetch parallelism | sequential per bundle (today) · parallel bounded by budget/`--jobs` (latency win, fetch code restructured) | A: sequential v1 fine (≤96 fetches) · **B1: parallel bounded** (1,151 slice fetches; measured 1,255 probes @16 workers in 13.6 s) | _pending_ |
 | DEC-13 | Validate-before-download pre-filter on memory path | keep (source check gates wire+RSS) · drop (attempt gates revalidate; wasted fetch on bad sources) | keep | _pending_ |
 | DEC-14 | Explicit-`temp` requirement | keep temp-only conjunct (patch needs temp sibling) · revisit (separate design; not this task) | keep | _pending_ |
-| DEC-15 | Evidence for cap values | proceed on recorded 44–71 MB observations · fresh live probe first (bundle count, files/bundle, size distribution) to size DEC-03/04 | **Resolved — fresh probe done (§4a); the 44–71 MB sample is superseded** (96 bundles, p50 77.69 MiB, max 358.35 MiB) | probe done |
-| DEC-16 | Range-ignored (200) policy — _conditional on B1/B2/C_ | (a) files chunk-fallback + latch per `url_prefix` · (b) whole-bundle GET fallback for that bundle · (c) abort patching run-wide | (a) (measured fresh-probe 200 rate 0/1,255; 95% upper ≈0.24%) | _pending_ |
-| DEC-17 | Range-failure latch scope — _conditional on B_ | per `url_prefix` · per bundle · per file (re-probe every file) | per `url_prefix` (all `game` diffs share one prefix here, so ≈ run-wide for this manifest) | _pending_ |
+| DEC-15 | Evidence for cap values | proceed on recorded 44–71 MB observations · fresh live probe first (bundle count, files/bundle, size distribution) to size DEC-03/04 | **Resolved across pairs — fresh probes done (§4a); 44–71 MB sample superseded** (342 bundles: p50 60.94–78.83 MiB, max 358.35 MiB) | probe done |
+| DEC-16 | Range-ignored (200) policy — _conditional on B1/B2/C_ | (a) files chunk-fallback + latch per `url_prefix` · (b) whole-bundle GET fallback for that bundle · (c) abort patching run-wide | (a) (measured fresh-probe 200 rate **0/3,829** across pairs) | _pending_ |
+| DEC-17 | Range-failure latch scope — _conditional on B_ | per `url_prefix` · per bundle · per file (re-probe every file) | per `url_prefix` (= per patch build here: `ZUfqimmnrF7f` for 7.2 main, shared `wnEd03ggr5W5` for both 7.3 pairs; ≈ run-wide within a pair) | _pending_ |
 | DEC-18 | Per-fetch retry budget — _conditional on B_ | reuse `ATTEMPTS=5` per range/slice · per-file patch-fetch attempt budget across ranges | B1: reuse per-slice attempts (1 range/file) · B2: per-file budget (planner sizes it) | _pending_ |
 | DEC-19 | Library redesign scope — _determined by DEC-01_ | none (A/B1) · §3.3 only (B2) · §3.3+stepper (in-place unlock) | none under D+A/D+B1 | _pending_ |
 
@@ -337,10 +381,18 @@ unanswered. Conditional = only binds under the stated architecture.
 - DEC-07 only binds when the budget can actually exhaust
   (DEC-04 finite + DEC-06(a)).
 - Evidence files: `docs/archive/hdiffpatch-live/bundle-streaming/RESULTS.md`
-  (§§2–9 population sims, §10 worthy fraction) +
-  `bundle-streaming-stats.json` / `worthy-fraction-stats.json`;
-  both simulators rerun offline from cached cases/heads.
+  (§§2–9 population sims, §10 worthy fraction, §§11–14 multi-pair) +
+  per-pair `bundle-streaming-stats-*.json` / `worthy-*.json`;
+  simulators rerun offline from cached cases/heads.
   Caveat carried forward: worthy-set numbers are the pristine
   full-update scenario (all planned files attempted, executor
   gates applied); damaged-repair subsets are sparser per bundle,
   which widens B1's wire advantage and changes budget fractions.
+  7.1-pair gate (c) is the manifest-identity proxy (validated
+  100% vs 7.2→7.3 byte verdicts + 20/20 chunk reconstructions;
+  cannot detect a non-pristine hypothetical 7.1 install — by
+  scenario definition there is none).
+- DEC-03 under B1 is the one genuinely reopened decision: the
+  prior "64 MiB covers 100%" was a 7.2→7.3-only fact. Planner
+  must not carry it forward as a cross-pair coverage claim;
+  choose 512 (coverage) vs 64 (efficiency) explicitly above.
