@@ -22,6 +22,7 @@ than re-deriving endpoints/parsers. In-place-specific analysis lives in
 | `bundle-streaming/worthy_fraction.py` | bundle-streaming only | Real gate-(a) estimate vs chunk manifests + gate-(c) MD5 vs install: worthy set, A-vs-B1 wire on worthy bundles, cap/budget sims. Writes `bundle-streaming/worthy-fraction-stats.json`. See `bundle-streaming/RESULTS.md` §10. |
 | `bundle-streaming/simulate_strategies.py` | bundle-streaming only | Offline A/B1/B2/C wire+request simulations, DEC-03/04/06/07/08 cap/budget sweeps and lazy-retention proxy from `cases.json` + cached heads. Writes `bundle-streaming/bundle-streaming-stats.json`; see `bundle-streaming/RESULTS.md`. |
 | `in-place/analyze_covers.py` | in-place only | Per-slice planner verdicts (safe iff every cover `old_pos ≥ Q`), deficit/threatened distributions, structural flags; optional `--verify-apply` disjoint-vs-same-file MD5 checks on real slices. Writes `in-place/inplace-stats.json` + `inplace-per-slice.json`. |
+| `max-ram/max_ram_semantics.py` | max-ram only | Joint per-file `--max-ram-bytes` charges (chunk Staged payload + Ordered salvage port, BST slice/bundle, INP threatened) over the three pairs; demotion cross-tabs and concurrency-window fits. Writes `max-ram/max-ram-per-file*.json` + `max-ram-stats.json`; see `max-ram/RESULTS.md` and `docs/girpr/TEMP-max-ram-bytes-semantics.md`. |
 
 ## Data discipline
 
