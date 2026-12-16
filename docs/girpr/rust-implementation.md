@@ -340,8 +340,12 @@ force-persistent decision by `folder_for` and `force_persistent_decision`, all i
 release metadata (`metadata/v3/stable/config_master.json`, `stamp.json` and the
 per-biz preset named by the stamp); `app/dispatch/src/metadata.rs` owns the fetch
 and pins the master key blob by SHA256 (`MASTER_KEY_BLOB_SHA256`, checked by
-`load_dispatch_keys_with_pin`), while `pinned_seed` checks the live seed for the
-query version. The query uses `meta.latest`, never the local version; a version
+`load_dispatch_keys_with_pin`). The dispatcher seed has a pinned shortcut:
+entries in `app/dispatch/pinned_seeds.txt` (compiled in via `include_str!`) are
+tried first for their biz+version, but a missing entry or a failed pinned
+attempt against a differing live seed logs a warning and falls back to the
+live Collapse seed, so a game-version roll does not block the persistent
+repair until a new pin is added. The query uses `meta.latest`, never the local version; a version
 or codename disagreement is a metadata failure ([machine contracts](machine-contracts.md) owns the exit-code assignment). The
 codename check is biz-aware: `check_response_codename` in `app/dispatch/src/dispatch.rs`
 accepts `hk4e_cn` for `--biz hk4e_bilibili` because the Bilibili dispatcher answers with that
@@ -459,9 +463,11 @@ here:
   `DEFAULT_URL_TEMPLATES`, `dispatch_host`, `query_channel_tuple` and
   `query_version` in `app/dispatch/src/url.rs`.
 - Key/response cryptography (RSA block sizes, PKCS#1 v1.5, the master-key
-  blob pin) and seed pinning: `app/dispatch/src/metadata.rs`
-  (`MASTER_KEY_BLOB_SHA256`, `load_dispatch_keys_with_pin`, `pinned_seed`) and
-  the decrypt path in `app/dispatch/src/dispatch.rs`.
+  blob pin) and the pinned-seed shortcut table: `app/dispatch/src/metadata.rs`
+  (`MASTER_KEY_BLOB_SHA256`, `load_dispatch_keys_with_pin`, `pinned_seed`,
+  `PINNED_SEEDS_TEXT` from `app/dispatch/pinned_seeds.txt`) and the decrypt
+  path (with pinned-then-live seed attempts) in
+  `app/dispatch/src/dispatch.rs`.
 - Wire paths: the `DispatchInfo` decode in `app/dispatch/src/dispatch.rs` over
   the typed fields in `app/dispatch/src/proto.rs` (`GatewayProperties`,
   `RepoResVersionProperties`; tags 3→22→1/5 res revision/hash;

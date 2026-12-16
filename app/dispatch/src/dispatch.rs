@@ -7,7 +7,7 @@
 //! repair phases.
 
 use crate::crypto::decode_base64;
-use crate::metadata::load_dispatch_keys_with_pin;
+use crate::metadata::{DispatcherKeys, load_dispatch_keys_with_pin};
 use crate::proto::{DescriptorRow, parse_base_revision, parse_descriptor, parse_dispatch_protobuf};
 use crate::url::{build_dispatcher_url, query_version, validate_dispatcher_url};
 use crate::{DispatchError, Result};
@@ -360,9 +360,47 @@ where
     B: BaseRevisionFetcher,
 {
     let keys = load_dispatch_keys_with_pin(params.biz, params.latest, fetcher, pin)?;
+    // `keys.seed` is the pinned shortcut entry when the table has one,
+    // else the live seed. Try it first; only when it differs from the
+    // live Collapse seed does a failure earn one logged retry with the
+    // live seed, so a stale pin degrades to the live path instead of
+    // failing the run. When there is no pinned/live discrepancy there
+    // is exactly one attempt, as before.
+    match query_with_seed(&params, fetcher, base_revision, &keys, &keys.seed) {
+        Ok(info) => Ok(info),
+        Err(first_err) if keys.live_seed != keys.seed => {
+            tracing::warn!(
+                biz = %params.biz,
+                version = %params.latest,
+                pinned_seed = %keys.seed,
+                live_seed = %keys.live_seed,
+                error = %first_err,
+                "pinned dispatcher seed failed; falling back to the live Collapse seed"
+            );
+            query_with_seed(&params, fetcher, base_revision, &keys, &keys.live_seed)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// One dispatcher attempt with an explicit seed: build and validate the
+/// URL, query, decrypt, decode, check version/channel and derive the
+/// CDN prefixes and manifest descriptors. The caller decides which seed
+/// (pinned primary or live fallback) an attempt uses.
+fn query_with_seed<F, B>(
+    params: &DispatchQuery<'_>,
+    fetcher: &F,
+    base_revision: &B,
+    keys: &DispatcherKeys,
+    seed: &str,
+) -> Result<DispatchInfo>
+where
+    F: BytesFetcher,
+    B: BaseRevisionFetcher,
+{
     let version = query_version(params.biz, params.latest);
-    let url = build_dispatcher_url(&keys.template, keys.host, &version, &keys.seed)?;
-    validate_dispatcher_url(&url, params.biz, &version, &keys.seed)?;
+    let url = build_dispatcher_url(&keys.template, keys.host, &version, seed)?;
+    validate_dispatcher_url(&url, params.biz, &version, seed)?;
 
     let body = fetcher
         .get(&url)

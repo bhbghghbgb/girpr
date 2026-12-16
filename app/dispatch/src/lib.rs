@@ -19,12 +19,18 @@
 //! fetcher to overlap the two independent metadata GETs without changing the
 //! trait.
 //!
-//! ## Fail-closed version policy
+//! ## Pinned-seed shortcut, live fallback
 //!
-//! A version must appear in the embedded [`pinned_seed`] table before its seed
-//! is accepted. An uncovered version is an error, not a fallback to an older
-//! seed. The response's version is compared by *minor* number: the server
-//! answers `7.2_live` to a `7.2.0` query, which is agreement, not a mismatch.
+//! The seed table in `pinned_seeds.txt` (compiled in as
+//! [`PINNED_SEEDS_TEXT`]) is a shortcut, not a gate: when an entry matches
+//! the queried biz+version its seed is tried first, but a missing entry,
+//! or a pinned attempt that fails against a differing live Collapse seed,
+//! logs a warning and uses the live seed instead — so a game-version roll
+//! does not block the persistent repair until a new pin is added. (The
+//! response's version is still compared by *minor* number: the server
+//! answers `7.2_live` to a `7.2.0` query, which is agreement, not a
+//! mismatch, and the decrypted response must still pass the version and
+//! codename checks before anything is derived from it.)
 
 mod crypto;
 mod dispatch;
@@ -44,8 +50,8 @@ pub use dispatch::{
 };
 pub use metadata::{
     DispatcherKeys, MAGIC_SIGNATURE, MASTER_KEY_BLOB_LEN, MASTER_KEY_BLOB_SHA256, METADATA_BASE,
-    config_file_from_stamp, load_dispatch_keys, load_dispatch_keys_with_pin, master_key_from_json,
-    pinned_seed, rsa_key_from_xml, unwrap_magic_blob, unwrap_metadata_field,
+    PINNED_SEEDS_TEXT, config_file_from_stamp, load_dispatch_keys, load_dispatch_keys_with_pin,
+    master_key_from_json, pinned_seed, rsa_key_from_xml, unwrap_magic_blob, unwrap_metadata_field,
 };
 pub use prefetch::{DEFAULT_DROP_JOIN_TIMEOUT, PrefetchingFetcher};
 pub use proto::{

@@ -157,28 +157,29 @@ fn config_json(biz: Region, master: &PrivateKey) -> Vec<u8> {
 /// [`config_json`] with a caller-chosen executable name, for pinning how a
 /// degenerate name is refused before any stem is derived from it.
 fn config_json_with_exe(biz: Region, master: &PrivateKey, exe: &str) -> Vec<u8> {
-    let (profile, template, seed, channel, sub_channel) = match biz {
-        Region::Hk4eGlobal => (
-            "GIGlb",
-            template_for(Region::Hk4eGlobal),
-            "018bc9560abc707f",
-            1u64,
-            0u64,
-        ),
-        Region::Hk4eCn => (
-            "GICN",
-            template_for(Region::Hk4eCn),
-            "e17f04ce947d859a",
-            1,
-            1,
-        ),
-        Region::Hk4eBilibili => (
-            "GICNBilibili",
-            template_for(Region::Hk4eBilibili),
-            "e17f04ce947d859a",
-            14,
-            0,
-        ),
+    let seed = match biz {
+        Region::Hk4eGlobal => "018bc9560abc707f",
+        Region::Hk4eCn | Region::Hk4eBilibili => "e17f04ce947d859a",
+    };
+    config_json_full(biz, master, exe, seed)
+}
+
+/// [`config_json`] with a caller-chosen live `ProtoDispatchKey`, for the
+/// pinned-shortcut/live-fallback cases where the preset seed deliberately
+/// disagrees with (or has no) pinned entry.
+fn config_json_with_seed(biz: Region, master: &PrivateKey, seed: &str) -> Vec<u8> {
+    let exe = match biz {
+        Region::Hk4eGlobal => "GenshinImpact.exe",
+        Region::Hk4eCn | Region::Hk4eBilibili => "YuanShen.exe",
+    };
+    config_json_full(biz, master, exe, seed)
+}
+
+fn config_json_full(biz: Region, master: &PrivateKey, exe: &str, seed: &str) -> Vec<u8> {
+    let (profile, template, channel, sub_channel) = match biz {
+        Region::Hk4eGlobal => ("GIGlb", template_for(Region::Hk4eGlobal), 1u64, 0u64),
+        Region::Hk4eCn => ("GICN", template_for(Region::Hk4eCn), 1, 1),
+        Region::Hk4eBilibili => ("GICNBilibili", template_for(Region::Hk4eBilibili), 14, 0),
     };
     serde_json::to_vec(&json!({
         "ProfileName": profile,
@@ -588,6 +589,7 @@ fn synthetic_metadata_blob_unwraps_and_the_production_pin_is_loud() {
     assert_eq!(keys.channel_prefix, "OSRELWin");
     assert_eq!(keys.region_id, 0);
     assert_eq!(keys.seed, "018bc9560abc707f");
+    assert_eq!(keys.live_seed, "018bc9560abc707f");
     assert_eq!(keys.block_bytes, 256);
     assert_eq!(keys.key.size(), 256);
     assert_eq!(keys.exe_stem, "GenshinImpact");
@@ -906,7 +908,9 @@ fn pinned_seed_accepts_only_well_formed_version_shapes() {
     assert_eq!(crate::minor_version("+7.2"), None);
     assert_eq!(crate::minor_version("7..2"), None);
 
-    // Well-formed but uncovered versions still fail closed.
+    // Well-formed but uncovered versions have no shortcut entry: the
+    // lookup itself errors, and the load path falls back to the live seed
+    // (covered by the fallback tests below) instead of failing the run.
     for version in ["8.1.0", "07.03.00", "7.1.0"] {
         assert!(
             pinned_seed(Region::Hk4eGlobal, version).is_err(),
@@ -914,6 +918,42 @@ fn pinned_seed_accepts_only_well_formed_version_shapes() {
         );
     }
     assert!(pinned_seed(Region::Hk4eCn, "7.0.0").is_err());
+}
+
+/// Load dispatch keys for global with a caller-chosen live preset seed.
+fn load_keys_with_live_seed(
+    live_seed: &str,
+    version: &str,
+) -> crate::Result<crate::DispatcherKeys> {
+    let master = synthetic_master();
+    let mut urls = HashMap::new();
+    urls.insert(crate::metadata::MASTER_URL.to_owned(), master_json(&master));
+    urls.insert(crate::metadata::STAMP_URL.to_owned(), stamp_json());
+    urls.insert(
+        format!("{}/config_GIGlb.json", crate::metadata::METADATA_BASE),
+        config_json_with_seed(Region::Hk4eGlobal, &master, live_seed),
+    );
+    load_dispatch_keys_with_pin(Region::Hk4eGlobal, version, &MemoryFetcher(urls), false)
+}
+
+#[test]
+fn unpinned_version_falls_back_to_the_live_seed() {
+    // Regression for the 7.3.0 roll: no pinned entry for (global, 7.3),
+    // so the live Collapse seed is used directly instead of erroring
+    // with "no pinned dispatcher seed".
+    let keys = load_keys_with_live_seed("0123456789abcde0", "7.3.0").expect("live fallback");
+    assert_eq!(keys.seed, "0123456789abcde0");
+    assert_eq!(keys.live_seed, "0123456789abcde0");
+}
+
+#[test]
+fn pinned_mismatch_keeps_the_pinned_primary_and_the_live_fallback() {
+    // Pinned (global, 7.2) is 018bc9560abc707f; a differing live seed is
+    // logged as a discrepancy, the pinned seed stays primary, and the
+    // live seed is retained for the query layer's fallback retry.
+    let keys = load_keys_with_live_seed("aaaabbbbccccdddd", "7.2.0").expect("pinned primary");
+    assert_eq!(keys.seed, "018bc9560abc707f");
+    assert_eq!(keys.live_seed, "aaaabbbbccccdddd");
 }
 
 #[test]
@@ -1099,10 +1139,22 @@ fn stamp_resolution_dedups_by_identity_and_rejects_bad_wanted_rows() {
 /// encrypted envelope, then the `base_revision` second GET pinned to the
 /// legitimate derived URL) and return its result without unwrapping.
 fn synthetic_query(plaintext: &[u8]) -> crate::Result<crate::DispatchInfo> {
+    synthetic_query_seeds("018bc9560abc707f", plaintext, None)
+}
+
+/// [`synthetic_query`] where the preset's live seed differs from the
+/// pinned (global, 7.2) entry: the pinned-seed URL serves
+/// `pinned_plaintext`, and the live-seed URL (when given) serves
+/// `live_plaintext`. A missing live URL makes any live-first attempt
+/// fail, which is how the pinned-first test proves its ordering.
+fn synthetic_query_seeds(
+    live_seed: &str,
+    pinned_plaintext: &[u8],
+    live_plaintext: Option<&[u8]>,
+) -> crate::Result<crate::DispatchInfo> {
     let master = synthetic_master();
     let master_bytes = master_json(&master);
-    let config = config_json(Region::Hk4eGlobal, &master);
-    let envelope = encrypted_envelope(plaintext);
+    let config = config_json_with_seed(Region::Hk4eGlobal, &master, live_seed);
 
     let dispatch_url = build_dispatcher_url(
         template_for(Region::Hk4eGlobal),
@@ -1119,7 +1171,17 @@ fn synthetic_query(plaintext: &[u8]) -> crate::Result<crate::DispatchInfo> {
         format!("{}/config_GIGlb.json", crate::metadata::METADATA_BASE),
         config,
     );
-    urls.insert(dispatch_url.clone(), envelope);
+    urls.insert(dispatch_url.clone(), encrypted_envelope(pinned_plaintext));
+    if let Some(live_plaintext) = live_plaintext {
+        let live_url = build_dispatcher_url(
+            template_for(Region::Hk4eGlobal),
+            "osusadispatch",
+            "OSRELWin7.2.0",
+            live_seed,
+        )
+        .expect("live dispatch URL");
+        urls.insert(live_url, encrypted_envelope(live_plaintext));
+    }
     let fetcher = MemoryFetcher(urls);
     let revision = |url: &str| -> crate::Result<String> {
         assert_eq!(url, base_revision_url);
@@ -1135,6 +1197,43 @@ fn synthetic_query(plaintext: &[u8]) -> crate::Result<crate::DispatchInfo> {
         &revision,
         false,
     )
+}
+
+#[test]
+fn pinned_seed_is_tried_first_when_it_differs_from_live() {
+    // The live-seed URL is absent, so a live-first attempt would fail;
+    // success proves the pinned seed was used (and sufficient) first.
+    let info = synthetic_query_seeds("aaaabbbbccccdddd", &synthetic_protobuf(), None)
+        .expect("pinned-first dispatch info");
+    assert_eq!(info.codename, "hk4e_global");
+    assert_eq!(info.res_revision, 99_000_001);
+}
+
+#[test]
+fn pinned_seed_failure_falls_back_to_the_live_seed() {
+    // The pinned-seed URL serves garbage (the stale-seed symptom: a
+    // decryptable envelope whose body is not a dispatcher protobuf);
+    // the live-seed URL serves the real response, and the query must
+    // recover through the logged fallback instead of failing.
+    let info = synthetic_query_seeds(
+        "aaaabbbbccccdddd",
+        b"not a dispatcher protobuf response",
+        Some(&synthetic_protobuf()),
+    )
+    .expect("live-fallback dispatch info");
+    assert_eq!(info.codename, "hk4e_global");
+    assert_eq!(info.res_revision, 99_000_001);
+}
+
+#[test]
+fn pinned_and_live_failure_returns_an_error() {
+    let err = synthetic_query_seeds(
+        "aaaabbbbccccdddd",
+        b"not a dispatcher protobuf response",
+        Some(b"also not a dispatcher protobuf"),
+    )
+    .expect_err("both seeds failing must fail the query");
+    assert!(matches!(err, DispatchError::Proto(_)), "{err:?}");
 }
 
 #[test]

@@ -376,8 +376,8 @@ pub fn rsa_key_from_xml(xml: &str) -> Result<PrivateKey> {
 /// separator or suffix such as `_live`, and any other character — `&`, `{`,
 /// `#`, `?`, whitespace — makes the version malformed rather than silently
 /// reducing it to its first two numeric-looking pieces. The patch, when
-/// present, is validated but does not select the seed: the seed is pinned
-/// per `<major>.<minor>`.
+/// present, is validated but does not select the seed: the pinned entry
+/// is selected per `<major>.<minor>`.
 fn pinned_version_minor(version: &str) -> Option<(u64, u64)> {
     let mut parts = version.split('.');
     let major = parse_numeric_component(parts.next()?)?;
@@ -391,26 +391,84 @@ fn pinned_version_minor(version: &str) -> Option<(u64, u64)> {
     Some((major, minor))
 }
 
-/// Versioned seed table (non-user-facing fallback / pin). Both keys and the
-/// three versioned seeds are pinned here; a version not in the table fails
-/// closed, never reuses an older seed.
-pub fn pinned_seed(biz: Region, version: &str) -> Result<&'static str> {
-    let minor = pinned_version_minor(version).ok_or_else(|| {
-        DispatchError::Metadata(format!(
-            "malformed version {version:?}: expected <major>.<minor>[.<patch>] numeric components"
-        ))
-    })?;
-    let seed = match (biz, minor) {
-        (Region::Hk4eGlobal, (7, 2)) => "018bc9560abc707f",
-        (Region::Hk4eGlobal, (7, 0)) => "d9f572e5464f160f",
-        (Region::Hk4eCn, (7, 2)) | (Region::Hk4eBilibili, (7, 2)) => "e17f04ce947d859a",
-        _ => {
-            return Err(DispatchError::Metadata(format!(
-                "no pinned dispatcher seed for {biz} version {version:?}"
-            )));
+/// The pinned-seed shortcut table, compiled in at build time from
+/// `pinned_seeds.txt` beside this crate's `Cargo.toml`. Keeping the entries
+/// in a plain text file (instead of constants in this module) means pinning
+/// a new seed is a data edit plus rebuild, never a code edit.
+///
+/// Format, one entry per line: `<biz> <major>.<minor> <seed>`, with `#`
+/// comments and blank lines ignored. This is a shortcut, not a security
+/// gate: [`load_dispatch_keys_with_pin`] tries the pinned seed first when
+/// an entry matches, but falls back to the live Collapse seed (with a
+/// warning) when there is no entry or the pinned attempt fails, so an
+/// uncovered game version no longer blocks the persistent repair until a
+/// new pin is added.
+pub const PINNED_SEEDS_TEXT: &str = include_str!("../pinned_seeds.txt");
+
+fn region_from_id(id: &str) -> Option<Region> {
+    match id {
+        "hk4e_global" => Some(Region::Hk4eGlobal),
+        "hk4e_cn" => Some(Region::Hk4eCn),
+        "hk4e_bilibili" => Some(Region::Hk4eBilibili),
+        _ => None,
+    }
+}
+
+/// Parse a pinned-seed table: `<biz> <major>.<minor> <seed>` per line, blank
+/// lines and `#` comments ignored, first entry wins on a duplicate
+/// biz+version. A malformed line is skipped (it simply leaves that
+/// version unpinned, and the caller falls back to the live seed), so a
+/// typo in the table degrades to the live path instead of a hard failure
+/// — but the shipped table is covered by a test that every line parses.
+fn parse_pinned_seed_table(text: &str) -> Vec<(Region, (u64, u64), &str)> {
+    let mut entries: Vec<(Region, (u64, u64), &str)> = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
         }
-    };
-    Ok(seed)
+        let mut fields = line.split_whitespace();
+        let Some(biz) = fields.next().and_then(region_from_id) else {
+            continue;
+        };
+        let Some(minor) = fields.next().and_then(pinned_version_minor) else {
+            continue;
+        };
+        let Some(seed) = fields.next() else {
+            continue;
+        };
+        if fields.next().is_some() || entries.iter().any(|(b, m, _)| *b == biz && *m == minor) {
+            continue;
+        }
+        entries.push((biz, minor, seed));
+    }
+    entries
+}
+
+fn pinned_seed_entry(biz: Region, version: &str) -> Option<&'static str> {
+    let minor = pinned_version_minor(version)?;
+    parse_pinned_seed_table(PINNED_SEEDS_TEXT)
+        .into_iter()
+        .find_map(|(entry_biz, entry_minor, seed)| {
+            (entry_biz == biz && entry_minor == minor).then_some(seed)
+        })
+}
+
+/// The pinned shortcut seed for `biz`/`version`, when the compiled-in
+/// table has an entry. `Err` means only "no shortcut entry" (or a
+/// malformed version): callers are expected to fall back to the live
+/// Collapse seed rather than fail, so this is a lookup, not a gate.
+pub fn pinned_seed(biz: Region, version: &str) -> Result<&'static str> {
+    if pinned_version_minor(version).is_none() {
+        return Err(DispatchError::Metadata(format!(
+            "malformed version {version:?}: expected <major>.<minor>[.<patch>] numeric components"
+        )));
+    }
+    pinned_seed_entry(biz, version).ok_or_else(|| {
+        DispatchError::Metadata(format!(
+            "no pinned dispatcher seed for {biz} version {version:?}"
+        ))
+    })
 }
 
 /// The unwrapped per-biz key material plus the derived URL/channel values.
@@ -420,7 +478,15 @@ pub struct DispatcherKeys {
     pub channel_prefix: &'static str,
     pub region_id: u8,
     pub template: String,
+    /// Primary seed to try first: the pinned shortcut entry when the
+    /// compiled-in table has one for this biz+version, otherwise the live
+    /// Collapse seed.
     pub seed: String,
+    /// The `ProtoDispatchKey` unwrapped from the live Collapse preset.
+    /// When it differs from [`DispatcherKeys::seed`] (the primary), the
+    /// query layer retries once with this seed if the primary attempt
+    /// fails, so a stale pin never blocks the repair.
+    pub live_seed: String,
     pub key: PrivateKey,
     pub block_bytes: usize,
     pub exe_stem: String,
@@ -486,13 +552,38 @@ pub fn load_dispatch_keys_with_pin<F: BytesFetcher>(
         )?,
         None => template_for(biz).to_owned(),
     };
-    let seed = as_string(&field("ProtoDispatchKey")?, "ProtoDispatchKey")?;
-    let expected_seed = pinned_seed(biz, latest)?;
-    if seed != expected_seed {
-        return Err(DispatchError::Metadata(format!(
-            "metadata seed {seed} != pinned {expected_seed} for {biz} {latest}"
-        )));
-    }
+    let live_seed = as_string(&field("ProtoDispatchKey")?, "ProtoDispatchKey")?;
+    // Pinned shortcut first, live seed as fallback — never a hard gate.
+    // A pinned entry that disagrees with the live preset is logged and
+    // still tried first (it may be a maintainer's manual override ahead
+    // of Collapse); the query layer falls back to `live_seed` if that
+    // attempt fails. No entry at all (new game version, or a malformed
+    // version string) logs and uses the live seed directly.
+    let seed = match pinned_seed_entry(biz, latest) {
+        Some(pinned) => {
+            if pinned != live_seed {
+                tracing::warn!(
+                    biz = %biz,
+                    version = %latest,
+                    pinned_seed = %pinned,
+                    live_seed = %live_seed,
+                    "pinned dispatcher seed differs from live Collapse seed; \
+                     trying pinned first and falling back to live on failure"
+                );
+            }
+            pinned.to_owned()
+        }
+        None => {
+            tracing::warn!(
+                biz = %biz,
+                version = %latest,
+                live_seed = %live_seed,
+                "no pinned dispatcher seed for this biz/version; \
+                 using the live Collapse seed"
+            );
+            live_seed.clone()
+        }
+    };
     let block_bytes = as_u64(&field("DispatcherKeyBitLength")?, "DispatcherKeyBitLength")?;
     let block_bytes = usize::try_from(block_bytes)
         .map_err(|_| DispatchError::Metadata("DispatcherKeyBitLength does not fit".into()))?;
@@ -533,6 +624,7 @@ pub fn load_dispatch_keys_with_pin<F: BytesFetcher>(
         region_id: region_id(biz),
         template,
         seed,
+        live_seed,
         key,
         block_bytes,
         exe_stem,
@@ -560,5 +652,42 @@ mod tests {
         bad[0] ^= 1;
         assert!(parse_magic_blob(&bad).is_err());
         assert!(parse_magic_blob(&raw[..HEADER_LEN - 1]).is_err());
+    }
+
+    #[test]
+    fn pinned_seed_table_skips_comments_and_malformed_lines_first_duplicate_wins() {
+        let text = "\
+# a comment line
+
+hk4e_global 7.2 firstseed
+hk4e_global 7.2.0 secondseed
+hk4e_cn 7.2 cnseed
+not_a_region 7.2 badbiz
+hk4e_global notaversion badversion
+hk4e_global 7.3
+hk4e_global 7.4 seed6 extra-field
+hk4e_bilibili 7.2 biliseed
+";
+        assert_eq!(
+            parse_pinned_seed_table(text),
+            vec![
+                (Region::Hk4eGlobal, (7, 2), "firstseed"),
+                (Region::Hk4eCn, (7, 2), "cnseed"),
+                (Region::Hk4eBilibili, (7, 2), "biliseed"),
+            ]
+        );
+        // The shipped table must parse cleanly: every data line is an entry.
+        let data_lines = PINNED_SEEDS_TEXT
+            .lines()
+            .filter(|line| {
+                let line = line.trim();
+                !line.is_empty() && !line.starts_with('#')
+            })
+            .count();
+        assert_eq!(
+            parse_pinned_seed_table(PINNED_SEEDS_TEXT).len(),
+            data_lines,
+            "every line of pinned_seeds.txt must parse: {PINNED_SEEDS_TEXT}"
+        );
     }
 }

@@ -1,0 +1,18 @@
+# Pinned dispatcher seeds (shortcut table, compiled in with include_str!).
+#
+# One entry per line:  <biz> <major>.<minor> <seed>
+#   biz     hk4e_global | hk4e_cn | hk4e_bilibili
+#   version major.minor the seed is pinned for (patch ignored, e.g. 7.2.0 -> 7.2)
+#   seed    the ProtoDispatchKey / dispatchSeed value to try first
+#
+# This is a shortcut, not a security gate: when an entry matches the queried
+# biz+version its seed is tried first. If there is no entry, or the live
+# Collapse metadata seed differs and the pinned attempt fails, the live seed
+# is used anyway (with a warning logged). Blank lines and lines starting
+# with '#' are ignored; on duplicate biz+version the first entry wins.
+# Editing this file and rebuilding is all it takes to pin a new seed --
+# no code change needed.
+hk4e_global 7.2 018bc9560abc707f
+hk4e_global 7.0 d9f572e5464f160f
+hk4e_cn 7.2 e17f04ce947d859a
+hk4e_bilibili 7.2 e17f04ce947d859a
