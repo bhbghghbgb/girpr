@@ -191,6 +191,7 @@ pub(super) async fn run_units(
         tracing::info!(
             mode = ctx.repair_mode.as_str(),
             ram_budget = ?ctx.ram_budget(),
+            mem_budget = ?ctx.mem_budget(),
             "repair mode"
         );
 
@@ -610,6 +611,7 @@ fn build_unit_ctx(
         disk: inputs.patch_disk,
         scan: inputs.scan,
         summary: Arc::clone(&summary),
+        mem_budget: ctx.mem_budget(),
         recorder: inputs.recorder,
         dry_run: ctx.dry_run,
         repair_mode: ctx.repair_mode,
@@ -1019,6 +1021,7 @@ mod tests {
                 disk: None,
                 scan: None,
                 summary: Arc::clone(&summary),
+                mem_budget: None,
                 recorder: None,
                 dry_run: false,
                 repair_mode: girpr_repair_policy::RepairMode::Auto,

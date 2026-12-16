@@ -134,8 +134,43 @@ async fn attempt_inplace_inner(
     // then hand the same answer to the patch and the verify/redo tail.
     let layout = file.layout();
 
-    // 3. the tier, and the staging that goes with it.
-    let (tier, payload, _permit) = choose_tier(ctx, file, &sources, &scan.source_ok, &bad)?;
+    // 3. the tier, and the staging that goes with it. The tier is a function of
+    // this file's moving bytes and the per-job cap alone (S§R2); the global pool
+    // only decides *when* the charge may be held, never the tier.
+    let payload = staged_payload(&file.chunks, &sources, &scan.source_ok, &bad);
+    let cap = ctx.mem_budget;
+    let tier = decide_tier(payload, cap);
+    // A shortage of the per-job budget is a policy demotion, not a pool
+    // refusal: the file is repaired by the ordered tier instead. `Some(0)` is
+    // the "stage nothing" mode, not a shortage.
+    if let Some(cap) = cap
+        && cap != 0
+        && payload > cap
+    {
+        tracing::info!(
+            file = %file.rel,
+            payload,
+            "the moving bytes do not fit the RAM budget -> ordered tier"
+        );
+        diagnostics::record_ram_shortage();
+    }
+    // A staged read is a RAM hold, so it takes the gate before allocating: the
+    // wait is the pool's, and a stop cancels it (S§R9). Ordered stages nothing,
+    // and a zero payload has nothing to charge. The permit is held for the rest
+    // of the attempt and released on drop (S§R5).
+    let mut permit: Option<RamPermit<'_>> = if matches!(tier, Tier::Staged) && payload > 0 {
+        match ctx.summary.acquire_ram(payload) {
+            RamOutcome::Held(permit) => Some(permit),
+            // Not a demotion and not a shortage: the run stopped or aborted
+            // while waiting. The retry loop turns this into the stopped path
+            // (nothing was written) or the fail-fast fatal path.
+            RamOutcome::Cancelled => {
+                anyhow::bail!("the RAM wait for {payload} bytes was cancelled by a stop")
+            }
+        }
+    } else {
+        None
+    };
     let captured = stage_sources(
         file,
         &sources,
@@ -145,6 +180,17 @@ async fn attempt_inplace_inner(
         payload,
         &mut handle,
     )?;
+    // S§R3: hold exactly what staging kept. A source that fails its read or
+    // hash gate is not staged, so the declared total can overstate; settle down
+    // to the captured bytes (settle never increases).
+    if let Some(permit) = permit.as_mut() {
+        let kept: u64 = captured
+            .iter()
+            .flatten()
+            .map(|bytes| bytes.len() as u64)
+            .sum();
+        permit.settle(kept);
+    }
 
     // 4. patch, including the hole fill and the final length.
     patch_chunks(
@@ -378,53 +424,24 @@ fn trim_dead_tail(
     Ok(())
 }
 
-/// Step 3: pick the write tier and acquire the staged payload's RAM.
+/// Step 3's decision: which way the file is written, from the file's own
+/// moving bytes and the per-job cap alone (S§R2).
 ///
 /// `Staged` reads the bytes that have to move into RAM, so **every** source
 /// survives and the writes run forward. `Ordered` reads each source from the
 /// file at the moment it is written, and the write order is the one that keeps
 /// the most of them alive.
 ///
-/// The budget picks the tier; it never refuses the file. A payload larger than
-/// the whole pool can never be admitted, so it is written in the ordered
-/// direction, which produces the same file with less reuse. Anything else that
-/// does not fit waits for the pool instead of demoting (the global pool's
-/// admission rule); a stop cancels the wait and the attempt takes the stopped
-/// path before any write.
-fn choose_tier<'a>(
-    ctx: &'a FileCtx,
-    file: &PlannedFile,
-    sources: &[Option<u64>],
-    source_ok: &[bool],
-    bad: &[usize],
-) -> Result<(Tier, u64, Option<RamPermit<'a>>)> {
-    let payload = staged_payload(&file.chunks, sources, source_ok, bad);
-    let limit = ctx.summary.max_ram_bytes();
-    let (tier, permit) = match limit {
-        // "stage nothing at all" is a mode, not a shortage.
-        Some(0) => (Tier::Ordered, None),
-        _ if payload == 0 => (Tier::Staged, None),
-        // A charge larger than the whole pool can never be admitted, so it
-        // would wait forever: demote now, exactly as the all-or-nothing
-        // reservation did. (The per-job budget never exceeds the pool, so this
-        // branch disappears with the budget split.)
-        Some(limit) if payload > limit => {
-            tracing::info!(
-                file = %file.rel,
-                payload,
-                "the moving bytes do not fit the RAM budget -> ordered tier"
-            );
-            diagnostics::record_ram_shortage();
-            (Tier::Ordered, None)
-        }
-        _ => match ctx.summary.acquire_ram(payload) {
-            RamOutcome::Held(permit) => (Tier::Staged, Some(permit)),
-            RamOutcome::Cancelled => {
-                anyhow::bail!("the RAM wait for {payload} bytes was cancelled by a stop")
-            }
-        },
-    };
-    Ok((tier, payload, permit))
+/// `Some(0)` is the "stage nothing" mode, not a shortage: even a zero payload
+/// takes `Ordered`. A payload over a nonzero cap is a policy shortage and
+/// demotes. Anything else stages, including a zero payload, which has nothing
+/// to charge.
+fn decide_tier(payload: u64, cap: Option<u64>) -> Tier {
+    match cap {
+        Some(0) => Tier::Ordered,
+        Some(cap) if payload > cap => Tier::Ordered,
+        _ => Tier::Staged,
+    }
 }
 
 /// Step 3 continued: read every staged source into RAM, hash-gated.
@@ -1219,48 +1236,24 @@ mod tests {
         assert_eq!(staged_payload(&chunks, &sources, &ok, &bad), 10);
     }
 
-    /// The tier decision, as a table: the RAM limit and the payload together
-    /// pick the tier, and "stage nothing" is a mode (`Some(0)`), not a
-    /// shortage.
-    ///
-    /// The payload here is 10 for `bad = [0, 1]` (only chunk 0 has an intact
-    /// source) and 0 for `bad = [1]` (chunk 1 has no source at all).
+    /// The tier decision, as a table: a pure function of the payload and the
+    /// per-job cap, and "stage nothing" is a mode (`Some(0)`), not a shortage.
     #[test]
     fn the_tier_decision_table_is_pinned() {
-        fn tier_for(limit: Option<u64>, bad: &[usize]) -> (Tier, u64, bool) {
-            let mut ctx = test_ctx(None);
-            Arc::get_mut(&mut ctx.summary)
-                .expect("the test context owns its summary")
-                .set_ram_limit(limit);
-            let chunks = vec![chunk("a", 10), chunk("b", 20)];
-            let sources = vec![Some(0), None];
-            let source_ok = vec![true, true];
-            let file = PlannedFile {
-                rel: "f.dat".into(),
-                size: 30,
-                md5: "m".into(),
-                url_prefix: Arc::from(""),
-                chunks,
-            };
-            let (tier, payload, reservation) = choose_tier(&ctx, &file, &sources, &source_ok, bad)
-                .expect("no stop is set, so the charge is admitted");
-            let reserved = reservation.is_some();
-            drop(reservation);
-            (tier, payload, reserved)
-        }
-
-        // Nothing to stage: the tier is staged, but there is nothing to charge.
-        assert_eq!(tier_for(None, &[1]), (Tier::Staged, 0, false));
-        // `--max-ram-bytes 0` is a mode: ordered even when there is nothing to
-        // stage, and regardless of the payload.
-        assert_eq!(tier_for(Some(0), &[1]), (Tier::Ordered, 0, false));
-        assert_eq!(tier_for(Some(0), &[0, 1]), (Tier::Ordered, 10, false));
-        // Exactly at the limit is admitted; one byte short can never be, and
-        // falls back instead of waiting forever.
-        assert_eq!(tier_for(Some(10), &[0, 1]), (Tier::Staged, 10, true));
-        assert_eq!(tier_for(Some(9), &[0, 1]), (Tier::Ordered, 10, false));
-        // Without a limit the charge always succeeds.
-        assert_eq!(tier_for(None, &[0, 1]), (Tier::Staged, 10, true));
+        // No cap: always staged, even with nothing to stage.
+        assert_eq!(decide_tier(0, None), Tier::Staged);
+        assert_eq!(decide_tier(10, None), Tier::Staged);
+        // `--max-mem-budget-bytes 0` is a mode: ordered even when there is
+        // nothing to stage, and regardless of the payload.
+        assert_eq!(decide_tier(0, Some(0)), Tier::Ordered);
+        assert_eq!(decide_tier(10, Some(0)), Tier::Ordered);
+        // Exactly at the cap stages; one byte over demotes.
+        assert_eq!(decide_tier(10, Some(10)), Tier::Staged);
+        assert_eq!(decide_tier(11, Some(10)), Tier::Ordered);
+        // One byte under the cap stages too.
+        assert_eq!(decide_tier(9, Some(10)), Tier::Staged);
+        // A zero payload stages under any nonzero cap: nothing to charge.
+        assert_eq!(decide_tier(0, Some(10)), Tier::Staged);
     }
 
     /// The bad-chunk plan, as a table: the list is the chunks that are not
@@ -1672,6 +1665,7 @@ mod tests {
             disk: None,
             scan,
             summary: Arc::new(Summary::new()),
+            mem_budget: None,
             recorder: None,
             dry_run: true,
             repair_mode: RepairMode::Inplace,

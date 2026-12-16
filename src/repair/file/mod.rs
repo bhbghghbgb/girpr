@@ -445,6 +445,7 @@ pub async fn repair_all(inputs: RepairInputs) -> Summary {
         disk: None,
         scan,
         summary: summary.clone(),
+        mem_budget: None,
         recorder,
         dry_run,
         repair_mode,
@@ -789,6 +790,9 @@ pub(super) struct FileCtx {
     /// The plan-phase scan, when `--scan` ran. Shared by every file task.
     pub(super) scan: Option<Arc<ScanReport>>,
     pub(super) summary: Arc<Summary>,
+    /// The effective per-job memory budget `J_eff` (S§R6): the cap a repair
+    /// rung is compared against. `None` = unlimited.
+    pub(super) mem_budget: Option<u64>,
     /// Fast-resume recorder, `None` unless a writable session opted in.
     pub(super) recorder: Option<Recorder>,
     pub(super) dry_run: bool,

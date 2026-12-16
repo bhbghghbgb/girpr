@@ -585,6 +585,7 @@ mod tests {
             disk: None,
             scan: None,
             summary: Arc::new(Summary::new()),
+            mem_budget: None,
             recorder: None,
             dry_run: false,
             repair_mode: RepairMode::Temp,
