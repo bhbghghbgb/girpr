@@ -409,6 +409,14 @@ fn argument_errors_exit_one_not_two() {
             "--max-ram-bytes",
             "abc",
         ],
+        vec![
+            "--game-path",
+            ".",
+            "--biz",
+            "hk4e_global",
+            "--max-mem-budget-bytes",
+            "abc",
+        ],
         // An unknown repair mode is an argument-level failure like any other.
         vec![
             "--game-path",
@@ -644,6 +652,7 @@ fn every_documented_flag_is_registered_with_clap() {
         "--max-verified-download-bytes",
         "--max-verified-write-bytes",
         "--max-ram-bytes",
+        "--max-mem-budget-bytes",
         "--repair-mode",
         "--with-persistent",
         "--scan",
@@ -1573,21 +1582,29 @@ fn exit_five_is_a_refusal_not_an_argument_error() {
 #[test]
 fn a_zero_ram_budget_is_a_budget_not_a_usage_error() {
     // `--max-ram-bytes 0` is meaningful: it says "stage nothing", which
-    // selects the other write order. It is not a malformed number.
-    let args = Args::parse_from([
-        "girpr",
-        "--game-path",
-        ".",
-        "--biz",
-        "hk4e_global",
-        "--max-ram-bytes",
-        "0",
-    ]);
-    let ctx = args
-        .into_ctx(&|_| None)
-        .expect("0 is a budget, not a usage error");
-    assert_eq!(ctx.ram_budget(), Some(0));
-    assert!(ctx.limits.is_active());
+    // selects the other write order. It is not a malformed number. The global
+    // case is kept as the S§R7 compatibility pin; the per-job flag is the
+    // other half of the pair and is equally meaningful at 0.
+    for (flag, global) in [("--max-ram-bytes", true), ("--max-mem-budget-bytes", false)] {
+        let args = Args::parse_from([
+            "girpr",
+            "--game-path",
+            ".",
+            "--biz",
+            "hk4e_global",
+            flag,
+            "0",
+        ]);
+        let ctx = args
+            .into_ctx(&|_| None)
+            .unwrap_or_else(|e| panic!("{flag} 0 is a budget, not a usage error: {e:#}"));
+        if global {
+            assert_eq!(ctx.ram_budget(), Some(0), "{flag}");
+        } else {
+            assert_eq!(ctx.mem_budget(), Some(0), "{flag}");
+        }
+        assert!(ctx.limits.is_active(), "{flag}");
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -422,6 +422,40 @@ async fn a_config_mismatch_exits_one_and_keeps_the_record_bytes() {
     mock.stop();
 }
 
+/// The RAM budgets are environmental (P6): a resume with a different budget
+/// must not reject the record, because neither budget is part of it.
+#[tokio::test]
+async fn a_resume_with_a_different_ram_budget_reuses_the_record() {
+    let fx = build_fixture();
+    let mock = MockServer::start(fx.clone(), MockOpts::default()).await;
+    let dir = temp_dir("fr_ram_budget");
+    for f in &fx.files {
+        write_old(&dir, &f.rel, &f.data);
+    }
+    let mut seed = relaxed_ctx(dir.to_path_buf(), &mock, 1);
+    seed.fast_resume = true;
+    seed.limits.ram_bytes = Some(1024);
+    seed.limits.mem_budget_bytes = Some(512);
+    let (_, code) = run(seed).await.expect("the seed run records");
+    assert_eq!(code, RunExit::Success);
+    age_session(&dir);
+
+    let mut resumed = relaxed_ctx(dir.to_path_buf(), &mock, 1);
+    resumed.resume = true;
+    resumed.limits.ram_bytes = Some(4096);
+    resumed.limits.mem_budget_bytes = Some(2048);
+    let (summary, code) = run(resumed)
+        .await
+        .expect("a RAM budget is environmental, not part of the record");
+    assert_eq!(code, RunExit::Success);
+    assert!(
+        matches!(summary.flags.resume_state, Some("reused") | Some("updated")),
+        "the record was reused: {:?}",
+        summary.flags.resume_state
+    );
+    mock.stop();
+}
+
 #[tokio::test]
 async fn bumped_state_or_config_revision_discards_with_a_warning() {
     let fx = build_fixture();

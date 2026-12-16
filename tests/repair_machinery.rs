@@ -3,9 +3,9 @@
 //! The artifact suite (`tests/artifact_repair_bridge.rs`) exists to prove one thing:
 //! that `girpr`'s output is what another repair tool computes. Everything
 //! else — which tier the repair picked, which direction it wrote in, whether
-//! it trimmed eagerly, whether it refused a RAM reservation — is **`girpr`'s
-//! own business**, and it is tested here, where the inputs are kilobytes and
-//! the assertions are exact.
+//! it trimmed eagerly, whether a per-job RAM shortage demoted it — is
+//! **`girpr`'s own business**, and it is tested here, where the inputs are
+//! kilobytes and the assertions are exact.
 //!
 //! # Where the assertions come from
 //!
@@ -122,6 +122,8 @@ struct LibRun {
     stdout: String,
     stderr: String,
     diag: RepairDiagnostics,
+    /// The peak RAM held at once, the figure `SUMMARY ram_bytes=` reports.
+    ram_peak: u64,
 }
 
 impl LibRun {
@@ -131,6 +133,7 @@ impl LibRun {
             stdout: summary_record(summary, code.code()).text(),
             stderr: String::new(),
             diag,
+            ram_peak: summary.ram_peak_bytes(),
         }
     }
 
@@ -294,8 +297,20 @@ impl Rig {
                     ctx.repair_mode_explicit = true;
                     i += 1;
                 }
+                "--jobs" => {
+                    ctx.jobs = flag_value(flags, i).parse().expect("jobs");
+                    i += 1;
+                }
                 "--max-ram-bytes" => {
                     ctx.limits.ram_bytes = Some(flag_value(flags, i).parse().expect("RAM bytes"));
+                    i += 1;
+                }
+                "--max-mem-budget-bytes" => {
+                    ctx.limits.mem_budget_bytes = Some(
+                        flag_value(flags, i)
+                            .parse()
+                            .expect("per-job memory budget bytes"),
+                    );
                     i += 1;
                 }
                 "--max-write-bytes" => {
@@ -928,9 +943,12 @@ async fn without_a_local_manifest_every_chunk_is_fetched() {
 ///
 /// - **staged** — the bytes that move are held in RAM, so every source
 ///   survives;
-/// - **ordered by mode** — `--max-ram-bytes 0` stages nothing at all;
-/// - **ordered by shortage** — a budget too small for the payload, so the
-///   reservation is *refused*.
+/// - **ordered by mode** — `--max-ram-bytes 0` stages nothing at all. This
+///   case stays on the *global* flag on purpose: it is the compatibility pin
+///   for S§R7, where a zero pool still means "stage nothing";
+/// - **ordered by shortage** — a budget too small for the payload. This
+///   case pins S§R6: with only the global flag, `J_eff = G`, so the tier
+///   decision alone demotes (no pool contention is involved).
 ///
 /// The tier is a choice of *how* to get there, so the file must not depend
 /// on it.
@@ -963,7 +981,7 @@ async fn the_three_tiers_produce_the_same_file() {
     assert_eq!(by_mode.read("game/shift.dat"), want);
     assert_eq!(run.num("summary", "ram_bytes"), 0, "nothing was staged");
 
-    // Ordered by shortage: the reservation is refused.
+    // Ordered by shortage: the per-job budget is short of the payload.
     let by_shortage = Rig::start(&spec).await;
     by_shortage.at_local_version();
     let run = by_shortage.run_lib(&["--max-ram-bytes", "16"]).await;
@@ -972,27 +990,228 @@ async fn the_three_tiers_produce_the_same_file() {
     assert_eq!(run.num("summary", "ram_bytes"), 0, "nothing was staged");
     assert!(
         run.diag.ram_shortage,
-        "the refusal has to be recorded, not merely acted on"
+        "the per-job shortage has to be recorded, not merely acted on"
     );
 }
 
-/// A refused reservation is a **shortage**, and `--max-ram-bytes 0` is a
-/// **mode**. They end up in the same tier and record different decisions.
+/// A per-job shortage is a **budget demotion**, and `--max-mem-budget-bytes 0`
+/// is a **mode**. They end up in the same tier and record different decisions.
 #[tokio::test]
-async fn a_refused_reservation_is_not_the_same_thing_as_staging_nothing() {
+async fn a_per_job_shortage_is_not_the_same_thing_as_staging_nothing() {
     let spec = shift_down(64);
 
     let by_mode = Rig::start(&spec).await;
     by_mode.at_local_version();
-    let run = by_mode.run_lib(&["--max-ram-bytes", "0"]).await;
+    let run = by_mode.run_lib(&["--max-mem-budget-bytes", "0"]).await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert!(!run.diag.ram_shortage, "the mode is not a shortage");
 
     let by_shortage = Rig::start(&spec).await;
     by_shortage.at_local_version();
-    let run = by_shortage.run_lib(&["--max-ram-bytes", "16"]).await;
+    let run = by_shortage.run_lib(&["--max-mem-budget-bytes", "16"]).await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert!(run.diag.ram_shortage, "the shortage has to be recorded");
+}
+
+// ---------------------------------------------------------------------------
+// D3b — the waiting pool and the per-job cap
+// ---------------------------------------------------------------------------
+
+/// A file whose two chunks swapped places, as `(new, old, disk bytes)`.
+///
+/// Both chunks are bad where they lie and each has an intact source in the
+/// same file, so the file's staged payload is both chunks (128 bytes) and the
+/// staged tier can reuse both. `prefix` keeps two files' chunk ids distinct.
+fn swapped(rel: &str, prefix: &str, a: u8, b: u8) -> (FileSpec, FileSpec, Vec<u8>) {
+    let old = vec![
+        chunk(&format!("{prefix}_old_0"), a, 64, 0),
+        chunk(&format!("{prefix}_old_1"), b, 64, 64),
+    ];
+    let new = vec![
+        chunk(&format!("{prefix}_new_1"), b, 64, 0),
+        chunk(&format!("{prefix}_new_0"), a, 64, 64),
+    ];
+    (
+        FileSpec::new(rel, new),
+        FileSpec::new(rel, old.clone()),
+        lay_out(&old),
+    )
+}
+
+fn one_swapped_file() -> FixtureSpec {
+    let (new, old, disk) = swapped("game/one.dat", "one", 0x41, 0x42);
+    FixtureSpec::new(vec![new])
+        .with_old(vec![old])
+        .with_disk("game/one.dat", disk)
+}
+
+fn two_swapped_files() -> FixtureSpec {
+    let (new_one, old_one, disk_one) = swapped("game/one.dat", "one", 0x41, 0x42);
+    let (new_two, old_two, disk_two) = swapped("game/two.dat", "two", 0x51, 0x52);
+    FixtureSpec::new(vec![new_one, new_two])
+        .with_old(vec![old_one, old_two])
+        .with_disk("game/one.dat", disk_one)
+        .with_disk("game/two.dat", disk_two)
+}
+
+/// Two jobs whose payloads fit the pool one at a time but not together: the
+/// second waits, and waiting never demotes it.
+///
+/// Both files stage 128 bytes under a 200-byte pool, so the peak is one
+/// payload, never the sum. Whether the two attempts actually overlap is
+/// scheduling-dependent, so the assertions are the deterministic outcome
+/// (both staged, no shortage, full reuse, the peak bounded by the pool); the
+/// ledger unit tests own the precise block/FIFO semantics.
+#[tokio::test]
+async fn a_job_over_the_pool_waits_and_keeps_its_tier() {
+    let spec = two_swapped_files();
+    let rig = Rig::start(&spec).await;
+    rig.at_local_version();
+    let run = rig
+        .run_lib(&["--jobs", "2", "--max-ram-bytes", "200"])
+        .await;
+    assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
+    assert_eq!(rig.read("game/one.dat"), lay_out(&spec.new[0].chunks));
+    assert_eq!(rig.read("game/two.dat"), lay_out(&spec.new[1].chunks));
+    assert_eq!(
+        run.diag.chunks_reused,
+        Some(2),
+        "the last file staged both chunks: admission never demoted it"
+    );
+    assert!(
+        !run.diag.ram_shortage,
+        "a pool wait is not a per-job shortage and never demotes"
+    );
+    assert!(
+        rig.mock.chunk_hits().is_empty(),
+        "every moving byte was reused from its own file"
+    );
+    assert_eq!(
+        run.ram_peak, 128,
+        "only one payload fits the pool at a time, so the peak is one, not the sum"
+    );
+}
+
+/// The per-job cap decides the rung on its own: with a wide-open pool, a
+/// payload between the cap and the pool still demotes.
+#[tokio::test]
+async fn the_per_job_cap_decides_the_tier_before_any_wait() {
+    let spec = one_swapped_file();
+    let rig = Rig::start(&spec).await;
+    rig.at_local_version();
+    let run = rig
+        .run_lib(&["--max-ram-bytes", "1000", "--max-mem-budget-bytes", "100"])
+        .await;
+    assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
+    assert!(run.diag.ram_shortage, "128 > 100 is a per-job shortage");
+    assert_eq!(
+        run.ram_peak, 0,
+        "the pool was never charged: the tier decision alone demoted"
+    );
+    assert_eq!(rig.read("game/one.dat"), lay_out(&spec.new[0].chunks));
+}
+
+/// The pool delays a hold, it never changes what the hold is: two jobs taking
+/// turns on a one-payload pool capture as many chunks as the same file does
+/// alone.
+#[tokio::test]
+async fn a_wait_never_changes_the_rung() {
+    let solo_spec = one_swapped_file();
+    let solo_rig = Rig::start(&solo_spec).await;
+    solo_rig.at_local_version();
+    let solo = solo_rig.run_lib(&["--max-ram-bytes", "128"]).await;
+    assert_eq!(solo.code, 0, "{}\n{}", solo.stdout, solo.stderr);
+    assert_eq!(solo.diag.chunks_reused, Some(2), "both chunks staged");
+    assert_eq!(solo.ram_peak, 128);
+
+    let pair_spec = two_swapped_files();
+    let pair_rig = Rig::start(&pair_spec).await;
+    pair_rig.at_local_version();
+    let pair = pair_rig
+        .run_lib(&["--jobs", "2", "--max-ram-bytes", "128"])
+        .await;
+    assert_eq!(pair.code, 0, "{}\n{}", pair.stdout, pair.stderr);
+    assert_eq!(
+        pair.diag.chunks_reused, solo.diag.chunks_reused,
+        "the waiter captured the same two chunks: a wait is not a demotion"
+    );
+    assert!(!pair.diag.ram_shortage);
+    assert_eq!(
+        pair.ram_peak, 128,
+        "the one-payload pool caps the peak at the solo run's"
+    );
+}
+
+/// A stop wakes a waiter before it writes: one job trips the write ceiling
+/// while the other is waiting for the pool, and the waiter's target is left
+/// untouched.
+///
+/// Which file wins the pool is a race, so the assertion is order-free: the
+/// holder cannot finish under the ceiling (it is allowed one 64-byte chunk
+/// write and trips on the second), so exactly one target keeps its starting
+/// bytes while neither reaches the target. The completion itself is the
+/// promptness claim: a waiter that ignored the stop would hang the pool.
+#[tokio::test]
+async fn a_stopped_run_cancels_waiters_before_any_write() {
+    let spec = two_swapped_files();
+    let want_one = lay_out(&spec.new[0].chunks);
+    let want_two = lay_out(&spec.new[1].chunks);
+    let rig = Rig::start(&spec).await;
+    rig.at_local_version();
+    let before_one = rig.read("game/one.dat");
+    let before_two = rig.read("game/two.dat");
+
+    let run = rig
+        .run_lib(&[
+            "--jobs",
+            "2",
+            "--max-ram-bytes",
+            "128",
+            "--max-write-bytes",
+            "64",
+        ])
+        .await;
+    assert_eq!(
+        run.code,
+        RunExit::Limit.code(),
+        "{}\n{}",
+        run.stdout,
+        run.stderr
+    );
+    assert_eq!(run.word("summary", "stopped"), "--max-write-bytes");
+    let after_one = rig.read("game/one.dat");
+    let after_two = rig.read("game/two.dat");
+    assert_ne!(after_one, want_one, "the holder was stopped mid-file");
+    assert_ne!(after_two, want_two, "no file finishes under the ceiling");
+    let untouched = [after_one == before_one, after_two == before_two]
+        .into_iter()
+        .filter(|same| *same)
+        .count();
+    assert_eq!(
+        untouched, 1,
+        "the waiting job returned stopped before its first write"
+    );
+}
+
+/// A zero pool still stages nothing (S§R7): every job takes its ordered rung,
+/// the run completes, and nothing ever waits or charges the gate.
+#[tokio::test]
+async fn zero_pool_stages_nothing_and_never_waits() {
+    let spec = two_swapped_files();
+    let rig = Rig::start(&spec).await;
+    rig.at_local_version();
+    let run = rig.run_lib(&["--jobs", "2", "--max-ram-bytes", "0"]).await;
+    assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
+    assert_eq!(rig.read("game/one.dat"), lay_out(&spec.new[0].chunks));
+    assert_eq!(rig.read("game/two.dat"), lay_out(&spec.new[1].chunks));
+    assert!(
+        !run.diag.ram_shortage,
+        "the zero pool is a mode, not a per-job shortage"
+    );
+    assert_eq!(
+        run.ram_peak, 0,
+        "nothing was ever charged, so nothing waited"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1011,7 +1230,7 @@ async fn a_uniform_upward_shift_keeps_every_source_in_the_descending_order() {
     let spec = shift_up(64);
     let rig = Rig::start(&spec).await;
     rig.at_local_version();
-    let run = rig.run_lib(&["--max-ram-bytes", "0"]).await;
+    let run = rig.run_lib(&["--max-mem-budget-bytes", "0"]).await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert_eq!(
         run.diag.ascending,
@@ -1050,7 +1269,7 @@ async fn a_long_upward_reuse_copy_settles_without_downloading() {
     let rig = Rig::start(&spec).await;
     rig.at_local_version();
     // Stage nothing: the ordered tier copies the source from inside the file.
-    let run = rig.run_lib(&["--max-ram-bytes", "0"]).await;
+    let run = rig.run_lib(&["--max-mem-budget-bytes", "0"]).await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert_eq!(
         run.diag.ascending,
@@ -1072,7 +1291,7 @@ async fn a_uniform_downward_shift_keeps_every_source_in_the_ascending_order() {
     let spec = shift_down(64);
     let rig = Rig::start(&spec).await;
     rig.at_local_version();
-    let run = rig.run_lib(&["--max-ram-bytes", "0"]).await;
+    let run = rig.run_lib(&["--max-mem-budget-bytes", "0"]).await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert_eq!(
         run.diag.ascending,
@@ -1101,7 +1320,7 @@ async fn a_mixed_shift_keeps_the_larger_half() {
     let rig = Rig::start(&spec).await;
     rig.at_local_version();
 
-    let run = rig.run_lib(&["--max-ram-bytes", "0"]).await;
+    let run = rig.run_lib(&["--max-mem-budget-bytes", "0"]).await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert_eq!(
         run.diag.ascending,
@@ -1150,7 +1369,7 @@ async fn a_tie_goes_to_the_ascending_order() {
     let rig = Rig::start(&spec).await;
     rig.at_local_version();
 
-    let run = rig.run_lib(&["--max-ram-bytes", "0"]).await;
+    let run = rig.run_lib(&["--max-mem-budget-bytes", "0"]).await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert_eq!(
         run.diag.ascending,
@@ -1192,7 +1411,7 @@ async fn an_overlapping_layout_salvages_only_a_source_no_earlier_write_overwrote
         let rig = Rig::start(&spec).await;
         rig.at_local_version();
 
-        let run = rig.run_lib(&["--max-ram-bytes", "0"]).await;
+        let run = rig.run_lib(&["--max-mem-budget-bytes", "0"]).await;
         assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
         assert_eq!(
             run.diag.ascending,
@@ -1250,7 +1469,7 @@ async fn the_dead_tail_is_released_before_the_first_write() {
 
     let rig = Rig::start(&spec).await;
     rig.at_local_version();
-    let run = rig.run_lib(&["--max-ram-bytes", "0"]).await;
+    let run = rig.run_lib(&["--max-mem-budget-bytes", "0"]).await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert!(
         run.diag.dead_tail_trimmed,
@@ -1283,7 +1502,7 @@ async fn a_source_past_the_end_defers_the_trim() {
 
     let rig = Rig::start(&spec).await;
     rig.at_local_version();
-    let run = rig.run_lib(&["--max-ram-bytes", "0"]).await;
+    let run = rig.run_lib(&["--max-mem-budget-bytes", "0"]).await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert!(run.diag.trim_deferred, "the trim waits for the end");
     assert!(
@@ -1311,7 +1530,7 @@ async fn a_file_that_does_not_shrink_is_not_trimmed() {
 
     let rig = Rig::start(&spec).await;
     rig.at_local_version();
-    let run = rig.run_lib(&["--max-ram-bytes", "0"]).await;
+    let run = rig.run_lib(&["--max-mem-budget-bytes", "0"]).await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert!(
         !run.diag.dead_tail_trimmed && !run.diag.trim_deferred,
@@ -1796,7 +2015,7 @@ async fn the_trace_logs_download_records_agree_with_the_servers_request_log() {
     // This is the one run that needs the per-chunk download records, which
     // are emitted at `trace`; everywhere else `debug` is enough.
     let run = rig
-        .run_at_level(LogLevel::Trace, &["--max-ram-bytes", "0"])
+        .run_at_level(LogLevel::Trace, &["--max-mem-budget-bytes", "0"])
         .await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
 

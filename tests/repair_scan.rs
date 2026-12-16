@@ -34,14 +34,14 @@ fn plan_out_estimate(path: &Path) -> u64 {
 /// Drive `girpr::run` in-process with a `--plan-out` artifact, the way the
 /// estimate cases used to drive the binary. `print_plan` makes the run read-only
 /// (it returns right after publishing the document); `scan`, `repair_mode` and
-/// `ram_bytes` map the remaining flags. No process is spawned.
+/// `mem_budget_bytes` map the remaining flags. No process is spawned.
 async fn run_plan(
     dir: &Path,
     mock: &MockServer,
     scan: bool,
     print_plan: bool,
     repair_mode: Option<RepairMode>,
-    ram_bytes: Option<u64>,
+    mem_budget_bytes: Option<u64>,
     out: &Path,
 ) -> (u64, Summary, RunExit) {
     let mut ctx = ctx_for(dir.to_path_buf(), mock, 1);
@@ -51,8 +51,8 @@ async fn run_plan(
         ctx.repair_mode = mode;
         ctx.repair_mode_explicit = true;
     }
-    if let Some(bytes) = ram_bytes {
-        ctx.limits.ram_bytes = Some(bytes);
+    if let Some(bytes) = mem_budget_bytes {
+        ctx.limits.mem_budget_bytes = Some(bytes);
     }
     ctx.plan_out = Some(out.to_path_buf());
     let (summary, code) = run(ctx).await.expect("in-process plan run");
@@ -265,8 +265,8 @@ async fn the_scanned_estimate_knows_which_sources_the_ordered_tier_loses() {
     // download come from a single run — no separate `--print-plan` spawn. The
     // document's per-file halves are the same split the PLAN total folds from,
     // so this checks the same estimate-vs-reality parity as the PLAN line.
-    // `--max-ram-bytes 0` maps to a zero RAM ceiling, which forces the ordered
-    // tier this case is about.
+    // `--max-mem-budget-bytes 0` maps to a zero per-job budget, which forces
+    // the ordered tier this case is about.
     let out = dir.join("plan.json");
     let (estimate, summary, code) = run_plan(&dir, &mock, true, false, None, Some(0), &out).await;
     assert_eq!(code, RunExit::Success);
