@@ -77,20 +77,21 @@ pub struct Limits {
     /// total, the way the post-repair re-plan is charged separately from
     /// the up-front plan.
     pub delete_bytes: Option<u64>,
-    /// `--max-ram-bytes`: the global RAM pool `G` all in-flight jobs share.
+    /// `--max-global-mem-budget-bytes` (alias `--max-mem-budget-bytes`): the
+    /// global RAM pool `G` all in-flight jobs share.
     ///
     /// Not a refusal: a job that cannot charge its bytes waits until enough
     /// is released, then proceeds with the same tier. It is a ceiling all the
     /// same — a *requested* one — so it counts towards `limited=1`.
-    pub ram_bytes: Option<u64>,
-    /// `--max-mem-budget-bytes`: the per-job memory budget `J` a repair rung
-    /// is compared against.
+    pub global_mem_budget_bytes: Option<u64>,
+    /// `--max-job-mem-budget-bytes`: the per-job memory budget `J` a repair
+    /// rung is compared against.
     ///
     /// Not a refusal either: a file whose preferred rung needs more is
     /// repaired by the next cheaper rung instead, which produces the same
     /// file with less reuse. A requested ceiling, so it counts towards
     /// `limited=1` too.
-    pub mem_budget_bytes: Option<u64>,
+    pub job_mem_budget_bytes: Option<u64>,
 }
 
 impl Limits {
@@ -102,8 +103,8 @@ impl Limits {
             || self.verified_download_bytes.is_some()
             || self.verified_write_bytes.is_some()
             || self.delete_bytes.is_some()
-            || self.ram_bytes.is_some()
-            || self.mem_budget_bytes.is_some()
+            || self.global_mem_budget_bytes.is_some()
+            || self.job_mem_budget_bytes.is_some()
     }
 
     /// The per-job cap a repair rung is compared against (R6).
@@ -111,10 +112,10 @@ impl Limits {
     /// `J_eff = min(explicit J or ∞, G if G is set)`: a job never asks for
     /// more than the pool can ever hold, so its admission wait can terminate;
     /// with only the pool set, a job's cap is the pool, which keeps
-    /// `--max-ram-bytes N`'s old demotion threshold. Both unset ⇒ `None`
-    /// (unlimited). `G = 0` implies `J_eff = 0` (the zero-RAM rung).
+    /// `--max-global-mem-budget-bytes N`'s old demotion threshold. Both unset
+    /// ⇒ `None` (unlimited). `G = 0` implies `J_eff = 0` (the zero-RAM rung).
     pub fn effective_mem_budget_bytes(&self) -> Option<u64> {
-        match (self.mem_budget_bytes, self.ram_bytes) {
+        match (self.job_mem_budget_bytes, self.global_mem_budget_bytes) {
             (Some(job), Some(pool)) => Some(job.min(pool)),
             (Some(job), None) => Some(job),
             (None, pool) => pool,
@@ -398,8 +399,8 @@ mod tests {
             write_bytes: None,
             verified_download_bytes: None,
             verified_write_bytes: None,
-            ram_bytes: None,
-            mem_budget_bytes: None,
+            global_mem_budget_bytes: None,
+            job_mem_budget_bytes: None,
         };
         let p = plan(5);
         let hits = l.check_preflight(pf_full(&p, 7, &purge(9)));
@@ -639,11 +640,11 @@ mod tests {
                 ..Default::default()
             },
             Limits {
-                ram_bytes: Some(1),
+                global_mem_budget_bytes: Some(1),
                 ..Default::default()
             },
             Limits {
-                mem_budget_bytes: Some(1),
+                job_mem_budget_bytes: Some(1),
                 ..Default::default()
             },
         ] {
@@ -652,33 +653,34 @@ mod tests {
     }
 
     /// R6: the effective per-job cap is the smaller of the two flags, and the
-    /// pool alone still caps a job (so `--max-ram-bytes N` keeps its old
-    /// threshold). `G = 0` implies `J_eff = 0` (R7), and no flag is unlimited.
+    /// pool alone still caps a job (so `--max-global-mem-budget-bytes N` keeps
+    /// its old threshold). `G = 0` implies `J_eff = 0` (R7), and no flag is
+    /// unlimited.
     fn effective_mem_budget_is_the_min_of_both_flags() {
         assert_eq!(Limits::default().effective_mem_budget_bytes(), None);
 
         let job_only = Limits {
-            mem_budget_bytes: Some(64),
+            job_mem_budget_bytes: Some(64),
             ..Default::default()
         };
         assert_eq!(job_only.effective_mem_budget_bytes(), Some(64));
 
         let pool_only = Limits {
-            ram_bytes: Some(128),
+            global_mem_budget_bytes: Some(128),
             ..Default::default()
         };
         assert_eq!(pool_only.effective_mem_budget_bytes(), Some(128));
 
         let both = Limits {
-            ram_bytes: Some(128),
-            mem_budget_bytes: Some(64),
+            global_mem_budget_bytes: Some(128),
+            job_mem_budget_bytes: Some(64),
             ..Default::default()
         };
         assert_eq!(both.effective_mem_budget_bytes(), Some(64));
 
         let clamped = Limits {
-            ram_bytes: Some(16),
-            mem_budget_bytes: Some(64),
+            global_mem_budget_bytes: Some(16),
+            job_mem_budget_bytes: Some(64),
             ..Default::default()
         };
         assert_eq!(
@@ -688,8 +690,8 @@ mod tests {
         );
 
         let zero_pool = Limits {
-            ram_bytes: Some(0),
-            mem_budget_bytes: Some(64),
+            global_mem_budget_bytes: Some(0),
+            job_mem_budget_bytes: Some(64),
             ..Default::default()
         };
         assert_eq!(

@@ -453,18 +453,19 @@ reached first, and `stopped=` says which.
 many bytes is simply not limited by it; there is nothing to report and
 nothing to refuse.
 
-**The same family includes the two RAM budgets.** `--max-ram-bytes <N>` is the
-global pool every in-flight job charges: a job that cannot charge its bytes
-waits until enough is released by jobs that finish, and the wait never demotes
-it; `0` admits nothing, so every job takes its zero-RAM path.
-`--max-mem-budget-bytes <N>` is the per-job budget that picks the repair rung: a
-file whose preferred rung needs more is repaired by the next cheaper one
-instead of failing, and `0` forces the cheapest path; when only the pool is
-given, the per-job cap defaults to it. Neither refuses a run or a file, so they
-are runtime budgets rather than refusals. Being manually requested ceilings
-they still set `limited=1`, and the peak held at once is reported as the
-conditional `SUMMARY ram_bytes=` key (emitted when either was passed).
-`--help` owns the flags' spellings and defaults.
+**The same family includes the two RAM budgets.** `--max-global-mem-budget-bytes
+<N>` (alias `--max-mem-budget-bytes`) is the global pool every in-flight job
+charges: a job that cannot charge its bytes waits until enough is released by
+jobs that finish, and the wait never demotes it; `0` admits nothing, so every
+job takes its zero-RAM path. `--max-job-mem-budget-bytes <N>` is the per-job
+budget that picks the repair rung: a file whose preferred rung needs more is
+repaired by the next cheaper one instead of failing, and `0` forces the
+cheapest path; when only the pool is given, the per-job cap defaults to it.
+Neither refuses a run or a file, so they are runtime budgets rather than
+refusals. Being manually requested ceilings they still set `limited=1`, and the
+peak held at once is reported as the conditional `SUMMARY ram_bytes=` key
+(emitted when either was passed). `--help` owns the flags' spellings and
+defaults.
 
 ### C1 · `--print-plan` + `--plan-out <FILE>` — observability
 

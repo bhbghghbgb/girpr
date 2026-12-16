@@ -334,7 +334,7 @@ A ⇒ 512 MiB/bundle + 1024 MiB global (holds on all pairs);
 B1 ⇒ slice cap is a **re-decision** (512 MiB for full observed
 coverage vs 64 MiB as a deliberate efficiency cap that
 chunk-falls-back the two 306.76 MiB UR slices per 7.1-origin
-update) + 1024 MiB global; both tied to `--max-ram-bytes` if
+update) + 1024 MiB global; both tied to `--max-global-mem-budget-bytes` if
 DEC-05(a) is confirmed.
 
 ## 6. Decision table — CURRENT options/decisions
@@ -349,7 +349,7 @@ unanswered. Conditional = only binds under the stated architecture.
 | DEC-02 | Store preference when `--staging-dir` present | run-level store path for all bundles (today) · per-bundle hit-only (miss ⇒ memory, never publish) · memory always, store = chunks only | run-level store path | _pending_ |
 | DEC-03 | RSS caps: per-bundle cap value | number (MiB); or "none, budget only". **Architecture-dependent:** per-*bundle* under A (max observed 358.35 MiB), per-*slice* under B1 (max worthy slice 49.37 MiB on 7.2→7.3 but **306.76 MiB on both 7.1 pairs**) | **A: 512 MiB/bundle holds on all pairs.** **B1: RE-DECIDE — 512 MiB/slice for full coverage vs 64 MiB/slice as deliberate efficiency cap** (64 covers 100%/81.7%/85.7% worthy wire per pair; the excluded 306.76 MiB UR slices chunk-fallback at ~348 MB est each; @1024 MiB on 7.1→7.3, 64 retains 507 vs 323 files) | _pending_ |
 | DEC-04 | RSS caps: global in-memory budget value | number (MiB) retained across the run; or "none, per-bundle only" | **1024 MiB holds on all three pairs** (either architecture; worthy files @1024: A 265/278/282 vs B1 626/610/323-507) | _pending_ |
-| DEC-05 | Tie global budget to `--max-ram-bytes`? | (a) explicit `--max-ram-bytes` overrides global budget (extends flag meaning; `0` ⇒ no memory bundles) · (b) budget independent, flag stays in-place-only | (a) — **coupled with DEC-06**: the two-budget model (`TEMP-max-ram-bytes-semantics.md` §2) and retention in the pool (P10) | _pending_ |
+| DEC-05 | Tie global budget to `--max-global-mem-budget-bytes`? | (a) explicit `--max-global-mem-budget-bytes` overrides global budget (extends flag meaning; `0` ⇒ no memory bundles) · (b) budget independent, flag stays in-place-only | (a) — **coupled with DEC-06**: the two-budget model (`TEMP-max-ram-bytes-semantics.md` §2) and retention in the pool (P10) | _pending_ |
 | DEC-06 | Retention/eviction during run | (a) prefetch-all within budget, excess chunk-fallback · (b) lazy fetch on first attempt/bundle + evict after last rel · (c) per-slice fetch-drop (B1 only) | **(a)** either architecture (at B1 granularity: prefetch worthy slices within budget). (b) only with guaranteed bundle-grouped ordering — manifest-order proxy peaks 5,733.97 / 6,276.88 / 8,577.04 MiB per pair at every jobs value | _pending_ |
 | DEC-07 | Budget exhaustion ordering | plan-order greedy: first bundles win · skip-oversize-and-continue (later smaller bundles still fit) · stop fetching at first exhaustion | skip-oversize, continue | _pending_ |
 | DEC-08 | Over-cap bundle (declared > DEC-03) | chunk-fallback + warn · slice-Range salvage if slice fits · ephemeral disk spool (DEC-09) | chunk-fallback + warn (strengthened: salvage at ≤256 MiB slice cap = 271 MB from 1/6 bundles on 7.2→7.3, 35 MB from 1/2 on 7.1→7.2, **0 B from 0/7 on 7.1→7.3**; at DEC-03=512 under A no pair has over-cap bundles) | _pending_ |

@@ -115,9 +115,10 @@ codes); `audio_explicit`; `include` / `exclude` (compiled canonical globs);
 contracts, "Update operation"); and
 `persistent_dispatch_override`, a hidden test seam that production never sets
 so a test cannot silently reuse a production record. Not recorded and not
-compared: `game_dir`, `jobs`, `chunk_window`, `backoff`, `max_ram_bytes` and
-`max_mem_budget_bytes` (they change how a file is repaired, never what the
-install becomes), the four `endpoints` override spellings,
+compared: `game_dir`, `jobs`, `chunk_window`, `backoff`,
+`max_global_mem_budget_bytes` and `max_job_mem_budget_bytes` (they change how a
+file is repaired, never what the install becomes), the four `endpoints` override
+spellings,
 `output`, `plan_out`'s path and all four log settings
 (the last four are read in `src/main.rs` before `into_ctx`). Changing any of
 those between sessions never rejects a resume or invalidates a record. A

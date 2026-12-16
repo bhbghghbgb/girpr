@@ -870,7 +870,7 @@ mod tests {
             staging: None,
             scan: None,
             summary,
-            mem_budget: None,
+            job_mem_budget: None,
             recorder: None,
             dry_run: false,
             repair_mode: RepairMode::Temp,

@@ -1205,7 +1205,7 @@ pub(super) fn install_run_limits(ctx: &RunCtx, summary: &mut Summary) {
     summary.set_verified_download_limit(ctx.limits.verified_download_bytes);
     summary.set_write_limit(ctx.limits.write_bytes);
     summary.set_verified_write_limit(ctx.limits.verified_write_bytes);
-    summary.set_ram_limit(ctx.limits.ram_bytes);
+    summary.set_mem_pool_limit(ctx.limits.global_mem_budget_bytes);
     summary.set_fail_fast(ctx.fail_fast);
 }
 
@@ -1312,7 +1312,7 @@ fn apply_run_flags(ctx: &RunCtx, summary: &mut Summary) -> Option<RunExit> {
     // The peak staged payload, when either RAM budget was asked for: the pool
     // and the per-job cap both make the figure meaningful, and the key keeps
     // its one meaning (peak held at once) whichever flag asked.
-    if ctx.limits.ram_bytes.is_some() || ctx.limits.mem_budget_bytes.is_some() {
+    if ctx.limits.global_mem_budget_bytes.is_some() || ctx.limits.job_mem_budget_bytes.is_some() {
         summary.flags.ram_bytes = Some(summary.ram_peak_bytes());
     }
     // A failed persistent file behaves like any other failed file: no marker

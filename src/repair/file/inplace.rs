@@ -138,7 +138,7 @@ async fn attempt_inplace_inner(
     // this file's moving bytes and the per-job cap alone (S§R2); the global pool
     // only decides *when* the charge may be held, never the tier.
     let payload = staged_payload(&file.chunks, &sources, &scan.source_ok, &bad);
-    let cap = ctx.mem_budget;
+    let cap = ctx.job_mem_budget;
     let tier = decide_tier(payload, cap);
     // A shortage of the per-job budget is a policy demotion, not a pool
     // refusal: the file is repaired by the ordered tier instead. `Some(0)` is
@@ -1243,7 +1243,7 @@ mod tests {
         // No cap: always staged, even with nothing to stage.
         assert_eq!(decide_tier(0, None), Tier::Staged);
         assert_eq!(decide_tier(10, None), Tier::Staged);
-        // `--max-mem-budget-bytes 0` is a mode: ordered even when there is
+        // `--max-job-mem-budget-bytes 0` is a mode: ordered even when there is
         // nothing to stage, and regardless of the payload.
         assert_eq!(decide_tier(0, Some(0)), Tier::Ordered);
         assert_eq!(decide_tier(10, Some(0)), Tier::Ordered);
@@ -1665,7 +1665,7 @@ mod tests {
             disk: None,
             scan,
             summary: Arc::new(Summary::new()),
-            mem_budget: None,
+            job_mem_budget: None,
             recorder: None,
             dry_run: true,
             repair_mode: RepairMode::Inplace,

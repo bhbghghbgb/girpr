@@ -683,15 +683,16 @@ impl Summary {
     pub fn stop_writes(&self) {
         self.stop(StoppedBy::Write);
     }
-    /// `--max-ram-bytes`, or `None`.
-    pub fn max_ram_bytes(&self) -> Option<u64> {
-        let l = self.ram_limit.load(Ordering::Relaxed);
+    /// `--max-global-mem-budget-bytes` (alias `--max-mem-budget-bytes`), or
+    /// `None`.
+    pub fn max_mem_pool_bytes(&self) -> Option<u64> {
+        let l = self.mem_pool_limit.load(Ordering::Relaxed);
         (l != u64::MAX).then_some(l)
     }
 
     /// Install the RAM pool limit.
-    pub fn set_ram_limit(&mut self, limit: Option<u64>) {
-        self.ram_limit
+    pub fn set_mem_pool_limit(&mut self, limit: Option<u64>) {
+        self.mem_pool_limit
             .store(limit.unwrap_or(u64::MAX), Ordering::Relaxed);
     }
 
@@ -702,7 +703,7 @@ impl Summary {
     /// in FIFO order instead of demoting the file (S§R4). A run that stops or
     /// aborts cancels the wait so it never outlives the stop (S§R9).
     pub fn acquire_ram(&self, n: u64) -> RamOutcome<'_> {
-        let limit = self.ram_limit.load(Ordering::Relaxed);
+        let limit = self.mem_pool_limit.load(Ordering::Relaxed);
         self.ram_gate.acquire(n, limit, || {
             self.stopped_by() != StoppedBy::None || self.aborted()
         })
@@ -1122,8 +1123,8 @@ mod tests {
     #[test]
     fn a_ram_charge_is_all_or_nothing_and_the_boundary_is_inclusive() {
         let mut s = Summary::default();
-        s.set_ram_limit(Some(100));
-        assert_eq!(s.max_ram_bytes(), Some(100));
+        s.set_mem_pool_limit(Some(100));
+        assert_eq!(s.max_mem_pool_bytes(), Some(100));
         let first = match s.acquire_ram(60) {
             RamOutcome::Held(permit) => permit,
             RamOutcome::Cancelled => panic!("no stop was set"),
@@ -1156,7 +1157,7 @@ mod tests {
     #[test]
     fn an_unlimited_summary_accepts_any_ram_charge() {
         let s = Summary::default();
-        assert_eq!(s.max_ram_bytes(), None);
+        assert_eq!(s.max_mem_pool_bytes(), None);
         let a = match s.acquire_ram(1 << 30) {
             RamOutcome::Held(permit) => permit,
             RamOutcome::Cancelled => panic!("no stop was set"),
@@ -1178,7 +1179,7 @@ mod tests {
     fn concurrent_ram_holds_never_exceed_the_limit() {
         const LIMIT: u64 = 1000;
         let mut s = Summary::default();
-        s.set_ram_limit(Some(LIMIT));
+        s.set_mem_pool_limit(Some(LIMIT));
         let s = Arc::new(s);
         let max_seen = Arc::new(AtomicU64::new(0));
         let handles: Vec<_> = (0..8)
@@ -1355,7 +1356,7 @@ mod tests {
     #[test]
     fn a_stopped_summary_cancels_a_waiter() {
         let mut s = Summary::default();
-        s.set_ram_limit(Some(100));
+        s.set_mem_pool_limit(Some(100));
         let s = Arc::new(s);
         let held = match s.acquire_ram(100) {
             RamOutcome::Held(permit) => permit,
@@ -1384,7 +1385,7 @@ mod tests {
     #[test]
     fn an_aborted_summary_cancels_a_waiter() {
         let mut s = Summary::default();
-        s.set_ram_limit(Some(100));
+        s.set_mem_pool_limit(Some(100));
         let s = Arc::new(s);
         let held = match s.acquire_ram(100) {
             RamOutcome::Held(permit) => permit,

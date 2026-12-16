@@ -22,8 +22,8 @@ impl Default for Ceiling {
 impl Ceiling {
     /// The stored ceiling; `u64::MAX` means "no ceiling".
     ///
-    /// `pub` because [`Summary::ram_limit`] is a public field: an external
-    /// reader that can hold the value must also be able to read it.
+    /// `pub` because [`Summary::mem_pool_limit`] is a public field: an
+    /// external reader that can hold the value must also be able to read it.
     pub fn load(&self, order: Ordering) -> u64 {
         self.0.load(order)
     }
@@ -109,8 +109,9 @@ pub struct Summary {
     pub fail_fast: AtomicBool,
     /// `--fail-fast` has tripped: stop starting files, stop retrying.
     pub aborted: AtomicBool,
-    /// `--max-ram-bytes`; see `Ceiling` for the `u64::MAX` sentinel.
-    pub ram_limit: Ceiling,
+    /// `--max-global-mem-budget-bytes` (alias `--max-mem-budget-bytes`); see
+    /// `Ceiling` for the `u64::MAX` sentinel.
+    pub mem_pool_limit: Ceiling,
     /// The run's RAM pool: charges wait here in FIFO order until admitted,
     /// and the gate's peak is the number the `SUMMARY ram_bytes=` key reports.
     pub ram_gate: RamGate,
@@ -225,7 +226,7 @@ impl Summary {
             write: self.write.snapshot(),
             fail_fast: AtomicBool::new(self.fail_fast.load(Ordering::Relaxed)),
             aborted: AtomicBool::new(self.aborted.load(Ordering::Relaxed)),
-            ram_limit: self.ram_limit.snapshot(),
+            mem_pool_limit: self.mem_pool_limit.snapshot(),
             ram_gate: self.ram_gate.snapshot(),
             files_inplace: AtomicU64::new(self.files_inplace.load(Ordering::Relaxed)),
             files_temp: AtomicU64::new(self.files_temp.load(Ordering::Relaxed)),
@@ -391,7 +392,8 @@ pub struct SummaryFlags {
     /// [`Summary::kept_bytes`].
     pub kept_bytes: Option<u64>,
     /// The peak staged payload — the most RAM that was staged at once.
-    /// Emitted only when `--max-ram-bytes` was passed.
+    /// Emitted only when a RAM budget flag was passed
+    /// (`--max-global-mem-budget-bytes` or `--max-job-mem-budget-bytes`).
     pub ram_bytes: Option<u64>,
     /// The chunks that are wrong where they belong, over the whole plan.
     /// Emitted only when `--scan` was passed: without the scan nobody knows

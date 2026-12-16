@@ -96,8 +96,8 @@ flag is for; run `--help` for the exact contract of any one flag.
 | `--max-verified-download-bytes <N>` | Hard-stop mid-flight (exit `5`) on the *settled* download figure: bytes of files actually repaired, retries uncounted |
 | `--max-verified-write-bytes <N>` | Hard-stop mid-flight (exit `5`) on bytes written from sources that passed their gate |
 | `--repair-mode <auto\|inplace\|temp\|discard>` | How each file is written. See [Write modes](#write-modes-and-disk-use) |
-| `--max-ram-bytes <N>` | Cap the RAM all in-flight jobs may hold at once. A job that cannot charge its bytes waits until jobs that finish release enough; the wait never demotes it. `0` admits nothing, so every job takes its zero-RAM path |
-| `--max-mem-budget-bytes <N>` | Cap the RAM one job may hold while repairing one file: the repair tier is chosen against it, and a file whose preferred tier needs more is repaired by the next cheaper one. `0` forces the cheapest path. Defaults to `--max-ram-bytes` when that is given |
+| `--max-global-mem-budget-bytes <N>` (alias `--max-mem-budget-bytes`) | Cap the RAM all in-flight jobs may hold at once. A job that cannot charge its bytes waits until jobs that finish release enough; the wait never demotes it. `0` admits nothing, so every job takes its zero-RAM path |
+| `--max-job-mem-budget-bytes <N>` | Cap the RAM one job may hold while repairing one file: the repair tier is chosen against it, and a file whose preferred tier needs more is repaired by the next cheaper one. `0` forces the cheapest path. Defaults to `--max-global-mem-budget-bytes` when that is given |
 | `--scan` | Read the whole install once, in the plan phase, so the plan's download/damage figures are exact. Costs a full read of every planned file |
 | `--with-persistent` | Opt in to the dispatcher + `Persistent/` tier. See [Persistent tier](#persistent-tier) |
 | `--staging-dir <DIR>` | Content-addressed chunk blob store, outside `--game-path` (overlap refused). Consumed during repair/update, populated by `--stage-only` and a pre-stage pass. Never fingerprinted. See [Staging](#staging) |

@@ -301,12 +301,16 @@ impl Rig {
                     ctx.jobs = flag_value(flags, i).parse().expect("jobs");
                     i += 1;
                 }
-                "--max-ram-bytes" => {
-                    ctx.limits.ram_bytes = Some(flag_value(flags, i).parse().expect("RAM bytes"));
+                "--max-global-mem-budget-bytes" | "--max-mem-budget-bytes" => {
+                    ctx.limits.global_mem_budget_bytes = Some(
+                        flag_value(flags, i)
+                            .parse()
+                            .expect("global memory budget bytes"),
+                    );
                     i += 1;
                 }
-                "--max-mem-budget-bytes" => {
-                    ctx.limits.mem_budget_bytes = Some(
+                "--max-job-mem-budget-bytes" => {
+                    ctx.limits.job_mem_budget_bytes = Some(
                         flag_value(flags, i)
                             .parse()
                             .expect("per-job memory budget bytes"),
@@ -943,7 +947,7 @@ async fn without_a_local_manifest_every_chunk_is_fetched() {
 ///
 /// - **staged** — the bytes that move are held in RAM, so every source
 ///   survives;
-/// - **ordered by mode** — `--max-ram-bytes 0` stages nothing at all. This
+/// - **ordered by mode** — `--max-global-mem-budget-bytes 0` stages nothing at all. This
 ///   case stays on the *global* flag on purpose: it is the compatibility pin
 ///   for S§R7, where a zero pool still means "stage nothing";
 /// - **ordered by shortage** — a budget too small for the payload. This
@@ -964,7 +968,9 @@ async fn the_three_tiers_produce_the_same_file() {
     // the structured record rather than from the log.
     let staged = Rig::start(&spec).await;
     staged.at_local_version();
-    let run = staged.run_lib(&["--max-ram-bytes", "1048576"]).await;
+    let run = staged
+        .run_lib(&["--max-global-mem-budget-bytes", "1048576"])
+        .await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert_eq!(staged.read("game/shift.dat"), want);
     assert_eq!(
@@ -976,7 +982,9 @@ async fn the_three_tiers_produce_the_same_file() {
     // Ordered by mode: stage nothing at all. Also counter/file-bytes only.
     let by_mode = Rig::start(&spec).await;
     by_mode.at_local_version();
-    let run = by_mode.run_lib(&["--max-ram-bytes", "0"]).await;
+    let run = by_mode
+        .run_lib(&["--max-global-mem-budget-bytes", "0"])
+        .await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert_eq!(by_mode.read("game/shift.dat"), want);
     assert_eq!(run.num("summary", "ram_bytes"), 0, "nothing was staged");
@@ -984,7 +992,9 @@ async fn the_three_tiers_produce_the_same_file() {
     // Ordered by shortage: the per-job budget is short of the payload.
     let by_shortage = Rig::start(&spec).await;
     by_shortage.at_local_version();
-    let run = by_shortage.run_lib(&["--max-ram-bytes", "16"]).await;
+    let run = by_shortage
+        .run_lib(&["--max-global-mem-budget-bytes", "16"])
+        .await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert_eq!(by_shortage.read("game/shift.dat"), want);
     assert_eq!(run.num("summary", "ram_bytes"), 0, "nothing was staged");
@@ -994,7 +1004,7 @@ async fn the_three_tiers_produce_the_same_file() {
     );
 }
 
-/// A per-job shortage is a **budget demotion**, and `--max-mem-budget-bytes 0`
+/// A per-job shortage is a **budget demotion**, and `--max-job-mem-budget-bytes 0`
 /// is a **mode**. They end up in the same tier and record different decisions.
 #[tokio::test]
 async fn a_per_job_shortage_is_not_the_same_thing_as_staging_nothing() {
@@ -1002,13 +1012,15 @@ async fn a_per_job_shortage_is_not_the_same_thing_as_staging_nothing() {
 
     let by_mode = Rig::start(&spec).await;
     by_mode.at_local_version();
-    let run = by_mode.run_lib(&["--max-mem-budget-bytes", "0"]).await;
+    let run = by_mode.run_lib(&["--max-job-mem-budget-bytes", "0"]).await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert!(!run.diag.ram_shortage, "the mode is not a shortage");
 
     let by_shortage = Rig::start(&spec).await;
     by_shortage.at_local_version();
-    let run = by_shortage.run_lib(&["--max-mem-budget-bytes", "16"]).await;
+    let run = by_shortage
+        .run_lib(&["--max-job-mem-budget-bytes", "16"])
+        .await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert!(run.diag.ram_shortage, "the shortage has to be recorded");
 }
@@ -1068,7 +1080,7 @@ async fn a_job_over_the_pool_waits_and_keeps_its_tier() {
     let rig = Rig::start(&spec).await;
     rig.at_local_version();
     let run = rig
-        .run_lib(&["--jobs", "2", "--max-ram-bytes", "200"])
+        .run_lib(&["--jobs", "2", "--max-global-mem-budget-bytes", "200"])
         .await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert_eq!(rig.read("game/one.dat"), lay_out(&spec.new[0].chunks));
@@ -1100,7 +1112,12 @@ async fn the_per_job_cap_decides_the_tier_before_any_wait() {
     let rig = Rig::start(&spec).await;
     rig.at_local_version();
     let run = rig
-        .run_lib(&["--max-ram-bytes", "1000", "--max-mem-budget-bytes", "100"])
+        .run_lib(&[
+            "--max-global-mem-budget-bytes",
+            "1000",
+            "--max-job-mem-budget-bytes",
+            "100",
+        ])
         .await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert!(run.diag.ram_shortage, "128 > 100 is a per-job shortage");
@@ -1119,7 +1136,9 @@ async fn a_wait_never_changes_the_rung() {
     let solo_spec = one_swapped_file();
     let solo_rig = Rig::start(&solo_spec).await;
     solo_rig.at_local_version();
-    let solo = solo_rig.run_lib(&["--max-ram-bytes", "128"]).await;
+    let solo = solo_rig
+        .run_lib(&["--max-global-mem-budget-bytes", "128"])
+        .await;
     assert_eq!(solo.code, 0, "{}\n{}", solo.stdout, solo.stderr);
     assert_eq!(solo.diag.chunks_reused, Some(2), "both chunks staged");
     assert_eq!(solo.ram_peak, 128);
@@ -1128,7 +1147,7 @@ async fn a_wait_never_changes_the_rung() {
     let pair_rig = Rig::start(&pair_spec).await;
     pair_rig.at_local_version();
     let pair = pair_rig
-        .run_lib(&["--jobs", "2", "--max-ram-bytes", "128"])
+        .run_lib(&["--jobs", "2", "--max-global-mem-budget-bytes", "128"])
         .await;
     assert_eq!(pair.code, 0, "{}\n{}", pair.stdout, pair.stderr);
     assert_eq!(
@@ -1165,7 +1184,7 @@ async fn a_stopped_run_cancels_waiters_before_any_write() {
         .run_lib(&[
             "--jobs",
             "2",
-            "--max-ram-bytes",
+            "--max-global-mem-budget-bytes",
             "128",
             "--max-write-bytes",
             "64",
@@ -1200,7 +1219,9 @@ async fn zero_pool_stages_nothing_and_never_waits() {
     let spec = two_swapped_files();
     let rig = Rig::start(&spec).await;
     rig.at_local_version();
-    let run = rig.run_lib(&["--jobs", "2", "--max-ram-bytes", "0"]).await;
+    let run = rig
+        .run_lib(&["--jobs", "2", "--max-global-mem-budget-bytes", "0"])
+        .await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert_eq!(rig.read("game/one.dat"), lay_out(&spec.new[0].chunks));
     assert_eq!(rig.read("game/two.dat"), lay_out(&spec.new[1].chunks));
@@ -1230,7 +1251,7 @@ async fn a_uniform_upward_shift_keeps_every_source_in_the_descending_order() {
     let spec = shift_up(64);
     let rig = Rig::start(&spec).await;
     rig.at_local_version();
-    let run = rig.run_lib(&["--max-mem-budget-bytes", "0"]).await;
+    let run = rig.run_lib(&["--max-job-mem-budget-bytes", "0"]).await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert_eq!(
         run.diag.ascending,
@@ -1269,7 +1290,7 @@ async fn a_long_upward_reuse_copy_settles_without_downloading() {
     let rig = Rig::start(&spec).await;
     rig.at_local_version();
     // Stage nothing: the ordered tier copies the source from inside the file.
-    let run = rig.run_lib(&["--max-mem-budget-bytes", "0"]).await;
+    let run = rig.run_lib(&["--max-job-mem-budget-bytes", "0"]).await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert_eq!(
         run.diag.ascending,
@@ -1291,7 +1312,7 @@ async fn a_uniform_downward_shift_keeps_every_source_in_the_ascending_order() {
     let spec = shift_down(64);
     let rig = Rig::start(&spec).await;
     rig.at_local_version();
-    let run = rig.run_lib(&["--max-mem-budget-bytes", "0"]).await;
+    let run = rig.run_lib(&["--max-job-mem-budget-bytes", "0"]).await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert_eq!(
         run.diag.ascending,
@@ -1320,7 +1341,7 @@ async fn a_mixed_shift_keeps_the_larger_half() {
     let rig = Rig::start(&spec).await;
     rig.at_local_version();
 
-    let run = rig.run_lib(&["--max-mem-budget-bytes", "0"]).await;
+    let run = rig.run_lib(&["--max-job-mem-budget-bytes", "0"]).await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert_eq!(
         run.diag.ascending,
@@ -1369,7 +1390,7 @@ async fn a_tie_goes_to_the_ascending_order() {
     let rig = Rig::start(&spec).await;
     rig.at_local_version();
 
-    let run = rig.run_lib(&["--max-mem-budget-bytes", "0"]).await;
+    let run = rig.run_lib(&["--max-job-mem-budget-bytes", "0"]).await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert_eq!(
         run.diag.ascending,
@@ -1411,7 +1432,7 @@ async fn an_overlapping_layout_salvages_only_a_source_no_earlier_write_overwrote
         let rig = Rig::start(&spec).await;
         rig.at_local_version();
 
-        let run = rig.run_lib(&["--max-mem-budget-bytes", "0"]).await;
+        let run = rig.run_lib(&["--max-job-mem-budget-bytes", "0"]).await;
         assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
         assert_eq!(
             run.diag.ascending,
@@ -1469,7 +1490,7 @@ async fn the_dead_tail_is_released_before_the_first_write() {
 
     let rig = Rig::start(&spec).await;
     rig.at_local_version();
-    let run = rig.run_lib(&["--max-mem-budget-bytes", "0"]).await;
+    let run = rig.run_lib(&["--max-job-mem-budget-bytes", "0"]).await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert!(
         run.diag.dead_tail_trimmed,
@@ -1502,7 +1523,7 @@ async fn a_source_past_the_end_defers_the_trim() {
 
     let rig = Rig::start(&spec).await;
     rig.at_local_version();
-    let run = rig.run_lib(&["--max-mem-budget-bytes", "0"]).await;
+    let run = rig.run_lib(&["--max-job-mem-budget-bytes", "0"]).await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert!(run.diag.trim_deferred, "the trim waits for the end");
     assert!(
@@ -1530,7 +1551,7 @@ async fn a_file_that_does_not_shrink_is_not_trimmed() {
 
     let rig = Rig::start(&spec).await;
     rig.at_local_version();
-    let run = rig.run_lib(&["--max-mem-budget-bytes", "0"]).await;
+    let run = rig.run_lib(&["--max-job-mem-budget-bytes", "0"]).await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert!(
         !run.diag.dead_tail_trimmed && !run.diag.trim_deferred,
@@ -2015,7 +2036,7 @@ async fn the_trace_logs_download_records_agree_with_the_servers_request_log() {
     // This is the one run that needs the per-chunk download records, which
     // are emitted at `trace`; everywhere else `debug` is enough.
     let run = rig
-        .run_at_level(LogLevel::Trace, &["--max-mem-budget-bytes", "0"])
+        .run_at_level(LogLevel::Trace, &["--max-job-mem-budget-bytes", "0"])
         .await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
 

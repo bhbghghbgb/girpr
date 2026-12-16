@@ -159,7 +159,7 @@ on disk. Sound B = retention cache: threatened bytes buffered before
 the frontier passes them and retained until last read (upstream
 `_cache_old` shape). Requires planner liveness analysis — hardest
 proof of the four ("no eviction before last read"), mid-chunk
-cache/live split reads, new RAM budget charge (cf. `--max-ram-bytes`
+cache/live split reads, new RAM budget charge (cf. `--max-global-mem-budget-bytes`
 machinery), overflow policy. Failure/disk/Windows as A; IO +cache
 reads. Effort ~6–8 commits, highest risk. **B's benefit is C with a
 RAM tier and a harder invariant — do not build B as an online
@@ -326,7 +326,7 @@ technical consequence of any path, listed for planning awareness.
 | D6 | Planner validation depth | Safety+bounds only (sketch) · Full structural pre-validation §2.1 (RLE/literals/exactness pre-refused) | Full | OPEN — **added in this revision** |
 | D7 | Disk gate for in-place patch | Existence-only figure check as today · Per-path space accounting (journal/temp size vs `DiskPlan` extra) | Per-path under C+A1: planner-known journal size vs cap at attempt; above-cap temp needs whole-file figure | OPEN — **added in this revision** |
 | D8 | `PLAN`/`--plan-out` honesty | Publish mode-based figures unchanged (document patch peak not modelled) · Charge candidate files temp/journal in `DiskPlan` | Charge under C+A1: journal peak `min(cap, planned) × jobs` plus above-cap temp peak (max planned/file 294–451 MB by pair) | OPEN — **added in this revision** |
-| D9 | Journal/cache caps (if C/B) | Absolute bytes × `jobs` peak? Fraction of file size? Charge `--max-write-bytes`/`--max-ram-bytes`? | **64 MiB absolute per file + A1 temp above cap** (fraction caps retain less on every pair); peak charge `64 MiB × jobs` (top-4 bounds 121–249 MiB across pairs at jobs=4); journal copies charged to write ceiling. Alternative 256 MiB cap = 100% measured (max threatened 233.1 MB) at 4× peak + ~25 GB cohort IO. Medium split (RAM journal as a rung under the per-job budget, disk journal otherwise) planned in `TEMP-max-ram-bytes-semantics.md` §3.2; integration deferred (repair-mode note in `TEMP-bundle-streaming-evaluation.md` §7) | OPEN — evidence in §5 multi-pair |
+| D9 | Journal/cache caps (if C/B) | Absolute bytes × `jobs` peak? Fraction of file size? Charge `--max-write-bytes`/`--max-global-mem-budget-bytes`? | **64 MiB absolute per file + A1 temp above cap** (fraction caps retain less on every pair); peak charge `64 MiB × jobs` (top-4 bounds 121–249 MiB across pairs at jobs=4); journal copies charged to write ceiling. Alternative 256 MiB cap = 100% measured (max threatened 233.1 MB) at 4× peak + ~25 GB cohort IO. Medium split (RAM journal as a rung under the per-job budget, disk journal otherwise) planned in `TEMP-max-ram-bytes-semantics.md` §3.2; integration deferred (repair-mode note in `TEMP-bundle-streaming-evaluation.md` §7) | OPEN — evidence in §5 multi-pair |
 | D10 | Staging requirement | Keep `--staging-dir` conjunct for all modes · Relax for in-place (needs bundle streaming redesign — separate task) | Keep | OPEN — **added in this revision** |
 | D11 | Mode 0 (literal) + rename-source in `auto`/`inplace` | Write target directly (no planner) · Keep on temp/chunk paths v1 | Direct (mode 0); rename-source direct with identity check — literals are 104 files / 7.44 GiB planned in the measured pair; rename-source never occurs there (0 cases) | OPEN |
 | D12 | `discard` mode | Never patch (v1 exclusion) · Allow rename-source/mode-0 only | Never patch | OPEN |

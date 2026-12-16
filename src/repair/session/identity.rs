@@ -364,8 +364,8 @@ mod tests {
             write_bytes: Some(4),
             verified_download_bytes: Some(5),
             verified_write_bytes: Some(6),
-            ram_bytes: Some(7),
-            mem_budget_bytes: Some(8),
+            global_mem_budget_bytes: Some(7),
+            job_mem_budget_bytes: Some(8),
         };
         ctx.repair_mode = RepairMode::Temp;
         ctx.repair_mode_explicit = true;
@@ -418,8 +418,8 @@ mod tests {
         ctx.backoff = BackoffPolicy::real();
         // The RAM budgets are environmental like `--jobs` (P6): they change
         // how a file is repaired, never what a verified row means.
-        ctx.limits.ram_bytes = Some(4096);
-        ctx.limits.mem_budget_bytes = Some(2048);
+        ctx.limits.global_mem_budget_bytes = Some(4096);
+        ctx.limits.job_mem_budget_bytes = Some(2048);
         // Staging is environmental too: the store path, the stage-only mode
         // bit and the stage target never enter the fingerprint (a stage-only
         // run conflicts with both resume modes, so there is no record to

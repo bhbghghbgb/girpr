@@ -406,7 +406,7 @@ fn argument_errors_exit_one_not_two() {
             ".",
             "--biz",
             "hk4e_global",
-            "--max-ram-bytes",
+            "--max-global-mem-budget-bytes",
             "abc",
         ],
         vec![
@@ -414,7 +414,7 @@ fn argument_errors_exit_one_not_two() {
             ".",
             "--biz",
             "hk4e_global",
-            "--max-mem-budget-bytes",
+            "--max-job-mem-budget-bytes",
             "abc",
         ],
         // An unknown repair mode is an argument-level failure like any other.
@@ -651,8 +651,8 @@ fn every_documented_flag_is_registered_with_clap() {
         "--max-write-bytes",
         "--max-verified-download-bytes",
         "--max-verified-write-bytes",
-        "--max-ram-bytes",
-        "--max-mem-budget-bytes",
+        "--max-global-mem-budget-bytes",
+        "--max-job-mem-budget-bytes",
         "--repair-mode",
         "--with-persistent",
         "--scan",
@@ -689,6 +689,26 @@ fn jobs_keeps_the_compatibility_alias_and_documents_the_applied_default() {
     assert!(
         help.contains(&format!("[default: {applied}]")),
         "the --jobs help does not show the applied default:\n{help}"
+    );
+}
+
+/// The old `--max-mem-budget-bytes` spelling is now the global pool's visible
+/// alias, not a second option: one argument carries both names.
+#[test]
+fn the_global_mem_budget_keeps_its_visible_alias() {
+    let command = Args::command();
+    let global = argument(&command, "max-global-mem-budget-bytes");
+    assert!(
+        global
+            .get_visible_aliases()
+            .is_some_and(|aliases| aliases.contains(&"max-mem-budget-bytes")),
+        "the old spelling stays discoverable as an alias of the pool"
+    );
+    assert!(
+        command
+            .get_arguments()
+            .all(|arg| arg.get_long() != Some("max-mem-budget-bytes")),
+        "the alias must not be registered as its own argument"
     );
 }
 
@@ -1581,11 +1601,16 @@ fn exit_five_is_a_refusal_not_an_argument_error() {
 
 #[test]
 fn a_zero_ram_budget_is_a_budget_not_a_usage_error() {
-    // `--max-ram-bytes 0` is meaningful: it says "stage nothing", which
-    // selects the other write order. It is not a malformed number. The global
-    // case is kept as the S§R7 compatibility pin; the per-job flag is the
-    // other half of the pair and is equally meaningful at 0.
-    for (flag, global) in [("--max-ram-bytes", true), ("--max-mem-budget-bytes", false)] {
+    // `--max-global-mem-budget-bytes 0` is meaningful: it says "stage
+    // nothing", which selects the other write order. It is not a malformed
+    // number. The global case is kept as the S§R7 compatibility pin; the
+    // per-job flag is the other half of the pair and is equally meaningful
+    // at 0.
+    for (flag, global) in [
+        ("--max-global-mem-budget-bytes", true),
+        ("--max-mem-budget-bytes", true),
+        ("--max-job-mem-budget-bytes", false),
+    ] {
         let args = Args::parse_from([
             "girpr",
             "--game-path",
@@ -1599,9 +1624,9 @@ fn a_zero_ram_budget_is_a_budget_not_a_usage_error() {
             .into_ctx(&|_| None)
             .unwrap_or_else(|e| panic!("{flag} 0 is a budget, not a usage error: {e:#}"));
         if global {
-            assert_eq!(ctx.ram_budget(), Some(0), "{flag}");
+            assert_eq!(ctx.global_mem_budget(), Some(0), "{flag}");
         } else {
-            assert_eq!(ctx.mem_budget(), Some(0), "{flag}");
+            assert_eq!(ctx.job_mem_budget(), Some(0), "{flag}");
         }
         assert!(ctx.limits.is_active(), "{flag}");
     }

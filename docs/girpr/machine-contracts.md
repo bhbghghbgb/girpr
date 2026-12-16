@@ -68,8 +68,9 @@ here rather than restate the semantics.
   count while still exiting `0` — see below. Absent on a fresh install.
   The repair-mode group (`repair_mode=`, `inplace=`, `temp=`, `kept_bytes=`) is
   emitted only when `--repair-mode` was passed; `ram_bytes=` (the peak RAM held
-  at once) only when either RAM budget flag (`--max-ram-bytes`,
-  `--max-mem-budget-bytes`) was; `damaged_chunks=` only when `--scan` was.
+  at once) only when either RAM budget flag
+  (`--max-global-mem-budget-bytes`, `--max-job-mem-budget-bytes`) was;
+  `damaged_chunks=` only when `--scan` was.
   `purge_errors=` (walk/stat failures that make the delete total
   a lower bound) and `purge_hidden=` (paths the scope hid from the purge) are
   purge-walk facts that appear only when non-zero, independent of any ceiling.

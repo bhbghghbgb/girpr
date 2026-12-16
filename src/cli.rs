@@ -278,15 +278,19 @@ pub struct Args {
     /// charge its buffer waits until enough of it is released by jobs that
     /// finish; it is never demoted by this wait. `0` admits nothing, so every
     /// job takes its zero-RAM path.
-    #[arg(long, value_name = "N")]
-    pub max_ram_bytes: Option<u64>,
+    #[arg(
+        long = "max-global-mem-budget-bytes",
+        visible_alias = "max-mem-budget-bytes",
+        value_name = "N"
+    )]
+    pub max_global_mem_budget_bytes: Option<u64>,
 
     /// Cap the RAM one job may hold while repairing one file. A file whose
     /// preferred path needs more is repaired by the next cheaper path instead
     /// (e.g. ordered instead of staged writes). `0` forces the cheapest path.
-    /// Defaults to --max-ram-bytes when that is given.
-    #[arg(long, value_name = "N")]
-    pub max_mem_budget_bytes: Option<u64>,
+    /// Defaults to --max-global-mem-budget-bytes when that is given.
+    #[arg(long = "max-job-mem-budget-bytes", value_name = "N")]
+    pub max_job_mem_budget_bytes: Option<u64>,
 
     /// How each file is repaired.
     /// `auto` (the default) repairs in place when the target can be opened
@@ -597,9 +601,10 @@ impl Args {
         // `min` in `Limits::effective_mem_budget_bytes`, because a job must
         // never ask for more than the pool can hold (its wait must terminate).
         // Warn once here, not per file, so the clamp is not silent.
-        if let Some(warning) =
-            ram_budget_clamp_warning(self.max_mem_budget_bytes, self.max_ram_bytes)
-        {
+        if let Some(warning) = mem_budget_clamp_warning(
+            self.max_job_mem_budget_bytes,
+            self.max_global_mem_budget_bytes,
+        ) {
             tracing::warn!("{warning}");
         }
         let chunk_window = self.chunk_window.unwrap_or(CHUNK_FETCH_WINDOW);
@@ -765,8 +770,8 @@ impl Args {
                 write_bytes: fp.max_write_bytes,
                 verified_download_bytes: fp.max_verified_download_bytes,
                 verified_write_bytes: fp.max_verified_write_bytes,
-                ram_bytes: self.max_ram_bytes,
-                mem_budget_bytes: self.max_mem_budget_bytes,
+                global_mem_budget_bytes: self.max_global_mem_budget_bytes,
+                job_mem_budget_bytes: self.max_job_mem_budget_bytes,
             },
             None => Limits {
                 files: self.max_files,
@@ -775,8 +780,8 @@ impl Args {
                 write_bytes: self.max_write_bytes,
                 verified_download_bytes: self.max_verified_download_bytes,
                 verified_write_bytes: self.max_verified_write_bytes,
-                ram_bytes: self.max_ram_bytes,
-                mem_budget_bytes: self.max_mem_budget_bytes,
+                global_mem_budget_bytes: self.max_global_mem_budget_bytes,
+                job_mem_budget_bytes: self.max_job_mem_budget_bytes,
             },
         };
         let repair_mode = match fp {
@@ -925,12 +930,12 @@ fn excessive_jobs_warning(requested: Option<usize>, available: usize) -> Option<
 /// to terminate). The clamp is otherwise silent, so the run would hold less
 /// than the flag asked for with no clue why; one startup warning names both
 /// flags. `None` when either flag is absent or the budget already fits.
-fn ram_budget_clamp_warning(job: Option<u64>, pool: Option<u64>) -> Option<String> {
+fn mem_budget_clamp_warning(job: Option<u64>, pool: Option<u64>) -> Option<String> {
     let (job, pool) = (job?, pool?);
     (job > pool).then(|| {
         format!(
-            "--max-mem-budget-bytes {job} exceeds --max-ram-bytes {pool}; the per-job \
-             memory budget is clamped to the pool"
+            "--max-job-mem-budget-bytes {job} exceeds --max-global-mem-budget-bytes {pool}; \
+             the per-job memory budget is clamped to the pool"
         )
     })
 }
@@ -1366,35 +1371,47 @@ mod tests {
     }
 
     #[test]
-    fn the_ram_budget_is_none_unless_it_was_asked_for() {
+    fn the_mem_budget_is_none_unless_it_was_asked_for() {
         let ctx = parse(&[]).into_ctx(&|_| None).unwrap();
-        assert_eq!(ctx.ram_budget(), None);
-        assert_eq!(ctx.mem_budget(), None);
+        assert_eq!(ctx.global_mem_budget(), None);
+        assert_eq!(ctx.job_mem_budget(), None);
         assert!(!ctx.limits.is_active());
 
-        // The pool alone is also the per-job cap (R6), so the old flag keeps
-        // its demotion threshold while it gains the waiting admission.
-        let ctx = parse(&["--max-ram-bytes", "1048576"])
+        // The pool alone is also the per-job cap (R6), so it keeps the
+        // demotion threshold while it gains the waiting admission.
+        let ctx = parse(&["--max-global-mem-budget-bytes", "1048576"])
             .into_ctx(&|_| None)
             .unwrap();
-        assert_eq!(ctx.ram_budget(), Some(1_048_576));
-        assert_eq!(ctx.mem_budget(), Some(1_048_576));
+        assert_eq!(ctx.global_mem_budget(), Some(1_048_576));
+        assert_eq!(ctx.job_mem_budget(), Some(1_048_576));
         assert!(ctx.limits.is_active());
 
-        // The per-job flag alone leaves the pool unlimited.
-        let ctx = parse(&["--max-mem-budget-bytes", "64"])
+        // The visible alias names the same pool option.
+        let ctx = parse(&["--max-mem-budget-bytes", "1048576"])
             .into_ctx(&|_| None)
             .unwrap();
-        assert_eq!(ctx.ram_budget(), None);
-        assert_eq!(ctx.mem_budget(), Some(64));
+        assert_eq!(ctx.global_mem_budget(), Some(1_048_576));
+        assert_eq!(ctx.job_mem_budget(), Some(1_048_576));
+
+        // The per-job flag alone leaves the pool unlimited.
+        let ctx = parse(&["--max-job-mem-budget-bytes", "64"])
+            .into_ctx(&|_| None)
+            .unwrap();
+        assert_eq!(ctx.global_mem_budget(), None);
+        assert_eq!(ctx.job_mem_budget(), Some(64));
         assert!(ctx.limits.is_active());
 
         // Both: the effective cap is the smaller one.
-        let ctx = parse(&["--max-mem-budget-bytes", "64", "--max-ram-bytes", "32"])
-            .into_ctx(&|_| None)
-            .unwrap();
-        assert_eq!(ctx.ram_budget(), Some(32));
-        assert_eq!(ctx.mem_budget(), Some(32));
+        let ctx = parse(&[
+            "--max-job-mem-budget-bytes",
+            "64",
+            "--max-global-mem-budget-bytes",
+            "32",
+        ])
+        .into_ctx(&|_| None)
+        .unwrap();
+        assert_eq!(ctx.global_mem_budget(), Some(32));
+        assert_eq!(ctx.job_mem_budget(), Some(32));
     }
 
     /// P3: an explicit per-job budget above the pool is clamped, and the one
@@ -1402,14 +1419,38 @@ mod tests {
     /// clamped), and a budget that fits stays quiet.
     #[test]
     fn an_explicit_mem_budget_above_the_pool_warns() {
-        assert_eq!(ram_budget_clamp_warning(None, Some(1)), None);
-        assert_eq!(ram_budget_clamp_warning(Some(2), None), None);
-        assert_eq!(ram_budget_clamp_warning(Some(2), Some(2)), None);
-        assert_eq!(ram_budget_clamp_warning(Some(1), Some(2)), None);
-        let warning = ram_budget_clamp_warning(Some(8), Some(4)).expect("8 MiB over a 4 MiB pool");
-        assert!(warning.contains("--max-mem-budget-bytes 8"), "{warning}");
-        assert!(warning.contains("--max-ram-bytes 4"), "{warning}");
+        assert_eq!(mem_budget_clamp_warning(None, Some(1)), None);
+        assert_eq!(mem_budget_clamp_warning(Some(2), None), None);
+        assert_eq!(mem_budget_clamp_warning(Some(2), Some(2)), None);
+        assert_eq!(mem_budget_clamp_warning(Some(1), Some(2)), None);
+        let warning = mem_budget_clamp_warning(Some(8), Some(4)).expect("8 MiB over a 4 MiB pool");
+        assert!(
+            warning.contains("--max-job-mem-budget-bytes 8"),
+            "{warning}"
+        );
+        assert!(
+            warning.contains("--max-global-mem-budget-bytes 4"),
+            "{warning}"
+        );
         assert!(warning.contains("clamped"), "{warning}");
+    }
+
+    /// The old `--max-ram-bytes` is gone, not hidden: parsing it is an
+    /// unknown-argument usage error, so a script that still passes it fails
+    /// loudly instead of silently losing its meaning.
+    #[test]
+    fn the_removed_max_ram_bytes_flag_is_an_unknown_argument() {
+        let err = Args::try_parse_from([
+            "girpr",
+            "--game-path",
+            ".",
+            "--biz",
+            "hk4e_global",
+            "--max-ram-bytes",
+            "1",
+        ])
+        .expect_err("--max-ram-bytes was removed");
+        assert_eq!(err.kind(), ErrorKind::UnknownArgument);
     }
 
     /// Every flag that can change the plan, the bytes, the version claim or
@@ -1448,8 +1489,8 @@ mod tests {
         &["--chunk-window", "2"],
         // Both RAM budgets change how a file is repaired, never what the
         // install becomes, so they are environmental like `--jobs` (P6).
-        &["--max-ram-bytes", "1"],
-        &["--max-mem-budget-bytes", "1"],
+        &["--max-global-mem-budget-bytes", "1"],
+        &["--max-job-mem-budget-bytes", "1"],
         &["--hyp-base", "http://127.0.0.1:1"],
         &["--sophon-base", "http://127.0.0.1:1"],
         &["--output", "json"],
@@ -1747,10 +1788,10 @@ mod tests {
         assert_eq!(ctx.limits.files, Some(3));
         assert_eq!(ctx.limits.download_bytes, Some(100));
         assert_eq!(
-            ctx.limits.ram_bytes, None,
+            ctx.limits.global_mem_budget_bytes, None,
             "a RAM budget is environmental: the record restores none"
         );
-        assert_eq!(ctx.limits.mem_budget_bytes, None);
+        assert_eq!(ctx.limits.job_mem_budget_bytes, None);
         assert_eq!(ctx.repair_mode, RepairMode::Temp);
         assert!(ctx.repair_mode_explicit);
         assert!(ctx.with_persistent && ctx.scan && ctx.fail_fast);
@@ -1767,18 +1808,18 @@ mod tests {
             "--game-path",
             dir.as_str(),
             "--resume",
-            "--max-ram-bytes",
+            "--max-global-mem-budget-bytes",
             "2048",
-            "--max-mem-budget-bytes",
+            "--max-job-mem-budget-bytes",
             "1024",
         ])
         .expect("the RAM budgets are environmental");
         let ctx = args
             .into_ctx(&|_| None)
             .expect("the seeded record is still compatible");
-        assert_eq!(ctx.limits.ram_bytes, Some(2048));
-        assert_eq!(ctx.limits.mem_budget_bytes, Some(1024));
-        assert_eq!(ctx.mem_budget(), Some(1024));
+        assert_eq!(ctx.limits.global_mem_budget_bytes, Some(2048));
+        assert_eq!(ctx.limits.job_mem_budget_bytes, Some(1024));
+        assert_eq!(ctx.job_mem_budget(), Some(1024));
     }
 
     #[test]

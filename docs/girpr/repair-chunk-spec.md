@@ -225,7 +225,7 @@ not one algorithm but distinct tiers:
 
 | tier | when | extra disk | RAM | reuse | writes | direction |
 |---|---|---|---|---|---|---|
-| **RAM-staged** | the moving payload fits the per-job cap (`--max-mem-budget-bytes`, defaulting to `--max-ram-bytes`) | `0` | the payload, once the global pool admits the hold | all | only the wrong chunks | ascending |
+| **RAM-staged** | the moving payload fits the per-job cap (`--max-job-mem-budget-bytes`, defaulting to `--max-global-mem-budget-bytes`) | `0` | the payload, once the global pool admits the hold | all | only the wrong chunks | ascending |
 | **ordered** | the payload does not fit, or the cap is `0` | `0` | `0` | one direction | the wrong chunks | ascending *or* descending |
 
 Both tiers produce **the same file**; they differ in how much reuse they keep and in which
@@ -237,7 +237,7 @@ Per file `F`:
    are intact. `if len==F.size and md5==F.md5` → **skip** (log `check: md5 match -> skip`,
    count as verified, no download). Else proceed.
 2. **Stage** — the bytes of the chunks that have to *move* inside the file are read into RAM
-   (the hold is admitted by the global `--max-ram-bytes` pool), so the write order cannot
+   (the hold is admitted by the global `--max-global-mem-budget-bytes` pool), so the write order cannot
    destroy them. A chunk needs staging only if its reuse source is *elsewhere* in the file
    and the chunk is actually wrong: a source at the chunk's own offset is the bad chunk
    itself, so it is not a source at all.

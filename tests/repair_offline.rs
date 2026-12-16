@@ -286,8 +286,9 @@ async fn the_run_counts_the_paths_it_used() {
 async fn the_repair_mode_group_is_emitted_only_when_the_flag_was_passed() {
     // The disk claim, on the data plane. The four keys travel together and
     // appear only when `--repair-mode` was passed, and `ram_bytes=` only
-    // when a RAM budget was (`--max-ram-bytes` or `--max-mem-budget-bytes`):
-    // an unflagged run's line stays byte-identical.
+    // when a RAM budget was (`--max-global-mem-budget-bytes` or
+    // `--max-job-mem-budget-bytes`): an unflagged run's line stays
+    // byte-identical.
     let fx = build_fixture();
     let mock = MockServer::start(fx.clone(), MockOpts::default()).await;
     let dir = temp_dir("mode_group");
@@ -333,15 +334,15 @@ async fn the_repair_mode_group_is_emitted_only_when_the_flag_was_passed() {
     // global pool is the compatibility pin (a zero pool still stages
     // nothing, S§R7); the per-job budget is the other flag and emits the
     // same key.
-    for (tag, global) in [("mode_group_ram", true), ("mode_group_mem_budget", false)] {
+    for (tag, global) in [("mode_group_global", true), ("mode_group_job", false)] {
         let dir3 = temp_dir(tag);
         write_game_file(&dir3, &fx.files[1].rel, &fx.files[1].data);
         write_game_file(&dir3, &fx.files[0].rel, &half_bad);
         let mut ctx = ctx_for(dir3.to_path_buf(), &mock, 1);
         if global {
-            ctx.limits.ram_bytes = Some(0);
+            ctx.limits.global_mem_budget_bytes = Some(0);
         } else {
-            ctx.limits.mem_budget_bytes = Some(0);
+            ctx.limits.job_mem_budget_bytes = Some(0);
         }
         let (summary, code) = run(ctx).await.expect("run");
         assert_eq!(code, RunExit::Success, "{tag}");

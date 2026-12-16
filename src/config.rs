@@ -446,22 +446,24 @@ pub struct ApiBases {
 }
 
 impl RunCtx {
-    /// The global RAM pool all in-flight jobs share (`--max-ram-bytes`).
+    /// The global RAM pool all in-flight jobs share
+    /// (`--max-global-mem-budget-bytes`, alias `--max-mem-budget-bytes`).
     ///
     /// `None` = no pool was asked for. A pool is not a refusal: a job that
     /// cannot charge its bytes waits until enough is released, then proceeds
     /// with the same tier.
-    pub fn ram_budget(&self) -> Option<u64> {
-        self.limits.ram_bytes
+    pub fn global_mem_budget(&self) -> Option<u64> {
+        self.limits.global_mem_budget_bytes
     }
 
     /// The effective per-job memory budget a repair rung is compared against.
     ///
-    /// `min(--max-mem-budget-bytes or ∞, --max-ram-bytes if set)` (R6), so the
-    /// pool alone still caps a job. `None` = unlimited. A budget is not a
-    /// refusal either: a file whose preferred rung needs more is repaired by
-    /// the next cheaper rung, which produces the same file with less reuse.
-    pub fn mem_budget(&self) -> Option<u64> {
+    /// `min(--max-job-mem-budget-bytes or ∞, --max-global-mem-budget-bytes if
+    /// set)` (R6), so the pool alone still caps a job. `None` = unlimited. A
+    /// budget is not a refusal either: a file whose preferred rung needs more
+    /// is repaired by the next cheaper rung, which produces the same file with
+    /// less reuse.
+    pub fn job_mem_budget(&self) -> Option<u64> {
         self.limits.effective_mem_budget_bytes()
     }
 

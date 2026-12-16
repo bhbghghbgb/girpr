@@ -864,7 +864,7 @@ flowchart TD
     DISCARD -->|no| BAD["plan_bad_chunks: chunks where !dest_ok[i]"]
     DIS --> BAD
     BAD --> TRIM["trim_dead_tail — eager set_len only when no plan source<br/>reaches past target size; else deferred to the end"]
-    TRIM --> TIER{"decide_tier(payload, J_eff)<br/>J_eff = per-job cap (defaults to the pool); 0 stages nothing"}
+    TRIM --> TIER{"decide_tier(payload, J_eff)<br/>J_eff = --max-job-mem-budget-bytes (defaults to --max-global-mem-budget-bytes); 0 stages nothing"}
     TIER -->|"fits (or size 0: corruption repair)"| STAGED["Tier::Staged<br/>acquire the pool permit first: waits for free bytes, never demotes<br/>stage_sources re-hashes each captured slice (TOCTOU guard)<br/>RAM payload, no second copy on disk, write ASCENDING"]
     TIER -->|"does not fit, or budget 0"| ORDERED["Tier::Ordered<br/>salvage_order_refs: source survives iff inside file, directional<br/>test passes (ascending r >= o, descending r <= o) and no earlier<br/>write in the order meets it; ties go ascending; no staged copy, no staging RAM"]
     STAGED --> PATCH["patch_chunks<br/>staged → write_at<br/>disjoint downloads → window_download_chunks (--chunk-window, default owned by --help,<br/>pooled handles)<br/>otherwise write_downloaded_chunk (temp/sink.rs)<br/>copy_within for ordered salvage<br/>zero_fill gaps, then set_len(file.size)"]

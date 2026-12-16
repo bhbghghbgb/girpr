@@ -50,7 +50,8 @@ pub struct RepairDiagnostics {
     /// The guarded plan-scan verdict was reused in the in-place writer.
     pub plan_scan_reused: bool,
     /// A staged payload did not fit the RAM budget, so the ordered tier was
-    /// chosen because of a shortage. A `--max-ram-bytes 0` mode is *not* one.
+    /// chosen because of a shortage. A `--max-global-mem-budget-bytes 0` mode
+    /// is *not* one.
     pub ram_shortage: bool,
     /// The eager dead-tail trim ran.
     pub dead_tail_trimmed: bool,

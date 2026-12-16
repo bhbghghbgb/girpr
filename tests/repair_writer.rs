@@ -449,7 +449,7 @@ async fn the_ordered_tier_keeps_one_direction_and_produces_the_same_file() {
 
     let mut ctx = ctx_for(dir.to_path_buf(), &mock, 1);
     // "stage nothing at all" is what selects the ordered tier.
-    ctx.limits.mem_budget_bytes = Some(0);
+    ctx.limits.job_mem_budget_bytes = Some(0);
     let (summary, code) = run(ctx).await.expect("moved run");
     assert_eq!(code, RunExit::Success);
     let (_, repaired, failed, _, _) = load_counters(&summary);
