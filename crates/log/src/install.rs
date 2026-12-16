@@ -14,17 +14,23 @@
 //! caller's own constant.
 //!
 //! None of this decides a program's policy. The choices that are a program's
-//! own arrive as [`InstallSpec`] parameters: the wording prefix, the console
-//! colouring and any extra console directives, the file's format, how a
-//! failed open is worded, and whether a file that could not be opened is
-//! cleared from the plan. A project's stderr and file bytes stay exactly
-//! what they were. The file's timestamped name stays in [`crate::plan`].
+//! own arrive as [`InstallSpec`] parameters: the wording prefix, any extra
+//! console directives, the file's format, how a failed open is worded, and
+//! whether a file that could not be opened is cleared from the plan. Console
+//! colouring is not a program choice at all: the formatter always emits ANSI
+//! styles and the production console writer — an `anstream` adapting stream
+//! built by [`install_subscriber`] — decides what the sink can show, while
+//! the file layer never emits. The file's timestamped name stays in
+//! [`crate::plan`].
 
 use std::io::Write;
 use std::path::Path;
+use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread::JoinHandle;
 
+use tracing_subscriber::field::RecordFields;
+use tracing_subscriber::fmt::format::{DefaultFields, FormatFields, Writer};
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::{EnvFilter, Layer as _, fmt};
 
@@ -260,22 +266,56 @@ impl SpanFields {
     };
 }
 
-/// The console sink's three program-specific choices.
+/// Field formatters that render exactly like [`DefaultFields`] under a
+/// distinct type name each — the separation between the console and file
+/// layers.
 ///
-/// `writer` is stderr in a binary and a shared buffer in an in-process test;
+/// `tracing-subscriber` renders a span's fields once, at span creation, and
+/// caches the string in the span's extensions as `FormattedFields<N>`,
+/// keyed by the field formatter's type `N`; the first layer to create the
+/// span wins and later layers reuse that string verbatim. If the console
+/// and text-file layers shared `DefaultFields`, an ANSI-styled console
+/// would bake its styles (italic field names, dimmed `=`) into the span
+/// fields the file layer then copied despite its own `with_ansi(false)`.
+/// A distinct type per layer gives each layer its own cache entry — its
+/// own rendering, under its own ANSI setting — with no stripping anywhere.
+/// The JSON file arm needs no twin: `.json()` already swaps in
+/// `JsonFields`, a different type from either of these.
+macro_rules! passthrough_fields {
+    ($name:ident) => {
+        #[derive(Debug, Default)]
+        struct $name;
+
+        impl<'w> FormatFields<'w> for $name {
+            fn format_fields<R: RecordFields>(
+                &self,
+                writer: Writer<'w>,
+                fields: R,
+            ) -> std::fmt::Result {
+                DefaultFields::new().format_fields(writer, fields)
+            }
+        }
+    };
+}
+
+passthrough_fields!(ConsoleFields);
+passthrough_fields!(FileFields);
+
+/// The console sink's two program-specific choices.
+///
+/// `writer` is an adapting stderr stream in a binary (see
+/// [`install_subscriber`]) and a shared buffer in an in-process test;
 /// `filter` is built by the caller because girsync adds its own fixed
-/// directives; `ansi` follows the program's console policy. None of the three
-/// is a log-file policy, so none of them is decided here.
+/// directives. Neither is a log-file policy, so neither is decided here.
+/// Colouring is not a choice either: the layer always emits ANSI styles
+/// and the writer decides whether the sink shows them — the production
+/// writer adapts them away (or to the wincon API) where the terminal
+/// cannot use them, while a test buffer keeps them raw for capture.
 pub struct ConsoleSpec<W> {
     /// Where the human-readable layer writes.
     pub writer: W,
     /// What the human-readable layer shows.
     pub filter: EnvFilter,
-    /// Whether the human-readable layer uses ANSI escapes.
-    ///
-    /// `None` leaves the formatter's own default in place — including its
-    /// `NO_COLOR` handling — for callers that never chose either way.
-    pub ansi: Option<bool>,
 }
 
 /// Assemble the tracing stack a resolved plan describes, without installing it.
@@ -285,7 +325,7 @@ pub struct ConsoleSpec<W> {
 /// sink and its filter, choose the file layer's format, and join the two layers
 /// into a registry. What stays at each call site is everything that is policy
 /// or ownership: how to open the file and word a failed open, the console's
-/// filter and colouring, the project's target on the announcement, and — most
+/// filter, the project's target on the announcement, and — most
 /// importantly — how long the returned [`WorkerGuard`] lives. girpr keeps it in
 /// a process-global slot that every exit path drains; the tools keep it in a
 /// guard that drops or is finished at the end of the run.
@@ -309,12 +349,18 @@ where
     FW: std::io::Write + Send + 'static,
     Open: FnMut(&Path) -> Option<FW>,
 {
-    let console_layer = fmt::layer().with_writer(console.writer).with_target(true);
-    let console_layer = match console.ansi {
-        Some(ansi) => console_layer.with_ansi(ansi),
-        None => console_layer,
-    }
-    .with_filter(console.filter);
+    // The console formatter always emits ANSI styles; whether they reach
+    // the sink is the writer's adaptation (production: anstream, built by
+    // `install_subscriber`; tests: the raw buffer they passed). Its field
+    // formatter is `ConsoleFields`, a
+    // type distinct from the file layer's, so span fields are rendered per
+    // layer — see the `passthrough_fields` rationale above.
+    let console_layer = fmt::layer()
+        .with_writer(console.writer)
+        .with_ansi(true)
+        .with_target(true)
+        .fmt_fields(ConsoleFields)
+        .with_filter(console.filter);
 
     let file = plan.file_path().and_then(&mut open_file);
     let mut worker = None;
@@ -329,6 +375,7 @@ where
                 .with_writer(nb)
                 .with_ansi(false)
                 .with_target(true)
+                .fmt_fields(FileFields)
                 .with_filter(filter)
                 .boxed(),
             #[cfg(feature = "json")]
@@ -355,19 +402,17 @@ where
 /// The choices in a subscriber installation that are a program's own.
 ///
 /// Everything here is spelled out by the caller because it is part of that
-/// program's stderr and file bytes: the prefix on environment warnings, the
-/// console's colouring, any directives the program pins between `RUST_LOG`
-/// and its own level, the file layer's format and span fields, the wording
-/// of a failed file open, and whether a file that could not be opened is
-/// cleared from the returned plan. The guard's ownership is deliberately not
-/// here: [`install_subscriber`] hands the guard back and each program
-/// decides how long it lives.
+/// program's stderr and file bytes: the prefix on environment warnings, any
+/// directives the program pins between `RUST_LOG` and its own level, the
+/// file layer's format and span fields, the wording of a failed file open,
+/// and whether a file that could not be opened is cleared from the returned
+/// plan. Console colouring is deliberately not here: it is the production
+/// console writer's adaptation, not a program's policy. The guard's
+/// ownership is deliberately not here either: [`install_subscriber`] hands
+/// the guard back and each program decides how long it lives.
 pub struct InstallSpec<'a, F> {
     /// The prefix on each environment warning (`WARN`, or a tool's own name).
     pub env_warning_prefix: &'a str,
-    /// Whether the console layer uses ANSI escapes; `None` leaves the
-    /// formatter's own default (including `NO_COLOR`) in place.
-    pub console_ansi: Option<bool>,
     /// Extra console directives pinned ahead of the project's own, which
     /// [`install_subscriber`] always appends last.
     pub extra_console_directives: &'a [&'a str],
@@ -404,26 +449,58 @@ pub struct InstalledLog {
     pub console_filter_text: String,
 }
 
+/// The production console writer: stderr behind `anstream`'s adapting
+/// stream, built once per install so its choice is captured then.
+///
+/// Whether formatter ANSI reaches the terminal is `AutoStream`'s decision —
+/// tty, `TERM`, `NO_COLOR`/`CLICOLOR*`, and on Windows VT enablement with a
+/// wincon-API fallback — the same adaptation clap's own output goes through.
+/// Nothing in this workspace hand-checks a terminal. `Mutex` is the
+/// `MakeWriter` (it locks per event), which keeps the one adapting stream
+/// behind the layer's `Send + Sync` bound.
+fn auto_console_writer() -> Mutex<anstream::AutoStream<std::io::Stderr>> {
+    Mutex::new(anstream::AutoStream::auto(std::io::stderr()))
+}
+
 /// Run one program's log installation up to the guard: read its
 /// environment, resolve its plan, build and install the subscriber.
 ///
 /// This is the sequence the three programs used to re-assemble by hand —
 /// environment warnings, plan resolution, the layer stack and the guarded
 /// install. What differs between programs is policy, and it all arrives
-/// through `spec` (plus the console writer): the warning prefix and
-/// wording, the console colouring and extra directives, the file format,
-/// and whether an unopened file is cleared from the plan. Two steps stay
-/// with the caller. The guard is returned in [`InstalledLog`] because how
-/// long it lives is each program's own: the repair binary registers an
-/// accepted install's guard in its process-global slot, and the tools fold
-/// theirs into the guard struct they hold for the run. And the log-file
-/// announcement stays the caller's one macro line, because its target must
-/// be the caller's constant `module_path!()` — see `crate::announce_log_file!`.
+/// through `spec`: the warning prefix and wording, the extra directives,
+/// the file format, and whether an unopened file is cleared from the plan.
+/// The console is stderr through [`auto_console_writer`]'s adapting stream;
+/// no program chooses colouring. Two steps stay with the caller. The guard
+/// is returned in [`InstalledLog`] because how long it lives is each
+/// program's own: the repair binary registers an accepted install's guard
+/// in its process-global slot, and the tools fold theirs into the guard
+/// struct they hold for the run. And the log-file announcement stays the
+/// caller's one macro line, because its target must be the caller's
+/// constant `module_path!()` — see `crate::announce_log_file!`.
 ///
 /// Nothing here fails a run: a file that cannot be opened is warned about
 /// on `warnings` and leaves a console-only stack, and a rejected install is
 /// reported the same way.
-pub fn install_subscriber<W, F>(
+pub fn install_subscriber<F>(
+    warnings: &mut dyn Write,
+    project: &'static str,
+    options: LogOptions,
+    spec: InstallSpec<'_, F>,
+) -> InstalledLog
+where
+    F: Fn(&Path, &std::io::Error) -> String,
+{
+    install_subscriber_with(warnings, project, options, auto_console_writer(), spec)
+}
+
+/// [`install_subscriber`]'s mechanics with the console writer explicit.
+///
+/// The production entry above fixes the writer to the adapting stderr
+/// stream; this core exists so this crate's own tests can drive the same
+/// sequence against a capture buffer — including the rejected-second-install
+/// path, which a process-wide install against real stderr could not observe.
+fn install_subscriber_with<W, F>(
     warnings: &mut dyn Write,
     project: &'static str,
     options: LogOptions,
@@ -436,7 +513,6 @@ where
 {
     let InstallSpec {
         env_warning_prefix,
-        console_ansi,
         extra_console_directives,
         format,
         span_fields,
@@ -463,7 +539,6 @@ where
         ConsoleSpec {
             writer: console_writer,
             filter: console_filter,
-            ansi: console_ansi,
         },
         format,
         span_fields,
@@ -577,7 +652,6 @@ mod tests {
             ConsoleSpec {
                 writer: console.clone(),
                 filter: plan.console_filter(),
-                ansi: Some(false),
             },
             FileFormat::Text,
             SpanFields::NONE,
@@ -615,7 +689,6 @@ mod tests {
             ConsoleSpec {
                 writer: console.clone(),
                 filter: plan.console_filter(),
-                ansi: Some(false),
             },
             FileFormat::Text,
             SpanFields::NONE,
@@ -666,7 +739,6 @@ mod tests {
             ConsoleSpec {
                 writer: SharedBytes::default(),
                 filter: plan.console_filter(),
-                ansi: Some(false),
             },
             FileFormat::Text,
             SpanFields::NONE,
@@ -681,6 +753,74 @@ mod tests {
         assert!(
             body.contains("INFO girpr::logging: log file:"),
             "the text layer keeps the target: {body}"
+        );
+    }
+
+    /// The text file layer never inherits the console's span-field styling.
+    ///
+    /// Span fields are rendered once at span creation, under the creating
+    /// layer's ANSI setting, and cached by field-formatter type. With the
+    /// console emitting ANSI (its formatter always does; production sinks
+    /// adapt at the writer) and both layers sharing `DefaultFields`, the
+    /// file's in-span lines carried the console's italic field names and
+    /// dimmed `=` despite the file layer's `with_ansi(false)`. The layers'
+    /// distinct field-formatter types (`ConsoleFields`/`FileFields`) keep
+    /// separate caches, so this file line is plain while the console line
+    /// for the same event is styled — the separation under test.
+    #[test]
+    fn the_text_file_layer_never_inherits_console_span_styling() {
+        let dir = scratch_dir("span-fields");
+        let path = dir.path().join("run.log");
+        let plan = crate::LogPlan::resolve(
+            "girpr",
+            crate::LogOptions {
+                log_file: Some(path.clone()),
+                ..Default::default()
+            },
+            crate::EnvOptions::default(),
+        );
+        let console = SharedBytes::default();
+        let (subscriber, worker) = subscriber_for(
+            &plan,
+            ConsoleSpec {
+                writer: console.clone(),
+                filter: plan.console_filter(),
+            },
+            FileFormat::Text,
+            SpanFields::NONE,
+            |p| open_log_file(p).ok(),
+        );
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::info!(target: "girpr::repair::jobs", "outside event");
+            let span = tracing::info_span!(
+                target: "girpr::repair::jobs",
+                "file",
+                seq = 1,
+                total = 3,
+                path = "x.blk",
+            );
+            let _entered = span.enter();
+            tracing::info!(target: "girpr::repair::jobs", field = 42, "inside event");
+        });
+        drop(worker.expect("the opened file owns a guard"));
+
+        let body = std::fs::read(&path).expect("the file was written");
+        assert!(
+            !body.contains(&0x1b),
+            "no ESC byte reaches the file layer: {}",
+            String::from_utf8_lossy(&body)
+        );
+        let body = String::from_utf8(body).expect("the file is utf-8");
+        assert!(
+            body.contains("file{seq=1 total=3 path=\"x.blk\"}:"),
+            "the file keeps the span fields, unstyled: {body}"
+        );
+
+        let snapshot = console.snapshot();
+        let heard = String::from_utf8_lossy(&snapshot);
+        assert!(
+            heard.contains("\u{1b}[3mseq"),
+            "the console capture proves its styling was active: {heard:?}"
         );
     }
 
@@ -704,7 +844,6 @@ mod tests {
             ConsoleSpec {
                 writer: SharedBytes::default(),
                 filter: plan.console_filter(),
-                ansi: Some(false),
             },
             FileFormat::Json,
             SpanFields::ALL,
@@ -906,7 +1045,7 @@ mod tests {
         // announcement (under the caller's target) says there is none.
         let console = SharedBytes::default();
         let mut warnings = Vec::new();
-        let installed = install_subscriber(
+        let installed = install_subscriber_with(
             &mut warnings,
             "girpr",
             crate::LogOptions {
@@ -918,7 +1057,6 @@ mod tests {
             console.clone(),
             InstallSpec {
                 env_warning_prefix: "WARN",
-                console_ansi: Some(false),
                 extra_console_directives: &[],
                 format: FileFormat::Text,
                 span_fields: SpanFields::NONE,
@@ -963,7 +1101,7 @@ mod tests {
         // console directive pinned ahead of its own level. The subscriber
         // is already installed, so this call is rejected and says so.
         let mut warnings = Vec::new();
-        let rejected = install_subscriber(
+        let rejected = install_subscriber_with(
             &mut warnings,
             "girsync",
             crate::LogOptions {
@@ -975,7 +1113,6 @@ mod tests {
             SharedBytes::default(),
             InstallSpec {
                 env_warning_prefix: "WARN",
-                console_ansi: Some(false),
                 extra_console_directives: &["redb=warn"],
                 format: FileFormat::Text,
                 span_fields: SpanFields::NONE,
@@ -1019,7 +1156,7 @@ mod tests {
         // caller decides how long it lives.
         let opened_path = dir.path().join("run.log");
         let mut warnings = Vec::new();
-        let rejected_open = install_subscriber(
+        let rejected_open = install_subscriber_with(
             &mut warnings,
             "girpr",
             crate::LogOptions {
@@ -1031,7 +1168,6 @@ mod tests {
             SharedBytes::default(),
             InstallSpec {
                 env_warning_prefix: "WARN",
-                console_ansi: Some(false),
                 extra_console_directives: &[],
                 format: FileFormat::Text,
                 span_fields: SpanFields::NONE,

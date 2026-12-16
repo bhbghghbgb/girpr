@@ -41,6 +41,12 @@ tempfile = { workspace = true }
 
 [dependencies]
 girpr-time = { path = "../time" }
+# The console sink's colour adaptation, decided at the stream layer: whether
+# formatter ANSI reaches stderr (tty, `TERM`, `NO_COLOR`/`CLICOLOR*`, and on
+# Windows VT enablement or the wincon fallback) is `AutoStream`'s question,
+# not this crate's — the same stream layer clap writes through. Default
+# features (`auto`, `wincon`) are the detection.
+anstream = { workspace = true }
 # For building the console's filter from `--log-level` or `RUST_LOG`, for the
 # one place a broken spec is turned into a warning, and for the `info!` that
 # announces where the log file went.

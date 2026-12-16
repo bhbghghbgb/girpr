@@ -57,6 +57,7 @@ edition = "2024"
 # form valid for tooling (e.g. `cargo outdated`) that does not accept a member
 # overriding `default-features` on a plain version inheritance.
 anyhow = "1.0.105"
+anstream = "1.0.1"
 assert_cmd = "2.2.2"
 axum = { version = "0.8.9", default-features = false }
 base64 = "0.23.1"

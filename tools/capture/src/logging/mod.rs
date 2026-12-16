@@ -83,12 +83,13 @@ pub fn init(
 ) -> LogGuard {
     // The shared installation reads the environment, resolves the plan,
     // builds the stack and installs it. What stays capture's is in the
-    // spec: colour only when stderr is a terminal, and the `gircap:`
-    // wording when a file cannot be opened (the capture itself is the
-    // thing that was asked for, so a lost narration is a lesser harm than
-    // a failed run), with the plan keeping the name of the file it asked
-    // for. Both warnings happen before a subscriber exists, so they are
-    // raw stderr writes.
+    // spec: the `gircap:` wording when a file cannot be opened (the
+    // capture itself is the thing that was asked for, so a lost narration
+    // is a lesser harm than a failed run), with the plan keeping the name
+    // of the file it asked for. Console colouring is not spelled out here:
+    // the shared installation's adapting stderr writer shows colour
+    // exactly when the terminal can. Both warnings happen before a
+    // subscriber exists, so they are raw stderr writes.
     let girpr_log::install::InstalledLog {
         plan,
         guard,
@@ -103,10 +104,8 @@ pub fn init(
             log_file: log_file.map(Path::to_path_buf),
             no_log_file,
         },
-        std::io::stderr,
         InstallSpec {
             env_warning_prefix: "gircap:",
-            console_ansi: Some(std::io::IsTerminal::is_terminal(&std::io::stderr())),
             extra_console_directives: &[],
             format: FileFormat::Json,
             span_fields: SpanFields::ALL,

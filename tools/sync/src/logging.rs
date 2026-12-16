@@ -113,11 +113,13 @@ pub fn init_tracing(
 ) -> LogGuard {
     // The shared installation reads the environment, resolves the plan,
     // builds the stack and installs it. What stays this tool's is in the
-    // spec: an always-coloured console, redb pinned quiet ahead of the
-    // program's own directive, the JSON file layer, and the WARN wording
-    // when a file cannot be opened. The start event below is this tool's
-    // own. (`subscriber_for` below remains the scoped seam for in-process
-    // callers; this is the installing path.)
+    // spec: redb pinned quiet ahead of the program's own directive, the
+    // JSON file layer, and the WARN wording when a file cannot be opened.
+    // Console colouring is not spelled out here: the shared installation's
+    // adapting stderr writer shows colour exactly when the terminal can.
+    // The start event below is this tool's own. (`subscriber_for` below
+    // remains the scoped seam for in-process callers; this is the
+    // installing path.)
     let girpr_log::install::InstalledLog { plan, guard, .. } =
         girpr_log::install::install_subscriber(
             &mut std::io::stderr(),
@@ -128,10 +130,8 @@ pub fn init_tracing(
                 log_file: log_file.map(Path::to_path_buf),
                 no_log_file,
             },
-            std::io::stderr,
             InstallSpec {
                 env_warning_prefix: "WARN",
-                console_ansi: Some(true),
                 extra_console_directives: &[REDB_QUIET_DIRECTIVE],
                 format: FileFormat::Json,
                 span_fields: SpanFields::ALL,
@@ -170,10 +170,13 @@ pub fn init_tracing(
 /// `tracing::subscriber::with_default`. The installing path
 /// ([`init_tracing`]) spells the same choices in its own spec instead —
 /// this tool's console filter (from the shared `REDB_QUIET_DIRECTIVE`
-/// here), the JSON format, the always-coloured console and its file-open
-/// warning — so the two spellings must be kept in step by hand. The stack
-/// itself is shared with the other two programs; this wrapper supplies
-/// only this tool's console filter and its file-open warning.
+/// here), the JSON format and its file-open warning — so the two spellings
+/// must be kept in step by hand. The one difference is the sink: this seam
+/// writes raw to the caller's buffer (its colours are the caller's to
+/// adapt or strip), while the installing path writes to the shared
+/// installation's adapting stderr stream. The stack itself is shared with
+/// the other two programs; this wrapper supplies only this tool's console
+/// filter and its file-open warning.
 ///
 /// The returned [`WorkerGuard`] keeps the non-blocking file writer's queue
 /// alive. It is returned separately from the subscriber so the caller can make
@@ -199,7 +202,6 @@ where
         ConsoleSpec {
             writer: console_writer,
             filter: console_filter,
-            ansi: Some(true),
         },
         FileFormat::Json,
         SpanFields::ALL,

@@ -119,9 +119,10 @@ fn init_tracing_with(
     // The shared installation reads the environment, resolves the plan,
     // builds the stack and installs it. What stays this binary's is in the
     // spec: its text file format, its warning wording (written to the
-    // injectable sink), ANSI left to the formatter's own default, which
-    // honours NO_COLOR, and clearing a file that could not be opened from
-    // the plan, so neither announcement below names it. Guard ownership is
+    // injectable sink), and clearing a file that could not be opened from
+    // the plan, so neither announcement below names it. Console colouring
+    // is not spelled out here at all: the shared installation's adapting
+    // stderr writer decides what the terminal can show. Guard ownership is
     // the other caller-side piece: only an accepted install's guard is
     // registered here, because a rejected layer never receives an event,
     // so retaining its guard would keep a worker alive for a file that has
@@ -140,10 +141,8 @@ fn init_tracing_with(
             log_file: log_file.map(Path::to_path_buf),
             no_log_file,
         },
-        std::io::stderr,
         InstallSpec {
             env_warning_prefix: "WARN",
-            console_ansi: None,
             extra_console_directives: &[],
             format: FileFormat::Text,
             span_fields: SpanFields::NONE,
