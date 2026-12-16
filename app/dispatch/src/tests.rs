@@ -51,6 +51,11 @@ const FIXTURE_DOC: &str =
 const TEST_KEY_PEM: &str =
     include_str!("../../../tests/fixtures/persistent_inputs/samples/fixtures/test_key.pem");
 const TEST_KEY_XML: &str = include_str!("test_key.xml");
+/// The fixture dispatcher key re-encrypted Starward-style (PBES2 /
+/// PBKDF2-HMAC-SHA256 / AES-256-CBC, password `aaaabbbbccccdddd`) so the
+/// Starward candidate tests run fully offline on a tiny hand-rolled JSON.
+const STARWARD_TEST_KEY_PEM: &str = include_str!("test_key_starward.pem");
+const STARWARD_FIXTURE_PASSWORD: &str = "aaaabbbbccccdddd";
 const DISPATCH_RESPONSE: &str = include_str!(
     "../../../tests/fixtures/persistent_inputs/samples/fixtures/dispatch_response.json"
 );
@@ -175,7 +180,28 @@ fn config_json_with_seed(biz: Region, master: &PrivateKey, seed: &str) -> Vec<u8
     config_json_full(biz, master, exe, seed)
 }
 
+/// [`config_json`] with a caller-chosen live seed and dispatcher key XML,
+/// for the case where the Collapse key itself is unusable and the
+/// Starward key tier must serve.
+fn config_json_with_key(biz: Region, master: &PrivateKey, seed: &str, key_xml: &str) -> Vec<u8> {
+    let exe = match biz {
+        Region::Hk4eGlobal => "GenshinImpact.exe",
+        Region::Hk4eCn | Region::Hk4eBilibili => "YuanShen.exe",
+    };
+    config_json_full_key(biz, master, exe, seed, key_xml)
+}
+
 fn config_json_full(biz: Region, master: &PrivateKey, exe: &str, seed: &str) -> Vec<u8> {
+    config_json_full_key(biz, master, exe, seed, TEST_KEY_XML)
+}
+
+fn config_json_full_key(
+    biz: Region,
+    master: &PrivateKey,
+    exe: &str,
+    seed: &str,
+    key_xml: &str,
+) -> Vec<u8> {
     let (profile, template, channel, sub_channel) = match biz {
         Region::Hk4eGlobal => ("GIGlb", template_for(Region::Hk4eGlobal), 1u64, 0u64),
         Region::Hk4eCn => ("GICN", template_for(Region::Hk4eCn), 1, 1),
@@ -186,7 +212,7 @@ fn config_json_full(biz: Region, master: &PrivateKey, exe: &str, seed: &str) -> 
         "GameDispatchURL": wrap_plain(template.as_bytes()),
         "ProtoDispatchKey": wrap_plain(seed.as_bytes()),
         "DispatcherKeyBitLength": 256,
-        "DispatcherKey": wrap_encrypted(TEST_KEY_XML.as_bytes(), master, 128),
+        "DispatcherKey": wrap_encrypted(key_xml.as_bytes(), master, 128),
         "ChannelID": channel,
         "SubChannelID": sub_channel,
         "GameExecutableName": exe,
@@ -852,6 +878,9 @@ fn pinned_seed_accepts_only_well_formed_version_shapes() {
         (Region::Hk4eGlobal, "007.00.0", "d9f572e5464f160f"),
         (Region::Hk4eCn, "7.2.9", "e17f04ce947d859a"),
         (Region::Hk4eBilibili, "7.2.0", "e17f04ce947d859a"),
+        (Region::Hk4eGlobal, "7.3.0", "bb36a1dffbb75756"),
+        (Region::Hk4eCn, "7.3.1", "84d849f9e107a4a9"),
+        (Region::Hk4eBilibili, "7.3.0", "84d849f9e107a4a9"),
     ] {
         assert_eq!(
             pinned_seed(biz, version).expect("pinned seed"),
@@ -862,6 +891,7 @@ fn pinned_seed_accepts_only_well_formed_version_shapes() {
             crate::minor_version(version),
             Some(match seed {
                 "d9f572e5464f160f" => (7, 0),
+                "bb36a1dffbb75756" | "84d849f9e107a4a9" => (7, 3),
                 _ => (7, 2),
             }),
             "{version} must mean the same minor to both parsers"
@@ -911,7 +941,7 @@ fn pinned_seed_accepts_only_well_formed_version_shapes() {
     // Well-formed but uncovered versions have no shortcut entry: the
     // lookup itself errors, and the load path falls back to the live seed
     // (covered by the fallback tests below) instead of failing the run.
-    for version in ["8.1.0", "07.03.00", "7.1.0"] {
+    for version in ["8.1.0", "07.04.00", "7.1.0"] {
         assert!(
             pinned_seed(Region::Hk4eGlobal, version).is_err(),
             "{version}"
@@ -925,25 +955,71 @@ fn load_keys_with_live_seed(
     live_seed: &str,
     version: &str,
 ) -> crate::Result<crate::DispatcherKeys> {
+    load_keys_custom(Region::Hk4eGlobal, version, None, |master| {
+        config_json_with_seed(Region::Hk4eGlobal, master, live_seed)
+    })
+}
+
+/// Load dispatch keys with a caller-built preset config and an optional
+/// Starward body (`None` leaves the URL unmapped, so the best-effort
+/// fetch fails exactly as a transport error would).
+fn load_keys_custom<F: Fn(&PrivateKey) -> Vec<u8>>(
+    biz: Region,
+    version: &str,
+    starward_body: Option<Vec<u8>>,
+    config_for: F,
+) -> crate::Result<crate::DispatcherKeys> {
     let master = synthetic_master();
+    let config_file = match biz {
+        Region::Hk4eGlobal => "config_GIGlb.json",
+        Region::Hk4eCn => "config_GICN.json",
+        Region::Hk4eBilibili => "config_GICNBilibili.json",
+    };
     let mut urls = HashMap::new();
     urls.insert(crate::metadata::MASTER_URL.to_owned(), master_json(&master));
     urls.insert(crate::metadata::STAMP_URL.to_owned(), stamp_json());
     urls.insert(
-        format!("{}/config_GIGlb.json", crate::metadata::METADATA_BASE),
-        config_json_with_seed(Region::Hk4eGlobal, &master, live_seed),
+        format!("{}/{config_file}", crate::metadata::METADATA_BASE),
+        config_for(&master),
     );
-    load_dispatch_keys_with_pin(Region::Hk4eGlobal, version, &MemoryFetcher(urls), false)
+    if let Some(body) = starward_body {
+        urls.insert(crate::metadata::STARWARD_URL.to_owned(), body);
+    }
+    load_dispatch_keys_with_pin(biz, version, &MemoryFetcher(urls), false)
+}
+
+/// A tiny hand-rolled Starward cutscene file: only the `dispatch` map
+/// matters here. Entries are `(map key, dispatchSeed, dispatcherKey PEM)`.
+fn starward_json(entries: &[(&str, &str, &str)]) -> Vec<u8> {
+    let mut dispatch = serde_json::Map::new();
+    for (key, seed, pem) in entries {
+        dispatch.insert(
+            (*key).to_owned(),
+            json!({"version": *key, "dispatchSeed": seed, "dispatcherKey": pem}),
+        );
+    }
+    serde_json::to_vec(&json!({"language": "en-us", "dispatch": dispatch})).expect("starward json")
+}
+
+fn candidate_sources(keys: &crate::DispatcherKeys) -> Vec<(&'static str, &str)> {
+    keys.seed_candidates
+        .iter()
+        .map(|c| (c.source, c.seed.as_str()))
+        .collect()
 }
 
 #[test]
 fn unpinned_version_falls_back_to_the_live_seed() {
-    // Regression for the 7.3.0 roll: no pinned entry for (global, 7.3),
-    // so the live Collapse seed is used directly instead of erroring
-    // with "no pinned dispatcher seed".
-    let keys = load_keys_with_live_seed("0123456789abcde0", "7.3.0").expect("live fallback");
+    // Regression for a version roll (the 7.3.0 incident): no pinned entry
+    // for (global, 7.4), so the live Collapse seed is used directly
+    // instead of erroring with "no pinned dispatcher seed".
+    let keys = load_keys_with_live_seed("0123456789abcde0", "7.4.0").expect("live fallback");
     assert_eq!(keys.seed, "0123456789abcde0");
     assert_eq!(keys.live_seed, "0123456789abcde0");
+    assert_eq!(
+        candidate_sources(&keys),
+        vec![(crate::SOURCE_COLLAPSE, "0123456789abcde0")]
+    );
 }
 
 #[test]
@@ -954,6 +1030,150 @@ fn pinned_mismatch_keeps_the_pinned_primary_and_the_live_fallback() {
     let keys = load_keys_with_live_seed("aaaabbbbccccdddd", "7.2.0").expect("pinned primary");
     assert_eq!(keys.seed, "018bc9560abc707f");
     assert_eq!(keys.live_seed, "aaaabbbbccccdddd");
+    assert_eq!(
+        candidate_sources(&keys),
+        vec![
+            (crate::SOURCE_PINNED, "018bc9560abc707f"),
+            (crate::SOURCE_COLLAPSE, "aaaabbbbccccdddd"),
+        ]
+    );
+}
+
+#[test]
+fn encrypted_pem_fixture_decrypts_to_the_fixture_key() {
+    let key =
+        crate::rsa_key_from_encrypted_pkcs8_pem(STARWARD_TEST_KEY_PEM, STARWARD_FIXTURE_PASSWORD)
+            .expect("starward fixture decrypts");
+    let fingerprint = |k: &PrivateKey| sha256_hex(k.to_pkcs1_der().expect("pkcs1 der").as_bytes());
+    assert_eq!(fingerprint(&key), fingerprint(&fixture_key()));
+    assert!(
+        crate::rsa_key_from_encrypted_pkcs8_pem(STARWARD_TEST_KEY_PEM, "wrongpassword").is_err(),
+        "wrong password must not decrypt"
+    );
+}
+
+#[test]
+fn starward_seed_is_the_third_tier_when_unpinned() {
+    // Roll-shaped load: no pinned entry, Collapse seed stale, Starward has
+    // the current seed. Candidates run Collapse -> Starward; the Starward
+    // key is the same material as Collapse's, so dedup leaves it out.
+    let starward = starward_json(&[(
+        "OSRELWin7.4.0",
+        STARWARD_FIXTURE_PASSWORD,
+        STARWARD_TEST_KEY_PEM,
+    )]);
+    let keys = load_keys_custom(Region::Hk4eGlobal, "7.4.0", Some(starward), |master| {
+        config_json_with_seed(Region::Hk4eGlobal, master, "0123456789abcde0")
+    })
+    .expect("starward tier load");
+    assert_eq!(
+        candidate_sources(&keys),
+        vec![
+            (crate::SOURCE_COLLAPSE, "0123456789abcde0"),
+            (crate::SOURCE_STARWARD, STARWARD_FIXTURE_PASSWORD),
+        ]
+    );
+    assert_eq!(keys.key_candidates.len(), 1);
+    assert_eq!(keys.key_candidates[0].source, crate::SOURCE_COLLAPSE);
+}
+
+#[test]
+fn starward_key_serves_when_the_collapse_key_is_unusable() {
+    // Pinned == live seed, so only the broken Collapse key can trigger
+    // the Starward fetch; its decrypted key becomes the sole candidate.
+    let starward = starward_json(&[(
+        "OSRELWin7.2.0",
+        STARWARD_FIXTURE_PASSWORD,
+        STARWARD_TEST_KEY_PEM,
+    )]);
+    let keys = load_keys_custom(Region::Hk4eGlobal, "7.2.0", Some(starward), |master| {
+        config_json_with_key(
+            Region::Hk4eGlobal,
+            master,
+            "018bc9560abc707f",
+            "<RSAKeyValue><Modulus>AA==</Modulus></RSAKeyValue>",
+        )
+    })
+    .expect("starward key load");
+    assert_eq!(keys.key_candidates.len(), 1);
+    assert_eq!(keys.key_candidates[0].source, crate::SOURCE_STARWARD);
+    assert_eq!(keys.key_candidates[0].block_bytes, 256);
+    let fingerprint = |k: &PrivateKey| sha256_hex(k.to_pkcs1_der().expect("pkcs1 der").as_bytes());
+    assert_eq!(
+        fingerprint(&keys.key_candidates[0].key),
+        fingerprint(&fixture_key())
+    );
+    // The Starward seed rides along as a distinct later candidate.
+    assert_eq!(
+        candidate_sources(&keys),
+        vec![
+            (crate::SOURCE_PINNED, "018bc9560abc707f"),
+            (crate::SOURCE_STARWARD, STARWARD_FIXTURE_PASSWORD),
+        ]
+    );
+}
+
+#[test]
+fn starward_failures_degrade_to_the_collapse_tiers() {
+    // Malformed JSON, an empty dispatch map, a wrong-version entry and a
+    // non-hex seed must each leave the pinned -> Collapse order untouched.
+    let cases: Vec<(&str, Vec<u8>)> = vec![
+        ("malformed json", b"not json".to_vec()),
+        ("empty dispatch", starward_json(&[])),
+        (
+            "wrong version entry",
+            starward_json(&[(
+                "OSRELWin7.9.0",
+                STARWARD_FIXTURE_PASSWORD,
+                STARWARD_TEST_KEY_PEM,
+            )]),
+        ),
+        (
+            "non-hex seed",
+            starward_json(&[("OSRELWin7.2.0", "not-hex-seed!", STARWARD_TEST_KEY_PEM)]),
+        ),
+    ];
+    for (name, body) in cases {
+        let keys = load_keys_custom(Region::Hk4eGlobal, "7.2.0", Some(body), |master| {
+            config_json_with_seed(Region::Hk4eGlobal, master, "aaaabbbbccccdddd")
+        })
+        .unwrap_or_else(|e| panic!("{name}: load must not fail: {e:?}"));
+        assert_eq!(
+            candidate_sources(&keys),
+            vec![
+                (crate::SOURCE_PINNED, "018bc9560abc707f"),
+                (crate::SOURCE_COLLAPSE, "aaaabbbbccccdddd"),
+            ],
+            "{name}"
+        );
+        assert_eq!(
+            keys.key_candidates[0].source,
+            crate::SOURCE_COLLAPSE,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn bilibili_hits_the_cn_starward_entry() {
+    // Starward has no Bilibili entry; the shared CNRELWin query-version
+    // key must hit the CN entry while girpr keeps its per-biz host.
+    let starward = starward_json(&[(
+        "CNRELWin7.4.0",
+        STARWARD_FIXTURE_PASSWORD,
+        STARWARD_TEST_KEY_PEM,
+    )]);
+    let keys = load_keys_custom(Region::Hk4eBilibili, "7.4.0", Some(starward), |master| {
+        config_json_with_seed(Region::Hk4eBilibili, master, "0123456789abcde0")
+    })
+    .expect("bilibili starward load");
+    assert_eq!(
+        candidate_sources(&keys),
+        vec![
+            (crate::SOURCE_COLLAPSE, "0123456789abcde0"),
+            (crate::SOURCE_STARWARD, STARWARD_FIXTURE_PASSWORD),
+        ]
+    );
 }
 
 #[test]
@@ -1197,6 +1417,68 @@ fn synthetic_query_seeds(
         &revision,
         false,
     )
+}
+
+/// Full query where both the pinned seed and the live Collapse seed draw
+/// the server's error stub, and only the Starward seed (third tier, key
+/// deduplicated against Collapse's) serves region data.
+fn synthetic_query_starward_seed() -> crate::Result<crate::DispatchInfo> {
+    let master = synthetic_master();
+    let live_seed = "0123456789abcde0";
+    let config = config_json_with_seed(Region::Hk4eGlobal, &master, live_seed);
+    let stub = encrypted_envelope(&[0x08, 0x01]);
+    let url_for = |seed: &str| {
+        build_dispatcher_url(
+            template_for(Region::Hk4eGlobal),
+            "osusadispatch",
+            "OSRELWin7.2.0",
+            seed,
+        )
+        .expect("dispatch URL")
+    };
+    let base_revision_url = "https://mock.girpr.test/client_game_res/test/output_99000001_aabbccddeeff/client/StandaloneWindows64/base_revision";
+    let mut urls = HashMap::new();
+    urls.insert(crate::metadata::MASTER_URL.to_owned(), master_json(&master));
+    urls.insert(crate::metadata::STAMP_URL.to_owned(), stamp_json());
+    urls.insert(
+        format!("{}/config_GIGlb.json", crate::metadata::METADATA_BASE),
+        config,
+    );
+    urls.insert(
+        crate::metadata::STARWARD_URL.to_owned(),
+        starward_json(&[(
+            "OSRELWin7.2.0",
+            STARWARD_FIXTURE_PASSWORD,
+            STARWARD_TEST_KEY_PEM,
+        )]),
+    );
+    urls.insert(url_for("018bc9560abc707f"), stub.clone());
+    urls.insert(url_for(live_seed), stub);
+    urls.insert(
+        url_for(STARWARD_FIXTURE_PASSWORD),
+        encrypted_envelope(&synthetic_protobuf()),
+    );
+    let fetcher = MemoryFetcher(urls);
+    let revision = |url: &str| -> crate::Result<String> {
+        assert_eq!(url, base_revision_url);
+        Ok("99000004 aabbccdd\n".to_owned())
+    };
+    crate::query_dispatch_with_master_pin(
+        DispatchQuery {
+            biz: Region::Hk4eGlobal,
+            latest: "7.2.0",
+        },
+        &fetcher,
+        &revision,
+        false,
+    )
+}
+
+#[test]
+fn starward_seed_rescues_when_pinned_and_collapse_seeds_stub() {
+    let info = synthetic_query_starward_seed().expect("starward-tier dispatch info");
+    assert_eq!(info.codename, "hk4e_global");
+    assert_eq!(info.res_revision, 99_000_001);
 }
 
 #[test]

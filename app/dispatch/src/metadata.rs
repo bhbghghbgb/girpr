@@ -10,13 +10,19 @@
 use crate::crypto::decode_base64;
 use crate::dispatch::{BytesFetcher, parse_numeric_component};
 use crate::url::{
-    channel_id, channel_prefix, dispatch_host, region_id, sub_channel_id, template_for,
+    channel_id, channel_prefix, dispatch_host, query_version, region_id, sub_channel_id,
+    template_for,
 };
 use crate::{DispatchError, Result};
 use brotli::Decompressor;
 use girpr_digest::sha256_hex;
 use girpr_model::Region;
-use rsa::{BoxedUint, PrivateKey, pkcs1::DecodeRsaPrivateKey};
+use rsa::{
+    BoxedUint, PrivateKey,
+    pkcs1::{DecodeRsaPrivateKey, EncodeRsaPrivateKey},
+    pkcs8::DecodePrivateKey,
+    traits::PublicKeyParts,
+};
 use serde_json::Value;
 use std::io::Read;
 
@@ -24,6 +30,24 @@ use std::io::Read;
 pub const METADATA_BASE: &str = "https://raw.githubusercontent.com/CollapseLauncher/CollapseLauncher-ReleaseRepo/main/metadata/v3/stable";
 pub const MASTER_URL: &str = "https://raw.githubusercontent.com/CollapseLauncher/CollapseLauncher-ReleaseRepo/main/metadata/v3/stable/config_master.json";
 pub const STAMP_URL: &str = "https://raw.githubusercontent.com/CollapseLauncher/CollapseLauncher-ReleaseRepo/main/metadata/v3/stable/stamp.json";
+
+/// Starward's static cutscene collection (second piggyback source). Its
+/// per-version `dispatch` map carries the current `dispatchSeed` and an
+/// encrypted-PEM `dispatcherKey` for each region+version — the same seed/
+/// key material Collapse serves, published through a different pipeline
+/// (Starward ships it because its cutscene features query the dispatcher
+/// for `Persistent` patching). Language is pinned to `en-us`: the
+/// `dispatch` section is identical across languages (only the cutscene
+/// list is localized), and `en-us` avoids depending on the caller's locale.
+pub const STARWARD_URL: &str =
+    "https://starward-static.scighost.com/game-assets/genshin/cutscene/cutscene.en-us.json";
+
+/// Source labels carried by [`SeedCandidate`]s and [`KeyCandidate`]s, so a
+/// fallback log line (and a future source) names where a candidate came
+/// from without coupling the retry loop to any one publisher.
+pub const SOURCE_PINNED: &str = "pinned";
+pub const SOURCE_COLLAPSE: &str = "collapse";
+pub const SOURCE_STARWARD: &str = "starward";
 
 /// `DataCooker`'s "Collapse-magic" signature, as a signed little-endian i64.
 pub const MAGIC_SIGNATURE: i64 = 7310310183885631299;
@@ -367,6 +391,17 @@ pub fn rsa_key_from_xml(xml: &str) -> Result<PrivateKey> {
     Ok(key)
 }
 
+/// Load an RSA private key from a password-encrypted PKCS#8 PEM — the
+/// shape Starward ships as `dispatcherKey` (PBES2 with
+/// PBKDF2-HMAC-SHA256 + AES-256-CBC, password = the entry's
+/// `dispatchSeed`, mirroring .NET `RSA.ImportFromEncryptedPem(key, seed)`
+/// in Starward's `GenshinDispatchClient`). The decrypted key is the same
+/// 2048-bit client key Collapse serves as .NET XML.
+pub fn rsa_key_from_encrypted_pkcs8_pem(pem: &str, password: &str) -> Result<PrivateKey> {
+    PrivateKey::from_pkcs8_encrypted_pem(pem, password.as_bytes())
+        .map_err(|e| DispatchError::Metadata(format!("bad encrypted PKCS#8 dispatcher key: {e}")))
+}
+
 /// Strict whole-version shape for a queried version: two or three
 /// dot-separated numeric components (`<major>.<minor>[.<patch>]`).
 ///
@@ -471,6 +506,162 @@ pub fn pinned_seed(biz: Region, version: &str) -> Result<&'static str> {
     })
 }
 
+fn valid_seed_token(seed: &str) -> bool {
+    !seed.is_empty() && seed.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Best-effort Starward candidates for `(biz, latest)`: the entry keyed by
+/// `query_version(biz, latest)` (e.g. `OSRELWin7.3.0` — the *full* version,
+/// unlike the per-minor pinned table) in the `dispatch` map. Bilibili
+/// needs no special case: it shares the `CNRELWin` prefix, so it hits the
+/// CN entry, and girpr's own per-biz host/template stay authoritative.
+///
+/// Every failure — transport, JSON shape, missing entry, invalid seed,
+/// undecryptable key — degrades to `None` for that half with a warning:
+/// this source is a fallback tier and must never fail the load on its own.
+fn starward_candidates<F: BytesFetcher>(
+    biz: Region,
+    latest: &str,
+    fetcher: &F,
+) -> (Option<SeedCandidate>, Option<KeyCandidate>) {
+    let key = query_version(biz, latest);
+    let body = match fetcher.get(STARWARD_URL) {
+        Ok(body) => body,
+        Err(e) => {
+            tracing::warn!(
+                biz = %biz,
+                version = %latest,
+                error = %e,
+                "Starward dispatch metadata fetch failed; continuing without it"
+            );
+            return (None, None);
+        }
+    };
+    let value: Value = match serde_json::from_slice(&body) {
+        Ok(value) => value,
+        Err(e) => {
+            tracing::warn!(
+                biz = %biz,
+                version = %latest,
+                error = %e,
+                "Starward dispatch metadata is not valid JSON; continuing without it"
+            );
+            return (None, None);
+        }
+    };
+    let Some(entry) = value.get("dispatch").and_then(|d| d.get(&key)) else {
+        tracing::warn!(
+            biz = %biz,
+            version = %latest,
+            entry = %key,
+            "no Starward dispatch entry for this biz/version; continuing without it"
+        );
+        return (None, None);
+    };
+    let seed = entry
+        .get("dispatchSeed")
+        .and_then(Value::as_str)
+        .filter(|s| valid_seed_token(s))
+        .map(str::to_owned);
+    let seed_candidate = seed.as_ref().map(|seed| SeedCandidate {
+        source: SOURCE_STARWARD,
+        seed: seed.clone(),
+    });
+    if seed.is_none() {
+        tracing::warn!(
+            biz = %biz,
+            version = %latest,
+            entry = %key,
+            "Starward dispatch entry has no usable dispatchSeed; continuing without it"
+        );
+    }
+    let key_candidate = match (
+        seed.as_deref(),
+        entry.get("dispatcherKey").and_then(Value::as_str),
+    ) {
+        (Some(password), Some(pem)) => match rsa_key_from_encrypted_pkcs8_pem(pem, password) {
+            Ok(key) => {
+                let block_bytes = key.size();
+                Some(KeyCandidate {
+                    source: SOURCE_STARWARD,
+                    key,
+                    block_bytes,
+                })
+            }
+            Err(e) => {
+                tracing::warn!(
+                    biz = %biz,
+                    version = %latest,
+                    entry = %key,
+                    error = %e,
+                    "Starward dispatcherKey did not decrypt with its dispatchSeed; \
+                     continuing without it"
+                );
+                None
+            }
+        },
+        _ => None,
+    };
+    (seed_candidate, key_candidate)
+}
+
+/// One piggyback seed, labelled with the source it came from. The seed
+/// candidates for a query are ordered by source priority — pinned table,
+/// then Collapse live, then Starward — and deduplicated by value (the
+/// earliest source wins), so adding a future source is one more push
+/// into the ordered list in `load_dispatch_keys_with_pin`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeedCandidate {
+    pub source: &'static str,
+    pub seed: String,
+}
+
+/// One piggyback dispatcher key, labelled with its source. Key candidates
+/// are ordered Collapse first, then Starward, and deduplicated by key
+/// fingerprint (both sources currently serve the same client key, so the
+/// Starward entry normally collapses away and only matters when the
+/// Collapse key is unusable). Deliberately no `Debug`: a derived impl
+/// would print private key material into logs.
+#[derive(Clone)]
+pub struct KeyCandidate {
+    pub source: &'static str,
+    pub key: PrivateKey,
+    pub block_bytes: usize,
+}
+
+impl KeyCandidate {
+    /// Dedup identity: SHA-256 of the PKCS#1 DER encoding. Two candidates
+    /// with the same fingerprint decrypt identically, so trying both
+    /// would only repeat the same failed query.
+    fn fingerprint(&self) -> String {
+        match self.key.to_pkcs1_der() {
+            Ok(der) => sha256_hex(der.as_bytes()),
+            Err(_) => format!("unencodable-{}-{}", self.source, self.block_bytes),
+        }
+    }
+}
+
+/// Append `candidate` unless an equal seed is already present (earliest
+/// source wins). Returns whether it was appended.
+fn push_seed_candidate(candidates: &mut Vec<SeedCandidate>, candidate: SeedCandidate) -> bool {
+    if candidates.iter().any(|c| c.seed == candidate.seed) {
+        return false;
+    }
+    candidates.push(candidate);
+    true
+}
+
+/// Append `candidate` unless an equal key fingerprint is already present.
+/// Returns whether it was appended.
+fn push_key_candidate(candidates: &mut Vec<KeyCandidate>, candidate: KeyCandidate) -> bool {
+    let fingerprint = candidate.fingerprint();
+    if candidates.iter().any(|c| c.fingerprint() == fingerprint) {
+        return false;
+    }
+    candidates.push(candidate);
+    true
+}
+
 /// The unwrapped per-biz key material plus the derived URL/channel values.
 pub struct DispatcherKeys {
     pub biz: Region,
@@ -478,17 +669,24 @@ pub struct DispatcherKeys {
     pub channel_prefix: &'static str,
     pub region_id: u8,
     pub template: String,
-    /// Primary seed to try first: the pinned shortcut entry when the
-    /// compiled-in table has one for this biz+version, otherwise the live
-    /// Collapse seed.
+    /// First seed candidate (pinned shortcut when the compiled-in table
+    /// has an entry, otherwise the live Collapse seed). Kept as a mirror
+    /// of `seed_candidates[0]` for callers that only need the primary.
     pub seed: String,
-    /// The `ProtoDispatchKey` unwrapped from the live Collapse preset.
-    /// When it differs from [`DispatcherKeys::seed`] (the primary), the
-    /// query layer retries once with this seed if the primary attempt
-    /// fails, so a stale pin never blocks the repair.
+    /// The `ProtoDispatchKey` unwrapped from the live Collapse preset,
+    /// whatever the primary seed is.
     pub live_seed: String,
+    /// Ordered, deduplicated seed candidates: pinned → Collapse →
+    /// Starward. The query layer tries them in this order.
+    pub seed_candidates: Vec<SeedCandidate>,
+    /// First key candidate (the Collapse preset key when usable). Kept
+    /// as a mirror of `key_candidates[0]`.
     pub key: PrivateKey,
+    /// Block size matching [`DispatcherKeys::key`]; each key candidate
+    /// carries its own for non-primary attempts.
     pub block_bytes: usize,
+    /// Ordered, deduplicated key candidates: Collapse → Starward.
+    pub key_candidates: Vec<KeyCandidate>,
     pub exe_stem: String,
 }
 
@@ -553,13 +751,17 @@ pub fn load_dispatch_keys_with_pin<F: BytesFetcher>(
         None => template_for(biz).to_owned(),
     };
     let live_seed = as_string(&field("ProtoDispatchKey")?, "ProtoDispatchKey")?;
-    // Pinned shortcut first, live seed as fallback — never a hard gate.
-    // A pinned entry that disagrees with the live preset is logged and
-    // still tried first (it may be a maintainer's manual override ahead
-    // of Collapse); the query layer falls back to `live_seed` if that
-    // attempt fails. No entry at all (new game version, or a malformed
-    // version string) logs and uses the live seed directly.
-    let seed = match pinned_seed_entry(biz, latest) {
+    // Ordered seed candidates: pinned shortcut, then the live Collapse
+    // seed, then (below, when it can matter) Starward. A pinned entry
+    // that disagrees with the live preset is logged and still tried
+    // first (it may be a maintainer's manual override ahead of Collapse);
+    // no entry at all (new game version, or a malformed version string)
+    // logs and relies on Collapse, with Starward consulted on failure.
+    // The dedup helpers keep the earliest source for each distinct value,
+    // so a future source is one more `push_*_candidate` in priority order.
+    let pinned_entry = pinned_seed_entry(biz, latest);
+    let mut seed_candidates: Vec<SeedCandidate> = Vec::new();
+    match pinned_entry {
         Some(pinned) => {
             if pinned != live_seed {
                 tracing::warn!(
@@ -568,10 +770,16 @@ pub fn load_dispatch_keys_with_pin<F: BytesFetcher>(
                     pinned_seed = %pinned,
                     live_seed = %live_seed,
                     "pinned dispatcher seed differs from live Collapse seed; \
-                     trying pinned first and falling back to live on failure"
+                     trying pinned first, then Collapse live, then Starward"
                 );
             }
-            pinned.to_owned()
+            push_seed_candidate(
+                &mut seed_candidates,
+                SeedCandidate {
+                    source: SOURCE_PINNED,
+                    seed: pinned.to_owned(),
+                },
+            );
         }
         None => {
             tracing::warn!(
@@ -579,21 +787,93 @@ pub fn load_dispatch_keys_with_pin<F: BytesFetcher>(
                 version = %latest,
                 live_seed = %live_seed,
                 "no pinned dispatcher seed for this biz/version; \
-                 using the live Collapse seed"
+                 using the live Collapse seed, with Starward as fallback"
             );
-            live_seed.clone()
         }
-    };
-    let block_bytes = as_u64(&field("DispatcherKeyBitLength")?, "DispatcherKeyBitLength")?;
-    let block_bytes = usize::try_from(block_bytes)
-        .map_err(|_| DispatchError::Metadata("DispatcherKeyBitLength does not fit".into()))?;
-    if block_bytes != 256 {
+    }
+    push_seed_candidate(
+        &mut seed_candidates,
+        SeedCandidate {
+            source: SOURCE_COLLAPSE,
+            seed: live_seed.clone(),
+        },
+    );
+    // Ordered key candidates: Collapse first (below), then Starward. A
+    // Collapse key that is missing, unparseable, or declares an unexpected
+    // block length is logged and skipped rather than fatal, so the
+    // Starward key can still serve; only "no usable key anywhere" is an
+    // error, reported after the Starward tier below.
+    let mut key_candidates: Vec<KeyCandidate> = Vec::new();
+    let mut collapse_key_error: Option<String> = None;
+    let collapse_key: Result<(PrivateKey, usize)> = (|| {
+        let declared = as_u64(&field("DispatcherKeyBitLength")?, "DispatcherKeyBitLength")?;
+        let block_bytes = usize::try_from(declared)
+            .map_err(|_| DispatchError::Metadata("DispatcherKeyBitLength does not fit".into()))?;
+        if block_bytes != 256 {
+            return Err(DispatchError::Metadata(format!(
+                "dispatcher block length {block_bytes} != 256"
+            )));
+        }
+        let key_xml = as_string(&field("DispatcherKey")?, "DispatcherKey")?;
+        Ok((rsa_key_from_xml(&key_xml)?, block_bytes))
+    })();
+    match collapse_key {
+        Ok((key, block_bytes)) => {
+            push_key_candidate(
+                &mut key_candidates,
+                KeyCandidate {
+                    source: SOURCE_COLLAPSE,
+                    key,
+                    block_bytes,
+                },
+            );
+        }
+        Err(e) => {
+            tracing::warn!(
+                biz = %biz,
+                version = %latest,
+                error = %e,
+                "Collapse dispatcher key is unusable; Starward key will be tried"
+            );
+            collapse_key_error = Some(e.to_string());
+        }
+    }
+    // Starward tier: fetched only when it can matter — no pinned entry,
+    // a pinned/live disagreement, or no usable Collapse key — so the
+    // happy path (pinned == live, Collapse key fine) never pays for the
+    // ~760 KiB cutscene file. Best-effort inside `starward_candidates`:
+    // any failure there simply leaves the earlier tiers in place.
+    let needs_starward = pinned_entry.is_none()
+        || pinned_entry != Some(live_seed.as_str())
+        || key_candidates.is_empty();
+    if needs_starward {
+        let (starward_seed, starward_key) = starward_candidates(biz, latest, fetcher);
+        if let Some(candidate) = starward_seed {
+            push_seed_candidate(&mut seed_candidates, candidate);
+        }
+        if let Some(candidate) = starward_key {
+            push_key_candidate(&mut key_candidates, candidate);
+        }
+    }
+    if key_candidates.is_empty() {
         return Err(DispatchError::Metadata(format!(
-            "dispatcher block length {block_bytes} != 256"
+            "no usable dispatcher key from Collapse or Starward for {biz} version \
+             {latest:?}: {}",
+            collapse_key_error.unwrap_or_else(|| "no key candidate".to_owned())
         )));
     }
-    let key_xml = as_string(&field("DispatcherKey")?, "DispatcherKey")?;
-    let key = rsa_key_from_xml(&key_xml)?;
+    // Both lists are non-empty here by construction (the Collapse seed is
+    // always pushed; the key list was just checked), but mirror through
+    // `get` + a metadata error rather than panicking if that ever changes.
+    let (Some(first_seed), Some(first_key)) = (seed_candidates.first(), key_candidates.first())
+    else {
+        return Err(DispatchError::Metadata(format!(
+            "no dispatcher seed/key candidate for {biz} version {latest:?}"
+        )));
+    };
+    let seed = first_seed.seed.clone();
+    let key = first_key.key.clone();
+    let block_bytes = first_key.block_bytes;
     let channel = as_u64(&field("ChannelID")?, "ChannelID")?;
     let sub_channel = as_u64(&field("SubChannelID")?, "SubChannelID")?;
     if channel != u64::from(channel_id(biz)) || sub_channel != u64::from(sub_channel_id(biz)) {
@@ -625,8 +905,10 @@ pub fn load_dispatch_keys_with_pin<F: BytesFetcher>(
         template,
         seed,
         live_seed,
+        seed_candidates,
         key,
         block_bytes,
+        key_candidates,
         exe_stem,
     })
 }

@@ -19,18 +19,25 @@
 //! fetcher to overlap the two independent metadata GETs without changing the
 //! trait.
 //!
-//! ## Pinned-seed shortcut, live fallback
+//! ## Piggyback sources: ordered seed/key candidates
 //!
-//! The seed table in `pinned_seeds.txt` (compiled in as
-//! [`PINNED_SEEDS_TEXT`]) is a shortcut, not a gate: when an entry matches
-//! the queried biz+version its seed is tried first, but a missing entry,
-//! or a pinned attempt that fails against a differing live Collapse seed,
-//! logs a warning and uses the live seed instead — so a game-version roll
-//! does not block the persistent repair until a new pin is added. (The
-//! response's version is still compared by *minor* number: the server
-//! answers `7.2_live` to a `7.2.0` query, which is agreement, not a
-//! mismatch, and the decrypted response must still pass the version and
-//! codename checks before anything is derived from it.)
+//! Seed and dispatcher key are piggybacked from multiple sources and
+//! tried as ordered, deduplicated candidate pairs (each failure is
+//! logged; the decrypted response must still pass the builder's
+//! version/codename checks, so a wrong candidate fails safe into the
+//! next). Seeds, in priority order: the pinned shortcut table
+//! (`pinned_seeds.txt`, compiled in as [`PINNED_SEEDS_TEXT`]) → the live
+//! Collapse preset → Starward's static dispatch map ([`STARWARD_URL`],
+//! best-effort, fetched only when the earlier tiers disagree or cannot
+//! serve the version). Keys: Collapse preset → Starward (whose encrypted
+//! PKCS#8 PEM decrypts with its own entry seed; both sources currently
+//! serve the same client key, so dedup normally leaves one). Adding a
+//! source is appending its candidates at load — the retry loop is
+//! source-agnostic. A game-version roll therefore degrades through the
+//! tiers (with warnings) instead of blocking the repair on one
+//! publisher's update cadence. The response's version is compared by
+//! *minor* number: the server answers `7.2_live` to a `7.2.0` query,
+//! which is agreement, not a mismatch.
 
 mod crypto;
 mod dispatch;
@@ -49,9 +56,11 @@ pub use dispatch::{
     query_dispatch_with_master_pin,
 };
 pub use metadata::{
-    DispatcherKeys, MAGIC_SIGNATURE, MASTER_KEY_BLOB_LEN, MASTER_KEY_BLOB_SHA256, METADATA_BASE,
-    PINNED_SEEDS_TEXT, config_file_from_stamp, load_dispatch_keys, load_dispatch_keys_with_pin,
-    master_key_from_json, pinned_seed, rsa_key_from_xml, unwrap_magic_blob, unwrap_metadata_field,
+    DispatcherKeys, KeyCandidate, MAGIC_SIGNATURE, MASTER_KEY_BLOB_LEN, MASTER_KEY_BLOB_SHA256,
+    METADATA_BASE, PINNED_SEEDS_TEXT, SOURCE_COLLAPSE, SOURCE_PINNED, SOURCE_STARWARD,
+    STARWARD_URL, SeedCandidate, config_file_from_stamp, load_dispatch_keys,
+    load_dispatch_keys_with_pin, master_key_from_json, pinned_seed,
+    rsa_key_from_encrypted_pkcs8_pem, rsa_key_from_xml, unwrap_magic_blob, unwrap_metadata_field,
 };
 pub use prefetch::{DEFAULT_DROP_JOIN_TIMEOUT, PrefetchingFetcher};
 pub use proto::{

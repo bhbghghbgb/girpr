@@ -19,7 +19,7 @@ use std::time::Duration;
 use anyhow::{Context, anyhow};
 use girpr_dispatch::{
     BaseRevisionFetcher, BytesFetcher, DispatchError, DispatchInfo, DispatchQuery,
-    PrefetchingFetcher, query_dispatch,
+    PrefetchingFetcher, STARWARD_URL, query_dispatch,
 };
 use girpr_fetch::bounded::{CappedReadError, read_capped_body};
 use girpr_fetch::persistent::{MAX_MANIFEST_BYTES, fetch_all_manifests, parse_manifest};
@@ -139,9 +139,10 @@ pub fn dispatch_failure(e: impl fmt::Display) -> RunFailure {
 /// The bound covers the whole exchange — connect, status and body — because
 /// the synchronous caller cannot impose one of its own: a host that accepts a
 /// socket and then stays quiet used to hang the run forever. Every dispatcher
-/// GET (the three metadata reads and the base-revision read) shares this one
-/// transport, so bounding it bounds all of them without changing the
-/// synchronous `BytesFetcher`/`BaseRevisionFetcher` seam.
+/// GET (the metadata reads, the best-effort Starward fallback read and the
+/// base-revision read) shares this one transport, so bounding it bounds all
+/// of them without changing the synchronous `BytesFetcher`/
+/// `BaseRevisionFetcher` seam.
 const DISPATCH_GET_DEADLINE: Duration = Duration::from_secs(30);
 
 /// Hard ceiling on one dispatcher GET body, enforced as the pieces arrive.
@@ -153,6 +154,15 @@ const DISPATCH_GET_DEADLINE: Duration = Duration::from_secs(30);
 /// deadline above bounds how long a read may take; this bounds how much it
 /// may hold, which a fast origin would otherwise blow straight through.
 const MAX_DISPATCH_BODY_BYTES: usize = 1 << 20;
+
+/// Ceiling for the one exception: Starward's static cutscene collection,
+/// which is not a KiB-scale metadata file but a ~760 KiB JSON (mostly
+/// cutscene entries) that grows with every game version and happens to
+/// carry a fallback `dispatch` seed/key section. Eight mebibytes leaves
+/// years of growth headroom while keeping the buffer bounded; exceeding
+/// it only loses that best-effort fallback tier, never the Collapse path.
+/// The per-URL selection lives in `HttpTransport::bytes`.
+const MAX_STARWARD_BODY_BYTES: usize = 8 << 20;
 
 struct HttpTransport {
     client: Client,
@@ -192,8 +202,16 @@ impl HttpTransport {
                 }
                 // Capped as the pieces arrive, inside the same whole-exchange
                 // deadline: the buffer stops at the ceiling, and the bytes
-                // are handed over in place with no second full copy.
-                match read_capped_body(response.bytes_stream(), max_bytes).await {
+                // are handed over in place with no second full copy. The
+                // Starward fallback file gets its own larger ceiling (see
+                // `MAX_STARWARD_BODY_BYTES`); every other URL keeps the
+                // KiB-scale dispatch bound.
+                let cap = if url.as_str() == STARWARD_URL {
+                    MAX_STARWARD_BODY_BYTES
+                } else {
+                    max_bytes
+                };
+                match read_capped_body(response.bytes_stream(), cap).await {
                     Ok(body) => Ok(body),
                     Err(CappedReadError::TooLarge { cap }) => Err(DispatchError::Transport(
                         format!("read body {url}: body exceeds {cap} bytes"),

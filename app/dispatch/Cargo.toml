@@ -16,9 +16,11 @@ workspace = true
 # CLI leaves all of it cached; none of those crates can reach these types.
 # `rsa` needs `pkcs1v15` for both the metadata master key and the dispatcher
 # response — the default features alone do not enable decryption. `encoding`
-# carries the PKCS#1 key decoding; no shipped path draws randomness, so the
-# `getrandom` default stays off and tests pass their own RNG explicitly.
-rsa = { workspace = true, default-features = false, features = ["std", "encoding", "pkcs1v15"] }
+# carries the PKCS#1 key decoding; `pkcs5` (PBES2 decryption in the re-exported
+# `pkcs8` crate) decrypts the Starward source's password-encrypted PKCS#8
+# dispatcher key. No shipped path draws randomness, so the `getrandom`
+# default stays off and tests pass their own RNG explicitly.
+rsa = { workspace = true, default-features = false, features = ["std", "encoding", "pkcs1v15", "pkcs5"] }
 brotli = { workspace = true }
 base64 = { workspace = true }
 prost = { workspace = true }

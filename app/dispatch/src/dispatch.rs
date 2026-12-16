@@ -7,7 +7,7 @@
 //! repair phases.
 
 use crate::crypto::decode_base64;
-use crate::metadata::{DispatcherKeys, load_dispatch_keys_with_pin};
+use crate::metadata::{DispatcherKeys, KeyCandidate, SeedCandidate, load_dispatch_keys_with_pin};
 use crate::proto::{
     DescriptorRow, WireValue, parse_base_revision, parse_descriptor, parse_dispatch_protobuf,
     walk_fields,
@@ -363,27 +363,54 @@ where
     B: BaseRevisionFetcher,
 {
     let keys = load_dispatch_keys_with_pin(params.biz, params.latest, fetcher, pin)?;
-    // `keys.seed` is the pinned shortcut entry when the table has one,
-    // else the live seed. Try it first; only when it differs from the
-    // live Collapse seed does a failure earn one logged retry with the
-    // live seed, so a stale pin degrades to the live path instead of
-    // failing the run. When there is no pinned/live discrepancy there
-    // is exactly one attempt, as before.
-    match query_with_seed(&params, fetcher, base_revision, &keys, &keys.seed) {
-        Ok(info) => Ok(info),
-        Err(first_err) if keys.live_seed != keys.seed => {
-            tracing::warn!(
-                biz = %params.biz,
-                version = %params.latest,
-                pinned_seed = %keys.seed,
-                live_seed = %keys.live_seed,
-                error = %first_err,
-                "pinned dispatcher seed failed; falling back to the live Collapse seed"
-            );
-            query_with_seed(&params, fetcher, base_revision, &keys, &keys.live_seed)
+    // Try the piggyback candidates generically: seed-major (pinned →
+    // Collapse → Starward), key-minor (Collapse → Starward), each
+    // candidate already deduplicated at load, so the common case
+    // (pinned == live seed, one distinct key) is exactly one attempt as
+    // before, while a stale tier degrades to the next with a logged
+    // warning instead of failing the run. A new source joins the order
+    // by appending its candidates at load; this loop needs no change.
+    // If every combination fails, the last attempt's error — which names
+    // the final seed tried — is the one returned.
+    let attempts: Vec<(&SeedCandidate, &KeyCandidate)> = keys
+        .seed_candidates
+        .iter()
+        .flat_map(|seed| keys.key_candidates.iter().map(move |key| (seed, key)))
+        .collect();
+    let last_index = attempts.len().saturating_sub(1);
+    let mut last_err: Option<DispatchError> = None;
+    for (index, (seed_candidate, key_candidate)) in attempts.into_iter().enumerate() {
+        match query_with_seed(
+            &params,
+            fetcher,
+            base_revision,
+            &keys,
+            seed_candidate,
+            key_candidate,
+        ) {
+            Ok(info) => return Ok(info),
+            Err(err) => {
+                if index < last_index {
+                    tracing::warn!(
+                        biz = %params.biz,
+                        version = %params.latest,
+                        seed_source = %seed_candidate.source,
+                        seed = %seed_candidate.seed,
+                        key_source = %key_candidate.source,
+                        error = %err,
+                        "dispatcher attempt failed; trying next seed/key candidate"
+                    );
+                }
+                last_err = Some(err);
+            }
         }
-        Err(err) => Err(err),
     }
+    Err(last_err.unwrap_or_else(|| {
+        DispatchError::Metadata(format!(
+            "no dispatcher seed/key candidates for {} version {:?}",
+            params.biz, params.latest
+        ))
+    }))
 }
 
 /// Build the failure for a decrypted response with no root tag 3
@@ -462,30 +489,32 @@ fn missing_root_properties_error(
     ))
 }
 
-/// One dispatcher attempt with an explicit seed: build and validate the
-/// URL, query, decrypt, decode, check version/channel and derive the
-/// CDN prefixes and manifest descriptors. The caller decides which seed
-/// (pinned primary or live fallback) an attempt uses.
+/// One dispatcher attempt with an explicit seed/key candidate pair: build
+/// and validate the URL, query, decrypt, decode, check version/channel
+/// and derive the CDN prefixes and manifest descriptors. The caller
+/// decides which candidate pair an attempt uses, in priority order.
 fn query_with_seed<F, B>(
     params: &DispatchQuery<'_>,
     fetcher: &F,
     base_revision: &B,
     keys: &DispatcherKeys,
-    seed: &str,
+    seed_candidate: &SeedCandidate,
+    key_candidate: &KeyCandidate,
 ) -> Result<DispatchInfo>
 where
     F: BytesFetcher,
     B: BaseRevisionFetcher,
 {
     let version = query_version(params.biz, params.latest);
-    let url = build_dispatcher_url(&keys.template, keys.host, &version, seed)?;
-    validate_dispatcher_url(&url, params.biz, &version, seed)?;
+    let url = build_dispatcher_url(&keys.template, keys.host, &version, &seed_candidate.seed)?;
+    validate_dispatcher_url(&url, params.biz, &version, &seed_candidate.seed)?;
 
     let body = fetcher
         .get(&url)
         .map_err(|e| DispatchError::Transport(format!("dispatcher query: {e}")))?;
     let ciphertext = decode_base64(&envelope_content(&body)?)?;
-    let plaintext = crate::decrypt_pkcs1_blocks(&keys.key, &ciphertext, keys.block_bytes)?;
+    let plaintext =
+        crate::decrypt_pkcs1_blocks(&key_candidate.key, &ciphertext, key_candidate.block_bytes)?;
     let (response, _opaque) = parse_dispatch_protobuf(&plaintext)?;
     let Some(props) = response.properties else {
         return Err(missing_root_properties_error(
@@ -493,7 +522,7 @@ where
             ciphertext.len(),
             params.biz,
             params.latest,
-            seed,
+            &seed_candidate.seed,
         ));
     };
     let res_ver = props.res_version_properties.as_ref().ok_or_else(|| {
