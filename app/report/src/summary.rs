@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
 use super::counter::add_saturating;
-use super::ledger::Meter;
+use super::ledger::{Meter, RamGate};
 use super::record::Record;
 
 /// A byte ceiling whose "no ceiling" sentinel is `u64::MAX`.
@@ -111,13 +111,9 @@ pub struct Summary {
     pub aborted: AtomicBool,
     /// `--max-ram-bytes`; see `Ceiling` for the `u64::MAX` sentinel.
     pub ram_limit: Ceiling,
-    /// RAM currently reserved for staging the bytes a file has to move
-    /// inside itself. Live, not cumulative: a file gives its reservation
-    /// back when it is done.
-    pub ram_reserved: AtomicU64,
-    /// The peak staged payload of the run — the most RAM that was staged at
-    /// once. This is the number the `SUMMARY ram_bytes=` key reports.
-    pub ram_bytes: AtomicU64,
+    /// The run's RAM pool: charges wait here in FIFO order until admitted,
+    /// and the gate's peak is the number the `SUMMARY ram_bytes=` key reports.
+    pub ram_gate: RamGate,
     /// Files repaired **in place**: the target was written where it lies.
     pub files_inplace: AtomicU64,
     /// Files repaired through `{path}.tmp`.
@@ -230,8 +226,7 @@ impl Summary {
             fail_fast: AtomicBool::new(self.fail_fast.load(Ordering::Relaxed)),
             aborted: AtomicBool::new(self.aborted.load(Ordering::Relaxed)),
             ram_limit: self.ram_limit.snapshot(),
-            ram_reserved: AtomicU64::new(self.ram_reserved.load(Ordering::Relaxed)),
-            ram_bytes: AtomicU64::new(self.ram_bytes.load(Ordering::Relaxed)),
+            ram_gate: self.ram_gate.snapshot(),
             files_inplace: AtomicU64::new(self.files_inplace.load(Ordering::Relaxed)),
             files_temp: AtomicU64::new(self.files_temp.load(Ordering::Relaxed)),
             kept_bytes: AtomicU64::new(self.kept_bytes.load(Ordering::Relaxed)),

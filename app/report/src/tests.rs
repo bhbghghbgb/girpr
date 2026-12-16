@@ -6,6 +6,7 @@ use std::time::Duration;
 use crate::emit::{
     ProgressGuard, ReportProvenance, progress_record, report_record, summary_record, write_line,
 };
+use crate::ledger::RamOutcome;
 use crate::record::{OutputFormat, Record};
 use crate::summary::{Extra, Outcome, Summary, SummaryFlags, conditional_extras};
 
@@ -655,12 +656,21 @@ fn snapshot_copies_every_counter() {
         ..Summary::default()
     };
     s.download.settle(9);
+    match s.acquire_ram(9) {
+        RamOutcome::Held(permit) => drop(permit),
+        RamOutcome::Cancelled => panic!("no stop was set"),
+    }
     let snap = s.snapshot();
     assert_eq!(snap.total, 7);
     assert_eq!(snap.plan_file_count, 7);
     assert_eq!(snap.files_skipped.load(Ordering::Relaxed), 1);
     assert_eq!(snap.check_damaged_chunks(), Some(3));
     assert_eq!(snap.download.settled(), 9);
+    assert_eq!(
+        snap.ram_peak_bytes(),
+        9,
+        "the snapshot carries the gate's peak"
+    );
     assert_eq!(snap.flags, SummaryFlags::default());
     // Mutating the source afterwards must not touch the snapshot.
     s.files_skipped.store(5, Ordering::Relaxed);

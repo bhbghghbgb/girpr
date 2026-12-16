@@ -1311,7 +1311,7 @@ fn apply_run_flags(ctx: &RunCtx, summary: &mut Summary) -> Option<RunExit> {
     }
     // The peak staged payload, when a RAM budget was asked for.
     if ctx.limits.ram_bytes.is_some() {
-        summary.flags.ram_bytes = Some(summary.ram_bytes.load(Ordering::Relaxed));
+        summary.flags.ram_bytes = Some(summary.ram_peak_bytes());
     }
     // A failed persistent file behaves like any other failed file: no marker
     // block is published and the run exits 3. The execute half fills

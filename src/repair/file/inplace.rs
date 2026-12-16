@@ -17,6 +17,7 @@ use super::{
 };
 use crate::repair::diagnostics;
 use crate::repair::reuse;
+use crate::report::{RamOutcome, RamPermit};
 use crate::sophon::SophonChunk;
 use crate::util;
 use anyhow::{Context, Result};
@@ -134,7 +135,7 @@ async fn attempt_inplace_inner(
     let layout = file.layout();
 
     // 3. the tier, and the staging that goes with it.
-    let (tier, payload, _reservation) = choose_tier(ctx, file, &sources, &scan.source_ok, &bad);
+    let (tier, payload, _permit) = choose_tier(ctx, file, &sources, &scan.source_ok, &bad)?;
     let captured = stage_sources(
         file,
         &sources,
@@ -377,49 +378,53 @@ fn trim_dead_tail(
     Ok(())
 }
 
-/// Step 3: pick the write tier and reserve the staged payload.
+/// Step 3: pick the write tier and acquire the staged payload's RAM.
 ///
 /// `Staged` reads the bytes that have to move into RAM, so **every** source
 /// survives and the writes run forward. `Ordered` reads each source from the
 /// file at the moment it is written, and the write order is the one that keeps
 /// the most of them alive.
 ///
-/// The budget picks the tier; it never refuses the file. A file that cannot get
-/// its reservation is written in the ordered direction, which produces the same
-/// file with less reuse.
+/// The budget picks the tier; it never refuses the file. A payload larger than
+/// the whole pool can never be admitted, so it is written in the ordered
+/// direction, which produces the same file with less reuse. Anything else that
+/// does not fit waits for the pool instead of demoting (the global pool's
+/// admission rule); a stop cancels the wait and the attempt takes the stopped
+/// path before any write.
 fn choose_tier<'a>(
     ctx: &'a FileCtx,
     file: &PlannedFile,
     sources: &[Option<u64>],
     source_ok: &[bool],
     bad: &[usize],
-) -> (Tier, u64, Option<RamReservation<'a>>) {
+) -> Result<(Tier, u64, Option<RamPermit<'a>>)> {
     let payload = staged_payload(&file.chunks, sources, source_ok, bad);
-    let (tier, reservation) = match ctx.summary.max_ram_bytes() {
+    let limit = ctx.summary.max_ram_bytes();
+    let (tier, permit) = match limit {
         // "stage nothing at all" is a mode, not a shortage.
         Some(0) => (Tier::Ordered, None),
         _ if payload == 0 => (Tier::Staged, None),
-        _ => {
-            if ctx.summary.reserve_ram_bytes(payload) {
-                (
-                    Tier::Staged,
-                    Some(RamReservation {
-                        summary: &ctx.summary,
-                        bytes: payload,
-                    }),
-                )
-            } else {
-                tracing::info!(
-                    file = %file.rel,
-                    payload,
-                    "the moving bytes do not fit the RAM budget -> ordered tier"
-                );
-                diagnostics::record_ram_shortage();
-                (Tier::Ordered, None)
-            }
+        // A charge larger than the whole pool can never be admitted, so it
+        // would wait forever: demote now, exactly as the all-or-nothing
+        // reservation did. (The per-job budget never exceeds the pool, so this
+        // branch disappears with the budget split.)
+        Some(limit) if payload > limit => {
+            tracing::info!(
+                file = %file.rel,
+                payload,
+                "the moving bytes do not fit the RAM budget -> ordered tier"
+            );
+            diagnostics::record_ram_shortage();
+            (Tier::Ordered, None)
         }
+        _ => match ctx.summary.acquire_ram(payload) {
+            RamOutcome::Held(permit) => (Tier::Staged, Some(permit)),
+            RamOutcome::Cancelled => {
+                anyhow::bail!("the RAM wait for {payload} bytes was cancelled by a stop")
+            }
+        },
     };
-    (tier, payload, reservation)
+    Ok((tier, payload, permit))
 }
 
 /// Step 3 continued: read every staged source into RAM, hash-gated.
@@ -793,20 +798,6 @@ fn discard_target(path: &std::path::Path) -> Result<()> {
     }
 }
 
-/// A RAM reservation that gives itself back when it is dropped.
-struct RamReservation<'a> {
-    summary: &'a crate::report::Summary,
-    bytes: u64,
-}
-
-impl Drop for RamReservation<'_> {
-    fn drop(&mut self) {
-        if self.bytes > 0 {
-            self.summary.release_ram_bytes(self.bytes);
-        }
-    }
-}
-
 /// Which way the file is written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tier {
@@ -1021,7 +1012,7 @@ mod tests {
     /// S-2: the payload is the one server-size sum that did not saturate. Three
     /// chunks at `i64::MAX` overflow a `u64` (`2*MAX = u64::MAX - 1`), so the
     /// old `.sum()` panicked here in debug and wrapped to `0` in release —
-    /// selecting the staged tier with no RAM reservation.
+    /// selecting the staged tier with no RAM charge.
     #[test]
     fn an_overflowing_staged_payload_saturates() {
         let chunks = vec![
@@ -1218,7 +1209,7 @@ mod tests {
     }
 
     /// A chunk without a salvage source is downloaded, so it is not staged and
-    /// must not be in the reservation.
+    /// must not be in the charge.
     #[test]
     fn the_staged_payload_counts_only_salvageable_chunks() {
         let chunks = vec![chunk("a", 10), chunk("b", 20), chunk("c", 40)];
@@ -1251,22 +1242,24 @@ mod tests {
                 url_prefix: Arc::from(""),
                 chunks,
             };
-            let (tier, payload, reservation) = choose_tier(&ctx, &file, &sources, &source_ok, bad);
+            let (tier, payload, reservation) = choose_tier(&ctx, &file, &sources, &source_ok, bad)
+                .expect("no stop is set, so the charge is admitted");
             let reserved = reservation.is_some();
             drop(reservation);
             (tier, payload, reserved)
         }
 
-        // Nothing to stage: the tier is staged, but there is nothing to reserve.
+        // Nothing to stage: the tier is staged, but there is nothing to charge.
         assert_eq!(tier_for(None, &[1]), (Tier::Staged, 0, false));
         // `--max-ram-bytes 0` is a mode: ordered even when there is nothing to
         // stage, and regardless of the payload.
         assert_eq!(tier_for(Some(0), &[1]), (Tier::Ordered, 0, false));
         assert_eq!(tier_for(Some(0), &[0, 1]), (Tier::Ordered, 10, false));
-        // Exactly at the limit reserves; one byte short falls back.
+        // Exactly at the limit is admitted; one byte short can never be, and
+        // falls back instead of waiting forever.
         assert_eq!(tier_for(Some(10), &[0, 1]), (Tier::Staged, 10, true));
         assert_eq!(tier_for(Some(9), &[0, 1]), (Tier::Ordered, 10, false));
-        // Without a limit the reservation always succeeds.
+        // Without a limit the charge always succeeds.
         assert_eq!(tier_for(None, &[0, 1]), (Tier::Staged, 10, true));
     }
 

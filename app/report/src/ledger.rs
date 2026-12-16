@@ -6,13 +6,18 @@
 //! could not predict.
 //!
 //! [`crate::Summary`] owns the counters; this module owns the *rules*
-//! for reserving against a ceiling, so the arithmetic is one tested place
-//! rather than two `fetch_add` sites in `repair::file`.
+//! for charging against a ceiling and waiting on the run's RAM pool, so the
+//! arithmetic is one tested place rather than two `fetch_add` sites in
+//! `repair::file`.
 //!
 //! The counter itself is the [`Meter`]: one type, two numbers, and the rule
-//! that tells them apart.
+//! that tells them apart. The RAM pool is the [`RamGate`]: a charge that does
+//! not fit waits in FIFO order instead of being refused.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Condvar, Mutex};
+use std::time::Duration;
 
 use super::counter::{add_saturating, try_charge, try_refund};
 use super::summary::Summary;
@@ -318,6 +323,187 @@ impl Meter {
     }
 }
 
+/// One waiting-admission gate for the run's RAM (S§4.1).
+///
+/// A charge that does not fit is not refused: it queues, in arrival order, and
+/// is admitted once enough is released. The FIFO discipline is what makes a
+/// wait order-independent of charge sizes: a later, smaller charge cannot
+/// overtake the front (head-of-line blocking is accepted, P4).
+#[derive(Debug, Default)]
+pub struct RamGate {
+    state: Mutex<RamGateState>,
+    cv: Condvar,
+}
+
+/// The gate's shared numbers, all under one mutex.
+#[derive(Debug, Default)]
+struct RamGateState {
+    /// Bytes currently held by admitted permits. Invariant: `held <= limit`
+    /// for a finite limit.
+    held: u64,
+    /// The most that was ever held at once: the `SUMMARY ram_bytes=` figure.
+    peak: u64,
+    /// The ticket the next waiter takes. A waiter is identified by it for
+    /// cancellation, since a charge size is not unique.
+    next_ticket: u64,
+    /// FIFO, one entry per waiter.
+    waiters: VecDeque<Waiter>,
+}
+
+#[derive(Debug)]
+struct Waiter {
+    ticket: u64,
+    charge: u64,
+}
+
+/// What an [`RamGate::acquire`] did: it was admitted, or a stop cancelled it.
+pub enum RamOutcome<'a> {
+    /// The charge is held; the permit gives it back on drop.
+    Held(RamPermit<'a>),
+    /// The run stopped or aborted while waiting; nothing was held.
+    Cancelled,
+}
+
+/// An admitted RAM charge, held until dropped.
+pub struct RamPermit<'a> {
+    gate: &'a RamGate,
+    bytes: u64,
+}
+
+impl RamPermit<'_> {
+    /// The bytes this permit currently holds.
+    pub fn bytes(&self) -> u64 {
+        self.bytes
+    }
+
+    /// Reduce the hold to `bytes` (never increases; a no-op otherwise).
+    ///
+    /// For a rung whose declared total overstates what staging actually kept
+    /// (S§6.2 commit 3). The peak is not lowered: it is the admission-time
+    /// maximum, a conservative upper bound.
+    pub fn settle(&mut self, bytes: u64) {
+        if bytes >= self.bytes {
+            return;
+        }
+        let freed = self.bytes - bytes;
+        let mut state = self.gate.lock();
+        state.held = state.held.saturating_sub(freed);
+        self.bytes = bytes;
+        self.gate.cv.notify_all();
+        drop(state);
+    }
+}
+
+impl Drop for RamPermit<'_> {
+    fn drop(&mut self) {
+        if self.bytes == 0 {
+            // A zero charge never touched the gate, so it has nothing to give
+            // back (and takes no lock).
+            return;
+        }
+        let mut state = self.gate.lock();
+        state.held = state.held.saturating_sub(self.bytes);
+        self.gate.cv.notify_all();
+        drop(state);
+    }
+}
+
+impl RamGate {
+    fn lock(&self) -> std::sync::MutexGuard<'_, RamGateState> {
+        // A panic in another holder must not turn a release run into a panic
+        // here: the numbers are plain tallies, so the state is still usable.
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Wait until `n` bytes fit the pool, then hold them.
+    ///
+    /// `limit` is the pool size, `u64::MAX` meaning no limit. Admission is the
+    /// exact test `n <= limit - held` (S§R11), never `held + n <= limit`: with
+    /// a charge near `u64::MAX` the sum would overflow into a false pass. With
+    /// no limit the charge is admitted without any arithmetic at all.
+    ///
+    /// `cancelled` is re-read on every wake and on every timeout tick, so a
+    /// stop is noticed even if the notifier is missed (S§R9).
+    pub fn acquire(&self, n: u64, limit: u64, cancelled: impl Fn() -> bool) -> RamOutcome<'_> {
+        if n == 0 {
+            // A zero charge takes no pool: no lock, no queue, no wakeup.
+            return RamOutcome::Held(RamPermit {
+                gate: self,
+                bytes: 0,
+            });
+        }
+        let mut state = self.lock();
+        let ticket = state.next_ticket;
+        state.next_ticket = state.next_ticket.wrapping_add(1);
+        state.waiters.push_back(Waiter { ticket, charge: n });
+        loop {
+            if cancelled() {
+                state.waiters.retain(|w| w.ticket != ticket);
+                self.cv.notify_all();
+                return RamOutcome::Cancelled;
+            }
+            // Only the FIFO front is considered, and it decides with its own
+            // charge: admission is the exact test `charge <= limit - held`
+            // (S§R11), never `held + charge <= limit`, which would overflow
+            // into a false pass near `u64::MAX`. With no limit no arithmetic
+            // decides at all.
+            let admitted = state.waiters.front().is_some_and(|front| {
+                front.ticket == ticket && (limit == u64::MAX || front.charge <= limit - state.held)
+            });
+            if admitted {
+                state.waiters.pop_front();
+                state.held = state.held.saturating_add(n);
+                state.peak = state.peak.max(state.held);
+                // Wake every waiter, not one: with a FIFO front a single
+                // wakeup can land on a non-front waiter and be lost for the
+                // front. Notify under the lock so no waiter can slip between
+                // its check and its wait.
+                self.cv.notify_all();
+                return RamOutcome::Held(RamPermit {
+                    gate: self,
+                    bytes: n,
+                });
+            }
+            let (guard, _timeout) = self
+                .cv
+                .wait_timeout(state, Duration::from_millis(100))
+                .unwrap_or_else(|e| e.into_inner());
+            state = guard;
+        }
+    }
+
+    /// Wake every waiter so it re-checks admission and cancellation.
+    pub fn wake_all(&self) {
+        let _state = self.lock();
+        self.cv.notify_all();
+    }
+
+    /// Bytes currently held.
+    pub fn held(&self) -> u64 {
+        self.lock().held
+    }
+
+    /// The most bytes ever held at once.
+    pub fn peak(&self) -> u64 {
+        self.lock().peak
+    }
+
+    /// A plain-value copy for [`Summary::snapshot`]: the numbers travel, the
+    /// waiters do not (a snapshot is read after the tasks are joined).
+    pub fn snapshot(&self) -> Self {
+        let state = self.lock();
+        Self {
+            state: Mutex::new(RamGateState {
+                held: state.held,
+                peak: state.peak,
+                next_ticket: 0,
+                waiters: VecDeque::new(),
+            }),
+            cv: Condvar::new(),
+        }
+    }
+}
+
 impl Summary {
     /// `--max-download-bytes`, or `None` when the flag is absent.
     pub fn max_download_bytes(&self) -> Option<u64> {
@@ -393,6 +579,9 @@ impl Summary {
 
     /// Trip the runtime hard stop. Idempotent: the first ceiling to reach the
     /// line wins and the rest simply observe the marker.
+    ///
+    /// Every stop wakes the RAM gate: a job waiting for pool bytes must give
+    /// up the wait promptly rather than outlive the ceiling (S§R9).
     pub fn stop(&self, which: StoppedBy) {
         let _ = self.stopped_by.compare_exchange(
             0,
@@ -400,6 +589,7 @@ impl Summary {
             Ordering::Relaxed,
             Ordering::Relaxed,
         );
+        self.ram_gate.wake_all();
     }
 
     /// `--max-write-bytes`, or `None`.
@@ -499,56 +689,29 @@ impl Summary {
         (l != u64::MAX).then_some(l)
     }
 
-    /// Install the RAM ceiling.
+    /// Install the RAM pool limit.
     pub fn set_ram_limit(&mut self, limit: Option<u64>) {
         self.ram_limit
             .store(limit.unwrap_or(u64::MAX), Ordering::Relaxed);
     }
 
-    /// Reserve `n` bytes of staging RAM — all or nothing.
+    /// Wait for `n` bytes of staging RAM, then hold them until the permit is
+    /// dropped.
     ///
-    /// The same reservation shape as [`Self::reserve_write_bytes`]: a
-    /// compare-and-swap against a `u64::MAX` sentinel, so the hot path is a
-    /// number and not an `Option` check. A refused reservation adds nothing,
-    /// and the caller degrades to the other write order rather than failing
-    /// the file.
-    ///
-    /// The peak is tracked separately from the live total: the live total
-    /// goes back down when a file is done, and the interesting number is how
-    /// much was staged at once.
-    pub fn reserve_ram_bytes(&self, n: u64) -> bool {
+    /// The pool is the run's global budget: a charge that does not fit waits
+    /// in FIFO order instead of demoting the file (S§R4). A run that stops or
+    /// aborts cancels the wait so it never outlives the stop (S§R9).
+    pub fn acquire_ram(&self, n: u64) -> RamOutcome<'_> {
         let limit = self.ram_limit.load(Ordering::Relaxed);
-        let outcome = try_charge(&self.ram_reserved, n, limit);
-        if outcome.committed {
-            // The peak is a meter-local fact, not part of the charge: it keeps
-            // the most that was ever staged, while `ram_reserved` comes back
-            // down on release.
-            self.ram_bytes.fetch_max(outcome.next, Ordering::Relaxed);
-        }
-        outcome.committed
+        self.ram_gate.acquire(n, limit, || {
+            self.stopped_by() != StoppedBy::None || self.aborted()
+        })
     }
 
-    /// Give a reservation back: the file that held it is done.
-    ///
-    /// A release larger than the reserved figure saturates at zero and warns:
-    /// the counter is what the next reservation compares against its ceiling,
-    /// and wrapping it to a figure near `u64::MAX` would refuse every later
-    /// reservation for the rest of the run. The warning keeps the caller's
-    /// logic error visible without panicking a release run.
-    pub fn release_ram_bytes(&self, n: u64) {
-        let outcome = try_refund(&self.ram_reserved, n);
-        if outcome.saturated {
-            tracing::warn!(
-                release = n,
-                reserved = outcome.previous,
-                "release exceeds the staged RAM figure; saturating at zero"
-            );
-        }
-    }
-
-    /// The peak staged payload of the run.
+    /// The peak RAM the run held at once. This is the number the
+    /// `SUMMARY ram_bytes=` key reports.
     pub fn ram_peak_bytes(&self) -> u64 {
-        self.ram_bytes.load(Ordering::Relaxed)
+        self.ram_gate.peak()
     }
 
     /// `--fail-fast` armed?
@@ -567,16 +730,34 @@ impl Summary {
         self.aborted.load(Ordering::Relaxed)
     }
 
-    /// Trip the `--fail-fast` abort.
+    /// Trip the `--fail-fast` abort. Wakes the RAM gate for the same reason
+    /// [`Self::stop`] does: a wait never outlives an abort.
     pub fn abort(&self) {
         self.aborted.store(true, Ordering::Relaxed);
+        self.ram_gate.wake_all();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Arc, Barrier};
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Barrier, mpsc};
+    use std::time::{Duration, Instant};
+
+    /// Poll the gate's queue until `n` waiters are in it. The queue is the
+    /// thing under test, so a test reads it instead of sleeping a guessed
+    /// interval.
+    fn wait_for_waiters(gate: &RamGate, n: usize) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if gate.state.lock().unwrap().waiters.len() >= n {
+                return;
+            }
+            assert!(Instant::now() < deadline, "the waiter never queued");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
 
     /// The meter's two numbers, and the rule that tells them apart.
     ///
@@ -934,82 +1115,86 @@ mod tests {
         assert_eq!(s.download.live(), 75);
     }
 
-    /// The RAM reservation has the same shape as the write reservation: all
-    /// or nothing, and the boundary is inclusive. A file that cannot get its
-    /// reservation degrades to the other write order — it never fails — so
-    /// the refusal has to be exact.
+    /// The RAM charge has the same shape as the write reservation: the
+    /// boundary is inclusive, and a charge that does not fit waits holding
+    /// nothing until enough is released. The peak is the most held at once,
+    /// not a live total.
     #[test]
-    fn a_ram_reservation_is_all_or_nothing_and_the_boundary_is_inclusive() {
+    fn a_ram_charge_is_all_or_nothing_and_the_boundary_is_inclusive() {
         let mut s = Summary::default();
         s.set_ram_limit(Some(100));
         assert_eq!(s.max_ram_bytes(), Some(100));
-        assert!(s.reserve_ram_bytes(60));
-        assert_eq!(s.ram_reserved.load(Ordering::Relaxed), 60);
+        let first = match s.acquire_ram(60) {
+            RamOutcome::Held(permit) => permit,
+            RamOutcome::Cancelled => panic!("no stop was set"),
+        };
+        assert_eq!(s.ram_gate.held(), 60);
         // 60 + 40 == the limit: allowed.
-        assert!(s.reserve_ram_bytes(40));
-        assert_eq!(s.ram_reserved.load(Ordering::Relaxed), 100);
-        // One more byte: refused, and nothing was added.
-        assert!(!s.reserve_ram_bytes(1));
-        assert_eq!(
-            s.ram_reserved.load(Ordering::Relaxed),
-            100,
-            "no partial add"
-        );
-        // The peak remembers what was staged at once, even after it is given
-        // back.
+        let second = match s.acquire_ram(40) {
+            RamOutcome::Held(permit) => permit,
+            RamOutcome::Cancelled => panic!("no stop was set"),
+        };
+        assert_eq!(s.ram_gate.held(), 100);
+        // One more byte cannot be admitted: it waits, holding nothing.
+        std::thread::scope(|scope| {
+            let waiter = scope.spawn(|| match s.acquire_ram(1) {
+                RamOutcome::Held(permit) => permit.bytes(),
+                RamOutcome::Cancelled => panic!("no stop was set"),
+            });
+            wait_for_waiters(&s.ram_gate, 1);
+            assert_eq!(s.ram_gate.held(), 100, "a waiter holds nothing");
+            drop(first);
+            assert_eq!(waiter.join().unwrap(), 1);
+        });
+        assert_eq!(s.ram_gate.held(), 40);
         assert_eq!(s.ram_peak_bytes(), 100);
-        s.release_ram_bytes(100);
-        assert_eq!(s.ram_reserved.load(Ordering::Relaxed), 0);
+        drop(second);
+        assert_eq!(s.ram_gate.held(), 0);
         assert_eq!(s.ram_peak_bytes(), 100, "the peak is not a live total");
     }
 
     #[test]
-    fn an_unlimited_summary_accepts_any_ram_reservation() {
+    fn an_unlimited_summary_accepts_any_ram_charge() {
         let s = Summary::default();
         assert_eq!(s.max_ram_bytes(), None);
-        assert!(s.reserve_ram_bytes(1 << 30));
-        assert!(s.reserve_ram_bytes(u64::MAX / 2));
+        let a = match s.acquire_ram(1 << 30) {
+            RamOutcome::Held(permit) => permit,
+            RamOutcome::Cancelled => panic!("no stop was set"),
+        };
+        let b = match s.acquire_ram(u64::MAX / 2) {
+            RamOutcome::Held(permit) => permit,
+            RamOutcome::Cancelled => panic!("no stop was set"),
+        };
+        assert_eq!(s.ram_gate.held(), (1 << 30) + u64::MAX / 2);
+        drop(a);
+        drop(b);
+        assert_eq!(s.ram_gate.held(), 0);
     }
 
-    /// A release larger than the reservation saturates at zero and warns: a
-    /// wrapped figure would sit near `u64::MAX` and refuse every later
-    /// reservation for the rest of the run.
+    /// Under contention every charge is eventually admitted and the held
+    /// total never exceeds the limit: admission is exact, not a check
+    /// followed by an add.
     #[test]
-    fn a_ram_release_never_takes_the_reserved_figure_below_zero() {
+    fn concurrent_ram_holds_never_exceed_the_limit() {
+        const LIMIT: u64 = 1000;
         let mut s = Summary::default();
-        s.set_ram_limit(Some(100));
-        assert!(s.reserve_ram_bytes(100));
-        s.release_ram_bytes(30);
-        s.release_ram_bytes(30);
-        assert_eq!(s.ram_reserved.load(Ordering::Relaxed), 40);
-        let logs = girpr_log::test_support::logs_of(|| s.release_ram_bytes(1000));
-        assert_eq!(
-            s.ram_reserved.load(Ordering::Relaxed),
-            0,
-            "the release saturates instead of wrapping"
-        );
-        assert!(
-            logs.contains("release") && logs.contains("1000"),
-            "the attempted release is reported: {logs}"
-        );
-        // The ceiling still bounds the figure after the oversized release.
-        assert!(s.reserve_ram_bytes(100));
-        assert!(!s.reserve_ram_bytes(1), "the ceiling still binds");
-    }
-
-    #[test]
-    fn concurrent_ram_reservations_never_exceed_the_budget() {
-        let mut s = Summary::default();
-        s.set_ram_limit(Some(1000));
+        s.set_ram_limit(Some(LIMIT));
         let s = Arc::new(s);
+        let max_seen = Arc::new(AtomicU64::new(0));
         let handles: Vec<_> = (0..8)
             .map(|_| {
                 let s = s.clone();
+                let max_seen = max_seen.clone();
                 std::thread::spawn(move || {
                     let mut taken = 0u64;
                     for _ in 0..100 {
-                        if s.reserve_ram_bytes(100) {
-                            taken += 1;
+                        match s.acquire_ram(100) {
+                            RamOutcome::Held(permit) => {
+                                taken += 1;
+                                max_seen.fetch_max(s.ram_gate.held(), Ordering::Relaxed);
+                                drop(permit);
+                            }
+                            RamOutcome::Cancelled => panic!("no stop was set"),
                         }
                     }
                     taken
@@ -1017,10 +1202,344 @@ mod tests {
             })
             .collect();
         let total: u64 = handles.into_iter().map(|h| h.join().unwrap()).sum();
-        assert_eq!(total * 100, s.ram_reserved.load(Ordering::Relaxed));
+        assert_eq!(total, 800, "every charge is eventually admitted");
         assert!(
-            s.ram_reserved.load(Ordering::Relaxed) <= 1000,
-            "eight racing reservations overshot"
+            max_seen.load(Ordering::Relaxed) <= LIMIT,
+            "the held total overshot the limit"
         );
+        assert_eq!(s.ram_gate.held(), 0);
+        assert!(s.ram_peak_bytes() <= LIMIT);
+    }
+
+    /// Strict FIFO: with the pool full, a later smaller charge does not
+    /// overtake the front waiter, even though it would fit on its own.
+    #[test]
+    fn waiters_are_admitted_in_order() {
+        const LIMIT: u64 = 100;
+        let gate = Arc::new(RamGate::default());
+        let full = match gate.acquire(100, LIMIT, || false) {
+            RamOutcome::Held(permit) => permit,
+            RamOutcome::Cancelled => panic!("no stop was set"),
+        };
+        let (admitted_tx, admitted_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let front = {
+            let gate = gate.clone();
+            let admitted_tx = admitted_tx.clone();
+            std::thread::spawn(move || match gate.acquire(90, LIMIT, || false) {
+                RamOutcome::Held(permit) => {
+                    admitted_tx.send(90).unwrap();
+                    release_rx.recv().unwrap();
+                    drop(permit);
+                }
+                RamOutcome::Cancelled => panic!("no stop was set"),
+            })
+        };
+        wait_for_waiters(&gate, 1);
+        let later = {
+            let gate = gate.clone();
+            std::thread::spawn(move || match gate.acquire(20, LIMIT, || false) {
+                RamOutcome::Held(permit) => {
+                    admitted_tx.send(20).unwrap();
+                    drop(permit);
+                }
+                RamOutcome::Cancelled => panic!("no stop was set"),
+            })
+        };
+        wait_for_waiters(&gate, 2);
+        drop(full);
+        assert_eq!(
+            admitted_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            90
+        );
+        assert_eq!(gate.held(), 90);
+        assert_eq!(
+            gate.state.lock().unwrap().waiters.len(),
+            1,
+            "the later smaller charge did not overtake the front"
+        );
+        release_tx.send(()).unwrap();
+        assert_eq!(
+            admitted_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            20
+        );
+        front.join().unwrap();
+        later.join().unwrap();
+        assert_eq!(gate.held(), 0);
+    }
+
+    #[test]
+    fn a_charge_blocks_until_enough_is_released() {
+        const LIMIT: u64 = 100;
+        let gate = Arc::new(RamGate::default());
+        let held = match gate.acquire(80, LIMIT, || false) {
+            RamOutcome::Held(permit) => permit,
+            RamOutcome::Cancelled => panic!("no stop was set"),
+        };
+        let (tx, rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let waiter = {
+            let gate = gate.clone();
+            std::thread::spawn(move || match gate.acquire(50, LIMIT, || false) {
+                RamOutcome::Held(permit) => {
+                    tx.send(permit.bytes()).unwrap();
+                    release_rx.recv().unwrap();
+                    drop(permit);
+                }
+                RamOutcome::Cancelled => panic!("no stop was set"),
+            })
+        };
+        wait_for_waiters(&gate, 1);
+        assert_eq!(gate.held(), 80, "a waiting charge holds nothing");
+        assert!(
+            rx.recv_timeout(Duration::from_millis(50)).is_err(),
+            "it cannot be admitted while the pool is short"
+        );
+        drop(held);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), 50);
+        assert_eq!(gate.held(), 50);
+        release_tx.send(()).unwrap();
+        waiter.join().unwrap();
+        assert_eq!(gate.held(), 0);
+    }
+
+    /// A zero charge is not a pool charge: it succeeds even at limit 0, takes
+    /// no lock (so even a cancelled run admits it), and moves no peak.
+    #[test]
+    fn a_zero_charge_takes_no_permit_worth_of_pool() {
+        let gate = RamGate::default();
+        let permit = match gate.acquire(0, 0, || true) {
+            RamOutcome::Held(permit) => permit,
+            RamOutcome::Cancelled => panic!("a zero charge takes no lock"),
+        };
+        assert_eq!(permit.bytes(), 0);
+        assert_eq!(gate.held(), 0);
+        assert_eq!(gate.peak(), 0);
+        drop(permit);
+        assert_eq!(gate.held(), 0);
+        assert_eq!(gate.peak(), 0);
+    }
+
+    /// The peak is the most held at once, not the sum of the charges that
+    /// were ever held: releasing one and taking another must not add up.
+    #[test]
+    fn the_peak_is_the_held_total_not_the_sum_of_peaks() {
+        const LIMIT: u64 = 100;
+        let gate = RamGate::default();
+        let a = match gate.acquire(40, LIMIT, || false) {
+            RamOutcome::Held(permit) => permit,
+            RamOutcome::Cancelled => panic!("no stop was set"),
+        };
+        let b = match gate.acquire(50, LIMIT, || false) {
+            RamOutcome::Held(permit) => permit,
+            RamOutcome::Cancelled => panic!("no stop was set"),
+        };
+        assert_eq!(gate.held(), 90);
+        assert_eq!(gate.peak(), 90);
+        drop(a);
+        let c = match gate.acquire(40, LIMIT, || false) {
+            RamOutcome::Held(permit) => permit,
+            RamOutcome::Cancelled => panic!("no stop was set"),
+        };
+        assert_eq!(gate.held(), 90);
+        assert_eq!(gate.peak(), 90, "40 + 50 + 40 was never held at once");
+        let snapshot = gate.snapshot();
+        assert_eq!(snapshot.held(), 90, "the snapshot copies the held total");
+        assert_eq!(snapshot.peak(), 90, "and the peak");
+        drop(b);
+        drop(c);
+        assert_eq!(gate.held(), 0);
+        assert_eq!(snapshot.held(), 90, "a snapshot is a copy, not a view");
+    }
+
+    #[test]
+    fn a_stopped_summary_cancels_a_waiter() {
+        let mut s = Summary::default();
+        s.set_ram_limit(Some(100));
+        let s = Arc::new(s);
+        let held = match s.acquire_ram(100) {
+            RamOutcome::Held(permit) => permit,
+            RamOutcome::Cancelled => panic!("no stop was set"),
+        };
+        let (tx, rx) = mpsc::channel();
+        let waiter = {
+            let s = s.clone();
+            std::thread::spawn(move || {
+                let cancelled = matches!(s.acquire_ram(50), RamOutcome::Cancelled);
+                tx.send(cancelled).unwrap();
+            })
+        };
+        wait_for_waiters(&s.ram_gate, 1);
+        s.stop(StoppedBy::Write);
+        assert!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            "the waiter returns Cancelled"
+        );
+        waiter.join().unwrap();
+        assert_eq!(s.ram_gate.held(), 100, "the cancelled waiter held nothing");
+        drop(held);
+        assert_eq!(s.ram_gate.held(), 0);
+    }
+
+    #[test]
+    fn an_aborted_summary_cancels_a_waiter() {
+        let mut s = Summary::default();
+        s.set_ram_limit(Some(100));
+        let s = Arc::new(s);
+        let held = match s.acquire_ram(100) {
+            RamOutcome::Held(permit) => permit,
+            RamOutcome::Cancelled => panic!("no stop was set"),
+        };
+        let (tx, rx) = mpsc::channel();
+        let waiter = {
+            let s = s.clone();
+            std::thread::spawn(move || {
+                let cancelled = matches!(s.acquire_ram(50), RamOutcome::Cancelled);
+                tx.send(cancelled).unwrap();
+            })
+        };
+        wait_for_waiters(&s.ram_gate, 1);
+        s.abort();
+        assert!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            "the waiter returns Cancelled"
+        );
+        waiter.join().unwrap();
+        assert_eq!(s.ram_gate.held(), 100, "the cancelled waiter held nothing");
+        drop(held);
+        assert_eq!(s.ram_gate.held(), 0);
+    }
+
+    /// Many threads contend on a small pool: every charge eventually returns
+    /// and the held total stays within the limit throughout. The timeout makes
+    /// a missed wakeup a delay, not a hang.
+    #[test]
+    fn no_wakeup_is_lost_under_threads() {
+        const THREADS: usize = 8;
+        const LIMIT: u64 = 100;
+        let gate = Arc::new(RamGate::default());
+        let start = Arc::new(Barrier::new(THREADS));
+        let max_seen = Arc::new(AtomicU64::new(0));
+        let handles: Vec<_> = (0..THREADS)
+            .map(|_| {
+                let gate = gate.clone();
+                let start = start.clone();
+                let max_seen = max_seen.clone();
+                std::thread::spawn(move || {
+                    start.wait();
+                    for _ in 0..3 {
+                        match gate.acquire(30, LIMIT, || false) {
+                            RamOutcome::Held(permit) => {
+                                max_seen.fetch_max(gate.held(), Ordering::Relaxed);
+                                std::thread::yield_now();
+                                drop(permit);
+                            }
+                            RamOutcome::Cancelled => panic!("no stop was set"),
+                        }
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        assert!(max_seen.load(Ordering::Relaxed) <= LIMIT);
+        assert_eq!(gate.held(), 0);
+        assert!(gate.peak() <= LIMIT);
+    }
+
+    /// The admission test is the exact difference, so a charge near
+    /// `u64::MAX` cannot overflow into a false pass; with no limit a huge
+    /// charge is admitted without any arithmetic deciding it.
+    #[test]
+    fn a_hostile_charge_cannot_overflow_the_admission_test() {
+        // A finite pool with `held` at the top: `held + charge` would wrap to
+        // a small number and falsely fit.
+        let gate = Arc::new(RamGate::default());
+        let limit = u64::MAX - 1;
+        let held = match gate.acquire(limit, limit, || false) {
+            RamOutcome::Held(permit) => permit,
+            RamOutcome::Cancelled => panic!("no stop was set"),
+        };
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = mpsc::channel();
+        let waiter = {
+            let gate = gate.clone();
+            let cancelled = cancelled.clone();
+            std::thread::spawn(move || {
+                let outcome = gate.acquire(u64::MAX, limit, || cancelled.load(Ordering::Relaxed));
+                tx.send(matches!(outcome, RamOutcome::Cancelled)).unwrap();
+            })
+        };
+        wait_for_waiters(&gate, 1);
+        assert_eq!(gate.held(), limit, "the hostile charge must wait");
+        cancelled.store(true, Ordering::Relaxed);
+        // The 100 ms tick re-checks cancellation.
+        assert!(rx.recv_timeout(Duration::from_secs(5)).unwrap());
+        waiter.join().unwrap();
+        drop(held);
+        assert_eq!(gate.held(), 0);
+
+        // No limit: admitted immediately, twice, without arithmetic deciding.
+        let gate = RamGate::default();
+        let a = match gate.acquire(u64::MAX, u64::MAX, || false) {
+            RamOutcome::Held(permit) => permit,
+            RamOutcome::Cancelled => panic!("no stop was set"),
+        };
+        let b = match gate.acquire(u64::MAX, u64::MAX, || false) {
+            RamOutcome::Held(permit) => permit,
+            RamOutcome::Cancelled => panic!("no stop was set"),
+        };
+        assert_eq!(a.bytes(), u64::MAX);
+        assert_eq!(b.bytes(), u64::MAX);
+        drop(a);
+        drop(b);
+        assert_eq!(
+            gate.held(),
+            0,
+            "held saturates and the permits give it back"
+        );
+    }
+
+    /// `settle` shrinks a hold (never grows it, never lowers the peak), and
+    /// the freed bytes admit a waiter that did not fit before.
+    #[test]
+    fn a_settled_permit_gives_the_unused_bytes_back() {
+        const LIMIT: u64 = 100;
+        let gate = Arc::new(RamGate::default());
+        let mut held = match gate.acquire(100, LIMIT, || false) {
+            RamOutcome::Held(permit) => permit,
+            RamOutcome::Cancelled => panic!("no stop was set"),
+        };
+        let (tx, rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let waiter = {
+            let gate = gate.clone();
+            std::thread::spawn(move || match gate.acquire(60, LIMIT, || false) {
+                RamOutcome::Held(permit) => {
+                    tx.send(permit.bytes()).unwrap();
+                    release_rx.recv().unwrap();
+                }
+                RamOutcome::Cancelled => panic!("no stop was set"),
+            })
+        };
+        wait_for_waiters(&gate, 1);
+        held.settle(30);
+        assert_eq!(held.bytes(), 30);
+        assert_eq!(gate.held(), 90, "30 held plus the 60 the waiter takes");
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), 60);
+        // Never grows:
+        held.settle(80);
+        assert_eq!(held.bytes(), 30, "settle never increases the hold");
+        assert_eq!(gate.held(), 90);
+        assert_eq!(
+            gate.peak(),
+            100,
+            "the peak stays the admission-time maximum"
+        );
+        release_tx.send(()).unwrap();
+        waiter.join().unwrap();
+        drop(held);
+        assert_eq!(gate.held(), 0);
     }
 }
