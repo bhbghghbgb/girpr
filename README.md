@@ -96,7 +96,8 @@ flag is for; run `--help` for the exact contract of any one flag.
 | `--max-verified-download-bytes <N>` | Hard-stop mid-flight (exit `5`) on the *settled* download figure: bytes of files actually repaired, retries uncounted |
 | `--max-verified-write-bytes <N>` | Hard-stop mid-flight (exit `5`) on bytes written from sources that passed their gate |
 | `--repair-mode <auto\|inplace\|temp\|discard>` | How each file is written. See [Write modes](#write-modes-and-disk-use) |
-| `--max-ram-bytes <N>` | Cap the RAM the in-place repair may stage inside one file; a file that cannot get its reservation is written in the other direction instead |
+| `--max-ram-bytes <N>` | Cap the RAM all in-flight jobs may hold at once. A job that cannot charge its bytes waits until jobs that finish release enough; the wait never demotes it. `0` admits nothing, so every job takes its zero-RAM path |
+| `--max-mem-budget-bytes <N>` | Cap the RAM one job may hold while repairing one file: the repair tier is chosen against it, and a file whose preferred tier needs more is repaired by the next cheaper one. `0` forces the cheapest path. Defaults to `--max-ram-bytes` when that is given |
 | `--scan` | Read the whole install once, in the plan phase, so the plan's download/damage figures are exact. Costs a full read of every planned file |
 | `--with-persistent` | Opt in to the dispatcher + `Persistent/` tier. See [Persistent tier](#persistent-tier) |
 | `--staging-dir <DIR>` | Content-addressed chunk blob store, outside `--game-path` (overlap refused). Consumed during repair/update, populated by `--stage-only` and a pre-stage pass. Never fingerprinted. See [Staging](#staging) |
@@ -371,7 +372,7 @@ plan before scan, estimates, staging and the writers), tag-keyed deletes
 (first delete entry for the local tag, plus old-only paths — see machine
 contracts), degradation to plain repair when no old manifest is served
 (`trusted=0`, warned, never a refusal), and the fingerprinted bit
-(`update_trusted`, `CONFIG_REVISION = 2`; `--resume` restores it, and trusted
+(`update_trusted`, `CONFIG_REVISION = 3`; `--resume` restores it, and trusted
 files never earn a fast-resume row). The persistent tier is untouched.
 `SUMMARY` carries `trusted=` and `trusted_bytes=` only under `--update`.
 Full semantics: [Update operation](docs/girpr/machine-contracts.md#update-operation)

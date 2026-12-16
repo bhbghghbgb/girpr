@@ -150,8 +150,11 @@ decoded as it arrives and the decoded bytes are written into the target as they 
 produced, so the peak per active chunk is one read window plus the decoder's buffer,
 not the chunk — a scale-free invariant in `app/fetch/src/sophon/stream.rs` fails if a buffered
 decode ever writes the whole body in one piece. The
-only RAM that scales with the file is the in-place tier's staging, and that is what
-`--max-ram-bytes` bounds. A manifest is streamed too, into a buffer the API's
+only RAM that scales with the file is the in-place tier's staging: the per-job
+budget (`--max-mem-budget-bytes`, defaulting to `--max-ram-bytes`) decides
+whether a file stages it, and the global `--max-ram-bytes` pool admits the hold
+(a job that cannot charge waits, and the wait never demotes it). A manifest is
+streamed too, into a buffer the API's
 `uncompressed_size` sizes; its *decoded* bytes have to be resident for `prost` to parse
 them, which is the one term the decode cannot remove.
 

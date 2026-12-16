@@ -67,9 +67,10 @@ here rather than restate the semantics.
   attempted, because that lookup is the one thing that moves the download byte
   count while still exiting `0` — see below. Absent on a fresh install.
   The repair-mode group (`repair_mode=`, `inplace=`, `temp=`, `kept_bytes=`) is
-  emitted only when `--repair-mode` was passed; `ram_bytes=` (the peak staged
-  payload) only when `--max-ram-bytes` was; `damaged_chunks=` only when
-  `--scan` was. `purge_errors=` (walk/stat failures that make the delete total
+  emitted only when `--repair-mode` was passed; `ram_bytes=` (the peak RAM held
+  at once) only when either RAM budget flag (`--max-ram-bytes`,
+  `--max-mem-budget-bytes`) was; `damaged_chunks=` only when `--scan` was.
+  `purge_errors=` (walk/stat failures that make the delete total
   a lower bound) and `purge_hidden=` (paths the scope hid from the purge) are
   purge-walk facts that appear only when non-zero, independent of any ceiling.
   The staging pair (`staged_hits=`, `staged_bytes=`) appears only when
@@ -549,7 +550,7 @@ and nothing else:
   `trusted_bytes=0`, and `local_manifest=unavailable` already covers the
   `-202` case on the data plane. No new exit class.
 - **Fingerprint bit.** `update_trusted` is fingerprinted
-  (`CONFIG_REVISION = 2` — see [fast resume](fast-resume.md)): `--resume`
+  (`CONFIG_REVISION = 3` — see [fast resume](fast-resume.md)): `--resume`
   restores it, a differing bit is a named `differences` mismatch, and
   trusted files never become recorder rows (recorder exclusion in
   [fast resume](fast-resume.md)), so a later `--check-only` still catches a
@@ -615,7 +616,7 @@ at that time.
   `--purge-only` run, a run with no build on offer, and an
   unknown-version run derive nothing silently for those earlier
   reasons. `--patch` is environmental like `--staging-dir`: never
-  fingerprinted (`CONFIG_REVISION` stays `2`) and never restored
+  fingerprinted (it adds no fingerprint field) and never restored
   under `--resume` — a resumed run re-supplies the flag and the
   store, while temp-ness itself is restored from the fingerprinted
   `repair_mode`. Patching never changes what a verified row means

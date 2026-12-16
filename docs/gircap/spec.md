@@ -271,7 +271,7 @@ deferred. Per file, it decides the following set of things.
 |---|---|---|---|
 | D1 | **skip** — the file is already correct | the whole-file MD5 | `girpr`'s `tests/repair_machinery.rs` |
 | D2 | **what happens to each chunk**: *kept* (already correct where it belongs), *copied* (its bytes live elsewhere in the file), *fetched* (no usable local source) | the old/new chunk layouts | `girpr`'s `tests/repair_machinery.rs` |
-| D3 | **the tier** — RAM-staged (the moving bytes fit the budget) or ordered (they do not) | the payload size vs `--max-ram-bytes` | `girpr`'s `tests/repair_machinery.rs` |
+| D3 | **the tier** — RAM-staged (the moving bytes fit the budget) or ordered (they do not) | the payload size vs the effective per-job cap (`--max-mem-budget-bytes`, defaulting to `--max-ram-bytes`) | `girpr`'s `tests/repair_machinery.rs` |
 | D4 | **the direction** — ascending or descending, whichever keeps more reuse | the *sign* of the moves | `girpr`'s `tests/repair_machinery.rs` |
 | D5 | **the trim** — eager (the dead tail is released before the first write) or deferred (the tail waits for the end) | the old size vs the new size, and **where the sources are** | `girpr`'s `tests/repair_machinery.rs` |
 | D6 | **the growth** — the file on disk is shorter than the target, so the in-place path has to extend it | the two sizes | `girpr`'s `tests/repair_machinery.rs` |

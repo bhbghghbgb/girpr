@@ -78,12 +78,16 @@ all, is discarded with a warning and replaced by a fresh run under
 the write class instead of starting fresh over it); under `--resume` an
 unusable record is a usage error and is kept for inspection. An ordinary
 program update alone does not invalidate a record. `CONFIG_REVISION` is
-currently `2`: revision `1` → `2` added `update_trusted`, because a trust
+currently `3`: revision `1` → `2` added `update_trusted`, because a trust
 bit changes which bytes a run may skip unread, so a revision-`1` record
 describes different verified bytes than a revision-`2` run with the
-opposite bit. A revision-`1` record therefore takes the mismatch path
-above: discarded with a warning and a fresh run under `--fast-resume`,
-exit `1` (kept) under `--resume`.
+opposite bit; revision `2` → `3` removed `max_ram_bytes`, because the RAM
+budgets change how a file is repaired, never what the install becomes (see
+the fingerprint list below). The fingerprint is a positional `postcard`
+row, so the removed field shifts the layout: a revision-`2` record cannot
+be decoded as revision `3`. A record of an older revision therefore takes
+the mismatch path above: discarded once with a warning and a fresh run
+under `--fast-resume`, exit `1` (kept) under `--resume`.
 Writes go through one `StateWrite` handle: mutations are batched on a count,
 a byte total or a time interval (`COMMIT_BATCH`, `COMMIT_BYTES`,
 `COMMIT_INTERVAL`) and committed durably, and read-your-own-writes applies
@@ -103,7 +107,7 @@ names every field that changed, so a mismatch says which flag to fix rather
 than reporting a hash. Recorded and compared: `biz`; `audio` (sorted canonical
 codes); `audio_explicit`; `include` / `exclude` (compiled canonical globs);
 `max_files`, `max_delete_bytes`, `max_download_bytes`, `max_write_bytes`,
-`max_verified_download_bytes`, `max_verified_write_bytes`, `max_ram_bytes`;
+`max_verified_download_bytes`, `max_verified_write_bytes`;
 `repair_mode` and `repair_mode_explicit`; `with_persistent`; `check_only`,
 `purge_only`, `dry_run`, `print_plan`; `scan`; `purge_before`, `purge_after`;
 `fail_fast`; `plan_out_requested` (the artifact's presence, not its path);
@@ -111,8 +115,9 @@ codes); `audio_explicit`; `include` / `exclude` (compiled canonical globs);
 contracts, "Update operation"); and
 `persistent_dispatch_override`, a hidden test seam that production never sets
 so a test cannot silently reuse a production record. Not recorded and not
-compared: `game_dir`, `jobs`, `chunk_window`, `backoff`, the four
-`endpoints` override spellings,
+compared: `game_dir`, `jobs`, `chunk_window`, `backoff`, `max_ram_bytes` and
+`max_mem_budget_bytes` (they change how a file is repaired, never what the
+install becomes), the four `endpoints` override spellings,
 `output`, `plan_out`'s path and all four log settings
 (the last four are read in `src/main.rs` before `into_ctx`). Changing any of
 those between sessions never rejects a resume or invalidates a record. A

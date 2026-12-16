@@ -225,8 +225,8 @@ not one algorithm but distinct tiers:
 
 | tier | when | extra disk | RAM | reuse | writes | direction |
 |---|---|---|---|---|---|---|
-| **RAM-staged** | the moving payload fits `--max-ram-bytes` | `0` | the payload | all | only the wrong chunks | ascending |
-| **ordered** | the payload does not fit | `0` | `0` | one direction | the wrong chunks | ascending *or* descending |
+| **RAM-staged** | the moving payload fits the per-job cap (`--max-mem-budget-bytes`, defaulting to `--max-ram-bytes`) | `0` | the payload, once the global pool admits the hold | all | only the wrong chunks | ascending |
+| **ordered** | the payload does not fit, or the cap is `0` | `0` | `0` | one direction | the wrong chunks | ascending *or* descending |
 
 Both tiers produce **the same file**; they differ in how much reuse they keep and in which
 direction they write.
@@ -237,10 +237,10 @@ Per file `F`:
    are intact. `if len==F.size and md5==F.md5` → **skip** (log `check: md5 match -> skip`,
    count as verified, no download). Else proceed.
 2. **Stage** — the bytes of the chunks that have to *move* inside the file are read into RAM
-   (bounded by `--max-ram-bytes`), so the write order cannot destroy them. A chunk needs
-   staging only if its reuse source is *elsewhere* in the file and the chunk is actually
-   wrong: a source at the chunk's own offset is the bad chunk itself, so it is not a source
-   at all.
+   (the hold is admitted by the global `--max-ram-bytes` pool), so the write order cannot
+   destroy them. A chunk needs staging only if its reuse source is *elsewhere* in the file
+   and the chunk is actually wrong: a source at the chunk's own offset is the bad chunk
+   itself, so it is not a source at all.
 
    | regime | wrong chunks | sources elsewhere? | payload |
    |---|---|---|---|
@@ -248,10 +248,12 @@ Per file `F`:
    | version upgrade | most | yes | ~`S` |
    | mixed re-flow | some | some | the sum over those chunks |
 
-   So the common repair case stages **nothing**. The budget is **run-level**, reserved per
-   file the way `--max-write-bytes` reserves, because `jobs` files are in flight at
-   once. A file that cannot get its reservation does not fail: it is written in the ordered
-   direction instead, which produces the same file with less reuse.
+   So the common repair case stages **nothing**. The rung is decided per file against the
+   per-job cap; the pool is **run-level** and admits the hold, because `jobs` files are in
+   flight at once: a job that cannot charge its bytes yet waits until jobs that finish
+   release enough, and the wait never demotes it. A file whose preferred rung does not fit
+   its cap does not fail: it is written in the ordered direction instead, which produces the
+   same file with less reuse.
 3. **Patch** — the wrong chunks are written, ascending in the RAM-staged tier and in the
    salvage direction in the ordered tier: from the staged bytes when there are
    any, from the staging store when a gated blob supplies the chunk (see the
