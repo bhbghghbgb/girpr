@@ -396,3 +396,21 @@ unanswered. Conditional = only binds under the stated architecture.
   prior "64 MiB covers 100%" was a 7.2→7.3-only fact. Planner
   must not carry it forward as a cross-pair coverage claim;
   choose 512 (coverage) vs 64 (efficiency) explicitly above.
+
+## 7. Notes from the max-RAM plan (revisit at patch integration)
+
+From `TEMP-max-ram-bytes-semantics.md` (the split into a per-job
+memory budget and a waiting global pool), P9/P10 deferred:
+
+- **Patch/chunk rung interaction (P9).** Read the ladder as
+  **Patch before Chunk**: the patch rungs demote internally (RAM
+  journal → disk journal), and the chunk rungs demote internally
+  (Staged → Ordered). Which patch rungs exist depends on
+  `--repair-mode`: `auto`/`temp` allows a disk journal, `inplace`
+  does not. Revisit when patch repair integrates with the RAM
+  budget.
+- **Retained memory (P10).** Whether retained bundle memory
+  (whole-bundle or slice) participates in the same global pool,
+  and whether evictable entries release under waiter pressure, is
+  deferred to the same integration. DEC-04's retained budget and
+  the pool's admission are separate knobs until then.

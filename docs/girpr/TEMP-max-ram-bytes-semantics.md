@@ -1,4 +1,4 @@
-# TEMP: split `--max-ram-bytes` into a per-job buffer cap and a waiting global pool
+# TEMP: split `--max-ram-bytes` into a per-job memory budget and a waiting global pool
 
 > **TEMP document.** Plan for a change to the RAM budget, no code
 > changed yet. It replaces the earlier semantics evaluation at this
@@ -8,10 +8,10 @@
 > `max-ram-stats.json` (three pairs, 3,829 cases); §9 quotes the
 > numbers that still matter for choosing cap values.
 >
-> Written against branch `update-mode` at `b530ef11` by direct
-> reads. Status: **awaiting confirmation of P1–P10 (§10)**; the
-> rules in §2 are the requested design, the decisions are the
-> places where it needs one more answer.
+> Written against branch `update-mode` at `0111bc1b` by direct
+> reads. Status: **all decisions settled (P1–P10, §10)**; the rules
+> in §2 are the agreed design and this document is ready to drive
+> the implementation.
 
 ## 1. Why the one-knob model is being replaced
 
@@ -41,20 +41,22 @@ The split keeps both questions but gives each its own answer:
 
 | knob | question | effect of shortage |
 |---|---|---|
-| per-job cap (new) | may *this* file afford rung *R*? | demote to the next rung |
-| global pool (`--max-ram-bytes`, redefined) | may another job hold these bytes now? | **wait**, then proceed |
+| per-job memory budget, `--max-mem-budget-bytes` (new) | may *this* file afford rung *R*? | demote to the next rung |
+| global pool, `--max-ram-bytes` (redefined) | may another job hold these bytes now? | **wait**, then proceed |
 
 A job's tier is therefore decided before it ever touches the pool,
-by its own payload and the per-job cap alone. The pool only delays
-the start of the hold; it never changes what the hold is.
+by its own payload and the per-job budget alone. The pool only
+delays the start of the hold; it never changes what the hold is.
 
 ## 2. The model (normative rules)
 
 Definitions: a **job** is one file attempt (today `repair_one_file`
-for one planned file; later one patch/chunk attempt). Its **buffer**
-is the sum of the RAM allocations that attempt holds *simultaneously*
-(staged payload, in-memory patch slice, RAM journal + its interval
-table, …). `J` is the per-job cap, `G` the global pool.
+for one planned file; later one patch/chunk attempt). Its **held
+memory** is the sum of the RAM allocations that attempt holds
+*simultaneously* (staged payload, in-memory patch slice, RAM journal
++ its interval table, …). `J` is the per-job memory budget, `G` the
+global pool. The word *buffer* is reserved for actual copy/network/
+file buffers, which the per-job flag deliberately does not name.
 
 - **R1 · Two budgets, two jobs.** `J` answers *which rung* (§3);
   `G` answers *when the bytes may be held*. No other input
@@ -76,7 +78,8 @@ table, …). `J` is the per-job cap, `G` the global pool.
 - **R5 · One permit per job.** At most one RAM permit per attempt,
   acquired before any chargeable allocation and released on drop at
   attempt end (or earlier). A job never waits while holding a
-  permit. A rung needing several buffers reserves their total once.
+  permit. A rung needing several allocations reserves their total
+  once.
 - **R6 · Effective per-job cap.** `J_eff = min(explicit J or ∞,
   G if G is set)`. Both unset ⇒ `J_eff = ∞`, `G = ∞`. So a job's
   charge can always fit an eventually-free pool (R4 can terminate),
@@ -148,12 +151,19 @@ journal lives in RAM (the earlier in-place evaluation's path C).
 | 3 | chunk Staged | `payload` | |
 | 4 | chunk Ordered | 0 | |
 
-First rung with RAM `≤ J_eff` wins. Patch rungs outrank chunk rungs
-because the patch wire saving (worthy cohort: 2.4–4.5 GB slice wire
-vs 9.0–16.8 GB chunk estimates) is the reason patching exists; the
-disk journal is the cheapest way to keep it. This ladder is a
-recommendation to confirm (P9), recorded here so the per-job cap is
-designed for it now instead of discovering the need later.
+First rung with RAM `≤ J_eff` wins. Read it as **Patch before
+Chunk**: the patch rungs demote internally (RAM journal → disk
+journal), and the chunk rungs demote internally (Staged → Ordered).
+Patch outranks chunk because the patch wire saving (worthy cohort:
+2.4–4.5 GB slice wire vs 9.0–16.8 GB chunk estimates) is the reason
+patching exists; the disk journal is the cheapest way to keep it.
+
+P9 deferred the exact rung availability to the patch integration:
+which patch rungs exist depends on `--repair-mode` (`auto`/`temp`
+allows a disk journal, `inplace` does not). A note is filed in
+`TEMP-bundle-streaming-evaluation.md` to revisit it there. The
+per-job budget is designed for this ladder now so the integration
+does not have to redesign it later.
 
 ## 4. The global pool: waiting admission
 
@@ -223,10 +233,13 @@ anyway.
 | flag | field | meaning |
 |---|---|---|
 | `--max-ram-bytes <N>` (existing) | `max_ram_bytes` | global pool `G`; a job that cannot charge waits |
-| `--max-job-buffer-bytes <N>` (new, P1) | `max_job_buffer_bytes` | per-job cap `J`; a file whose rung needs more demotes |
+| `--max-mem-budget-bytes <N>` (new, P1) | `max_mem_budget_bytes` | per-job memory budget `J`; a file whose rung needs more demotes |
 
 Both are `Option<u64>`; absent = unlimited. Both count for
 `limited=1` (`Limits::is_active`, `src/repair/scope/limits.rs:90-100`).
+P1 chose `--max-mem-budget-bytes` over `--max-job-buffer-bytes`
+deliberately: it describes an optional performance budget, and
+"buffer" would be mistaken for a copy/network/file buffer.
 
 ### 5.2 Help text (draft)
 
@@ -237,7 +250,7 @@ Both are `Option<u64>`; absent = unlimited. Both count for
     finish; it is never demoted by this wait. 0 admits nothing, so every
     job takes its zero-RAM path.
 
---max-job-buffer-bytes <N>
+--max-mem-budget-bytes <N>
     Cap the RAM one job may hold while repairing one file. A file whose
     preferred path needs more is repaired by the next cheaper path
     instead (e.g. ordered instead of staged writes). 0 forces the
@@ -250,26 +263,39 @@ Both are `Option<u64>`; absent = unlimited. Both count for
 ### 5.3 `SUMMARY`
 
 - `ram_bytes=` unchanged in meaning (peak held), emitted iff
-  `max_ram_bytes.is_some() || max_job_buffer_bytes.is_some()`
+  `max_ram_bytes.is_some() || max_mem_budget_bytes.is_some()`
   (`src/repair/execute.rs:1313-1314` updated).
 - `limited=1` follows `Limits::is_active` (new flag added).
 - No new keys: the wait is not an event, and demotions keep the
   existing internal diagnostics (DEC-10 parity of the bundle
   evaluation carries over).
 
-### 5.4 Fast-resume fingerprint
+### 5.4 Fast-resume fingerprint (P6: fix, do not extend)
 
-`Fingerprint` (`app/fast-resume/src/schema.rs:157-193`) gains
-`max_job_buffer_bytes: Option<u64>` beside `max_ram_bytes`. Per the
-documented rule ("bumped when a fingerprint field is added"),
-`CONFIG_REVISION` goes `2 → 3`; the revision is stored in meta and
-checked before the fingerprint row is decoded (`app/fast-resume/src/db.rs:256-269`),
-so old records are discarded once, with the documented warning.
-`--resume` conflicts with the new flag just like `--max-ram-bytes`
-(`src/cli.rs:134-163`). `docs/girpr/fast-resume.md:101-118` updated.
-(Alternative P6: do not fingerprint the new flag, treating it as
-tier-only. Rejected by default because the existing RAM flag is
-fingerprinted and the two now share one policy.)
+**Neither RAM budget is recorded.** `max_ram_bytes` is *removed* from
+`Fingerprint` (`app/fast-resume/src/schema.rs:157-193`) and from
+`Fingerprint::differences`, and `--max-mem-budget-bytes` is not
+added. Ruling: these flags change *how* a file is repaired, never
+what the install becomes, so they are environmental like `--jobs` or
+`--chunk-window`, and recording them was the wrong implementation in
+the first place.
+
+`CONFIG_REVISION` goes `2 → 3` because the fingerprint's field set
+changes (a removed field shifts the positional `postcard` layout);
+the revision is stored in meta and checked before the fingerprint
+row is decoded (`app/fast-resume/src/db.rs:256-269`), so revision-2
+records are discarded once, with the documented warning. The
+`--resume` conflict entries for the RAM flags are removed with the
+fingerprint entries (`src/cli.rs:134-163`): a flag that changes no
+output is settable under `--resume` exactly like `--jobs`.
+
+Files to update: `app/fast-resume/src/schema.rs` (field, differences
+list, revision doc comment and the revision pin test),
+`app/fast-resume/src/wire.rs` and `src/write.rs`/`src/db.rs`
+fingerprint literals, `src/repair/session/identity.rs:40-60,360-400`,
+and `docs/girpr/fast-resume.md:80-86,101-118` (move `max_ram_bytes`
+to the not-recorded list, name `max_mem_budget_bytes` there too,
+explain revision 3).
 
 ### 5.5 Other contract docs
 
@@ -307,13 +333,15 @@ runs on a runtime worker, it must move the wait into
    zero charge, exact peak, cancellation, no lost wakeup under
    threads.
 2. **`cli: split the RAM budget flags`**
-   `src/cli.rs`: add `max_job_buffer_bytes`, keep `max_ram_bytes`,
-   add both to `--resume` conflicts; `src/repair/scope/limits.rs`:
-   new field + `is_active` + `effective_job_buffer_bytes()`
-   (R6); `src/config.rs:448-457`: `ram_budget()` stays the global,
-   add `job_buffer_budget()`; `src/repair/session/identity.rs`
-   fingerprint field; `app/fast-resume` schema field +
-   `CONFIG_REVISION = 3`; cli contract tests + help fixture.
+   `src/cli.rs`: add `max_mem_budget_bytes`, keep `max_ram_bytes`,
+   and **remove both from the `--resume` conflict list** (P6);
+   `src/repair/scope/limits.rs`: new field + `is_active` +
+   `effective_mem_budget_bytes()` (R6);
+   `src/config.rs:448-457`: `ram_budget()` stays the global, add
+   `mem_budget()`; `src/repair/session/identity.rs` and
+   `app/fast-resume`: **drop `max_ram_bytes` from the fingerprint,
+   do not add the new flag, `CONFIG_REVISION = 3`** (§5.4);
+   cli contract tests + help fixture.
 3. **`repair: decide the RAM tier from the per-job cap`**
    `src/repair/file/inplace.rs`: `choose_tier` becomes pure
    `decide_tier(payload, cap) -> Tier` (no `Summary`, no
@@ -330,7 +358,7 @@ runs on a runtime worker, it must move the wait into
 4. **`tests: migrate the RAM-tier pins`**
    The `--max-ram-bytes 0` uses that exist to force ordered (they
    keep working under R6, but now mean "global 0"): switch the ones
-   about demotion to `--max-job-buffer-bytes 0`, keep at least one
+   about demotion to `--max-mem-budget-bytes 0`, keep at least one
    global-0 case as the compatibility pin. Files:
    `tests/repair_machinery.rs:297-298,949-993,1014,1053,1075,1104,1153,1195,1253,1286,1314,1799`,
    `tests/repair_scan.rs:44-55,268`,
@@ -364,8 +392,8 @@ Preserved pins: `the_three_tiers_produce_the_same_file`
 `a_refused_reservation_is_not_the_same_thing_as_staging_nothing`
 (rename the "refused reservation" wording to "per-job shortage"),
 the ordered-direction tests, `SUMMARY ram_bytes=` gating, the
-fast-resume fingerprint round-trip and `--resume` conflicts, and the
-`--help` contract.
+fast-resume fingerprint round-trip (P6: a resume with a different RAM
+budget must not reject the record), and the `--help` contract.
 
 Verification: `cargo nextest run` (workspace), `cargo clippy
 --all-targets`, `cargo fmt --check`.
@@ -374,11 +402,14 @@ Verification: `cargo nextest run` (workspace), `cargo clippy
 
 - `--max-ram-bytes N` keeps demoting above `N` (R6) and now waits
   instead of demoting when concurrent holds exceed `N`. That is the
-  requested behaviour change; no spelling changes.
+  requested behaviour change; the flag keeps its spelling.
 - `--max-ram-bytes 0` stays "stage nothing" (R7): existing scripts
   keep their outcome.
-- Fast-resume records from revision 2 are discarded once on upgrade
-  (§5.4) — the documented mechanism for a fingerprint change.
+- The new `--max-mem-budget-bytes` is the explicit per-job knob; the
+  old flag alone still works because of R6.
+- `--max-ram-bytes` is no longer fingerprinted and no longer conflicts
+  with `--resume` (P6, §5.4). Revision-2 records are discarded once
+  on upgrade.
 - No `config.ini`, `PLAN` or exit-code change.
 
 ## 9. Sizing data for cap values (from the archived research)
@@ -411,18 +442,18 @@ so a demotion ladder must order rungs by *what they save*, not by
 
 ## 10. Decisions to confirm
 
-| # | Decision | Recommendation | Status |
+| # | Decision | Choice | Status |
 |---|---|---|---|
-| P1 | Name of the per-job flag | `--max-job-buffer-bytes` (the user's suggestion; `--max-job-ram-bytes` reads better next to `--max-ram-bytes` but says less about what is bounded) | OPEN |
-| P2 | `J_eff` when only the global flag is given | `J_eff = G` (R6): no unsatisfiable charges, today's threshold preserved | OPEN |
-| P3 | Explicit `J > G` | Clamp to `G` with a startup warning (predictable, no hang) | OPEN |
-| P4 | Waiter discipline | Strict FIFO; head-of-line blocking accepted | OPEN |
-| P5 | Wait primitive | `Mutex + Condvar` in `app/report` (blocking threads, no new dep) | OPEN |
-| P6 | Fingerprint the new flag | Yes; `CONFIG_REVISION 3` | OPEN |
-| P7 | `ram_bytes=` gating | Either flag | OPEN |
-| P8 | A cancelled wait's outcome | The existing stopped path, no write | OPEN |
-| P9 | Patch ladder order (§3.2) | Patch+disk journal before chunk Staged | OPEN |
-| P10 | Retained memory (BST) in this pool | Later integration; retention charges the pool, evictable entries may release under waiter pressure | OPEN |
+| P1 | Name of the per-job flag | `--max-mem-budget-bytes` — it is an optional performance budget, and "buffer" would be mistaken for a copy/network/file buffer | DECIDED |
+| P2 | `J_eff` when only the global flag is given | `J_eff = G` (R6): no unsatisfiable charges, today's threshold preserved | DECIDED |
+| P3 | Explicit `J > G` | Clamp to `G` with a startup warning (predictable, no hang) | DECIDED |
+| P4 | Waiter discipline | Strict FIFO; head-of-line blocking accepted | DECIDED |
+| P5 | Wait primitive | `Mutex + Condvar` in `app/report` (blocking threads, no new dep) | DECIDED |
+| P6 | Fingerprinting the RAM flags | **Fix, do not extend:** remove `max_ram_bytes` from the fingerprint, do not add `max_mem_budget_bytes`, drop both `--resume` conflicts, bump `CONFIG_REVISION` to 3. These flags change how a file is repaired, not the output | DECIDED |
+| P7 | `ram_bytes=` gating | Either flag | DECIDED |
+| P8 | A cancelled wait's outcome | The existing stopped path, no write | DECIDED |
+| P9 | Patch ladder order (§3.2) | **Patch before Chunk**; patch demotes internally, chunk demotes internally. Integration deferred: the exact rungs depend on `--repair-mode` (`auto`/`temp` allows a disk journal, `inplace` does not) — revisit note filed in `TEMP-bundle-streaming-evaluation.md` | DEFERRED |
+| P10 | Retained memory (BST) in this pool | Later integration; retention charges the pool, evictable entries may release under waiter pressure. Revisit note filed in `TEMP-bundle-streaming-evaluation.md` | DEFERRED |
 
 ## 11. Risks and limitations
 
