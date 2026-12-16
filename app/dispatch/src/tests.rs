@@ -1236,6 +1236,66 @@ fn pinned_and_live_failure_returns_an_error() {
     assert!(matches!(err, DispatchError::Proto(_)), "{err:?}");
 }
 
+/// Build the server's error-stub shape seen live at the 7.3.0 roll: root
+/// field 1 (retcode varint), an optional root field 2 message and an
+/// empty field 4 — valid protobuf, but no root tag 3 region data.
+fn stub_protobuf(retcode: u64, message: Option<&str>) -> Vec<u8> {
+    let mut out = vec![0x08, retcode as u8];
+    if let Some(message) = message {
+        out.push(0x12);
+        out.push(message.len() as u8);
+        out.extend_from_slice(message.as_bytes());
+        out.extend_from_slice(&[0x22, 0x00]);
+    }
+    out
+}
+
+#[test]
+fn seed_stub_is_reported_as_an_unrecognized_seed_not_a_schema_change() {
+    // Live 7.3.0 symptom: the seed is not recognized for the queried
+    // version, so the server returns the 2-byte stub {1: 1} instead of
+    // region data. The report must name the stub, the retcode, and the
+    // attempted seed/version rather than only "no root tag 3".
+    let err = synthetic_query(&stub_protobuf(1, None)).expect_err("stub must fail");
+    assert!(matches!(err, DispatchError::Proto(_)), "{err:?}");
+    let text = err.to_string();
+    assert!(text.contains("error stub"), "{text}");
+    assert!(text.contains("retcode) = 1"), "{text}");
+    assert!(text.contains("018bc9560abc707f"), "{text}");
+    assert!(text.contains("7.2.0"), "{text}");
+    assert!(text.contains("no root tag 3"), "{text}");
+}
+
+#[test]
+fn retired_version_stub_surfaces_the_server_message() {
+    // Live retired-version symptom: retcode 20 plus a human-readable
+    // "Version update found…" notice in root field 2.
+    let notice = "Version update found. Please start the launcher to download the latest version.";
+    let err = synthetic_query(&stub_protobuf(20, Some(notice))).expect_err("stub must fail");
+    assert!(matches!(err, DispatchError::Proto(_)), "{err:?}");
+    let text = err.to_string();
+    assert!(text.contains("error stub"), "{text}");
+    assert!(text.contains("retcode) = 20"), "{text}");
+    assert!(text.contains(notice), "{text}");
+}
+
+#[test]
+fn non_stub_body_without_root_tag_3_keeps_the_generic_report() {
+    // A valid body with neither root field 1 nor 2 (here only an opaque
+    // field 11) is not the seed stub: keep the generic wording, enriched
+    // with the root fields and sizes actually seen.
+    let plaintext = vec![0x5a, 2, b'a', b'b'];
+    let err = synthetic_query(&plaintext).expect_err("tag-3-less body must fail");
+    assert!(matches!(err, DispatchError::Proto(_)), "{err:?}");
+    let text = err.to_string();
+    assert!(
+        text.contains("dispatcher response has no root tag 3"),
+        "{text}"
+    );
+    assert!(text.contains("root fields [11]"), "{text}");
+    assert!(!text.contains("error stub"), "{text}");
+}
+
 #[test]
 // `synthetic_protobuf` carries ServerProtoPort 22102, a value live global
 // responses actually return, so this also guards against re-gating on field 2.

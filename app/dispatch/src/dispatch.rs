@@ -8,7 +8,10 @@
 
 use crate::crypto::decode_base64;
 use crate::metadata::{DispatcherKeys, load_dispatch_keys_with_pin};
-use crate::proto::{DescriptorRow, parse_base_revision, parse_descriptor, parse_dispatch_protobuf};
+use crate::proto::{
+    DescriptorRow, WireValue, parse_base_revision, parse_descriptor, parse_dispatch_protobuf,
+    walk_fields,
+};
 use crate::url::{build_dispatcher_url, query_version, validate_dispatcher_url};
 use crate::{DispatchError, Result};
 use girpr_model::Region;
@@ -383,6 +386,82 @@ where
     }
 }
 
+/// Build the failure for a decrypted response with no root tag 3
+/// (`GatewayProperties`), distinguishing the server's error stub from a
+/// merely unexpected body.
+///
+/// Live evidence (game 7.3.0 roll): for a `(version, dispatchSeed)` pair
+/// the server does not recognize — a stale seed after a game-version
+/// roll, before any publisher has pushed the new seed — `query_cur_region`
+/// still answers HTTP 200 with a single RSA block that decrypts cleanly
+/// to a tiny stub instead of region data: root field 1 (a retcode-shaped
+/// varint; `1` for an unrecognized seed) and, for a retired version,
+/// root field 2 carrying a human-readable notice ("Version update
+/// found. Please start the launcher…"). Neither stub carries field 3,
+/// so the bare "no root tag 3" wording reads like a schema change when
+/// it is really a seed-coverage problem. Detecting root fields 1/2 here
+/// names that cause (and echoes the server's own message when it sends
+/// one) while keeping the attempted biz/version/seed in the report; any
+/// other field shape keeps the generic wording with the root field list
+/// and sizes, so a genuinely changed or garbled payload stays visible
+/// as such.
+fn missing_root_properties_error(
+    plaintext: &[u8],
+    ciphertext_len: usize,
+    biz: Region,
+    latest: &str,
+    seed: &str,
+) -> DispatchError {
+    let fields = walk_fields(plaintext).unwrap_or_default();
+    let mut retcode: Option<u64> = None;
+    let mut server_message: Option<String> = None;
+    let mut root_fields: Vec<u32> = Vec::new();
+    for (field, value) in &fields {
+        if !root_fields.contains(field) {
+            root_fields.push(*field);
+        }
+        match (field, value) {
+            (1, WireValue::Varint(code)) if retcode.is_none() => retcode = Some(*code),
+            (2, WireValue::Bytes(bytes)) if server_message.is_none() => {
+                let text: String = String::from_utf8_lossy(bytes)
+                    .chars()
+                    .map(|c| if c.is_control() { ' ' } else { c })
+                    .take(200)
+                    .collect();
+                let text = text.trim().to_owned();
+                if !text.is_empty() {
+                    server_message = Some(text);
+                }
+            }
+            _ => {}
+        }
+    }
+    if retcode.is_some() || server_message.is_some() {
+        let mut detail = String::new();
+        if let Some(code) = retcode {
+            detail.push_str(&format!("root field 1 (retcode) = {code}"));
+        }
+        if let Some(message) = &server_message {
+            if !detail.is_empty() {
+                detail.push_str("; ");
+            }
+            detail.push_str(&format!("root field 2 message = {message:?}"));
+        }
+        return DispatchError::Proto(format!(
+            "dispatcher returned an error stub instead of region data for {biz} \
+             version {latest:?} with dispatchSeed {seed:?}: {detail}; the seed is \
+             not recognized for this version (stale or missing seed after a \
+             game-version roll) and the response has no root tag 3"
+        ));
+    }
+    DispatchError::Proto(format!(
+        "dispatcher response has no root tag 3 for {biz} version {latest:?} \
+         with dispatchSeed {seed:?} (root fields {root_fields:?}, plaintext \
+         {} bytes, ciphertext {ciphertext_len} bytes)",
+        plaintext.len()
+    ))
+}
+
 /// One dispatcher attempt with an explicit seed: build and validate the
 /// URL, query, decrypt, decode, check version/channel and derive the
 /// CDN prefixes and manifest descriptors. The caller decides which seed
@@ -408,9 +487,15 @@ where
     let ciphertext = decode_base64(&envelope_content(&body)?)?;
     let plaintext = crate::decrypt_pkcs1_blocks(&keys.key, &ciphertext, keys.block_bytes)?;
     let (response, _opaque) = parse_dispatch_protobuf(&plaintext)?;
-    let props = response
-        .properties
-        .ok_or_else(|| DispatchError::Proto("dispatcher response has no root tag 3".into()))?;
+    let Some(props) = response.properties else {
+        return Err(missing_root_properties_error(
+            &plaintext,
+            ciphertext.len(),
+            params.biz,
+            params.latest,
+            seed,
+        ));
+    };
     let res_ver = props.res_version_properties.as_ref().ok_or_else(|| {
         DispatchError::Proto("dispatcher response has no properties tag 22".into())
     })?;
