@@ -411,7 +411,6 @@ mod tests {
                 max_write_bytes: None,
                 max_verified_download_bytes: None,
                 max_verified_write_bytes: None,
-                max_ram_bytes: None,
                 repair_mode: "inplace".into(),
                 repair_mode_explicit: false,
                 with_persistent: false,

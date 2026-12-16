@@ -45,7 +45,6 @@ pub fn fingerprint_of(ctx: &RunCtx) -> Fingerprint {
         max_write_bytes: ctx.limits.write_bytes,
         max_verified_download_bytes: ctx.limits.verified_download_bytes,
         max_verified_write_bytes: ctx.limits.verified_write_bytes,
-        max_ram_bytes: ctx.limits.ram_bytes,
         repair_mode: ctx.repair_mode.as_str().to_owned(),
         repair_mode_explicit: ctx.repair_mode_explicit,
         with_persistent: ctx.with_persistent,
@@ -366,6 +365,7 @@ mod tests {
             verified_download_bytes: Some(5),
             verified_write_bytes: Some(6),
             ram_bytes: Some(7),
+            mem_budget_bytes: Some(8),
         };
         ctx.repair_mode = RepairMode::Temp;
         ctx.repair_mode_explicit = true;
@@ -394,7 +394,6 @@ mod tests {
         assert_eq!(fp.max_write_bytes, Some(4));
         assert_eq!(fp.max_verified_download_bytes, Some(5));
         assert_eq!(fp.max_verified_write_bytes, Some(6));
-        assert_eq!(fp.max_ram_bytes, Some(7));
         assert_eq!(fp.repair_mode, "temp");
         assert!(fp.repair_mode_explicit);
         assert!(fp.with_persistent && fp.check_only && fp.purge_only && fp.dry_run);
@@ -417,6 +416,10 @@ mod tests {
         ctx.endpoints.sophon_base_env_override = Some("http://elsewhere".into());
         ctx.output = crate::report::OutputFormat::Json;
         ctx.backoff = BackoffPolicy::real();
+        // The RAM budgets are environmental like `--jobs` (P6): they change
+        // how a file is repaired, never what a verified row means.
+        ctx.limits.ram_bytes = Some(4096);
+        ctx.limits.mem_budget_bytes = Some(2048);
         // Staging is environmental too: the store path, the stage-only mode
         // bit and the stage target never enter the fingerprint (a stage-only
         // run conflicts with both resume modes, so there is no record to

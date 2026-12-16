@@ -145,7 +145,6 @@ pub struct Args {
             "max_write_bytes",
             "max_verified_download_bytes",
             "max_verified_write_bytes",
-            "max_ram_bytes",
             "repair_mode",
             "with_persistent",
             "check_only",
@@ -275,12 +274,19 @@ pub struct Args {
     #[arg(long, value_name = "N")]
     pub max_verified_write_bytes: Option<u64>,
 
-    /// Cap the RAM the in-place repair may use to stage the bytes it has to
-    /// move inside a file. A file that cannot get its reservation is written
-    /// in the other direction instead of failing — the same file, with less
-    /// reuse. `0` forces that path.
+    /// Cap the RAM all in-flight jobs may hold at once. A job that cannot
+    /// charge its buffer waits until enough of it is released by jobs that
+    /// finish; it is never demoted by this wait. `0` admits nothing, so every
+    /// job takes its zero-RAM path.
     #[arg(long, value_name = "N")]
     pub max_ram_bytes: Option<u64>,
+
+    /// Cap the RAM one job may hold while repairing one file. A file whose
+    /// preferred path needs more is repaired by the next cheaper path instead
+    /// (e.g. ordered instead of staged writes). `0` forces the cheapest path.
+    /// Defaults to --max-ram-bytes when that is given.
+    #[arg(long, value_name = "N")]
+    pub max_mem_budget_bytes: Option<u64>,
 
     /// How each file is repaired.
     /// `auto` (the default) repairs in place when the target can be opened
@@ -587,6 +593,15 @@ impl Args {
         if let Some(warning) = excessive_jobs_warning(requested_jobs, available) {
             tracing::warn!("{warning}");
         }
+        // P3: an explicit per-job budget above the pool is clamped by the
+        // `min` in `Limits::effective_mem_budget_bytes`, because a job must
+        // never ask for more than the pool can hold (its wait must terminate).
+        // Warn once here, not per file, so the clamp is not silent.
+        if let Some(warning) =
+            ram_budget_clamp_warning(self.max_mem_budget_bytes, self.max_ram_bytes)
+        {
+            tracing::warn!("{warning}");
+        }
         let chunk_window = self.chunk_window.unwrap_or(CHUNK_FETCH_WINDOW);
         // Bounded independently of `--jobs`: the window multiplies the number
         // of in-flight chunk writes *inside* a file, so an unbounded flag would
@@ -738,6 +753,10 @@ impl Args {
         };
         // A bad glob is a usage error (exit 1) and says which one it was.
         let path_scope = PathScope::new(include, exclude)?;
+        // The RAM budgets are environmental (they change how a file is
+        // repaired, never what the install becomes), so they come from this
+        // run's flags in both branches, exactly like `--jobs`: a record keeps
+        // no RAM field to restore.
         let limits = match fp {
             Some(fp) => Limits {
                 files: fp.max_files,
@@ -746,7 +765,8 @@ impl Args {
                 write_bytes: fp.max_write_bytes,
                 verified_download_bytes: fp.max_verified_download_bytes,
                 verified_write_bytes: fp.max_verified_write_bytes,
-                ram_bytes: fp.max_ram_bytes,
+                ram_bytes: self.max_ram_bytes,
+                mem_budget_bytes: self.max_mem_budget_bytes,
             },
             None => Limits {
                 files: self.max_files,
@@ -756,6 +776,7 @@ impl Args {
                 verified_download_bytes: self.max_verified_download_bytes,
                 verified_write_bytes: self.max_verified_write_bytes,
                 ram_bytes: self.max_ram_bytes,
+                mem_budget_bytes: self.max_mem_budget_bytes,
             },
         };
         let repair_mode = match fp {
@@ -893,6 +914,23 @@ fn excessive_jobs_warning(requested: Option<usize>, available: usize) -> Option<
             "--jobs {jobs} exceeds the host's {available} logical CPUs; file tasks do blocking \
              disk I/O, so a wider window than the CPU count can contend for the disk without \
              adding throughput. --jobs bounds concurrent files, not worker threads"
+        )
+    })
+}
+
+/// The warning for an explicit per-job memory budget above the global pool.
+///
+/// [`Limits::effective_mem_budget_bytes`] clamps with `min`, because a job
+/// must never ask for more than the pool can ever hold (its admission wait has
+/// to terminate). The clamp is otherwise silent, so the run would hold less
+/// than the flag asked for with no clue why; one startup warning names both
+/// flags. `None` when either flag is absent or the budget already fits.
+fn ram_budget_clamp_warning(job: Option<u64>, pool: Option<u64>) -> Option<String> {
+    let (job, pool) = (job?, pool?);
+    (job > pool).then(|| {
+        format!(
+            "--max-mem-budget-bytes {job} exceeds --max-ram-bytes {pool}; the per-job \
+             memory budget is clamped to the pool"
         )
     })
 }
@@ -1331,12 +1369,47 @@ mod tests {
     fn the_ram_budget_is_none_unless_it_was_asked_for() {
         let ctx = parse(&[]).into_ctx(&|_| None).unwrap();
         assert_eq!(ctx.ram_budget(), None);
+        assert_eq!(ctx.mem_budget(), None);
+        assert!(!ctx.limits.is_active());
 
+        // The pool alone is also the per-job cap (R6), so the old flag keeps
+        // its demotion threshold while it gains the waiting admission.
         let ctx = parse(&["--max-ram-bytes", "1048576"])
             .into_ctx(&|_| None)
             .unwrap();
         assert_eq!(ctx.ram_budget(), Some(1_048_576));
+        assert_eq!(ctx.mem_budget(), Some(1_048_576));
         assert!(ctx.limits.is_active());
+
+        // The per-job flag alone leaves the pool unlimited.
+        let ctx = parse(&["--max-mem-budget-bytes", "64"])
+            .into_ctx(&|_| None)
+            .unwrap();
+        assert_eq!(ctx.ram_budget(), None);
+        assert_eq!(ctx.mem_budget(), Some(64));
+        assert!(ctx.limits.is_active());
+
+        // Both: the effective cap is the smaller one.
+        let ctx = parse(&["--max-mem-budget-bytes", "64", "--max-ram-bytes", "32"])
+            .into_ctx(&|_| None)
+            .unwrap();
+        assert_eq!(ctx.ram_budget(), Some(32));
+        assert_eq!(ctx.mem_budget(), Some(32));
+    }
+
+    /// P3: an explicit per-job budget above the pool is clamped, and the one
+    /// startup warning says so. Either flag alone never warns (nothing is
+    /// clamped), and a budget that fits stays quiet.
+    #[test]
+    fn an_explicit_mem_budget_above_the_pool_warns() {
+        assert_eq!(ram_budget_clamp_warning(None, Some(1)), None);
+        assert_eq!(ram_budget_clamp_warning(Some(2), None), None);
+        assert_eq!(ram_budget_clamp_warning(Some(2), Some(2)), None);
+        assert_eq!(ram_budget_clamp_warning(Some(1), Some(2)), None);
+        let warning = ram_budget_clamp_warning(Some(8), Some(4)).expect("8 MiB over a 4 MiB pool");
+        assert!(warning.contains("--max-mem-budget-bytes 8"), "{warning}");
+        assert!(warning.contains("--max-ram-bytes 4"), "{warning}");
+        assert!(warning.contains("clamped"), "{warning}");
     }
 
     /// Every flag that can change the plan, the bytes, the version claim or
@@ -1353,7 +1426,6 @@ mod tests {
         &["--max-write-bytes", "1"],
         &["--max-verified-download-bytes", "1"],
         &["--max-verified-write-bytes", "1"],
-        &["--max-ram-bytes", "1"],
         &["--repair-mode", "temp"],
         &["--with-persistent"],
         &["--check-only"],
@@ -1374,6 +1446,10 @@ mod tests {
         &["--jobs", "2"],
         &["--io-threads", "2"],
         &["--chunk-window", "2"],
+        // Both RAM budgets change how a file is repaired, never what the
+        // install becomes, so they are environmental like `--jobs` (P6).
+        &["--max-ram-bytes", "1"],
+        &["--max-mem-budget-bytes", "1"],
         &["--hyp-base", "http://127.0.0.1:1"],
         &["--sophon-base", "http://127.0.0.1:1"],
         &["--output", "json"],
@@ -1405,7 +1481,6 @@ mod tests {
             max_write_bytes: None,
             max_verified_download_bytes: None,
             max_verified_write_bytes: None,
-            max_ram_bytes: Some(1024),
             repair_mode: "temp".to_string(),
             repair_mode_explicit: true,
             with_persistent: true,
@@ -1671,7 +1746,11 @@ mod tests {
         assert!(ctx.path_scope.is_active());
         assert_eq!(ctx.limits.files, Some(3));
         assert_eq!(ctx.limits.download_bytes, Some(100));
-        assert_eq!(ctx.limits.ram_bytes, Some(1024));
+        assert_eq!(
+            ctx.limits.ram_bytes, None,
+            "a RAM budget is environmental: the record restores none"
+        );
+        assert_eq!(ctx.limits.mem_budget_bytes, None);
         assert_eq!(ctx.repair_mode, RepairMode::Temp);
         assert!(ctx.repair_mode_explicit);
         assert!(ctx.with_persistent && ctx.scan && ctx.fail_fast);
@@ -1680,6 +1759,26 @@ mod tests {
             scratch.join(girpr_fast_resume::STATE_FILE).is_file(),
             "a successful resume never deletes the record here"
         );
+
+        // Both RAM flags are accepted beside `--resume` and come from this
+        // run's flags, exactly like `--jobs`; nothing is taken from the record.
+        let args = Args::try_parse_from([
+            "girpr",
+            "--game-path",
+            dir.as_str(),
+            "--resume",
+            "--max-ram-bytes",
+            "2048",
+            "--max-mem-budget-bytes",
+            "1024",
+        ])
+        .expect("the RAM budgets are environmental");
+        let ctx = args
+            .into_ctx(&|_| None)
+            .expect("the seeded record is still compatible");
+        assert_eq!(ctx.limits.ram_bytes, Some(2048));
+        assert_eq!(ctx.limits.mem_budget_bytes, Some(1024));
+        assert_eq!(ctx.mem_budget(), Some(1024));
     }
 
     #[test]

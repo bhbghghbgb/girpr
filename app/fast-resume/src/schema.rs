@@ -36,10 +36,18 @@ pub const STATE_VERSION: u32 = 2;
 /// a run may skip unread, so a revision-`1` record describes different
 /// verified bytes than a revision-`2` run with the opposite bit.
 ///
+/// `3` removes `max_ram_bytes`: the RAM budgets change *how* a file is
+/// repaired, never what the install becomes, so they are environmental like
+/// `--jobs` and recording them was wrong. A removed field shifts the
+/// positional `postcard` layout, so a revision-`2` record cannot be decoded
+/// under it; the revision is checked in the meta rows before the fingerprint
+/// is decoded, so the old record is discarded once with the documented
+/// warning instead of being misread.
+///
 /// (Revision `1` was carried unchanged into the v2 layout: only the *record*
 /// identity was split into whole-record and per-manifest scopes there, and
 /// fingerprint semantics were unchanged.)
-pub const CONFIG_REVISION: u32 = 2;
+pub const CONFIG_REVISION: u32 = 3;
 
 /// One verified file: the whole stat guard, and nothing else.
 ///
@@ -152,8 +160,9 @@ macro_rules! differing_prefixed {
 ///
 /// Only flags that can change the plan, the bytes, the version claim or the
 /// exit code are here. Environmental inputs — install path, jobs, chunk
-/// window, API base overrides, output path and logging — are deliberately
-/// absent: changing them between sessions must never reject a resume.
+/// window, RAM budgets, API base overrides, output path and logging — are
+/// deliberately absent: changing them between sessions must never reject a
+/// resume.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fingerprint {
     pub biz: String,
@@ -169,7 +178,6 @@ pub struct Fingerprint {
     pub max_write_bytes: Option<u64>,
     pub max_verified_download_bytes: Option<u64>,
     pub max_verified_write_bytes: Option<u64>,
-    pub max_ram_bytes: Option<u64>,
     pub repair_mode: String,
     pub repair_mode_explicit: bool,
     pub with_persistent: bool,
@@ -211,7 +219,6 @@ impl Fingerprint {
             max_write_bytes,
             max_verified_download_bytes,
             max_verified_write_bytes,
-            max_ram_bytes,
             repair_mode,
             repair_mode_explicit,
             with_persistent,
@@ -334,7 +341,6 @@ mod tests {
             max_write_bytes: None,
             max_verified_download_bytes: Some(30),
             max_verified_write_bytes: Some(40),
-            max_ram_bytes: Some(50),
             repair_mode: "inplace".into(),
             repair_mode_explicit: false,
             with_persistent: true,
@@ -409,12 +415,12 @@ mod tests {
         );
     }
 
-    /// Revision `2` is the `update_trusted` revision: the trust bit changes
-    /// which bytes a run may skip unread, so an older record must not resume
-    /// under it.
+    /// Revision `3` removed `max_ram_bytes`: the field set changed, and the
+    /// positional layout means a revision-`2` record cannot be decoded under
+    /// it, so an older record must not resume under this one.
     #[test]
-    fn config_revision_is_two_for_the_update_trusted_fingerprint() {
-        assert_eq!(CONFIG_REVISION, 2);
+    fn config_revision_is_three_after_the_ram_budget_removal() {
+        assert_eq!(CONFIG_REVISION, 3);
     }
 
     #[test]

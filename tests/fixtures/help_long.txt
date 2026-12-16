@@ -63,7 +63,10 @@ Options:
           Hard-stop mid-flight (exit `5`, `SUMMARY stopped=--max-verified-write-bytes`) once this many bytes have been written into the install **from sources that passed their gate**. The same split as `--max-write-bytes`, on the other half: the bytes that landed without passing a gate are spent and are what `--max-write-bytes` bounds; this bounds the bytes the repair was allowed to spend. Cannot be a pre-flight refusal — the split between the two figures is only known at runtime
 
       --max-ram-bytes <N>
-          Cap the RAM the in-place repair may use to stage the bytes it has to move inside a file. A file that cannot get its reservation is written in the other direction instead of failing — the same file, with less reuse. `0` forces that path
+          Cap the RAM all in-flight jobs may hold at once. A job that cannot charge its buffer waits until enough of it is released by jobs that finish; it is never demoted by this wait. `0` admits nothing, so every job takes its zero-RAM path
+
+      --max-mem-budget-bytes <N>
+          Cap the RAM one job may hold while repairing one file. A file whose preferred path needs more is repaired by the next cheaper path instead (e.g. ordered instead of staged writes). `0` forces the cheapest path. Defaults to --max-ram-bytes when that is given
 
       --repair-mode <REPAIR_MODE>
           How each file is repaired. `auto` (the default) repairs in place when the target can be opened for writing, and writes it the `temp` way when it cannot; `inplace` forces the in-place path; `temp` assembles the repair in `{path}.tmp` and renames it over the target — **the target file is never modified** and the swap is atomic, at the cost of the whole file existing twice; `discard` deletes the target and writes it from scratch

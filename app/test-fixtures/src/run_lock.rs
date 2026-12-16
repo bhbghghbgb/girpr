@@ -162,6 +162,7 @@ const VALUE_FLAGS: &[&str] = &[
     "--max-delete-bytes",
     "--max-download-bytes",
     "--max-files",
+    "--max-mem-budget-bytes",
     "--max-ram-bytes",
     "--max-verified-download-bytes",
     "--max-verified-write-bytes",

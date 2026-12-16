@@ -1309,8 +1309,10 @@ fn apply_run_flags(ctx: &RunCtx, summary: &mut Summary) -> Option<RunExit> {
         summary.flags.files_temp = Some(summary.files_temp.load(Ordering::Relaxed));
         summary.flags.kept_bytes = Some(summary.kept_bytes.load(Ordering::Relaxed));
     }
-    // The peak staged payload, when a RAM budget was asked for.
-    if ctx.limits.ram_bytes.is_some() {
+    // The peak staged payload, when either RAM budget was asked for: the pool
+    // and the per-job cap both make the figure meaningful, and the key keeps
+    // its one meaning (peak held at once) whichever flag asked.
+    if ctx.limits.ram_bytes.is_some() || ctx.limits.mem_budget_bytes.is_some() {
         summary.flags.ram_bytes = Some(summary.ram_peak_bytes());
     }
     // A failed persistent file behaves like any other failed file: no marker
