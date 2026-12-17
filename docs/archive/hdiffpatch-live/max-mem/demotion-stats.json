@@ -1,0 +1,659 @@
+{
+ "method_note": "Demotion = staged payload > per-job cap (decide_tier). Worthy-HDIFF13 subset from the max_mem_compare model (pristine gates, shipped salvage order); seek proxy = chunk-granularity source runs, not timings; all-planned rows from the committed max-ram per-file JSONs (frequency only, no runs). Byte weights are planned_bytes unless named payload.",
+ "pairs": {
+  "7.2-to-7.3": {
+   "n": 1139,
+   "planned_bytes": 39294928726,
+   "payload_bytes": 25104364598,
+   "live_bytes": 25095112048,
+   "ordered_runs_cohort": 15805,
+   "caps": {
+    "16": {
+     "cap_bytes": 16777216,
+     "demoted_files": 336,
+     "demoted_files_frac": 0.294996,
+     "demoted_planned_bytes": 31358317975,
+     "demoted_planned_frac": 0.798025,
+     "demoted_payload_bytes": 23489947216,
+     "demoted_payload_frac": 0.935692,
+     "capture_runs": 2307,
+     "ordered_runs": 15413,
+     "extra_runs": 13106,
+     "ordered_over_capture": 6.680971,
+     "capture_runs_per_gib_payload": 105.455,
+     "ordered_runs_per_gib_live": 704.817,
+     "live_copy_chunks": 20334,
+     "bad_chunks": 25582,
+     "share_of_cohort_ordered_runs": 0.975198,
+     "ordered_runs_dist": {
+      "count": 336,
+      "min": 1,
+      "p50": 4,
+      "p90": 143,
+      "p99": 315,
+      "max": 351,
+      "sum": 15413
+     }
+    },
+    "64": {
+     "cap_bytes": 67108864,
+     "demoted_files": 103,
+     "demoted_files_frac": 0.09043,
+     "demoted_planned_bytes": 21556001226,
+     "demoted_planned_frac": 0.54857,
+     "demoted_payload_bytes": 16914439632,
+     "demoted_payload_frac": 0.673765,
+     "capture_runs": 1594,
+     "ordered_runs": 14593,
+     "extra_runs": 12999,
+     "ordered_over_capture": 9.154956,
+     "capture_runs_per_gib_payload": 101.188,
+     "ordered_runs_per_gib_live": 926.882,
+     "live_copy_chunks": 14593,
+     "bad_chunks": 18415,
+     "share_of_cohort_ordered_runs": 0.923315,
+     "ordered_runs_dist": {
+      "count": 103,
+      "min": 62,
+      "p50": 122,
+      "p90": 272,
+      "p99": 342,
+      "max": 351,
+      "sum": 14593
+     }
+    },
+    "128": {
+     "cap_bytes": 134217728,
+     "demoted_files": 62,
+     "demoted_files_frac": 0.054434,
+     "demoted_planned_bytes": 15434232184,
+     "demoted_planned_frac": 0.392779,
+     "demoted_payload_bytes": 13281655686,
+     "demoted_payload_frac": 0.529058,
+     "capture_runs": 671,
+     "ordered_runs": 11382,
+     "extra_runs": 10711,
+     "ordered_over_capture": 16.962742,
+     "capture_runs_per_gib_payload": 54.246,
+     "ordered_runs_per_gib_live": 920.166,
+     "live_copy_chunks": 11382,
+     "bad_chunks": 13156,
+     "share_of_cohort_ordered_runs": 0.720152,
+     "ordered_runs_dist": {
+      "count": 62,
+      "min": 115,
+      "p50": 146,
+      "p90": 298,
+      "p99": 351,
+      "max": 351,
+      "sum": 11382
+     }
+    },
+    "256": {
+     "cap_bytes": 268435456,
+     "demoted_files": 14,
+     "demoted_files_frac": 0.012291,
+     "demoted_planned_bytes": 5130757897,
+     "demoted_planned_frac": 0.13057,
+     "demoted_payload_bytes": 4872724609,
+     "demoted_payload_frac": 0.194099,
+     "capture_runs": 28,
+     "ordered_runs": 4143,
+     "extra_runs": 4115,
+     "ordered_over_capture": 147.964286,
+     "capture_runs_per_gib_payload": 6.17,
+     "ordered_runs_per_gib_live": 912.941,
+     "live_copy_chunks": 4143,
+     "bad_chunks": 4360,
+     "share_of_cohort_ordered_runs": 0.262132,
+     "ordered_runs_dist": {
+      "count": 14,
+      "min": 257,
+      "p50": 298,
+      "p90": 342,
+      "p99": 351,
+      "max": 351,
+      "sum": 4143
+     }
+    },
+    "512": {
+     "cap_bytes": 536870912,
+     "demoted_files": 0,
+     "demoted_files_frac": 0.0,
+     "demoted_planned_bytes": 0,
+     "demoted_planned_frac": 0.0,
+     "demoted_payload_bytes": 0,
+     "demoted_payload_frac": 0.0,
+     "capture_runs": 0,
+     "ordered_runs": 0,
+     "extra_runs": 0,
+     "ordered_over_capture": 0.0,
+     "capture_runs_per_gib_payload": 0.0,
+     "ordered_runs_per_gib_live": 0.0,
+     "live_copy_chunks": 0,
+     "bad_chunks": 0,
+     "share_of_cohort_ordered_runs": 0.0,
+     "ordered_runs_dist": {
+      "count": 0
+     }
+    },
+    "1024": {
+     "cap_bytes": 1073741824,
+     "demoted_files": 0,
+     "demoted_files_frac": 0.0,
+     "demoted_planned_bytes": 0,
+     "demoted_planned_frac": 0.0,
+     "demoted_payload_bytes": 0,
+     "demoted_payload_frac": 0.0,
+     "capture_runs": 0,
+     "ordered_runs": 0,
+     "extra_runs": 0,
+     "ordered_over_capture": 0.0,
+     "capture_runs_per_gib_payload": 0.0,
+     "ordered_runs_per_gib_live": 0.0,
+     "live_copy_chunks": 0,
+     "bad_chunks": 0,
+     "share_of_cohort_ordered_runs": 0.0,
+     "ordered_runs_dist": {
+      "count": 0
+     }
+    }
+   },
+   "payload_positive_files": 528,
+   "payload_positive_frac": 0.463565,
+   "payload_over_planned_given_positive": {
+    "p50": 0.5712955257863285,
+    "p90": 0.8898130727222932,
+    "p99": 0.9717395881885417
+   },
+   "payload_dist": {
+    "count": 1139,
+    "min": 0,
+    "p50": 0,
+    "p90": 41776925,
+    "p99": 318006456,
+    "max": 418722568,
+    "sum": 25104364598
+   },
+   "all_planned": {
+    "n": 1255,
+    "planned_bytes": 47997737023,
+    "payload_bytes": 25104364598,
+    "caps": {
+     "16": {
+      "demoted_files": 336,
+      "demoted_files_frac": 0.267729,
+      "demoted_planned_frac": 0.653329,
+      "demoted_payload_frac": 0.935692
+     },
+     "64": {
+      "demoted_files": 103,
+      "demoted_files_frac": 0.082072,
+      "demoted_planned_frac": 0.449105,
+      "demoted_payload_frac": 0.673765
+     },
+     "128": {
+      "demoted_files": 62,
+      "demoted_files_frac": 0.049402,
+      "demoted_planned_frac": 0.321562,
+      "demoted_payload_frac": 0.529058
+     },
+     "256": {
+      "demoted_files": 14,
+      "demoted_files_frac": 0.011155,
+      "demoted_planned_frac": 0.106896,
+      "demoted_payload_frac": 0.194099
+     },
+     "512": {
+      "demoted_files": 0,
+      "demoted_files_frac": 0.0,
+      "demoted_planned_frac": 0.0,
+      "demoted_payload_frac": 0.0
+     },
+     "1024": {
+      "demoted_files": 0,
+      "demoted_files_frac": 0.0,
+      "demoted_planned_frac": 0.0,
+      "demoted_payload_frac": 0.0
+     }
+    }
+   }
+  },
+  "7.1-to-7.2": {
+   "n": 1086,
+   "planned_bytes": 37834584258,
+   "payload_bytes": 17519829453,
+   "live_bytes": 17518111294,
+   "ordered_runs_cohort": 10323,
+   "caps": {
+    "16": {
+     "cap_bytes": 16777216,
+     "demoted_files": 250,
+     "demoted_files_frac": 0.230203,
+     "demoted_planned_bytes": 22628395098,
+     "demoted_planned_frac": 0.598088,
+     "demoted_payload_bytes": 15832564214,
+     "demoted_payload_frac": 0.903694,
+     "capture_runs": 1453,
+     "ordered_runs": 9648,
+     "extra_runs": 8195,
+     "ordered_over_capture": 6.640055,
+     "capture_runs_per_gib_payload": 98.54,
+     "ordered_runs_per_gib_live": 654.314,
+     "live_copy_chunks": 13639,
+     "bad_chunks": 18401,
+     "share_of_cohort_ordered_runs": 0.934612,
+     "ordered_runs_dist": {
+      "count": 250,
+      "min": 1,
+      "p50": 3,
+      "p90": 98,
+      "p99": 315,
+      "max": 346,
+      "sum": 9648
+     }
+    },
+    "64": {
+     "cap_bytes": 67108864,
+     "demoted_files": 55,
+     "demoted_files_frac": 0.050645,
+     "demoted_planned_bytes": 13728589212,
+     "demoted_planned_frac": 0.362858,
+     "demoted_payload_bytes": 10234020710,
+     "demoted_payload_frac": 0.584139,
+     "capture_runs": 758,
+     "ordered_runs": 8764,
+     "extra_runs": 8006,
+     "ordered_over_capture": 11.562005,
+     "capture_runs_per_gib_payload": 79.528,
+     "ordered_runs_per_gib_live": 919.509,
+     "live_copy_chunks": 8764,
+     "bad_chunks": 11710,
+     "share_of_cohort_ordered_runs": 0.848978,
+     "ordered_runs_dist": {
+      "count": 55,
+      "min": 64,
+      "p50": 93,
+      "p90": 303,
+      "p99": 346,
+      "max": 346,
+      "sum": 8764
+     }
+    },
+    "128": {
+     "cap_bytes": 134217728,
+     "demoted_files": 23,
+     "demoted_files_frac": 0.021179,
+     "demoted_planned_bytes": 7615370575,
+     "demoted_planned_frac": 0.201281,
+     "demoted_payload_bytes": 7265853360,
+     "demoted_payload_frac": 0.414722,
+     "capture_runs": 59,
+     "ordered_runs": 6165,
+     "extra_runs": 6106,
+     "ordered_over_capture": 104.491525,
+     "capture_runs_per_gib_payload": 8.719,
+     "ordered_runs_per_gib_live": 911.059,
+     "live_copy_chunks": 6165,
+     "bad_chunks": 6464,
+     "share_of_cohort_ordered_runs": 0.59721,
+     "ordered_runs_dist": {
+      "count": 23,
+      "min": 165,
+      "p50": 275,
+      "p90": 315,
+      "p99": 346,
+      "max": 346,
+      "sum": 6165
+     }
+    },
+    "256": {
+     "cap_bytes": 268435456,
+     "demoted_files": 20,
+     "demoted_files_frac": 0.018416,
+     "demoted_planned_bytes": 6906835188,
+     "demoted_planned_frac": 0.182553,
+     "demoted_payload_bytes": 6617033812,
+     "demoted_payload_frac": 0.377688,
+     "capture_runs": 50,
+     "ordered_runs": 5610,
+     "extra_runs": 5560,
+     "ordered_over_capture": 112.2,
+     "capture_runs_per_gib_payload": 8.113,
+     "ordered_runs_per_gib_live": 910.331,
+     "live_copy_chunks": 5610,
+     "bad_chunks": 5857,
+     "share_of_cohort_ordered_runs": 0.543447,
+     "ordered_runs_dist": {
+      "count": 20,
+      "min": 231,
+      "p50": 281,
+      "p90": 337,
+      "p99": 346,
+      "max": 346,
+      "sum": 5610
+     }
+    },
+    "512": {
+     "cap_bytes": 536870912,
+     "demoted_files": 0,
+     "demoted_files_frac": 0.0,
+     "demoted_planned_bytes": 0,
+     "demoted_planned_frac": 0.0,
+     "demoted_payload_bytes": 0,
+     "demoted_payload_frac": 0.0,
+     "capture_runs": 0,
+     "ordered_runs": 0,
+     "extra_runs": 0,
+     "ordered_over_capture": 0.0,
+     "capture_runs_per_gib_payload": 0.0,
+     "ordered_runs_per_gib_live": 0.0,
+     "live_copy_chunks": 0,
+     "bad_chunks": 0,
+     "share_of_cohort_ordered_runs": 0.0,
+     "ordered_runs_dist": {
+      "count": 0
+     }
+    },
+    "1024": {
+     "cap_bytes": 1073741824,
+     "demoted_files": 0,
+     "demoted_files_frac": 0.0,
+     "demoted_planned_bytes": 0,
+     "demoted_planned_frac": 0.0,
+     "demoted_payload_bytes": 0,
+     "demoted_payload_frac": 0.0,
+     "capture_runs": 0,
+     "ordered_runs": 0,
+     "extra_runs": 0,
+     "ordered_over_capture": 0.0,
+     "capture_runs_per_gib_payload": 0.0,
+     "ordered_runs_per_gib_live": 0.0,
+     "live_copy_chunks": 0,
+     "bad_chunks": 0,
+     "share_of_cohort_ordered_runs": 0.0,
+     "ordered_runs_dist": {
+      "count": 0
+     }
+    }
+   },
+   "payload_positive_files": 469,
+   "payload_positive_frac": 0.43186,
+   "payload_over_planned_given_positive": {
+    "p50": 0.4671569945159979,
+    "p90": 0.9068096144702942,
+    "p99": 0.9747294255692404
+   },
+   "payload_dist": {
+    "count": 1086,
+    "min": 0,
+    "p50": 0,
+    "p90": 33849830,
+    "p99": 327031238,
+    "max": 410835275,
+    "sum": 17519829453
+   },
+   "all_planned": {
+    "n": 1177,
+    "planned_bytes": 42713265672,
+    "payload_bytes": 17519829453,
+    "caps": {
+     "16": {
+      "demoted_files": 250,
+      "demoted_files_frac": 0.212404,
+      "demoted_planned_frac": 0.529774,
+      "demoted_payload_frac": 0.903694
+     },
+     "64": {
+      "demoted_files": 55,
+      "demoted_files_frac": 0.046729,
+      "demoted_planned_frac": 0.321413,
+      "demoted_payload_frac": 0.584139
+     },
+     "128": {
+      "demoted_files": 23,
+      "demoted_files_frac": 0.019541,
+      "demoted_planned_frac": 0.178291,
+      "demoted_payload_frac": 0.414722
+     },
+     "256": {
+      "demoted_files": 20,
+      "demoted_files_frac": 0.016992,
+      "demoted_planned_frac": 0.161702,
+      "demoted_payload_frac": 0.377688
+     },
+     "512": {
+      "demoted_files": 0,
+      "demoted_files_frac": 0.0,
+      "demoted_planned_frac": 0.0,
+      "demoted_payload_frac": 0.0
+     },
+     "1024": {
+      "demoted_files": 0,
+      "demoted_files_frac": 0.0,
+      "demoted_planned_frac": 0.0,
+      "demoted_payload_frac": 0.0
+     }
+    }
+   }
+  },
+  "7.1-to-7.3": {
+   "n": 1225,
+   "planned_bytes": 45926279300,
+   "payload_bytes": 22369729000,
+   "live_bytes": 22368341668,
+   "ordered_runs_cohort": 12800,
+   "caps": {
+    "16": {
+     "cap_bytes": 16777216,
+     "demoted_files": 331,
+     "demoted_files_frac": 0.270204,
+     "demoted_planned_bytes": 28755988276,
+     "demoted_planned_frac": 0.626134,
+     "demoted_payload_bytes": 20261545348,
+     "demoted_payload_frac": 0.905757,
+     "capture_runs": 1749,
+     "ordered_runs": 12014,
+     "extra_runs": 10265,
+     "ordered_over_capture": 6.869068,
+     "capture_runs_per_gib_payload": 92.687,
+     "ordered_runs_per_gib_live": 636.671,
+     "live_copy_chunks": 17433,
+     "bad_chunks": 23275,
+     "share_of_cohort_ordered_runs": 0.938594,
+     "ordered_runs_dist": {
+      "count": 331,
+      "min": 1,
+      "p50": 4,
+      "p90": 126,
+      "p99": 310,
+      "max": 344,
+      "sum": 12014
+     }
+    },
+    "64": {
+     "cap_bytes": 67108864,
+     "demoted_files": 63,
+     "demoted_files_frac": 0.051429,
+     "demoted_planned_bytes": 16394515435,
+     "demoted_planned_frac": 0.356975,
+     "demoted_payload_bytes": 12495778598,
+     "demoted_payload_frac": 0.558602,
+     "capture_runs": 725,
+     "ordered_runs": 10651,
+     "extra_runs": 9926,
+     "ordered_over_capture": 14.691034,
+     "capture_runs_per_gib_payload": 62.298,
+     "ordered_runs_per_gib_live": 915.223,
+     "live_copy_chunks": 10651,
+     "bad_chunks": 13927,
+     "share_of_cohort_ordered_runs": 0.832109,
+     "ordered_runs_dist": {
+      "count": 63,
+      "min": 57,
+      "p50": 132,
+      "p90": 303,
+      "p99": 344,
+      "max": 344,
+      "sum": 10651
+     }
+    },
+    "128": {
+     "cap_bytes": 134217728,
+     "demoted_files": 35,
+     "demoted_files_frac": 0.028571,
+     "demoted_planned_bytes": 10906247686,
+     "demoted_planned_frac": 0.237473,
+     "demoted_payload_bytes": 10096487017,
+     "demoted_payload_frac": 0.451346,
+     "capture_runs": 102,
+     "ordered_runs": 8554,
+     "extra_runs": 8452,
+     "ordered_over_capture": 83.862745,
+     "capture_runs_per_gib_payload": 10.848,
+     "ordered_runs_per_gib_live": 909.701,
+     "live_copy_chunks": 8554,
+     "bad_chunks": 9237,
+     "share_of_cohort_ordered_runs": 0.668281,
+     "ordered_runs_dist": {
+      "count": 35,
+      "min": 118,
+      "p50": 258,
+      "p90": 310,
+      "p99": 344,
+      "max": 344,
+      "sum": 8554
+     }
+    },
+    "256": {
+     "cap_bytes": 268435456,
+     "demoted_files": 24,
+     "demoted_files_frac": 0.019592,
+     "demoted_planned_bytes": 8482786558,
+     "demoted_planned_frac": 0.184704,
+     "demoted_payload_bytes": 7949396801,
+     "demoted_payload_frac": 0.355364,
+     "capture_runs": 67,
+     "ordered_runs": 6738,
+     "extra_runs": 6671,
+     "ordered_over_capture": 100.567164,
+     "capture_runs_per_gib_payload": 9.05,
+     "ordered_runs_per_gib_live": 910.116,
+     "live_copy_chunks": 6738,
+     "bad_chunks": 7189,
+     "share_of_cohort_ordered_runs": 0.526406,
+     "ordered_runs_dist": {
+      "count": 24,
+      "min": 231,
+      "p50": 282,
+      "p90": 315,
+      "p99": 344,
+      "max": 344,
+      "sum": 6738
+     }
+    },
+    "512": {
+     "cap_bytes": 536870912,
+     "demoted_files": 0,
+     "demoted_files_frac": 0.0,
+     "demoted_planned_bytes": 0,
+     "demoted_planned_frac": 0.0,
+     "demoted_payload_bytes": 0,
+     "demoted_payload_frac": 0.0,
+     "capture_runs": 0,
+     "ordered_runs": 0,
+     "extra_runs": 0,
+     "ordered_over_capture": 0.0,
+     "capture_runs_per_gib_payload": 0.0,
+     "ordered_runs_per_gib_live": 0.0,
+     "live_copy_chunks": 0,
+     "bad_chunks": 0,
+     "share_of_cohort_ordered_runs": 0.0,
+     "ordered_runs_dist": {
+      "count": 0
+     }
+    },
+    "1024": {
+     "cap_bytes": 1073741824,
+     "demoted_files": 0,
+     "demoted_files_frac": 0.0,
+     "demoted_planned_bytes": 0,
+     "demoted_planned_frac": 0.0,
+     "demoted_payload_bytes": 0,
+     "demoted_payload_frac": 0.0,
+     "capture_runs": 0,
+     "ordered_runs": 0,
+     "extra_runs": 0,
+     "ordered_over_capture": 0.0,
+     "capture_runs_per_gib_payload": 0.0,
+     "ordered_runs_per_gib_live": 0.0,
+     "live_copy_chunks": 0,
+     "bad_chunks": 0,
+     "share_of_cohort_ordered_runs": 0.0,
+     "ordered_runs_dist": {
+      "count": 0
+     }
+    }
+   },
+   "payload_positive_files": 602,
+   "payload_positive_frac": 0.491429,
+   "payload_over_planned_given_positive": {
+    "p50": 0.48574156524088274,
+    "p90": 0.8915575319974175,
+    "p99": 0.9695647569987219
+   },
+   "payload_dist": {
+    "count": 1225,
+    "min": 0,
+    "p50": 0,
+    "p90": 35313683,
+    "p99": 329182785,
+    "max": 408778928,
+    "sum": 22369729000
+   },
+   "all_planned": {
+    "n": 1397,
+    "planned_bytes": 57489843802,
+    "payload_bytes": 22372235661,
+    "caps": {
+     "16": {
+      "demoted_files": 331,
+      "demoted_files_frac": 0.236936,
+      "demoted_planned_frac": 0.500192,
+      "demoted_payload_frac": 0.905656
+     },
+     "64": {
+      "demoted_files": 63,
+      "demoted_files_frac": 0.045097,
+      "demoted_planned_frac": 0.285172,
+      "demoted_payload_frac": 0.55854
+     },
+     "128": {
+      "demoted_files": 35,
+      "demoted_files_frac": 0.025054,
+      "demoted_planned_frac": 0.189707,
+      "demoted_payload_frac": 0.451295
+     },
+     "256": {
+      "demoted_files": 24,
+      "demoted_files_frac": 0.01718,
+      "demoted_planned_frac": 0.147553,
+      "demoted_payload_frac": 0.355324
+     },
+     "512": {
+      "demoted_files": 0,
+      "demoted_files_frac": 0.0,
+      "demoted_planned_frac": 0.0,
+      "demoted_payload_frac": 0.0
+     },
+     "1024": {
+      "demoted_files": 0,
+      "demoted_files_frac": 0.0,
+      "demoted_planned_frac": 0.0,
+      "demoted_payload_frac": 0.0
+     }
+    }
+   }
+  }
+ }
+}
