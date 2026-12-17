@@ -1,0 +1,1133 @@
+{
+ "method_note": "worthy-HDIFF13 subset per pair (pristine gates); bitrot = seeded independent per-local-instance corruption keyed by (offset, identity); source = first surviving same-identity local instance; est = compressed download wire; runs = chunk-granularity source contiguity proxies, not timings",
+ "seed": 20261217,
+ "pairs": {
+  "7.2-to-7.3": {
+   "worthy_hdiff13_n": 1139,
+   "scenarios": {
+    "pristine": {
+     "n": 1139,
+     "payload": {
+      "count": 1139,
+      "min": 0,
+      "p50": 0,
+      "p90": 41776925,
+      "p99": 318006456,
+      "max": 418722568,
+      "sum": 25104364598
+     },
+     "payload_zero_frac": 0.536435,
+     "payload_gt_patch_frac": 0.450395,
+     "payload_gt_patch_given_positive": 0.971591,
+     "est_staged_sum": 8482014705,
+     "est_ordered_sum": 8489773494,
+     "ordered_extra": 0.000915,
+     "files_ordered_loses_anything": 1,
+     "capture_runs": {
+      "count": 1139,
+      "min": 0,
+      "p50": 0,
+      "p90": 5,
+      "p99": 29,
+      "max": 34,
+      "sum": 2695
+     },
+     "capture_runs_sum": 2695,
+     "ordered_runs": {
+      "count": 1139,
+      "min": 0,
+      "p50": 0,
+      "p90": 8,
+      "p99": 266,
+      "max": 351,
+      "sum": 15805
+     },
+     "ordered_runs_sum": 15805,
+     "ascending_frac": 0.904302,
+     "patch_survival_frac": 1.0,
+     "mixed_direction_frac": 0.000878,
+     "bad_chunks": {
+      "count": 1139,
+      "min": 1,
+      "p50": 3,
+      "p90": 43,
+      "p99": 289,
+      "max": 369,
+      "sum": 29944
+     },
+     "live_chunks": {
+      "count": 1139,
+      "min": 0,
+      "p50": 0,
+      "p90": 37,
+      "p99": 266,
+      "max": 351,
+      "sum": 21790
+     },
+     "committed_ref": {
+      "est_staged_sum": 8482014705,
+      "est_ordered_sum": 8489773494,
+      "n": 1139
+     }
+    },
+    "missing_file": {
+     "n": 1139,
+     "payload": {
+      "count": 1139,
+      "min": 0,
+      "p50": 0,
+      "p90": 0,
+      "p99": 0,
+      "max": 0,
+      "sum": 0
+     },
+     "payload_zero_frac": 1.0,
+     "payload_gt_patch_frac": 0.0,
+     "payload_gt_patch_given_positive": 0.0,
+     "est_staged_sum": 36380556442,
+     "est_ordered_sum": 36380556442,
+     "ordered_extra": 0.0,
+     "files_ordered_loses_anything": 0,
+     "capture_runs": {
+      "count": 1139,
+      "min": 0,
+      "p50": 0,
+      "p90": 0,
+      "p99": 0,
+      "max": 0,
+      "sum": 0
+     },
+     "capture_runs_sum": 0,
+     "ordered_runs": {
+      "count": 1139,
+      "min": 0,
+      "p50": 0,
+      "p90": 0,
+      "p99": 0,
+      "max": 0,
+      "sum": 0
+     },
+     "ordered_runs_sum": 0,
+     "ascending_frac": 1.0,
+     "patch_survival_frac": 0.0,
+     "mixed_direction_frac": 0.0,
+     "bad_chunks": {
+      "count": 1139,
+      "min": 1,
+      "p50": 5,
+      "p90": 46,
+      "p99": 289,
+      "max": 369,
+      "sum": 33986
+     },
+     "live_chunks": {
+      "count": 1139,
+      "min": 0,
+      "p50": 0,
+      "p90": 0,
+      "p99": 0,
+      "max": 0,
+      "sum": 0
+     }
+    },
+    "bitrot_0.001": {
+     "n": 1139,
+     "payload": {
+      "count": 1139,
+      "min": 0,
+      "p50": 0,
+      "p90": 41776925,
+      "p99": 316540712,
+      "max": 418722568,
+      "sum": 25080681346
+     },
+     "payload_zero_frac": 0.536435,
+     "payload_gt_patch_frac": 0.450395,
+     "payload_gt_patch_given_positive": 0.971591,
+     "est_staged_sum": 8507941988,
+     "est_ordered_sum": 8515700777,
+     "ordered_extra": 0.000912,
+     "files_ordered_loses_anything": 1,
+     "capture_runs": {
+      "count": 1139,
+      "min": 0,
+      "p50": 0,
+      "p90": 5,
+      "p99": 29,
+      "max": 34,
+      "sum": 2707
+     },
+     "capture_runs_sum": 2707,
+     "ordered_runs": {
+      "count": 1139,
+      "min": 0,
+      "p50": 0,
+      "p90": 8,
+      "p99": 265,
+      "max": 351,
+      "sum": 15791
+     },
+     "ordered_runs_sum": 15791,
+     "ascending_frac": 0.904302,
+     "patch_survival_frac": 0.973661,
+     "mixed_direction_frac": 0.000878,
+     "bad_chunks": {
+      "count": 1139,
+      "min": 1,
+      "p50": 3,
+      "p90": 43,
+      "p99": 289,
+      "max": 369,
+      "sum": 29948
+     },
+     "live_chunks": {
+      "count": 1139,
+      "min": 0,
+      "p50": 0,
+      "p90": 37,
+      "p99": 265,
+      "max": 351,
+      "sum": 21769
+     }
+    },
+    "bitrot_0.01": {
+     "n": 1139,
+     "payload": {
+      "count": 1139,
+      "min": 0,
+      "p50": 0,
+      "p90": 41564281,
+      "p99": 313377267,
+      "max": 417617377,
+      "sum": 24836039315
+     },
+     "payload_zero_frac": 0.536435,
+     "payload_gt_patch_frac": 0.450395,
+     "payload_gt_patch_given_positive": 0.971591,
+     "est_staged_sum": 8794089523,
+     "est_ordered_sum": 8801848312,
+     "ordered_extra": 0.000882,
+     "files_ordered_loses_anything": 1,
+     "capture_runs": {
+      "count": 1139,
+      "min": 0,
+      "p50": 0,
+      "p90": 6,
+      "p99": 29,
+      "max": 34,
+      "sum": 2868
+     },
+     "capture_runs_sum": 2868,
+     "ordered_runs": {
+      "count": 1139,
+      "min": 0,
+      "p50": 0,
+      "p90": 8,
+      "p99": 264,
+      "max": 350,
+      "sum": 15690
+     },
+     "ordered_runs_sum": 15690,
+     "ascending_frac": 0.904302,
+     "patch_survival_frac": 0.792801,
+     "mixed_direction_frac": 0.000878,
+     "bad_chunks": {
+      "count": 1139,
+      "min": 1,
+      "p50": 3,
+      "p90": 43,
+      "p99": 289,
+      "max": 369,
+      "sum": 29995
+     },
+     "live_chunks": {
+      "count": 1139,
+      "min": 0,
+      "p50": 0,
+      "p90": 37,
+      "p99": 264,
+      "max": 350,
+      "sum": 21556
+     }
+    },
+    "bitrot_0.05": {
+     "n": 1139,
+     "payload": {
+      "count": 1139,
+      "min": 0,
+      "p50": 0,
+      "p90": 39405428,
+      "p99": 303575983,
+      "max": 393385439,
+      "sum": 23825110640
+     },
+     "payload_zero_frac": 0.538191,
+     "payload_gt_patch_frac": 0.447761,
+     "payload_gt_patch_given_positive": 0.969582,
+     "est_staged_sum": 9910118903,
+     "est_ordered_sum": 9917877692,
+     "ordered_extra": 0.000783,
+     "files_ordered_loses_anything": 1,
+     "capture_runs": {
+      "count": 1139,
+      "min": 0,
+      "p50": 0,
+      "p90": 8,
+      "p99": 32,
+      "max": 37,
+      "sum": 3473
+     },
+     "capture_runs_sum": 3473,
+     "ordered_runs": {
+      "count": 1139,
+      "min": 0,
+      "p50": 0,
+      "p90": 9,
+      "p99": 253,
+      "max": 330,
+      "sum": 15297
+     },
+     "ordered_runs_sum": 15297,
+     "ascending_frac": 0.904302,
+     "patch_survival_frac": 0.550483,
+     "mixed_direction_frac": 0.000878,
+     "bad_chunks": {
+      "count": 1139,
+      "min": 1,
+      "p50": 3,
+      "p90": 43,
+      "p99": 289,
+      "max": 369,
+      "sum": 30151
+     },
+     "live_chunks": {
+      "count": 1139,
+      "min": 0,
+      "p50": 0,
+      "p90": 35,
+      "p99": 253,
+      "max": 330,
+      "sum": 20695
+     }
+    }
+   }
+  },
+  "7.1-to-7.2": {
+   "worthy_hdiff13_n": 1086,
+   "scenarios": {
+    "pristine": {
+     "n": 1086,
+     "payload": {
+      "count": 1086,
+      "min": 0,
+      "p50": 0,
+      "p90": 33849830,
+      "p99": 327031238,
+      "max": 410835275,
+      "sum": 17519829453
+     },
+     "payload_zero_frac": 0.56814,
+     "payload_gt_patch_frac": 0.357274,
+     "payload_gt_patch_given_positive": 0.827292,
+     "est_staged_sum": 14286228070,
+     "est_ordered_sum": 14287360806,
+     "ordered_extra": 7.9e-05,
+     "files_ordered_loses_anything": 2,
+     "capture_runs": {
+      "count": 1086,
+      "min": 0,
+      "p50": 0,
+      "p90": 5,
+      "p99": 23,
+      "max": 30,
+      "sum": 2063
+     },
+     "capture_runs_sum": 2063,
+     "ordered_runs": {
+      "count": 1086,
+      "min": 0,
+      "p50": 0,
+      "p90": 7,
+      "p99": 278,
+      "max": 346,
+      "sum": 10323
+     },
+     "ordered_runs_sum": 10323,
+     "ascending_frac": 0.900552,
+     "patch_survival_frac": 1.0,
+     "mixed_direction_frac": 0.001842,
+     "bad_chunks": {
+      "count": 1086,
+      "min": 1,
+      "p50": 3,
+      "p90": 44,
+      "p99": 296,
+      "max": 354,
+      "sum": 29140
+     },
+     "live_chunks": {
+      "count": 1086,
+      "min": 0,
+      "p50": 0,
+      "p90": 29,
+      "p99": 278,
+      "max": 346,
+      "sum": 15239
+     },
+     "committed_ref": {
+      "est_staged_sum": 14286228070,
+      "est_ordered_sum": 14287360806,
+      "n": 1086
+     }
+    },
+    "missing_file": {
+     "n": 1086,
+     "payload": {
+      "count": 1086,
+      "min": 0,
+      "p50": 0,
+      "p90": 0,
+      "p99": 0,
+      "max": 0,
+      "sum": 0
+     },
+     "payload_zero_frac": 1.0,
+     "payload_gt_patch_frac": 0.0,
+     "payload_gt_patch_given_positive": 0.0,
+     "est_staged_sum": 35160554377,
+     "est_ordered_sum": 35160554377,
+     "ordered_extra": 0.0,
+     "files_ordered_loses_anything": 0,
+     "capture_runs": {
+      "count": 1086,
+      "min": 0,
+      "p50": 0,
+      "p90": 0,
+      "p99": 0,
+      "max": 0,
+      "sum": 0
+     },
+     "capture_runs_sum": 0,
+     "ordered_runs": {
+      "count": 1086,
+      "min": 0,
+      "p50": 0,
+      "p90": 0,
+      "p99": 0,
+      "max": 0,
+      "sum": 0
+     },
+     "ordered_runs_sum": 0,
+     "ascending_frac": 1.0,
+     "patch_survival_frac": 0.0,
+     "mixed_direction_frac": 0.0,
+     "bad_chunks": {
+      "count": 1086,
+      "min": 1,
+      "p50": 3,
+      "p90": 47,
+      "p99": 296,
+      "max": 354,
+      "sum": 32718
+     },
+     "live_chunks": {
+      "count": 1086,
+      "min": 0,
+      "p50": 0,
+      "p90": 0,
+      "p99": 0,
+      "max": 0,
+      "sum": 0
+     }
+    },
+    "bitrot_0.001": {
+     "n": 1086,
+     "payload": {
+      "count": 1086,
+      "min": 0,
+      "p50": 0,
+      "p90": 33849830,
+      "p99": 325895130,
+      "max": 410835275,
+      "sum": 17498082765
+     },
+     "payload_zero_frac": 0.56814,
+     "payload_gt_patch_frac": 0.357274,
+     "payload_gt_patch_given_positive": 0.827292,
+     "est_staged_sum": 14314051646,
+     "est_ordered_sum": 14315184382,
+     "ordered_extra": 7.9e-05,
+     "files_ordered_loses_anything": 2,
+     "capture_runs": {
+      "count": 1086,
+      "min": 0,
+      "p50": 0,
+      "p90": 5,
+      "p99": 23,
+      "max": 30,
+      "sum": 2081
+     },
+     "capture_runs_sum": 2081,
+     "ordered_runs": {
+      "count": 1086,
+      "min": 0,
+      "p50": 0,
+      "p90": 7,
+      "p99": 277,
+      "max": 346,
+      "sum": 10314
+     },
+     "ordered_runs_sum": 10314,
+     "ascending_frac": 0.900552,
+     "patch_survival_frac": 0.964088,
+     "mixed_direction_frac": 0.001842,
+     "bad_chunks": {
+      "count": 1086,
+      "min": 1,
+      "p50": 3,
+      "p90": 44,
+      "p99": 296,
+      "max": 354,
+      "sum": 29146
+     },
+     "live_chunks": {
+      "count": 1086,
+      "min": 0,
+      "p50": 0,
+      "p90": 29,
+      "p99": 277,
+      "max": 346,
+      "sum": 15218
+     }
+    },
+    "bitrot_0.01": {
+     "n": 1086,
+     "payload": {
+      "count": 1086,
+      "min": 0,
+      "p50": 0,
+      "p90": 33849830,
+      "p99": 323874828,
+      "max": 409748277,
+      "sum": 17332748519
+     },
+     "payload_zero_frac": 0.56814,
+     "payload_gt_patch_frac": 0.357274,
+     "payload_gt_patch_given_positive": 0.827292,
+     "est_staged_sum": 14500879955,
+     "est_ordered_sum": 14502012691,
+     "ordered_extra": 7.8e-05,
+     "files_ordered_loses_anything": 2,
+     "capture_runs": {
+      "count": 1086,
+      "min": 0,
+      "p50": 0,
+      "p90": 6,
+      "p99": 25,
+      "max": 30,
+      "sum": 2178
+     },
+     "capture_runs_sum": 2178,
+     "ordered_runs": {
+      "count": 1086,
+      "min": 0,
+      "p50": 0,
+      "p90": 7,
+      "p99": 276,
+      "max": 345,
+      "sum": 10255
+     },
+     "ordered_runs_sum": 10255,
+     "ascending_frac": 0.900552,
+     "patch_survival_frac": 0.805709,
+     "mixed_direction_frac": 0.001842,
+     "bad_chunks": {
+      "count": 1086,
+      "min": 1,
+      "p50": 3,
+      "p90": 44,
+      "p99": 296,
+      "max": 354,
+      "sum": 29173
+     },
+     "live_chunks": {
+      "count": 1086,
+      "min": 0,
+      "p50": 0,
+      "p90": 29,
+      "p99": 276,
+      "max": 345,
+      "sum": 15075
+     }
+    },
+    "bitrot_0.05": {
+     "n": 1086,
+     "payload": {
+      "count": 1086,
+      "min": 0,
+      "p50": 0,
+      "p90": 32618159,
+      "p99": 313472100,
+      "max": 385646023,
+      "sum": 16640980009
+     },
+     "payload_zero_frac": 0.569061,
+     "payload_gt_patch_frac": 0.356354,
+     "payload_gt_patch_given_positive": 0.826923,
+     "est_staged_sum": 15341671523,
+     "est_ordered_sum": 15342804259,
+     "ordered_extra": 7.4e-05,
+     "files_ordered_loses_anything": 2,
+     "capture_runs": {
+      "count": 1086,
+      "min": 0,
+      "p50": 0,
+      "p90": 7,
+      "p99": 25,
+      "max": 31,
+      "sum": 2584
+     },
+     "capture_runs_sum": 2584,
+     "ordered_runs": {
+      "count": 1086,
+      "min": 0,
+      "p50": 0,
+      "p90": 7,
+      "p99": 266,
+      "max": 325,
+      "sum": 10038
+     },
+     "ordered_runs_sum": 10038,
+     "ascending_frac": 0.900552,
+     "patch_survival_frac": 0.564457,
+     "mixed_direction_frac": 0.001842,
+     "bad_chunks": {
+      "count": 1086,
+      "min": 1,
+      "p50": 3,
+      "p90": 44,
+      "p99": 296,
+      "max": 354,
+      "sum": 29319
+     },
+     "live_chunks": {
+      "count": 1086,
+      "min": 0,
+      "p50": 0,
+      "p90": 27,
+      "p99": 266,
+      "max": 325,
+      "sum": 14461
+     }
+    }
+   }
+  },
+  "7.1-to-7.3": {
+   "worthy_hdiff13_n": 1225,
+   "scenarios": {
+    "pristine": {
+     "n": 1225,
+     "payload": {
+      "count": 1225,
+      "min": 0,
+      "p50": 0,
+      "p90": 35313683,
+      "p99": 329182785,
+      "max": 408778928,
+      "sum": 22369729000
+     },
+     "payload_zero_frac": 0.508571,
+     "payload_gt_patch_frac": 0.425306,
+     "payload_gt_patch_given_positive": 0.865449,
+     "est_staged_sum": 16314315732,
+     "est_ordered_sum": 16315214996,
+     "ordered_extra": 5.5e-05,
+     "files_ordered_loses_anything": 2,
+     "capture_runs": {
+      "count": 1225,
+      "min": 0,
+      "p50": 0,
+      "p90": 5,
+      "p99": 24,
+      "max": 31,
+      "sum": 2490
+     },
+     "capture_runs_sum": 2490,
+     "ordered_runs": {
+      "count": 1225,
+      "min": 0,
+      "p50": 0,
+      "p90": 7,
+      "p99": 281,
+      "max": 344,
+      "sum": 12800
+     },
+     "ordered_runs_sum": 12800,
+     "ascending_frac": 0.902041,
+     "patch_survival_frac": 1.0,
+     "mixed_direction_frac": 0.001633,
+     "bad_chunks": {
+      "count": 1225,
+      "min": 1,
+      "p50": 4,
+      "p90": 44,
+      "p99": 300,
+      "max": 369,
+      "sum": 35174
+     },
+     "live_chunks": {
+      "count": 1225,
+      "min": 0,
+      "p50": 0,
+      "p90": 30,
+      "p99": 281,
+      "max": 344,
+      "sum": 19424
+     },
+     "committed_ref": {
+      "est_staged_sum": 16314315732,
+      "est_ordered_sum": 16315214996,
+      "n": 1225
+     }
+    },
+    "missing_file": {
+     "n": 1225,
+     "payload": {
+      "count": 1225,
+      "min": 0,
+      "p50": 0,
+      "p90": 0,
+      "p99": 0,
+      "max": 0,
+      "sum": 0
+     },
+     "payload_zero_frac": 1.0,
+     "payload_gt_patch_frac": 0.0,
+     "payload_gt_patch_given_positive": 0.0,
+     "est_staged_sum": 43014235849,
+     "est_ordered_sum": 43014235849,
+     "ordered_extra": 0.0,
+     "files_ordered_loses_anything": 0,
+     "capture_runs": {
+      "count": 1225,
+      "min": 0,
+      "p50": 0,
+      "p90": 0,
+      "p99": 0,
+      "max": 0,
+      "sum": 0
+     },
+     "capture_runs_sum": 0,
+     "ordered_runs": {
+      "count": 1225,
+      "min": 0,
+      "p50": 0,
+      "p90": 0,
+      "p99": 0,
+      "max": 0,
+      "sum": 0
+     },
+     "ordered_runs_sum": 0,
+     "ascending_frac": 1.0,
+     "patch_survival_frac": 0.0,
+     "mixed_direction_frac": 0.0,
+     "bad_chunks": {
+      "count": 1225,
+      "min": 1,
+      "p50": 14,
+      "p90": 47,
+      "p99": 300,
+      "max": 369,
+      "sum": 39642
+     },
+     "live_chunks": {
+      "count": 1225,
+      "min": 0,
+      "p50": 0,
+      "p90": 0,
+      "p99": 0,
+      "max": 0,
+      "sum": 0
+     }
+    },
+    "bitrot_0.001": {
+     "n": 1225,
+     "payload": {
+      "count": 1225,
+      "min": 0,
+      "p50": 0,
+      "p90": 35239062,
+      "p99": 327674249,
+      "max": 408778928,
+      "sum": 22345184707
+     },
+     "payload_zero_frac": 0.508571,
+     "payload_gt_patch_frac": 0.425306,
+     "payload_gt_patch_given_positive": 0.865449,
+     "est_staged_sum": 16343546086,
+     "est_ordered_sum": 16344445350,
+     "ordered_extra": 5.5e-05,
+     "files_ordered_loses_anything": 2,
+     "capture_runs": {
+      "count": 1225,
+      "min": 0,
+      "p50": 0,
+      "p90": 5,
+      "p99": 24,
+      "max": 31,
+      "sum": 2508
+     },
+     "capture_runs_sum": 2508,
+     "ordered_runs": {
+      "count": 1225,
+      "min": 0,
+      "p50": 0,
+      "p90": 7,
+      "p99": 280,
+      "max": 344,
+      "sum": 12788
+     },
+     "ordered_runs_sum": 12788,
+     "ascending_frac": 0.902041,
+     "patch_survival_frac": 0.965714,
+     "mixed_direction_frac": 0.001633,
+     "bad_chunks": {
+      "count": 1225,
+      "min": 1,
+      "p50": 4,
+      "p90": 44,
+      "p99": 300,
+      "max": 369,
+      "sum": 35179
+     },
+     "live_chunks": {
+      "count": 1225,
+      "min": 0,
+      "p50": 0,
+      "p90": 30,
+      "p99": 280,
+      "max": 344,
+      "sum": 19401
+     }
+    },
+    "bitrot_0.01": {
+     "n": 1225,
+     "payload": {
+      "count": 1225,
+      "min": 0,
+      "p50": 0,
+      "p90": 34828223,
+      "p99": 325974985,
+      "max": 407691930,
+      "sum": 22121689147
+     },
+     "payload_zero_frac": 0.508571,
+     "payload_gt_patch_frac": 0.425306,
+     "payload_gt_patch_given_positive": 0.865449,
+     "est_staged_sum": 16608764110,
+     "est_ordered_sum": 16609663374,
+     "ordered_extra": 5.4e-05,
+     "files_ordered_loses_anything": 2,
+     "capture_runs": {
+      "count": 1225,
+      "min": 0,
+      "p50": 0,
+      "p90": 6,
+      "p99": 24,
+      "max": 31,
+      "sum": 2641
+     },
+     "capture_runs_sum": 2641,
+     "ordered_runs": {
+      "count": 1225,
+      "min": 0,
+      "p50": 0,
+      "p90": 7,
+      "p99": 277,
+      "max": 343,
+      "sum": 12710
+     },
+     "ordered_runs_sum": 12710,
+     "ascending_frac": 0.902041,
+     "patch_survival_frac": 0.788571,
+     "mixed_direction_frac": 0.001633,
+     "bad_chunks": {
+      "count": 1225,
+      "min": 1,
+      "p50": 5,
+      "p90": 44,
+      "p99": 300,
+      "max": 369,
+      "sum": 35222
+     },
+     "live_chunks": {
+      "count": 1225,
+      "min": 0,
+      "p50": 0,
+      "p90": 30,
+      "p99": 277,
+      "max": 343,
+      "sum": 19207
+     }
+    },
+    "bitrot_0.05": {
+     "n": 1225,
+     "payload": {
+      "count": 1225,
+      "min": 0,
+      "p50": 0,
+      "p90": 33753627,
+      "p99": 314035767,
+      "max": 383589676,
+      "sum": 21243699660
+     },
+     "payload_zero_frac": 0.510204,
+     "payload_gt_patch_frac": 0.423673,
+     "payload_gt_patch_given_positive": 0.865,
+     "est_staged_sum": 17681819933,
+     "est_ordered_sum": 17682719197,
+     "ordered_extra": 5.1e-05,
+     "files_ordered_loses_anything": 2,
+     "capture_runs": {
+      "count": 1225,
+      "min": 0,
+      "p50": 0,
+      "p90": 7,
+      "p99": 25,
+      "max": 31,
+      "sum": 3167
+     },
+     "capture_runs_sum": 3167,
+     "ordered_runs": {
+      "count": 1225,
+      "min": 0,
+      "p50": 0,
+      "p90": 7,
+      "p99": 266,
+      "max": 323,
+      "sum": 12480
+     },
+     "ordered_runs_sum": 12480,
+     "ascending_frac": 0.902041,
+     "patch_survival_frac": 0.523265,
+     "mixed_direction_frac": 0.001633,
+     "bad_chunks": {
+      "count": 1225,
+      "min": 1,
+      "p50": 6,
+      "p90": 44,
+      "p99": 300,
+      "max": 369,
+      "sum": 35411
+     },
+     "live_chunks": {
+      "count": 1225,
+      "min": 0,
+      "p50": 0,
+      "p90": 29,
+      "p99": 266,
+      "max": 323,
+      "sum": 18448
+     }
+    }
+   }
+  }
+ },
+ "stats_only_compare": {
+  "7.2-to-7.3": {
+   "n": 1139,
+   "staged_gt_slice": 0.463565,
+   "staged_gt_patch": 0.450395,
+   "staged_gt_patch_given_positive": 0.971591,
+   "staged_gt_slice_given_positive": 1.0,
+   "patch_charge": {
+    "count": 1139,
+    "min": 32,
+    "p50": 1349601,
+    "p90": 10874108,
+    "p99": 89151088,
+    "max": 122056893,
+    "sum": 6523065927
+   },
+   "payload_positive": {
+    "count": 528,
+    "min": 177217,
+    "p50": 23469676,
+    "p90": 142531825,
+    "p99": 352558847,
+    "max": 418722568,
+    "sum": 25104364598
+   },
+   "payload_positive_n": 528,
+   "ratio_payload_over_patch_given_positive": {
+    "count": 528,
+    "min": 0.137213,
+    "p50": 131828.62963,
+    "p90": 598898.119048,
+    "p99": 855255.644444,
+    "max": 1023769.108108,
+    "sum": 108726388.437574
+   },
+   "caps": {
+    "16": {
+     "patch_fits_frac": 0.914838,
+     "payload_fits_frac": 0.705004,
+     "slice_fits_frac": 0.979807,
+     "journal_fits_frac": 0.932397,
+     "spill64_covers_payload_positive": 0.804924
+    },
+    "64": {
+     "patch_fits_frac": 0.971905,
+     "payload_fits_frac": 0.90957,
+     "slice_fits_frac": 1.0,
+     "journal_fits_frac": 0.977173,
+     "spill64_covers_payload_positive": 0.804924
+    },
+    "128": {
+     "patch_fits_frac": 1.0,
+     "payload_fits_frac": 0.945566,
+     "slice_fits_frac": 1.0,
+     "journal_fits_frac": 1.0,
+     "spill64_covers_payload_positive": 0.804924
+    },
+    "256": {
+     "patch_fits_frac": 1.0,
+     "payload_fits_frac": 0.987709,
+     "slice_fits_frac": 1.0,
+     "journal_fits_frac": 1.0,
+     "spill64_covers_payload_positive": 0.804924
+    }
+   }
+  },
+  "7.1-to-7.2": {
+   "n": 1086,
+   "staged_gt_slice": 0.409761,
+   "staged_gt_patch": 0.357274,
+   "staged_gt_patch_given_positive": 0.827292,
+   "staged_gt_slice_given_positive": 0.948827,
+   "patch_charge": {
+    "count": 1086,
+    "min": 32,
+    "p50": 1472792,
+    "p90": 17016287,
+    "p99": 193681398,
+    "max": 322251189,
+    "sum": 14631976944
+   },
+   "payload_positive": {
+    "count": 469,
+    "min": 220899,
+    "p50": 18065282,
+    "p90": 84971222,
+    "p99": 359760740,
+    "max": 410835275,
+    "sum": 17519829453
+   },
+   "payload_positive_n": 469,
+   "ratio_payload_over_patch_given_positive": {
+    "count": 469,
+    "min": 0.0033,
+    "p50": 89414.770492,
+    "p90": 551116.298246,
+    "p99": 1021052.75,
+    "max": 1192069.071429,
+    "sum": 86098478.736315
+   },
+   "caps": {
+    "16": {
+     "patch_fits_frac": 0.899632,
+     "payload_fits_frac": 0.769797,
+     "slice_fits_frac": 0.951197,
+     "journal_fits_frac": 0.918048,
+     "spill64_covers_payload_positive": 0.882729
+    },
+    "64": {
+     "patch_fits_frac": 0.924494,
+     "payload_fits_frac": 0.949355,
+     "slice_fits_frac": 0.998158,
+     "journal_fits_frac": 0.926335,
+     "spill64_covers_payload_positive": 0.882729
+    },
+    "128": {
+     "patch_fits_frac": 0.947514,
+     "payload_fits_frac": 0.978821,
+     "slice_fits_frac": 0.998158,
+     "journal_fits_frac": 0.964088,
+     "spill64_covers_payload_positive": 0.882729
+    },
+    "256": {
+     "patch_fits_frac": 0.995396,
+     "payload_fits_frac": 0.981584,
+     "slice_fits_frac": 0.998158,
+     "journal_fits_frac": 1.0,
+     "spill64_covers_payload_positive": 0.882729
+    }
+   }
+  },
+  "7.1-to-7.3": {
+   "n": 1225,
+   "staged_gt_slice": 0.462041,
+   "staged_gt_patch": 0.425306,
+   "staged_gt_patch_given_positive": 0.865449,
+   "staged_gt_slice_given_positive": 0.940199,
+   "patch_charge": {
+    "count": 1225,
+    "min": 32,
+    "p50": 1332216,
+    "p90": 17464360,
+    "p99": 194936413,
+    "max": 322251189,
+    "sum": 16705561956
+   },
+   "payload_positive": {
+    "count": 602,
+    "min": 34538,
+    "p50": 18640271,
+    "p90": 73298299,
+    "p99": 352774758,
+    "max": 408778928,
+    "sum": 22369729000
+   },
+   "payload_positive_n": 602,
+   "ratio_payload_over_patch_given_positive": {
+    "count": 602,
+    "min": 0.000745,
+    "p50": 95135.264706,
+    "p90": 561487.578125,
+    "p99": 901517.72093,
+    "max": 1192069.071429,
+    "sum": 114835539.58973
+   },
+   "caps": {
+    "16": {
+     "patch_fits_frac": 0.897143,
+     "payload_fits_frac": 0.729796,
+     "slice_fits_frac": 0.942041,
+     "journal_fits_frac": 0.914286,
+     "spill64_covers_payload_positive": 0.895349
+    },
+    "64": {
+     "patch_fits_frac": 0.927347,
+     "payload_fits_frac": 0.948571,
+     "slice_fits_frac": 0.998367,
+     "journal_fits_frac": 0.933878,
+     "spill64_covers_payload_positive": 0.895349
+    },
+    "128": {
+     "patch_fits_frac": 0.942041,
+     "payload_fits_frac": 0.971429,
+     "slice_fits_frac": 0.998367,
+     "journal_fits_frac": 0.950204,
+     "spill64_covers_payload_positive": 0.895349
+    },
+    "256": {
+     "patch_fits_frac": 0.995918,
+     "payload_fits_frac": 0.980408,
+     "slice_fits_frac": 0.998367,
+     "journal_fits_frac": 1.0,
+     "spill64_covers_payload_positive": 0.895349
+    }
+   }
+  }
+ }
+}
