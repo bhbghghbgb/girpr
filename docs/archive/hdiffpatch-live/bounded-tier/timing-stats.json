@@ -1,0 +1,46 @@
+{
+ "workdir": "E:\\Symlinks\\Temp\\opencode\\banded-timing",
+ "chunks": 384,
+ "chunk_bytes": 1048576,
+ "shift_chunks": 6,
+ "band_chunks": 64,
+ "note": "FILE_FLAG_NO_BUFFERING timed IO; fresh buffered copy per rep (untimed); FlushFileBuffers inside timing",
+ "results": {
+  "ordered": {
+   "times": [
+    17.302796600000875,
+    22.674953699999605,
+    19.000281599997834
+   ],
+   "median": 19.000281599997834,
+   "mean": 19.659343966666103
+  },
+  "banded": {
+   "times": [
+    13.393643299998075,
+    16.90737820000504,
+    15.139376200000697
+   ],
+   "median": 15.139376200000697,
+   "mean": 15.146799233334605
+  },
+  "staged": {
+   "times": [
+    12.577810800001316,
+    11.358048099995358,
+    14.635048399999505
+   ],
+   "median": 12.577810800001316,
+   "mean": 12.856969099998727
+  },
+  "seqcopy": {
+   "times": [
+    23.929104399998323,
+    25.331693899999664,
+    24.788313899996865
+   ],
+   "median": 24.788313899996865,
+   "mean": 24.683037399998284
+  }
+ }
+}

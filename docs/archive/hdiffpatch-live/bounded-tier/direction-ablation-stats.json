@@ -1,0 +1,232 @@
+{
+ "pairs": {
+  "7.2-to-7.3": {
+   "16": {
+    "banded_both": {
+     "n": 336,
+     "retained": 23489947216,
+     "wire": 5624780919,
+     "seeks": 4751,
+     "pre_bytes": 17412920,
+     "pre_dist": {
+      "count": 336,
+      "min": 0,
+      "p50": 0,
+      "p90": 0,
+      "p99": 1296233,
+      "max": 4581704,
+      "sum": 17412920
+     },
+     "pre_over_half_cap": 0
+    },
+    "banded_shipped": {
+     "n": 336,
+     "retained": 23489947216,
+     "wire": 5624780919,
+     "seeks": 4762,
+     "pre_bytes": 0,
+     "pre_dist": {},
+     "pre_over_half_cap": 0
+    },
+    "banded_bytes": {
+     "n": 336,
+     "retained": 23489947216,
+     "wire": 5624780919,
+     "seeks": 4762,
+     "pre_bytes": 0,
+     "pre_dist": {},
+     "pre_over_half_cap": 0
+    }
+   },
+   "64": {
+    "banded_both": {
+     "n": 103,
+     "retained": 16914439632,
+     "wire": 3972918144,
+     "seeks": 2003,
+     "pre_bytes": 6902299,
+     "pre_dist": {
+      "count": 103,
+      "min": 0,
+      "p50": 0,
+      "p90": 0,
+      "p99": 2183032,
+      "max": 4719267,
+      "sum": 6902299
+     },
+     "pre_over_half_cap": 0
+    },
+    "banded_shipped": {
+     "n": 103,
+     "retained": 16914439632,
+     "wire": 3972918144,
+     "seeks": 2005,
+     "pre_bytes": 0,
+     "pre_dist": {},
+     "pre_over_half_cap": 0
+    },
+    "banded_bytes": {
+     "n": 103,
+     "retained": 16914439632,
+     "wire": 3972918144,
+     "seeks": 2005,
+     "pre_bytes": 0,
+     "pre_dist": {},
+     "pre_over_half_cap": 0
+    }
+   }
+  },
+  "7.1-to-7.2": {
+   "16": {
+    "banded_both": {
+     "n": 250,
+     "retained": 15832564214,
+     "wire": 5083876681,
+     "seeks": 3096,
+     "pre_bytes": 16752136,
+     "pre_dist": {
+      "count": 250,
+      "min": 0,
+      "p50": 0,
+      "p90": 0,
+      "p99": 1356104,
+      "max": 1465379,
+      "sum": 16752136
+     },
+     "pre_over_half_cap": 0
+    },
+    "banded_shipped": {
+     "n": 250,
+     "retained": 15832564214,
+     "wire": 5083876681,
+     "seeks": 3111,
+     "pre_bytes": 0,
+     "pre_dist": {},
+     "pre_over_half_cap": 0
+    },
+    "banded_bytes": {
+     "n": 250,
+     "retained": 15832564214,
+     "wire": 5083876681,
+     "seeks": 3111,
+     "pre_bytes": 0,
+     "pre_dist": {},
+     "pre_over_half_cap": 0
+    }
+   },
+   "64": {
+    "banded_both": {
+     "n": 55,
+     "retained": 10234020710,
+     "wire": 3010846663,
+     "seeks": 1003,
+     "pre_bytes": 32467877,
+     "pre_dist": {
+      "count": 55,
+      "min": 0,
+      "p50": 0,
+      "p90": 0,
+      "p99": 12411225,
+      "max": 12411225,
+      "sum": 32467877
+     },
+     "pre_over_half_cap": 0
+    },
+    "banded_shipped": {
+     "n": 55,
+     "retained": 10234020710,
+     "wire": 3010846663,
+     "seeks": 1007,
+     "pre_bytes": 0,
+     "pre_dist": {},
+     "pre_over_half_cap": 0
+    },
+    "banded_bytes": {
+     "n": 55,
+     "retained": 10234020710,
+     "wire": 3010846663,
+     "seeks": 1007,
+     "pre_bytes": 0,
+     "pre_dist": {},
+     "pre_over_half_cap": 0
+    }
+   }
+  },
+  "7.1-to-7.3": {
+   "16": {
+    "banded_both": {
+     "n": 331,
+     "retained": 20261545348,
+     "wire": 6287383763,
+     "seeks": 3855,
+     "pre_bytes": 33415066,
+     "pre_dist": {
+      "count": 331,
+      "min": 0,
+      "p50": 0,
+      "p90": 0,
+      "p99": 1538354,
+      "max": 4194304,
+      "sum": 33415066
+     },
+     "pre_over_half_cap": 0
+    },
+    "banded_shipped": {
+     "n": 331,
+     "retained": 20261545348,
+     "wire": 6287383763,
+     "seeks": 3879,
+     "pre_bytes": 0,
+     "pre_dist": {},
+     "pre_over_half_cap": 0
+    },
+    "banded_bytes": {
+     "n": 331,
+     "retained": 20261545348,
+     "wire": 6287383763,
+     "seeks": 3879,
+     "pre_bytes": 0,
+     "pre_dist": {},
+     "pre_over_half_cap": 0
+    }
+   },
+   "64": {
+    "banded_both": {
+     "n": 63,
+     "retained": 12495778598,
+     "wire": 3408438844,
+     "seeks": 1033,
+     "pre_bytes": 23723154,
+     "pre_dist": {
+      "count": 63,
+      "min": 0,
+      "p50": 0,
+      "p90": 0,
+      "p99": 16222929,
+      "max": 16222929,
+      "sum": 23723154
+     },
+     "pre_over_half_cap": 0
+    },
+    "banded_shipped": {
+     "n": 63,
+     "retained": 12495778598,
+     "wire": 3408438844,
+     "seeks": 1036,
+     "pre_bytes": 0,
+     "pre_dist": {},
+     "pre_over_half_cap": 0
+    },
+    "banded_bytes": {
+     "n": 63,
+     "retained": 12495778598,
+     "wire": 3408438844,
+     "seeks": 1036,
+     "pre_bytes": 0,
+     "pre_dist": {},
+     "pre_over_half_cap": 0
+    }
+   }
+  }
+ }
+}
