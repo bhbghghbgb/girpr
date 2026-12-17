@@ -341,7 +341,8 @@ struct RamGateState {
     /// Bytes currently held by admitted permits. Invariant: `held <= limit`
     /// for a finite limit.
     held: u64,
-    /// The most that was ever held at once: the `SUMMARY ram_bytes=` figure.
+    /// The most that was ever held at once: the `SUMMARY peak_mem_budget_bytes=`
+    /// figure.
     peak: u64,
     /// The ticket the next waiter takes. A waiter is identified by it for
     /// cancellation, since a charge size is not unique.
@@ -710,8 +711,8 @@ impl Summary {
     }
 
     /// The peak RAM the run held at once. This is the number the
-    /// `SUMMARY ram_bytes=` key reports.
-    pub fn ram_peak_bytes(&self) -> u64 {
+    /// `SUMMARY peak_mem_budget_bytes=` key reports.
+    pub fn peak_mem_budget_bytes(&self) -> u64 {
         self.ram_gate.peak()
     }
 
@@ -1148,10 +1149,14 @@ mod tests {
             assert_eq!(waiter.join().unwrap(), 1);
         });
         assert_eq!(s.ram_gate.held(), 40);
-        assert_eq!(s.ram_peak_bytes(), 100);
+        assert_eq!(s.peak_mem_budget_bytes(), 100);
         drop(second);
         assert_eq!(s.ram_gate.held(), 0);
-        assert_eq!(s.ram_peak_bytes(), 100, "the peak is not a live total");
+        assert_eq!(
+            s.peak_mem_budget_bytes(),
+            100,
+            "the peak is not a live total"
+        );
     }
 
     #[test]
@@ -1209,7 +1214,7 @@ mod tests {
             "the held total overshot the limit"
         );
         assert_eq!(s.ram_gate.held(), 0);
-        assert!(s.ram_peak_bytes() <= LIMIT);
+        assert!(s.peak_mem_budget_bytes() <= LIMIT);
     }
 
     /// Strict FIFO: with the pool full, a later smaller charge does not

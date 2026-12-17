@@ -67,8 +67,8 @@ here rather than restate the semantics.
   attempted, because that lookup is the one thing that moves the download byte
   count while still exiting `0` — see below. Absent on a fresh install.
   The repair-mode group (`repair_mode=`, `inplace=`, `temp=`, `kept_bytes=`) is
-  emitted only when `--repair-mode` was passed; `ram_bytes=` (the peak RAM held
-  at once) only when either RAM budget flag
+  emitted only when `--repair-mode` was passed; `peak_mem_budget_bytes=` (the
+  peak RAM held at once) only when either RAM budget flag
   (`--max-global-mem-budget-bytes`, `--max-job-mem-budget-bytes`) was;
   `damaged_chunks=` only when `--scan` was.
   `purge_errors=` (walk/stat failures that make the delete total

@@ -1313,7 +1313,7 @@ fn apply_run_flags(ctx: &RunCtx, summary: &mut Summary) -> Option<RunExit> {
     // and the per-job cap both make the figure meaningful, and the key keeps
     // its one meaning (peak held at once) whichever flag asked.
     if ctx.limits.global_mem_budget_bytes.is_some() || ctx.limits.job_mem_budget_bytes.is_some() {
-        summary.flags.ram_bytes = Some(summary.ram_peak_bytes());
+        summary.flags.peak_mem_budget_bytes = Some(summary.peak_mem_budget_bytes());
     }
     // A failed persistent file behaves like any other failed file: no marker
     // block is published and the run exits 3. The execute half fills

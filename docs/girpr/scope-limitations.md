@@ -463,8 +463,8 @@ repaired by the next cheaper one instead of failing, and `0` forces the
 cheapest path; when only the pool is given, the per-job cap defaults to it.
 Neither refuses a run or a file, so they are runtime budgets rather than
 refusals. Being manually requested ceilings they still set `limited=1`, and the
-peak held at once is reported as the conditional `SUMMARY ram_bytes=` key
-(emitted when either was passed). `--help` owns the flags' spellings and
+peak held at once is reported as the conditional `SUMMARY peak_mem_budget_bytes=`
+key (emitted when either was passed). `--help` owns the flags' spellings and
 defaults.
 
 ### C1 · `--print-plan` + `--plan-out <FILE>` — observability

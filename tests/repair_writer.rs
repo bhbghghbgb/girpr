@@ -381,7 +381,7 @@ async fn the_ram_tier_keeps_every_source_when_the_content_moved() {
     // And nothing was staged for nothing: the payload was the two moved
     // chunks, and the peak says so.
     assert!(
-        summary.ram_peak_bytes() > 0,
+        summary.peak_mem_budget_bytes() > 0,
         "the staged payload is counted"
     );
     assert!(!dir.join("game").join("moved.dat.tmp").exists());

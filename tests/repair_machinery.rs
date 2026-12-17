@@ -122,8 +122,9 @@ struct LibRun {
     stdout: String,
     stderr: String,
     diag: RepairDiagnostics,
-    /// The peak RAM held at once, the figure `SUMMARY ram_bytes=` reports.
-    ram_peak: u64,
+    /// The peak RAM held at once, the figure `SUMMARY peak_mem_budget_bytes=`
+    /// reports.
+    peak_mem_budget: u64,
 }
 
 impl LibRun {
@@ -133,7 +134,7 @@ impl LibRun {
             stdout: summary_record(summary, code.code()).text(),
             stderr: String::new(),
             diag,
-            ram_peak: summary.ram_peak_bytes(),
+            peak_mem_budget: summary.peak_mem_budget_bytes(),
         }
     }
 
@@ -974,7 +975,7 @@ async fn the_three_tiers_produce_the_same_file() {
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert_eq!(staged.read("game/shift.dat"), want);
     assert_eq!(
-        run.num("summary", "ram_bytes"),
+        run.num("summary", "peak_mem_budget_bytes"),
         64,
         "the one chunk that has to move was staged"
     );
@@ -987,7 +988,11 @@ async fn the_three_tiers_produce_the_same_file() {
         .await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert_eq!(by_mode.read("game/shift.dat"), want);
-    assert_eq!(run.num("summary", "ram_bytes"), 0, "nothing was staged");
+    assert_eq!(
+        run.num("summary", "peak_mem_budget_bytes"),
+        0,
+        "nothing was staged"
+    );
 
     // Ordered by shortage: the per-job budget is short of the payload.
     let by_shortage = Rig::start(&spec).await;
@@ -997,7 +1002,11 @@ async fn the_three_tiers_produce_the_same_file() {
         .await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert_eq!(by_shortage.read("game/shift.dat"), want);
-    assert_eq!(run.num("summary", "ram_bytes"), 0, "nothing was staged");
+    assert_eq!(
+        run.num("summary", "peak_mem_budget_bytes"),
+        0,
+        "nothing was staged"
+    );
     assert!(
         run.diag.ram_shortage,
         "the per-job shortage has to be recorded, not merely acted on"
@@ -1099,7 +1108,7 @@ async fn a_job_over_the_pool_waits_and_keeps_its_tier() {
         "every moving byte was reused from its own file"
     );
     assert_eq!(
-        run.ram_peak, 128,
+        run.peak_mem_budget, 128,
         "only one payload fits the pool at a time, so the peak is one, not the sum"
     );
 }
@@ -1122,7 +1131,7 @@ async fn the_per_job_cap_decides_the_tier_before_any_wait() {
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert!(run.diag.ram_shortage, "128 > 100 is a per-job shortage");
     assert_eq!(
-        run.ram_peak, 0,
+        run.peak_mem_budget, 0,
         "the pool was never charged: the tier decision alone demoted"
     );
     assert_eq!(rig.read("game/one.dat"), lay_out(&spec.new[0].chunks));
@@ -1141,7 +1150,7 @@ async fn a_wait_never_changes_the_rung() {
         .await;
     assert_eq!(solo.code, 0, "{}\n{}", solo.stdout, solo.stderr);
     assert_eq!(solo.diag.chunks_reused, Some(2), "both chunks staged");
-    assert_eq!(solo.ram_peak, 128);
+    assert_eq!(solo.peak_mem_budget, 128);
 
     let pair_spec = two_swapped_files();
     let pair_rig = Rig::start(&pair_spec).await;
@@ -1156,7 +1165,7 @@ async fn a_wait_never_changes_the_rung() {
     );
     assert!(!pair.diag.ram_shortage);
     assert_eq!(
-        pair.ram_peak, 128,
+        pair.peak_mem_budget, 128,
         "the one-payload pool caps the peak at the solo run's"
     );
 }
@@ -1230,7 +1239,7 @@ async fn zero_pool_stages_nothing_and_never_waits() {
         "the zero pool is a mode, not a per-job shortage"
     );
     assert_eq!(
-        run.ram_peak, 0,
+        run.peak_mem_budget, 0,
         "nothing was ever charged, so nothing waited"
     );
 }

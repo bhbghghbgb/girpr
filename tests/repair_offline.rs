@@ -285,8 +285,8 @@ async fn the_run_counts_the_paths_it_used() {
 #[tokio::test]
 async fn the_repair_mode_group_is_emitted_only_when_the_flag_was_passed() {
     // The disk claim, on the data plane. The four keys travel together and
-    // appear only when `--repair-mode` was passed, and `ram_bytes=` only
-    // when a RAM budget was (`--max-global-mem-budget-bytes` or
+    // appear only when `--repair-mode` was passed, and `peak_mem_budget_bytes=`
+    // only when a RAM budget was (`--max-global-mem-budget-bytes` or
     // `--max-job-mem-budget-bytes`): an unflagged run's line stays
     // byte-identical.
     let fx = build_fixture();
@@ -305,7 +305,13 @@ async fn the_repair_mode_group_is_emitted_only_when_the_flag_was_passed() {
         .expect("run");
     assert_eq!(code, RunExit::Success);
     let line = summary_record(&summary, code.code()).text();
-    for k in ["repair_mode", "inplace", "temp", "kept_bytes", "ram_bytes"] {
+    for k in [
+        "repair_mode",
+        "inplace",
+        "temp",
+        "kept_bytes",
+        "peak_mem_budget_bytes",
+    ] {
         assert!(
             !line.contains(k),
             "{k} must be absent when unflagged: {line}"
@@ -328,7 +334,7 @@ async fn the_repair_mode_group_is_emitted_only_when_the_flag_was_passed() {
     // The file is 128 bytes and 64 of them were written: the other 64 were
     // already correct and were left alone.
     assert!(line.contains("kept_bytes=64"), "{line}");
-    assert!(!line.contains("ram_bytes"), "{line}");
+    assert!(!line.contains("peak_mem_budget_bytes"), "{line}");
 
     // The RAM peak, with a RAM budget asked for: one case per flag. The
     // global pool is the compatibility pin (a zero pool still stages
@@ -347,7 +353,7 @@ async fn the_repair_mode_group_is_emitted_only_when_the_flag_was_passed() {
         let (summary, code) = run(ctx).await.expect("run");
         assert_eq!(code, RunExit::Success, "{tag}");
         let line = summary_record(&summary, code.code()).text();
-        assert!(line.contains("ram_bytes=0"), "{tag}: {line}");
+        assert!(line.contains("peak_mem_budget_bytes=0"), "{tag}: {line}");
     }
 
     mock.stop();

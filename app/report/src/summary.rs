@@ -113,7 +113,8 @@ pub struct Summary {
     /// `Ceiling` for the `u64::MAX` sentinel.
     pub mem_pool_limit: Ceiling,
     /// The run's RAM pool: charges wait here in FIFO order until admitted,
-    /// and the gate's peak is the number the `SUMMARY ram_bytes=` key reports.
+    /// and the gate's peak is the number the `SUMMARY peak_mem_budget_bytes=`
+    /// key reports.
     pub ram_gate: RamGate,
     /// Files repaired **in place**: the target was written where it lies.
     pub files_inplace: AtomicU64,
@@ -394,7 +395,7 @@ pub struct SummaryFlags {
     /// The peak staged payload — the most RAM that was staged at once.
     /// Emitted only when a RAM budget flag was passed
     /// (`--max-global-mem-budget-bytes` or `--max-job-mem-budget-bytes`).
-    pub ram_bytes: Option<u64>,
+    pub peak_mem_budget_bytes: Option<u64>,
     /// The chunks that are wrong where they belong, over the whole plan.
     /// Emitted only when `--scan` was passed: without the scan nobody knows
     /// which chunks are damaged, only which files are.
@@ -538,8 +539,8 @@ pub(crate) fn conditional_extras(sum: &Summary) -> Vec<Extra> {
         out.num("temp", f.files_temp.unwrap_or(0));
         out.num("kept_bytes", f.kept_bytes.unwrap_or(0));
     }
-    if let Some(n) = f.ram_bytes {
-        out.num("ram_bytes", n);
+    if let Some(n) = f.peak_mem_budget_bytes {
+        out.num("peak_mem_budget_bytes", n);
     }
     if let Some(n) = f.damaged_chunks {
         out.num("damaged_chunks", n);

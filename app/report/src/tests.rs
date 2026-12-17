@@ -358,7 +358,7 @@ fn every_conditional_key_has_a_known_name_and_typed_rendering() {
         files_inplace: Some(3),
         files_temp: Some(1),
         kept_bytes: Some(900),
-        ram_bytes: Some(4096),
+        peak_mem_budget_bytes: Some(4096),
         damaged_chunks: Some(7),
         purge_errors: None,
         purge_hidden: None,
@@ -380,7 +380,7 @@ fn every_conditional_key_has_a_known_name_and_typed_rendering() {
         "SUMMARY total=3 skipped=0 repaired=0 failed=0 download_bytes=0 deleted_extra_bytes=0 \
              exit=5 limited=1 scoped=1 config_bumped=0 plan_files=3 plan_download_bytes=4242 \
              download_bytes_spent=4300 write_bytes=77 write_bytes_spent=96 \
-             repair_mode=inplace inplace=3 temp=1 kept_bytes=900 ram_bytes=4096 \
+             repair_mode=inplace inplace=3 temp=1 kept_bytes=900 peak_mem_budget_bytes=4096 \
              damaged_chunks=7 stopped=--max-write-bytes local_manifest=unavailable persistent=published persistent_files=5 persistent_repaired=0 persistent_failed=0 \
              resume_state=reused resume_skipped=12"
     );
@@ -397,7 +397,7 @@ fn every_conditional_key_has_a_known_name_and_typed_rendering() {
     assert_eq!(v["inplace"], 3);
     assert_eq!(v["temp"], 1);
     assert_eq!(v["kept_bytes"], 900);
-    assert_eq!(v["ram_bytes"], 4096);
+    assert_eq!(v["peak_mem_budget_bytes"], 4096);
     assert_eq!(v["damaged_chunks"], 7);
     assert_eq!(v["persistent"], "published");
     assert_eq!(v["persistent_files"], 5);
@@ -422,7 +422,7 @@ fn every_conditional_key_has_a_known_name_and_typed_rendering() {
             "inplace",
             "temp",
             "kept_bytes",
-            "ram_bytes",
+            "peak_mem_budget_bytes",
             "damaged_chunks",
             "stopped",
             "local_manifest",
@@ -667,7 +667,7 @@ fn snapshot_copies_every_counter() {
     assert_eq!(snap.check_damaged_chunks(), Some(3));
     assert_eq!(snap.download.settled(), 9);
     assert_eq!(
-        snap.ram_peak_bytes(),
+        snap.peak_mem_budget_bytes(),
         9,
         "the snapshot carries the gate's peak"
     );
