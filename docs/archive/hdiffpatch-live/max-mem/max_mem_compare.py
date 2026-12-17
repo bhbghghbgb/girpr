@@ -186,14 +186,24 @@ def eval_file_keyed(f, corrupt_keys):
         else (False, desc_live)
     live_uncomp = lambda lv: sum(max(0, c["uncompressed_size"])
                                  for c, l in zip(bad, lv) if l)
+    payload = sum(max(0, c["uncompressed_size"])
+                  for c, s in zip(bad, sources) if s is not None)
     cap_reads = [(s, max(0, c["uncompressed_size"]))
                  for c, s in zip(bad, sources) if s is not None]
     write_order = range(len(bad)) if ascending else range(len(bad) - 1, -1, -1)
     ord_reads = [(sources[i], max(0, bad[i]["uncompressed_size"]))
                  for i in write_order if live[i]]
+    # At-risk capture size: sources the chosen write direction would
+    # clobber, i.e. what a bounded capture must hold to keep every
+    # source alive (payload - live). `_opt` picks the direction per
+    # file by live *bytes* instead of the shipped live-chunk count.
+    at_risk = payload - live_uncomp(live)
+    at_risk_opt = payload - max(live_uncomp(asc_live),
+                               live_uncomp(desc_live))
     return dict(
-        payload=sum(max(0, c["uncompressed_size"])
-                    for c, s in zip(bad, sources) if s is not None),
+        payload=payload,
+        at_risk_current=at_risk, at_risk_opt=at_risk_opt,
+        at_risk_forward_only=payload - live_uncomp(asc_live),
         est_staged=sum(max(0, c["compressed_size"])
                        for c, s in zip(bad, sources) if s is None),
         est_ordered=sum(max(0, c["compressed_size"])
@@ -260,6 +270,7 @@ def scenario_stats(rows):
         ordered_runs_per_gib_live=round(
             sum(e["ordered_runs"] for e in ev) / (live_tot / (1024 * MIB)), 3)
         if live_tot else 0.0,
+        at_risk=at_risk_stats(rows),
         payload=dist_stats([e["payload"] for e in ev]),
         payload_zero_frac=frac(sum(1 for e in ev if e["payload"] == 0), n),
         payload_gt_patch_frac=frac(sum(
@@ -288,6 +299,34 @@ def scenario_stats(rows):
         bad_chunks=dist_stats([e["bad_chunks"] for e in ev]),
         live_chunks=dist_stats([e["live_chunks"] for e in ev]),
     )
+
+
+def at_risk_stats(rows):
+    """Bounded-capture sizing: sources the write direction clobbers.
+
+    `current` = the shipped direction rule (max live chunk count);
+    `opt` = per-file direction by live bytes; `forward_only` = always
+    write ascending (the strictly sequential Staged-like pattern).
+    A capture of the at-risk set before any write keeps every source
+    alive, so this is the RAM a bounded Staged needs for full
+    retention. Cap rows report files and payload bytes whose at-risk
+    set fits 1 KiB / 64 KiB / 1 MiB."""
+    out = {}
+    for key in ("current", "opt", "forward_only"):
+        vals = [e[f"at_risk_{key}"] for _f, e in rows]
+        tot = sum(vals)
+        row = dict(total=tot, dist=dist_stats(vals),
+                   files_positive=sum(1 for v in vals if v > 0),
+                   frac_of_payload=frac(
+                       tot, sum(e["payload"] for _f, e in rows)))
+        for cap in (1024, 64 * 1024, MIB):
+            fit = [e for _f, e in rows if e[f"at_risk_{key}"] <= cap]
+            row[f"cap_{cap}_files_frac"] = frac(len(fit), len(rows))
+            row[f"cap_{cap}_payload_frac"] = frac(
+                sum(e["payload"] for e in fit),
+                sum(e["payload"] for _f, e in rows))
+        out[key] = row
+    return out
 
 
 def fr_delta(ordered, staged):

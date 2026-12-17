@@ -24,6 +24,68 @@
      "ordered_loses_planned_bytes": 140210691,
      "capture_runs_per_gib_payload": 115.268,
      "ordered_runs_per_gib_live": 676.247,
+     "at_risk": {
+      "current": {
+       "total": 9252550,
+       "dist": {
+        "count": 1139,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 9252550,
+        "sum": 9252550
+       },
+       "files_positive": 1,
+       "frac_of_payload": 0.000369,
+       "cap_1024_files_frac": 0.999122,
+       "cap_1024_payload_frac": 0.99681,
+       "cap_65536_files_frac": 0.999122,
+       "cap_65536_payload_frac": 0.99681,
+       "cap_1048576_files_frac": 0.999122,
+       "cap_1048576_payload_frac": 0.99681
+      },
+      "opt": {
+       "total": 9252550,
+       "dist": {
+        "count": 1139,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 9252550,
+        "sum": 9252550
+       },
+       "files_positive": 1,
+       "frac_of_payload": 0.000369,
+       "cap_1024_files_frac": 0.999122,
+       "cap_1024_payload_frac": 0.99681,
+       "cap_65536_files_frac": 0.999122,
+       "cap_65536_payload_frac": 0.99681,
+       "cap_1048576_files_frac": 0.999122,
+       "cap_1048576_payload_frac": 0.99681
+      },
+      "forward_only": {
+       "total": 17104109181,
+       "dist": {
+        "count": 1139,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 318006456,
+        "max": 418722568,
+        "sum": 17104109181
+       },
+       "files_positive": 109,
+       "frac_of_payload": 0.68132,
+       "cap_1024_files_frac": 0.904302,
+       "cap_1024_payload_frac": 0.318311,
+       "cap_65536_files_frac": 0.904302,
+       "cap_65536_payload_frac": 0.318311,
+       "cap_1048576_files_frac": 0.904302,
+       "cap_1048576_payload_frac": 0.318311
+      }
+     },
      "payload": {
       "count": 1139,
       "min": 0,
@@ -106,6 +168,68 @@
      "ordered_loses_planned_bytes": 0,
      "capture_runs_per_gib_payload": 0.0,
      "ordered_runs_per_gib_live": 0.0,
+     "at_risk": {
+      "current": {
+       "total": 0,
+       "dist": {
+        "count": 1139,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 0,
+        "sum": 0
+       },
+       "files_positive": 0,
+       "frac_of_payload": 0.0,
+       "cap_1024_files_frac": 1.0,
+       "cap_1024_payload_frac": 0.0,
+       "cap_65536_files_frac": 1.0,
+       "cap_65536_payload_frac": 0.0,
+       "cap_1048576_files_frac": 1.0,
+       "cap_1048576_payload_frac": 0.0
+      },
+      "opt": {
+       "total": 0,
+       "dist": {
+        "count": 1139,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 0,
+        "sum": 0
+       },
+       "files_positive": 0,
+       "frac_of_payload": 0.0,
+       "cap_1024_files_frac": 1.0,
+       "cap_1024_payload_frac": 0.0,
+       "cap_65536_files_frac": 1.0,
+       "cap_65536_payload_frac": 0.0,
+       "cap_1048576_files_frac": 1.0,
+       "cap_1048576_payload_frac": 0.0
+      },
+      "forward_only": {
+       "total": 0,
+       "dist": {
+        "count": 1139,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 0,
+        "sum": 0
+       },
+       "files_positive": 0,
+       "frac_of_payload": 0.0,
+       "cap_1024_files_frac": 1.0,
+       "cap_1024_payload_frac": 0.0,
+       "cap_65536_files_frac": 1.0,
+       "cap_65536_payload_frac": 0.0,
+       "cap_1048576_files_frac": 1.0,
+       "cap_1048576_payload_frac": 0.0
+      }
+     },
      "payload": {
       "count": 1139,
       "min": 0,
@@ -183,6 +307,68 @@
      "ordered_loses_planned_bytes": 140210691,
      "capture_runs_per_gib_payload": 115.891,
      "ordered_runs_per_gib_live": 676.286,
+     "at_risk": {
+      "current": {
+       "total": 9252550,
+       "dist": {
+        "count": 1139,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 9252550,
+        "sum": 9252550
+       },
+       "files_positive": 1,
+       "frac_of_payload": 0.000369,
+       "cap_1024_files_frac": 0.999122,
+       "cap_1024_payload_frac": 0.996807,
+       "cap_65536_files_frac": 0.999122,
+       "cap_65536_payload_frac": 0.996807,
+       "cap_1048576_files_frac": 0.999122,
+       "cap_1048576_payload_frac": 0.996807
+      },
+      "opt": {
+       "total": 9252550,
+       "dist": {
+        "count": 1139,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 9252550,
+        "sum": 9252550
+       },
+       "files_positive": 1,
+       "frac_of_payload": 0.000369,
+       "cap_1024_files_frac": 0.999122,
+       "cap_1024_payload_frac": 0.996807,
+       "cap_65536_files_frac": 0.999122,
+       "cap_65536_payload_frac": 0.996807,
+       "cap_1048576_files_frac": 0.999122,
+       "cap_1048576_payload_frac": 0.996807
+      },
+      "forward_only": {
+       "total": 17086267968,
+       "dist": {
+        "count": 1139,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 316540712,
+        "max": 418722568,
+        "sum": 17086267968
+       },
+       "files_positive": 109,
+       "frac_of_payload": 0.681252,
+       "cap_1024_files_frac": 0.904302,
+       "cap_1024_payload_frac": 0.318379,
+       "cap_65536_files_frac": 0.904302,
+       "cap_65536_payload_frac": 0.318379,
+       "cap_1048576_files_frac": 0.904302,
+       "cap_1048576_payload_frac": 0.318379
+      }
+     },
      "payload": {
       "count": 1139,
       "min": 0,
@@ -260,6 +446,68 @@
      "ordered_loses_planned_bytes": 140210691,
      "capture_runs_per_gib_payload": 123.993,
      "ordered_runs_per_gib_live": 678.582,
+     "at_risk": {
+      "current": {
+       "total": 9252550,
+       "dist": {
+        "count": 1139,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 9252550,
+        "sum": 9252550
+       },
+       "files_positive": 1,
+       "frac_of_payload": 0.000373,
+       "cap_1024_files_frac": 0.999122,
+       "cap_1024_payload_frac": 0.996837,
+       "cap_65536_files_frac": 0.999122,
+       "cap_65536_payload_frac": 0.996837,
+       "cap_1048576_files_frac": 0.999122,
+       "cap_1048576_payload_frac": 0.996837
+      },
+      "opt": {
+       "total": 9252550,
+       "dist": {
+        "count": 1139,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 9252550,
+        "sum": 9252550
+       },
+       "files_positive": 1,
+       "frac_of_payload": 0.000373,
+       "cap_1024_files_frac": 0.999122,
+       "cap_1024_payload_frac": 0.996837,
+       "cap_65536_files_frac": 0.999122,
+       "cap_65536_payload_frac": 0.996837,
+       "cap_1048576_files_frac": 0.999122,
+       "cap_1048576_payload_frac": 0.996837
+      },
+      "forward_only": {
+       "total": 16914236136,
+       "dist": {
+        "count": 1139,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 313377267,
+        "max": 417617377,
+        "sum": 16914236136
+       },
+       "files_positive": 109,
+       "frac_of_payload": 0.681036,
+       "cap_1024_files_frac": 0.904302,
+       "cap_1024_payload_frac": 0.318591,
+       "cap_65536_files_frac": 0.904302,
+       "cap_65536_payload_frac": 0.318591,
+       "cap_1048576_files_frac": 0.904302,
+       "cap_1048576_payload_frac": 0.318591
+      }
+     },
      "payload": {
       "count": 1139,
       "min": 0,
@@ -337,6 +585,68 @@
      "ordered_loses_planned_bytes": 140210691,
      "capture_runs_per_gib_payload": 156.52,
      "ordered_runs_per_gib_live": 689.668,
+     "at_risk": {
+      "current": {
+       "total": 9252550,
+       "dist": {
+        "count": 1139,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 9252550,
+        "sum": 9252550
+       },
+       "files_positive": 1,
+       "frac_of_payload": 0.000388,
+       "cap_1024_files_frac": 0.999122,
+       "cap_1024_payload_frac": 0.996783,
+       "cap_65536_files_frac": 0.999122,
+       "cap_65536_payload_frac": 0.996783,
+       "cap_1048576_files_frac": 0.999122,
+       "cap_1048576_payload_frac": 0.996783
+      },
+      "opt": {
+       "total": 9252550,
+       "dist": {
+        "count": 1139,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 9252550,
+        "sum": 9252550
+       },
+       "files_positive": 1,
+       "frac_of_payload": 0.000388,
+       "cap_1024_files_frac": 0.999122,
+       "cap_1024_payload_frac": 0.996783,
+       "cap_65536_files_frac": 0.999122,
+       "cap_65536_payload_frac": 0.996783,
+       "cap_1048576_files_frac": 0.999122,
+       "cap_1048576_payload_frac": 0.996783
+      },
+      "forward_only": {
+       "total": 16228336389,
+       "dist": {
+        "count": 1139,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 303575983,
+        "max": 393385439,
+        "sum": 16228336389
+       },
+       "files_positive": 109,
+       "frac_of_payload": 0.681144,
+       "cap_1024_files_frac": 0.904302,
+       "cap_1024_payload_frac": 0.318467,
+       "cap_65536_files_frac": 0.904302,
+       "cap_65536_payload_frac": 0.318467,
+       "cap_1048576_files_frac": 0.904302,
+       "cap_1048576_payload_frac": 0.318467
+      }
+     },
      "payload": {
       "count": 1139,
       "min": 0,
@@ -419,6 +729,68 @@
      "ordered_loses_planned_bytes": 300815935,
      "capture_runs_per_gib_payload": 126.436,
      "ordered_runs_per_gib_live": 632.73,
+     "at_risk": {
+      "current": {
+       "total": 1718159,
+       "dist": {
+        "count": 1086,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 921093,
+        "sum": 1718159
+       },
+       "files_positive": 2,
+       "frac_of_payload": 9.8e-05,
+       "cap_1024_files_frac": 0.998158,
+       "cap_1024_payload_frac": 0.999455,
+       "cap_65536_files_frac": 0.998158,
+       "cap_65536_payload_frac": 0.999455,
+       "cap_1048576_files_frac": 1.0,
+       "cap_1048576_payload_frac": 1.0
+      },
+      "opt": {
+       "total": 1718159,
+       "dist": {
+        "count": 1086,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 921093,
+        "sum": 1718159
+       },
+       "files_positive": 2,
+       "frac_of_payload": 9.8e-05,
+       "cap_1024_files_frac": 0.998158,
+       "cap_1024_payload_frac": 0.999455,
+       "cap_65536_files_frac": 0.998158,
+       "cap_65536_payload_frac": 0.999455,
+       "cap_1048576_files_frac": 1.0,
+       "cap_1048576_payload_frac": 1.0
+      },
+      "forward_only": {
+       "total": 10873137074,
+       "dist": {
+        "count": 1086,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 327031238,
+        "max": 410835275,
+        "sum": 10873137074
+       },
+       "files_positive": 108,
+       "frac_of_payload": 0.620619,
+       "cap_1024_files_frac": 0.900552,
+       "cap_1024_payload_frac": 0.379283,
+       "cap_65536_files_frac": 0.900552,
+       "cap_65536_payload_frac": 0.379283,
+       "cap_1048576_files_frac": 0.902394,
+       "cap_1048576_payload_frac": 0.379343
+      }
+     },
      "payload": {
       "count": 1086,
       "min": 0,
@@ -501,6 +873,68 @@
      "ordered_loses_planned_bytes": 0,
      "capture_runs_per_gib_payload": 0.0,
      "ordered_runs_per_gib_live": 0.0,
+     "at_risk": {
+      "current": {
+       "total": 0,
+       "dist": {
+        "count": 1086,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 0,
+        "sum": 0
+       },
+       "files_positive": 0,
+       "frac_of_payload": 0.0,
+       "cap_1024_files_frac": 1.0,
+       "cap_1024_payload_frac": 0.0,
+       "cap_65536_files_frac": 1.0,
+       "cap_65536_payload_frac": 0.0,
+       "cap_1048576_files_frac": 1.0,
+       "cap_1048576_payload_frac": 0.0
+      },
+      "opt": {
+       "total": 0,
+       "dist": {
+        "count": 1086,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 0,
+        "sum": 0
+       },
+       "files_positive": 0,
+       "frac_of_payload": 0.0,
+       "cap_1024_files_frac": 1.0,
+       "cap_1024_payload_frac": 0.0,
+       "cap_65536_files_frac": 1.0,
+       "cap_65536_payload_frac": 0.0,
+       "cap_1048576_files_frac": 1.0,
+       "cap_1048576_payload_frac": 0.0
+      },
+      "forward_only": {
+       "total": 0,
+       "dist": {
+        "count": 1086,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 0,
+        "sum": 0
+       },
+       "files_positive": 0,
+       "frac_of_payload": 0.0,
+       "cap_1024_files_frac": 1.0,
+       "cap_1024_payload_frac": 0.0,
+       "cap_65536_files_frac": 1.0,
+       "cap_65536_payload_frac": 0.0,
+       "cap_1048576_files_frac": 1.0,
+       "cap_1048576_payload_frac": 0.0
+      }
+     },
      "payload": {
       "count": 1086,
       "min": 0,
@@ -578,6 +1012,68 @@
      "ordered_loses_planned_bytes": 300815935,
      "capture_runs_per_gib_payload": 127.697,
      "ordered_runs_per_gib_live": 632.964,
+     "at_risk": {
+      "current": {
+       "total": 1718159,
+       "dist": {
+        "count": 1086,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 921093,
+        "sum": 1718159
+       },
+       "files_positive": 2,
+       "frac_of_payload": 9.8e-05,
+       "cap_1024_files_frac": 0.998158,
+       "cap_1024_payload_frac": 0.999455,
+       "cap_65536_files_frac": 0.998158,
+       "cap_65536_payload_frac": 0.999455,
+       "cap_1048576_files_frac": 1.0,
+       "cap_1048576_payload_frac": 1.0
+      },
+      "opt": {
+       "total": 1718159,
+       "dist": {
+        "count": 1086,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 921093,
+        "sum": 1718159
+       },
+       "files_positive": 2,
+       "frac_of_payload": 9.8e-05,
+       "cap_1024_files_frac": 0.998158,
+       "cap_1024_payload_frac": 0.999455,
+       "cap_65536_files_frac": 0.998158,
+       "cap_65536_payload_frac": 0.999455,
+       "cap_1048576_files_frac": 1.0,
+       "cap_1048576_payload_frac": 1.0
+      },
+      "forward_only": {
+       "total": 10858956499,
+       "dist": {
+        "count": 1086,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 325895130,
+        "max": 410835275,
+        "sum": 10858956499
+       },
+       "files_positive": 108,
+       "frac_of_payload": 0.62058,
+       "cap_1024_files_frac": 0.900552,
+       "cap_1024_payload_frac": 0.379322,
+       "cap_65536_files_frac": 0.900552,
+       "cap_65536_payload_frac": 0.379322,
+       "cap_1048576_files_frac": 0.902394,
+       "cap_1048576_payload_frac": 0.379382
+      }
+     },
      "payload": {
       "count": 1086,
       "min": 0,
@@ -655,6 +1151,68 @@
      "ordered_loses_planned_bytes": 300815935,
      "capture_runs_per_gib_payload": 134.924,
      "ordered_runs_per_gib_live": 635.347,
+     "at_risk": {
+      "current": {
+       "total": 1718159,
+       "dist": {
+        "count": 1086,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 921093,
+        "sum": 1718159
+       },
+       "files_positive": 2,
+       "frac_of_payload": 9.9e-05,
+       "cap_1024_files_frac": 0.998158,
+       "cap_1024_payload_frac": 0.999449,
+       "cap_65536_files_frac": 0.998158,
+       "cap_65536_payload_frac": 0.999449,
+       "cap_1048576_files_frac": 1.0,
+       "cap_1048576_payload_frac": 1.0
+      },
+      "opt": {
+       "total": 1718159,
+       "dist": {
+        "count": 1086,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 921093,
+        "sum": 1718159
+       },
+       "files_positive": 2,
+       "frac_of_payload": 9.9e-05,
+       "cap_1024_files_frac": 0.998158,
+       "cap_1024_payload_frac": 0.999449,
+       "cap_65536_files_frac": 0.998158,
+       "cap_65536_payload_frac": 0.999449,
+       "cap_1048576_files_frac": 1.0,
+       "cap_1048576_payload_frac": 1.0
+      },
+      "forward_only": {
+       "total": 10750999056,
+       "dist": {
+        "count": 1086,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 323874828,
+        "max": 409748277,
+        "sum": 10750999056
+       },
+       "files_positive": 108,
+       "frac_of_payload": 0.620271,
+       "cap_1024_files_frac": 0.900552,
+       "cap_1024_payload_frac": 0.37963,
+       "cap_65536_files_frac": 0.900552,
+       "cap_65536_payload_frac": 0.37963,
+       "cap_1048576_files_frac": 0.902394,
+       "cap_1048576_payload_frac": 0.379691
+      }
+     },
      "payload": {
       "count": 1086,
       "min": 0,
@@ -732,6 +1290,68 @@
      "ordered_loses_planned_bytes": 300815935,
      "capture_runs_per_gib_payload": 166.73,
      "ordered_runs_per_gib_live": 647.758,
+     "at_risk": {
+      "current": {
+       "total": 1718159,
+       "dist": {
+        "count": 1086,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 921093,
+        "sum": 1718159
+       },
+       "files_positive": 2,
+       "frac_of_payload": 0.000103,
+       "cap_1024_files_frac": 0.998158,
+       "cap_1024_payload_frac": 0.999562,
+       "cap_65536_files_frac": 0.998158,
+       "cap_65536_payload_frac": 0.999562,
+       "cap_1048576_files_frac": 1.0,
+       "cap_1048576_payload_frac": 1.0
+      },
+      "opt": {
+       "total": 1718159,
+       "dist": {
+        "count": 1086,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 921093,
+        "sum": 1718159
+       },
+       "files_positive": 2,
+       "frac_of_payload": 0.000103,
+       "cap_1024_files_frac": 0.998158,
+       "cap_1024_payload_frac": 0.999562,
+       "cap_65536_files_frac": 0.998158,
+       "cap_65536_payload_frac": 0.999562,
+       "cap_1048576_files_frac": 1.0,
+       "cap_1048576_payload_frac": 1.0
+      },
+      "forward_only": {
+       "total": 10325339041,
+       "dist": {
+        "count": 1086,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 313472100,
+        "max": 385646023,
+        "sum": 10325339041
+       },
+       "files_positive": 108,
+       "frac_of_payload": 0.620477,
+       "cap_1024_files_frac": 0.900552,
+       "cap_1024_payload_frac": 0.37942,
+       "cap_65536_files_frac": 0.900552,
+       "cap_65536_payload_frac": 0.37942,
+       "cap_1048576_files_frac": 0.902394,
+       "cap_1048576_payload_frac": 0.379484
+      }
+     },
      "payload": {
       "count": 1086,
       "min": 0,
@@ -814,6 +1434,68 @@
      "ordered_loses_planned_bytes": 305786758,
      "capture_runs_per_gib_payload": 119.519,
      "ordered_runs_per_gib_live": 614.435,
+     "at_risk": {
+      "current": {
+       "total": 1387332,
+       "dist": {
+        "count": 1225,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 797066,
+        "sum": 1387332
+       },
+       "files_positive": 2,
+       "frac_of_payload": 6.2e-05,
+       "cap_1024_files_frac": 0.998367,
+       "cap_1024_payload_frac": 0.999539,
+       "cap_65536_files_frac": 0.998367,
+       "cap_65536_payload_frac": 0.999539,
+       "cap_1048576_files_frac": 1.0,
+       "cap_1048576_payload_frac": 1.0
+      },
+      "opt": {
+       "total": 1387332,
+       "dist": {
+        "count": 1225,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 797066,
+        "sum": 1387332
+       },
+       "files_positive": 2,
+       "frac_of_payload": 6.2e-05,
+       "cap_1024_files_frac": 0.998367,
+       "cap_1024_payload_frac": 0.999539,
+       "cap_65536_files_frac": 0.998367,
+       "cap_65536_payload_frac": 0.999539,
+       "cap_1048576_files_frac": 1.0,
+       "cap_1048576_payload_frac": 1.0
+      },
+      "forward_only": {
+       "total": 13384561268,
+       "dist": {
+        "count": 1225,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 329182785,
+        "max": 408778928,
+        "sum": 13384561268
+       },
+       "files_positive": 120,
+       "frac_of_payload": 0.598334,
+       "cap_1024_files_frac": 0.902041,
+       "cap_1024_payload_frac": 0.401604,
+       "cap_65536_files_frac": 0.902857,
+       "cap_65536_payload_frac": 0.401606,
+       "cap_1048576_files_frac": 0.90449,
+       "cap_1048576_payload_frac": 0.401653
+      }
+     },
      "payload": {
       "count": 1225,
       "min": 0,
@@ -896,6 +1578,68 @@
      "ordered_loses_planned_bytes": 0,
      "capture_runs_per_gib_payload": 0.0,
      "ordered_runs_per_gib_live": 0.0,
+     "at_risk": {
+      "current": {
+       "total": 0,
+       "dist": {
+        "count": 1225,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 0,
+        "sum": 0
+       },
+       "files_positive": 0,
+       "frac_of_payload": 0.0,
+       "cap_1024_files_frac": 1.0,
+       "cap_1024_payload_frac": 0.0,
+       "cap_65536_files_frac": 1.0,
+       "cap_65536_payload_frac": 0.0,
+       "cap_1048576_files_frac": 1.0,
+       "cap_1048576_payload_frac": 0.0
+      },
+      "opt": {
+       "total": 0,
+       "dist": {
+        "count": 1225,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 0,
+        "sum": 0
+       },
+       "files_positive": 0,
+       "frac_of_payload": 0.0,
+       "cap_1024_files_frac": 1.0,
+       "cap_1024_payload_frac": 0.0,
+       "cap_65536_files_frac": 1.0,
+       "cap_65536_payload_frac": 0.0,
+       "cap_1048576_files_frac": 1.0,
+       "cap_1048576_payload_frac": 0.0
+      },
+      "forward_only": {
+       "total": 0,
+       "dist": {
+        "count": 1225,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 0,
+        "sum": 0
+       },
+       "files_positive": 0,
+       "frac_of_payload": 0.0,
+       "cap_1024_files_frac": 1.0,
+       "cap_1024_payload_frac": 0.0,
+       "cap_65536_files_frac": 1.0,
+       "cap_65536_payload_frac": 0.0,
+       "cap_1048576_files_frac": 1.0,
+       "cap_1048576_payload_frac": 0.0
+      }
+     },
      "payload": {
       "count": 1225,
       "min": 0,
@@ -973,6 +1717,68 @@
      "ordered_loses_planned_bytes": 305786758,
      "capture_runs_per_gib_payload": 120.516,
      "ordered_runs_per_gib_live": 614.533,
+     "at_risk": {
+      "current": {
+       "total": 1387332,
+       "dist": {
+        "count": 1225,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 797066,
+        "sum": 1387332
+       },
+       "files_positive": 2,
+       "frac_of_payload": 6.2e-05,
+       "cap_1024_files_frac": 0.998367,
+       "cap_1024_payload_frac": 0.999538,
+       "cap_65536_files_frac": 0.998367,
+       "cap_65536_payload_frac": 0.999538,
+       "cap_1048576_files_frac": 1.0,
+       "cap_1048576_payload_frac": 1.0
+      },
+      "opt": {
+       "total": 1387332,
+       "dist": {
+        "count": 1225,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 797066,
+        "sum": 1387332
+       },
+       "files_positive": 2,
+       "frac_of_payload": 6.2e-05,
+       "cap_1024_files_frac": 0.998367,
+       "cap_1024_payload_frac": 0.999538,
+       "cap_65536_files_frac": 0.998367,
+       "cap_65536_payload_frac": 0.999538,
+       "cap_1048576_files_frac": 1.0,
+       "cap_1048576_payload_frac": 1.0
+      },
+      "forward_only": {
+       "total": 13368107581,
+       "dist": {
+        "count": 1225,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 327674249,
+        "max": 408778928,
+        "sum": 13368107581
+       },
+       "files_positive": 120,
+       "frac_of_payload": 0.598255,
+       "cap_1024_files_frac": 0.902041,
+       "cap_1024_payload_frac": 0.401683,
+       "cap_65536_files_frac": 0.902857,
+       "cap_65536_payload_frac": 0.401685,
+       "cap_1048576_files_frac": 0.90449,
+       "cap_1048576_payload_frac": 0.401732
+      }
+     },
      "payload": {
       "count": 1225,
       "min": 0,
@@ -1050,6 +1856,68 @@
      "ordered_loses_planned_bytes": 305786758,
      "capture_runs_per_gib_payload": 128.189,
      "ordered_runs_per_gib_live": 616.956,
+     "at_risk": {
+      "current": {
+       "total": 1387332,
+       "dist": {
+        "count": 1225,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 797066,
+        "sum": 1387332
+       },
+       "files_positive": 2,
+       "frac_of_payload": 6.3e-05,
+       "cap_1024_files_frac": 0.998367,
+       "cap_1024_payload_frac": 0.999534,
+       "cap_65536_files_frac": 0.998367,
+       "cap_65536_payload_frac": 0.999534,
+       "cap_1048576_files_frac": 1.0,
+       "cap_1048576_payload_frac": 1.0
+      },
+      "opt": {
+       "total": 1387332,
+       "dist": {
+        "count": 1225,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 797066,
+        "sum": 1387332
+       },
+       "files_positive": 2,
+       "frac_of_payload": 6.3e-05,
+       "cap_1024_files_frac": 0.998367,
+       "cap_1024_payload_frac": 0.999534,
+       "cap_65536_files_frac": 0.998367,
+       "cap_65536_payload_frac": 0.999534,
+       "cap_1048576_files_frac": 1.0,
+       "cap_1048576_payload_frac": 1.0
+      },
+      "forward_only": {
+       "total": 13223266180,
+       "dist": {
+        "count": 1225,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 325974985,
+        "max": 407691930,
+        "sum": 13223266180
+       },
+       "files_positive": 120,
+       "frac_of_payload": 0.597751,
+       "cap_1024_files_frac": 0.902041,
+       "cap_1024_payload_frac": 0.402186,
+       "cap_65536_files_frac": 0.902857,
+       "cap_65536_payload_frac": 0.402188,
+       "cap_1048576_files_frac": 0.90449,
+       "cap_1048576_payload_frac": 0.402235
+      }
+     },
      "payload": {
       "count": 1225,
       "min": 0,
@@ -1127,6 +1995,68 @@
      "ordered_loses_planned_bytes": 305786758,
      "capture_runs_per_gib_payload": 160.073,
      "ordered_runs_per_gib_live": 630.83,
+     "at_risk": {
+      "current": {
+       "total": 1387332,
+       "dist": {
+        "count": 1225,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 797066,
+        "sum": 1387332
+       },
+       "files_positive": 2,
+       "frac_of_payload": 6.5e-05,
+       "cap_1024_files_frac": 0.998367,
+       "cap_1024_payload_frac": 0.99962,
+       "cap_65536_files_frac": 0.998367,
+       "cap_65536_payload_frac": 0.99962,
+       "cap_1048576_files_frac": 1.0,
+       "cap_1048576_payload_frac": 1.0
+      },
+      "opt": {
+       "total": 1387332,
+       "dist": {
+        "count": 1225,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "max": 797066,
+        "sum": 1387332
+       },
+       "files_positive": 2,
+       "frac_of_payload": 6.5e-05,
+       "cap_1024_files_frac": 0.998367,
+       "cap_1024_payload_frac": 0.99962,
+       "cap_65536_files_frac": 0.998367,
+       "cap_65536_payload_frac": 0.99962,
+       "cap_1048576_files_frac": 1.0,
+       "cap_1048576_payload_frac": 1.0
+      },
+      "forward_only": {
+       "total": 12706615615,
+       "dist": {
+        "count": 1225,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 314035767,
+        "max": 383589676,
+        "sum": 12706615615
+       },
+       "files_positive": 120,
+       "frac_of_payload": 0.598136,
+       "cap_1024_files_frac": 0.902041,
+       "cap_1024_payload_frac": 0.401799,
+       "cap_65536_files_frac": 0.902857,
+       "cap_65536_payload_frac": 0.401801,
+       "cap_1048576_files_frac": 0.90449,
+       "cap_1048576_payload_frac": 0.40185
+      }
+     },
      "payload": {
       "count": 1225,
       "min": 0,

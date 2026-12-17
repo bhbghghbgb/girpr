@@ -263,5 +263,55 @@ for ≤64 MiB scratch on the files that need it.
 
 ## 6. Limitations
 
-- Pristine gates/mod
-...[truncated 2117 chars]
+- Pristine gates only: gate (c) is the manifest-identity proxy on the
+  7.1 pairs (validated 100% against the 7.2→7.3 byte-MD5 verdicts and
+  20/20 chunk reconstructions, bundle-streaming RESULTS §11.1); it
+  cannot detect a non-pristine hypothetical 7.1 install.
+- The damaged scenarios are synthetic models over the pristine
+  manifests (independent per-instance corruption, seeded) — no
+  damaged install was measured. Real damage is spatially clustered
+  (bad sectors, partial updates), and a mixed old/new file from an
+  interrupted update is the mixed-direction case, unmeasured here.
+- Seek counts are chunk-granularity source-run proxies, not
+  timings: they ignore within-run fragmentation, destination write
+  seeks, and the per-copy source↔dest alternation that makes
+  Ordered worse than the proxy says. No HDD/SSD timing was taken.
+- Sliding windows (from the max-ram run) are plan-order proxies
+  for `--jobs` concurrency, not timed overlaps.
+- Pairs overlap (two share the 7.3.0 patch build); pooled rows are
+  scale references only.
+- Patch eligibility is modelled as "zero corrupted local chunks"
+  (gate (c) whole-file MD5): exact for the model, pessimistic for
+  sector-localized damage.
+- The at-risk size (§7) uses the salvage order's live predicate,
+  which is conservative (a source marked dead may really survive),
+  so at-risk is an upper bound; partial-overlap salvage is not
+  modelled (chunks are all-or-nothing, as shipped).
+
+## 7. At-risk capture (bounded Staged / source-retention cache)
+
+A source is *at risk* if the write direction destroys it before its
+turn: `payload − live` in the direction the salvage order picks.
+Capturing exactly those sources before any write keeps every source
+alive, so a bounded Staged (or equivalently an Ordered tier with a
+retention cache) needs only the at-risk bytes for full retention.
+Per-file sums under the shipped direction rule (live chunk count):
+
+| pair | at-risk total | files > 0 | max/file | ≤1 KiB: files / payload | ≤1 MiB: files / payload |
+|---|---|---|---|---|---|
+| 7.2→7.3 | **8.82 MiB** | 1 | 8.82 MiB | 99.91% / 99.68% | 99.91% / 99.68% |
+| 7.1→7.2 | **1.64 MiB** | 2 | 0.88 MiB | 99.82% / 99.95% | 100% / 100% |
+| 7.1→7.3 | **1.32 MiB** | 2 | 0.76 MiB | 99.84% / 99.95% | 100% / 100% |
+
+- At-risk is **0.006–0.037% of payload**; choosing the direction per
+  file by live bytes instead of live count gives identical totals (the
+  same 1–2 files tip).
+- The direction choice is what makes it tiny: if writes were always
+  forward (never descending), at-risk would be **16.3 / 10.4 /
+  12.8 GiB** (68% / 62% / 60% of payload) across 108–120 files.
+- Consequence for the tier ladder: a ~1 MiB/file capture would restore
+  full wire retention for essentially every file, while the Staged
+  payload (p50 17–22 MiB, up to ~400 MiB) remains needed only for its
+  different seek profile (all sources pre-read, write phase free of
+  source reads) and hash-gated capture. The two are distinct tiers,
+  not the same one at a smaller cap.
