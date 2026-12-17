@@ -1,0 +1,791 @@
+{
+ "method_note": "Worthy-HDIFF13 subset, pristine gates (identical to max_mem_compare). Demoted subset = staged payload > cap. Event-seek proxy at chunk granularity over one handle (see module docstring); not timings. Banded direction pick: (retained desc, seeks asc, precaptured asc, asc).",
+ "pairs": {
+  "7.2-to-7.3": {
+   "n": 1139,
+   "sourceful_chunk_bytes": {
+    "count": 21798,
+    "min": 1429,
+    "p50": 1161432,
+    "p90": 1548292,
+    "p99": 2089696,
+    "max": 4194304,
+    "sum": 25104364598
+   },
+   "caps": {
+    "16": {
+     "ordered": {
+      "n": 336,
+      "payload": 23489947216,
+      "retained": 23480694666,
+      "wire": 5632539708,
+      "seeks": 40581,
+      "seek_dist": 147023708628,
+      "alternations": 40580,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0
+     },
+     "staged": {
+      "n": 336,
+      "payload": 23489947216,
+      "retained": 23489947216,
+      "wire": 5624780919,
+      "seeks": 2308,
+      "seek_dist": 34207096721,
+      "alternations": 336,
+      "bands": 336,
+      "pre_bytes": 0,
+      "peak_max": 418722568
+     },
+     "ar": {
+      "n": 336,
+      "payload": 23489947216,
+      "retained": 23489947216,
+      "wire": 5624780919,
+      "seeks": 40585,
+      "seek_dist": 147143102927,
+      "alternations": 40580,
+      "bands": 0,
+      "pre_bytes": 9252550,
+      "peak_max": 9252550
+     },
+     "partial": {
+      "n": 336,
+      "payload": 23489947216,
+      "retained": 8172701955,
+      "wire": 19498135329,
+      "seeks": 5536,
+      "seek_dist": 23216306662,
+      "alternations": 4738,
+      "bands": 336,
+      "pre_bytes": 0,
+      "peak_max": 16776120
+     },
+     "banded": {
+      "n": 336,
+      "payload": 23489947216,
+      "retained": 23489947216,
+      "wire": 5624780919,
+      "seeks": 4751,
+      "seek_dist": 39502896775,
+      "alternations": 2918,
+      "bands": 1627,
+      "pre_bytes": 17412920,
+      "peak_max": 16776332
+     }
+    },
+    "64": {
+     "ordered": {
+      "n": 103,
+      "payload": 16914439632,
+      "retained": 16905187082,
+      "wire": 3980676933,
+      "seeks": 29101,
+      "seek_dist": 133289848771,
+      "alternations": 29101,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0
+     },
+     "staged": {
+      "n": 103,
+      "payload": 16914439632,
+      "retained": 16914439632,
+      "wire": 3972918144,
+      "seeks": 1594,
+      "seek_dist": 24565595474,
+      "alternations": 103,
+      "bands": 103,
+      "pre_bytes": 0,
+      "peak_max": 418722568
+     },
+     "ar": {
+      "n": 103,
+      "payload": 16914439632,
+      "retained": 16914439632,
+      "wire": 3972918144,
+      "seeks": 29105,
+      "seek_dist": 133409243070,
+      "alternations": 29101,
+      "bands": 0,
+      "pre_bytes": 9252550,
+      "peak_max": 9252550
+     },
+     "partial": {
+      "n": 103,
+      "payload": 16914439632,
+      "retained": 6895485257,
+      "wire": 13209268609,
+      "seeks": 1147,
+      "seek_dist": 15531874987,
+      "alternations": 103,
+      "bands": 103,
+      "pre_bytes": 0,
+      "peak_max": 67108590
+     },
+     "banded": {
+      "n": 103,
+      "payload": 16914439632,
+      "retained": 16914439632,
+      "wire": 3972918144,
+      "seeks": 2003,
+      "seek_dist": 17670659059,
+      "alternations": 537,
+      "bands": 320,
+      "pre_bytes": 6902299,
+      "peak_max": 67108022
+     }
+    },
+    "128": {
+     "ordered": {
+      "n": 62,
+      "payload": 13281655686,
+      "retained": 13281655686,
+      "wire": 1884222528,
+      "seeks": 22710,
+      "seek_dist": 114520876513,
+      "alternations": 22710,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0
+     },
+     "staged": {
+      "n": 62,
+      "payload": 13281655686,
+      "retained": 13281655686,
+      "wire": 1884222528,
+      "seeks": 671,
+      "seek_dist": 16398300191,
+      "alternations": 62,
+      "bands": 62,
+      "pre_bytes": 0,
+      "peak_max": 418722568
+     },
+     "ar": {
+      "n": 62,
+      "payload": 13281655686,
+      "retained": 13281655686,
+      "wire": 1884222528,
+      "seeks": 22710,
+      "seek_dist": 114520876513,
+      "alternations": 22710,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0
+     },
+     "partial": {
+      "n": 62,
+      "payload": 13281655686,
+      "retained": 8310865179,
+      "wire": 6617753895,
+      "seeks": 588,
+      "seek_dist": 12423916674,
+      "alternations": 62,
+      "bands": 62,
+      "pre_bytes": 0,
+      "peak_max": 134216907
+     },
+     "banded": {
+      "n": 62,
+      "payload": 13281655686,
+      "retained": 13281655686,
+      "wire": 1884222528,
+      "seeks": 819,
+      "seek_dist": 8060386759,
+      "alternations": 216,
+      "bands": 139,
+      "pre_bytes": 2275255,
+      "peak_max": 134201930
+     }
+    },
+    "256": {
+     "ordered": {
+      "n": 14,
+      "payload": 4872724609,
+      "retained": 4872724609,
+      "wire": 257994732,
+      "seeks": 8272,
+      "seek_dist": 49029887644,
+      "alternations": 8272,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0
+     },
+     "staged": {
+      "n": 14,
+      "payload": 4872724609,
+      "retained": 4872724609,
+      "wire": 257994732,
+      "seeks": 28,
+      "seek_dist": 4974940709,
+      "alternations": 14,
+      "bands": 14,
+      "pre_bytes": 0,
+      "peak_max": 418722568
+     },
+     "ar": {
+      "n": 14,
+      "payload": 4872724609,
+      "retained": 4872724609,
+      "wire": 257994732,
+      "seeks": 8272,
+      "seek_dist": 49029887644,
+      "alternations": 8272,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0
+     },
+     "partial": {
+      "n": 14,
+      "payload": 4872724609,
+      "retained": 3756382361,
+      "wire": 1368632667,
+      "seeks": 37,
+      "seek_dist": 4488954583,
+      "alternations": 14,
+      "bands": 14,
+      "pre_bytes": 0,
+      "peak_max": 268408359
+     },
+     "banded": {
+      "n": 14,
+      "payload": 4872724609,
+      "retained": 4872724609,
+      "wire": 257994732,
+      "seeks": 56,
+      "seek_dist": 1440505070,
+      "alternations": 42,
+      "bands": 28,
+      "pre_bytes": 0,
+      "peak_max": 268385868
+     }
+    }
+   }
+  },
+  "7.1-to-7.2": {
+   "n": 1086,
+   "sourceful_chunk_bytes": {
+    "count": 15242,
+    "min": 1429,
+    "p50": 1159293,
+    "p90": 1551673,
+    "p99": 2139630,
+    "max": 4194304,
+    "sum": 17519829453
+   },
+   "caps": {
+    "16": {
+     "ordered": {
+      "n": 250,
+      "payload": 15832564214,
+      "retained": 15832564214,
+      "wire": 5083876681,
+      "seeks": 27230,
+      "seek_dist": 137606055276,
+      "alternations": 27229,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0
+     },
+     "staged": {
+      "n": 250,
+      "payload": 15832564214,
+      "retained": 15832564214,
+      "wire": 5083876681,
+      "seeks": 1454,
+      "seek_dist": 24585351131,
+      "alternations": 250,
+      "bands": 250,
+      "pre_bytes": 0,
+      "peak_max": 410835275
+     },
+     "ar": {
+      "n": 250,
+      "payload": 15832564214,
+      "retained": 15832564214,
+      "wire": 5083876681,
+      "seeks": 27230,
+      "seek_dist": 137606055276,
+      "alternations": 27229,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0
+     },
+     "partial": {
+      "n": 250,
+      "payload": 15832564214,
+      "retained": 6332304439,
+      "wire": 14164851480,
+      "seeks": 4614,
+      "seek_dist": 18387921764,
+      "alternations": 3984,
+      "bands": 250,
+      "pre_bytes": 0,
+      "peak_max": 16775892
+     },
+     "banded": {
+      "n": 250,
+      "payload": 15832564214,
+      "retained": 15832564214,
+      "wire": 5083876681,
+      "seeks": 3096,
+      "seek_dist": 30410474525,
+      "alternations": 1974,
+      "bands": 1112,
+      "pre_bytes": 16752136,
+      "peak_max": 16776376
+     }
+    },
+    "64": {
+     "ordered": {
+      "n": 55,
+      "payload": 10234020710,
+      "retained": 10234020710,
+      "wire": 3010846663,
+      "seeks": 17483,
+      "seek_dist": 122066822252,
+      "alternations": 17483,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0
+     },
+     "staged": {
+      "n": 55,
+      "payload": 10234020710,
+      "retained": 10234020710,
+      "wire": 3010846663,
+      "seeks": 758,
+      "seek_dist": 15268850348,
+      "alternations": 55,
+      "bands": 55,
+      "pre_bytes": 0,
+      "peak_max": 410835275
+     },
+     "ar": {
+      "n": 55,
+      "payload": 10234020710,
+      "retained": 10234020710,
+      "wire": 3010846663,
+      "seeks": 17483,
+      "seek_dist": 122066822252,
+      "alternations": 17483,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0
+     },
+     "partial": {
+      "n": 55,
+      "payload": 10234020710,
+      "retained": 3682323775,
+      "wire": 9415546526,
+      "seeks": 599,
+      "seek_dist": 9391551281,
+      "alternations": 55,
+      "bands": 55,
+      "pre_bytes": 0,
+      "peak_max": 67108312
+     },
+     "banded": {
+      "n": 55,
+      "payload": 10234020710,
+      "retained": 10234020710,
+      "wire": 3010846663,
+      "seeks": 1003,
+      "seek_dist": 12443743114,
+      "alternations": 315,
+      "bands": 185,
+      "pre_bytes": 32467877,
+      "peak_max": 67102057
+     }
+    },
+    "128": {
+     "ordered": {
+      "n": 23,
+      "payload": 7265853360,
+      "retained": 7265853360,
+      "wire": 348832948,
+      "seeks": 12307,
+      "seek_dist": 67036579907,
+      "alternations": 12307,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0
+     },
+     "staged": {
+      "n": 23,
+      "payload": 7265853360,
+      "retained": 7265853360,
+      "wire": 348832948,
+      "seeks": 59,
+      "seek_dist": 7475781680,
+      "alternations": 23,
+      "bands": 23,
+      "pre_bytes": 0,
+      "peak_max": 410835275
+     },
+     "ar": {
+      "n": 23,
+      "payload": 7265853360,
+      "retained": 7265853360,
+      "wire": 348832948,
+      "seeks": 12307,
+      "seek_dist": 67036579907,
+      "alternations": 12307,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0
+     },
+     "partial": {
+      "n": 23,
+      "payload": 7265853360,
+      "retained": 3084211313,
+      "wire": 4511924603,
+      "seeks": 57,
+      "seek_dist": 3969250363,
+      "alternations": 23,
+      "bands": 23,
+      "pre_bytes": 0,
+      "peak_max": 134203269
+     },
+     "banded": {
+      "n": 23,
+      "payload": 7265853360,
+      "retained": 7265853360,
+      "wire": 348832948,
+      "seeks": 147,
+      "seek_dist": 4890509588,
+      "alternations": 111,
+      "bands": 67,
+      "pre_bytes": 0,
+      "peak_max": 134168047
+     }
+    },
+    "256": {
+     "ordered": {
+      "n": 20,
+      "payload": 6617033812,
+      "retained": 6617033812,
+      "wire": 289114981,
+      "seeks": 11200,
+      "seek_dist": 58485463234,
+      "alternations": 11200,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0
+     },
+     "staged": {
+      "n": 20,
+      "payload": 6617033812,
+      "retained": 6617033812,
+      "wire": 289114981,
+      "seeks": 50,
+      "seek_dist": 6788652504,
+      "alternations": 20,
+      "bands": 20,
+      "pre_bytes": 0,
+      "peak_max": 410835275
+     },
+     "ar": {
+      "n": 20,
+      "payload": 6617033812,
+      "retained": 6617033812,
+      "wire": 289114981,
+      "seeks": 11200,
+      "seek_dist": 58485463234,
+      "alternations": 11200,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0
+     },
+     "partial": {
+      "n": 20,
+      "payload": 6617033812,
+      "retained": 5365551712,
+      "wire": 1534307606,
+      "seeks": 63,
+      "seek_dist": 6241635962,
+      "alternations": 20,
+      "bands": 20,
+      "pre_bytes": 0,
+      "peak_max": 268432045
+     },
+     "banded": {
+      "n": 20,
+      "payload": 6617033812,
+      "retained": 6617033812,
+      "wire": 289114981,
+      "seeks": 90,
+      "seek_dist": 1627362359,
+      "alternations": 60,
+      "bands": 40,
+      "pre_bytes": 0,
+      "peak_max": 268404622
+     }
+    }
+   }
+  },
+  "7.1-to-7.3": {
+   "n": 1225,
+   "sourceful_chunk_bytes": {
+    "count": 19426,
+    "min": 1429,
+    "p50": 1161718,
+    "p90": 1552593,
+    "p99": 2139253,
+    "max": 4194304,
+    "sum": 22369729000
+   },
+   "caps": {
+    "16": {
+     "ordered": {
+      "n": 331,
+      "payload": 20261545348,
+      "retained": 20261545348,
+      "wire": 6287383763,
+      "seeks": 34806,
+      "seek_dist": 215742828144,
+      "alternations": 34805,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0
+     },
+     "staged": {
+      "n": 331,
+      "payload": 20261545348,
+      "retained": 20261545348,
+      "wire": 6287383763,
+      "seeks": 1750,
+      "seek_dist": 30341619519,
+      "alternations": 331,
+      "bands": 331,
+      "pre_bytes": 0,
+      "peak_max": 408778928
+     },
+     "ar": {
+      "n": 331,
+      "payload": 20261545348,
+      "retained": 20261545348,
+      "wire": 6287383763,
+      "seeks": 34806,
+      "seek_dist": 215742828144,
+      "alternations": 34805,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0
+     },
+     "partial": {
+      "n": 331,
+      "payload": 20261545348,
+      "retained": 8418119465,
+      "wire": 17641341556,
+      "seeks": 6140,
+      "seek_dist": 23262149260,
+      "alternations": 5329,
+      "bands": 331,
+      "pre_bytes": 0,
+      "peak_max": 16777216
+     },
+     "banded": {
+      "n": 331,
+      "payload": 20261545348,
+      "retained": 20261545348,
+      "wire": 6287383763,
+      "seeks": 3855,
+      "seek_dist": 41009431468,
+      "alternations": 2539,
+      "bands": 1435,
+      "pre_bytes": 33415066,
+      "peak_max": 16777216
+     }
+    },
+    "64": {
+     "ordered": {
+      "n": 63,
+      "payload": 12495778598,
+      "retained": 12495778598,
+      "wire": 3408438844,
+      "seeks": 21248,
+      "seek_dist": 188830534624,
+      "alternations": 21248,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0
+     },
+     "staged": {
+      "n": 63,
+      "payload": 12495778598,
+      "retained": 12495778598,
+      "wire": 3408438844,
+      "seeks": 725,
+      "seek_dist": 17549497856,
+      "alternations": 63,
+      "bands": 63,
+      "pre_bytes": 0,
+      "peak_max": 408778928
+     },
+     "ar": {
+      "n": 63,
+      "payload": 12495778598,
+      "retained": 12495778598,
+      "wire": 3408438844,
+      "seeks": 21248,
+      "seek_dist": 188830534624,
+      "alternations": 21248,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0
+     },
+     "partial": {
+      "n": 63,
+      "payload": 12495778598,
+      "retained": 4219271783,
+      "wire": 11498766080,
+      "seeks": 615,
+      "seek_dist": 10286675969,
+      "alternations": 63,
+      "bands": 63,
+      "pre_bytes": 0,
+      "peak_max": 67108312
+     },
+     "banded": {
+      "n": 63,
+      "payload": 12495778598,
+      "retained": 12495778598,
+      "wire": 3408438844,
+      "seeks": 1033,
+      "seek_dist": 14975220895,
+      "alternations": 389,
+      "bands": 226,
+      "pre_bytes": 23723154,
+      "peak_max": 67108022
+     }
+    },
+    "128": {
+     "ordered": {
+      "n": 35,
+      "payload": 10096487017,
+      "retained": 10096487017,
+      "wire": 790334573,
+      "seeks": 17073,
+      "seek_dist": 133757903394,
+      "alternations": 17073,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0
+     },
+     "staged": {
+      "n": 35,
+      "payload": 10096487017,
+      "retained": 10096487017,
+      "wire": 790334573,
+      "seeks": 102,
+      "seek_dist": 10512145743,
+      "alternations": 35,
+      "bands": 35,
+      "pre_bytes": 0,
+      "peak_max": 408778928
+     },
+     "ar": {
+      "n": 35,
+      "payload": 10096487017,
+      "retained": 10096487017,
+      "wire": 790334573,
+      "seeks": 17073,
+      "seek_dist": 133757903394,
+      "alternations": 17073,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0
+     },
+     "partial": {
+      "n": 35,
+      "payload": 10096487017,
+      "retained": 4693092166,
+      "wire": 6136079577,
+      "seeks": 100,
+      "seek_dist": 6144277340,
+      "alternations": 35,
+      "bands": 35,
+      "pre_bytes": 0,
+      "peak_max": 134216907
+     },
+     "banded": {
+      "n": 35,
+      "payload": 10096487017,
+      "retained": 10096487017,
+      "wire": 790334573,
+      "seeks": 222,
+      "seek_dist": 6905020755,
+      "alternations": 155,
+      "bands": 95,
+      "pre_bytes": 0,
+      "peak_max": 134148948
+     }
+    },
+    "256": {
+     "ordered": {
+      "n": 24,
+      "payload": 7949396801,
+      "retained": 7949396801,
+      "wire": 532664286,
+      "seeks": 13452,
+      "seek_dist": 97566373000,
+      "alternations": 13452,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0
+     },
+     "staged": {
+      "n": 24,
+      "payload": 7949396801,
+      "retained": 7949396801,
+      "wire": 532664286,
+      "seeks": 67,
+      "seek_dist": 8204909957,
+      "alternations": 24,
+      "bands": 24,
+      "pre_bytes": 0,
+      "peak_max": 408778928
+     },
+     "ar": {
+      "n": 24,
+      "payload": 7949396801,
+      "retained": 7949396801,
+      "wire": 532664286,
+      "seeks": 13452,
+      "seek_dist": 97566373000,
+      "alternations": 13452,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0
+     },
+     "partial": {
+      "n": 24,
+      "payload": 7949396801,
+      "retained": 6438627965,
+      "wire": 2036441188,
+      "seeks": 80,
+      "seek_dist": 7445015525,
+      "alternations": 24,
+      "bands": 24,
+      "pre_bytes": 0,
+      "peak_max": 268431102
+     },
+     "banded": {
+      "n": 24,
+      "payload": 7949396801,
+      "retained": 7949396801,
+      "wire": 532664286,
+      "seeks": 115,
+      "seek_dist": 2170480585,
+      "alternations": 72,
+      "bands": 48,
+      "pre_bytes": 0,
+      "peak_max": 268429807
+     }
+    }
+   }
+  }
+ }
+}

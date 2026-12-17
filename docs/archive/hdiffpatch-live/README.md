@@ -23,6 +23,8 @@ than re-deriving endpoints/parsers. In-place-specific analysis lives in
 | `bundle-streaming/simulate_strategies.py` | bundle-streaming only | Offline A/B1/B2/C wire+request simulations, DEC-03/04/06/07/08 cap/budget sweeps and lazy-retention proxy from `cases.json` + cached heads. Writes `bundle-streaming/bundle-streaming-stats.json`; see `bundle-streaming/RESULTS.md`. |
 | `in-place/analyze_covers.py` | in-place only | Per-slice planner verdicts (safe iff every cover `old_pos ≥ Q`), deficit/threatened distributions, structural flags; optional `--verify-apply` disjoint-vs-same-file MD5 checks on real slices. Writes `in-place/inplace-stats.json` + `inplace-per-slice.json`. |
 | `max-ram/max_ram_semantics.py` | max-ram only | Joint per-file `--max-ram-bytes` charges (chunk Staged payload + Ordered salvage port, BST slice/bundle, INP threatened) over the three pairs; demotion cross-tabs and concurrency-window fits. Writes `max-ram/max-ram-per-file*.json` + `max-ram-stats.json`; see `max-ram/RESULTS.md` and `docs/girpr/TEMP-max-ram-bytes-semantics.md`. |
+| `max-mem/max_mem_compare.py`, `max-mem/demotion_cost.py` | max-mem only | Chunk-tier vs patch-tier RAM charges, Ordered demotion cost across the cap sweep, at-risk capture sizing. Writes `max-mem/max-mem-stats.json` + `max-mem/demotion-stats.json`; see `max-mem/RESULTS.md` and `max-mem/DEMOTION.md`. |
+| `bounded-tier/bounded_tier_sim.py` | bounded-tier only | Middle-ground (banded/rolling-capture) chunk tier vs Ordered/Staged/partial/at-risk policies on demoted files: event-seek streams, retention, wire, peak assertion. Writes `bounded-tier/bounded-tier-stats.json`; see `bounded-tier/RESULTS.md` and `docs/girpr/TEMP-chunk-banded-tier.md`. |
 
 ## Data discipline
 
