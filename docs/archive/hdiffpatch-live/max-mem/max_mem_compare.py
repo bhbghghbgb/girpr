@@ -208,12 +208,58 @@ def eval_file_keyed(f, corrupt_keys):
 
 
 def scenario_stats(rows):
-    """rows: list of (file, eval) over the worthy-HDIFF13 subset."""
+    """rows: list of (file, eval) over the worthy-HDIFF13 subset.
+
+    File-count fractions are paired with byte-weighted ones
+    (planned_bytes weights unless named *_slice_*): a file-count
+    claim and a bytes claim can differ when small files dominate
+    the count, so both are reported."""
     n = len(rows)
     patch = lambda f: f["slice_bytes"] + f["threatened_bytes"]
     ev = [e for _f, e in rows]
+    planned_tot = sum(f["planned_bytes"] for f, _e in rows)
+    slice_tot = sum(f["slice_bytes"] for f, _e in rows)
+    payload_tot = sum(e["payload"] for e in ev)
+    live_tot = sum(e["live_uncomp"] for e in ev)
+    wfrac = lambda pred, wk: frac(
+        sum(f[wk] for f, e in rows if pred(f, e)),
+        sum(f[wk] for f, _e in rows))
+    cap64 = 64 * MIB
     return dict(
         n=n,
+        planned_bytes_sum=planned_tot,
+        slice_bytes_sum=slice_tot,
+        patch_charge_sum=sum(patch(f) for f, _e in rows),
+        payload_sum=payload_tot,
+        live_uncomp_sum=live_tot,
+        asc_uncomp_sum=sum(e["asc_uncomp"] for e in ev),
+        desc_uncomp_sum=sum(e["desc_uncomp"] for e in ev),
+        payload_zero_planned_frac=wfrac(
+            lambda f, e: e["payload"] == 0, "planned_bytes"),
+        payload_gt_patch_planned_frac=wfrac(
+            lambda f, e: e["payload"] > patch(f), "planned_bytes"),
+        payload_gt_patch_given_positive_planned_frac=frac(
+            sum(f["planned_bytes"] for f, e in rows
+                if e["payload"] > 0 and e["payload"] > patch(f)),
+            sum(f["planned_bytes"] for f, e in rows if e["payload"] > 0)),
+        patch_survival_planned_frac=wfrac(
+            lambda f, e: e["patch_survives"], "planned_bytes"),
+        patch_survival_slice_frac=wfrac(
+            lambda f, e: e["patch_survives"], "slice_bytes"),
+        patch_eligible_fits64_planned_frac=wfrac(
+            lambda f, e: e["patch_survives"] and patch(f) <= cap64,
+            "planned_bytes"),
+        payload_fits64_planned_frac=wfrac(
+            lambda f, e: e["payload"] <= cap64, "planned_bytes"),
+        ordered_loses_planned_bytes=sum(
+            f["planned_bytes"] for f, e in rows
+            if e["est_ordered"] > e["est_staged"]),
+        capture_runs_per_gib_payload=round(
+            sum(e["capture_runs"] for e in ev) / (payload_tot / (1024 * MIB)), 3)
+        if payload_tot else 0.0,
+        ordered_runs_per_gib_live=round(
+            sum(e["ordered_runs"] for e in ev) / (live_tot / (1024 * MIB)), 3)
+        if live_tot else 0.0,
         payload=dist_stats([e["payload"] for e in ev]),
         payload_zero_frac=frac(sum(1 for e in ev if e["payload"] == 0), n),
         payload_gt_patch_frac=frac(sum(
@@ -257,6 +303,12 @@ def stats_only_compare():
         recs = [r for r in recs if r["worthy"] and r["kind"] == "hdiff13"]
         pch = lambda r: r["slice_bytes"] + r["threatened_bytes"]
         pos = [r for r in recs if r["staged_payload_bytes"] > 0]
+        planned_tot = sum(r["planned_bytes"] for r in recs)
+        slice_tot = sum(r["slice_bytes"] for r in recs)
+        payload_tot = sum(r["staged_payload_bytes"] for r in recs)
+        wfrac = lambda pred, wk, subset=None: frac(
+            sum(r[wk] for r in (subset or recs) if pred(r)),
+            sum(r[wk] for r in (subset or recs)))
         caps = {}
         for cap_mib in (16, 64, 128, 256):
             cap = cap_mib * MIB
@@ -274,6 +326,21 @@ def stats_only_compare():
                 spill64_covers_payload_positive=frac(sum(
                     1 for r in pos if r["staged_payload_bytes"] <= 64 * MIB),
                     len(pos)),
+                patch_fits_planned_frac=wfrac(
+                    lambda r: pch(r) <= cap, "planned_bytes"),
+                patch_fits_slice_frac=wfrac(
+                    lambda r: pch(r) <= cap, "slice_bytes"),
+                payload_fits_planned_frac=wfrac(
+                    lambda r: r["staged_payload_bytes"] <= cap,
+                    "planned_bytes"),
+                slice_fits_planned_frac=wfrac(
+                    lambda r: r["slice_bytes"] <= cap, "planned_bytes"),
+                journal_fits_planned_frac=wfrac(
+                    lambda r: r["threatened_bytes"] <= cap, "planned_bytes"),
+                spill64_payload_bytes_frac=frac(sum(
+                    r["staged_payload_bytes"] for r in pos
+                    if r["staged_payload_bytes"] <= 64 * MIB),
+                    sum(r["staged_payload_bytes"] for r in pos)),
             )
         out[pair["name"]] = dict(
             n=len(recs),
@@ -289,6 +356,24 @@ def stats_only_compare():
             staged_gt_slice_given_positive=frac(sum(
                 1 for r in pos
                 if r["staged_payload_bytes"] > r["slice_bytes"]), len(pos)),
+            totals=dict(
+                planned_bytes=planned_tot, slice_bytes=slice_tot,
+                patch_charge_bytes=sum(pch(r) for r in recs),
+                payload_bytes=payload_tot,
+                payload_over_patch_cohort=frac(payload_tot, sum(
+                    pch(r) for r in recs)),
+                payload_positive_planned_frac=wfrac(
+                    lambda r: r["staged_payload_bytes"] > 0, "planned_bytes"),
+                payload_positive_files=frac(len(pos), len(recs))),
+            staged_gt_patch_planned_frac=wfrac(
+                lambda r: r["staged_payload_bytes"] > pch(r),
+                "planned_bytes"),
+            staged_gt_patch_slice_bytes_frac=wfrac(
+                lambda r: r["staged_payload_bytes"] > pch(r), "slice_bytes"),
+            staged_gt_patch_given_positive_planned_frac=frac(
+                sum(r["planned_bytes"] for r in pos
+                    if r["staged_payload_bytes"] > pch(r)),
+                sum(r["planned_bytes"] for r in pos)),
             patch_charge=dist_stats([pch(r) for r in recs]),
             payload_positive=dist_stats(
                 [r["staged_payload_bytes"] for r in pos]),
@@ -313,7 +398,8 @@ def main():
         "seeded independent per-local-instance corruption keyed by "
         "(offset, identity); source = first surviving same-identity "
         "local instance; est = compressed download wire; runs = "
-        "chunk-granularity source contiguity proxies, not timings"),
+        "chunk-granularity source contiguity proxies, not timings; "
+        "file-count fractions carry planned-byte-weighted twins"),
         seed=SEED, pairs={}, stats_only_compare=stats_only_compare())
 
     for pair in PAIRS:

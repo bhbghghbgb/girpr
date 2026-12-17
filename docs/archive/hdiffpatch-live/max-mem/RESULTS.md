@@ -13,6 +13,9 @@
 > missing file, and synthetic bitrot; (2) patch slice+journal RAM
 > charge vs staged payload on the same files; (3) consequences for
 > the P9 disk-journal/spill rung (bounded-spare-disk intent).
+> Byte-weighted (planned-bytes) twins of every file-count fraction
+> were added the same day; where the two disagree, both are stated
+> and the bytes reading is the conservative one.
 
 ## 1. Method
 
@@ -76,13 +79,33 @@ At 64 MiB on the 7.1 pairs most patch fails are *journal*-tipped
 journal removes. Slice alone fits a 64 MiB cap on 99.8–100% of
 files every pair (exceptions: the two 306.76 MiB UR slices).
 
+**Byte-weighted, the picture is less flattering.** Cohort totals
+(MiB): planned 37,475 / 36,082 / 43,799; slice 1,805 / 3,142 /
+3,838; patch charge (slice+journal) 6,221 / 13,954 / 15,932;
+payload 23,941 / 16,708 / 21,333 — i.e. cohort payload is
+**3.85× / 1.20× / 1.34×** the patch charge. Payload-positive
+files are 43–49% of *files* but **92.7–95.0% of planned bytes**;
+payload-zero files are 51–57% of files but only 5.0–7.3% of
+planned bytes. Staged > patch charge on 35.7–45.0% of files but
+**55.4–89.2% of planned bytes** (given payload>0: 82.7–97.2% of
+files, 59.8–93.9% of planned bytes). Cap coverage in planned
+bytes @64 MiB: patch charge fits **61.0–85.5%** of planned bytes
+(files: 92.4–97.2%), payload fits **45.1–64.3%** (files:
+91.0–94.9%), journal alone fits 62.9–88.6% (files: 92.6–97.7%).
+The large files that dominate bytes are exactly the journal-heavy
+ones, so any cap/exhaustion policy sized on file counts
+overstates coverage where the bytes are.
+
 ## 3. Q1 — Staged payload, and what Ordered demotion costs
 
 ### 3.1 Memory use
 
 Staged payload is bimodal (§2): 0 on 51–57% of worthy HDIFF13
-files; when positive, p50 17–22 MiB, p90 70–136 MiB, p99 ≈310–345
-MiB, max ≈390–399 MiB; cohort sums 16.7–23.9 GiB uncompressed.
+files — but those files hold only 5.0–7.3% of planned bytes, so
+by bytes the payload is *usually positive* (92.7–95.0% of planned
+bytes sit in payload-positive files). When positive, p50
+17–22 MiB, p90 70–136 MiB, p99 ≈310–345 MiB, max ≈390–399 MiB;
+cohort sums 16.7–23.9 GiB uncompressed.
 Concurrency (max-ram RESULTS §6, jobs-4 plan-order windows): a
 256 MiB global pool fits the summed staged payload in only
 91–93% of windows vs 96–100% for slice+threatened.
@@ -120,6 +143,9 @@ Three findings:
   (36–43 GB compressed cohort vs 8.5–16.3 GB pristine est); the
   tier choice is vacuous and patch is ineligible (no source).
 
+By bytes the same holds: the losing files hold only 134 / 287 /
+292 MiB of planned bytes per pair (0.3–0.8% of cohort planned).
+
 So in the measured populations the Staged tier's real value is
 **not network** — it is seek pattern and determinism (next §).
 Caveat: this model's damage is independent per chunk. A real
@@ -138,7 +164,10 @@ source-read pass; ordered = live sources in write order):
 | 7.1→7.2 | 2,063 | 10,323 | 5.0× | 23 | 278 |
 | 7.1→7.3 | 2,490 | 12,800 | 5.1× | 24 | 281 |
 
-Per-file medians are 0 for both (half the files stage nothing);
+Per GiB of payload/live bytes the gap is the same story:
+capture ≈115–127 runs/GiB vs ordered ≈614–676 runs/GiB pristine
+(bitrot 5%: ≈157–167 vs ≈631–690). Per-file medians are 0 for
+both (half the files stage nothing);
 the p90 is close (5 vs 7–8), but the **tail** is the seek storm:
 ~1% of files need ~270–280 ordered source runs vs ≤29 capture
 runs. Under bitrot 5% capture runs rise 25–29% (new bad chunks'
@@ -164,6 +193,14 @@ zero corrupted local chunks):
 | 1% | 79.3% | 80.6% | 78.9% |
 | 5% | 55.0% | 56.4% | 52.3% |
 
+By planned bytes the survival is far worse (large files have
+more chunks to kill): @1% only **37.2–38.4%** of planned bytes
+sit in patch-surviving files (slice bytes: 34.2–59.4%); @0.1%
+82.2–87.0%; @5% ≈10%. Patch-eligible *and* fitting a 64 MiB
+per-job cap, the planned-byte coverage is 85.5% / 61.0% / 62.5%
+pristine (7.2→7.3 / 7.1→7.2 / 7.1→7.3) collapsing to
+35.2% / 28.9% / 31.1% at 1% bitrot.
+
 The independent model is pessimistic for sector-localized bitrot
 (one unreadable HDD sector ≈ a few adjacent chunks in *one* file —
 that file loses patch, chunk repair loses ~1–2 chunks; other
@@ -186,7 +223,12 @@ if possible, but can spare some bounded disk.* Measured sizes:
   jobs, vs tmp peak = planned size (p50 3.0–15.6 MiB but p99
   323–339 MiB, max 418 MiB — the tail is the problem).
 - **Staged payload spill**: a 64 MiB cap covers only 80.5–89.5%
-  of payload-*positive* files (payload tail to ~400 MiB).
+  of payload-*positive* files (payload tail to ~400 MiB) — and
+  by payload *bytes* only **32.6–44.1%**: the >64 MiB payloads
+  dominate the bytes a spill would have to hold. (Journal bytes
+  tell the same story in miniature: ≤64 MiB fits 92.6–97.7% of
+  files but only 62.9–88.6% of planned bytes — scratch sizing
+  must be done in bytes, not files.)
 
 Proposed shape (for the P9 integration decision, not settled
 here): an explicit per-job scratch allowance — e.g.
