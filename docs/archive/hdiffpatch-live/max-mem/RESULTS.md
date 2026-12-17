@@ -261,6 +261,15 @@ journal has no such asymmetry: it rescues GBs of wire
 (chunk-anything pays 8.5–16.3 GB est vs 2.4–4.5 GB slice wire)
 for ≤64 MiB scratch on the files that need it.
 
+> **Follow-up 2026-12-18:** the chunk revisit
+> (`TEMP-chunk-banded-tier.md` §E) rejects disk-spill Staged as a
+> rung — chunk's within-cap middle tier is the banded design, a
+> separate track. The allowance proposed above is therefore
+> **patch-only** — disk journal for patch, as
+> `--max-patch-journal-bytes <N>` — not a generic scratch/spill
+> cap; chunk does not consume it. The journal numbers above are
+> unchanged.
+
 ## 6. Limitations
 
 - Pristine gates only: gate (c) is the manifest-identity proxy on the

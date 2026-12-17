@@ -349,8 +349,8 @@ unanswered. Conditional = only binds under the stated architecture.
 | DEC-02 | Store preference when `--staging-dir` present | run-level store path for all bundles (today) · per-bundle hit-only (miss ⇒ memory, never publish) · memory always, store = chunks only | run-level store path | _pending_ |
 | DEC-03 | RSS caps: per-bundle cap value | number (MiB); or "none, budget only". **Architecture-dependent:** per-*bundle* under A (max observed 358.35 MiB), per-*slice* under B1 (max worthy slice 49.37 MiB on 7.2→7.3 but **306.76 MiB on both 7.1 pairs**) | **A: 512 MiB/bundle holds on all pairs.** **B1: RE-DECIDE — 512 MiB/slice for full coverage vs 64 MiB/slice as deliberate efficiency cap** (64 covers 100%/81.7%/85.7% worthy wire per pair; the excluded 306.76 MiB UR slices chunk-fallback at ~348 MB est each; @1024 MiB on 7.1→7.3, 64 retains 507 vs 323 files) | _pending_ |
 | DEC-04 | RSS caps: global in-memory budget value | number (MiB) retained across the run; or "none, per-bundle only" | **1024 MiB holds on all three pairs** (either architecture; worthy files @1024: A 265/278/282 vs B1 626/610/323-507) | _pending_ |
-| DEC-05 | Tie global budget to `--max-global-mem-budget-bytes`? | (a) explicit `--max-global-mem-budget-bytes` overrides global budget (extends flag meaning; `0` ⇒ no memory bundles) · (b) budget independent, flag stays in-place-only | (a) — **coupled with DEC-06**: the two-budget model (`TEMP-max-ram-bytes-semantics.md` §2) and retention in the pool (P10) | _pending_ |
-| DEC-06 | Retention/eviction during run | (a) prefetch-all within budget, excess chunk-fallback · (b) lazy fetch on first attempt/bundle + evict after last rel · (c) per-slice fetch-drop (B1 only) | **(a)** either architecture (at B1 granularity: prefetch worthy slices within budget). (b) only with guaranteed bundle-grouped ordering — manifest-order proxy peaks 5,733.97 / 6,276.88 / 8,577.04 MiB per pair at every jobs value | _pending_ |
+| DEC-05 | Tie global budget to `--max-global-mem-budget-bytes`? | (a) explicit `--max-global-mem-budget-bytes` overrides global budget (extends flag meaning; `0` ⇒ no memory bundles) · (b) budget independent, flag stays in-place-only | (a) — **coupled with DEC-06**: the shipped two-budget model (per-job cap decides rung, global pool waits) and, for A, retention in the pool (P10; moot for B1 under DEC-06(c)) | _pending_ |
+| DEC-06 | Retention/eviction during run | (a) prefetch-all within budget, excess chunk-fallback · (b) lazy fetch on first attempt/bundle + evict after last rel · (c) per-slice fetch-drop (B1 only) | (a) stands for A (above). For B1: **(c)** — see Choice | **(c) per-slice fetch-drop — chosen 2026-12-17** (binds only if DEC-01 picks B1). Rationale: a B1 slice is per-file and single-consumer (disjoint tiling), so there is no cross-file sharing to retain for; fetch-drop makes the slice a transient per-attempt charge under the shipped two-knob model (`J_eff` rung + G waiting admission, one permit per attempt), peaks at concurrent jobs only, and moots the P10 retained-pool/eviction question and DEC-04's retained budget for B1 — at the cost of fetching in the async job prologue before the sync apply. Same happy-path wire/requests as (a). |
 | DEC-07 | Budget exhaustion ordering | plan-order greedy: first bundles win · skip-oversize-and-continue (later smaller bundles still fit) · stop fetching at first exhaustion | skip-oversize, continue | _pending_ |
 | DEC-08 | Over-cap bundle (declared > DEC-03) | chunk-fallback + warn · slice-Range salvage if slice fits · ephemeral disk spool (DEC-09) | chunk-fallback + warn (strengthened: salvage at ≤256 MiB slice cap = 271 MB from 1/6 bundles on 7.2→7.3, 35 MB from 1/2 on 7.1→7.2, **0 B from 0/7 on 7.1→7.3**; at DEC-03=512 under A no pair has over-cap bundles) | _pending_ |
 | DEC-09 | Scope: strictly in-memory? | in-memory only (RSS traded, over-cap ⇒ chunks) · allow run-scoped temp-file spool (deleted at run end, outside staging semantics) for over-cap bundles | strictly in-memory | _pending_ |
@@ -399,18 +399,30 @@ unanswered. Conditional = only binds under the stated architecture.
 
 ## 7. Notes from the max-RAM plan (revisit at patch integration)
 
-From `TEMP-max-ram-bytes-semantics.md` (the split into a per-job
-memory budget and a waiting global pool), P9/P10 deferred:
+From the shipped two-budget split (per-job memory budget +
+waiting global pool; `scope-limitations.md` RAM budgets,
+`repair-chunk-spec.md` tiers — formerly
+TEMP-max-ram-bytes-semantics.md §3.2, deleted at implementation),
+P9/P10 deferred:
 
 - **Patch/chunk rung interaction (P9).** Read the ladder as
   **Patch before Chunk**: the patch rungs demote internally (RAM
   journal → disk journal), and the chunk rungs demote internally
-  (Staged → Ordered). Which patch rungs exist depends on
-  `--repair-mode`: `auto`/`temp` allows a disk journal, `inplace`
-  does not. Revisit when patch repair integrates with the RAM
-  budget.
+  (Staged → Ordered today; the bounded/banded tier is a separate
+  chunk track, `TEMP-chunk-banded-tier.md`). The disk-journal rung
+  is **patch-only** and is not granted by `--repair-mode`: it
+  exists only under an explicit patch-journal disk allowance
+  (`--max-patch-journal-bytes <N>`, proposed), orthogonal to
+  `auto`/`inplace` — no allowance ⇒ no disk journal in either
+  mode, allowance ⇒ disk journal capped at N per file (`temp` is
+  out: disjoint tmp patch, no journal — INP D2 settled). Chunk
+  Staged disk-spill is **not** a consumer of this allowance
+  (rejected for chunk, banded doc §E). Cap/gate/PLAN wiring
+  revisit at patch integration.
 - **Retained memory (P10).** Whether retained bundle memory
   (whole-bundle or slice) participates in the same global pool,
   and whether evictable entries release under waiter pressure, is
   deferred to the same integration. DEC-04's retained budget and
-  the pool's admission are separate knobs until then.
+  the pool's admission are separate knobs until then. (DEC-06(c)
+  chosen for B1 moots this for B1 — no retained slices; still open
+  for A.)
