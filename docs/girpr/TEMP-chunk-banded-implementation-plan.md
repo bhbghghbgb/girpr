@@ -5,10 +5,12 @@
 > rollback notes for implementing the bounded (banded) chunk tier
 > designed in `TEMP-chunk-banded-tier.md`. Deleted or folded into
 > the living contracts when the work ships (task T4.4). **Status:
-> awaiting user decisions** — §2 lists B1–B7 and which tasks each
-> blocks; nothing in phases 0–1 should start until B1/B2 (and
-> B4–B7, by their rows) are answered or the recommendations
-> there are accepted as-is.
+> decisions settled 2026-12-18** — the user accepted the B1–B7
+> recommendations (§2), decided the `ram_shortage` replacement
+> (tier file counts, §2, executed in T1.2) and deferred the
+> default-tier question until after phase-3 measurements (§2).
+> "Blocked by" below now means settled basis / sequencing
+> gate if a decision were reopened, not a pending question.
 >
 > Verified against branch `update-mode` at `ce067f3e` on
 > 2026-12-18 by direct file reads and grep. Line numbers below
@@ -34,13 +36,15 @@ Simulation scripts and raw stats live beside RESULTS/RESULTS-2
 `direction_ablation.py`, `hdd_timing.py`, `planner_limits_sim.py`
 and their JSONs). Only the phase-0 checkpoint (§6) touches them.
 
-## 2. Open decisions (awaiting the user)
+## 2. Decisions (settled 2026-12-18)
 
-From design doc §7. Recommendations are the design's; this plan
-is written against them. A different answer reopens the blocked
-tasks listed — most are small, B4/B7 would expand scope.
+From design doc §7. **All recommendations accepted by the user
+on 2026-12-18**; this plan is written against them as settled.
+The right-hand column records which tasks rely on each row —
+reopening a row reopens those tasks (most are small; B4/B7
+would expand scope and require a replan).
 
-| ID | Decision | Recommendation (design §7) | Blocks |
+| ID | Decision | Settled recommendation (design §7, accepted) | Relies on it |
 |---|---|---|---|
 | B1 | Planner direction pick: (a) live count (shipped) (b) both-direction scoring (c) max live **bytes** | **(c)** — ablation (`RESULTS-2.md` §3): (b) buys ≤0.6% seeks at identical retention; (c) ≡ (a) on all pristine demoted files, retention-first | T0.1 (planner), T1.2 (executor logs/diagnostics), T3.1 (expected retained sets), T4.2/T4.3 (B=0 direction must reproduce Ordered — see risk R5, §7) |
 | B2 | Precapture selection when need > budget: (a) wire-density desc (b) dest order (c) largest first | **(a)** — most wire saved per budget byte, deterministic tiebreaks | T0.1, T3.1 (over-budget precapture fixture) |
@@ -50,23 +54,35 @@ tasks listed — most are small, B4/B7 would expand scope.
 | B6 | G-only sizing: (a) band budget = `J_eff=G` + document `G/jobs` guidance (b) rescale by jobs internally | **(a)** — don't reinterpret either flag silently | T1.2 (permit = planned peak ≤ cap ≤ `J_eff`, no rescaling), T2.1 (`G/jobs` guidance text) |
 | B7 | Downloads in bands: (a) sequential v1 (b) window/staging prefetch v1 | **(a)**; (b) is design §6.6 follow-up (window writes would clobber future bands' sources) | T1.2. If (b): stop and replan — prefetch/charging design is new scope |
 
-Two further points, not in B1–B7, that the implementer must not
-guess:
+Two further points, not in B1–B7, **settled by the user
+2026-12-18**:
 
-- **`ram_shortage` field fate** (design §6.2: "remains for
-  API/test stability, or is renamed in the same commit
-  series"). After phase 1 nothing sets it; after phase 4
-  nothing could. Default in this plan: phase 1 updates only its
-  doc comment (`diagnostics.rs:52-55,205-208`); the delete-or-
-  keep call is made at the phase-4 checkpoint and executed in
-  T4.3 (grep sites in §4.1). Flagged here so it is a decision,
-  not an accident.
-- **Default-tier question** (`RESULTS-2.md` §§2, 5: uncapped
-  windows reach ~0.76 GiB at jobs=4; should Banded with an
-  internal band become the uncapped default?). Explicitly
-  **not** decided and not in scope: B4(a) keeps Staged for
-  `payload ≤ cap`, which includes uncapped. Revisit only as a
-  separate decision after phases 0–3 measurements (T3.1).
+- **`ram_shortage` is replaced by tier file counts.**
+  `RepairDiagnostics.ram_shortage: bool` and
+  `record_ram_shortage()` are removed in T1.2 (not deferred:
+  after phase 1 the bool could never be set again) and
+  replaced by two `u64` test-seam counters, **no SUMMARY key
+  in v1** (staging precedent, design §6.3):
+  `chunk_staged_files` — files repaired with the chunk
+  Staged tier — and `chunk_banded_files` — files repaired
+  with the chunk Banded tier. Counting point: incremented
+  once per file at dispatch into that tier's in-place patch
+  (the point where `record_ram_shortage`/`record_order` fire
+  today, `inplace.rs:155,641`), i.e. an attempt-level count,
+  stated in the field doc comments — not a success-fold
+  count. Ordered files at `cap=0` (phases 0–3) increment
+  neither counter; from T4.2 they increment
+  `chunk_banded_files`. All test asserts migrate in T1.2
+  (§4.1); the bands/precaptured-bytes counters in §6.3 of
+  the design remain as additional banded seams.
+- **Default-tier question deferred, Staged stays.**
+  (`RESULTS-2.md` §§2, 5: uncapped windows reach ~0.76 GiB
+  at jobs=4.) Settled: keep Staged for `payload ≤ cap`
+  including uncapped (B4a) through this plan; revisit
+  whether Banded should become the uncapped default only
+  **after the phase-3 measurements (T3.1)**, as a separate
+  decision with its own tasks if adopted. No task here
+  changes the uncapped default.
 
 ## 3. Scope
 
@@ -106,7 +122,10 @@ Sub-chunk caps degrade per chunk, never per file.
   the patch executor, `repair-policy` mode resolution, the
   verify/redo tail (`inplace/verify.rs`) — all untouched.
 - Any `SUMMARY` key for banded counters in v1 (design §6.3):
-  test-seam diagnostics only.
+  test-seam diagnostics only. (The tier file counts of §2
+  are likewise test-seam only.)
+- Changing the uncapped default tier (§2, settled): Staged
+  stays the default; revisit after T3.1 measurements only.
 
 ## 4. Current pins and contract texts (verified at `ce067f3e`)
 
@@ -115,20 +134,22 @@ Sub-chunk caps degrade per chunk, never per file.
 | Location | Pins today | Disposition |
 |---|---|---|
 | `src/repair/file/inplace.rs:1242-1257` `the_tier_decision_table_is_pinned` (assert at `:1252`: `decide_tier(11, Some(10)) == Ordered`; comment `:1250` "one byte over demotes") | Over-cap → Ordered; `Some(0)` → Ordered (`:1248-1249`) | **T1.2**: `:1252` → `Banded`, comment reworded. Rest unchanged. **T4.2**: `:1248-1249` → `Banded` (B=0); T4.3 keeps. |
-| `tests/repair_machinery.rs:961-1014` `the_three_tiers_produce_the_same_file`, shortage sub-run `:997-1013` (global 16 < payload 64: `peak_mem_budget_bytes == 0`, `ram_shortage`) | Over-cap (via `J_eff`) → Ordered, peak 0, shortage recorded | **T1.2**: invert shortage sub-run — no `ram_shortage`; peak ≤ cap (exact value per planner disposition for a 64-byte chunk at cap 16 — pin from the T0.1 table, do not assume). Staged and cap=0 sub-runs unchanged. **T4.3** (optional rename): name/comments say "three tiers". |
-| `tests/repair_machinery.rs:1019-1035` `a_per_job_shortage_is_not_the_same_thing_as_staging_nothing` (`:1034` shortage assert at job cap 16) | Shortage vs mode distinction | **T1.2**: invert — over-cap is now Banded, not a shortage; rename/recomment (e.g. cap=0 mode vs over-cap banded, both `ram_shortage == false`). |
-| `tests/repair_machinery.rs:1119-1138` `the_per_job_cap_decides_the_tier_before_any_wait` (job 100 < payload 128, pool 1000: `ram_shortage`, peak 0, `:1132-1136`) | Cap decides demotion before any pool wait | **T1.2**: invert per design §6.5 — Banded precaptures one 64-byte chunk, reuses both, peak 64, no shortage, no chunk hits; point becomes "cap decides banding before any pool wait". |
-| `tests/repair_machinery.rs:1087-1114` `a_job_over_the_pool_waits_and_keeps_its_tier`; `:1144-1171` `a_wait_never_changes_the_rung`; `:1227-1245` `zero_pool_stages_nothing_and_never_waits` | Pool wait never demotes; zero pool = mode | **Unchanged phases 0–3** (payloads fit `J_eff` or cap=0 → Ordered). **T4.1** adopts them as B=0 equivalence pins; assertions must survive T4.2/T4.3 verbatim. |
+| `tests/repair_machinery.rs:961-1014` `the_three_tiers_produce_the_same_file`, shortage sub-run `:997-1013` (global 16 < payload 64: `peak_mem_budget_bytes == 0`, `ram_shortage`) | Over-cap (via `J_eff`) → Ordered, peak 0, shortage recorded | **T1.2**: invert shortage sub-run — `chunk_banded_files == 1`, `chunk_staged_files == 0` (the §2 replacement for `ram_shortage`); peak ≤ cap (exact value per planner disposition for a 64-byte chunk at cap 16 — pin from the T0.1 table, do not assume). Staged arm gains `chunk_staged_files == 1`; cap=0 arm both counts 0 (phases 0–3). **T4.3** (optional rename): name/comments say "three tiers". |
+| `tests/repair_machinery.rs:1019-1035` `a_per_job_shortage_is_not_the_same_thing_as_staging_nothing` (`:1034` shortage assert at job cap 16) | Shortage vs mode distinction | **T1.2**: invert and rename/recomment — cap=0 mode: both file counts 0; over-cap: `chunk_banded_files == 1`, `chunk_staged_files == 0` (e.g. "the zero mode and the banded rung are different decisions"). |
+| `tests/repair_machinery.rs:1119-1138` `the_per_job_cap_decides_the_tier_before_any_wait` (job 100 < payload 128, pool 1000: `ram_shortage`, peak 0, `:1132-1136`) | Cap decides demotion before any pool wait | **T1.2**: invert per design §6.5 — Banded precaptures one 64-byte chunk, reuses both, peak 64, `chunk_banded_files == 1`, no chunk hits; point becomes "cap decides banding before any pool wait". |
+| `tests/repair_machinery.rs:1087-1114` `a_job_over_the_pool_waits_and_keeps_its_tier`; `:1144-1171` `a_wait_never_changes_the_rung`; `:1227-1245` `zero_pool_stages_nothing_and_never_waits` | Pool wait never demotes; zero pool = mode | Tier outcomes **unchanged phases 0–3** (payloads fit `J_eff` or cap=0 → Ordered); **T1.2** migrates only their `!ram_shortage` asserts (`:1103,1166,1238`) to count asserts per §2 (two-file stagings: `chunk_staged_files == 2`; zero pool: both 0). **T4.1** adopts them as B=0 equivalence pins; from T4.2 the zero-pool arm's counts become `chunk_banded_files == 2` (the one deliberate label change, T4.2), everything else verbatim. |
 | `tests/repair_machinery.rs:1259-1469` direction suite at cap 0 (`a_uniform_upward_shift_…:1259`, `…downward…:1320`, `a_tie_goes_to_the_ascending_order:1386`, `an_overlapping_layout_salvages_only_a_source_no_earlier_write_overwrote:1423`; asserts `diag.ascending/salvaged/salvaged_of` + fetch sets `:1444-1467`) | Ordered direction, salvage counts, fetch sets at `cap=0` | **Unchanged phases 0–3. T4.1** is the equivalence core: this suite (plus gaps filled there) must pass on the old Ordered code, then again after T4.2 routing and T4.3 deletion. |
 | `src/repair/file/inplace.rs:1082-1153` `an_unreadable_staged_source_falls_back_to_download`; `:1162-1226` `an_unreadable_ordered_source_falls_back_and_a_write_refusal_does_not` | Capture/live-copy fallback semantics | **T1.1**: staged test unchanged through the `capture_source` refactor. **T4.3**: ordered test keeps passing if `copy_ordered_source` is renamed (update name/comments only). |
 | `tests/cli_contract.rs:224-233` `help_output_matches_the_expected_render` + `tests/fixtures/help_long.txt:71` | Long-help render incl. "next cheaper path (e.g. ordered instead of staged writes). `0` forces the cheapest path" | **T2.1**: no test-code change; regenerate fixture from the new render per the panic instruction at `cli_contract.rs:227-231` (keep `[EXE]`). **T4.4**: regenerate again for the B=0 wording. |
 
-`grep ram_shortage` sites for the T4.3 field decision:
-`src/repair/diagnostics.rs:52-55` (doc), `:205-208`
+`ram_shortage` replacement sites (§2, executed in **T1.2**):
+`src/repair/diagnostics.rs:52-55` (field), `:205-208`
 (`record_ram_shortage`); `src/repair/file/inplace.rs:155`
 (only call); tests at `tests/repair_machinery.rs:1011,1026,
-1034,1103,1132,1166,1238` (T1.2 already inverts `:1011,1034,
-1132`; the rest assert `!ram_shortage` and pass either way).
+1034,1103,1132,1166,1238` — all migrate to
+`chunk_staged_files`/`chunk_banded_files` asserts in T1.2,
+and `grep -rn ram_shortage src tests` must be clean from
+T1.2 on (phase-1 grep gate, §6).
 
 ### 4.2 Operator and living-contract texts that restate demotion
 
@@ -142,7 +163,7 @@ Sub-chunk caps degrade per chunk, never per file.
 | `docs/girpr/repair-chunk-spec.md:226-230` tier table; `:251-256` rung paragraph; `:257-258`; `:287-305` ordered-tier rule | Two tiers only; "payload does not fit → ordered" (`:229`); "written in the ordered direction instead" (`:254-256`) | T2.2: add Banded row, rewrite the rung paragraph, add band rule + precapture rule beside the ordered rule. Scan wording `:298-305` of `scope-limitations.md` also refreshed in T2.2 (ordered figure stays as budget-blind upper bound — numbers unchanged). |
 | `docs/girpr/machine-contracts.md:70-72` (and `:30-31`) | `peak_mem_budget_bytes=`/`limited=1` emission conditions; names no demotion | T2.2 **verify-only** (design §6.4 agrees): expected no edit; if touched, wording only in the same commit. |
 | `src/repair/file/inplace.rs:143-156,430-445` comments + over-cap info log | "policy demotion … ordered tier" log line `:150-154` | T1.2 (with the behaviour change; log becomes the banded-tier line). |
-| `src/repair/diagnostics.rs:52-55,205-208` | `ram_shortage` doc ("ordered tier was chosen because of a shortage") | T1.2 (doc only; field fate at T4.3, §2). |
+| `src/repair/diagnostics.rs:52-55,205-208` | `ram_shortage` bool + recorder ("ordered tier was chosen because of a shortage") | T1.2: **replace** with `chunk_staged_files`/`chunk_banded_files` counters (§2); field and recorder deleted in that commit. |
 
 ### 4.3 Other pending TEMP docs (grep-verified at `ce067f3e`)
 
@@ -186,7 +207,7 @@ follow repo style (`repair: …`, `tests: …`, `cli: …`,
 re-grep before editing. Every verification command uses
 `cargo nextest`.
 
-| Task | Commit subject | Blocked by |
+| Task | Commit subject | Basis (settled §2) |
 |---|---|---|
 | T0.1 | `repair: add the banded planner to reuse.rs` | B1, B2 |
 | T1.1 | `repair: extract shared staged-source capture` | — |
@@ -197,7 +218,7 @@ re-grep before editing. Every verification command uses
 | T3.1 | `tests: prove banded peaks and retention at swept caps` | B1, B2 |
 | T4.1 | `tests: pin Ordered behaviour for the zero-budget fold` | B3(b) |
 | T4.2 | `repair: route the zero cap through the banded planner` | B3(b), B1 |
-| T4.3 | `repair: fold Ordered into Banded at budget zero` | B3(b); `ram_shortage` call (§2) |
+| T4.3 | `repair: fold Ordered into Banded at budget zero` | B3(b) (fold, §2) |
 | T4.4 | `docs(girpr): collapse the tier ladder after the Ordered fold` | B3(b) |
 
 ### Phase 0 — planner only
@@ -205,7 +226,7 @@ re-grep before editing. Every verification command uses
 #### T0.1 Banded planner in `reuse.rs` (no callers)
 
 - **Commit:** `repair: add the banded planner to reuse.rs`
-- **Blocked by:** B1, B2.
+- **Basis (settled §2):** B1, B2.
 - **Files:** `src/repair/reuse.rs` only (planner beside
   `salvage_order_refs:118-147`, reusing the `survives`
   interval sweep `:160-200`; module doc "The deferred optimum"
@@ -263,7 +284,7 @@ re-grep before editing. Every verification command uses
 #### T1.1 `capture_source` refactor (no behaviour change)
 
 - **Commit:** `repair: extract shared staged-source capture`
-- **Blocked by:** —.
+- **Basis (settled §2):** — (none).
 - **Files:** `src/repair/file/inplace.rs` (`stage_sources`
   `:465-511` refactored to a per-chunk `capture_source`
   helper shared by Staged and, from T1.2, Banded; warn/count/
@@ -282,12 +303,13 @@ re-grep before editing. Every verification command uses
 #### T1.2 Banded executor, tier cell, diagnostics, inverted pins
 
 - **Commit:** `repair: repair over-cap files in bands within the cap`
-- **Blocked by:** B1, B4(a), B6(a), B7(a) recommendations.
+- **Basis (settled §2):** B1, B4(a), B6(a), B7(a) recommendations.
 - **Files:** `src/repair/file/inplace.rs` (executor; band loop
   in `patch_chunks` or a new `inplace/banded.rs` submodule if
   it grows, mirroring `window.rs`/`verify.rs` — either way,
-  this one commit); `src/repair/diagnostics.rs` (banded
-  counters + `record_order` reuse, `ram_shortage` doc);
+  this one commit); `src/repair/diagnostics.rs` (tier file
+  counters replacing `ram_shortage`, §2, + banded counters +
+  `record_order` reuse);
   `tests/repair_machinery.rs` (inverted pins, §4.1);
   `src/repair/reuse.rs` **only** if a planner API fix from
   T0.1 proves necessary — call it out in the commit body.
@@ -295,8 +317,10 @@ re-grep before editing. Every verification command uses
   (`:820-828`); `decide_tier` (`:439-445`) gains the over-cap
   cell, doc `:430-438` rewritten; over-cap info log
   (`:143-156`) becomes a banded-tier line and
-  `record_ram_shortage` is no longer called for over-cap
-  files. Permit = planner's **planned peak** (never the cap),
+  `record_ram_shortage` is deleted with the field (§2):
+  instead the tier dispatch records `chunk_staged_files` /
+  `chunk_banded_files` once per file entering that tier's
+  patch. Permit = planner's **planned peak** (never the cap),
   acquired before the precapture pass; `Cancelled` bails
   before any write, same stopped semantics as Staged
   (`:161-173` pattern); v1 holds the peak for the attempt.
@@ -317,18 +341,26 @@ re-grep before editing. Every verification command uses
   task must pin down what `salvaged`/`salvaged_of` mean for
   Banded (retained sourceful count of sourceful bad chunks)
   in the doc comment and tests, since T4.1's equivalence
-  depends on it; add banded counters (files, bands,
-  precaptured bytes) as test-seam fields, **no SUMMARY key**.
+  depends on it; replace `ram_shortage` with the §2 tier
+  file counters (`chunk_staged_files`, `chunk_banded_files`)
+  and add the remaining banded counters (bands, precaptured
+  bytes) as test-seam fields, **no SUMMARY key** for any of
+  them. Ordered files increment neither file counter in
+  this phase.
   `peak_mem_budget_bytes` needs no change (same ledger).
-- **Tests changed:** §4.1 rows 1–4 (decide_tier table cell;
+- **Tests changed:** §4.1 rows 1–5 (decide_tier table cell;
   `the_three_tiers…` shortage sub-run; `a_per_job_shortage…`;
   `the_per_job_cap_decides…` inverted with reused==2, no
-  chunk hits, peak 64, no shortage).
+  chunk hits, peak 64, `chunk_banded_files == 1`); every
+  surviving `ram_shortage` assert migrates to the §2 counts
+  in this commit — `grep -rn ram_shortage src tests` clean
+  afterwards.
 - **Tests added** (`tests/repair_machinery.rs`, design §6.5):
   over-cap shift file at small cap → repaired, zero chunk
   downloads for the retained set (`mock.chunk_hits()` empty
-  for retained chunks), `peak_mem_budget_bytes ≤ cap`, no
-  `ram_shortage`; interrupted attempt (partial bands written
+  for retained chunks), `peak_mem_budget_bytes ≤ cap`,
+  `chunk_banded_files == 1` and `chunk_staged_files == 0`;
+  interrupted attempt (partial bands written
   — emulate via existing disk-fixture seams in `Rig:161ff` /
   `with_disk`, or a same-file helper if the seams cannot
   express it) → next run completes, downloads only the
@@ -346,7 +378,7 @@ re-grep before editing. Every verification command uses
 #### T2.1 Operator flag texts + help fixture
 
 - **Commit:** `cli: restate the per-job RAM cap for banded repair`
-- **Blocked by:** B5(a), B6(a).
+- **Basis (settled §2):** B5(a), B6(a).
 - **Files:** `src/cli.rs:288-291` (help doc) and `:1380-1381`
   (test comment); `tests/fixtures/help_long.txt:71`
   (regenerated render, `[EXE]` kept); `README.md:100`;
@@ -376,7 +408,7 @@ re-grep before editing. Every verification command uses
 #### T2.2 Living contracts (chunk spec, scan wording, machine check)
 
 - **Commit:** `docs(girpr): add the banded tier to the chunk spec`
-- **Blocked by:** — (wording inherits T2.1).
+- **Basis (settled §2):** — (none) (wording inherits T2.1).
 - **Files:** `docs/girpr/repair-chunk-spec.md` (Step 6);
   `docs/girpr/scope-limitations.md:298-305` (scan paragraph);
   `docs/girpr/machine-contracts.md:70-72` (**verify only**).
@@ -402,7 +434,7 @@ re-grep before editing. Every verification command uses
 #### T2.3 Other TEMP docs sync (named edits, §4.3)
 
 - **Commit:** `docs(girpr): sync the TEMP evaluations to the banded ladder`
-- **Blocked by:** —.
+- **Basis (settled §2):** — (none).
 - **Files:** `docs/girpr/TEMP-bundle-streaming-evaluation.md`
   §7 (`:408-421`); `docs/girpr/TEMP-hdiffpatch-inplace-evaluation.md`
   §6 D9 (`:329`, clause only, if touched);
@@ -427,7 +459,7 @@ re-grep before editing. Every verification command uses
 #### T3.1 Swept-cap proof tests through the real paths
 
 - **Commit:** `tests: prove banded peaks and retention at swept caps`
-- **Blocked by:** B1, B2.
+- **Basis (settled §2):** B1, B2.
 - **Files:** `tests/repair_machinery.rs` only (reuse
   `shift_down:432`/`shift_up:455`/`swapped:1046` fixtures and
   the `Rig` harness).
@@ -438,7 +470,9 @@ re-grep before editing. Every verification command uses
   units. Per fixture × cap: file byte-exact; retained ≥ the
   same fixture run at `cap=0` (Ordered baseline in-test);
   `peak_mem_budget_bytes ≤ cap`; zero chunk hits for the
-  retained set; `ram_shortage == false`. Include: shift
+  retained set; tier counts match the expected tier per
+  cell (`chunk_banded_files == 1`, `chunk_staged_files == 0`
+  over cap; both 0 at the cap=0 baseline). Include: shift
   up/down (direction both ways), swap (precapture rescue),
   just-over-cap balanced-peak case (peak strictly below cap
   — the T0.1 planner expectation carried end-to-end),
@@ -461,7 +495,7 @@ re-grep before editing. Every verification command uses
 #### T4.1 B=0 equivalence suite (tests only, on the old code)
 
 - **Commit:** `tests: pin Ordered behaviour for the zero-budget fold`
-- **Blocked by:** B3(b).
+- **Basis (settled §2):** B3(b).
 - **Files:** `tests/repair_machinery.rs` (additions only);
   `src/repair/file/inplace.rs` unit tests only if a gap is
   found there (name the gap in the commit body).
@@ -469,7 +503,10 @@ re-grep before editing. Every verification command uses
   full observable Ordered surface the fold must reproduce:
   dispositions (fetch sets via `mock.chunk_hits()`),
   `diag.ascending`/`salvaged`/`salvaged_of` and chunk stats
-  (`chunks_reused`/`chunks_downloaded`/`chunks_kept`),
+  (`chunks_reused`/`chunks_downloaded`/`chunks_kept`), tier
+  file counts (both 0 at cap=0 pre-fold — the **one**
+  deliberate observable change at T4.2, where they become
+  `chunk_banded_files == <files>`, `chunk_staged_files == 0`),
   `peak_mem_budget_bytes == 0`, byte-exact outputs — on
   fixtures covering: uniform shift up (`:1259`), down
   (`:1320`), tie → ascending (`:1386`), overlapping layout
@@ -491,7 +528,7 @@ re-grep before editing. Every verification command uses
 #### T4.2 Route `cap == 0` through the planner
 
 - **Commit:** `repair: route the zero cap through the banded planner`
-- **Blocked by:** B3(b), B1. (`ram_shortage` call not yet.)
+- **Basis (settled §2):** B3(b), B1.
 - **Files:** `src/repair/file/inplace.rs` (`decide_tier:439`
   `Some(0)` cell → `Banded` with budget 0; patch dispatch;
   permit skipped when planned peak is 0; `record_order` fed
@@ -499,13 +536,17 @@ re-grep before editing. Every verification command uses
   only for a B=0 planner edge found by T4.1's rows.
 - **Change:** Over-cap files unchanged. At B=0 the executor
   runs the band loop with LiveCopy/Download dispositions
-  only (no capture, no permit); the Ordered branch remains in
+  only (no capture, no permit), incrementing
+  `chunk_banded_files` per dispatched file (§2); the Ordered branch remains in
   the tree but unreachable from `decide_tier` until T4.3 —
   comment it as such. The old over-cap log line is already
   gone (T1.2); the cap=0 path must emit no new log line that
   T4.1's pins would see (eyeball in §6).
 - **Tests changed:** `the_tier_decision_table_is_pinned`
-  `Some(0)` rows (`:1248-1249`) → `Banded`.
+  `Some(0)` rows (`:1248-1249`) → `Banded`; tier-count
+  asserts at cap=0 (T4.1 pins, `three_tiers` cap=0 arm,
+  `zero_pool…`) both-0 → `chunk_banded_files == <files>`.
+  No other T4.1 assertion changes.
 - **Tests added:** none — T4.1's suite is the test.
 - **Verification:** T4.1's exact commands, re-run; plus
   `cargo nextest run -p girpr the_three_tiers_produce_the_same_file`
@@ -515,8 +556,7 @@ re-grep before editing. Every verification command uses
 #### T4.3 Delete the Ordered branch (separate, revertable)
 
 - **Commit:** `repair: fold Ordered into Banded at budget zero`
-- **Blocked by:** B3(b); the `ram_shortage` field decision
-  (§2) taken at the phase-4 checkpoint before this task.
+- **Basis (settled §2):** B3(b) (fold in phase 4).
 - **Files:** `src/repair/file/inplace.rs` (delete `Tier::Ordered`
   `:820-828` and the ordered arm of the patch loop
   (`:618-695` region: `disjoint_downloads` Staged-only check
@@ -527,12 +567,10 @@ re-grep before editing. Every verification command uses
   test `:1162-1226` name/comments; behaviour asserts
   unchanged); `src/repair/reuse.rs` (`salvage_order_refs`
   remains as the planner's live computation — do not delete;
-  the cfg(test) `salvage_order` helper stays); if the field
-  decision is "delete": `src/repair/diagnostics.rs` (field
-  `:52-55`, `record_ram_shortage:205-208`) and the remaining
-  `!ram_shortage` asserts in `tests/repair_machinery.rs`
-  (`:1103,1166,1238` and any T1.2 survivors). `decide_tier`
-  collapses to Staged vs Banded(B).
+  the cfg(test) `salvage_order` helper stays).
+  `ram_shortage` is already gone since T1.2 (§2) —
+  `grep -rn ram_shortage src tests` stays clean here.
+  `decide_tier` collapses to Staged vs Banded(B).
 - **Tests changed:** decide_tier table (final form: no-cap/
   fits → Staged; `Some(0)` and over-cap → Banded);
   `the_three_tiers_produce_the_same_file` renamed/recommented
@@ -546,7 +584,7 @@ re-grep before editing. Every verification command uses
 #### T4.4 Contracts re-sync + TEMP drop
 
 - **Commit:** `docs(girpr): collapse the tier ladder after the Ordered fold`
-- **Blocked by:** B3(b) (via T4.3 landing).
+- **Basis (settled §2):** B3(b) (via T4.3 landing).
 - **Files:** `src/cli.rs:288-291` + `tests/fixtures/help_long.txt:71`
   (regenerated; "`0` forces the zero-RAM ordered path" →
   "`0` repairs with no staging (live-copy/download only)");
@@ -599,8 +637,8 @@ its own revertable commit.
   retained under the forced bytes direction, not the sim's
   headline pick. A mismatch is a stop-and-reconcile, not a
   tune-the-test.
-- **Go:** all above green; B1/B2 answers (or accepted
-  recommendations) recorded in the design doc §7.
+- **Go:** all above green; B1/B2 settled (§2) — no design
+  change needed mid-phase.
 - **No-go:** peak > budget anywhere; fixed-point fallback
   (T0.1 ii) exercised by a pristine fixture (indicates the
   partition logic, not the fallback, is wrong).
@@ -618,7 +656,10 @@ its own revertable commit.
   line (`inplace.rs:150-154`) never appears; (ii)
   `peak_mem_budget_bytes ≤ cap` on every over-cap fixture
   and `< cap` on the just-over-cap balanced case;
-  (iii) `ram_shortage == false` on all over-cap tests;
+  (iii) tier counts on all over-cap tests
+  (`chunk_banded_files` ≥ 1, `chunk_staged_files == 0`), and
+  `grep -rn ram_shortage src tests` clean (§2 replacement
+  landed in T1.2);
   (iv) retained counts: `chunks_reused` equals the Staged
   arm's on shift/swap fixtures, `chunk_hits()` empty for the
   retained set; (v) banded diag counters move (files ≥ 1,
@@ -680,6 +721,9 @@ its own revertable commit.
   sim's GiB-scale seek counts, which tests cannot observe.
 - **Go:** every matrix cell satisfies retained ≥ Ordered
   baseline and peak ≤ cap; interrupted-resume cells green.
+  After the gate, the default-tier question (§2) is
+  revisited with these measurements as a separate user
+  decision — it acquires tasks only if adopted then.
 - **No-go:** any retained regression at any cap (including
   sub-chunk caps — `RESULTS-2.md` §8C says ≥ 0 everywhere;
   a negative diff falsifies the planner on that geometry).
@@ -691,10 +735,12 @@ its own revertable commit.
 - **Gate 1 (before routing, after T4.1):** equivalence suite
   green on the **old** Ordered code. This is the control
   run; if a needed pin cannot be made to pass pre-fold, the
-  fold does not start. Also take the `ram_shortage` field
-  decision (§2) here.
+  fold does not start. (The tier-count asserts pinned here
+  are the one deliberate label change T4.2 makes, §2.)
 - **Gate 2 (after T4.2):** the identical suite green after
-  routing; decide_tier table updated; **eyeball stdout/stderr
+  routing (except the deliberate tier-count label change:
+  cap=0 now `chunk_banded_files == <files>`); decide_tier
+  table updated; **eyeball stdout/stderr
   for new log lines on the cap=0 path** (there must be none
   the suite's fetch-set/diagnostic pins would miss — log
   text is eyeballed, not asserted, unless a pin exists).
@@ -797,7 +843,8 @@ Phases 0–4 done when: T4.4 has landed (living contracts own
 the three-tier→two-tier semantics, TEMP design + this plan
 deleted, bundle/inplace TEMPs synced at their named lines),
 the full gate is green, and the phase-4 grep gate is clean.
-Anything deferred by B-decisions (Staged fold, disk-spill,
-banded download window, topological planner, default-tier
-question) remains explicitly out of scope per §3.2 — each
-needs its own decision row before it acquires tasks.
+Anything settled as deferred (Staged fold, disk-spill,
+banded download window, topological planner — §3.2; the
+default-tier question, §2: revisit after T3.1 measurements)
+remains out of scope per §3.2 — each needs its own decision
+row before it acquires tasks.
