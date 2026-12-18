@@ -1725,6 +1725,7 @@ async fn banded_shift_directions_retain_at_least_the_ordered_baseline_at_swept_c
 /// precapture fits and one swap pair is rescued whole; at 256 every pair
 /// is rescued and nothing downloads.
 #[tokio::test]
+#[allow(clippy::type_complexity)] // the swept-caps cells table below is one wide tuple per cap
 async fn banded_swap_precapture_rescue_retains_at_least_the_ordered_baseline_at_swept_caps() {
     let spec = swap_pairs(3, 64);
     let want = lay_out(&spec.new[0].chunks);
@@ -1941,6 +1942,7 @@ async fn banded_mixed_size_chunks_never_retain_less_than_the_ordered_baseline() 
 /// precaptured, band-captured or live), and the resume completes the file
 /// downloading exactly `resume_hits` — the chunks whose sources the landed
 /// bands clobbered before they could be captured.
+#[allow(clippy::too_many_arguments)] // one resume scenario's inputs: fixture, cap, ceiling and expected figures
 async fn assert_banded_resume(
     label: &str,
     spec: &FixtureSpec,

@@ -866,9 +866,9 @@ flowchart TD
     BAD --> TRIM["trim_dead_tail — eager set_len only when no plan source<br/>reaches past target size; else deferred to the end"]
     TRIM --> TIER{"decide_tier(payload, J_eff)<br/>J_eff = --max-job-mem-budget-bytes (defaults to --max-global-mem-budget-bytes); 0 stages nothing"}
     TIER -->|"fits (or size 0: corruption repair)"| STAGED["Tier::Staged<br/>acquire the pool permit first: waits for free bytes, never demotes<br/>stage_sources re-hashes each captured slice (TOCTOU guard)<br/>RAM payload, no second copy on disk, write ASCENDING"]
-    TIER -->|"does not fit, or budget 0"| ORDERED["Tier::Ordered<br/>salvage_order_refs: source survives iff inside file, directional<br/>test passes (ascending r >= o, descending r <= o) and no earlier<br/>write in the order meets it; ties go ascending; no staged copy, no staging RAM"]
-    STAGED --> PATCH["patch_chunks<br/>staged → write_at<br/>disjoint downloads → window_download_chunks (--chunk-window, default owned by --help,<br/>pooled handles)<br/>otherwise write_downloaded_chunk (temp/sink.rs)<br/>copy_within for ordered salvage<br/>zero_fill gaps, then set_len(file.size)"]
-    ORDERED --> PATCH
+    TIER -->|"does not fit, or budget 0"| BANDED["Tier::Banded<br/>banded_plan: direction picks heaviest live bytes (ties ascending);<br/>dispositions Precaptured / BandCaptured / LiveCopy vs Download;<br/>B=0: LiveCopy/Download only, planned peak 0, no staging RAM"]
+    STAGED --> PATCH["patch_chunks<br/>staged → write_at<br/>disjoint downloads → window_download_chunks (--chunk-window, default owned by --help,<br/>pooled handles)<br/>otherwise write_downloaded_chunk (temp/sink.rs)<br/>banded → patch_banded_chunks: band-by-band precapture/band captures,<br/>live copy_within, sequential downloads (no window)<br/>zero_fill gaps, then set_len(file.size)"]
+    BANDED --> PATCH
     PATCH --> VERIFY["verify_and_retry → girpr_chunk_verify::verify_in_place<br/>fresh full read"]
     VERIFY --> VM{"md5 matches?"}
     VM -->|yes| REPAIRED["repaired_inplace — log chunks_total, kept, reused,<br/>downloaded, download_bytes, final_md5"]
@@ -878,7 +878,7 @@ flowchart TD
     RM -->|no| REPAIRED
 
     class OPEN,SCAN,TRIM plan
-    class DIS,BAD,STAGED,ORDERED,PATCH,VERIFY,REDO exec
+    class DIS,BAD,STAGED,BANDED,PATCH,VERIFY,REDO exec
     class DONE,REPAIRED data
     class FAIL exit
 ```
@@ -1049,7 +1049,7 @@ flowchart TD
     T2 --> T
     UNAVAIL -->|open ok| D{"requested == Discard?"}
     D -->|yes| DISC["discard_if_requested deletes and recreates the target first<br/>src/repair/file/inplace.rs; full download,<br/>disk per repair-chunk-spec.md"]
-    D -->|no| I2["normal in-place: corruption repair writes only wrong bytes;<br/>version upgrade uses Staged or Ordered tier"]
+    D -->|no| I2["normal in-place: corruption repair writes only wrong bytes;<br/>version upgrade uses Staged or Banded tier"]
 
     class START,Q,META,D plan
     class T,DISC,I2,T2 exec

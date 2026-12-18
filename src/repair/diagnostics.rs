@@ -1,7 +1,7 @@
 //! Structured, in-process repair diagnostics.
 //!
 //! The per-file repair decides things the stdout `SUMMARY` does not carry:
-//! which direction the salvage (ordered) or banded tier wrote in, how many
+//! which direction the banded tier wrote in, how many
 //! chunks that direction retained, whether the eager trim ran, and which
 //! chunk tier (staged or banded) each file was dispatched to. Today those
 //! decisions are visible only as
@@ -37,20 +37,21 @@ use std::thread::ThreadId;
 /// run that repaired no file in place has no in-place chunk accounting).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RepairDiagnostics {
-    /// The direction the ordered tier chose, or the banded planner chose.
+    /// The direction the banded planner chose. The staged tier records
+    /// none.
     pub ascending: Option<bool>,
     /// Retained chunks, and the number they were retained out of. Set
-    /// together with [`Self::ascending`].
+    /// together with [`Self::ascending`] by the banded tier's shared
+    /// `record_order`.
     ///
-    /// The denominator differs by tier. **Ordered:** `salvaged` is the live
-    /// count of the salvage order and `salvaged_of` is every bad chunk the
-    /// order considered. **Banded:** `salvaged` is the planner's retained
-    /// *sourceful* count — the bad chunks whose disposition is not a
-    /// download, every one of which has a scan-verified source fitting the
-    /// usable file length — and `salvaged_of` is the sourceful bad-chunk
-    /// count under that same predicate. Both are the plan-time figures (as
-    /// the ordered live count is), before any runtime downgrade to a
-    /// download.
+    /// `salvaged` is the planner's retained count — the bad chunks whose
+    /// disposition is not a download, every one of which has a
+    /// scan-verified source fitting the usable file length. The denominator
+    /// depends on the budget: over a nonzero cap `salvaged_of` is the
+    /// *sourceful* bad-chunk count under that same predicate, while at
+    /// budget 0 (`Banded(0)`) it is every bad chunk considered — the former
+    /// Ordered tier's denominator, pinned by the `banded_b0` tests. Both are
+    /// the plan-time figures, before any runtime downgrade to a download.
     pub salvaged: Option<u64>,
     pub salvaged_of: Option<u64>,
     /// The chunk accounting the `repaired in place` line carries.
@@ -67,9 +68,9 @@ pub struct RepairDiagnostics {
     /// `SUMMARY` key.
     pub chunk_staged_files: u64,
     /// Files dispatched to the chunk **Banded** tier (payload over a nonzero
-    /// per-job cap). Same counting point and semantics as
-    /// [`Self::chunk_staged_files`]. Ordered files at a zero cap increment
-    /// neither counter. Test seam only; no `SUMMARY` key.
+    /// per-job cap, or any payload at a zero cap — `Some(0)` dispatches
+    /// `Banded(0)`). Same counting point and semantics as
+    /// [`Self::chunk_staged_files`]. Test seam only; no `SUMMARY` key.
     pub chunk_banded_files: u64,
     /// Bands started across banded attempts (see
     /// [`Self::chunk_banded_files`] for the attempt-level counting rule).
@@ -85,7 +86,7 @@ pub struct RepairDiagnostics {
     pub trim_deferred: bool,
     /// An unexpected I/O failure on a reuse read — the temp path's reuse
     /// slice (open, seek, read, or a short source), the in-place writer's
-    /// staged capture, or an ordered-tier in-file copy whose source could
+    /// staged capture, or a banded-tier live in-file copy whose source could
     /// not be read whole at write time — fell back to a download. The
     /// expected MD5 mismatch is deliberately not counted: it is the ordinary
     /// "candidate did not verify" outcome, not a failure worth surfacing.
@@ -204,9 +205,9 @@ pub(crate) fn take() -> RepairDiagnostics {
     map.remove(&key).unwrap_or_default()
 }
 
-/// Record the write direction and retained figures: the ordered tier's
-/// salvage order, or the banded tier's planner figures (see
-/// [`RepairDiagnostics::salvaged`] for what each tier's numbers mean).
+/// Record the write direction and retained figures from the banded
+/// planner — shared by the over-cap and budget-0 banded paths (see
+/// [`RepairDiagnostics::salvaged`] for what the numbers mean at each budget).
 pub(crate) fn record_order(ascending: bool, salvaged: u64, of: u64) {
     with_record(|d| {
         d.ascending = Some(ascending);
