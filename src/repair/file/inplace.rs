@@ -447,21 +447,11 @@ fn decide_tier(payload: u64, cap: Option<u64>) -> Tier {
 /// Step 3 continued: read every staged source into RAM, hash-gated.
 ///
 /// Every byte written is hash-gated before it lands, and a staged source is a
-/// write's source: gate it here too.
+/// write's source: gate it here too (see [`capture_source`]).
 ///
-/// The scan already verdicts each source range, but this hash is **not** a
-/// redundant second computation. The scan's `source_ok` describes the bytes at
-/// scan time; the bytes read here are the ones that will actually be written,
-/// read after the open, the optional discard/trim and the tier decision. The
-/// hash is folded into this single capture read — the bytes are read once and
-/// hashed while in hand — and is the TOCTOU re-check that keeps the "no byte is
-/// written from an unverified source" invariant. Dropping it in favour of the
-/// older verdict would weaken that guard, so it stays deliberately.
-///
-/// A source that cannot even be read whole (short file, failed seek,
-/// unreservable declared size) is left unstaged — the patch downloads the
-/// chunk — with the failure warned and counted, exactly as the temp path's
-/// reuse read falls back. Only a hash mismatch is silent bookkeeping.
+/// Only bad chunks with a scan-verdicted source are captured. The tier and
+/// payload gates stay here in the caller, so `capture_source` is the shared
+/// per-chunk capture used by Staged today and by Banded bands from T1.2.
 fn stage_sources(
     file: &PlannedFile,
     sources: &[Option<u64>],
@@ -480,34 +470,59 @@ fn stage_sources(
             continue;
         }
         let Some(off) = sources[i] else { continue };
-        let c = &file.chunks[i];
-        let bytes = match util::read_range(handle, off, nonneg(c.uncompressed_size)) {
-            Ok(bytes) => bytes,
-            Err(e) => {
-                // A source that cannot be read whole — a short file, a
-                // failed seek, or a declared size that cannot be reserved —
-                // leaves the chunk unstaged, so the patch downloads it: the
-                // same fallback the temp reuse read takes. The failure stays
-                // visible at WARN and counted, unlike a hash mismatch below,
-                // which is the expected "candidate did not verify" outcome.
-                tracing::warn!(
-                    chunk = %c.id,
-                    file = %file.rel,
-                    error = %format!("{e:#}"),
-                    "staged source cannot be read -> download"
-                );
-                diagnostics::record_reuse_io_fallback();
-                continue;
-            }
-        };
-        let h = util::md5::md5_digest(&bytes);
-        if !h.matches_hex(&c.uncompressed_md5) {
-            tracing::debug!(chunk = %c.id, "staged bytes do not match -> download");
-            continue;
-        }
-        captured[i] = Some(bytes);
+        captured[i] = capture_source(handle, &file.rel, &file.chunks[i], off);
     }
     Ok(captured)
+}
+
+/// Capture one chunk's source whole into RAM from `off`, hash-gated.
+///
+/// The scan already verdicts each source range, but this hash is **not** a
+/// redundant second computation. The scan's `source_ok` describes the bytes at
+/// scan time; the bytes read here are the ones that will actually be written,
+/// read after the open, the optional discard/trim and the tier decision. The
+/// hash is folded into this single capture read — the bytes are read once and
+/// hashed while in hand — and is the TOCTOU re-check that keeps the "no byte is
+/// written from an unverified source" invariant. Dropping it in favour of the
+/// older verdict would weaken that guard, so it stays deliberately.
+///
+/// Returns `Some(bytes)` only when the source reads whole and its hash
+/// matches. A source that cannot even be read whole (short file, failed seek,
+/// unreservable declared size) is left uncaptured — the caller downloads the
+/// chunk — with the failure warned and counted, exactly as the temp path's
+/// reuse read falls back. Only a hash mismatch is silent bookkeeping: it
+/// returns `None` at debug level and is not counted.
+fn capture_source(
+    handle: &mut std::fs::File,
+    rel: &str,
+    c: &SophonChunk,
+    off: u64,
+) -> Option<Vec<u8>> {
+    let bytes = match util::read_range(handle, off, nonneg(c.uncompressed_size)) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            // A source that cannot be read whole — a short file, a
+            // failed seek, or a declared size that cannot be reserved —
+            // leaves the chunk uncaptured, so the caller downloads it: the
+            // same fallback the temp reuse read takes. The failure stays
+            // visible at WARN and counted, unlike a hash mismatch below,
+            // which is the expected "candidate did not verify" outcome.
+            tracing::warn!(
+                chunk = %c.id,
+                file = %rel,
+                error = %format!("{e:#}"),
+                "staged source cannot be read -> download"
+            );
+            diagnostics::record_reuse_io_fallback();
+            return None;
+        }
+    };
+    let h = util::md5::md5_digest(&bytes);
+    if !h.matches_hex(&c.uncompressed_md5) {
+        tracing::debug!(chunk = %c.id, "staged bytes do not match -> download");
+        return None;
+    }
+    Some(bytes)
 }
 
 /// What one ordered-tier in-file copy ended with.
