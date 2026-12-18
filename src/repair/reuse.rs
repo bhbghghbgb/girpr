@@ -61,7 +61,10 @@
 //! write clobbers chunk `i`'s source", breaking cycles by downloading - is
 //! possible and is not implemented. The order is produced by
 //! this one pure function precisely so that it can be swapped without
-//! touching the writer.
+//! touching the writer. The banded planner ([`banded_plan`]) is the current
+//! swap point for the bounded tier: it reuses the same direction and
+//! written-union machinery, and a future topological planner would replace
+//! it there without touching the writer.
 
 use std::collections::BTreeMap;
 
@@ -242,6 +245,414 @@ fn insert_written(written: &mut BTreeMap<u64, u64>, start: u64, end: u64) {
         written.remove(&st);
     }
     written.insert(lo, hi);
+}
+
+/// One bad chunk's fate in a [`BandedPlan`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BandedDisposition {
+    /// Captured before any write, because an earlier band would overwrite
+    /// its source.
+    Precaptured,
+    /// Captured at its band's start, before any write in that band.
+    BandCaptured,
+    /// Copied live at its write: its source meets no earlier scheduled write.
+    LiveCopy,
+    /// Its bytes come from the server.
+    Download,
+}
+
+/// A pure plan for repairing the bad chunks within a RAM budget: bands in
+/// write order, one disposition per input chunk, and the accounting the
+/// executor charges against the budget.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BandedPlan {
+    /// `true` = write the chunks from the lowest offset up; `false` = from
+    /// the highest down.
+    pub ascending: bool,
+    /// Band boundaries: each band is the input positions of its chunks, in
+    /// write order, and the bands themselves are in write order.
+    pub bands: Vec<Vec<usize>>,
+    /// Per chunk, in the order given: what happens to its bytes.
+    pub dispositions: Vec<BandedDisposition>,
+    /// The most bytes held at once (precaptured bytes not yet written plus
+    /// one band's captures). Never exceeds the budget.
+    pub planned_peak: u64,
+    /// The uncompressed bytes expected to be supplied locally rather than
+    /// downloaded.
+    pub retained_bytes: u64,
+}
+
+/// Plan a bounded (banded) repair of the bad chunks within `budget` bytes.
+///
+/// `chunks` is the bad-chunk sublist in plan order, and `sources` /
+/// `source_ok` are parallel to it: a chunk whose source the scan did not
+/// verify, or whose source does not fit inside `usable_len`, is
+/// download-only and charges nothing.
+///
+/// The direction is the one whose [`survives`] set is heaviest in live
+/// **bytes** (ties go ascending); this is deliberately not the shipped
+/// count pick in [`order_from`]. The write order is then split into
+/// balanced bands - `k = ceil(chargeable / budget)` bands split evenly by
+/// charge, where chargeable is the sourceful bytes not precaptured and
+/// download-only chunks ride at zero charge - and a chunk whose source an
+/// earlier band would overwrite needs precapture. Which chunks need
+/// precapture depends on the bands and the bands depend on what is
+/// precaptured (held precapture shrinks a band's capture budget), so the
+/// partition/precapture pair is iterated to a fixed point, at most six
+/// times. Precapture need over the budget is selected by wire density
+/// (`compressed_size / uncompressed_size`, descending, input index as the
+/// tiebreak) and the rest download. A chunk larger than the budget left to
+/// its band rides in a singleton band and, if its source survives every
+/// earlier scheduled write, is live-copied.
+///
+/// `budget == 0` short-circuits before any division: nothing is captured,
+/// the live set of the bytes direction is live-copied, and everything else
+/// downloads. If the fixed point has not converged in six iterations the
+/// last partition stands with precapture trimmed to the budget, so the
+/// planned peak never exceeds the budget.
+// Nothing calls the planner yet; remove this allow at wiring (T1.2).
+#[allow(dead_code)]
+pub fn banded_plan(
+    chunks: &[&SophonChunk],
+    sources: &[Option<u64>],
+    source_ok: &[bool],
+    usable_len: u64,
+    budget: u64,
+) -> BandedPlan {
+    let n = chunks.len();
+    let sizes: Vec<u64> = chunks.iter().map(|c| nonneg(c.uncompressed_size)).collect();
+    let offsets: Vec<u64> = chunks.iter().map(|c| nonneg(c.offset)).collect();
+    let compressed: Vec<u64> = chunks.iter().map(|c| nonneg(c.compressed_size)).collect();
+    // Only a source the scan verified counts, exactly as the ordered tier
+    // filters its sources before asking which of them survive.
+    let effective: Vec<Option<u64>> = (0..n)
+        .map(|i| {
+            if source_ok.get(i).copied().unwrap_or(false) {
+                sources.get(i).copied().flatten()
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    let ascending_live = survives(chunks, &effective, usable_len, true);
+    let descending_live = survives(chunks, &effective, usable_len, false);
+    let ascending = live_bytes(&sizes, &descending_live) <= live_bytes(&sizes, &ascending_live);
+    let write_order: Vec<usize> = if ascending {
+        (0..n).collect()
+    } else {
+        (0..n).rev().collect()
+    };
+
+    if budget == 0 {
+        let live = if ascending {
+            &ascending_live
+        } else {
+            &descending_live
+        };
+        let mut retained_bytes = 0u64;
+        let dispositions = live
+            .iter()
+            .enumerate()
+            .map(|(i, &kept)| {
+                if kept {
+                    retained_bytes = retained_bytes.saturating_add(sizes[i]);
+                    BandedDisposition::LiveCopy
+                } else {
+                    BandedDisposition::Download
+                }
+            })
+            .collect();
+        return BandedPlan {
+            ascending,
+            bands: if n == 0 {
+                Vec::new()
+            } else {
+                vec![write_order]
+            },
+            dispositions,
+            planned_peak: 0,
+            retained_bytes,
+        };
+    }
+
+    // A source past the end of the file can neither be captured nor copied.
+    let eligible: Vec<Option<u64>> = effective
+        .iter()
+        .zip(&sizes)
+        .map(|(&src, &sz)| src.filter(|&r| fits(r, sz, usable_len)))
+        .collect();
+
+    // The partition/precapture fixed point. Deterministic: band building is
+    // a single walk in write order and precapture selection sorts by a
+    // total order, so equal inputs always plan identically.
+    let mut precaptured = vec![false; n];
+    let mut bands: Vec<Vec<usize>> = Vec::new();
+    let mut converged = false;
+    for _ in 0..6 {
+        bands = balanced_bands(&write_order, &eligible, &sizes, &precaptured, budget);
+        let need = precapture_need(&bands, &eligible, &offsets, &sizes);
+        let selected = select_precapture(&need, &sizes, &compressed, budget);
+        if selected == precaptured {
+            converged = true;
+            break;
+        }
+        precaptured = selected;
+    }
+    if !converged {
+        // Fall back to the last partition with precapture trimmed to the
+        // budget. The disposition pass enforces the per-band capture budget
+        // against whatever precapture is held, so the peak holds either way.
+        let held: Vec<usize> = (0..n).filter(|&i| precaptured[i]).collect();
+        precaptured = select_precapture(&held, &sizes, &compressed, budget);
+    }
+
+    let mut dispositions = vec![BandedDisposition::Download; n];
+    let mut planned_peak = 0u64;
+    let mut retained_bytes = 0u64;
+    let mut written_before: BTreeMap<u64, u64> = BTreeMap::new();
+    let mut remaining_precaptured: u64 = (0..n)
+        .filter(|&i| precaptured[i])
+        .fold(0u64, |acc, i| acc.saturating_add(sizes[i]));
+    for band in &bands {
+        let held_at_band_start = remaining_precaptured;
+        let capture_budget = budget.saturating_sub(held_at_band_start);
+        let mut captured_used = 0u64;
+        let mut written_in_band: BTreeMap<u64, u64> = BTreeMap::new();
+        for &i in band {
+            let disposition = if precaptured[i] {
+                BandedDisposition::Precaptured
+            } else if let Some(r) = eligible[i] {
+                let intact_at_band_start = !meets_written(&written_before, r, sizes[i]);
+                if intact_at_band_start && captured_used.saturating_add(sizes[i]) <= capture_budget
+                {
+                    captured_used = captured_used.saturating_add(sizes[i]);
+                    BandedDisposition::BandCaptured
+                } else if intact_at_band_start && !meets_written(&written_in_band, r, sizes[i]) {
+                    // The union check over every earlier scheduled write -
+                    // earlier bands plus the earlier writes of this band -
+                    // not just the directional shorthand: a source in a
+                    // hole the shorthand pictures as overwritten can still
+                    // be read intact at its turn.
+                    BandedDisposition::LiveCopy
+                } else {
+                    BandedDisposition::Download
+                }
+            } else {
+                BandedDisposition::Download
+            };
+            dispositions[i] = disposition;
+            if disposition != BandedDisposition::Download {
+                retained_bytes = retained_bytes.saturating_add(sizes[i]);
+            }
+            insert_written(
+                &mut written_in_band,
+                offsets[i],
+                offsets[i].saturating_add(sizes[i]),
+            );
+        }
+        planned_peak = planned_peak.max(held_at_band_start.saturating_add(captured_used));
+        for &i in band {
+            if precaptured[i] {
+                remaining_precaptured = remaining_precaptured.saturating_sub(sizes[i]);
+            }
+        }
+        for (&start, &end) in &written_in_band {
+            insert_written(&mut written_before, start, end);
+        }
+    }
+
+    BandedPlan {
+        ascending,
+        bands,
+        dispositions,
+        planned_peak,
+        retained_bytes,
+    }
+}
+
+/// The live uncompressed bytes of one direction's [`survives`] set.
+fn live_bytes(sizes: &[u64], live: &[bool]) -> u64 {
+    sizes
+        .iter()
+        .zip(live)
+        .filter(|pair| *pair.1)
+        .fold(0u64, |acc, (&sz, _)| acc.saturating_add(sz))
+}
+
+/// Split the write order into balanced bands for one precapture set.
+///
+/// The chargeable total split over `k = ceil(chargeable / budget)` bands
+/// gives every band the same target charge; a band closes once its charge
+/// reaches the target. Precaptured bytes are still held while their band is
+/// captured, so a band's charge also closes before it would push the held
+/// precapture plus the band's charge over the budget, and a chunk that
+/// cannot fit in the budget its band can capture rides as a singleton.
+fn balanced_bands(
+    write_order: &[usize],
+    eligible: &[Option<u64>],
+    sizes: &[u64],
+    precaptured: &[bool],
+    budget: u64,
+) -> Vec<Vec<usize>> {
+    debug_assert!(budget > 0, "the zero budget is planned before partition");
+    let charge = |i: usize| {
+        if eligible[i].is_some() && !precaptured[i] && sizes[i] <= budget {
+            sizes[i]
+        } else {
+            0
+        }
+    };
+    let chargeable: u64 = write_order
+        .iter()
+        .fold(0u64, |acc, &i| acc.saturating_add(charge(i)));
+    let bands_count = chargeable.div_ceil(budget);
+    let target = if bands_count == 0 {
+        budget
+    } else {
+        chargeable.div_ceil(bands_count)
+    };
+    let mut held: u64 = (0..sizes.len())
+        .filter(|&i| precaptured[i])
+        .fold(0u64, |acc, i| acc.saturating_add(sizes[i]));
+
+    let mut bands: Vec<Vec<usize>> = Vec::new();
+    let mut cur: Vec<usize> = Vec::new();
+    let mut cur_charge = 0u64;
+    for &i in write_order {
+        let ch = charge(i);
+        if !cur.is_empty() && ch > 0 && held.saturating_add(cur_charge).saturating_add(ch) > budget
+        {
+            close_band(
+                &mut bands,
+                &mut cur,
+                &mut cur_charge,
+                &mut held,
+                sizes,
+                precaptured,
+            );
+        }
+        let oversized =
+            eligible[i].is_some() && !precaptured[i] && sizes[i] > budget.saturating_sub(held);
+        if oversized {
+            if !cur.is_empty() {
+                close_band(
+                    &mut bands,
+                    &mut cur,
+                    &mut cur_charge,
+                    &mut held,
+                    sizes,
+                    precaptured,
+                );
+            }
+            bands.push(vec![i]);
+            continue;
+        }
+        cur.push(i);
+        cur_charge = cur_charge.saturating_add(ch);
+        if ch > 0 && cur_charge >= target {
+            close_band(
+                &mut bands,
+                &mut cur,
+                &mut cur_charge,
+                &mut held,
+                sizes,
+                precaptured,
+            );
+        }
+    }
+    if !cur.is_empty() {
+        close_band(
+            &mut bands,
+            &mut cur,
+            &mut cur_charge,
+            &mut held,
+            sizes,
+            precaptured,
+        );
+    }
+    bands
+}
+
+/// Close the band being built, releasing the precaptured bytes it held.
+fn close_band(
+    bands: &mut Vec<Vec<usize>>,
+    cur: &mut Vec<usize>,
+    cur_charge: &mut u64,
+    held: &mut u64,
+    sizes: &[u64],
+    precaptured: &[bool],
+) {
+    if cur.is_empty() {
+        *cur_charge = 0;
+        return;
+    }
+    let released: u64 = cur
+        .iter()
+        .filter(|&&i| precaptured[i])
+        .fold(0u64, |acc, &i| acc.saturating_add(sizes[i]));
+    *held = held.saturating_sub(released);
+    bands.push(std::mem::take(cur));
+    *cur_charge = 0;
+}
+
+/// The chunks whose source a strictly earlier band already wrote.
+///
+/// The written set is the merged union of the earlier bands' destinations -
+/// holes are excluded exactly as in [`survives`], because the listed chunks
+/// are the only writes before the zero-fill.
+fn precapture_need(
+    bands: &[Vec<usize>],
+    eligible: &[Option<u64>],
+    offsets: &[u64],
+    sizes: &[u64],
+) -> Vec<usize> {
+    let mut written: BTreeMap<u64, u64> = BTreeMap::new();
+    let mut need = Vec::new();
+    for band in bands {
+        for &i in band {
+            if let Some(r) = eligible[i]
+                && meets_written(&written, r, sizes[i])
+            {
+                need.push(i);
+            }
+        }
+        for &i in band {
+            insert_written(
+                &mut written,
+                offsets[i],
+                offsets[i].saturating_add(sizes[i]),
+            );
+        }
+    }
+    need
+}
+
+/// Keep the precapture candidates that fit the budget, densest wire saving
+/// (`compressed_size / uncompressed_size`) first, input index breaking ties.
+fn select_precapture(
+    candidates: &[usize],
+    sizes: &[u64],
+    compressed: &[u64],
+    budget: u64,
+) -> Vec<bool> {
+    let mut ranked: Vec<usize> = candidates.to_vec();
+    ranked.sort_by(|&a, &b| {
+        // Cross-multiply instead of dividing: the comparison stays exact
+        // for every declared size and needs no float.
+        let lhs = compressed[a] as u128 * sizes[b] as u128;
+        let rhs = compressed[b] as u128 * sizes[a] as u128;
+        rhs.cmp(&lhs).then_with(|| a.cmp(&b))
+    });
+    let mut selected = vec![false; sizes.len()];
+    let mut used = 0u64;
+    for i in ranked {
+        if used.saturating_add(sizes[i]) <= budget {
+            selected[i] = true;
+            used = used.saturating_add(sizes[i]);
+        }
+    }
+    selected
 }
 
 /// The reuse source of each chunk, taken from the local reuse map.
@@ -638,5 +1049,344 @@ mod tests {
             vec![true],
             "the lying size alone would have said intact"
         );
+    }
+
+    /// Plan over owned fixture chunks with every source scan-verified.
+    fn banded_plan_for(
+        chunks: &[SophonChunk],
+        sources: &[Option<u64>],
+        usable_len: u64,
+        budget: u64,
+    ) -> BandedPlan {
+        let refs: Vec<&SophonChunk> = chunks.iter().collect();
+        let source_ok = vec![true; chunks.len()];
+        banded_plan(&refs, sources, &source_ok, usable_len, budget)
+    }
+
+    fn assert_peak_within(plan: &BandedPlan, budget: u64) {
+        assert!(
+            plan.planned_peak <= budget,
+            "planned peak {} exceeds budget {budget}",
+            plan.planned_peak
+        );
+    }
+
+    #[test]
+    fn banded_uniform_shift_down_two_chunks_per_band() {
+        // Every source sits one chunk later than its destination, so the
+        // ascending direction keeps all three and an 8-byte budget bands
+        // them two to a band.
+        let chunks = vec![chunk("a", 0, 4), chunk("b", 4, 4), chunk("c", 8, 4)];
+        let sources = vec![Some(4u64), Some(8), Some(12)];
+        let plan = banded_plan_for(&chunks, &sources, 16, 8);
+        assert!(plan.ascending);
+        assert_eq!(plan.bands, vec![vec![0, 1], vec![2]]);
+        assert_eq!(
+            plan.dispositions,
+            vec![
+                BandedDisposition::BandCaptured,
+                BandedDisposition::BandCaptured,
+                BandedDisposition::BandCaptured,
+            ]
+        );
+        assert_eq!(plan.retained_bytes, 12);
+        assert_eq!(plan.planned_peak, 8);
+        assert_peak_within(&plan, 8);
+    }
+
+    #[test]
+    fn banded_uniform_shift_up_two_chunks_per_band() {
+        // The mirror: every source sits one chunk earlier, so the content
+        // moved up and the descending direction keeps all three.
+        let chunks = vec![chunk("a", 4, 4), chunk("b", 8, 4), chunk("c", 12, 4)];
+        let sources = vec![Some(0u64), Some(4), Some(8)];
+        let plan = banded_plan_for(&chunks, &sources, 16, 8);
+        assert!(!plan.ascending);
+        assert_eq!(plan.bands, vec![vec![2, 1], vec![0]]);
+        assert_eq!(
+            plan.dispositions,
+            vec![
+                BandedDisposition::BandCaptured,
+                BandedDisposition::BandCaptured,
+                BandedDisposition::BandCaptured,
+            ]
+        );
+        assert_eq!(plan.retained_bytes, 12);
+        assert_eq!(plan.planned_peak, 8);
+        assert_peak_within(&plan, 8);
+    }
+
+    #[test]
+    fn banded_swap_pair_precapture_rescues_both_at_single_chunk_bands() {
+        // The two chunks hold each other's bytes. At one chunk per band the
+        // first band would overwrite the second chunk's source, so the
+        // second chunk is precaptured and the first - whose source is still
+        // intact when its turn comes - is copied live: both are retained at
+        // a peak of one chunk.
+        let chunks = vec![chunk("a", 0, 4), chunk("b", 8, 4)];
+        let sources = vec![Some(8u64), Some(0)];
+        let plan = banded_plan_for(&chunks, &sources, 12, 4);
+        assert!(plan.ascending, "equal live bytes in both directions");
+        assert_eq!(plan.bands, vec![vec![0], vec![1]]);
+        assert_eq!(
+            plan.dispositions,
+            vec![BandedDisposition::LiveCopy, BandedDisposition::Precaptured]
+        );
+        assert_eq!(plan.retained_bytes, 8);
+        assert_eq!(plan.planned_peak, 4);
+        assert_peak_within(&plan, 4);
+    }
+
+    #[test]
+    fn banded_chunk_larger_than_budget_is_live_copy() {
+        // A chunk that can never be captured still copies live when its
+        // source survives every earlier scheduled write.
+        let chunks = vec![chunk("a", 0, 16)];
+        let sources = vec![Some(8u64)];
+        let plan = banded_plan_for(&chunks, &sources, 32, 8);
+        assert_eq!(plan.bands, vec![vec![0]]);
+        assert_eq!(plan.dispositions, vec![BandedDisposition::LiveCopy]);
+        assert_eq!(plan.retained_bytes, 16);
+        assert_eq!(plan.planned_peak, 0);
+        assert_peak_within(&plan, 8);
+    }
+
+    #[test]
+    fn banded_source_past_eof_downloads() {
+        // A source at 61 reaches past the end of a 64-byte file: there is
+        // nothing to capture or copy.
+        let chunks = vec![chunk("a", 0, 4)];
+        let sources = vec![Some(61u64)];
+        let plan = banded_plan_for(&chunks, &sources, 64, 8);
+        assert_eq!(plan.bands, vec![vec![0]]);
+        assert_eq!(plan.dispositions, vec![BandedDisposition::Download]);
+        assert_eq!(plan.retained_bytes, 0);
+        assert_peak_within(&plan, 8);
+    }
+
+    #[test]
+    fn banded_unverified_source_downloads() {
+        // The scan did not verify the source bytes, so the plan treats the
+        // chunk as download-only even though a candidate offset exists.
+        let chunks = [chunk("a", 0, 4)];
+        let refs: Vec<&SophonChunk> = chunks.iter().collect();
+        let plan = banded_plan(&refs, &[Some(4)], &[false], 64, 8);
+        assert_eq!(plan.dispositions, vec![BandedDisposition::Download]);
+        assert_eq!(plan.retained_bytes, 0);
+        assert_peak_within(&plan, 8);
+    }
+
+    #[test]
+    fn banded_overlap_union_an_earlier_long_chunk_blocks_a_later_source() {
+        // Mirrors `an_earlier_long_chunk_overwrites_a_later_source`: A[0,100)
+        // stands in an earlier band than C, so by C's turn the bytes at 90
+        // are A's, not C's source. The precapture that could rescue C costs
+        // more than the whole budget, so C downloads like the salvage rule
+        // says.
+        let chunks = vec![chunk("a", 0, 100), chunk("b", 50, 10), chunk("c", 60, 10)];
+        let sources = vec![None, None, Some(90u64)];
+        let plan = banded_plan_for(&chunks, &sources, 128, 5);
+        assert!(plan.ascending, "no direction keeps a source: tie ascending");
+        assert_eq!(plan.bands, vec![vec![0, 1], vec![2]]);
+        assert_eq!(
+            plan.dispositions,
+            vec![
+                BandedDisposition::Download,
+                BandedDisposition::Download,
+                BandedDisposition::Download,
+            ]
+        );
+        assert_eq!(plan.retained_bytes, 0);
+        assert_peak_within(&plan, 5);
+    }
+
+    /// Two swaps over four 4-byte chunks: written ascending in single-chunk
+    /// bands, both second-position chunks (indices 2 and 3) have their
+    /// sources overwritten by an earlier band, so both need precapture.
+    /// `c2`/`c3` are the declared compressed sizes that set their wire
+    /// densities.
+    fn precapture_need_pair(c2: i64, c3: i64) -> (Vec<SophonChunk>, Vec<Option<u64>>) {
+        let mut chunks = vec![
+            chunk("a", 0, 4),
+            chunk("b", 4, 4),
+            chunk("c", 8, 4),
+            chunk("d", 12, 4),
+        ];
+        chunks[2].compressed_size = c2;
+        chunks[3].compressed_size = c3;
+        let sources = vec![Some(8u64), Some(12), Some(0), Some(4)];
+        (chunks, sources)
+    }
+
+    #[test]
+    fn banded_precapture_over_budget_selects_by_wire_density() {
+        // Both at-risk chunks need precapture but the budget holds only
+        // one: the denser wire saving (index 3 at 8/4) wins over index 2
+        // (2/4), and the rest downloads.
+        let (chunks, sources) = precapture_need_pair(2, 8);
+        let plan = banded_plan_for(&chunks, &sources, 16, 4);
+        assert!(plan.ascending);
+        assert_eq!(plan.bands, vec![vec![0], vec![1], vec![2], vec![3]]);
+        assert_eq!(
+            plan.dispositions,
+            vec![
+                BandedDisposition::LiveCopy,
+                BandedDisposition::LiveCopy,
+                BandedDisposition::Download,
+                BandedDisposition::Precaptured,
+            ]
+        );
+        assert_eq!(plan.retained_bytes, 12);
+        assert_eq!(plan.planned_peak, 4);
+        assert_peak_within(&plan, 4);
+    }
+
+    #[test]
+    fn banded_precapture_density_tie_breaks_by_index() {
+        // Equal wire densities: the earlier chunk in the sublist is the one
+        // the budget keeps.
+        let (chunks, sources) = precapture_need_pair(4, 4);
+        let plan = banded_plan_for(&chunks, &sources, 16, 4);
+        assert_eq!(
+            plan.dispositions,
+            vec![
+                BandedDisposition::LiveCopy,
+                BandedDisposition::LiveCopy,
+                BandedDisposition::Precaptured,
+                BandedDisposition::Download,
+            ]
+        );
+        assert_eq!(plan.retained_bytes, 12);
+        assert_peak_within(&plan, 4);
+    }
+
+    #[test]
+    fn banded_direction_picks_live_bytes_not_live_count() {
+        // Ascending keeps three 2-byte chunks (6 bytes, count 3); descending
+        // keeps one 10-byte chunk (count 1). The count pick would ascend,
+        // the bytes pick descends - and bytes is the planner's rule.
+        let chunks = vec![
+            chunk("a", 0, 2),
+            chunk("b", 2, 2),
+            chunk("c", 4, 2),
+            chunk("d", 6, 10),
+        ];
+        let sources = vec![Some(10u64), Some(12), Some(14), Some(0)];
+        let plan = banded_plan_for(&chunks, &sources, 26, 10);
+        assert!(!plan.ascending, "10 live bytes beat 6, count aside");
+        assert_eq!(plan.retained_bytes, 16);
+        assert_peak_within(&plan, 10);
+    }
+
+    #[test]
+    fn banded_live_bytes_tie_goes_ascending() {
+        // One chunk survives each way at equal bytes: ascending wins.
+        let chunks = vec![chunk("a", 0, 4), chunk("b", 8, 4)];
+        let sources = vec![Some(8u64), Some(4)];
+        let plan = banded_plan_for(&chunks, &sources, 64, 8);
+        assert!(plan.ascending);
+        assert_peak_within(&plan, 8);
+    }
+
+    #[test]
+    fn banded_balanced_peak_is_below_greedy_peak_just_over_cap() {
+        // 24 chargeable bytes at a 20-byte cap need two bands either way.
+        // Greedy fill-to-cap packs 6+6+6 into the first band (peak 18);
+        // the balanced split puts two chunks in each (peak 12).
+        let chunks = vec![
+            chunk("a", 0, 6),
+            chunk("b", 6, 6),
+            chunk("c", 12, 6),
+            chunk("d", 18, 6),
+        ];
+        let sources = vec![Some(6u64), Some(12), Some(18), Some(24)];
+        let plan = banded_plan_for(&chunks, &sources, 30, 20);
+        assert!(plan.ascending);
+        assert_eq!(plan.bands, vec![vec![0, 1], vec![2, 3]]);
+        assert_eq!(plan.retained_bytes, 24);
+        assert_eq!(plan.planned_peak, 12);
+        assert!(plan.planned_peak < 18, "below the greedy fill-to-cap peak");
+        assert_peak_within(&plan, 20);
+    }
+
+    #[test]
+    fn banded_sub_chunk_budget_retains_the_ordered_salvage() {
+        // Every chunk is larger than the budget, so nothing can be captured
+        // or precaptured; what survives is exactly what the ordered salvage
+        // keeps on the same fixture.
+        let chunks = vec![chunk("a", 0, 8), chunk("b", 8, 8), chunk("c", 16, 8)];
+        let sources = vec![Some(8u64), Some(16), Some(24)];
+        let order = salvage_order(&chunks, &sources, 32);
+        let ordered_retained: u64 = order
+            .live
+            .iter()
+            .zip(&chunks)
+            .filter(|pair| *pair.0)
+            .map(|(_, c)| nonneg(c.uncompressed_size))
+            .sum();
+        let plan = banded_plan_for(&chunks, &sources, 32, 4);
+        assert_eq!(plan.bands, vec![vec![0], vec![1], vec![2]]);
+        assert_eq!(
+            plan.dispositions,
+            vec![
+                BandedDisposition::LiveCopy,
+                BandedDisposition::LiveCopy,
+                BandedDisposition::LiveCopy,
+            ]
+        );
+        assert_eq!(ordered_retained, 24);
+        assert_eq!(plan.retained_bytes, ordered_retained);
+        assert_peak_within(&plan, 4);
+    }
+
+    #[test]
+    fn banded_zero_budget_live_copies_the_live_set_only() {
+        // Budget zero short-circuits before any division: no capture at all,
+        // the bytes direction's live set copies live, the rest downloads.
+        let chunks = vec![chunk("a", 0, 4), chunk("b", 8, 4)];
+        let sources = vec![Some(8u64), Some(0)];
+        let plan = banded_plan_for(&chunks, &sources, 12, 0);
+        assert!(plan.ascending);
+        assert_eq!(plan.bands, vec![vec![0, 1]]);
+        assert_eq!(
+            plan.dispositions,
+            vec![BandedDisposition::LiveCopy, BandedDisposition::Download]
+        );
+        assert_eq!(plan.planned_peak, 0);
+        assert_eq!(plan.retained_bytes, 4);
+        assert_peak_within(&plan, 0);
+    }
+
+    #[test]
+    fn banded_shift_and_swap_parity_fixture() {
+        // Two swapped pairs (the neighbours hold each other's bytes). At
+        // one chunk per band the precapture need is exactly the second
+        // chunk of each pair, the budget keeps the first need by index,
+        // and the rest is captured inside its band or copied live.
+        // Expected values are pinned against `bounded_tier_sim.py`'s
+        // `plan_and_run_banded` under the forced ascending (bytes-tie)
+        // direction: retained 12, peak 4, four bands, one precapture.
+        let chunks = vec![
+            chunk("a", 0, 4),
+            chunk("b", 4, 4),
+            chunk("c", 8, 4),
+            chunk("d", 12, 4),
+        ];
+        let sources = vec![Some(4u64), Some(0), Some(12), Some(8)];
+        let plan = banded_plan_for(&chunks, &sources, 16, 4);
+        assert!(plan.ascending);
+        assert_eq!(plan.bands, vec![vec![0], vec![1], vec![2], vec![3]]);
+        assert_eq!(
+            plan.dispositions,
+            vec![
+                BandedDisposition::LiveCopy,
+                BandedDisposition::Precaptured,
+                BandedDisposition::BandCaptured,
+                BandedDisposition::Download,
+            ]
+        );
+        assert_eq!(plan.retained_bytes, 12);
+        assert_eq!(plan.planned_peak, 4);
+        assert_peak_within(&plan, 4);
     }
 }
