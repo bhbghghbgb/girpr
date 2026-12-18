@@ -408,8 +408,9 @@ P9/P10 deferred:
 - **Patch/chunk rung interaction (P9).** Read the ladder as
   **Patch before Chunk**: the patch rungs demote internally (RAM
   journal → disk journal), and the chunk rungs demote internally
-  (Staged (`payload ≤ cap`) → Banded (over cap, `cap > 0`) →
-  Ordered (`cap == 0` only)). The disk-journal rung
+  (Staged (`payload ≤ cap`, or no cap) → Banded(B) (over cap at a
+  nonzero budget, and at `cap == 0` with B=0: live-copy/download
+  only)). The disk-journal rung
   is **patch-only** and is not granted by `--repair-mode`: it
   exists only under an explicit patch-journal disk allowance
   (`--max-patch-journal-bytes <N>`, proposed), orthogonal to

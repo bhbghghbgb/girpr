@@ -184,7 +184,7 @@ A base-file unit is the steps 1–6 sequence below; a persistent-asset unit has 
 verify → repair → reverify shape: `hotfix_is_intact` → skip, else download → size/hash
 gate → atomic publish → mandatory re-read. Both kinds share the one `--jobs` window and
 one ticker, so a disk-bound verification overlaps a network-bound download on another
-unit. Inside one file the ordered and overlapping tiers and the temp path stay strictly
+unit. Inside one file the banded tier and the temp path stay strictly
 sequential; the disjoint staged tier overlaps the fetch and zstd decode of up to
 `chunk_window` download chunks, each written at its own offset through its own
 checked-out handle from a pool (`window_download_chunks` in
@@ -225,12 +225,11 @@ not one algorithm but distinct tiers:
 
 | tier | when | extra disk | RAM | reuse | writes | direction |
 |---|---|---|---|---|---|---|
-| **RAM-staged** | the moving payload fits the per-job cap (`--max-job-mem-budget-bytes`, defaulting to `--max-global-mem-budget-bytes`) | `0` | the payload, once the global pool admits the hold | all | only the wrong chunks | ascending |
-| **banded** | the moving payload is over a nonzero cap | `0` | the planned peak (≤ cap), once the global pool admits that charge | as Staged on pristine sources | the wrong chunks, in bands | the salvage direction |
-| **ordered** | the cap is `0` | `0` | `0` | one direction | the wrong chunks | ascending *or* descending |
+| **RAM-staged** | the moving payload fits the per-job cap (`--max-job-mem-budget-bytes`, defaulting to `--max-global-mem-budget-bytes`), or no cap is set | `0` | the payload, once the global pool admits the hold | all | only the wrong chunks | ascending |
+| **banded** | the moving payload is over a nonzero cap (budget B), or the cap is `0` (B=0: no staging, live-copy/download only) | `0` | the planned peak (≤ cap; `0` at B=0, no permit charged), once the global pool admits that charge | as Staged on pristine sources at a nonzero budget; at B=0, the salvage direction's live set | the wrong chunks, in bands | the salvage direction |
 
-All three tiers produce **the same file**; they differ in how much reuse they keep and in which
-direction they write.
+Both tiers produce **the same file**; they differ in how much staging they hold, how much reuse
+they keep, and in which direction they write.
 
 Per file `F`:
 1. **Scan** — one read of `game_dir/F.path` that answers everything: the whole-file MD5 (the
@@ -252,11 +251,14 @@ Per file `F`:
    So the common repair case stages **nothing**. The tier is decided per file against the
    per-job cap; the pool is **run-level** and admits the hold, because `jobs` files are in
    flight at once: a job that cannot charge its bytes yet waits until jobs that finish
-   release enough, and the wait never demotes it. A file whose moving payload is over a
-   nonzero cap is not demoted to a cheaper tier and does not fail: it is repaired in bands
-   within the cap, which produces the same file. Only `0` forces the zero-RAM ordered path.
+   release enough, and the wait never demotes it. Against that cap, a file whose
+   moving payload fits the cap (or no cap is set) is
+   RAM-staged; a file over a nonzero cap is repaired in bands within the cap
+   (Banded(B)), and `0` repairs with no staging (Banded at B=0:
+   live-copy/download only) — neither demotes the file to a cheaper path nor fails it,
+   and every tier produces the same file.
 3. **Patch** — the wrong chunks are written, ascending in the RAM-staged tier and in bands
-   in the banded tier, and in the salvage direction in the ordered tier: from the staged bytes
+   in the salvage direction in the banded tier: from the staged bytes
    when there are any, from the staging store when a gated blob supplies the chunk (see the
    precedence note in [machine contracts](machine-contracts.md#staging-store)),
    from a download otherwise. A download is `GET {chunk_prefix}/{C.id}` → response bytes
@@ -285,9 +287,9 @@ Per file `F`:
    checks in one window (step 1's gate over current bytes), warnings folded in
    plan order after the base pass — and reports damage; no lock is taken.
 
-**The ordered tier's rule.** Write chunk `i`'s destination `W_i = [o_i, o_i+s_i)` from its
-reuse source `R_i = [r_i, r_i+s_i)` in the same file. The `W`s are disjoint and, after the
-zero-fill, tile `[0, size)`. So:
+**The salvage-order rule (the banded tier's direction basis).** Write chunk `i`'s
+destination `W_i = [o_i, o_i+s_i)` from its reuse source `R_i = [r_i, r_i+s_i)` in the
+same file. The `W`s are disjoint and, after the zero-fill, tile `[0, size)`. So:
 
 - **ascending order** (smallest `o` first): before chunk `i` the written region is
   `[0, o_i)`. `R_i` survives ⟺ `r_i ≥ o_i` (and `r_i+s_i` is inside the file).
@@ -295,15 +297,16 @@ zero-fill, tile `[0, size)`. So:
   survives ⟺ `r_i ≤ o_i` (and `r_i+s_i` is inside the file).
 
 Neither condition mentions any other chunk, so both are **exactly computable at plan
-time** — no simulation, no heuristic. A pure function picks whichever direction preserves
-more reuse and marks the surviving chunks; the rest download. `r_i == o_i` counts for both.
-If the layout has holes, the zero-fill happens *after* the ordered loop, so during the loop
-the written region is a subset of the one the rule assumes and both conditions stay
-conservative — never wrong, occasionally pessimistic.
+time** — no simulation, no heuristic. A pure function marks, for each direction, the
+surviving (live) chunks; the banded planner picks the direction (see below), and at
+B=0 the live set is exactly the chunks it live-copies, the rest downloading.
+`r_i == o_i` counts for both. If the layout has holes, the zero-fill happens *after*
+the writes, so during the writes the written region is a subset of the one the rule
+assumes and both conditions stay conservative — never wrong, occasionally pessimistic.
 
 A uniform upward shift of a file's content (everything moved later) is the descending case;
 a downward shift is the ascending case. A file whose chunking re-flowed has sources in both
-directions and keeps the larger half.
+directions and keeps the half the planner picks (heaviest live set by bytes; ties ascending).
 
 Illustration — content shifted one chunk to the right:
 
@@ -321,20 +324,25 @@ ascending:  AAAA@4  <- @0   x  r=0  <  o=4  (already overwritten by 0000)
             CCCC@12 <- @8   x                                        0/4
 ```
 
-**The banded tier's rule.** When the moving payload is over a nonzero cap the file is
-still repaired in place, in **bands** within the cap: a pure planner splits the wrong
+**The banded tier's rule.** When the moving payload is over a nonzero cap (budget B),
+or the cap is `0` (B=0), the file is still repaired in place — in **bands** within the
+cap at a nonzero budget, and with no staging at B=0: a pure planner splits the wrong
 chunks, in the salvage direction, into balanced bands and assigns each chunk one
-disposition. The direction is the one whose ordered-rule live set is heaviest in live
-**bytes** (ties go ascending) — a byte pick, not the ordered tier's count pick. Bands are
-balanced by charge (`k = ceil(chargeable / budget)` bands split evenly by chargeable
-bytes, where chargeable is the sourceful bytes not precaptured and download-only chunks
-ride at zero charge); partition and precapture are iterated to a fixed point (at most six
-passes; if six passes do not converge, the last partition stands with precapture trimmed
-to the budget). The permit is charged on the planner's **planned peak** — the most bytes
-held at once (precaptured bytes not yet written plus one band's captures), at most the cap
-rather than the cap itself — acquired from the global pool **before the precapture pass** and
-held for the whole attempt (v1: no settle-down when a precapture fails). A cancelled pool
-wait bails before any write, as in the RAM-staged tier.
+disposition. The direction is the one whose salvage-rule live set is heaviest in live
+**bytes** (ties go ascending) — a byte pick, not a count pick. At a nonzero budget,
+bands are balanced by charge (`k = ceil(chargeable / budget)` bands split evenly by
+chargeable bytes, where chargeable is the sourceful bytes not precaptured and
+download-only chunks ride at zero charge); partition and precapture are iterated to a
+fixed point (at most six passes; if six passes do not converge, the last partition
+stands with precapture trimmed to the budget). The permit is charged on the planner's
+**planned peak** — the most bytes held at once (precaptured bytes not yet written plus
+one band's captures), at most the cap rather than the cap itself — acquired from the
+global pool **before the precapture pass** and held for the whole attempt (v1: no
+settle-down when a precapture fails). A cancelled pool wait bails before any write, as
+in the RAM-staged tier. At B=0 the planner short-circuits before any capture: no
+precapture, no band capture and no permit (the planned peak is `0`); every chunk is
+**LiveCopy** if its source survives every earlier scheduled write in the chosen
+direction, otherwise **Download** — the no-staging bound the scan models.
 
 - **Precaptured** — captured before any write, because a source meets a strictly earlier
   band's writes and would be overwritten by then. If the precapture need exceeds the cap,
@@ -347,25 +355,26 @@ wait bails before any write, as in the RAM-staged tier.
   it. The band's captures drop after the band is written.
 - **LiveCopy** — copied live at its write: its source meets no earlier scheduled write,
   earlier bands and earlier writes in its own band included (the union check, not only
-  the ordered rule's directional shorthand).
+  the salvage rule's directional shorthand).
 - **Download** — no usable source, no capture budget left for it, or a precapture the
   cap did not select.
 
 Execution is downgrade-only: a precapture or band capture that fails its read/MD5 gate
 leaves its entry empty, and a live copy whose source cannot be read whole likewise falls
 through — the chunk **downloads at the same destination, in the same order**, through the
-same streamed seam as the other tiers (staging-store hits included). Banded downloads are
+same streamed seam as the other tier (staging-store hits included). Banded downloads are
 sequential: there is no download window in this tier (the window is RAM-staged only),
 because a window write would land at its destination before later bands read their
 sources. Precaptured entries drop as written; the hole zero-fill and the final length
-follow the last band, as in the other tiers.
+follow the last band, as in the other tier.
 
 A chunk larger than the budget left to its band rides in a singleton band and degrades
 **per chunk, never per file**: if its source survives every earlier scheduled write it is
 live-copied, otherwise it downloads — and the rest of the file bands normally around it.
 At sub-chunk caps (cap below every chunk) every chunk degrades this way individually, so
-the tier converges to ordered-shaped execution plus whatever precapture the cap still
-admits rather than reverting to the ordered tier; only cap `0` forces that tier.
+the tier converges to no-staging-shaped execution plus whatever precapture the cap still
+admits. At cap `0` (B=0) no capture budget remains at all: each chunk is LiveCopy if its
+source survives every earlier scheduled write, otherwise it downloads.
 
 **The eager trim.** `trim_is_free(file)` = "no reuse candidate has `r + s > size`". That is
 the whole test: an entry in the local reuse map past the target's end can only ever be a

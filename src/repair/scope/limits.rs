@@ -112,8 +112,8 @@ impl Limits {
     /// more than the pool can ever hold, so its admission wait can terminate;
     /// with only the pool set, a job's cap is the pool, which keeps
     /// `--max-global-mem-budget-bytes N`'s old per-job cap. Both unset
-    /// ⇒ `None` (unlimited). `G = 0` implies `J_eff = 0` (the zero-RAM
-    /// ordered path).
+    /// ⇒ `None` (unlimited). `G = 0` implies `J_eff = 0` (repairs with
+    /// no staging: live-copy/download only).
     pub fn effective_mem_budget_bytes(&self) -> Option<u64> {
         match (self.job_mem_budget_bytes, self.global_mem_budget_bytes) {
             (Some(job), Some(pool)) => Some(job.min(pool)),

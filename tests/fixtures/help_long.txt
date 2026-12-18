@@ -68,7 +68,7 @@ Options:
           [alias: --max-mem-budget-bytes]
 
       --max-job-mem-budget-bytes <N>
-          Cap the RAM one job may hold while repairing one file. A file whose preferred path needs more is repaired in bands within the cap; `0` forces the zero-RAM ordered path. Defaults to --max-global-mem-budget-bytes when that is given — with only that global cap set, a banded file can charge up to ~the whole pool and banded files serialize, so set this to about the global cap / jobs for banded parallelism
+          Cap the RAM one job may hold while repairing one file. A file whose preferred path needs more is repaired in bands within the cap; `0` repairs with no staging (live-copy/download only). Defaults to --max-global-mem-budget-bytes when that is given — with only that global cap set, a banded file can charge up to ~the whole pool and banded files serialize, so set this to about the global cap / jobs for banded parallelism
 
       --repair-mode <REPAIR_MODE>
           How each file is repaired. `auto` (the default) repairs in place when the target can be opened for writing, and writes it the `temp` way when it cannot; `inplace` forces the in-place path; `temp` assembles the repair in `{path}.tmp` and renames it over the target — **the target file is never modified** and the swap is atomic, at the cost of the whole file existing twice; `discard` deletes the target and writes it from scratch

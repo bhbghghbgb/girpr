@@ -287,7 +287,7 @@ pub struct Args {
 
     /// Cap the RAM one job may hold while repairing one file. A file whose
     /// preferred path needs more is repaired in bands within the cap; `0`
-    /// forces the zero-RAM ordered path. Defaults to
+    /// repairs with no staging (live-copy/download only). Defaults to
     /// --max-global-mem-budget-bytes when that is given — with only that
     /// global cap set, a banded file can charge up to ~the whole pool and
     /// banded files serialize, so set this to about the global cap / jobs

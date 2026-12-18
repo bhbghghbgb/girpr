@@ -462,7 +462,7 @@ impl RunCtx {
     /// set)` (R6), so the pool alone still caps a job. `None` = unlimited. A
     /// budget is not a refusal either: a file whose preferred tier needs more
     /// is repaired in bands within the cap, producing the same file; `0`
-    /// forces the zero-RAM ordered path.
+    /// repairs with no staging (live-copy/download only).
     pub fn job_mem_budget(&self) -> Option<u64> {
         self.limits.effective_mem_budget_bytes()
     }

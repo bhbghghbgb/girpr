@@ -298,12 +298,13 @@ because a reuse slice that fails its MD5 turns into a download.
 **`--scan` replaces that formula with the path the run will really take.** Per
 file it resolves the mode at plan time — temp when requested or the target is
 not a regular file, discard (delete first, so every chunk downloads), in place
-otherwise — and models the ordered salvage tier with the writer's own
-`salvage_order_refs` liveness. A chunk whose source the chosen direction overwrites
-is counted even if the scan found the source intact. In place uses the ordered
-tier's (larger) figure, which is also the staged tier's and the banded tier's
-over-approximation — a budget-blind upper bound the banded tier realizes at or
-below — because the RAM budget that chooses between the tiers is a runtime decision.
+otherwise — and models the no-staging (B=0) salvage figure with the writer's
+own `salvage_order_refs` liveness. A chunk whose source the chosen direction
+overwrites is counted even if the scan found the source intact. In place
+uses that (larger) figure, which is also the staged tier's and the banded
+tier's over-approximation — a budget-blind upper bound the banded tier
+realizes at or below — because the RAM budget that chooses between the
+tiers is a runtime decision.
 The scan cannot predict an in-place open that fails and falls back to temp; that
 file fetches its correct chunks too, and only the runtime hard stop bounds it.
 With a staging store configured the scan-exact figures additionally
@@ -460,10 +461,11 @@ charges: a job that cannot charge its bytes waits until enough is released by
 jobs that finish, and the wait never demotes it; `0` admits nothing, so every
 job takes its zero-RAM path. `--max-job-mem-budget-bytes <N>` is the per-job
 budget that picks the repair tier: a file whose preferred tier needs more is
-repaired in bands within the cap instead of failing, and `0` forces the
-zero-RAM ordered path; when only the pool is given, the per-job cap defaults
-to it, so a banded file can charge up to ~the whole pool and banded files
-serialize — set the per-job cap to about global/jobs for banded parallelism.
+repaired in bands within the cap instead of failing, and `0` repairs with
+no staging (live-copy/download only); when only the pool is given, the
+per-job cap defaults to it, so a banded file can charge up to ~the whole
+pool and banded files serialize — set the per-job cap to about global/jobs
+for banded parallelism.
 Neither refuses a run or a file, so they are runtime budgets rather than
 refusals. Being manually requested ceilings they still set `limited=1`, and the
 peak held at once is reported as the conditional `SUMMARY peak_mem_budget_bytes=`
