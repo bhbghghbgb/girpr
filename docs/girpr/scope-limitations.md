@@ -301,8 +301,9 @@ not a regular file, discard (delete first, so every chunk downloads), in place
 otherwise — and models the ordered salvage tier with the writer's own
 `salvage_order_refs` liveness. A chunk whose source the chosen direction overwrites
 is counted even if the scan found the source intact. In place uses the ordered
-tier's (larger) figure, which is also the staged tier's over-approximation,
-because the RAM budget that chooses between the tiers is a runtime decision.
+tier's (larger) figure, which is also the staged tier's and the banded tier's
+over-approximation — a budget-blind upper bound the banded tier realizes at or
+below — because the RAM budget that chooses between the tiers is a runtime decision.
 The scan cannot predict an in-place open that fails and falls back to temp; that
 file fetches its correct chunks too, and only the runtime hard stop bounds it.
 With a staging store configured the scan-exact figures additionally
