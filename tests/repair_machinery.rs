@@ -1461,6 +1461,627 @@ async fn a_banded_attempt_interrupted_mid_bands_resumes_with_only_the_clobbered_
 }
 
 // ---------------------------------------------------------------------------
+// D3c — banded at swept caps (phase 3)
+// ---------------------------------------------------------------------------
+//
+// The bounded-tier fixtures at caps 16/64/256, in fixture units: byte-scale
+// analogues of the sim's MiB caps, not MiB fixtures bought for the units.
+// Every cell runs its own cap=0 Ordered baseline in-test and asserts the
+// phase-3 relations against it: the file is byte-exact, retained (reused)
+// chunks never drop below the baseline, the planned peak stays within the
+// cap, and no retained chunk id is ever fetched. Seek counts are **not**
+// asserted — the harness has no seek counter; `RESULTS.md` §4 and
+// `RESULTS-2.md` §§1,3,8 carry the seek claims.
+
+/// `n` chunks shifted **down** one place, the last position filled by a
+/// chunk with no local source.
+///
+/// [`shift_down`] at `n` places: the `n - 1` sourceful chunks are the
+/// payload, so at 64 bytes a fixture from `n = 6` (320 bytes) up stays
+/// over every swept cap (16/64/256).
+fn shift_down_n(n: usize, size: usize) -> FixtureSpec {
+    let old: Vec<ChunkSpec> = (0..n)
+        .map(|i| chunk(&format!("old_{i}"), 0x41 + i as u8, size, (i * size) as i64))
+        .collect();
+    let mut new: Vec<ChunkSpec> = (1..n)
+        .map(|j| {
+            chunk(
+                &format!("new_{j}"),
+                0x41 + j as u8,
+                size,
+                ((j - 1) * size) as i64,
+            )
+        })
+        .collect();
+    new.push(chunk("new_src", 0x7e, size, ((n - 1) * size) as i64));
+    FixtureSpec::new(vec![FileSpec::new("game/shift.dat", new)])
+        .with_old(vec![FileSpec::new("game/shift.dat", old.clone())])
+        .with_disk("game/shift.dat", lay_out(&old))
+}
+
+/// `n` chunks shifted **up** one place, the first position filled by a
+/// chunk with no local source. The mirror of [`shift_down_n`].
+fn shift_up_n(n: usize, size: usize) -> FixtureSpec {
+    let old: Vec<ChunkSpec> = (0..n)
+        .map(|i| chunk(&format!("old_{i}"), 0x41 + i as u8, size, (i * size) as i64))
+        .collect();
+    let mut new = vec![chunk("new_src", 0x7e, size, 0)];
+    for j in 0..(n - 1) {
+        new.push(chunk(
+            &format!("new_{j}"),
+            0x41 + j as u8,
+            size,
+            ((j + 1) * size) as i64,
+        ));
+    }
+    FixtureSpec::new(vec![FileSpec::new("game/shift.dat", new)])
+        .with_old(vec![FileSpec::new("game/shift.dat", old.clone())])
+        .with_disk("game/shift.dat", lay_out(&old))
+}
+
+/// `pairs` disjoint **swaps** of neighbouring chunks: [`swapped`] grown to
+/// a payload (every chunk sourceful) that stays over the swept caps.
+fn swap_pairs(pairs: usize, size: usize) -> FixtureSpec {
+    let total = pairs * 2;
+    let old: Vec<ChunkSpec> = (0..total)
+        .map(|i| chunk(&format!("old_{i}"), 0x41 + i as u8, size, (i * size) as i64))
+        .collect();
+    let new: Vec<ChunkSpec> = (0..total)
+        .map(|j| {
+            let src = if j % 2 == 0 { j + 1 } else { j - 1 };
+            chunk(
+                &format!("new_{src}"),
+                0x41 + src as u8,
+                size,
+                (j * size) as i64,
+            )
+        })
+        .collect();
+    FixtureSpec::new(vec![FileSpec::new("game/swaps.dat", new)])
+        .with_old(vec![FileSpec::new("game/swaps.dat", old.clone())])
+        .with_disk("game/swaps.dat", lay_out(&old))
+}
+
+/// A **ring rotation** `A B C ... -> B C ... A`: every chunk is sourceful,
+/// and the first band would overwrite the last chunk's source, so the
+/// planner precaptures it whenever the budget can hold it.
+fn rotation(n: usize, size: usize) -> FixtureSpec {
+    let old: Vec<ChunkSpec> = (0..n)
+        .map(|i| chunk(&format!("old_{i}"), 0x41 + i as u8, size, (i * size) as i64))
+        .collect();
+    let new: Vec<ChunkSpec> = (0..n)
+        .map(|j| {
+            let src = (j + 1) % n;
+            chunk(
+                &format!("new_{src}"),
+                0x41 + src as u8,
+                size,
+                (j * size) as i64,
+            )
+        })
+        .collect();
+    FixtureSpec::new(vec![FileSpec::new("game/rotation.dat", new)])
+        .with_old(vec![FileSpec::new("game/rotation.dat", old.clone())])
+        .with_disk("game/rotation.dat", lay_out(&old))
+}
+
+/// One swept-cap run over a fresh rig: the run's figures, its sorted fetch
+/// set, and the bytes left on disk.
+struct CellOutcome {
+    run: LibRun,
+    hits: Vec<String>,
+    bytes: Vec<u8>,
+}
+
+async fn run_at_cap(spec: &FixtureSpec, cap: u64) -> CellOutcome {
+    let rig = Rig::start(spec).await;
+    rig.at_local_version();
+    let cap_arg = cap.to_string();
+    let run = rig.run_lib(&["--max-job-mem-budget-bytes", &cap_arg]).await;
+    let mut hits = rig.mock.chunk_hits();
+    hits.sort();
+    let bytes = rig.read(&spec.new[0].rel);
+    CellOutcome { run, hits, bytes }
+}
+
+/// The relations every over-cap banded cell must keep against its fixture's
+/// in-test cap=0 baseline: byte-exact file, banded dispatch, planned peak
+/// within the cap, and retained chunks at or above the baseline. The exact
+/// per-cell figures (peak, bands, fetch set) are asserted by each case.
+fn assert_banded_within_cap(
+    label: &str,
+    cap: u64,
+    cell: &CellOutcome,
+    want: &[u8],
+    baseline_reused: u64,
+) {
+    assert_eq!(cell.run.code, 0, "{label} cap={cap}: {}", cell.run.stdout);
+    assert_eq!(
+        cell.bytes, want,
+        "{label} cap={cap}: the file is byte-exact"
+    );
+    assert_eq!(
+        (
+            cell.run.diag.chunk_staged_files,
+            cell.run.diag.chunk_banded_files
+        ),
+        (0, 1),
+        "{label} cap={cap}: over the cap the file dispatched Banded, not Staged"
+    );
+    assert!(
+        cell.run.peak_mem_budget <= cap,
+        "{label} cap={cap}: planned peak {} stays within the cap",
+        cell.run.peak_mem_budget
+    );
+    assert!(
+        cell.run.diag.chunks_reused.unwrap_or(0) >= baseline_reused,
+        "{label} cap={cap}: retained {:?} must not drop below the Ordered baseline {baseline_reused}",
+        cell.run.diag.chunks_reused
+    );
+}
+
+/// The cap=0 baseline every swept cell is measured against: the ordered
+/// tier increments neither tier counter and charges no peak. Returns the
+/// baseline's retained (reused) chunk count.
+fn assert_ordered_baseline(label: &str, cell: &CellOutcome, want: &[u8]) -> u64 {
+    assert_eq!(cell.run.code, 0, "{label} cap=0: {}", cell.run.stdout);
+    assert_eq!(cell.bytes, want, "{label} cap=0: the file is byte-exact");
+    assert_eq!(
+        (
+            cell.run.diag.chunk_staged_files,
+            cell.run.diag.chunk_banded_files
+        ),
+        (0, 0),
+        "{label} cap=0: the zero mode is Ordered, neither tier counter moves"
+    );
+    assert_eq!(
+        cell.run.peak_mem_budget, 0,
+        "{label} cap=0: nothing is charged"
+    );
+    cell.run.diag.chunks_reused.unwrap_or(0)
+}
+
+/// The retained **bytes** of a fixture whose every chunk is bad (so a chunk
+/// is retained exactly when its id was never fetched), for the mixed-size
+/// cells where a chunk count cannot stand in for bytes.
+fn retained_bytes(spec: &FixtureSpec, hits: &[String]) -> u64 {
+    spec.new[0]
+        .chunks
+        .iter()
+        .filter(|c| !hits.contains(&c.id))
+        .map(|c| c.payload.len() as u64)
+        .sum()
+}
+
+/// Shifted **both ways** at swept caps: the direction the planner picks is
+/// the one that keeps every source (ascending down, descending up), and
+/// retention matches the Ordered baseline at every cap — at 16 the chunks
+/// ride live-copy-shaped (peak 0), at 64 band-captured one to a band, at
+/// 256 in two balanced bands. The fetch set is exactly the source-less
+/// chunk, so no retained id is ever hit.
+#[tokio::test]
+async fn banded_shift_directions_retain_at_least_the_ordered_baseline_at_swept_caps() {
+    for (label, spec, ascending) in [
+        ("shift down", shift_down_n(8, 64), true),
+        ("shift up", shift_up_n(8, 64), false),
+    ] {
+        let want = lay_out(&spec.new[0].chunks);
+        let baseline = run_at_cap(&spec, 0).await;
+        let baseline_reused = assert_ordered_baseline(label, &baseline, &want);
+        assert_eq!(
+            baseline_reused, 7,
+            "{label} cap=0: seven sourceful chunks kept"
+        );
+        assert_eq!(
+            baseline.run.diag.chunks_downloaded,
+            Some(1),
+            "{label} cap=0"
+        );
+        assert_eq!(baseline.hits, ["new_src"], "{label} cap=0");
+        assert_eq!(
+            baseline.run.diag.ascending,
+            Some(ascending),
+            "{label} cap=0"
+        );
+
+        for (cap, peak) in [(16u64, 0u64), (64, 64), (256, 256)] {
+            let cell = run_at_cap(&spec, cap).await;
+            assert_banded_within_cap(label, cap, &cell, &want, baseline_reused);
+            assert_eq!(
+                cell.run.peak_mem_budget, peak,
+                "{label} cap={cap}: planned peak"
+            );
+            assert_eq!(
+                cell.run.diag.ascending,
+                Some(ascending),
+                "{label} cap={cap}"
+            );
+            assert_eq!(
+                cell.run.diag.chunks_reused,
+                Some(baseline_reused),
+                "{label} cap={cap}: every sourceful chunk retained"
+            );
+            assert_eq!(
+                cell.run.diag.chunks_downloaded,
+                Some(1),
+                "{label} cap={cap}"
+            );
+            assert_eq!(
+                cell.hits,
+                ["new_src"],
+                "{label} cap={cap}: only the source-less chunk is fetched; \
+                 the seven retained ids are never hit"
+            );
+        }
+    }
+}
+
+/// **Swaps** at swept caps: precapture rescues what the write order would
+/// clobber, and retention grows with the cap — at 16 a precaptured chunk
+/// cannot fit, so the cell keeps exactly the Ordered baseline; at 64 one
+/// precapture fits and one swap pair is rescued whole; at 256 every pair
+/// is rescued and nothing downloads.
+#[tokio::test]
+async fn banded_swap_precapture_rescue_retains_at_least_the_ordered_baseline_at_swept_caps() {
+    let spec = swap_pairs(3, 64);
+    let want = lay_out(&spec.new[0].chunks);
+    let baseline = run_at_cap(&spec, 0).await;
+    let baseline_reused = assert_ordered_baseline("swaps", &baseline, &want);
+    assert_eq!(
+        baseline_reused, 3,
+        "swaps cap=0: one chunk per pair survives"
+    );
+    assert_eq!(baseline.run.diag.chunks_downloaded, Some(3), "swaps cap=0");
+    assert_eq!(baseline.hits, ["new_0", "new_2", "new_4"], "swaps cap=0");
+
+    // (cap, planned peak, bands, precaptured bytes, reused, downloaded, salvaged)
+    let cells: [(u64, u64, u64, u64, u64, u64, u64, &[&str]); 3] = [
+        (16, 0, 6, 0, 3, 3, 3, &["new_0", "new_2", "new_4"]),
+        (64, 64, 6, 64, 4, 2, 4, &["new_2", "new_4"]),
+        (256, 256, 2, 64, 6, 0, 6, &[]),
+    ];
+    for (cap, peak, bands, precap, reused, downloaded, salvaged, hits) in cells {
+        let cell = run_at_cap(&spec, cap).await;
+        assert_banded_within_cap("swaps", cap, &cell, &want, baseline_reused);
+        assert_eq!(
+            cell.run.peak_mem_budget, peak,
+            "swaps cap={cap}: planned peak"
+        );
+        assert_eq!(cell.run.diag.chunk_banded_bands, bands, "swaps cap={cap}");
+        assert_eq!(
+            cell.run.diag.chunk_banded_precaptured_bytes, precap,
+            "swaps cap={cap}"
+        );
+        assert_eq!(cell.run.diag.chunks_reused, Some(reused), "swaps cap={cap}");
+        assert_eq!(
+            cell.run.diag.chunks_downloaded,
+            Some(downloaded),
+            "swaps cap={cap}"
+        );
+        assert_eq!(cell.run.diag.salvaged, Some(salvaged), "swaps cap={cap}");
+        assert_eq!(cell.run.diag.salvaged_of, Some(6), "swaps cap={cap}");
+        let want_hits: Vec<String> = hits.iter().map(|s| s.to_string()).collect();
+        assert_eq!(
+            cell.hits, want_hits,
+            "swaps cap={cap}: the fetch set is exactly the unrescued chunks"
+        );
+    }
+}
+
+/// Just over the cap, the **balanced** split peaks strictly below it.
+///
+/// Five 64-byte sourceful chunks (payload 320) at cap 256 need two bands.
+/// A greedy fill-to-cap first band would peak at the whole cap (256); the
+/// balanced split charges 192 — the end-to-end form of the planner's
+/// `banded_balanced_peak_is_below_greedy_peak_just_over_cap` (24 bytes at a
+/// 20-byte cap peaking at 12), and `RESULTS-2.md` §8B's balanced-peak
+/// relation at fixture scale.
+#[tokio::test]
+async fn banded_just_over_cap_balanced_peak_is_strictly_below_the_cap() {
+    let spec = shift_down_n(6, 64);
+    let want = lay_out(&spec.new[0].chunks);
+    let baseline = run_at_cap(&spec, 0).await;
+    let baseline_reused = assert_ordered_baseline("balanced", &baseline, &want);
+    assert_eq!(baseline_reused, 5, "balanced cap=0");
+
+    let cell = run_at_cap(&spec, 256).await;
+    assert_banded_within_cap("balanced", 256, &cell, &want, baseline_reused);
+    assert_eq!(
+        cell.run.diag.chunk_banded_bands, 2,
+        "balanced: two bands at cap 256"
+    );
+    assert_eq!(cell.run.peak_mem_budget, 192, "balanced: the planned peak");
+    assert!(
+        cell.run.peak_mem_budget < 256,
+        "balanced: peak {} is strictly below the cap, not a fill-to-cap 256",
+        cell.run.peak_mem_budget
+    );
+    assert_eq!(cell.run.diag.chunks_reused, Some(5), "balanced");
+    assert_eq!(cell.run.diag.chunks_downloaded, Some(1), "balanced");
+    assert_eq!(
+        cell.hits,
+        ["new_src"],
+        "balanced: no retained id is fetched"
+    );
+}
+
+/// A **sub-chunk** cap — below every chunk — is LiveCopy-shaped: nothing
+/// can be captured or precaptured, the planned peak is 0, and retention is
+/// **exactly** the Ordered baseline at every swept cap.
+#[tokio::test]
+async fn banded_sub_chunk_cap_retains_exactly_the_ordered_baseline() {
+    let spec = shift_down_n(3, 512);
+    let want = lay_out(&spec.new[0].chunks);
+    let baseline = run_at_cap(&spec, 0).await;
+    let baseline_reused = assert_ordered_baseline("sub-chunk", &baseline, &want);
+    assert_eq!(baseline_reused, 2, "sub-chunk cap=0");
+    assert_eq!(baseline.hits, ["new_src"], "sub-chunk cap=0");
+
+    for cap in [16u64, 64, 256] {
+        let cell = run_at_cap(&spec, cap).await;
+        assert_banded_within_cap("sub-chunk", cap, &cell, &want, baseline_reused);
+        assert_eq!(
+            cell.run.peak_mem_budget, 0,
+            "sub-chunk cap={cap}: every chunk rides live, nothing is held"
+        );
+        assert_eq!(
+            cell.run.diag.chunks_reused,
+            Some(baseline_reused),
+            "sub-chunk cap={cap}: retained equals the baseline exactly"
+        );
+        assert_eq!(
+            cell.run.diag.chunks_downloaded,
+            Some(1),
+            "sub-chunk cap={cap}"
+        );
+        assert_eq!(cell.hits, ["new_src"], "sub-chunk cap={cap}");
+    }
+}
+
+/// **Mixed sizes** never retain less than Ordered (`RESULTS-2.md` §8C):
+/// unequal chunks all larger than the cap keep the baseline's retained
+/// bytes, and a small swap pair beside a large one is rescued whole once
+/// the cap can capture it — retained bytes strictly above the baseline,
+/// with only the large pair's clobbered chunk left to download.
+#[tokio::test]
+async fn banded_mixed_size_chunks_never_retain_less_than_the_ordered_baseline() {
+    // Every chunk larger than 256, sizes unequal: the sub-chunk shape with
+    // mixed geometry.
+    let uneven = {
+        let old = vec![
+            chunk("old_0", 0x41, 300, 0),
+            chunk("old_1", 0x42, 400, 300),
+            chunk("old_2", 0x43, 500, 700),
+        ];
+        let new = vec![
+            chunk("new_1", 0x42, 400, 0),
+            chunk("new_2", 0x43, 500, 400),
+            chunk("new_src", 0x7e, 300, 900),
+        ];
+        FixtureSpec::new(vec![FileSpec::new("game/shift.dat", new)])
+            .with_old(vec![FileSpec::new("game/shift.dat", old.clone())])
+            .with_disk("game/shift.dat", lay_out(&old))
+    };
+    let want = lay_out(&uneven.new[0].chunks);
+    let baseline = run_at_cap(&uneven, 0).await;
+    let baseline_reused = assert_ordered_baseline("uneven", &baseline, &want);
+    let baseline_bytes = retained_bytes(&uneven, &baseline.hits);
+    assert_eq!(baseline_bytes, 900, "uneven cap=0: 400 + 500 retained");
+
+    let cell = run_at_cap(&uneven, 256).await;
+    assert_banded_within_cap("uneven", 256, &cell, &want, baseline_reused);
+    assert_eq!(cell.run.peak_mem_budget, 0, "uneven cap=256: all live");
+    assert!(
+        retained_bytes(&uneven, &cell.hits) >= baseline_bytes,
+        "uneven cap=256: retained bytes {} must not drop below {baseline_bytes}",
+        retained_bytes(&uneven, &cell.hits)
+    );
+    assert_eq!(cell.hits, ["new_src"], "uneven cap=256");
+
+    // A 32-byte swap pair beside a 512-byte swap pair.
+    let mixed = {
+        let old = vec![
+            chunk("old_s0", 0x41, 32, 0),
+            chunk("old_s1", 0x42, 32, 32),
+            chunk("old_l0", 0x43, 512, 64),
+            chunk("old_l1", 0x44, 512, 576),
+        ];
+        let new = vec![
+            chunk("new_s1", 0x42, 32, 0),
+            chunk("new_s0", 0x41, 32, 32),
+            chunk("new_l1", 0x44, 512, 64),
+            chunk("new_l0", 0x43, 512, 576),
+        ];
+        FixtureSpec::new(vec![FileSpec::new("game/swaps.dat", new)])
+            .with_old(vec![FileSpec::new("game/swaps.dat", old.clone())])
+            .with_disk("game/swaps.dat", lay_out(&old))
+    };
+    let want = lay_out(&mixed.new[0].chunks);
+    let baseline = run_at_cap(&mixed, 0).await;
+    let baseline_reused = assert_ordered_baseline("mixed", &baseline, &want);
+    let baseline_bytes = retained_bytes(&mixed, &baseline.hits);
+    assert_eq!(baseline_bytes, 544, "mixed cap=0: 32 + 512 retained");
+    assert_eq!(baseline.hits, ["new_l0", "new_s0"], "mixed cap=0");
+
+    // (cap, planned peak, reused, downloaded, fetch set)
+    let cells: [(u64, u64, u64, u64, &[&str]); 3] = [
+        (16, 0, 2, 2, &["new_l0", "new_s0"]),
+        (64, 64, 3, 1, &["new_l0"]),
+        (256, 64, 3, 1, &["new_l0"]),
+    ];
+    for (cap, peak, reused, downloaded, hits) in cells {
+        let cell = run_at_cap(&mixed, cap).await;
+        assert_banded_within_cap("mixed", cap, &cell, &want, baseline_reused);
+        assert_eq!(
+            cell.run.peak_mem_budget, peak,
+            "mixed cap={cap}: planned peak"
+        );
+        assert_eq!(cell.run.diag.chunks_reused, Some(reused), "mixed cap={cap}");
+        assert_eq!(
+            cell.run.diag.chunks_downloaded,
+            Some(downloaded),
+            "mixed cap={cap}"
+        );
+        assert!(
+            retained_bytes(&mixed, &cell.hits) >= baseline_bytes,
+            "mixed cap={cap}: retained bytes {} must not drop below {baseline_bytes}",
+            retained_bytes(&mixed, &cell.hits)
+        );
+        // `run_at_cap` sorts its hits and every expected set here is sorted.
+        let want_hits: Vec<String> = hits.iter().map(|s| s.to_string()).collect();
+        assert_eq!(cell.hits, want_hits, "mixed cap={cap}: the exact fetch set");
+    }
+}
+
+/// One interrupted banded attempt, then its resume: the first attempt lands
+/// exactly `partial` and fetches nothing (every write so far is
+/// precaptured, band-captured or live), and the resume completes the file
+/// downloading exactly `resume_hits` — the chunks whose sources the landed
+/// bands clobbered before they could be captured.
+async fn assert_banded_resume(
+    label: &str,
+    spec: &FixtureSpec,
+    cap: u64,
+    ceiling: u64,
+    partial: &[u8],
+    resume_hits: &[&str],
+    salvaged: u64,
+    bands: u64,
+    reused: u64,
+    downloaded: u64,
+) {
+    let rel = &spec.new[0].rel;
+    let want = lay_out(&spec.new[0].chunks);
+    let rig = Rig::start(spec).await;
+    rig.at_local_version();
+    let cap_arg = cap.to_string();
+    let ceiling_arg = ceiling.to_string();
+
+    let first = rig
+        .run_lib(&[
+            "--max-job-mem-budget-bytes",
+            &cap_arg,
+            "--max-write-bytes",
+            &ceiling_arg,
+        ])
+        .await;
+    assert_eq!(
+        first.code,
+        RunExit::Limit.code(),
+        "{label}: {}\n{}",
+        first.stdout,
+        first.stderr
+    );
+    assert_eq!(
+        first.word("summary", "stopped"),
+        "--max-write-bytes",
+        "{label}"
+    );
+    assert_eq!(
+        (first.diag.chunk_staged_files, first.diag.chunk_banded_files),
+        (0, 1),
+        "{label}: the interrupted attempt dispatched Banded"
+    );
+    assert!(
+        first.peak_mem_budget <= cap,
+        "{label}: interrupted planned peak {} stays within the cap {cap}",
+        first.peak_mem_budget
+    );
+    assert!(
+        rig.mock.chunk_hits().is_empty(),
+        "{label}: the interrupted attempt fetched nothing before the stop: {:?}",
+        rig.mock.chunk_hits()
+    );
+    assert_eq!(
+        rig.read(rel),
+        partial,
+        "{label}: only the landed bands are on disk"
+    );
+
+    let second = rig.run_lib(&["--max-job-mem-budget-bytes", &cap_arg]).await;
+    assert_eq!(
+        second.code, 0,
+        "{label} resume: {}\n{}",
+        second.stdout, second.stderr
+    );
+    assert_eq!(
+        rig.read(rel),
+        want,
+        "{label} resume: the file is byte-exact"
+    );
+    let want_hits: Vec<String> = resume_hits.iter().map(|s| s.to_string()).collect();
+    assert_eq!(
+        rig.mock.chunk_hits(),
+        want_hits,
+        "{label} resume: exactly the clobbered set downloads \
+         (the first attempt fetched nothing, so the whole log is the resume's)"
+    );
+    assert_eq!(
+        (
+            second.diag.chunk_staged_files,
+            second.diag.chunk_banded_files
+        ),
+        (0, 1),
+        "{label} resume: the resumed attempt dispatched Banded again"
+    );
+    assert!(
+        second.peak_mem_budget <= cap,
+        "{label} resume: planned peak {} stays within the cap {cap}",
+        second.peak_mem_budget
+    );
+    assert_eq!(second.diag.chunk_banded_bands, bands, "{label} resume");
+    assert_eq!(second.diag.salvaged, Some(salvaged), "{label} resume");
+    assert_eq!(second.diag.salvaged_of, Some(salvaged), "{label} resume");
+    assert_eq!(second.diag.chunks_reused, Some(reused), "{label} resume");
+    assert_eq!(
+        second.diag.chunks_downloaded,
+        Some(downloaded),
+        "{label} resume"
+    );
+}
+
+/// An attempt interrupted **after several bands**, then resumed —
+/// [`a_banded_attempt_interrupted_mid_bands_resumes_with_only_the_clobbered_download`]
+/// grown past the first band. At a 64-byte cap, each band lands one chunk:
+/// after two bands of the ring rotation the `A` chunk's
+/// source is clobbered bytes the precapture died with, so the resume
+/// downloads exactly `new_0`; after two bands of a double swap the
+/// precaptured chunk has already landed, the clobbered set is empty, and
+/// the resume downloads nothing.
+#[tokio::test]
+async fn banded_interrupted_after_several_bands_resumes_with_only_the_clobbered_download() {
+    let partial = |fills: &[u8]| -> Vec<u8> { fills.iter().flat_map(|f| vec![*f; 64]).collect() };
+
+    assert_banded_resume(
+        "rotation after two bands",
+        &rotation(6, 64),
+        64,
+        128,
+        &partial(&[0x42, 0x43, 0x43, 0x44, 0x45, 0x46]),
+        &["new_0"],
+        3,
+        4,
+        3,
+        1,
+    )
+    .await;
+
+    assert_banded_resume(
+        "double swap after two bands",
+        &swap_pairs(2, 64),
+        64,
+        128,
+        &partial(&[0x42, 0x41, 0x43, 0x44]),
+        &[],
+        2,
+        2,
+        2,
+        0,
+    )
+    .await;
+}
+
+// ---------------------------------------------------------------------------
 // D4 — the direction
 // ---------------------------------------------------------------------------
 
