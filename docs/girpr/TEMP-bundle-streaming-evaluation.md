@@ -408,15 +408,15 @@ P9/P10 deferred:
 - **Patch/chunk rung interaction (P9).** Read the ladder as
   **Patch before Chunk**: the patch rungs demote internally (RAM
   journal → disk journal), and the chunk rungs demote internally
-  (Staged → Ordered today; the bounded/banded tier is a separate
-  chunk track, `TEMP-chunk-banded-tier.md`). The disk-journal rung
+  (Staged (`payload ≤ cap`) → Banded (over cap, `cap > 0`) →
+  Ordered (`cap == 0` only)). The disk-journal rung
   is **patch-only** and is not granted by `--repair-mode`: it
   exists only under an explicit patch-journal disk allowance
   (`--max-patch-journal-bytes <N>`, proposed), orthogonal to
   `auto`/`inplace` — no allowance ⇒ no disk journal in either
   mode, allowance ⇒ disk journal capped at N per file (`temp` is
   out: disjoint tmp patch, no journal — INP D2 settled). Chunk
-  Staged disk-spill is **not** a consumer of this allowance
+  (Staged/Banded) disk-spill is **not** a consumer of this allowance
   (rejected for chunk, banded doc §E). Cap/gate/PLAN wiring
   revisit at patch integration.
 - **Retained memory (P10).** Whether retained bundle memory
