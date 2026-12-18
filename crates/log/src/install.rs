@@ -470,7 +470,7 @@ fn auto_console_writer() -> Mutex<anstream::AutoStream<std::io::Stderr>> {
 /// install. What differs between programs is policy, and it all arrives
 /// through `spec`: the warning prefix and wording, the extra directives,
 /// the file format, and whether an unopened file is cleared from the plan.
-/// The console is stderr through [`auto_console_writer`]'s adapting stream;
+/// The console is stderr through `auto_console_writer`'s adapting stream;
 /// no program chooses colouring. Two steps stay with the caller. The guard
 /// is returned in [`InstalledLog`] because how long it lives is each
 /// program's own: the repair binary registers an accepted install's guard

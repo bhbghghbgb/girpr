@@ -228,7 +228,7 @@ const MAX_MANIFEST_COMPRESSED: u64 = 64 << 20;
 /// whatever the caller declared; the per-chunk declared sizes remain the
 /// tighter, usual bound once a chunk is under them.
 ///
-/// Sized from measurement, in the same spirit as [`MAX_MANIFEST_BYTES`]: the
+/// Sized from measurement, in the same spirit as `MAX_MANIFEST_BYTES`: the
 /// largest measured chunk is 3,689,476 compressed bytes (the reference
 /// captures of builds 7.0.0 and 7.1.0), and sampled decompressed chunks run to
 /// 1,626,019 bytes. Sixty-four MiB sits well over an order of magnitude above
@@ -1078,7 +1078,7 @@ pub struct RawFileFetch<'a, W: Write + Seek + Send> {
 /// Stream one raw body from `base` + `id` into the sink, verbatim.
 ///
 /// The bounded-body discipline is the chunk path's: the header wait and
-/// every body piece run under production [`BodyDeadlines`] scaled from
+/// every body piece run under production `BodyDeadlines` scaled from
 /// `max_bytes`, a body crossing the cap is refused at the piece that
 /// crossed it (the piece counts in `consumed` first, as on the chunk
 /// path), and transport failures retry under the shared attempt budget
@@ -1489,7 +1489,7 @@ where
 /// `compressed_bytes` in the result is the bytes read from the file — the
 /// quantity the caller reports as staged bytes. A truncated frame is an
 /// error via `Decoder::finish`, the same `UnexpectedEof` discipline as
-/// [`stream_body_with_context_tapped`], whose loop this mirrors piece for
+/// `stream_body_with_context_tapped`, whose loop this mirrors piece for
 /// piece (see the cross-reference there): deadlines apply only there, file
 /// reads only here, the decoder/digest discipline is one and the same. The
 /// pooled context is handed back on every path, success or failure.

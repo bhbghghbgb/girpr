@@ -31,7 +31,7 @@
 //!   null handling is on the scenario parameter, not the entry list);
 //! - a chunk build with no manifests at all is an error, while a patch
 //!   build with none is an empty success;
-//! - selected entries are deduplicated by [`ManifestIdentity`], first
+//! - selected entries are deduplicated by `ManifestIdentity`, first
 //!   occurrence winning (upstream has no such dedup; it is harmless).
 //!
 //! The fallback heuristic is today's rule kept verbatim: drop ignores

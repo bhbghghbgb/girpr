@@ -1532,8 +1532,10 @@ mod tests {
         wait_for_waiters(&gate, 1);
         held.settle(30);
         assert_eq!(held.bytes(), 30);
-        assert_eq!(gate.held(), 90, "30 held plus the 60 the waiter takes");
+        // The waiter's send happens after its admission, so receiving it
+        // proves the 60 is in `held` before the total is asserted.
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), 60);
+        assert_eq!(gate.held(), 90, "30 held plus the 60 the waiter takes");
         // Never grows:
         held.settle(80);
         assert_eq!(held.bytes(), 30, "settle never increases the hold");

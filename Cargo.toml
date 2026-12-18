@@ -62,7 +62,7 @@ assert_cmd = "2.2.2"
 axum = { version = "0.8.9", default-features = false }
 base64 = "0.23.1"
 bitflags = "=2.13.2"
-brotli = "9.1.5"
+brotli = "9.1.6"
 bytes = "1.12.2"
 chrono = "0.4.46"
 clap = "4.6.10"
@@ -109,8 +109,8 @@ tokio = { version = "1.54.2", default-features = false }
 # Std only (the crate's defaults are `std` plus `attributes`): the attribute
 # macro is used only by the girsync crates, which opt into `attributes`
 # themselves, so product builds do not compile `tracing-attributes`.
-tracing = { version = "0.1.44", default-features = false, features = ["std"] }
-tracing-subscriber = "0.3.23"
+tracing = { version = "0.1.45", default-features = false, features = ["std"] }
+tracing-subscriber = "0.3.24"
 url = "2.5.9"
 walkdir = "3.1.1"
 winapi-util = "0.1.11"
