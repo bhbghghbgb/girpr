@@ -1,0 +1,1210 @@
+{
+ "pairs": {
+  "7.2-to-7.3": {
+   "undercap64": {
+    "staged": {
+     "n": 425,
+     "payload": 8189924966,
+     "retained": 8189924966,
+     "wire": 3151513612,
+     "seeks": 1102,
+     "seek_dist": 13838060713,
+     "alternations": 425,
+     "bands": 425,
+     "pre_bytes": 0,
+     "peak_max": 65920154,
+     "peak_dist": {
+      "count": 425,
+      "min": 177217,
+      "p50": 18164758,
+      "p90": 35981303,
+      "p99": 45414966,
+      "max": 65920154,
+      "sum": 8189924966
+     }
+    },
+    "banded": {
+     "n": 425,
+     "payload": 8189924966,
+     "retained": 8189924966,
+     "wire": 3151513612,
+     "seeks": 1105,
+     "seek_dist": 13809558693,
+     "alternations": 425,
+     "bands": 425,
+     "pre_bytes": 0,
+     "peak_max": 65920154,
+     "peak_dist": {
+      "count": 425,
+      "min": 177217,
+      "p50": 18164758,
+      "p90": 35981303,
+      "p99": 45414966,
+      "max": 65920154,
+      "sum": 8189924966
+     }
+    }
+   },
+   "balanced": {
+    "64": {
+     "greedy": {
+      "n": 103,
+      "payload": 16914439632,
+      "retained": 16914439632,
+      "wire": 3972918144,
+      "seeks": 2003,
+      "seek_dist": 17670659059,
+      "alternations": 537,
+      "bands": 320,
+      "pre_bytes": 6902299,
+      "peak_max": 67108022,
+      "peak_dist": {
+       "count": 103,
+       "min": 65136737,
+       "p50": 66667311,
+       "p90": 67027061,
+       "p99": 67096359,
+       "max": 67108022,
+       "sum": 6860065956
+      }
+     },
+     "balanced": {
+      "n": 103,
+      "payload": 16914439632,
+      "retained": 16914439632,
+      "wire": 3972918144,
+      "seeks": 2007,
+      "seek_dist": 20889544833,
+      "alternations": 543,
+      "bands": 318,
+      "pre_bytes": 595722,
+      "peak_max": 66989226,
+      "peak_dist": {
+       "count": 103,
+       "min": 34451294,
+       "p50": 51917003,
+       "p90": 63569447,
+       "p99": 66772164,
+       "max": 66989226,
+       "sum": 5316386070
+      }
+     }
+    },
+    "256": {
+     "greedy": {
+      "n": 14,
+      "payload": 4872724609,
+      "retained": 4872724609,
+      "wire": 257994732,
+      "seeks": 56,
+      "seek_dist": 1440505070,
+      "alternations": 42,
+      "bands": 28,
+      "pre_bytes": 0,
+      "peak_max": 268385868,
+      "peak_dist": {
+       "count": 14,
+       "min": 266992845,
+       "p50": 267841908,
+       "p90": 268370080,
+       "p99": 268385868,
+       "max": 268385868,
+       "sum": 3748956860
+      }
+     },
+     "balanced": {
+      "n": 14,
+      "payload": 4872724609,
+      "retained": 4872724609,
+      "wire": 257994732,
+      "seeks": 56,
+      "seek_dist": 2787683192,
+      "alternations": 42,
+      "bands": 28,
+      "pre_bytes": 0,
+      "peak_max": 210197179,
+      "peak_dist": {
+       "count": 14,
+       "min": 147458453,
+       "p50": 175599211,
+       "p90": 197130822,
+       "p99": 210197179,
+       "max": 210197179,
+       "sum": 2447462541
+      }
+     }
+    }
+   },
+   "smallcap_kib": {
+    "256": {
+     "banded": {
+      "n": 526,
+      "payload": 25103937878,
+      "retained": 25094685328,
+      "wire": 7130200878,
+      "seeks": 43477,
+      "seek_dist": 151708229425,
+      "alternations": 43476,
+      "bands": 24575,
+      "pre_bytes": 0,
+      "peak_max": 259649,
+      "peak_dist": {
+       "count": 526,
+       "min": 0,
+       "p50": 0,
+       "p90": 131478,
+       "p99": 247422,
+       "max": 259649,
+       "sum": 14027714
+      }
+     },
+     "ordered": {
+      "n": 526,
+      "payload": 25103937878,
+      "retained": 25094685328,
+      "wire": 7130200878,
+      "seeks": 43487,
+      "seek_dist": 151708874332,
+      "alternations": 43486,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0,
+      "peak_dist": {
+       "count": 526,
+       "min": 0,
+       "p50": 0,
+       "p90": 0,
+       "p99": 0,
+       "max": 0,
+       "sum": 0
+      }
+     }
+    },
+    "512": {
+     "banded": {
+      "n": 524,
+      "payload": 25103125441,
+      "retained": 25093872891,
+      "wire": 7128085299,
+      "seeks": 43436,
+      "seek_dist": 152557022741,
+      "alternations": 43435,
+      "bands": 24152,
+      "pre_bytes": 0,
+      "peak_max": 524168,
+      "peak_dist": {
+       "count": 524,
+       "min": 0,
+       "p50": 417661,
+       "p90": 514115,
+       "p99": 522030,
+       "max": 524168,
+       "sum": 173677253
+      }
+     },
+     "ordered": {
+      "n": 524,
+      "payload": 25103125441,
+      "retained": 25093872891,
+      "wire": 7128085299,
+      "seeks": 43483,
+      "seek_dist": 151700351701,
+      "alternations": 43482,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0,
+      "peak_dist": {
+       "count": 524,
+       "min": 0,
+       "p50": 0,
+       "p90": 0,
+       "p99": 0,
+       "max": 0,
+       "sum": 0
+      }
+     }
+    },
+    "1024": {
+     "banded": {
+      "n": 521,
+      "payload": 25100452132,
+      "retained": 25091199582,
+      "wire": 7108021846,
+      "seeks": 43013,
+      "seek_dist": 152717846313,
+      "alternations": 42984,
+      "bands": 23384,
+      "pre_bytes": 0,
+      "peak_max": 1048213,
+      "peak_dist": {
+       "count": 521,
+       "min": 0,
+       "p50": 940245,
+       "p90": 1037646,
+       "p99": 1047644,
+       "max": 1048213,
+       "sum": 430227200
+      }
+     },
+     "ordered": {
+      "n": 521,
+      "payload": 25100452132,
+      "retained": 25091199582,
+      "wire": 7108021846,
+      "seeks": 43475,
+      "seek_dist": 151696275492,
+      "alternations": 43474,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0,
+      "peak_dist": {
+       "count": 521,
+       "min": 0,
+       "p50": 0,
+       "p90": 0,
+       "p99": 0,
+       "max": 0,
+       "sum": 0
+      }
+     }
+    },
+    "2048": {
+     "banded": {
+      "n": 504,
+      "payload": 25074151037,
+      "retained": 25066142495,
+      "wire": 6977762876,
+      "seeks": 36242,
+      "seek_dist": 134650739994,
+      "alternations": 35840,
+      "bands": 18202,
+      "pre_bytes": 6822703,
+      "peak_max": 2096863,
+      "peak_dist": {
+       "count": 504,
+       "min": 1124509,
+       "p50": 2011349,
+       "p90": 2088568,
+       "p99": 2095822,
+       "max": 2096863,
+       "sum": 976724475
+      }
+     },
+     "ordered": {
+      "n": 504,
+      "payload": 25074151037,
+      "retained": 25064898487,
+      "wire": 6978875511,
+      "seeks": 43417,
+      "seek_dist": 151547559123,
+      "alternations": 43416,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0,
+      "peak_dist": {
+       "count": 504,
+       "min": 0,
+       "p50": 0,
+       "p90": 0,
+       "p99": 0,
+       "max": 0,
+       "sum": 0
+      }
+     }
+    },
+    "4096": {
+     "banded": {
+      "n": 481,
+      "payload": 25005887555,
+      "retained": 25003561806,
+      "wire": 6798349138,
+      "seeks": 15385,
+      "seek_dist": 74909606277,
+      "alternations": 13887,
+      "bands": 7199,
+      "pre_bytes": 4290985,
+      "peak_max": 4194304,
+      "peak_dist": {
+       "count": 481,
+       "min": 2909398,
+       "p50": 4097635,
+       "p90": 4183835,
+       "p99": 4193463,
+       "max": 4194304,
+       "sum": 1931391980
+      }
+     },
+     "ordered": {
+      "n": 481,
+      "payload": 25005887555,
+      "retained": 24996635005,
+      "wire": 6804021138,
+      "seeks": 43279,
+      "seek_dist": 151227654273,
+      "alternations": 43278,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0,
+      "peak_dist": {
+       "count": 481,
+       "min": 0,
+       "p50": 0,
+       "p90": 0,
+       "p99": 0,
+       "max": 0,
+       "sum": 0
+      }
+     }
+    },
+    "16384": {
+     "banded": {
+      "n": 336,
+      "payload": 23489947216,
+      "retained": 23489947216,
+      "wire": 5624780919,
+      "seeks": 4751,
+      "seek_dist": 39502896775,
+      "alternations": 2918,
+      "bands": 1627,
+      "pre_bytes": 17412920,
+      "peak_max": 16776332,
+      "peak_dist": {
+       "count": 336,
+       "min": 15168891,
+       "p50": 16474406,
+       "p90": 16734158,
+       "p99": 16773147,
+       "max": 16776332,
+       "sum": 5494966603
+      }
+     },
+     "ordered": {
+      "n": 336,
+      "payload": 23489947216,
+      "retained": 23480694666,
+      "wire": 5632539708,
+      "seeks": 40581,
+      "seek_dist": 147023708628,
+      "alternations": 40580,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0,
+      "peak_dist": {
+       "count": 336,
+       "min": 0,
+       "p50": 0,
+       "p90": 0,
+       "p99": 0,
+       "max": 0,
+       "sum": 0
+      }
+     }
+    }
+   }
+  },
+  "7.1-to-7.2": {
+   "undercap64": {
+    "staged": {
+     "n": 414,
+     "payload": 7285808743,
+     "retained": 7285808743,
+     "wire": 9210147592,
+     "seeks": 1306,
+     "seek_dist": 23329644163,
+     "alternations": 414,
+     "bands": 414,
+     "pre_bytes": 0,
+     "peak_max": 53426581,
+     "peak_dist": {
+      "count": 414,
+      "min": 220899,
+      "p50": 15198690,
+      "p90": 36018758,
+      "p99": 45177914,
+      "max": 53426581,
+      "sum": 7285808743
+     }
+    },
+    "banded": {
+     "n": 414,
+     "payload": 7285808743,
+     "retained": 7285808743,
+     "wire": 9210147592,
+     "seeks": 1309,
+     "seek_dist": 23301142143,
+     "alternations": 414,
+     "bands": 414,
+     "pre_bytes": 0,
+     "peak_max": 53426581,
+     "peak_dist": {
+      "count": 414,
+      "min": 220899,
+      "p50": 15198690,
+      "p90": 36018758,
+      "p99": 45177914,
+      "max": 53426581,
+      "sum": 7285808743
+     }
+    }
+   },
+   "balanced": {
+    "64": {
+     "greedy": {
+      "n": 55,
+      "payload": 10234020710,
+      "retained": 10234020710,
+      "wire": 3010846663,
+      "seeks": 1003,
+      "seek_dist": 12443743114,
+      "alternations": 315,
+      "bands": 185,
+      "pre_bytes": 32467877,
+      "peak_max": 67102057,
+      "peak_dist": {
+       "count": 55,
+       "min": 60125612,
+       "p50": 66727081,
+       "p90": 67087395,
+       "p99": 67102057,
+       "max": 67102057,
+       "sum": 3652486230
+      }
+     },
+     "balanced": {
+      "n": 55,
+      "payload": 10234020710,
+      "retained": 10234020710,
+      "wire": 3010846663,
+      "seeks": 1001,
+      "seek_dist": 14030511673,
+      "alternations": 315,
+      "bands": 185,
+      "pre_bytes": 23449494,
+      "peak_max": 66409488,
+      "peak_dist": {
+       "count": 55,
+       "min": 36822250,
+       "p50": 54502624,
+       "p90": 64301521,
+       "p99": 66409488,
+       "max": 66409488,
+       "sum": 2922509348
+      }
+     }
+    },
+    "256": {
+     "greedy": {
+      "n": 20,
+      "payload": 6617033812,
+      "retained": 6617033812,
+      "wire": 289114981,
+      "seeks": 90,
+      "seek_dist": 1627362359,
+      "alternations": 60,
+      "bands": 40,
+      "pre_bytes": 0,
+      "peak_max": 268404622,
+      "peak_dist": {
+       "count": 20,
+       "min": 266742532,
+       "p50": 268007712,
+       "p90": 268381196,
+       "p99": 268404622,
+       "max": 268404622,
+       "sum": 5357137923
+      }
+     },
+     "balanced": {
+      "n": 20,
+      "payload": 6617033812,
+      "retained": 6617033812,
+      "wire": 289114981,
+      "seeks": 90,
+      "seek_dist": 3760847034,
+      "alternations": 60,
+      "bands": 40,
+      "pre_bytes": 0,
+      "peak_max": 206040826,
+      "peak_dist": {
+       "count": 20,
+       "min": 137978171,
+       "p50": 165033030,
+       "p90": 195374084,
+       "p99": 206040826,
+       "max": 206040826,
+       "sum": 3320331628
+      }
+     }
+    }
+   },
+   "smallcap_kib": {
+    "256": {
+     "banded": {
+      "n": 468,
+      "payload": 17519608554,
+      "retained": 17517890395,
+      "wire": 12221025808,
+      "seeks": 30419,
+      "seek_dist": 148392208339,
+      "alternations": 30418,
+      "bands": 17427,
+      "pre_bytes": 0,
+      "peak_max": 259649,
+      "peak_dist": {
+       "count": 468,
+       "min": 0,
+       "p50": 0,
+       "p90": 89154,
+       "p99": 254178,
+       "max": 259649,
+       "sum": 9671241
+      }
+     },
+     "ordered": {
+      "n": 468,
+      "payload": 17519608554,
+      "retained": 17517890395,
+      "wire": 12221025808,
+      "seeks": 30425,
+      "seek_dist": 148394997093,
+      "alternations": 30424,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0,
+      "peak_dist": {
+       "count": 468,
+       "min": 0,
+       "p50": 0,
+       "p90": 0,
+       "p99": 0,
+       "max": 0,
+       "sum": 0
+      }
+     }
+    },
+    "512": {
+     "banded": {
+      "n": 466,
+      "payload": 17518837959,
+      "retained": 17517450627,
+      "wire": 12099396410,
+      "seeks": 30369,
+      "seek_dist": 151462566772,
+      "alternations": 30366,
+      "bands": 17010,
+      "pre_bytes": 0,
+      "peak_max": 523989,
+      "peak_dist": {
+       "count": 466,
+       "min": 0,
+       "p50": 409128,
+       "p90": 511352,
+       "p99": 522286,
+       "max": 523989,
+       "sum": 150962563
+      }
+     },
+     "ordered": {
+      "n": 466,
+      "payload": 17518837959,
+      "retained": 17517119800,
+      "wire": 12099629882,
+      "seeks": 30421,
+      "seek_dist": 148392848020,
+      "alternations": 30420,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0,
+      "peak_dist": {
+       "count": 466,
+       "min": 0,
+       "p50": 0,
+       "p90": 0,
+       "p99": 0,
+       "max": 0,
+       "sum": 0
+      }
+     }
+    },
+    "1024": {
+     "banded": {
+      "n": 460,
+      "payload": 17513996575,
+      "retained": 17513996575,
+      "wire": 11920851044,
+      "seeks": 30024,
+      "seek_dist": 152157134850,
+      "alternations": 29971,
+      "bands": 16377,
+      "pre_bytes": 0,
+      "peak_max": 1047871,
+      "peak_dist": {
+       "count": 460,
+       "min": 0,
+       "p50": 904876,
+       "p90": 1030979,
+       "p99": 1047497,
+       "max": 1047871,
+       "sum": 366991304
+      }
+     },
+     "ordered": {
+      "n": 460,
+      "payload": 17513996575,
+      "retained": 17512278416,
+      "wire": 11921983780,
+      "seeks": 30405,
+      "seek_dist": 148322693426,
+      "alternations": 30404,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0,
+      "peak_dist": {
+       "count": 460,
+       "min": 0,
+       "p50": 0,
+       "p90": 0,
+       "p99": 0,
+       "max": 0,
+       "sum": 0
+      }
+     }
+    },
+    "2048": {
+     "banded": {
+      "n": 443,
+      "payload": 17487047620,
+      "retained": 17487047620,
+      "wire": 11463392529,
+      "seeks": 25198,
+      "seek_dist": 131066694013,
+      "alternations": 24836,
+      "bands": 12652,
+      "pre_bytes": 10081215,
+      "peak_max": 2097118,
+      "peak_dist": {
+       "count": 443,
+       "min": 1108879,
+       "p50": 1987387,
+       "p90": 2085674,
+       "p99": 2095265,
+       "max": 2097118,
+       "sum": 848975054
+      }
+     },
+     "ordered": {
+      "n": 443,
+      "payload": 17487047620,
+      "retained": 17485329461,
+      "wire": 11464525265,
+      "seeks": 30341,
+      "seek_dist": 148226786169,
+      "alternations": 30340,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0,
+      "peak_dist": {
+       "count": 443,
+       "min": 0,
+       "p50": 0,
+       "p90": 0,
+       "p99": 0,
+       "max": 0,
+       "sum": 0
+      }
+     }
+    },
+    "4096": {
+     "banded": {
+      "n": 408,
+      "payload": 17379612036,
+      "retained": 17379612036,
+      "wire": 9765499978,
+      "seeks": 10647,
+      "seek_dist": 69841603567,
+      "alternations": 9556,
+      "bands": 4982,
+      "pre_bytes": 2682430,
+      "peak_max": 4194304,
+      "peak_dist": {
+       "count": 408,
+       "min": 2688481,
+       "p50": 4084806,
+       "p90": 4180621,
+       "p99": 4193734,
+       "max": 4194304,
+       "sum": 1630656834
+      }
+     },
+     "ordered": {
+      "n": 408,
+      "payload": 17379612036,
+      "retained": 17378690943,
+      "wire": 9765969948,
+      "seeks": 30099,
+      "seek_dist": 147770109880,
+      "alternations": 30098,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0,
+      "peak_dist": {
+       "count": 408,
+       "min": 0,
+       "p50": 0,
+       "p90": 0,
+       "p99": 0,
+       "max": 0,
+       "sum": 0
+      }
+     }
+    },
+    "16384": {
+     "banded": {
+      "n": 250,
+      "payload": 15832564214,
+      "retained": 15832564214,
+      "wire": 5083876681,
+      "seeks": 3096,
+      "seek_dist": 30410474525,
+      "alternations": 1974,
+      "bands": 1112,
+      "pre_bytes": 16752136,
+      "peak_max": 16776376,
+      "peak_dist": {
+       "count": 250,
+       "min": 12673315,
+       "p50": 16396652,
+       "p90": 16743117,
+       "p99": 16774016,
+       "max": 16776376,
+       "sum": 4072945375
+      }
+     },
+     "ordered": {
+      "n": 250,
+      "payload": 15832564214,
+      "retained": 15832564214,
+      "wire": 5083876681,
+      "seeks": 27230,
+      "seek_dist": 137606055276,
+      "alternations": 27229,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0,
+      "peak_dist": {
+       "count": 250,
+       "min": 0,
+       "p50": 0,
+       "p90": 0,
+       "p99": 0,
+       "max": 0,
+       "sum": 0
+      }
+     }
+    }
+   }
+  },
+  "7.1-to-7.3": {
+   "undercap64": {
+    "staged": {
+     "n": 539,
+     "payload": 9873950402,
+     "retained": 9873950402,
+     "wire": 10779983791,
+     "seeks": 1766,
+     "seek_dist": 28268771317,
+     "alternations": 539,
+     "bands": 539,
+     "pre_bytes": 0,
+     "peak_max": 64225422,
+     "peak_dist": {
+      "count": 539,
+      "min": 34538,
+      "p50": 16690097,
+      "p90": 35934548,
+      "p99": 53426581,
+      "max": 64225422,
+      "sum": 9873950402
+     }
+    },
+    "banded": {
+     "n": 539,
+     "payload": 9873950402,
+     "retained": 9873950402,
+     "wire": 10779983791,
+     "seeks": 1769,
+     "seek_dist": 28240269297,
+     "alternations": 539,
+     "bands": 539,
+     "pre_bytes": 0,
+     "peak_max": 64225422,
+     "peak_dist": {
+      "count": 539,
+      "min": 34538,
+      "p50": 16690097,
+      "p90": 35934548,
+      "p99": 53426581,
+      "max": 64225422,
+      "sum": 9873950402
+     }
+    }
+   },
+   "balanced": {
+    "64": {
+     "greedy": {
+      "n": 63,
+      "payload": 12495778598,
+      "retained": 12495778598,
+      "wire": 3408438844,
+      "seeks": 1033,
+      "seek_dist": 14975220895,
+      "alternations": 389,
+      "bands": 226,
+      "pre_bytes": 23723154,
+      "peak_max": 67108022,
+      "peak_dist": {
+       "count": 63,
+       "min": 54488169,
+       "p50": 66787710,
+       "p90": 67064504,
+       "p99": 67108022,
+       "max": 67108022,
+       "sum": 4190322165
+      }
+     },
+     "balanced": {
+      "n": 63,
+      "payload": 12495778598,
+      "retained": 12495778598,
+      "wire": 3408438844,
+      "seeks": 1044,
+      "seek_dist": 17099599110,
+      "alternations": 395,
+      "bands": 225,
+      "pre_bytes": 1313983,
+      "peak_max": 66772164,
+      "peak_dist": {
+       "count": 63,
+       "min": 34638213,
+       "p50": 54484427,
+       "p90": 65717395,
+       "p99": 66772164,
+       "max": 66772164,
+       "sum": 3344747500
+      }
+     }
+    },
+    "256": {
+     "greedy": {
+      "n": 24,
+      "payload": 7949396801,
+      "retained": 7949396801,
+      "wire": 532664286,
+      "seeks": 115,
+      "seek_dist": 2170480585,
+      "alternations": 72,
+      "bands": 48,
+      "pre_bytes": 0,
+      "peak_max": 268429807,
+      "peak_dist": {
+       "count": 24,
+       "min": 266742532,
+       "p50": 267888213,
+       "p90": 268407458,
+       "p99": 268429807,
+       "max": 268429807,
+       "sum": 6427812386
+      }
+     },
+     "balanced": {
+      "n": 24,
+      "payload": 7949396801,
+      "retained": 7949396801,
+      "wire": 532664286,
+      "seeks": 115,
+      "seek_dist": 4765091555,
+      "alternations": 72,
+      "bands": 48,
+      "pre_bytes": 0,
+      "peak_max": 205089670,
+      "peak_dist": {
+       "count": 24,
+       "min": 137978171,
+       "p50": 165337288,
+       "p90": 188236397,
+       "p99": 205089670,
+       "max": 205089670,
+       "sum": 3992583468
+      }
+     }
+    }
+   },
+   "smallcap_kib": {
+    "256": {
+     "banded": {
+      "n": 598,
+      "payload": 22369078871,
+      "retained": 22367691539,
+      "wire": 14162394705,
+      "seeks": 38771,
+      "seek_dist": 230086272801,
+      "alternations": 38770,
+      "bands": 22062,
+      "pre_bytes": 0,
+      "peak_max": 259649,
+      "peak_dist": {
+       "count": 598,
+       "min": 0,
+       "p50": 0,
+       "p90": 90495,
+       "p99": 252833,
+       "max": 259649,
+       "sum": 12662239
+      }
+     },
+     "ordered": {
+      "n": 598,
+      "payload": 22369078871,
+      "retained": 22367691539,
+      "wire": 14162394705,
+      "seeks": 38779,
+      "seek_dist": 230000315694,
+      "alternations": 38778,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0,
+      "peak_dist": {
+       "count": 598,
+       "min": 0,
+       "p50": 0,
+       "p90": 0,
+       "p99": 0,
+       "max": 0,
+       "sum": 0
+      }
+     }
+    },
+    "512": {
+     "banded": {
+      "n": 595,
+      "payload": 22367840991,
+      "retained": 22366453659,
+      "wire": 14037576163,
+      "seeks": 38709,
+      "seek_dist": 233240964151,
+      "alternations": 38705,
+      "bands": 21590,
+      "pre_bytes": 0,
+      "peak_max": 523989,
+      "peak_dist": {
+       "count": 595,
+       "min": 0,
+       "p50": 405345,
+       "p90": 511318,
+       "p99": 522030,
+       "max": 523989,
+       "sum": 191975019
+      }
+     },
+     "ordered": {
+      "n": 595,
+      "payload": 22367840991,
+      "retained": 22366453659,
+      "wire": 14037576163,
+      "seeks": 38773,
+      "seek_dist": 229996818787,
+      "alternations": 38772,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0,
+      "peak_dist": {
+       "count": 595,
+       "min": 0,
+       "p50": 0,
+       "p90": 0,
+       "p99": 0,
+       "max": 0,
+       "sum": 0
+      }
+     }
+    },
+    "1024": {
+     "banded": {
+      "n": 589,
+      "payload": 22363271282,
+      "retained": 22363271282,
+      "wire": 13857559571,
+      "seeks": 38285,
+      "seek_dist": 233454397214,
+      "alternations": 38238,
+      "bands": 20824,
+      "pre_bytes": 0,
+      "peak_max": 1048213,
+      "peak_dist": {
+       "count": 589,
+       "min": 0,
+       "p50": 906868,
+       "p90": 1031684,
+       "p99": 1047527,
+       "max": 1048213,
+       "sum": 474932140
+      }
+     },
+     "ordered": {
+      "n": 589,
+      "payload": 22363271282,
+      "retained": 22361883950,
+      "wire": 13858458835,
+      "seeks": 38755,
+      "seek_dist": 229922202296,
+      "alternations": 38754,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0,
+      "peak_dist": {
+       "count": 589,
+       "min": 0,
+       "p50": 0,
+       "p90": 0,
+       "p99": 0,
+       "max": 0,
+       "sum": 0
+      }
+     }
+    },
+    "2048": {
+     "banded": {
+      "n": 568,
+      "payload": 22329302572,
+      "retained": 22329302572,
+      "wire": 13350159143,
+      "seeks": 32138,
+      "seek_dist": 200553444763,
+      "alternations": 31706,
+      "bands": 16150,
+      "pre_bytes": 5146886,
+      "peak_max": 2096790,
+      "peak_dist": {
+       "count": 568,
+       "min": 1111553,
+       "p50": 1984254,
+       "p90": 2085957,
+       "p99": 2095171,
+       "max": 2096790,
+       "sum": 1089349521
+      }
+     },
+     "ordered": {
+      "n": 568,
+      "payload": 22329302572,
+      "retained": 22327915240,
+      "wire": 13351058407,
+      "seeks": 38677,
+      "seek_dist": 229704399778,
+      "alternations": 38676,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0,
+      "peak_dist": {
+       "count": 568,
+       "min": 0,
+       "p50": 0,
+       "p90": 0,
+       "p99": 0,
+       "max": 0,
+       "sum": 0
+      }
+     }
+    },
+    "4096": {
+     "banded": {
+      "n": 523,
+      "payload": 22189408382,
+      "retained": 22189408382,
+      "wire": 11432665029,
+      "seeks": 13535,
+      "seek_dist": 100947225766,
+      "alternations": 12227,
+      "bands": 6375,
+      "pre_bytes": 5634966,
+      "peak_max": 4194304,
+      "peak_dist": {
+       "count": 523,
+       "min": 2222877,
+       "p50": 4076838,
+       "p90": 4178045,
+       "p99": 4193118,
+       "max": 4194304,
+       "sum": 2086045965
+      }
+     },
+     "ordered": {
+      "n": 523,
+      "payload": 22189408382,
+      "retained": 22188021050,
+      "wire": 11433564293,
+      "seeks": 38385,
+      "seek_dist": 228787112295,
+      "alternations": 38384,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0,
+      "peak_dist": {
+       "count": 523,
+       "min": 0,
+       "p50": 0,
+       "p90": 0,
+       "p99": 0,
+       "max": 0,
+       "sum": 0
+      }
+     }
+    },
+    "16384": {
+     "banded": {
+      "n": 331,
+      "payload": 20261545348,
+      "retained": 20261545348,
+      "wire": 6287383763,
+      "seeks": 3855,
+      "seek_dist": 41009431468,
+      "alternations": 2539,
+      "bands": 1435,
+      "pre_bytes": 33415066,
+      "peak_max": 16777216,
+      "peak_dist": {
+       "count": 331,
+       "min": 14506084,
+       "p50": 16373579,
+       "p90": 16741107,
+       "p99": 16774699,
+       "max": 16777216,
+       "sum": 5390074990
+      }
+     },
+     "ordered": {
+      "n": 331,
+      "payload": 20261545348,
+      "retained": 20261545348,
+      "wire": 6287383763,
+      "seeks": 34806,
+      "seek_dist": 215742828144,
+      "alternations": 34805,
+      "bands": 0,
+      "pre_bytes": 0,
+      "peak_max": 0,
+      "peak_dist": {
+       "count": 331,
+       "min": 0,
+       "p50": 0,
+       "p90": 0,
+       "p99": 0,
+       "max": 0,
+       "sum": 0
+      }
+     }
+    }
+   }
+  }
+ }
+}

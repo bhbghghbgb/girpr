@@ -232,4 +232,65 @@ python docs/archive/hdiffpatch-live/bounded-tier/damage_sim.py
 python docs/archive/hdiffpatch-live/bounded-tier/allplanned_sim.py   # --skip-audio = offline
 python docs/archive/hdiffpatch-live/bounded-tier/direction_ablation.py
 python docs/archive/hdiffpatch-live/bounded-tier/hdd_timing.py       # ~4 min, writes ~2.3 GiB temp data on E:
+python docs/archive/hdiffpatch-live/bounded-tier/planner_limits_sim.py
 ```
+
+## 8. Planner limits (`planner_limits_sim.py`)
+
+Three design questions, measured on the worthy pristine population.
+
+**A. Banded under cap ≡ Staged?** Files with `0 < payload ≤ 64 MiB`
+(425 / 414 / 539 files): Banded (single band) seeks 1,105 / 1,309 /
+1,769 vs Staged 1,102 / 1,306 / 1,766 — within 3 events per cohort,
+retained and wire *identical*. One-band Banded is schedule-shape
+equivalent to Staged; Staged's remaining edges are outside this
+proxy: the disjoint download window (fetch/decode overlap) and
+forward-only writes.
+
+**B. Balanced bands request less than the cap.** Greedy fill-to-cap
+bands charge the full cap (peak p50 = cap at both 64 and 256 MiB).
+Balancing the same band count's charge evenly cuts the planned
+peak — p50 64→50–52 MiB at cap 64 (−20%), 255→157–167 MiB at cap
+256 (−36–39%), p99 256→196 MiB — at identical retained/wire and
+seeks within ±11 per cohort. The planner should therefore charge
+the *planned peak*, computed from a balanced partition, not the
+cap: e.g. a 390 MiB payload under a 256 MiB cap needs two ~195 MiB
+bands, not a 256 MiB permit. (Pool admission then admits more
+concurrent banded jobs under a global cap, free.)
+
+**C. Caps below one chunk.** Banded vs Ordered on `payload > cap`
+files (retained diff = banded − ordered):
+
+| cap | seeks banded vs ordered (7.2→7.3) | retained diff (3 pairs) |
+|---|---|---|
+| 256 KiB | 43,477 vs 43,487 | 0 / 0 / 0 MiB |
+| 512 KiB | 43,436 vs 43,483 | 0 / +0.3 / 0 MiB |
+| 1 MiB | 43,013 vs 43,475 | 0 / +1.6 / +1.3 MiB |
+| 2 MiB | 36,242 vs 43,417 | +1.2 / +1.6 / +1.3 MiB |
+| 4 MiB | 15,385 vs 43,279 | +6.6 / +0.9 / +1.3 MiB |
+| 16 MiB | 4,751 vs 40,581 | +8.8 / 0 / 0 MiB |
+
+Below the median chunk size (~1.11 MiB) Banded is Ordered-shaped
+(one chunk per band, live-copy fallback) and **never worse** —
+retained diff ≥ 0 everywhere (small chunks still capture;
+precapture still applies), seeks within noise of Ordered. The
+crossover to real seek wins is ~2 MiB (16% fewer) and decisive by
+4 MiB (max chunk size, 2.8×). At exactly 0 the plan degenerates to
+live-copy/download only — Ordered's dispositions — but the design
+still routes `cap == 0` to the shipped Ordered path (exact
+semantics/diagnostics; TEMP B3).
+
+**Tier-shape conclusion.** Banded has no internal sub-tiers: one
+planner parameterized by budget `B`, whose per-file plan shape
+(band count, precapture set, per-chunk dispositions) varies
+continuously with `B`/`payload`. The endpoints are Staged-shaped
+(`B ≥ payload`: §A above) and Ordered-shaped (`B → 0`: §C). What
+remains "tier-like" at system level is only which *executor fast
+path* runs: Staged (window + forward writes) when `B ≥ payload`,
+Ordered when `B = 0`, Banded between — an optimization/compat
+choice, not a semantic cliff: unlike today's binary demotion,
+crossing `payload == cap` changes no retained byte and ~no seek
+(§A), and lowering the cap degrades seeks smoothly (§C) with
+retention constant. Folding the fast paths away (true
+replacement) waits on Banded gaining the download window;
+until then Staged stays for the under-cap case.
