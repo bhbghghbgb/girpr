@@ -2306,6 +2306,391 @@ async fn an_overlapping_layout_salvages_only_a_source_no_earlier_write_overwrote
 }
 
 // ---------------------------------------------------------------------------
+// D4b — the zero-budget fold equivalence suite (`banded_b0_*`)
+// ---------------------------------------------------------------------------
+
+/// The B=0 equivalence suite for the phase-4 fold (T4.1): every
+/// `banded_b0_*` case below pins, at `--max-job-mem-budget-bytes 0` on the
+/// pre-fold Ordered code, the full observable surface the banded planner at
+/// budget zero must reproduce — `diag.ascending`, `diag.salvaged`/
+/// `salvaged_of`, `chunks_reused`/`chunks_downloaded`/`chunks_kept`, the
+/// fetch set (`mock.chunk_hits()`), both tier file counts, a zero peak and
+/// the byte-exact output.
+///
+/// The suite's pre-existing constituents (run them by name alongside
+/// `banded_b0`): `a_uniform_upward_shift_keeps_every_source_in_the_descending_order`,
+/// `a_uniform_downward_shift_keeps_every_source_in_the_ascending_order`,
+/// `a_long_upward_reuse_copy_settles_without_downloading`,
+/// `a_mixed_shift_keeps_the_larger_half`, `a_tie_goes_to_the_ascending_order`,
+/// `an_overlapping_layout_salvages_only_a_source_no_earlier_write_overwrote`,
+/// the cap=0 arms of `the_three_tiers_produce_the_same_file` and
+/// `the_zero_mode_and_banding_over_the_cap_are_different_decisions`,
+/// `zero_pool_stages_nothing_and_never_waits`, and the planner unit pin
+/// `banded_zero_budget_live_copies_the_live_set_only` (`reuse.rs`).
+///
+/// Two deliberate asymmetries the fold must preserve. **Salvaged
+/// denominator:** Ordered records *every* bad chunk the order considered
+/// (`salvaged_of` = bad-chunk count, download-only chunks included — 2 on
+/// the shift fixtures where only one chunk is sourceful, 3 on the overlap
+/// where only `new_c` is), while over-cap Banded records only sourceful
+/// bad chunks. T4.2 must therefore feed `record_order` the Ordered
+/// denominator at B=0, not the banded sourceful one. **Tier counts:** both
+/// counts are 0 here; the ONE deliberate observable change at T4.2 is
+/// `chunk_banded_files == <files>` (with `chunk_staged_files` still 0) —
+/// every other assertion below must survive the fold verbatim.
+///
+/// Every fixture here also has the same answer under Ordered's live-**count**
+/// pick and the planner's live-**bytes** pick (uniform 64-byte chunks:
+/// bytes = 64 × count; the overlap is 10 vs 0 bytes; the mixed-size swaps
+/// tie at 2 chunks / 544 bytes; the planner row ties at 4 bytes), so the
+/// B=0 disposition set equals Ordered's live set on each pinned fixture.
+fn assert_banded_b0_zero_counts(run: &LibRun) {
+    assert_eq!(
+        (run.diag.chunk_staged_files, run.diag.chunk_banded_files),
+        (0, 0),
+        "pre-fold at cap=0 the Ordered tier increments neither tier counter; \
+         T4.2's one deliberate change makes this (0, files)"
+    );
+    assert_eq!(
+        run.peak_mem_budget, 0,
+        "peak_mem_budget_bytes at cap=0: nothing is ever charged"
+    );
+}
+
+/// Uniform **downward** shift at cap=0: ascending, the one sourceful chunk
+/// reused live, the source-less chunk downloaded. `salvaged_of` is 2 (every
+/// bad chunk), not 1 (only the sourceful one) — the Ordered denominator.
+#[tokio::test]
+async fn banded_b0_uniform_downward_shift() {
+    let spec = shift_down(64);
+    let want = lay_out(&spec.new[0].chunks);
+    let rig = Rig::start(&spec).await;
+    rig.at_local_version();
+    let run = rig.run_lib(&["--max-job-mem-budget-bytes", "0"]).await;
+    assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
+    assert_eq!(
+        run.diag.ascending,
+        Some(true),
+        "downward shift is ascending"
+    );
+    assert_eq!(run.diag.salvaged, Some(1));
+    assert_eq!(
+        run.diag.salvaged_of,
+        Some(2),
+        "Ordered denominator: both bad chunks, incl. the source-less new_c"
+    );
+    assert_eq!(run.diag.chunks_reused, Some(1));
+    assert_eq!(run.diag.chunks_downloaded, Some(1));
+    assert_eq!(run.diag.chunks_kept, Some(0));
+    assert_banded_b0_zero_counts(&run);
+    assert_eq!(rig.read("game/shift.dat"), want);
+    assert_eq!(rig.mock.chunk_hits(), vec!["new_c".to_string()]);
+}
+
+/// Uniform **upward** shift at cap=0: descending, the mirror of the above.
+#[tokio::test]
+async fn banded_b0_uniform_upward_shift() {
+    let spec = shift_up(64);
+    let want = lay_out(&spec.new[0].chunks);
+    let rig = Rig::start(&spec).await;
+    rig.at_local_version();
+    let run = rig.run_lib(&["--max-job-mem-budget-bytes", "0"]).await;
+    assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
+    assert_eq!(
+        run.diag.ascending,
+        Some(false),
+        "upward shift is descending"
+    );
+    assert_eq!(run.diag.salvaged, Some(1));
+    assert_eq!(
+        run.diag.salvaged_of,
+        Some(2),
+        "Ordered denominator: both bad chunks, incl. the source-less new_c"
+    );
+    assert_eq!(run.diag.chunks_reused, Some(1));
+    assert_eq!(run.diag.chunks_downloaded, Some(1));
+    assert_eq!(run.diag.chunks_kept, Some(0));
+    assert_banded_b0_zero_counts(&run);
+    assert_eq!(rig.read("game/shift.dat"), want);
+    assert_eq!(rig.mock.chunk_hits(), vec!["new_c".to_string()]);
+}
+
+/// A swap **tie** at cap=0: neither direction keeps more than one chunk
+/// (count tie 1=1, bytes tie 64=64), so ascending wins and — writing in
+/// ascending order — keeps `new_b` and downloads `new_a`. This is the
+/// planner B=0 row's `[LiveCopy, Download]` shape at fixture scale.
+#[tokio::test]
+async fn banded_b0_tie_goes_ascending() {
+    let size = 64usize;
+    let old = vec![
+        chunk("old_a", 0x41, size, 0),
+        chunk("old_b", 0x42, size, size as i64),
+    ];
+    let new = vec![
+        chunk("new_b", 0x42, size, 0),
+        chunk("new_a", 0x41, size, size as i64),
+    ];
+    let spec = FixtureSpec::new(vec![FileSpec::new("game/tie.dat", new)])
+        .with_old(vec![FileSpec::new("game/tie.dat", old.clone())])
+        .with_disk("game/tie.dat", lay_out(&old));
+    let want = lay_out(&spec.new[0].chunks);
+    let rig = Rig::start(&spec).await;
+    rig.at_local_version();
+    let run = rig.run_lib(&["--max-job-mem-budget-bytes", "0"]).await;
+    assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
+    assert_eq!(run.diag.ascending, Some(true), "a tie goes to ascending");
+    assert_eq!(run.diag.salvaged, Some(1));
+    assert_eq!(run.diag.salvaged_of, Some(2));
+    assert_eq!(run.diag.chunks_reused, Some(1));
+    assert_eq!(run.diag.chunks_downloaded, Some(1));
+    assert_eq!(run.diag.chunks_kept, Some(0));
+    assert_banded_b0_zero_counts(&run);
+    assert_eq!(rig.read("game/tie.dat"), want);
+    assert_eq!(rig.mock.chunk_hits(), vec!["new_a".to_string()]);
+}
+
+/// The **overlapping** layout at cap=0, both source positions: `new_c`'s
+/// source past `new_a`'s end salvages (1 of 3), inside it does not (0 of 3).
+/// `new_a`/`new_b` have no source at all, so `salvaged_of == 3` pins the
+/// Ordered all-bad-chunks denominator against Banded's sourceful-only one.
+#[tokio::test]
+async fn banded_b0_overlapping_layout() {
+    let cases: [(i64, u64, u64, u64, Vec<&str>); 2] = [
+        (100, 1, 1, 2, vec!["new_a", "new_b"]),
+        (90, 0, 0, 3, vec!["new_a", "new_b", "new_c"]),
+    ];
+    for (source_at, salvaged, reused, downloaded, fetched) in cases {
+        let new = vec![
+            chunk("new_a", 0x41, 100, 0),
+            chunk("new_b", 0x42, 10, 50),
+            chunk("new_c", 0x43, 10, 60),
+        ];
+        let old = vec![
+            chunk("old_filler", 0x58, source_at as usize, 0),
+            chunk("old_c", 0x43, 10, source_at),
+        ];
+        let spec = FixtureSpec::new(vec![FileSpec::new("game/overlap.dat", new.clone())])
+            .with_old(vec![FileSpec::new("game/overlap.dat", old.clone())])
+            .with_disk("game/overlap.dat", lay_out(&old));
+        let rig = Rig::start(&spec).await;
+        rig.at_local_version();
+        let run = rig.run_lib(&["--max-job-mem-budget-bytes", "0"]).await;
+        assert_eq!(
+            run.code, 0,
+            "source at {source_at}: {}\n{}",
+            run.stdout, run.stderr
+        );
+        assert_eq!(run.diag.ascending, Some(true), "source at {source_at}");
+        assert_eq!(run.diag.salvaged, Some(salvaged), "source at {source_at}");
+        assert_eq!(
+            run.diag.salvaged_of,
+            Some(3),
+            "source at {source_at}: all bad chunks, incl. source-less new_a/new_b"
+        );
+        assert_eq!(
+            run.diag.chunks_reused,
+            Some(reused),
+            "source at {source_at}"
+        );
+        assert_eq!(
+            run.diag.chunks_downloaded,
+            Some(downloaded),
+            "source at {source_at}"
+        );
+        assert_eq!(run.diag.chunks_kept, Some(0), "source at {source_at}");
+        assert_banded_b0_zero_counts(&run);
+        assert_eq!(
+            rig.read("game/overlap.dat"),
+            lay_out(&new),
+            "source at {source_at}"
+        );
+        let hits: Vec<String> = fetched.iter().map(|s| s.to_string()).collect();
+        assert_eq!(rig.mock.chunk_hits(), hits, "source at {source_at}");
+    }
+}
+
+/// **Mixed-direction, down-majority** at cap=0 (20 down, 3 up, uniform
+/// 64-byte chunks): ascending keeps the 20 and downloads exactly the last
+/// three chunks, in ascending write order.
+#[tokio::test]
+async fn banded_b0_mixed_shift_down_majority() {
+    let spec = mixed_shift(20, 3, 64);
+    let want = lay_out(&spec.new[0].chunks);
+    let rig = Rig::start(&spec).await;
+    rig.at_local_version();
+    let run = rig.run_lib(&["--max-job-mem-budget-bytes", "0"]).await;
+    assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
+    assert_eq!(run.diag.ascending, Some(true));
+    assert_eq!(run.diag.salvaged, Some(20));
+    assert_eq!(run.diag.salvaged_of, Some(23));
+    assert_eq!(run.diag.chunks_reused, Some(20));
+    assert_eq!(run.diag.chunks_downloaded, Some(3));
+    assert_eq!(run.diag.chunks_kept, Some(0));
+    assert_banded_b0_zero_counts(&run);
+    assert_eq!(rig.read("game/mixed.dat"), want);
+    assert_eq!(
+        rig.mock.chunk_hits(),
+        vec![
+            "new_20".to_string(),
+            "new_21".to_string(),
+            "new_22".to_string()
+        ],
+        "exactly the three up-moving chunks, in write order"
+    );
+}
+
+/// **Mixed-direction, up-majority** at cap=0 (3 down, 20 up — the direction
+/// the pre-existing mixed fixture does not cover): descending keeps the 20
+/// and downloads exactly the first three chunks, in descending write order.
+#[tokio::test]
+async fn banded_b0_mixed_shift_up_majority() {
+    let spec = mixed_shift(3, 20, 64);
+    let want = lay_out(&spec.new[0].chunks);
+    let rig = Rig::start(&spec).await;
+    rig.at_local_version();
+    let run = rig.run_lib(&["--max-job-mem-budget-bytes", "0"]).await;
+    assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
+    assert_eq!(run.diag.ascending, Some(false));
+    assert_eq!(run.diag.salvaged, Some(20));
+    assert_eq!(run.diag.salvaged_of, Some(23));
+    assert_eq!(run.diag.chunks_reused, Some(20));
+    assert_eq!(run.diag.chunks_downloaded, Some(3));
+    assert_eq!(run.diag.chunks_kept, Some(0));
+    assert_banded_b0_zero_counts(&run);
+    assert_eq!(rig.read("game/mixed.dat"), want);
+    assert_eq!(
+        rig.mock.chunk_hits(),
+        vec![
+            "new_2".to_string(),
+            "new_1".to_string(),
+            "new_0".to_string()
+        ],
+        "exactly the three down-moving chunks, in descending write order"
+    );
+}
+
+/// Mixed **sizes**, both directions at once, at cap=0: a 32-byte swap pair
+/// beside a 512-byte swap pair ties on count (2=2) and on bytes (544=544),
+/// so ascending wins; it keeps `new_s1`/`new_l1` and downloads the other
+/// member of each pair. The variable-size form of the tie pin.
+#[tokio::test]
+async fn banded_b0_mixed_size_swaps_tie_goes_ascending() {
+    let old = vec![
+        chunk("old_s0", 0x41, 32, 0),
+        chunk("old_s1", 0x42, 32, 32),
+        chunk("old_l0", 0x43, 512, 64),
+        chunk("old_l1", 0x44, 512, 576),
+    ];
+    let new = vec![
+        chunk("new_s1", 0x42, 32, 0),
+        chunk("new_s0", 0x41, 32, 32),
+        chunk("new_l1", 0x44, 512, 64),
+        chunk("new_l0", 0x43, 512, 576),
+    ];
+    let spec = FixtureSpec::new(vec![FileSpec::new("game/swaps.dat", new)])
+        .with_old(vec![FileSpec::new("game/swaps.dat", old.clone())])
+        .with_disk("game/swaps.dat", lay_out(&old));
+    let want = lay_out(&spec.new[0].chunks);
+    let rig = Rig::start(&spec).await;
+    rig.at_local_version();
+    let run = rig.run_lib(&["--max-job-mem-budget-bytes", "0"]).await;
+    assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
+    assert_eq!(run.diag.ascending, Some(true), "count and bytes both tie");
+    assert_eq!(run.diag.salvaged, Some(2));
+    assert_eq!(run.diag.salvaged_of, Some(4));
+    assert_eq!(run.diag.chunks_reused, Some(2));
+    assert_eq!(run.diag.chunks_downloaded, Some(2));
+    assert_eq!(run.diag.chunks_kept, Some(0));
+    assert_banded_b0_zero_counts(&run);
+    assert_eq!(rig.read("game/swaps.dat"), want);
+    assert_eq!(
+        rig.mock.chunk_hits(),
+        vec!["new_s0".to_string(), "new_l0".to_string()]
+    );
+}
+
+/// The T0.1 planner's **`budget == 0` row** (`banded_zero_budget_live_copies_the_live_set_only`
+/// in `reuse.rs`) as an end-to-end fixture: chunk `a` at dest 0, size 4,
+/// source 8; chunk `b` at dest 8, size 4, source 0; usable length 12. The
+/// planner expects one ascending band, dispositions `[LiveCopy, Download]`,
+/// peak 0 and 4 retained bytes — here `new_a` live-copies and `new_b`
+/// downloads. (`old_x` only lays out the hole's disk bytes; it is not a
+/// target chunk and never enters the bad list.)
+#[tokio::test]
+async fn banded_b0_planner_zero_budget_row() {
+    let old = vec![
+        chunk("old_b", 0x42, 4, 0),
+        chunk("old_x", 0x58, 4, 4),
+        chunk("old_a", 0x41, 4, 8),
+    ];
+    let new = vec![chunk("new_a", 0x41, 4, 0), chunk("new_b", 0x42, 4, 8)];
+    let spec = FixtureSpec::new(vec![FileSpec::new("game/zero_budget.dat", new.clone())])
+        .with_old(vec![FileSpec::new("game/zero_budget.dat", old.clone())])
+        .with_disk("game/zero_budget.dat", lay_out(&old));
+    let rig = Rig::start(&spec).await;
+    rig.at_local_version();
+    let run = rig.run_lib(&["--max-job-mem-budget-bytes", "0"]).await;
+    assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
+    assert_eq!(
+        run.diag.ascending,
+        Some(true),
+        "bytes tie 4=4 goes ascending"
+    );
+    assert_eq!(run.diag.salvaged, Some(1));
+    assert_eq!(run.diag.salvaged_of, Some(2));
+    assert_eq!(run.diag.chunks_reused, Some(1), "the LiveCopy disposition");
+    assert_eq!(
+        run.diag.chunks_downloaded,
+        Some(1),
+        "the Download disposition"
+    );
+    assert_eq!(run.diag.chunks_kept, Some(0));
+    assert_banded_b0_zero_counts(&run);
+    assert_eq!(rig.read("game/zero_budget.dat"), lay_out(&new));
+    assert_eq!(rig.mock.chunk_hits(), vec!["new_b".to_string()]);
+}
+
+/// A **kept** chunk beside a downward shift at cap=0: `new_k` is already
+/// correct where it belongs, so it is counted kept and never enters the
+/// salvage order — `salvaged_of` stays 2 (the bad chunks) while
+/// `chunks_total` accounting carries 3.
+#[tokio::test]
+async fn banded_b0_kept_chunk_beside_a_shift() {
+    let size = 64usize;
+    let old = vec![
+        chunk("old_a", 0x41, size, 0),
+        chunk("old_b", 0x42, size, size as i64),
+        chunk("old_k", 0x4b, size, 2 * size as i64),
+    ];
+    let new = vec![
+        chunk("new_b", 0x42, size, 0),
+        chunk("new_c", 0x43, size, size as i64),
+        chunk("new_k", 0x4b, size, 2 * size as i64),
+    ];
+    let spec = FixtureSpec::new(vec![FileSpec::new("game/kept_shift.dat", new)])
+        .with_old(vec![FileSpec::new("game/kept_shift.dat", old.clone())])
+        .with_disk("game/kept_shift.dat", lay_out(&old));
+    let want = lay_out(&spec.new[0].chunks);
+    let rig = Rig::start(&spec).await;
+    rig.at_local_version();
+    let run = rig.run_lib(&["--max-job-mem-budget-bytes", "0"]).await;
+    assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
+    assert_eq!(run.diag.ascending, Some(true));
+    assert_eq!(run.diag.salvaged, Some(1));
+    assert_eq!(
+        run.diag.salvaged_of,
+        Some(2),
+        "only the two bad chunks were considered; the kept chunk is not one"
+    );
+    assert_eq!(run.diag.chunks_reused, Some(1));
+    assert_eq!(run.diag.chunks_downloaded, Some(1));
+    assert_eq!(run.diag.chunks_kept, Some(1));
+    assert_banded_b0_zero_counts(&run);
+    assert_eq!(rig.read("game/kept_shift.dat"), want);
+    assert_eq!(rig.mock.chunk_hits(), vec!["new_c".to_string()]);
+}
+
+// ---------------------------------------------------------------------------
 // D5 — the trim
 // ---------------------------------------------------------------------------
 
