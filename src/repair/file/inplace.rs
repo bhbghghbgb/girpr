@@ -140,32 +140,70 @@ async fn attempt_inplace_inner(
     let payload = staged_payload(&file.chunks, &sources, &scan.source_ok, &bad);
     let cap = ctx.job_mem_budget;
     let tier = decide_tier(payload, cap);
-    // A shortage of the per-job budget is a policy demotion, not a pool
-    // refusal: the file is repaired by the ordered tier instead. `Some(0)` is
-    // the "stage nothing" mode, not a shortage.
-    if let Some(cap) = cap
-        && cap != 0
-        && payload > cap
-    {
-        tracing::info!(
-            file = %file.rel,
-            payload,
-            "the moving bytes do not fit the RAM budget -> ordered tier"
-        );
-        diagnostics::record_ram_shortage();
+    // The banded plan is pure, so it is computed before any charge: its
+    // planned peak (never the cap itself) is the permit below. Over-cap is
+    // not a demotion - the file is repaired in bands within the cap.
+    // `Some(0)` is the "stage nothing" mode and stays ordered.
+    // `decide_tier` bands only under `Some(cap > 0)`, so the wildcard arms
+    // are unreachable for a banded tier; they keep the match total without
+    // an `expect` (and a banded tier with no plan fails in the patch below).
+    let banded_prep = match (tier, cap) {
+        (Tier::Banded, Some(budget)) => {
+            let usable = handle_len(&handle)
+                .with_context(|| format!("stat {} for the banded plan", final_path.display()))?;
+            let plan = reuse::banded_plan(
+                &bad.iter().map(|&i| &file.chunks[i]).collect::<Vec<_>>(),
+                &bad.iter().map(|&i| sources[i]).collect::<Vec<_>>(),
+                &bad.iter().map(|&i| scan.source_ok[i]).collect::<Vec<_>>(),
+                usable,
+                budget,
+            );
+            tracing::info!(
+                file = %file.rel,
+                payload,
+                cap = budget,
+                planned_peak = plan.planned_peak,
+                "the moving bytes do not fit the RAM budget -> banded tier"
+            );
+            let (salvaged, salvaged_of) =
+                banded_salvaged(&plan, file, &sources, &scan.source_ok, &bad, usable);
+            Some(BandedPrep {
+                plan,
+                salvaged,
+                salvaged_of,
+            })
+        }
+        _ => None,
+    };
+    // Tier dispatch, counted once per file entering its tier's in-place patch
+    // (attempt-level: a cancelled pool wait below still counts). Ordered at
+    // cap 0 increments neither counter.
+    match tier {
+        Tier::Staged => diagnostics::record_chunk_staged_file(),
+        Tier::Banded => diagnostics::record_chunk_banded_file(),
+        Tier::Ordered => {}
     }
     // A staged read is a RAM hold, so it takes the gate before allocating: the
     // wait is the pool's, and a stop cancels it (S§R9). Ordered stages nothing,
-    // and a zero payload has nothing to charge. The permit is held for the rest
+    // and a zero payload has nothing to charge. The banded permit charges the
+    // planner's planned peak and is held for the whole attempt (v1: no
+    // settle-down on failed precaptures). The permit is held for the rest
     // of the attempt and released on drop (S§R5).
-    let mut permit: Option<RamPermit<'_>> = if matches!(tier, Tier::Staged) && payload > 0 {
-        match ctx.summary.acquire_ram(payload) {
+    let charge = match tier {
+        Tier::Staged => payload,
+        Tier::Banded => banded_prep
+            .as_ref()
+            .map_or(0, |prep| prep.plan.planned_peak),
+        Tier::Ordered => 0,
+    };
+    let mut permit: Option<RamPermit<'_>> = if charge > 0 {
+        match ctx.summary.acquire_ram(charge) {
             RamOutcome::Held(permit) => Some(permit),
             // Not a demotion and not a shortage: the run stopped or aborted
             // while waiting. The retry loop turns this into the stopped path
             // (nothing was written) or the fail-fast fatal path.
             RamOutcome::Cancelled => {
-                anyhow::bail!("the RAM wait for {payload} bytes was cancelled by a stop")
+                anyhow::bail!("the RAM wait for {charge} bytes was cancelled by a stop")
             }
         }
     } else {
@@ -182,8 +220,11 @@ async fn attempt_inplace_inner(
     )?;
     // S§R3: hold exactly what staging kept. A source that fails its read or
     // hash gate is not staged, so the declared total can overstate; settle down
-    // to the captured bytes (settle never increases).
-    if let Some(permit) = permit.as_mut() {
+    // to the captured bytes (settle never increases). Staged only: a banded
+    // attempt holds its planned peak for the whole attempt.
+    if tier == Tier::Staged
+        && let Some(permit) = permit.as_mut()
+    {
         let kept: u64 = captured
             .iter()
             .flatten()
@@ -191,6 +232,18 @@ async fn attempt_inplace_inner(
             .sum();
         permit.settle(kept);
     }
+    // The precapture pass, after the permit and before any write: the sources
+    // an earlier band would overwrite are read into RAM source-ascending.
+    // A capture that fails leaves its entry empty and the chunk downloads.
+    let banded = banded_prep.map(|prep| {
+        let precaptured = precapture_sources(file, &sources, &bad, &prep.plan, &mut handle);
+        BandedPatch {
+            plan: prep.plan,
+            precaptured,
+            salvaged: prep.salvaged,
+            salvaged_of: prep.salvaged_of,
+        }
+    });
 
     // 4. patch, including the hole fill and the final length.
     patch_chunks(
@@ -207,6 +260,7 @@ async fn attempt_inplace_inner(
             captured: &captured,
             tier,
             layout: &layout,
+            banded,
         },
         stats,
     )
@@ -428,18 +482,21 @@ fn trim_dead_tail(
 /// moving bytes and the per-job cap alone (S§R2).
 ///
 /// `Staged` reads the bytes that have to move into RAM, so **every** source
-/// survives and the writes run forward. `Ordered` reads each source from the
-/// file at the moment it is written, and the write order is the one that keeps
-/// the most of them alive.
+/// survives and the writes run forward. `Banded` writes the wrong chunks in
+/// bands planned within the cap: precaptured and band-captured sources are
+/// read into RAM in bounded amounts, live sources are read from the file at
+/// the moment they are written, and the rest download. `Ordered` stages
+/// nothing and reads each surviving source from the file at write time, in
+/// the order that keeps the most of them alive.
 ///
-/// `Some(0)` is the "stage nothing" mode, not a shortage: even a zero payload
-/// takes `Ordered`. A payload over a nonzero cap is a policy shortage and
-/// demotes. Anything else stages, including a zero payload, which has nothing
-/// to charge.
+/// `Some(0)` is the "stage nothing" mode: even a zero payload takes
+/// `Ordered`. A payload over a nonzero cap goes `Banded` - repaired in bands
+/// within the cap, never demoted to a cheaper tier. Anything else stages,
+/// including a zero payload, which has nothing to charge.
 fn decide_tier(payload: u64, cap: Option<u64>) -> Tier {
     match cap {
         Some(0) => Tier::Ordered,
-        Some(cap) if payload > cap => Tier::Ordered,
+        Some(cap) if payload > cap => Tier::Banded,
         _ => Tier::Staged,
     }
 }
@@ -451,7 +508,8 @@ fn decide_tier(payload: u64, cap: Option<u64>) -> Tier {
 ///
 /// Only bad chunks with a scan-verdicted source are captured. The tier and
 /// payload gates stay here in the caller, so `capture_source` is the shared
-/// per-chunk capture used by Staged today and by Banded bands from T1.2.
+/// per-chunk capture used by Staged, by the banded precapture pass and by
+/// band captures.
 fn stage_sources(
     file: &PlannedFile,
     sources: &[Option<u64>],
@@ -525,6 +583,64 @@ fn capture_source(
     Some(bytes)
 }
 
+/// The banded tier's `record_order` figures (see
+/// [`crate::repair::diagnostics::RepairDiagnostics::salvaged`]): the planned
+/// retained sourceful count of the sourceful bad chunks. *Sourceful* is the
+/// planner's eligibility predicate - a scan-verified source that fits inside
+/// the usable file length - and every retained (non-download) disposition
+/// is sourceful by the planner's construction.
+fn banded_salvaged(
+    plan: &reuse::BandedPlan,
+    file: &PlannedFile,
+    sources: &[Option<u64>],
+    source_ok: &[bool],
+    bad: &[usize],
+    usable: u64,
+) -> (u64, u64) {
+    let salvaged_of = bad
+        .iter()
+        .filter(|&&i| {
+            source_ok[i]
+                && sources[i]
+                    .is_some_and(|r| fits(r, nonneg(file.chunks[i].uncompressed_size), usable))
+        })
+        .count() as u64;
+    let salvaged = plan
+        .dispositions
+        .iter()
+        .filter(|&&d| d != reuse::BandedDisposition::Download)
+        .count() as u64;
+    (salvaged, salvaged_of)
+}
+
+/// The banded precapture pass: read every `Precaptured` chunk's source whole
+/// into RAM, hash-gated, in source-ascending order (free before any write;
+/// merges into sequential runs). Indexed by bad-chunk position. A capture
+/// that fails leaves its entry empty, so the chunk downloads at its write -
+/// the downgrade-only semantics of [`patch_banded_chunks`].
+fn precapture_sources(
+    file: &PlannedFile,
+    sources: &[Option<u64>],
+    bad: &[usize],
+    plan: &reuse::BandedPlan,
+    handle: &mut std::fs::File,
+) -> Vec<Option<Vec<u8>>> {
+    let mut captured: Vec<Option<Vec<u8>>> = vec![None; bad.len()];
+    let mut positions: Vec<usize> = (0..bad.len())
+        .filter(|&k| plan.dispositions[k] == reuse::BandedDisposition::Precaptured)
+        .collect();
+    positions.sort_by_key(|&k| sources[bad[k]].unwrap_or(u64::MAX));
+    for k in positions {
+        let i = bad[k];
+        let Some(off) = sources[i] else { continue };
+        captured[k] = capture_source(handle, &file.rel, &file.chunks[i], off);
+        if let Some(bytes) = &captured[k] {
+            diagnostics::record_banded_precaptured_bytes(bytes.len() as u64);
+        }
+    }
+    captured
+}
+
 /// What one ordered-tier in-file copy ended with.
 #[derive(Debug)]
 enum OrderedCopy {
@@ -592,6 +708,24 @@ fn copy_ordered_source(
     }
 }
 
+/// The banded plan before its precapture pass: the planner's plan and the
+/// `record_order` figures it implies.
+struct BandedPrep {
+    plan: reuse::BandedPlan,
+    salvaged: u64,
+    salvaged_of: u64,
+}
+
+/// The banded tier's plan-side state: the planner's plan, the precaptured
+/// sources (indexed by bad-chunk position, dropped as written), and the
+/// `record_order` figures the plan implies.
+struct BandedPatch {
+    plan: reuse::BandedPlan,
+    precaptured: Vec<Option<Vec<u8>>>,
+    salvaged: u64,
+    salvaged_of: u64,
+}
+
 /// The plan-side inputs to [`patch_chunks`]: what is wrong, where its bytes
 /// come from, and the write tier the patch runs in.
 struct Patch<'a> {
@@ -604,6 +738,7 @@ struct Patch<'a> {
     captured: &'a [Option<Vec<u8>>],
     tier: Tier,
     layout: &'a girpr_repair_plan::Layout,
+    banded: Option<BandedPatch>,
 }
 
 /// Step 4: write the wrong chunks, fill the holes, and end at the target size.
@@ -624,19 +759,22 @@ async fn patch_chunks(
         captured,
         tier,
         layout,
+        banded,
     } = patch;
     // The layout is the disjointness proof. With no overlap, each chunk owns a
     // byte range no other chunk ever writes, so its download can be fetched,
-    // decoded and written independently of the others. An overlap or the
-    // ordered tier keeps the strict sequential order: a source the order
-    // keeps alive can live inside another chunk's range.
+    // decoded and written independently of the others. An overlap, the banded
+    // tier (its window would write at destinations before later bands read
+    // their sources) or the ordered tier keeps the strict sequential order:
+    // a source the order keeps alive can live inside another chunk's range.
     let disjoint_downloads = tier == Tier::Staged && layout.overlaps.is_empty();
 
     // The order (ordered tier only): the direction that keeps the most
     // sources alive, and which sources those are. Only the sources the scan
-    // found intact can be salvaged — the rest have to be downloaded.
+    // found intact can be salvaged — the rest have to be downloaded. The
+    // banded tier's order and dispositions come from its planner instead.
     let order = match tier {
-        Tier::Staged => None,
+        Tier::Staged | Tier::Banded => None,
         Tier::Ordered => {
             let chunks: Vec<&SophonChunk> = bad.iter().map(|&i| &file.chunks[i]).collect();
             let srcs: Vec<Option<u64>> = bad
@@ -675,55 +813,81 @@ async fn patch_chunks(
         }
     }
 
-    // Ascending in the staged tier (forward writes), in the salvage order in
-    // the ordered tier. One scratch buffer serves the whole patch: the chunks
-    // written on this handle are written one at a time, so the copy pieces
-    // reuse it.
-    let mut scratch = Vec::new();
-    let mut write_order: Vec<usize> = (0..bad.len()).collect();
-    if let Some(o) = &order
-        && !o.ascending
-    {
-        write_order.reverse();
-    }
-    for k in write_order {
-        let i = bad[k];
-        let c = &file.chunks[i];
-        let dst = nonneg(c.offset);
-        if let Some(bytes) = &captured[i] {
-            // A staged source: the bytes are already verified.
-            write_at(ctx, writes, handle, dst, bytes)?;
-            stats.chunks_reused += 1;
-        } else if disjoint_downloads {
-            // Already fetched, decoded, written and accounted for by the
-            // bounded window.
-            continue;
-        } else {
-            // The source survives the order: copy it from inside the file.
-            // A source that can no longer be read whole falls back to the
-            // download below, exactly as an unstaged staged source does.
-            let mut needs_download = true;
-            if let Some(o) = &order
-                && o.live[k]
-                && let Some(src) = sources[i]
-                && matches!(
-                    copy_ordered_source(ctx, writes, handle, &mut scratch, src, c, &file.rel)?,
-                    OrderedCopy::Copied
-                )
-            {
-                stats.chunks_reused += 1;
-                needs_download = false;
-            }
-            if needs_download {
-                write_downloaded_chunk(DownloadedChunk {
+    // The banded tier writes band by band in plan order; downloads inside a
+    // band run sequentially through the streamed seam (no download window:
+    // a window write would land before later bands read their sources).
+    // The hole fill and final length below are shared with the other tiers.
+    if tier == Tier::Banded {
+        match banded {
+            Some(mut banded) => {
+                patch_banded_chunks(
                     ctx,
+                    writes,
+                    handle,
+                    file,
                     base,
-                    c,
-                    out: &mut *handle,
-                    stats: &mut *stats,
-                    writes: &mut *writes,
-                })
+                    sources,
+                    bad,
+                    &mut banded,
+                    stats,
+                )
                 .await?;
+            }
+            // Unreachable by `decide_tier`'s invariant; fail the attempt
+            // rather than guess a write order without a plan.
+            None => anyhow::bail!("a banded tier reached the patch without its plan"),
+        }
+    } else {
+        // Ascending in the staged tier (forward writes), in the salvage order in
+        // the ordered tier. One scratch buffer serves the whole patch: the chunks
+        // written on this handle are written one at a time, so the copy pieces
+        // reuse it.
+        let mut scratch = Vec::new();
+        let mut write_order: Vec<usize> = (0..bad.len()).collect();
+        if let Some(o) = &order
+            && !o.ascending
+        {
+            write_order.reverse();
+        }
+        for k in write_order {
+            let i = bad[k];
+            let c = &file.chunks[i];
+            let dst = nonneg(c.offset);
+            if let Some(bytes) = &captured[i] {
+                // A staged source: the bytes are already verified.
+                write_at(ctx, writes, handle, dst, bytes)?;
+                stats.chunks_reused += 1;
+            } else if disjoint_downloads {
+                // Already fetched, decoded, written and accounted for by the
+                // bounded window.
+                continue;
+            } else {
+                // The source survives the order: copy it from inside the file.
+                // A source that can no longer be read whole falls back to the
+                // download below, exactly as an unstaged staged source does.
+                let mut needs_download = true;
+                if let Some(o) = &order
+                    && o.live[k]
+                    && let Some(src) = sources[i]
+                    && matches!(
+                        copy_ordered_source(ctx, writes, handle, &mut scratch, src, c, &file.rel)?,
+                        OrderedCopy::Copied
+                    )
+                {
+                    stats.chunks_reused += 1;
+                    needs_download = false;
+                }
+                if needs_download {
+                    write_downloaded_chunk(DownloadedChunk {
+                        ctx,
+                        base,
+                        c,
+                        out: &mut *handle,
+                        stats: &mut *stats,
+                        writes: &mut *writes,
+                    })
+                    .await?;
+                }
             }
         }
     }
@@ -739,6 +903,114 @@ async fn patch_chunks(
     // missing, longer means it is dead weight.
     handle.set_len(nonneg(file.size))?;
     handle.flush()?;
+    Ok(())
+}
+
+/// Step 4, banded tier: write the bad chunks band by band, in plan order.
+///
+/// Per band: capture the band's `BandCaptured` sources (source-ascending via
+/// [`capture_source`]), write the band in plan order, then drop the band's
+/// captures. `Precaptured` entries drop as written. The executor is
+/// downgrade-only: a precapture or band capture that failed (empty entry)
+/// and a live copy whose source cannot be read whole all land on a download
+/// at the same destination in the same order - the semantics
+/// [`copy_ordered_source`] establishes. Downloads run sequentially through
+/// the streamed seam; there is no download window in the banded tier.
+#[allow(clippy::too_many_arguments)] // one banded patch's inputs: context, handle, plan sources and stats
+async fn patch_banded_chunks(
+    ctx: &FileCtx,
+    writes: &mut FileWrites,
+    handle: &mut std::fs::File,
+    file: &PlannedFile,
+    base: &reqwest::Url,
+    sources: &[Option<u64>],
+    bad: &[usize],
+    banded: &mut BandedPatch,
+    stats: &mut ChunkStats,
+) -> Result<()> {
+    use reuse::BandedDisposition;
+
+    diagnostics::record_order(banded.plan.ascending, banded.salvaged, banded.salvaged_of);
+    let mut scratch = Vec::new();
+    // This band's captures, indexed by bad-chunk position, cleared per band.
+    let mut band_captures: Vec<Option<Vec<u8>>> = vec![None; bad.len()];
+    for band in &banded.plan.bands {
+        diagnostics::record_banded_band();
+        // Capture source-ascending, before any write in this band, so no
+        // write in the band can clobber a source another chunk still needs.
+        let mut capture_order: Vec<usize> = band
+            .iter()
+            .copied()
+            .filter(|&k| banded.plan.dispositions[k] == BandedDisposition::BandCaptured)
+            .collect();
+        capture_order.sort_by_key(|&k| sources[bad[k]].unwrap_or(u64::MAX));
+        for k in capture_order {
+            let i = bad[k];
+            if let Some(off) = sources[i] {
+                band_captures[k] = capture_source(handle, &file.rel, &file.chunks[i], off);
+            }
+        }
+        // Write the band in plan order.
+        for &k in band {
+            let i = bad[k];
+            let c = &file.chunks[i];
+            let dst = nonneg(c.offset);
+            let mut reused = false;
+            match banded.plan.dispositions[k] {
+                BandedDisposition::Precaptured => {
+                    if let Some(bytes) = banded.precaptured[k].take() {
+                        write_at(ctx, writes, handle, dst, &bytes)?;
+                        reused = true;
+                    }
+                }
+                BandedDisposition::BandCaptured => {
+                    if let Some(bytes) = band_captures[k].take() {
+                        write_at(ctx, writes, handle, dst, &bytes)?;
+                        reused = true;
+                    }
+                }
+                BandedDisposition::LiveCopy => {
+                    if let Some(src) = sources[i]
+                        && matches!(
+                            copy_ordered_source(
+                                ctx,
+                                writes,
+                                handle,
+                                &mut scratch,
+                                src,
+                                c,
+                                &file.rel
+                            )?,
+                            OrderedCopy::Copied
+                        )
+                    {
+                        reused = true;
+                    }
+                }
+                BandedDisposition::Download => {}
+            }
+            if reused {
+                stats.chunks_reused += 1;
+            } else {
+                // Planned download, or a runtime downgrade (failed capture or
+                // unreadable live source): download at this destination, in
+                // this order.
+                write_downloaded_chunk(DownloadedChunk {
+                    ctx,
+                    base,
+                    c,
+                    out: &mut *handle,
+                    stats,
+                    writes,
+                })
+                .await?;
+            }
+        }
+        // Drop this band's captures before the next band captures its own.
+        for &k in band {
+            band_captures[k] = None;
+        }
+    }
     Ok(())
 }
 
@@ -836,6 +1108,10 @@ enum Tier {
     /// The bytes that have to move inside the file are staged in RAM, so
     /// every source survives and the writes run forward.
     Staged,
+    /// The moving bytes exceed the nonzero cap: the wrong chunks are written
+    /// in bands planned within the cap (precapture, band captures, live
+    /// copies, downloads), so no source a band can save is given up.
+    Banded,
     /// No staging: the sources are read from the file at the moment they are
     /// written, and the write order is the one that keeps the most of them
     /// alive.
@@ -1262,9 +1538,9 @@ mod tests {
         // nothing to stage, and regardless of the payload.
         assert_eq!(decide_tier(0, Some(0)), Tier::Ordered);
         assert_eq!(decide_tier(10, Some(0)), Tier::Ordered);
-        // Exactly at the cap stages; one byte over demotes.
+        // Exactly at the cap stages; one byte over bands within the cap.
         assert_eq!(decide_tier(10, Some(10)), Tier::Staged);
-        assert_eq!(decide_tier(11, Some(10)), Tier::Ordered);
+        assert_eq!(decide_tier(11, Some(10)), Tier::Banded);
         // One byte under the cap stages too.
         assert_eq!(decide_tier(9, Some(10)), Tier::Staged);
         // A zero payload stages under any nonzero cap: nothing to charge.

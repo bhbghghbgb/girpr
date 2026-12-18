@@ -310,8 +310,6 @@ pub struct BandedPlan {
 /// downloads. If the fixed point has not converged in six iterations the
 /// last partition stands with precapture trimmed to the budget, so the
 /// planned peak never exceeds the budget.
-// Nothing calls the planner yet; remove this allow at wiring (T1.2).
-#[allow(dead_code)]
 pub fn banded_plan(
     chunks: &[&SophonChunk],
     sources: &[Option<u64>],

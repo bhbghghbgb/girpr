@@ -1,9 +1,10 @@
 //! Structured, in-process repair diagnostics.
 //!
 //! The per-file repair decides things the stdout `SUMMARY` does not carry:
-//! which direction the ordered tier wrote in, how many chunks that direction
-//! salvaged, whether the eager trim ran, and whether a RAM budget refusal
-//! picked the ordered tier. Today those decisions are visible only as
+//! which direction the salvage (ordered) or banded tier wrote in, how many
+//! chunks that direction retained, whether the eager trim ran, and which
+//! chunk tier (staged or banded) each file was dispatched to. Today those
+//! decisions are visible only as
 //! `tracing` lines, so a test that needs them spawns the binary and parses its
 //! log file.
 //!
@@ -36,10 +37,20 @@ use std::thread::ThreadId;
 /// run that repaired no file in place has no in-place chunk accounting).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RepairDiagnostics {
-    /// The direction the ordered tier chose.
+    /// The direction the ordered tier chose, or the banded planner chose.
     pub ascending: Option<bool>,
-    /// Chunks the ordered direction kept alive, and the number it considered.
-    /// Set together with [`Self::ascending`].
+    /// Retained chunks, and the number they were retained out of. Set
+    /// together with [`Self::ascending`].
+    ///
+    /// The denominator differs by tier. **Ordered:** `salvaged` is the live
+    /// count of the salvage order and `salvaged_of` is every bad chunk the
+    /// order considered. **Banded:** `salvaged` is the planner's retained
+    /// *sourceful* count — the bad chunks whose disposition is not a
+    /// download, every one of which has a scan-verified source fitting the
+    /// usable file length — and `salvaged_of` is the sourceful bad-chunk
+    /// count under that same predicate. Both are the plan-time figures (as
+    /// the ordered live count is), before any runtime downgrade to a
+    /// download.
     pub salvaged: Option<u64>,
     pub salvaged_of: Option<u64>,
     /// The chunk accounting the `repaired in place` line carries.
@@ -49,10 +60,25 @@ pub struct RepairDiagnostics {
     pub chunks_downloaded: Option<u64>,
     /// The guarded plan-scan verdict was reused in the in-place writer.
     pub plan_scan_reused: bool,
-    /// A staged payload did not fit the RAM budget, so the ordered tier was
-    /// chosen because of a shortage. A `--max-global-mem-budget-bytes 0` mode
-    /// is *not* one.
-    pub ram_shortage: bool,
+    /// Files dispatched to the chunk **Staged** tier. Counted once per file
+    /// at tier dispatch in the in-place attempt — before the RAM pool wait,
+    /// so a cancelled wait still counts and a retry counts again: an
+    /// attempt-level count, not a success count. Test seam only; no
+    /// `SUMMARY` key.
+    pub chunk_staged_files: u64,
+    /// Files dispatched to the chunk **Banded** tier (payload over a nonzero
+    /// per-job cap). Same counting point and semantics as
+    /// [`Self::chunk_staged_files`]. Ordered files at a zero cap increment
+    /// neither counter. Test seam only; no `SUMMARY` key.
+    pub chunk_banded_files: u64,
+    /// Bands started across banded attempts (see
+    /// [`Self::chunk_banded_files`] for the attempt-level counting rule).
+    /// Test seam only; no `SUMMARY` key.
+    pub chunk_banded_bands: u64,
+    /// Bytes read whole and hash-gated in a banded attempt's precapture pass
+    /// (before any write), summed over the chunks that captured
+    /// successfully. Test seam only; no `SUMMARY` key.
+    pub chunk_banded_precaptured_bytes: u64,
     /// The eager dead-tail trim ran.
     pub dead_tail_trimmed: bool,
     /// The trim was deferred because a reuse candidate reaches past the end.
@@ -178,7 +204,9 @@ pub(crate) fn take() -> RepairDiagnostics {
     map.remove(&key).unwrap_or_default()
 }
 
-/// Record the ordered tier's write direction and salvage figures.
+/// Record the write direction and retained figures: the ordered tier's
+/// salvage order, or the banded tier's planner figures (see
+/// [`RepairDiagnostics::salvaged`] for what each tier's numbers mean).
 pub(crate) fn record_order(ascending: bool, salvaged: u64, of: u64) {
     with_record(|d| {
         d.ascending = Some(ascending);
@@ -202,9 +230,26 @@ pub(crate) fn record_plan_scan_reused() {
     with_record(|d| d.plan_scan_reused = true);
 }
 
-/// Record that a RAM shortage (not a zero-byte mode) picked the ordered tier.
-pub(crate) fn record_ram_shortage() {
-    with_record(|d| d.ram_shortage = true);
+/// Record one file dispatched to the chunk Staged tier (attempt-level:
+/// counted at tier dispatch, before the pool wait).
+pub(crate) fn record_chunk_staged_file() {
+    with_record(|d| d.chunk_staged_files += 1);
+}
+
+/// Record one file dispatched to the chunk Banded tier (attempt-level:
+/// counted at tier dispatch, before the pool wait).
+pub(crate) fn record_chunk_banded_file() {
+    with_record(|d| d.chunk_banded_files += 1);
+}
+
+/// Record one band started by the banded executor.
+pub(crate) fn record_banded_band() {
+    with_record(|d| d.chunk_banded_bands += 1);
+}
+
+/// Record bytes captured whole and hash-gated by a precapture pass.
+pub(crate) fn record_banded_precaptured_bytes(n: u64) {
+    with_record(|d| d.chunk_banded_precaptured_bytes += n);
 }
 
 /// Record that the eager dead-tail trim ran.

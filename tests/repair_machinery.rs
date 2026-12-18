@@ -33,7 +33,7 @@
 //! |---|---|
 //! | D1 skip | an intact file is planned, skipped and never touched |
 //! | D2 kept / copied / fetched | the three chunk outcomes and the exact fetch set |
-//! | D3 tier | staged, ordered-by-mode and ordered-by-shortage agree on the file |
+//! | D3 tier | staged, ordered-by-mode and banded-over-cap agree on the file |
 //! | D4 direction | a uniform up-shift, a uniform down-shift, a mixed shift, a tie |
 //! | D5 trim | eager, deferred, and "the file does not shrink" |
 //! | D6 growth | the file grows and only the growth is written |
@@ -951,9 +951,10 @@ async fn without_a_local_manifest_every_chunk_is_fetched() {
 /// - **ordered by mode** — `--max-global-mem-budget-bytes 0` stages nothing at all. This
 ///   case stays on the *global* flag on purpose: it is the compatibility pin
 ///   for S§R7, where a zero pool still means "stage nothing";
-/// - **ordered by shortage** — a budget too small for the payload. This
-///   case pins S§R6: with only the global flag, `J_eff = G`, so the tier
-///   decision alone demotes (no pool contention is involved).
+/// - **banded by shortage** — a nonzero budget too small for the payload.
+///   This case pins S§R6 with `J_eff = G` (only the global flag set): the
+///   tier decision alone bands the file within the cap (no pool contention
+///   is involved).
 ///
 /// The tier is a choice of *how* to get there, so the file must not depend
 /// on it.
@@ -965,7 +966,7 @@ async fn the_three_tiers_produce_the_same_file() {
     let want = lay_out(&spec.new[0].chunks);
 
     // Staged: the default, with a budget the payload fits. Every sub-run
-    // drives the library in-process; the shortage one reads its decision from
+    // drives the library in-process; the banded one reads its decision from
     // the structured record rather than from the log.
     let staged = Rig::start(&spec).await;
     staged.at_local_version();
@@ -979,6 +980,11 @@ async fn the_three_tiers_produce_the_same_file() {
         64,
         "the one chunk that has to move was staged"
     );
+    assert_eq!(
+        run.diag.chunk_staged_files, 1,
+        "the staged arm dispatched Staged"
+    );
+    assert_eq!(run.diag.chunk_banded_files, 0);
 
     // Ordered by mode: stage nothing at all. Also counter/file-bytes only.
     let by_mode = Rig::start(&spec).await;
@@ -993,45 +999,79 @@ async fn the_three_tiers_produce_the_same_file() {
         0,
         "nothing was staged"
     );
+    assert_eq!(
+        (run.diag.chunk_staged_files, run.diag.chunk_banded_files),
+        (0, 0),
+        "the zero mode increments neither tier counter"
+    );
 
-    // Ordered by shortage: the per-job budget is short of the payload.
-    let by_shortage = Rig::start(&spec).await;
-    by_shortage.at_local_version();
-    let run = by_shortage
+    // Banded by shortage: the per-job budget (J_eff = G = 16) is short of
+    // the 64-byte payload. The planner live-copies the one sourceful chunk
+    // (salvaged 1 of 1 sourceful bad chunks, ascending) and downloads the
+    // source-less one, so the planned peak is exactly 0 - within the cap.
+    let by_banded = Rig::start(&spec).await;
+    by_banded.at_local_version();
+    let run = by_banded
         .run_lib(&["--max-global-mem-budget-bytes", "16"])
         .await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
-    assert_eq!(by_shortage.read("game/shift.dat"), want);
+    assert_eq!(by_banded.read("game/shift.dat"), want);
     assert_eq!(
         run.num("summary", "peak_mem_budget_bytes"),
         0,
-        "nothing was staged"
+        "a sub-cap chunk live-copies: the planned peak charges nothing"
     );
-    assert!(
-        run.diag.ram_shortage,
-        "the per-job shortage has to be recorded, not merely acted on"
+    assert_eq!(
+        (run.diag.chunk_staged_files, run.diag.chunk_banded_files),
+        (0, 1),
+        "the over-cap file dispatched Banded, not Staged"
+    );
+    assert_eq!(
+        run.diag.ascending,
+        Some(true),
+        "banded direction, ascending"
+    );
+    assert_eq!(
+        run.diag.salvaged,
+        Some(1),
+        "banded salvaged = planned retained sourceful chunks"
+    );
+    assert_eq!(
+        run.diag.salvaged_of,
+        Some(1),
+        "banded salvaged_of = sourceful bad chunks"
     );
 }
 
-/// A per-job shortage is a **budget demotion**, and `--max-job-mem-budget-bytes 0`
-/// is a **mode**. They end up in the same tier and record different decisions.
+/// The zero mode and banding over the cap are **different decisions**:
+/// `--max-job-mem-budget-bytes 0` takes the ordered tier and increments
+/// neither tier counter, while a nonzero cap below the payload bands the
+/// file within the cap.
 #[tokio::test]
-async fn a_per_job_shortage_is_not_the_same_thing_as_staging_nothing() {
+async fn the_zero_mode_and_banding_over_the_cap_are_different_decisions() {
     let spec = shift_down(64);
 
     let by_mode = Rig::start(&spec).await;
     by_mode.at_local_version();
     let run = by_mode.run_lib(&["--max-job-mem-budget-bytes", "0"]).await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
-    assert!(!run.diag.ram_shortage, "the mode is not a shortage");
+    assert_eq!(
+        (run.diag.chunk_staged_files, run.diag.chunk_banded_files),
+        (0, 0),
+        "the zero mode is ordered: neither tier counter moves"
+    );
 
-    let by_shortage = Rig::start(&spec).await;
-    by_shortage.at_local_version();
-    let run = by_shortage
+    let by_banded = Rig::start(&spec).await;
+    by_banded.at_local_version();
+    let run = by_banded
         .run_lib(&["--max-job-mem-budget-bytes", "16"])
         .await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
-    assert!(run.diag.ram_shortage, "the shortage has to be recorded");
+    assert_eq!(
+        (run.diag.chunk_staged_files, run.diag.chunk_banded_files),
+        (0, 1),
+        "over the cap the file bands, and the dispatch is recorded"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1099,9 +1139,10 @@ async fn a_job_over_the_pool_waits_and_keeps_its_tier() {
         Some(2),
         "the last file staged both chunks: admission never demoted it"
     );
-    assert!(
-        !run.diag.ram_shortage,
-        "a pool wait is not a per-job shortage and never demotes"
+    assert_eq!(
+        (run.diag.chunk_staged_files, run.diag.chunk_banded_files),
+        (2, 0),
+        "both files dispatched Staged: a pool wait never changes the tier"
     );
     assert!(
         rig.mock.chunk_hits().is_empty(),
@@ -1113,10 +1154,13 @@ async fn a_job_over_the_pool_waits_and_keeps_its_tier() {
     );
 }
 
-/// The per-job cap decides the rung on its own: with a wide-open pool, a
-/// payload between the cap and the pool still demotes.
+/// The per-job cap decides banding before any pool wait: with a wide-open
+/// pool, a payload between the cap and the pool is repaired in bands within
+/// the cap. The swapped pair bands one chunk per band - one chunk is
+/// precaptured, both are reused, and the charge is the planned peak (one
+/// chunk), never the cap.
 #[tokio::test]
-async fn the_per_job_cap_decides_the_tier_before_any_wait() {
+async fn the_per_job_cap_decides_banding_before_any_pool_wait() {
     let spec = one_swapped_file();
     let rig = Rig::start(&spec).await;
     rig.at_local_version();
@@ -1129,10 +1173,28 @@ async fn the_per_job_cap_decides_the_tier_before_any_wait() {
         ])
         .await;
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
-    assert!(run.diag.ram_shortage, "128 > 100 is a per-job shortage");
     assert_eq!(
-        run.peak_mem_budget, 0,
-        "the pool was never charged: the tier decision alone demoted"
+        (run.diag.chunk_staged_files, run.diag.chunk_banded_files),
+        (0, 1),
+        "128 > 100 dispatched Banded before any pool wait"
+    );
+    assert_eq!(
+        run.peak_mem_budget, 64,
+        "the planned peak is one precaptured chunk, not the 100-byte cap"
+    );
+    assert_eq!(run.diag.chunk_banded_bands, 2, "one chunk per band");
+    assert_eq!(
+        run.diag.chunk_banded_precaptured_bytes, 64,
+        "the second chunk was precaptured before the first band wrote"
+    );
+    assert_eq!(
+        run.diag.salvaged, run.diag.salvaged_of,
+        "both sourceful chunks retained"
+    );
+    assert_eq!(run.diag.salvaged, Some(2));
+    assert!(
+        rig.mock.chunk_hits().is_empty(),
+        "banding reused both chunks: nothing was downloaded"
     );
     assert_eq!(rig.read("game/one.dat"), lay_out(&spec.new[0].chunks));
 }
@@ -1163,7 +1225,11 @@ async fn a_wait_never_changes_the_rung() {
         pair.diag.chunks_reused, solo.diag.chunks_reused,
         "the waiter captured the same two chunks: a wait is not a demotion"
     );
-    assert!(!pair.diag.ram_shortage);
+    assert_eq!(
+        (pair.diag.chunk_staged_files, pair.diag.chunk_banded_files),
+        (2, 0),
+        "both waiting files dispatched Staged"
+    );
     assert_eq!(
         pair.peak_mem_budget, 128,
         "the one-payload pool caps the peak at the solo run's"
@@ -1234,14 +1300,164 @@ async fn zero_pool_stages_nothing_and_never_waits() {
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert_eq!(rig.read("game/one.dat"), lay_out(&spec.new[0].chunks));
     assert_eq!(rig.read("game/two.dat"), lay_out(&spec.new[1].chunks));
-    assert!(
-        !run.diag.ram_shortage,
-        "the zero pool is a mode, not a per-job shortage"
+    assert_eq!(
+        (run.diag.chunk_staged_files, run.diag.chunk_banded_files),
+        (0, 0),
+        "the zero pool is the ordered mode: neither tier counter moves"
     );
     assert_eq!(
         run.peak_mem_budget, 0,
         "nothing was ever charged, so nothing waited"
     );
+}
+
+/// An over-cap **shift** repaired in bands: every retained chunk is reused
+/// and nothing downloads for the retained set.
+///
+/// The rotation `A B C D -> B C D A` at a 128-byte cap bands within the cap:
+/// the planner precaptures the `A` chunk (the first band would overwrite its
+/// source at 0), so all four chunks are retained where the ordered tier
+/// would download `A`.
+#[tokio::test]
+async fn a_banded_shift_reuses_every_retained_chunk() {
+    let size = 64usize;
+    let old = vec![
+        chunk("old_a", 0x41, size, 0),
+        chunk("old_b", 0x42, size, size as i64),
+        chunk("old_c", 0x43, size, 2 * size as i64),
+        chunk("old_d", 0x44, size, 3 * size as i64),
+    ];
+    let new = vec![
+        chunk("new_b", 0x42, size, 0),
+        chunk("new_c", 0x43, size, size as i64),
+        chunk("new_d", 0x44, size, 2 * size as i64),
+        chunk("new_a", 0x41, size, 3 * size as i64),
+    ];
+    let spec = FixtureSpec::new(vec![FileSpec::new("game/banded_shift.dat", new)])
+        .with_old(vec![FileSpec::new("game/banded_shift.dat", old.clone())])
+        .with_disk("game/banded_shift.dat", lay_out(&old));
+    let rig = Rig::start(&spec).await;
+    rig.at_local_version();
+    let run = rig.run_lib(&["--max-job-mem-budget-bytes", "128"]).await;
+    assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
+    assert_eq!(
+        rig.read("game/banded_shift.dat"),
+        lay_out(&spec.new[0].chunks)
+    );
+    assert_eq!(
+        (run.diag.chunk_staged_files, run.diag.chunk_banded_files),
+        (0, 1),
+        "payload 256 over cap 128 dispatched Banded"
+    );
+    assert!(
+        run.peak_mem_budget <= 128,
+        "the planned peak {} stays within the cap",
+        run.peak_mem_budget
+    );
+    assert_eq!(run.diag.chunk_banded_precaptured_bytes, 64);
+    assert_eq!(
+        run.diag.salvaged, run.diag.salvaged_of,
+        "every sourceful chunk retained"
+    );
+    assert_eq!(run.diag.salvaged, Some(4));
+    assert_eq!(run.diag.chunks_reused, Some(4));
+    assert_eq!(run.diag.chunks_downloaded, Some(0));
+    assert!(
+        rig.mock.chunk_hits().is_empty(),
+        "zero chunk downloads for the retained set"
+    );
+}
+
+/// A banded attempt **interrupted mid-bands**, then resumed: the next run
+/// completes and downloads only the clobbered-source set.
+///
+/// Two swaps (`A B C D -> B A D C`) at a 64-byte cap band one chunk per band.
+/// A 64-byte write ceiling stops the run after the first band lands (`B` at
+/// 0, over `A`): the `A` chunk's source is now clobbered bytes, so the
+/// second run keeps the landed chunk, reuses the intact `C`/`D` swap in
+/// bands, and downloads exactly `new_a`.
+#[tokio::test]
+async fn a_banded_attempt_interrupted_mid_bands_resumes_with_only_the_clobbered_download() {
+    let size = 64usize;
+    let old = vec![
+        chunk("old_a", 0x41, size, 0),
+        chunk("old_b", 0x42, size, size as i64),
+        chunk("old_c", 0x43, size, 2 * size as i64),
+        chunk("old_d", 0x44, size, 3 * size as i64),
+    ];
+    let new = vec![
+        chunk("new_b", 0x42, size, 0),
+        chunk("new_a", 0x41, size, size as i64),
+        chunk("new_d", 0x44, size, 2 * size as i64),
+        chunk("new_c", 0x43, size, 3 * size as i64),
+    ];
+    let spec = FixtureSpec::new(vec![FileSpec::new("game/banded_resume.dat", new)])
+        .with_old(vec![FileSpec::new("game/banded_resume.dat", old.clone())])
+        .with_disk("game/banded_resume.dat", lay_out(&old));
+    let want = lay_out(&spec.new[0].chunks);
+    let rig = Rig::start(&spec).await;
+    rig.at_local_version();
+
+    // First attempt: one band (64 write bytes) lands, the next write trips
+    // the ceiling and stops the run before any other band writes.
+    let first = rig
+        .run_lib(&[
+            "--max-job-mem-budget-bytes",
+            "64",
+            "--max-write-bytes",
+            "64",
+        ])
+        .await;
+    assert_eq!(
+        first.code,
+        RunExit::Limit.code(),
+        "{}\n{}",
+        first.stdout,
+        first.stderr
+    );
+    assert_eq!(first.word("summary", "stopped"), "--max-write-bytes");
+    let mut partial = Vec::new();
+    for fill in [0x42u8, 0x42, 0x43, 0x44] {
+        partial.extend_from_slice(&vec![fill; size]);
+    }
+    assert_eq!(
+        rig.read("game/banded_resume.dat"),
+        partial,
+        "only the first band landed: B over A at 0, the rest untouched"
+    );
+    let hits_after_first = rig.mock.chunk_hits();
+
+    // Resume: the landed chunk is kept, the C/D swap bands again, and the
+    // only download is the chunk whose source the first band clobbered.
+    let second = rig.run_lib(&["--max-job-mem-budget-bytes", "64"]).await;
+    assert_eq!(second.code, 0, "{}\n{}", second.stdout, second.stderr);
+    assert_eq!(rig.read("game/banded_resume.dat"), want);
+    let hits = rig.mock.chunk_hits();
+    assert_eq!(
+        &hits[hits_after_first.len()..],
+        ["new_a".to_string()],
+        "the resume downloads only the clobbered-source chunk"
+    );
+    assert_eq!(
+        (
+            second.diag.chunk_staged_files,
+            second.diag.chunk_banded_files
+        ),
+        (0, 1),
+        "the resumed attempt dispatched Banded again"
+    );
+    assert!(
+        second.peak_mem_budget <= 64,
+        "the resumed planned peak {} stays within the cap",
+        second.peak_mem_budget
+    );
+    assert_eq!(second.diag.chunk_banded_precaptured_bytes, 64);
+    assert_eq!(
+        second.diag.salvaged,
+        Some(2),
+        "the intact swap pair retained; the clobbered chunk is not sourceful"
+    );
+    assert_eq!(second.diag.salvaged_of, Some(2));
 }
 
 // ---------------------------------------------------------------------------
