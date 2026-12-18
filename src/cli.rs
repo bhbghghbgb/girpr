@@ -286,9 +286,12 @@ pub struct Args {
     pub max_global_mem_budget_bytes: Option<u64>,
 
     /// Cap the RAM one job may hold while repairing one file. A file whose
-    /// preferred path needs more is repaired by the next cheaper path instead
-    /// (e.g. ordered instead of staged writes). `0` forces the cheapest path.
-    /// Defaults to --max-global-mem-budget-bytes when that is given.
+    /// preferred path needs more is repaired in bands within the cap; `0`
+    /// forces the zero-RAM ordered path. Defaults to
+    /// --max-global-mem-budget-bytes when that is given — with only that
+    /// global cap set, a banded file can charge up to ~the whole pool and
+    /// banded files serialize, so set this to about the global cap / jobs
+    /// for banded parallelism.
     #[arg(long = "max-job-mem-budget-bytes", value_name = "N")]
     pub max_job_mem_budget_bytes: Option<u64>,
 
@@ -1378,7 +1381,7 @@ mod tests {
         assert!(!ctx.limits.is_active());
 
         // The pool alone is also the per-job cap (R6), so it keeps the
-        // demotion threshold while it gains the waiting admission.
+        // per-job cap while it gains the waiting admission.
         let ctx = parse(&["--max-global-mem-budget-bytes", "1048576"])
             .into_ctx(&|_| None)
             .unwrap();

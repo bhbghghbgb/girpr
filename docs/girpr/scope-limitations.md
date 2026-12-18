@@ -458,9 +458,11 @@ nothing to refuse.
 charges: a job that cannot charge its bytes waits until enough is released by
 jobs that finish, and the wait never demotes it; `0` admits nothing, so every
 job takes its zero-RAM path. `--max-job-mem-budget-bytes <N>` is the per-job
-budget that picks the repair rung: a file whose preferred rung needs more is
-repaired by the next cheaper one instead of failing, and `0` forces the
-cheapest path; when only the pool is given, the per-job cap defaults to it.
+budget that picks the repair tier: a file whose preferred tier needs more is
+repaired in bands within the cap instead of failing, and `0` forces the
+zero-RAM ordered path; when only the pool is given, the per-job cap defaults
+to it, so a banded file can charge up to ~the whole pool and banded files
+serialize — set the per-job cap to about global/jobs for banded parallelism.
 Neither refuses a run or a file, so they are runtime budgets rather than
 refusals. Being manually requested ceilings they still set `limited=1`, and the
 peak held at once is reported as the conditional `SUMMARY peak_mem_budget_bytes=`

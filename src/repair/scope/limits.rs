@@ -85,12 +85,11 @@ pub struct Limits {
     /// same — a *requested* one — so it counts towards `limited=1`.
     pub global_mem_budget_bytes: Option<u64>,
     /// `--max-job-mem-budget-bytes`: the per-job memory budget `J` a repair
-    /// rung is compared against.
+    /// tier is compared against.
     ///
-    /// Not a refusal either: a file whose preferred rung needs more is
-    /// repaired by the next cheaper rung instead, which produces the same
-    /// file with less reuse. A requested ceiling, so it counts towards
-    /// `limited=1` too.
+    /// Not a refusal either: a file whose preferred tier needs more is
+    /// repaired in bands within the cap instead of failing. A requested
+    /// ceiling, so it counts towards `limited=1` too.
     pub job_mem_budget_bytes: Option<u64>,
 }
 
@@ -107,13 +106,14 @@ impl Limits {
             || self.job_mem_budget_bytes.is_some()
     }
 
-    /// The per-job cap a repair rung is compared against (R6).
+    /// The per-job cap a repair tier is compared against (R6).
     ///
     /// `J_eff = min(explicit J or ∞, G if G is set)`: a job never asks for
     /// more than the pool can ever hold, so its admission wait can terminate;
     /// with only the pool set, a job's cap is the pool, which keeps
-    /// `--max-global-mem-budget-bytes N`'s old demotion threshold. Both unset
-    /// ⇒ `None` (unlimited). `G = 0` implies `J_eff = 0` (the zero-RAM rung).
+    /// `--max-global-mem-budget-bytes N`'s old per-job cap. Both unset
+    /// ⇒ `None` (unlimited). `G = 0` implies `J_eff = 0` (the zero-RAM
+    /// ordered path).
     pub fn effective_mem_budget_bytes(&self) -> Option<u64> {
         match (self.job_mem_budget_bytes, self.global_mem_budget_bytes) {
             (Some(job), Some(pool)) => Some(job.min(pool)),

@@ -456,13 +456,13 @@ impl RunCtx {
         self.limits.global_mem_budget_bytes
     }
 
-    /// The effective per-job memory budget a repair rung is compared against.
+    /// The effective per-job memory budget a repair tier is compared against.
     ///
     /// `min(--max-job-mem-budget-bytes or ∞, --max-global-mem-budget-bytes if
     /// set)` (R6), so the pool alone still caps a job. `None` = unlimited. A
-    /// budget is not a refusal either: a file whose preferred rung needs more
-    /// is repaired by the next cheaper rung, which produces the same file with
-    /// less reuse.
+    /// budget is not a refusal either: a file whose preferred tier needs more
+    /// is repaired in bands within the cap, producing the same file; `0`
+    /// forces the zero-RAM ordered path.
     pub fn job_mem_budget(&self) -> Option<u64> {
         self.limits.effective_mem_budget_bytes()
     }
