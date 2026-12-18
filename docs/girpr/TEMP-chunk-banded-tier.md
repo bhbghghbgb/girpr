@@ -14,6 +14,16 @@
 > `docs/archive/hdiffpatch-live/bounded-tier/RESULTS.md`
 > (script + JSON beside it), companion to `max-mem/RESULTS.md`
 > and `max-mem/DEMOTION.md`.
+>
+> **Updated 2026-12-18** with the follow-up research in
+> `bounded-tier/RESULTS-2.md` (damage/interruption sims,
+> all-planned + en-us twins, direction ablation, HDD timing,
+> planner limits): B1 is revised (§6.1/§7), partition is
+> balanced with planned-peak charging (§6.1/§6.2), sub-chunk
+> caps are measured (§5), the damaged/mixed deferral is closed
+> (§6.6), and the implementation sequence through folding
+> Ordered is §6.7. Original measurements are not restated
+> where RESULTS-2 carries them.
 
 ## 1. Premise (from the committed measurements, not re-derived here)
 
@@ -29,8 +39,11 @@
 - At-risk bytes under the chosen direction are 0.006–0.037% of
   payload (`RESULTS.md` §7); always-forward at-risk is 60–68%.
   Retention and seek batching are therefore *separable* budgets.
-- Chunk sizes (sourceful bad chunks, worthy subsets): p50
-  1.11 MiB, p99 ≈2 MiB, max 4 MiB (`bounded-tier/RESULTS.md` §4).
+- Chunk sizes: sourceful bad chunks p50 1.11 MiB, p99 ≈2 MiB,
+  max 4 MiB (`bounded-tier/RESULTS.md` §4); over **all** target
+  chunks (122,946 game + 16,516 en-us) max is likewise 4.0 MiB
+  with **zero** chunks >16 MiB (`RESULTS-2.md` §2) — no real
+  chunk exceeds any realistic cap.
 
 **Question posed:** is the middle ground a separate chunk-repair
 implementation, a derivative of Staged/Ordered, or a feature on
@@ -98,6 +111,11 @@ mechanism) covers sources an earlier band would clobber. Full
 spec §6.1; measured: Staged-equal retention/wire, 1.26–2.20×
 Staged seeks, 8.5–148× fewer seeks than Ordered across caps
 16–256 MiB, peak ≤ cap by construction (asserted in-script).
+Damage/interruption models (`RESULTS-2.md` §1): retained ≥
+Ordered in all 30 scenario×cap cells, seek ratios persist
+(12–33× at 64 MiB), precapture pooled ≤81 MiB. HDD wall-time
+on this machine (§4 there): ordered 19.0s / banded 15.1s /
+staged 12.6s median for a 384 MiB shift transform.
 
 ### E. Disk-spill Staged (P9 scratch rung)
 
@@ -177,13 +195,18 @@ No other cutoff.** Rationale:
   accounted for. Retention ≥ Ordered always; seeks ≤ Ordered
   whenever bands average ≥2 chunks (measured ≥2.0 bands/file
   even at 256 MiB, ~14 chunks/band at 16 MiB given p50 1.11 MiB).
-- **Tiny caps degrade per-chunk, not per-file.** A chunk larger
-  than its band budget (measured max 4 MiB, so only under a
-  <4 MiB cap pristine) falls back to live-copy/download
-  individually. At `cap → 0⁺` Banded converges to Ordered-shaped
-  execution plus a ≤cap precapture subset — still ≥ Ordered.
-  A file-level cutoff (e.g. "payload > 10×cap → Ordered") would
-  only reintroduce the cliff for the biggest files, which are
+- **Tiny caps degrade per-chunk, not per-file (measured,
+  `RESULTS-2.md` §8C).** A chunk larger than its band budget
+  falls back to live-copy/download individually. At caps
+  256 KiB–1 MiB (below the 1.11 MiB median chunk) Banded is
+  Ordered-shaped with seeks within noise and retained diff
+  ≥ 0 MiB in every pair; crossover to real seek wins at ~2 MiB
+  (−16%), decisive by 4 MiB (2.8× — also the max chunk size,
+  so no real chunk is oversized at any cap ≥4 MiB). At
+  `cap → 0⁺` Banded converges to Ordered-shaped execution plus
+  a ≤cap precapture subset — still ≥ Ordered. A file-level
+  cutoff (e.g. "payload > 10×cap → Ordered") would only
+  reintroduce the cliff for the biggest files, which are
   exactly where banding wins most (256 MiB row: 117–148×).
 - **The one real cutoff is operator intent:** `cap == 0` means
   "stage nothing" today (`Some(0)` is a mode, not a shortage —
@@ -210,20 +233,38 @@ text should steer operators wanting banded parallelism to set
 `banded_plan(chunks, sources, source_ok, usable_len, budget)` over
 the bad-chunk sublist, beside `salvage_order_refs`:
 
-1. **Directions**: build the plan for both; pick lexicographic
-   (retained bytes desc, estimated seeks asc, precaptured bytes
-   asc, ascending tie). Estimated seeks from the plan's own event
-   ranges (bands × boundary transitions + capture adjacency
-   breaks + live-copy count) — planner-local, no IO.
+1. **Direction** (revised by `RESULTS-2.md` §3 ablation): the
+   direction maximizing live **bytes** (tie → ascending), one
+   `survives` pass per direction. The both-direction scoring
+   originally proposed here buys ≤0.6% seeks at identical
+   retention on every demoted file measured, and forces
+   precapture work in the flipped picks — not worth it, and
+   retention-first (operator preference: wire over seeks) is
+   exactly what live-bytes maximizes. Shipped-count and
+   live-bytes picks are identical on all pristine demoted
+   files; bytes is the safer rule for mixed geometry.
 2. **Partition** (fixed-point with precapture, ≤6 iterations,
-   deterministic): greedy bands in write order; band budget =
-   `budget − precaptured bytes not yet written at band start`.
-   Download-only chunks ride at zero charge. Oversized chunk →
-   singleton band, disposition resolved at step 4.
+   deterministic): **balanced** bands in write order — band
+   count `k = ceil(chargeable / budget)`, charge split evenly
+   across bands (chargeable = sourceful bytes not precaptured).
+   Balanced vs greedy fill-to-cap: identical seeks (±11 per
+   cohort) and retention, planned peak p50 20–39% lower
+   (`RESULTS-2.md` §8B) — the permit charges the planned peak,
+   so balancing is free pool admission. Band budget during
+   execution still respects `budget − precaptured bytes not yet
+   written at band start` (capture selection enforces it; peak
+   ≤ budget asserted). Download-only chunks ride at zero
+   charge. Oversized chunk → singleton band, disposition
+   resolved at step 4.
 3. **Precapture need**: simulate the merged written-union band by
    band (reuse `survives`' interval code); a sourceful chunk
    whose source meets any *strictly earlier* band's writes needs
-   precapture. If total need > budget, select by wire density
+   precapture. (Measured: under the live-bytes direction this
+   need is exactly zero on pristine demoted files — intra-band
+   capture subsumes at-risk — and ≤81 MiB pooled across all
+   damage scenarios at 16 MiB, `RESULTS-2.md` §1/§3; the
+   mechanism exists for mixed/damaged files where it is
+   non-zero.) If total need > budget, select by wire density
    (`compressed_size / uncompressed_size` desc, index tiebreak);
    the rest are downloads (their dest writes are in the plan
    either way, so the written accounting is unchanged).
@@ -248,8 +289,11 @@ download at the same dest in the same order — the semantics
   is no longer recorded for over-cap files (no demotion occurs —
   update `diagnostics.rs` doc; the field remains for API/test
   stability, or is renamed in the same commit series).
-- Permit: acquire planned peak (≤ cap ≤ `J_eff`, so admission
-  can terminate) before the precapture pass; `Cancelled` bails
+- Permit: acquire the planner's **planned peak** — balanced
+  bands make it 20–39% below cap typically (`RESULTS-2.md`
+  §8B); never charge the cap itself (≤ cap ≤ `J_eff`, so
+  admission can terminate) — before the precapture pass;
+  `Cancelled` bails
   before any write, same stopped-path semantics as Staged.
   v1 holds the peak for the attempt (banded occupancy stays
   ~budget throughout by construction, so this is honest);
@@ -304,7 +348,11 @@ no change: permits are the same ledger.
   budget → LiveCopy; source past EOF → Download; overlap union
   case mirroring `an_earlier_long_chunk_overwrites_a_later_source`;
   precapture-need > budget → density selection, rest Download;
-  both-direction pick (retained tie → seeks).
+  live-bytes direction pick (count-vs-bytes divergent fixture →
+  bytes direction, tie → ascending); balanced partition peak
+  < greedy peak at equal band count on a just-over-cap fixture;
+  sub-chunk budget (chunk > budget) → LiveCopy disposition,
+  retained equal to the Ordered salvage on the same fixture.
 - `decide_tier` table pin updated (one byte over cap → Banded;
   `Some(0)` → Ordered unchanged).
 - Integration (`tests/repair_machinery.rs`): over-cap shift file
@@ -330,20 +378,65 @@ diagnostics/help/docs, contract pins).
 - Duplicate-source capture dedup within a band.
 - Banded-aware `--scan` estimate (thread `J_eff` into
   `scan.rs`; today's upper bound stays sound).
-- Damaged/mixed-direction simulation of the planner (the
-  correctness argument is model-independent; the *quality*
-  claim there is unmeasured — follow-up in the bounded-tier
-  study series).
-- Folding Ordered/Staged away (option G) and the disk-spill
-  rung (option E) — separate decisions, separate docs.
+- ~~Damaged/mixed-direction simulation~~ **done**
+  (`bounded-tier/RESULTS-2.md` §1: bitrot/hole/truncated/
+  garbage/interrupted-repair/splice models; retained ≥ Ordered
+  everywhere, precapture never binds).
+- ~~Sub-chunk segment capture~~ **closed unnecessary-driving**:
+  no measured chunk exceeds 4 MiB in 139,462 target chunks
+  (`RESULTS-2.md` §2); per-chunk LiveCopy fallback covers
+  absurd caps <4 MiB (§8C there).
+- Folding Staged away (option G's other half) and the
+  disk-spill rung (option E) — separate decisions, separate
+  docs. Folding **Ordered** is in-sequence (§6.7 phase 4).
+
+### 6.7 Recommended sequence (through folding Ordered)
+
+Implemented as reviewed phases; each phase is shippable and
+leaves the tree green. Staged is **not** folded in this
+sequence (download-window generalization is a later decision).
+
+0. **Planner only** — `banded_plan` in `reuse.rs` + table tests
+   (§6.5 planner rows). No behavior change: nothing calls it.
+   *Checkpoint: planner tests green; sim-parity spot check
+   (planner dispositions vs `bounded_tier_sim.py` on fixtures).*
+1. **Banded tier live** — executor band loop, `decide_tier`
+   over-cap cell → Banded, `capture_source` refactor, permit =
+   planned peak, diagnostics (banded counters; `ram_shortage`
+   semantics updated). Integration tests incl. the inverted
+   demotion pins (§6.5). *Checkpoint: full repair test suites
+   green; cap=0 and uncapped paths byte-identical behaviour.*
+2. **Contracts sync** — flag help + fixtures, README,
+   `scope-limitations.md`, `repair-chunk-spec.md` tier table +
+   band rule, `machine-contracts.md` if named; **and the other
+   pending TEMP docs** that restate the two-tier ladder or the
+   demotion semantics (detailed in the implementation plan
+   file). *Checkpoint: help-fixture pin green; no doc still
+   says over-cap → Ordered.*
+3. **Prove it** — run the bounded-tier fixtures at caps
+   16/64/256 through the real binary paths in tests; confirm
+   `peak_mem_budget_bytes ≤ cap`, retained ≥ Ordered salvage on
+   the swap/shift fixtures, interrupted-attempt resume.
+   *Checkpoint: numbers match RESULTS/RESULTS-2 expectations
+   within fixture scale.*
+4. **Fold Ordered** — route `cap == 0` through the planner
+   (`B=0`: live-copy/download dispositions only) *after* an
+   equivalence suite pins Ordered behaviour (dispositions,
+   direction/retained log lines, diagnostics, chunk stats) on
+   fixtures incl. overlap and mixed-direction cases; then
+   delete the Ordered branch (`copy_ordered_source` survives as
+   the shared live-copy helper; `salvage_order_refs` remains as
+   the planner's live computation). `decide_tier` collapses to
+   Staged vs Banded(B). *Checkpoint: equivalence suite green
+   **before** deletion; deletion commit separate and revertable.*
 
 ## 7. Decisions table
 
 | ID | Decision | Options | Recommendation |
 |---|---|---|---|
-| B1 | Planner direction pick | (a) shipped rule (live count) (b) both-direction plan scoring | **(b)** retained→seeks→precapture→asc; planner simulates exact outcomes per direction anyway |
+| B1 | Planner direction pick | (a) shipped rule (live count) (b) both-direction plan scoring (c) max live **bytes** | **(c)** — revised by ablation (`RESULTS-2.md` §3): (b) buys ≤0.6% seeks at identical retention; (c) ≡ (a) on all pristine demoted files, safer on mixed geometry, retention-first per operator preference |
 | B2 | Precapture selection when need > budget | (a) density desc (compressed saved / RAM byte) (b) dest order (c) largest first | **(a)** — maximizes wire saved per budget byte; deterministic tiebreaks |
-| B3 | `cap=0` stays Ordered | (a) preserve exact path (b) fold into Banded B=0 | **(a)** v1; revisit after B=0 equivalence tests |
+| B3 | `cap=0` stays Ordered | (a) preserve exact path (b) fold into Banded B=0 | **(a)** v1 (phases 0–3); **(b)** in phase 4 after the B=0 equivalence suite (§6.7) |
 | B4 | Staged fast path | (a) keep (b) one-band Banded | **(a)** keep — download window + forward writes + uncapped default untouched |
 | B5 | New opt-out flag | (a) none; cap=0 is the opt-out (b) `--chunk-banded/--no-banded` flag | **(a)** — no CLI surface change; semantics of existing flags only |
 | B6 | G-only band sizing | (a) band = `J_eff=G` + document `G/jobs` guidance (b) rescale by jobs internally | **(a)** — don't silently reinterpret either flag; guidance in help text |
@@ -363,11 +456,14 @@ diagnostics/help/docs, contract pins).
   run one-at-a-time under G-only budgets — a throughput
   regression vs today's parallel Ordered storm on HDD-bound
   runs. Accepted + documented; measure before complicating.
-- **Mixed-direction damage** is unmeasured (bounded-tier
-  RESULTS §6): precapture-need could approach payload there,
-  in which case Banded degenerates toward "precapture subset +
-  downloads" — still ≥ Ordered retention, seeks between the
-  two. No correctness exposure.
+- **Mixed-direction damage** was unmeasured at first writing;
+  `RESULTS-2.md` §1 now models interrupted-repair and
+  half-applied-update splices: precapture pooled ≤81 MiB,
+  retained ≥ Ordered everywhere, no correctness exposure. The
+  residual risk is only that a *real* damaged install's
+  geometry differs from both models — the planner's budgeted
+  precapture + download fallbacks bound that case to
+  Ordered-equivalent retention by construction.
 - **Hash CPU** on captured bytes (~payload per file): bounded
   by the same work Staged does uncapped; on SSD-only installs
   with tight caps this is the one axis where Banded can be
