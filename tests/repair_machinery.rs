@@ -944,7 +944,7 @@ async fn without_a_local_manifest_every_chunk_is_fetched() {
 // D3 — the tier
 // ---------------------------------------------------------------------------
 
-/// The three tiers produce the **same file**.
+/// Both tiers produce the **same file**, in three sub-runs.
 ///
 /// - **staged** — the bytes that move are held in RAM, so every source
 ///   survives;
@@ -960,7 +960,7 @@ async fn without_a_local_manifest_every_chunk_is_fetched() {
 /// The tier is a choice of *how* to get there, so the file must not depend
 /// on it.
 #[tokio::test]
-async fn the_three_tiers_produce_the_same_file() {
+async fn both_tiers_produce_the_same_file_in_three_runs() {
     // A uniform downward shift: the ascending order keeps every source, so
     // the zero-budget tier fetches the same single chunk the staged tier does.
     let spec = shift_down(64);
@@ -2327,7 +2327,7 @@ async fn an_overlapping_layout_salvages_only_a_source_no_earlier_write_overwrote
 /// `a_long_upward_reuse_copy_settles_without_downloading`,
 /// `a_mixed_shift_keeps_the_larger_half`, `a_tie_goes_to_the_ascending_order`,
 /// `an_overlapping_layout_salvages_only_a_source_no_earlier_write_overwrote`,
-/// the cap=0 arms of `the_three_tiers_produce_the_same_file` and
+/// the cap=0 arms of `both_tiers_produce_the_same_file_in_three_runs` and
 /// `the_zero_mode_and_banding_over_the_cap_are_different_decisions`,
 /// `zero_pool_stages_nothing_and_never_waits`, and the planner unit pin
 /// `banded_zero_budget_live_copies_the_live_set_only` (`reuse.rs`).

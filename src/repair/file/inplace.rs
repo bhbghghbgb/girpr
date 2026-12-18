@@ -143,11 +143,9 @@ async fn attempt_inplace_inner(
     // The banded plan is pure, so it is computed before any charge: its
     // planned peak (never the cap itself) is the permit below. Over-cap is
     // not a demotion - the file is repaired in bands within the cap.
-    // `Some(0)` is the "stage nothing" mode: since the T4.2 fold it takes
-    // this same banded path at budget 0 (LiveCopy/Download dispositions
-    // only, planned peak 0, so no permit below), and the Ordered branch
-    // further down stays in the tree but unreachable from `decide_tier`
-    // until T4.3 deletes it.
+    // `Some(0)` is the "stage nothing" mode: it takes this same banded
+    // path at budget 0 (LiveCopy/Download dispositions only, planned peak
+    // 0, so no permit below).
     // `decide_tier` bands only under a `Some` cap, so the wildcard arms
     // are unreachable for a banded tier; they keep the match total without
     // an `expect` (and a banded tier with no plan fails in the patch below).
@@ -163,8 +161,7 @@ async fn attempt_inplace_inner(
                 budget,
             );
             // The over-cap banded log line is for a nonzero cap only: the
-            // cap=0 path emits no log line (the old Ordered arm's line is
-            // gone with its reachability, and nothing replaces it).
+            // cap=0 banded path emits no log line.
             if budget > 0 {
                 tracing::info!(
                     file = %file.rel,
@@ -192,13 +189,11 @@ async fn attempt_inplace_inner(
         _ => None,
     };
     // Tier dispatch, counted once per file entering its tier's in-place patch
-    // (attempt-level: a cancelled pool wait below still counts). Cap 0 now
-    // dispatches Banded at budget 0 and counts here; the Ordered arm below
-    // is unreachable from `decide_tier` and counts nothing.
+    // (attempt-level: a cancelled pool wait below still counts). Cap 0
+    // dispatches Banded at budget 0 and counts here.
     match tier {
         Tier::Staged => diagnostics::record_chunk_staged_file(),
         Tier::Banded => diagnostics::record_chunk_banded_file(),
-        Tier::Ordered => {}
     }
     // A staged read is a RAM hold, so it takes the gate before allocating: the
     // wait is the pool's, and a stop cancels it (S§R9). A zero payload has
@@ -213,7 +208,6 @@ async fn attempt_inplace_inner(
         Tier::Banded => banded_prep
             .as_ref()
             .map_or(0, |prep| prep.plan.planned_peak),
-        Tier::Ordered => 0,
     };
     let mut permit: Option<RamPermit<'_>> = if charge > 0 {
         match ctx.summary.acquire_ram(charge) {
@@ -274,7 +268,6 @@ async fn attempt_inplace_inner(
             base,
             final_path,
             sources: &sources,
-            source_ok: &scan.source_ok,
             bad: &bad,
             captured: &captured,
             tier,
@@ -504,17 +497,14 @@ fn trim_dead_tail(
 /// survives and the writes run forward. `Banded` writes the wrong chunks in
 /// bands planned within the cap: precaptured and band-captured sources are
 /// read into RAM in bounded amounts, live sources are read from the file at
-/// the moment they are written, and the rest download. `Ordered` stages
-/// nothing and reads each surviving source from the file at write time, in
-/// the order that keeps the most of them alive.
+/// the moment they are written, and the rest download.
 ///
 /// `Some(0)` is the "stage nothing" mode: it goes `Banded` at budget 0 -
 /// even a zero payload - where the planner's plan is LiveCopy/Download
-/// dispositions only with a planned peak of 0 (the T4.2 fold; `Ordered`
-/// below remains in the tree but is unreachable from here until T4.3). A
-/// payload over a nonzero cap likewise goes `Banded`, repaired in bands
-/// within the cap, never demoted to a cheaper tier. Anything else stages,
-/// including a zero payload, which has nothing to charge.
+/// dispositions only with a planned peak of 0. A payload over a nonzero
+/// cap likewise goes `Banded`, repaired in bands within the cap, never
+/// demoted to a cheaper tier. Anything else stages, including a zero
+/// payload, which has nothing to charge.
 fn decide_tier(payload: u64, cap: Option<u64>) -> Tier {
     match cap {
         Some(0) => Tier::Banded,
@@ -614,13 +604,13 @@ fn capture_source(
 /// the planner's construction.
 ///
 /// At budget 0 (`zero_budget`) the denominator is instead **every** bad
-/// chunk considered, download-only chunks included - the Ordered tier's
-/// denominator, pinned in T4.1 (`banded_b0_*`) so the B=0 figures
+/// chunk considered, download-only chunks included - the former Ordered
+/// tier's denominator, pinned in T4.1 (`banded_b0_*`) so the B=0 figures
 /// reproduce byte-identically (kept chunks never enter `bad`, so they are
 /// excluded either way). The numerator is the planner's retained count at
 /// B=0 - its live (LiveCopy) count under the bytes direction pick, which
-/// on a divergent geometry deliberately differs from Ordered's live-count
-/// pick (the accepted B1(c) consequence, 2026-12-19).
+/// on a divergent geometry deliberately differs from the former Ordered
+/// tier's live-count pick (the accepted B1(c) consequence, 2026-12-19).
 fn banded_salvaged(
     plan: &reuse::BandedPlan,
     file: &PlannedFile,
@@ -677,9 +667,9 @@ fn precapture_sources(
     captured
 }
 
-/// What one ordered-tier in-file copy ended with.
+/// What one live in-file copy ended with.
 #[derive(Debug)]
-enum OrderedCopy {
+enum LiveCopyOutcome {
     /// The source was read whole and every piece landed.
     Copied,
     /// The source could not be read whole, so the caller downloads the
@@ -687,11 +677,12 @@ enum OrderedCopy {
     SourceUnreadable,
 }
 
-/// Copy one live ordered-tier source from inside the file.
+/// Copy one live source from inside the file.
 ///
-/// The scan verdict said this source was intact, and the salvage order kept
-/// it alive — but the bytes are read again here, at write time, and that
-/// read can still fail: the file may have been cut short since the scan, or
+/// The scan verdict said this source was intact, and the plan kept it
+/// alive as a live copy — but the bytes are read again here, at write
+/// time, and that read can still fail: the file may have been cut short
+/// since the scan, or
 /// the storage may refuse it now. A source-side failure therefore takes the
 /// staged tier's fallback exactly: warned, counted as a reuse I/O fallback,
 /// and left for the caller to download — never an aborted attempt. Pieces
@@ -702,7 +693,7 @@ enum OrderedCopy {
 /// A write failure or a refused charge/settle is not a source failure and
 /// keeps propagating as the `Err` it always was: no download answers a
 /// destination that cannot be written, and a ceiling refusal must stop.
-fn copy_ordered_source(
+fn copy_live_source(
     ctx: &FileCtx,
     writes: &mut FileWrites,
     handle: &mut std::fs::File,
@@ -710,7 +701,7 @@ fn copy_ordered_source(
     src: u64,
     c: &SophonChunk,
     rel: &str,
-) -> Result<OrderedCopy> {
+) -> Result<LiveCopyOutcome> {
     match copy_within(
         ctx,
         writes,
@@ -720,26 +711,26 @@ fn copy_ordered_source(
         nonneg(c.offset),
         nonneg(c.uncompressed_size),
     )? {
-        CopyWithinEnd::Complete => Ok(OrderedCopy::Copied),
+        CopyWithinEnd::Complete => Ok(LiveCopyOutcome::Copied),
         CopyWithinEnd::Failed(e) => {
             tracing::warn!(
                 chunk = %c.id,
                 file = %rel,
                 error = %e,
-                "ordered source cannot be read -> download"
+                "live source cannot be read -> download"
             );
             diagnostics::record_reuse_io_fallback();
-            Ok(OrderedCopy::SourceUnreadable)
+            Ok(LiveCopyOutcome::SourceUnreadable)
         }
         CopyWithinEnd::Short { have, want } => {
             tracing::warn!(
                 chunk = %c.id,
                 file = %rel,
                 error = %format!("in-file copy ended after {have} of {want} bytes"),
-                "ordered source cannot be read -> download"
+                "live source cannot be read -> download"
             );
             diagnostics::record_reuse_io_fallback();
-            Ok(OrderedCopy::SourceUnreadable)
+            Ok(LiveCopyOutcome::SourceUnreadable)
         }
     }
 }
@@ -769,7 +760,6 @@ struct Patch<'a> {
     base: &'a reqwest::Url,
     final_path: &'a std::path::Path,
     sources: &'a [Option<u64>],
-    source_ok: &'a [bool],
     bad: &'a [usize],
     captured: &'a [Option<Vec<u8>>],
     tier: Tier,
@@ -790,7 +780,6 @@ async fn patch_chunks(
         base,
         final_path,
         sources,
-        source_ok,
         bad,
         captured,
         tier,
@@ -799,40 +788,11 @@ async fn patch_chunks(
     } = patch;
     // The layout is the disjointness proof. With no overlap, each chunk owns a
     // byte range no other chunk ever writes, so its download can be fetched,
-    // decoded and written independently of the others. An overlap, the banded
-    // tier (its window would write at destinations before later bands read
-    // their sources) or the ordered tier keeps the strict sequential order:
-    // a source the order keeps alive can live inside another chunk's range.
+    // decoded and written independently of the others. An overlap or the
+    // banded tier (its window would write at destinations before later bands
+    // read their sources) keeps the strict sequential order: a source can
+    // live inside another chunk's range.
     let disjoint_downloads = tier == Tier::Staged && layout.overlaps.is_empty();
-
-    // The order (ordered tier only): the direction that keeps the most
-    // sources alive, and which sources those are. Only the sources the scan
-    // found intact can be salvaged — the rest have to be downloaded. The
-    // banded tier's order and dispositions come from its planner instead.
-    // This Ordered arm is unreachable from `decide_tier` since T4.2 routed
-    // cap 0 through Banded at budget 0; it remains until T4.3 deletes it.
-    let order = match tier {
-        Tier::Staged | Tier::Banded => None,
-        Tier::Ordered => {
-            let chunks: Vec<&SophonChunk> = bad.iter().map(|&i| &file.chunks[i]).collect();
-            let srcs: Vec<Option<u64>> = bad
-                .iter()
-                .map(|&i| if source_ok[i] { sources[i] } else { None })
-                .collect();
-            let usable = handle_len(handle)
-                .with_context(|| format!("stat {} for the salvage order", final_path.display()))?;
-            let o = reuse::salvage_order_refs(&chunks, &srcs, usable);
-            tracing::info!(
-                file = %file.rel,
-                ascending = o.ascending,
-                salvaged = o.live_count(),
-                of = chunks.len(),
-                "ordered tier"
-            );
-            diagnostics::record_order(o.ascending, o.live_count() as u64, chunks.len() as u64);
-            Some(o)
-        }
-    };
 
     // For a disjoint staged layout, fetch+decode the download chunks in a
     // bounded window before the write loop. Each task streams into its own
@@ -876,19 +836,8 @@ async fn patch_chunks(
             None => anyhow::bail!("a banded tier reached the patch without its plan"),
         }
     } else {
-        // Ascending in the staged tier (forward writes), in the salvage order in
-        // the ordered tier. One scratch buffer serves the whole patch: the chunks
-        // written on this handle are written one at a time, so the copy pieces
-        // reuse it.
-        let mut scratch = Vec::new();
-        let mut write_order: Vec<usize> = (0..bad.len()).collect();
-        if let Some(o) = &order
-            && !o.ascending
-        {
-            write_order.reverse();
-        }
-        for k in write_order {
-            let i = bad[k];
+        // Ascending in the staged tier (forward writes).
+        for i in bad.iter().copied() {
             let c = &file.chunks[i];
             let dst = nonneg(c.offset);
             if let Some(bytes) = &captured[i] {
@@ -900,39 +849,24 @@ async fn patch_chunks(
                 // bounded window.
                 continue;
             } else {
-                // The source survives the order: copy it from inside the file.
-                // A source that can no longer be read whole falls back to the
-                // download below, exactly as an unstaged staged source does.
-                let mut needs_download = true;
-                if let Some(o) = &order
-                    && o.live[k]
-                    && let Some(src) = sources[i]
-                    && matches!(
-                        copy_ordered_source(ctx, writes, handle, &mut scratch, src, c, &file.rel)?,
-                        OrderedCopy::Copied
-                    )
-                {
-                    stats.chunks_reused += 1;
-                    needs_download = false;
-                }
-                if needs_download {
-                    write_downloaded_chunk(DownloadedChunk {
-                        ctx,
-                        base,
-                        c,
-                        out: &mut *handle,
-                        stats: &mut *stats,
-                        writes: &mut *writes,
-                    })
-                    .await?;
-                }
+                // No staged source: download. (A staged source that cannot
+                // be read whole is uncaptured above, so it lands here too.)
+                write_downloaded_chunk(DownloadedChunk {
+                    ctx,
+                    base,
+                    c,
+                    out: &mut *handle,
+                    stats: &mut *stats,
+                    writes: &mut *writes,
+                })
+                .await?;
             }
         }
     }
 
     // A hole in the chunk coverage would keep the old file's stale bytes,
-    // so it is zero-filled. The fill happens **after** the writes: in the
-    // ordered tier a hole can still hold a source that a later chunk needs.
+    // so it is zero-filled. The fill happens **after** the writes: a hole
+    // can still hold a source that a later write needs.
     for (offset, len) in &layout.gaps {
         zero_fill(ctx, writes, handle, *offset, *len)?;
     }
@@ -952,7 +886,7 @@ async fn patch_chunks(
 /// downgrade-only: a precapture or band capture that failed (empty entry)
 /// and a live copy whose source cannot be read whole all land on a download
 /// at the same destination in the same order - the semantics
-/// [`copy_ordered_source`] establishes. Downloads run sequentially through
+/// [`copy_live_source`] establishes. Downloads run sequentially through
 /// the streamed seam; there is no download window in the banded tier.
 #[allow(clippy::too_many_arguments)] // one banded patch's inputs: context, handle, plan sources and stats
 async fn patch_banded_chunks(
@@ -1010,16 +944,8 @@ async fn patch_banded_chunks(
                 BandedDisposition::LiveCopy => {
                     if let Some(src) = sources[i]
                         && matches!(
-                            copy_ordered_source(
-                                ctx,
-                                writes,
-                                handle,
-                                &mut scratch,
-                                src,
-                                c,
-                                &file.rel
-                            )?,
-                            OrderedCopy::Copied
+                            copy_live_source(ctx, writes, handle, &mut scratch, src, c, &file.rel)?,
+                            LiveCopyOutcome::Copied
                         )
                     {
                         reused = true;
@@ -1111,7 +1037,7 @@ pub(super) fn trim_is_free(
 /// wraps to `0` in release — the "stage nothing" sentinel with no RAM
 /// reservation at all — and panics in debug. Saturate like every other
 /// server-size estimate, so a corrupt manifest fails the reservation and
-/// falls back to the ordered tier instead of bypassing the budget.
+/// falls back to the banded tier instead of bypassing the budget.
 fn staged_payload(
     chunks: &[SophonChunk],
     sources: &[Option<u64>],
@@ -1151,13 +1077,6 @@ enum Tier {
     /// captures, live copies, downloads), so no source a band can save is
     /// given up. At budget 0 the plan is live copies and downloads only.
     Banded,
-    /// No staging: the sources are read from the file at the moment they are
-    /// written, and the write order is the one that keeps the most of them
-    /// alive. Unreachable from `decide_tier` since the T4.2 fold routed
-    /// cap 0 through `Banded` at budget 0; kept in the tree until T4.3
-    /// deletes it.
-    #[allow(dead_code)] // constructed by no path until T4.3 deletes the arm
-    Ordered,
 }
 
 #[cfg(test)]
@@ -1485,15 +1404,15 @@ mod tests {
         );
     }
 
-    /// An ordered source the scan found intact but that cannot be read whole
+    /// A live source the scan found intact but that cannot be read whole
     /// at write time — the file was cut short after the scan, here a source
     /// starting past the end of the file — falls back to a download and is
     /// counted, exactly like a staged source that cannot be read. It must
     /// not abort the attempt. A refused write charge is not a source
     /// failure: it still propagates, and is not counted.
     #[test]
-    fn an_unreadable_ordered_source_falls_back_and_a_write_refusal_does_not() {
-        let dir = girpr_tempdir::TempDir::new("girpr_test_inplace", "ordered_short");
+    fn an_unreadable_live_source_falls_back_and_a_write_refusal_does_not() {
+        let dir = girpr_tempdir::TempDir::new("girpr_test_inplace", "live_short");
         let path = dir.join("f.dat");
         std::fs::write(&path, b"12345678").unwrap();
         let mut ctx = test_ctx(None);
@@ -1510,16 +1429,16 @@ mod tests {
         let c = chunk_at("c0", "whatever", 0, 8);
         crate::repair::diagnostics::take();
         let outcome =
-            copy_ordered_source(&ctx, &mut writes, &mut handle, &mut scratch, 8, &c, "f.dat")
-                .expect("an unreadable ordered source falls back instead of failing the file");
+            copy_live_source(&ctx, &mut writes, &mut handle, &mut scratch, 8, &c, "f.dat")
+                .expect("an unreadable live source falls back instead of failing the file");
         assert!(
-            matches!(outcome, OrderedCopy::SourceUnreadable),
+            matches!(outcome, LiveCopyOutcome::SourceUnreadable),
             "the unreadable source is left for the patch to download"
         );
         assert_eq!(
             crate::repair::diagnostics::take().reuse_io_fallbacks,
             1,
-            "the ordered read failure is counted like a staged read failure"
+            "the live read failure is counted like a staged read failure"
         );
         assert_eq!(
             writes.settled, 0,
@@ -1530,9 +1449,9 @@ mod tests {
         let c = chunk_at("c1", "whatever", 4, 4);
         crate::repair::diagnostics::take();
         let outcome =
-            copy_ordered_source(&ctx, &mut writes, &mut handle, &mut scratch, 0, &c, "f.dat")
-                .expect("a readable ordered source copies");
-        assert!(matches!(outcome, OrderedCopy::Copied));
+            copy_live_source(&ctx, &mut writes, &mut handle, &mut scratch, 0, &c, "f.dat")
+                .expect("a readable live source copies");
+        assert!(matches!(outcome, LiveCopyOutcome::Copied));
         assert_eq!(crate::repair::diagnostics::take().reuse_io_fallbacks, 0);
         assert_eq!(writes.settled, 4);
         drop(handle);
@@ -1549,7 +1468,7 @@ mod tests {
             .expect("the test context owns its summary")
             .set_write_limit(Some(0));
         crate::repair::diagnostics::take();
-        let err = copy_ordered_source(&ctx, &mut writes, &mut handle, &mut scratch, 0, &c, "f.dat")
+        let err = copy_live_source(&ctx, &mut writes, &mut handle, &mut scratch, 0, &c, "f.dat")
             .expect_err("a refused write charge must not fall back to a download");
         assert!(
             format!("{err:#}").contains("write-bytes ceiling reached"),

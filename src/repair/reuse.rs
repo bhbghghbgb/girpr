@@ -91,6 +91,7 @@ pub struct Order {
 
 impl Order {
     /// How many chunks this order keeps.
+    #[cfg(test)]
     pub fn live_count(&self) -> usize {
         self.live.iter().filter(|b| **b).count()
     }
