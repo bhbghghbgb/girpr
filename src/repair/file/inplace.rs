@@ -143,8 +143,12 @@ async fn attempt_inplace_inner(
     // The banded plan is pure, so it is computed before any charge: its
     // planned peak (never the cap itself) is the permit below. Over-cap is
     // not a demotion - the file is repaired in bands within the cap.
-    // `Some(0)` is the "stage nothing" mode and stays ordered.
-    // `decide_tier` bands only under `Some(cap > 0)`, so the wildcard arms
+    // `Some(0)` is the "stage nothing" mode: since the T4.2 fold it takes
+    // this same banded path at budget 0 (LiveCopy/Download dispositions
+    // only, planned peak 0, so no permit below), and the Ordered branch
+    // further down stays in the tree but unreachable from `decide_tier`
+    // until T4.3 deletes it.
+    // `decide_tier` bands only under a `Some` cap, so the wildcard arms
     // are unreachable for a banded tier; they keep the match total without
     // an `expect` (and a banded tier with no plan fails in the patch below).
     let banded_prep = match (tier, cap) {
@@ -158,15 +162,27 @@ async fn attempt_inplace_inner(
                 usable,
                 budget,
             );
-            tracing::info!(
-                file = %file.rel,
-                payload,
-                cap = budget,
-                planned_peak = plan.planned_peak,
-                "the moving bytes do not fit the RAM budget -> banded tier"
+            // The over-cap banded log line is for a nonzero cap only: the
+            // cap=0 path emits no log line (the old Ordered arm's line is
+            // gone with its reachability, and nothing replaces it).
+            if budget > 0 {
+                tracing::info!(
+                    file = %file.rel,
+                    payload,
+                    cap = budget,
+                    planned_peak = plan.planned_peak,
+                    "the moving bytes do not fit the RAM budget -> banded tier"
+                );
+            }
+            let (salvaged, salvaged_of) = banded_salvaged(
+                &plan,
+                file,
+                &sources,
+                &scan.source_ok,
+                &bad,
+                usable,
+                budget == 0,
             );
-            let (salvaged, salvaged_of) =
-                banded_salvaged(&plan, file, &sources, &scan.source_ok, &bad, usable);
             Some(BandedPrep {
                 plan,
                 salvaged,
@@ -176,19 +192,22 @@ async fn attempt_inplace_inner(
         _ => None,
     };
     // Tier dispatch, counted once per file entering its tier's in-place patch
-    // (attempt-level: a cancelled pool wait below still counts). Ordered at
-    // cap 0 increments neither counter.
+    // (attempt-level: a cancelled pool wait below still counts). Cap 0 now
+    // dispatches Banded at budget 0 and counts here; the Ordered arm below
+    // is unreachable from `decide_tier` and counts nothing.
     match tier {
         Tier::Staged => diagnostics::record_chunk_staged_file(),
         Tier::Banded => diagnostics::record_chunk_banded_file(),
         Tier::Ordered => {}
     }
     // A staged read is a RAM hold, so it takes the gate before allocating: the
-    // wait is the pool's, and a stop cancels it (S§R9). Ordered stages nothing,
-    // and a zero payload has nothing to charge. The banded permit charges the
-    // planner's planned peak and is held for the whole attempt (v1: no
-    // settle-down on failed precaptures). The permit is held for the rest
-    // of the attempt and released on drop (S§R5).
+    // wait is the pool's, and a stop cancels it (S§R9). A zero payload has
+    // nothing to charge, and neither does a banded plan whose planned peak
+    // is 0 - the cap=0 plan always is - so the permit is skipped whenever
+    // the charge is 0. The banded permit charges the planner's planned peak
+    // and is held for the whole attempt (v1: no settle-down on failed
+    // precaptures). The permit is held for the rest of the attempt and
+    // released on drop (S§R5).
     let charge = match tier {
         Tier::Staged => payload,
         Tier::Banded => banded_prep
@@ -489,13 +508,16 @@ fn trim_dead_tail(
 /// nothing and reads each surviving source from the file at write time, in
 /// the order that keeps the most of them alive.
 ///
-/// `Some(0)` is the "stage nothing" mode: even a zero payload takes
-/// `Ordered`. A payload over a nonzero cap goes `Banded` - repaired in bands
+/// `Some(0)` is the "stage nothing" mode: it goes `Banded` at budget 0 -
+/// even a zero payload - where the planner's plan is LiveCopy/Download
+/// dispositions only with a planned peak of 0 (the T4.2 fold; `Ordered`
+/// below remains in the tree but is unreachable from here until T4.3). A
+/// payload over a nonzero cap likewise goes `Banded`, repaired in bands
 /// within the cap, never demoted to a cheaper tier. Anything else stages,
 /// including a zero payload, which has nothing to charge.
 fn decide_tier(payload: u64, cap: Option<u64>) -> Tier {
     match cap {
-        Some(0) => Tier::Ordered,
+        Some(0) => Tier::Banded,
         Some(cap) if payload > cap => Tier::Banded,
         _ => Tier::Staged,
     }
@@ -585,10 +607,20 @@ fn capture_source(
 
 /// The banded tier's `record_order` figures (see
 /// [`crate::repair::diagnostics::RepairDiagnostics::salvaged`]): the planned
-/// retained sourceful count of the sourceful bad chunks. *Sourceful* is the
-/// planner's eligibility predicate - a scan-verified source that fits inside
-/// the usable file length - and every retained (non-download) disposition
-/// is sourceful by the planner's construction.
+/// retained count over its denominator. Over a nonzero cap the denominator
+/// is the sourceful bad chunks - *sourceful* is the planner's eligibility
+/// predicate, a scan-verified source that fits inside the usable file
+/// length, and every retained (non-download) disposition is sourceful by
+/// the planner's construction.
+///
+/// At budget 0 (`zero_budget`) the denominator is instead **every** bad
+/// chunk considered, download-only chunks included - the Ordered tier's
+/// denominator, pinned in T4.1 (`banded_b0_*`) so the B=0 figures
+/// reproduce byte-identically (kept chunks never enter `bad`, so they are
+/// excluded either way). The numerator is the planner's retained count at
+/// B=0 - its live (LiveCopy) count under the bytes direction pick, which
+/// on a divergent geometry deliberately differs from Ordered's live-count
+/// pick (the accepted B1(c) consequence, 2026-12-19).
 fn banded_salvaged(
     plan: &reuse::BandedPlan,
     file: &PlannedFile,
@@ -596,15 +628,19 @@ fn banded_salvaged(
     source_ok: &[bool],
     bad: &[usize],
     usable: u64,
+    zero_budget: bool,
 ) -> (u64, u64) {
-    let salvaged_of = bad
-        .iter()
-        .filter(|&&i| {
-            source_ok[i]
-                && sources[i]
-                    .is_some_and(|r| fits(r, nonneg(file.chunks[i].uncompressed_size), usable))
-        })
-        .count() as u64;
+    let salvaged_of = if zero_budget {
+        bad.len() as u64
+    } else {
+        bad.iter()
+            .filter(|&&i| {
+                source_ok[i]
+                    && sources[i]
+                        .is_some_and(|r| fits(r, nonneg(file.chunks[i].uncompressed_size), usable))
+            })
+            .count() as u64
+    };
     let salvaged = plan
         .dispositions
         .iter()
@@ -773,6 +809,8 @@ async fn patch_chunks(
     // sources alive, and which sources those are. Only the sources the scan
     // found intact can be salvaged — the rest have to be downloaded. The
     // banded tier's order and dispositions come from its planner instead.
+    // This Ordered arm is unreachable from `decide_tier` since T4.2 routed
+    // cap 0 through Banded at budget 0; it remains until T4.3 deletes it.
     let order = match tier {
         Tier::Staged | Tier::Banded => None,
         Tier::Ordered => {
@@ -1108,13 +1146,17 @@ enum Tier {
     /// The bytes that have to move inside the file are staged in RAM, so
     /// every source survives and the writes run forward.
     Staged,
-    /// The moving bytes exceed the nonzero cap: the wrong chunks are written
-    /// in bands planned within the cap (precapture, band captures, live
-    /// copies, downloads), so no source a band can save is given up.
+    /// The moving bytes exceed a nonzero cap, or the cap is 0: the wrong
+    /// chunks are written in bands planned within the cap (precapture, band
+    /// captures, live copies, downloads), so no source a band can save is
+    /// given up. At budget 0 the plan is live copies and downloads only.
     Banded,
     /// No staging: the sources are read from the file at the moment they are
     /// written, and the write order is the one that keeps the most of them
-    /// alive.
+    /// alive. Unreachable from `decide_tier` since the T4.2 fold routed
+    /// cap 0 through `Banded` at budget 0; kept in the tree until T4.3
+    /// deletes it.
+    #[allow(dead_code)] // constructed by no path until T4.3 deletes the arm
     Ordered,
 }
 
@@ -1534,10 +1576,10 @@ mod tests {
         // No cap: always staged, even with nothing to stage.
         assert_eq!(decide_tier(0, None), Tier::Staged);
         assert_eq!(decide_tier(10, None), Tier::Staged);
-        // `--max-job-mem-budget-bytes 0` is a mode: ordered even when there is
-        // nothing to stage, and regardless of the payload.
-        assert_eq!(decide_tier(0, Some(0)), Tier::Ordered);
-        assert_eq!(decide_tier(10, Some(0)), Tier::Ordered);
+        // `--max-job-mem-budget-bytes 0` is a mode: banded at budget 0 even
+        // when there is nothing to stage, and regardless of the payload.
+        assert_eq!(decide_tier(0, Some(0)), Tier::Banded);
+        assert_eq!(decide_tier(10, Some(0)), Tier::Banded);
         // Exactly at the cap stages; one byte over bands within the cap.
         assert_eq!(decide_tier(10, Some(10)), Tier::Staged);
         assert_eq!(decide_tier(11, Some(10)), Tier::Banded);

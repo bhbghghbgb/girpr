@@ -948,7 +948,8 @@ async fn without_a_local_manifest_every_chunk_is_fetched() {
 ///
 /// - **staged** — the bytes that move are held in RAM, so every source
 ///   survives;
-/// - **ordered by mode** — `--max-global-mem-budget-bytes 0` stages nothing at all. This
+/// - **banded at zero, by mode** — `--max-global-mem-budget-bytes 0` stages nothing at all
+///   (the banded planner at budget 0). This
 ///   case stays on the *global* flag on purpose: it is the compatibility pin
 ///   for S§R7, where a zero pool still means "stage nothing";
 /// - **banded by shortage** — a nonzero budget too small for the payload.
@@ -961,7 +962,7 @@ async fn without_a_local_manifest_every_chunk_is_fetched() {
 #[tokio::test]
 async fn the_three_tiers_produce_the_same_file() {
     // A uniform downward shift: the ascending order keeps every source, so
-    // the ordered tier fetches the same single chunk the staged tier does.
+    // the zero-budget tier fetches the same single chunk the staged tier does.
     let spec = shift_down(64);
     let want = lay_out(&spec.new[0].chunks);
 
@@ -986,7 +987,7 @@ async fn the_three_tiers_produce_the_same_file() {
     );
     assert_eq!(run.diag.chunk_banded_files, 0);
 
-    // Ordered by mode: stage nothing at all. Also counter/file-bytes only.
+    // Banded at zero, by mode: stage nothing at all. Also counter/file-bytes only.
     let by_mode = Rig::start(&spec).await;
     by_mode.at_local_version();
     let run = by_mode
@@ -1001,8 +1002,8 @@ async fn the_three_tiers_produce_the_same_file() {
     );
     assert_eq!(
         (run.diag.chunk_staged_files, run.diag.chunk_banded_files),
-        (0, 0),
-        "the zero mode increments neither tier counter"
+        (0, 1),
+        "the zero mode dispatches Banded at budget 0"
     );
 
     // Banded by shortage: the per-job budget (J_eff = G = 16) is short of
@@ -1043,10 +1044,10 @@ async fn the_three_tiers_produce_the_same_file() {
     );
 }
 
-/// The zero mode and banding over the cap are **different decisions**:
-/// `--max-job-mem-budget-bytes 0` takes the ordered tier and increments
-/// neither tier counter, while a nonzero cap below the payload bands the
-/// file within the cap.
+/// The zero mode and banding over the cap are **different budgets**:
+/// `--max-job-mem-budget-bytes 0` takes the banded planner at budget 0
+/// (planned peak 0, live copies only) and increments `chunk_banded_files`,
+/// while a nonzero cap below the payload bands the file within that cap.
 #[tokio::test]
 async fn the_zero_mode_and_banding_over_the_cap_are_different_decisions() {
     let spec = shift_down(64);
@@ -1057,8 +1058,8 @@ async fn the_zero_mode_and_banding_over_the_cap_are_different_decisions() {
     assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
     assert_eq!(
         (run.diag.chunk_staged_files, run.diag.chunk_banded_files),
-        (0, 0),
-        "the zero mode is ordered: neither tier counter moves"
+        (0, 1),
+        "the zero mode dispatches Banded at budget 0"
     );
 
     let by_banded = Rig::start(&spec).await;
@@ -1287,8 +1288,8 @@ async fn a_stopped_run_cancels_waiters_before_any_write() {
     );
 }
 
-/// A zero pool still stages nothing (S§R7): every job takes its ordered rung,
-/// the run completes, and nothing ever waits or charges the gate.
+/// A zero pool still stages nothing (S§R7): every job takes the banded rung
+/// at budget 0, the run completes, and nothing ever waits or charges the gate.
 #[tokio::test]
 async fn zero_pool_stages_nothing_and_never_waits() {
     let spec = two_swapped_files();
@@ -1302,8 +1303,8 @@ async fn zero_pool_stages_nothing_and_never_waits() {
     assert_eq!(rig.read("game/two.dat"), lay_out(&spec.new[1].chunks));
     assert_eq!(
         (run.diag.chunk_staged_files, run.diag.chunk_banded_files),
-        (0, 0),
-        "the zero pool is the ordered mode: neither tier counter moves"
+        (0, 2),
+        "the zero pool dispatches Banded at budget 0, one per file"
     );
     assert_eq!(
         run.peak_mem_budget, 0,
@@ -1620,9 +1621,11 @@ fn assert_banded_within_cap(
     );
 }
 
-/// The cap=0 baseline every swept cell is measured against: the ordered
-/// tier increments neither tier counter and charges no peak. Returns the
-/// baseline's retained (reused) chunk count.
+/// The cap=0 baseline every swept cell is measured against: the zero-budget
+/// banded tier increments `chunk_banded_files` (the T4.2 label change; the
+/// retained figures pinned here are the ones the Ordered tier produced
+/// pre-fold) and charges no peak. Returns the baseline's retained (reused)
+/// chunk count.
 fn assert_ordered_baseline(label: &str, cell: &CellOutcome, want: &[u8]) -> u64 {
     assert_eq!(cell.run.code, 0, "{label} cap=0: {}", cell.run.stdout);
     assert_eq!(cell.bytes, want, "{label} cap=0: the file is byte-exact");
@@ -1631,8 +1634,8 @@ fn assert_ordered_baseline(label: &str, cell: &CellOutcome, want: &[u8]) -> u64 
             cell.run.diag.chunk_staged_files,
             cell.run.diag.chunk_banded_files
         ),
-        (0, 0),
-        "{label} cap=0: the zero mode is Ordered, neither tier counter moves"
+        (0, 1),
+        "{label} cap=0: the zero mode dispatches Banded at budget 0"
     );
     assert_eq!(
         cell.run.peak_mem_budget, 0,
@@ -2309,13 +2312,14 @@ async fn an_overlapping_layout_salvages_only_a_source_no_earlier_write_overwrote
 // D4b — the zero-budget fold equivalence suite (`banded_b0_*`)
 // ---------------------------------------------------------------------------
 
-/// The B=0 equivalence suite for the phase-4 fold (T4.1): every
-/// `banded_b0_*` case below pins, at `--max-job-mem-budget-bytes 0` on the
-/// pre-fold Ordered code, the full observable surface the banded planner at
-/// budget zero must reproduce — `diag.ascending`, `diag.salvaged`/
-/// `salvaged_of`, `chunks_reused`/`chunks_downloaded`/`chunks_kept`, the
-/// fetch set (`mock.chunk_hits()`), both tier file counts, a zero peak and
-/// the byte-exact output.
+/// The B=0 equivalence suite for the phase-4 fold (pinned in T4.1 on the
+/// pre-fold Ordered code, routed through the banded planner in T4.2): every
+/// `banded_b0_*` case below pins, at `--max-job-mem-budget-bytes 0`, the
+/// full observable surface the banded planner at budget zero must reproduce
+/// — `diag.ascending`, `diag.salvaged`/`salvaged_of`,
+/// `chunks_reused`/`chunks_downloaded`/`chunks_kept`, the fetch set
+/// (`mock.chunk_hits()`), both tier file counts, a zero peak and the
+/// byte-exact output.
 ///
 /// The suite's pre-existing constituents (run them by name alongside
 /// `banded_b0`): `a_uniform_upward_shift_keeps_every_source_in_the_descending_order`,
@@ -2328,28 +2332,32 @@ async fn an_overlapping_layout_salvages_only_a_source_no_earlier_write_overwrote
 /// `zero_pool_stages_nothing_and_never_waits`, and the planner unit pin
 /// `banded_zero_budget_live_copies_the_live_set_only` (`reuse.rs`).
 ///
-/// Two deliberate asymmetries the fold must preserve. **Salvaged
+/// Two deliberate asymmetries the fold preserves. **Salvaged
 /// denominator:** Ordered records *every* bad chunk the order considered
 /// (`salvaged_of` = bad-chunk count, download-only chunks included — 2 on
 /// the shift fixtures where only one chunk is sourceful, 3 on the overlap
 /// where only `new_c` is), while over-cap Banded records only sourceful
-/// bad chunks. T4.2 must therefore feed `record_order` the Ordered
-/// denominator at B=0, not the banded sourceful one. **Tier counts:** both
-/// counts are 0 here; the ONE deliberate observable change at T4.2 is
-/// `chunk_banded_files == <files>` (with `chunk_staged_files` still 0) —
-/// every other assertion below must survive the fold verbatim.
+/// bad chunks. T4.2 therefore feeds `record_order` the Ordered denominator
+/// at B=0, not the banded sourceful one. **Tier counts:** both counts were
+/// 0 pre-fold; the ONE deliberate observable change at T4.2 is
+/// `chunk_banded_files == <files>` (with `chunk_staged_files` still 0),
+/// asserted by [`assert_banded_b0_zero_counts`] — every other assertion
+/// below survives the fold verbatim.
 ///
 /// Every fixture here also has the same answer under Ordered's live-**count**
 /// pick and the planner's live-**bytes** pick (uniform 64-byte chunks:
 /// bytes = 64 × count; the overlap is 10 vs 0 bytes; the mixed-size swaps
 /// tie at 2 chunks / 544 bytes; the planner row ties at 4 bytes), so the
 /// B=0 disposition set equals Ordered's live set on each pinned fixture.
+/// The one exception is `banded_b0_divergent_geometry_picks_live_bytes`,
+/// added in T4.2 to pin the accepted divergence (user B1(c) decision,
+/// 2026-12-19): there the bytes pick deliberately replaces the count pick.
 fn assert_banded_b0_zero_counts(run: &LibRun) {
     assert_eq!(
         (run.diag.chunk_staged_files, run.diag.chunk_banded_files),
-        (0, 0),
-        "pre-fold at cap=0 the Ordered tier increments neither tier counter; \
-         T4.2's one deliberate change makes this (0, files)"
+        (0, 1),
+        "at cap=0 the file dispatches Banded at budget 0: \
+         chunk_banded_files == files, chunk_staged_files == 0"
     );
     assert_eq!(
         run.peak_mem_budget, 0,
@@ -2688,6 +2696,71 @@ async fn banded_b0_kept_chunk_beside_a_shift() {
     assert_banded_b0_zero_counts(&run);
     assert_eq!(rig.read("game/kept_shift.dat"), want);
     assert_eq!(rig.mock.chunk_hits(), vec!["new_c".to_string()]);
+}
+
+/// **Divergent geometry** at cap=0: the transliteration, at budget 0, of
+/// `reuse.rs`'s `banded_direction_picks_live_bytes_not_live_count` (chunks
+/// a/b/c/d at dests 0/2/4/6, sizes 2/2/2/10, sources 10/12/14/0).
+///
+/// Ascending keeps three 2-byte chunks (live count 3, live bytes 6);
+/// descending keeps one 10-byte chunk (count 1, bytes 10). Ordered's
+/// live-count pick would ascend and salvage 3 of 4; the planner's
+/// live-bytes pick descends and salvages only `new_d`, downloading
+/// a/b/c. Per the user B1(c) decision (2026-12-19) the bytes pick applies
+/// at B=0 uniformly - no count-pick exception - so this divergence is the
+/// accepted outcome, pinned here (plan T4.2): descending, salvaged 1 of
+/// 4, the 10-byte `new_d` live-copied, a/b/c downloaded in descending
+/// write order.
+#[tokio::test]
+async fn banded_b0_divergent_geometry_picks_live_bytes() {
+    let old = vec![
+        chunk("old_d", 0x44, 10, 0),
+        chunk("old_a", 0x41, 2, 10),
+        chunk("old_b", 0x42, 2, 12),
+        chunk("old_c", 0x43, 2, 14),
+    ];
+    let new = vec![
+        chunk("new_a", 0x41, 2, 0),
+        chunk("new_b", 0x42, 2, 2),
+        chunk("new_c", 0x43, 2, 4),
+        chunk("new_d", 0x44, 10, 6),
+    ];
+    let spec = FixtureSpec::new(vec![FileSpec::new("game/divergent.dat", new.clone())])
+        .with_old(vec![FileSpec::new("game/divergent.dat", old.clone())])
+        .with_disk("game/divergent.dat", lay_out(&old));
+    let rig = Rig::start(&spec).await;
+    rig.at_local_version();
+    let run = rig.run_lib(&["--max-job-mem-budget-bytes", "0"]).await;
+    assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
+    assert_eq!(
+        run.diag.ascending,
+        Some(false),
+        "10 live bytes descending beat 6 ascending, count aside (B1(c))"
+    );
+    assert_eq!(
+        run.diag.salvaged,
+        Some(1),
+        "only the 10-byte chunk retained"
+    );
+    assert_eq!(
+        run.diag.salvaged_of,
+        Some(4),
+        "the Ordered denominator at B=0: every bad chunk considered"
+    );
+    assert_eq!(run.diag.chunks_reused, Some(1), "the LiveCopy disposition");
+    assert_eq!(run.diag.chunks_downloaded, Some(3));
+    assert_eq!(run.diag.chunks_kept, Some(0));
+    assert_banded_b0_zero_counts(&run);
+    assert_eq!(rig.read("game/divergent.dat"), lay_out(&new));
+    assert_eq!(
+        rig.mock.chunk_hits(),
+        vec![
+            "new_c".to_string(),
+            "new_b".to_string(),
+            "new_a".to_string()
+        ],
+        "descending write order: new_d live-copied first, then c/b/a download"
+    );
 }
 
 // ---------------------------------------------------------------------------
