@@ -308,6 +308,9 @@ originals and the 7.1 chunk manifest.
   cap: @1024 MiB on 7.1→7.3 it retains 507 vs 323 B1 files (the
   huge slices otherwise eat budget early). **This is now an open
   re-decision inside DEC-03, not a settled default.**
+  (Superseded 2026-12-20: DEC-03 cap removed entirely — see §6;
+  the 64-vs-512 coverage arithmetic above is retained as
+  evidence only.)
 - DEC-04 (1024 MiB) holds on all pairs; DEC-06(a)/DEC-07 stand
   (manifest-order lazy peaks 5,733.97 / 6,276.88 / 8,577.04 MiB);
   DEC-08 strengthened (7.1→7.3 salvage at ≤256 MiB slice cap =
@@ -333,11 +336,14 @@ parity/exact ceiling semantics/simplicity outweigh wire: it
 needs no mock Range support and no library/server surface
 change. B2/C are rejected on evidence (zero healthy-traffic
 wire saving; ~52×/~13× requests; spool peak ≈ slice). Caps:
-A ⇒ 512 MiB/bundle + 1024 MiB global (holds on all pairs);
-B1 ⇒ **512 MiB/slice — chosen 2026-12-20** (the 64 MiB efficiency
-case rested on retained-budget retention counts that DEC-06(c)
-fetch-drop moots); DEC-04/05 restated under the shipped J/G model
-(per-attempt charge ≤ `J_eff`, waits on `G`) — see §7.
+A ⇒ 512 MiB/bundle + 1024 MiB global (holds on all pairs;
+architecture not chosen);
+B1 ⇒ **no per-slice cap — chosen 2026-12-20 revisit** (`J_eff`
+alone gates the memory rung; uncapped matches chunk Staged;
+hostile bound = checked declared slice length + actual response
+bytes + fallible growth, chunk `read_range` precedent); DEC-04/05
+restated under the shipped J/G model (per-attempt charge
+≤ `J_eff`, waits on `G`) — see §7.
 
 ## 6. Decision table — CURRENT options/decisions (all decided 2026-12-19/20)
 
@@ -349,12 +355,12 @@ Conditional = only binds under the stated architecture.
 |---|---|---|---|---|
 | DEC-01 | Architecture | **D+A** store-pref + whole-bundle memory · **D+B1** store-pref + slice Range · **A/B1/B2/C** store-less only · B2 section Range · C spool | **D+B1 on live evidence, strengthened** (worthy wire −49.2…−57.1% on all three pairs, §4a); D+A runner-up on integrity/simplicity grounds. B2/C rejected on evidence | **D+B1 — chosen 2026-12-19** |
 | DEC-02 | Store preference when `--staging-dir` present | run-level store path for all bundles (today) · per-bundle hit-only (miss ⇒ memory, never publish) · memory always, store = chunks only | run-level store path | **Run-level store path — chosen 2026-12-20** |
-| DEC-03 | RSS caps: per-bundle cap value | number (MiB); or "none, budget only". **Architecture-dependent:** per-*bundle* under A (max observed 358.35 MiB), per-*slice* under B1 (max worthy slice 49.37 MiB on 7.2→7.3 but **306.76 MiB on both 7.1 pairs**) | **A: 512 MiB/bundle holds on all pairs.** **B1: 512 MiB/slice** (full coverage on all pairs; the 64 MiB efficiency case was priced on retained budgets @1024 MiB — 507 vs 323 files — which DEC-06(c) fetch-drop moots; pool pressure is the operator's J/G lever) | **512 MiB per slice — chosen 2026-12-20** |
-| DEC-04 | RSS caps: global in-memory budget value | number (MiB) retained across the run; or "none, per-bundle only" | **1024 MiB holds on all three pairs** (either architecture; worthy files @1024: A 265/278/282 vs B1 626/610/323-507) | **Closed as moot — 2026-12-20** (DEC-06(c)+DEC-05(a): no retained budget; transient peak ≤ min(`J_eff`, 512 MiB) × concurrent attempts admitted by `G`; no-flag peak matches today's unlimited staged semantics) |
+| DEC-03 | RSS caps: per-bundle cap value | number (MiB); or "none, budget only". **Architecture-dependent:** per-*bundle* under A (max observed 358.35 MiB), per-*slice* under B1 (max worthy slice 49.37 MiB on 7.2→7.3 but **306.76 MiB on both 7.1 pairs**) | **A: 512 MiB/bundle holds on all pairs.** **B1: no per-slice cap** (512 MiB coverage cap chosen 2026-12-20, removed same-day revisit: `J_eff` alone gates the memory rung; uncapped = chunk-Staged semantics; hostile bound is declared-length arithmetic + actual bytes + fallible growth, no fixed max — chunk precedent) | **No per-slice cap — chosen 2026-12-20 (revisited)** |
+| DEC-04 | RSS caps: global in-memory budget value | number (MiB) retained across the run; or "none, per-bundle only" | **1024 MiB holds on all three pairs** (either architecture; worthy files @1024: A 265/278/282 vs B1 626/610/323-507) | **Closed as moot — 2026-12-20** (DEC-06(c)+DEC-05(a): no retained budget; transient peak ≤ `J_eff` × concurrent attempts admitted by `G`; no-flag peak = Σ actual slice sizes of concurrent attempts (today's unlimited staged semantics, no fixed max)) |
 | DEC-05 | Tie global budget to `--max-global-mem-budget-bytes`? | (a) explicit `--max-global-mem-budget-bytes` overrides global budget (extends flag meaning; `0` ⇒ no memory bundles) · (b) budget independent, flag stays in-place-only | (a) — **coupled with DEC-06**: the shipped two-budget model (per-job cap decides rung, global pool waits) and, for A, retention in the pool (P10; moot for B1 under DEC-06(c)) | **(a) restated — chosen 2026-12-20**: slice joins shipped J/G (one permit/attempt, rung vs `J_eff` + DEC-03, waits on `G`; `J=0/G=0` ⇒ no memory slice, Banded@0 repairs). No separate slice budget |
 | DEC-06 | Retention/eviction during run | (a) prefetch-all within budget, excess chunk-fallback · (b) lazy fetch on first attempt/bundle + evict after last rel · (c) per-slice fetch-drop (B1 only) | (a) stands for A (above). For B1: **(c)** — see Choice | **(c) per-slice fetch-drop — chosen 2026-12-17** (binds only if DEC-01 picks B1). Rationale: a B1 slice is per-file and single-consumer (disjoint tiling), so there is no cross-file sharing to retain for; fetch-drop makes the slice a transient per-attempt charge under the shipped two-knob model (`J_eff` rung + G waiting admission, one permit per attempt), peaks at concurrent jobs only, and moots the P10 retained-pool/eviction question and DEC-04's retained budget for B1 — at the cost of fetching in the async job prologue before the sync apply. Same happy-path wire/requests as (a). |
 | DEC-07 | Budget exhaustion ordering | plan-order greedy: first bundles win · skip-oversize-and-continue (later smaller bundles still fit) · stop fetching at first exhaustion | skip-oversize, continue | **Closed as moot-under-FIFO — 2026-12-20** (DEC-04 moot: no retained budget to exhaust; shipped pool strict FIFO governs, P4 settled — old skip-oversize recommendation superseded) |
-| DEC-08 | Over-cap bundle (declared > DEC-03) | chunk-fallback + warn · slice-Range salvage if slice fits · ephemeral disk spool (DEC-09) | chunk-fallback + warn (strengthened: salvage at ≤256 MiB slice cap = 271 MB from 1/6 bundles on 7.2→7.3, 35 MB from 1/2 on 7.1→7.2, **0 B from 0/7 on 7.1→7.3**; at DEC-03=512 under A no pair has over-cap bundles) | **Chunk-fallback + warn — chosen 2026-12-20** (moot-under-B1 restate: slice >512 MiB chunk-fallbacks per file, not a ceiling stop; salvage/spool dead by DEC-01/09) |
+| DEC-08 | Over-cap bundle (declared > DEC-03) | chunk-fallback + warn · slice-Range salvage if slice fits · ephemeral disk spool (DEC-09) | chunk-fallback + warn (strengthened: salvage at ≤256 MiB slice cap = 271 MB from 1/6 bundles on 7.2→7.3, 35 MB from 1/2 on 7.1→7.2, **0 B from 0/7 on 7.1→7.3**; at DEC-03=512 under A no pair has over-cap bundles) | **Superseded — 2026-12-20 revisit** (no DEC-03 cap remains: slice > `J_eff` is ordinary rung demotion to chunk (diagnostic, not DEC-08 warn); response exceeding declared slice length is a fetch-integrity failure → fallback + DEC-16 latch; salvage/spool dead by DEC-01/09) |
 | DEC-09 | Scope: strictly in-memory? | in-memory only (RSS traded, over-cap ⇒ chunks) · allow run-scoped temp-file spool (deleted at run end, outside staging semantics) for over-cap bundles | strictly in-memory | **Strictly in-memory — chosen 2026-12-20** (spool ≠ in-place disk journal, INP D9; Banded chunk fallback covers over-cap) |
 | DEC-10 | Accounting/reporting parity | keep: patch wire live-only, no new `SUMMARY`/`PLAN` keys, cap-refusal = fallback vs ceiling-refusal = stop exit 5 · change: settle patch wire / add keys (contract-visible) | keep parity | **Keep parity — chosen 2026-12-20** |
 | DEC-11 | Bundle-identity poison parity | keep: disagreeing/unparseable `(diff_file_size, diff_file_md5)` ⇒ never patch · relax: MD5-less memory/Range path on promote-gate only | keep (measured poison rate **0/342 bundles** across pairs — parity costs nothing here) | **Keep parity — chosen 2026-12-20** |
@@ -370,10 +376,12 @@ Conditional = only binds under the stated architecture.
 ### Notes on the decision set
 
 - DEC-03/04/05 were one coupled choice, decided 2026-12-20
-  (512 MiB/slice + DEC-04 moot + DEC-05(a) restated): the planner
-  states the worst case as transient ≤ min(`J_eff`, 512 MiB) ×
+  (no per-slice cap + DEC-04 moot + DEC-05(a) restated; the
+  interim 512 MiB/slice choice was removed same-day revisit):
+  the planner states the worst case as transient ≤ `J_eff` ×
   concurrent attempts admitted by `G` under DEC-06(c) — no
-  retained-bytes formula applies.
+  retained-bytes formula applies, and uncapped peak is Σ actual
+  admitted slice sizes (chunk-unlimited precedent).
 - DEC-09 is the one option not in the original A–D set: a run-scoped
   temp spool would remove the staging requirement *without* RSS,
   at the cost of ephemeral disk and cleanup semantics. **Chosen
@@ -398,10 +406,11 @@ Conditional = only binds under the stated architecture.
   cannot detect a non-pristine hypothetical 7.1 install — by
   scenario definition there is none).
 - DEC-03 under B1 was the one genuinely reopened decision: the
-  prior "64 MiB covers 100%" was a 7.2→7.3-only fact. **Chosen
-  2026-12-20: 512 MiB/slice** — planner must not carry the 64 MiB
-  cross-pair coverage claim forward; the retained-budget
-  efficiency argument for 64 MiB is moot under DEC-06(c).
+  prior "64 MiB covers 100%" was a 7.2→7.3-only fact. Interim
+  **512 MiB/slice chosen 2026-12-20, removed same-day revisit:
+  no per-slice cap** — planner must not carry either the 64 MiB
+  or 512 MiB cross-pair cap forward; hostile bound is chunk-style
+  (checked declared length, actual bytes only, fallible growth).
 
 ## 7. Notes from the max-RAM plan (revisit at patch integration)
 
@@ -427,7 +436,12 @@ P9/P10 deferred:
   (rejected for chunk, banded doc §E). Cap/gate/PLAN wiring
   **settled at in-place integration decisions D7/D8/D9**
   (2026-12-20): per-path gate, DiskPlan peak charging, 64 MiB
-  journal cap + allowance flag — no longer a revisit.
+  journal cap + allowance flag — no longer a revisit. **Ladder
+  settled 2026-12-20 revisit (INP D1/D9):** journal >64 MiB →
+  A1 temp-sibling (the only A1 trigger); RAM charge ≤ `J_eff` →
+  in-place RAM journal; charge > `J_eff` + `N ≥ journal` →
+  in-place disk journal; charge > `J_eff` + no allowance
+  (`N` absent/`0`/`< journal`) → chunk Staged/Banded, not A1.
 - **Early RAM release (chunk side, shipped).** The chunk side now
   releases RAM charges mid-attempt to floors — Staged per chunk as
   writes land, Banded to planner-emitted floors, permit dropped before
@@ -443,3 +457,14 @@ P9/P10 deferred:
   moot 2026-12-20 by DEC-01=D+B1 + DEC-06(c)** (no retained
   slices; DEC-04 closed as moot) — reopens only if DEC-01 is
   revisited toward A.
+- **Shared job budget BST+INP (post-implementation revisit,
+  noted 2026-12-20).** BST slice and INP journal both charge the
+  same per-job budget `J_eff` (v1: one permit per attempt, charge
+  = slice, or slice+journal+table for the RAM-journal rung).
+  Revisit after implementation how to optimize/balance the
+  allowance when both charges coexist — especially if BST gains
+  streaming-to-patcher with simultaneous discard, where slice
+  bytes may cease to be wholly resident while the journal charge
+  peaks. Open optimization question, not a v1 blocker: v1 charges
+  the simultaneous sum conservatively (peak statement); early
+  release shrinks duration only.
