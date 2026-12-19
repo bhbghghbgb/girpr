@@ -420,6 +420,11 @@ P9/P10 deferred:
   (Staged/Banded) disk-spill is **not** a consumer of this allowance
   (rejected for chunk, banded doc §E). Cap/gate/PLAN wiring
   revisit at patch integration.
+- **Early RAM release (chunk side, shipped).** The chunk side now
+  releases RAM charges mid-attempt to floors — Staged per chunk as
+  writes land, Banded to planner-emitted floors, permit dropped before
+  verify — while patch-side consumers remain pending DEC-01/03/04/05;
+  those caps/decisions do not relax (release shrinks duration, not peak).
 - **Retained memory (P10).** Whether retained bundle memory
   (whole-bundle or slice) participates in the same global pool,
   and whether evictable entries release under waiter pressure, is
