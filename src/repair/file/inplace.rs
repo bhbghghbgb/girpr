@@ -199,10 +199,12 @@ async fn attempt_inplace_inner(
     // wait is the pool's, and a stop cancels it (S§R9). A zero payload has
     // nothing to charge, and neither does a banded plan whose planned peak
     // is 0 - the cap=0 plan always is - so the permit is skipped whenever
-    // the charge is 0. The banded permit charges the planner's planned peak
-    // and is held for the whole attempt (v1: no settle-down on failed
-    // precaptures). The permit is held for the rest of the attempt and
-    // released on drop (S§R5).
+    // the charge is 0. The charge (the staged payload, or the banded plan's
+    // planned peak) is taken once, before allocation (ER-1). The staged
+    // permit is corrected to the kept bytes below and released per chunk as
+    // its writes land, then dropped before verify (ER-7); a banded permit
+    // still holds its planned peak through the patch phase - no per-chunk
+    // banded floors yet (phase 2) - and is likewise dropped before verify.
     let charge = match tier {
         Tier::Staged => payload,
         Tier::Banded => banded_prep
@@ -222,7 +224,7 @@ async fn attempt_inplace_inner(
     } else {
         None
     };
-    let captured = stage_sources(
+    let mut captured = stage_sources(
         file,
         &sources,
         &scan.source_ok,
@@ -231,19 +233,23 @@ async fn attempt_inplace_inner(
         payload,
         &mut handle,
     )?;
-    // S§R3: hold exactly what staging kept. A source that fails its read or
-    // hash gate is not staged, so the declared total can overstate; settle down
-    // to the captured bytes (settle never increases). Staged only: a banded
-    // attempt holds its planned peak for the whole attempt.
-    if tier == Tier::Staged
-        && let Some(permit) = permit.as_mut()
-    {
-        let kept: u64 = captured
+    // S§R3: hold exactly what staging kept, then give it back chunk by chunk
+    // as the staged writes land. A source that fails its read or hash gate
+    // is not staged, so the declared total can overstate; release down to
+    // the kept total (`release_to` never increases) and seed the write
+    // loop's running floor from that same total. Staged only: a banded
+    // attempt still holds its planned peak through the patch phase - no
+    // correction and no per-chunk floors yet (phase 2).
+    let mut kept_total: u64 = 0;
+    if tier == Tier::Staged {
+        kept_total = captured
             .iter()
             .flatten()
             .map(|bytes| bytes.len() as u64)
             .sum();
-        permit.release_to(kept);
+        if let Some(permit) = permit.as_mut() {
+            permit.release_to(kept_total);
+        }
     }
     // The precapture pass, after the permit and before any write: the sources
     // an earlier band would overwrite are read into RAM source-ascending.
@@ -258,25 +264,37 @@ async fn attempt_inplace_inner(
         }
     });
 
-    // 4. patch, including the hole fill and the final length.
-    patch_chunks(
-        ctx,
-        writes,
-        &mut handle,
-        Patch {
-            file,
-            base,
-            final_path,
-            sources: &sources,
-            bad: &bad,
-            captured: &captured,
-            tier,
-            layout: &layout,
-            banded,
-        },
-        stats,
-    )
-    .await?;
+    // 4. patch, including the hole fill and the final length. The scope ends
+    // the `&mut` borrows of `permit` and `captured` before they are dropped.
+    {
+        patch_chunks(
+            ctx,
+            writes,
+            &mut handle,
+            Patch {
+                file,
+                base,
+                final_path,
+                sources: &sources,
+                bad: &bad,
+                captured: &mut captured,
+                kept_total,
+                tier,
+                layout: &layout,
+                banded,
+            },
+            &mut permit,
+            stats,
+        )
+        .await?;
+    }
+    // ER-7: the patch is done, so the RAM hold and the staged captures go
+    // before verify - verify/redo streams and downloads and never reads
+    // either. Staged slots are all `None` by now (taken per chunk), so the
+    // `captured` drop frees only the slot array; a banded attempt's
+    // `captured` was never used, but its permit drops here too.
+    drop(permit);
+    drop(captured);
 
     // 5. verify, redo what is still wrong, verify again.
     verify_and_retry(
@@ -761,7 +779,10 @@ struct Patch<'a> {
     final_path: &'a std::path::Path,
     sources: &'a [Option<u64>],
     bad: &'a [usize],
-    captured: &'a [Option<Vec<u8>>],
+    captured: &'a mut [Option<Vec<u8>>],
+    /// The staged kept total the correction released to; seeds the staged
+    /// write loop's running release floor (0 on the banded tier, unused there).
+    kept_total: u64,
     tier: Tier,
     layout: &'a girpr_repair_plan::Layout,
     banded: Option<BandedPatch>,
@@ -773,6 +794,7 @@ async fn patch_chunks(
     writes: &mut FileWrites,
     handle: &mut std::fs::File,
     patch: Patch<'_>,
+    permit: &mut Option<RamPermit<'_>>,
     stats: &mut ChunkStats,
 ) -> Result<()> {
     let Patch {
@@ -782,6 +804,7 @@ async fn patch_chunks(
         sources,
         bad,
         captured,
+        kept_total,
         tier,
         layout,
         banded,
@@ -799,7 +822,10 @@ async fn patch_chunks(
     // handle at the chunk's offset; results are folded in chunk order so the
     // per-file accounting and the first error are deterministic even though
     // the network work overlaps. Every task is drained, so a reservation made
-    // by an in-flight chunk is settled even when an earlier one fails.
+    // by an in-flight chunk is settled even when an earlier one fails. No RAM
+    // is released here: the staged bytes are still live for the write loop,
+    // and `window_download_chunks` receives no permit handle, so no release
+    // is possible during the window by construction.
     if disjoint_downloads {
         let idxs: Vec<usize> = bad
             .iter()
@@ -836,13 +862,27 @@ async fn patch_chunks(
             None => anyhow::bail!("a banded tier reached the patch without its plan"),
         }
     } else {
-        // Ascending in the staged tier (forward writes).
+        // Ascending in the staged tier (forward writes). `remaining` is the
+        // running floor: the kept total, drawn down by each staged chunk as
+        // its bytes land (ER-3). Seeded once from `kept_total` - the same sum
+        // the correction released to - never re-summed per chunk.
+        let mut remaining = kept_total;
         for i in bad.iter().copied() {
             let c = &file.chunks[i];
             let dst = nonneg(c.offset);
-            if let Some(bytes) = &captured[i] {
-                // A staged source: the bytes are already verified.
-                write_at(ctx, writes, handle, dst, bytes)?;
+            if let Some(bytes) = captured[i].take() {
+                // A staged source: the bytes are already verified. ER-4: the
+                // physical drop comes strictly before the accounting release,
+                // adjacent in code. A failed `write_at` propagates before any
+                // release for this chunk (the permit's drop flushes the
+                // remainder on unwind).
+                let len = bytes.len() as u64;
+                write_at(ctx, writes, handle, dst, &bytes)?;
+                drop(bytes);
+                remaining = remaining.saturating_sub(len);
+                if let Some(permit) = permit.as_mut() {
+                    permit.release_to(remaining);
+                }
                 stats.chunks_reused += 1;
             } else if disjoint_downloads {
                 // Already fetched, decoded, written and accounted for by the

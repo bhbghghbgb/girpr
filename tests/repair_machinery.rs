@@ -1119,11 +1119,15 @@ fn two_swapped_files() -> FixtureSpec {
 /// Two jobs whose payloads fit the pool one at a time but not together: the
 /// second waits, and waiting never demotes it.
 ///
-/// Both files stage 128 bytes under a 200-byte pool, so the peak is one
-/// payload, never the sum. Whether the two attempts actually overlap is
-/// scheduling-dependent, so the assertions are the deterministic outcome
-/// (both staged, no shortage, full reuse, the peak bounded by the pool); the
-/// ledger unit tests own the precise block/FIFO semantics.
+/// Both files stage 128 bytes under a 200-byte pool. Geometry: after the
+/// holder's first chunk write, per-chunk staged release frees 64, leaving
+/// 136 free - enough for the waiter's 128, so the waiter may legitimately be
+/// admitted mid-attempt (peak 192), or only after the holder finishes
+/// (peak 128). Whether the attempts overlap is scheduling-dependent, so the
+/// peak is asserted as bounds - `128 <= peak <= 200`, the lower bound
+/// deterministic because the first admission charges 128 - while the outcome
+/// assertions (both staged, no shortage, full reuse) stay exact; the ledger
+/// unit tests own the precise block/FIFO semantics.
 #[tokio::test]
 async fn a_job_over_the_pool_waits_and_keeps_its_tier() {
     let spec = two_swapped_files();
@@ -1149,9 +1153,15 @@ async fn a_job_over_the_pool_waits_and_keeps_its_tier() {
         rig.mock.chunk_hits().is_empty(),
         "every moving byte was reused from its own file"
     );
-    assert_eq!(
-        run.peak_mem_budget, 128,
-        "only one payload fits the pool at a time, so the peak is one, not the sum"
+    // Bounds, not an exact peak: the waiter can be admitted mid-attempt once
+    // the holder's first chunk frees 64 (peak 192), or wait out the holder
+    // entirely (peak 128) - both are legitimate scheduling outcomes. The
+    // lower bound is deterministic: the first admission charges 128. The
+    // upper bound is the pool itself.
+    assert!(
+        (128..=200).contains(&run.peak_mem_budget),
+        "peak {} in [128, 200]: at least one admission charge, at most the pool",
+        run.peak_mem_budget
     );
 }
 
@@ -1203,6 +1213,13 @@ async fn the_per_job_cap_decides_banding_before_any_pool_wait() {
 /// The pool delays a hold, it never changes what the hold is: two jobs taking
 /// turns on a one-payload pool capture as many chunks as the same file does
 /// alone.
+///
+/// Geometry pin (why the exact 128 peaks below survive per-chunk staged
+/// release): under a 128-byte pool the holder frees only 64 after its first
+/// chunk write, and the waiter needs the full 128 - more than the 64 freed -
+/// so it cannot be admitted mid-attempt. It is admitted only at floor 0 /
+/// drop-before-verify, when the holder holds nothing, and the peak stays 128.
+/// If the fixture sizes ever change, this pin must be revisited.
 #[tokio::test]
 async fn a_wait_never_changes_the_rung() {
     let solo_spec = one_swapped_file();
@@ -1246,6 +1263,12 @@ async fn a_wait_never_changes_the_rung() {
 /// write and trips on the second), so exactly one target keeps its starting
 /// bytes while neither reaches the target. The completion itself is the
 /// promptness claim: a waiter that ignored the stop would hang the pool.
+///
+/// Geometry pin (why this survives per-chunk staged release): the waiter
+/// needs 128 but the holder frees only 64 after its first chunk write, so
+/// the waiter stays queued - it is not admitted at floor 0 / drop-before-
+/// verify because the holder never gets there - and the stop cancels it
+/// before any write, exactly as pinned below.
 #[tokio::test]
 async fn a_stopped_run_cancels_waiters_before_any_write() {
     let spec = two_swapped_files();
