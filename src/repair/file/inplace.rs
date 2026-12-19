@@ -243,7 +243,7 @@ async fn attempt_inplace_inner(
             .flatten()
             .map(|bytes| bytes.len() as u64)
             .sum();
-        permit.settle(kept);
+        permit.release_to(kept);
     }
     // The precapture pass, after the permit and before any write: the sources
     // an earlier band would overwrite are read into RAM source-ascending.

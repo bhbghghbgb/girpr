@@ -366,6 +366,19 @@ pub enum RamOutcome<'a> {
 }
 
 /// An admitted RAM charge, held until dropped.
+///
+/// The holder may give part of the charge back early with
+/// [`release_to`](RamPermit::release_to) / [`release`](RamPermit::release),
+/// but a release is **final for this permit** (ER-2): the hold only ever
+/// shrinks, and freed bytes cannot be asked for again within the same
+/// permit — a waiter admitted on them may already have spent them.
+/// (Finality is per permit, i.e. per attempt; a retry acquires a fresh
+/// permit.) A release must never drop the hold below the **floor** (ER-3):
+/// the maximum, over all future points of the same attempt, of the bytes
+/// that will be physically live then (actual captured bytes where known,
+/// declared sizes for captures not yet attempted). Releasing to the floor
+/// is both safe — future captures fit inside the retained charge — and
+/// maximal: anything above the floor is provably dead capacity.
 pub struct RamPermit<'a> {
     gate: &'a RamGate,
     bytes: u64,
@@ -377,12 +390,16 @@ impl RamPermit<'_> {
         self.bytes
     }
 
-    /// Reduce the hold to `bytes` (never increases; a no-op otherwise).
+    /// Reduce the hold to at most `bytes` (never increases; a no-op, taking
+    /// no lock, when `bytes` is at least the current hold).
     ///
-    /// For a rung whose declared total overstates what staging actually kept
-    /// (S§6.2 commit 3). The peak is not lowered: it is the admission-time
-    /// maximum, a conservative upper bound.
-    pub fn settle(&mut self, bytes: u64) {
+    /// Final for this permit (ER-2) and never below the ER-3 floor: see the
+    /// [`RamPermit`] docs. On an actual shrink waiters are woken
+    /// (`notify_all`); the peak is not lowered — it is the admission-time
+    /// maximum, a conservative upper bound. For a rung whose declared total
+    /// overstates what staging actually kept (S§6.2 commit 3), `bytes` is
+    /// the kept total.
+    pub fn release_to(&mut self, bytes: u64) {
         if bytes >= self.bytes {
             return;
         }
@@ -392,6 +409,15 @@ impl RamPermit<'_> {
         self.bytes = bytes;
         self.gate.cv.notify_all();
         drop(state);
+    }
+
+    /// Give back `n` bytes of the hold, saturating at zero.
+    ///
+    /// Defined via [`release_to`](RamPermit::release_to), so it inherits
+    /// ER-2 finality, the ER-3 floor contract, and the never-increase /
+    /// peak-unchanged semantics.
+    pub fn release(&mut self, n: u64) {
+        self.release_to(self.bytes.saturating_sub(n));
     }
 }
 
@@ -1507,10 +1533,10 @@ mod tests {
         );
     }
 
-    /// `settle` shrinks a hold (never grows it, never lowers the peak), and
-    /// the freed bytes admit a waiter that did not fit before.
+    /// `release_to` shrinks a hold (never grows it, never lowers the peak),
+    /// and the freed bytes admit a waiter that did not fit before.
     #[test]
-    fn a_settled_permit_gives_the_unused_bytes_back() {
+    fn a_released_permit_gives_the_unused_bytes_back() {
         const LIMIT: u64 = 100;
         let gate = Arc::new(RamGate::default());
         let mut held = match gate.acquire(100, LIMIT, || false) {
@@ -1530,15 +1556,15 @@ mod tests {
             })
         };
         wait_for_waiters(&gate, 1);
-        held.settle(30);
+        held.release_to(30);
         assert_eq!(held.bytes(), 30);
         // The waiter's send happens after its admission, so receiving it
         // proves the 60 is in `held` before the total is asserted.
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), 60);
         assert_eq!(gate.held(), 90, "30 held plus the 60 the waiter takes");
         // Never grows:
-        held.settle(80);
-        assert_eq!(held.bytes(), 30, "settle never increases the hold");
+        held.release_to(80);
+        assert_eq!(held.bytes(), 30, "release_to never increases the hold");
         assert_eq!(gate.held(), 90);
         assert_eq!(
             gate.peak(),
@@ -1549,5 +1575,69 @@ mod tests {
         waiter.join().unwrap();
         drop(held);
         assert_eq!(gate.held(), 0);
+    }
+
+    /// `release(n)` gives back exactly `n` bytes (saturating at zero), never
+    /// increases the hold, and leaves the peak at the admission-time charge.
+    #[test]
+    fn release_gives_back_bytes_and_saturates_at_zero() {
+        const LIMIT: u64 = 100;
+        let gate = RamGate::default();
+        let mut held = match gate.acquire(100, LIMIT, || false) {
+            RamOutcome::Held(permit) => permit,
+            RamOutcome::Cancelled => panic!("no stop was set"),
+        };
+        assert_eq!(gate.held(), 100);
+        assert_eq!(gate.peak(), 100);
+
+        held.release(30);
+        assert_eq!(held.bytes(), 70, "release decrements the hold by n");
+        assert_eq!(gate.held(), 70);
+
+        // Never increases: releasing nothing, or asking to hold more than
+        // the current hold, is a no-op.
+        held.release(0);
+        assert_eq!(held.bytes(), 70, "release(0) is a no-op");
+        held.release_to(90);
+        assert_eq!(held.bytes(), 70, "release_to never increases the hold");
+        assert_eq!(gate.held(), 70);
+
+        // Saturates at zero rather than wrapping or going negative.
+        held.release(1_000);
+        assert_eq!(held.bytes(), 0, "release saturates at zero");
+        assert_eq!(gate.held(), 0);
+        held.release(10);
+        held.release_to(50);
+        assert_eq!(held.bytes(), 0, "a drained permit stays drained");
+        assert_eq!(gate.held(), 0);
+
+        assert_eq!(
+            gate.peak(),
+            100,
+            "releases never lower the admission-time peak"
+        );
+        drop(held);
+        assert_eq!(gate.held(), 0);
+        assert_eq!(gate.peak(), 100);
+    }
+
+    /// Releasing from a zero charge is a no-op that moves no pool numbers.
+    #[test]
+    fn releasing_a_zero_permit_is_a_noop() {
+        let gate = RamGate::default();
+        let mut permit = match gate.acquire(0, 0, || true) {
+            RamOutcome::Held(permit) => permit,
+            RamOutcome::Cancelled => panic!("a zero charge takes no lock"),
+        };
+        permit.release_to(0);
+        permit.release_to(10);
+        permit.release(0);
+        permit.release(5);
+        assert_eq!(permit.bytes(), 0);
+        assert_eq!(gate.held(), 0);
+        assert_eq!(gate.peak(), 0);
+        drop(permit);
+        assert_eq!(gate.held(), 0);
+        assert_eq!(gate.peak(), 0);
     }
 }
