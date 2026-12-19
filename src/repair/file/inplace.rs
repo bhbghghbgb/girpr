@@ -203,8 +203,8 @@ async fn attempt_inplace_inner(
     // planned peak) is taken once, before allocation (ER-1). The staged
     // permit is corrected to the kept bytes below and released per chunk as
     // its writes land, then dropped before verify (ER-7); a banded permit
-    // still holds its planned peak through the patch phase - no per-chunk
-    // banded floors yet (phase 2) - and is likewise dropped before verify.
+    // is released to the planner's per-chunk floors as its chunks land and
+    // is likewise dropped before verify.
     let charge = match tier {
         Tier::Staged => payload,
         Tier::Banded => banded_prep
@@ -238,8 +238,9 @@ async fn attempt_inplace_inner(
     // is not staged, so the declared total can overstate; release down to
     // the kept total (`release_to` never increases) and seed the write
     // loop's running floor from that same total. Staged only: a banded
-    // attempt still holds its planned peak through the patch phase - no
-    // correction and no per-chunk floors yet (phase 2).
+    // attempt takes no correction here - its permit is released to the
+    // planner's per-chunk floors as its chunks land (see
+    // `patch_banded_chunks`), and dropped before verify below.
     let mut kept_total: u64 = 0;
     if tier == Tier::Staged {
         kept_total = captured
@@ -853,6 +854,7 @@ async fn patch_chunks(
                     sources,
                     bad,
                     &mut banded,
+                    permit,
                     stats,
                 )
                 .await?;
@@ -928,6 +930,9 @@ async fn patch_chunks(
 /// at the same destination in the same order - the semantics
 /// [`copy_live_source`] establishes. Downloads run sequentially through
 /// the streamed seam; there is no download window in the banded tier.
+/// After each chunk is fully written (including any download fallback),
+/// the permit - when present - is released to that chunk's planner floor
+/// (`release_floor_after[k]`); see the release site for the ER-4 ordering.
 #[allow(clippy::too_many_arguments)] // one banded patch's inputs: context, handle, plan sources and stats
 async fn patch_banded_chunks(
     ctx: &FileCtx,
@@ -938,6 +943,7 @@ async fn patch_banded_chunks(
     sources: &[Option<u64>],
     bad: &[usize],
     banded: &mut BandedPatch,
+    permit: &mut Option<RamPermit<'_>>,
     stats: &mut ChunkStats,
 ) -> Result<()> {
     use reuse::BandedDisposition;
@@ -1008,6 +1014,15 @@ async fn patch_banded_chunks(
                     writes,
                 })
                 .await?;
+            }
+            // The chunk is fully written (reused, or its download fallback
+            // landed): release to the planner's floor for it, uniformly for
+            // every disposition (an unchanged floor is a no-op without the
+            // lock). ER-4: any taken `bytes` in the arms above dropped at
+            // arm scope end, before this line - never release inside an arm
+            // before that drop. A `?` above propagates before this release.
+            if let Some(permit) = permit.as_mut() {
+                permit.release_to(banded.plan.release_floor_after[k]);
             }
         }
         // Drop this band's captures before the next band captures its own.

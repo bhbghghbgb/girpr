@@ -278,6 +278,16 @@ pub struct BandedPlan {
     /// The most bytes held at once (precaptured bytes not yet written plus
     /// one band's captures). Never exceeds the budget.
     pub planned_peak: u64,
+    /// Per chunk, indexed by input chunk position (parallel to
+    /// `dispositions`): the suffix floor the executor releases to after
+    /// chunk `k` is fully written. Non-increasing in write order, and the
+    /// last written chunk's floor is 0. The floor is
+    /// `max(precap_remaining + bandcap_remaining, suffix_peak_after)`:
+    /// precaptured bytes still awaiting their write and the current band's
+    /// not-yet-written captures are simultaneously live (band captures are
+    /// all taken at band start and precaptured bytes sit until written),
+    /// so those two remainders add rather than max.
+    pub release_floor_after: Vec<u64>,
     /// The uncompressed bytes expected to be supplied locally rather than
     /// downloaded.
     pub retained_bytes: u64,
@@ -371,6 +381,7 @@ pub fn banded_plan(
             },
             dispositions,
             planned_peak: 0,
+            release_floor_after: vec![0; n],
             retained_bytes,
         };
     }
@@ -413,10 +424,16 @@ pub fn banded_plan(
     let mut remaining_precaptured: u64 = (0..n)
         .filter(|&i| precaptured[i])
         .fold(0u64, |acc, i| acc.saturating_add(sizes[i]));
+    // Per-band hold-curve components, recorded in this same pass so the
+    // release floors below derive from the one owner of `peak_b`.
+    let mut peak_by_band: Vec<u64> = Vec::with_capacity(bands.len());
+    let mut precap_by_band: Vec<u64> = Vec::with_capacity(bands.len());
+    let mut bandcap_by_band: Vec<u64> = Vec::with_capacity(bands.len());
     for band in &bands {
         let held_at_band_start = remaining_precaptured;
         let capture_budget = budget.saturating_sub(held_at_band_start);
         let mut captured_used = 0u64;
+        let mut precap_used = 0u64;
         let mut written_in_band: BTreeMap<u64, u64> = BTreeMap::new();
         for &i in band {
             let disposition = if precaptured[i] {
@@ -441,6 +458,9 @@ pub fn banded_plan(
                 BandedDisposition::Download
             };
             dispositions[i] = disposition;
+            if disposition == BandedDisposition::Precaptured {
+                precap_used = precap_used.saturating_add(sizes[i]);
+            }
             if disposition != BandedDisposition::Download {
                 retained_bytes = retained_bytes.saturating_add(sizes[i]);
             }
@@ -450,7 +470,11 @@ pub fn banded_plan(
                 offsets[i].saturating_add(sizes[i]),
             );
         }
-        planned_peak = planned_peak.max(held_at_band_start.saturating_add(captured_used));
+        let peak_b = held_at_band_start.saturating_add(captured_used);
+        planned_peak = planned_peak.max(peak_b);
+        peak_by_band.push(peak_b);
+        precap_by_band.push(precap_used);
+        bandcap_by_band.push(captured_used);
         for &i in band {
             if precaptured[i] {
                 remaining_precaptured = remaining_precaptured.saturating_sub(sizes[i]);
@@ -461,11 +485,50 @@ pub fn banded_plan(
         }
     }
 
+    // Release floors (ER-3): after chunk `k` in band `b` lands, the bytes
+    // still physically live in this band's remainder are the precaptured
+    // bytes in bands >= `b` not yet written plus this band's unwritten
+    // captures - simultaneously live, so they add - and every later band's
+    // peak is still to come, so the floor also covers
+    // `suffix_peak_after(b)`.
+    let mut suffix_peak_after = vec![0u64; bands.len()];
+    let mut suffix_peak = 0u64;
+    for b in (0..bands.len()).rev() {
+        suffix_peak_after[b] = suffix_peak;
+        suffix_peak = suffix_peak.max(peak_by_band[b]);
+    }
+    let mut precap_after_band = vec![0u64; bands.len()];
+    let mut suffix_precap = 0u64;
+    for b in (0..bands.len()).rev() {
+        precap_after_band[b] = suffix_precap;
+        suffix_precap = suffix_precap.saturating_add(precap_by_band[b]);
+    }
+    let mut release_floor_after = vec![0u64; n];
+    for (b, band) in bands.iter().enumerate() {
+        let mut bandcap_remaining = bandcap_by_band[b];
+        let mut precap_in_band_remaining = precap_by_band[b];
+        for &k in band {
+            match dispositions[k] {
+                BandedDisposition::Precaptured => {
+                    precap_in_band_remaining = precap_in_band_remaining.saturating_sub(sizes[k]);
+                }
+                BandedDisposition::BandCaptured => {
+                    bandcap_remaining = bandcap_remaining.saturating_sub(sizes[k]);
+                }
+                BandedDisposition::LiveCopy | BandedDisposition::Download => {}
+            }
+            let precap_remaining = precap_after_band[b].saturating_add(precap_in_band_remaining);
+            let live_now = precap_remaining.saturating_add(bandcap_remaining);
+            release_floor_after[k] = live_now.max(suffix_peak_after[b]);
+        }
+    }
+
     BandedPlan {
         ascending,
         bands,
         dispositions,
         planned_peak,
+        release_floor_after,
         retained_bytes,
     }
 }
@@ -1070,6 +1133,100 @@ mod tests {
         );
     }
 
+    /// The release-floor properties (plan §7, phase 2), recomputed in the
+    /// test from `dispositions`/`sizes` rather than trusting the planner's
+    /// recorded components: floors are parallel to `dispositions`,
+    /// non-increasing in write order with 0 last, never above the admission
+    /// charge, and at least both the suffix peak after their band and -
+    /// because precaptured and band-captured remainders are simultaneously
+    /// live - the *sum* of those two remainders after their chunk.
+    fn assert_release_floor_properties(plan: &BandedPlan, chunks: &[SophonChunk]) {
+        let sizes: Vec<u64> = chunks.iter().map(|c| nonneg(c.uncompressed_size)).collect();
+        assert_eq!(
+            plan.release_floor_after.len(),
+            plan.dispositions.len(),
+            "floors are parallel to dispositions"
+        );
+        assert_eq!(sizes.len(), plan.dispositions.len(), "fixture is parallel");
+
+        let peak_by_band: Vec<u64> = plan
+            .bands
+            .iter()
+            .enumerate()
+            .map(|(b, band)| {
+                let precap_from_b: u64 = plan.bands[b..]
+                    .iter()
+                    .flat_map(|band| band.iter())
+                    .filter(|&&i| plan.dispositions[i] == BandedDisposition::Precaptured)
+                    .fold(0u64, |acc, &i| acc.saturating_add(sizes[i]));
+                let bandcap: u64 = band
+                    .iter()
+                    .filter(|&&i| plan.dispositions[i] == BandedDisposition::BandCaptured)
+                    .fold(0u64, |acc, &i| acc.saturating_add(sizes[i]));
+                precap_from_b.saturating_add(bandcap)
+            })
+            .collect();
+        let mut suffix_peak_after = vec![0u64; plan.bands.len()];
+        let mut suffix = 0u64;
+        for b in (0..plan.bands.len()).rev() {
+            suffix_peak_after[b] = suffix;
+            suffix = suffix.max(peak_by_band[b]);
+        }
+
+        let write_order: Vec<usize> = plan
+            .bands
+            .iter()
+            .flat_map(|band| band.iter())
+            .copied()
+            .collect();
+        let floors_in_write_order: Vec<u64> = write_order
+            .iter()
+            .map(|&k| plan.release_floor_after[k])
+            .collect();
+        for pair in floors_in_write_order.windows(2) {
+            assert!(
+                pair[0] >= pair[1],
+                "floors non-increasing in write order: {floors_in_write_order:?}"
+            );
+        }
+        if let Some(&last) = write_order.last() {
+            assert_eq!(
+                plan.release_floor_after[last], 0,
+                "last written chunk's floor is 0"
+            );
+        }
+
+        for (b, band) in plan.bands.iter().enumerate() {
+            for (pos_in_band, &k) in band.iter().enumerate() {
+                let global_pos = write_order.iter().position(|&x| x == k).unwrap();
+                let precap_remaining: u64 = write_order[global_pos + 1..]
+                    .iter()
+                    .filter(|&&i| plan.dispositions[i] == BandedDisposition::Precaptured)
+                    .fold(0u64, |acc, &i| acc.saturating_add(sizes[i]));
+                let bandcap_remaining: u64 = band[pos_in_band + 1..]
+                    .iter()
+                    .filter(|&&i| plan.dispositions[i] == BandedDisposition::BandCaptured)
+                    .fold(0u64, |acc, &i| acc.saturating_add(sizes[i]));
+                let floor = plan.release_floor_after[k];
+                assert!(
+                    floor >= suffix_peak_after[b],
+                    "chunk {k}: floor {floor} below suffix peak {} after band {b}",
+                    suffix_peak_after[b]
+                );
+                assert!(
+                    floor >= precap_remaining.saturating_add(bandcap_remaining),
+                    "chunk {k}: floor {floor} below live remainders \
+                     precap {precap_remaining} + bandcap {bandcap_remaining}"
+                );
+                assert!(
+                    floor <= plan.planned_peak,
+                    "chunk {k}: floor {floor} above planned peak {}",
+                    plan.planned_peak
+                );
+            }
+        }
+    }
+
     #[test]
     fn banded_uniform_shift_down_two_chunks_per_band() {
         // Every source sits one chunk later than its destination, so the
@@ -1352,8 +1509,14 @@ mod tests {
             vec![BandedDisposition::LiveCopy, BandedDisposition::Download]
         );
         assert_eq!(plan.planned_peak, 0);
+        assert_eq!(
+            plan.release_floor_after,
+            vec![0, 0],
+            "B=0 floors are all zero"
+        );
         assert_eq!(plan.retained_bytes, 4);
         assert_peak_within(&plan, 0);
+        assert_release_floor_properties(&plan, &chunks);
     }
 
     #[test]
@@ -1387,5 +1550,204 @@ mod tests {
         assert_eq!(plan.retained_bytes, 12);
         assert_eq!(plan.planned_peak, 4);
         assert_peak_within(&plan, 4);
+        assert_release_floor_properties(&plan, &chunks);
+    }
+
+    #[test]
+    fn banded_release_floors_swap_pair_at_cap_4() {
+        // Plan §3.4 worked pin: sizes 4,4; bands [[0],[1]];
+        // dispositions [LiveCopy, Precaptured]; planned_peak 4. The
+        // precaptured chunk's bytes are live throughout, so nothing is
+        // released until it lands: floors [4, 0].
+        let chunks = vec![chunk("a", 0, 4), chunk("b", 8, 4)];
+        let sources = vec![Some(8u64), Some(0)];
+        let plan = banded_plan_for(&chunks, &sources, 12, 4);
+        assert_eq!(plan.bands, vec![vec![0], vec![1]]);
+        assert_eq!(
+            plan.dispositions,
+            vec![BandedDisposition::LiveCopy, BandedDisposition::Precaptured]
+        );
+        assert_eq!(plan.planned_peak, 4);
+        assert_eq!(plan.release_floor_after, vec![4, 0]);
+        assert_release_floor_properties(&plan, &chunks);
+    }
+
+    #[test]
+    fn banded_release_floors_uniform_shift_at_cap_8() {
+        // Plan §3.4 worked pin: bands [[0,1],[2]], all BandCaptured,
+        // sizes 4. One chunk's worth frees after chunk 0 writes (kept
+        // for chunk 1's still-live capture and band 2's peak), and the
+        // last band releases progressively: floors [4, 4, 0].
+        let chunks = vec![chunk("a", 0, 4), chunk("b", 4, 4), chunk("c", 8, 4)];
+        let sources = vec![Some(4u64), Some(8), Some(12)];
+        let plan = banded_plan_for(&chunks, &sources, 16, 8);
+        assert!(plan.ascending);
+        assert_eq!(plan.bands, vec![vec![0, 1], vec![2]]);
+        assert_eq!(plan.planned_peak, 8);
+        assert_eq!(plan.release_floor_after, vec![4, 4, 0]);
+        assert_release_floor_properties(&plan, &chunks);
+
+        // The descending mirror writes 2, 1, 0, so indexed by input
+        // position the same shape reads [0, 4, 4].
+        let chunks = vec![chunk("a", 4, 4), chunk("b", 8, 4), chunk("c", 12, 4)];
+        let sources = vec![Some(0u64), Some(4), Some(8)];
+        let plan = banded_plan_for(&chunks, &sources, 16, 8);
+        assert!(!plan.ascending);
+        assert_eq!(plan.bands, vec![vec![2, 1], vec![0]]);
+        assert_eq!(plan.planned_peak, 8);
+        assert_eq!(plan.release_floor_after, vec![0, 4, 4]);
+        assert_release_floor_properties(&plan, &chunks);
+    }
+
+    #[test]
+    fn banded_release_floor_properties_over_existing_fixtures() {
+        // The §7 property assertions applied to every existing planner
+        // fixture shape (the unverified-source shape is built directly
+        // below, since `banded_plan_for` marks every source verified).
+        let fixtures: Vec<(Vec<SophonChunk>, Vec<Option<u64>>, u64, u64)> = vec![
+            // uniform shift down / up, cap 8
+            (
+                vec![chunk("a", 0, 4), chunk("b", 4, 4), chunk("c", 8, 4)],
+                vec![Some(4), Some(8), Some(12)],
+                16,
+                8,
+            ),
+            (
+                vec![chunk("a", 4, 4), chunk("b", 8, 4), chunk("c", 12, 4)],
+                vec![Some(0), Some(4), Some(8)],
+                16,
+                8,
+            ),
+            // swap pair, cap 4
+            (
+                vec![chunk("a", 0, 4), chunk("b", 8, 4)],
+                vec![Some(8), Some(0)],
+                12,
+                4,
+            ),
+            // chunk larger than the budget
+            (vec![chunk("a", 0, 16)], vec![Some(8)], 32, 8),
+            // source past EOF
+            (vec![chunk("a", 0, 4)], vec![Some(61)], 64, 8),
+            // overlap union: an earlier long chunk blocks a later source
+            (
+                vec![chunk("a", 0, 100), chunk("b", 50, 10), chunk("c", 60, 10)],
+                vec![None, None, Some(90)],
+                128,
+                5,
+            ),
+            // direction picks live bytes, not live count
+            (
+                vec![
+                    chunk("a", 0, 2),
+                    chunk("b", 2, 2),
+                    chunk("c", 4, 2),
+                    chunk("d", 6, 10),
+                ],
+                vec![Some(10), Some(12), Some(14), Some(0)],
+                26,
+                10,
+            ),
+            // live-bytes tie goes ascending
+            (
+                vec![chunk("a", 0, 4), chunk("b", 8, 4)],
+                vec![Some(8), Some(4)],
+                64,
+                8,
+            ),
+            // balanced peak below the greedy peak
+            (
+                vec![
+                    chunk("a", 0, 6),
+                    chunk("b", 6, 6),
+                    chunk("c", 12, 6),
+                    chunk("d", 18, 6),
+                ],
+                vec![Some(6), Some(12), Some(18), Some(24)],
+                30,
+                20,
+            ),
+            // every chunk larger than the budget
+            (
+                vec![chunk("a", 0, 8), chunk("b", 8, 8), chunk("c", 16, 8)],
+                vec![Some(8), Some(16), Some(24)],
+                32,
+                4,
+            ),
+            // zero budget
+            (
+                vec![chunk("a", 0, 4), chunk("b", 8, 4)],
+                vec![Some(8), Some(0)],
+                12,
+                0,
+            ),
+            // shift-and-swap parity fixture
+            (
+                vec![
+                    chunk("a", 0, 4),
+                    chunk("b", 4, 4),
+                    chunk("c", 8, 4),
+                    chunk("d", 12, 4),
+                ],
+                vec![Some(4), Some(0), Some(12), Some(8)],
+                16,
+                4,
+            ),
+        ];
+        for (chunks, sources, usable, budget) in &fixtures {
+            let plan = banded_plan_for(chunks, sources, *usable, *budget);
+            assert_eq!(plan.release_floor_after.len(), chunks.len());
+            assert_release_floor_properties(&plan, chunks);
+        }
+        for (c2, c3) in [(2, 8), (4, 4)] {
+            let (chunks, sources) = precapture_need_pair(c2, c3);
+            let plan = banded_plan_for(&chunks, &sources, 16, 4);
+            assert_eq!(plan.release_floor_after.len(), chunks.len());
+            assert_release_floor_properties(&plan, &chunks);
+        }
+        // Unverified source: download-only, floors still well-formed.
+        let chunks = [chunk("a", 0, 4)];
+        let refs: Vec<&SophonChunk> = chunks.iter().collect();
+        let plan = banded_plan(&refs, &[Some(4)], &[false], 64, 8);
+        assert_eq!(plan.release_floor_after, vec![0]);
+        assert_release_floor_properties(&plan, &chunks);
+    }
+
+    #[test]
+    fn banded_release_floors_add_coexisting_precap_and_bandcap() {
+        // Coexistence pin for the corrected floor form: on this fixture
+        // the planner emits bands [[0], [1, 2, 3]] with chunk 3
+        // Precaptured and chunks 1-2 BandCaptured in the second band.
+        // Band captures are all taken at band start, so after chunk 1
+        // writes, chunk 2's 4 band-captured bytes and chunk 3's 4
+        // precaptured bytes are simultaneously live: the floor must
+        // cover their sum (8), not their max (4) - the printed
+        // max-form in plan 3.4 would release to 4 here.
+        let chunks = vec![
+            chunk("a", 0, 4),
+            chunk("b", 4, 4),
+            chunk("c", 8, 4),
+            chunk("d", 12, 4),
+        ];
+        let sources = vec![Some(4u64), Some(8), Some(4), Some(0)];
+        let plan = banded_plan_for(&chunks, &sources, 16, 12);
+        assert!(plan.ascending);
+        assert_eq!(plan.bands, vec![vec![0], vec![1, 2, 3]]);
+        assert_eq!(
+            plan.dispositions,
+            vec![
+                BandedDisposition::BandCaptured,
+                BandedDisposition::BandCaptured,
+                BandedDisposition::BandCaptured,
+                BandedDisposition::Precaptured,
+            ]
+        );
+        assert_eq!(plan.planned_peak, 12);
+        assert_eq!(plan.release_floor_after, vec![12, 8, 4, 0]);
+        // The witness chunk 1: precap remainder 4 (chunk 3) plus
+        // bandcap remainder 4 (chunk 2), suffix peak after its band 0.
+        assert!(plan.release_floor_after[1] >= 4 + 4);
+        assert_eq!(plan.release_floor_after[1], 8);
+        assert_release_floor_properties(&plan, &chunks);
     }
 }
