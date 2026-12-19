@@ -154,7 +154,9 @@ only RAM that scales with the file is the in-place tier's staging: the per-job
 budget (`--max-job-mem-budget-bytes`, defaulting to
 `--max-global-mem-budget-bytes`) decides whether a file stages it, and the
 global `--max-global-mem-budget-bytes` pool admits the hold
-(a job that cannot charge waits, and the wait never demotes it). A manifest is
+(a job that cannot charge waits, and the wait never demotes it). The staged
+payload is released chunk-by-chunk as writes land (banded charges likewise,
+to planner-emitted floors), and the permit is dropped before verify. A manifest is
 streamed too, into a buffer the API's
 `uncompressed_size` sizes; its *decoded* bytes have to be resident for `prost` to parse
 them, which is the one term the decode cannot remove.

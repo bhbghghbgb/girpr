@@ -225,8 +225,8 @@ not one algorithm but distinct tiers:
 
 | tier | when | extra disk | RAM | reuse | writes | direction |
 |---|---|---|---|---|---|---|
-| **RAM-staged** | the moving payload fits the per-job cap (`--max-job-mem-budget-bytes`, defaulting to `--max-global-mem-budget-bytes`), or no cap is set | `0` | the payload, once the global pool admits the hold | all | only the wrong chunks | ascending |
-| **banded** | the moving payload is over a nonzero cap (budget B), or the cap is `0` (B=0: no staging, live-copy/download only) | `0` | the planned peak (≤ cap; `0` at B=0, no permit charged), once the global pool admits that charge | as Staged on pristine sources at a nonzero budget; at B=0, the salvage direction's live set | the wrong chunks, in bands | the salvage direction |
+| **RAM-staged** | the moving payload fits the per-job cap (`--max-job-mem-budget-bytes`, defaulting to `--max-global-mem-budget-bytes`), or no cap is set | `0` | the payload as an admission charge, once the global pool admits it; released per chunk as writes land (seeded from the kept total), dropped before verify | all | only the wrong chunks | ascending |
+| **banded** | the moving payload is over a nonzero cap (budget B), or the cap is `0` (B=0: no staging, live-copy/download only) | `0` | the planned peak (≤ cap; `0` at B=0, no permit charged) as an admission charge, once the global pool admits it; released to planner-emitted per-chunk floors as chunks land (never below the bytes still live: unwritten precaptured plus the current band's unwritten captures, simultaneously live so they add, and later bands' peaks), dropped before verify | as Staged on pristine sources at a nonzero budget; at B=0, the salvage direction's live set | the wrong chunks, in bands | the salvage direction |
 
 Both tiers produce **the same file**; they differ in how much staging they hold, how much reuse
 they keep, and in which direction they write.
@@ -250,8 +250,9 @@ Per file `F`:
 
    So the common repair case stages **nothing**. The tier is decided per file against the
    per-job cap; the pool is **run-level** and admits the hold, because `jobs` files are in
-   flight at once: a job that cannot charge its bytes yet waits until jobs that finish
-   release enough, and the wait never demotes it. Against that cap, a file whose
+   flight at once: a job that cannot charge its bytes yet waits until enough is released —
+   by jobs that finish or by running jobs giving back bytes they no longer hold — and the
+   wait never demotes it. Against that cap, a file whose
    moving payload fits the cap (or no cap is set) is
    RAM-staged; a file over a nonzero cap is repaired in bands within the cap
    (Banded(B)), and `0` repairs with no staging (Banded at B=0:
@@ -337,8 +338,13 @@ fixed point (at most six passes; if six passes do not converge, the last partiti
 stands with precapture trimmed to the budget). The permit is charged on the planner's
 **planned peak** — the most bytes held at once (precaptured bytes not yet written plus
 one band's captures), at most the cap rather than the cap itself — acquired from the
-global pool **before the precapture pass** and held for the whole attempt (v1: no
-settle-down when a precapture fails). A cancelled pool wait bails before any write, as
+global pool **before the precapture pass** as an admission charge. As each chunk lands
+the charge is released to the planner-emitted per-chunk floor for that chunk: never
+below the bytes still live (unwritten precaptured plus the current band's unwritten
+captures, simultaneously live so they add, and later bands' peaks), and `0` after the
+last chunk; the permit is dropped before verify. A failed precapture does not release
+its charge early — the bytes stay charged until that chunk's write point (the
+conservative planner floors). A cancelled pool wait bails before any write, as
 in the RAM-staged tier. At B=0 the planner short-circuits before any capture: no
 precapture, no band capture and no permit (the planned peak is `0`); every chunk is
 **LiveCopy** if its source survives every earlier scheduled write in the chosen

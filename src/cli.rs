@@ -276,8 +276,9 @@ pub struct Args {
 
     /// Cap the RAM all in-flight jobs may hold at once. A job that cannot
     /// charge its buffer waits until enough of it is released by jobs that
-    /// finish; it is never demoted by this wait. `0` admits nothing, so every
-    /// job takes its zero-RAM path.
+    /// finish or by running jobs giving back bytes they no longer hold; it
+    /// is never demoted by this wait. `0` admits nothing, so every job takes
+    /// its zero-RAM path.
     #[arg(
         long = "max-global-mem-budget-bytes",
         visible_alias = "max-mem-budget-bytes",
@@ -291,7 +292,8 @@ pub struct Args {
     /// --max-global-mem-budget-bytes when that is given — with only that
     /// global cap set, a banded file can charge up to ~the whole pool and
     /// banded files serialize, so set this to about the global cap / jobs
-    /// for banded parallelism.
+    /// for banded parallelism (running jobs releasing dead bytes mid-attempt
+    /// mitigates that serialisation; it does not remove it).
     #[arg(long = "max-job-mem-budget-bytes", value_name = "N")]
     pub max_job_mem_budget_bytes: Option<u64>,
 

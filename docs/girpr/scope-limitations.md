@@ -457,9 +457,14 @@ nothing to refuse.
 
 **The same family includes the two RAM budgets.** `--max-global-mem-budget-bytes
 <N>` (alias `--max-mem-budget-bytes`) is the global pool every in-flight job
-charges: a job that cannot charge its bytes waits until enough is released by
-jobs that finish, and the wait never demotes it; `0` admits nothing, so every
-job takes its zero-RAM path. `--max-job-mem-budget-bytes <N>` is the per-job
+charges: a job that cannot charge its bytes waits until enough is released —
+by jobs that finish, or by a running job giving back bytes it no longer holds
+mid-attempt (staged payload released per chunk as writes land; banded charges
+released to planner floors; the permit is dropped before verify) — and the
+wait never demotes it; `0` admits nothing, so every job takes its
+zero-RAM path. Peak semantics and the caps/tier choice are
+unchanged: release shrinks how long bytes are held, not the admission charge
+or the simultaneous peak. `--max-job-mem-budget-bytes <N>` is the per-job
 budget that picks the repair tier: a file whose preferred tier needs more is
 repaired in bands within the cap instead of failing, and `0` repairs with
 no staging (live-copy/download only); when only the pool is given, the
