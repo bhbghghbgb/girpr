@@ -10,8 +10,11 @@ the input to a subsequent planning session.
 Section 6 (§6) is the live decision table: the user fills in the
 **Choice** column (by reply), rejected defaults are recorded, and
 the planning session designs to the recorded choices. Recommendations
-below are updated to the live evidence; unconfirmed cells stay
-`_pending_` — evidence is not a user choice.
+below are updated to the live evidence. **All DEC rows decided
+2026-12-19/20** (DEC-06(c) and DEC-15 earlier): DEC-01 = **D+B1**
+(DEC-06(c) fetch-drop binds); implementation order vs the in-place
+feature: **streaming first** (in-place planner/journal then builds
+on memory slices under the P9 ladder, INP D7/D8/D9 settled).
 
 Goal under evaluation: patch bundles can be consumed **without
 `--staging-dir`**, trading RSS for the removal of that requirement,
@@ -316,10 +319,10 @@ originals and the 7.1 chunk manifest.
   `GenshinImpact.exe` fails gate (a) on all pairs (est/slice
   0.988 on 7.1→7.2, 0.52 on the 7.3 pairs).
 
-## 5. Recommendation (current default, DEC-01 pending)
+## 5. Recommendation (DEC-01 = D+B1, chosen 2026-12-19)
 
 **Pre-evidence default was D + A. Live evidence (§4a, three pairs)
-shifts/strengthens the leaning to D + B1, pending your DEC-01:**
+shifts/strengthens the leaning to D + B1 (chosen):**
 on worthy sets B1 saves 49.2–57.1% of A's wire on every pair and
 covers ~2× the worthy files at a 1024 MiB budget — at ~16×
 requests (parallel prefetch measured feasible), integrity
@@ -331,55 +334,57 @@ needs no mock Range support and no library/server surface
 change. B2/C are rejected on evidence (zero healthy-traffic
 wire saving; ~52×/~13× requests; spool peak ≈ slice). Caps:
 A ⇒ 512 MiB/bundle + 1024 MiB global (holds on all pairs);
-B1 ⇒ slice cap is a **re-decision** (512 MiB for full observed
-coverage vs 64 MiB as a deliberate efficiency cap that
-chunk-falls-back the two 306.76 MiB UR slices per 7.1-origin
-update) + 1024 MiB global; both tied to `--max-global-mem-budget-bytes` if
-DEC-05(a) is confirmed.
+B1 ⇒ **512 MiB/slice — chosen 2026-12-20** (the 64 MiB efficiency
+case rested on retained-budget retention counts that DEC-06(c)
+fetch-drop moots); DEC-04/05 restated under the shipped J/G model
+(per-attempt charge ≤ `J_eff`, waits on `G`) — see §7.
 
-## 6. Decision table — CURRENT options/decisions
+## 6. Decision table — CURRENT options/decisions (all decided 2026-12-19/20)
 
-The user replies with choices per DEC id; the planner designs to the
-recorded Choice. *Recommendation* = current default assumption if
-unanswered. Conditional = only binds under the stated architecture.
+The planner designs to the recorded Choice per DEC id.
+*Recommendation* column records the pre-decision recommendation;
+Conditional = only binds under the stated architecture.
 
 | ID | Decision | Options | Recommendation / default | Choice |
 |---|---|---|---|---|
-| DEC-01 | Architecture | **D+A** store-pref + whole-bundle memory · **D+B1** store-pref + slice Range · **A/B1/B2/C** store-less only · B2 section Range · C spool | **D+B1 on live evidence, strengthened** (worthy wire −49.2…−57.1% on all three pairs, §4a); D+A runner-up on integrity/simplicity grounds. B2/C rejected on evidence | _pending_ |
-| DEC-02 | Store preference when `--staging-dir` present | run-level store path for all bundles (today) · per-bundle hit-only (miss ⇒ memory, never publish) · memory always, store = chunks only | run-level store path | _pending_ |
-| DEC-03 | RSS caps: per-bundle cap value | number (MiB); or "none, budget only". **Architecture-dependent:** per-*bundle* under A (max observed 358.35 MiB), per-*slice* under B1 (max worthy slice 49.37 MiB on 7.2→7.3 but **306.76 MiB on both 7.1 pairs**) | **A: 512 MiB/bundle holds on all pairs.** **B1: RE-DECIDE — 512 MiB/slice for full coverage vs 64 MiB/slice as deliberate efficiency cap** (64 covers 100%/81.7%/85.7% worthy wire per pair; the excluded 306.76 MiB UR slices chunk-fallback at ~348 MB est each; @1024 MiB on 7.1→7.3, 64 retains 507 vs 323 files) | _pending_ |
-| DEC-04 | RSS caps: global in-memory budget value | number (MiB) retained across the run; or "none, per-bundle only" | **1024 MiB holds on all three pairs** (either architecture; worthy files @1024: A 265/278/282 vs B1 626/610/323-507) | _pending_ |
-| DEC-05 | Tie global budget to `--max-global-mem-budget-bytes`? | (a) explicit `--max-global-mem-budget-bytes` overrides global budget (extends flag meaning; `0` ⇒ no memory bundles) · (b) budget independent, flag stays in-place-only | (a) — **coupled with DEC-06**: the shipped two-budget model (per-job cap decides rung, global pool waits) and, for A, retention in the pool (P10; moot for B1 under DEC-06(c)) | _pending_ |
+| DEC-01 | Architecture | **D+A** store-pref + whole-bundle memory · **D+B1** store-pref + slice Range · **A/B1/B2/C** store-less only · B2 section Range · C spool | **D+B1 on live evidence, strengthened** (worthy wire −49.2…−57.1% on all three pairs, §4a); D+A runner-up on integrity/simplicity grounds. B2/C rejected on evidence | **D+B1 — chosen 2026-12-19** |
+| DEC-02 | Store preference when `--staging-dir` present | run-level store path for all bundles (today) · per-bundle hit-only (miss ⇒ memory, never publish) · memory always, store = chunks only | run-level store path | **Run-level store path — chosen 2026-12-20** |
+| DEC-03 | RSS caps: per-bundle cap value | number (MiB); or "none, budget only". **Architecture-dependent:** per-*bundle* under A (max observed 358.35 MiB), per-*slice* under B1 (max worthy slice 49.37 MiB on 7.2→7.3 but **306.76 MiB on both 7.1 pairs**) | **A: 512 MiB/bundle holds on all pairs.** **B1: 512 MiB/slice** (full coverage on all pairs; the 64 MiB efficiency case was priced on retained budgets @1024 MiB — 507 vs 323 files — which DEC-06(c) fetch-drop moots; pool pressure is the operator's J/G lever) | **512 MiB per slice — chosen 2026-12-20** |
+| DEC-04 | RSS caps: global in-memory budget value | number (MiB) retained across the run; or "none, per-bundle only" | **1024 MiB holds on all three pairs** (either architecture; worthy files @1024: A 265/278/282 vs B1 626/610/323-507) | **Closed as moot — 2026-12-20** (DEC-06(c)+DEC-05(a): no retained budget; transient peak ≤ min(`J_eff`, 512 MiB) × concurrent attempts admitted by `G`; no-flag peak matches today's unlimited staged semantics) |
+| DEC-05 | Tie global budget to `--max-global-mem-budget-bytes`? | (a) explicit `--max-global-mem-budget-bytes` overrides global budget (extends flag meaning; `0` ⇒ no memory bundles) · (b) budget independent, flag stays in-place-only | (a) — **coupled with DEC-06**: the shipped two-budget model (per-job cap decides rung, global pool waits) and, for A, retention in the pool (P10; moot for B1 under DEC-06(c)) | **(a) restated — chosen 2026-12-20**: slice joins shipped J/G (one permit/attempt, rung vs `J_eff` + DEC-03, waits on `G`; `J=0/G=0` ⇒ no memory slice, Banded@0 repairs). No separate slice budget |
 | DEC-06 | Retention/eviction during run | (a) prefetch-all within budget, excess chunk-fallback · (b) lazy fetch on first attempt/bundle + evict after last rel · (c) per-slice fetch-drop (B1 only) | (a) stands for A (above). For B1: **(c)** — see Choice | **(c) per-slice fetch-drop — chosen 2026-12-17** (binds only if DEC-01 picks B1). Rationale: a B1 slice is per-file and single-consumer (disjoint tiling), so there is no cross-file sharing to retain for; fetch-drop makes the slice a transient per-attempt charge under the shipped two-knob model (`J_eff` rung + G waiting admission, one permit per attempt), peaks at concurrent jobs only, and moots the P10 retained-pool/eviction question and DEC-04's retained budget for B1 — at the cost of fetching in the async job prologue before the sync apply. Same happy-path wire/requests as (a). |
-| DEC-07 | Budget exhaustion ordering | plan-order greedy: first bundles win · skip-oversize-and-continue (later smaller bundles still fit) · stop fetching at first exhaustion | skip-oversize, continue | _pending_ |
-| DEC-08 | Over-cap bundle (declared > DEC-03) | chunk-fallback + warn · slice-Range salvage if slice fits · ephemeral disk spool (DEC-09) | chunk-fallback + warn (strengthened: salvage at ≤256 MiB slice cap = 271 MB from 1/6 bundles on 7.2→7.3, 35 MB from 1/2 on 7.1→7.2, **0 B from 0/7 on 7.1→7.3**; at DEC-03=512 under A no pair has over-cap bundles) | _pending_ |
-| DEC-09 | Scope: strictly in-memory? | in-memory only (RSS traded, over-cap ⇒ chunks) · allow run-scoped temp-file spool (deleted at run end, outside staging semantics) for over-cap bundles | strictly in-memory | _pending_ |
-| DEC-10 | Accounting/reporting parity | keep: patch wire live-only, no new `SUMMARY`/`PLAN` keys, cap-refusal = fallback vs ceiling-refusal = stop exit 5 · change: settle patch wire / add keys (contract-visible) | keep parity | _pending_ |
-| DEC-11 | Bundle-identity poison parity | keep: disagreeing/unparseable `(diff_file_size, diff_file_md5)` ⇒ never patch · relax: MD5-less memory/Range path on promote-gate only | keep (measured poison rate **0/342 bundles** across pairs — parity costs nothing here) | _pending_ |
-| DEC-12 | Pre-window fetch parallelism | sequential per bundle (today) · parallel bounded by budget/`--jobs` (latency win, fetch code restructured) | A: sequential v1 fine (≤96 fetches) · **B1: parallel bounded** (1,151 slice fetches; measured 1,255 probes @16 workers in 13.6 s) | _pending_ |
-| DEC-13 | Validate-before-download pre-filter on memory path | keep (source check gates wire+RSS) · drop (attempt gates revalidate; wasted fetch on bad sources) | keep | _pending_ |
-| DEC-14 | Explicit-`temp` requirement | keep temp-only conjunct (patch needs temp sibling) · revisit (separate design; not this task) | keep | _pending_ |
+| DEC-07 | Budget exhaustion ordering | plan-order greedy: first bundles win · skip-oversize-and-continue (later smaller bundles still fit) · stop fetching at first exhaustion | skip-oversize, continue | **Closed as moot-under-FIFO — 2026-12-20** (DEC-04 moot: no retained budget to exhaust; shipped pool strict FIFO governs, P4 settled — old skip-oversize recommendation superseded) |
+| DEC-08 | Over-cap bundle (declared > DEC-03) | chunk-fallback + warn · slice-Range salvage if slice fits · ephemeral disk spool (DEC-09) | chunk-fallback + warn (strengthened: salvage at ≤256 MiB slice cap = 271 MB from 1/6 bundles on 7.2→7.3, 35 MB from 1/2 on 7.1→7.2, **0 B from 0/7 on 7.1→7.3**; at DEC-03=512 under A no pair has over-cap bundles) | **Chunk-fallback + warn — chosen 2026-12-20** (moot-under-B1 restate: slice >512 MiB chunk-fallbacks per file, not a ceiling stop; salvage/spool dead by DEC-01/09) |
+| DEC-09 | Scope: strictly in-memory? | in-memory only (RSS traded, over-cap ⇒ chunks) · allow run-scoped temp-file spool (deleted at run end, outside staging semantics) for over-cap bundles | strictly in-memory | **Strictly in-memory — chosen 2026-12-20** (spool ≠ in-place disk journal, INP D9; Banded chunk fallback covers over-cap) |
+| DEC-10 | Accounting/reporting parity | keep: patch wire live-only, no new `SUMMARY`/`PLAN` keys, cap-refusal = fallback vs ceiling-refusal = stop exit 5 · change: settle patch wire / add keys (contract-visible) | keep parity | **Keep parity — chosen 2026-12-20** |
+| DEC-11 | Bundle-identity poison parity | keep: disagreeing/unparseable `(diff_file_size, diff_file_md5)` ⇒ never patch · relax: MD5-less memory/Range path on promote-gate only | keep (measured poison rate **0/342 bundles** across pairs — parity costs nothing here) | **Keep parity — chosen 2026-12-20** |
+| DEC-12 | Pre-window fetch parallelism | sequential per bundle (today) · parallel bounded by budget/`--jobs` (latency win, fetch code restructured) | A: sequential v1 fine (≤96 fetches) · **B1: parallel bounded** (1,151 slice fetches; measured 1,255 probes @16 workers in 13.6 s) | **Prologue fetch, jobs-bounded — chosen 2026-12-20** (DEC-06(c) consequence: fetch in async job prologue, concurrency = `--jobs` + pool admission; no pre-window retention) |
+| DEC-13 | Validate-before-download pre-filter on memory path | keep (source check gates wire+RSS) · drop (attempt gates revalidate; wasted fetch on bad sources) | keep | **Keep pre-filter — chosen 2026-12-20** |
+| DEC-14 | Explicit-`temp` requirement | keep temp-only conjunct (patch needs temp sibling) · revisit (separate design; not this task) | keep | **Keep temp-only for streaming v1 — chosen 2026-12-20** (temp-conjunct relax is the in-place feature's decision; streaming removes only the `--staging-dir` conjunct on the memory path) |
 | DEC-15 | Evidence for cap values | proceed on recorded 44–71 MB observations · fresh live probe first (bundle count, files/bundle, size distribution) to size DEC-03/04 | **Resolved across pairs — fresh probes done (§4a); 44–71 MB sample superseded** (342 bundles: p50 60.94–78.83 MiB, max 358.35 MiB) | probe done |
-| DEC-16 | Range-ignored (200) policy — _conditional on B1/B2/C_ | (a) files chunk-fallback + latch per `url_prefix` · (b) whole-bundle GET fallback for that bundle · (c) abort patching run-wide | (a) (measured fresh-probe 200 rate **0/3,829** across pairs) | _pending_ |
-| DEC-17 | Range-failure latch scope — _conditional on B_ | per `url_prefix` · per bundle · per file (re-probe every file) | per `url_prefix` (= per patch build here: `ZUfqimmnrF7f` for 7.2 main, shared `wnEd03ggr5W5` for both 7.3 pairs; ≈ run-wide within a pair) | _pending_ |
-| DEC-18 | Per-fetch retry budget — _conditional on B_ | reuse `ATTEMPTS=5` per range/slice · per-file patch-fetch attempt budget across ranges | B1: reuse per-slice attempts (1 range/file) · B2: per-file budget (planner sizes it) | _pending_ |
-| DEC-19 | Library redesign scope — _determined by DEC-01_ | none (A/B1) · §3.3 only (B2) · §3.3+stepper (in-place unlock) | none under D+A/D+B1 | _pending_ |
+| DEC-16 | Range-ignored (200) policy — _conditional on B1/B2/C_ | (a) files chunk-fallback + latch per `url_prefix` · (b) whole-bundle GET fallback for that bundle · (c) abort patching run-wide | (a) (measured fresh-probe 200 rate **0/3,829** across pairs) | **(a) fallback + latch — chosen 2026-12-20** |
+| DEC-17 | Range-failure latch scope — _conditional on B_ | per `url_prefix` · per bundle · per file (re-probe every file) | per `url_prefix` (= per patch build here: `ZUfqimmnrF7f` for 7.2 main, shared `wnEd03ggr5W5` for both 7.3 pairs; ≈ run-wide within a pair) | **Per `url_prefix` — chosen 2026-12-20** |
+| DEC-18 | Per-fetch retry budget — _conditional on B_ | reuse `ATTEMPTS=5` per range/slice · per-file patch-fetch attempt budget across ranges | B1: reuse per-slice attempts (1 range/file) · B2: per-file budget (planner sizes it) | **Reuse `ATTEMPTS=5` per slice — chosen 2026-12-20** (B1 = 1 range/file; B2 multiplication problem does not arise) |
+| DEC-19 | Library redesign scope — _determined by DEC-01_ | none (A/B1) · §3.3 only (B2) · §3.3+stepper (in-place unlock) | none under D+A/D+B1 | **None for streaming v1 — chosen 2026-12-20** (Cursor apply suffices; stepper/planner is in-place-feature library work, INP §3) |
 
 ### Notes on the decision set
 
-- DEC-03/04/05 are one coupled choice: whatever numbers are picked,
-  the planner must state the worst case as
-  `min(budget, Σ caps)` retained bytes and how `--jobs` interacts
-  under DEC-06(b).
+- DEC-03/04/05 were one coupled choice, decided 2026-12-20
+  (512 MiB/slice + DEC-04 moot + DEC-05(a) restated): the planner
+  states the worst case as transient ≤ min(`J_eff`, 512 MiB) ×
+  concurrent attempts admitted by `G` under DEC-06(c) — no
+  retained-bytes formula applies.
 - DEC-09 is the one option not in the original A–D set: a run-scoped
   temp spool would remove the staging requirement *without* RSS,
-  at the cost of ephemeral disk and cleanup semantics. Recorded
-  here so the planning session does not silently assume either way.
+  at the cost of ephemeral disk and cleanup semantics. **Chosen
+  strictly in-memory 2026-12-20** (DEC-09); recorded here so the
+  planning session does not silently assume either way.
 - DEC-15 is resolved by the live run (§4a): 96 bundles in `game`
   (+35 across audio manifestations, §5 of RESULTS), files/bundle
   p50 12 / max 58. DEC-03/04 numbers above are sized on it.
 - DEC-07 only binds when the budget can actually exhaust
-  (DEC-04 finite + DEC-06(a)).
+  (DEC-04 finite + DEC-06(a)) — **closed moot 2026-12-20**
+  (DEC-04 moot + shipped FIFO).
 - Evidence files: `docs/archive/hdiffpatch-live/bundle-streaming/RESULTS.md`
   (§§2–9 population sims, §10 worthy fraction, §§11–14 multi-pair) +
   per-pair `bundle-streaming-stats-*.json` / `worthy-*.json`;
@@ -392,10 +397,11 @@ unanswered. Conditional = only binds under the stated architecture.
   100% vs 7.2→7.3 byte verdicts + 20/20 chunk reconstructions;
   cannot detect a non-pristine hypothetical 7.1 install — by
   scenario definition there is none).
-- DEC-03 under B1 is the one genuinely reopened decision: the
-  prior "64 MiB covers 100%" was a 7.2→7.3-only fact. Planner
-  must not carry it forward as a cross-pair coverage claim;
-  choose 512 (coverage) vs 64 (efficiency) explicitly above.
+- DEC-03 under B1 was the one genuinely reopened decision: the
+  prior "64 MiB covers 100%" was a 7.2→7.3-only fact. **Chosen
+  2026-12-20: 512 MiB/slice** — planner must not carry the 64 MiB
+  cross-pair coverage claim forward; the retained-budget
+  efficiency argument for 64 MiB is moot under DEC-06(c).
 
 ## 7. Notes from the max-RAM plan (revisit at patch integration)
 
@@ -419,16 +425,21 @@ P9/P10 deferred:
   out: disjoint tmp patch, no journal — INP D2 settled). Chunk
   (Staged/Banded) disk-spill is **not** a consumer of this allowance
   (rejected for chunk, banded doc §E). Cap/gate/PLAN wiring
-  revisit at patch integration.
+  **settled at in-place integration decisions D7/D8/D9**
+  (2026-12-20): per-path gate, DiskPlan peak charging, 64 MiB
+  journal cap + allowance flag — no longer a revisit.
 - **Early RAM release (chunk side, shipped).** The chunk side now
   releases RAM charges mid-attempt to floors — Staged per chunk as
   writes land, Banded to planner-emitted floors, permit dropped before
-  verify — while patch-side consumers remain pending DEC-01/03/04/05;
-  those caps/decisions do not relax (release shrinks duration, not peak).
+  verify — patch-side consumers DEC-01/03/04/05 are **now decided**
+  (2026-12-20, D+B1 fetch-drop under J/G; in-place D4 likewise
+  releases before re-read verify); those caps/decisions do not
+  relax (release shrinks duration, not peak).
 - **Retained memory (P10).** Whether retained bundle memory
   (whole-bundle or slice) participates in the same global pool,
   and whether evictable entries release under waiter pressure, is
   deferred to the same integration. DEC-04's retained budget and
-  the pool's admission are separate knobs until then. (DEC-06(c)
-  chosen for B1 moots this for B1 — no retained slices; still open
-  for A.)
+  the pool's admission are separate knobs until then. **Closed
+  moot 2026-12-20 by DEC-01=D+B1 + DEC-06(c)** (no retained
+  slices; DEC-04 closed as moot) — reopens only if DEC-01 is
+  revisited toward A.
